@@ -431,7 +431,7 @@ test('X promotion and repost probes avoid rendered-text layout reads on unrelate
 });
 
 
-test('a confirmed X like records @author and avoids all their posts for 48 hours', async () => {
+test('a confirmed X like records @author and avoids all their posts for 14 days', async () => {
   const storage = new Map();
   const authors = { 10: 'Sakura46', 11: 'sAkUrA46', 12: 'DifferentUser' };
   const first = await run({ authors, storage, randomValues: [0] });
@@ -450,9 +450,9 @@ test('a confirmed X like records @author and avoids all their posts for 48 hours
   });
   assert.equal(next.clickedIds.length, 0, 'all authors liked 24 hours ago are excluded');
 
-  // After 49 hours, all previous authors become eligible again.
+  // After 15 days, all previous authors become eligible again.
   const expired = await run({
-    authors, storage, randomValues: [0], wallClockAt: 1800000000000 + 49 * 60 * 60 * 1000,
+    authors, storage, randomValues: [0], wallClockAt: 1800000000000 + 15 * 24 * 60 * 60 * 1000,
   });
   assert.ok(expired.clickedIds.includes(10));
   assert.ok(expired.clickedIds.includes(12));
@@ -475,7 +475,7 @@ test('unknown tweet authors are skipped rather than guessed from mentions or quo
   assert.match(source, /recentlyLikedAuthor\(freshIdentity\.author\)/);
 });
 
-test('unconfirmed like clicks do not put an author in persistent 48-hour cooldown', async () => {
+test('unconfirmed like clicks do not put an author in persistent 14-day cooldown', async () => {
   const storage = new Map();
   const first = await run({ failLike: true, storage, randomValues: [0] });
   assert.equal(first.state.likedCount, 0);
@@ -488,7 +488,7 @@ test('unconfirmed like clicks do not put an author in persistent 48-hour cooldow
 test('old, malformed and future-dated author records are ignored and pruned', async () => {
   const storage = new Map([['homepanel:x-liked-authors:48h:v1',
     JSON.stringify({
-      '@user10': 1800000000000 - 48 * 60 * 60 * 1000,
+      '@user10': 1800000000000 - 14 * 24 * 60 * 60 * 1000,
       '@user11': 1800000000000 + 999999,
       '@user12': 'bogus',
       '@wrong-handle': 1800000000000 - 1000,
@@ -524,16 +524,16 @@ test('posts by a confirmed liked author are collapsed while other accounts remai
   assert.doesNotMatch(source, /article\.remove\(\)|target\.remove\(\)/);
 });
 
-test('only active 48-hour exclusions hide author cells; failed likes do not', async () => {
+test('only active 14-day exclusions hide author cells; failed likes do not', async () => {
   const now = 1800000000000;
   const storage = new Map([['homepanel:x-liked-authors:48h:v1',
     JSON.stringify({
-      '@user10': now - 47 * 60 * 60 * 1000,
-      '@user11': now - 49 * 60 * 60 * 1000,
+      '@user10': now - 13 * 24 * 60 * 60 * 1000,
+      '@user11': now - 15 * 24 * 60 * 60 * 1000,
     })]]);
   const result = await run({ failLike: true, storage, wallClockAt: now, randomValues: [0] });
-  assert.ok(result.domBudget.hiddenIds.has(10), 'active exclusion must collapse its cell');
-  assert.ok(!result.domBudget.hiddenIds.has(11), 'expired exclusion must not hide its cell');
+  assert.ok(result.domBudget.hiddenIds.has(10), '13-day exclusion must collapse its cell');
+  assert.ok(!result.domBudget.hiddenIds.has(11), '15-day exclusion must not hide its cell');
   assert.ok(!result.clickedIds.includes(10));
   assert.ok(result.clickedIds.includes(11));
   assert.ok(!result.domBudget.hiddenIds.has(12), 'unconfirmed likes do not hide posts');
