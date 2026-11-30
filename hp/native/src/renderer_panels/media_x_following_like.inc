@@ -23,9 +23,9 @@ LR"JS(
 
   // Remember confirmed likes by the tweet author's @handle across restarts.
   // Do not rely on display names or text mentions: only the tweet permalink
-  // identifies the author. Entries expire exactly 48 hours after confirmation.
+  // identifies the author. Entries expire exactly 14 days after confirmation.
   const accountStorageKey = 'homepanel:x-liked-authors:48h:v1';
-  const accountCooldownMs = 48 * 60 * 60 * 1000;
+  const accountCooldownMs = 14 * 24 * 60 * 60 * 1000;
   const likedAuthors = new Map();
   const validAuthor = handle => /^@[a-z0-9_]{1,15}$/.test(handle);
   const activeTimestamp = (timestamp, now) =>
@@ -213,7 +213,7 @@ LR"JS(
     const preferredFloor = attempted ? targetY() - targetTolerancePx : 0;
     let nearest = null;
     for (const article of articles) {
-      // An author already inside the 48-hour like cooldown must be hidden
+      // An author already inside the 14-day like cooldown must be hidden
       // regardless of promotion/repost markers. Skip a deep span traversal
       // entirely in that common case; otherwise use the bounded scroll cache.
       const identity = likedAuthors.size ? articleIdentity(article) : null;
@@ -223,7 +223,7 @@ LR"JS(
       // Hide the existing parent cell, never X-owned React DOM nodes.
       const hidden = filtered || authorFiltered;
       const target = article.closest?.('[data-testid="cellInnerDiv"]') || article;
-      // A recycled cell or expired 48h entry becomes visible again.
+      // A recycled cell or expired 14-day entry becomes visible again.
       // Avoid repeated attribute writes that trigger style recalculation.
       if (hidden) {
         if (target.getAttribute?.(filterAttribute) !== 'true') {
