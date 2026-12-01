@@ -154,7 +154,7 @@ test('audio output cycles YT and six named Stationhead windows, then OFF', () =>
   assert.match(schedule, /UiAction::StationheadPeer5Audio/);
   assert.match(
     routing,
-    /audioMode_ = AudioMode::Muted;[\s\S]*ApplyAudioMode\(audioMode_\)/,
+    /audioMode_ = AudioMode::Media;[\\s\\S]*mediaMuted_ = true;[\\s\\S]*SetNativeMediaPanelMuted\\(true\\)/,
   );
   assert.match(
     app,
