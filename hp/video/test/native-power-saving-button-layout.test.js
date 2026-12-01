@@ -90,6 +90,8 @@ test('update, monitor, Stationhead and audio output controls share one horizonta
   assert.match(header, /MonitorMode monitorMode_ = MonitorMode::Native/);
   assert.match(header, /enum class AudioMode/);
   assert.match(header, /AudioMode audioMode_ = AudioMode::Media/);
+  assert.match(header, /bool mediaMuted_ = true/);
+  assert.match(mediaHost, /bool muted_ = true/);
   assert.match(header, /RECT LocalUpdateButtonRect\(\) const/);
   assert.match(layout, /SpanY\(hpClockContent, 780\)/);
   assert.match(layout, /SpanY\(hpClockContent, 790\)/);
@@ -152,7 +154,7 @@ test('audio output cycles YT and six named Stationhead windows, then OFF', () =>
   assert.match(schedule, /UiAction::StationheadPeer5Audio/);
   assert.match(
     routing,
-    /audioMode_ = AudioMode::Media;[\s\S]*ApplyAudioMode\(audioMode_\)/,
+    /audioMode_ = AudioMode::Media;[\s\S]*mediaMuted_ = true;[\s\S]*SetNativeMediaPanelMuted\(true\)/,
   );
   assert.match(
     app,
@@ -165,6 +167,13 @@ test('audio output cycles YT and six named Stationhead windows, then OFF', () =>
   assert.match(
     app,
     /case UiAction::StationheadPeer1Audio:[\s\S]*case UiAction::StationheadPeer5Audio:[\s\S]*mutePeers\(selectedPeer\)/,
+  );
+});
+
+test('Stationhead host attachment preserves the startup media mute state', () => {
+  assert.match(
+    routing,
+    /const bool preserveMediaMute = mediaMuted_;[\s\S]*ApplyAudioMode\(audioMode_\);[\s\S]*audioMode_ == AudioMode::Media && preserveMediaMute[\s\S]*SetNativeMediaPanelMuted\(true\)/,
   );
 });
 

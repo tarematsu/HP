@@ -1030,6 +1030,6 @@ class NativeMediaPanelHost final {
   bool navigationRetryArmed_ = false;
   bool youtubeWatchdogInFlight_ = false;
   bool tverWatchdogInFlight_ = false;
-  bool muted_ = false;
+  bool muted_ = true;
   bool failed_ = false;
 };

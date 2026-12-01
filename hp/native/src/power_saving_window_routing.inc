@@ -228,7 +228,8 @@ void PowerSavingController::Attach(HWND parent) {
   monitorAuthSlots_ = 0;
   powerSaving_ = false;
   audioMode_ = AudioMode::Media;
-  ApplyAudioMode(audioMode_);
+  mediaMuted_ = true;
+  SetNativeMediaPanelMuted(true);
 
   EnumChildWindows(
       parent_,
@@ -259,7 +260,12 @@ void PowerSavingController::AttachChildWindow(HWND window) noexcept {
   if (stationheadEnabled_ && IsStationheadPlaybackHost(window)) {
     // A recreated Stationhead host must inherit the currently selected output
     // route rather than globally muting all six windows.
+    const bool preserveMediaMute = mediaMuted_;
     ApplyAudioMode(audioMode_);
+    if (audioMode_ == AudioMode::Media && preserveMediaMute) {
+      mediaMuted_ = true;
+      SetNativeMediaPanelMuted(true);
+    }
     ApplyStationheadMonitorPlacement();
   } else if (IsMvPanelWindow(window)) {
     ApplyStationheadMonitorPlacement();
