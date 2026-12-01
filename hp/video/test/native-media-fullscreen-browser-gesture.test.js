@@ -41,6 +41,32 @@ test('YouTube native fullscreen calls the DOM API using a trusted CDP user gestu
   assert.equal(calls, 1);
 });
 
+test('YouTube fullscreen hostname guard accepts both canonical hosts only', async () => {
+  assert.match(request.expression, /location\.hostname==='youtube\.com'/);
+  assert.match(request.expression, /location\.hostname==='www\.youtube\.com'/);
+  for (const hostname of ['youtube.com', 'www.youtube.com']) {
+    const document = { fullscreenElement: null };
+    const player = {
+      requestFullscreen() {
+        document.fullscreenElement = player;
+        return Promise.resolve();
+      },
+    };
+    document.querySelector = selector => selector === '#movie_player' ? player : null;
+    const result = await vm.runInNewContext(request.expression, {
+      document, location: { hostname, pathname: '/watch' },
+    });
+    assert.equal(result, true, hostname);
+  }
+  let calls = 0;
+  const result = await vm.runInNewContext(request.expression, {
+    document: { fullscreenElement: null, querySelector: () => ({ requestFullscreen() { calls++; } }) },
+    location: { hostname: 'youtube.example', pathname: '/watch' },
+  });
+  assert.equal(result, false);
+  assert.equal(calls, 0);
+});
+
 test('YouTube rejected browser requests safely fall back to keyboard and stay retryable', async () => {
   const player = { requestFullscreen: () => Promise.reject(new Error('blocked')) };
   const result = await vm.runInNewContext(request.expression, {
