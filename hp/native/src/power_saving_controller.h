@@ -94,7 +94,7 @@ class PowerSavingController {
   unsigned monitorStationheadProfile_ = 6;
   bool monitorAuthForeground_ = false;
   uint32_t monitorAuthSlots_ = 0;
-  AudioMode audioMode_ = AudioMode::Muted;
+  AudioMode audioMode_ = AudioMode::Media;
   bool mediaMuted_ = true;
   bool mvStartupInputPass_ = false;
   bool scheduleInitialized_ = false;
