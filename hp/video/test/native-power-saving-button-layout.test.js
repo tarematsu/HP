@@ -173,7 +173,7 @@ test('audio output cycles YT and six named Stationhead windows, then OFF', () =>
 test('Stationhead host attachment preserves the startup media mute state', () => {
   assert.match(
     routing,
-    /const bool preserveMediaMute = mediaMuted_;[\\s\\S]*ApplyAudioMode\\(audioMode_\\);[\\s\\S]*audioMode_ == AudioMode::Media && preserveMediaMute[\\s\\S]*SetNativeMediaPanelMuted\\(true\\)/,
+    /const bool preserveMediaMute = mediaMuted_;[\s\S]*ApplyAudioMode\(audioMode_\);[\s\S]*audioMode_ == AudioMode::Media && preserveMediaMute[\s\S]*SetNativeMediaPanelMuted\(true\)/,
   );
 });
 
