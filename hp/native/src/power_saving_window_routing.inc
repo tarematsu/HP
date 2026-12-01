@@ -227,8 +227,9 @@ void PowerSavingController::Attach(HWND parent) {
   monitorAuthForeground_ = false;
   monitorAuthSlots_ = 0;
   powerSaving_ = false;
-  audioMode_ = AudioMode::Muted;
-  ApplyAudioMode(audioMode_);
+  audioMode_ = AudioMode::Media;
+  mediaMuted_ = true;
+  SetNativeMediaPanelMuted(true);
 
   EnumChildWindows(
       parent_,
