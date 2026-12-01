@@ -89,7 +89,9 @@ test('update, monitor, Stationhead and audio output controls share one horizonta
   assert.match(header, /enum class MonitorMode[\s\S]*Native,[\s\S]*ServiceGrid,[\s\S]*Off/);
   assert.match(header, /MonitorMode monitorMode_ = MonitorMode::Native/);
   assert.match(header, /enum class AudioMode/);
-  assert.match(header, /AudioMode audioMode_ = AudioMode::Media/);
+  assert.match(header, /AudioMode audioMode_ = AudioMode::Muted/);
+  assert.match(header, /bool mediaMuted_ = true/);
+  assert.match(mediaHost, /bool muted_ = true/);
   assert.match(header, /RECT LocalUpdateButtonRect\(\) const/);
   assert.match(layout, /SpanY\(hpClockContent, 780\)/);
   assert.match(layout, /SpanY\(hpClockContent, 790\)/);
