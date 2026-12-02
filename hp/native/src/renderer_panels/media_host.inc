@@ -695,13 +695,13 @@ canvas{width:100%;height:100%;display:block}
 #detail{display:none;font-size:10px;color:#dbeafe;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}footer{font-size:10px;line-height:1.35;color:#8293aa;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 </style></head><body>
 <div id="chart">
-<header><div id="title">日経平均 4時間足・オプション予想変動幅</div>
+<header><div id="title">日経平均 4時間足・予想変動幅</div>
 <div id="ranges"><button data-range="1mo">1か月</button><button data-range="3mo">3か月</button><button data-range="6mo" class="active">6か月</button></div><div id="sigma"><button data-sigma="1" class="active">1σ</button><button data-sigma="2">2σ</button></div></header>
 <div id="status">データを取得しています…</div>
 <div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div><div id="detail"></div>
-<footer><span>青:予想上限／赤:予想下限　1σ≈68%・2σ≈95%（統計的目安）</span><span>IV:JPX日次データ（端末内計算）／指数:Yahoo Finance（非公式）</span></footer>
+<footer><span>青:予想上限／赤:予想下限　1σ≈68%・2σ≈95%（統計的目安）</span><span>20日実現ボラティリティ推計（オプションIVではない）／Yahoo Finance（非公式）1時間足→4時間足</span></footer>
 </div>
-<script src="https://skrzk.pages.dev/native-market-chart-core.js?v=20261203.3"></script><script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.11"></script></body></html>)HTML";
+<script src="https://skrzk.pages.dev/native-market-chart-core.js?v=20261203.4"></script><script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.12"></script></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
   }
