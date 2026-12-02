@@ -78,15 +78,26 @@ function draw(){
  var anchorX=x(anchorTime),anchorY=y(spot);
  function drawCone(side){
   var isUpper=side==='upper',color=isUpper?'rgba(59,130,246,.18)':'rgba(248,113,113,.16)';
-  ctx.beginPath();ctx.moveTo(anchorX,anchorY);
-  points.forEach(function(p){var b=selectedBounds(p);ctx.lineTo(x(p.time),y(isUpper?b.upper:b.lower));});
-  ctx.lineTo(x(points[points.length-1].time),anchorY);ctx.closePath();
+  var curve=points.map(function(p){var b=selectedBounds(p);return {x:x(p.time),y:y(isUpper?b.upper:b.lower)};});
+  var last=curve[curve.length-1];
+  function trace(){
+   ctx.moveTo(anchorX,anchorY);
+   if(curve.length===1)ctx.lineTo(last.x,last.y);
+   else{
+    for(var i=0;i<curve.length-1;i++){
+     var a=curve[i],b=curve[i+1];
+     ctx.quadraticCurveTo(a.x,a.y,(a.x+b.x)/2,(a.y+b.y)/2);
+    }
+    ctx.lineTo(last.x,last.y);
+   }
+   ctx.lineTo(w-right,last.y);
+  }
+  ctx.beginPath();trace();ctx.lineTo(w-right,anchorY);ctx.closePath();
   ctx.fillStyle=color;ctx.fill();
-  ctx.beginPath();ctx.moveTo(anchorX,anchorY);
-  points.forEach(function(p){var b=selectedBounds(p);ctx.lineTo(x(p.time),y(isUpper?b.upper:b.lower));});
+  ctx.beginPath();trace();
   ctx.strokeStyle=isUpper?'#60a5fa':'#fb7185';ctx.lineWidth=2;ctx.setLineDash([]);
   ctx.stroke();
-  points.forEach(function(p){var b=selectedBounds(p);ctx.beginPath();ctx.arc(x(p.time),y(isUpper?b.upper:b.lower),2.5,0,Math.PI*2);ctx.fillStyle=isUpper?'#60a5fa':'#fb7185';ctx.fill();});
+  curve.forEach(function(point){ctx.beginPath();ctx.arc(point.x,point.y,2.5,0,Math.PI*2);ctx.fillStyle=isUpper?'#60a5fa':'#fb7185';ctx.fill();});
  }
  ctx.save();ctx.beginPath();ctx.rect(left,top,plotW,mainBottom-top);ctx.clip();
  drawCone('upper');drawCone('lower');
