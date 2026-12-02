@@ -149,7 +149,9 @@ export async function loadExpectedMove(options = {}) {
   const cone = buildExpectedMove(rows, date, { horizonDays });
   return {
     ok: true,
-    ...cone,
+    sourceDate: cone.sourceDate,
+    spot: cone.spot,
+    expiries: cone.expiries.map(({ expiry, days, upper, lower }) => ({ expiry, days, upper, lower })),
     horizonDays,
     standardDeviation: 1,
     source: 'JPX Nikkei 225 options theoretical-price CSV',
