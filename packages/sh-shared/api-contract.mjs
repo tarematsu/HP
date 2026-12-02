@@ -22,7 +22,6 @@ export const API_GROUPS = Object.freeze({
   market: Object.freeze([
     { path: '/api/market-43bull', methods: ['GET'], description: 'Legacy Nikkei and Rakuten Japan 4.3x Bull comparison data' },
     { path: '/api/market-index', methods: ['GET'], description: 'Nikkei 225 hourly OHLC data for the native 4-hour chart' },
-    { path: '/api/market-expected-move', methods: ['GET'], description: 'Derived Nikkei 225 options-implied expected range by listed expiration' },
   ]),
   history: Object.freeze([
     { path: '/api/history', methods: ['GET'], description: 'Daily, weekly, monthly, ranking, and broadcast history modes' },
