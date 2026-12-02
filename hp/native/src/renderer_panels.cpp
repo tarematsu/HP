@@ -102,6 +102,7 @@ MainSections SplitWeatherRadarMatchedMainSections(
 
 namespace {
 bool gNativeMediaMuted = false;
+bool gNativeMediaChartMode = true;
 
 constexpr wchar_t kNativeMediaRootWindowClass[] = L"HomePanelNativeWindow";
 constexpr wchar_t kNativeMediaOfflineOverlayClass[] =
@@ -295,6 +296,7 @@ HWND FindNativeMediaHostWindow(HWND mediaWindow) noexcept {
 }  // namespace
 
 void SetNativeMediaChartMode(bool enabled) noexcept {
+  gNativeMediaChartMode = enabled;
   const HWND mediaWindow = NativeMediaContainerWindow();
   if (!mediaWindow || !IsWindow(mediaWindow)) return;
   const HWND hostWindow = FindNativeMediaHostWindow(mediaWindow);
@@ -306,12 +308,12 @@ void SetNativeMediaChartMode(bool enabled) noexcept {
 
 bool IsNativeMediaChartMode() noexcept {
   const HWND mediaWindow = NativeMediaContainerWindow();
-  if (!mediaWindow || !IsWindow(mediaWindow)) return true;
+  if (!mediaWindow || !IsWindow(mediaWindow)) return gNativeMediaChartMode;
   const HWND hostWindow = FindNativeMediaHostWindow(mediaWindow);
-  if (!hostWindow || !IsWindow(hostWindow)) return true;
+  if (!hostWindow || !IsWindow(hostWindow)) return gNativeMediaChartMode;
   auto* host = reinterpret_cast<NativeMediaPanelHost*>(
       GetWindowLongPtrW(hostWindow, GWLP_USERDATA));
-  return !host || host->IsChartMode();
+  return host ? host->IsChartMode() : gNativeMediaChartMode;
 }
 
 void SetNativeMediaPowerSavingMode(bool enabled) noexcept {
