@@ -212,11 +212,11 @@ test('Nikkei chart uses the TradingView Advanced Chart Web Component with fixed 
   assert.match(mediaHost, /timezone="Asia\/Tokyo"/);
   assert.match(mediaHost, /chart-type="candles"/);
   assert.match(mediaHost, /compare-symbols=.*NASDAQ:IXIC/s);
-  assert.match(mediaHost, /studies=.*STD;RSI/s);
+  assert.match(mediaHost, /indicators=.*STD;RSI/s);
   assert.match(mediaHost, /if \(chartMode_\) NavigateChart\(\)/);
   assert.match(mediaHost, /void SetChartMode\(bool enabled\) noexcept/);
   assert.match(composition, /void SetNativeMediaChartMode\(bool enabled\) noexcept/);
   assert.match(composition, /host->SetChartMode\(enabled\)/);
   assert.match(overlay, /SetNativeMediaChartMode\(!IsNativeMediaChartMode\(\)\)/);
   assert.match(overlay, /IsNativeMediaChartMode\(\) \? L"株価" : L"動画"/);
-});;
+});
