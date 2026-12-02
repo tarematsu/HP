@@ -503,23 +503,23 @@ class NativeMediaPanelHost final {
 #chart{display:flex;flex-direction:column;padding:8px 10px 5px;gap:5px}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:27px;flex-wrap:wrap}
 #title{font-size:13px;font-weight:700;white-space:nowrap}
-#ranges{display:flex;gap:4px}
+#ranges,#sigma{display:flex;gap:4px}
 button{background:#182538;color:#b9c7d9;border:1px solid #31445e;border-radius:4px;padding:4px 8px;font-size:11px}
 button.active{background:#245b78;color:#fff;border-color:#4b9cc0}
 #status{font-size:11px;color:#9eafc4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #plot{flex:1;min-height:0;position:relative}
 canvas{width:100%;height:100%;display:block}
 #message{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#c4cfdd;font-size:13px;padding:16px;pointer-events:none}
-footer{font-size:10px;line-height:1.35;color:#8293aa;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#detail{display:none;font-size:10px;color:#dbeafe;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}footer{font-size:10px;line-height:1.35;color:#8293aa;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 </style></head><body>
 <div id="chart">
-<header><div id="title">日経平均 4時間足 × 楽天日本株4.3倍ブル</div>
-<div id="ranges"><button data-range="1mo">1か月</button><button data-range="3mo">3か月</button><button data-range="6mo" class="active">6か月</button></div></header>
+<header><div id="title">日経平均 4時間足・予想変動幅</div>
+<div id="ranges"><button data-range="1mo">1か月</button><button data-range="3mo">3か月</button><button data-range="6mo" class="active">6か月</button></div><div id="sigma"><button data-sigma="1" class="active">1σ</button><button data-sigma="2">2σ</button></div></header>
 <div id="status">データを取得しています…</div>
-<div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div>
-<footer><span>基準日=100　ローソク足:日経平均／黄線:4.3ブル／紫線:RSI(14)</span><span>楽天証券公式NAV（日足）／Yahoo Finance（非公式）1時間足→4時間足</span></footer>
+<div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div><div id="detail"></div>
+<footer><span>青:予想上限／赤:予想下限　1σ≈68%・2σ≈95%（統計的目安）</span><span>20日実現ボラティリティ推計（オプションIVではない）／Yahoo Finance（非公式）1時間足→4時間足</span></footer>
 </div>
-<script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.1"></script></body></html>)HTML";
+<script src="https://skrzk.pages.dev/native-market-chart-core.js?v=20261203.7"></script><script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.14"></script></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
   }

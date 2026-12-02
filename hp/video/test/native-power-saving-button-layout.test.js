@@ -44,6 +44,10 @@ const marketChart = readFileSync(
   new URL('../../../site/public/native-market-chart.js', import.meta.url),
   'utf8',
 );
+const marketChartCore = readFileSync(
+  new URL('../../../site/public/native-market-chart-core.js', import.meta.url),
+  'utf8',
+);
 const layout = readFileSync(
   new URL('../../native/src/renderer_panels/layout_overrides.inc', import.meta.url),
   'utf8',
@@ -207,30 +211,37 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 });
 
 
-test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 4-hour candles', () => {
-  assert.match(mediaHost, /chartMode_ = gNativeMediaChartMode/);
-  assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
-  assert.match(marketChart, /https:\/\/skrzk\.pages\.dev\/api\/market-43bull/);
-  assert.match(mediaHost, /native-market-chart\.js/);
-  assert.match(marketChart, /function makeCandles\(hourly\)/);
-  assert.match(marketChart, /function calculateRsi\(bars\)/);
-  assert.match(marketChart, /function prepare\(data\)/);
-  assert.match(mediaHost, /楽天日本株4\.3倍ブル/);
-  assert.match(mediaHost, /data-range="6mo"/);
-  assert.match(mediaHost, /基準日=100/);
-  assert.match(mediaHost, /Yahoo Finance（非公式）1時間足→4時間足/);
-  assert.match(mediaHost, /RSI\(14\)/);
-  assert.doesNotMatch(mediaHost, /NASDAQ:IXIC|tv-advanced-chart|TVC:NI225/);
-  assert.match(mediaHost, /if \(chartMode_\) NavigateChart\(\)/);
-  assert.match(mediaHost, /void SetChartMode\(bool enabled\) noexcept/);
-  assert.match(composition, /void SetNativeMediaChartMode\(bool enabled\) noexcept/);
-  assert.match(composition, /host->SetChartMode\(enabled\)/);
-  assert.match(overlay, /SetNativeMediaChartMode\(!IsNativeMediaChartMode\(\)\)/);
-  assert.match(overlay, /IsNativeMediaChartMode\(\) \? L"株価" : L"動画"/);
+test('native chart shows Nikkei candles with a realized-volatility expected-move cone', () => {
+  assert.ok(mediaHost.includes('chartMode_ = gNativeMediaChartMode'));
+  assert.ok(mediaHost.includes('NavigateToString(kChartHtml)'));
+  assert.ok(mediaHost.includes('native-market-chart-core.js'));
+  assert.ok(mediaHost.includes('native-market-chart.js'));
+  assert.ok(mediaHost.includes('日経平均 4時間足・予想変動幅'));
+  assert.ok(mediaHost.includes('data-sigma="1"'));
+  assert.ok(mediaHost.includes('data-sigma="2"'));
+  assert.ok(mediaHost.includes('20日実現ボラティリティ推計（オプションIVではない）'));
+  assert.ok(marketChart.includes('market-index'));
+  assert.ok(marketChart.includes('NikkeiVolatilityForecast.buildExpectedMove(allBars,30)'));
+  assert.ok(marketChart.includes('function makeCandles(hourly)'));
+  assert.ok(marketChart.includes('function calculateRsi(bars)'));
+  assert.ok(marketChart.includes('function drawCone(side)'));
+  assert.ok(marketChartCore.includes('function calculateRealizedVolatility'));
+  assert.ok(marketChartCore.includes('function buildExpectedMove'));
+  assert.ok(!mediaHost.includes('楽天日本株4.3倍ブル'));
+  assert.ok(!mediaHost.includes('NASDAQ:IXIC'));
+  assert.ok(!marketChart.includes('market-43bull'));
+  assert.ok(!marketChart.includes('market-expected-move'));
+  assert.ok(mediaHost.includes('if (chartMode_) NavigateChart()'));
+  assert.ok(mediaHost.includes('void SetChartMode(bool enabled) noexcept'));
+  assert.ok(composition.includes('void SetNativeMediaChartMode(bool enabled) noexcept'));
+  assert.ok(composition.includes('host->SetChartMode(enabled)'));
+  assert.ok(overlay.includes('SetNativeMediaChartMode(!IsNativeMediaChartMode())'));
+  assert.ok(overlay.includes('IsNativeMediaChartMode() ? L"株価" : L"動画"'));
 });
 
 
 test('custom market chart static JavaScript parses before WebView2 navigation', () => {
   assert.match(mediaHost, /native-market-chart\.js/);
   assert.doesNotThrow(() => new vm.Script(marketChart));
+  assert.doesNotThrow(() => new vm.Script(marketChartCore));
 });
