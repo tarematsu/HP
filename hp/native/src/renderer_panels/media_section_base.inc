@@ -14,7 +14,6 @@ constexpr UINT_PTR kNativeMediaPhaseTimer = 0x4D560001;
 constexpr UINT_PTR kNativeMediaNavigationRetryTimer = 0x4D560005;
 constexpr UINT_PTR kNativeMediaYoutubeWatchdogTimer = 0x4D560006;
 constexpr UINT_PTR kNativeMediaTverWatchdogTimer = 0x4D560007;
-constexpr UINT_PTR kNativeMediaExpectedMoveTimer = 0x4D560008;
 constexpr UINT kNativeMediaRecreateMessage = WM_USER + 0x4D;
 // The only X visit is the initial two-minute phase on each app launch.
 constexpr UINT kNativeMediaStartupXPhaseMs = 2U * 60U * 1000U;
