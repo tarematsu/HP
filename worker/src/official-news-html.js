@@ -70,6 +70,17 @@ function addJapaneseHourTimes(values, source, fallbackYear) {
     values.add(jstTimestamp(year, month, day, hour, Number(match[5] || 0)));
   }
 
+  const dottedFull = /(20\d{2})\.(\d{1,2})\.(\d{1,2})\s*[（(][^）)]*[）)]\s*(\d{1,2})\s*[:：]\s*(\d{2})/g;
+  while ((match = dottedFull.exec(source))) {
+    values.add(jstTimestamp(...match.slice(1, 6).map(Number)));
+  }
+
+  const dottedPartial = /(?<![\d.])(\d{1,2})\.(\d{1,2})\s*[（(][^）)]*[）)]\s*(\d{1,2})\s*[:：]\s*(\d{2})/g;
+  while ((match = dottedPartial.exec(source))) {
+    const [month, day, hour, minute] = match.slice(1, 5).map(Number);
+    values.add(jstTimestamp(fallbackYear, month, day, hour, minute));
+  }
+
   const partial = /(?<![年\d])(\d{1,2})月\s*(\d{1,2})日(?:\s*[（(][^）)]*[）)])?\s*(\d{1,2})時(?:\s*(\d{1,2})分)?(?:\s*頃)?/g;
   while ((match = partial.exec(source))) {
     const [month, day, hour] = match.slice(1, 4).map(Number);
