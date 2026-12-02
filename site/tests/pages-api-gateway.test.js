@@ -12,12 +12,12 @@ const NOW = 1_700_000_000_000;
 const ACTIVE_MINUTE_TASKS = ['derive', 'recovery', 'rebuild'];
 const CANONICAL_PATHS = [
   '/api/health',
-  '/api/market-43bull',
   '/api/sakurazaka46jp-status',
   '/api/nogizaka46smej-status',
   '/api/dashboard',
   '/api/dashboard-details',
   '/api/hinata',
+  '/api/market-43bull',
   '/api/history',
   '/api/history-current',
   '/api/track-history',
