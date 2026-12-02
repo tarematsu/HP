@@ -10,6 +10,12 @@ const host = read('renderer_panels/media_host.inc');
 const base = read('renderer_panels/media_section_base.inc');
 const schedule = read('power_saving_schedule.inc');
 const section = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const onTimerForScheduleTest = (() => {
+  const source = section(host, '  bool OnTimer(', '  void Paint(');
+  const start = source.indexOf('    if (timerId == kNativeMediaExpectedMoveTimer) {');
+  const end = source.indexOf('    if (chartMode_) {', start);
+  return start >= 0 && end >= 0 ? source.slice(0, start) + source.slice(end) : source;
+})();
 
 test('startup-only X runs two minutes, then YouTube 60 and TVer 58 even in power saving', () => {
   const dir = mkdtempSync(join(tmpdir(), 'native-media-power-'));
@@ -54,7 +60,7 @@ public:
   void SwitchToTver() { phase_ = Phase::Tver; ++switches; ArmPhaseTimer(); }
   void SwitchToYouTube() { phase_ = Phase::YouTube; ++switches; ArmPhaseTimer(); }
 ${section(host, '  void ApplyPowerSavingMode()', '  void SetMuted(')}
-${section(host, '  bool OnTimer(', '  void Paint(')}
+${onTimerForScheduleTest}
 ${section(host, '  void ArmPhaseTimer(', '  void SwitchToYouTube()')}
 };
 int main() {
