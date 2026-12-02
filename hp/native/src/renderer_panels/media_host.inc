@@ -140,6 +140,10 @@ class NativeMediaPanelHost final {
   void SetChartMode(bool enabled) noexcept {
     if (chartMode_ == enabled) return;
     chartMode_ = enabled;
+    if (expectedMoveState_) expectedMoveState_->enabled.store(enabled, std::memory_order_release);
+    if (!enabled && hostWindow_ && IsWindow(hostWindow_)) {
+      KillTimer(hostWindow_, kNativeMediaExpectedMoveTimer);
+    }
     if (!webview_) return;
     StopYoutubeMonitors();
     StopTverPlaybackMonitor();
@@ -170,6 +174,42 @@ class NativeMediaPanelHost final {
       audio->put_IsMuted(muted ? TRUE : FALSE);
     }
   }
+
+  void RequestExpectedMoveData() noexcept {
+    if (!chartMode_ || !hostWindow_ || !IsWindow(hostWindow_) || !expectedMoveState_) return;
+    auto state = expectedMoveState_;
+    state->enabled.store(true, std::memory_order_release);
+    bool expected = false;
+    if (!state->inFlight.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+    const auto alive = alive_;
+    const HWND target = hostWindow_;
+    try {
+      std::thread([state, alive, target] {
+        std::wstring payload;
+        std::wstring error;
+        if (!NativeFetchJpxExpectedMoveMessage(&payload, &error)) {
+          payload = L"{\"type\":\"jpx-options-error\",\"message\":" +
+              NativeJsonQuote(error.empty() ? L"JPX option data unavailable" : error) + L"}";
+        }
+        if (!alive->load(std::memory_order_acquire) ||
+            !state->enabled.load(std::memory_order_acquire)) {
+          state->inFlight.store(false, std::memory_order_release);
+          return;
+        }
+        {
+          std::lock_guard lock(state->mutex);
+          state->payload = std::move(payload);
+        }
+        if (!IsWindow(target) ||
+            SetTimer(target, kNativeMediaExpectedMoveTimer, USER_TIMER_MINIMUM, nullptr) == 0) {
+          state->inFlight.store(false, std::memory_order_release);
+        }
+      }).detach();
+    } catch (...) {
+      state->inFlight.store(false, std::memory_order_release);
+    }
+  }
+
 
   void Start() noexcept {
     if (!hostWindow_ || !IsWindow(hostWindow_)) return;
@@ -247,6 +287,19 @@ class NativeMediaPanelHost final {
   }
 
   bool OnTimer(UINT_PTR timerId) noexcept {
+    if (timerId == kNativeMediaExpectedMoveTimer) {
+      if (hostWindow_ && IsWindow(hostWindow_)) KillTimer(hostWindow_, kNativeMediaExpectedMoveTimer);
+      std::wstring payload;
+      if (expectedMoveState_) {
+        std::lock_guard lock(expectedMoveState_->mutex);
+        payload.swap(expectedMoveState_->payload);
+      }
+      if (chartMode_ && webview_ && !payload.empty()) {
+        webview_->PostWebMessageAsJson(payload.c_str());
+      }
+      if (expectedMoveState_) expectedMoveState_->inFlight.store(false, std::memory_order_release);
+      return true;
+    }
     if (chartMode_) {
       if (timerId == kNativeMediaNavigationRetryTimer) {
         StopNavigationRetry();
@@ -313,8 +366,10 @@ class NativeMediaPanelHost final {
     StopYoutubeMonitors();
     StopTverPlaybackMonitor();
     StopNavigationRetry();
+    if (expectedMoveState_) expectedMoveState_->enabled.store(false, std::memory_order_release);
     if (hostWindow_ && IsWindow(hostWindow_)) {
       KillTimer(hostWindow_, kNativeMediaPhaseTimer);
+      KillTimer(hostWindow_, kNativeMediaExpectedMoveTimer);
     }
     CloseController();
     environment_.Reset();
@@ -527,6 +582,7 @@ class NativeMediaPanelHost final {
                 StopNavigationRetry();
                 if (chartMode_) {
                   SetRecoveryState(RecoveryState::Healthy);
+                  RequestExpectedMoveData();
                   return S_OK;
                 }
                 ResetNavigationRetryBackoff();
@@ -1213,6 +1269,8 @@ canvas{width:100%;height:100%;display:block}
   HWND hostWindow_ = nullptr;
   fs::path userDataFolder_;
   std::shared_ptr<std::atomic<bool>> alive_;
+  std::shared_ptr<NativeExpectedMoveMessageState> expectedMoveState_ =
+      std::make_shared<NativeExpectedMoveMessageState>();
   ComPtr<ICoreWebView2Environment> environment_;
   ComPtr<ICoreWebView2Controller> controller_;
   RECT lastAppliedControllerBounds_{};
