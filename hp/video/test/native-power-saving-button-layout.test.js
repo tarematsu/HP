@@ -217,7 +217,7 @@ test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 
   assert.match(marketChart, /function prepare\(data\)/);
   assert.match(mediaHost, /楽天日本株4\.3倍ブル/);
   assert.match(mediaHost, /data-range="6mo"/);
-  assert.match(marketChart, /基準日=100/);
+  assert.match(mediaHost, /基準日=100/);
   assert.match(mediaHost, /Yahoo Finance 1時間足→4時間足/);
   assert.match(mediaHost, /RSI\(14\)/);
   assert.doesNotMatch(mediaHost, /NASDAQ:IXIC|tv-advanced-chart|TVC:NI225/);
