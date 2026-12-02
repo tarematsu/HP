@@ -61,6 +61,7 @@ class NativeMediaPanelHost final {
             phase_ = Phase::YouTube;
             startupXActive_ = false;
             CreateControllerForCurrentPhase();
+            if (!chartMode_) ArmPhaseTimer();
           });
     } catch (...) {
       Fail();
