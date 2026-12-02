@@ -40,7 +40,7 @@ public:
   HWND hostWindow_ = 1;
   Phase phase_ = Phase::YouTube;
   ULONGLONG phaseStartedAt_ = 0;
-  bool phaseStarted_ = false, startupXActive_ = true;
+  bool phaseStarted_ = false, startupXActive_ = true, chartMode_ = false;
   int navigations = 0, switches = 0;
   UINT_PTR ArmTimer(UINT_PTR id, UINT delay) { timers[id] = delay; return id; }
   void Fail() { assert(false); }
@@ -50,6 +50,7 @@ public:
   void ProbeYoutubeWatchdog() {}
   void ProbeTverWatchdog() {}
   void NavigateCurrentPhase() { ++navigations; }
+  void NavigateChart() {}
   void SwitchToTver() { phase_ = Phase::Tver; ++switches; ArmPhaseTimer(); }
   void SwitchToYouTube() { phase_ = Phase::YouTube; ++switches; ArmPhaseTimer(); }
 ${section(host, '  void ApplyPowerSavingMode()', '  void SetMuted(')}

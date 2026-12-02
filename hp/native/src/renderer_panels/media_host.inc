@@ -498,13 +498,31 @@ class NativeMediaPanelHost final {
     }
     static constexpr wchar_t kChartHtml[] = LR"HTML(<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body,#chart{width:100%;height:100%;margin:0;background:#080d16;overflow:hidden}</style></head>
-<body><div id="chart"><div class="tradingview-widget-container" style="height:100%;width:100%">
-<div class="tradingview-widget-container__widget" style="height:calc(100% - 32px);width:100%"></div>
-<div class="tradingview-widget-copyright" style="height:32px;display:flex;align-items:center;justify-content:center;color:#718096;font:11px Arial">TradingView · 日経平均 + Nasdaq総合 4時間足 / RSI</div>
-<script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
-{"autosize":true,"symbol":"TVC:NI225","interval":"240","timezone":"Asia/Tokyo","theme":"dark","style":"1","locale":"ja","allow_symbol_change":false,"calendar":false,"support_host":"https://www.tradingview.com","studies":["STD;RSI"],"compareSymbols":[{"symbol":"NASDAQ:IXIC","position":"SameScale"}],"backgroundColor":"rgba(8,13,22,1)","gridColor":"rgba(42,52,67,0.35)","hide_top_toolbar":false,"hide_legend":false,"save_image":false,"withdateranges":true,"details":false,"hotlist":false,"displayMode":"regular"}
-</script></div></div></body></html>)HTML";
+<style>
+html,body,#chart{width:100%;height:100%;margin:0;background:#080d16;overflow:hidden}
+#chart{display:flex;flex-direction:column}
+tv-advanced-chart{display:block;flex:1;min-height:0;width:100%}
+#chart-error{padding:12px;color:#fca5a5;font:14px sans-serif;text-align:center}
+</style>
+<script type="module" src="https://widgets.tradingview-widget.com/w/en/tv-advanced-chart.js"
+ onerror="document.getElementById('chart-error').hidden=false"></script>
+</head><body>
+<div id="chart">
+<tv-advanced-chart id="market-chart"
+ symbol="TVC:NI225"
+ interval="240"
+ timezone="Asia/Tokyo"
+ theme="dark"
+ locale="ja"
+ chart-type="candles"
+ compare-symbols='[{"symbol":"NASDAQ:IXIC","position":"SameScale"}]'
+ indicators='["STD;RSI"]'
+ allow-symbol-change="false">
+ <div>日経平均（TVC:NI225）4時間足チャートを読み込んでいます…</div>
+</tv-advanced-chart>
+<div id="chart-error" hidden>TradingViewチャートを読み込めません。ネットワーク接続を確認してください。</div>
+<div style="height:24px;display:flex;align-items:center;justify-content:center;color:#718096;font:11px Arial">TradingView · 日経平均 + Nasdaq総合 4時間足 / RSI</div>
+</div></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
   }
