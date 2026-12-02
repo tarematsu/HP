@@ -100,7 +100,7 @@ await rm(resolve(assetsDir, 'chunks'), { recursive: true, force: true });
 await mkdir(assetsDir, { recursive: true });
 
 const jsBuild = await build({
-  entryPoints: { 'dashboard.min': resolve(publicRoot, 'dashboard-metrics.js'), 'official-account-live.min': resolve(publicRoot, 'official-account-live.js') },
+  entryPoints: { 'dashboard.min': resolve(publicRoot, 'dashboard-metrics.js'), 'official-account-live.min': resolve(publicRoot, 'official-account-live.js'), 'native-market-chart.min': resolve(publicRoot, 'native-market-chart.js') },
   outdir: assetsDir,
   chunkNames: 'chunks/[name]-[hash]',
   bundle: true,
