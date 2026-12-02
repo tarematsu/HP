@@ -19,7 +19,6 @@ const CANONICAL_PATHS = [
   '/api/hinata',
   '/api/market-43bull',
   '/api/market-index',
-  '/api/market-expected-move',
   '/api/history',
   '/api/history-current',
   '/api/track-history',
