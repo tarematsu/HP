@@ -57,7 +57,6 @@ class NativeMediaPanelHost final {
             }
             environment_ = environment;
             phase_ = Phase::YouTube;
-            chartMode_ = true;
             startupXActive_ = false;
             CreateControllerForCurrentPhase();
           });
