@@ -39,7 +39,7 @@
   function buildExpectedMove(bars, horizonDays) {
     const horizon = Math.max(7, Math.min(90, Number(horizonDays) || 30));
     const reference = calculateRealizedVolatility(bars, 20);
-    const targets = [7, 14, 21, horizon].filter((days, index, values) => days <= horizon && values.indexOf(days) === index);
+    const targets = [7, 14, horizon].filter((days, index, values) => days <= horizon && values.indexOf(days) === index);
     const expiries = targets.map((days) => {
       const move = reference.spot * reference.annualizedVol * Math.sqrt(days / 365);
       return {
