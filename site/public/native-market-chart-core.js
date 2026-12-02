@@ -58,7 +58,7 @@
     };
   }
 
-  root.NikkeiOptionsExpectedMove = Object.freeze({
+  root.NikkeiVolatilityForecast = Object.freeze({
     dailyCloses,
     calculateRealizedVolatility,
     buildExpectedMove,
