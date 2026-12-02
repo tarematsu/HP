@@ -32,13 +32,13 @@ export function japaneseHourScheduleTimes(text, fallbackYear) {
     values.add(jstTimestamp(year, month, day, hour, minute));
   }
 
-  const dottedFull = /(20\\d{2})\\.(\\d{1,2})\\.(\\d{1,2})\\s*[（(][^）)]*[）)]\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})/g;
+  const dottedFull = /(20\d{2})\.(\d{1,2})\.(\d{1,2})\s*[（(][^）)]*[）)]\s*(\d{1,2})\s*[:：]\s*(\d{2})/g;
   while ((match = dottedFull.exec(source))) {
     const [year, month, day, hour, minute] = match.slice(1, 6).map(Number);
     values.add(jstTimestamp(year, month, day, hour, minute));
   }
 
-  const dottedPartial = /(?<![\\d.])(\\d{1,2})\\.(\\d{1,2})\\s*[（(][^）)]*[）)]\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})/g;
+  const dottedPartial = /(?<![\d.])(\d{1,2})\.(\d{1,2})\s*[（(][^）)]*[）)]\s*(\d{1,2})\s*[:：]\s*(\d{2})/g;
   while ((match = dottedPartial.exec(source))) {
     const [month, day, hour, minute] = match.slice(1, 5).map(Number);
     values.add(jstTimestamp(Number(fallbackYear), month, day, hour, minute));
