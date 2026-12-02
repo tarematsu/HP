@@ -522,7 +522,7 @@ tv-advanced-chart{display:block;flex:1;min-height:0;width:100%}
 </tv-advanced-chart>
 <div id="chart-error" hidden>TradingViewチャートを読み込めません。ネットワーク接続を確認してください。</div>
 <div style="height:24px;display:flex;align-items:center;justify-content:center;color:#718096;font:11px Arial">TradingView · 日経平均 + Nasdaq総合 4時間足 / RSI</div>
-</div></body></html>)HTML"
+</div></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
   }
