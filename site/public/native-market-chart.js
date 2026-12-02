@@ -4,7 +4,7 @@ var INDEX_API='https://skrzk.pages.dev/api/market-index';
 var canvas=document.getElementById('market'),ctx=canvas.getContext('2d');
 var message=document.getElementById('message'),status=document.getElementById('status');
 var detail=document.getElementById('detail');
-var currentRange='6mo',deviation=1,chartData=null,indexData=null,moveData=null;
+var currentRange='6mo',deviation=1,chartData=null,indexData=null,moveData=null,moveError=null;
 var rangeButtons=Array.from(document.querySelectorAll('[data-range]'));
 var sigmaButtons=Array.from(document.querySelectorAll('[data-sigma]'));
 function jstDate(time){return new Date(time*1000+9*3600000).toISOString().slice(0,10);}
@@ -136,6 +136,9 @@ function showDetail(point){
 }
 function render(){
  if(!indexData)return;
+ if(moveError){
+  chartData=null;message.style.display='flex';message.textContent='JPXオプション情報を取得できません。\\n'+moveError;status.textContent='オプションIVデータなし（推計値での代用はしていません）';return;
+ }
  if(!moveData){
   chartData=null;message.style.display='flex';message.textContent='JPXオプション情報を取得しています…';status.textContent='オプション市場データを端末内で計算しています…';return;
  }
@@ -155,7 +158,7 @@ function onNativeMessage(event){
  if(data.type==='jpx-options-csv'){
   try{
    moveData=window.NikkeiOptionsExpectedMove.buildExpectedMove(data.csv,data.sourceDate,30);
-   render();
+   moveError=null;render();
   }catch(error){
    moveData=null;chartData=null;message.style.display='flex';
    message.textContent='JPXオプション情報を解析できません。\n'+String(error.message||error);
