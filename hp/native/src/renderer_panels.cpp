@@ -102,7 +102,6 @@ MainSections SplitWeatherRadarMatchedMainSections(
 
 namespace {
 bool gNativeMediaMuted = false;
-bool gNativeMediaChartMode = true;
 
 constexpr wchar_t kNativeMediaRootWindowClass[] = L"HomePanelNativeWindow";
 constexpr wchar_t kNativeMediaOfflineOverlayClass[] =
