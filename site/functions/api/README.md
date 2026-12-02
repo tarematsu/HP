@@ -18,6 +18,7 @@ Use `GET /api` for the machine-readable endpoint catalog. The public API surface
 - `GET /api/host-history`
 - `GET /api/first-week-comparison`
 - `GET /api/spotify-playcounts`
+- `GET /api/market-43bull`
 - `GET /api/amazon-music`
 
 `/api/health` is the single aggregate health endpoint. It combines collector, minute pipeline, runtime scheduler, official-news, and Sakurazaka raw-materializer health into one response and one HTTP status. `/api/sakurazaka46jp-status` and `/api/nogizaka46smej-status` are focused latest per-minute official-account collection status endpoints and bypass the shared edge cache.

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -37,6 +38,10 @@ const composition = readFileSync(
 );
 const mediaHost = readFileSync(
   new URL('../../native/src/renderer_panels/media_host.inc', import.meta.url),
+  'utf8',
+);
+const marketChart = readFileSync(
+  new URL('../../../site/public/native-market-chart.js', import.meta.url),
   'utf8',
 );
 const layout = readFileSync(
@@ -202,21 +207,30 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 });
 
 
-test('Nikkei chart uses the TradingView Advanced Chart Web Component with fixed market settings', () => {
+test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 4-hour candles', () => {
   assert.match(mediaHost, /chartMode_ = gNativeMediaChartMode/);
   assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
-  assert.match(mediaHost, /tv-advanced-chart\.js/);
-  assert.match(mediaHost, /<tv-advanced-chart id="market-chart"/);
-  assert.match(mediaHost, /symbol="TVC:NI225"/);
-  assert.match(mediaHost, /interval="240"/);
-  assert.match(mediaHost, /timezone="Asia\/Tokyo"/);
-  assert.match(mediaHost, /chart-type="candles"/);
-  assert.match(mediaHost, /compare-symbols=.*NASDAQ:IXIC/s);
-  assert.match(mediaHost, /indicators=.*STD;RSI/s);
+  assert.match(marketChart, /https:\/\/skrzk\.pages\.dev\/api\/market-43bull/);
+  assert.match(mediaHost, /native-market-chart\.js/);
+  assert.match(marketChart, /function makeCandles\(hourly\)/);
+  assert.match(marketChart, /function calculateRsi\(bars\)/);
+  assert.match(marketChart, /function prepare\(data\)/);
+  assert.match(mediaHost, /楽天日本株4\.3倍ブル/);
+  assert.match(mediaHost, /data-range="6mo"/);
+  assert.match(mediaHost, /基準日=100/);
+  assert.match(mediaHost, /Yahoo Finance（非公式）1時間足→4時間足/);
+  assert.match(mediaHost, /RSI\(14\)/);
+  assert.doesNotMatch(mediaHost, /NASDAQ:IXIC|tv-advanced-chart|TVC:NI225/);
   assert.match(mediaHost, /if \(chartMode_\) NavigateChart\(\)/);
   assert.match(mediaHost, /void SetChartMode\(bool enabled\) noexcept/);
   assert.match(composition, /void SetNativeMediaChartMode\(bool enabled\) noexcept/);
   assert.match(composition, /host->SetChartMode\(enabled\)/);
   assert.match(overlay, /SetNativeMediaChartMode\(!IsNativeMediaChartMode\(\)\)/);
   assert.match(overlay, /IsNativeMediaChartMode\(\) \? L"株価" : L"動画"/);
+});
+
+
+test('custom market chart static JavaScript parses before WebView2 navigation', () => {
+  assert.match(mediaHost, /native-market-chart\.js/);
+  assert.doesNotThrow(() => new vm.Script(marketChart));
 });

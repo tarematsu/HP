@@ -499,30 +499,27 @@ class NativeMediaPanelHost final {
     static constexpr wchar_t kChartHtml[] = LR"HTML(<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-html,body,#chart{width:100%;height:100%;margin:0;background:#080d16;overflow:hidden}
-#chart{display:flex;flex-direction:column}
-tv-advanced-chart{display:block;flex:1;min-height:0;width:100%}
-#chart-error{padding:12px;color:#fca5a5;font:14px sans-serif;text-align:center}
-</style>
-<script type="module" src="https://widgets.tradingview-widget.com/w/en/tv-advanced-chart.js"
- onerror="document.getElementById('chart-error').hidden=false"></script>
-</head><body>
+*{box-sizing:border-box}html,body,#chart{width:100%;height:100%;margin:0;background:#080d16;color:#e5edf7;overflow:hidden;font-family:Arial,"Yu Gothic UI",sans-serif}
+#chart{display:flex;flex-direction:column;padding:8px 10px 5px;gap:5px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:27px;flex-wrap:wrap}
+#title{font-size:13px;font-weight:700;white-space:nowrap}
+#ranges{display:flex;gap:4px}
+button{background:#182538;color:#b9c7d9;border:1px solid #31445e;border-radius:4px;padding:4px 8px;font-size:11px}
+button.active{background:#245b78;color:#fff;border-color:#4b9cc0}
+#status{font-size:11px;color:#9eafc4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#plot{flex:1;min-height:0;position:relative}
+canvas{width:100%;height:100%;display:block}
+#message{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#c4cfdd;font-size:13px;padding:16px;pointer-events:none}
+footer{font-size:10px;line-height:1.35;color:#8293aa;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+</style></head><body>
 <div id="chart">
-<tv-advanced-chart id="market-chart"
- symbol="TVC:NI225"
- interval="240"
- timezone="Asia/Tokyo"
- theme="dark"
- locale="ja"
- chart-type="candles"
- compare-symbols='[{"symbol":"NASDAQ:IXIC","position":"SameScale"}]'
- indicators='["STD;RSI"]'
- allow-symbol-change="false">
- <div>日経平均（TVC:NI225）4時間足チャートを読み込んでいます…</div>
-</tv-advanced-chart>
-<div id="chart-error" hidden>TradingViewチャートを読み込めません。ネットワーク接続を確認してください。</div>
-<div style="height:24px;display:flex;align-items:center;justify-content:center;color:#718096;font:11px Arial">TradingView · 日経平均 + Nasdaq総合 4時間足 / RSI</div>
-</div></body></html>)HTML";
+<header><div id="title">日経平均 4時間足 × 楽天日本株4.3倍ブル</div>
+<div id="ranges"><button data-range="1mo">1か月</button><button data-range="3mo">3か月</button><button data-range="6mo" class="active">6か月</button></div></header>
+<div id="status">データを取得しています…</div>
+<div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div>
+<footer><span>基準日=100　ローソク足:日経平均／黄線:4.3ブル／紫線:RSI(14)</span><span>楽天証券公式NAV（日足）／Yahoo Finance（非公式）1時間足→4時間足</span></footer>
+</div>
+<script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.1"></script></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
   }
