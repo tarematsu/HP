@@ -20,6 +20,7 @@ function jpxRow(product, contract, strike, spot, callIv, putIv) {
 function csv(date = '2026-12-01') {
   return [
     jpxRow('NK225MWE', '20261204', 60000, 60600, 0.28, 0.32),
+    jpxRow('NK225E', '20261204', 60625, 60600, 0.24, 0.28),
     jpxRow('NK225E', '202612', 60625, 60600, 0.27, 0.31),
     jpxRow('TOPIXE', '202612', 60625, 60600, 0.4, 0.4),
   ].join('\n');
@@ -27,11 +28,12 @@ function csv(date = '2026-12-01') {
 
 test('JPX parser keeps Nikkei 225 monthly and dated mini expirations only', () => {
   const rows = parseJpxOptionsCsv(csv(), '2026-12-01');
-  assert.equal(rows.length, 2);
+  assert.equal(rows.length, 3);
   assert.deepEqual(rows.map((row) => row.expiry), ['2026-12-04', '2026-12-11']);
   assert.equal(rows[0].spot, 60600);
   assert.equal(rows[0].iv, 0.3);
-  assert.equal(rows[1].iv, 0.29);
+  assert.equal(rows[1].iv, 0.26);
+  assert.equal(rows[2].iv, 0.29);
 });
 
 test('expected-move points use ATM IV, actual expiry dates and square-root-of-time scaling', () => {
@@ -40,7 +42,7 @@ test('expected-move points use ATM IV, actual expiry dates and square-root-of-ti
   assert.equal(result.spot, 60600);
   assert.equal(result.expiries.length, 2);
   assert.equal(result.expiries[0].days, 3);
-  assert.equal(result.expiries[0].iv, 0.3);
+  assert.equal(result.expiries[0].iv, 0.26);
   assert.ok(result.expiries[0].upper > result.spot);
   assert.ok(result.expiries[0].lower < result.spot);
   assert.ok(result.expiries[1].upper > result.expiries[0].upper);
