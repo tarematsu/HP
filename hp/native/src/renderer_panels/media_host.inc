@@ -118,10 +118,16 @@ class NativeMediaPanelHost final {
   }
 
   bool OnTimer(UINT_PTR timerId) noexcept {
-    if (chartMode_) return timerId == kNativeMediaPhaseTimer ||
-        timerId == kNativeMediaNavigationRetryTimer ||
-        timerId == kNativeMediaYoutubeWatchdogTimer ||
-        timerId == kNativeMediaTverWatchdogTimer;
+    if (chartMode_) {
+      if (timerId == kNativeMediaNavigationRetryTimer) {
+        StopNavigationRetry();
+        NavigateChart();
+      }
+      return timerId == kNativeMediaPhaseTimer ||
+          timerId == kNativeMediaNavigationRetryTimer ||
+          timerId == kNativeMediaYoutubeWatchdogTimer ||
+          timerId == kNativeMediaTverWatchdogTimer;
+    }
     if (timerId == kNativeMediaPhaseTimer) {
       const UINT duration = startupXActive_ ? kNativeMediaStartupXPhaseMs : kNativeMediaPhaseMs;
       if (phaseStarted_ && GetTickCount64() - phaseStartedAt_ < duration) {
