@@ -132,7 +132,7 @@ async function load(range){
  try{
   var responses=await Promise.all([
    fetch(INDEX_API+'?range='+encodeURIComponent(range)),
-   fetch(MOVE_API+'?horizon=90')
+   fetch(MOVE_API+'?horizon=30')
   ]);
   if(!responses[0].ok)throw new Error('日経平均API HTTP '+responses[0].status);
   if(!responses[1].ok)throw new Error('オプションIV API HTTP '+responses[1].status);
