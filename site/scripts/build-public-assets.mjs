@@ -100,7 +100,7 @@ await rm(resolve(assetsDir, 'chunks'), { recursive: true, force: true });
 await mkdir(assetsDir, { recursive: true });
 
 const jsBuild = await build({
-  entryPoints: { 'dashboard.min': resolve(publicRoot, 'dashboard-metrics.js'), 'official-account-live.min': resolve(publicRoot, 'official-account-live.js'), 'native-market-chart.min': resolve(publicRoot, 'native-market-chart.js') },
+  entryPoints: { 'dashboard.min': resolve(publicRoot, 'dashboard-metrics.js'), 'official-account-live.min': resolve(publicRoot, 'official-account-live.js') },
   outdir: assetsDir,
   chunkNames: 'chunks/[name]-[hash]',
   bundle: true,
@@ -120,7 +120,7 @@ const jsBuild = await build({
 const bundledSources = new Set(Object.keys(jsBuild.metafile.inputs).map(path => resolve(path)));
 const orphanModules = (await readdir(publicRoot, { recursive: true }))
   .filter(path => path.endsWith('.js') && !path.startsWith('assets/'))
-  .filter(path => !bundledSources.has(resolve(publicRoot, path)));
+  .filter(path => !bundledSources.has(resolve(publicRoot, path)) && path !== 'native-market-chart.js'); // Standalone runtime loaded by the native WebView2 host.
 if (orphanModules.length) throw new Error(`Unreferenced browser modules: ${orphanModules.join(', ')}`);
 
 const cssBuilds = await Promise.all(Object.entries(cssGroups).map(async ([name, files]) => [name, await buildCssBundle(name, files)]));
