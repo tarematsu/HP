@@ -11,7 +11,9 @@ export function parseYahooHourlyBars(payload) {
   const bars = [];
   for (let index = 0; index < timestamps.length; index += 1) {
     const time = Number(timestamps[index]);
-    const values = [quote.open?.[index], quote.high?.[index], quote.low?.[index], quote.close?.[index]].map(Number);
+    const rawValues = [quote.open?.[index], quote.high?.[index], quote.low?.[index], quote.close?.[index]];
+    if (rawValues.some((value) => value == null)) continue;
+    const values = rawValues.map(Number);
     if (values.some((value) => !Number.isFinite(value)) || !Number.isFinite(time) || values[3] <= 0) continue;
     bars.push({ time, open: values[0], high: values[1], low: values[2], close: values[3] });
   }
