@@ -137,7 +137,7 @@ function showDetail(point){
 function render(){
  if(!indexData)return;
  if(moveError){
-  chartData=null;message.style.display='flex';message.textContent='JPXオプション情報を取得できません。\\n'+moveError;status.textContent='オプションIVデータなし（推計値での代用はしていません）';return;
+  chartData=null;message.style.display='flex';message.textContent='JPXオプション情報を取得できません。\n'+moveError;status.textContent='オプションIVデータなし（推計値での代用はしていません）';return;
  }
  if(!moveData){
   chartData=null;message.style.display='flex';message.textContent='JPXオプション情報を取得しています…';status.textContent='オプション市場データを端末内で計算しています…';return;
@@ -160,14 +160,10 @@ function onNativeMessage(event){
    moveData=window.NikkeiOptionsExpectedMove.buildExpectedMove(data.csv,data.sourceDate,30);
    moveError=null;render();
   }catch(error){
-   moveData=null;chartData=null;message.style.display='flex';
-   message.textContent='JPXオプション情報を解析できません。\n'+String(error.message||error);
-   status.textContent='JPX日次データの解析エラー';
+   moveData=null;chartData=null;moveError=String(error.message||error);render();
   }
  }else if(data.type==='jpx-options-error'){
-  moveData=null;chartData=null;message.style.display='flex';
-  message.textContent='JPXオプション情報を取得できません。\n'+String(data.message||'通信エラー');
-  status.textContent='オプションIVデータなし（推計値での代用はしていません）';
+  moveData=null;chartData=null;moveError=String(data.message||'通信エラー');render();
  }
 }
 if(window.chrome&&window.chrome.webview)window.chrome.webview.addEventListener('message',onNativeMessage);
