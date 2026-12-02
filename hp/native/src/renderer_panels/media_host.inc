@@ -1,130 +1,4 @@
 // Native WebView2 media host lifecycle, navigation and playback watchdogs.
-// JPX option-price files are fetched and processed on this device. The CSV is
-// passed only to this WebView instance; no option-chain data is relayed by Pages.
-struct NativeExpectedMoveMessageState {
-  std::mutex mutex;
-  std::wstring payload;
-  std::atomic<bool> inFlight{false};
-  std::atomic<bool> enabled{false};
-};
-
-std::wstring NativeJsonQuote(std::wstring_view value) {
-  std::wstring result;
-  result.reserve(value.size() + 2);
-  result.push_back(L'"');
-  constexpr wchar_t kHex[] = L"0123456789abcdef";
-  for (const wchar_t ch : value) {
-    switch (ch) {
-      case L'"': result.append(L"\\\""); break;
-      case L'\\': result.append(L"\\\\"); break;
-      case L'\b': result.append(L"\\b"); break;
-      case L'\f': result.append(L"\\f"); break;
-      case L'\n': result.append(L"\\n"); break;
-      case L'\r': result.append(L"\\r"); break;
-      case L'\t': result.append(L"\\t"); break;
-      default:
-        if (ch < 0x20) {
-          result.append(L"\\u00");
-          result.push_back(kHex[(ch >> 4) & 0x0f]);
-          result.push_back(kHex[ch & 0x0f]);
-        } else {
-          result.push_back(ch);
-        }
-        break;
-    }
-  }
-  result.push_back(L'"');
-  return result;
-}
-
-bool NativeJpxDateAtOffset(unsigned daysBack, SYSTEMTIME* output) noexcept {
-  if (!output) return false;
-  SYSTEMTIME utc{};
-  GetSystemTime(&utc);
-  FILETIME fileTime{};
-  if (!SystemTimeToFileTime(&utc, &fileTime)) return false;
-  ULARGE_INTEGER ticks{};
-  ticks.LowPart = fileTime.dwLowDateTime;
-  ticks.HighPart = fileTime.dwHighDateTime;
-  constexpr uint64_t kTicksPerHour = 36'000'000'000ULL;
-  constexpr uint64_t kTicksPerDay = 24ULL * kTicksPerHour;
-  constexpr uint64_t kJstOffset = 9ULL * kTicksPerHour;
-  if (ticks.QuadPart > std::numeric_limits<uint64_t>::max() - kJstOffset) return false;
-  ticks.QuadPart += kJstOffset;
-  const uint64_t back = static_cast<uint64_t>(daysBack) * kTicksPerDay;
-  if (ticks.QuadPart < back) return false;
-  ticks.QuadPart -= back;
-  fileTime.dwLowDateTime = ticks.LowPart;
-  fileTime.dwHighDateTime = ticks.HighPart;
-  return FileTimeToSystemTime(&fileTime, output) != FALSE;
-}
-
-std::wstring NativeJpxDateKey(const SYSTEMTIME& date) {
-  const auto twoDigits = [](WORD value) {
-    return value < 10 ? L"0" + std::to_wstring(value) : std::to_wstring(value);
-  };
-  return std::to_wstring(date.wYear) + twoDigits(date.wMonth) + twoDigits(date.wDay);
-}
-
-std::wstring NativeJpxDateLabel(const SYSTEMTIME& date) {
-  const auto twoDigits = [](WORD value) {
-    return value < 10 ? L"0" + std::to_wstring(value) : std::to_wstring(value);
-  };
-  return std::to_wstring(date.wYear) + L"-" + twoDigits(date.wMonth) + L"-" + twoDigits(date.wDay);
-}
-
-bool NativeFetchJpxExpectedMoveMessage(std::wstring* payload, std::wstring* failure) {
-  if (!payload) return false;
-  payload->clear();
-  std::wstring lastError = L"JPX option file not found";
-  for (unsigned offset = 0; offset <= 10; ++offset) {
-    SYSTEMTIME date{};
-    if (!NativeJpxDateAtOffset(offset, &date)) continue;
-    if (date.wDayOfWeek == 0 || date.wDayOfWeek == 6) continue;
-    const std::wstring dateKey = NativeJpxDateKey(date);
-    const std::wstring url =
-        L"https://www.jpx.co.jp/automation/markets/derivatives/option-price/files/ose" +
-        dateKey + L"tp.csv";
-    std::vector<uint8_t> bytes;
-    std::wstring downloadError;
-    if (!hp::WinHttpDownload(
-            url, 8U * 1024U * 1024U, &bytes, nullptr, &downloadError,
-            L"HomePanel/1.0",
-            L"Referer: https://www.jpx.co.jp/markets/derivatives/option-price/\r\n"
-            L"Accept: text/csv,text/plain,*/*\r\n")) {
-      lastError = std::move(downloadError);
-      continue;
-    }
-    if (bytes.empty() || bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
-      lastError = L"JPX option CSV size invalid";
-      continue;
-    }
-    const int sourceLength = static_cast<int>(bytes.size());
-    const int wideLength = MultiByteToWideChar(
-        932, 0, reinterpret_cast<const char*>(bytes.data()), sourceLength,
-        nullptr, 0);
-    if (wideLength <= 0) {
-      lastError = L"JPX Shift-JIS decode failed";
-      continue;
-    }
-    std::wstring csv(static_cast<size_t>(wideLength), L'\0');
-    if (MultiByteToWideChar(
-            932, 0, reinterpret_cast<const char*>(bytes.data()), sourceLength,
-            csv.data(), wideLength) != wideLength ||
-        (csv.find(L"NK225E") == std::wstring::npos &&
-         csv.find(L"NK225MWE") == std::wstring::npos)) {
-      lastError = L"JPX CSV contains no Nikkei 225 option rows";
-      continue;
-    }
-    *payload = L"{\"type\":\"jpx-options-csv\",\"sourceDate\":" +
-        NativeJsonQuote(NativeJpxDateLabel(date)) + L",\"csv\":" +
-        NativeJsonQuote(csv) + L"}";
-    return true;
-  }
-  if (failure) *failure = std::move(lastError);
-  return false;
-}
-
 class NativeMediaPanelHost final {
  public:
   explicit NativeMediaPanelHost(const fs::path& dataDir)
@@ -140,10 +14,6 @@ class NativeMediaPanelHost final {
   void SetChartMode(bool enabled) noexcept {
     if (chartMode_ == enabled) return;
     chartMode_ = enabled;
-    if (expectedMoveState_) expectedMoveState_->enabled.store(enabled, std::memory_order_release);
-    if (!enabled && hostWindow_ && IsWindow(hostWindow_)) {
-      KillTimer(hostWindow_, kNativeMediaExpectedMoveTimer);
-    }
     if (!webview_) return;
     StopYoutubeMonitors();
     StopTverPlaybackMonitor();
@@ -174,42 +44,6 @@ class NativeMediaPanelHost final {
       audio->put_IsMuted(muted ? TRUE : FALSE);
     }
   }
-
-  void RequestExpectedMoveData() noexcept {
-    if (!chartMode_ || !hostWindow_ || !IsWindow(hostWindow_) || !expectedMoveState_) return;
-    auto state = expectedMoveState_;
-    state->enabled.store(true, std::memory_order_release);
-    bool expected = false;
-    if (!state->inFlight.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
-    const auto alive = alive_;
-    const HWND target = hostWindow_;
-    try {
-      std::thread([state, alive, target] {
-        std::wstring payload;
-        std::wstring error;
-        if (!NativeFetchJpxExpectedMoveMessage(&payload, &error)) {
-          payload = L"{\"type\":\"jpx-options-error\",\"message\":" +
-              NativeJsonQuote(error.empty() ? L"JPX option data unavailable" : error) + L"}";
-        }
-        if (!alive->load(std::memory_order_acquire) ||
-            !state->enabled.load(std::memory_order_acquire)) {
-          state->inFlight.store(false, std::memory_order_release);
-          return;
-        }
-        {
-          std::lock_guard lock(state->mutex);
-          state->payload = std::move(payload);
-        }
-        if (!IsWindow(target) ||
-            SetTimer(target, kNativeMediaExpectedMoveTimer, USER_TIMER_MINIMUM, nullptr) == 0) {
-          state->inFlight.store(false, std::memory_order_release);
-        }
-      }).detach();
-    } catch (...) {
-      state->inFlight.store(false, std::memory_order_release);
-    }
-  }
-
 
   void Start() noexcept {
     if (!hostWindow_ || !IsWindow(hostWindow_)) return;
@@ -287,19 +121,6 @@ class NativeMediaPanelHost final {
   }
 
   bool OnTimer(UINT_PTR timerId) noexcept {
-    if (timerId == kNativeMediaExpectedMoveTimer) {
-      if (hostWindow_ && IsWindow(hostWindow_)) KillTimer(hostWindow_, kNativeMediaExpectedMoveTimer);
-      std::wstring payload;
-      if (expectedMoveState_) {
-        std::lock_guard lock(expectedMoveState_->mutex);
-        payload.swap(expectedMoveState_->payload);
-      }
-      if (chartMode_ && webview_ && !payload.empty()) {
-        webview_->PostWebMessageAsJson(payload.c_str());
-      }
-      if (expectedMoveState_) expectedMoveState_->inFlight.store(false, std::memory_order_release);
-      return true;
-    }
     if (chartMode_) {
       if (timerId == kNativeMediaNavigationRetryTimer) {
         StopNavigationRetry();
@@ -366,10 +187,8 @@ class NativeMediaPanelHost final {
     StopYoutubeMonitors();
     StopTverPlaybackMonitor();
     StopNavigationRetry();
-    if (expectedMoveState_) expectedMoveState_->enabled.store(false, std::memory_order_release);
     if (hostWindow_ && IsWindow(hostWindow_)) {
       KillTimer(hostWindow_, kNativeMediaPhaseTimer);
-      KillTimer(hostWindow_, kNativeMediaExpectedMoveTimer);
     }
     CloseController();
     environment_.Reset();
@@ -582,7 +401,6 @@ class NativeMediaPanelHost final {
                 StopNavigationRetry();
                 if (chartMode_) {
                   SetRecoveryState(RecoveryState::Healthy);
-                  RequestExpectedMoveData();
                   return S_OK;
                 }
                 ResetNavigationRetryBackoff();
@@ -1269,8 +1087,6 @@ canvas{width:100%;height:100%;display:block}
   HWND hostWindow_ = nullptr;
   fs::path userDataFolder_;
   std::shared_ptr<std::atomic<bool>> alive_;
-  std::shared_ptr<NativeExpectedMoveMessageState> expectedMoveState_ =
-      std::make_shared<NativeExpectedMoveMessageState>();
   ComPtr<ICoreWebView2Environment> environment_;
   ComPtr<ICoreWebView2Controller> controller_;
   RECT lastAppliedControllerBounds_{};
