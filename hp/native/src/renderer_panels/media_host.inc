@@ -3,9 +3,31 @@ class NativeMediaPanelHost final {
  public:
   explicit NativeMediaPanelHost(const fs::path& dataDir)
       : userDataFolder_(dataDir / L"webview2-youtube-mv"),
-        alive_(std::make_shared<std::atomic<bool>>(true)) {}
+        alive_(std::make_shared<std::atomic<bool>>(true)) {
+    chartMode_ = gNativeMediaChartMode;
+  }
 
   void Attach(HWND hwnd) noexcept { hostWindow_ = hwnd; }
+
+  bool IsChartMode() const noexcept { return chartMode_; }
+
+  void SetChartMode(bool enabled) noexcept {
+    if (chartMode_ == enabled) return;
+    chartMode_ = enabled;
+    if (!webview_) return;
+    StopYoutubeMonitors();
+    StopTverPlaybackMonitor();
+    StopNavigationRetry();
+    startupXActive_ = false;
+    if (hostWindow_ && IsWindow(hostWindow_)) KillTimer(hostWindow_, kNativeMediaPhaseTimer);
+    if (chartMode_) {
+      NavigateChart();
+    } else {
+      phase_ = Phase::YouTube;
+      NavigateCurrentPhase();
+      ArmPhaseTimer();
+    }
+  }
 
   void ApplyPowerSavingMode() noexcept {
     if (!phaseStarted_) return;
@@ -38,8 +60,9 @@ class NativeMediaPanelHost final {
             environment_ = environment;
             phase_ = Phase::YouTube;
             startupXActive_ = !IsErrorDialogRestartLaunch();
+            if (!chartMode_) startupXActive_ = false;
             CreateControllerForCurrentPhase();
-            ArmPhaseTimer();
+            if (!chartMode_) ArmPhaseTimer();
           });
     } catch (...) {
       Fail();
@@ -98,6 +121,16 @@ class NativeMediaPanelHost final {
   }
 
   bool OnTimer(UINT_PTR timerId) noexcept {
+    if (chartMode_) {
+      if (timerId == kNativeMediaNavigationRetryTimer) {
+        StopNavigationRetry();
+        NavigateChart();
+      }
+      return timerId == kNativeMediaPhaseTimer ||
+          timerId == kNativeMediaNavigationRetryTimer ||
+          timerId == kNativeMediaYoutubeWatchdogTimer ||
+          timerId == kNativeMediaTverWatchdogTimer;
+    }
     if (timerId == kNativeMediaPhaseTimer) {
       const UINT duration = startupXActive_ ? kNativeMediaStartupXPhaseMs : kNativeMediaPhaseMs;
       if (phaseStarted_ && GetTickCount64() - phaseStartedAt_ < duration) {
@@ -354,6 +387,10 @@ class NativeMediaPanelHost final {
                 if (!alive->load(std::memory_order_acquire) || !args) return S_OK;
                 BOOL succeeded = FALSE;
                 if (FAILED(args->get_IsSuccess(&succeeded)) || !succeeded) {
+                  if (chartMode_) {
+                    ScheduleNavigationRetry();
+                    return S_OK;
+                  }
                   SetRecoveryState(RecoveryState::Suspect);
                   StopYoutubeMonitors();
                   StopTverPlaybackMonitor();
@@ -362,6 +399,10 @@ class NativeMediaPanelHost final {
                 }
                 failed_ = false;
                 StopNavigationRetry();
+                if (chartMode_) {
+                  SetRecoveryState(RecoveryState::Healthy);
+                  return S_OK;
+                }
                 ResetNavigationRetryBackoff();
                 SetRecoveryState(RecoveryState::Healthy);
                 if (phase_ == Phase::YouTube) {
@@ -400,7 +441,8 @@ class NativeMediaPanelHost final {
                 webview_.Get() != startupView.Get()) {
               return;
             }
-            NavigateCurrentPhase();
+            if (chartMode_) NavigateChart();
+            else NavigateCurrentPhase();
           });
     } catch (...) {
       Fail();
@@ -408,7 +450,7 @@ class NativeMediaPanelHost final {
   }
 
   void ArmPhaseTimer(bool reset = true) noexcept {
-    if (!hostWindow_ || !IsWindow(hostWindow_)) return;
+    if (chartMode_ || !hostWindow_ || !IsWindow(hostWindow_)) return;
     const ULONGLONG now = GetTickCount64();
     if (reset) {
       phaseStartedAt_ = now;
@@ -448,7 +490,30 @@ class NativeMediaPanelHost final {
     ArmPhaseTimer();
   }
 
+  void NavigateChart() noexcept {
+    if (!webview_) {
+      CreateControllerForCurrentPhase();
+      ScheduleNavigationRetry();
+      return;
+    }
+    static constexpr wchar_t kChartHtml[] = LR"HTML(<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body,#chart{width:100%;height:100%;margin:0;background:#080d16;overflow:hidden}</style></head>
+<body><div id="chart"><div class="tradingview-widget-container" style="height:100%;width:100%">
+<div class="tradingview-widget-container__widget" style="height:calc(100% - 32px);width:100%"></div>
+<div class="tradingview-widget-copyright" style="height:32px;display:flex;align-items:center;justify-content:center;color:#718096;font:11px Arial">TradingView · 日経平均 + Nasdaq総合 4時間足 / RSI</div>
+<script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
+{"autosize":true,"symbol":"TVC:NI225","interval":"240","timezone":"Asia/Tokyo","theme":"dark","style":"1","locale":"ja","allow_symbol_change":false,"calendar":false,"support_host":"https://www.tradingview.com","studies":["STD;RSI"],"compareSymbols":[{"symbol":"NASDAQ:IXIC","position":"SameScale"}],"backgroundColor":"rgba(8,13,22,1)","gridColor":"rgba(42,52,67,0.35)","hide_top_toolbar":false,"hide_legend":false,"save_image":false,"withdateranges":true,"details":false,"hotlist":false,"displayMode":"regular"}
+</script></div></div></body></html>)HTML";
+    StopNavigationRetry();
+    if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
+  }
+
   void NavigateCurrentPhase() noexcept {
+    if (chartMode_) {
+      NavigateChart();
+      return;
+    }
     if (!webview_) {
       CreateControllerForCurrentPhase();
       ScheduleNavigationRetry();
@@ -1018,6 +1083,7 @@ class NativeMediaPanelHost final {
   ULONGLONG phaseStartedAt_ = 0;
   bool phaseStarted_ = false;
   bool startupXActive_ = true;
+  bool chartMode_ = true;
   RecoveryState recoveryState_ = RecoveryState::Healthy;
   uint64_t controllerGeneration_ = 0;
   uint64_t youtubeWatchdogRequestGeneration_ = 0;

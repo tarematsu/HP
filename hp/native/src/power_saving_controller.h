@@ -85,6 +85,7 @@ class PowerSavingController {
   RECT LocalPowerButtonRect() const;
   RECT LocalStationheadButtonRect() const;
   RECT LocalMuteButtonRect() const;
+  RECT LocalChartButtonRect() const;
 
   HWND parent_ = nullptr;
   HWND overlay_ = nullptr;

@@ -1,7 +1,7 @@
 // Power-saving overlay HWND, geometry and painting.
 namespace {
 constexpr wchar_t kOverlayWindowClass[] = L"HomePanelPowerSavingOverlay";
-constexpr size_t kControlButtonCount = 4;
+constexpr size_t kControlButtonCount = 5;
 constexpr COLORREF kControlOverlayBackground = RGB(20, 26, 36);
 
 HBRUSH ControlOverlayBackgroundBrush() noexcept {
@@ -68,6 +68,7 @@ LRESULT CALLBACK PowerSavingController::OverlayWndProc(
       const RECT powerButton = controller->LocalPowerButtonRect();
       const RECT stationheadButton = controller->LocalStationheadButtonRect();
       const RECT muteButton = controller->LocalMuteButtonRect();
+      const RECT chartButton = controller->LocalChartButtonRect();
       if (PtInRect(&updateButton, point)) {
         if (controller->parent_ && IsWindow(controller->parent_)) {
           PostMessageW(
@@ -84,6 +85,9 @@ LRESULT CALLBACK PowerSavingController::OverlayWndProc(
         }
       } else if (PtInRect(&muteButton, point)) {
         controller->CycleAudioMode();
+      } else if (PtInRect(&chartButton, point)) {
+        SetNativeMediaChartMode(!IsNativeMediaChartMode());
+        InvalidateRect(window, nullptr, FALSE);
       }
       return 0;
     }
@@ -265,6 +269,14 @@ RECT PowerSavingController::LocalStationheadButtonRect() const {
   return ControlButtonRect(row, 3);
 }
 
+RECT PowerSavingController::LocalChartButtonRect() const {
+  if (!overlay_) return RECT{0, 0, 1, 1};
+  RECT row{};
+  if (powerSaving_ && !mvStartupInputPass_) row = ParentControlStackRect();
+  else GetClientRect(overlay_, &row);
+  return ControlButtonRect(row, 4);
+}
+
 RECT PowerSavingController::LocalMuteButtonRect() const {
   if (!overlay_) return RECT{0, 0, 1, 1};
   RECT row{};
@@ -297,6 +309,7 @@ void PowerSavingController::PaintOverlay(HWND window) {
   const RECT powerButton = LocalPowerButtonRect();
   const RECT stationheadButton = LocalStationheadButtonRect();
   const RECT muteButton = LocalMuteButtonRect();
+  const RECT chartButton = LocalChartButtonRect();
   auto drawButton = [&](const RECT& button, bool active,
                         COLORREF activeSurface, COLORREF activeBorder,
                         const wchar_t* text) {
@@ -393,6 +406,10 @@ void PowerSavingController::PaintOverlay(HWND window) {
   drawButton(
       muteButton, mediaMuted_, RGB(88, 43, 47), RGB(190, 92, 102),
       audioModeLabel);
+
+  drawButton(
+      chartButton, IsNativeMediaChartMode(), RGB(30, 92, 55),
+      RGB(74, 180, 105), IsNativeMediaChartMode() ? L"株価" : L"動画");
 
   if (paintDc != dc) {
     BitBlt(dc, 0, 0, width, height, paintDc, 0, 0, SRCCOPY);

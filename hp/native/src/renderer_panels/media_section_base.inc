@@ -3,6 +3,7 @@
 
 namespace {
 bool gNativeMediaPowerSaving = false;
+bool gNativeMediaChartMode = true;
 constexpr wchar_t kNativeMvPanelHostClass[] = L"HomePanelNativeMvPanel";
 constexpr wchar_t kNativeMediaYoutubeContentUrl[] =
     L"https://homepanel-cloud.tarematsu.workers.dev/v1/native/youtube-start";
