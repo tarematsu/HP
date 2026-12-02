@@ -68,7 +68,7 @@ function draw(){
  var left=52,right=12,top=10,mainBottom=h*.70,rsiTop=h*.78,rsiBottom=h-24,plotW=w-left-right;
  var start=bars[0].time,end=Math.max(points[points.length-1].time,bars[bars.length-1].time+4*3600);
  end=Math.max(end,bars[bars.length-1].time+14*86400);
- var anchorTime=bars[bars.length-1].time+4*3600;
+ var anchorTime=dateTime(chartData.move.sourceDate)+16*3600;
  function x(t){return left+(t-start)/Math.max(1,end-start)*plotW;}
  var min=Infinity,max=-Infinity;
  bars.forEach(function(b){min=Math.min(min,b.low);max=Math.max(max,b.high);});
