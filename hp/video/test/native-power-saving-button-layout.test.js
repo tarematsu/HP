@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -220,4 +221,13 @@ test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 
   assert.match(composition, /host->SetChartMode\(enabled\)/);
   assert.match(overlay, /SetNativeMediaChartMode\(!IsNativeMediaChartMode\(\)\)/);
   assert.match(overlay, /IsNativeMediaChartMode\(\) \? L"株価" : L"動画"/);
+});
+
+
+test('custom market chart inline JavaScript parses before WebView2 navigation', () => {
+  const html = mediaHost.match(/kChartHtml\[\] = LR"HTML\(([\s\S]*?)\)HTML";/);
+  assert.ok(html, 'chart HTML raw string must exist');
+  const script = html[1].match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(script, 'chart JavaScript must exist');
+  assert.doesNotThrow(() => new vm.Script(script[1]));
 });
