@@ -60,7 +60,7 @@ export function parseJpxOptionsCsv(csv, sourceDate) {
       expiry,
       strike,
       spot,
-      iv: validIvs.reduce((sum, value) => sum + value, 0) / validIvs.length,
+      iv: Number((validIvs.reduce((sum, value) => sum + value, 0) / validIvs.length).toFixed(4)),
     });
   }
   if (!rows.length) throw new Error('JPX Nikkei option rows unavailable');
