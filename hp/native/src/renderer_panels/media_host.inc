@@ -15,16 +15,16 @@ std::wstring NativeJsonQuote(std::wstring_view value) {
   constexpr wchar_t kHex[] = L"0123456789abcdef";
   for (const wchar_t ch : value) {
     switch (ch) {
-      case L'"': result.append(L"\\\\\\""); break;
-      case L'\\\\': result.append(L"\\\\\\\\"); break;
-      case L'\\b': result.append(L"\\\\b"); break;
-      case L'\\f': result.append(L"\\\\f"); break;
-      case L'\\n': result.append(L"\\\\n"); break;
-      case L'\\r': result.append(L"\\\\r"); break;
-      case L'\\t': result.append(L"\\\\t"); break;
+      case L'"': result.append(L"\\\""); break;
+      case L'\\': result.append(L"\\\\"); break;
+      case L'\b': result.append(L"\\b"); break;
+      case L'\f': result.append(L"\\f"); break;
+      case L'\n': result.append(L"\\n"); break;
+      case L'\r': result.append(L"\\r"); break;
+      case L'\t': result.append(L"\\t"); break;
       default:
         if (ch < 0x20) {
-          result.append(L"\\\\u00");
+          result.append(L"\\u00");
           result.push_back(kHex[(ch >> 4) & 0x0f]);
           result.push_back(kHex[ch & 0x0f]);
         } else {
@@ -90,8 +90,8 @@ bool NativeFetchJpxExpectedMoveMessage(std::wstring* payload, std::wstring* fail
     if (!hp::WinHttpDownload(
             url, 8U * 1024U * 1024U, &bytes, nullptr, &downloadError,
             L"HomePanel/1.0",
-            L"Referer: https://www.jpx.co.jp/markets/derivatives/option-price/\\r\\n"
-            L"Accept: text/csv,text/plain,*/*\\r\\n")) {
+            L"Referer: https://www.jpx.co.jp/markets/derivatives/option-price/\r\n"
+            L"Accept: text/csv,text/plain,*/*\r\n")) {
       lastError = std::move(downloadError);
       continue;
     }
@@ -107,7 +107,7 @@ bool NativeFetchJpxExpectedMoveMessage(std::wstring* payload, std::wstring* fail
       lastError = L"JPX Shift-JIS decode failed";
       continue;
     }
-    std::wstring csv(static_cast<size_t>(wideLength), L'\\0');
+    std::wstring csv(static_cast<size_t>(wideLength), L'\0');
     if (MultiByteToWideChar(
             932, 0, reinterpret_cast<const char*>(bytes.data()), sourceLength,
             csv.data(), wideLength) != wideLength ||
@@ -116,8 +116,8 @@ bool NativeFetchJpxExpectedMoveMessage(std::wstring* payload, std::wstring* fail
       lastError = L"JPX CSV contains no Nikkei 225 option rows";
       continue;
     }
-    *payload = L"{\\\"type\\\":\\\"jpx-options-csv\\\",\\\"sourceDate\\\":" +
-        NativeJsonQuote(NativeJpxDateLabel(date)) + L",\\\"csv\\\":" +
+    *payload = L"{\"type\":\"jpx-options-csv\",\"sourceDate\":" +
+        NativeJsonQuote(NativeJpxDateLabel(date)) + L",\"csv\":" +
         NativeJsonQuote(csv) + L"}";
     return true;
   }
