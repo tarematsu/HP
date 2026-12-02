@@ -22,7 +22,7 @@ function csv(date = '2026-12-01') {
     jpxRow('NK225MWE', '20261204', 60000, 60600, 0.28, 0.32),
     jpxRow('NK225E', '202612', 60625, 60600, 0.27, 0.31),
     jpxRow('TOPIXE', '202612', 60625, 60600, 0.4, 0.4),
-  ].join('\\n');
+  ].join('\n');
 }
 
 test('JPX parser keeps Nikkei 225 monthly and dated mini expirations only', () => {
