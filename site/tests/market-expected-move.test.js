@@ -9,7 +9,7 @@ const core = readFileSync(
 );
 const context = {};
 vm.runInNewContext(core, context);
-const expectedMove = context.NikkeiOptionsExpectedMove;
+const expectedMove = context.NikkeiVolatilityForecast;
 
 function sampleBars(count = 26) {
   const bars = [];
