@@ -83,6 +83,7 @@
       expiries.push({
         expiry,
         days,
+        iv: Number(iv.toFixed(4)),
         upper: Number((spot + move).toFixed(2)),
         lower: Number((spot - move).toFixed(2)),
       });
