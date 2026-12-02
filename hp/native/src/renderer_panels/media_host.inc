@@ -3,7 +3,9 @@ class NativeMediaPanelHost final {
  public:
   explicit NativeMediaPanelHost(const fs::path& dataDir)
       : userDataFolder_(dataDir / L"webview2-youtube-mv"),
-        alive_(std::make_shared<std::atomic<bool>>(true)) {}
+        alive_(std::make_shared<std::atomic<bool>>(true)) {
+    chartMode_ = gNativeMediaChartMode;
+  }
 
   void Attach(HWND hwnd) noexcept { hostWindow_ = hwnd; }
 
