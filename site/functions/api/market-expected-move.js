@@ -82,10 +82,19 @@ export function buildExpectedMove(rows, sourceDate, options = {}) {
   }
   const expiries = [];
   for (const [expiry, contracts] of byExpiry) {
-    const nearestStrike = Math.min(...contracts.map((row) => Math.abs(row.strike - spot)));
-    const atmRows = contracts.filter((row) => Math.abs(row.strike - spot) <= nearestStrike + 0.001);
-    // Match TradingView's duplicate-expiration handling: retain the lowest ATM IV.
-    const iv = Math.min(...atmRows.map((row) => row.iv));
+    const rowsBySeries = new Map();
+    for (const row of contracts) {
+      if (!rowsBySeries.has(row.product)) rowsBySeries.set(row.product, []);
+      rowsBySeries.get(row.product).push(row);
+    }
+    const seriesAtmIvs = [];
+    for (const seriesRows of rowsBySeries.values()) {
+      const nearestStrike = Math.min(...seriesRows.map((row) => Math.abs(row.strike - spot)));
+      const atmRows = seriesRows.filter((row) => Math.abs(row.strike - spot) <= nearestStrike + 0.001);
+      seriesAtmIvs.push(Math.min(...atmRows.map((row) => row.iv)));
+    }
+    // Match TradingView's duplicate-expiration handling: retain the lowest ATM IV across series.
+    const iv = Math.min(...seriesAtmIvs);
     const days = Math.round((Date.parse(expiry + 'T00:00:00Z') - Date.parse(sourceDate + 'T00:00:00Z')) / 86400000);
     const move = spot * iv * Math.sqrt(days / 365);
     expiries.push({
