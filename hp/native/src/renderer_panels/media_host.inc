@@ -517,9 +517,9 @@ canvas{width:100%;height:100%;display:block}
 <div id="ranges"><button data-range="1mo">1か月</button><button data-range="3mo">3か月</button><button data-range="6mo" class="active">6か月</button></div><div id="sigma"><button data-sigma="1" class="active">1σ</button><button data-sigma="2">2σ</button></div></header>
 <div id="status">データを取得しています…</div>
 <div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div><div id="detail"></div>
-<footer><span>青:予想上限／赤:予想下限　1σ≈68%・2σ≈95%（統計的目安）</span><span>IV:JPX日次オプションデータ／指数:Yahoo Finance（非公式）</span></footer>
+<footer><span>青:予想上限／赤:予想下限　1σ≈68%・2σ≈95%（統計的目安）</span><span>IV:JPX日次データ（端末内計算）／指数:Yahoo Finance（非公式）</span></footer>
 </div>
-<script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.6"></script></body></html>)HTML";
+<script src="https://skrzk.pages.dev/native-market-chart-core.js?v=20261203.1"></script><script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.7"></script></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
   }
