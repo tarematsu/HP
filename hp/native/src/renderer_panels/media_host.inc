@@ -501,9 +501,9 @@ class NativeMediaPanelHost final {
 <style>html,body,#chart{width:100%;height:100%;margin:0;background:#080d16;overflow:hidden}</style></head>
 <body><div id="chart"><div class="tradingview-widget-container" style="height:100%;width:100%">
 <div class="tradingview-widget-container__widget" style="height:calc(100% - 32px);width:100%"></div>
-<div class="tradingview-widget-copyright" style="height:32px;display:flex;align-items:center;justify-content:center;color:#718096;font:11px Arial">TradingView · 日経平均 4時間足 / RSI</div>
+<div class="tradingview-widget-copyright" style="height:32px;display:flex;align-items:center;justify-content:center;color:#718096;font:11px Arial">TradingView · 日経平均 + Nasdaq総合 4時間足 / RSI</div>
 <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
-{"autosize":true,"symbol":"TVC:NI225","interval":"240","timezone":"Asia/Tokyo","theme":"dark","style":"1","locale":"ja","allow_symbol_change":false,"calendar":false,"support_host":"https://www.tradingview.com","studies":["STD;RSI"],"backgroundColor":"rgba(8,13,22,1)","gridColor":"rgba(42,52,67,0.35)","hide_top_toolbar":false,"hide_legend":false,"save_image":false,"withdateranges":true,"details":false,"hotlist":false,"displayMode":"regular"}
+{"autosize":true,"symbol":"TVC:NI225","interval":"240","timezone":"Asia/Tokyo","theme":"dark","style":"1","locale":"ja","allow_symbol_change":false,"calendar":false,"support_host":"https://www.tradingview.com","studies":["STD;RSI"],"compareSymbols":[{"symbol":"NASDAQ:IXIC","position":"SameScale"}],"backgroundColor":"rgba(8,13,22,1)","gridColor":"rgba(42,52,67,0.35)","hide_top_toolbar":false,"hide_legend":false,"save_image":false,"withdateranges":true,"details":false,"hotlist":false,"displayMode":"regular"}
 </script></div></div></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
