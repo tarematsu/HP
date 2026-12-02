@@ -519,7 +519,7 @@ canvas{width:100%;height:100%;display:block}
 <div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div><div id="detail"></div>
 <footer><span>青:予想上限／赤:予想下限　1σ≈68%・2σ≈95%（統計的目安）</span><span>IV:JPX日次オプションデータ／指数:Yahoo Finance（非公式）</span></footer>
 </div>
-<script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.4"></script></body></html>)HTML";
+<script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.5"></script></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
   }
