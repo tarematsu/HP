@@ -135,7 +135,7 @@ function render(){
   message.style.display='none';draw();
   if(chartData.expiries.length)showDetail(chartData.expiries[chartData.expiries.length-1]);
  }catch(error){
-  chartData=null;message.style.display='flex';message.textContent='予想変動幅を表示できません。\\n'+String(error.message||error);status.textContent='データ取得エラー（推計値での代用はしていません）';
+  chartData=null;message.style.display='flex';message.textContent='予想変動幅を表示できません。\n'+String(error.message||error);status.textContent='データ取得エラー（推計値での代用はしていません）';
  }
 }
 function onNativeMessage(event){
@@ -147,12 +147,12 @@ function onNativeMessage(event){
    render();
   }catch(error){
    moveData=null;chartData=null;message.style.display='flex';
-   message.textContent='JPXオプション情報を解析できません。\\n'+String(error.message||error);
+   message.textContent='JPXオプション情報を解析できません。\n'+String(error.message||error);
    status.textContent='JPX日次データの解析エラー';
   }
  }else if(data.type==='jpx-options-error'){
   moveData=null;chartData=null;message.style.display='flex';
-  message.textContent='JPXオプション情報を取得できません。\\n'+String(data.message||'通信エラー');
+  message.textContent='JPXオプション情報を取得できません。\n'+String(data.message||'通信エラー');
   status.textContent='オプションIVデータなし（推計値での代用はしていません）';
  }
 }
@@ -168,28 +168,7 @@ async function load(range){
   indexData=result;
   render();
  }catch(error){
-  indexData=null;chartData=null;message.style.display='flex';message.textContent='日経平均データを取得できません。\\n'+String(error.message||error);status.textContent='日経平均データ取得エラー';
- }
-}
-rangeButtons.forEach(function(b){b.classList.toggle('active',b.dataset.range===range);});
- message.style.display='flex';message.textContent='日経平均とオプションIVを取得しています…';status.textContent='市場データを取得しています…';detail.style.display='none';
- try{
-  var responses=await Promise.all([
-   fetch(INDEX_API+'?range='+encodeURIComponent(range)),
-   fetch(MOVE_API+'?horizon=30')
-  ]);
-  if(!responses[0].ok)throw new Error('日経平均API HTTP '+responses[0].status);
-  if(!responses[1].ok)throw new Error('オプションIV API HTTP '+responses[1].status);
-  var results=await Promise.all([responses[0].json(),responses[1].json()]);
-  if(!results[0].ok)throw new Error(results[0].error||'日経平均データ取得に失敗');
-  if(!results[1].ok)throw new Error(results[1].error||'オプションIV取得に失敗');
-  var bars=makeCandles(results[0].indexHourly||[]);
-  if(bars.length<20)throw new Error('日経平均の4時間足データが不足しています');
-  chartData={bars:bars,rsi:calculateRsi(bars),move:results[1],expiries:results[1].expiries.map(function(p){return Object.assign({},p,{time:dateTime(p.expiry)});})};
-  message.style.display='none';draw();
-  if(chartData.expiries.length)showDetail(chartData.expiries[chartData.expiries.length-1]);
- }catch(error){
-  chartData=null;message.style.display='flex';message.textContent='予想変動幅を表示できません。\\n'+String(error.message||error);status.textContent='データ取得エラー（推計値での代用はしていません）';
+  indexData=null;chartData=null;message.style.display='flex';message.textContent='日経平均データを取得できません。\n'+String(error.message||error);status.textContent='日経平均データ取得エラー';
  }
 }
 rangeButtons.forEach(function(b){b.addEventListener('click',function(){if(currentRange!==b.dataset.range)load(b.dataset.range);});});
