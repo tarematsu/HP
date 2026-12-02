@@ -30,7 +30,8 @@
       const columns = line.split(',');
       if (columns.length < 17) continue;
       const product = String(columns[0] || '').trim();
-      if (product !== 'NK225E' && product !== 'NK225MWE') continue;
+      const optionType = String(columns[1] || '').trim();
+      if ((product !== 'NK225E' && product !== 'NK225MWE') || optionType !== 'OOP') continue;
       const expiry = expiryFromContract(String(columns[2] || '').trim());
       const strike = numeric(columns[3]);
       const callIv = numeric(columns[9]);
