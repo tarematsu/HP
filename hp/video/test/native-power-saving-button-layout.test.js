@@ -208,6 +208,9 @@ test('Nikkei chart is the default media view and toggles back to the existing vi
   assert.match(mediaHost, /\"symbol\":\"TVC:NI225\"/);
   assert.match(mediaHost, /\"interval\":\"240\"/);
   assert.match(mediaHost, /\"studies\":\[\"STD;RSI\"\]/);
+  assert.match(mediaHost, /compareSymbols/);
+  assert.match(mediaHost, /NASDAQ:IXIC/);
+  assert.match(mediaHost, /日経平均 \+ Nasdaq総合 4時間足 \/ RSI/);
   assert.match(mediaHost, /if \(chartMode_\) NavigateChart\(\)/);
   assert.match(mediaHost, /void SetChartMode\(bool enabled\) noexcept/);
   assert.match(composition, /void SetNativeMediaChartMode\(bool enabled\) noexcept/);
