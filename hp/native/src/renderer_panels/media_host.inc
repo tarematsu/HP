@@ -59,7 +59,8 @@ class NativeMediaPanelHost final {
             }
             environment_ = environment;
             phase_ = Phase::YouTube;
-            startupXActive_ = false;
+            startupXActive_ = !IsErrorDialogRestartLaunch();
+            if (!chartMode_) startupXActive_ = false;
             CreateControllerForCurrentPhase();
             if (!chartMode_) ArmPhaseTimer();
           });
