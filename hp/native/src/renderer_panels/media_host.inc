@@ -519,7 +519,7 @@ canvas{width:100%;height:100%;display:block}
 <div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div><div id="detail"></div>
 <footer><span>青:予想上限／赤:予想下限　1σ≈68%・2σ≈95%（統計的目安）</span><span>20日実現ボラティリティ推計（オプションIVではない）／Yahoo Finance（非公式）1時間足→4時間足</span></footer>
 </div>
-<script src="https://skrzk.pages.dev/native-market-chart-core.js?v=20261203.6"></script><script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.14"></script></body></html>)HTML";
+<script src="https://skrzk.pages.dev/native-market-chart-core.js?v=20261203.7"></script><script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.14"></script></body></html>)HTML";
     StopNavigationRetry();
     if (FAILED(webview_->NavigateToString(kChartHtml))) ScheduleNavigationRetry();
   }
