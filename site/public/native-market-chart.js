@@ -1,11 +1,10 @@
 (function(){
 'use strict';
 var INDEX_API='https://skrzk.pages.dev/api/market-index';
-var MOVE_API='https://skrzk.pages.dev/api/market-expected-move';
 var canvas=document.getElementById('market'),ctx=canvas.getContext('2d');
 var message=document.getElementById('message'),status=document.getElementById('status');
 var detail=document.getElementById('detail');
-var currentRange='6mo',deviation=1,chartData=null;
+var currentRange='6mo',deviation=1,chartData=null,indexData=null,moveData=null;
 var rangeButtons=Array.from(document.querySelectorAll('[data-range]'));
 var sigmaButtons=Array.from(document.querySelectorAll('[data-sigma]'));
 function jstDate(time){return new Date(time*1000+9*3600000).toISOString().slice(0,10);}
@@ -124,8 +123,55 @@ function showDetail(point){
  detail.textContent=point.expiry+'（残 '+point.days+'日）  予想幅 '+formatPrice(bounds.lower)+' ～ '+formatPrice(bounds.upper)+'（±'+formatPct((bounds.upper/move-1)*100)+'）';
  detail.style.display='block';
 }
+function render(){
+ if(!indexData)return;
+ if(!moveData){
+  chartData=null;message.style.display='flex';message.textContent='JPXオプション情報を取得しています…';status.textContent='オプション市場データを端末内で計算しています…';return;
+ }
+ try{
+  var bars=makeCandles(indexData.indexHourly||[]);
+  if(bars.length<20)throw new Error('日経平均の4時間足データが不足しています');
+  chartData={bars:bars,rsi:calculateRsi(bars),move:moveData,expiries:moveData.expiries.map(function(p){return Object.assign({},p,{time:dateTime(p.expiry)});})};
+  message.style.display='none';draw();
+  if(chartData.expiries.length)showDetail(chartData.expiries[chartData.expiries.length-1]);
+ }catch(error){
+  chartData=null;message.style.display='flex';message.textContent='予想変動幅を表示できません。\\n'+String(error.message||error);status.textContent='データ取得エラー（推計値での代用はしていません）';
+ }
+}
+function onNativeMessage(event){
+ var data=event&&event.data;
+ if(!data||typeof data!=='object')return;
+ if(data.type==='jpx-options-csv'){
+  try{
+   moveData=window.NikkeiOptionsExpectedMove.buildExpectedMove(data.csv,data.sourceDate,30);
+   render();
+  }catch(error){
+   moveData=null;chartData=null;message.style.display='flex';
+   message.textContent='JPXオプション情報を解析できません。\\n'+String(error.message||error);
+   status.textContent='JPX日次データの解析エラー';
+  }
+ }else if(data.type==='jpx-options-error'){
+  moveData=null;chartData=null;message.style.display='flex';
+  message.textContent='JPXオプション情報を取得できません。\\n'+String(data.message||'通信エラー');
+  status.textContent='オプションIVデータなし（推計値での代用はしていません）';
+ }
+}
+if(window.chrome&&window.chrome.webview)window.chrome.webview.addEventListener('message',onNativeMessage);
 async function load(range){
  currentRange=range;rangeButtons.forEach(function(b){b.classList.toggle('active',b.dataset.range===range);});
+ message.style.display='flex';message.textContent='日経平均とJPXオプション情報を取得しています…';status.textContent='日経平均データを取得しています…';detail.style.display='none';
+ try{
+  var response=await fetch(INDEX_API+'?range='+encodeURIComponent(range));
+  if(!response.ok)throw new Error('日経平均API HTTP '+response.status);
+  var result=await response.json();
+  if(!result.ok)throw new Error(result.error||'日経平均データ取得に失敗');
+  indexData=result;
+  render();
+ }catch(error){
+  indexData=null;chartData=null;message.style.display='flex';message.textContent='日経平均データを取得できません。\\n'+String(error.message||error);status.textContent='日経平均データ取得エラー';
+ }
+}
+rangeButtons.forEach(function(b){b.classList.toggle('active',b.dataset.range===range);});
  message.style.display='flex';message.textContent='日経平均とオプションIVを取得しています…';status.textContent='市場データを取得しています…';detail.style.display='none';
  try{
   var responses=await Promise.all([
