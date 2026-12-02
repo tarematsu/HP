@@ -516,7 +516,7 @@ tv-advanced-chart{display:block;flex:1;min-height:0;width:100%}
  locale="ja"
  chart-type="candles"
  compare-symbols='[{"symbol":"NASDAQ:IXIC","position":"SameScale"}]'
- studies='["STD;RSI"]'
+ indicators='["STD;RSI"]'
  allow-symbol-change="false">
  <div>日経平均（TVC:NI225）4時間足チャートを読み込んでいます…</div>
 </tv-advanced-chart>
