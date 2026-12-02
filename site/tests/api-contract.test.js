@@ -22,9 +22,11 @@ function unique(values, label) {
 test('API contract contains unique canonical paths only', () => {
   const canonical = canonicalApiPaths();
   unique(canonical, 'canonical API paths');
-  assert.equal(canonical.length, 27);
+  assert.equal(canonical.length, 29);
   assert.ok(canonical.includes('/api/dashboard-details'));
   assert.ok(canonical.includes('/api/market-43bull'));
+  assert.ok(canonical.includes('/api/market-index'));
+  assert.ok(canonical.includes('/api/market-expected-move'));
   assert.ok(canonical.includes('/api/hinata'));
   assert.ok(canonical.includes('/api/history-current'));
   assert.ok(canonical.includes('/api/sakurazaka46jp-status'));
