@@ -140,7 +140,7 @@ function render(){
  try{
   var allBars=makeCandles(indexData.indexHourly||[]);
   if(allBars.length<22)throw new Error('日経平均の4時間足データが不足しています');
-  var moveData=window.NikkeiOptionsExpectedMove.buildExpectedMove(allBars,30);
+  var moveData=window.NikkeiVolatilityForecast.buildExpectedMove(allBars,30);
   var lastTime=allBars[allBars.length-1].time;
   var cutoff=lastTime-rangeDays[currentRange]*86400;
   var bars=allBars.filter(function(bar){return bar.time>=cutoff;});
