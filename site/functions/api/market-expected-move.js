@@ -1,5 +1,4 @@
 const JPX_OPTIONS_URL = 'https://www.jpx.co.jp/automation/markets/derivatives/option-price/files/ose{date}tp.csv';
-const RANGE_DAYS = Object.freeze({ '1mo': 30, '3mo': 90, '6mo': 180 });
 
 function jstDate(date = new Date()) {
   return new Date(date.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -69,7 +68,7 @@ export function parseJpxOptionsCsv(csv, sourceDate) {
 }
 
 export function buildExpectedMove(rows, sourceDate, options = {}) {
-  const horizonDays = Math.max(7, Math.min(365, Number(options.horizonDays) || 90));
+  const horizonDays = Math.max(7, Math.min(365, Number(options.horizonDays) || 30));
   const spotValues = rows.map((row) => row.spot).filter((value) => Number.isFinite(value) && value > 0);
   if (!spotValues.length) throw new Error('Nikkei spot reference unavailable');
   const spot = spotValues[0];
@@ -174,7 +173,7 @@ export async function onRequest(context) {
   if (context.request.method !== 'GET') return jsonResponse({ ok: false, error: 'method-not-allowed' }, 405);
   try {
     const url = new URL(context.request.url);
-    const horizonDays = Math.min(365, Math.max(7, Number(url.searchParams.get('horizon') || 90)));
+    const horizonDays = Math.min(365, Math.max(7, Number(url.searchParams.get('horizon') || 30)));
     return jsonResponse(await loadExpectedMove({ horizonDays }));
   } catch (error) {
     console.error(JSON.stringify({
