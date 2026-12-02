@@ -204,12 +204,12 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 
 test('Nikkei chart uses the TradingView Advanced Chart Web Component with fixed market settings', () => {
   assert.match(mediaHost, /chartMode_ = gNativeMediaChartMode/);
-  assert.match(mediaHost, /NavigateToString\\(kChartHtml\\)/);
+  assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
   assert.match(mediaHost, /tv-advanced-chart\.js/);
   assert.match(mediaHost, /<tv-advanced-chart id="market-chart"/);
   assert.match(mediaHost, /symbol="TVC:NI225"/);
   assert.match(mediaHost, /interval="240"/);
-  assert.match(mediaHost, /timezone="Asia\\/Tokyo"/);
+  assert.match(mediaHost, /timezone="Asia\/Tokyo"/);
   assert.match(mediaHost, /chart-type="candles"/);
   assert.match(mediaHost, /compare-symbols=.*NASDAQ:IXIC/s);
   assert.match(mediaHost, /studies=.*STD;RSI/s);
@@ -218,5 +218,5 @@ test('Nikkei chart uses the TradingView Advanced Chart Web Component with fixed 
   assert.match(composition, /void SetNativeMediaChartMode\(bool enabled\) noexcept/);
   assert.match(composition, /host->SetChartMode\(enabled\)/);
   assert.match(overlay, /SetNativeMediaChartMode\(!IsNativeMediaChartMode\(\)\)/);
-  assert.match(overlay, /IsNativeMediaChartMode\(\) \? L\\"株価\\" : L\\"動画\\"/);
+  assert.match(overlay, /IsNativeMediaChartMode\(\) \? L"株価" : L"動画"/);
 });;
