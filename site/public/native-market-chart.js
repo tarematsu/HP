@@ -110,7 +110,7 @@ function draw(){
 }
 function showDetail(point){
  var bounds=selectedBounds(point),move=chartData.move.spot;
- detail.textContent=point.expiry+'（残 '+point.days+'日）  IV '+(point.iv*100).toFixed(1)+'%  予想幅 '+formatPrice(bounds.lower)+' ～ '+formatPrice(bounds.upper)+'（±'+formatPct((bounds.upper/move-1)*100)+'）';
+ detail.textContent=point.expiry+'（残 '+point.days+'日）  予想幅 '+formatPrice(bounds.lower)+' ～ '+formatPrice(bounds.upper)+'（±'+formatPct((bounds.upper/move-1)*100)+'）';
  detail.style.display='block';
 }
 async function load(range){
