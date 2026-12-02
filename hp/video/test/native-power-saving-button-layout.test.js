@@ -40,6 +40,10 @@ const mediaHost = readFileSync(
   new URL('../../native/src/renderer_panels/media_host.inc', import.meta.url),
   'utf8',
 );
+const marketChart = readFileSync(
+  new URL('../../../site/public/native-market-chart.js', import.meta.url),
+  'utf8',
+);
 const layout = readFileSync(
   new URL('../../native/src/renderer_panels/layout_overrides.inc', import.meta.url),
   'utf8',
@@ -207,13 +211,15 @@ test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 
   assert.match(mediaHost, /chartMode_ = gNativeMediaChartMode/);
   assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
   assert.match(mediaHost, /https:\/\/skrzk\.pages\.dev\/api\/market-43bull/);
-  assert.match(mediaHost, /function makeCandles\(hourly\)/);
-  assert.match(mediaHost, /function calculateRsi\(bars\)/);
-  assert.match(mediaHost, /function prepare\(data\)/);
+  assert.match(mediaHost, /native-market-chart\.js/);
+  assert.match(marketChart, /function makeCandles\(hourly\)/);
+  assert.match(marketChart, /function calculateRsi\(bars\)/);
+  assert.match(marketChart, /function prepare\(data\)/);
   assert.match(mediaHost, /楽天日本株4\.3倍ブル/);
   assert.match(mediaHost, /data-range="6mo"/);
-  assert.match(mediaHost, /基準日=100/);
-  assert.match(mediaHost, /Yahoo Finance 1時間足→4時間足・RSI\(14\)/);
+  assert.match(marketChart, /基準日=100/);
+  assert.match(mediaHost, /Yahoo Finance 1時間足→4時間足/);
+  assert.match(mediaHost, /RSI\(14\)/);
   assert.doesNotMatch(mediaHost, /NASDAQ:IXIC|tv-advanced-chart|TVC:NI225/);
   assert.match(mediaHost, /if \(chartMode_\) NavigateChart\(\)/);
   assert.match(mediaHost, /void SetChartMode\(bool enabled\) noexcept/);
@@ -224,10 +230,7 @@ test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 
 });
 
 
-test('custom market chart inline JavaScript parses before WebView2 navigation', () => {
-  const html = mediaHost.match(/kChartHtml\[\] = LR"HTML\(([\s\S]*?)\)HTML";/);
-  assert.ok(html, 'chart HTML raw string must exist');
-  const script = html[1].match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(script, 'chart JavaScript must exist');
-  assert.doesNotThrow(() => new vm.Script(script[1]));
+test('custom market chart static JavaScript parses before WebView2 navigation', () => {
+  assert.match(mediaHost, /native-market-chart\.js/);
+  assert.doesNotThrow(() => new vm.Script(marketChart));
 });
