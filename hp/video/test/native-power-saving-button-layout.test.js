@@ -203,7 +203,7 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 
 
 test('Nikkei chart is the default media view and toggles back to the existing video cycle', () => {
-  assert.match(mediaHost, /chartMode_ = true/);
+  assert.match(mediaHost, /chartMode_ = gNativeMediaChartMode/);
   assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
   assert.match(mediaHost, /\"symbol\":\"TVC:NI225\"/);
   assert.match(mediaHost, /\"interval\":\"240\"/);
