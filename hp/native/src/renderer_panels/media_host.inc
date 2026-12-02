@@ -517,7 +517,7 @@ footer{font-size:10px;line-height:1.35;color:#8293aa;display:flex;justify-conten
 <div id="ranges"><button data-range="1mo">1か月</button><button data-range="3mo">3か月</button><button data-range="6mo" class="active">6か月</button></div></header>
 <div id="status">データを取得しています…</div>
 <div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div>
-<footer><span>両系列とも基準日=100で正規化</span><span>4.3ブル：楽天証券公式NAV（日足）／日経平均：Yahoo Finance 1時間足→4時間足・RSI(14)</span></footer>
+<footer><span>基準日=100　ローソク足:日経平均／黄線:4.3ブル／紫線:RSI</span><span>楽天証券公式NAV（日足）／Yahoo Finance 1時間足→4時間足</span></footer>
 </div>
 <script>
 (function(){
@@ -569,7 +569,7 @@ function prepare(data){
  if(!(baseIndex>0&&baseFund>0))throw new Error('比較基準値を取得できません');
  bars=bars.map(function(x){return Object.assign({},x,{open:x.open/baseIndex*100,high:x.high/baseIndex*100,low:x.low/baseIndex*100,close:x.close/baseIndex*100});});
  var fundPoints=fund.filter(function(x){return dayLast.has(x.date)&&x.date>=commonDate.date;}).map(function(x){
-  return {time:dayLast.get(x.date).time+3*3600,value:x.nav/baseFund*100,date:x.date};
+  return {time:Date.parse(x.date+'T00:00:00Z')/1000+23400,value:x.nav/baseFund*100,date:x.date};
  });
  if(bars.length<20||fundPoints.length<10)throw new Error('比較データが不足しています');
  return {bars:bars,fundPoints:fundPoints,rsi:calculateRsi(bars),commonDate:commonDate.date};
