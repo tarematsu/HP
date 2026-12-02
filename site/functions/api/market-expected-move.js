@@ -23,10 +23,10 @@ function secondFriday(contractMonth) {
 }
 
 function expiryFromContract(contractMonth) {
-  if (/^\\d{8}$/.test(contractMonth)) {
+  if (/^\d{8}$/.test(contractMonth)) {
     return contractMonth.slice(0, 4) + '-' + contractMonth.slice(4, 6) + '-' + contractMonth.slice(6, 8);
   }
-  if (/^\\d{6}$/.test(contractMonth)) return secondFriday(contractMonth);
+  if (/^\d{6}$/.test(contractMonth)) return secondFriday(contractMonth);
   return null;
 }
 
@@ -36,7 +36,7 @@ function numeric(value) {
 }
 
 export function parseJpxOptionsCsv(csv, sourceDate) {
-  const lines = String(csv || '').replace(/^\\uFEFF/, '').split(/\\r?\\n/);
+  const lines = String(csv || '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const rows = [];
   for (const line of lines) {
     if (!line.trim()) continue;
