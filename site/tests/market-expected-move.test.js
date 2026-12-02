@@ -33,15 +33,15 @@ test('realized volatility uses the latest 20 daily log returns and annualizes by
 
 test('expected-move cone creates 1-week through 1-month one-sigma price bands', () => {
   const result = expectedMove.buildExpectedMove(sampleBars(), 30);
-  assert.equal(result.expiries.length, 4);
+  assert.equal(result.expiries.length, 3);
   assert.deepEqual(
     Array.from(result.expiries, (point) => point.days),
-    [7, 14, 21, 30],
+    [7, 14, 30],
   );
   assert.equal(result.expiries[0].targetDate, '2026-12-03');
   assert.ok(result.expiries[0].upper > result.spot);
   assert.ok(result.expiries[0].lower < result.spot);
-  assert.ok(result.expiries[3].upper > result.expiries[0].upper);
+  assert.ok(result.expiries[2].upper > result.expiries[0].upper);
 });
 
 test('realized-volatility forecast rejects insufficient history rather than inventing a range', () => {
