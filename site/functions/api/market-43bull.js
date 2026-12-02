@@ -58,11 +58,16 @@ export function parseYahooHourlyBars(payload) {
   }
   const bars = [];
   for (let index = 0; index < timestamps.length; index += 1) {
-    const open = Number(quote.open?.[index]);
-    const high = Number(quote.high?.[index]);
-    const low = Number(quote.low?.[index]);
-    const close = Number(quote.close?.[index]);
+    const rawOpen = quote.open?.[index];
+    const rawHigh = quote.high?.[index];
+    const rawLow = quote.low?.[index];
+    const rawClose = quote.close?.[index];
     const time = Number(timestamps[index]);
+    if ([rawOpen, rawHigh, rawLow, rawClose].some((value) => value == null)) continue;
+    const open = Number(rawOpen);
+    const high = Number(rawHigh);
+    const low = Number(rawLow);
+    const close = Number(rawClose);
     if (![time, open, high, low, close].every(Number.isFinite) || close <= 0) continue;
     bars.push({ time, open, high, low, close });
   }
@@ -163,7 +168,15 @@ export async function loadMarket43Bull(range, options = {}) {
 
 export async function onRequest(context) {
   if (context.request.method === 'OPTIONS') {
-    return jsonResponse({}, 204);
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, OPTIONS',
+        'access-control-allow-headers': 'content-type',
+        'cache-control': 'no-store',
+      },
+    });
   }
   if (context.request.method !== 'GET') {
     return jsonResponse({ ok: false, error: 'method-not-allowed' }, 405);
