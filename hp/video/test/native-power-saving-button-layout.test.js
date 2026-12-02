@@ -44,6 +44,10 @@ const marketChart = readFileSync(
   new URL('../../../site/public/native-market-chart.js', import.meta.url),
   'utf8',
 );
+const marketChartCore = readFileSync(
+  new URL('../../../site/public/native-market-chart-core.js', import.meta.url),
+  'utf8',
+);
 const layout = readFileSync(
   new URL('../../native/src/renderer_panels/layout_overrides.inc', import.meta.url),
   'utf8',
@@ -207,27 +211,35 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 });
 
 
-test('native chart shows Nikkei candles with a JPX options-implied expected-move cone', () => {
+test('native chart shows Nikkei candles with a locally calculated JPX options-implied expected-move cone', () => {
   assert.ok(mediaHost.includes('chartMode_ = gNativeMediaChartMode'));
   assert.ok(mediaHost.includes('NavigateToString(kChartHtml)'));
+  assert.ok(mediaHost.includes('native-market-chart-core.js'));
   assert.ok(mediaHost.includes('native-market-chart.js'));
   assert.ok(mediaHost.includes('日経平均 4時間足・オプション予想変動幅'));
   assert.ok(mediaHost.includes('data-sigma="1"'));
   assert.ok(mediaHost.includes('data-sigma="2"'));
   assert.ok(mediaHost.includes('青:予想上限／赤:予想下限'));
-  assert.ok(marketChart.includes('market-expected-move'));
   assert.ok(marketChart.includes('market-index'));
+  assert.ok(marketChart.includes('NikkeiOptionsExpectedMove.buildExpectedMove'));
+  assert.ok(marketChart.includes("data.type==='jpx-options-csv'"));
   assert.ok(marketChart.includes('function makeCandles(hourly)'));
   assert.ok(marketChart.includes('function calculateRsi(bars)'));
   assert.ok(marketChart.includes('function drawCone(side)'));
   assert.ok(marketChart.includes('data-sigma'));
+  assert.ok(marketChartCore.includes('function buildExpectedMove'));
+  assert.ok(marketChartCore.includes('NK225MWE'));
   assert.ok(!mediaHost.includes('楽天日本株4.3倍ブル'));
   assert.ok(!mediaHost.includes('NASDAQ:IXIC'));
   assert.ok(!marketChart.includes('market-43bull'));
-  assert.ok(!marketChart.includes('楽天日本株4.3倍ブル'));
-  assert.ok(!marketChart.includes('fundNav'));
+  assert.ok(!marketChart.includes('market-expected-move'));
   assert.ok(mediaHost.includes('if (chartMode_) NavigateChart()'));
   assert.ok(mediaHost.includes('void SetChartMode(bool enabled) noexcept'));
+  assert.ok(mediaHost.includes('NativeFetchJpxExpectedMoveMessage'));
+  assert.ok(mediaHost.includes('hp::WinHttpDownload'));
+  assert.ok(mediaHost.includes('RequestExpectedMoveData()'));
+  assert.ok(mediaHost.includes('PostWebMessageAsJson'));
+  assert.ok(mediaHost.includes('kNativeMediaExpectedMoveTimer'));
   assert.ok(composition.includes('void SetNativeMediaChartMode(bool enabled) noexcept'));
   assert.ok(composition.includes('host->SetChartMode(enabled)'));
   assert.ok(overlay.includes('SetNativeMediaChartMode(!IsNativeMediaChartMode())'));
@@ -238,4 +250,5 @@ test('native chart shows Nikkei candles with a JPX options-implied expected-move
 test('custom market chart static JavaScript parses before WebView2 navigation', () => {
   assert.match(mediaHost, /native-market-chart\.js/);
   assert.doesNotThrow(() => new vm.Script(marketChart));
+  assert.doesNotThrow(() => new vm.Script(marketChartCore));
 });
