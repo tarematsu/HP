@@ -44,19 +44,6 @@ function selectedBounds(point){
  return {upper:chartData.move.spot+(point.upper-chartData.move.spot)*deviation,
   lower:chartData.move.spot-(chartData.move.spot-point.lower)*deviation};
 }
-function prepare(index,move){
- var bars=makeCandles(index.indexHourly||[]);
- if(bars.length<20)throw new Error('日経平均の4時間足データが不足しています');
- if(!move.expiries||!move.expiries.length)throw new Error('日経225オプションの満期別IVデータがありません');
- var expiries=move.expiries.map(function(p){
-  var bounds=selectedBoundsFor(p,move.spot);
-  return Object.assign({},p,bounds,{time:dateTime(p.expiry)});
- });
- return {bars:bars,rsi:calculateRsi(bars),move:move,expiries:expiries};
-}
-function selectedBoundsFor(point,spot){
- return {upper:spot+(point.upper-spot),lower:spot-(spot-point.lower)};
-}
 function draw(){
  if(!chartData)return;
  var rect=canvas.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2);
