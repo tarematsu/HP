@@ -517,7 +517,7 @@ footer{font-size:10px;line-height:1.35;color:#8293aa;display:flex;justify-conten
 <div id="ranges"><button data-range="1mo">1か月</button><button data-range="3mo">3か月</button><button data-range="6mo" class="active">6か月</button></div></header>
 <div id="status">データを取得しています…</div>
 <div id="plot"><canvas id="market"></canvas><div id="message">市場データを取得しています…</div></div>
-<footer><span>基準日=100　ローソク足:日経平均／黄線:4.3ブル／紫線:RSI(14)</span><span>楽天証券公式NAV（日足）／Yahoo Finance 1時間足→4時間足</span></footer>
+<footer><span>基準日=100　ローソク足:日経平均／黄線:4.3ブル／紫線:RSI(14)</span><span>楽天証券公式NAV（日足）／Yahoo Finance（非公式）1時間足→4時間足</span></footer>
 </div>
 <script defer src="https://skrzk.pages.dev/native-market-chart.js?v=20261203.1"></script></body></html>)HTML";
     StopNavigationRetry();
