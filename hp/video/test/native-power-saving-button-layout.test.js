@@ -210,7 +210,7 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 4-hour candles', () => {
   assert.match(mediaHost, /chartMode_ = gNativeMediaChartMode/);
   assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
-  assert.match(mediaHost, /https:\/\/skrzk\.pages\.dev\/api\/market-43bull/);
+  assert.match(marketChart, /https:\/\/skrzk\.pages\.dev\/api\/market-43bull/);
   assert.match(mediaHost, /native-market-chart\.js/);
   assert.match(marketChart, /function makeCandles\(hourly\)/);
   assert.match(marketChart, /function calculateRsi\(bars\)/);
