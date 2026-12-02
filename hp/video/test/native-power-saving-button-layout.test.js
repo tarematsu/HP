@@ -207,26 +207,28 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 });
 
 
-test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 4-hour candles', () => {
+test('native chart shows Nikkei candles with a JPX options-implied expected-move cone', () => {
   assert.match(mediaHost, /chartMode_ = gNativeMediaChartMode/);
-  assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
-  assert.match(marketChart, /https:\/\/skrzk\.pages\.dev\/api\/market-43bull/);
-  assert.match(mediaHost, /native-market-chart\.js/);
-  assert.match(marketChart, /function makeCandles\(hourly\)/);
-  assert.match(marketChart, /function calculateRsi\(bars\)/);
-  assert.match(marketChart, /function prepare\(data\)/);
-  assert.match(mediaHost, /楽天日本株4\.3倍ブル/);
-  assert.match(mediaHost, /data-range="6mo"/);
-  assert.match(mediaHost, /基準日=100/);
-  assert.match(mediaHost, /Yahoo Finance（非公式）1時間足→4時間足/);
-  assert.match(mediaHost, /RSI\(14\)/);
-  assert.doesNotMatch(mediaHost, /NASDAQ:IXIC|tv-advanced-chart|TVC:NI225/);
-  assert.match(mediaHost, /if \(chartMode_\) NavigateChart\(\)/);
-  assert.match(mediaHost, /void SetChartMode\(bool enabled\) noexcept/);
-  assert.match(composition, /void SetNativeMediaChartMode\(bool enabled\) noexcept/);
-  assert.match(composition, /host->SetChartMode\(enabled\)/);
-  assert.match(overlay, /SetNativeMediaChartMode\(!IsNativeMediaChartMode\(\)\)/);
-  assert.match(overlay, /IsNativeMediaChartMode\(\) \? L"株価" : L"動画"/);
+  assert.match(mediaHost, /NavigateToString\\(kChartHtml\\)/);
+  assert.match(mediaHost, /native-market-chart\\.js/);
+  assert.match(mediaHost, /日経平均 4時間足・オプション予想変動幅/);
+  assert.match(mediaHost, /data-sigma="1"/);
+  assert.match(mediaHost, /data-sigma="2"/);
+  assert.match(mediaHost, /青:予想上限／赤:予想下限/);
+  assert.match(marketChart, /market-expected-move/);
+  assert.match(marketChart, /market-index/);
+  assert.match(marketChart, /function makeCandles\\(hourly\\)/);
+  assert.match(marketChart, /function calculateRsi\\(bars\\)/);
+  assert.match(marketChart, /function drawCone\\(side\\)/);
+  assert.match(marketChart, /data-sigma/);
+  assert.doesNotMatch(mediaHost, /楽天日本株4\\.3倍ブル|NASDAQ:IXIC|tv-advanced-chart|TVC:NI225/);
+  assert.doesNotMatch(marketChart, /market-43bull|楽天日本株4\\.3倍ブル|fundNav/);
+  assert.match(mediaHost, /if \\(chartMode_\\) NavigateChart\\(\\)/);
+  assert.match(mediaHost, /void SetChartMode\\(bool enabled\\) noexcept/);
+  assert.match(composition, /void SetNativeMediaChartMode\\(bool enabled\\) noexcept/);
+  assert.match(composition, /host->SetChartMode\\(enabled\\)/);
+  assert.match(overlay, /SetNativeMediaChartMode\\(!IsNativeMediaChartMode\\(\\)\\)/);
+  assert.match(overlay, /IsNativeMediaChartMode\\(\\) \\? L"株価" : L"動画"/);
 });
 
 
