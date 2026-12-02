@@ -21,6 +21,20 @@ test('partial dates and explicit Japanese minutes use the published year', () =>
   );
 });
 
+test('dotted month-day schedule entries can be recovered from stored time-unknown rows', () => {
+  const text = '11.27(金)21:00- 11.30(月)21:00- 12.3(木)22:00- 12.8(火)21:00- 12.10(木)21:00- 12.14(月)21:00- 12.17(木)21:00-';
+  assert.deepEqual(japaneseHourScheduleTimes(text, 2026), [
+    Date.UTC(2026, 10, 27, 12, 0),
+    Date.UTC(2026, 10, 30, 12, 0),
+    Date.UTC(2026, 11, 3, 13, 0),
+    Date.UTC(2026, 11, 8, 12, 0),
+    Date.UTC(2026, 11, 10, 12, 0),
+    Date.UTC(2026, 11, 14, 12, 0),
+    Date.UTC(2026, 11, 17, 12, 0),
+  ]);
+});
+
+
 test('promotion only reads time-unknown rows after a successful check in this cron', () => {
   assert.match(PROMOTABLE_TIME_UNKNOWN_SQL, /status='time_unknown'/);
   assert.match(PROMOTABLE_TIME_UNKNOWN_SQL, /last_success_at=monitor\.last_check_at/);
