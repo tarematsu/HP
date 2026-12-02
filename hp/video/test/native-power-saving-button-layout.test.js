@@ -221,7 +221,7 @@ test('native chart shows Nikkei candles with a realized-volatility expected-move
   assert.ok(mediaHost.includes('data-sigma="2"'));
   assert.ok(mediaHost.includes('20日実現ボラティリティ推計（オプションIVではない）'));
   assert.ok(marketChart.includes('market-index'));
-  assert.ok(marketChart.includes('NikkeiOptionsExpectedMove.buildExpectedMove(allBars,30)'));
+  assert.ok(marketChart.includes('NikkeiVolatilityForecast.buildExpectedMove(allBars,30)'));
   assert.ok(marketChart.includes('function makeCandles(hourly)'));
   assert.ok(marketChart.includes('function calculateRsi(bars)'));
   assert.ok(marketChart.includes('function drawCone(side)'));
