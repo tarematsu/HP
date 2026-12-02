@@ -61,8 +61,8 @@ test('power-saving controller composes focused responsibilities without a thread
   assert.match(overlay, /void PowerSavingController::PaintOverlay/);
 });
 
-test('update, monitor, Stationhead and audio output controls share one horizontal clock footer row', () => {
-  assert.match(overlay, /constexpr size_t kControlButtonCount = 4/);
+test('update, monitor, Stationhead, audio output and chart controls share one horizontal clock footer row', () => {
+  assert.match(overlay, /constexpr size_t kControlButtonCount = 5/);
   assert.match(overlay, /const int upperMediaHeight = sideHeight \* 480 \/ 1000/);
   assert.match(overlay, /compactAvailable \* 55 \/ 100/);
   assert.match(overlay, /contentHeight \* 860 \/ 1000/);
@@ -71,6 +71,10 @@ test('update, monitor, Stationhead and audio output controls share one horizonta
   assert.match(overlay, /ControlButtonRect\(row, 0\)/);
   assert.match(overlay, /ControlButtonRect\(row, 1\)/);
   assert.match(overlay, /ControlButtonRect\(row, 2\)/);
+  assert.match(overlay, /ControlButtonRect\(row, 4\)/);
+  assert.match(overlay, /LocalChartButtonRect\(\)/);
+  assert.match(overlay, /L\"株価\"/);
+  assert.match(overlay, /L\"動画\"/);
   assert.match(overlay, /button\.bottom - button\.top\) \* 42 \/ 100/);
   assert.match(overlay, /L"更新"/);
   assert.match(overlay, /L"モニターYT"/);
@@ -124,7 +128,7 @@ test('update button routes through the existing verified app-update action', () 
   assert.match(app, /case UiAction::AppUpdate:[\s\S]*CheckForUpdateAsync\(true\)/);
 });
 
-test('compact overlay clips the complete four-button control row', () => {
+test('compact overlay clips the complete five-button control row', () => {
   assert.match(overlay, /const bool compact = !powerSaving_ \|\| mvStartupInputPass_/);
   assert.match(overlay, /if \(compact\) target = ParentControlStackRect\(\)/);
   assert.match(overlay, /CreateRoundRectRgn\(/);
@@ -195,4 +199,19 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
     overlay,
     /if \(powerSaving_ && !mvStartupInputPass_\) \{[\s\S]*row = ParentControlStackRect\(\);[\s\S]*\} else \{[\s\S]*GetClientRect\(overlay_, &row\)/,
   );
+});
+
+
+test('Nikkei chart is the default media view and toggles back to the existing video cycle', () => {
+  assert.match(mediaHost, /chartMode_ = true/);
+  assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
+  assert.match(mediaHost, /\"symbol\":\"TVC:NI225\"/);
+  assert.match(mediaHost, /\"interval\":\"240\"/);
+  assert.match(mediaHost, /\"studies\":\[\"STD;RSI\"\]/);
+  assert.match(mediaHost, /if \(chartMode_\) NavigateChart\(\)/);
+  assert.match(mediaHost, /void SetChartMode\(bool enabled\) noexcept/);
+  assert.match(composition, /void SetNativeMediaChartMode\(bool enabled\) noexcept/);
+  assert.match(composition, /host->SetChartMode\(enabled\)/);
+  assert.match(overlay, /SetNativeMediaChartMode\(!IsNativeMediaChartMode\(\)\)/);
+  assert.match(overlay, /IsNativeMediaChartMode\(\) \? L\"株価\" : L\"動画\"/);
 });
