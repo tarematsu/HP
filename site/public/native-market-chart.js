@@ -125,7 +125,7 @@ function draw(){
  chartData.rsi.forEach(function(v,i){if(v===null)return;var xx=x(bars[i].time),yy=ry(v);if(!started){ctx.moveTo(xx,yy);started=true;}else ctx.lineTo(xx,yy);});ctx.stroke();
  ctx.fillStyle='#dbeafe';ctx.textAlign='left';ctx.textBaseline='top';ctx.font='bold 11px Arial';
  ctx.fillText('日経平均 '+formatPrice(bars[bars.length-1].close),left+5,top+4);
- ctx.fillStyle='#93c5fd';ctx.fillText('IV基準 '+formatPrice(spot)+' / '+chartData.move.sourceDate,left+5,top+19);
+ ctx.fillStyle='#93c5fd';ctx.fillText('実現Vol基準 '+formatPrice(spot)+' / '+chartData.move.sourceDate,left+5,top+19);
  var latest=points[points.length-1],bounds=selectedBounds(latest);
  status.textContent='日経平均 '+formatPrice(bars[bars.length-1].close)+'　／　20日実現Vol '+(chartData.move.annualizedVol*100).toFixed(1)+'%　／　'+latest.targetDate+' '+deviation+'σ '+formatPrice(bounds.lower)+'–'+formatPrice(bounds.upper);
 }
