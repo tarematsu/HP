@@ -68,6 +68,7 @@ test('loader skips unpublished JPX dates and returns derived cone data without o
   assert.equal(result.sourceDate, '2026-12-01');
   assert.equal(result.expiries.length, 2);
   assert.equal(Object.hasOwn(result, 'options'), false);
+  assert.equal(Object.hasOwn(result.expiries[0], 'iv'), false);
   assert.equal(calls.length, 3);
 });
 
