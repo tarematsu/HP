@@ -68,6 +68,7 @@ LRESULT CALLBACK PowerSavingController::OverlayWndProc(
       const RECT powerButton = controller->LocalPowerButtonRect();
       const RECT stationheadButton = controller->LocalStationheadButtonRect();
       const RECT muteButton = controller->LocalMuteButtonRect();
+      const RECT chartButton = controller->LocalChartButtonRect();
       if (PtInRect(&updateButton, point)) {
         if (controller->parent_ && IsWindow(controller->parent_)) {
           PostMessageW(
@@ -84,7 +85,7 @@ LRESULT CALLBACK PowerSavingController::OverlayWndProc(
         }
       } else if (PtInRect(&muteButton, point)) {
         controller->CycleAudioMode();
-      } else if (PtInRect(&controller->LocalChartButtonRect(), point)) {
+      } else if (PtInRect(&chartButton, point)) {
         SetNativeMediaChartMode(!IsNativeMediaChartMode());
         InvalidateRect(window, nullptr, FALSE);
       }
