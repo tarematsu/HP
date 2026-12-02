@@ -51,7 +51,7 @@ test('expected-move cone uses the lowest ATM IV across series sharing an expiry'
   assert.equal(result.expiries[0].days, 3);
   assert.ok(result.expiries[0].upper > result.spot);
   assert.ok(result.expiries[0].lower < result.spot);
-  assert.equal(Object.hasOwn(result.expiries[0], 'iv'), false);
+  assert.equal(result.expiries[0].iv, 0.26);
   assert.ok(result.expiries[1].upper > result.expiries[0].upper);
 });
 
