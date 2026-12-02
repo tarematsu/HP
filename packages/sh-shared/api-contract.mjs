@@ -1,5 +1,5 @@
 import { spotifyChartModelKey } from './spotify-charts.mjs';
-export const API_CONTRACT_VERSION = 23;
+export const API_CONTRACT_VERSION = 24;
 
 export const MUSIC_SERVICE_API_MODELS = Object.freeze({
   '/api/youtube-music': 'music-service:youtube_music',
@@ -18,6 +18,9 @@ export const API_GROUPS = Object.freeze({
     { path: '/api/dashboard', methods: ['GET'], description: 'Current state and queue optimized for first paint' },
     { path: '/api/dashboard-details', methods: ['GET'], description: 'Deferred current history, chart comparison data, and completed daily summaries' },
     { path: '/api/hinata', methods: ['GET'], description: 'Materialized ohisama current metrics, 24-hour chart history, and daily summaries' },
+  ]),
+  market: Object.freeze([
+    { path: '/api/market-43bull', methods: ['GET'], description: 'Nikkei 4-hour bars and official Rakuten Japan 4.3x Bull daily NAV history' },
   ]),
   history: Object.freeze([
     { path: '/api/history', methods: ['GET'], description: 'Daily, weekly, monthly, ranking, and broadcast history modes' },
