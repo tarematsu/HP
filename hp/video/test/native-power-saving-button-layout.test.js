@@ -202,17 +202,18 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 });
 
 
-test('Nikkei chart uses the TradingView Advanced Chart Web Component with fixed market settings', () => {
+test('native chart overlays official Rakuten 4.3x bull NAV on normalized Nikkei 4-hour candles', () => {
   assert.match(mediaHost, /chartMode_ = gNativeMediaChartMode/);
   assert.match(mediaHost, /NavigateToString\(kChartHtml\)/);
-  assert.match(mediaHost, /tv-advanced-chart\.js/);
-  assert.match(mediaHost, /<tv-advanced-chart id="market-chart"/);
-  assert.match(mediaHost, /symbol="TVC:NI225"/);
-  assert.match(mediaHost, /interval="240"/);
-  assert.match(mediaHost, /timezone="Asia\/Tokyo"/);
-  assert.match(mediaHost, /chart-type="candles"/);
-  assert.match(mediaHost, /compare-symbols=.*NASDAQ:IXIC/s);
-  assert.match(mediaHost, /indicators=.*STD;RSI/s);
+  assert.match(mediaHost, /https:\/\/skrzk\.pages\.dev\/api\/market-43bull/);
+  assert.match(mediaHost, /function makeCandles\(hourly\)/);
+  assert.match(mediaHost, /function calculateRsi\(bars\)/);
+  assert.match(mediaHost, /function prepare\(data\)/);
+  assert.match(mediaHost, /楽天日本株4\.3倍ブル/);
+  assert.match(mediaHost, /data-range="6mo"/);
+  assert.match(mediaHost, /両系列とも基準日=100で正規化/);
+  assert.match(mediaHost, /4時間足・RSI\(14\)/);
+  assert.doesNotMatch(mediaHost, /NASDAQ:IXIC|tv-advanced-chart|TVC:NI225/);
   assert.match(mediaHost, /if \(chartMode_\) NavigateChart\(\)/);
   assert.match(mediaHost, /void SetChartMode\(bool enabled\) noexcept/);
   assert.match(composition, /void SetNativeMediaChartMode\(bool enabled\) noexcept/);
