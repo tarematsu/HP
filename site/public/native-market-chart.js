@@ -102,7 +102,7 @@ async function load(range){
  currentRange=range;buttons.forEach(function(b){b.classList.toggle('active',b.dataset.range===range);});
  message.style.display='flex';message.textContent='データを取得しています…';status.textContent='楽天証券・日経平均のデータを取得しています…';
  try{
-  var response=await fetch(API+'?range='+encodeURIComponent(range),{cache:'no-store'});
+  var response=await fetch(API+'?range='+encodeURIComponent(range));
   if(!response.ok)throw new Error('データAPI HTTP '+response.status);
   payload=await response.json();if(!payload.ok)throw new Error(payload.error||'データ取得に失敗しました');
   renderData=prepare(payload);message.style.display='none';draw();
