@@ -15,15 +15,18 @@ export const SPOTIFY_VIRAL_HITS_JAPAN_URL = 'https://open.spotify.com/playlist/3
 const dayMs = 86400000;
 const JST_OFFSET_MS = 9 * 60 * 60_000;
 const previous = (date, period) => new Date(Date.parse(`${date}T00:00:00Z`) - dayMs * (period === 'weekly' ? 7 : 1)).toISOString().slice(0, 10);
-function expectedLatestChartDate(spec, now) {
+function expectedLatestChartDates(spec, now) {
   const jst = new Date(now + JST_OFFSET_MS);
-  if (spec.period === 'daily') {
-    return new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - 1)).toISOString().slice(0, 10);
-  }
-  // Spotify Japan weekly charts are dated on Thursday. Probe the most recent
-  // Thursday explicitly if the provider's /latest alias returns 404.
-  const daysSinceThursday = (jst.getUTCDay() + 3) % 7;
-  return new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - daysSinceThursday)).toISOString().slice(0, 10);
+  const interval = spec.period === 'weekly' ? 7 : 1;
+  const firstDate = spec.period === 'daily'
+    ? new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - 1))
+    : new Date(Date.UTC(
+      jst.getUTCFullYear(),
+      jst.getUTCMonth(),
+      jst.getUTCDate() - ((jst.getUTCDay() + 3) % 7),
+    )); // Spotify Japan weekly charts are dated on Thursday.
+  return Array.from({ length: 3 }, (_, index) =>
+    new Date(firstDate.getTime() - index * interval * dayMs).toISOString().slice(0, 10));
 }
 async function read(r2, key, fallback) {
   const object = await r2.get(pagesR2ResponseKey(key));
@@ -194,8 +197,8 @@ export async function runJapanChartWork(env, body, dependencies = {}) {
       // Some chart responses may omit the /latest alias while retaining the
       // dated resource. Probe only the next expected period; never manufacture
       // a chart or repeatedly scan historical dates on the hot collection path.
-      const fallbackDate = expectedLatestChartDate(spec, now);
-      if (!state.latest_chart_date || fallbackDate > state.latest_chart_date) {
+      for (const fallbackDate of expectedLatestChartDates(spec, now)) {
+        if (state.latest_chart_date && fallbackDate <= state.latest_chart_date) break;
         capture = await fetchChart(accessToken, spec, fallbackDate, fetchImpl, r2);
         if (capture) {
           console.info(JSON.stringify({
@@ -204,6 +207,7 @@ export async function runJapanChartWork(env, body, dependencies = {}) {
             chart_date: capture.chart_date,
             fallback_date: fallbackDate,
           }));
+          break;
         }
       }
     }
