@@ -50,6 +50,18 @@ test('index loader fetches hourly Nikkei data without fund comparison data', asy
   assert.match(calls[0], /range=3mo/);
 });
 
+test('long Nikkei chart ranges use daily OHLC data up to ten years', async () => {
+  const calls = [];
+  const fetchImpl = async (input) => { calls.push(String(input)); return Response.json(yahooPayload(260)); };
+  const result = await loadNikkeiIndex('10y', { fetchImpl });
+  assert.equal(result.ok, true);
+  assert.equal(result.range, '10y');
+  assert.equal(result.interval, '1d');
+  assert.equal(result.indexDaily.length, 260);
+  assert.equal(Object.hasOwn(result, 'indexHourly'), false);
+  assert.match(calls[0], /range=10y&interval=1d/);
+});
+
 test('index endpoint supports CORS preflight and rejects non-GET requests', async () => {
   const options = await onRequest({
     request: new Request('https://example.test/api/market-index', { method: 'OPTIONS' }),
