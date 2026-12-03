@@ -20,6 +20,7 @@ const CANONICAL_PATHS = [
   '/api/market-43bull',
   '/api/market-index',
   '/api/market-volatility',
+  '/api/market-open-interest',
   '/api/history',
   '/api/history-current',
   '/api/track-history',
