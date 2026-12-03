@@ -36,9 +36,19 @@
     return value.toISOString().slice(0, 10);
   }
 
-  function buildExpectedMove(bars, horizonDays) {
+  function buildExpectedMove(bars, horizonDays, marketVolatility) {
     const horizon = Math.max(7, Math.min(90, Number(horizonDays) || 30));
-    const reference = calculateRealizedVolatility(bars, 20);
+    if (!marketVolatility || !Number.isFinite(Number(marketVolatility.annualizedVol)) || Number(marketVolatility.annualizedVol) <= 0) {
+      throw new Error('日経225 VI（オプション市場由来の予想変動率）を取得できません');
+    }
+    const closes = dailyCloses(bars);
+    if (!closes.length) throw new Error('日経平均の基準価格がありません');
+    const reference = {
+      spot: closes[closes.length - 1].close,
+      sourceDate: marketVolatility.sourceDate || closes[closes.length - 1].date,
+      annualizedVol: Number(marketVolatility.annualizedVol),
+      lookbackSessions: 0,
+    };
     const targets = [7, 14, horizon].filter((days, index, values) => days <= horizon && values.indexOf(days) === index);
     const expiries = targets.map((days) => {
       const move = reference.spot * reference.annualizedVol * Math.sqrt(days / 365);
@@ -53,6 +63,8 @@
       sourceDate: reference.sourceDate,
       spot: reference.spot,
       annualizedVol: Number(reference.annualizedVol.toFixed(4)),
+      volatilitySource: marketVolatility.source || 'Nikkei 225 VI (OSE options)',
+      volatilityIndex: marketVolatility.indexValue == null ? null : Number(marketVolatility.indexValue),
       lookbackSessions: reference.lookbackSessions,
       expiries,
     };
