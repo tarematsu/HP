@@ -4,10 +4,11 @@ var API_BASE=window.location.origin+'/api';
 var INDEX_API=API_BASE+'/market-index';
 var VOLATILITY_API=API_BASE+'/market-volatility';
 var OPEN_INTEREST_API=API_BASE+'/market-open-interest';
+var TURNOVER_API=API_BASE+'/market-turnover';
 var canvas=document.getElementById('market'),ctx=canvas.getContext('2d');
 var message=document.getElementById('message'),status=document.getElementById('status');
 var detail=document.getElementById('detail');
-var currentRange='6mo',deviation=1,selectedDays=30,chartData=null,indexData=null,marketVolData=null,openInterestData=null;
+var currentRange='6mo',deviation=1,selectedDays=30,chartData=null,indexData=null,marketVolData=null,openInterestData=null,turnoverData=null;
 var SETTINGS_KEY='nikkei-market-chart-settings-v1';
 function readSettings(){
  try{var raw=window.localStorage.getItem(SETTINGS_KEY);if(!raw)return;var saved=JSON.parse(raw);
@@ -71,7 +72,7 @@ function draw(){
  var w=rect.width,h=rect.height,bars=chartData.bars,points=chartData.expiries,spot=chartData.move.spot;
  var oiItems=chartData.openInterest?chartData.openInterest.items:[],hasOi=oiItems.length>0;
  ctx.clearRect(0,0,w,h);
- var left=52,right=hasOi?150:56,top=10,mainBottom=h*.70,rsiTop=h*.78,rsiBottom=h-24,plotW=w-left-right;
+ var left=52,right=hasOi?150:56,top=10,mainBottom=h*.55,rsiTop=h*.62,rsiBottom=h*.74,turnoverTop=h*.82,turnoverBottom=h-23,plotW=w-left-right;
  var start=bars[0].time,end=Math.max(points[points.length-1].time,bars[bars.length-1].time+4*3600);
  end=Math.max(end,bars[bars.length-1].time+14*86400);
  var anchorTime=dateTime(chartData.move.sourceDate)+16*3600;
@@ -159,7 +160,29 @@ function draw(){
   ctx.restore();
  }
  ctx.fillStyle='#8293aa';ctx.textAlign='center';ctx.textBaseline='top';
- for(var k=0;k<=5;k++){var tx=start+(end-start)*k/5;ctx.fillText(jstDate(tx),x(tx),mainBottom+5);}
+ var turnoverItems=chartData.turnover&&chartData.turnover.items?chartData.turnover.items:[];
+ ctx.strokeStyle='#33465e';ctx.beginPath();ctx.moveTo(left,turnoverTop-7);ctx.lineTo(w-right,turnoverTop-7);ctx.stroke();
+ ctx.fillStyle='#9eafc4';ctx.textAlign='left';ctx.textBaseline='top';ctx.font='bold 9px Arial';
+ ctx.fillText('東証3市場 売買代金（兆円）',left+4,turnoverTop-4);
+ var visibleTurnover=turnoverItems.filter(function(item){var t=dateTime(item.date)+12*3600;return t>=start&&t<=end;});
+ var turnoverMax=Math.max(1,...visibleTurnover.map(function(item){return item.value;}));
+ [0,turnoverMax].forEach(function(value){
+  var yy=turnoverBottom-(value/turnoverMax)*(turnoverBottom-turnoverTop-15);
+  ctx.strokeStyle='#243348';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(w-right,yy);ctx.stroke();
+  ctx.fillStyle='#8293aa';ctx.textAlign='right';ctx.textBaseline='middle';ctx.font='8px Arial';ctx.fillText(value.toFixed(1),left-6,yy);
+ });
+ var turnoverWidth=Math.max(1,Math.min(7,plotW/Math.max(1,bars.length)*.62));
+ visibleTurnover.forEach(function(item){
+  var xx=x(dateTime(item.date)+12*3600),barHeight=(item.value/turnoverMax)*(turnoverBottom-turnoverTop-15);
+  ctx.fillStyle='#647fa8';ctx.fillRect(xx-turnoverWidth/2,turnoverBottom-barHeight,turnoverWidth,barHeight);
+ });
+ if(visibleTurnover.length){
+  var latestTurnover=visibleTurnover[visibleTurnover.length-1];
+  ctx.fillStyle='#dbeafe';ctx.textAlign='right';ctx.textBaseline='top';ctx.font='bold 9px Arial';
+  ctx.fillText(latestTurnover.value.toFixed(2)+'兆円',w-right-3,turnoverTop-4);
+ }
+ ctx.fillStyle='#8293aa';ctx.textAlign='center';ctx.textBaseline='top';
+ for(var k=0;k<=5;k++){var tx=start+(end-start)*k/5;ctx.fillText(jstDate(tx),x(tx),turnoverBottom+4);}
  ctx.strokeStyle='#33465e';ctx.beginPath();ctx.moveTo(left,rsiTop-7);ctx.lineTo(w-right,rsiTop-7);ctx.stroke();
  function ry(v){return rsiBottom-(v/100)*(rsiBottom-rsiTop);}
  [30,50,70].forEach(function(v){ctx.strokeStyle=v===50?'#26384d':'#33465e';ctx.setLineDash(v===50?[]:[3,4]);ctx.beginPath();ctx.moveTo(left,ry(v));ctx.lineTo(w-right,ry(v));ctx.stroke();});
@@ -171,7 +194,7 @@ function draw(){
  ctx.fillText('日経平均 '+formatPrice(bars[bars.length-1].close),left+5,top+4);
  ctx.fillStyle='#93c5fd';ctx.fillText('オプションIV '+formatPrice(spot)+' / '+chartData.move.sourceDate,left+5,top+19);
  var latest=points.find(function(point){return point.days===selectedDays;})||points[0],bounds=selectedBounds(latest);
- status.textContent='日経平均 '+formatPrice(bars[bars.length-1].close)+'　／　日経225 VI '+(chartData.move.annualizedVol*100).toFixed(1)+'%　／　'+latest.targetDate+' '+deviation+'σ '+formatPrice(bounds.lower)+'–'+formatPrice(bounds.upper)+(chartData.openInterest?'　／　建玉 '+chartData.openInterest.sourceDate:'　／　建玉データなし');
+ status.textContent='日経平均 '+formatPrice(bars[bars.length-1].close)+'　／　日経225 VI '+(chartData.move.annualizedVol*100).toFixed(1)+'%　／　'+latest.targetDate+' '+deviation+'σ '+formatPrice(bounds.lower)+'–'+formatPrice(bounds.upper)+(chartData.openInterest?'　／　建玉 '+chartData.openInterest.sourceDate:'　／　建玉データなし')+(chartData.turnover&&chartData.turnover.latest?'　／　東証売買代金 '+chartData.turnover.latest.value.toFixed(2)+'兆円':'　／　売買代金データなし');
 }
 var rangeDays={'1mo':30,'3mo':90,'6mo':180,'1y':365,'2y':730,'5y':1825,'10y':3650};
 function horizonLabel(days){return days===30?'1か月':days===90?'3か月':'6か月';}
@@ -189,7 +212,7 @@ function render(){
   var lastTime=allBars[allBars.length-1].time;
   var cutoff=lastTime-rangeDays[currentRange]*86400;
   var bars=allBars.filter(function(bar){return bar.time>=cutoff;});
-  chartData={bars:bars,rsi:calculateRsi(bars),move:moveData,openInterest:openInterestData,expiries:moveData.expiries.map(function(point){return Object.assign({},point,{time:dateTime(point.targetDate)});})};
+  chartData={bars:bars,rsi:calculateRsi(bars),move:moveData,openInterest:openInterestData,turnover:turnoverData,expiries:moveData.expiries.map(function(point){return Object.assign({},point,{time:dateTime(point.targetDate)});})};
   message.style.display='none';draw();
   if(chartData.expiries.length){var selected=chartData.expiries.find(function(point){return point.days===selectedDays;})||chartData.expiries[0];selectedDays=selected.days;horizonButtons.forEach(function(button){button.classList.toggle('active',Number(button.dataset.days)===selectedDays);});showDetail(selected);}
  }catch(error){
@@ -205,11 +228,12 @@ async function load(range){
   var results=await Promise.all([
    fetch(INDEX_API+'?range='+encodeURIComponent(range)).then(function(response){if(!response.ok)throw new Error('日経平均API HTTP '+response.status);return response.json();}),
    fetch(VOLATILITY_API).then(function(response){if(!response.ok)throw new Error('オプションIV API HTTP '+response.status);return response.json();}),
-   fetch(OPEN_INTEREST_API).then(function(response){if(!response.ok)throw new Error('オプション建玉API HTTP '+response.status);return response.json();}).catch(function(){return null;})
+   fetch(OPEN_INTEREST_API).then(function(response){if(!response.ok)throw new Error('オプション建玉API HTTP '+response.status);return response.json();}).catch(function(){return null;}),
+   fetch(TURNOVER_API).then(function(response){if(!response.ok)throw new Error('東証売買代金API HTTP '+response.status);return response.json();}).catch(function(){return null;})
   ]);
   if(!results[0].ok)throw new Error(results[0].error||'日経平均データ取得に失敗');
   if(!results[1].ok)throw new Error(results[1].error||'オプション市場の予想変動率を取得できません');
-  indexData=results[0];marketVolData=results[1];openInterestData=results[2]&&results[2].ok?window.NikkeiVolatilityForecast.normalizeOpenInterest(results[2]):null;render();
+  indexData=results[0];marketVolData=results[1];openInterestData=results[2]&&results[2].ok?window.NikkeiVolatilityForecast.normalizeOpenInterest(results[2]):null;turnoverData=results[3]&&results[3].ok?results[3]:null;render();
  }catch(error){
   indexData=null;chartData=null;message.style.display='flex';message.textContent='日経平均データを取得できません。\n'+String(error.message||error);status.textContent='日経平均データ取得エラー';
  }
