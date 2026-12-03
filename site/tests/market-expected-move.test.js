@@ -50,3 +50,18 @@ test('realized-volatility forecast rejects insufficient history rather than inve
     /終値データが不足/,
   );
 });
+
+const chartScript = readFileSync(
+  new URL('../public/native-market-chart.js', import.meta.url),
+  'utf8',
+);
+
+test('chart settings persist range, sigma and selected forecast horizon in origin localStorage', () => {
+  assert.match(chartScript, /nikkei-market-chart-settings-v1/);
+  assert.ok(chartScript.includes('window.localStorage.getItem(SETTINGS_KEY)'));
+  assert.ok(chartScript.includes('window.localStorage.setItem(SETTINGS_KEY'));
+  assert.ok(chartScript.includes('saved.range'));
+  assert.ok(chartScript.includes('saved.sigma'));
+  assert.ok(chartScript.includes('saved.selectedDays'));
+  assert.ok(chartScript.includes('selectedDays=point.days;saveSettings()'));
+});
