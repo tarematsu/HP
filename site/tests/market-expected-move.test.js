@@ -58,6 +58,10 @@ const chartScript = readFileSync(
   new URL('../public/native-market-chart.js', import.meta.url),
   'utf8',
 );
+const chartHtml = readFileSync(
+  new URL('../public/native-market-chart.html', import.meta.url),
+  'utf8',
+);
 
 test('chart settings persist range, sigma and selected forecast horizon in origin localStorage', () => {
   assert.match(chartScript, /nikkei-market-chart-settings-v1/);
@@ -66,6 +70,10 @@ test('chart settings persist range, sigma and selected forecast horizon in origi
   assert.ok(chartScript.includes('saved.range'));
   assert.match(chartScript, /'1mo','3mo','6mo','1y','2y','5y','10y'/);
   assert.match(chartScript, /\[30,90,180\]/);
+  for (const days of [30, 90, 180]) assert.match(chartHtml, new RegExp('data-days="' + days + '"'));
+  assert.match(chartHtml, /1か月/);
+  assert.match(chartHtml, /3か月/);
+  assert.match(chartHtml, /6か月/);
   assert.ok(chartScript.includes('saved.sigma'));
   assert.ok(chartScript.includes('saved.selectedDays'));
   assert.ok(chartScript.includes('selectedDays=point.days;saveSettings()'));
