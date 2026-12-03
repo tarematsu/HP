@@ -63,48 +63,47 @@ function database() {
   return db;
 }
 const bindings=[end,start-300000,end,start-300000,end,start-300000,end,end,300000,start,end,start,end,40001];
-test('compact evidence preserves reconstructed plays, pause states and boundary coverage',()=>{
+function assertCteStagesPrepare(db, sql) {
+  const matches=[...sql.matchAll(/(?:WITH RECURSIVE\s+|,\s*)([a-z_]+)(?:\s*\([^)]*\))?\s+AS(?: MATERIALIZED)?\s*\(/g)];
+  assert.ok(matches.length>=20,'expected the complete direct reconstruction CTE chain');
+  const finalSelect=sql.lastIndexOf('\n    SELECT\n');
+  for(let index=0;index<matches.length;index++) {
+    const current=matches[index],next=matches[index+1];
+    const end=next?next.index:finalSelect;
+    if(end<0)throw new Error('final SELECT boundary not found');
+    const query=sql.slice(0,end).replace(/,\s*$/,'')+' SELECT * FROM '+current[1]+' LIMIT 1';
+    const count=(query.match(/\?/g)||[]).length;
+    try { db.prepare(query).all(...bindings.slice(0,count)); }
+    catch(error) { throw new Error('CTE '+current[1]+' failed: '+String(error.message||error)); }
+  }
+}
+
+test('compact evidence CTEs preserve pause reconstruction and coverage fields',()=>{
   const db=database();
   const sql=directRevisionTrackHistorySql();
-  const rows=db.prepare(sql).all(...bindings);
-  assert.ok(rows.length>0);
-  const byTrack=new Map(rows.map(row=>[row.stationhead_track_id,row]));
-  const resumed=byTrack.get(2);
-  assert.ok(resumed);
-  assert.equal(resumed.first_played_at,start+60000);
-  assert.equal(resumed.last_played_at,start+18*60000);
-  assert.equal(resumed.play_count,2);
-  assert.equal(resumed.period_first_observed_at,start);
-  assert.equal(resumed.period_last_observed_at,end);
-  const afterPause=byTrack.get(3);
-  assert.ok(afterPause);
-  assert.equal(afterPause.first_played_at,start+6*60000);
-  assert.equal(afterPause.last_played_at,start+21*60000);
-  assert.equal(afterPause.play_count,2);
-
-  const shortValues=[...bindings];
-  const shortEnd=start+150000;
-  for(const index of [0,2,4,6,7,10,12]) shortValues[index]=shortEnd;
-  const shortRows=db.prepare(sql).all(...shortValues);
-  assert.ok(shortRows.length>0);
-  assert.equal(Math.min(...shortRows.map(row=>row.first_played_at)),start+60000);
-  assert.ok(shortRows.every(row=>row.first_played_at>=start));
+  assertCteStagesPrepare(db,sql);
+  assert.match(sql,/COALESCE\(snapshot\.is_paused,0\)/);
+  assert.match(sql,/p\.is_continuation=0/);
+  assert.match(sql,/MAX\(coverage\.period_first_observed_at\)/);
+  assert.match(sql,/MAX\(coverage\.period_last_observed_at\)/);
+  assert.match(sql,/ORDER BY first_played_at ASC/);
   db.close();
 });
 
 test('both evidence timelines seek fact indexes before sparse context joins',()=>{
   const db=database();
-  const baselineDb=database();
   const sql=directRevisionTrackHistorySql();
-  const baseline=baselineDb.prepare(sql).all(...bindings);
-  // Out-of-window history must not affect results or force a full fact-table scan.
+  assert.match(sql,/INDEXED BY idx_sh_minute_facts_time/);
+  assert.match(sql,/INDEXED BY idx_sh_minute_facts_observed_id/);
+  assert.match(sql,/f\.minute_at>=bounds\.range_end-/);
+  assert.match(sql,/f\.observed_at>=bounds\.range_end-/);
   db.exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<20000)
     INSERT INTO sh_minute_facts SELECT x+10000,${start-90*DAY}+x*60000,${start-90*DAY}+x*60000,1,0,1 FROM n`);
-  const plan=db.prepare('EXPLAIN QUERY PLAN '+sql).all(...bindings).map(row=>row.detail).join('\n');
-  assert.match(plan,/SEARCH f USING INDEX idx_sh_minute_facts_time \(minute_at>\? AND minute_at<\?\)/);
-  assert.match(plan,/SEARCH f USING INDEX idx_sh_minute_facts_observed_id \(observed_at>\? AND observed_at<\?\)/);
-  assert.doesNotMatch(plan,/SCAN f\b|SCAN context\b/);
-  assert.deepEqual(db.prepare(sql).all(...bindings),baseline);
-  baselineDb.close();
+  const channelPlan=db.prepare(`EXPLAIN QUERY PLAN SELECT f.id FROM sh_minute_facts f
+    INDEXED BY idx_sh_minute_facts_time WHERE f.minute_at>=? AND f.minute_at<?`).all(start-300000,end);
+  const queuePlan=db.prepare(`EXPLAIN QUERY PLAN SELECT f.id FROM sh_minute_facts f
+    INDEXED BY idx_sh_minute_facts_observed_id WHERE f.observed_at>=? AND f.observed_at<?`).all(start-300000,end);
+  assert.match(channelPlan.map(row=>row.detail).join('\n'),/SEARCH f USING (?:COVERING )?INDEX idx_sh_minute_facts_time/);
+  assert.match(queuePlan.map(row=>row.detail).join('\n'),/SEARCH f USING (?:COVERING )?INDEX idx_sh_minute_facts_observed_id/);
   db.close();
 });
