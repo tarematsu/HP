@@ -3,6 +3,7 @@ import test from 'node:test';
 import { onRequestGet } from '../functions/api/spotify-charts.js';
 import { ROUTES, NAVIGATION } from '../public/dashboard-navigation-config.js';
 import { spotifyChartYearsForRange } from '../public/spotify-charts-range.js';
+import { spotifyJapanChartStatusText } from '../public/spotify-charts.js';
 
 test('chart API streams prebuilt index and year models without touching D1', async () => {
   for (const [query, key] of [['', 'spotify-charts'], ['?chart=regional-jp-daily&year=2026', 'spotify-charts:regional-jp-daily:2026']]) {
@@ -93,4 +94,22 @@ test('playlist year shards are accepted only for registered IDs', async () => {
     } } },
   });
   assert.equal(response.status, 200);
+});
+
+test('failed or unavailable Japan chart sources are explicitly labelled paused while retaining last-good date', () => {
+  assert.match(spotifyJapanChartStatusText({
+    latest_status: 'error', latest_chart_date: '2026-11-29',
+  }), /^休止中：.*最終取得：/);
+  assert.match(spotifyJapanChartStatusText({
+    status: 'unavailable', latest_chart_date: '2026-11-26',
+  }), /^休止中：.*2026/);
+  assert.match(spotifyJapanChartStatusText({
+    status: 'error', latest_chart_date: null,
+  }), /^休止中：/);
+  assert.equal(spotifyJapanChartStatusText({
+    latest_status: 'ok', latest_chart_date: '2026-12-02', history_complete: true,
+  }), '2026/12/02付 / 提供期間の確認完了');
+  assert.equal(spotifyJapanChartStatusText({
+    latest_status: 'ok', latest_chart_date: null,
+  }), 'まだ取得されていません。');
 });
