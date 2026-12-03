@@ -163,7 +163,7 @@ function draw(){
  var turnoverItems=chartData.turnover&&chartData.turnover.items?chartData.turnover.items:[];
  ctx.strokeStyle='#33465e';ctx.beginPath();ctx.moveTo(left,turnoverTop-7);ctx.lineTo(w-right,turnoverTop-7);ctx.stroke();
  ctx.fillStyle='#9eafc4';ctx.textAlign='left';ctx.textBaseline='top';ctx.font='bold 9px Arial';
- ctx.fillText('東証3市場 売買代金（兆円）',left+4,turnoverTop-4);
+ ctx.fillText('東証3市場 売買代金（兆円・直近30営業日）',left+4,turnoverTop-4);
  var visibleTurnover=turnoverItems.filter(function(item){var t=dateTime(item.date)+12*3600;return t>=start&&t<=end;});
  var turnoverMax=Math.max(1,...visibleTurnover.map(function(item){return item.value;}));
  [0,turnoverMax].forEach(function(value){
