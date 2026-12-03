@@ -30,7 +30,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
       SELECT DISTINCT station_id,start_time
       FROM sh_queue_items
       WHERE start_time IS NOT NULL AND start_time < ?
-    ), queue_instances AS (
+    ), queue_instances AS MATERIALIZED (
       SELECT station_id,start_time,
         LAG(start_time) OVER (
           PARTITION BY station_id ORDER BY start_time
@@ -83,7 +83,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
       SELECT station_id,start_time,evidence_end FROM channel_raw_evidence
       UNION ALL
       SELECT station_id,start_time,evidence_end FROM item_raw_evidence
-    ), raw_evidence AS (
+    ), raw_evidence AS MATERIALIZED (
       SELECT station_id,start_time,MAX(evidence_end) AS evidence_end
       FROM raw_evidence_rows
       GROUP BY station_id,start_time
@@ -138,7 +138,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
         MIN(COALESCE(following_state_at,evidence_end),evidence_end) AS next_state_at,
         CASE WHEN following_state_at IS NULL THEN 1 ELSE 0 END AS is_terminal
       FROM ordered_state_changes
-    ), active_spans AS (
+    ), active_spans AS MATERIALIZED (
       SELECT station_id,start_time,state_at,state_id,next_state_at,evidence_end,is_terminal,
         MAX(0,next_state_at-state_at) AS active_duration_ms,
         COALESCE(SUM(MAX(0,next_state_at-state_at)) OVER (
@@ -160,7 +160,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
       JOIN raw_evidence evidence
         ON evidence.station_id=q.station_id AND evidence.start_time=q.start_time
       WHERE q.start_time < ?
-    ), timed_offsets AS (
+    ), timed_offsets AS MATERIALIZED (
       SELECT n.*,
         ROW_NUMBER() OVER (
           PARTITION BY n.station_id,n.start_time ORDER BY n.position
@@ -243,7 +243,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
          OR (current_first.isrc IS NOT NULL
            AND UPPER(current_first.isrc)=UPPER(previous_item.isrc))
        )
-    ), adjusted_offsets AS (
+    ), adjusted_offsets AS MATERIALIZED (
       SELECT offsets.*,
         offsets.playback_offset_ms-adjustments.playback_shift_ms
           AS adjusted_playback_offset_ms,
@@ -253,7 +253,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
       JOIN queue_adjustments adjustments
         ON adjustments.station_id=offsets.station_id
        AND adjustments.start_time=offsets.start_time
-    ), timed AS (
+    ), timed AS MATERIALIZED (
       SELECT offsets.*,
         (
           SELECT span.state_at+(offsets.adjusted_playback_offset_ms-span.active_before_ms)
@@ -273,7 +273,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
           LIMIT 1
         ) AS played_at
       FROM adjusted_offsets offsets
-    ), plays AS (
+    ), plays AS MATERIALIZED (
       SELECT
         strftime('%Y-%m-%d', p.played_at / 1000, 'unixepoch') AS play_date,
         p.played_at,p.position,p.queue_track_id,p.stationhead_track_id,
@@ -314,7 +314,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
       SELECT play_date,'start' AS boundary_name,period_start AS target_at FROM play_days
       UNION ALL
       SELECT play_date,'end' AS boundary_name,period_end AS target_at FROM play_days
-    ), coverage_candidates AS (
+    ), coverage_candidates AS MATERIALIZED (
       SELECT boundaries.play_date,boundaries.boundary_name,boundaries.target_at,
         snapshots.observed_at,snapshots.id AS source_id
       FROM coverage_boundaries boundaries
@@ -324,7 +324,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
       CROSS JOIN coverage_range
       WHERE snapshots.observed_at >= coverage_range.range_start-${PERIOD_BOUNDARY_TOLERANCE_MS}
         AND snapshots.observed_at <= coverage_range.range_end+${PERIOD_BOUNDARY_TOLERANCE_MS}
-    ), coverage_ranked AS (
+    ), coverage_ranked AS MATERIALIZED (
       SELECT coverage_candidates.*,
         ROW_NUMBER() OVER (
           PARTITION BY play_date,boundary_name
