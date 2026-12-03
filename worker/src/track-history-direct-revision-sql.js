@@ -12,7 +12,7 @@ const RAW_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS MATERIALIZED (
       FROM sh_queue_items
       WHERE start_time IS NOT NULL AND start_time < ?
     )`;
-const DIRECT_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_bounds AS (
+const DIRECT_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_bounds AS MATERIALIZED (
       SELECT ? AS range_end
     ), history_channel_snapshots AS MATERIALIZED (
       SELECT f.id,f.minute_at AS observed_at,
