@@ -58,7 +58,7 @@ test('track-history refresh scans one completed recent and one backfill day per 
 
 test('Pages track-history shards use materialized queue starts without changing binds', () => {
   const bounded = boundedTrackHistorySql();
-  assert.match(bounded, /queue_bounds AS (?:MATERIALIZED )?\(\s*SELECT \? AS range_end/);
+  assert.match(bounded, /queue_bounds AS \(\s*SELECT \? AS range_end/);
   assert.match(bounded, /FROM sh_track_history_queue_starts starts/);
   assert.match(bounded, /starts\.start_time>=bounds\.range_end-172800000/);
   assert.doesNotMatch(bounded, /WHERE start_time IS NOT NULL AND start_time < \?/);
