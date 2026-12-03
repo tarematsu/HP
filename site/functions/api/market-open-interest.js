@@ -258,7 +258,7 @@ export async function loadMarketOpenInterest(fetchImpl = fetch, now = new Date()
       const url = JPX_BASE + pattern(date);
       try {
         const response = await fetchImpl(url, {
-          headers: { accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream', 'user-agent': 'Mozilla/5.0' },
+          headers: { accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream', 'user-agent': 'Mozilla/5.0', referer: 'https://www.jpx.co.jp/markets/derivatives/trading-volume/' },
         });
         if (!response.ok) continue;
         const parsed = await parseXlsxOpenInterest(await response.arrayBuffer());
