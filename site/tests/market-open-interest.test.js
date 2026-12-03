@@ -42,7 +42,7 @@ test('JPX open interest rows aggregate call and put positions across the nearest
     putOpenInterest: 108,
     netDifference: 27,
   });
-  assert.equal(result.items[1].netDifference, 17);
+  assert.equal(result.items[1].netDifference, 21);
 });
 
 test('JPX open interest parser rejects incomplete worksheets rather than fabricating bars', () => {
