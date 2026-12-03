@@ -31,14 +31,14 @@ test('realized volatility uses the latest 20 daily log returns and annualizes by
   assert.ok(result.spot > 0);
 });
 
-test('expected-move cone creates 1-week through 1-month one-sigma price bands', () => {
-  const result = expectedMove.buildExpectedMove(sampleBars(), 30, { annualizedVol: 0.25, indexValue: 25, sourceDate: '2026-11-26' });
+test('expected-move cone creates 1/3/6-month one-sigma price bands from options IV', () => {
+  const result = expectedMove.buildExpectedMove(sampleBars(), 180, { annualizedVol: 0.25, indexValue: 25, sourceDate: '2026-11-26' });
   assert.equal(result.expiries.length, 3);
   assert.deepEqual(
     Array.from(result.expiries, (point) => point.days),
-    [7, 14, 30],
+    [30, 90, 180],
   );
-  assert.equal(result.expiries[0].targetDate, '2026-12-03');
+  assert.equal(result.expiries[0].targetDate, '2026-12-26');
   assert.equal(result.annualizedVol, 0.25);
   assert.equal(result.volatilityIndex, 25);
   assert.match(result.volatilitySource, /Nikkei 225 VI/);
@@ -65,6 +65,7 @@ test('chart settings persist range, sigma and selected forecast horizon in origi
   assert.ok(chartScript.includes('window.localStorage.setItem(SETTINGS_KEY'));
   assert.ok(chartScript.includes('saved.range'));
   assert.match(chartScript, /'1mo','3mo','6mo','1y','2y','5y','10y'/);
+  assert.match(chartScript, /\[30,90,180\]/);
   assert.ok(chartScript.includes('saved.sigma'));
   assert.ok(chartScript.includes('saved.selectedDays'));
   assert.ok(chartScript.includes('selectedDays=point.days;saveSettings()'));
