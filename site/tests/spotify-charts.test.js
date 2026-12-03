@@ -108,7 +108,7 @@ test('failed or unavailable Japan chart sources are explicitly labelled paused w
   }), /^休止中：/);
   assert.equal(spotifyJapanChartStatusText({
     latest_status: 'ok', latest_chart_date: '2026-12-02', history_complete: true,
-  }), '2026-12-02付 / 提供期間の確認完了');
+  }), '2026/12/02付 / 提供期間の確認完了');
   assert.equal(spotifyJapanChartStatusText({
     latest_status: 'ok', latest_chart_date: null,
   }), 'まだ取得されていません。');
