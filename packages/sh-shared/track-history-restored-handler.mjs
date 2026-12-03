@@ -26,7 +26,7 @@ const valid = (value) => {
 const ts = (value) => Date.parse(`${value}T00:00:00Z`);
 
 export const TRACK_HISTORY_GRACE_MS = 5 * 60 * 1000;
-export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
+export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS MATERIALIZED (
       SELECT DISTINCT station_id,start_time
       FROM sh_queue_items
       WHERE start_time IS NOT NULL AND start_time < ?
@@ -39,7 +39,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
           PARTITION BY station_id ORDER BY start_time
         ) AS next_start_time
       FROM queue_starts
-    ), snapshot_raw_evidence AS (
+    ), snapshot_raw_evidence AS MATERIALIZED (
       SELECT queues.station_id,queues.start_time,
         MAX(snapshots.observed_at) AS evidence_end
       FROM queue_instances queues
@@ -50,7 +50,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
        AND snapshots.observed_at<?
        AND (queues.next_start_time IS NULL OR snapshots.observed_at<queues.next_start_time)
       GROUP BY queues.station_id,queues.start_time
-    ), channel_raw_evidence AS (
+    ), channel_raw_evidence AS MATERIALIZED (
       SELECT queues.station_id,queues.start_time,
         MAX(snapshots.observed_at) AS evidence_end
       FROM queue_instances queues
@@ -66,7 +66,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
         OR (snapshots.is_launched IS NULL AND snapshots.is_broadcasting IS NULL)
       )
       GROUP BY queues.station_id,queues.start_time
-    ), item_raw_evidence AS (
+    ), item_raw_evidence AS MATERIALIZED (
       SELECT queues.station_id,queues.start_time,
         MAX(items.observed_at) AS evidence_end
       FROM queue_instances queues
@@ -77,7 +77,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
        AND items.observed_at<?
        AND (queues.next_start_time IS NULL OR items.observed_at<queues.next_start_time)
       GROUP BY queues.station_id,queues.start_time
-    ), raw_evidence_rows AS (
+    ), raw_evidence_rows AS MATERIALIZED (
       SELECT station_id,start_time,evidence_end FROM snapshot_raw_evidence
       UNION ALL
       SELECT station_id,start_time,evidence_end FROM channel_raw_evidence
@@ -87,7 +87,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
       SELECT station_id,start_time,MAX(evidence_end) AS evidence_end
       FROM raw_evidence_rows
       GROUP BY station_id,start_time
-    ), initial_states AS (
+    ), initial_states AS MATERIALIZED (
       SELECT evidence.station_id,evidence.start_time,
         evidence.start_time AS state_at,
         0 AS state_id,
@@ -102,7 +102,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
         ),0) AS is_paused,
         evidence.evidence_end
       FROM raw_evidence evidence
-    ), state_events AS (
+    ), state_events AS MATERIALIZED (
       SELECT station_id,start_time,state_at,state_id,is_paused,evidence_end
       FROM initial_states
       UNION ALL
@@ -117,23 +117,23 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
        AND snapshot.start_time=evidence.start_time
        AND snapshot.observed_at>evidence.start_time
        AND snapshot.observed_at<=evidence.evidence_end
-    ), ordered_state_events AS (
+    ), ordered_state_events AS MATERIALIZED (
       SELECT state_events.*,
         LAG(is_paused) OVER (
           PARTITION BY station_id,start_time ORDER BY state_at,state_id
         ) AS previous_is_paused
       FROM state_events
-    ), state_changes AS (
+    ), state_changes AS MATERIALIZED (
       SELECT station_id,start_time,state_at,state_id,is_paused,evidence_end
       FROM ordered_state_events
       WHERE previous_is_paused IS NULL OR is_paused IS NOT previous_is_paused
-    ), ordered_state_changes AS (
+    ), ordered_state_changes AS MATERIALIZED (
       SELECT state_changes.*,
         LEAD(state_at) OVER (
           PARTITION BY station_id,start_time ORDER BY state_at,state_id
         ) AS following_state_at
       FROM state_changes
-    ), state_spans AS (
+    ), state_spans AS MATERIALIZED (
       SELECT station_id,start_time,state_at,state_id,is_paused,evidence_end,
         MIN(COALESCE(following_state_at,evidence_end),evidence_end) AS next_state_at,
         CASE WHEN following_state_at IS NULL THEN 1 ELSE 0 END AS is_terminal
@@ -147,7 +147,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
         ),0) AS active_before_ms
       FROM state_spans
       WHERE COALESCE(is_paused,0)=0
-    ), normalized AS (
+    ), normalized AS MATERIALIZED (
       SELECT q.*,queues.previous_start_time,queues.next_start_time,
         CASE WHEN json_valid(q.raw_json) THEN q.raw_json ELSE '{}' END AS safe_raw_json,
         CASE
@@ -174,7 +174,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
           ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
         ),0) AS invalid_durations_before
       FROM normalized n
-    ), queue_boundary_progress AS (
+    ), queue_boundary_progress AS MATERIALIZED (
       SELECT queues.station_id,queues.start_time,
         COALESCE(MAX(
           spans.active_before_ms+MIN(
@@ -190,7 +190,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
        AND spans.state_at<queues.next_start_time
       WHERE queues.next_start_time IS NOT NULL
       GROUP BY queues.station_id,queues.start_time
-    ), timed_queues AS (
+    ), timed_queues AS MATERIALIZED (
       SELECT station_id,start_time,previous_start_time,next_start_time,
         ROW_NUMBER() OVER (
           PARTITION BY station_id ORDER BY start_time
@@ -303,14 +303,14 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
         AND p.invalid_durations_before = 0
         AND (p.next_start_time IS NULL OR p.played_at<p.next_start_time)
         AND p.is_continuation=0
-    ), play_days AS (
+    ), play_days AS MATERIALIZED (
       SELECT DISTINCT play_date,
         CAST(strftime('%s', play_date) AS INTEGER) * 1000 AS period_start,
         CAST(strftime('%s', play_date) AS INTEGER) * 1000 + 86400000 AS period_end
       FROM plays
-    ), coverage_range AS (
+    ), coverage_range AS MATERIALIZED (
       SELECT ? AS range_start,? AS range_end
-    ), coverage_boundaries AS (
+    ), coverage_boundaries AS MATERIALIZED (
       SELECT play_date,'start' AS boundary_name,period_start AS target_at FROM play_days
       UNION ALL
       SELECT play_date,'end' AS boundary_name,period_end AS target_at FROM play_days
@@ -332,7 +332,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
             CASE WHEN boundary_name='start' THEN -observed_at ELSE observed_at END,source_id
         ) AS boundary_rank
       FROM coverage_candidates
-    ), coverage AS (
+    ), coverage AS MATERIALIZED (
       SELECT play_date,
         MAX(CASE WHEN boundary_name='start' AND boundary_rank=1 THEN observed_at END)
           AS period_first_observed_at,
