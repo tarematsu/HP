@@ -17,7 +17,7 @@ const STATUS_KEY = 'track-history-status';
 const TRACK_HISTORY_EPOCH = Date.UTC(2024, 4, 1);
 const DAY_MS = 86_400_000;
 const TRACK_HISTORY_QUEUE_LOOKBACK_MS = 2 * DAY_MS;
-const UNBOUNDED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS MATERIALIZED (
+const UNBOUNDED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS (
       SELECT DISTINCT station_id,start_time
       FROM sh_queue_items
       WHERE start_time IS NOT NULL AND start_time < ?
