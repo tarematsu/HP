@@ -1,7 +1,7 @@
 const INDEX_SYMBOL = '^N225';
 const RANGE_DAYS = Object.freeze({ '1mo': 30, '3mo': 90, '6mo': 180, '1y': 365, '2y': 730, '5y': 1825, '10y': 3650 });
 
-export function parseYahooHourlyBars(payload) {
+export function parseYahooOhlcBars(payload) {
   const result = payload?.chart?.result?.[0];
   const timestamps = result?.timestamp;
   const quote = result?.indicators?.quote?.[0];
@@ -34,7 +34,7 @@ async function fetchNikkeiBars(range, interval, fetchImpl) {
         },
       });
       if (!response.ok) throw new Error('Yahoo chart source returned HTTP ' + response.status);
-      return parseYahooHourlyBars(await response.json());
+      return parseYahooOhlcBars(await response.json());
     } catch (error) {
       lastError = error;
     }
