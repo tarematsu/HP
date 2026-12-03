@@ -181,7 +181,7 @@ async function load(range){
  }
 }
 rangeButtons.forEach(function(b){b.addEventListener('click',function(){if(currentRange!==b.dataset.range)load(b.dataset.range);});});
-sigmaButtons.forEach(function(b){b.addEventListener('click',function(){deviation=Number(b.dataset.sigma)||1;saveSettings();sigmaButtons.forEach(function(x){x.classList.toggle('active',x===b);});draw();if(chartData&&chartData.expiries.length)showDetail(chartData.expiries[chartData.expiries.length-1]);});});
+sigmaButtons.forEach(function(b){b.addEventListener('click',function(){deviation=Number(b.dataset.sigma)||1;saveSettings();sigmaButtons.forEach(function(x){x.classList.toggle('active',x===b);});draw();if(chartData&&chartData.expiries.length){var selected=chartData.expiries.find(function(point){return point.days===selectedDays;})||chartData.expiries[chartData.expiries.length-1];showDetail(selected);}});});
 canvas.addEventListener('click',function(event){
  if(!chartData||!chartData.expiries.length)return;
  var rect=canvas.getBoundingClientRect(),left=52,right=56;
