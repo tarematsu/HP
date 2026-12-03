@@ -32,22 +32,25 @@ test('realized volatility uses the latest 20 daily log returns and annualizes by
 });
 
 test('expected-move cone creates 1-week through 1-month one-sigma price bands', () => {
-  const result = expectedMove.buildExpectedMove(sampleBars(), 30);
+  const result = expectedMove.buildExpectedMove(sampleBars(), 30, { annualizedVol: 0.25, indexValue: 25, sourceDate: '2026-11-26' });
   assert.equal(result.expiries.length, 3);
   assert.deepEqual(
     Array.from(result.expiries, (point) => point.days),
     [7, 14, 30],
   );
   assert.equal(result.expiries[0].targetDate, '2026-12-03');
+  assert.equal(result.annualizedVol, 0.25);
+  assert.equal(result.volatilityIndex, 25);
+  assert.match(result.volatilitySource, /Nikkei 225 VI/);
   assert.ok(result.expiries[0].upper > result.spot);
   assert.ok(result.expiries[0].lower < result.spot);
   assert.ok(result.expiries[2].upper > result.expiries[0].upper);
 });
 
-test('realized-volatility forecast rejects insufficient history rather than inventing a range', () => {
+test('options-based forecast rejects missing implied volatility instead of falling back to realized volatility', () => {
   assert.throws(
-    () => expectedMove.buildExpectedMove(sampleBars(18), 30),
-    /終値データが不足/,
+    () => expectedMove.buildExpectedMove(sampleBars(), 30),
+    /日経225 VI/,
   );
 });
 
