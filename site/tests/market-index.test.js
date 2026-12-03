@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   loadNikkeiIndex,
   onRequest,
-  parseYahooHourlyBars,
+  parseYahooOhlcBars,
 } from '../functions/api/market-index.js';
 
 function yahooPayload(count = 24) {
@@ -27,7 +27,7 @@ test('Yahoo parser returns valid Nikkei hourly OHLC and skips incomplete bars', 
   const payload = yahooPayload();
   payload.chart.result[0].indicators.quote[0].close[3] = null;
   payload.chart.result[0].indicators.quote[0].open[4] = null;
-  const bars = parseYahooHourlyBars(payload);
+  const bars = parseYahooOhlcBars(payload);
   assert.equal(bars.length, 22);
   assert.equal(bars[0].close, 60050);
 });
@@ -48,6 +48,20 @@ test('index loader fetches hourly Nikkei data without fund comparison data', asy
   assert.equal(Object.hasOwn(result, 'fundNav'), false);
   assert.equal(calls.length, 1);
   assert.match(calls[0], /range=3mo/);
+});
+
+test('all multi-year Nikkei chart ranges use daily OHLC data', async () => {
+  for (const range of ['1y', '2y', '5y', '10y']) {
+    const calls = [];
+    const fetchImpl = async (input) => { calls.push(String(input)); return Response.json(yahooPayload(260)); };
+    const result = await loadNikkeiIndex(range, { fetchImpl });
+    assert.equal(result.ok, true);
+    assert.equal(result.range, range);
+    assert.equal(result.interval, '1d');
+    assert.equal(result.indexDaily.length, 260);
+    assert.equal(Object.hasOwn(result, 'indexHourly'), false);
+    assert.match(calls[0], new RegExp('range=' + range + '&interval=1d'));
+  }
 });
 
 test('index endpoint supports CORS preflight and rejects non-GET requests', async () => {

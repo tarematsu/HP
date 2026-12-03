@@ -1,16 +1,18 @@
 (function(){
 'use strict';
-var INDEX_API='https://skrzk.pages.dev/api/market-index';
+var API_BASE=window.location.origin+'/api';
+var INDEX_API=API_BASE+'/market-index';
+var VOLATILITY_API=API_BASE+'/market-volatility';
 var canvas=document.getElementById('market'),ctx=canvas.getContext('2d');
 var message=document.getElementById('message'),status=document.getElementById('status');
 var detail=document.getElementById('detail');
-var currentRange='6mo',deviation=1,selectedDays=30,chartData=null,indexData=null,moveData=null,moveError=null;
+var currentRange='6mo',deviation=1,selectedDays=30,chartData=null,indexData=null,marketVolData=null;
 var SETTINGS_KEY='nikkei-market-chart-settings-v1';
 function readSettings(){
  try{var raw=window.localStorage.getItem(SETTINGS_KEY);if(!raw)return;var saved=JSON.parse(raw);
-  if(saved&&['1mo','3mo','6mo'].includes(saved.range))currentRange=saved.range;
+  if(saved&&['1mo','3mo','6mo','1y','2y','5y','10y'].includes(saved.range))currentRange=saved.range;
   if(saved&&(saved.sigma===1||saved.sigma===2))deviation=saved.sigma;
-  if(saved&&[7,14,30].includes(saved.selectedDays))selectedDays=saved.selectedDays;
+  if(saved&&[30,90,180].includes(saved.selectedDays))selectedDays=saved.selectedDays;
  }catch(_error){currentRange='6mo';deviation=1;selectedDays=30;}
 }
 function saveSettings(){
@@ -19,6 +21,7 @@ function saveSettings(){
 readSettings();
 var rangeButtons=Array.from(document.querySelectorAll('[data-range]'));
 var sigmaButtons=Array.from(document.querySelectorAll('[data-sigma]'));
+var horizonButtons=Array.from(document.querySelectorAll('[data-days]'));
 function jstDate(time){return new Date(time*1000+9*3600000).toISOString().slice(0,10);}
 function dateTime(date){return Date.parse(date+'T00:00:00+09:00')/1000;}
 function formatPrice(value){return Math.round(value).toLocaleString('ja-JP');}
@@ -35,6 +38,9 @@ function makeCandles(hourly){
   bar.high=Math.max(bar.high,item.high);bar.low=Math.min(bar.low,item.low);bar.close=item.close;
  });
  return Array.from(groups.values()).sort(function(a,b){return a.time-b.time;});
+}
+function makeDailyCandles(daily){
+ return (daily||[]).map(function(item){var date=jstDate(item.time);return {date:date,time:item.time,open:item.open,high:item.high,low:item.low,close:item.close};}).filter(function(bar){return Number.isFinite(bar.close)&&bar.close>0;});
 }
 function calculateRsi(bars){
  var values=new Array(bars.length).fill(null),period=14;
@@ -137,58 +143,63 @@ function draw(){
  chartData.rsi.forEach(function(v,i){if(v===null)return;var xx=x(bars[i].time),yy=ry(v);if(!started){ctx.moveTo(xx,yy);started=true;}else ctx.lineTo(xx,yy);});ctx.stroke();
  ctx.fillStyle='#dbeafe';ctx.textAlign='left';ctx.textBaseline='top';ctx.font='bold 11px Arial';
  ctx.fillText('日経平均 '+formatPrice(bars[bars.length-1].close),left+5,top+4);
- ctx.fillStyle='#93c5fd';ctx.fillText('実現Vol基準 '+formatPrice(spot)+' / '+chartData.move.sourceDate,left+5,top+19);
- var latest=points[points.length-1],bounds=selectedBounds(latest);
- status.textContent='日経平均 '+formatPrice(bars[bars.length-1].close)+'　／　20日実現Vol '+(chartData.move.annualizedVol*100).toFixed(1)+'%　／　'+latest.targetDate+' '+deviation+'σ '+formatPrice(bounds.lower)+'–'+formatPrice(bounds.upper);
+ ctx.fillStyle='#93c5fd';ctx.fillText('オプションIV '+formatPrice(spot)+' / '+chartData.move.sourceDate,left+5,top+19);
+ var latest=points.find(function(point){return point.days===selectedDays;})||points[0],bounds=selectedBounds(latest);
+ status.textContent='日経平均 '+formatPrice(bars[bars.length-1].close)+'　／　日経225 VI '+(chartData.move.annualizedVol*100).toFixed(1)+'%　／　'+latest.targetDate+' '+deviation+'σ '+formatPrice(bounds.lower)+'–'+formatPrice(bounds.upper);
 }
-var rangeDays={'1mo':30,'3mo':90,'6mo':180};
+var rangeDays={'1mo':30,'3mo':90,'6mo':180,'1y':365,'2y':730,'5y':1825,'10y':3650};
+function horizonLabel(days){return days===30?'1か月':days===90?'3か月':'6か月';}
 function showDetail(point){
  var bounds=selectedBounds(point),move=chartData.move.spot;
- detail.textContent=point.targetDate+'（予測 '+point.days+'日後）  20日実現Vol '+(chartData.move.annualizedVol*100).toFixed(1)+'%  予想幅 '+formatPrice(bounds.lower)+' ～ '+formatPrice(bounds.upper)+'（±'+formatPct((bounds.upper/move-1)*100)+'）';
+ detail.textContent=point.targetDate+'（予測 '+horizonLabel(point.days)+'）  日経225 VI '+(chartData.move.annualizedVol*100).toFixed(1)+'%  予想幅 '+formatPrice(bounds.lower)+' ～ '+formatPrice(bounds.upper)+'（±'+formatPct((bounds.upper/move-1)*100)+'）';
  detail.style.display='block';
 }
 function render(){
  if(!indexData)return;
  try{
-  var allBars=makeCandles(indexData.indexHourly||[]);
-  if(allBars.length<22)throw new Error('日経平均の4時間足データが不足しています');
-  var moveData=window.NikkeiVolatilityForecast.buildExpectedMove(allBars,30);
+  var allBars=indexData.indexDaily?makeDailyCandles(indexData.indexDaily):makeCandles(indexData.indexHourly||[]);
+  if(allBars.length<22)throw new Error('日経平均の価格データが不足しています');
+  var moveData=window.NikkeiVolatilityForecast.buildExpectedMove(allBars,180,marketVolData);
   var lastTime=allBars[allBars.length-1].time;
   var cutoff=lastTime-rangeDays[currentRange]*86400;
   var bars=allBars.filter(function(bar){return bar.time>=cutoff;});
   chartData={bars:bars,rsi:calculateRsi(bars),move:moveData,expiries:moveData.expiries.map(function(point){return Object.assign({},point,{time:dateTime(point.targetDate)});})};
   message.style.display='none';draw();
-  if(chartData.expiries.length){var selected=chartData.expiries.find(function(point){return point.days===selectedDays;})||chartData.expiries[chartData.expiries.length-1];selectedDays=selected.days;showDetail(selected);}
+  if(chartData.expiries.length){var selected=chartData.expiries.find(function(point){return point.days===selectedDays;})||chartData.expiries[0];selectedDays=selected.days;horizonButtons.forEach(function(button){button.classList.toggle('active',Number(button.dataset.days)===selectedDays);});showDetail(selected);}
  }catch(error){
-  chartData=null;message.style.display='flex';message.textContent='予想変動幅を計算できません。\n'+String(error.message||error);status.textContent='過去20営業日の実現ボラティリティを計算できません';
+  chartData=null;message.style.display='flex';message.textContent='予想変動幅を計算できません。\n'+String(error.message||error);status.textContent='オプション市場の予想変動率を取得できません';
  }
 }
 async function load(range){
  currentRange=range;saveSettings();rangeButtons.forEach(function(b){b.classList.toggle('active',b.dataset.range===range);});
  detail.style.display='none';
- if(indexData){render();return;}
- message.style.display='flex';message.textContent='日経平均データを取得しています…';status.textContent='過去20営業日の値動きを分析しています…';
+ if(indexData&&indexData.range===range&&marketVolData){render();return;}
+ message.style.display='flex';message.textContent='日経平均データを取得しています…';status.textContent='日経平均とオプション市場データを取得しています…';
  try{
-  var response=await fetch(INDEX_API+'?range=6mo');
-  if(!response.ok)throw new Error('日経平均API HTTP '+response.status);
-  var result=await response.json();
-  if(!result.ok)throw new Error(result.error||'日経平均データ取得に失敗');
-  indexData=result;render();
+  var results=await Promise.all([
+   fetch(INDEX_API+'?range='+encodeURIComponent(range)).then(function(response){if(!response.ok)throw new Error('日経平均API HTTP '+response.status);return response.json();}),
+   fetch(VOLATILITY_API).then(function(response){if(!response.ok)throw new Error('オプションIV API HTTP '+response.status);return response.json();})
+  ]);
+  if(!results[0].ok)throw new Error(results[0].error||'日経平均データ取得に失敗');
+  if(!results[1].ok)throw new Error(results[1].error||'オプション市場の予想変動率を取得できません');
+  indexData=results[0];marketVolData=results[1];render();
  }catch(error){
   indexData=null;chartData=null;message.style.display='flex';message.textContent='日経平均データを取得できません。\n'+String(error.message||error);status.textContent='日経平均データ取得エラー';
  }
 }
 rangeButtons.forEach(function(b){b.addEventListener('click',function(){if(currentRange!==b.dataset.range)load(b.dataset.range);});});
-sigmaButtons.forEach(function(b){b.addEventListener('click',function(){deviation=Number(b.dataset.sigma)||1;saveSettings();sigmaButtons.forEach(function(x){x.classList.toggle('active',x===b);});draw();if(chartData&&chartData.expiries.length){var selected=chartData.expiries.find(function(point){return point.days===selectedDays;})||chartData.expiries[chartData.expiries.length-1];showDetail(selected);}});});
+horizonButtons.forEach(function(b){b.addEventListener('click',function(){selectedDays=Number(b.dataset.days)||30;saveSettings();horizonButtons.forEach(function(x){x.classList.toggle('active',x===b);});if(chartData){var point=chartData.expiries.find(function(item){return item.days===selectedDays;});if(point){showDetail(point);draw();}}});});
+sigmaButtons.forEach(function(b){b.addEventListener('click',function(){deviation=Number(b.dataset.sigma)||1;saveSettings();sigmaButtons.forEach(function(x){x.classList.toggle('active',x===b);});draw();if(chartData&&chartData.expiries.length){var selected=chartData.expiries.find(function(point){return point.days===selectedDays;})||chartData.expiries[0];showDetail(selected);}});});
 canvas.addEventListener('click',function(event){
  if(!chartData||!chartData.expiries.length)return;
  var rect=canvas.getBoundingClientRect(),left=52,right=56;
  var start=chartData.bars[0].time,end=Math.max(chartData.expiries[chartData.expiries.length-1].time,chartData.bars[chartData.bars.length-1].time+14*86400);
  var time=start+(event.clientX-rect.left-left)/Math.max(1,rect.width-left-right)*(end-start);
  var point=chartData.expiries.reduce(function(best,p){return Math.abs(p.time-time)<Math.abs(best.time-time)?p:best;},chartData.expiries[0]);
- selectedDays=point.days;saveSettings();showDetail(point);
+ selectedDays=point.days;saveSettings();horizonButtons.forEach(function(button){button.classList.toggle('active',Number(button.dataset.days)===selectedDays);});showDetail(point);draw();
 });
 sigmaButtons.forEach(function(b){b.classList.toggle('active',Number(b.dataset.sigma)===deviation);});
+horizonButtons.forEach(function(b){b.classList.toggle('active',Number(b.dataset.days)===selectedDays);});
 if(window.ResizeObserver)new ResizeObserver(draw).observe(document.getElementById('plot'));else window.addEventListener('resize',draw);
 load(currentRange);
 })();
