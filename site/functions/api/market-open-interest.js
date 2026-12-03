@@ -198,7 +198,7 @@ export function parseOpenInterestRows(rows) {
   return { items, expiryMonths: selectedMonths.filter((month) => month !== 'unknown') };
 }
 
-async function parseXlsxOpenInterest(buffer) {
+export async function parseXlsxOpenInterest(buffer) {
   const bytes = new Uint8Array(buffer);
   const entries = zipEntries(bytes);
   const workbookBytes = await readZipEntry(bytes, entries, 'xl/workbook.xml');
