@@ -64,6 +64,7 @@ test('chart settings persist range, sigma and selected forecast horizon in origi
   assert.ok(chartScript.includes('window.localStorage.getItem(SETTINGS_KEY)'));
   assert.ok(chartScript.includes('window.localStorage.setItem(SETTINGS_KEY'));
   assert.ok(chartScript.includes('saved.range'));
+  assert.match(chartScript, /'1mo','3mo','6mo','1y','2y','5y','10y'/);
   assert.ok(chartScript.includes('saved.sigma'));
   assert.ok(chartScript.includes('saved.selectedDays'));
   assert.ok(chartScript.includes('selectedDays=point.days;saveSettings()'));
