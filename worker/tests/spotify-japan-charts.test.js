@@ -75,13 +75,13 @@ test('valid empty tracked results differ from unavailable or malformed source re
 
 test('a 404 latest alias falls back to the expected dated daily or weekly chart', async () => {
   const cases = [
-    { chart: spec, now: '2026-10-15T12:00:00Z', previousDate: '2026-10-13', expectedDate: '2026-10-14' },
+    { chart: spec, now: '2026-10-15T12:00:00Z', previousDate: '2026-10-12', expectedDate: '2026-10-13' },
     { chart: SPOTIFY_JP_CHARTS.find(item => item.id === 'regional-jp-weekly'),
       now: '2026-10-15T12:00:00Z', previousDate: '2026-10-08', expectedDate: '2026-10-15' },
   ];
   for (const item of cases) {
     const h = harness(async url => {
-      if (url.endsWith('/latest')) return new Response(null, { status: 404 });
+      if (url.endsWith('/latest') || url.endsWith('/2026-10-14')) return new Response(null, { status: 404 });
       const date = url.split('/').at(-1);
       return Response.json(payload(date));
     });
