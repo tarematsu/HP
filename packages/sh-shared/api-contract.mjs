@@ -1,5 +1,5 @@
 import { spotifyChartModelKey } from './spotify-charts.mjs';
-export const API_CONTRACT_VERSION = 25;
+export const API_CONTRACT_VERSION = 26;
 
 export const MUSIC_SERVICE_API_MODELS = Object.freeze({
   '/api/youtube-music': 'music-service:youtube_music',
@@ -21,7 +21,8 @@ export const API_GROUPS = Object.freeze({
   ]),
   market: Object.freeze([
     { path: '/api/market-43bull', methods: ['GET'], description: 'Legacy Nikkei and Rakuten Japan 4.3x Bull comparison data' },
-    { path: '/api/market-index', methods: ['GET'], description: 'Nikkei 225 hourly OHLC data for the native 4-hour chart' },
+    { path: '/api/market-index', methods: ['GET'], description: 'Nikkei 225 hourly and daily OHLC data for the native market chart' },
+    { path: '/api/market-volatility', methods: ['GET'], description: 'Nikkei 225 VI, a 30-day implied-volatility index calculated from OSE Nikkei 225 option prices' },
   ]),
   history: Object.freeze([
     { path: '/api/history', methods: ['GET'], description: 'Daily, weekly, monthly, ranking, and broadcast history modes' },
