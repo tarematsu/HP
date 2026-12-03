@@ -98,6 +98,11 @@ function parseWorksheetRows(xml, sharedStrings) {
   return rows;
 }
 
+function isStrikeValue(value) {
+  const number = numericValue(value);
+  return number != null && number >= 10000 && number <= 100000 && number % 25 === 0;
+}
+
 function parseMonth(value) {
   const match = String(value ?? '').match(/^(20\d{2})\/?(0[1-9]|1[0-2])$/);
   return match ? match[1] + match[2] : null;
@@ -122,7 +127,7 @@ export function parseOpenInterestRows(rows) {
     let first = -1;
     for (let index = 0; index < rows.length; index += 1) {
       const value = numericValue(rows[index]?.[column]);
-      if (value != null && value >= 10000 && value <= 100000) {
+      if (isStrikeValue(value)) {
         if (run === 0) first = index;
         run += 1;
         if (run > bestRun) { bestRun = run; strikeColumn = column; strikeStart = first; }
@@ -161,7 +166,7 @@ export function parseOpenInterestRows(rows) {
     const row = rows[index] || [];
     if (monthColumn >= 0) currentMonth = parseMonth(row[monthColumn]) || currentMonth;
     const strike = numericValue(row[strikeColumn]);
-    if (strike == null || strike < 10000 || strike > 100000) continue;
+    if (!isStrikeValue(strike)) continue;
     const call = numericValue(row[callColumn]);
     const put = numericValue(row[putColumn]);
     if (call == null || put == null) continue;
