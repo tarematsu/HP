@@ -75,3 +75,5 @@ test('index endpoint supports CORS preflight and rejects non-GET requests', asyn
   });
   assert.equal(post.status, 405);
 });
+
+// Regression suite is also run against the post-SQLite-fix main branch.
