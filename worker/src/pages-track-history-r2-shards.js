@@ -29,14 +29,14 @@ const TRACK_HISTORY_LIMIT = 40_000;
 const TRACK_HISTORY_QUEUE_LOOKBACK_MS = 2 * DAY_MS;
 const SHARD_PREFIX = 'track-history-shards/v1/';
 const SHARD_VERSION = 1;
-const RAW_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS MATERIALIZED (
+const RAW_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS (
       SELECT DISTINCT station_id,start_time
       FROM sh_queue_items
       WHERE start_time IS NOT NULL AND start_time < ?
     )`;
-const MATERIALIZED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_bounds AS MATERIALIZED (
+const MATERIALIZED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_bounds AS (
       SELECT ? AS range_end
-    ), queue_starts AS MATERIALIZED (
+    ), queue_starts AS (
       SELECT starts.station_id,starts.start_time
       FROM sh_track_history_queue_starts starts
       CROSS JOIN queue_bounds bounds
