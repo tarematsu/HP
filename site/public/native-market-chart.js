@@ -1,6 +1,8 @@
 (function(){
 'use strict';
-var INDEX_API='https://skrzk.pages.dev/api/market-index';
+var API_BASE='https://skrzk.pages.dev/api';
+var INDEX_API=API_BASE+'/market-index';
+var VOLATILITY_API=API_BASE+'/market-volatility';
 var canvas=document.getElementById('market'),ctx=canvas.getContext('2d');
 var message=document.getElementById('message'),status=document.getElementById('status');
 var detail=document.getElementById('detail');
@@ -174,7 +176,7 @@ async function load(range){
  try{
   var results=await Promise.all([
    fetch(INDEX_API+'?range='+encodeURIComponent(range)).then(function(response){if(!response.ok)throw new Error('日経平均API HTTP '+response.status);return response.json();}),
-   fetch('/api/market-volatility').then(function(response){if(!response.ok)throw new Error('オプションIV API HTTP '+response.status);return response.json();})
+   fetch(VOLATILITY_API).then(function(response){if(!response.ok)throw new Error('オプションIV API HTTP '+response.status);return response.json();})
   ]);
   if(!results[0].ok)throw new Error(results[0].error||'日経平均データ取得に失敗');
   if(!results[1].ok)throw new Error(results[1].error||'オプション市場の予想変動率を取得できません');
