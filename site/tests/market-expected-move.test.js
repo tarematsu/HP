@@ -58,10 +58,10 @@ const chartScript = readFileSync(
 
 test('chart settings persist range, sigma and selected forecast horizon in origin localStorage', () => {
   assert.match(chartScript, /nikkei-market-chart-settings-v1/);
-  assert.match(chartScript, /window\\.localStorage\\.getItem\\(SETTINGS_KEY\\)/);
-  assert.match(chartScript, /window\\.localStorage\\.setItem\\(SETTINGS_KEY/);
-  assert.match(chartScript, /saved\\.range/);
-  assert.match(chartScript, /saved\\.sigma/);
-  assert.match(chartScript, /saved\\.selectedDays/);
-  assert.match(chartScript, /selectedDays=point\\.days;saveSettings\\(\\)/);
+  assert.ok(chartScript.includes('window.localStorage.getItem(SETTINGS_KEY)'));
+  assert.ok(chartScript.includes('window.localStorage.setItem(SETTINGS_KEY'));
+  assert.ok(chartScript.includes('saved.range'));
+  assert.ok(chartScript.includes('saved.sigma'));
+  assert.ok(chartScript.includes('saved.selectedDays'));
+  assert.ok(chartScript.includes('selectedDays=point.days;saveSettings()'));
 });
