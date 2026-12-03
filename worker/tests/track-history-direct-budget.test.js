@@ -63,9 +63,23 @@ function database() {
   return db;
 }
 const bindings=[end,start-300000,end,start-300000,end,start-300000,end,end,300000,start,end,start,end,40001];
+function assertCteStagesPrepare(db, sql) {
+  const matches=[...sql.matchAll(/(?:WITH RECURSIVE\\s+|,\\s*)([a-z_]+)(?:\\s*\\([^)]*\\))?\\s+AS MATERIALIZED\\s*\\(/g)];
+  for(let index=0;index<matches.length;index++) {
+    const current=matches[index],next=matches[index+1];
+    const end=next?next.index:sql.indexOf('\\n    SELECT\\n',current.index);
+    if(end<0)continue;
+    const query=sql.slice(0,end).replace(/,\\s*$/,'')+' SELECT * FROM '+current[1]+' LIMIT 1';
+    const count=(query.match(/\\?/g)||[]).length;
+    try { db.prepare(query).all(...bindings.slice(0,count)); }
+    catch(error) { throw new Error('CTE '+current[1]+' failed: '+String(error.message||error)); }
+  }
+}
+
 test('compact evidence preserves reconstructed plays, pause states and boundary coverage',()=>{
   const db=database();
   const sql=directRevisionTrackHistorySql();
+  assertCteStagesPrepare(db,sql);
   const rows=db.prepare(sql).all(...bindings);
   assert.ok(rows.length>0);
   const byTrack=new Map(rows.map(row=>[row.stationhead_track_id,row]));
