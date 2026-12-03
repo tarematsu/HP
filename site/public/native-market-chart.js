@@ -154,7 +154,7 @@ function render(){
  if(!indexData)return;
  try{
   var allBars=indexData.indexDaily?makeDailyCandles(indexData.indexDaily):makeCandles(indexData.indexHourly||[]);
-  if(allBars.length<22)throw new Error('日経平均の4時間足データが不足しています');
+  if(allBars.length<22)throw new Error('日経平均の価格データが不足しています');
   var moveData=window.NikkeiVolatilityForecast.buildExpectedMove(allBars,30,marketVolData);
   var lastTime=allBars[allBars.length-1].time;
   var cutoff=lastTime-rangeDays[currentRange]*86400;
