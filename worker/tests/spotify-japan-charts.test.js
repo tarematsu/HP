@@ -61,7 +61,7 @@ test('supports album credits, Sakamichi Selection, name fallback and explicit-ID
 });
 
 test('valid empty tracked results differ from unavailable or malformed source responses', async () => {
-  const h = harness(async url => url.endsWith('/latest') ? new Response(null, { status: 404 }) : Response.json(payload()));
+  const h = harness(async () => new Response(null, { status: 404 }));
   await runJapanChartWork(h.env, work('latest'), h);
   await runJapanChartWork(h.env, h.messages.find(item => item.body.mode === 'publish').body, h);
   const index = JSON.parse(h.r2.values.get(pagesR2ResponseKey('spotify-charts')));
@@ -71,6 +71,36 @@ test('valid empty tracked results differ from unavailable or malformed source re
   assert.deepEqual(normalizeJapanChart(raw, spec).entries, []);
   raw.entries[0].chartEntryData.currentRank = 0;
   assert.throws(() => normalizeJapanChart(raw, spec), /Malformed/);
+});
+
+test('a 404 latest alias falls back to the expected dated daily or weekly chart', async () => {
+  const cases = [
+    { chart: spec, now: '2026-10-15T12:00:00Z', previousDate: '2026-10-12', expectedDate: '2026-10-13' },
+    { chart: SPOTIFY_JP_CHARTS.find(item => item.id === 'regional-jp-weekly'),
+      now: '2026-10-15T12:00:00Z', previousDate: '2026-10-08', expectedDate: '2026-10-15' },
+  ];
+  for (const item of cases) {
+    const h = harness(async url => {
+      if (url.endsWith('/latest') || url.endsWith('/2026-10-14')) return new Response(null, { status: 404 });
+      const date = url.split('/').at(-1);
+      return Response.json(payload(date));
+    });
+    h.now = () => Date.parse(item.now);
+    h.r2.values.set(`spotify/charts/state/${item.chart.id}.json`, JSON.stringify({
+      chart_id: item.chart.id, years: ['2026'], latest_chart_date: item.previousDate,
+      last_latest: item.previousDate, latest_status: 'unavailable', history_complete: true,
+      cursor: null,
+    }));
+    await runJapanChartWork(h.env, {
+      message_type: SPOTIFY_CHART_WORK, message_version: 1,
+      chart_id: item.chart.id, mode: 'latest',
+    }, h);
+    const state = JSON.parse(h.r2.values.get(`spotify/charts/state/${item.chart.id}.json`));
+    assert.equal(state.latest_chart_date, item.expectedDate);
+    assert.equal(state.latest_status, 'ok');
+    const model = JSON.parse(h.r2.values.get(pagesR2ResponseKey(spotifyChartModelKey(item.chart.id, '2026'))));
+    assert.equal(model.periods.some(period => period.chart_date === item.expectedDate), true);
+  }
 });
 
 test('latest ingestion publishes a bounded year model and a resumable 30-second backfill', async () => {
