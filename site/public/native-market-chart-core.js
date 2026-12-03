@@ -70,8 +70,32 @@
     };
   }
 
+  function normalizeOpenInterest(payload) {
+    const items = Array.isArray(payload?.items) ? payload.items.map((item) => {
+      const strike = Number(item?.strike);
+      const callOpenInterest = Number(item?.callOpenInterest);
+      const putOpenInterest = Number(item?.putOpenInterest);
+      if (![strike, callOpenInterest, putOpenInterest].every(Number.isFinite)
+        || strike <= 0 || callOpenInterest < 0 || putOpenInterest < 0) return null;
+      return {
+        strike,
+        callOpenInterest,
+        putOpenInterest,
+        netDifference: callOpenInterest - putOpenInterest,
+      };
+    }).filter(Boolean).sort((a, b) => a.strike - b.strike) : [];
+    if (!items.length) return null;
+    return {
+      source: String(payload.source || 'JPX'),
+      sourceDate: String(payload.sourceDate || ''),
+      expiryMonths: Array.isArray(payload.expiryMonths) ? payload.expiryMonths.map(String) : [],
+      items,
+    };
+  }
+
   root.NikkeiVolatilityForecast = Object.freeze({
     dailyCloses,
+    normalizeOpenInterest,
     calculateRealizedVolatility,
     buildExpectedMove,
   });
