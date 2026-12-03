@@ -196,7 +196,7 @@ canvas.addEventListener('click',function(event){
  var start=chartData.bars[0].time,end=Math.max(chartData.expiries[chartData.expiries.length-1].time,chartData.bars[chartData.bars.length-1].time+14*86400);
  var time=start+(event.clientX-rect.left-left)/Math.max(1,rect.width-left-right)*(end-start);
  var point=chartData.expiries.reduce(function(best,p){return Math.abs(p.time-time)<Math.abs(best.time-time)?p:best;},chartData.expiries[0]);
- selectedDays=point.days;saveSettings();horizonButtons.forEach(function(button){button.classList.toggle('active',Number(button.dataset.days)===selectedDays);});showDetail(point);
+ selectedDays=point.days;saveSettings();horizonButtons.forEach(function(button){button.classList.toggle('active',Number(button.dataset.days)===selectedDays);});showDetail(point);draw();
 });
 sigmaButtons.forEach(function(b){b.classList.toggle('active',Number(b.dataset.sigma)===deviation);});
 horizonButtons.forEach(function(b){b.classList.toggle('active',Number(b.dataset.days)===selectedDays);});
