@@ -137,21 +137,24 @@ function draw(){
   priceTag(finalBounds.lower,'#be123c',tagOffset);
  }else{
   var oiOriginX=w-48,oiMaxWidth=Math.max(20,right-60);
-  var maxAbs=Math.max(1,...oiItems.map(function(item){return Math.abs(item.netDifference);}));
+  var visibleOi=oiItems.filter(function(item){return item.strike>=min&&item.strike<=max;});
+  var maxAbs=Math.max(1,...visibleOi.map(function(item){return Math.abs(item.netDifference);}));
   ctx.fillStyle='#8293aa';ctx.font='bold 9px Arial';ctx.textAlign='center';ctx.textBaseline='top';
   ctx.fillText('建玉差分',w-right/2,top-1);
   ctx.font='8px Arial';ctx.textAlign='right';ctx.fillText('0',oiOriginX+2,top+11);
   ctx.strokeStyle='#52647b';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(oiOriginX,top+22);ctx.lineTo(oiOriginX,mainBottom);ctx.stroke();
   ctx.save();ctx.beginPath();ctx.rect(w-right+4,top+20,right-8,mainBottom-top-20);ctx.clip();
-  oiItems.forEach(function(item){
-   if(item.strike<min||item.strike>max)return;
+  var lastLabelY=-Infinity;
+  visibleOi.slice().sort(function(a,b){return b.strike-a.strike;}).forEach(function(item){
    var barY=y(item.strike),barWidth=Math.abs(item.netDifference)/maxAbs*oiMaxWidth;
    if(barWidth>0.5){
     ctx.fillStyle=item.netDifference>=0?'#3985c8':'#e58b48';
     ctx.fillRect(oiOriginX-barWidth,barY-2.5,barWidth,5);
    }
-   ctx.fillStyle='#cbd5e1';ctx.font='8px Arial';ctx.textAlign='right';ctx.textBaseline='middle';
-   ctx.fillText(formatPrice(item.strike),w-3,barY);
+   if(barY-lastLabelY>=13){
+    ctx.fillStyle='#cbd5e1';ctx.font='8px Arial';ctx.textAlign='right';ctx.textBaseline='middle';
+    ctx.fillText(formatPrice(item.strike),w-3,barY);lastLabelY=barY;
+   }
   });
   ctx.restore();
  }
