@@ -169,7 +169,7 @@ function render(){
 async function load(range){
  currentRange=range;saveSettings();rangeButtons.forEach(function(b){b.classList.toggle('active',b.dataset.range===range);});
  detail.style.display='none';
- if(indexData){render();return;}
+ if(indexData&&indexData.range===range&&marketVolData){render();return;}
  message.style.display='flex';message.textContent='日経平均データを取得しています…';status.textContent='過去20営業日の値動きを分析しています…';
  try{
   var results=await Promise.all([
