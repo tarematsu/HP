@@ -88,9 +88,9 @@ function compatibilitySql(sql) {
     // Materialize each CTE in the SQLite reference query so SQLite does not
     // recursively inline the same long CTE chain past its view-depth limit.
     .replace('WITH RECURSIVE queue_bounds AS (','WITH RECURSIVE queue_bounds AS MATERIALIZED (')
-    .replace(/\\), ([a-z_]+) AS \\(/g, '), $1 AS MATERIALIZED (')
-    .replace('queue_adjustments(\\n      station_id,timed_queue_rank,start_time,playback_shift_ms,continuation_item_id\\n    ) AS (',
-      'queue_adjustments(\\n      station_id,timed_queue_rank,start_time,playback_shift_ms,continuation_item_id\\n    ) AS MATERIALIZED (');
+    .replace(/\), ([a-z_]+) AS \(/g, '), $1 AS MATERIALIZED (')
+    .replace('queue_adjustments(\n      station_id,timed_queue_rank,start_time,playback_shift_ms,continuation_item_id\n    ) AS (',
+      'queue_adjustments(\n      station_id,timed_queue_rank,start_time,playback_shift_ms,continuation_item_id\n    ) AS MATERIALIZED (');
 }
 
 test('compact evidence preserves reconstructed plays, pause states and boundary coverage',()=>{
