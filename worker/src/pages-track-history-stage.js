@@ -17,14 +17,14 @@ const STATUS_KEY = 'track-history-status';
 const TRACK_HISTORY_EPOCH = Date.UTC(2024, 4, 1);
 const DAY_MS = 86_400_000;
 const TRACK_HISTORY_QUEUE_LOOKBACK_MS = 2 * DAY_MS;
-const UNBOUNDED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS (
+const UNBOUNDED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS MATERIALIZED (
       SELECT DISTINCT station_id,start_time
       FROM sh_queue_items
       WHERE start_time IS NOT NULL AND start_time < ?
     )`;
-const BOUNDED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_bounds AS (
+const BOUNDED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_bounds AS MATERIALIZED (
       SELECT ? AS range_end
-    ), queue_starts AS (
+    ), queue_starts AS MATERIALIZED (
       SELECT starts.station_id,starts.start_time
       FROM sh_track_history_queue_starts starts
       CROSS JOIN queue_bounds bounds
