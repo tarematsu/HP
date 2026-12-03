@@ -2,7 +2,7 @@ import { publishSpotifyPagesReadModel } from './spotify-pages-read-model.js';
 
 const SPOTIFY_CHARTS_CLIENT_ID = '44407c71b3b24071865aaa4fea948a15';
 const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
-const SPOTIFY_CHART_URL = 'https://charts-spotify-com-service.spotify.com/auth/v0/charts/artist-jp-daily/latest';
+const SPOTIFY_CHART_URL = 'https://charts-spotify-com-service.spotify.com/auth/v0/charts/artist-jp-daily';
 const SPOTIFY_WORKER_SCRIPT = 'sh-spotify-playcount-collector';
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ENTRIES = 200;
