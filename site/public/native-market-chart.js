@@ -1,6 +1,6 @@
 (function(){
 'use strict';
-var API_BASE='https://skrzk.pages.dev/api';
+var API_BASE=window.location.origin+'/api';
 var INDEX_API=API_BASE+'/market-index';
 var VOLATILITY_API=API_BASE+'/market-volatility';
 var canvas=document.getElementById('market'),ctx=canvas.getContext('2d');
