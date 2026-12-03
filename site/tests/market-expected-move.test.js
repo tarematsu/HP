@@ -50,3 +50,4 @@ test('realized-volatility forecast rejects insufficient history rather than inve
     /終値データが不足/,
   );
 });
+\nconst chartScript = readFileSync(\n  new URL('../public/native-market-chart.js', import.meta.url),\n  'utf8',\n);\n\ntest('chart settings persist range, sigma and selected forecast horizon in origin localStorage', () => {\n  assert.match(chartScript, /nikkei-market-chart-settings-v1/);\n  assert.match(chartScript, /window\\.localStorage\\.getItem\\(SETTINGS_KEY\\)/);\n  assert.match(chartScript, /window\\.localStorage\\.setItem\\(SETTINGS_KEY/);\n  assert.match(chartScript, /saved\\.range/);\n  assert.match(chartScript, /saved\\.sigma/);\n  assert.match(chartScript, /saved\\.selectedDays/);\n  assert.match(chartScript, /selectedDays=point\\.days;saveSettings\\(\\)/);\n});\n
