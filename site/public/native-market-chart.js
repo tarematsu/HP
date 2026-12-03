@@ -160,8 +160,7 @@ function render(){
   message.style.display='none';draw();
   if(chartData.expiries.length){var selected=chartData.expiries.find(function(point){return point.days===selectedDays;})||chartData.expiries[chartData.expiries.length-1];selectedDays=selected.days;showDetail(selected);}
  }catch(error){
-  chartData=null;message.style.display='flex';message.textContent='予想変動幅を計算できません。
-'+String(error.message||error);status.textContent='過去20営業日の実現ボラティリティを計算できません';
+  chartData=null;message.style.display='flex';message.textContent='予想変動幅を計算できません。\n'+String(error.message||error);status.textContent='過去20営業日の実現ボラティリティを計算できません';
  }
 }
 async function load(range){
@@ -176,8 +175,7 @@ async function load(range){
   if(!result.ok)throw new Error(result.error||'日経平均データ取得に失敗');
   indexData=result;render();
  }catch(error){
-  indexData=null;chartData=null;message.style.display='flex';message.textContent='日経平均データを取得できません。
-'+String(error.message||error);status.textContent='日経平均データ取得エラー';
+  indexData=null;chartData=null;message.style.display='flex';message.textContent='日経平均データを取得できません。\n'+String(error.message||error);status.textContent='日経平均データ取得エラー';
  }
 }
 rangeButtons.forEach(function(b){b.addEventListener('click',function(){if(currentRange!==b.dataset.range)load(b.dataset.range);});});
