@@ -1,5 +1,5 @@
 import { spotifyChartModelKey } from './spotify-charts.mjs';
-export const API_CONTRACT_VERSION = 27;
+export const API_CONTRACT_VERSION = 28;
 
 export const MUSIC_SERVICE_API_MODELS = Object.freeze({
   '/api/youtube-music': 'music-service:youtube_music',
@@ -24,6 +24,7 @@ export const API_GROUPS = Object.freeze({
     { path: '/api/market-index', methods: ['GET'], description: 'Nikkei 225 hourly and daily OHLC data for the native market chart' },
     { path: '/api/market-volatility', methods: ['GET'], description: 'Nikkei 225 VI, a 30-day implied-volatility index calculated from OSE Nikkei 225 option prices' },
     { path: '/api/market-open-interest', methods: ['GET'], description: 'JPX Nikkei 225 option open interest aggregated by strike across the nearest three expiries' },
+    { path: '/api/market-turnover', methods: ['GET'], description: 'Daily Tokyo Stock Exchange Prime, Standard, and Growth market trading value in JPY trillions' },
   ]),
   history: Object.freeze([
     { path: '/api/history', methods: ['GET'], description: 'Daily, weekly, monthly, ranking, and broadcast history modes' },
