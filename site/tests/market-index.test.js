@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   loadNikkeiIndex,
   onRequest,
-  parseYahooHourlyBars,
+  parseYahooOhlcBars,
 } from '../functions/api/market-index.js';
 
 function yahooPayload(count = 24) {
@@ -27,7 +27,7 @@ test('Yahoo parser returns valid Nikkei hourly OHLC and skips incomplete bars', 
   const payload = yahooPayload();
   payload.chart.result[0].indicators.quote[0].close[3] = null;
   payload.chart.result[0].indicators.quote[0].open[4] = null;
-  const bars = parseYahooHourlyBars(payload);
+  const bars = parseYahooOhlcBars(payload);
   assert.equal(bars.length, 22);
   assert.equal(bars[0].close, 60050);
 });
