@@ -7,12 +7,12 @@ import { PERIOD_BOUNDARY_TOLERANCE_MS } from '../../packages/sh-shared/period-co
 
 const DAY_MS = 86_400_000;
 const TRACK_HISTORY_QUEUE_LOOKBACK_MS = 2 * DAY_MS;
-const RAW_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS (
+const RAW_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS MATERIALIZED (
       SELECT DISTINCT station_id,start_time
       FROM sh_queue_items
       WHERE start_time IS NOT NULL AND start_time < ?
     )`;
-const DIRECT_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_bounds AS (
+const DIRECT_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_bounds AS MATERIALIZED (
       SELECT ? AS range_end
     ), history_channel_snapshots AS MATERIALIZED (
       SELECT f.id,f.minute_at AS observed_at,
