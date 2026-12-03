@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
+  fetchLatestSpotifyArtistChart,
   normalizeSpotifyArtistChart,
   refreshSpotifyChartsAccessToken,
   shouldPersistSpotifyArtistChart,
@@ -47,6 +48,43 @@ test('Daily Top Artist retries hourly from 07:20 through 16:20 JST', () => {
   assert.equal(shouldDispatchSpotifyArtistChart(atJst(7, 10)), false);
   assert.equal(shouldDispatchSpotifyArtistChart(atJst(12, 20)), true);
   assert.equal(shouldDispatchSpotifyArtistChart(atJst(6, 20)), false);
+});
+
+test('legacy artist chart falls back to recent dated resources when latest returns 404', async () => {
+  const requests = [];
+  const entries = Array.from({ length: 50 }, (_, index) => ({
+    chartEntryData: { currentRank: index + 1 },
+    artistMetadata: { artistName: `Artist ${index}`, artistUri: `spotify:artist:id${index}` },
+  }));
+  const capture = await fetchLatestSpotifyArtistChart(
+    'access-token',
+    '2026-10-13',
+    '2026-10-16',
+    async url => {
+      requests.push(String(url).split('/').at(-1));
+      if (String(url).endsWith('/latest') || String(url).endsWith('/2026-10-16')
+          || String(url).endsWith('/2026-10-15')) {
+        return new Response(null, { status: 404 });
+      }
+      return Response.json({ chartDate: '2026-10-14', entries });
+    },
+  );
+  assert.equal(capture.chart_date, '2026-10-14');
+  assert.deepEqual(requests, ['latest', '2026-10-16', '2026-10-15', '2026-10-14']);
+});
+
+test('legacy artist chart does not probe dated resources at or before the stored chart date', async () => {
+  const requests = [];
+  await assert.rejects(fetchLatestSpotifyArtistChart(
+    'access-token',
+    '2026-10-16',
+    '2026-10-16',
+    async url => {
+      requests.push(String(url).split('/').at(-1));
+      return new Response(null, { status: 404 });
+    },
+  ), /HTTP 404/);
+  assert.deepEqual(requests, ['latest']);
 });
 
 test('Spotify PKCE refresh rotates the Cloudflare Worker secret only when Spotify returns a new token', async () => {
