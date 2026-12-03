@@ -201,7 +201,7 @@ export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS MATERIALIZED (
       )
     ), queue_adjustments(
       station_id,timed_queue_rank,start_time,playback_shift_ms,continuation_item_id
-    ) AS (
+    ) AS MATERIALIZED (
       SELECT queues.station_id,queues.timed_queue_rank,queues.start_time,0,NULL
       FROM timed_queues queues
       WHERE queues.timed_queue_rank=1
