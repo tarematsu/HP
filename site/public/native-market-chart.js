@@ -147,7 +147,7 @@ function draw(){
 var rangeDays={'1mo':30,'3mo':90,'6mo':180,'1y':365,'2y':730,'5y':1825,'10y':3650};
 function showDetail(point){
  var bounds=selectedBounds(point),move=chartData.move.spot;
- detail.textContent=point.targetDate+'（予測 '+point.days+'日後）  20日実現Vol '+(chartData.move.annualizedVol*100).toFixed(1)+'%  予想幅 '+formatPrice(bounds.lower)+' ～ '+formatPrice(bounds.upper)+'（±'+formatPct((bounds.upper/move-1)*100)+'）';
+ detail.textContent=point.targetDate+'（予測 '+point.days+'日後）  日経225 VI '+(chartData.move.annualizedVol*100).toFixed(1)+'%  予想幅 '+formatPrice(bounds.lower)+' ～ '+formatPrice(bounds.upper)+'（±'+formatPct((bounds.upper/move-1)*100)+'）';
  detail.style.display='block';
 }
 function render(){
@@ -163,14 +163,14 @@ function render(){
   message.style.display='none';draw();
   if(chartData.expiries.length){var selected=chartData.expiries.find(function(point){return point.days===selectedDays;})||chartData.expiries[chartData.expiries.length-1];selectedDays=selected.days;showDetail(selected);}
  }catch(error){
-  chartData=null;message.style.display='flex';message.textContent='予想変動幅を計算できません。\n'+String(error.message||error);status.textContent='過去20営業日の実現ボラティリティを計算できません';
+  chartData=null;message.style.display='flex';message.textContent='予想変動幅を計算できません。\n'+String(error.message||error);status.textContent='オプション市場の予想変動率を取得できません';
  }
 }
 async function load(range){
  currentRange=range;saveSettings();rangeButtons.forEach(function(b){b.classList.toggle('active',b.dataset.range===range);});
  detail.style.display='none';
  if(indexData&&indexData.range===range&&marketVolData){render();return;}
- message.style.display='flex';message.textContent='日経平均データを取得しています…';status.textContent='過去20営業日の値動きを分析しています…';
+ message.style.display='flex';message.textContent='日経平均データを取得しています…';status.textContent='日経平均とオプション市場データを取得しています…';
  try{
   var results=await Promise.all([
    fetch(INDEX_API+'?range='+encodeURIComponent(range)).then(function(response){if(!response.ok)throw new Error('日経平均API HTTP '+response.status);return response.json();}),
