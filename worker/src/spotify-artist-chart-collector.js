@@ -173,8 +173,8 @@ export async function updateSpotifyRefreshWorkerSecret(env, refreshToken, fetchI
   return true;
 }
 
-async function fetchSpotifyArtistChart(accessToken, fetchImpl = fetch) {
-  const response = await fetchImpl(SPOTIFY_CHART_URL, {
+async function fetchSpotifyArtistChart(accessToken, fetchImpl = fetch, date = 'latest') {
+  const response = await fetchImpl(`${SPOTIFY_CHART_URL}/${encodeURIComponent(date)}`, {
     headers: {
       authorization: `Bearer ${accessToken}`,
       accept: 'application/json',
@@ -186,6 +186,35 @@ async function fetchSpotifyArtistChart(accessToken, fetchImpl = fetch) {
   if (!response.ok) throw new Error(`Spotify artist chart returned HTTP ${response.status}`);
   const payload = await response.json();
   return normalizeSpotifyArtistChart(payload, Date.now());
+}
+
+export async function fetchLatestSpotifyArtistChart(accessToken, latestDate, expectedDate, fetchImpl = fetch) {
+  try {
+    return await fetchSpotifyArtistChart(accessToken, fetchImpl);
+  } catch (error) {
+    if (!/HTTP 404/.test(String(error?.message || error))) throw error;
+  }
+
+  // The undocumented /latest alias can disappear independently of dated
+  // resources. Probe at most the three most recent unpublished JST days,
+  // stopping at the last committed date; never rewrite or invent old history.
+  for (let offset = 0; offset < 3; offset += 1) {
+    const date = new Date(Date.parse(`${expectedDate}T00:00:00Z`) - offset * DAY_MS)
+      .toISOString().slice(0, 10);
+    if (latestDate && date <= latestDate) break;
+    try {
+      const capture = await fetchSpotifyArtistChart(accessToken, fetchImpl, date);
+      console.info(JSON.stringify({
+        event: 'spotify_artist_chart_dated_fallback',
+        chart_date: capture.chart_date,
+        requested_date: date,
+      }));
+      return capture;
+    } catch (error) {
+      if (!/HTTP 404/.test(String(error?.message || error))) throw error;
+    }
+  }
+  throw new Error('Spotify artist chart latest and recent dated resources returned HTTP 404');
 }
 
 async function latestStoredChartDate(db) {
@@ -283,7 +312,12 @@ export async function runSpotifyArtistChartScheduled(env, scheduledTime = Date.n
     await updateSpotifyRefreshWorkerSecret(env, refreshed.refresh_token, fetchImpl);
   }
 
-  const capture = await fetchSpotifyArtistChart(refreshed.access_token, fetchImpl);
+  const capture = await fetchLatestSpotifyArtistChart(
+    refreshed.access_token,
+    latestDate,
+    expectedDate,
+    fetchImpl,
+  );
   // The official chart can lag by more than one day. The upstream chart
   // date, not yesterday's JST date, is the source of truth for new snapshots.
   if (!shouldPersistSpotifyArtistChart(capture.chart_date, latestDate)) {
