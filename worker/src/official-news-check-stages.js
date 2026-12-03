@@ -50,7 +50,22 @@ export async function runOfficialNewsListStage(env, cfg, now, dependencies = {})
   const fetchImpl = dependencies.fetch || timedFetch;
   const parseLinks = dependencies.articleLinks || articleLinks;
   const state = await readState(env);
-  if (Number(state?.last_check_at || 0)
+  // R00641 contains the December 2026 listening-party schedule. It has fallen
+  // outside the newest NEWS list page, so keep it as a bounded recovery source
+  // until all seven announced JST schedule rows are present in D1.
+  const pinned = {
+    newsId: 'R00641',
+    href: 'https://sakurazaka46.com/s/s46/news/detail/R00641?ima=0000',
+    listTitle: 'LIVE Blu-ray BOX リリース記念 Stationheadリスニングパーティー開催決定！',
+  };
+  let pinnedIncomplete = false;
+  if (env?.OTHER_DB?.prepare) {
+    const saved = await env.OTHER_DB.prepare(`SELECT COUNT(DISTINCT scheduled_at) AS count
+      FROM sh_official_news_announcements
+      WHERE news_id=? AND scheduled_at IS NOT NULL`).bind(pinned.newsId).first();
+    pinnedIncomplete = Number(saved?.count || 0) < 7;
+  }
+  if (!pinnedIncomplete && Number(state?.last_check_at || 0)
       && now - Number(state.last_check_at) < cfg.checkIntervalMs) {
     return { skipped: true, failed: false, reason: 'not-due', candidates: [] };
   }
@@ -68,6 +83,9 @@ export async function runOfficialNewsListStage(env, cfg, now, dependencies = {})
       .filter((link, index) => index < cfg.bodyScanCount || /station\s*head/i.test(link.listTitle))
       .map(compactCandidate)
       .filter((link) => link.newsId && link.href);
+    if (pinnedIncomplete && !candidates.some((link) => link.newsId === pinned.newsId)) {
+      candidates.push(compactCandidate(pinned));
+    }
     return { skipped: false, failed: false, reason: null, candidates };
   } catch (error) {
     return recordFailure(env, now, error, dependencies, 'official_news_list_failed');
