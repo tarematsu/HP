@@ -37,7 +37,7 @@
   }
 
   function buildExpectedMove(bars, horizonDays, marketVolatility) {
-    const horizon = Math.max(7, Math.min(90, Number(horizonDays) || 30));
+    const horizon = Math.max(30, Math.min(180, Number(horizonDays) || 180));
     if (!marketVolatility || !Number.isFinite(Number(marketVolatility.annualizedVol)) || Number(marketVolatility.annualizedVol) <= 0) {
       throw new Error('日経225 VI（オプション市場由来の予想変動率）を取得できません');
     }
@@ -49,7 +49,7 @@
       annualizedVol: Number(marketVolatility.annualizedVol),
       lookbackSessions: 0,
     };
-    const targets = [7, 14, horizon].filter((days, index, values) => days <= horizon && values.indexOf(days) === index);
+    const targets = [30, 90, 180].filter((days) => days <= horizon);
     const expiries = targets.map((days) => {
       const move = reference.spot * reference.annualizedVol * Math.sqrt(days / 365);
       return {
