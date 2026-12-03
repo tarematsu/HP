@@ -61,7 +61,7 @@ test('supports album credits, Sakamichi Selection, name fallback and explicit-ID
 });
 
 test('valid empty tracked results differ from unavailable or malformed source responses', async () => {
-  const h = harness(async url => url.endsWith('/latest') ? new Response(null, { status: 404 }) : Response.json(payload()));
+  const h = harness(async () => new Response(null, { status: 404 }));
   await runJapanChartWork(h.env, work('latest'), h);
   await runJapanChartWork(h.env, h.messages.find(item => item.body.mode === 'publish').body, h);
   const index = JSON.parse(h.r2.values.get(pagesR2ResponseKey('spotify-charts')));
