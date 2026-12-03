@@ -1,5 +1,5 @@
 const INDEX_SYMBOL = '^N225';
-const RANGE_DAYS = Object.freeze({ '1mo': 30, '3mo': 90, '6mo': 180 });
+const RANGE_DAYS = Object.freeze({ '1mo': 30, '3mo': 90, '6mo': 180, '1y': 365, '2y': 730, '5y': 1825, '10y': 3650 });
 
 export function parseYahooHourlyBars(payload) {
   const result = payload?.chart?.result?.[0];
@@ -21,11 +21,11 @@ export function parseYahooHourlyBars(payload) {
   return bars;
 }
 
-async function fetchNikkeiHourly(range, fetchImpl) {
+async function fetchNikkeiBars(range, interval, fetchImpl) {
   let lastError;
   for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
     const url = 'https://' + host + '/v8/finance/chart/' + encodeURIComponent(INDEX_SYMBOL)
-      + '?range=' + range + '&interval=1h&includePrePost=false';
+      + '?range=' + range + '&interval=' + interval + '&includePrePost=false';
     try {
       const response = await fetchImpl(url, {
         headers: {
@@ -45,12 +45,14 @@ async function fetchNikkeiHourly(range, fetchImpl) {
 export async function loadNikkeiIndex(range = '6mo', options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
   const selectedRange = RANGE_DAYS[range] ? range : '6mo';
-  const indexHourly = await fetchNikkeiHourly(selectedRange, fetchImpl);
+  const daily = RANGE_DAYS[selectedRange] > 180;
+  const bars = await fetchNikkeiBars(selectedRange, daily ? '1d' : '1h', fetchImpl);
   return {
     ok: true,
     range: selectedRange,
+    interval: daily ? '1d' : '1h',
     generatedAt: (options.now || new Date()).toISOString(),
-    indexHourly,
+    ...(daily ? { indexDaily: bars } : { indexHourly: bars }),
     source: 'Yahoo Finance chart endpoint (unofficial)',
   };
 }
