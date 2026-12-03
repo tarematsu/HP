@@ -13,7 +13,18 @@ const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-cont
 const AUTH_CACHE_KEY = 'spotify/charts/private/access-session.json';
 export const SPOTIFY_VIRAL_HITS_JAPAN_URL = 'https://open.spotify.com/playlist/37i9dQZF1DWZZbpkxU5t9L';
 const dayMs = 86400000;
+const JST_OFFSET_MS = 9 * 60 * 60_000;
 const previous = (date, period) => new Date(Date.parse(`${date}T00:00:00Z`) - dayMs * (period === 'weekly' ? 7 : 1)).toISOString().slice(0, 10);
+function expectedLatestChartDate(spec, now) {
+  const jst = new Date(now + JST_OFFSET_MS);
+  if (spec.period === 'daily') {
+    return new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - 1)).toISOString().slice(0, 10);
+  }
+  // Spotify Japan weekly charts are dated on Thursday. Probe the most recent
+  // Thursday explicitly if the provider's /latest alias returns 404.
+  const daysSinceThursday = (jst.getUTCDay() + 3) % 7;
+  return new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - daysSinceThursday)).toISOString().slice(0, 10);
+}
 async function read(r2, key, fallback) {
   const object = await r2.get(pagesR2ResponseKey(key));
   return object ? await object.json() : fallback;
@@ -178,9 +189,27 @@ export async function runJapanChartWork(env, body, dependencies = {}) {
   }
   const accessToken = await chartAccessToken(env, fetchImpl);
   if (body.mode === 'latest') {
-    const capture = await fetchChart(accessToken, spec, 'latest', fetchImpl, r2);
+    let capture = await fetchChart(accessToken, spec, 'latest', fetchImpl, r2);
     if (!capture) {
-      // Unsupported latest series is unavailable, never fabricated as an empty Top 200.
+      // Some chart responses may omit the /latest alias while retaining the
+      // dated resource. Probe only the next expected period; never manufacture
+      // a chart or repeatedly scan historical dates on the hot collection path.
+      const fallbackDate = expectedLatestChartDate(spec, now);
+      if (!state.latest_chart_date || fallbackDate > state.latest_chart_date) {
+        capture = await fetchChart(accessToken, spec, fallbackDate, fetchImpl, r2);
+        if (capture) {
+          console.info(JSON.stringify({
+            event: 'spotify_chart_latest_dated_fallback',
+            chart_id: spec.id,
+            chart_date: capture.chart_date,
+            fallback_date: fallbackDate,
+          }));
+        }
+      }
+    }
+    if (!capture) {
+      // A missing latest alias and missing dated resource are both unavailable;
+      // retain the last good chart and keep the source visibly unhealthy.
       state.latest_status = 'unavailable'; state.status = sourceStatus(state); state.checked_at = Date.now();
       await saveState(r2, spec, state); await requestIndexPublication(env, spec); return;
     }
