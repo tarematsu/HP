@@ -497,7 +497,7 @@ class NativeMediaPanelHost final {
       return;
     }
     StopNavigationRetry();
-    if (FAILED(webview_->Navigate(L\"https://skrzk.pages.dev/native-market-chart.html\"))) ScheduleNavigationRetry();
+    if (FAILED(webview_->Navigate(L"https://skrzk.pages.dev/native-market-chart.html"))) ScheduleNavigationRetry();
   }
 
   void NavigateCurrentPhase() noexcept {
