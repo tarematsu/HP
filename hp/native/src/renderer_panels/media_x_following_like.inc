@@ -23,9 +23,9 @@ LR"JS(
 
   // Remember confirmed likes by the tweet author's @handle across restarts.
   // Do not rely on display names or text mentions: only the tweet permalink
-  // identifies the author. Entries expire exactly 14 days after confirmation.
+  // identifies the author. Entries expire exactly 3 days after confirmation.
   const accountStorageKey = 'homepanel:x-liked-authors:48h:v1';
-  const accountCooldownMs = 14 * 24 * 60 * 60 * 1000;
+  const accountCooldownMs = 3 * 24 * 60 * 60 * 1000;
   const likedAuthors = new Map();
   const validAuthor = handle => /^@[a-z0-9_]{1,15}$/.test(handle);
   const activeTimestamp = (timestamp, now) =>
