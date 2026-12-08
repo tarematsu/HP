@@ -34,14 +34,14 @@ test('fatal dialog recovery is confirmed twice, logged and rate-limited', () => 
   assert.match(app, /NextDelayFromDeadline\(now, nextErrorDialogCheckAt_, kMaxAppTimerMs\)/);
 });
 
-test('error-restart X policy remains intact, while the default chart suppresses startup X', () => {
+test('regular video launches retain startup X while error-restart launches skip it', () => {
   assert.match(main, /if \(errorRestart\) command \+= L" --error-restart"/);
   assert.match(main, /result == hp::App::kErrorDialogRestartExitCode/);
   assert.match(main, /RelaunchSelf\(false, true, true\)/);
   assert.match(main, /RelaunchSelf\(false, true\) \? 0 : 1/);
   assert.match(renderer, /#include "app_error_dialog_recovery\.h"/);
   assert.match(media, /startupXActive_ = !IsErrorDialogRestartLaunch\(\)/);
-  assert.match(media, /if \(!chartMode_\) startupXActive_ = false/);
-  assert.match(media, /startupXActive_ = false;[\s\S]*if \(hostWindow_ && IsWindow\(hostWindow_\)\) KillTimer/);
+  assert.doesNotMatch(media, /chartMode_|NavigateChart|native-market-chart/);
+  assert.match(media, /startupXActive_ = !IsErrorDialogRestartLaunch\(\);[\s\S]*CreateControllerForCurrentPhase\(\);[\s\S]*ArmPhaseTimer\(\);/);
   assert.match(media, /if \(startupXActive_\)/);
 });
