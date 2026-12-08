@@ -61,21 +61,10 @@ RECT NativeMvForegroundBounds(HWND mvPanel) noexcept {
   client.right = std::max<LONG>(client.left + 1, client.right);
   client.bottom = std::max<LONG>(client.top + 1, client.bottom);
 
-  const LONG totalWidth = std::max<LONG>(1, client.right - client.left);
-  const LONG totalHeight = std::max<LONG>(1, client.bottom - client.top);
-  LONG videoWidth = std::min<LONG>(
-      totalWidth, std::max<LONG>(1, totalHeight * 16 / 9));
-  LONG videoHeight = std::max<LONG>(1, videoWidth * 9 / 16);
-  if (videoHeight > totalHeight) {
-    videoHeight = totalHeight;
-    videoWidth = std::min<LONG>(
-        totalWidth, std::max<LONG>(1, videoHeight * 16 / 9));
-  }
-  const LONG left =
-      client.left + std::max<LONG>(0, (totalWidth - videoWidth) / 2);
-  const LONG top =
-      client.top + std::max<LONG>(0, (totalHeight - videoHeight) / 2);
-  return RECT{left, top, left + videoWidth, top + videoHeight};
+  // Restore the media host to the complete media cell after power-saving
+  // monitor routing. The WebView's fullscreen viewport must match the panel,
+  // not a separately letterboxed 16:9 child rectangle.
+  return client;
 }
 }  // namespace
 

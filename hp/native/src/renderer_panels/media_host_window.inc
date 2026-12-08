@@ -106,29 +106,12 @@ bool EnsureNativeMvPanel(HWND parentWindow, const fs::path& dataDir,
   });
   if (!registered) return false;
 
-  const LONG totalWidth = std::max(1L, bounds.right - bounds.left);
-  const LONG totalHeight = std::max(1L, bounds.bottom - bounds.top);
-
-  // The retired Spotify/Stationhead status strip no longer consumes vertical
-  // space. Fit YouTube/TVer directly into the full media cell at 16:9.
-  LONG videoWidth = std::min<LONG>(
-      totalWidth, std::max<LONG>(1, totalHeight * 16 / 9));
-  LONG videoHeight = std::max<LONG>(1, videoWidth * 9 / 16);
-  if (videoHeight > totalHeight) {
-    videoHeight = totalHeight;
-    videoWidth = std::min<LONG>(
-        totalWidth, std::max<LONG>(1, videoHeight * 16 / 9));
-  }
-  const LONG contentLeft =
-      bounds.left + std::max<LONG>(0, (totalWidth - videoWidth) / 2);
-  const LONG contentTop =
-      bounds.top + std::max<LONG>(0, (totalHeight - videoHeight) / 2);
-
-  RECT videoBounds = bounds;
-  videoBounds.left = contentLeft;
-  videoBounds.top = contentTop;
-  videoBounds.right = contentLeft + videoWidth;
-  videoBounds.bottom = contentTop + videoHeight;
+  // The media WebView must occupy the complete dedicated media cell.
+  // Constraining the HWND to a centered 16:9 rectangle leaves unused space
+  // around the player and prevents its in-WebView fullscreen mode from
+  // expanding to the actual panel edges. Keep aspect-ratio handling inside
+  // the video player; the native host and WebView viewport use the full cell.
+  const RECT videoBounds = bounds;
 
   HWND host = FindWindowExW(
       parentWindow, nullptr, kNativeMvPanelHostClass, nullptr);
