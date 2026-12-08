@@ -527,6 +527,8 @@ const wchar_t* ResolveNativeMediaPolicyScript(
     NativeMediaEnsureEventWakeBridge(webview, hostWindow, alive);
     return kNativeMediaNoopScript;
   }
+  if (script == kNativeMediaXFollowingLikeScript)
+    return kNativeMediaNoopScript;
   if (script == kNativeMediaTverWatchdogScript) {
     NativeMediaEnsureEventWakeBridge(webview, hostWindow, alive);
     if (NativeMediaWebViewSourceContains(webview, L"tver.jp/episodes/")) {
