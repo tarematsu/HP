@@ -11,17 +11,17 @@ const tverQueue = readFileSync(
 const powerSavingSchedule = readFileSync(
   new URL('../../native/src/power_saving_schedule.inc', import.meta.url), 'utf8');
 
-test('regular launches keep the startup-X policy, but the default chart suppresses X until video mode is selected', () => {
-  assert.match(mediaBase, /kNativeMediaStartupXPhaseMs = 2U \* 60U \* 1000U/);
-  assert.match(mediaHost, /startupXActive_ = !IsErrorDialogRestartLaunch\(\);[\s\S]*if \(!chartMode_\) startupXActive_ = false;[\s\S]*CreateControllerForCurrentPhase\(\)/);
-  assert.match(mediaHost, /void NavigateCurrentPhase\(\) noexcept \{[\s\S]*if \(chartMode_\) \{[\s\S]*NavigateChart\(\)/);
+test('regular launches run the startup-X phase before the YouTube/TVer cycle', () => {
+  assert.match(mediaBase, /kNativeMediaStartupXPhaseMs = 2U \\* 60U \\* 1000U/);
+  assert.match(mediaHost, /startupXActive_ = !IsErrorDialogRestartLaunch\\(\\);[\\s\\S]*CreateControllerForCurrentPhase\\(\\);[\\s\\S]*ArmPhaseTimer\\(\\)/);
+  assert.doesNotMatch(mediaHost, /chartMode_|NavigateChart|native-market-chart/);
   const navigation = mediaHost.slice(
     mediaHost.indexOf('  void NavigateCurrentPhase()'),
     mediaHost.indexOf('  bool IsTverPage()'),
   );
-  assert.match(navigation, /if \(startupXActive_\) \{[\s\S]*webview_->Navigate\(kNativeMediaStartupXUrl\)/);
+  assert.match(navigation, /if \\(startupXActive_\\) \\{[\\s\\S]*webview_->Navigate\\(kNativeMediaStartupXUrl\\)/);
   assert.doesNotMatch(navigation, /gNativeMediaPowerSaving|GetLocalTime|XQuiet|XRuntimeAllowed/);
-  assert.match(mediaHost, /void ApplyPowerSavingMode\(\) noexcept \{[\s\S]*OnTimer\(kNativeMediaPhaseTimer\)/);
+  assert.match(mediaHost, /void ApplyPowerSavingMode\\(\\) noexcept \\{[\\s\\S]*OnTimer\\(kNativeMediaPhaseTimer\\)/);
   assert.doesNotMatch(mediaBase, /NativeMediaXRuntimeAllowed|NativeMediaXCanStartAtSecondOfDay|XQuiet/);
   assert.doesNotMatch(mediaBase, /NativeMediaXSlotEnabled|NativeMediaHostSuppressX/);
   assert.doesNotMatch(tverQueue, /NativeMediaTverXPhaseActive/);
