@@ -340,7 +340,7 @@ class NativeMediaPanelHost final {
       webview_->AddScriptToExecuteOnDocumentCreated(
           kNativeMediaYoutubeCleanPlayerScript, nullptr);
       webview_->AddScriptToExecuteOnDocumentCreated(
-          kNativeMediaXFollowingLikeScript, nullptr);
+          kNativeMediaXFollowingLikeScript.c_str(), nullptr);
       // Install the full YouTube runtime once per document. The native
       // watchdog then uses only a compact cached-function invocation.
       webview_->AddScriptToExecuteOnDocumentCreated(
