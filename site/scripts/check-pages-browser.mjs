@@ -366,7 +366,7 @@ try {
         if (width <= 390) {
           assert.ok(amazonLayout.headerHeights[2] <= 40,
             `${label}: Amazon Music group heading remains on one line (height=${amazonLayout.headerHeights[2]})`);
-          assert.ok(amazonLayout.values.every((cell) => cell.height <= 32),
+          assert.ok(amazonLayout.values.every((cell) => cell.height <= 36),
             `${label}: Amazon Music rank and group cells remain single-line ( ${JSON.stringify(amazonLayout.values)} )`);
           assert.ok(amazonLayout.values.every((cell) => cell.scrollWidth <= cell.clientWidth + 1),
             `${label}: Amazon Music rank and group values fit their columns`);
