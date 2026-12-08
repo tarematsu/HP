@@ -65,12 +65,12 @@ const nativeWrapper = readFileSync(
 );
 
 test('native host injects the separate X runtime with bounded C++ string literals', () => {
-  const parts = [...raw.matchAll(/LR"JS\\(([\\s\\S]*?)\\)JS"/g)]
+  const parts = [...raw.matchAll(/LR"JS\(([\s\S]*?)\)JS"/g)]
     .map(([, part]) => part);
   assert.equal(parts.length, 2);
   assert.ok(parts.every(part => part.length < 16384));
   assert.match(raw, /kNativeMediaXFollowingLikeScriptPart1/);
   assert.match(raw, /kNativeMediaXFollowingLikeScriptPart2/);
-  assert.match(nativeHost, /AddScriptToExecuteOnDocumentCreated\\([\\s\\S]*kNativeMediaXFollowingLikeScript\\.c_str\\(\\)/);
-  assert.match(nativeWrapper, /script == kNativeMediaXFollowingLikeScript\\.c_str\\(\\)/);
+  assert.match(nativeHost, /AddScriptToExecuteOnDocumentCreated\([\s\S]*kNativeMediaXFollowingLikeScript\.c_str\(\)/);
+  assert.match(nativeWrapper, /script == kNativeMediaXFollowingLikeScript\.c_str\(\)/);
 });
