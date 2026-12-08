@@ -11,6 +11,7 @@ import { MUSIC_ARTIST_LABELS, SAKAMICHI_GROUP_COLORS, musicDateTimeText } from '
 import { monthlyListenerTrend, renderTrendChart } from './spotify-trend-chart.js';
 import { observeDashboardChartResize } from './dashboard-chart-runtime.js?v=20261001.1';
 import { SPOTIFY_PLAYLIST_TABS } from './spotify-playlists-catalog.js';
+import { spotifyJapanChartStatusText } from './spotify-chart-status.mjs';
 
 const dashboards = new Map();
 function createSpotifyDashboard(playlist) {
@@ -95,18 +96,7 @@ function renderChartTable(type, rows, dates) {
     emptyMessage: playlist ? '取得済み期間に対象グループの掲載履歴はありません。' : '取得済み期間にランクイン履歴はありません。',
   });
 }
-export function spotifyJapanChartStatusText(state) {
-  const failed = state?.latest_status === 'error' || state?.history_status === 'error'
-    || state?.status === 'error' || state?.status === 'unavailable';
-  if (failed) {
-    const lastDate = state?.latest_chart_date
-      ? `（最終取得：${regionalProviderDateText(state.latest_chart_date)}）`
-      : '';
-    return `休止中：Spotify日本公式チャートを取得できていません。取得済みの履歴を表示しています。${lastDate}`;
-  }
-  if (!state?.latest_chart_date) return 'まだ取得されていません。';
-  return `${regionalProviderDateText(state.latest_chart_date)}付 / ${state.history_complete ? '提供期間の確認完了' : '過去データを取得中'}${state.earliest_chart_date ? `（${regionalProviderDateText(state.earliest_chart_date)}まで確認）` : ''}${state.unavailable_periods ? ` / 未提供 ${state.unavailable_periods}期間` : ''}`;
-}
+
 function renderChart(type, data, state) {
   const plot = byId(`${prefix}Plot-${type}`);
   const limit = playlist ? Math.max(1, Math.min(300, Number(state?.playlist_total) || 100)) : 200;
@@ -133,7 +123,7 @@ function renderChart(type, data, state) {
     ? (state?.latest_chart_date
       ? `${regionalProviderDateText(state.latest_chart_date)}時点の掲載順 / 全${integerFormat.format(state.playlist_total || 0)}件 / 収集開始後の日次履歴`
       : 'まだ取得されていません。')
-    : spotifyJapanChartStatusText(state);
+    : spotifyJapanChartStatusText(state, regionalProviderDateText);
   setText(`${prefix}Status-${type}`, status);
   if (playlist && /^https:\/\/open\.spotify\.com\/playlist\/[a-zA-Z0-9]{22}$/.test(state?.playlist_url || '')) {
     const source = document.createElement('a');
