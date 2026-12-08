@@ -485,6 +485,10 @@ test('unconfirmed like clicks do not put an author in persistent 14-day cooldown
   assert.ok(second.clickedIds.includes(10), 'failed clicks must not block future confirmed likes');
 });
 
+test('confirmed author cooldown is exactly three days', () => {
+  assert.match(source, /const accountCooldownMs = 3 \\* 24 \\* 60 \\* 60 \\* 1000/);
+});
+
 test('old, malformed and future-dated author records are ignored and pruned', async () => {
   const storage = new Map([['homepanel:x-liked-authors:48h:v1',
     JSON.stringify({
@@ -524,16 +528,16 @@ test('posts by a confirmed liked author are collapsed while other accounts remai
   assert.doesNotMatch(source, /article\.remove\(\)|target\.remove\(\)/);
 });
 
-test('only active 14-day exclusions hide author cells; failed likes do not', async () => {
+test('only active 3-day exclusions hide author cells; failed likes do not', async () => {
   const now = 1800000000000;
   const storage = new Map([['homepanel:x-liked-authors:48h:v1',
     JSON.stringify({
-      '@user10': now - 13 * 24 * 60 * 60 * 1000,
-      '@user11': now - 15 * 24 * 60 * 60 * 1000,
+      '@user10': now - 2 * 24 * 60 * 60 * 1000,
+      '@user11': now - 4 * 24 * 60 * 60 * 1000,
     })]]);
   const result = await run({ failLike: true, storage, wallClockAt: now, randomValues: [0] });
-  assert.ok(result.domBudget.hiddenIds.has(10), '13-day exclusion must collapse its cell');
-  assert.ok(!result.domBudget.hiddenIds.has(11), '15-day exclusion must not hide its cell');
+  assert.ok(result.domBudget.hiddenIds.has(10), '2-day exclusion must collapse its cell');
+  assert.ok(!result.domBudget.hiddenIds.has(11), '4-day exclusion must not hide its cell');
   assert.ok(!result.clickedIds.includes(10));
   assert.ok(result.clickedIds.includes(11));
   assert.ok(!result.domBudget.hiddenIds.has(12), 'unconfirmed likes do not hide posts');
