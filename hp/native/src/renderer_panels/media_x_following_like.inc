@@ -416,6 +416,21 @@ LR"JS(
     }
     return nearest;
   };
+  const installCensorshipObserver = () => {
+    if (typeof MutationObserver !== 'function' || !document.body ||
+        state.censorshipObserver) return;
+    state.censorshipObserver = new MutationObserver(() => {
+      if (state.censorshipScanQueued) return;
+      state.censorshipScanQueued = true;
+      setTimeout(() => {
+        state.censorshipScanQueued = false;
+        if (!state.completed) scanTimeline(timelineArticles());
+      }, 180);
+    });
+    state.censorshipObserver.observe(document.body, {
+      childList: true, characterData: true, subtree: true,
+    });
+  };
   const clickLikeButton = button => {
     if (!button || typeof button.click !== 'function') return false;
     try {
@@ -436,6 +451,7 @@ LR"JS(
 
       installTimelineFilterCss();
       installCensorshipSettingsUi();
+      installCensorshipObserver();
       scanTimeline(timelineArticles());
 
       let tab = followingTab();
