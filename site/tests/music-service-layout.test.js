@@ -102,7 +102,7 @@ test('music service pairs stack at tablet widths and Amazon rank columns remain 
   assert.match(layoutCss, /@media \(max-width:900px\)\s*\{\s*\.music-service-group\s*\{\s*grid-template-columns:minmax\(0,1fr\);/);
   assert.match(amazonCss, /\.amazon-rank-col:first-child\s*\{\s*width:\s*72px;/);
   assert.match(amazonCss, /\.amazon-rank-col:nth-child\(2\)\s*\{\s*width:\s*62px;/);
-  assert.match(amazonCss, /\.amazon-artist-col\s*\{\s*width:\s*64px;/);
+  assert.match(amazonCss, /\.amazon-artist-col\s*\{\s*width:\s*72px;/);
 });
 
 test('all service filters use the shared filter primitive', () => {
