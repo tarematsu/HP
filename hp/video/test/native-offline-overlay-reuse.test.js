@@ -49,7 +49,7 @@ test('cancelled X acceleration restores previous scroll cadence and distances', 
   assert.match(xRuntime, /const maxScrollStepPx = 70/);
   assert.match(xRuntime, /const minScrollStepPx = 30/);
   assert.match(xRuntime, /Math\.ceil\(Math\.abs\(distance\) \* 0\.70\)/);
-  assert.match(xRuntime, /const accountCooldownMs = 14 \* 24 \* 60 \* 60 \* 1000/);
+  assert.match(xRuntime, /const accountCooldownMs = 3 \* 24 \* 60 \* 60 \* 1000/);
   assert.match(xRuntime, /const authorFiltered =/);
   assert.match(xRuntime, /const hidden = filtered \|\| authorFiltered/);
 });
