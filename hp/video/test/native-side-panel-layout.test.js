@@ -51,24 +51,16 @@ test('clock, air, electricity and weather use the same pixel dimensions', () => 
   );
 });
 
-test('YouTube host is fitted to 16:9 inside the full two-row media cell', () => {
-  assert.match(mediaHost, /const LONG totalHeight =/);
-  assert.match(mediaHost, /totalHeight \* 16 \/ 9/);
-  assert.match(mediaHost, /videoWidth \* 9 \/ 16/);
-  assert.match(mediaHost, /const LONG contentLeft =/);
-  assert.match(mediaHost, /const LONG contentTop =/);
+test('YouTube and TVer host fill the complete dedicated media cell', () => {
+  assert.match(mediaHost, /const RECT videoBounds = bounds;/);
+  assert.doesNotMatch(mediaHost, /totalHeight \* 16 \/ 9|videoWidth \* 9 \/ 16/);
   assert.doesNotMatch(mediaHost, /statusBounds/);
-  assert.match(mediaHost, /videoBounds\.left = contentLeft/);
-  assert.match(mediaHost, /videoBounds\.top = contentTop/);
-  assert.match(mediaHost, /videoBounds\.right = contentLeft \+ videoWidth/);
-  assert.match(mediaHost, /videoBounds\.bottom = contentTop \+ videoHeight/);
 });
 
-test('monitor routing restores the same 16:9 media bounds without status-strip geometry', () => {
+test('monitor routing restores the full media cell without 16:9 letterboxing', () => {
   assert.match(powerRouting, /RECT NativeMvForegroundBounds\(HWND mvPanel\) noexcept/);
-  assert.match(powerRouting, /totalHeight \* 16 \/ 9/);
-  assert.match(powerRouting, /videoWidth \* 9 \/ 16/);
-  assert.match(powerRouting, /return RECT\{left, top, left \+ videoWidth, top \+ videoHeight\}/);
+  assert.match(powerRouting, /return client;/);
+  assert.doesNotMatch(powerRouting, /totalHeight \* 16 \/ 9|videoWidth \* 9 \/ 16/);
   assert.doesNotMatch(powerRouting, /HomePanelNativeSpotifyStatus/);
   assert.doesNotMatch(powerRouting, /FindWindowExW\([\s\S]*SpotifyStatus/);
 });
