@@ -1,4 +1,4 @@
-LR"JS(
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
 ;
 (() => {
   if (!/^(?:www\.)?x\.com$/.test(location.hostname)) return false;
@@ -20,6 +20,60 @@ LR"JS(
   const targetTolerancePx = 18;
   const filterAttribute = 'data-homepanel-x-filtered';
   const filterStyleId = 'homepanel-x-timeline-filter';
+  const censorshipStorageKey = 'homepanel:x-censorship-words:v1';
+  const defaultCensorshipWords = [
+    // General insults, hostility, and abusive slang.
+    '死ね', 'しね', '消えろ', '消えて', '黙れ', '黙っとけ', 'きもい', 'キモい',
+    '気持ち悪い', 'うざい', 'ウザい', 'だるい', 'クズ', 'ゴミ', 'カス', '雑魚',
+    '無能', '馬鹿', 'バカ', 'アホ', '頭おかしい', '頭悪い', '低能', 'ゴミ人間',
+    'ゴミみたい', '終わってる', '最悪', '最低', '不快', '害悪',
+    'fuck', 'shit', 'bitch', 'asshole', 'idiot', 'stupid', 'trash',
+    // Idol / performer appearance and personal attacks.
+    'ブス', '不細工', 'ブサイク', '顔でか', '顔でかい', '顔デカ', '顔デカい', 'ブサ', 'ブサすぎ',
+    '劣化', '老けた', '老け顔', 'デブ', '太りすぎ', 'ガリガリ', 'スタイル悪い',
+    '整形', '整形顔', '加工しすぎ', '化粧濃い', '肌汚い', '太った', '痩せすぎ',
+    'センターの器じゃない', 'センター失格', 'ビジュアル弱い', 'ビジュアル悪い',
+    // Singing, dancing, acting, and performance criticism.
+    '音痴', '歌下手', '歌が下手', '歌唱力ない', '歌えない', '声が嫌い',
+    'ダンス下手', '踊り下手', '振り覚え悪い', 'パフォーマンス下手', 'ダンス酷い', 'ダンスが雑',
+    '歌酷い', '歌声ひどい', '音外す', '音外し', '歌詞間違い', '振り間違い', '口パク',
+    '演技下手', '演技力ない', '棒読み', '表情硬い', '滑舌悪い', 'しゃべり下手', 'トークつまらない',
+    // Fan-community hostility, member comparisons, and exclusion.
+    'アンチ', '害悪オタ', '厄介オタ', 'オタクきもい', 'ヲタクきもい',
+    '信者', '盲目信者', '盲目オタ', 'ゴリ押し', 'ごり押し', 'ゴリ押し枠', '選抜聖域',
+    '贔屓', 'えこひいき', '干され', '不人気', '人気ない', '需要ない',
+    '選抜にいらない', '選抜落ちろ', '卒業しろ', '辞めろ', '辞めてほしい',
+    'いらないメンバー', '足引っ張る', '足手まとい',
+    'ミーグリ売れない', '完売できない', 'ミーグリ爆死',
+    // Fanwar, controversy, and management hostility.
+    '炎上', '叩かれて', '叩かれろ', '叩く', '誹謗中傷', '晒せ', '特定しろ',
+    '失言', 'やらかし', 'スキャンダル', '流出', '裏垢', '彼氏バレ', '枕営業',
+    '運営無能', '運営クソ', '運営の犬', '運営贔屓', '運営終わってる',
+    'オワコン', '解散しろ', '終わりだ', '民度低い', '民度終わってる',
+  ];
+  const censorshipWords = new Set(defaultCensorshipWords);
+  const normalizeCensorshipText = value => String(value ?? '')
+      .normalize('NFKC').toLocaleLowerCase('ja-JP').replace(/[\s\u200b\ufeff]+/g, '');
+  const matchesCensorshipWords = value => {
+    const normalized = normalizeCensorshipText(value);
+    if (!normalized) return false;
+    for (const word of censorshipWords) {
+      const needle = normalizeCensorshipText(word);
+      if (needle && normalized.includes(needle)) return true;
+    }
+    return false;
+  };
+  try {
+    const savedWords = JSON.parse(localStorage.getItem(censorshipStorageKey) || 'null');
+    if (Array.isArray(savedWords)) {
+      censorshipWords.clear();
+      for (const word of savedWords) {
+        if (typeof word === 'string' && word.trim()) censorshipWords.add(word.trim().slice(0, 80));
+      }
+    } else {
+      localStorage.setItem(censorshipStorageKey, JSON.stringify([...censorshipWords]));
+    }
+  } catch (_) {}
 
   // Remember confirmed likes by the tweet author's @handle across restarts.
   // Each author receives a persisted, independently randomized 2-7 day cooldown.
@@ -74,7 +128,8 @@ LR"JS(
     const record = likedAuthors.get(handle);
     if (record === undefined) return false;
     if (activeRecord(record, Date.now())) return true;
-    likedAuthors.delete(handle);
+)JS";
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(    likedAuthors.delete(handle);
     saveLikedAuthors();
     return false;
   };
@@ -86,14 +141,94 @@ LR"JS(
     });
     saveLikedAuthors();
   };
-)JS"
-LR"JS(
+
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const randomLikeWaitMs = () => likeWaitChoicesMs[
       Math.floor(Math.random() * likeWaitChoicesMs.length)];
   const text = element => (element?.innerText || element?.textContent || '')
       .replace(/\s+/g, ' ').trim();
+  const isCensored = article => {
+    const nodes = article?.querySelectorAll?.('[data-testid="tweetText"]') || [];
+    for (const node of nodes) {
+      if (matchesCensorshipWords(node.textContent || node.innerText || '')) return true;
+    }
+    return false;
+  };
+  const installCensorshipSettingsUi = () => {
+    if (!document.body || !document.createElement ||
+        document.getElementById?.('homepanel-x-censorship-toggle')) return;
+    const toggle = document.createElement('button');
+    toggle.id = 'homepanel-x-censorship-toggle';
+    toggle.type = 'button';
+    toggle.textContent = '検閲設定';
+    toggle.setAttribute('aria-label', '検閲ワード設定');
+    Object.assign(toggle.style, {
+      position: 'fixed', right: '14px', top: '76px', zIndex: '2147483000',
+      border: '1px solid #536471', borderRadius: '18px', padding: '8px 12px',
+      background: '#15202b', color: '#fff', font: '600 12px sans-serif',
+      cursor: 'pointer', boxShadow: '0 2px 8px #0005',
+    });
+    const panel = document.createElement('section');
+    panel.id = 'homepanel-x-censorship-panel';
+    Object.assign(panel.style, {
+      display: 'none', position: 'fixed', right: '14px', top: '118px',
+      width: 'min(360px, calc(100vw - 28px))', maxHeight: '72vh',
+      overflow: 'auto', zIndex: '2147483000', padding: '14px',
+      border: '1px solid #536471', borderRadius: '12px',
+      background: '#15202b', color: '#fff', font: '13px/1.5 sans-serif',
+      boxShadow: '0 4px 18px #0008', boxSizing: 'border-box',    });
+    panel.innerHTML = '<div style="font-weight:700;font-size:15px;margin-bottom:6px">検閲ワード</div>' +
+      '<div style="color:#aab8c2;margin-bottom:9px">1行に1ワード。本文に含まれるポストを非表示にし、自動いいねから除外します。</div>' +
+      '<textarea aria-label="検閲ワード一覧" spellcheck="false" style="width:100%;height:230px;resize:vertical;box-sizing:border-box;border:1px solid #536471;border-radius:8px;padding:9px;background:#0f1720;color:#fff;font:12px/1.55 monospace"></textarea>' +
+      '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+      '<button type="button" data-action="save">保存・再判定</button>' +
+      '<button type="button" data-action="reset">初期設定に戻す</button>' +
+      '<button type="button" data-action="close">閉じる</button></div>' +
+      '<div data-role="status" style="color:#aab8c2;margin-top:8px"></div>';
+    const area = panel.querySelector('textarea');
+    const status = panel.querySelector('[data-role="status"]');
+    const actionButtons = panel.querySelectorAll('button[data-action]');
+    const styleButton = button => Object.assign(button.style, {
+      border: '1px solid #536471', borderRadius: '7px', padding: '7px 9px',
+      background: '#253341', color: '#fff', font: '600 12px sans-serif', cursor: 'pointer',
+    });
+    for (const button of actionButtons) styleButton(button);
+    const refreshArea = () => { area.value = [...censorshipWords].join('\n'); };
+    const refreshTimeline = () => {
+      if (typeof scanTimeline === 'function') scanTimeline(timelineArticles());
+    };
+    toggle.addEventListener('click', () => {      const opening = panel.style.display === 'none';
+      if (opening) refreshArea();
+      panel.style.display = opening ? 'block' : 'none';
+    });
+    for (const button of actionButtons) {
+      button.addEventListener('click', () => {
+        const action = button.getAttribute('data-action');
+        if (action === 'close') { panel.style.display = 'none'; return; }
+        if (action === 'reset') {
+          censorshipWords.clear();
+          for (const word of defaultCensorshipWords) censorshipWords.add(word);
+          refreshArea();
+        } else if (action === 'save') {
+          const words = [...new Set(String(area.value || '').split(/\r?\n/)
+              .map(word => word.trim().slice(0, 80)).filter(Boolean))].slice(0, 300);
+          censorshipWords.clear();
+          for (const word of words) censorshipWords.add(word);
+        }
+        try {
+          localStorage.setItem(censorshipStorageKey, JSON.stringify([...censorshipWords]));
+          status.textContent = censorshipWords.size + '語を保存しました。';
+        } catch (_) {
+          status.textContent = '保存に失敗しました。';
+        }
+        refreshArea();
+        refreshTimeline();
+      });
+    }
+    document.body.appendChild(toggle);
+    document.body.appendChild(panel);
+  };
   // Iterate static NodeLists directly instead of copying them every tick.
   const timelineArticles = () =>
       document.querySelectorAll('article[data-testid="tweet"]');
@@ -120,7 +255,8 @@ LR"JS(
   const startupRequested =
       /(?:^|[?&])homepanel=startup(?:&|$)/.test(String(location.search || ''));
   if (startupRequested) {
-    const startupKey = 'homepanel:startup-x-until:v2';
+)JS";
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const startupKey = 'homepanel:startup-x-until:v2';
     const youtubeStart =
         'https://homepanel-cloud.tarematsu.workers.dev/v1/native/youtube-start';
     let startupUntil = 0;
@@ -193,6 +329,11 @@ LR"JS(
     const style = document.createElement('style');
     style.id = filterStyleId;
     style.textContent = `
+      article[data-testid="tweet"][data-homepanel-x-censored="true"],
+      [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"][data-homepanel-x-censored="true"]) {
+        display: none !important;
+      }
+
       [${filterAttribute}="true"],
       article[data-testid="tweet"]:has([data-testid*="placement" i]),
       [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"] [data-testid*="placement" i]) {
@@ -201,8 +342,7 @@ LR"JS(
     `;
     root.appendChild(style);
   };
-)JS"
-LR"JS(
+
   const articleIdentity = article => {
     const permalink = article?.querySelector('time')?.closest('a')
         ?.getAttribute('href');
@@ -215,8 +355,7 @@ LR"JS(
     for (const article of timelineArticles()) {
       if (articleId(article) === id) return article;
     }
-    return null;
-  };
+    return null;  };
   const validLikeButton = article => {
     const button = article?.querySelector?.('[data-testid="like"]');
     if (!button || button.disabled ||
@@ -239,9 +378,17 @@ LR"JS(
       const identity = likedAuthors.size ? articleIdentity(article) : null;
       const authorFiltered = !!(identity && likedAuthors.has(identity.author) &&
           recentlyLikedAuthor(identity.author));
-      const filtered = !authorFiltered && !organicForScroll(article);
+      const censored = isCensored(article);
+      const filtered = !authorFiltered && !censored && !organicForScroll(article);
       // Hide the existing parent cell, never X-owned React DOM nodes.
-      const hidden = filtered || authorFiltered;
+      const hidden = filtered || authorFiltered || censored;
+      const censorshipAttr = 'data-homepanel-x-censored';
+      if (censored) {
+        if (article.getAttribute?.(censorshipAttr) !== 'true')
+          article.setAttribute?.(censorshipAttr, 'true');
+      } else if (article.hasAttribute?.(censorshipAttr)) {
+        article.removeAttribute?.(censorshipAttr);
+      }
       const target = article.closest?.('[data-testid="cellInnerDiv"]') || article;
       // A recycled cell or expired per-account entry becomes visible again.
       // Avoid repeated attribute writes that trigger style recalculation.
@@ -250,8 +397,7 @@ LR"JS(
           target.setAttribute?.(filterAttribute, 'true');
         }
       } else if (target.hasAttribute?.(filterAttribute)) {
-        target.removeAttribute?.(filterAttribute);
-      }
+        target.removeAttribute?.(filterAttribute);      }
       if (!attempted || hidden || !article.isConnected) continue;
       const eligible = identity || articleIdentity(article);
       if (!eligible || attempted.has(eligible.id) ||
@@ -266,6 +412,22 @@ LR"JS(
     }
     return nearest;
   };
+  const installCensorshipObserver = () => {
+)JS";
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    if (typeof MutationObserver !== 'function' || !document.body ||
+        state.censorshipObserver) return;
+    state.censorshipObserver = new MutationObserver(() => {
+      if (state.censorshipScanQueued) return;
+      state.censorshipScanQueued = true;
+      setTimeout(() => {
+        state.censorshipScanQueued = false;
+        if (!state.completed) scanTimeline(timelineArticles());
+      }, 180);
+    });
+    state.censorshipObserver.observe(document.body, {
+      childList: true, characterData: true, subtree: true,
+    });
+  };
   const clickLikeButton = button => {
     if (!button || typeof button.click !== 'function') return false;
     try {
@@ -275,8 +437,7 @@ LR"JS(
       return false;
     }
   };
-)JS"
-LR"JS(
+
   const run = async () => {
     try {
       if (document.readyState === 'loading') {
@@ -285,6 +446,8 @@ LR"JS(
       }
 
       installTimelineFilterCss();
+      installCensorshipSettingsUi();
+      installCensorshipObserver();
       scanTimeline(timelineArticles());
 
       let tab = followingTab();
@@ -356,7 +519,7 @@ LR"JS(
             followingTab()?.getAttribute('aria-selected') !== 'true') break;
 
         const freshArticle = articleForId(candidate.id);
-        if (!freshArticle || !freshArticle.isConnected || !isOrganic(freshArticle))
+        if (!freshArticle || !freshArticle.isConnected || isCensored(freshArticle) || !isOrganic(freshArticle))
           continue;
         const freshIdentity = articleIdentity(freshArticle);
         if (!freshIdentity || freshIdentity.id !== candidate.id ||
@@ -418,4 +581,9 @@ LR"JS(
   setTimeout(() => { void run(); }, 700);
   return true;
 })()
-)JS"
+)JS";
+const std::wstring kNativeMediaXFollowingLikeScript =
+    std::wstring(kNativeMediaXFollowingLikeScriptPart1) +
+    kNativeMediaXFollowingLikeScriptPart2 +
+    kNativeMediaXFollowingLikeScriptPart3 +
+    kNativeMediaXFollowingLikeScriptPart4;

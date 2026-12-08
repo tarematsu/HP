@@ -62,7 +62,7 @@ test('X scroll reuses promotion scans, invalidates on recycled links, and rechec
   label = 'Normal';
   assert.equal(runtime.organicForScroll(article), true, 'cache expires automatically');
   assert.ok(queries <= 5, 'only changed or expired entries need full classification');
-  assert.match(script, /if \(!freshArticle \|\| !freshArticle\.isConnected \|\| !isOrganic\(freshArticle\)\)/);
+  assert.match(script, /if \(!freshArticle \|\| !freshArticle\.isConnected \|\| isCensored\(freshArticle\) \|\| !isOrganic\(freshArticle\)\)/);
 });
 
 test('48-hour author-cooldown posts bypass promotional span scanning', () => {
@@ -87,6 +87,7 @@ test('48-hour author-cooldown posts bypass promotional span scanning', () => {
       likedAuthors: new Map([['@liked', 123]]),
       recentlyLikedAuthor: () => cooldown,
       articleIdentity: () => ({ id: '1', author: '@liked' }),
+      isCensored: () => false,
       organicForScroll: () => { classifications++; return true; },
       validLikeButton: () => null,
       filterAttribute: 'data-homepanel-x-filtered',
