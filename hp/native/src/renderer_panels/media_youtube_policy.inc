@@ -61,7 +61,7 @@ constexpr wchar_t kNativeMediaYoutubeCleanPlayerScript[] = LR"JS(
   }
   return true;
 })()
-)JS"
+)JS";
 #include "media_x_following_like.inc"
 ;
 }  // namespace
