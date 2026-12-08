@@ -1,4 +1,4 @@
-LR"JS(
+constexpr wchar_t kNativeMediaXFollowingLikeScript[] = LR"JS(
 ;
 (() => {
   if (!/^(?:www\.)?x\.com$/.test(location.hostname)) return false;
@@ -585,4 +585,4 @@ LR"JS(
   setTimeout(() => { void run(); }, 700);
   return true;
 })()
-)JS"
+)JS;
