@@ -7,8 +7,19 @@
 .amazon-table { width: 100%; table-layout: fixed; }
 .amazon-rank-col { width: 112px; }
 .amazon-artist-col { width: 96px; }
-.amazon-rank-number { text-align: right; white-space: nowrap; }
-.amazon-artist-name { white-space: nowrap; }
+.amazon-table :is(th, td).amazon-rank-number {
+  text-align: right;
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+}
+.amazon-table td.amazon-artist-name {
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+}
+.amazon-table th:nth-child(3) {
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+}
 .amazon-table th:nth-child(1),
 .amazon-table th:nth-child(2) { text-align: right; }
 .amazon-table td:last-child,
@@ -18,5 +29,5 @@
   .amazon-rank-chart { --shared-chart-min-height: 220px; }
   .amazon-rank-col:first-child { width: 72px; }
   .amazon-rank-col:nth-child(2) { width: 62px; }
-  .amazon-artist-col { width: 64px; }
+  .amazon-artist-col { width: 72px; }
 }
