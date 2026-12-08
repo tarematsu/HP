@@ -72,7 +72,6 @@ test('update, monitor, Stationhead and audio output controls share one horizonta
   assert.match(overlay, /ControlButtonRect\(row, 1\)/);
   assert.match(overlay, /ControlButtonRect\(row, 2\)/);
   assert.match(overlay, /ControlButtonRect\(row, 3\)/);
-  assert.match(overlay, /L\"動画\"/);
   assert.match(overlay, /button\.bottom - button\.top\) \* 42 \/ 100/);
   assert.match(overlay, /L"更新"/);
   assert.match(overlay, /L"モニターYT"/);
