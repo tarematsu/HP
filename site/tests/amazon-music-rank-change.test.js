@@ -23,6 +23,6 @@ test('Amazon Music mobile rank and group columns keep complete values on one lin
   assert.ok(css.includes('.amazon-table :is(th, td).amazon-rank-number'));
   assert.ok(css.includes('.amazon-table td.amazon-artist-name'));
   assert.ok(css.includes('.amazon-table th:nth-child(3)'));
-  assert.ok(css.includes('white-space: nowrap;'));
-  assert.ok(css.includes('overflow-wrap: normal;'));
+  assert.match(css, /white-space: nowrap(?: !important)?;/);
+  assert.match(css, /overflow-wrap: normal(?: !important)?;/);
 });
