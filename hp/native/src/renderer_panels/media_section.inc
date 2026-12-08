@@ -527,7 +527,7 @@ const wchar_t* ResolveNativeMediaPolicyScript(
     NativeMediaEnsureEventWakeBridge(webview, hostWindow, alive);
     return kNativeMediaNoopScript;
   }
-  if (script == kNativeMediaXFollowingLikeScript)
+  if (script == kNativeMediaXFollowingLikeScript.c_str())
     return kNativeMediaNoopScript;
   if (script == kNativeMediaTverWatchdogScript) {
     NativeMediaEnsureEventWakeBridge(webview, hostWindow, alive);
