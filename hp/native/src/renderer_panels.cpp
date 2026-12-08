@@ -294,27 +294,6 @@ HWND FindNativeMediaHostWindow(HWND mediaWindow) noexcept {
 }
 }  // namespace
 
-void SetNativeMediaChartMode(bool enabled) noexcept {
-  gNativeMediaChartMode = enabled;
-  const HWND mediaWindow = NativeMediaContainerWindow();
-  if (!mediaWindow || !IsWindow(mediaWindow)) return;
-  const HWND hostWindow = FindNativeMediaHostWindow(mediaWindow);
-  if (!hostWindow || !IsWindow(hostWindow)) return;
-  auto* host = reinterpret_cast<NativeMediaPanelHost*>(
-      GetWindowLongPtrW(hostWindow, GWLP_USERDATA));
-  if (host) host->SetChartMode(enabled);
-}
-
-bool IsNativeMediaChartMode() noexcept {
-  const HWND mediaWindow = NativeMediaContainerWindow();
-  if (!mediaWindow || !IsWindow(mediaWindow)) return gNativeMediaChartMode;
-  const HWND hostWindow = FindNativeMediaHostWindow(mediaWindow);
-  if (!hostWindow || !IsWindow(hostWindow)) return gNativeMediaChartMode;
-  auto* host = reinterpret_cast<NativeMediaPanelHost*>(
-      GetWindowLongPtrW(hostWindow, GWLP_USERDATA));
-  return host ? host->IsChartMode() : gNativeMediaChartMode;
-}
-
 void SetNativeMediaPowerSavingMode(bool enabled) noexcept {
   if (gNativeMediaPowerSaving == enabled) return;
   gNativeMediaPowerSaving = enabled;
