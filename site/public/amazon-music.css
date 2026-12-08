@@ -29,5 +29,5 @@
   .amazon-rank-chart { --shared-chart-min-height: 220px; }
   .amazon-rank-col:first-child { width: 72px; }
   .amazon-rank-col:nth-child(2) { width: 62px; }
-  .amazon-artist-col { width: 64px; }
+  .amazon-artist-col { width: 72px; }
 }
