@@ -56,3 +56,21 @@ test('censored posts are hidden and independently blocked at the final like guar
   assert.match(source, /isCensored\(freshArticle\) \|\| !isOrganic\(freshArticle\)/);
   assert.match(source, /scanTimeline\(timelineArticles\(\)\)/);
 });
+
+const nativeHost = readFileSync(
+  new URL('../../native/src/renderer_panels/media_host.inc', import.meta.url), 'utf8',
+);
+const nativeWrapper = readFileSync(
+  new URL('../../native/src/renderer_panels/media_section.inc', import.meta.url), 'utf8',
+);
+
+test('native host injects the separate X runtime with bounded C++ string literals', () => {
+  const parts = [...raw.matchAll(/LR"JS\\(([\\s\\S]*?)\\)JS"/g)]
+    .map(([, part]) => part);
+  assert.equal(parts.length, 2);
+  assert.ok(parts.every(part => part.length < 16384));
+  assert.match(raw, /kNativeMediaXFollowingLikeScriptPart1/);
+  assert.match(raw, /kNativeMediaXFollowingLikeScriptPart2/);
+  assert.match(nativeHost, /AddScriptToExecuteOnDocumentCreated\\([\\s\\S]*kNativeMediaXFollowingLikeScript\\.c_str\\(\\)/);
+  assert.match(nativeWrapper, /script == kNativeMediaXFollowingLikeScript\\.c_str\\(\\)/);
+});
