@@ -40,14 +40,6 @@ const mediaHost = readFileSync(
   new URL('../../native/src/renderer_panels/media_host.inc', import.meta.url),
   'utf8',
 );
-const marketChart = readFileSync(
-  new URL('../../../site/public/native-market-chart.js', import.meta.url),
-  'utf8',
-);
-const marketChartCore = readFileSync(
-  new URL('../../../site/public/native-market-chart-core.js', import.meta.url),
-  'utf8',
-);
 const layout = readFileSync(
   new URL('../../native/src/renderer_panels/layout_overrides.inc', import.meta.url),
   'utf8',
@@ -70,8 +62,8 @@ test('power-saving controller composes focused responsibilities without a thread
   assert.match(overlay, /void PowerSavingController::PaintOverlay/);
 });
 
-test('update, monitor, Stationhead, audio output and chart controls share one horizontal clock footer row', () => {
-  assert.match(overlay, /constexpr size_t kControlButtonCount = 5/);
+test('update, monitor, Stationhead and audio output controls share one horizontal clock footer row', () => {
+  assert.match(overlay, /constexpr size_t kControlButtonCount = 4/);
   assert.match(overlay, /const int upperMediaHeight = sideHeight \* 480 \/ 1000/);
   assert.match(overlay, /compactAvailable \* 55 \/ 100/);
   assert.match(overlay, /contentHeight \* 860 \/ 1000/);
@@ -109,7 +101,7 @@ test('update, monitor, Stationhead, audio output and chart controls share one ho
   assert.match(layout, /SpanY\(hpClockContent, 780\)/);
   assert.match(layout, /SpanY\(hpClockContent, 790\)/);
   assert.match(layout, /hpControlButtonWidth = std::max/);
-  assert.match(layout, /hpControlRowWidth = hpControlButtonWidth .* 5 .* hpControlButtonGap .* 4/);
+  assert.match(layout, /hpControlRowWidth = hpControlButtonWidth .* 4 .* hpControlButtonGap .* 3/);
 });
 
 test('monitor button cycles YT, six named Stationhead windows, OFF, then YT', () => {
@@ -211,34 +203,17 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 });
 
 
-test('native chart shows Nikkei candles with a realized-volatility expected-move cone', () => {
-  assert.ok(mediaHost.includes('chartMode_ = gNativeMediaChartMode'));
-  assert.ok(mediaHost.includes('NavigateToString(kChartHtml)'));
-  assert.ok(mediaHost.includes('native-market-chart-core.js'));
-  assert.ok(mediaHost.includes('native-market-chart.js'));
-  assert.ok(mediaHost.includes('日経平均 4時間足・予想変動幅'));
-  assert.ok(mediaHost.includes('data-sigma="1"'));
-  assert.ok(mediaHost.includes('data-sigma="2"'));
-  assert.ok(mediaHost.includes('20日実現ボラティリティ推計（オプションIVではない）'));
-  assert.ok(marketChart.includes('market-index'));
-  assert.ok(marketChart.includes('NikkeiVolatilityForecast.buildExpectedMove(allBars,30)'));
-  assert.ok(marketChart.includes('function makeCandles(hourly)'));
-  assert.ok(marketChart.includes('function calculateRsi(bars)'));
-  assert.ok(marketChart.includes('function drawCone(side)'));
-  assert.ok(marketChartCore.includes('function calculateRealizedVolatility'));
-  assert.ok(marketChartCore.includes('function buildExpectedMove'));
-  assert.ok(!mediaHost.includes('楽天日本株4.3倍ブル'));
-  assert.ok(!mediaHost.includes('NASDAQ:IXIC'));
-  assert.ok(!marketChart.includes('market-43bull'));
-  assert.ok(!marketChart.includes('market-expected-move'));
-  assert.ok(mediaHost.includes('if (chartMode_) NavigateChart()'));
-  assert.ok(mediaHost.includes('void SetChartMode(bool enabled) noexcept'));
-  assert.ok(composition.includes('void SetNativeMediaChartMode(bool enabled) noexcept'));
-  assert.ok(composition.includes('host->SetChartMode(enabled)'));
-  assert.ok(overlay.includes('SetNativeMediaChartMode(!IsNativeMediaChartMode())'));
-  assert.ok(overlay.includes('IsNativeMediaChartMode() ? L"株価" : L"動画"'));
+test('native media has no market-chart mode and retains the video/X startup cycle', () => {
+  assert.doesNotMatch(mediaHost, /chartMode_|NavigateChart|native-market-chart/);
+  assert.doesNotMatch(composition, /SetNativeMediaChartMode|IsNativeMediaChartMode/);
+  assert.doesNotMatch(overlay, /LocalChartButtonRect|株価/);
+  assert.match(mediaHost, /startupXActive_ = !IsErrorDialogRestartLaunch\(\)/);
+  assert.match(mediaHost, /void NavigateCurrentPhase\(\) noexcept/);
+  assert.match(mediaHost, /webview_->Navigate\(kNativeMediaStartupXUrl\)/);
+  assert.match(mediaHost, /webview_->Navigate\(kNativeMediaYoutubeUrl\)/);
+  assert.match(mediaHost, /NativeMediaTverCurrentEpisodeUrl/);
+  assert.match(overlay, /constexpr size_t kControlButtonCount = 4/);
 });
-
 
 test('custom market chart static JavaScript parses before WebView2 navigation', () => {
   assert.match(mediaHost, /native-market-chart\.js/);
