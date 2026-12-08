@@ -126,7 +126,7 @@ test('update button routes through the existing verified app-update action', () 
   assert.match(app, /case UiAction::AppUpdate:[\s\S]*CheckForUpdateAsync\(true\)/);
 });
 
-test('compact overlay clips the complete five-button control row', () => {
+test('compact overlay clips the complete four-button control row', () => {
   assert.match(overlay, /const bool compact = !powerSaving_ \|\| mvStartupInputPass_/);
   assert.match(overlay, /if \(compact\) target = ParentControlStackRect\(\)/);
   assert.match(overlay, /CreateRoundRectRgn\(/);
