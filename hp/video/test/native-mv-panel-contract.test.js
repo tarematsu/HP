@@ -46,6 +46,12 @@ test('native dashboard keeps one active media controller on the shared WebView2 
   assert.doesNotMatch(mediaHost, /environment_->CreateCoreWebView2Controller\(/);
 });
 
+test('native media WebView fills the entire dedicated media cell', () => {
+  assert.match(mediaWindow, /const RECT videoBounds = bounds;/);
+  assert.doesNotMatch(mediaWindow, /totalHeight \* 16 \/ 9|videoHeight \* 9 \/ 16/);
+  assert.match(mediaWindow, /SetWindowPos\([\s\S]*videoBounds\.left[\s\S]*videoBounds\.top/);
+});
+
 test('media source composition stays separate from radar drawing', () => {
   assert.match(mediaBase, /#include "media_host\.inc"/);
   assert.match(mediaBase, /#include "media_host_window\.inc"/);
