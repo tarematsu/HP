@@ -225,7 +225,7 @@ test('existing like count does not restrict eligible posts', async () => {
 });
 
 test('pre-click wait is randomly selected from 4, 7 and 9 seconds', async () => {
-  const result = await run({ randomValues: [0, 0.34, 0.67, 0] });
+  const result = await run({ randomValues: [0, 0, 0.34, 0, 0.67, 0, 0, 0] });
   assert.ok(result.state.likeWaitHistoryMs.length >= 4);
   assert.deepEqual(
     Array.from(result.state.likeWaitHistoryMs.slice(0, 4)),
@@ -550,7 +550,7 @@ test('posts by a confirmed liked author are collapsed while other accounts remai
   assert.doesNotMatch(source, /article\.remove\(\)|target\.remove\(\)/);
 });
 
-test('each account's own cooldown controls hiding; failed likes do not', async () => {
+test("each account's own cooldown controls hiding; failed likes do not", async () => {
   const now = 1800000000000;
   const storage = new Map([['homepanel:x-liked-authors:48h:v1',
     JSON.stringify({
