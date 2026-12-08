@@ -330,7 +330,7 @@ LR"JS(
     const style = document.createElement('style');
     style.id = filterStyleId;
     style.textContent = `
-      article[data-testid="tweet"]:has([data-homepanel-x-censored="true"]),
+      article[data-testid="tweet"][data-homepanel-x-censored="true"],
       [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"][data-homepanel-x-censored="true"]) {
         display: none !important;
       }
