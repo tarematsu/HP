@@ -86,7 +86,8 @@ LR"JS(
     });
     saveLikedAuthors();
   };
-
+)JS"
+LR"JS(
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const randomLikeWaitMs = () => likeWaitChoicesMs[
