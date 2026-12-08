@@ -431,17 +431,23 @@ test('X promotion and repost probes avoid rendered-text layout reads on unrelate
 });
 
 
-test('a confirmed X like records @author and avoids all their posts for 14 days', async () => {
+test('a confirmed X like records @author and applies its persisted per-account cooldown', async () => {
   const storage = new Map();
   const authors = { 10: 'Sakura46', 11: 'sAkUrA46', 12: 'DifferentUser' };
-  const first = await run({ authors, storage, randomValues: [0] });
+  const first = await run({ authors, storage, randomValues: [0, 0.2, 0.4, 0.6, 0.8] });
   assert.ok(first.clickedIds.includes(10));
   assert.ok(!first.clickedIds.includes(11), 'same author must be skipped in the same X slot');
   assert.ok(first.clickedIds.includes(12), 'other authors remain eligible');
   const key = 'homepanel:x-liked-authors:48h:v1';
   const saved = JSON.parse(storage.get(key));
-  assert.equal(typeof saved['@sakura46'], 'number');
-  assert.equal(typeof saved['@differentuser'], 'number');
+  assert.equal(typeof saved['@sakura46'].timestamp, 'number');
+  assert.equal(typeof saved['@differentuser'].timestamp, 'number');
+  for (const record of Object.values(saved)) {
+    assert.ok(record.cooldownMs >= 2 * 24 * 60 * 60 * 1000);
+    assert.ok(record.cooldownMs <= 7 * 24 * 60 * 60 * 1000);
+  }
+  assert.notEqual(saved['@sakura46'].cooldownMs, saved['@differentuser'].cooldownMs,
+      'different accounts keep independently randomized intervals');
   assert.equal(first.state.authorHistoryPersisted, true);
 
   // Simulate another app launch with the same WebView2 storage 24 hours later.
@@ -475,7 +481,7 @@ test('unknown tweet authors are skipped rather than guessed from mentions or quo
   assert.match(source, /recentlyLikedAuthor\(freshIdentity\.author\)/);
 });
 
-test('unconfirmed like clicks do not put an author in persistent 14-day cooldown', async () => {
+test('unconfirmed like clicks do not create a persistent per-account cooldown', async () => {
   const storage = new Map();
   const first = await run({ failLike: true, storage, randomValues: [0] });
   assert.equal(first.state.likedCount, 0);
@@ -485,8 +491,22 @@ test('unconfirmed like clicks do not put an author in persistent 14-day cooldown
   assert.ok(second.clickedIds.includes(10), 'failed clicks must not block future confirmed likes');
 });
 
-test('confirmed author cooldown is exactly three days', () => {
-  assert.ok(source.includes('const accountCooldownMs = 3 * 24 * 60 * 60 * 1000'));
+test('each confirmed author gets an independently randomized 2-to-7-day cooldown', async () => {
+  const storage = new Map();
+  const result = await run({
+    authors: { 10: 'FirstAccount', 11: 'SecondAccount', 12: 'ThirdAccount' },
+    storage, randomValues: [0, 0.2, 0.4, 0.6, 0.8],
+  });
+  assert.ok(result.clickedIds.length >= 2);
+  const saved = JSON.parse(storage.get('homepanel:x-liked-authors:48h:v1'));
+  const durations = Object.values(saved).map(record => record.cooldownMs);
+  assert.ok(durations.length >= 2);
+  assert.ok(durations.every(ms =>
+    ms >= 2 * 24 * 60 * 60 * 1000 && ms <= 7 * 24 * 60 * 60 * 1000));
+  assert.ok(new Set(durations).size > 1, 'different authors can receive different cooldowns');
+  assert.match(source, /accountCooldownMinDays = 2/);
+  assert.match(source, /accountCooldownMaxDays = 7/);
+  assert.match(source, /cooldownMs: randomAccountCooldownMs\(\)/);
 });
 
 test('old, malformed and future-dated author records are ignored and pruned', async () => {
@@ -505,7 +525,9 @@ test('old, malformed and future-dated author records are ignored and pruned', as
   assert.ok(!result.clickedIds.includes(13));
   const saved = JSON.parse(storage.get('homepanel:x-liked-authors:48h:v1'));
   assert.equal(Object.hasOwn(saved, '@wrong-handle'), false);
-  assert.equal(typeof saved['@user13'], 'number');
+  assert.equal(typeof saved['@user13'].timestamp, 'number');
+  assert.ok(saved['@user13'].cooldownMs >= 2 * 24 * 60 * 60 * 1000);
+  assert.ok(saved['@user13'].cooldownMs <= 7 * 24 * 60 * 60 * 1000);
 });
 
 
@@ -528,21 +550,21 @@ test('posts by a confirmed liked author are collapsed while other accounts remai
   assert.doesNotMatch(source, /article\.remove\(\)|target\.remove\(\)/);
 });
 
-test('only active 3-day exclusions hide author cells; failed likes do not', async () => {
+test('each account's own cooldown controls hiding; failed likes do not', async () => {
   const now = 1800000000000;
   const storage = new Map([['homepanel:x-liked-authors:48h:v1',
     JSON.stringify({
-      '@user10': now - 2 * 24 * 60 * 60 * 1000,
-      '@user11': now - 4 * 24 * 60 * 60 * 1000,
+      '@user10': { timestamp: now - 2 * 24 * 60 * 60 * 1000, cooldownMs: 2 * 24 * 60 * 60 * 1000 },
+      '@user11': { timestamp: now - 4 * 24 * 60 * 60 * 1000, cooldownMs: 7 * 24 * 60 * 60 * 1000 },
     })]]);
   const result = await run({ failLike: true, storage, wallClockAt: now, randomValues: [0] });
-  assert.ok(result.domBudget.hiddenIds.has(10), '2-day exclusion must collapse its cell');
-  assert.ok(!result.domBudget.hiddenIds.has(11), '4-day exclusion must not hide its cell');
-  assert.ok(!result.clickedIds.includes(10));
-  assert.ok(result.clickedIds.includes(11));
+  assert.ok(!result.domBudget.hiddenIds.has(10), 'the 2-day cooldown has expired');
+  assert.ok(result.domBudget.hiddenIds.has(11), 'the 7-day cooldown is still active after 4 days');
+  assert.ok(result.clickedIds.includes(10));
+  assert.ok(!result.clickedIds.includes(11));
   assert.ok(!result.domBudget.hiddenIds.has(12), 'unconfirmed likes do not hide posts');
   const saved = JSON.parse(storage.get('homepanel:x-liked-authors:48h:v1'));
-  assert.equal(Object.hasOwn(saved, '@user11'), false, 'expiry pruned persistently');
+  assert.equal(Object.hasOwn(saved, '@user10'), false, 'expired account was pruned persistently');
 });
 
 test('X virtualization retains DOM nodes and unhides recycled or expired cells', () => {
