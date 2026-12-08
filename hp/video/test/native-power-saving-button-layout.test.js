@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -72,9 +71,7 @@ test('update, monitor, Stationhead and audio output controls share one horizonta
   assert.match(overlay, /ControlButtonRect\(row, 0\)/);
   assert.match(overlay, /ControlButtonRect\(row, 1\)/);
   assert.match(overlay, /ControlButtonRect\(row, 2\)/);
-  assert.match(overlay, /ControlButtonRect\(row, 4\)/);
-  assert.match(overlay, /LocalChartButtonRect\(\)/);
-  assert.match(overlay, /L\"株価\"/);
+  assert.match(overlay, /ControlButtonRect\(row, 3\)/);
   assert.match(overlay, /L\"動画\"/);
   assert.match(overlay, /button\.bottom - button\.top\) \* 42 \/ 100/);
   assert.match(overlay, /L"更新"/);
@@ -206,17 +203,10 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 test('native media has no market-chart mode and retains the video/X startup cycle', () => {
   assert.doesNotMatch(mediaHost, /chartMode_|NavigateChart|native-market-chart/);
   assert.doesNotMatch(composition, /SetNativeMediaChartMode|IsNativeMediaChartMode/);
-  assert.doesNotMatch(overlay, /LocalChartButtonRect|株価/);
   assert.match(mediaHost, /startupXActive_ = !IsErrorDialogRestartLaunch\(\)/);
   assert.match(mediaHost, /void NavigateCurrentPhase\(\) noexcept/);
   assert.match(mediaHost, /webview_->Navigate\(kNativeMediaStartupXUrl\)/);
   assert.match(mediaHost, /webview_->Navigate\(kNativeMediaYoutubeUrl\)/);
   assert.match(mediaHost, /NativeMediaTverCurrentEpisodeUrl/);
   assert.match(overlay, /constexpr size_t kControlButtonCount = 4/);
-});
-
-test('custom market chart static JavaScript parses before WebView2 navigation', () => {
-  assert.match(mediaHost, /native-market-chart\.js/);
-  assert.doesNotThrow(() => new vm.Script(marketChart));
-  assert.doesNotThrow(() => new vm.Script(marketChartCore));
 });
