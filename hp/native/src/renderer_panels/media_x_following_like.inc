@@ -386,10 +386,10 @@ LR"JS(
       const hidden = filtered || authorFiltered || censored;
       const censorshipAttr = 'data-homepanel-x-censored';
       if (censored) {
-        if (target.getAttribute?.(censorshipAttr) !== 'true')
-          target.setAttribute?.(censorshipAttr, 'true');
-      } else if (target.hasAttribute?.(censorshipAttr)) {
-        target.removeAttribute?.(censorshipAttr);
+        if (article.getAttribute?.(censorshipAttr) !== 'true')
+          article.setAttribute?.(censorshipAttr, 'true');
+      } else if (article.hasAttribute?.(censorshipAttr)) {
+        article.removeAttribute?.(censorshipAttr);
       }
       const target = article.closest?.('[data-testid="cellInnerDiv"]') || article;
       // A recycled cell or expired per-account entry becomes visible again.
