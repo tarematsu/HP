@@ -176,8 +176,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
       overflow: 'auto', zIndex: '2147483000', padding: '14px',
       border: '1px solid #536471', borderRadius: '12px',
       background: '#15202b', color: '#fff', font: '13px/1.5 sans-serif',
-      boxShadow: '0 4px 18px #0008', boxSizing: 'border-box',
-    });
+      boxShadow: '0 4px 18px #0008', boxSizing: 'border-box',    });
     panel.innerHTML = '<div style="font-weight:700;font-size:15px;margin-bottom:6px">検閲ワード</div>' +
       '<div style="color:#aab8c2;margin-bottom:9px">1行に1ワード。本文に含まれるポストを非表示にし、自動いいねから除外します。</div>' +
       '<textarea aria-label="検閲ワード一覧" spellcheck="false" style="width:100%;height:230px;resize:vertical;box-sizing:border-box;border:1px solid #536471;border-radius:8px;padding:9px;background:#0f1720;color:#fff;font:12px/1.55 monospace"></textarea>' +
@@ -356,8 +355,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(
     for (const article of timelineArticles()) {
       if (articleId(article) === id) return article;
     }
-    return null;
-  };
+    return null;  };
   const validLikeButton = article => {
     const button = article?.querySelector?.('[data-testid="like"]');
     if (!button || button.disabled ||
@@ -439,6 +437,150 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(
       return false;
     }
   };
+
+  const run = async () => {
+    try {
+      if (document.readyState === 'loading') {
+        await new Promise(resolve => document.addEventListener(
+            'DOMContentLoaded', resolve, { once: true }));
+      }
+
+      installTimelineFilterCss();
+      installCensorshipSettingsUi();
+      installCensorshipObserver();
+      scanTimeline(timelineArticles());
+
+      let tab = followingTab();
+      while (!tab && performance.now() < deadline) {
+        state.result = 'waiting-login';
+        scanTimeline(timelineArticles());
+        await sleep(1000);
+        tab = followingTab();
+      }
+      if (!tab) {
+        state.result = 'login-timeout';
+        return;
+      }
+      state.result = 'authenticated';
+
+      if (tab.getAttribute('aria-selected') !== 'true') {
+        tab.click();
+        await sleep(1600);
+      }
+
+      if (followingTab()?.getAttribute('aria-selected') !== 'true') {
+        state.result = 'following-unavailable';
+        return;
+      }
+
+      window.scrollTo(0, 0);
+      await sleep(1200);
+      const attempted = new Set();
+      const failedAttempts = new Map();
+      state.attemptedCount = 0;
+      state.likedCount = 0;
+      state.clickCount = 0;
+      state.unconfirmedCount = 0;
+      state.likeWaitHistoryMs = [];
+      while (performance.now() < deadline) {
+        const articles = timelineArticles();
+        const candidate = scanTimeline(articles, attempted);
+        if (followingTab()?.getAttribute('aria-selected') !== 'true') break;
+        if (!candidate) {
+          if (articles.length === 0) {
+            state.result = 'waiting-posts';
+            await sleep(emptyTimelinePollMs);
+            continue;
+          }
+          state.result = 'seeking-like';
+          window.scrollBy({ top: maxScrollStepPx, behavior: 'smooth' });
+          await sleep(idleScrollDelayMs);
+          continue;
+        }
+
+        const distance = candidate.centerY - targetY();
+        if (Math.abs(distance) > targetTolerancePx) {
+          state.result = 'approaching-like';
+          const step = Math.max(
+              minScrollStepPx,
+              Math.min(maxScrollStepPx, Math.ceil(Math.abs(distance) * 0.70)));
+          window.scrollBy({ top: Math.sign(distance) * step, behavior: 'smooth' });
+          await sleep(scrollDelayMs);
+          continue;
+        }
+
+        state.result = 'paused-on-like';
+        const waitMs = randomLikeWaitMs();
+        state.lastLikeWaitMs = waitMs;
+        state.likeWaitHistoryMs.push(waitMs);
+        state.result = 'waiting-before-like';
+        await sleep(waitMs);
+        if (performance.now() >= deadline ||
+            followingTab()?.getAttribute('aria-selected') !== 'true') break;
+
+        const freshArticle = articleForId(candidate.id);
+        if (!freshArticle || !freshArticle.isConnected || isCensored(freshArticle) || !isOrganic(freshArticle))
+          continue;
+        const freshIdentity = articleIdentity(freshArticle);
+        if (!freshIdentity || freshIdentity.id !== candidate.id ||
+            freshIdentity.author !== candidate.author ||
+            recentlyLikedAuthor(freshIdentity.author)) continue;
+        const freshLike = validLikeButton(freshArticle);
+        if (!freshLike) continue;
+        const freshCenterY = freshLike.rect.top + freshLike.rect.height / 2;
+        if (Math.abs(freshCenterY - targetY()) > targetTolerancePx) continue;
+
+        if (!clickLikeButton(freshLike.button)) {
+          const failures = (failedAttempts.get(candidate.id) || 0) + 1;
+          failedAttempts.set(candidate.id, failures);
+          state.unconfirmedCount++;
+          state.result = 'like-click-unavailable';
+          if (failures >= maxLikeAttemptsPerPost) {
+            attempted.add(candidate.id);
+            state.attemptedCount = attempted.size;
+            failedAttempts.delete(candidate.id);
+          }
+          await sleep(pauseAfterLikeMs);
+          continue;
+        }
+
+        state.clickCount++;
+        state.result = 'like-clicked';
+        await sleep(1500);
+        const confirmed = Boolean(
+            articleForId(candidate.id)?.querySelector('[data-testid="unlike"]'));
+        if (confirmed) {
+          attempted.add(candidate.id);
+          failedAttempts.delete(candidate.id);
+          state.attemptedCount = attempted.size;
+          state.likedCount++;
+          rememberLikedAuthor(candidate.author);
+          state.result = 'like-confirmed';
+        } else {
+          const failures = (failedAttempts.get(candidate.id) || 0) + 1;
+          failedAttempts.set(candidate.id, failures);
+          state.unconfirmedCount++;
+          state.result = 'like-unconfirmed';
+          if (failures >= maxLikeAttemptsPerPost) {
+            attempted.add(candidate.id);
+            state.attemptedCount = attempted.size;
+            failedAttempts.delete(candidate.id);
+          }
+        }
+        await sleep(pauseAfterLikeMs);
+      }
+      state.attemptedCount = attempted.size;
+      state.result = 'completed';
+    } catch (_) {
+      state.result = 'error';
+    } finally {
+      state.completed = true;
+    }
+  };
+
+  setTimeout(() => { void run(); }, 700);
+  return true;
+})()
 )JS";
 const std::wstring kNativeMediaXFollowingLikeScript =
     std::wstring(kNativeMediaXFollowingLikeScriptPart1) +
