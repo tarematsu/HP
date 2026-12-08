@@ -7,11 +7,11 @@ const raw = readFileSync(
   new URL('../../native/src/renderer_panels/media_x_following_like.inc', import.meta.url),
   'utf8',
 );
-const source = [...raw.matchAll(/LR"JS\\(([\\s\\S]*?)\\)JS"/g)]
+const source = [...raw.matchAll(/LR"JS\(([\s\S]*?)\)JS"/g)]
   .map(([, chunk]) => chunk).join('');
 
 const defaultsMatch = source.match(
-  /const defaultCensorshipWords = \\[([\\s\\S]*?)\\n  \\];/,
+  /const defaultCensorshipWords = \[([\s\S]*?)\n  \];/,
 );
 assert.ok(defaultsMatch, 'default censorship vocabulary exists');
 const defaults = runInNewContext('([' + defaultsMatch[1] + '])');
