@@ -3,31 +3,9 @@ class NativeMediaPanelHost final {
  public:
   explicit NativeMediaPanelHost(const fs::path& dataDir)
       : userDataFolder_(dataDir / L"webview2-youtube-mv"),
-        alive_(std::make_shared<std::atomic<bool>>(true)) {
-    chartMode_ = gNativeMediaChartMode;
-  }
+        alive_(std::make_shared<std::atomic<bool>>(true)) {}
 
   void Attach(HWND hwnd) noexcept { hostWindow_ = hwnd; }
-
-  bool IsChartMode() const noexcept { return chartMode_; }
-
-  void SetChartMode(bool enabled) noexcept {
-    if (chartMode_ == enabled) return;
-    chartMode_ = enabled;
-    if (!webview_) return;
-    StopYoutubeMonitors();
-    StopTverPlaybackMonitor();
-    StopNavigationRetry();
-    startupXActive_ = false;
-    if (hostWindow_ && IsWindow(hostWindow_)) KillTimer(hostWindow_, kNativeMediaPhaseTimer);
-    if (chartMode_) {
-      NavigateChart();
-    } else {
-      phase_ = Phase::YouTube;
-      NavigateCurrentPhase();
-      ArmPhaseTimer();
-    }
-  }
 
   void ApplyPowerSavingMode() noexcept {
     if (!phaseStarted_) return;
@@ -60,9 +38,8 @@ class NativeMediaPanelHost final {
             environment_ = environment;
             phase_ = Phase::YouTube;
             startupXActive_ = !IsErrorDialogRestartLaunch();
-            if (!chartMode_) startupXActive_ = false;
             CreateControllerForCurrentPhase();
-            if (!chartMode_) ArmPhaseTimer();
+            ArmPhaseTimer();
           });
     } catch (...) {
       Fail();
@@ -121,16 +98,6 @@ class NativeMediaPanelHost final {
   }
 
   bool OnTimer(UINT_PTR timerId) noexcept {
-    if (chartMode_) {
-      if (timerId == kNativeMediaNavigationRetryTimer) {
-        StopNavigationRetry();
-        NavigateChart();
-      }
-      return timerId == kNativeMediaPhaseTimer ||
-          timerId == kNativeMediaNavigationRetryTimer ||
-          timerId == kNativeMediaYoutubeWatchdogTimer ||
-          timerId == kNativeMediaTverWatchdogTimer;
-    }
     if (timerId == kNativeMediaPhaseTimer) {
       const UINT duration = startupXActive_ ? kNativeMediaStartupXPhaseMs : kNativeMediaPhaseMs;
       if (phaseStarted_ && GetTickCount64() - phaseStartedAt_ < duration) {
@@ -387,10 +354,6 @@ class NativeMediaPanelHost final {
                 if (!alive->load(std::memory_order_acquire) || !args) return S_OK;
                 BOOL succeeded = FALSE;
                 if (FAILED(args->get_IsSuccess(&succeeded)) || !succeeded) {
-                  if (chartMode_) {
-                    ScheduleNavigationRetry();
-                    return S_OK;
-                  }
                   SetRecoveryState(RecoveryState::Suspect);
                   StopYoutubeMonitors();
                   StopTverPlaybackMonitor();
@@ -399,10 +362,6 @@ class NativeMediaPanelHost final {
                 }
                 failed_ = false;
                 StopNavigationRetry();
-                if (chartMode_) {
-                  SetRecoveryState(RecoveryState::Healthy);
-                  return S_OK;
-                }
                 ResetNavigationRetryBackoff();
                 SetRecoveryState(RecoveryState::Healthy);
                 if (phase_ == Phase::YouTube) {
@@ -441,8 +400,7 @@ class NativeMediaPanelHost final {
                 webview_.Get() != startupView.Get()) {
               return;
             }
-            if (chartMode_) NavigateChart();
-            else NavigateCurrentPhase();
+            NavigateCurrentPhase();
           });
     } catch (...) {
       Fail();
@@ -450,7 +408,7 @@ class NativeMediaPanelHost final {
   }
 
   void ArmPhaseTimer(bool reset = true) noexcept {
-    if (chartMode_ || !hostWindow_ || !IsWindow(hostWindow_)) return;
+    if (!hostWindow_ || !IsWindow(hostWindow_)) return;
     const ULONGLONG now = GetTickCount64();
     if (reset) {
       phaseStartedAt_ = now;
@@ -490,21 +448,7 @@ class NativeMediaPanelHost final {
     ArmPhaseTimer();
   }
 
-  void NavigateChart() noexcept {
-    if (!webview_) {
-      CreateControllerForCurrentPhase();
-      ScheduleNavigationRetry();
-      return;
-    }
-    StopNavigationRetry();
-    if (FAILED(webview_->Navigate(L"https://skrzk.pages.dev/native-market-chart.html"))) ScheduleNavigationRetry();
-  }
-
   void NavigateCurrentPhase() noexcept {
-    if (chartMode_) {
-      NavigateChart();
-      return;
-    }
     if (!webview_) {
       CreateControllerForCurrentPhase();
       ScheduleNavigationRetry();
@@ -1074,7 +1018,6 @@ class NativeMediaPanelHost final {
   ULONGLONG phaseStartedAt_ = 0;
   bool phaseStarted_ = false;
   bool startupXActive_ = true;
-  bool chartMode_ = true;
   RecoveryState recoveryState_ = RecoveryState::Healthy;
   uint64_t controllerGeneration_ = 0;
   uint64_t youtubeWatchdogRequestGeneration_ = 0;
