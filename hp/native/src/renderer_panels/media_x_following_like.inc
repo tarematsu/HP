@@ -128,7 +128,8 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
     const record = likedAuthors.get(handle);
     if (record === undefined) return false;
     if (activeRecord(record, Date.now())) return true;
-    likedAuthors.delete(handle);
+)JS";
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(    likedAuthors.delete(handle);
     saveLikedAuthors();
     return false;
   };
@@ -197,8 +198,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
     const refreshTimeline = () => {
       if (typeof scanTimeline === 'function') scanTimeline(timelineArticles());
     };
-    toggle.addEventListener('click', () => {
-      const opening = panel.style.display === 'none';
+    toggle.addEventListener('click', () => {      const opening = panel.style.display === 'none';
       if (opening) refreshArea();
       panel.style.display = opening ? 'block' : 'none';
     });
@@ -250,13 +250,13 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
       }
     }
     return null;
-  };)JS";
-constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(
+  };
 
   const startupRequested =
       /(?:^|[?&])homepanel=startup(?:&|$)/.test(String(location.search || ''));
   if (startupRequested) {
-    const startupKey = 'homepanel:startup-x-until:v2';
+)JS";
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const startupKey = 'homepanel:startup-x-until:v2';
     const youtubeStart =
         'https://homepanel-cloud.tarematsu.workers.dev/v1/native/youtube-start';
     let startupUntil = 0;
@@ -397,8 +397,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(
           target.setAttribute?.(filterAttribute, 'true');
         }
       } else if (target.hasAttribute?.(filterAttribute)) {
-        target.removeAttribute?.(filterAttribute);
-      }
+        target.removeAttribute?.(filterAttribute);      }
       if (!attempted || hidden || !article.isConnected) continue;
       const eligible = identity || articleIdentity(article);
       if (!eligible || attempted.has(eligible.id) ||
@@ -414,7 +413,8 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(
     return nearest;
   };
   const installCensorshipObserver = () => {
-    if (typeof MutationObserver !== 'function' || !document.body ||
+)JS";
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    if (typeof MutationObserver !== 'function' || !document.body ||
         state.censorshipObserver) return;
     state.censorshipObserver = new MutationObserver(() => {
       if (state.censorshipScanQueued) return;
@@ -584,4 +584,6 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(
 )JS";
 const std::wstring kNativeMediaXFollowingLikeScript =
     std::wstring(kNativeMediaXFollowingLikeScriptPart1) +
-    kNativeMediaXFollowingLikeScriptPart2;
+    kNativeMediaXFollowingLikeScriptPart2 +
+    kNativeMediaXFollowingLikeScriptPart3 +
+    kNativeMediaXFollowingLikeScriptPart4;
