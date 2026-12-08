@@ -486,7 +486,7 @@ test('unconfirmed like clicks do not put an author in persistent 14-day cooldown
 });
 
 test('confirmed author cooldown is exactly three days', () => {
-  assert.match(source, /const accountCooldownMs = 3 \\* 24 \\* 60 \\* 60 \\* 1000/);
+  assert.ok(source.includes('const accountCooldownMs = 3 * 24 * 60 * 60 * 1000'));
 });
 
 test('old, malformed and future-dated author records are ignored and pruned', async () => {
