@@ -99,16 +99,16 @@ test('playlist year shards are accepted only for registered IDs', async () => {
 test('failed or unavailable Japan chart sources are explicitly labelled paused while retaining last-good date', () => {
   assert.match(spotifyJapanChartStatusText({
     latest_status: 'error', latest_chart_date: '2026-11-29',
-  }, (value) => value), /^休止中：.*最終取得：/);
+  }, (value) => String(value).replaceAll('-', '/')), /^休止中：.*最終取得：/);
   assert.match(spotifyJapanChartStatusText({
     status: 'unavailable', latest_chart_date: '2026-11-26',
-  }, (value) => value), /^休止中：.*2026/);
+  }, (value) => String(value).replaceAll('-', '/')), /^休止中：.*2026/);
   assert.match(spotifyJapanChartStatusText({
     status: 'error', latest_chart_date: null,
-  }, (value) => value), /^休止中：/);
+  }, (value) => String(value).replaceAll('-', '/')), /^休止中：/);
   assert.equal(spotifyJapanChartStatusText({
     latest_status: 'ok', latest_chart_date: '2026-12-02', history_complete: true,
-  }, (value) => value), '2026/12/02付 / 提供期間の確認完了');
+  }, (value) => String(value).replaceAll('-', '/')), '2026/12/02付 / 提供期間の確認完了');
   assert.equal(spotifyJapanChartStatusText({
     latest_status: 'ok', latest_chart_date: null,
   }), 'まだ取得されていません。');
