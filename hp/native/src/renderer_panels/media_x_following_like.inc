@@ -22,15 +22,24 @@ LR"JS(
   const filterStyleId = 'homepanel-x-timeline-filter';
 
   // Remember confirmed likes by the tweet author's @handle across restarts.
+  // Each author receives a persisted, independently randomized 2-7 day cooldown.
   // Do not rely on display names or text mentions: only the tweet permalink
-  // identifies the author. Entries expire exactly 3 days after confirmation.
+  // identifies the author.
   const accountStorageKey = 'homepanel:x-liked-authors:48h:v1';
-  const accountCooldownMs = 3 * 24 * 60 * 60 * 1000;
+  const accountCooldownMinDays = 2;
+  const accountCooldownMaxDays = 7;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const randomAccountCooldownMs = () =>
+      (accountCooldownMinDays + Math.floor(
+          Math.random() * (accountCooldownMaxDays - accountCooldownMinDays + 1))) * dayMs;
   const likedAuthors = new Map();
   const validAuthor = handle => /^@[a-z0-9_]{1,15}$/.test(handle);
-  const activeTimestamp = (timestamp, now) =>
-      Number.isFinite(timestamp) && timestamp > 0 && timestamp <= now &&
-      now - timestamp < accountCooldownMs;
+  const activeRecord = (record, now) =>
+      record && Number.isFinite(record.timestamp) && record.timestamp > 0 &&
+      record.timestamp <= now && Number.isFinite(record.cooldownMs) &&
+      record.cooldownMs >= accountCooldownMinDays * dayMs &&
+      record.cooldownMs <= accountCooldownMaxDays * dayMs &&
+      now - record.timestamp < record.cooldownMs;
   const saveLikedAuthors = () => {
     try {
       localStorage.setItem(accountStorageKey,
@@ -44,30 +53,41 @@ LR"JS(
     const saved = JSON.parse(localStorage.getItem(accountStorageKey) || '{}');
     if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
       const now = Date.now();
-      for (const [handle, timestamp] of Object.entries(saved)) {
+      let migrated = false;
+      for (const [handle, value] of Object.entries(saved)) {
         const normalized = handle.toLowerCase();
-        if (validAuthor(normalized) && activeTimestamp(timestamp, now))
-          likedAuthors.set(normalized, timestamp);
+        if (!validAuthor(normalized)) continue;
+        // Migrate older timestamp-only entries once, then persist their own
+        // randomized cooldown so reloads never reroll an account's interval.
+        const record = Number.isFinite(value)
+            ? { timestamp: value, cooldownMs: randomAccountCooldownMs() }
+            : value;
+        if (Number.isFinite(value)) migrated = true;
+        if (activeRecord(record, now)) likedAuthors.set(normalized, record);
       }
       // Also discard expired/corrupt entries from persistent storage.
-      if (Object.keys(saved).length !== likedAuthors.size) saveLikedAuthors();
+      if (migrated || Object.keys(saved).length !== likedAuthors.size) saveLikedAuthors();
     }
   } catch (_) {}
   const recentlyLikedAuthor = handle => {
     if (!validAuthor(handle)) return true; // unknown authors are not safe to like
-    const timestamp = likedAuthors.get(handle);
-    if (timestamp === undefined) return false;
-    if (activeTimestamp(timestamp, Date.now())) return true;
+    const record = likedAuthors.get(handle);
+    if (record === undefined) return false;
+    if (activeRecord(record, Date.now())) return true;
     likedAuthors.delete(handle);
     saveLikedAuthors();
     return false;
   };
   const rememberLikedAuthor = handle => {
     if (!validAuthor(handle)) return;
-    likedAuthors.set(handle, Date.now());
+    likedAuthors.set(handle, {
+      timestamp: Date.now(),
+      cooldownMs: randomAccountCooldownMs(),
+    });
     saveLikedAuthors();
   };
-
+)JS"
+LR"JS(
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const randomLikeWaitMs = () => likeWaitChoicesMs[
@@ -213,7 +233,7 @@ LR"JS(
     const preferredFloor = attempted ? targetY() - targetTolerancePx : 0;
     let nearest = null;
     for (const article of articles) {
-      // An author already inside the 14-day like cooldown must be hidden
+      // An author still inside its per-account like cooldown must be hidden
       // regardless of promotion/repost markers. Skip a deep span traversal
       // entirely in that common case; otherwise use the bounded scroll cache.
       const identity = likedAuthors.size ? articleIdentity(article) : null;
@@ -223,7 +243,7 @@ LR"JS(
       // Hide the existing parent cell, never X-owned React DOM nodes.
       const hidden = filtered || authorFiltered;
       const target = article.closest?.('[data-testid="cellInnerDiv"]') || article;
-      // A recycled cell or expired 14-day entry becomes visible again.
+      // A recycled cell or expired per-account entry becomes visible again.
       // Avoid repeated attribute writes that trigger style recalculation.
       if (hidden) {
         if (target.getAttribute?.(filterAttribute) !== 'true') {
