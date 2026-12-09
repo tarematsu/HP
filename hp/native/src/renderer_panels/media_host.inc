@@ -338,6 +338,8 @@ class NativeMediaPanelHost final {
           &newWindowToken_);
 
       webview_->AddScriptToExecuteOnDocumentCreated(
+          kNativeMediaViewportPolicyScript, nullptr);
+      webview_->AddScriptToExecuteOnDocumentCreated(
           kNativeMediaYoutubeCleanPlayerScript, nullptr);
       webview_->AddScriptToExecuteOnDocumentCreated(
           kNativeMediaXFollowingLikeScript.c_str(), nullptr);

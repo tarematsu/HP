@@ -43,6 +43,8 @@ bool NativeMediaWatchdogExecutionTimedOut(
 void NativeMediaForgetWatchdogExecution(HWND hostWindow) noexcept;
 LRESULT CALLBACK NativeMediaPanelWndProc(HWND, UINT, WPARAM, LPARAM);
 
+#include "media_viewport_policy.inc"
+
 #define kNativeMediaYoutubeUrl kNativeMediaYoutubeContentUrl
 #define kNativeMediaPhaseMs NativeMediaPhaseIntervalMs(phase_ == Phase::Tver)
 #define kNativeMediaTverForceFullscreenAdSafeScript \
