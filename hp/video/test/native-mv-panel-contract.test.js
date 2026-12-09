@@ -55,14 +55,14 @@ test('native media WebView fills the entire dedicated media cell', () => {
 });
 
 test('native media viewport removes document margins and scrollbars for YouTube and TVer', () => {
-  assert.match(mediaBase, /#include "media_viewport_policy\\.inc"/);
+  assert.match(mediaBase, /#include "media_viewport_policy\.inc"/);
   assert.match(mediaHost, /kNativeMediaViewportPolicyScript, nullptr/);
   assert.match(mediaViewport, /overflow:hidden!important/);
   assert.match(mediaViewport, /margin:0!important/);
   assert.match(mediaViewport, /background:#000!important/);
   assert.match(mediaViewport, /::-webkit-scrollbar/);
   assert.match(mediaViewport, /scrollbar-width:none/);
-  assert.match(mediaViewport, /#movie_player\\{position:fixed!important;inset:0!important/);
+  assert.match(mediaViewport, /#movie_player\{position:fixed!important;inset:0!important/);
   assert.match(mediaViewport, /homepanel-native-media-player/);
   assert.match(mediaViewport, /MutationObserver/);
 });
