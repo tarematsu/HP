@@ -94,7 +94,7 @@ test('music-service sub-tabs remain a single horizontally scrollable row', () =>
 });
 
 test('Amazon Music rank table uses a concise first-column heading', () => {
-  assert.match(amazon, /headers: \['順位', '前日比', 'アーティスト', '曲名'\]/);
+  assert.match(amazon, /headers: \['順位', '前日比', 'グループ', '曲名'\]/);
   assert.doesNotMatch(amazon, /headers: \['Amazon Music総合順位'/);
 });
 
@@ -102,7 +102,7 @@ test('music service pairs stack at tablet widths and Amazon rank columns remain 
   assert.match(layoutCss, /@media \(max-width:900px\)\s*\{\s*\.music-service-group\s*\{\s*grid-template-columns:minmax\(0,1fr\);/);
   assert.match(amazonCss, /\.amazon-rank-col:first-child\s*\{\s*width:\s*72px;/);
   assert.match(amazonCss, /\.amazon-rank-col:nth-child\(2\)\s*\{\s*width:\s*62px;/);
-  assert.match(amazonCss, /\.amazon-artist-col\s*\{\s*width:\s*64px;/);
+  assert.match(amazonCss, /\.amazon-artist-col\s*\{\s*width:\s*72px;/);
 });
 
 test('all service filters use the shared filter primitive', () => {
