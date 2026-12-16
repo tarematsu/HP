@@ -22,6 +22,8 @@ import { readStatusReport } from './status-report.js';
 import { normalizeVideoOrientationFilter } from './video-orientation.js';
 import { runAllScheduledCollections } from './scheduled-collection.js';
 import { runAdminCollector } from './worker.js';
+import { handleVideoMetadataImport, handleVideoMetadataTasks } from './video-metadata.js';
+import { refreshFeedSnapshot } from './feed-snapshot.js';
 
 const STATUS_CACHE_TTL_MS = 5 * 60_000;
 const STATUS_RESPONSE_HEADERS = Object.freeze([
@@ -123,20 +125,24 @@ function invalidatePlaybackResponseCache(db) {
   if (db && (typeof db === 'object' || typeof db === 'function')) playbackCaches.delete(db);
 }
 
-function invalidateCaches(db) {
+async function invalidateCaches(env) {
+  const db = env.DB;
   invalidateStatusCache(db);
   invalidatePlaybackResponseCache(db);
   invalidateAllActivePlaybackCache(db);
+  await refreshFeedSnapshot(env);
 }
 
-function invalidateAfterCollectionGroup(db, results) {
+async function invalidateAfterCollectionGroup(env, results) {
+  const db = env.DB;
   const sourceResults = (results || []).filter((result) => result?.method !== 'playback-feed-finalize');
   if (!sourceResults.length) return;
-  if (sourceResults.some((result) => result?.ok)) invalidateCaches(db);
+  if (sourceResults.some((result) => result?.ok)) await invalidateCaches(env);
   else invalidateStatusCache(db);
 }
 
-function invalidateAfterLiveness(db, result) {
+async function invalidateAfterLiveness(env, result) {
+  const db = env.DB;
   invalidateStatusCache(db);
   const deadCount = Number(result?.deadCount || 0);
   const revivedCount = Number(result?.revivedCount || 0);
@@ -144,6 +150,7 @@ function invalidateAfterLiveness(db, result) {
 
   invalidatePlaybackResponseCache(db);
   invalidateAllActivePlaybackCache(db);
+  await refreshFeedSnapshot(env);
 }
 
 function responseFromSnapshot(snapshot) {
@@ -244,8 +251,8 @@ async function playbackResponse(url, env) {
 
 async function runAllAdminCollectors(env, ctx) {
   const task = runAllScheduledCollections(env)
-    .then((results) => {
-      invalidateAfterCollectionGroup(env.DB, results);
+    .then(async (results) => {
+      await invalidateAfterCollectionGroup(env, results);
       console.log('manual-all-source-collection-complete', { results });
       return results;
     });
@@ -256,7 +263,7 @@ async function runAllAdminCollectors(env, ctx) {
 
 async function runOneAdminCollector(pathname, env, ctx) {
   const task = runAdminCollector(pathname, env)
-    .then((result) => {
+    .then(async (result) => {
       console.log('manual-source-collection-complete', {
         pathname,
         combinedFeedCount: result.combinedFeedCount
@@ -270,7 +277,7 @@ async function runOneAdminCollector(pathname, env, ctx) {
       });
       return null;
     })
-    .finally(() => invalidateCaches(env.DB));
+    .finally(() => invalidateCaches(env));
 
   if (ctx?.waitUntil) ctx.waitUntil(task);
   else await task;
@@ -279,7 +286,7 @@ async function runOneAdminCollector(pathname, env, ctx) {
 async function blockPlaybackVideo(request, env) {
   if (!authorized(request, env)) return unauthorized();
   const result = await blockPlaybackMedia(env, request);
-  if (result.data?.blocked) invalidateCaches(env.DB);
+  if (result.data?.blocked) await invalidateCaches(env);
   return json(result.data, { status: result.status });
 }
 
@@ -339,6 +346,18 @@ export default {
       return json({ ok: true, job });
     }
 
+    if (method === 'GET' && pathname === '/api/admin/video-metadata/tasks') {
+      if (!authorized(request, env)) return unauthorized();
+      return handleVideoMetadataTasks(request, env);
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/video-metadata') {
+      if (!authorized(request, env)) return unauthorized();
+      const response = await handleVideoMetadataImport(request, env);
+      if (response.ok) await invalidateCaches(env);
+      return response;
+    }
+
     if (method === 'POST' && pathname === PLAYBACK_BLOCK_PATH) {
       return blockPlaybackVideo(request, env);
     }
@@ -375,7 +394,7 @@ export default {
       if (!authorized(request, env)) return unauthorized();
       const result = await runManualImport(request, env);
       if (result.status < 400) {
-        if (Number(result.data?.imported || 0) > 0) invalidateCaches(env.DB);
+        if (Number(result.data?.imported || 0) > 0) await invalidateCaches(env);
         else invalidateStatusCache(env.DB);
       }
       return json(result.data, { status: result.status });
@@ -389,15 +408,15 @@ export default {
 
   async queue(batch, env) {
     const results = await consumeManualImportBatch(batch, env);
-    if (results.some((result) => result?.completed)) invalidateCaches(env.DB);
+    if (results.some((result) => result?.completed)) await invalidateCaches(env);
   },
 
   async scheduled(controller, env, ctx) {
     if (controller.cron === LIVENESS_CRON) {
       ctx.waitUntil(
         runLivenessMonitor(env)
-          .then((result) => {
-            invalidateAfterLiveness(env.DB, result);
+          .then(async (result) => {
+            await invalidateAfterLiveness(env, result);
             return result;
           })
           .catch((error) => {

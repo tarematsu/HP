@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 
 const sourcePath = new URL('../../native/src/twivideo_collector.cpp', import.meta.url);
 const nativeSource = readFileSync(sourcePath, 'utf8');
+const cloudSourcePath = new URL('../../native/src/cloud_client.cpp', import.meta.url);
+const cloudSource = readFileSync(cloudSourcePath, 'utf8');
 const appSourcePath = new URL('../../native/src/app.cpp', import.meta.url);
 const appSource = readFileSync(appSourcePath, 'utf8');
 const workerSource = readFileSync(new URL('../../cloud/src/unified_worker.js', import.meta.url), 'utf8');
@@ -123,4 +125,15 @@ test('native TwiVideo collection is foreground-only and visits all three pages',
   assert.doesNotMatch(nativeSource, /kDailyIntervalMs|kRetryIntervalMs|AlreadySucceededToday|ScheduleNext/);
   assert.ok(appSource.includes('kTwivideoForegroundTestMode = true'));
   assert.ok(appSource.includes('twivideoCollector_->SetBounds(workspaceBounds_)'));
+});
+
+
+test('native metadata worker polls bounded liveness tasks and probes only CDN metadata', () => {
+  assert.ok(cloudSource.includes('ProcessTwivideoMetadataTasks()'));
+  assert.ok(cloudSource.includes('ProbeTwivideoContentLength'));
+  assert.ok(cloudSource.includes('WINHTTP_QUERY_CONTENT_LENGTH'));
+  assert.ok(cloudSource.includes('Content-Duration'));
+  assert.ok(cloudSource.includes('nativeProbeComplete'));
+  assert.ok(cloudSource.includes('WINHTTP_OPTION_REDIRECT_POLICY_NEVER'));
+  assert.ok(cloudSource.includes('video.twimg.com'));
 });

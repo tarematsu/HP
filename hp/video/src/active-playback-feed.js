@@ -28,7 +28,8 @@ function validFallbackRow(value) {
     && Number.isSafeInteger(Number(value.id))
     && Number(value.id) > 0
     && typeof value.mediaUrl === 'string'
-    && typeof value.firstSeenAt === 'string';
+    && typeof value.firstSeenAt === 'string'
+    && (value.classification == null || ['anime', 'other'].includes(String(value.classification)));
 }
 
 function parseFallbackSnapshot(value) {
@@ -41,7 +42,8 @@ function parseFallbackSnapshot(value) {
     rows: value.rows.map((row) => ({
       id: Number(row.id),
       mediaUrl: row.mediaUrl,
-      firstSeenAt: row.firstSeenAt
+      firstSeenAt: row.firstSeenAt,
+      classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
     }))
   };
 }
@@ -67,12 +69,58 @@ async function writeSharedFallbackSnapshot(snapshot) {
 
 export function activePlaybackRowsStatement(db) {
   return db.prepare(
-    `SELECT video.id AS id,
-            video.media_url AS mediaUrl,
-            video.first_seen_at AS firstSeenAt
-       FROM videos AS video
-      WHERE video.status = 'active'
-      ORDER BY video.id`
+    `WITH candidates AS (
+       SELECT video.id AS id,
+              video.media_url AS mediaUrl,
+              video.first_seen_at AS firstSeenAt,
+              metadata.classification AS classification,
+              video.status AS status,
+              COALESCE(metadata.variant_group_key, 'video:' || video.id) AS groupKey,
+              metadata.duration_ms AS durationMs,
+              metadata.width AS width,
+              metadata.height AS height,
+              metadata.bitrate_bps AS bitrateBps,
+              metadata.size_bytes AS sizeBytes,
+              FIRST_VALUE(metadata.duration_ms) OVER (
+                PARTITION BY COALESCE(metadata.variant_group_key, 'video:' || video.id)
+                ORDER BY
+                  COALESCE(metadata.width, 0) * COALESCE(metadata.height, 0) DESC,
+                  COALESCE(metadata.height, 0) DESC,
+                  COALESCE(metadata.bitrate_bps, 0) DESC,
+                  COALESCE(metadata.size_bytes, 0) DESC,
+                  video.id ASC
+              ) AS referenceDuration
+         FROM videos AS video
+         LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
+        WHERE video.status = 'active'
+     ),
+     compatible AS (
+       SELECT *,
+              CASE
+                WHEN referenceDuration IS NOT NULL AND durationMs IS NOT NULL
+                  AND ABS(durationMs - referenceDuration) > MAX(1000, referenceDuration * 0.02)
+                THEN groupKey || ':duration:' || CAST(durationMs / 1000 AS INTEGER)
+                ELSE groupKey
+              END AS playbackGroupKey
+         FROM candidates
+     ),
+     ranked AS (
+       SELECT id, mediaUrl, firstSeenAt, classification, status,
+              ROW_NUMBER() OVER (
+                PARTITION BY playbackGroupKey
+                ORDER BY
+                  COALESCE(width, 0) * COALESCE(height, 0) DESC,
+                  COALESCE(height, 0) DESC,
+                  COALESCE(bitrateBps, 0) DESC,
+                  COALESCE(sizeBytes, 0) DESC,
+                  id ASC
+              ) AS variantRank
+         FROM compatible
+     )
+     SELECT id, mediaUrl, firstSeenAt, classification
+       FROM ranked
+      WHERE variantRank = 1 AND status = 'active'
+      ORDER BY id`
   );
 }
 
@@ -96,7 +144,8 @@ async function readFallbackSnapshot(db) {
     rows: (result?.results || []).map((row) => ({
       id: Number(row.id),
       mediaUrl: String(row.mediaUrl || ''),
-      firstSeenAt: String(row.firstSeenAt || '')
+      firstSeenAt: String(row.firstSeenAt || ''),
+      classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
     })).filter(validFallbackRow)
   };
   fallbackRowsCaches.set(db, {
@@ -135,7 +184,7 @@ export async function readAllActivePlaybackCursorPage(db, options = {}) {
     nowMs: Number.isFinite(generatedAtMs) ? generatedAtMs : Date.now()
   });
   return {
-    items: page.rows.map((row) => ({ id: row.id, mediaUrl: row.mediaUrl })),
+    items: page.rows.map((row) => ({ id: row.id, mediaUrl: row.mediaUrl, classification: row.classification ?? null })),
     nextCursor: page.nextCursor
   };
 }

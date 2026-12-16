@@ -26,6 +26,7 @@ test('five-video liveness probes concurrently and advances only after mutations 
   const run = source.slice(source.indexOf('export async function runLivenessMonitor'));
   assert.match(run, /Promise\.all\(rows\.map\(row => probeVideoUrl\(row\.mediaUrl\)\)\)/);
   assert.match(run, /const phase = state\.phase/);
+  assert.match(run, /await enqueueVideoMetadataProbeTasks\(env\.DB\)/);
   assert.match(run, /applyProbeResults\(env\.DB, phase, rows, probes/);
   assert.ok(run.indexOf('await applyProbeResults') < run.indexOf('state = { ...state, baseCursorId'));
   assert.equal((run.match(/recordRunAndRelease\(/g) || []).length, 1);

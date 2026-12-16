@@ -38,7 +38,7 @@ test('admin collect-all runs the active source set once with one feed finalizati
 test('individual admin collectors merge collected candidates and finalize once', () => {
   assert.match(entryCore, /ADMIN_COLLECTION_PATHS\.includes\((?:url\.)?pathname\)/);
   assert.match(entryCore, /runOneAdminCollector\((?:url\.)?pathname, env, ctx\)/);
-  assert.match(entryCore, /finally\(\(\) => invalidateCaches\(env\.DB\)\)/);
+  assert.match(entryCore, /finally\(\(\) => invalidateCaches\(env\)\)/);
   assert.match(entryCore, /status: 202/);
   assert.match(worker, /deferFeedMaintenance: true/);
   assert.match(worker, /collectionItems = new Map\(\)/);

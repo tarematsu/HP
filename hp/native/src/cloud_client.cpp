@@ -2,6 +2,8 @@
 #include "winhttp_helpers.h"
 #include "twivideo_diagnostics.h"
 #include <charconv>
+#include <cwchar>
+#include <regex>
 #include <limits>
 #include <winrt/Windows.Data.Json.h>
 #include <iphlpapi.h>
@@ -166,6 +168,73 @@ int VersionOr(const JsonObject& versions, const wchar_t* name, int fallback) {
 std::string WinHttpErrorText(const char* action) {
   return std::string(action) + " failed (" + std::to_string(GetLastError()) + ")";
 }
+
+std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url, std::optional<uint64_t>* durationMs = nullptr) {
+  if (durationMs) durationMs->reset();
+  URL_COMPONENTS parts{};
+  parts.dwStructSize = sizeof(parts);
+  parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUrlPathLength =
+      parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+  if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) ||
+      parts.nScheme != INTERNET_SCHEME_HTTPS || parts.nPort != INTERNET_DEFAULT_HTTPS_PORT || !parts.lpszHostName ||
+      _wcsicmp(std::wstring(parts.lpszHostName, parts.dwHostNameLength).c_str(),
+               L"video.twimg.com") != 0) return std::nullopt;
+  const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
+  std::wstring path(parts.lpszUrlPath ? std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/");
+  if (parts.lpszExtraInfo && parts.dwExtraInfoLength)
+    path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+  HINTERNET session = WinHttpOpen(L"HomePanel-TwiVideo-Analyzer/1.0",
+      WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+      WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!session) return std::nullopt;
+  WinHttpSetTimeouts(session, 1000, 1000, 1500, 1500);
+  HINTERNET connection = WinHttpConnect(session, host.c_str(), parts.nPort, 0);
+  HINTERNET request = connection ? WinHttpOpenRequest(connection, L"HEAD",
+      path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+      WINHTTP_FLAG_SECURE) : nullptr;
+  std::optional<uint64_t> length;
+  DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+  const bool redirectDisabled = request && WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy)) != FALSE;
+  if (request && redirectDisabled && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+          WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+      WinHttpReceiveResponse(request, nullptr)) {
+    DWORD status = 0, statusSize = sizeof(status);
+    if (WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX) &&
+        status >= 200 && status < 400) {
+      wchar_t value[64]{};
+      DWORD valueSize = sizeof(value);
+      if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH,
+              WINHTTP_HEADER_NAME_BY_INDEX, value, &valueSize, WINHTTP_NO_HEADER_INDEX)) {
+        wchar_t* end = nullptr;
+        const unsigned long long parsed = _wcstoui64(value, &end, 10);
+        if (end && end != value && *end == L'\0' && parsed > 0 &&
+            parsed <= 1024ull * 1024 * 1024) length = static_cast<uint64_t>(parsed);
+      }
+      if (durationMs) {
+        for (const wchar_t* header : { L"Content-Duration", L"X-Content-Duration" }) {
+          wchar_t duration[64]{};
+          DWORD durationSize = sizeof(duration);
+          if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM,
+                  const_cast<wchar_t*>(header), duration, &durationSize,
+                  WINHTTP_NO_HEADER_INDEX)) continue;
+          wchar_t* end = nullptr;
+          const double seconds = std::wcstod(duration, &end);
+          if (end && end != duration && *end == L'\0' &&
+              std::isfinite(seconds) && seconds > 0 && seconds <= 86400) {
+            *durationMs = static_cast<uint64_t>(seconds * 1000.0);
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (request) WinHttpCloseHandle(request);
+  if (connection) WinHttpCloseHandle(connection);
+  WinHttpCloseHandle(session);
+  return length;
+}
+
 }
 
 CloudClient::CloudClient(HWND window, AppConfig config, fs::path dataDir, std::wstring deviceToken,
@@ -340,6 +409,7 @@ void CloudClient::SaveCacheMetadata() {
 void CloudClient::Loop() {
   while (!stopping_) {
     UploadPendingTwivideoImport();
+    ProcessTwivideoMetadataTasks();
     try { Synchronize(); }
     catch (const std::exception& error) {
       ApplyPresenceFallback();
@@ -459,6 +529,34 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
       first = false;
       body += WideToUtf8(JsonQuote(url));
     }
+    body += "],\"metadata\":[";
+    bool firstMetadata = true;
+    const std::wregex resolutionPattern(L"/([0-9]{3,5})x([0-9]{3,5})/");
+    const std::wregex mediaIdPattern(L"/(ext_tw_video|amplify_video|tweet_video)/([0-9]+)/");
+    for (const auto& url : urls) {
+      if (url.empty() || url.size() > 4096 ||
+          url.rfind(L"https://video.twimg.com/", 0) != 0) continue;
+      if (!firstMetadata) body.push_back(',');
+      firstMetadata = false;
+      body += "{\"url\":" + WideToUtf8(JsonQuote(url));
+      std::wsmatch resolution;
+      if (std::regex_search(url, resolution, resolutionPattern)) {
+        try {
+          const auto width = std::stoul(resolution[1].str());
+          const auto height = std::stoul(resolution[2].str());
+          if (width > 0 && width <= 16384 && height > 0 && height <= 16384) {
+            body += ",\"width\":" + std::to_string(width);
+            body += ",\"height\":" + std::to_string(height);
+          }
+        } catch (...) {}
+      }
+      std::wsmatch mediaId;
+      if (std::regex_search(url, mediaId, mediaIdPattern)) {
+        const std::wstring groupKey = L"twivideo-" + mediaId[1].str() + L"-" + mediaId[2].str();
+        body += ",\"variantGroupKey\":" + WideToUtf8(JsonQuote(groupKey));
+      }
+      body += ",\"analysisState\":\"pending\"}";
+    }
     body += "]}";
     const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
     if (fs::exists(pendingPath)) {
@@ -537,6 +635,82 @@ void CloudClient::UploadPendingTwivideoImport() {
               Utf8ToWide(error.what()));
   }
 }
+
+void CloudClient::ProcessTwivideoMetadataTasks() {
+  if (deviceToken_.empty()) return;
+  try {
+    const std::wstring taskPath =
+        L"/v1/native/twivideo-metadata-tasks?deviceId=" + config_.deviceId;
+    const auto response = Request(L"GET", taskPath, deviceToken_);
+    if (response.status != 200) return;
+
+    const JsonObject root = JsonObject::Parse(TelemetryUtf8BytesToWide(response.body));
+    if (!root.HasKey(L"items") ||
+        root.GetNamedValue(L"items").ValueType() != JsonValueType::Array) return;
+    const JsonArray tasks = root.GetNamedArray(L"items");
+    JsonArray metadata;
+    const std::wregex resolutionPattern(L"/([0-9]{3,5})x([0-9]{3,5})/");
+    const std::wregex mediaIdPattern(L"/(ext_tw_video|amplify_video|tweet_video)/([0-9]+)/");
+
+    for (uint32_t index = 0; index < tasks.Size() && index < 6; ++index) {
+      if (tasks.GetAt(index).ValueType() != JsonValueType::Object) continue;
+      const JsonObject task = tasks.GetObjectAt(index);
+      if (!task.HasKey(L"url") ||
+          task.GetNamedValue(L"url").ValueType() != JsonValueType::String) continue;
+      const std::wstring url = task.GetNamedString(L"url").c_str();
+      if (url.empty() || url.size() > 4096) continue;
+
+      JsonObject item;
+      item.SetNamedValue(L"url", JsonValue::CreateStringValue(url));
+      std::optional<uint64_t> durationMs;
+      const auto size = ProbeTwivideoContentLength(url, &durationMs);
+      if (size) item.SetNamedValue(L"sizeBytes",
+          JsonValue::CreateNumberValue(static_cast<double>(*size)));
+      if (durationMs) item.SetNamedValue(L"durationMs",
+          JsonValue::CreateNumberValue(static_cast<double>(*durationMs)));
+
+      std::wsmatch resolution;
+      if (std::regex_search(url, resolution, resolutionPattern)) {
+        try {
+          const auto width = std::stoul(resolution[1].str());
+          const auto height = std::stoul(resolution[2].str());
+          if (width > 0 && width <= 16384 && height > 0 && height <= 16384) {
+            item.SetNamedValue(L"width", JsonValue::CreateNumberValue(static_cast<double>(width)));
+            item.SetNamedValue(L"height", JsonValue::CreateNumberValue(static_cast<double>(height)));
+          }
+        } catch (...) {}
+      }
+
+      std::wsmatch mediaId;
+      if (std::regex_search(url, mediaId, mediaIdPattern)) {
+        const std::wstring groupKey =
+            L"twivideo-" + mediaId[1].str() + L"-" + mediaId[2].str();
+        item.SetNamedValue(L"variantGroupKey", JsonValue::CreateStringValue(groupKey));
+      }
+      item.SetNamedValue(L"analysisState", JsonValue::CreateStringValue(L"pending"));
+      item.SetNamedValue(L"nativeProbeComplete", JsonValue::CreateBooleanValue(true));
+      metadata.Append(item);
+    }
+
+    if (metadata.Size() == 0) return;
+    JsonObject payload;
+    payload.SetNamedValue(L"items", metadata);
+    const std::wstring uploadPath =
+        L"/v1/native/twivideo-metadata?deviceId=" + config_.deviceId;
+    const auto uploaded = Request(L"POST", uploadPath, deviceToken_, {},
+        WideToUtf8(std::wstring(payload.Stringify().c_str())));
+    if (uploaded.status == 200) {
+      AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
+          L"native metadata task batch uploaded successfully");
+    } else {
+      log_.Warn(L"TwiVideo metadata task upload returned HTTP " +
+                std::to_wstring(uploaded.status));
+    }
+  } catch (const std::exception& error) {
+    log_.Warn(L"TwiVideo metadata task processing failed: " + Utf8ToWide(error.what()));
+  }
+}
+
 
 bool CloudClient::AcknowledgeCommand(int64_t id, bool success, const std::wstring& result) {
   try {

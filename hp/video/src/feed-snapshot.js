@@ -7,7 +7,7 @@ import { runtimeEnvForDb } from './runtime-env.js';
 import { buildWeightedPlaybackPage } from './weighted-playback.js';
 
 const SNAPSHOT_KEY = 'video/active-playback/v1.json';
-const SNAPSHOT_SCHEMA_VERSION = 3;
+const SNAPSHOT_SCHEMA_VERSION = 4;
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
 const SNAPSHOT_CACHE_URL = 'https://homepanel.internal/video/active-playback/v1.json';
 const SNAPSHOT_CACHES = new WeakMap();
@@ -19,7 +19,8 @@ function validItem(value) {
     && Number(value.id) > 0
     && typeof value.mediaUrl === 'string'
     && typeof value.firstSeenAt === 'string'
-    && ['vertical', 'horizontal', 'square', 'unknown'].includes(String(value.orientation));
+    && ['vertical', 'horizontal', 'square', 'unknown'].includes(String(value.orientation))
+    && (value.classification == null || ['anime', 'other'].includes(String(value.classification)));
 }
 
 function parseSnapshot(value) {
@@ -34,7 +35,8 @@ function parseSnapshot(value) {
       id: Number(item.id),
       mediaUrl: item.mediaUrl,
       firstSeenAt: String(item.firstSeenAt || ''),
-      orientation: String(item.orientation)
+      orientation: String(item.orientation),
+      classification: item.classification === 'anime' || item.classification === 'other' ? item.classification : null
     }))
   };
 }
@@ -107,7 +109,7 @@ export async function readFeedSnapshotPage(db, options) {
     nowMs: Number.isFinite(snapshotTime) ? snapshotTime : Date.now()
   });
   return {
-    items: page.rows.map((item) => ({ id: item.id, mediaUrl: item.mediaUrl })),
+    items: page.rows.map((item) => ({ id: item.id, mediaUrl: item.mediaUrl, classification: item.classification ?? null })),
     nextCursor: page.nextCursor
   };
 }
@@ -126,7 +128,8 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
       id,
       mediaUrl,
       firstSeenAt: String(row?.firstSeenAt || ''),
-      orientation: inferVideoOrientation(mediaUrl)
+      orientation: inferVideoOrientation(mediaUrl),
+      classification: row?.classification === 'anime' || row?.classification === 'other' ? row.classification : null
     });
   }
   const snapshot = {
@@ -168,12 +171,58 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
 export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOString()) {
   if (!env?.DB) return 0;
   const result = await env.DB.prepare(
-    `SELECT video.id AS videoId,
-            video.media_url AS mediaUrl,
-            video.first_seen_at AS firstSeenAt
-       FROM videos AS video
-      WHERE video.status = 'active'
-      ORDER BY video.id`
+    `WITH candidates AS (
+       SELECT video.id AS videoId,
+              video.media_url AS mediaUrl,
+              video.first_seen_at AS firstSeenAt,
+              metadata.classification AS classification,
+              video.status AS status,
+              COALESCE(metadata.variant_group_key, 'video:' || video.id) AS groupKey,
+              metadata.duration_ms AS durationMs,
+              metadata.width AS width,
+              metadata.height AS height,
+              metadata.bitrate_bps AS bitrateBps,
+              metadata.size_bytes AS sizeBytes,
+              FIRST_VALUE(metadata.duration_ms) OVER (
+                PARTITION BY COALESCE(metadata.variant_group_key, 'video:' || video.id)
+                ORDER BY
+                  COALESCE(metadata.width, 0) * COALESCE(metadata.height, 0) DESC,
+                  COALESCE(metadata.height, 0) DESC,
+                  COALESCE(metadata.bitrate_bps, 0) DESC,
+                  COALESCE(metadata.size_bytes, 0) DESC,
+                  video.id ASC
+              ) AS referenceDuration
+         FROM videos AS video
+         LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
+        WHERE video.status = 'active'
+     ),
+     compatible AS (
+       SELECT *,
+              CASE
+                WHEN referenceDuration IS NOT NULL AND durationMs IS NOT NULL
+                  AND ABS(durationMs - referenceDuration) > MAX(1000, referenceDuration * 0.02)
+                THEN groupKey || ':duration:' || CAST(durationMs / 1000 AS INTEGER)
+                ELSE groupKey
+              END AS playbackGroupKey
+         FROM candidates
+     ),
+     ranked AS (
+       SELECT videoId, mediaUrl, firstSeenAt, classification, status,
+              ROW_NUMBER() OVER (
+                PARTITION BY playbackGroupKey
+                ORDER BY
+                  COALESCE(width, 0) * COALESCE(height, 0) DESC,
+                  COALESCE(height, 0) DESC,
+                  COALESCE(bitrateBps, 0) DESC,
+                  COALESCE(sizeBytes, 0) DESC,
+                  videoId ASC
+              ) AS variantRank
+         FROM compatible
+     )
+     SELECT videoId, mediaUrl, firstSeenAt, classification
+       FROM ranked
+      WHERE variantRank = 1 AND status = 'active'
+      ORDER BY videoId`
   ).all();
   const rows = result?.results || [];
   const hash = await feedContentHash(rows);

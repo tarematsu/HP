@@ -265,17 +265,64 @@ export default {
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           !Array.isArray(body.urls) || body.urls.length === 0 || body.urls.length > 80 ||
           body.urls.some((value) => typeof value !== 'string' || value.length > 4096 ||
-            !/^https:\/\/(?:video\.twimg\.com|pbs\.twimg\.com)\//i.test(value))) {
-        return Response.json({ ok: false, error: 'Invalid final video URL list' }, { status: 400 });
+            !/^https:\/\/(?:video\.twimg\.com|pbs\.twimg\.com)\//i.test(value)) ||
+          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 160))) {
+        return Response.json({ ok: false, error: 'Invalid final video URL or metadata list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
       if (sourceUrl !== 'https://twivideo.net/?trending') {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
+      const importUrls = [...new Set(body.urls)].slice(0, 80);
+      const importUrlSet = new Set(importUrls);
+      const metadataByUrl = new Map();
+      for (const item of body.metadata || []) {
+        if (typeof item?.url === 'string' && importUrlSet.has(item.url)
+            && !metadataByUrl.has(item.url)) {
+          metadataByUrl.set(item.url, item);
+        }
+      }
+      const metadata = [...metadataByUrl.values()];
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/import',
         { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: [...new Set(body.urls)].slice(0, 80) }) },
+          body: JSON.stringify({ sourceUrl, urls: importUrls, ...(metadata.length ? { metadata } : {}) }) },
+        env, ctx
+      );
+      return new Response(response.body, { status: response.status, headers: response.headers });
+    }
+
+    if (pathname === '/v1/native/twivideo-metadata-tasks') {
+      if (request.method !== 'GET') {
+        return new Response(null, { status: 405, headers: { Allow: 'GET', 'Cache-Control': 'no-store' } });
+      }
+      const deviceId = deviceIdFromRequest(request);
+      if (!deviceId || !authorizedDevice(request, env, deviceId)) return unauthorizedVideoResponse();
+      const response = await integratedVideoFetch(
+        'https://video.internal/api/admin/video-metadata/tasks?limit=6',
+        { method: 'GET' },
+        env, ctx
+      );
+      return new Response(response.body, { status: response.status, headers: response.headers });
+    }
+
+    if (pathname === '/v1/native/twivideo-metadata') {
+      if (request.method !== 'POST') {
+        return new Response(null, { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } });
+      }
+      const deviceId = deviceIdFromRequest(request);
+      if (!deviceId || !authorizedDevice(request, env, deviceId)) return unauthorizedVideoResponse();
+      const contentLength = Number(request.headers.get('content-length') || 0);
+      if (contentLength > 256 * 1024) {
+        return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+      }
+      const payload = await request.text();
+      if (new TextEncoder().encode(payload).byteLength > 256 * 1024) {
+        return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+      }
+      const response = await integratedVideoFetch(
+        'https://video.internal/api/admin/video-metadata',
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });

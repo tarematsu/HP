@@ -201,7 +201,11 @@ export class VideoFeedCoordinator {
     }
 
     if (path === '/video-liveness-run') {
-      return Response.json(await runLivenessMonitor(this.env));
+      const result = await runLivenessMonitor(this.env);
+      if (Number(result.deadCount || 0) > 0 || Number(result.revivedCount || 0) > 0) {
+        await refreshFeedSnapshot(this.env);
+      }
+      return Response.json(result);
     }
     if (path === '/video-feed-stage') {
       const candidates = await this.mergeIntoCanonical(body.mergeItems);
