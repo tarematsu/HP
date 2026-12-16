@@ -1,9 +1,9 @@
 import {
-  mergeStationheadDailyRows,
   nextStationheadDailySummary,
   rollStationheadHistory,
   previousStationheadHistory,
   rollupStationheadWeekly,
+  normalizeStationheadDaily,
   stationheadAggregateReadModelPayload,
   stationheadUtcDayStart as dayStart,
   stationheadUtcDayKey as periodKey,
@@ -86,6 +86,68 @@ function lastHistoryObservedAt(payload) {
 
 const persistDailySummary = (db, row) => upsertStationheadPeriodSummary(db, 'daily', row);
 const persistWeeklySummary = (db, row) => upsertStationheadPeriodSummary(db, 'weekly', row);
+
+function mergeDailyRow(existingRows, currentRow) {
+  const normalizedCurrent = normalizeStationheadDaily([currentRow])[0];
+  if (!normalizedCurrent?.period_key) return Array.isArray(existingRows) ? existingRows : [];
+  const key = normalizedCurrent.period_key;
+  const result = [];
+  let inserted = false;
+  // Daily rows are newest-first. Preserve that invariant without sorting the
+  // entire history on every five-minute observation.
+  for (const row of Array.isArray(existingRows) ? existingRows : []) {
+    if (String(row?.period_key || '') === key) continue;
+    if (!inserted && String(row?.period_key || '') < key) {
+      result.push(normalizedCurrent);
+      inserted = true;
+    }
+    result.push(row);
+  }
+  if (!inserted) result.push(normalizedCurrent);
+  return result;
+}
+
+function dailyRowsForWeek(dailyRows, key) {
+  const weekStart = Date.parse(`${key}T00:00:00Z`);
+  if (!Number.isFinite(weekStart)) return [];
+  const weekEnd = weekStart + 7 * DAY_MS;
+  const rows = [];
+  // Newest-first order lets this stop after at most the affected week's rows.
+  for (const row of Array.isArray(dailyRows) ? dailyRows : []) {
+    const start = integer(row?.period_start)
+      ?? (/^\\d{4}-\\d{2}-\\d{2}$/.test(String(row?.period_key || ''))
+        ? Date.parse(`${row.period_key}T00:00:00Z`)
+        : null);
+    if (start == null) continue;
+    if (start < weekStart) break;
+    if (start < weekEnd) rows.push(row);
+  }
+  return rows;
+}
+
+function mergeAffectedWeeklyRows(existingWeekly, dailyRows, affectedWeekKeys, updatedAt) {
+  const affected = new Set([...affectedWeekKeys].filter(Boolean));
+  if (!affected.size) return Array.isArray(existingWeekly) ? existingWeekly : [];
+  const replacements = [];
+  for (const key of affected) {
+    const rows = dailyRowsForWeek(dailyRows, key);
+    if (rows.length) replacements.push(...rollupStationheadWeekly(rows, updatedAt));
+  }
+  replacements.sort((left, right) => String(right.period_key).localeCompare(String(left.period_key)));
+  const retained = (Array.isArray(existingWeekly) ? existingWeekly : [])
+    .filter((row) => !affected.has(String(row?.period_key || '')));
+  const merged = [];
+  let left = 0;
+  let right = 0;
+  while (left < replacements.length && right < retained.length) {
+    if (String(replacements[left].period_key) >= String(retained[right].period_key)) {
+      merged.push(replacements[left++]);
+    } else {
+      merged.push(retained[right++]);
+    }
+  }
+  return merged.concat(replacements.slice(left), retained.slice(right));
+}
 
 async function rebuildDaySummary(db, channelId, start, updatedAt) {
   const end = start + DAY_MS;
@@ -177,14 +239,15 @@ async function applyObservation(payload, collection, observedAt, db) {
   const existingCurrent = payloadCurrentDaily(payload, observedAt);
   let dailyPersisted = false;
   let weeklyPersisted = false;
-  if (!existingCurrent) {
-    const completed = completedRowAtRollover(payload, observedAt);
-    if (completed) {
-      dailyPersisted = await persistDailySummary(db, completed);
-      const completedWeek = rollupStationheadWeekly(payload.daily, observedAt)
-        .find((row) => row.period_key === weekKey(integer(completed.period_start)));
-      if (completedWeek) weeklyPersisted = await persistWeeklySummary(db, completedWeek);
-    }
+  const completed = !existingCurrent ? completedRowAtRollover(payload, observedAt) : null;
+  if (completed) {
+    dailyPersisted = await persistDailySummary(db, completed);
+    const completedWeekKey = weekKey(integer(completed.period_start));
+    const completedWeek = rollupStationheadWeekly(
+      dailyRowsForWeek(payload.daily, completedWeekKey),
+      observedAt,
+    )[0];
+    if (completedWeek) weeklyPersisted = await persistWeeklySummary(db, completedWeek);
   }
 
   const previousAt = lastHistoryObservedAt(payload);
@@ -193,7 +256,11 @@ async function applyObservation(payload, collection, observedAt, db) {
   const dailyRow = sameBucket
     ? existingCurrent
     : nextStationheadDailySummary(existingCurrent, collection, observedAt);
-  const daily = dailyRow ? mergeStationheadDailyRows(payload.daily, dailyRow) : payload.daily;
+  const daily = dailyRow ? mergeDailyRow(payload.daily, dailyRow) : payload.daily;
+  const affectedWeekKeys = new Set();
+  if (dailyRow?.period_start != null) affectedWeekKeys.add(weekKey(integer(dailyRow.period_start)));
+  if (completed?.period_start != null) affectedWeekKeys.add(weekKey(integer(completed.period_start)));
+  const weekly = mergeAffectedWeeklyRows(payload.weekly, daily, affectedWeekKeys, observedAt);
 
   return {
     payload: {
@@ -205,7 +272,7 @@ async function applyObservation(payload, collection, observedAt, db) {
         payload.previous_day_history, payload.history_24h, observedAt,
       ),
       daily,
-      weekly: rollupStationheadWeekly(daily, observedAt),
+      weekly,
     },
     dailyPersisted,
     weeklyPersisted,
