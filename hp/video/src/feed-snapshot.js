@@ -19,7 +19,8 @@ function validItem(value) {
     && Number(value.id) > 0
     && typeof value.mediaUrl === 'string'
     && typeof value.firstSeenAt === 'string'
-    && ['vertical', 'horizontal', 'square', 'unknown'].includes(String(value.orientation));
+    && ['vertical', 'horizontal', 'square', 'unknown'].includes(String(value.orientation))
+    && (value.classification == null || ['anime', 'other'].includes(String(value.classification)));
 }
 
 function parseSnapshot(value) {
@@ -34,7 +35,8 @@ function parseSnapshot(value) {
       id: Number(item.id),
       mediaUrl: item.mediaUrl,
       firstSeenAt: String(item.firstSeenAt || ''),
-      orientation: String(item.orientation)
+      orientation: String(item.orientation),
+      classification: item.classification === 'anime' || item.classification === 'other' ? item.classification : null
     }))
   };
 }
@@ -126,7 +128,8 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
       id,
       mediaUrl,
       firstSeenAt: String(row?.firstSeenAt || ''),
-      orientation: inferVideoOrientation(mediaUrl)
+      orientation: inferVideoOrientation(mediaUrl),
+      classification: row?.classification === 'anime' || row?.classification === 'other' ? row.classification : null
     });
   }
   const snapshot = {
@@ -168,12 +171,29 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
 export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOString()) {
   if (!env?.DB) return 0;
   const result = await env.DB.prepare(
-    `SELECT video.id AS videoId,
-            video.media_url AS mediaUrl,
-            video.first_seen_at AS firstSeenAt
-       FROM videos AS video
-      WHERE video.status = 'active'
-      ORDER BY video.id`
+    `WITH ranked AS (
+       SELECT video.id AS videoId,
+              video.media_url AS mediaUrl,
+              video.first_seen_at AS firstSeenAt,
+              metadata.classification AS classification,
+              ROW_NUMBER() OVER (
+                PARTITION BY COALESCE(metadata.variant_group_key, 'video:' || video.id)
+                ORDER BY
+                  COALESCE(metadata.width, 0) * COALESCE(metadata.height, 0) DESC,
+                  COALESCE(metadata.height, 0) DESC,
+                  COALESCE(metadata.bitrate_bps, 0) DESC,
+                  COALESCE(metadata.size_bytes, 0) DESC,
+                  video.id ASC
+              ) AS variantRank,
+              video.status AS status
+         FROM videos AS video
+         LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
+        WHERE video.status <> 'dead'
+     )
+     SELECT videoId, mediaUrl, firstSeenAt, classification
+       FROM ranked
+      WHERE variantRank = 1 AND status = 'active'
+      ORDER BY videoId`
   ).all();
   const rows = result?.results || [];
   const hash = await feedContentHash(rows);
