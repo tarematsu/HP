@@ -1,5 +1,6 @@
 #include "twivideo_collector.h"
 #include "shared_webview_environment.h"
+#include "twivideo_diagnostics.h"
 #include <set>
 
 namespace hp {
@@ -26,6 +27,12 @@ std::wstring LocalDateKey() {
 }
 }  // namespace
 
+namespace {
+void RecordTwivideo(const fs::path& folder, std::wstring_view message) noexcept {
+  AppendTwivideoDiagnostic(folder / L"twivideo-collector.log", message);
+}
+}  // namespace
+
 TwivideoCollector::TwivideoCollector(HWND window, fs::path userDataFolder,
                                      CloudClient& cloud, Logger& log)
     : window_(window), userDataFolder_(std::move(userDataFolder)),
@@ -39,6 +46,7 @@ void TwivideoCollector::Start(int64_t nowMs) {
   alive_ = std::make_shared<std::atomic<bool>>(true);
   nextRunAt_ = AlreadySucceededToday() ? nowMs + kDailyIntervalMs : nowMs + 5'000;
   log_.Info(L"Twivideo native collector scheduled");
+  RecordTwivideo(userDataFolder_, L"collector scheduled");
 }
 
 void TwivideoCollector::Stop() {
@@ -72,6 +80,7 @@ void TwivideoCollector::Begin(int64_t nowMs) {
   const uint64_t generation = ++generation_;
   const auto alive = alive_;
   log_.Info(L"Twivideo collection started on native mobile WebView2");
+  RecordTwivideo(userDataFolder_, L"collection started; opening mobile WebView2 profile");
   SharedWebViewEnvironment::Instance().Acquire(
       userDataFolder_,
       [this, alive, generation](HRESULT result,
@@ -158,6 +167,7 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
               Fail(UnixMillis(), L"trending-navigation-failed");
               return S_OK;
             }
+            RecordTwivideo(userDataFolder_, L"trending page navigation completed");
             RunCollectionScript(generation);
             return S_OK;
           }).Get(), &navigationToken_);
@@ -204,74 +214,153 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
 void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   if (!started_ || generation != generation_ || !webview_ || running_) return;
   running_ = true;
+  RecordTwivideo(userDataFolder_, L"running DOM/API/video URL collection script");
   static constexpr wchar_t script[] = LR"JS(
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
-  const isLoadMore = element => {
-    const text = clean(element.innerText || element.textContent);
-    return /^(もっと見る|続きを読み込む|もっと読み込む)$/.test(text);
-  };
-  const seen = new Set();
-  const collectIds = () => {
-    const source = [
-      document.documentElement?.innerHTML || '',
-      ...Array.from(document.querySelectorAll('a[href]'), link => link.href),
-      ...Array.from(performance.getEntriesByType('resource'), entry => entry.name)
-    ].join('\n');
-    const patterns = [
-      /(?:https?:\/\/twivideo\.net)?\/api\/video\.php\?[^"'<>]*?\bid=([A-Za-z0-9_-]+)/gi,
-      /data-(?:id|video-id)=["']([A-Za-z0-9_-]{4,})["']/gi
-    ];
-    for (const pattern of patterns) {
-      pattern.lastIndex = 0;
-      for (const match of source.matchAll(pattern)) seen.add(match[1]);
-    }
-  };
-  const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
-  viewport.name = 'viewport';
-  viewport.content = 'width=390, initial-scale=1, maximum-scale=1, viewport-fit=cover';
-  if (!viewport.parentNode) document.head.appendChild(viewport);
-  document.documentElement.style.width = '390px';
-  document.body.style.width = '390px';
-  await sleep(1800);
-  collectIds();
-  let clicks = 0;
-  for (let index = 0; index < 5; index += 1) {
-    window.scrollTo(0, document.documentElement.scrollHeight);
-    await sleep(500);
-    const button = Array.from(document.querySelectorAll('button,a,[role="button"],input[type="button"]'))
-      .find(isLoadMore);
-    if (!button) break;
-    button.click();
-    clicks += 1;
-    await sleep(1600);
-    collectIds();
+  const unique = values => [...new Set(values.filter(Boolean))];
+  function decodeEscapedText(value) {
+    return String(value || '').replace(/\\u002F/gi, '/').replace(/\\\//g, '/')
+      .replace(/&amp;/gi, '&').replace(/\\u0026/gi, '&').replace(/%2F/gi, '/')
+      .replace(/%3A/gi, ':').replace(/%3F/gi, '?').replace(/%26/gi, '&').replace(/%3D/gi, '=');
   }
-  window.scrollTo(0, document.documentElement.scrollHeight);
-  await sleep(500);
-  collectIds();
-  const ids = [...seen].slice(0, 80);
-  const urls = new Set();
-  const videoPattern = /https?:\/\/(?:video\.twimg\.com|pbs\.twimg\.com)\/[^\s"'<>]+/gi;
-  for (const id of ids) {
+  function stripNoise(rawUrl, baseUrl) {
+    if (!rawUrl) return null;
+    const value = decodeEscapedText(rawUrl).replace(/[)\]}>,.;'"]+$/g, '').trim();
+    try { const url = new URL(value, baseUrl || location.href); url.hash = ''; return url.toString(); }
+    catch (_) { return null; }
+  }
+  function looksLikeVideoUrl(value) {
+    if (!value) return false;
+    const url = String(value), lower = url.toLowerCase();
+    if (lower.startsWith('blob:') || lower.startsWith('data:')) return false;
+    if (lower.includes('profile_images') || lower.includes('pbs.twimg.com')) return false;
+    return /(?:video\.twimg\.com|\/ext_tw_video\/|\/amplify_video\/|\/tweet_video\/|\.mp4(?:[?#]|$)|\.m3u8(?:[?#]|$)|\.webm(?:[?#]|$)|\.mov(?:[?#]|$))/i.test(url);
+  }
+  function normalizeApiLink(raw) {
     try {
-      const response = await fetch('/api/video.php?id=' + encodeURIComponent(id), {
-        credentials: 'include', cache: 'no-store'
-      });
-      if (!response.ok) continue;
-      const body = await response.text();
-      const normalizedBody = body
-        .replace(/\\\//g, '/')
-        .replace(/\\u0026/g, '&')
-        .replace(/&amp;/g, '&');
-      for (const match of normalizedBody.matchAll(videoPattern)) {
-        const value = match[0];
-        if (/^https:\/\/(?:video|pbs)\.twimg\.com\//i.test(value)) urls.add(value);
-      }
-    } catch (_) {}
+      const url = new URL(raw, location.href);
+      if (!/(^|\.)twivideo\.net$/i.test(url.hostname) || url.pathname !== '/api/video.php') return null;
+      const id = url.searchParams.get('id');
+      return id ? url.origin + '/api/video.php?id=' + encodeURIComponent(id) : null;
+    } catch (_) { return null; }
   }
-  chrome.webview.postMessage(JSON.stringify({ ok: true, clicks, apiUrlCount: ids.length, urls: [...urls] }));
+  function getApiLinksFromText(value) {
+    const source = decodeEscapedText(value), links = [];
+    const pattern = /(?:https?:\/\/(?:www\.)?twivideo\.net)?\/api\/video\.php\?id=[A-Za-z0-9_-]+/gi;
+    for (const match of source.matchAll(pattern)) { const link = normalizeApiLink(match[0]); if (link) links.push(link); }
+    return links;
+  }
+  function getTwiVideoApiLinks(limit) {
+    const links = [];
+    for (const anchor of document.querySelectorAll('a[href]')) links.push(normalizeApiLink(anchor.getAttribute('href')));
+    for (const element of document.querySelectorAll('[data-url], [data-src], [data-href], [onclick]')) {
+      for (const attr of ['data-url', 'data-src', 'data-href', 'onclick']) links.push(...getApiLinksFromText(element.getAttribute(attr) || ''));
+    }
+    for (const scriptElement of document.scripts || []) links.push(...getApiLinksFromText(scriptElement.textContent || ''));
+    links.push(...getApiLinksFromText(document.documentElement?.innerHTML || ''));
+    try { for (const entry of performance.getEntriesByType('resource')) links.push(normalizeApiLink(entry.name)); } catch (_) {}
+    return unique(links).slice(0, limit);
+  }
+  function extractUrlsFromText(value, baseUrl) {
+    const source = decodeEscapedText(value), urls = [];
+    const patterns = [/https?:\/\/[^"'\\s<>]+/g, /https?:\\\/\\\/[^"'\\s<>]+/g, /\/\/video\.twimg\.com\/[^"'\\s<>]+/g];
+    for (const pattern of patterns) for (const match of source.matchAll(pattern)) {
+      const raw = match[0].startsWith('//') ? 'https:' + match[0] : match[0];
+      const url = stripNoise(raw, baseUrl); if (looksLikeVideoUrl(url)) urls.push(url);
+    }
+    return unique(urls.map(url => stripNoise(url, baseUrl)));
+  }
+  function extractUrlsFromDocument(doc, baseUrl) {
+    const urls = [];
+    const attrTargets = [['video','src'],['video','currentSrc'],['source','src'],['a','href'],['iframe','src'],['embed','src'],['object','data'],
+      ['meta[property="og:video"]','content'],['meta[property="og:video:url"]','content'],['meta[property="og:video:secure_url"]','content'],
+      ['meta[name="twitter:player"]','content'],['meta[name="twitter:player:stream"]','content']];
+    for (const [selector, attr] of attrTargets) for (const element of doc.querySelectorAll(selector)) {
+      const raw = attr === 'currentSrc' ? element.currentSrc : element.getAttribute(attr);
+      const url = stripNoise(raw, baseUrl); if (looksLikeVideoUrl(url)) urls.push(url);
+    }
+    const dataAttrs = ['data-src','data-url','data-video','data-mp4','data-hls','data-playlist','data-original'];
+    for (const element of doc.querySelectorAll(dataAttrs.map(attr => '[' + attr + ']').join(','))) for (const attr of dataAttrs) {
+      const url = stripNoise(element.getAttribute(attr), baseUrl); if (looksLikeVideoUrl(url)) urls.push(url);
+    }
+    for (const scriptElement of doc.scripts || []) {
+      urls.push(...extractUrlsFromText(scriptElement.textContent, baseUrl));
+      const scriptSrc = stripNoise(scriptElement.getAttribute('src'), baseUrl); if (looksLikeVideoUrl(scriptSrc)) urls.push(scriptSrc);
+    }
+    urls.push(...extractUrlsFromText(doc.documentElement?.innerHTML || '', baseUrl));
+    return unique(urls.map(url => stripNoise(url, baseUrl)));
+  }
+  function isLoadMore(element) {
+    return /^(もっと見る|続きを読み込む|もっと読み込む)$/.test(clean(element.innerText || element.textContent));
+  }
+  async function fetchText(url) {
+    const response = await fetch(url, {method:'GET',credentials:'include',cache:'no-store',redirect:'follow',
+      headers:{accept:'text/html,application/xhtml+xml,application/xml,application/json,*/*;q=0.8','accept-language':'ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7'}});
+    return {status:response.status,ok:response.ok,finalUrl:response.url || url,locationUrl:response.headers?.get('location') || '',text:response.ok ? await response.text() : ''};
+  }
+  async function resolveApiLink(apiUrl) {
+    const response = await fetchText(apiUrl), urls = [];
+    const finalUrl = stripNoise(response.finalUrl,apiUrl), locationUrl = stripNoise(response.locationUrl,apiUrl);
+    if (looksLikeVideoUrl(finalUrl)) urls.push(finalUrl);
+    if (looksLikeVideoUrl(locationUrl)) urls.push(locationUrl);
+    const details = unique([finalUrl,locationUrl]).filter(value => {
+      if (!value || looksLikeVideoUrl(value)) return false;
+      try { return /(^|\.)twivideo\.net$/i.test(new URL(value).hostname); } catch (_) { return false; }
+    });
+    if (response.text) {
+      const doc = new DOMParser().parseFromString(response.text,'text/html');
+      urls.push(...extractUrlsFromDocument(doc,finalUrl || apiUrl),...extractUrlsFromText(response.text,finalUrl || apiUrl));
+    }
+    for (const detailUrl of details) {
+      if (detailUrl === apiUrl) continue;
+      try {
+        const detail = await fetchText(detailUrl); if (!detail.ok) continue;
+        const detailFinal = stripNoise(detail.finalUrl,detailUrl), doc = new DOMParser().parseFromString(detail.text,'text/html');
+        urls.push(...extractUrlsFromDocument(doc,detailFinal || detailUrl),...extractUrlsFromText(detail.text,detailFinal || detailUrl));
+        if (looksLikeVideoUrl(detailFinal)) urls.push(detailFinal);
+      } catch (_) {}
+    }
+    return {urls:unique(urls.map(value => stripNoise(value,finalUrl || apiUrl))).filter(looksLikeVideoUrl),status:response.status};
+  }
+
+  const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
+  viewport.name='viewport'; viewport.content='width=390, initial-scale=1, maximum-scale=1, viewport-fit=cover';
+  if (!viewport.parentNode) document.head.appendChild(viewport);
+  document.documentElement.style.width='390px'; document.body.style.width='390px';
+  await sleep(1800);
+  let clicks=0, apiLinks=getTwiVideoApiLinks(80);
+  for (let index=0; index<5; index+=1) {
+    window.scrollTo(0,document.documentElement.scrollHeight); await sleep(500);
+    const button=Array.from(document.querySelectorAll('button,a,[role="button"],input[type="button"]')).find(isLoadMore);
+    if (!button) break;
+    button.click(); clicks+=1; await sleep(1600);
+    apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
+  }
+  window.scrollTo(0,document.documentElement.scrollHeight); await sleep(500);
+  apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
+  const urls=new Set(), directUrls=extractUrlsFromDocument(document,location.href)
+    .concat(extractUrlsFromText(document.documentElement?.innerHTML || '',location.href));
+  try { for (const entry of performance.getEntriesByType('resource')) {
+    const url=stripNoise(entry.name,location.href); if (looksLikeVideoUrl(url)) directUrls.push(url);
+  }} catch (_) {}
+  for (const url of unique(directUrls)) urls.add(url);
+  let attempted=0,resolvedPages=0,emptyPages=0,failedPages=0;
+  const statuses=[],errors=[];
+  for (const apiUrl of apiLinks) {
+    attempted+=1;
+    try {
+      const result=await resolveApiLink(apiUrl); statuses.push(result.status);
+      if (result.urls.length) { resolvedPages+=1; for (const url of result.urls) if (urls.size<80) urls.add(url); }
+      else emptyPages+=1;
+    } catch (error) {
+      failedPages+=1; if (errors.length<8) errors.push(String(error?.message || error).slice(0,160));
+    }
+    await sleep(450);
+  }
+  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
+    statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
   const auto alive = alive_;
@@ -313,14 +402,55 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     }
     const int clicks = static_cast<int>(object.GetNamedNumber(L"clicks", 0));
     const int apiCount = static_cast<int>(object.GetNamedNumber(L"apiUrlCount", 0));
+    const int attempted = static_cast<int>(object.GetNamedNumber(L"attempted", 0));
+    const int resolvedPages = static_cast<int>(object.GetNamedNumber(L"resolvedPages", 0));
+    const int emptyPages = static_cast<int>(object.GetNamedNumber(L"emptyPages", 0));
+    const int failedPages = static_cast<int>(object.GetNamedNumber(L"failedPages", 0));
+    const int directCount = static_cast<int>(object.GetNamedNumber(L"directUrlCount", 0));
+    std::wstring summary = L"page processed clicks=" + std::to_wstring(clicks) +
+        L" api_links=" + std::to_wstring(apiCount) +
+        L" attempted=" + std::to_wstring(attempted) +
+        L" resolved_pages=" + std::to_wstring(resolvedPages) +
+        L" empty_pages=" + std::to_wstring(emptyPages) +
+        L" failed_pages=" + std::to_wstring(failedPages) +
+        L" direct_urls=" + std::to_wstring(directCount) +
+        L" video_urls=" + std::to_wstring(urls.size());
+    RecordTwivideo(userDataFolder_, summary);
+    if (object.HasKey(L"errors") &&
+        object.GetNamedValue(L"errors").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
+      const auto errors = object.GetNamedArray(L"errors");
+      for (uint32_t index = 0; index < errors.Size(); ++index)
+        if (errors.GetAt(index).ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
+          RecordTwivideo(userDataFolder_, L"API error: " + std::wstring(errors.GetAt(index).GetString().c_str()));
+    }
+    if (object.HasKey(L"statuses") &&
+        object.GetNamedValue(L"statuses").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
+      const auto statuses = object.GetNamedArray(L"statuses");
+      std::wstring statusSummary = L"API HTTP statuses:";
+      for (uint32_t index = 0; index < statuses.Size(); ++index)
+        if (statuses.GetAt(index).ValueType() == winrt::Windows::Data::Json::JsonValueType::Number)
+          statusSummary += L" " + std::to_wstring(static_cast<int>(statuses.GetAt(index).GetNumber()));
+      RecordTwivideo(userDataFolder_, statusSummary);
+    }
     log_.Info(L"Twivideo page processed clicks=" + std::to_wstring(clicks) +
               L" api_urls=" + std::to_wstring(apiCount) +
               L" video_urls=" + std::to_wstring(urls.size()));
-    if (urls.empty() || !cloud_.ImportTwivideoUrls(urls)) {
-      Fail(UnixMillis(), L"cloud-import-failed-or-no-video-urls");
+    if (urls.empty()) {
+      RecordTwivideo(userDataFolder_, L"collection produced no usable video URLs");
+      Fail(UnixMillis(), L"no-video-urls");
       return;
     }
-    SaveSuccessToday();
+    if (!cloud_.ImportTwivideoUrls(urls)) {
+      RecordTwivideo(userDataFolder_, L"cloud import queue rejected collected URLs");
+      Fail(UnixMillis(), L"cloud-import-queue-failed");
+      return;
+    }
+    if (!SaveSuccessToday()) {
+      RecordTwivideo(userDataFolder_, L"failed to write twivideo-last-success.txt");
+      Fail(UnixMillis(), L"success-marker-write-failed");
+      return;
+    }
+    RecordTwivideo(userDataFolder_, L"URLs queued locally for cloud upload; success marker saved");
     ScheduleNext(UnixMillis(), true);
     log_.Info(L"Twivideo collection completed urls=" + std::to_wstring(urls.size()));
     ++generation_;
@@ -333,6 +463,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
 
 void TwivideoCollector::Fail(int64_t nowMs, std::wstring_view reason) {
   log_.Warn(L"Twivideo collection failed: " + std::wstring(reason));
+  RecordTwivideo(userDataFolder_, L"collection failed: " + std::wstring(reason));
   creating_ = running_ = false;
   timeoutAt_ = 0;
   ++generation_;
