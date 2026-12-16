@@ -100,7 +100,12 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'getScrollableTargets',
     'scrollSteps',
     'CreateCollectionHostWindow',
-    'collectionHostWindow_'
+    'collectionHostWindow_',
+    'put_IsScriptEnabled(TRUE)',
+    'AddWebResourceRequestedFilter',
+    'COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE',
+    'image network requests blocked',
+    'ExecuteScript request accepted'
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
@@ -114,8 +119,9 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   assert.match(collectionScript, /await scrollPageToBottom\(\)/);
   assert.match(collectionScript, /mutationCount > before\.mutationCount/);
   assert.match(collectionScript, /buttonLabels:getVisibleButtonLabels/);
-  assert.match(nativeSource, /kMobileViewportWidth = 390/);
-  assert.match(nativeSource, /kMobileViewportHeight = 844/);
+  assert.match(nativeSource, /kMobileViewportWidth = 402/);
+  assert.match(nativeSource, /kMobileViewportHeight = 874/);
+  assert.match(nativeSource, /deviceScaleFactor.{0,12}3/);
   assert.match(nativeSource, /Emulation\.setDeviceMetricsOverride/);
   assert.match(nativeSource, /failedPages/);
   assert.match(nativeSource, /twivideo-collector\.log/);
