@@ -541,7 +541,6 @@ void CloudClient::UploadPendingTwivideoImport() {
 }
 
 bool CloudClient::ImportXAnimeUrls(const std::vector<std::wstring>& urls) {
-  std::lock_guard pendingLock(pendingTwivideoImportMutex_);
   if (deviceToken_.empty() || urls.empty() || urls.size() > 200) return false;
   try {
     std::string body = "{\"sourceUrl\":\"https://x.com/KaiyoYagi/media\",\"sourceAccount\":\"KaiyoYagi\",\"classification\":\"anime\",\"urls\":[";
