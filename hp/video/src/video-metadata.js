@@ -127,6 +127,12 @@ export async function handleVideoMetadataImport(request, env) {
   }
   try {
     const updated = await persistVideoMetadata(env.DB, items);
+    await env.DB.prepare(
+      `DELETE FROM video_metadata_probe_queue
+        WHERE media_url IN (
+          SELECT json_extract(value, '$.url') FROM json_each(?)
+        )`
+    ).bind(JSON.stringify(items)).run();
     await refreshFeedSnapshot(env);
     return Response.json({ ok: true, received: items.length, updated }, {
       headers: { 'Cache-Control': 'no-store' }
