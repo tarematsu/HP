@@ -220,7 +220,7 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url, std:
                   WINHTTP_NO_HEADER_INDEX)) continue;
           wchar_t* end = nullptr;
           const double seconds = std::wcstod(duration, &end);
-          if (end && end != duration && *end == L'\\0' &&
+          if (end && end != duration && *end == L'\0' &&
               std::isfinite(seconds) && seconds > 0 && seconds <= 86400) {
             *durationMs = static_cast<uint64_t>(seconds * 1000.0);
             break;
