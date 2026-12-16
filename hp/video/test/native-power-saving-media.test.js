@@ -68,7 +68,7 @@ int main() {
   Host h;
   gNativeMediaPowerSaving = true; // 12:00-20:00 must still allow the startup X.
   h.ArmPhaseTimer();
-  assert(timers[kNativeMediaPhaseTimer] == 2 * minute);
+  assert(timers[kNativeMediaPhaseTimer] == 10 * minute);
   h.OnTimer(kNativeMediaPhaseTimer); // Queued early timer must not skip X.
   assert(h.startupXActive_ && h.navigations == 0);
 
