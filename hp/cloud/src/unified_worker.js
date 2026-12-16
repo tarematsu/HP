@@ -8,7 +8,6 @@ import { shouldRefreshTverFeed, tverFeedResponse } from './tver_feed_runtime.js'
 import { dispatchTverFeedRefresh } from './tver_feed_refresh_coordinator.js';
 import { tverFeedObservability } from './tver_feed_observability.js';
 import { coordinatedYoutubePlaylistStartResponse } from './youtube_playlist_start_coordinator.js';
-import { resolveTwivideoApiRedirectEntries } from './twivideo_redirects.js';
 
 export { SchedulerCoordinator } from './scheduler_coordinator.ts';
 export { DeviceSyncCoordinator } from './device_sync_coordinator.ts';
@@ -275,20 +274,13 @@ export default {
       if (sourceUrl !== 'https://twivideo.net/?trending') {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
-      const redirectEntries = await resolveTwivideoApiRedirectEntries(body.apiUrls || []);
-      const resolvedApiUrls = redirectEntries.map((entry) => entry.mediaUrl);
-      const importUrls = [...new Set([...body.urls, ...resolvedApiUrls])].slice(0, 80);
+      const importUrls = [...new Set(body.urls)].slice(0, 80);
       const importUrlSet = new Set(importUrls);
       const metadataByUrl = new Map();
       for (const item of body.metadata || []) {
-        const match = typeof item?.apiUrl === 'string'
-          ? redirectEntries.find((entry) => entry.apiUrl === item.apiUrl)
-          : null;
-        const normalized = typeof item?.url === 'string'
-          ? item
-          : match ? { ...item, url: match.mediaUrl } : null;
-        if (normalized?.url && importUrlSet.has(normalized.url) && !metadataByUrl.has(normalized.url)) {
-          metadataByUrl.set(normalized.url, normalized);
+        if (typeof item?.url === 'string' && importUrlSet.has(item.url)
+            && !metadataByUrl.has(item.url)) {
+          metadataByUrl.set(item.url, item);
         }
       }
       const metadata = [...metadataByUrl.values()];
