@@ -34,6 +34,8 @@ function normalizeItem(value) {
   if (sha != null && !SHA256_PATTERN.test(sha)) return null;
   const group = value.variantGroupKey == null ? null : String(value.variantGroupKey).trim();
   if (group != null && (group.length < 8 || group.length > MAX_GROUP_KEY_LENGTH)) return null;
+  const sourceAccount = value.sourceAccount == null ? null : String(value.sourceAccount).trim();
+  if (sourceAccount != null && !/^[a-z0-9_]{1,15}$/i.test(sourceAccount)) return null;
   const state = value.analysisState === 'complete' ? 'complete'
     : value.analysisState === 'failed' ? 'failed' : 'pending';
   const classification = state === 'complete' && value.classification === 'anime' ? 'anime'
@@ -45,7 +47,8 @@ function normalizeItem(value) {
     analysisState: state,
     nativeProbeComplete: value.nativeProbeComplete === true,
     analysisVersion: typeof value.analysisVersion === 'string'
-      ? value.analysisVersion.slice(0, 80) : null
+      ? value.analysisVersion.slice(0, 80) : null,
+    sourceAccount
   };
 }
 
@@ -79,20 +82,21 @@ export async function persistVideoMetadata(db, items, updatedAt = new Date().toI
               json_extract(value, '$.classification') AS classification,
               json_extract(value, '$.analysisState') AS analysisState,
               json_extract(value, '$.nativeProbeComplete') AS nativeProbeComplete,
-              json_extract(value, '$.analysisVersion') AS analysisVersion
+              json_extract(value, '$.analysisVersion') AS analysisVersion,
+              json_extract(value, '$.sourceAccount') AS sourceAccount
          FROM json_each(?)
      )
      INSERT INTO video_metadata (
        video_id, width, height, duration_ms, size_bytes, bitrate_bps,
        content_sha256, variant_group_key, classification, analysis_state,
-       analysis_version, analyzed_at, native_probe_at, updated_at
+       analysis_version, analyzed_at, native_probe_at, updated_at, source_account
      )
      SELECT video.id, incoming.width, incoming.height, incoming.durationMs,
             incoming.sizeBytes, incoming.bitrateBps, incoming.contentSha256,
             incoming.variantGroupKey, incoming.classification, incoming.analysisState,
             incoming.analysisVersion,
             CASE WHEN incoming.analysisState = 'complete' THEN ? ELSE NULL END,
-            CASE WHEN incoming.nativeProbeComplete THEN ? ELSE NULL END, ?
+            CASE WHEN incoming.nativeProbeComplete THEN ? ELSE NULL END, ?, incoming.sourceAccount
        FROM incoming
        INNER JOIN videos AS video ON video.media_url = incoming.mediaUrl
       WHERE 1
@@ -110,6 +114,7 @@ export async function persistVideoMetadata(db, items, updatedAt = new Date().toI
          WHEN video_metadata.analysis_state = 'complete' THEN 'complete'
          ELSE excluded.analysis_state END,
        analysis_version = COALESCE(excluded.analysis_version, video_metadata.analysis_version),
+       source_account = COALESCE(excluded.source_account, video_metadata.source_account),
        analyzed_at = COALESCE(excluded.analyzed_at, video_metadata.analyzed_at),
        native_probe_at = COALESCE(excluded.native_probe_at, video_metadata.native_probe_at),
        updated_at = excluded.updated_at
@@ -172,18 +177,19 @@ export async function persistPendingVideoMetadata(db, items, updatedAt = new Dat
               json_extract(value, '$.variantGroupKey') AS variantGroupKey,
               json_extract(value, '$.classification') AS classification,
               json_extract(value, '$.analysisState') AS analysisState,
-              json_extract(value, '$.analysisVersion') AS analysisVersion
+              json_extract(value, '$.analysisVersion') AS analysisVersion,
+              json_extract(value, '$.sourceAccount') AS sourceAccount
          FROM json_each(?)
      )
      INSERT INTO video_metadata_pending (
        media_url, width, height, duration_ms, size_bytes, bitrate_bps,
        content_sha256, variant_group_key, classification, analysis_state,
-       analysis_version, analyzed_at, updated_at
+       analysis_version, analyzed_at, updated_at, source_account
      )
      SELECT mediaUrl, width, height, durationMs, sizeBytes, bitrateBps,
             contentSha256, variantGroupKey, classification, analysisState,
             analysisVersion,
-            CASE WHEN analysisState = 'complete' THEN ? ELSE NULL END, ?
+            CASE WHEN analysisState = 'complete' THEN ? ELSE NULL END, ?, sourceAccount
        FROM incoming
       WHERE 1
      ON CONFLICT(media_url) DO UPDATE SET
@@ -198,6 +204,7 @@ export async function persistPendingVideoMetadata(db, items, updatedAt = new Dat
        analysis_state = CASE WHEN excluded.analysis_state = 'complete'
          THEN 'complete' ELSE video_metadata_pending.analysis_state END,
        analysis_version = COALESCE(excluded.analysis_version, video_metadata_pending.analysis_version),
+       source_account = COALESCE(excluded.source_account, video_metadata_pending.source_account),
        analyzed_at = COALESCE(excluded.analyzed_at, video_metadata_pending.analyzed_at),
        updated_at = excluded.updated_at
      RETURNING media_url`
@@ -212,12 +219,12 @@ export async function applyPendingVideoMetadata(db, urls) {
     `INSERT INTO video_metadata (
        video_id, width, height, duration_ms, size_bytes, bitrate_bps,
        content_sha256, variant_group_key, classification, analysis_state,
-       analysis_version, analyzed_at, updated_at
+       analysis_version, analyzed_at, updated_at, source_account
      )
      SELECT video.id, pending.width, pending.height, pending.duration_ms,
             pending.size_bytes, pending.bitrate_bps, pending.content_sha256,
             pending.variant_group_key, pending.classification, pending.analysis_state,
-            pending.analysis_version, pending.analyzed_at, pending.updated_at
+            pending.analysis_version, pending.analyzed_at, pending.updated_at, pending.source_account
        FROM video_metadata_pending AS pending
        INNER JOIN videos AS video ON video.media_url = pending.media_url
       WHERE pending.media_url IN (SELECT value FROM json_each(?))
@@ -234,6 +241,7 @@ export async function applyPendingVideoMetadata(db, urls) {
          THEN 'complete' WHEN video_metadata.analysis_state = 'complete'
          THEN 'complete' ELSE excluded.analysis_state END,
        analysis_version = COALESCE(excluded.analysis_version, video_metadata.analysis_version),
+       source_account = COALESCE(excluded.source_account, video_metadata.source_account),
        analyzed_at = COALESCE(excluded.analyzed_at, video_metadata.analyzed_at),
        updated_at = excluded.updated_at
      RETURNING video_id`
