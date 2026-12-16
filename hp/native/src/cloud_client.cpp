@@ -234,6 +234,91 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url, std:
   WinHttpCloseHandle(session);
   return length;
 }
+
+std::optional<std::wstring> ResolveTwivideoApiRedirect(const std::wstring& apiUrl) {
+  HINTERNET session = WinHttpOpen(L"HomePanel-TwiVideo-Redirect/1.0",
+      WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+      WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!session) return std::nullopt;
+  WinHttpSetTimeouts(session, 1000, 1000, 1500, 1500);
+  std::wstring current = apiUrl;
+  std::optional<std::wstring> resolved;
+
+  for (int hop = 0; hop < 5; ++hop) {
+    URL_COMPONENTS parts{};
+    parts.dwStructSize = sizeof(parts);
+    parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUrlPathLength =
+        parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+    if (!WinHttpCrackUrl(current.c_str(), 0, 0, &parts) ||
+        parts.nScheme != INTERNET_SCHEME_HTTPS ||
+        parts.nPort != INTERNET_DEFAULT_HTTPS_PORT || !parts.lpszHostName) break;
+
+    const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
+    const bool allowedHost = _wcsicmp(host.c_str(), L"twivideo.net") == 0 ||
+        _wcsicmp(host.c_str(), L"video.twimg.com") == 0;
+    if (!allowedHost || (hop == 0 && _wcsicmp(host.c_str(), L"twivideo.net") != 0)) break;
+
+    std::wstring path(parts.lpszUrlPath ? std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/");
+    if (parts.lpszExtraInfo && parts.dwExtraInfoLength)
+      path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+
+    HINTERNET connection = WinHttpConnect(session, host.c_str(), parts.nPort, 0);
+    HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET",
+        path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+        WINHTTP_FLAG_SECURE) : nullptr;
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    if (request) {
+      WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY,
+          &redirectPolicy, sizeof(redirectPolicy));
+      WinHttpAddRequestHeaders(request, L"Range: bytes=0-0\r\n", -1,
+          WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+    }
+
+    DWORD status = 0;
+    DWORD statusSize = sizeof(status);
+    const bool received = request &&
+        WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(request, nullptr) &&
+        WinHttpQueryHeaders(request,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+            WINHTTP_NO_HEADER_INDEX);
+
+    if (received && (status == 301 || status == 302 || status == 303 ||
+                     status == 307 || status == 308)) {
+      wchar_t location[4096]{};
+      DWORD locationSize = sizeof(location);
+      if (WinHttpQueryHeaders(request, WINHTTP_QUERY_LOCATION,
+              WINHTTP_HEADER_NAME_BY_INDEX, location, &locationSize,
+              WINHTTP_NO_HEADER_INDEX)) {
+        std::wstring next(location);
+        if (next.rfind(L"https://", 0) != 0) {
+          if (next.rfind(L"//", 0) == 0) next = L"https:" + next;
+          else if (!next.empty() && next.front() == L'/') next = L"https://" + host + next;
+          else next.clear();
+        }
+        if (!next.empty()) current = std::move(next);
+        else hop = 5;
+      } else {
+        hop = 5;
+      }
+    } else if (received && (status == 200 || status == 206 || status == 416) &&
+               _wcsicmp(host.c_str(), L"video.twimg.com") == 0) {
+      resolved = current;
+      hop = 5;
+    } else {
+      hop = 5;
+    }
+
+    if (request) WinHttpCloseHandle(request);
+    if (connection) WinHttpCloseHandle(connection);
+  }
+
+  WinHttpCloseHandle(session);
+  return resolved;
+}
+
 }
 
 CloudClient::CloudClient(HWND window, AppConfig config, fs::path dataDir, std::wstring deviceToken,
