@@ -67,12 +67,28 @@ async function writeSharedFallbackSnapshot(snapshot) {
 
 export function activePlaybackRowsStatement(db) {
   return db.prepare(
-    `SELECT video.id AS id,
-            video.media_url AS mediaUrl,
-            video.first_seen_at AS firstSeenAt
-       FROM videos AS video
-      WHERE video.status = 'active'
-      ORDER BY video.id`
+    `WITH ranked AS (
+       SELECT video.id AS id,
+              video.media_url AS mediaUrl,
+              video.first_seen_at AS firstSeenAt,
+              video.status AS status,
+              ROW_NUMBER() OVER (
+                PARTITION BY COALESCE(metadata.variant_group_key, 'video:' || video.id)
+                ORDER BY
+                  COALESCE(metadata.width, 0) * COALESCE(metadata.height, 0) DESC,
+                  COALESCE(metadata.height, 0) DESC,
+                  COALESCE(metadata.bitrate_bps, 0) DESC,
+                  COALESCE(metadata.size_bytes, 0) DESC,
+                  video.id ASC
+              ) AS variantRank
+         FROM videos AS video
+         LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
+        WHERE video.status <> 'dead'
+     )
+     SELECT id, mediaUrl, firstSeenAt
+       FROM ranked
+      WHERE variantRank = 1 AND status = 'active'
+      ORDER BY id`
   );
 }
 
