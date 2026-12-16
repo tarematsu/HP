@@ -1,21 +1,14 @@
-import { runSpotifyArtistChartScheduled } from './spotify-artist-chart-collector.js';
-import { SPOTIFY_CHART_WORK, processJapanChartMessage, enqueueJapanCharts } from './spotify-japan-charts.js';
+import { SPOTIFY_CHART_WORK, processJapanChartMessage } from './spotify-japan-charts.js';
 import app from './spotify-playcount-entry.js';
 import {
   enqueueSpotifyScheduledDispatch,
-  SPOTIFY_ARTIST_CHART_CRON,
+  SPOTIFY_EDITORIAL_PLAYLISTS_CRON,
   SPOTIFY_PLAYCOUNT_CRON,
 } from './spotify-scheduled-queue.js';
 
-export { SPOTIFY_ARTIST_CHART_CRON, SPOTIFY_PLAYCOUNT_CRON };
+export { SPOTIFY_EDITORIAL_PLAYLISTS_CRON, SPOTIFY_PLAYCOUNT_CRON };
 
 async function runScheduled(controller, env, ctx) {
-  if (controller?.cron === SPOTIFY_ARTIST_CHART_CRON) {
-    const rawTime = Number(controller?.scheduledTime);
-    const timestamp = Number.isFinite(rawTime) ? rawTime : Date.now();
-    await enqueueJapanCharts(env, timestamp);
-    return runSpotifyArtistChartScheduled(env, timestamp);
-  }
   return app.scheduled(controller, env, ctx);
 }
 

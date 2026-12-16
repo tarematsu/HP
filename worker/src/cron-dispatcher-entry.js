@@ -12,13 +12,13 @@ import {
   OHISAMA_CRON,
   QQ_TOPLIST_POLL_CRON,
   QQ_WEEKLY_CRON,
-  SPOTIFY_ARTIST_CHART_CRON,
+  SPOTIFY_EDITORIAL_PLAYLISTS_CRON,
   SPOTIFY_PLAYCOUNT_CRON,
   STATIONHEAD_FOLLOWERS_CRON,
   STATIONHEAD_LEADERBOARD_CRON,
   YOUTUBE_MUSIC_DAILY_CRON,
 } from './scheduled-crons.js';
-import { shouldDispatchSpotifyArtistChart, shouldDispatchSpotifyPlaycount } from './spotify-playcount-timing.js';
+import { shouldDispatchSpotifyPlaycount } from './spotify-playcount-timing.js';
 
 export {
   AMAZON_MUSIC_CRON,
@@ -32,7 +32,7 @@ export {
   OHISAMA_CRON,
   QQ_TOPLIST_POLL_CRON,
   QQ_WEEKLY_CRON,
-  SPOTIFY_ARTIST_CHART_CRON,
+  SPOTIFY_EDITORIAL_PLAYLISTS_CRON,
   SPOTIFY_PLAYCOUNT_CRON,
   STATIONHEAD_FOLLOWERS_CRON,
   STATIONHEAD_LEADERBOARD_CRON,
@@ -81,7 +81,7 @@ const due = {
   always: () => true,
   ohisama: ({ minute }) => minute % 5 === 1 || minute % 5 === 2,
   spotifyPlaycount: (_parts, timestamp) => shouldDispatchSpotifyPlaycount(timestamp),
-  spotifyArtistChart: (_parts, timestamp) => shouldDispatchSpotifyArtistChart(timestamp),
+  spotifyEditorialPlaylists: ({ hour, minute }) => hour === 22 && minute === 20,
   amazon: (_parts, timestamp) => amazonMusicDue(timestamp),
   playlists: ({ hour, minute }) => minute === 0 && [5, 17].includes(hour),
   daily15: ({ hour, minute }) => hour === 15 && minute === 0,
@@ -102,7 +102,7 @@ const JOBS = Object.freeze([
   ['ohisama', 'OHISAMA_SCHEDULED', OHISAMA_CRON, due.ohisama],
   ['nogizaka46smej', 'NOGIZAKA_SCHEDULED', NOGIZAKA_CRON, due.always],
   ['spotify-playcount', 'SPOTIFY_PLAYCOUNT_SCHEDULED', SPOTIFY_PLAYCOUNT_CRON, due.spotifyPlaycount],
-  ['spotify-artist-chart', 'SPOTIFY_PLAYCOUNT_SCHEDULED', SPOTIFY_ARTIST_CHART_CRON, due.spotifyArtistChart],
+  ['spotify-editorial-playlists', 'SPOTIFY_PLAYCOUNT_SCHEDULED', SPOTIFY_EDITORIAL_PLAYLISTS_CRON, due.spotifyEditorialPlaylists],
   ['amazon-apple-music', 'AMAZON_MUSIC_SCHEDULED', AMAZON_MUSIC_CRON, due.amazon],
   ['music-playlist-refresh', 'AMAZON_MUSIC_SCHEDULED', MUSIC_PLAYLIST_REFRESH_CRON, due.playlists],
   ['youtube-music', 'REGIONAL_MUSIC_SCHEDULED', YOUTUBE_MUSIC_DAILY_CRON, due.daily15],

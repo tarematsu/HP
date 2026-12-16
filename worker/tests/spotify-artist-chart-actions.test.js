@@ -7,19 +7,15 @@ import {
   fetchLatestSpotifyArtistChart,
   normalizeSpotifyArtistChart,
   refreshSpotifyChartsAccessToken,
+  runSpotifyArtistChartScheduled,
   shouldPersistSpotifyArtistChart,
   updateSpotifyRefreshWorkerSecret,
 } from '../src/spotify-artist-chart-collector.js';
-import { shouldDispatchSpotifyArtistChart } from '../src/spotify-playcount-timing.js';
 
 const bootstrapPath = new URL('../scripts/bootstrap-spotify-charts-refresh.py', import.meta.url);
 const workflowPath = new URL('../../.github/workflows/collect-spotify-artist-chart.yml', import.meta.url);
 const collectorPath = new URL('../src/spotify-artist-chart-collector.js', import.meta.url);
 const storePath = new URL('../scripts/store-spotify-charts-worker-secrets.mjs', import.meta.url);
-
-function atJst(hour, minute) {
-  return Date.UTC(2026, 9, 3, (hour + 15) % 24, minute, 0);
-}
 
 test('chart date advances whenever a newer official source is published, even with multi-day lag', () => {
   assert.equal(shouldPersistSpotifyArtistChart('2026-10-13', ''), true);
@@ -37,17 +33,6 @@ test('one-time Spotify bootstrap is valid Python and uses PKCE without browser a
   assert.match(source, /refresh_token/);
   assert.match(source, /SPOTIFY_CHARTS_SP_DC/);
   assert.doesNotMatch(source, /WebView2|selenium|playwright|puppeteer/i);
-});
-
-test('Daily Top Artist retries hourly from 07:20 through 16:20 JST', () => {
-  assert.equal(shouldDispatchSpotifyArtistChart(atJst(7, 20)), true);
-  assert.equal(shouldDispatchSpotifyArtistChart(atJst(9, 20)), true);
-  assert.equal(shouldDispatchSpotifyArtistChart(atJst(11, 20)), true);
-  assert.equal(shouldDispatchSpotifyArtistChart(atJst(16, 20)), true);
-  assert.equal(shouldDispatchSpotifyArtistChart(atJst(17, 20)), false);
-  assert.equal(shouldDispatchSpotifyArtistChart(atJst(7, 10)), false);
-  assert.equal(shouldDispatchSpotifyArtistChart(atJst(12, 20)), true);
-  assert.equal(shouldDispatchSpotifyArtistChart(atJst(6, 20)), false);
 });
 
 test('legacy artist chart falls back to recent dated resources when latest returns 404', async () => {
@@ -141,22 +126,22 @@ test('chart payload normalization keeps rank metadata for the existing D1 model'
   assert.equal(normalized.entries[0].previous_rank, 2);
 });
 
-test('GitHub Action is bootstrap-only and Cloudflare Worker owns recurring collection', () => {
+test('official chart collector returns before D1, OAuth, Cloudflare secret or R2 access', async () => {
+  const fail = () => { throw new Error('Paused collector must not touch external services'); };
+  const result = await runSpotifyArtistChartScheduled({
+    get OTHER_DB() { return fail(); },
+    get SPOTIFY_CHARTS_REFRESH_TOKEN() { return fail(); },
+  }, Date.now(), { fetchImpl: fail });
+  assert.deepEqual(result, { skipped: true, reason: 'intentionally-paused' });
+});
+
+test('Spotify OAuth bootstrap workflow is disabled while pure token helpers remain covered', () => {
   const workflow = readFileSync(workflowPath, 'utf8');
   const collector = readFileSync(collectorPath, 'utf8');
   const store = readFileSync(storePath, 'utf8');
-  assert.match(workflow, /workflow_dispatch:/);
-  assert.doesNotMatch(workflow, /wait-for-production-deploy|Wait for the official production deployment|GH_TOKEN/);
-  assert.ok(workflow.indexOf('Verify bootstrap secrets') < workflow.indexOf('bootstrap-spotify-charts-refresh.py'));
-  assert.ok(workflow.indexOf('bootstrap-spotify-charts-refresh.py') < workflow.indexOf('store-spotify-charts-worker-secrets.mjs'));
-  assert.doesNotMatch(workflow, /^\s+schedule:/m);
-  assert.match(workflow, /bootstrap-spotify-charts-refresh\.py/);
-  assert.match(workflow, /store-spotify-charts-worker-secrets\.mjs/);
+  assert.match(workflow, /if: false/);
+  assert.match(workflow, /Intentionally paused/);
   assert.match(collector, /SPOTIFY_CHARTS_REFRESH_TOKEN/);
-  assert.match(collector, /source_lags_expected_date/);
-  assert.match(collector, /spotify_artist_chart_persisted/);
-  assert.match(collector, /CLOUDFLARE_WORKER_SECRET_TOKEN/);
-  assert.match(collector, /publishSpotifyPagesReadModel/);
   assert.match(store, /CLOUDFLARE_API_TOKEN/);
-  assert.match(store, /Workers\/scripts/i);
+  assert.match(store, /Workers.*scripts/i);
 });

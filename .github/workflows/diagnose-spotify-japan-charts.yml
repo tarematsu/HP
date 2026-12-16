@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   diagnose:
-    if: github.ref == 'refs/heads/main'
+    # Intentionally paused; diagnostics must not enqueue chart retries or touch OAuth.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

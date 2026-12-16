@@ -85,8 +85,8 @@ export async function auditR2(r2, now = Date.now()) {
 export function renderR2Audit(rows) {
   const cell = value => String(value).replace(/[|\r\n<>]/g, ' ');
   return '## Persisted collection diagnostics\n\n' +
-    'Scope: all 4 active regional canonical snapshots; Spotify 5 Japan charts, 16 editorial playlists, playcount collection runs and each configured monthly-listener artist. Retired regional services are excluded. Regional chart/catalog sub-lanes and unrelated collectors are not certified by a service-level snapshot. Missing evidence fails the gate.\n\n' +
-    'Spotify latest collection and historical backfill progress are reported separately. Zero matching artists is valid; missing source evidence is not. All timestamps are UTC.\n\n' +
+    'Scope: all 4 active regional canonical snapshots; 16 active Spotify editorial playlists, intentionally paused 5 official Japan chart series, playcount collection runs and each configured monthly-listener artist. Retired regional services are excluded. Regional chart/catalog sub-lanes and unrelated collectors are not certified by a service-level snapshot. Missing evidence fails the gate.\n\n' +
+    'Spotify editorial playlist freshness is checked from persisted source snapshots; the five official Japan chart series are intentionally paused. Missing source evidence for active collections fails the gate. All timestamps are UTC.\n\n' +
     '| Service | State | Evidence |\n|---|---|---|\n' +
     rows.map(row => `| ${cell(row.service)} | ${cell(row.status)} | ${cell(row.detail)} |`).join('\n') + '\n';
 }
@@ -112,6 +112,6 @@ async function main() {
   await writeFile('r2-collection-summary.md', summary);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
   else console.log(summary);
-  if (rows.some(row => row.status !== 'OK')) process.exitCode = 1;
+  if (rows.some(row => ['FAIL', 'STALE', 'UNKNOWN'].includes(row.status))) process.exitCode = 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(() => { console.error('R2 collection audit could not complete'); process.exitCode = 1; });

@@ -16,7 +16,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   start:
-    if: github.ref == 'refs/heads/main'
+    # Intentionally paused; do not enqueue official Japan chart jobs.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
