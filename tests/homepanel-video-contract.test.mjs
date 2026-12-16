@@ -43,6 +43,7 @@ test('HomePanel video runtime is integrated and bounded', async () => {
     "import { runLivenessMonitor } from './liveness-monitor.js'",
     "path === '/video-liveness-run'",
     'runLivenessMonitor(this.env)',
+    'refreshFeedSnapshot(this.env)',
   ]);
   expectAll(cloudConfig, [
     '"name": "homepanel-cloud"',
