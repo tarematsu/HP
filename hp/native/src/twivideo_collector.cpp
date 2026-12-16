@@ -19,6 +19,30 @@ bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
   return value && value->load(std::memory_order_acquire);
 }
 
+bool IsAdvertisingResourceUrl(std::wstring_view url) {
+  std::wstring value(url);
+  std::transform(value.begin(), value.end(), value.begin(),
+      [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+  constexpr std::array<std::wstring_view, 25> kAdHosts{
+      L"doubleclick.net", L"googlesyndication.com", L"googleadservices.com",
+      L"adnxs.com", L"adsrvr.org", L"criteo.com", L"taboola.com",
+      L"outbrain.com", L"pubmatic.com", L"openx.net", L"rubiconproject.com",
+      L"smartadserver.com", L"advertising.com", L"adform.net",
+      L"casalemedia.com", L"2mdn.net", L"yieldmo.com", L"zemanta.com",
+      L"popin.cc", L"microad.jp", L"i-mobile.co.jp", L"nend.net",
+      L"fluct.jp", L"geniee.jp", L"ad-stir.com"};
+  for (const auto host : kAdHosts) {
+    if (value.find(host) != std::wstring::npos) return true;
+  }
+  constexpr std::array<std::wstring_view, 8> kAdPaths{
+      L"/ads/", L"/adserver/", L"/adservice/", L"/advertisement/",
+      L"/advertising/", L"/banner_ad/", L"\u0026ad_slot=", L"\u003fad_slot="};
+  for (const auto path : kAdPaths) {
+    if (value.find(path) != std::wstring::npos) return true;
+  }
+  return false;
+}
+
 bool BringCollectionWindowToFront(HWND window) {
   if (!window || !IsWindow(window)) return false;
   if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
@@ -245,30 +269,41 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     RecordTwivideo(userDataFolder_, L"WebView2 settings unavailable; JavaScript state could not be confirmed");
   }
 
-  // Block image requests at the WebView2 network layer. This avoids both
-  // downloading image bytes and decoding/rendering them in the collector.
-  HRESULT imageFilterResult = webview_->AddWebResourceRequestedFilter(
-      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE);
-  if (SUCCEEDED(imageFilterResult)) {
-    const HRESULT imageHandlerResult = webview_->add_WebResourceRequested(
+  // Block every image request (including dynamically inserted GIFs and CSS
+  // backgrounds), plus known ad-network resources of any type such as scripts,
+  // stylesheets, frames, and animated creatives. Site/API/video traffic remains
+  // available unless it matches an advertising endpoint.
+  const HRESULT resourceFilterResult = webview_->AddWebResourceRequestedFilter(
+      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  if (SUCCEEDED(resourceFilterResult)) {
+    const HRESULT resourceHandlerResult = webview_->add_WebResourceRequested(
         Callback<ICoreWebView2WebResourceRequestedEventHandler>(
             [this, alive = alive_, generation](ICoreWebView2*,
                 ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
               if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
+              COREWEBVIEW2_WEB_RESOURCE_CONTEXT context{};
+              if (FAILED(args->get_ResourceContext(&context))) return S_OK;
+              LPWSTR rawUri = nullptr;
+              if (FAILED(args->get_RequestUri(&rawUri)) || !rawUri) return S_OK;
+              const std::wstring uri(rawUri);
+              CoTaskMemFree(rawUri);
+              const bool block = context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE ||
+                                 IsAdvertisingResourceUrl(uri);
+              if (!block) return S_OK;
               ComPtr<ICoreWebView2WebResourceResponse> response;
               const HRESULT createResult = environment_->CreateWebResourceResponse(
-                  nullptr, 204, L"No Content", L"Cache-Control: no-store\r\n",
+                  nullptr, 204, L"No Content", L"Cache-Control: no-store\\r\\n",
                   &response);
               if (FAILED(createResult) || !response) return createResult;
               return args->put_Response(response.Get());
             }).Get(), &imageRequestToken_);
-    RecordTwivideo(userDataFolder_, SUCCEEDED(imageHandlerResult)
-        ? L"image network requests blocked"
-        : L"image request handler registration failed hr=" +
-            std::to_wstring(static_cast<unsigned long>(imageHandlerResult)));
+    RecordTwivideo(userDataFolder_, SUCCEEDED(resourceHandlerResult)
+        ? L"all image requests and known ad-network resources blocked"
+        : L"resource blocking handler registration failed hr=" +
+            std::to_wstring(static_cast<unsigned long>(resourceHandlerResult)));
   } else {
-    RecordTwivideo(userDataFolder_, L"image request filter registration failed hr=" +
-        std::to_wstring(static_cast<unsigned long>(imageFilterResult)));
+    RecordTwivideo(userDataFolder_, L"resource blocking filter registration failed hr=" +
+        std::to_wstring(static_cast<unsigned long>(resourceFilterResult)));
   }
   const auto alive = alive_;
   const HRESULT registered = webview_->add_NavigationCompleted(
@@ -564,6 +599,21 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     return {urls:unique(urls.map(value => stripNoise(value,finalUrl || apiUrl))).filter(looksLikeVideoUrl),status:response.status};
   }
 
+  // Hide common ad slots even when the page inserts them after navigation.
+  const adStyle = document.createElement('style');
+  adStyle.textContent = 'ins.adsbygoogle,[id^="google_ads"],[id*="ad-container"],[class*="ad-slot"],[class*="ad_container"],[data-ad],[data-adunit],[aria-label*="広告"],[title*="広告"]{display:none!important;visibility:hidden!important;pointer-events:none!important;animation:none!important}';
+  (document.head || document.documentElement).appendChild(adStyle);
+  const hideDynamicAdSlots = root => {
+    if (!root || root.nodeType !== 1) return;
+    const selector = 'ins.adsbygoogle,[id^="google_ads"],[id*="ad-container"],[class*="ad-slot"],[class*="ad_container"],[data-ad],[data-adunit],[aria-label*="広告"],[title*="広告"]';
+    if (root.matches?.(selector)) root.style.setProperty('display','none','important');
+    for (const element of root.querySelectorAll?.(selector) || []) element.style.setProperty('display','none','important');
+  };
+  hideDynamicAdSlots(document.documentElement);
+  const adMutationObserver = new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) hideDynamicAdSlots(node);
+  });
+  adMutationObserver.observe(document.documentElement,{childList:true,subtree:true});
   const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
   viewport.name='viewport'; viewport.content='width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
   if (!viewport.parentNode) document.head.appendChild(viewport);
