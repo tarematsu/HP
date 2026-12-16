@@ -69,7 +69,14 @@ void RecordTwivideo(const fs::path& folder, std::wstring_view message) noexcept 
 TwivideoCollector::TwivideoCollector(HWND window, fs::path userDataFolder,
                                      CloudClient& cloud, Logger& log)
     : window_(window), userDataFolder_(std::move(userDataFolder)),
-      cloud_(cloud), log_(log) {}
+      cloud_(cloud), log_(log) {
+  RECT bounds{};
+  if (window_ && IsWindow(window_) && GetClientRect(window_, &bounds) &&
+      bounds.right > bounds.left && bounds.bottom > bounds.top) {
+    bounds_ = bounds;
+    collectionHostWindow_ = CreateCollectionHostWindow(window_, bounds_);
+  }
+}
 
 TwivideoCollector::~TwivideoCollector() { Stop(); }
 
@@ -80,6 +87,19 @@ void TwivideoCollector::Start(int64_t nowMs) {
   pageIndex_ = 0;
   completed_ = false;
   collectedUrls_.clear();
+  if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
+    RECT bounds{};
+    if (window_ && IsWindow(window_) && GetClientRect(window_, &bounds) &&
+        bounds.right > bounds.left && bounds.bottom > bounds.top) {
+      bounds_ = bounds;
+      collectionHostWindow_ = CreateCollectionHostWindow(window_, bounds_);
+    }
+  }
+  if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
+    Fail(nowMs, L"collection-host-window-create-failed");
+    return;
+  }
+  PlaceCollectionHostWindow(collectionHostWindow_, bounds_);
   const bool foreground = BringCollectionWindowToFront(window_);
   RecordTwivideo(userDataFolder_, foreground
       ? L"native window promoted to foreground and topmost for TwiVideo collection"
@@ -98,6 +118,10 @@ void TwivideoCollector::Stop() {
   collectedUrls_.clear();
   CloseController();
   environment_.Reset();
+  if (collectionHostWindow_ && IsWindow(collectionHostWindow_)) {
+    DestroyWindow(collectionHostWindow_);
+  }
+  collectionHostWindow_ = nullptr;
 }
 
 void TwivideoCollector::Tick(int64_t nowMs) {
@@ -110,6 +134,9 @@ void TwivideoCollector::Tick(int64_t nowMs) {
 void TwivideoCollector::SetBounds(const RECT& bounds) {
   bounds_ = bounds;
   if (bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top) return;
+  if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
+    collectionHostWindow_ = CreateCollectionHostWindow(window_, bounds_);
+  }
   PlaceCollectionHostWindow(collectionHostWindow_, bounds_);
   if (controller_) {
     const RECT localBounds{0, 0, std::max<LONG>(1, bounds_.right - bounds_.left),
@@ -193,7 +220,9 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) GetClientRect(window_, &bounds);
   if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) bounds = RECT{0, 0, 1, 1};
   bounds_ = bounds;
-  controller_->put_Bounds(bounds);
+  const RECT localBounds{0, 0, std::max<LONG>(1, bounds.right - bounds.left),
+                         std::max<LONG>(1, bounds.bottom - bounds.top)};
+  controller_->put_Bounds(localBounds);
   controller_->put_IsVisible(TRUE);
   SetFocus(collectionHostWindow_);
   controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -436,7 +465,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
       height: Math.max(root?.scrollHeight || 0, document.body?.scrollHeight || 0),
       apiLinks: getTwiVideoApiLinks(500).length,
       cards: document.querySelectorAll('a[href*="/api/video.php?id="]').length,
-      textLength: document.body?.innerText?.length || 0
+      textLength: document.body?.innerText?.length || 0,
+      mutationCount: domMutationCount
     };
   }
   function hasPageProgress(before, after) {
