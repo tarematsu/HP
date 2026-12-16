@@ -1,5 +1,6 @@
 import { restoreRevivedRankingStatement } from './liveness-feed-maintenance.js';
 import { LIVENESS_CRON } from './liveness-schedule.js';
+import { enqueueVideoMetadataProbeTasks } from './video-metadata.js';
 
 const BASE_PHASE = 'base';
 const DEATH_PHASE = 'death';
