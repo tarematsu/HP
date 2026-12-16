@@ -240,9 +240,13 @@ class NativeMediaPanelHost final {
       if (newWindowToken_.value != 0) {
         webview_->remove_NewWindowRequested(newWindowToken_);
       }
+      if (webMessageToken_.value != 0) {
+        webview_->remove_WebMessageReceived(webMessageToken_);
+      }
     }
     navigationCompletedToken_ = {};
     newWindowToken_ = {};
+    webMessageToken_ = {};
     webview_.Reset();
     if (controller_) controller_->Close();
     controller_.Reset();
@@ -337,12 +341,37 @@ class NativeMediaPanelHost final {
               }).Get(),
           &newWindowToken_);
 
+      webview_->add_WebMessageReceived(
+          Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+              [this, alive](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args)
+                  -> HRESULT {
+                if (!alive->load(std::memory_order_acquire) || !args) return S_OK;
+                LPWSTR source = nullptr;
+                LPWSTR message = nullptr;
+                const HRESULT sourceResult = args->get_Source(&source);
+                const HRESULT messageResult = args->get_WebMessageAsJson(&message);
+                const bool trusted = SUCCEEDED(sourceResult) && source &&
+                    std::wstring_view(source).starts_with(L"https://x.com/");
+                if (trusted && SUCCEEDED(messageResult) && message && hostWindow_) {
+                  auto* payload = new (std::nothrow) std::wstring(message);
+                  HWND root = GetAncestor(hostWindow_, GA_ROOT);
+                  if (payload && (!root || !PostMessageW(root, WM_APP + 0x6A, 0,
+                          reinterpret_cast<LPARAM>(payload)))) delete payload;
+                }
+                CoTaskMemFree(source);
+                CoTaskMemFree(message);
+                return S_OK;
+              }).Get(),
+          &webMessageToken_);
+
       webview_->AddScriptToExecuteOnDocumentCreated(
           kNativeMediaViewportPolicyScript, nullptr);
       webview_->AddScriptToExecuteOnDocumentCreated(
           kNativeMediaYoutubeCleanPlayerScript, nullptr);
       webview_->AddScriptToExecuteOnDocumentCreated(
           kNativeMediaXFollowingLikeScript.c_str(), nullptr);
+      webview_->AddScriptToExecuteOnDocumentCreated(
+          kNativeMediaXAnimeCollectorScript, nullptr);
       // Install the full YouTube runtime once per document. The native
       // watchdog then uses only a compact cached-function invocation.
       webview_->AddScriptToExecuteOnDocumentCreated(
@@ -1017,6 +1046,7 @@ class NativeMediaPanelHost final {
   bool hasAppliedControllerBounds_ = false;
   ComPtr<ICoreWebView2> webview_;
   EventRegistrationToken newWindowToken_{};
+  EventRegistrationToken webMessageToken_{};
   EventRegistrationToken navigationCompletedToken_{};
   Phase phase_ = Phase::YouTube;
   ULONGLONG phaseStartedAt_ = 0;
