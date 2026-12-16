@@ -250,7 +250,9 @@ void App::StartServices() {
 
   startupAt_ = UnixMillis();
   stationheadStartupAt_ = startupAt_;
-  nextScheduledRestartAt_ = startupAt_ + MillisecondsUntilNextRandomizedRestart();
+  if (!kTwivideoForegroundTestMode) {
+    nextScheduledRestartAt_ = startupAt_ + MillisecondsUntilNextRandomizedRestart();
+  }
 
   // Stage 1: initialize the native dashboard and YouTube/MV WebView immediately.
   // Every Stationhead window uses the former six media profiles and starts at a
