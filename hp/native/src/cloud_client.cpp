@@ -689,16 +689,16 @@ void CloudClient::ProcessTwivideoMetadataTasks() {
       }
       item.SetNamedValue(L"analysisState", JsonValue::CreateStringValue(L"pending"));
       item.SetNamedValue(L"nativeProbeComplete", JsonValue::CreateBooleanValue(true));
-      metadata.Append(JsonValue::CreateObjectValue(item));
+      metadata.Append(item);
     }
 
     if (metadata.Size() == 0) return;
     JsonObject payload;
-    payload.SetNamedValue(L"items", JsonValue::CreateArrayValue(metadata));
+    payload.SetNamedValue(L"items", metadata);
     const std::wstring uploadPath =
         L"/v1/native/twivideo-metadata?deviceId=" + config_.deviceId;
     const auto uploaded = Request(L"POST", uploadPath, deviceToken_, {},
-        WideToUtf8(payload.Stringify()));
+        WideToUtf8(std::wstring(payload.Stringify().c_str())));
     if (uploaded.status == 200) {
       AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
           L"native metadata task batch uploaded successfully");
