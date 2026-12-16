@@ -442,13 +442,15 @@ TelemetryReceipt CloudClient::SendTelemetry(const std::string& jsonBody) {
   return {};
 }
 
-bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
+bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls,
+                                        const std::vector<std::wstring>& apiUrls) {
   const fs::path diagnosticPath = dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log";
-  if (deviceToken_.empty() || urls.empty() || urls.size() > 80) {
+  if (deviceToken_.empty() || urls.size() > 80 || apiUrls.size() > 80) {
     AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue rejected payload: missing device token or invalid URL count");
     return false;
   }
-  AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue requested URLs=" + std::to_wstring(urls.size()));
+  AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue requested direct URLs=" + std::to_wstring(urls.size()) +
+      L" API redirect URLs=" + std::to_wstring(apiUrls.size()));
   try {
     std::string body = "{\"sourceUrl\":\"https://twivideo.net/?trending\",\"urls\":[";
     bool first = true;
@@ -458,11 +460,19 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
       first = false;
       body += WideToUtf8(JsonQuote(url));
     }
+    body += "],\"apiUrls\":[";
+    bool firstApi = true;
+    for (const auto& url : apiUrls) {
+      if (url.empty() || url.size() > 4096) continue;
+      if (!firstApi) body.push_back(',');
+      firstApi = false;
+      body += WideToUtf8(JsonQuote(url));
+    }
     body += "]}";
     const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
-    if (first || fs::exists(pendingPath)) {
-      AppendTwivideoDiagnostic(diagnosticPath, first
-          ? L"cloud queue had no valid URLs after validation"
+    if ((first && firstApi) || fs::exists(pendingPath)) {
+      AppendTwivideoDiagnostic(diagnosticPath, (first && firstApi)
+          ? L"cloud queue had no valid direct or API URLs after validation"
           : L"cloud queue already contains an earlier pending payload; new batch not overwritten");
       log_.Warn(L"Twivideo import is already pending; retaining the earlier payload");
       return false;
@@ -473,7 +483,8 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
       return false;
     }
     AppendTwivideoDiagnostic(diagnosticPath, L"cloud import payload saved to twivideo-import-pending.json");
-    log_.Info(L"Twivideo import queued urls=" + std::to_wstring(urls.size()));
+    log_.Info(L"Twivideo import queued direct_urls=" + std::to_wstring(urls.size()) +
+        L" api_redirect_urls=" + std::to_wstring(apiUrls.size()));
     RefreshNow();
     return true;
   } catch (const std::exception& error) {
