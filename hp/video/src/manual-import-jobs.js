@@ -3,6 +3,7 @@ import {
   readFeedState
 } from './d1-compaction.js';
 import { persistMergedFeed } from './source-feed.js';
+import { applyPendingVideoMetadata } from './video-metadata.js';
 import { finalizeCompactedFeed } from './source-feed-compacted.js';
 
 export const MANUAL_IMPORT_CHUNK_SIZE = 20;
@@ -351,6 +352,7 @@ async function processJobChunk(env, job, updatedAt) {
     result = { imported: 0, inserted: 0, changed: 0 };
   }
 
+  await applyPendingVideoMetadata(env.DB, urls);
   const advanced = await advanceJob(env.DB, job, result, updatedAt);
   return {
     ok: true,
