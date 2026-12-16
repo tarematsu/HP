@@ -315,8 +315,7 @@ void App::StartDeferredServices(int64_t now) {
     logger_->Info(L"Stationhead leaderboard collector started independently of playback windows");
   }
 
-  if (stationheadEnabled_) {
-  if (!kTwivideoForegroundTestMode) {
+  if (stationheadEnabled_ && !kTwivideoForegroundTestMode) {
   // Former Spotify slots now run the exact Stationhead lifecycle while retaining
   // their original WebView2 profiles, cookies and Spotify authentication state.
   for (size_t i = 0; i < stationheadPeers_.size(); ++i) {
@@ -343,7 +342,6 @@ void App::StartDeferredServices(int64_t now) {
     logger_->Info(L"Stationhead #6 launch issued at +180 seconds");
   }
   ApplyStationheadWindowPlacement();
-  }
   }
 
   if (!cloudStarted_ && cloud_) {
