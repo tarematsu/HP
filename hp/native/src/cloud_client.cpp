@@ -587,17 +587,17 @@ void CloudClient::UploadPendingTwivideoImport() {
   if (!body || body->empty() || deviceToken_.empty()) return;
   std::string enrichedBody = *body;
   try {
-    const std::regex mediaUrlPattern(R"("url":"(https://video\\.twimg\\.com/[^"]+)")");
+    const std::regex mediaUrlPattern(R"("url":"(https://video\.twimg\.com/[^"]+)")");
     std::vector<std::string> mediaUrls;
     for (std::sregex_iterator it(enrichedBody.begin(), enrichedBody.end(), mediaUrlPattern), end;
          it != end && mediaUrls.size() < 12; ++it) mediaUrls.push_back((*it)[1].str());
     for (const auto& encodedUrl : mediaUrls) {
       const auto size = ProbeTwivideoContentLength(Utf8ToWide(encodedUrl));
       if (!size) continue;
-      const std::string needle = "\\"url\\":\\"" + encodedUrl + "\\"";
+      const std::string needle = "\"url\":\"" + encodedUrl + "\"";
       const size_t itemStart = enrichedBody.find(needle);
       if (itemStart == std::string::npos) continue;
-      const size_t state = enrichedBody.find(",\\"analysisState\\":\\"pending\\"}", itemStart);
+      const size_t state = enrichedBody.find(",\"analysisState\":\"pending\"}", itemStart);
       if (state == std::string::npos) continue;
       enrichedBody.insert(state, ",\\"sizeBytes\\":" + std::to_string(*size));
     }
