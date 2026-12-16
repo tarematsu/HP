@@ -207,6 +207,8 @@ void TwivideoCollector::Start(int64_t nowMs) {
   completed_ = false;
   collectedUrls_.clear();
   collectedApiUrls_.clear();
+  redirectResolution_.reset();
+  resolving_ = false;
   if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
     RECT bounds{};
     if (window_ && IsWindow(window_) && GetClientRect(window_, &bounds) &&
@@ -237,6 +239,8 @@ void TwivideoCollector::Stop() {
   completed_ = true;
   collectedUrls_.clear();
   collectedApiUrls_.clear();
+  redirectResolution_.reset();
+  resolving_ = false;
   CloseController();
   environment_.Reset();
   if (collectionHostWindow_ && IsWindow(collectionHostWindow_)) {
@@ -247,7 +251,12 @@ void TwivideoCollector::Stop() {
 
 void TwivideoCollector::Tick(int64_t nowMs) {
   if (!started_ || completed_) return;
-  if ((creating_ || running_) && timeoutAt_ > 0 && nowMs >= timeoutAt_) {
+  if (resolving_ && redirectResolution_ &&
+      redirectResolution_->done.load(std::memory_order_acquire)) {
+    FinishApiRedirectResolution();
+    return;
+  }
+  if ((creating_ || running_ || resolving_) && timeoutAt_ > 0 && nowMs >= timeoutAt_) {
     Fail(nowMs, L"collection-timeout");
   }
 }
@@ -863,29 +872,126 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       RecordTwivideo(userDataFolder_, summary);
     }
     if (pageIndex_ + 1 < kCollectionUrls.size()) {
-      ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching foreground WebView to ranking page");
+      ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching foreground WebView to next collection page");
       const HRESULT nav = webview_->Navigate(kCollectionUrls[pageIndex_]);
       if (FAILED(nav)) Fail(UnixMillis(), pageIndex_ == 1 ? L"ranking-navigation-start-failed" : L"like-navigation-start-failed");
       return;
     }
-    if (collectedUrls_.empty() && collectedApiUrls_.empty()) { Fail(UnixMillis(), L"no-video-or-api-urls-from-all-pages"); return; }
-    std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
-    std::vector<std::wstring> apiUrls(collectedApiUrls_.begin(), collectedApiUrls_.end());
-    if (!cloud_.ImportTwivideoUrls(urls, apiUrls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
-    RecordTwivideo(userDataFolder_, L"all pages completed; direct_video_urls=" + std::to_wstring(urls.size()) +
-        L"; api_redirect_urls=" + std::to_wstring(apiUrls.size()) + L"; batch queued locally for cloud redirect resolution");
-    completed_ = true; timeoutAt_ = 0;
-    RestoreCollectionWindowZOrder(window_);
-    RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
-    log_.Info(L"Twivideo foreground collection completed direct_urls=" + std::to_wstring(urls.size()) +
-        L" api_redirect_urls=" + std::to_wstring(apiUrls.size()));
+    if (collectedUrls_.empty() && collectedApiUrls_.empty()) {
+      Fail(UnixMillis(), L"no-video-or-api-urls-from-all-pages");
+      return;
+    }
+    if (!collectedApiUrls_.empty()) {
+      StartApiRedirectResolution(UnixMillis());
+      return;
+    }
+    ImportCollectedUrls();
   } catch (...) { Fail(UnixMillis(), L"collection-result-parse-failed"); }
+}
+
+void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
+  if (!started_ || completed_ || resolving_) return;
+  auto state = std::make_shared<TwivideoRedirectResolutionState>();
+  redirectResolution_ = state;
+  resolving_ = true;
+  timeoutAt_ = nowMs + kTimeoutMs;
+  const std::vector<std::wstring> apiUrls(collectedApiUrls_.begin(), collectedApiUrls_.end());
+  RecordTwivideo(userDataFolder_, L"all three pages collected; starting native GET redirect resolution for " +
+      std::to_wstring(apiUrls.size()) + L" API URLs");
+  try {
+    std::thread([state, apiUrls] {
+      std::atomic<size_t> next{0};
+      std::atomic<size_t> attempted{0};
+      std::atomic<size_t> failed{0};
+      std::mutex resultsMutex;
+      std::vector<std::wstring> resolvedUrls;
+      const auto resolveNext = [&] {
+        for (;;) {
+          const size_t index = next.fetch_add(1, std::memory_order_relaxed);
+          if (index >= apiUrls.size()) return;
+          attempted.fetch_add(1, std::memory_order_relaxed);
+          std::wstring finalUrl;
+          if (ResolveTwivideoApiRedirect(apiUrls[index], &finalUrl)) {
+            std::lock_guard lock(resultsMutex);
+            resolvedUrls.push_back(std::move(finalUrl));
+          } else {
+            failed.fetch_add(1, std::memory_order_relaxed);
+          }
+        }
+      };
+      std::vector<std::thread> workers;
+      const size_t workerCount = std::min<size_t>(8, apiUrls.size());
+      try {
+        for (size_t i = 1; i < workerCount; ++i) workers.emplace_back(resolveNext);
+      } catch (...) {
+        // The caller thread continues draining the queue if worker creation is constrained.
+      }
+      resolveNext();
+      for (auto& worker : workers) if (worker.joinable()) worker.join();
+      {
+        std::lock_guard lock(state->mutex);
+        state->urls = std::move(resolvedUrls);
+        state->attempted = attempted.load(std::memory_order_relaxed);
+        state->failed = failed.load(std::memory_order_relaxed);
+      }
+      state->done.store(true, std::memory_order_release);
+    }).detach();
+  } catch (...) {
+    resolving_ = false;
+    redirectResolution_.reset();
+    Fail(nowMs, L"native-redirect-worker-start-failed");
+  }
+}
+
+void TwivideoCollector::FinishApiRedirectResolution() {
+  if (!resolving_ || !redirectResolution_) return;
+  std::vector<std::wstring> resolvedUrls;
+  size_t attempted = 0;
+  size_t failed = 0;
+  {
+    std::lock_guard lock(redirectResolution_->mutex);
+    resolvedUrls = redirectResolution_->urls;
+    attempted = redirectResolution_->attempted;
+    failed = redirectResolution_->failed;
+  }
+  for (const auto& url : resolvedUrls) {
+    if (collectedUrls_.size() < 80) collectedUrls_.insert(url);
+  }
+  RecordTwivideo(userDataFolder_, L"native API GET redirect resolution completed attempted=" +
+      std::to_wstring(attempted) + L" resolved=" + std::to_wstring(resolvedUrls.size()) +
+      L" failed=" + std::to_wstring(failed));
+  log_.Info(L"Twivideo native redirects attempted=" + std::to_wstring(attempted) +
+      L" resolved=" + std::to_wstring(resolvedUrls.size()) +
+      L" failed=" + std::to_wstring(failed));
+  resolving_ = false;
+  redirectResolution_.reset();
+  ImportCollectedUrls();
+}
+
+void TwivideoCollector::ImportCollectedUrls() {
+  std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
+  if (urls.empty()) {
+    Fail(UnixMillis(), L"no-video-urls-after-native-redirect-resolution");
+    return;
+  }
+  if (!cloud_.ImportTwivideoUrls(urls)) {
+    Fail(UnixMillis(), L"cloud-import-queue-failed");
+    return;
+  }
+  RecordTwivideo(userDataFolder_, L"all three pages completed; native redirect resolution finished; final_video_urls=" +
+      std::to_wstring(urls.size()) + L"; sending one batch to cloud");
+  completed_ = true;
+  timeoutAt_ = 0;
+  RestoreCollectionWindowZOrder(window_);
+  RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
+  log_.Info(L"Twivideo foreground collection completed final_video_urls=" +
+      std::to_wstring(urls.size()));
 }
 
 void TwivideoCollector::Fail(int64_t, std::wstring_view reason) {
   log_.Warn(L"Twivideo foreground collection failed: " + std::wstring(reason));
   RecordTwivideo(userDataFolder_, L"foreground collection failed: " + std::wstring(reason));
-  creating_ = running_ = false; timeoutAt_ = 0; completed_ = true; ++generation_;
+  creating_ = running_ = resolving_ = false; timeoutAt_ = 0; completed_ = true; redirectResolution_.reset(); ++generation_;
   // Keep the foreground WebView visible at the failing page for on-device diagnosis.
 }
 
