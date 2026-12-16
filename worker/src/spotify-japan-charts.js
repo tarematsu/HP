@@ -3,8 +3,8 @@ import { parseSpotifyPlaylistPositions } from './spotify-playlist-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
 
 export const SPOTIFY_CHART_WORK = 'spotify-japan-chart-work';
-// Acknowledge jobs already queued before Viral charts were removed. Their retry
-// chains must stop without making Spotify, R2 or Queue requests.
+// Acknowledge queued official-chart jobs while paused; preserve the separate
+// public editorial-playlist collector.
 const DISABLED_CHART_IDS = new Set([...SPOTIFY_JP_CHARTS.map(spec => spec.id), 'viral-jp-daily', 'viral-jp-weekly']);
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=30, s-maxage=300', vary: 'accept-encoding' };
 export const SPOTIFY_VIRAL_HITS_JAPAN_URL = 'https://open.spotify.com/playlist/37i9dQZF1DWZZbpkxU5t9L';
