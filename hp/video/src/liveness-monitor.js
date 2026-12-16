@@ -1,6 +1,7 @@
 import { restoreRevivedRankingStatement } from './liveness-feed-maintenance.js';
 import { LIVENESS_CRON } from './liveness-schedule.js';
 import { enqueueVideoMetadataProbeTasks } from './video-metadata.js';
+import { enqueueVideoMetadataProbeTasks } from './video-metadata.js';
 
 const BASE_PHASE = 'base';
 const DEATH_PHASE = 'death';
@@ -448,6 +449,7 @@ export async function runLivenessMonitor(env) {
       totals.unknownCount += result.unknownCount;
       remaining -= rows.length;
     }
+    await enqueueVideoMetadataProbeTasks(env.DB);
   } catch (caught) {
     error = shortError(caught);
     console.error('video-liveness-monitor-failed', { error });
