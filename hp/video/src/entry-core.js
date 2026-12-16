@@ -148,6 +148,7 @@ async function invalidateAfterLiveness(env, result) {
 
   invalidatePlaybackResponseCache(db);
   invalidateAllActivePlaybackCache(db);
+  await refreshFeedSnapshot(env);
 }
 
 function responseFromSnapshot(snapshot) {
