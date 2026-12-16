@@ -17,11 +17,12 @@ test('native TwiVideo collector forwards API URLs for server-side redirect resol
   let posted = '';
 
   const document = {
-    documentElement: { innerHTML: '', style: {}, scrollHeight: 1000 },
+    documentElement: { innerHTML: '', style: {}, scrollHeight: 1000, clientHeight: 800, scrollTop: 0, dispatchEvent() {} },
     body: { style: {} },
     head: { appendChild() {} },
     scripts: [],
     querySelector() { return null; },
+    addEventListener() {},
     createElement() { return { style: {}, parentNode: null }; },
     querySelectorAll(selector) {
       if (selector === 'a[href]') {
@@ -39,6 +40,7 @@ test('native TwiVideo collector forwards API URLs for server-side redirect resol
     performance: { getEntriesByType() { return []; } },
     MutationObserver: class { observe() {} disconnect() {} },
     URL,
+    Event: class {},
     setTimeout(callback) { callback(); return 1; },
     fetch: async url => { fetched.push(String(url)); throw new Error('browser must not resolve cross-origin API redirects'); },
     chrome: { webview: { postMessage(value) { posted = value; } } }
