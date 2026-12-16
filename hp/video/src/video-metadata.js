@@ -259,6 +259,7 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
           SELECT 1 FROM video_metadata_probe_queue AS queued
            WHERE queued.video_id = video.id
         )
+        AND (SELECT COUNT(*) FROM video_metadata_probe_queue) < 24
       ORDER BY video.id
       LIMIT ?`
   ).bind(queuedAt, NATIVE_PROBE_TASK_LIMIT).run();
