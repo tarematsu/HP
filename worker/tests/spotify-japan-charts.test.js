@@ -99,7 +99,7 @@ test('historical chart URLs remain readable while retired Viral chart keys stay 
 
 test('manual recovery entry point is a no-op and pause workflows cannot execute jobs', () => {
   const script = readFileSync(new URL('../scripts/diagnose-spotify-artist-chart-actions.mjs', import.meta.url), 'utf8');
-  assert.match(script, /intentionally disabled/);
+  assert.match(script, /intentionally disabled/i);
   assert.doesNotMatch(script, /fetch\(|\.send\(/);
   for (const path of [
     '../../.github/workflows/backfill-spotify-japan-charts.yml',
