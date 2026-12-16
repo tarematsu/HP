@@ -57,7 +57,8 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
     let stableBottom = 0, previousHeight = 0, steps = 0;
     try {
       await sleep(1800);
-      window.scrollTo(0, 0);
+      const resumeY = deepBackfill ? Math.max(0, Number(saved.backfillScrollY) || 0) : 0;
+      window.scrollTo(0, resumeY);
       await sleep(800);
       while (Date.now() < deadline) {
         scan();
@@ -73,12 +74,16 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
         steps++;
         if (deepBackfill && stableBottom >= 7) {
           saved.backfillComplete = true;
+          saved.backfillScrollY = 0;
           break;
         }
       }
       scan();
       send();
       saved.urls = [...new Set([...seen, ...discovered])].slice(-12000);
+      if (deepBackfill && saved.backfillComplete !== true)
+        saved.backfillScrollY = Math.max(0, window.scrollY);
+      if (!deepBackfill) saved.backfillScrollY = 0;
       saved.lastRunAt = Date.now();
       try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch (_) {}
       runtime.result = 'complete';
