@@ -453,7 +453,12 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
       body += WideToUtf8(JsonQuote(url));
     }
     body += "]}";
-    if (first || !AtomicWriteText(dataDir_ / L"twivideo-import-pending.json", body)) {
+    const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
+    if (first || fs::exists(pendingPath)) {
+      log_.Warn(L"Twivideo import is already pending; retaining the earlier payload");
+      return false;
+    }
+    if (!AtomicWriteText(pendingPath, body)) {
       log_.Warn(L"Twivideo import could not be queued locally");
       return false;
     }
