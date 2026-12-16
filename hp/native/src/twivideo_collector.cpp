@@ -176,16 +176,6 @@ void TwivideoCollector::Begin(int64_t nowMs) {
   creating_ = true;
   timeoutAt_ = nowMs + kTimeoutMs;
   const uint64_t generation = ++generation_;
-  const HRESULT popupHandlerResult = webview_->add_NewWindowRequested(
-      Callback<ICoreWebView2NewWindowRequestedEventHandler>(
-          [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
-            if (args) args->put_Handled(TRUE);
-            return S_OK;
-          }).Get(), &newWindowToken_);
-  RecordTwivideo(userDataFolder_, SUCCEEDED(popupHandlerResult)
-      ? L"new-window popups blocked"
-      : L"new-window popup handler registration failed hr=" +
-          std::to_wstring(static_cast<unsigned long>(popupHandlerResult)));
   const auto alive = alive_;
   log_.Info(L"Twivideo collection started on native mobile WebView2");
   RecordTwivideo(userDataFolder_, L"collection started; opening mobile WebView2 profile");
@@ -266,6 +256,16 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     Fail(UnixMillis(), L"webview-unavailable");
     return;
   }
+  const HRESULT popupHandlerResult = webview_->add_NewWindowRequested(
+      Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+            if (args) args->put_Handled(TRUE);
+            return S_OK;
+          }).Get(), &newWindowToken_);
+  RecordTwivideo(userDataFolder_, SUCCEEDED(popupHandlerResult)
+      ? L"new-window popups blocked"
+      : L"new-window popup handler registration failed hr=" +
+          std::to_wstring(static_cast<unsigned long>(popupHandlerResult)));
   ComPtr<ICoreWebView2Settings> settings;
   if (SUCCEEDED(webview_->get_Settings(&settings)) && settings) {
     const HRESULT scriptResult = settings->put_IsScriptEnabled(TRUE);
