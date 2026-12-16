@@ -279,7 +279,8 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
             if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
             BOOL success = FALSE;
             if (FAILED(args->get_IsSuccess(&success)) || !success) {
-              Fail(UnixMillis(), pageIndex_ == 0 ? L"trending-navigation-failed" : L"ranking-navigation-failed");
+              Fail(UnixMillis(), pageIndex_ == 0 ? L"trending-navigation-failed" :
+                  pageIndex_ == 1 ? L"ranking-navigation-failed" : L"like-navigation-failed");
               return S_OK;
             }
             RecordTwivideo(userDataFolder_, pageIndex_ == 0 ? L"trending page navigation completed" : L"ranking page navigation completed");
@@ -691,7 +692,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       if (FAILED(nav)) Fail(UnixMillis(), L"ranking-navigation-start-failed");
       return;
     }
-    if (collectedUrls_.empty()) { Fail(UnixMillis(), L"no-video-urls-from-trending-or-ranking"); return; }
+    if (collectedUrls_.empty()) { Fail(UnixMillis(), L"no-video-urls-from-all-pages"); return; }
     std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
     if (!cloud_.ImportTwivideoUrls(urls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
     RecordTwivideo(userDataFolder_, L"all pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
