@@ -956,9 +956,12 @@ void TwivideoCollector::FinishApiRedirectResolution() {
     attempted = redirectResolution_->attempted;
     failed = redirectResolution_->failed;
   }
-  for (const auto& url : resolvedUrls) {
-    if (collectedUrls_.size() < 80) collectedUrls_.insert(url);
+  std::set<std::wstring> finalUrls(resolvedUrls.begin(), resolvedUrls.end());
+  for (const auto& url : collectedUrls_) {
+    if (finalUrls.size() >= 80) break;
+    finalUrls.insert(url);
   }
+  collectedUrls_ = std::move(finalUrls);
   RecordTwivideo(userDataFolder_, L"native API GET redirect resolution completed attempted=" +
       std::to_wstring(attempted) + L" resolved=" + std::to_wstring(resolvedUrls.size()) +
       L" failed=" + std::to_wstring(failed));
