@@ -41,5 +41,5 @@ export function inferVideoOrientation(mediaUrl) {
 export function matchesOrientation(mediaUrl, category, classification = null) {
   const normalized = normalizeOrientation(category);
   if (normalized === 'anime') return classification === 'anime';
-  return inferVideoOrientation(mediaUrl) === normalized;
+  return classification !== 'anime' && inferVideoOrientation(mediaUrl) === normalized;
 }
