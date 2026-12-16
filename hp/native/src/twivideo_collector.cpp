@@ -169,14 +169,20 @@ TwivideoCollector::TwivideoCollector(HWND window, fs::path userDataFolder,
 }
 
 void TwivideoCollector::SetStatus(std::wstring text, bool completed) {
+  if (statusText_ == text && (!completed || hideStatusAt_ > 0)) return;
   statusText_ = std::move(text);
   hideStatusAt_ = completed ? UnixMillis() + 10LL * 60LL * 1000LL : 0;
   if (statusCallback_) statusCallback_(statusText_, !statusText_.empty());
 }
 
 int64_t TwivideoCollector::NextWakeAt() const noexcept {
-  if (hideStatusAt_ > 0 && (timeoutAt_ <= 0 || hideStatusAt_ < timeoutAt_)) return hideStatusAt_;
-  return timeoutAt_;
+  int64_t next = timeoutAt_;
+  if (started_ && !completed_) {
+    const int64_t progressWake = UnixMillis() + 1000;
+    next = next > 0 ? std::min(next, progressWake) : progressWake;
+  }
+  if (hideStatusAt_ > 0 && (next <= 0 || hideStatusAt_ < next)) next = hideStatusAt_;
+  return next;
 }
 
 TwivideoCollector::~TwivideoCollector() { Stop(); }
