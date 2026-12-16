@@ -93,6 +93,7 @@ class CloudClient {
   std::shared_ptr<PendingTelemetry> pendingTelemetry_;
   uint64_t pendingTelemetryGeneration_ = 0;
   std::mutex pendingExchangeMutex_;
+  std::mutex pendingTwivideoImportMutex_;
   std::wstring pendingExchangeBundlePath_;
   std::vector<uint8_t> pendingExchangeRadar_;
 
