@@ -308,12 +308,12 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   }
   // Keep the site layout in a fixed portrait-phone viewport regardless of
   // the native app window or the collector host's physical aspect ratio.
-  constexpr int kMobileViewportWidth = 390;
-  constexpr int kMobileViewportHeight = 844;
+  constexpr int kMobileViewportWidth = 402;
+  constexpr int kMobileViewportHeight = 874;
   const std::wstring deviceMetrics =
       L"{\"width\":" + std::to_wstring(kMobileViewportWidth) +
       L",\"height\":" + std::to_wstring(kMobileViewportHeight) +
-      L",\"deviceScaleFactor\":1,\"mobile\":true}";
+      L",\"deviceScaleFactor\":3,\"mobile\":true}";
   const HRESULT emulation = webview_->CallDevToolsProtocolMethod(
       L"Emulation.setDeviceMetricsOverride",
       deviceMetrics.c_str(),
