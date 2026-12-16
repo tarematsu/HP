@@ -88,6 +88,15 @@ void SharedWebViewEnvironment::Acquire(const fs::path& userDataFolder,
                                        bool blockImages,
                                        bool blockFonts,
                                        Completion completion) {
+  Acquire(userDataFolder, blockImages, blockFonts, std::wstring{},
+          std::move(completion));
+}
+
+void SharedWebViewEnvironment::Acquire(const fs::path& userDataFolder,
+                                       bool blockImages,
+                                       bool blockFonts,
+                                       std::wstring additionalBrowserArguments,
+                                       Completion completion) {
   if (!completion) return;
 
   // The media panel has its own UDF, so it can suppress non-playback images
@@ -120,8 +129,10 @@ void SharedWebViewEnvironment::Acquire(const fs::path& userDataFolder,
           entry.userDataFolder = userDataFolder;
           entry.blockImages = blockImages;
           entry.blockFonts = blockFonts;
+          entry.additionalBrowserArguments = additionalBrowserArguments;
         } else if (entry.blockImages != blockImages ||
-                   entry.blockFonts != blockFonts) {
+                   entry.blockFonts != blockFonts ||
+                   entry.additionalBrowserArguments != additionalBrowserArguments) {
           // One user-data folder maps to one browser environment. Mixing resource
           // policies would silently make A and B behave differently depending on
           // which asynchronous Acquire won the race.
@@ -146,6 +157,7 @@ void SharedWebViewEnvironment::Acquire(const fs::path& userDataFolder,
               folderForCreation = std::move(preparedFolder);
               blockImagesForCreation = entry.blockImages;
               blockFontsForCreation = entry.blockFonts;
+              additionalBrowserArguments = entry.additionalBrowserArguments;
             }
           }
         }
@@ -190,6 +202,10 @@ void SharedWebViewEnvironment::Acquire(const fs::path& userDataFolder,
     if (!resourceArguments.empty()) {
       webView2Arguments += L" ";
       webView2Arguments += resourceArguments;
+    }
+    if (!additionalBrowserArguments.empty()) {
+      webView2Arguments += L" ";
+      webView2Arguments += additionalBrowserArguments;
     }
     ComPtr<CoreWebView2EnvironmentOptions> options =
         Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
