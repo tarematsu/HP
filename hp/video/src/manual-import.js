@@ -118,6 +118,7 @@ export async function runManualImport(request, env) {
       details: { clicks: 0, elapsedMs: 0 }
     });
     if (metadata.length) await persistVideoMetadata(env.DB, metadata);
+    if (metadata.length) await persistVideoMetadata(env.DB, metadata);
     if (mergeItems.length && Number(result.changed || 0) > 0) {
       result.combinedFeedCount = await finalizeCompactedFeed(env, undefined, { mergeItems });
     } else {
