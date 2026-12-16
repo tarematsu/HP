@@ -357,7 +357,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
           (document.body || document.documentElement).appendChild(statusPanel);
         }
       }
-      statusPanel.textContent = 'TwiVideo 収集状況\\n' + stage + (detail ? '\\n' + detail : '');
+      statusPanel.textContent = 'TwiVideo 収集状況\n' + stage + (detail ? '\n' + detail : '');
     } catch (_) {}
   }
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -599,7 +599,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   for (const apiUrl of apiLinks) {
     attempted+=1;
     if (attempted === 1 || attempted % 3 === 0 || attempted === apiLinks.length) {
-      reportProgress(pageLabel + '：動画URLを追跡中', 'API ' + attempted + '/' + apiLinks.length + '\\n成功 ' + resolvedPages + ' / 空 ' + emptyPages + ' / 失敗 ' + failedPages + '\\n動画URL候補 ' + urls.size + '件');
+      reportProgress(pageLabel + '：動画URLを追跡中', 'API ' + attempted + '/' + apiLinks.length + '\n成功 ' + resolvedPages + ' / 空 ' + emptyPages + ' / 失敗 ' + failedPages + '\n動画URL候補 ' + urls.size + '件');
     }
     try {
       const result=await resolveApiLink(apiUrl); statuses.push(result.status);
@@ -610,7 +610,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     }
     await sleep(450);
   }
-  reportProgress(pageLabel + '：ページ収集完了', 'API ' + attempted + '件処理（成功 ' + resolvedPages + ' / 空 ' + emptyPages + ' / 失敗 ' + failedPages + '）\\n動画URL候補 ' + urls.size + '件');
+  reportProgress(pageLabel + '：ページ収集完了', 'API ' + attempted + '件処理（成功 ' + resolvedPages + ' / 空 ' + emptyPages + ' / 失敗 ' + failedPages + '）\n動画URL候補 ' + urls.size + '件');
   chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
     statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
