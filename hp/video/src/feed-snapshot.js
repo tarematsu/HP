@@ -109,7 +109,7 @@ export async function readFeedSnapshotPage(db, options) {
     nowMs: Number.isFinite(snapshotTime) ? snapshotTime : Date.now()
   });
   return {
-    items: page.rows.map((item) => ({ id: item.id, mediaUrl: item.mediaUrl })),
+    items: page.rows.map((item) => ({ id: item.id, mediaUrl: item.mediaUrl, classification: item.classification ?? null })),
     nextCursor: page.nextCursor
   };
 }
