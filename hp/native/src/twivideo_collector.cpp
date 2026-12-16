@@ -813,10 +813,12 @@ void TwivideoCollector::Fail(int64_t, std::wstring_view reason) {
 void TwivideoCollector::CloseController() noexcept {
   if (webview_ && navigationToken_.value) webview_->remove_NavigationCompleted(navigationToken_);
   if (webview_ && messageToken_.value) webview_->remove_WebMessageReceived(messageToken_);
-  if (webview_ && imageRequestToken_.value) webview_->remove_WebResourceRequested(imageRequestToken_);\n  if (webview_ && newWindowToken_.value) webview_->remove_NewWindowRequested(newWindowToken_);
+  if (webview_ && imageRequestToken_.value) webview_->remove_WebResourceRequested(imageRequestToken_);
+  if (webview_ && newWindowToken_.value) webview_->remove_NewWindowRequested(newWindowToken_);
   navigationToken_ = {};
   messageToken_ = {};
-  imageRequestToken_ = {};\n  newWindowToken_ = {};
+  imageRequestToken_ = {};
+  newWindowToken_ = {};
   webview_.Reset();
   if (controller_) controller_->Close();
   controller_.Reset();
