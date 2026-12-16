@@ -18,6 +18,7 @@ import {
   enqueueSpotifyScheduledDispatch,
   processSpotifyScheduledDispatchEntry,
 } from '../src/spotify-scheduled-queue.js';
+import { SPOTIFY_EDITORIAL_PLAYLISTS_CRON } from '../src/scheduled-crons.js';
 
 function noIoEnv() {
   const fail = () => { throw new Error('Paused chart work must perform no I/O'); };
@@ -58,21 +59,23 @@ test('scheduled Japan chart collection enqueues only the sixteen public editoria
   assert.equal(SPOTIFY_CHART_SOURCES.length, 21);
 });
 
-test('old official-chart Cron dispatches are rejected and stale Queue messages are acknowledged', async () => {
-  let sent = 0;
-  const env = { SPOTIFY_PLAYCOUNT_QUEUE: { async send() { sent++; } } };
+test('the former chart Cron now schedules only editorial playlists; stale dispatches are acknowledged', async () => {
+  const messages = [];
+  const env = { SPOTIFY_PLAYCOUNT_QUEUE: { async send(body) { messages.push(body); } } };
   const request = new Request('https://worker.example/__internal/scheduled', {
     method: 'POST',
-    body: JSON.stringify({ cron: '20 22 * * *', scheduled_time: Date.now() }),
+    body: JSON.stringify({ cron: SPOTIFY_EDITORIAL_PLAYLISTS_CRON, scheduled_time: Date.now() }),
   });
   const response = await enqueueSpotifyScheduledDispatch(request, env);
-  assert.equal(response.status, 400);
-  assert.equal(sent, 0);
+  assert.equal(response.status, 200);
+  assert.deepEqual(messages.map(item => item.chart_id), SPOTIFY_EDITORIAL_PLAYLISTS.map(item => item.id));
+  assert.equal(messages.length, 16);
+  assert.equal(messages.some(item => item.message_type === 'spotify-scheduled-dispatch'), false);
 
   let acked = 0;
   let retried = 0;
   const result = await processSpotifyScheduledDispatchEntry({
-    body: { message_type: 'spotify-scheduled-dispatch', message_version: 1, cron: '20 22 * * *' },
+    body: { message_type: 'spotify-scheduled-dispatch', message_version: 1, cron: SPOTIFY_EDITORIAL_PLAYLISTS_CRON },
     ack: () => { acked++; },
     retry: () => { retried++; },
   }, env, { runSpotifyScheduledWork: () => { throw new Error('must not run'); } });
