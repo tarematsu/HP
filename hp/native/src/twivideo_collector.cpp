@@ -5,9 +5,10 @@
 
 namespace hp {
 namespace {
-constexpr std::array<const wchar_t*, 2> kCollectionUrls{
+constexpr std::array<const wchar_t*, 3> kCollectionUrls{
     L"https://twivideo.net/?trending",
     L"https://twivideo.net/?ranking",
+    L"https://twivideo.net/?like",
 };
 constexpr wchar_t kMobileUserAgent[] =
     L"Mozilla/5.0 (Android 12; Mobile; rv:145.0) "
@@ -564,28 +565,17 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
   viewport.name='viewport'; viewport.content='width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
   if (!viewport.parentNode) document.head.appendChild(viewport);
-  const pageLabel = location.search.includes('ranking') ? 'ランキング' : 'トレンド';
+  const pageLabel = location.search.includes('ranking') ? 'ランキング' :
+    location.search.includes('like') ? 'いいね' : 'トレンド';
   reportProgress(pageLabel + '：ページ読み込み待ち');
   await sleep(1800);
-  let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='click-limit';
+  let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='scroll-only';
   reportProgress(pageLabel + '：一覧を確認中', 'APIリンク ' + apiLinks.length + '件');
-  const maxLoadMoreClicks=30;
   let lastScroll={steps:0,scrollableCount:0,scrollTop:0,scrollHeight:0}, totalScrollSteps=0;
-  for (let index=0; index<maxLoadMoreClicks; index+=1) {
-    reportProgress(pageLabel + '：スクロール・追加読み込み', '追加読み込み ' + clicks + '回 / APIリンク ' + apiLinks.length + '件');
-    lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps; await sleep(450);
-    const button=findLoadMoreControl();
-    if (!button) { loadMoreStop='button-not-found'; break; }
-    const before=pageProgressMetrics();
-    button.scrollIntoView({block:'center',inline:'center'});
-    await sleep(150);
-    button.click(); clicks+=1;
-    const progressed=await waitForPageProgress(before);
-    apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
-    reportProgress(pageLabel + '：追加読み込み中', 'クリック ' + clicks + '回 / APIリンク ' + apiLinks.length + '件');
-    if (!progressed) { loadMoreStop='no-page-growth-after-click'; break; }
-  }
-  lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps; await sleep(450);
+  reportProgress(pageLabel + '：最下部までスクロール中', '広告・ボタン操作なし');
+  lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps;
+  await sleep(1200);
+  lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps;
   apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
   const urls=new Set(), directUrls=extractUrlsFromDocument(document,location.href)
     .concat(extractUrlsFromText(document.documentElement?.innerHTML || '',location.href));
@@ -703,7 +693,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     if (collectedUrls_.empty()) { Fail(UnixMillis(), L"no-video-urls-from-trending-or-ranking"); return; }
     std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
     if (!cloud_.ImportTwivideoUrls(urls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
-    RecordTwivideo(userDataFolder_, L"both pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
+    RecordTwivideo(userDataFolder_, L"all pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
     completed_ = true; timeoutAt_ = 0;
     RestoreCollectionWindowZOrder(window_);
     RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
