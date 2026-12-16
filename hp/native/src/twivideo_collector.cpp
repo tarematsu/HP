@@ -283,7 +283,8 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
                   pageIndex_ == 1 ? L"ranking-navigation-failed" : L"like-navigation-failed");
               return S_OK;
             }
-            RecordTwivideo(userDataFolder_, pageIndex_ == 0 ? L"trending page navigation completed" : L"ranking page navigation completed");
+            RecordTwivideo(userDataFolder_, pageIndex_ == 0 ? L"trending page navigation completed" :
+                pageIndex_ == 1 ? L"ranking page navigation completed" : L"like page navigation completed");
             RunCollectionScript(generation);
             return S_OK;
           }).Get(), &navigationToken_);
@@ -689,7 +690,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     if (pageIndex_ + 1 < kCollectionUrls.size()) {
       ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching foreground WebView to ranking page");
       const HRESULT nav = webview_->Navigate(kCollectionUrls[pageIndex_]);
-      if (FAILED(nav)) Fail(UnixMillis(), L"ranking-navigation-start-failed");
+      if (FAILED(nav)) Fail(UnixMillis(), pageIndex_ == 1 ? L"ranking-navigation-start-failed" : L"like-navigation-start-failed");
       return;
     }
     if (collectedUrls_.empty()) { Fail(UnixMillis(), L"no-video-urls-from-all-pages"); return; }
