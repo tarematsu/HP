@@ -572,7 +572,7 @@ bool CloudClient::ImportXAnimeUrls(const std::vector<std::wstring>& urls) {
 }
 
 void CloudClient::UploadPendingXAnimeImport() {
-  std::lock_guard pendingLock(pendingTwivideoImportMutex_);
+  std::lock_guard pendingLock(pendingXAnimeImportMutex_);
   const fs::path queueDir = dataDir_ / L"x-anime-import-queue";
   std::error_code error;
   if (!fs::is_directory(queueDir, error) || error) return;
