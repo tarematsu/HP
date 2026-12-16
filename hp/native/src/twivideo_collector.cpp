@@ -232,11 +232,43 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   }
   ComPtr<ICoreWebView2Settings> settings;
   if (SUCCEEDED(webview_->get_Settings(&settings)) && settings) {
+    const HRESULT scriptResult = settings->put_IsScriptEnabled(TRUE);
+    RecordTwivideo(userDataFolder_, SUCCEEDED(scriptResult)
+        ? L"JavaScript explicitly enabled"
+        : L"JavaScript enable failed hr=" + std::to_wstring(static_cast<unsigned long>(scriptResult)));
     ComPtr<ICoreWebView2Settings2> settings2;
     if (SUCCEEDED(settings.As(&settings2)) && settings2) {
       const HRESULT uaResult = settings2->put_UserAgent(kMobileUserAgent);
       if (FAILED(uaResult)) log_.Warn(L"Twivideo mobile User-Agent could not be applied");
     }
+  } else {
+    RecordTwivideo(userDataFolder_, L"WebView2 settings unavailable; JavaScript state could not be confirmed");
+  }
+
+  // Block image requests at the WebView2 network layer. This avoids both
+  // downloading image bytes and decoding/rendering them in the collector.
+  HRESULT imageFilterResult = webview_->AddWebResourceRequestedFilter(
+      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE);
+  if (SUCCEEDED(imageFilterResult)) {
+    const HRESULT imageHandlerResult = webview_->add_WebResourceRequested(
+        Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+            [this, alive = alive_, generation](ICoreWebView2*,
+                ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+              if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
+              ComPtr<ICoreWebView2WebResourceResponse> response;
+              const HRESULT createResult = environment_->CreateWebResourceResponse(
+                  nullptr, 204, L"No Content", L"Cache-Control: no-store\\r\\n",
+                  &response);
+              if (FAILED(createResult) || !response) return createResult;
+              return args->put_Response(response.Get());
+            }).Get(), &imageRequestToken_);
+    RecordTwivideo(userDataFolder_, SUCCEEDED(imageHandlerResult)
+        ? L"image network requests blocked"
+        : L"image request handler registration failed hr=" +
+            std::to_wstring(static_cast<unsigned long>(imageHandlerResult)));
+  } else {
+    RecordTwivideo(userDataFolder_, L"image request filter registration failed hr=" +
+        std::to_wstring(static_cast<unsigned long>(imageFilterResult)));
   }
   const auto alive = alive_;
   const HRESULT registered = webview_->add_NavigationCompleted(
@@ -568,7 +600,13 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
             if (FAILED(status)) Fail(UnixMillis(), L"collection-script-start-failed");
             return S_OK;
           }).Get());
-  if (FAILED(result)) Fail(UnixMillis(), L"collection-script-start-failed");
+  if (FAILED(result)) {
+    RecordTwivideo(userDataFolder_, L"ExecuteScript request failed hr=" +
+        std::to_wstring(static_cast<unsigned long>(result)));
+    Fail(UnixMillis(), L"collection-script-start-failed");
+  } else {
+    RecordTwivideo(userDataFolder_, L"ExecuteScript request accepted; JavaScript collection started");
+  }
 }
 
 void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json) {
@@ -657,8 +695,10 @@ void TwivideoCollector::Fail(int64_t, std::wstring_view reason) {
 void TwivideoCollector::CloseController() noexcept {
   if (webview_ && navigationToken_.value) webview_->remove_NavigationCompleted(navigationToken_);
   if (webview_ && messageToken_.value) webview_->remove_WebMessageReceived(messageToken_);
+  if (webview_ && imageRequestToken_.value) webview_->remove_WebResourceRequested(imageRequestToken_);
   navigationToken_ = {};
   messageToken_ = {};
+  imageRequestToken_ = {};
   webview_.Reset();
   if (controller_) controller_->Close();
   controller_.Reset();
