@@ -204,7 +204,7 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url) {
               WINHTTP_HEADER_NAME_BY_INDEX, value, &valueSize, WINHTTP_NO_HEADER_INDEX)) {
         wchar_t* end = nullptr;
         const unsigned long long parsed = _wcstoui64(value, &end, 10);
-        if (end && end != value && *end == L'\\0' && parsed > 0 &&
+        if (end && end != value && *end == L'\0' && parsed > 0 &&
             parsed <= 1024ull * 1024 * 1024) length = static_cast<uint64_t>(parsed);
       }
     }
