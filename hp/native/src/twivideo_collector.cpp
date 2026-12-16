@@ -307,8 +307,10 @@ void TwivideoCollector::ScheduleNext(int64_t nowMs, bool success) {
 }
 
 bool TwivideoCollector::AlreadySucceededToday() const {
-  const auto saved = ReadTextFile(userDataFolder_ / L"twivideo-last-success.txt");
-  return saved && Utf8ToWide(*saved) == LocalDateKey();
+  std::ifstream input(userDataFolder_ / L"twivideo-last-success.txt", std::ios::binary);
+  if (!input) return false;
+  std::string saved((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  return Utf8ToWide(saved) == LocalDateKey();
 }
 
 bool TwivideoCollector::SaveSuccessToday() const {
