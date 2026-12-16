@@ -21,7 +21,7 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
           const url = new URL(value, location.href);
           if (url.protocol === 'https:' && url.hostname === 'video.twimg.com' &&
               !url.username && !url.password && !url.port &&
-              /\.(?:mp4|m4s|m3u8)(?:$|[?#])/i.test(url.pathname + url.search)) urls.push(url.href);
+              /\.(?:mp4|m3u8)(?:$|[?#])/i.test(url.pathname + url.search)) urls.push(url.href);
         } catch (_) {}
       }
     }
