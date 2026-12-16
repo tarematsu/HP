@@ -1,20 +1,12 @@
-export const MIN_VIDEO_LONG_EDGE = 1280;
-export const MIN_VIDEO_SHORT_EDGE = 720;
-
 const VIDEO_DIMENSION_SEGMENT = /(?:^|\/)(\d{2,5})x(\d{2,5})(?=\/|$)/gi;
-const VIDEO_FILTERS = new Set([
-  'vertical',
-  'horizontal',
-  'both',
-  'vertical-720',
-  'vertical-1080',
-  'horizontal-720',
-  'horizontal-1080'
-]);
+const VIDEO_FILTERS = new Set(['vertical', 'horizontal', 'anime', 'both']);
 
 export function normalizeVideoOrientationFilter(value) {
   const normalized = String(value || '').trim().toLowerCase();
-  return VIDEO_FILTERS.has(normalized) ? normalized : 'both';
+  if (VIDEO_FILTERS.has(normalized)) return normalized;
+  if (normalized === 'vertical-720' || normalized === 'vertical-1080') return 'vertical';
+  if (normalized === 'horizontal-720' || normalized === 'horizontal-1080') return 'horizontal';
+  return 'both';
 }
 
 function absoluteUrlPathname(value) {
@@ -43,8 +35,6 @@ export function inferVideoDimensions(mediaUrl) {
   const pathname = absoluteUrlPathname(mediaUrl);
   if (pathname === null) return null;
 
-  // Keep only the final dimensions segment without materializing every match.
-  // The lookahead preserves adjacent matches such as `640x360/720x1280`.
   VIDEO_DIMENSION_SEGMENT.lastIndex = 0;
   let match = null;
   let candidate;
@@ -61,44 +51,14 @@ export function inferVideoDimensions(mediaUrl) {
   return { width, height };
 }
 
-export function isVideoResolutionAllowed(mediaUrl) {
-  const dimensions = inferVideoDimensions(mediaUrl);
-  if (!dimensions) return true;
-
-  const longEdge = Math.max(dimensions.width, dimensions.height);
-  const shortEdge = Math.min(dimensions.width, dimensions.height);
-  return longEdge >= MIN_VIDEO_LONG_EDGE && shortEdge >= MIN_VIDEO_SHORT_EDGE;
-}
-
 export function inferVideoOrientation(mediaUrl) {
   const dimensions = inferVideoDimensions(mediaUrl);
-  if (!dimensions) return 'unknown';
-
-  const { width, height } = dimensions;
-  if (height > width) return 'vertical';
-  if (width > height) return 'horizontal';
-  return 'square';
+  return dimensions && dimensions.height > dimensions.width ? 'vertical' : 'horizontal';
 }
 
-export function matchesVideoOrientationFilter(mediaUrl, filter) {
+export function matchesVideoOrientationFilter(mediaUrl, filter, classification = null) {
   const normalized = normalizeVideoOrientationFilter(filter);
   if (normalized === 'both') return true;
-
-  const dimensions = inferVideoDimensions(mediaUrl);
-  if (!dimensions) return false;
-
-  const { width, height } = dimensions;
-  const orientation = height > width ? 'vertical' : width > height ? 'horizontal' : 'square';
-  if (normalized === 'vertical' || normalized === 'horizontal') {
-    return orientation === normalized;
-  }
-
-  const separator = normalized.lastIndexOf('-');
-  const targetOrientation = normalized.slice(0, separator);
-  const resolution = normalized.slice(separator + 1);
-  if (orientation !== targetOrientation) return false;
-
-  const shortEdge = Math.min(width, height);
-  if (resolution === '1080') return shortEdge >= 1080;
-  return shortEdge >= 720 && shortEdge < 1080;
+  if (normalized === 'anime') return classification === 'anime';
+  return inferVideoOrientation(mediaUrl) === normalized;
 }
