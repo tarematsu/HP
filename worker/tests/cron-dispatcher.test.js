@@ -6,6 +6,7 @@ import {
   amazonMusicDue,
   CRON_DISPATCHER_CRON,
   KKBOX_WEEKLY_CRON,
+  SPOTIFY_EDITORIAL_PLAYLISTS_CRON,
   runCronDispatcher,
 } from '../src/cron-dispatcher-entry.js';
 
@@ -84,9 +85,14 @@ test('minute routing staggers Ohisama and grants a bounded retry after Buddies',
   assert.deepEqual(calls.map(({ name }) => name), ['collection-jobs', 'ohisama', 'nogizaka']);
 });
 
-test('former Spotify official chart schedule no longer dispatches any Spotify work', async () => {
+test('Spotify editorial playlists keep one daily slot without the old hourly OAuth retries', async () => {
   const calls = [];
   await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 4, 22, 20) }, env(calls));
+  const playlistDispatches = calls.filter(({ name, body }) => name === 'spotify' && body.cron === SPOTIFY_EDITORIAL_PLAYLISTS_CRON);
+  assert.equal(playlistDispatches.length, 1);
+
+  calls.length = 0;
+  await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 4, 23, 20) }, env(calls));
   assert.equal(calls.some(({ name }) => name === 'spotify'), false);
 });
 
