@@ -167,6 +167,53 @@ int VersionOr(const JsonObject& versions, const wchar_t* name, int fallback) {
 std::string WinHttpErrorText(const char* action) {
   return std::string(action) + " failed (" + std::to_string(GetLastError()) + ")";
 }
+
+std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url) {
+  URL_COMPONENTS parts{};
+  parts.dwStructSize = sizeof(parts);
+  parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUrlPathLength =
+      parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+  if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) ||
+      parts.nScheme != INTERNET_SCHEME_HTTPS || !parts.lpszHostName ||
+      _wcsicmp(std::wstring(parts.lpszHostName, parts.dwHostNameLength).c_str(),
+               L"video.twimg.com") != 0) return std::nullopt;
+  const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
+  std::wstring path(parts.lpszUrlPath ? std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/");
+  if (parts.lpszExtraInfo && parts.dwExtraInfoLength)
+    path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+  HINTERNET session = WinHttpOpen(L"HomePanel-TwiVideo-Analyzer/1.0",
+      WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+      WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!session) return std::nullopt;
+  WinHttpSetTimeouts(session, 1500, 1500, 2000, 2000);
+  HINTERNET connection = WinHttpConnect(session, host.c_str(), parts.nPort, 0);
+  HINTERNET request = connection ? WinHttpOpenRequest(connection, L"HEAD",
+      path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+      WINHTTP_FLAG_SECURE) : nullptr;
+  std::optional<uint64_t> length;
+  if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+          WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+      WinHttpReceiveResponse(request, nullptr)) {
+    DWORD status = 0, statusSize = sizeof(status);
+    if (WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX) &&
+        status >= 200 && status < 400) {
+      wchar_t value[64]{};
+      DWORD valueSize = sizeof(value);
+      if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH,
+              WINHTTP_HEADER_NAME_BY_INDEX, value, &valueSize, WINHTTP_NO_HEADER_INDEX)) {
+        wchar_t* end = nullptr;
+        const unsigned long long parsed = _wcstoui64(value, &end, 10);
+        if (end && end != value && *end == L'\\0' && parsed > 0 &&
+            parsed <= 1024ull * 1024 * 1024) length = static_cast<uint64_t>(parsed);
+      }
+    }
+  }
+  if (request) WinHttpCloseHandle(request);
+  if (connection) WinHttpCloseHandle(connection);
+  WinHttpCloseHandle(session);
+  return length;
+}
 }
 
 CloudClient::CloudClient(HWND window, AppConfig config, fs::path dataDir, std::wstring deviceToken,
@@ -538,11 +585,35 @@ void CloudClient::UploadPendingTwivideoImport() {
   const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
   const auto body = ReadTextFile(pendingPath);
   if (!body || body->empty() || deviceToken_.empty()) return;
+  std::string enrichedBody = *body;
+  try {
+    const std::regex mediaUrlPattern(R"("url":"(https://video\\.twimg\\.com/[^"]+)")");
+    std::vector<std::string> mediaUrls;
+    for (std::sregex_iterator it(enrichedBody.begin(), enrichedBody.end(), mediaUrlPattern), end;
+         it != end && mediaUrls.size() < 12; ++it) mediaUrls.push_back((*it)[1].str());
+    for (const auto& encodedUrl : mediaUrls) {
+      const auto size = ProbeTwivideoContentLength(Utf8ToWide(encodedUrl));
+      if (!size) continue;
+      const std::string needle = "\\"url\\":\\"" + encodedUrl + "\\"";
+      const size_t itemStart = enrichedBody.find(needle);
+      if (itemStart == std::string::npos) continue;
+      const size_t state = enrichedBody.find(",\\"analysisState\\":\\"pending\\"}", itemStart);
+      if (state == std::string::npos) continue;
+      enrichedBody.insert(state, ",\\"sizeBytes\\":" + std::to_string(*size));
+    }
+    if (enrichedBody != *body) {
+      if (AtomicWriteText(pendingPath, enrichedBody))
+        AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
+            L"native HEAD metadata probe added content length for eligible video URLs");
+    }
+  } catch (...) {
+    // Metadata probing is best-effort; the original collection payload remains uploadable.
+  }
   const fs::path diagnosticPath = dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log";
   AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload attempt started");
   try {
     const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
-    const auto response = Request(L"POST", path, deviceToken_, {}, *body);
+    const auto response = Request(L"POST", path, deviceToken_, {}, enrichedBody);
     if (response.status == 200 || response.status == 202) {
       if (DeleteFileW(pendingPath.c_str())) {
         AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload acknowledged HTTP " + std::to_wstring(response.status) + L"; pending payload removed");
