@@ -23,7 +23,8 @@ test('observability diagnostics report warn and warning levels without failing t
   assert.match(querySource, /WARNING_LEVELS\s*=\s*\{"warn",\s*"warning"\}/u);
   assert.match(querySource, /persisted_warning_events=/u);
   assert.match(querySource, /::warning title=Cloudflare Worker warnings/u);
-  assert.match(querySource, /return 1 if total_errors or errors else 0/u);
+  assert.match(querySource, /return 1 if total_errors or errors or cpu_violations else 0/u);
+  assert.match(querySource, /CPU p99 violations/u);
   assert.doesNotMatch(querySource, /return 1 if total_errors or errors or warnings else 0/u);
 
   const result = spawnSync('python3', [fileURLToPath(queryUrl), '--self-test'], { encoding: 'utf8' });
