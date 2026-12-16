@@ -338,6 +338,7 @@ void CloudClient::SaveCacheMetadata() {
 
 void CloudClient::Loop() {
   while (!stopping_) {
+    UploadPendingTwivideoImport();
     try { Synchronize(); }
     catch (const std::exception& error) {
       ApplyPresenceFallback();
@@ -452,19 +453,42 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
       body += WideToUtf8(JsonQuote(url));
     }
     body += "]}";
-    if (first) return false;
-    const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
-    const auto response = Request(L"POST", path, deviceToken_, {}, body);
-    if (response.status == 200 || response.status == 202) {
-      log_.Info(L"Twivideo import accepted urls=" + std::to_wstring(urls.size()));
-      RefreshNow();
-      return true;
+    if (first || !AtomicWriteText(dataDir_ / L"twivideo-import-pending.json", body)) {
+      log_.Warn(L"Twivideo import could not be queued locally");
+      return false;
     }
-    log_.Warn(L"Twivideo import returned HTTP " + std::to_wstring(response.status));
+    log_.Info(L"Twivideo import queued urls=" + std::to_wstring(urls.size()));
+    RefreshNow();
+    return true;
   } catch (const std::exception& error) {
-    log_.Warn(L"Twivideo import failed: " + Utf8ToWide(error.what()));
+    log_.Warn(L"Twivideo import queue failed: " + Utf8ToWide(error.what()));
+    return false;
   }
-  return false;
+}
+
+void CloudClient::UploadPendingTwivideoImport() {
+  const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
+  const auto body = ReadTextFile(pendingPath);
+  if (!body || body->empty() || deviceToken_.empty()) return;
+  try {
+    const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
+    const auto response = Request(L"POST", path, deviceToken_, {}, *body);
+    if (response.status == 200 || response.status == 202) {
+      if (DeleteFileW(pendingPath.c_str())) {
+        log_.Info(L"Twivideo import uploaded to cloud");
+      } else if (GetLastError() == ERROR_FILE_NOT_FOUND) {
+        log_.Info(L"Twivideo import upload acknowledged; pending file already absent");
+      } else {
+        log_.Warn(L"Twivideo import acknowledged but pending file could not be removed");
+      }
+      return;
+    }
+    log_.Warn(L"Twivideo import returned HTTP " + std::to_wstring(response.status) +
+              L"; pending payload retained");
+  } catch (const std::exception& error) {
+    log_.Warn(L"Twivideo import upload failed; pending payload retained: " +
+              Utf8ToWide(error.what()));
+  }
 }
 
 bool CloudClient::AcknowledgeCommand(int64_t id, bool success, const std::wstring& result) {
