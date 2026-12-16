@@ -1,6 +1,8 @@
 #include "twivideo_collector.h"
 #include "shared_webview_environment.h"
 #include "twivideo_diagnostics.h"
+#include <algorithm>
+#include <cwctype>
 #include <set>
 
 namespace hp {
@@ -283,8 +285,10 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
               if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
               COREWEBVIEW2_WEB_RESOURCE_CONTEXT context{};
               if (FAILED(args->get_ResourceContext(&context))) return S_OK;
+              ComPtr<ICoreWebView2WebResourceRequest> request;
+              if (FAILED(args->get_Request(&request)) || !request) return S_OK;
               LPWSTR rawUri = nullptr;
-              if (FAILED(args->get_RequestUri(&rawUri)) || !rawUri) return S_OK;
+              if (FAILED(request->get_Uri(&rawUri)) || !rawUri) return S_OK;
               const std::wstring uri(rawUri);
               CoTaskMemFree(rawUri);
               const bool block = context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE ||
