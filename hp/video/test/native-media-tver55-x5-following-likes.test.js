@@ -16,7 +16,7 @@ const xRuntime = readFileSync(
 
 test('normal startups run X for two minutes; error recovery does not', () => {
   assert.match(mediaBase, /kNativeMediaStartupXPhaseMs = 2U \* 60U \* 1000U/);
-  assert.match(mediaBase, /https:\/\/x\.com\/home\?homepanel=startup/);
+  assert.match(mediaBase, /https:\/\/x\.com\/KaiyoYagi\/media\?homepanel=startup/);
   assert.match(host, /bool startupXActive_ = true/);
   assert.match(host, /startupXActive_ = !IsErrorDialogRestartLaunch\(\);[\s\S]*CreateControllerForCurrentPhase\(\)/);
   assert.match(host, /const UINT duration = startupXActive_ \? kNativeMediaStartupXPhaseMs : kNativeMediaPhaseMs/);
