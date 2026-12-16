@@ -9,7 +9,7 @@ export function shouldDeferFeedMaintenance(env, options) {
   return Boolean(getCollectionContext(env)?.deferFeedMaintenance);
 }
 
-export async function finishExcludedOnlyRun(env, run, options, blockedCount, deathCount, lowResolutionCount = 0) {
+export async function finishExcludedOnlyRun(env, run, options, blockedCount, deathCount) {
   const databaseStartedMs = Date.now();
   const completedAt = new Date().toISOString();
   const collectionMs = Number.isFinite(Number(options.collectionDurationMs))
@@ -66,7 +66,6 @@ export async function finishExcludedOnlyRun(env, run, options, blockedCount, dea
     duplicatesOrExisting: 0,
     blockedSkipped: blockedCount,
     deathSkipped: deathCount,
-    lowResolutionSkipped: lowResolutionCount,
     combinedFeedCount: feed ? Number(feed.count || 0) : null,
     storageUrlLimit: null,
     playbackFeedLimit: PLAYBACK_FEED_LIMIT,

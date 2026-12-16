@@ -22,7 +22,6 @@ const message = document.querySelector('#message');
 const hint = document.querySelector('#hint');
 const orientationFilter = document.querySelector('#orientationFilter');
 const orientationButtons = [...orientationFilter.querySelectorAll('[data-orientation]')];
-const classificationButtons = [...orientationFilter.querySelectorAll('[data-classification]')];
 
 const LOAD_TIMEOUT_MS = 8000;
 const MAX_SKIP_ATTEMPTS = 12;
@@ -30,7 +29,6 @@ const PLAYBACK_BAG_KEY = 'video-scraper-playback-bag-v1';
 const RECENT_PLAYBACK_KEY = 'video-scraper-recent-playback-v1';
 const MAX_RECENT_PLAYBACK = 40;
 const ORIENTATION_KEY = 'video-scraper-orientation';
-const CLASSIFICATION_KEY = 'video-scraper-classification';
 const NEXT_EVENT_NAME = 'videoscraper:next';
 const ADMIN_TOKEN_CHANGE_EVENT = 'videoscraper:admin-token-change';
 const FEED_PAGE_SIZE = 100;
@@ -52,15 +50,7 @@ function readOrientationPreference() {
   try {
     return normalizeOrientation(localStorage.getItem(ORIENTATION_KEY));
   } catch {
-    return 'both';
-  }
-}
-
-function readClassificationPreference() {
-  try {
-    return localStorage.getItem(CLASSIFICATION_KEY) === 'anime' ? 'anime' : 'all';
-  } catch {
-    return 'all';
+    return 'vertical';
   }
 }
 
@@ -77,12 +67,11 @@ const state = {
   moving: false,
   pointerStart: null,
   orientation: readOrientationPreference(),
-  classification: readClassificationPreference(),
   feedGeneration: 0
 };
 
 function playbackBagStorageKey() {
-  return `${PLAYBACK_BAG_KEY}:${state.orientation}:${state.classification}`;
+  return `${PLAYBACK_BAG_KEY}:${state.orientation}`;
 }
 
 function readPlaybackBag() {
@@ -136,9 +125,6 @@ function updateOrientationControls() {
   for (const button of orientationButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.orientation === state.orientation));
   }
-  for (const button of classificationButtons) {
-    button.setAttribute('aria-pressed', String(button.dataset.classification === state.classification));
-  }
 }
 
 function setActiveItem(index) {
@@ -155,9 +141,9 @@ function clearActiveItem() {
 }
 
 function orientationEmptyMessage() {
-  if (state.classification === 'anime') return 'アニメ動画が見つかりません';
   if (state.orientation === 'vertical') return '縦動画が見つかりません';
   if (state.orientation === 'horizontal') return '横動画が見つかりません';
+  if (state.orientation === 'anime') return 'アニメ動画はまだ登録されていません';
   return '動画がまだありません';
 }
 
@@ -177,7 +163,6 @@ async function fetchFeed(generation, seed) {
       cursor,
       limit: String(FEED_PAGE_SIZE),
       orientation: state.orientation,
-      classification: state.classification,
       scope: 'all'
     });
     const response = await adminFetch(`/api/videos?${params}`, {
@@ -513,15 +498,6 @@ function selectOrientation(value) {
   showFirst().catch(() => {});
 }
 
-function selectClassification(value) {
-  const classification = value === 'anime' ? 'anime' : 'all';
-  if (classification === state.classification) return;
-  state.classification = classification;
-  try { localStorage.setItem(CLASSIFICATION_KEY, classification); } catch {}
-  updateOrientationControls();
-  showFirst().catch(() => {});
-}
-
 function refreshInactiveTransforms() {
   const landscape = currentLandscapeLayout();
   videos.forEach((video, slot) => {
@@ -535,9 +511,8 @@ orientationFilter.addEventListener('pointerdown', (event) => event.stopPropagati
 orientationFilter.addEventListener('pointerup', (event) => event.stopPropagation());
 orientationFilter.addEventListener('click', (event) => {
   event.stopPropagation();
-  const button = event.target.closest('[data-orientation], [data-classification]');
-  if (button?.dataset.orientation) selectOrientation(button.dataset.orientation);
-  else if (button?.dataset.classification) selectClassification(button.dataset.classification);
+  const button = event.target.closest('[data-orientation]');
+  if (button) selectOrientation(button.dataset.orientation);
 });
 
 player.addEventListener('pointerdown', (event) => {

@@ -9,13 +9,12 @@ export interface FeedSnapshotPageOptions {
   cursor?: string | null;
   seed: number;
   orientation?: string;
-  classification?: 'anime' | 'other' | 'all' | null;
 }
 
 export function readFeedSnapshotPage(
   db: D1Database,
   options: FeedSnapshotPageOptions,
-): Promise<{ items: Array<{ id: number; mediaUrl: string; classification?: 'anime' | 'other' | null }>; nextCursor: string | null } | null>;
+): Promise<{ items: Array<{ id: number; mediaUrl: string }>; nextCursor: string | null } | null>;
 
 export function publishFeedSnapshot(
   env: unknown,

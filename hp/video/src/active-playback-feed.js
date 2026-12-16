@@ -174,12 +174,9 @@ export async function readAllActivePlaybackCursorPage(db, options = {}) {
   if (snapshot) return snapshot;
 
   const fallback = await readFallbackSnapshot(db);
-  const oriented = orientation === 'both'
+  const candidates = orientation === 'both'
     ? fallback.rows
-    : fallback.rows.filter((row) => matchesVideoOrientationFilter(row.mediaUrl, orientation));
-  const candidates = options.classification === 'anime'
-    ? oriented.filter((row) => row.classification === 'anime')
-    : oriented;
+    : fallback.rows.filter((row) => matchesVideoOrientationFilter(row.mediaUrl, orientation, row.classification));
   const generatedAtMs = Date.parse(fallback.generatedAt);
   const page = buildWeightedPlaybackPage(candidates, {
     ...options,

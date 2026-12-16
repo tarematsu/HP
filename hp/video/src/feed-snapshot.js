@@ -100,13 +100,9 @@ export async function readFeedSnapshotPage(db, options) {
   const limit = Math.max(0, Number(options.limit) || 0);
   if (!limit) return { items: [], nextCursor: null };
   const orientation = String(options.orientation || 'both');
-  const classification = options.classification === 'anime' ? 'anime' : null;
-  const oriented = orientation === 'both'
+  const candidates = orientation === 'both'
     ? snapshot.items
-    : snapshot.items.filter((item) => matchesVideoOrientationFilter(item.mediaUrl, orientation));
-  const candidates = classification
-    ? oriented.filter((item) => item.classification === classification)
-    : oriented;
+    : snapshot.items.filter((item) => matchesVideoOrientationFilter(item.mediaUrl, orientation, item.classification));
   const snapshotTime = Date.parse(snapshot.generatedAt);
   const page = buildWeightedPlaybackPage(candidates, {
     ...options,

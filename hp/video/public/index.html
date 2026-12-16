@@ -59,14 +59,10 @@
         </button>
       </div>
     </div>
-    <div id="orientationFilter" role="group" aria-label="動画カテゴリ・解像度とNG登録">
-      <button type="button" data-classification="all" aria-pressed="true">すべて</button>
-      <button type="button" data-classification="anime" aria-pressed="false">アニメ</button>
-      <span class="controlDivider" aria-hidden="true"></span>
-      <button type="button" data-orientation="vertical-720" aria-pressed="true" aria-label="縦動画 720">縦720</button>
-      <button type="button" data-orientation="vertical-1080" aria-pressed="false" aria-label="縦動画 1080以上">縦1080</button>
-      <button type="button" data-orientation="horizontal-720" aria-pressed="false" aria-label="横動画 720">横720</button>
-      <button type="button" data-orientation="horizontal-1080" aria-pressed="false" aria-label="横動画 1080以上">横1080</button>
+    <div id="orientationFilter" role="group" aria-label="動画分類">
+      <button type="button" data-orientation="vertical" aria-pressed="true" aria-label="縦動画">タテ</button>
+      <button type="button" data-orientation="horizontal" aria-pressed="false" aria-label="横動画">ヨコ</button>
+      <button type="button" data-orientation="anime" aria-pressed="false" aria-label="アニメ動画">アニメ</button>
       <span class="controlDivider" aria-hidden="true"></span>
       <button id="adminTokenButton" type="button" aria-pressed="false" aria-label="ADMIN_TOKENを削除">認証済</button>
       <button id="blockButton" type="button" aria-label="この動画をNGリストへ追加">NG</button>
