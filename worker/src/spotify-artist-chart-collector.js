@@ -291,66 +291,9 @@ export function shouldPersistSpotifyArtistChart(chartDate, latestStoredDate = ''
     && (!latestStoredDate || chartDate > latestStoredDate);
 }
 
-export async function runSpotifyArtistChartScheduled(env, scheduledTime = Date.now(), dependencies = {}) {
-  const db = env?.OTHER_DB;
-  if (!db?.prepare) throw new Error('OTHER_DB binding is required for Spotify artist chart');
-  const expectedDate = previousJstDateKey(scheduledTime);
-  const latestDate = await latestStoredChartDate(db);
-  if (latestDate && latestDate >= expectedDate) {
-    // Persistence and R2 publication are separate failure domains. A retry
-    // must finish publication even when the chart was already committed.
-    const readModel = await publishSpotifyPagesReadModel(env);
-    return { skipped: true, reason: 'already-current', chart_date: latestDate, read_model_published: Boolean(readModel?.published) };
-  }
-
-  const fetchImpl = dependencies.fetchImpl || fetch;
-  const refreshed = await refreshSpotifyChartsAccessToken(
-    env?.SPOTIFY_CHARTS_REFRESH_TOKEN,
-    fetchImpl,
-  );
-  if (refreshed.rotated) {
-    await updateSpotifyRefreshWorkerSecret(env, refreshed.refresh_token, fetchImpl);
-  }
-
-  const capture = await fetchLatestSpotifyArtistChart(
-    refreshed.access_token,
-    latestDate,
-    expectedDate,
-    fetchImpl,
-  );
-  // The official chart can lag by more than one day. The upstream chart
-  // date, not yesterday's JST date, is the source of truth for new snapshots.
-  if (!shouldPersistSpotifyArtistChart(capture.chart_date, latestDate)) {
-    const readModel = await publishSpotifyPagesReadModel(env);
-    const result = {
-      skipped: true,
-      reason: 'no-newer-chart',
-      chart_date: capture.chart_date,
-      expected_date: expectedDate,
-      read_model_published: Boolean(readModel?.published),
-    };
-    console.info(JSON.stringify({ event: 'spotify_artist_chart_no_newer_chart', ...result }));
-    return result;
-  }
-
-  const matched = await persistSpotifyArtistChart(db, capture);
-  const readModel = await publishSpotifyPagesReadModel(env);
-  const result = {
-    skipped: false,
-    chart_date: capture.chart_date,
-    matched_artists: matched,
-    refresh_token_rotated: refreshed.rotated,
-    read_model_published: Boolean(readModel?.published),
-    source_lags_expected_date: capture.chart_date < expectedDate,
-  };
-  console.info(JSON.stringify({
-    event: 'spotify_artist_chart_persisted',
-    chart_date: result.chart_date,
-    expected_date: expectedDate,
-    matched_artists: matched,
-    source_lags_expected_date: result.source_lags_expected_date,
-    read_model_published: result.read_model_published,
-  }));
-  return result;
+// The official Japan chart collector is intentionally paused. Keep the pure
+// parsing/token helpers for a possible explicitly approved restart, but never
+// touch D1, Spotify OAuth, Cloudflare secrets or R2 from scheduled work.
+export async function runSpotifyArtistChartScheduled() {
+  return { skipped: true, reason: 'intentionally-paused' };
 }
-
