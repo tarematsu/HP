@@ -18,12 +18,15 @@ function r2(mutate = () => {}) {
 test('all configured charts and playlists require source state and saved capture; no matches is valid', async () => {
   const rows = await auditSpotifyCharts(r2(), now);
   assert.equal(rows.length, 21);
-  assert(rows.every(row => row.status === 'OK'));
-  assert(rows.every(row => row.detail.includes('history=in progress')));
+  assert.equal(rows.filter(row => row.status === 'PAUSED').length, 5);
+  assert.equal(rows.filter(row => row.status === 'OK').length, 16);
+  assert(rows.filter(row => row.status === 'PAUSED').every(row => row.detail.includes('intentionally paused')));
+  assert(rows.filter(row => row.status === 'OK').every(row => row.detail.includes('history=in progress')));
 });
 test('history writes/check timestamps cannot freshen old source observations', async () => {
   const rows = await auditSpotifyCharts(r2(value => value.observed_at ? { ...value, observed_at: now - 49 * 3600000, updated_at: now, checked_at: now } : value), now);
-  assert(rows.every(row => row.status === 'STALE'));
+  assert.equal(rows.filter(row => row.status === 'PAUSED').length, 5);
+  assert.equal(rows.filter(row => row.status === 'STALE').length, 16);
 });
 test('failed latest, failed history, invalid identity, stale chart and absent capture fail closed', async () => {
   for (const change of [
@@ -32,7 +35,11 @@ test('failed latest, failed history, invalid identity, stale chart and absent ca
     value => ({ ...value, chart_id: 'wrong' }),
     value => ({ ...value, latest_chart_date: '2026-09-01' }),
     value => ({ ...value, periods: [] }),
-  ]) assert((await auditSpotifyCharts(r2(change), now)).every(row => row.status !== 'OK'));
+  ]) {
+    const rows = await auditSpotifyCharts(r2(change), now);
+    assert.equal(rows.filter(row => row.status === 'PAUSED').length, 5);
+    assert.equal(rows.filter(row => row.status === 'OK').length, 0);
+  }
   const rows = await auditSpotifyCharts({ get: async () => { throw Error('Bearer SECRET'); } }, now);
   assert(rows.every(row => row.status === 'UNKNOWN'));
   assert(!JSON.stringify(rows).includes('SECRET'));
