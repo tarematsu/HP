@@ -775,8 +775,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     const url=stripNoise(entry.name,location.href); if (looksLikeVideoUrl(url)) directUrls.push(url);
   }} catch (_) {}
   for (const url of unique(directUrls)) urls.add(url);
-  reportProgress(pageLabel + '：APIリンクをクラウドへ引き渡し', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
-  reportProgress(pageLabel + '：ページ収集完了', 'APIリンク ' + apiLinks.length + '件をサーバー側でリダイレクト解決します\n動画URL候補 ' + urls.size + '件');
+  reportProgress(pageLabel + '：APIリンクを収集', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
+
   chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,apiUrls:apiLinks.slice(0,80),attempted:0,resolvedPages:0,emptyPages:0,failedPages:0,statuses:[],errors:[],directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
