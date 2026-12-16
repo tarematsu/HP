@@ -1,5 +1,5 @@
-export async function resolveTwivideoApiRedirects(apiUrls, fetchImpl = fetch) {
-  const resolved = new Set();
+export async function resolveTwivideoApiRedirectEntries(apiUrls, fetchImpl = fetch) {
+  const resolved = new Map();
   for (const rawUrl of [...new Set(apiUrls)].slice(0, 80)) {
     let apiUrl;
     try {
@@ -21,7 +21,7 @@ export async function resolveTwivideoApiRedirects(apiUrls, fetchImpl = fetch) {
       const finalUrl = new URL(response.url || apiUrl.toString());
       if (finalUrl.protocol === 'https:' && finalUrl.hostname.toLowerCase() === 'video.twimg.com') {
         finalUrl.hash = '';
-        resolved.add(finalUrl.toString());
+        resolved.set(apiUrl.toString(), finalUrl.toString());
       }
     } catch (error) {
       console.warn('twivideo-api-redirect-resolution-failed', {
@@ -30,5 +30,10 @@ export async function resolveTwivideoApiRedirects(apiUrls, fetchImpl = fetch) {
       });
     }
   }
-  return [...resolved];
+  return [...resolved].map(([apiUrl, mediaUrl]) => ({ apiUrl, mediaUrl }));
+}
+
+export async function resolveTwivideoApiRedirects(apiUrls, fetchImpl = fetch) {
+  const entries = await resolveTwivideoApiRedirectEntries(apiUrls, fetchImpl);
+  return [...new Set(entries.map((entry) => entry.mediaUrl))];
 }
