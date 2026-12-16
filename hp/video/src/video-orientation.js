@@ -60,5 +60,5 @@ export function matchesVideoOrientationFilter(mediaUrl, filter, classification =
   const normalized = normalizeVideoOrientationFilter(filter);
   if (normalized === 'both') return true;
   if (normalized === 'anime') return classification === 'anime';
-  return inferVideoOrientation(mediaUrl) === normalized;
+  return classification !== 'anime' && inferVideoOrientation(mediaUrl) === normalized;
 }
