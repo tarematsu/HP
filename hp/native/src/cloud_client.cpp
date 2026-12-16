@@ -168,7 +168,8 @@ std::string WinHttpErrorText(const char* action) {
   return std::string(action) + " failed (" + std::to_string(GetLastError()) + ")";
 }
 
-std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url) {
+std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url, std::optional<uint64_t>* durationMs = nullptr) {
+  if (durationMs) durationMs->reset();
   URL_COMPONENTS parts{};
   parts.dwStructSize = sizeof(parts);
   parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUrlPathLength =
@@ -208,6 +209,22 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url) {
         const unsigned long long parsed = _wcstoui64(value, &end, 10);
         if (end && end != value && *end == L'\0' && parsed > 0 &&
             parsed <= 1024ull * 1024 * 1024) length = static_cast<uint64_t>(parsed);
+      }
+      if (durationMs) {
+        for (const wchar_t* header : { L"Content-Duration", L"X-Content-Duration" }) {
+          wchar_t duration[64]{};
+          DWORD durationSize = sizeof(duration);
+          if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM,
+                  const_cast<wchar_t*>(header), duration, &durationSize,
+                  WINHTTP_NO_HEADER_INDEX)) continue;
+          wchar_t* end = nullptr;
+          const double seconds = std::wcstod(duration, &end);
+          if (end && end != duration && *end == L'\\0' &&
+              std::isfinite(seconds) && seconds > 0 && seconds <= 86400) {
+            *durationMs = static_cast<uint64_t>(seconds * 1000.0);
+            break;
+          }
+        }
       }
     }
   }
@@ -666,9 +683,12 @@ void CloudClient::ProcessTwivideoMetadataTasks() {
 
       JsonObject item;
       item.SetNamedValue(L"url", JsonValue::CreateStringValue(url));
-      const auto size = ProbeTwivideoContentLength(url);
+      std::optional<uint64_t> durationMs;
+      const auto size = ProbeTwivideoContentLength(url, &durationMs);
       if (size) item.SetNamedValue(L"sizeBytes",
           JsonValue::CreateNumberValue(static_cast<double>(*size)));
+      if (durationMs) item.SetNamedValue(L"durationMs",
+          JsonValue::CreateNumberValue(static_cast<double>(*durationMs)));
 
       std::wsmatch resolution;
       if (std::regex_search(url, resolution, resolutionPattern)) {
