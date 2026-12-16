@@ -85,6 +85,7 @@ export async function persistVideoMetadata(db, items, updatedAt = new Date().toI
             CASE WHEN incoming.analysisState = 'complete' THEN ? ELSE NULL END, ?
        FROM incoming
        INNER JOIN videos AS video ON video.media_url = incoming.mediaUrl
+      WHERE 1
      ON CONFLICT(video_id) DO UPDATE SET
        width = COALESCE(excluded.width, video_metadata.width),
        height = COALESCE(excluded.height, video_metadata.height),
@@ -167,6 +168,7 @@ export async function persistPendingVideoMetadata(db, items, updatedAt = new Dat
             analysisVersion,
             CASE WHEN analysisState = 'complete' THEN ? ELSE NULL END, ?
        FROM incoming
+      WHERE 1
      ON CONFLICT(media_url) DO UPDATE SET
        width = COALESCE(excluded.width, video_metadata_pending.width),
        height = COALESCE(excluded.height, video_metadata_pending.height),
@@ -221,7 +223,10 @@ export async function applyPendingVideoMetadata(db, urls) {
   ).bind(payload);
   const remove = db.prepare(
     `DELETE FROM video_metadata_pending
-      WHERE media_url IN (SELECT value FROM json_each(?))`
+      WHERE media_url IN (
+        SELECT video.media_url FROM videos AS video
+         WHERE video.media_url IN (SELECT value FROM json_each(?))
+      )`
   ).bind(payload);
   const results = await db.batch([insert, remove]);
   return (results?.[0]?.results || []).length;
