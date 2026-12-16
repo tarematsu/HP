@@ -301,6 +301,20 @@ export default {
       return new Response(response.body, { status: response.status, headers: response.headers });
     }
 
+    if (pathname === '/v1/native/twivideo-metadata-tasks') {
+      if (request.method !== 'GET') {
+        return new Response(null, { status: 405, headers: { Allow: 'GET', 'Cache-Control': 'no-store' } });
+      }
+      const deviceId = deviceIdFromRequest(request);
+      if (!deviceId || !authorizedDevice(request, env, deviceId)) return unauthorizedVideoResponse();
+      const response = await integratedVideoFetch(
+        'https://video.internal/api/admin/video-metadata/tasks?limit=6',
+        { method: 'GET' },
+        env, ctx
+      );
+      return new Response(response.body, { status: response.status, headers: response.headers });
+    }
+
     if (pathname === '/v1/native/twivideo-metadata') {
       if (request.method !== 'POST') {
         return new Response(null, { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } });
