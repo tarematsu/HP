@@ -717,8 +717,9 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       for (uint32_t i = 0; i < apiUrls.Size(); ++i) {
         if (apiUrls.GetAt(i).ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
         const std::wstring apiUrl = apiUrls.GetAt(i).GetString().c_str();
-        if (apiUrl.starts_with(L"https://twivideo.net/api/video.php?id=") ||
-            apiUrl.starts_with(L"https://www.twivideo.net/api/video.php?id=")) collectedApiUrls_.insert(apiUrl);
+        if (collectedApiUrls_.size() < 80 &&
+            (apiUrl.starts_with(L"https://twivideo.net/api/video.php?id=") ||
+             apiUrl.starts_with(L"https://www.twivideo.net/api/video.php?id="))) collectedApiUrls_.insert(apiUrl);
       }
     }
     const std::wstring pageName = pageIndex_ == 0 ? L"trending" :
