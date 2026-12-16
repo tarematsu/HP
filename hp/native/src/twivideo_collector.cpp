@@ -19,6 +19,25 @@ bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
   return value && value->load(std::memory_order_acquire);
 }
 
+bool BringCollectionWindowToFront(HWND window) {
+  if (!window || !IsWindow(window)) return false;
+  if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+  else ShowWindow(window, SW_SHOW);
+  SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+  BringWindowToTop(window);
+  SetForegroundWindow(window);
+  SetActiveWindow(window);
+  SetFocus(window);
+  return GetForegroundWindow() == window;
+}
+
+void RestoreCollectionWindowZOrder(HWND window) {
+  if (!window || !IsWindow(window)) return;
+  SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+}
+
 
 }  // namespace
 
@@ -42,6 +61,10 @@ void TwivideoCollector::Start(int64_t nowMs) {
   pageIndex_ = 0;
   completed_ = false;
   collectedUrls_.clear();
+  const bool foreground = BringCollectionWindowToFront(window_);
+  RecordTwivideo(userDataFolder_, foreground
+      ? L"native window promoted to foreground and topmost for TwiVideo collection"
+      : L"native window promoted to topmost; Windows foreground activation was denied");
   log_.Info(L"Twivideo foreground collection started");
   RecordTwivideo(userDataFolder_, L"foreground collection started for trending and ranking");
   Begin(nowMs);
@@ -136,6 +159,10 @@ void TwivideoCollector::CreateController(uint64_t generation) {
 
 void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   if (!started_ || generation != generation_ || !controller_) return;
+  const bool foreground = BringCollectionWindowToFront(window_);
+  RecordTwivideo(userDataFolder_, foreground
+      ? L"WebView2 ready; native collection window confirmed foreground and topmost"
+      : L"WebView2 ready; native collection window topmost but foreground activation was denied");
   // The WebView2 controller owns the entire native app client area during this device test.
   RECT bounds = bounds_;
   if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) GetClientRect(window_, &bounds);
@@ -304,8 +331,61 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     urls.push(...extractUrlsFromText(doc.documentElement?.innerHTML || '', baseUrl));
     return unique(urls.map(url => stripNoise(url, baseUrl)));
   }
-  function isLoadMore(element) {
-    return /^(もっと見る|続きを読み込む|もっと読み込む)$/.test(clean(element.innerText || element.textContent));
+  function findLoadMoreControl() {
+    const labels = ['もっと見る', '続きを読み込む', 'もっと読み込む'];
+    const candidates = Array.from(document.querySelectorAll(
+      'button,a,[role="button"],input[type="button"],input[type="submit"],[onclick],[tabindex]'
+    ));
+    const matches = [];
+    for (const element of candidates) {
+      const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+      const text = clean([element.innerText, element.textContent, element.value,
+        element.getAttribute('aria-label')].filter(Boolean).join(' '));
+      if (!text || !labels.some(label => text === label || text.includes(label))) continue;
+      if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' ||
+          style.visibility === 'hidden' || Number(style.opacity) === 0 ||
+          element.disabled || element.getAttribute('aria-disabled') === 'true') continue;
+      matches.push({element, area: rect.width * rect.height, textLength: text.length});
+    }
+    matches.sort((a, b) => a.area - b.area || a.textLength - b.textLength);
+    return matches[0]?.element || null;
+  }
+  function scrollPageToBottom() {
+    const root = document.scrollingElement || document.documentElement;
+    const containers = [root, ...document.querySelectorAll('body *')];
+    for (const element of containers) {
+      if (!element || element.clientHeight <= 0 || element.scrollHeight <= element.clientHeight + 80) continue;
+      const overflowY = getComputedStyle(element).overflowY;
+      if (element === root || overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+        element.scrollTop = element.scrollHeight;
+      }
+    }
+    window.scrollTo(0, Math.max(
+      document.documentElement?.scrollHeight || 0,
+      document.body?.scrollHeight || 0,
+      root?.scrollHeight || 0
+    ));
+  }
+  function pageProgressMetrics() {
+    const root = document.scrollingElement || document.documentElement;
+    return {
+      height: Math.max(root?.scrollHeight || 0, document.body?.scrollHeight || 0),
+      apiLinks: getTwiVideoApiLinks(500).length,
+      cards: document.querySelectorAll('a[href*="/api/video.php?id="]').length,
+      textLength: document.body?.innerText?.length || 0
+    };
+  }
+  function hasPageProgress(before, after) {
+    return after.height > before.height || after.apiLinks > before.apiLinks ||
+      after.cards > before.cards || after.textLength > before.textLength;
+  }
+  async function waitForPageProgress(before) {
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      await sleep(500);
+      scrollPageToBottom();
+      if (hasPageProgress(before, pageProgressMetrics())) return true;
+    }
+    return false;
   }
   async function fetchText(url) {
     const response = await fetch(url, {method:'GET',credentials:'include',cache:'no-store',redirect:'follow',
@@ -341,18 +421,21 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   viewport.name='viewport'; viewport.content='width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
   if (!viewport.parentNode) document.head.appendChild(viewport);
   await sleep(1800);
-  let clicks=0, apiLinks=getTwiVideoApiLinks(80);
-  for (let index=0; index<5; index+=1) {
-    window.scrollTo(0,document.documentElement.scrollHeight); await sleep(500);
-    const button=Array.from(document.querySelectorAll('button,a,[role="button"],input[type="button"]')).find(isLoadMore);
-
-)JS";
-    value += LR"JS(
-    if (!button) break;
-    button.click(); clicks+=1; await sleep(1600);
+  let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='click-limit';
+  const maxLoadMoreClicks=30;
+  for (let index=0; index<maxLoadMoreClicks; index+=1) {
+    scrollPageToBottom(); await sleep(700);
+    const button=findLoadMoreControl();
+    if (!button) { loadMoreStop='button-not-found'; break; }
+    const before=pageProgressMetrics();
+    button.scrollIntoView({block:'center',inline:'center'});
+    await sleep(150);
+    button.click(); clicks+=1;
+    const progressed=await waitForPageProgress(before);
     apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
+    if (!progressed) { loadMoreStop='no-page-growth-after-click'; break; }
   }
-  window.scrollTo(0,document.documentElement.scrollHeight); await sleep(500);
+  scrollPageToBottom(); await sleep(700);
   apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
   const urls=new Set(), directUrls=extractUrlsFromDocument(document,location.href)
     .concat(extractUrlsFromText(document.documentElement?.innerHTML || '',location.href));
@@ -373,7 +456,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     }
     await sleep(450);
   }
-  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
+  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
     statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
@@ -407,6 +490,9 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     }
     const std::wstring pageName = pageIndex_ == 0 ? L"trending" : L"ranking";
     const int clicks = static_cast<int>(object.GetNamedNumber(L"clicks", 0));
+    std::wstring loadMoreStop = L"unknown";
+    if (object.HasKey(L"loadMoreStop") && object.GetNamedValue(L"loadMoreStop").ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
+      loadMoreStop = object.GetNamedString(L"loadMoreStop").c_str();
     const int apiCount = static_cast<int>(object.GetNamedNumber(L"apiUrlCount", 0));
     const int attempted = static_cast<int>(object.GetNamedNumber(L"attempted", 0));
     const int resolvedPages = static_cast<int>(object.GetNamedNumber(L"resolvedPages", 0));
@@ -414,7 +500,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     const int failedPages = static_cast<int>(object.GetNamedNumber(L"failedPages", 0));
     const int directCount = static_cast<int>(object.GetNamedNumber(L"directUrlCount", 0));
     RecordTwivideo(userDataFolder_, L"page processed page=" + pageName +
-      L" clicks=" + std::to_wstring(clicks) + L" api_links=" + std::to_wstring(apiCount) +
+      L" clicks=" + std::to_wstring(clicks) + L" load_more_stop=" + loadMoreStop + L" api_links=" + std::to_wstring(apiCount) +
       L" attempted=" + std::to_wstring(attempted) + L" resolved_pages=" + std::to_wstring(resolvedPages) +
       L" empty_pages=" + std::to_wstring(emptyPages) + L" failed_pages=" + std::to_wstring(failedPages) +
       L" direct_urls=" + std::to_wstring(directCount) + L" page_video_urls=" + std::to_wstring(array.Size()) +
@@ -441,6 +527,8 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     if (!cloud_.ImportTwivideoUrls(urls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
     RecordTwivideo(userDataFolder_, L"both pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
     completed_ = true; timeoutAt_ = 0;
+    RestoreCollectionWindowZOrder(window_);
+    RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
     log_.Info(L"Twivideo foreground collection completed urls=" + std::to_wstring(urls.size()));
   } catch (...) { Fail(UnixMillis(), L"collection-result-parse-failed"); }
 }
