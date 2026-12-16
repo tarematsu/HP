@@ -341,6 +341,7 @@ void CloudClient::SaveCacheMetadata() {
 void CloudClient::Loop() {
   while (!stopping_) {
     UploadPendingTwivideoImport();
+    UploadPendingXAnimeImport();
     try { Synchronize(); }
     catch (const std::exception& error) {
       ApplyPresenceFallback();
@@ -536,6 +537,51 @@ void CloudClient::UploadPendingTwivideoImport() {
     AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload exception; pending payload retained: " + Utf8ToWide(error.what()));
     log_.Warn(L"Twivideo import upload failed; pending payload retained: " +
               Utf8ToWide(error.what()));
+  }
+}
+
+bool CloudClient::ImportXAnimeUrls(const std::vector<std::wstring>& urls) {
+  std::lock_guard pendingLock(pendingTwivideoImportMutex_);
+  if (deviceToken_.empty() || urls.empty() || urls.size() > 200) return false;
+  try {
+    std::string body = "{\"sourceUrl\":\"https://x.com/KaiyoYagi/media\",\"sourceAccount\":\"KaiyoYagi\",\"classification\":\"anime\",\"urls\":[";
+    bool first = true;
+    for (const auto& url : urls) {
+      if (url.rfind(L"https://video.twimg.com/", 0) != 0 || url.size() > 4096) continue;
+      if (!first) body.push_back(',');
+      first = false;
+      body += WideToUtf8(JsonQuote(url));
+    }
+    body += "]}";
+    if (first) return false;
+    const fs::path pendingPath = dataDir_ / L"x-anime-import-pending.json";
+    if (fs::exists(pendingPath) || !AtomicWriteText(pendingPath, body)) return false;
+    log_.Info(L"X anime media import queued final_video_urls=" + std::to_wstring(urls.size()));
+    RefreshNow();
+    return true;
+  } catch (const std::exception& error) {
+    log_.Warn(L"X anime media import queue failed: " + Utf8ToWide(error.what()));
+    return false;
+  }
+}
+
+void CloudClient::UploadPendingXAnimeImport() {
+  std::lock_guard pendingLock(pendingTwivideoImportMutex_);
+  const fs::path pendingPath = dataDir_ / L"x-anime-import-pending.json";
+  const auto body = ReadTextFile(pendingPath);
+  if (!body || body->empty() || deviceToken_.empty()) return;
+  try {
+    const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
+    const auto response = Request(L"POST", path, deviceToken_, {}, *body);
+    if (response.status == 200 || response.status == 202) {
+      if (!DeleteFileW(pendingPath.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
+        log_.Warn(L"X anime import acknowledged but pending file could not be removed");
+      else log_.Info(L"X anime media import uploaded to cloud");
+      return;
+    }
+    log_.Warn(L"X anime media import returned HTTP " + std::to_wstring(response.status));
+  } catch (const std::exception& error) {
+    log_.Warn(L"X anime media import upload failed: " + Utf8ToWide(error.what()));
   }
 }
 
