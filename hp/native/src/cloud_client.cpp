@@ -620,7 +620,7 @@ void CloudClient::UploadPendingTwivideoImport() {
       if (itemStart == std::string::npos) continue;
       const size_t state = enrichedBody.find(",\"analysisState\":\"pending\"}", itemStart);
       if (state == std::string::npos) continue;
-      enrichedBody.insert(state, ",\\"sizeBytes\\":" + std::to_string(*size));
+      enrichedBody.insert(state, ",\"sizeBytes\":" + std::to_string(*size));
     }
     if (enrichedBody != *body) {
       if (AtomicWriteText(pendingPath, enrichedBody))
