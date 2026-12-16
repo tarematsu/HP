@@ -780,7 +780,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   for (const url of unique(directUrls)) urls.add(url);
   reportProgress(pageLabel + '：APIリンクを収集', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
 
-  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,apiUrls:apiLinks.slice(0,80),attempted:0,resolvedPages:0,emptyPages:0,failedPages:0,statuses:[],errors:[],directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
+  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,apiUrls:apiLinks.slice(0,50),attempted:0,resolvedPages:0,emptyPages:0,failedPages:0,statuses:[],errors:[],directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
     return value;
