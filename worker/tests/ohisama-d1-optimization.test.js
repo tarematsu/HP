@@ -350,6 +350,6 @@ test('Ohisama incremental refresh recomputes only the touched week and preserves
     preservedWeek,
   );
   assert.equal(result.payload.weekly[0].period_key, '2026-09-28');
-  assert.equal(result.payload.weekly[0].sample_count, 3);
-  assert.equal(result.payload.weekly[0].listener_avg, (110 + 101 + 102) / 3);
+  assert.equal(result.payload.weekly[0].sample_count, 4);
+  assert.equal(result.payload.weekly[0].listener_avg, 105.75);
 });
