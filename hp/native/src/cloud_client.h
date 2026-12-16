@@ -28,7 +28,7 @@ class CloudClient {
   bool RequestRemoteRefresh();
   std::string FetchUpdateManifest();
   TelemetryReceipt SendTelemetry(const std::string& json);
-  bool ImportTwivideoUrls(const std::vector<std::wstring>& urls, const std::vector<std::wstring>& apiUrls = {});
+  bool ImportTwivideoUrls(const std::vector<std::wstring>& urls);
   void QueueTelemetry(std::string json, TelemetryCallback callback);
   bool AcknowledgeCommand(int64_t id, bool success, const std::wstring& result);
   std::wstring LastSuccessText() const;
@@ -94,6 +94,7 @@ class CloudClient {
   std::shared_ptr<PendingTelemetry> pendingTelemetry_;
   uint64_t pendingTelemetryGeneration_ = 0;
   std::mutex pendingExchangeMutex_;
+  std::mutex pendingTwivideoImportMutex_;
   std::wstring pendingExchangeBundlePath_;
   std::vector<uint8_t> pendingExchangeRadar_;
 

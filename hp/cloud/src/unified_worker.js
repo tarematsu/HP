@@ -263,12 +263,11 @@ export default {
         return Response.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
       }
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
-          !Array.isArray(body.urls) || body.urls.length > 80 ||
-          body.urls.some((value) => typeof value !== 'string' || value.length > 4096) ||
-          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 160)) ||
-          (body.apiUrls !== undefined && (!Array.isArray(body.apiUrls) || body.apiUrls.length > 80 ||
-            body.apiUrls.some((value) => typeof value !== 'string' || value.length > 4096)))) {
-        return Response.json({ ok: false, error: 'Invalid video or API URL list' }, { status: 400 });
+          !Array.isArray(body.urls) || body.urls.length === 0 || body.urls.length > 80 ||
+          body.urls.some((value) => typeof value !== 'string' || value.length > 4096 ||
+            !/^https:\/\/(?:video\.twimg\.com|pbs\.twimg\.com)\//i.test(value)) ||
+          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 160))) {
+        return Response.json({ ok: false, error: 'Invalid final video URL or metadata list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
       if (sourceUrl !== 'https://twivideo.net/?trending') {

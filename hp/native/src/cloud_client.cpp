@@ -3,9 +3,6 @@
 #include "twivideo_diagnostics.h"
 #include <charconv>
 #include <cwchar>
-#include <atomic>
-#include <set>
-#include <thread>
 #include <regex>
 #include <limits>
 #include <winrt/Windows.Data.Json.h>
@@ -236,98 +233,6 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url, std:
   if (connection) WinHttpCloseHandle(connection);
   WinHttpCloseHandle(session);
   return length;
-}
-
-std::optional<std::wstring> ResolveTwivideoApiRedirect(const std::wstring& apiUrl) {
-  HINTERNET session = WinHttpOpen(L"HomePanel-TwiVideo-Redirect/1.0",
-      WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-      WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!session) return std::nullopt;
-  WinHttpSetTimeouts(session, 1000, 1000, 1500, 1500);
-  std::wstring current = apiUrl;
-  std::optional<std::wstring> resolved;
-
-  for (int hop = 0; hop < 5; ++hop) {
-    URL_COMPONENTS parts{};
-    parts.dwStructSize = sizeof(parts);
-    parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUrlPathLength =
-        parts.dwExtraInfoLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(current.c_str(), 0, 0, &parts) ||
-        parts.nScheme != INTERNET_SCHEME_HTTPS ||
-        parts.nPort != INTERNET_DEFAULT_HTTPS_PORT || !parts.lpszHostName) break;
-
-    const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
-    const bool isTwiVideoHost = _wcsicmp(host.c_str(), L"twivideo.net") == 0 ||
-        _wcsicmp(host.c_str(), L"www.twivideo.net") == 0;
-    const bool allowedHost = isTwiVideoHost ||
-        _wcsicmp(host.c_str(), L"video.twimg.com") == 0;
-    if (!allowedHost || (hop == 0 && !isTwiVideoHost)) break;
-
-    std::wstring path(parts.lpszUrlPath ? std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/");
-    if (parts.lpszExtraInfo && parts.dwExtraInfoLength)
-      path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-
-    HINTERNET connection = WinHttpConnect(session, host.c_str(), parts.nPort, 0);
-    HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET",
-        path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-        WINHTTP_FLAG_SECURE) : nullptr;
-    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    if (request) {
-      const bool redirectDisabled = WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY,
-          &redirectPolicy, sizeof(redirectPolicy)) != FALSE;
-      const bool rangeAdded = WinHttpAddRequestHeaders(request, L"Range: bytes=0-0\r\n",
-          static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE) != FALSE;
-      if (!redirectDisabled || !rangeAdded) {
-        WinHttpCloseHandle(request);
-        WinHttpCloseHandle(connection);
-        request = nullptr;
-        connection = nullptr;
-      }
-    }
-
-    DWORD status = 0;
-    DWORD statusSize = sizeof(status);
-    const bool received = request &&
-        WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(request, nullptr) &&
-        WinHttpQueryHeaders(request,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
-            WINHTTP_NO_HEADER_INDEX);
-
-    if (received && (status == 301 || status == 302 || status == 303 ||
-                     status == 307 || status == 308)) {
-      wchar_t location[4096]{};
-      DWORD locationSize = sizeof(location);
-      if (WinHttpQueryHeaders(request, WINHTTP_QUERY_LOCATION,
-              WINHTTP_HEADER_NAME_BY_INDEX, location, &locationSize,
-              WINHTTP_NO_HEADER_INDEX)) {
-        std::wstring next(location);
-        if (next.rfind(L"https://", 0) != 0) {
-          if (next.rfind(L"//", 0) == 0) next = L"https:" + next;
-          else if (!next.empty() && next.front() == L'/') next = L"https://" + host + next;
-          else next.clear();
-        }
-        if (!next.empty()) current = std::move(next);
-        else hop = 5;
-      } else {
-        hop = 5;
-      }
-    } else if (received && (status == 200 || status == 206 || status == 416) &&
-               _wcsicmp(host.c_str(), L"video.twimg.com") == 0) {
-      resolved = current;
-      hop = 5;
-    } else {
-      hop = 5;
-    }
-
-    if (request) WinHttpCloseHandle(request);
-    if (connection) WinHttpCloseHandle(connection);
-  }
-
-  WinHttpCloseHandle(session);
-  return resolved;
 }
 
 }
@@ -607,15 +512,14 @@ TelemetryReceipt CloudClient::SendTelemetry(const std::string& jsonBody) {
   return {};
 }
 
-bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls,
-                                        const std::vector<std::wstring>& apiUrls) {
+bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
+  std::lock_guard pendingLock(pendingTwivideoImportMutex_);
   const fs::path diagnosticPath = dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log";
-  if (deviceToken_.empty() || urls.size() > 80 || apiUrls.size() > 80) {
-    AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue rejected payload: missing device token or invalid URL count");
+  if (deviceToken_.empty() || urls.empty() || urls.size() > 80) {
+    AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue rejected payload: missing device token or invalid final URL count");
     return false;
   }
-  AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue requested direct URLs=" + std::to_wstring(urls.size()) +
-      L" API redirect URLs=" + std::to_wstring(apiUrls.size()));
+  AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue requested final video URLs=" + std::to_wstring(urls.size()));
   try {
     std::string body = "{\"sourceUrl\":\"https://twivideo.net/?trending\",\"urls\":[";
     bool first = true;
@@ -625,20 +529,13 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls,
       first = false;
       body += WideToUtf8(JsonQuote(url));
     }
-    body += "],\"apiUrls\":[";
-    bool firstApi = true;
-    for (const auto& url : apiUrls) {
-      if (url.empty() || url.size() > 4096) continue;
-      if (!firstApi) body.push_back(',');
-      firstApi = false;
-      body += WideToUtf8(JsonQuote(url));
-    }
     body += "],\"metadata\":[";
     bool firstMetadata = true;
     const std::wregex resolutionPattern(L"/([0-9]{3,5})x([0-9]{3,5})/");
     const std::wregex mediaIdPattern(L"/(ext_tw_video|amplify_video|tweet_video)/([0-9]+)/");
     for (const auto& url : urls) {
-      if (url.empty() || url.size() > 4096) continue;
+      if (url.empty() || url.size() > 4096 ||
+          url.rfind(L"https://video.twimg.com/", 0) != 0) continue;
       if (!firstMetadata) body.push_back(',');
       firstMetadata = false;
       body += "{\"url\":" + WideToUtf8(JsonQuote(url));
@@ -660,25 +557,34 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls,
       }
       body += ",\"analysisState\":\"pending\"}";
     }
-    const std::wregex apiIdPattern(L"/api/video\\.php\\?id=([A-Za-z0-9_-]+)");
-    for (const auto& apiUrl : apiUrls) {
-      if (apiUrl.empty() || apiUrl.size() > 4096) continue;
-      std::wsmatch apiId;
-      if (!std::regex_search(apiUrl, apiId, apiIdPattern)) continue;
-      if (!firstMetadata) body.push_back(',');
-      firstMetadata = false;
-      const std::wstring groupKey = L"twivideo-ext_tw_video-" + apiId[1].str();
-      body += "{\"apiUrl\":" + WideToUtf8(JsonQuote(apiUrl));
-      body += ",\"variantGroupKey\":" + WideToUtf8(JsonQuote(groupKey));
-      body += ",\"analysisState\":\"pending\"}";
-    }
     body += "]}";
     const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
-    if ((first && firstApi) || fs::exists(pendingPath)) {
-      AppendTwivideoDiagnostic(diagnosticPath, (first && firstApi)
-          ? L"cloud queue had no valid direct or API URLs after validation"
+    if (fs::exists(pendingPath)) {
+      const auto pendingText = ReadTextFile(pendingPath);
+      if (pendingText) {
+        try {
+          const auto pendingObject = JsonValue::Parse(Utf8ToWide(*pendingText)).GetObject();
+          if (pendingObject.HasKey(L"apiUrls") &&
+              pendingObject.GetNamedValue(L"apiUrls").ValueType() == JsonValueType::Array &&
+              pendingObject.GetNamedArray(L"apiUrls").Size() > 0) {
+            const bool hasFinalUrls = pendingObject.HasKey(L"urls") &&
+                pendingObject.GetNamedValue(L"urls").ValueType() == JsonValueType::Array &&
+                pendingObject.GetNamedArray(L"urls").Size() > 0;
+            if (!hasFinalUrls && DeleteFileW(pendingPath.c_str())) {
+              AppendTwivideoDiagnostic(diagnosticPath,
+                  L"removed obsolete API-only pending payload from previous cloud-side resolver version");
+            }
+          }
+        } catch (...) {
+          // Preserve malformed or unrecognized pending data for diagnosis.
+        }
+      }
+    }
+    if (first || fs::exists(pendingPath)) {
+      AppendTwivideoDiagnostic(diagnosticPath, first
+          ? L"cloud queue had no valid final URLs after validation"
           : L"cloud queue already contains an earlier pending payload; new batch not overwritten");
-      log_.Warn(L"Twivideo import is already pending; retaining the earlier payload");
+      log_.Warn(L"Twivideo import is already pending or contains no valid URLs");
       return false;
     }
     if (!AtomicWriteText(pendingPath, body)) {
@@ -686,9 +592,8 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls,
       log_.Warn(L"Twivideo import could not be queued locally");
       return false;
     }
-    AppendTwivideoDiagnostic(diagnosticPath, L"cloud import payload saved to twivideo-import-pending.json");
-    log_.Info(L"Twivideo import queued direct_urls=" + std::to_wstring(urls.size()) +
-        L" api_redirect_urls=" + std::to_wstring(apiUrls.size()));
+    AppendTwivideoDiagnostic(diagnosticPath, L"final URL batch saved to twivideo-import-pending.json");
+    log_.Info(L"Twivideo import queued final_video_urls=" + std::to_wstring(urls.size()));
     RefreshNow();
     return true;
   } catch (const std::exception& error) {
@@ -699,170 +604,17 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls,
 }
 
 void CloudClient::UploadPendingTwivideoImport() {
+  std::lock_guard pendingLock(pendingTwivideoImportMutex_);
   const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
   const auto body = ReadTextFile(pendingPath);
   if (!body || body->empty() || deviceToken_.empty()) return;
-  std::string enrichedBody = *body;
-  std::string retryBody;
-  bool hasUnresolvedApiUrls = false;
-
-  try {
-    JsonObject pending = JsonObject::Parse(Utf8ToWide(*body));
-    std::vector<std::wstring> apiUrls;
-    if (pending.HasKey(L"apiUrls") &&
-        pending.GetNamedValue(L"apiUrls").ValueType() == JsonValueType::Array) {
-      const JsonArray apiArray = pending.GetNamedArray(L"apiUrls");
-      for (uint32_t i = 0; i < apiArray.Size() && apiUrls.size() < 80; ++i) {
-        if (apiArray.GetAt(i).ValueType() == JsonValueType::String)
-          apiUrls.push_back(apiArray.GetStringAt(i).c_str());
-      }
-    }
-
-    std::vector<std::optional<std::wstring>> resolved(apiUrls.size());
-    std::atomic_size_t nextIndex{0};
-    std::vector<std::thread> workers;
-    const size_t workerCount = std::min<size_t>(5, apiUrls.size());
-    for (size_t worker = 0; worker < workerCount; ++worker) {
-      workers.emplace_back([&] {
-        for (;;) {
-          const size_t index = nextIndex.fetch_add(1);
-          if (index >= apiUrls.size()) break;
-          resolved[index] = ResolveTwivideoApiRedirect(apiUrls[index]);
-        }
-      });
-    }
-    for (auto& worker : workers) worker.join();
-
-    JsonArray mergedUrls;
-    JsonArray unresolvedApiUrls;
-    JsonArray mergedMetadata;
-    JsonArray unresolvedMetadata;
-    std::set<std::wstring> seenUrls;
-    if (pending.HasKey(L"urls") &&
-        pending.GetNamedValue(L"urls").ValueType() == JsonValueType::Array) {
-      const JsonArray directUrls = pending.GetNamedArray(L"urls");
-      for (uint32_t i = 0; i < directUrls.Size(); ++i) {
-        if (directUrls.GetAt(i).ValueType() != JsonValueType::String) continue;
-        const std::wstring url = directUrls.GetStringAt(i).c_str();
-        if (!url.empty() && seenUrls.insert(url).second)
-          mergedUrls.Append(JsonValue::CreateStringValue(url));
-      }
-    }
-
-    size_t resolvedCount = 0;
-    for (size_t index = 0; index < apiUrls.size(); ++index) {
-      if (resolved[index]) {
-        if (seenUrls.insert(*resolved[index]).second) {
-          mergedUrls.Append(JsonValue::CreateStringValue(*resolved[index]));
-          ++resolvedCount;
-        }
-      } else {
-        unresolvedApiUrls.Append(JsonValue::CreateStringValue(apiUrls[index]));
-        hasUnresolvedApiUrls = true;
-      }
-    }
-
-    if (pending.HasKey(L"metadata") &&
-        pending.GetNamedValue(L"metadata").ValueType() == JsonValueType::Array) {
-      const JsonArray originalMetadata = pending.GetNamedArray(L"metadata");
-      for (uint32_t i = 0; i < originalMetadata.Size(); ++i) {
-        if (originalMetadata.GetAt(i).ValueType() != JsonValueType::Object) continue;
-        JsonObject item = originalMetadata.GetObjectAt(i);
-        if (item.HasKey(L"apiUrl") &&
-            item.GetNamedValue(L"apiUrl").ValueType() == JsonValueType::String) {
-          const std::wstring apiUrl = item.GetNamedString(L"apiUrl").c_str();
-          bool matched = false;
-          for (size_t index = 0; index < apiUrls.size(); ++index) {
-            if (apiUrls[index] != apiUrl) continue;
-            matched = true;
-            if (resolved[index]) {
-              item.SetNamedValue(L"url", JsonValue::CreateStringValue(*resolved[index]));
-              if (seenUrls.contains(*resolved[index]))
-                mergedMetadata.Append(JsonValue::CreateObjectValue(item));
-            } else {
-              unresolvedMetadata.Append(JsonValue::CreateObjectValue(item));
-            }
-            break;
-          }
-          if (matched) continue;
-        }
-        if (!item.HasKey(L"url") ||
-            item.GetNamedValue(L"url").ValueType() != JsonValueType::String) continue;
-        const std::wstring mediaUrl = item.GetNamedString(L"url").c_str();
-        if (seenUrls.contains(mediaUrl))
-          mergedMetadata.Append(JsonValue::CreateObjectValue(item));
-      }
-    }
-
-    JsonObject retryPayload;
-    if (pending.HasKey(L"sourceUrl"))
-      retryPayload.SetNamedValue(L"sourceUrl", pending.GetNamedValue(L"sourceUrl"));
-    retryPayload.SetNamedValue(L"urls", JsonValue::CreateArrayValue(JsonArray{}));
-    retryPayload.SetNamedValue(L"apiUrls", JsonValue::CreateArrayValue(unresolvedApiUrls));
-    retryPayload.SetNamedValue(L"metadata", JsonValue::CreateArrayValue(unresolvedMetadata));
-    retryBody = WideToUtf8(retryPayload.Stringify());
-
-    pending.SetNamedValue(L"urls", JsonValue::CreateArrayValue(mergedUrls));
-    pending.SetNamedValue(L"apiUrls", JsonValue::CreateArrayValue(JsonArray{}));
-    pending.SetNamedValue(L"metadata", JsonValue::CreateArrayValue(mergedMetadata));
-    enrichedBody = WideToUtf8(pending.Stringify());
-
-    if (!apiUrls.empty()) {
-      AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
-          L"native redirect resolution completed: resolved=" +
-          std::to_wstring(resolvedCount) + L" unresolved=" +
-          std::to_wstring(unresolvedApiUrls.Size()) + L" api_urls=" +
-          std::to_wstring(apiUrls.size()));
-    }
-
-    if (mergedUrls.Size() == 0 && hasUnresolvedApiUrls) {
-      if (!AtomicWriteText(pendingPath, retryBody))
-        log_.Warn(L"TwiVideo redirect retries could not be persisted; original payload retained");
-      return;
-    }
-  } catch (const std::exception& error) {
-    AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
-        L"native API redirect resolution failed; original payload retained: " + Utf8ToWide(error.what()));
-    return;
-  }
-
-  try {
-    const std::regex mediaUrlPattern(R"("url":"(https://video\.twimg\.com/[^"]+)")");
-    std::vector<std::string> mediaUrls;
-    for (std::sregex_iterator it(enrichedBody.begin(), enrichedBody.end(), mediaUrlPattern), end;
-         it != end && mediaUrls.size() < 6; ++it) mediaUrls.push_back((*it)[1].str());
-    for (const auto& encodedUrl : mediaUrls) {
-      const auto size = ProbeTwivideoContentLength(Utf8ToWide(encodedUrl));
-      if (!size) continue;
-      const std::string needle = "\"url\":\"" + encodedUrl + "\"";
-      const size_t itemStart = enrichedBody.find(needle);
-      if (itemStart == std::string::npos) continue;
-      const size_t state = enrichedBody.find(",\"analysisState\":\"pending\"}", itemStart);
-      if (state == std::string::npos) continue;
-      enrichedBody.insert(state, ",\"sizeBytes\":" + std::to_string(*size));
-    }
-    if (enrichedBody != *body) {
-      AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
-          L"native metadata enriched in-memory before cloud upload");
-    }
-  } catch (...) {
-    // Metadata probing is best-effort; the original collection payload remains uploadable.
-  }
-
   const fs::path diagnosticPath = dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log";
   AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload attempt started");
   try {
     const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
-    const auto response = Request(L"POST", path, deviceToken_, {}, enrichedBody);
+    const auto response = Request(L"POST", path, deviceToken_, {}, *body);
     if (response.status == 200 || response.status == 202) {
-      if (hasUnresolvedApiUrls && !retryBody.empty()) {
-        if (AtomicWriteText(pendingPath, retryBody)) {
-          AppendTwivideoDiagnostic(diagnosticPath, L"resolved URLs uploaded; unresolved API URLs retained for retry");
-        } else {
-          AppendTwivideoDiagnostic(diagnosticPath, L"resolved URLs uploaded but unresolved retry payload could not be saved");
-          log_.Warn(L"TwiVideo import acknowledged but unresolved API URLs could not be persisted");
-        }
-      } else if (DeleteFileW(pendingPath.c_str())) {
+      if (DeleteFileW(pendingPath.c_str())) {
         AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload acknowledged HTTP " + std::to_wstring(response.status) + L"; pending payload removed");
         log_.Info(L"Twivideo import uploaded to cloud");
       } else if (GetLastError() == ERROR_FILE_NOT_FOUND) {
@@ -958,6 +710,7 @@ void CloudClient::ProcessTwivideoMetadataTasks() {
     log_.Warn(L"TwiVideo metadata task processing failed: " + Utf8ToWide(error.what()));
   }
 }
+
 
 bool CloudClient::AcknowledgeCommand(int64_t id, bool success, const std::wstring& result) {
   try {

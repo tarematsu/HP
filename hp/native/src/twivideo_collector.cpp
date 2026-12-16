@@ -1,9 +1,11 @@
 #include "twivideo_collector.h"
 #include "shared_webview_environment.h"
 #include "twivideo_diagnostics.h"
+#include "winhttp_helpers.h"
 #include <algorithm>
 #include <cwctype>
 #include <set>
+#include <thread>
 
 namespace hp {
 namespace {
@@ -41,6 +43,97 @@ bool IsAdvertisingResourceUrl(std::wstring_view url) {
       L"/advertising/", L"/banner_ad/", L"&ad_slot=", L"?ad_slot="};
   for (const auto path : kAdPaths) {
     if (value.find(path) != std::wstring::npos) return true;
+  }
+  return false;
+}
+
+bool IsAllowedTwivideoRedirectHost(std::wstring host) {
+  std::transform(host.begin(), host.end(), host.begin(),
+      [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+  return host == L"twivideo.net" || host == L"www.twivideo.net" ||
+         host == L"video.twimg.com";
+}
+
+bool ParseAllowedHttpsUrl(const std::wstring& url, std::wstring* host,
+                           std::wstring* requestPath) {
+  if (!host || !requestPath) return false;
+  URL_COMPONENTS parts{sizeof(parts)};
+  wchar_t hostBuffer[256]{};
+  wchar_t pathBuffer[2048]{};
+  wchar_t extraBuffer[2048]{};
+  parts.lpszHostName = hostBuffer;
+  parts.dwHostNameLength = _countof(hostBuffer);
+  parts.lpszUrlPath = pathBuffer;
+  parts.dwUrlPathLength = _countof(pathBuffer);
+  parts.lpszExtraInfo = extraBuffer;
+  parts.dwExtraInfoLength = _countof(extraBuffer);
+  if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) ||
+      parts.nScheme != INTERNET_SCHEME_HTTPS ||
+      parts.nPort != INTERNET_DEFAULT_HTTPS_PORT || !parts.dwHostNameLength) return false;
+  *host = std::wstring(hostBuffer, parts.dwHostNameLength);
+  std::transform(host->begin(), host->end(), host->begin(),
+      [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+  if (!IsAllowedTwivideoRedirectHost(*host)) return false;
+  *requestPath = WinHttpRequestPathFromUrl(parts);
+  return true;
+}
+
+bool ResolveTwivideoApiRedirect(const std::wstring& apiUrl,
+                                std::wstring* finalUrl) {
+  if (!finalUrl || !(apiUrl.starts_with(L"https://twivideo.net/api/video.php?id=") ||
+      apiUrl.starts_with(L"https://www.twivideo.net/api/video.php?id="))) return false;
+  for (const DWORD accessType : kWinHttpAccessTypes) {
+    WinHttpHandle session(WinHttpOpen(kMobileUserAgent, accessType,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session) continue;
+    WinHttpSetTimeouts(session, 5000, 5000, 5000, 5000);
+    std::wstring currentUrl = apiUrl;
+    bool retryWithDirectConnection = false;
+    for (int redirect = 0; redirect <= 8; ++redirect) {
+      std::wstring host, path;
+      if (!ParseAllowedHttpsUrl(currentUrl, &host, &path)) return false;
+      WinHttpHandle connection(WinHttpConnect(session, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0));
+      if (!connection) { retryWithDirectConnection = true; break; }
+      WinHttpHandle request(WinHttpOpenRequest(connection, L"GET", path.c_str(),
+          nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+          WINHTTP_FLAG_SECURE));
+      if (!request) { retryWithDirectConnection = true; break; }
+      WinHttpSetTimeouts(request, 5000, 5000, 5000, 5000);
+      DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+      if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY,
+                            &redirectPolicy, sizeof(redirectPolicy))) return false;
+      constexpr wchar_t headers[] = L"Accept: */*\r\nRange: bytes=0-0\r\n";
+      if (!WinHttpSendRequest(request, headers,
+              static_cast<DWORD>(std::size(headers) - 1),
+              WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+          !WinHttpReceiveResponse(request, nullptr)) {
+        retryWithDirectConnection = true;
+        break;
+      }
+      DWORD status = 0, statusSize = sizeof(status);
+      if (!WinHttpQueryHeaders(request,
+              WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+              WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+              WINHTTP_NO_HEADER_INDEX)) return false;
+      if (status == 200 || status == 206) {
+        if (host != L"video.twimg.com") return false;
+        *finalUrl = currentUrl;
+        return true;
+      }
+      if (status != 301 && status != 302 && status != 303 &&
+          status != 307 && status != 308) return false;
+      const std::wstring location = QueryHeaderValue(request, WINHTTP_QUERY_LOCATION);
+      if (location.empty() || redirect == 8) return false;
+      std::wstring nextUrl(4096, L'\0');
+      DWORD nextLength = static_cast<DWORD>(nextUrl.size());
+      if (FAILED(UrlCombineW(currentUrl.c_str(), location.c_str(),
+                             nextUrl.data(), &nextLength, URL_DONT_SIMPLIFY))) return false;
+      nextUrl.resize(wcsnlen(nextUrl.c_str(), nextUrl.size()));
+      std::wstring nextHost, nextPath;
+      if (!ParseAllowedHttpsUrl(nextUrl, &nextHost, &nextPath)) return false;
+      currentUrl = std::move(nextUrl);
+    }
+    if (!retryWithDirectConnection) break;
   }
   return false;
 }
@@ -114,6 +207,8 @@ void TwivideoCollector::Start(int64_t nowMs) {
   completed_ = false;
   collectedUrls_.clear();
   collectedApiUrls_.clear();
+  redirectResolution_.reset();
+  resolving_ = false;
   if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
     RECT bounds{};
     if (window_ && IsWindow(window_) && GetClientRect(window_, &bounds) &&
@@ -144,6 +239,9 @@ void TwivideoCollector::Stop() {
   completed_ = true;
   collectedUrls_.clear();
   collectedApiUrls_.clear();
+  if (redirectResolution_) redirectResolution_->cancelled.store(true, std::memory_order_release);
+  redirectResolution_.reset();
+  resolving_ = false;
   CloseController();
   environment_.Reset();
   if (collectionHostWindow_ && IsWindow(collectionHostWindow_)) {
@@ -154,7 +252,12 @@ void TwivideoCollector::Stop() {
 
 void TwivideoCollector::Tick(int64_t nowMs) {
   if (!started_ || completed_) return;
-  if ((creating_ || running_) && timeoutAt_ > 0 && nowMs >= timeoutAt_) {
+  if (resolving_ && redirectResolution_ &&
+      redirectResolution_->done.load(std::memory_order_acquire)) {
+    FinishApiRedirectResolution();
+    return;
+  }
+  if ((creating_ || running_ || resolving_) && timeoutAt_ > 0 && nowMs >= timeoutAt_) {
     Fail(nowMs, L"collection-timeout");
   }
 }
@@ -673,8 +776,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     const url=stripNoise(entry.name,location.href); if (looksLikeVideoUrl(url)) directUrls.push(url);
   }} catch (_) {}
   for (const url of unique(directUrls)) urls.add(url);
-  reportProgress(pageLabel + '：APIリンクをクラウドへ引き渡し', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
-  reportProgress(pageLabel + '：ページ収集完了', 'APIリンク ' + apiLinks.length + '件をサーバー側でリダイレクト解決します\n動画URL候補 ' + urls.size + '件');
+  reportProgress(pageLabel + '：APIリンクを収集', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
+
   chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,apiUrls:apiLinks.slice(0,80),attempted:0,resolvedPages:0,emptyPages:0,failedPages:0,statuses:[],errors:[],directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
@@ -710,7 +813,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     for (const auto& item : array) {
       if (item.ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
       const std::wstring url = item.GetString().c_str();
-      if (collectedUrls_.size() < 80 &&
+      if (collectedUrls_.size() < 240 &&
           (url.starts_with(L"https://video.twimg.com/") || url.starts_with(L"https://pbs.twimg.com/"))) collectedUrls_.insert(url);
     }
     if (object.HasKey(L"apiUrls") && object.GetNamedValue(L"apiUrls").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
@@ -718,7 +821,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       for (uint32_t i = 0; i < apiUrls.Size(); ++i) {
         if (apiUrls.GetAt(i).ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
         const std::wstring apiUrl = apiUrls.GetAt(i).GetString().c_str();
-        if (collectedApiUrls_.size() < 80 &&
+        if (collectedApiUrls_.size() < 240 &&
             (apiUrl.starts_with(L"https://twivideo.net/api/video.php?id=") ||
              apiUrl.starts_with(L"https://www.twivideo.net/api/video.php?id="))) collectedApiUrls_.insert(apiUrl);
       }
@@ -770,29 +873,144 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       RecordTwivideo(userDataFolder_, summary);
     }
     if (pageIndex_ + 1 < kCollectionUrls.size()) {
-      ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching foreground WebView to ranking page");
+      ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching foreground WebView to next collection page");
       const HRESULT nav = webview_->Navigate(kCollectionUrls[pageIndex_]);
       if (FAILED(nav)) Fail(UnixMillis(), pageIndex_ == 1 ? L"ranking-navigation-start-failed" : L"like-navigation-start-failed");
       return;
     }
-    if (collectedUrls_.empty() && collectedApiUrls_.empty()) { Fail(UnixMillis(), L"no-video-or-api-urls-from-all-pages"); return; }
-    std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
-    std::vector<std::wstring> apiUrls(collectedApiUrls_.begin(), collectedApiUrls_.end());
-    if (!cloud_.ImportTwivideoUrls(urls, apiUrls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
-    RecordTwivideo(userDataFolder_, L"all pages completed; direct_video_urls=" + std::to_wstring(urls.size()) +
-        L"; api_redirect_urls=" + std::to_wstring(apiUrls.size()) + L"; batch queued locally for cloud redirect resolution");
-    completed_ = true; timeoutAt_ = 0;
-    RestoreCollectionWindowZOrder(window_);
-    RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
-    log_.Info(L"Twivideo foreground collection completed direct_urls=" + std::to_wstring(urls.size()) +
-        L" api_redirect_urls=" + std::to_wstring(apiUrls.size()));
+    if (collectedUrls_.empty() && collectedApiUrls_.empty()) {
+      Fail(UnixMillis(), L"no-video-or-api-urls-from-all-pages");
+      return;
+    }
+    if (!collectedApiUrls_.empty()) {
+      StartApiRedirectResolution(UnixMillis());
+      return;
+    }
+    ImportCollectedUrls();
   } catch (...) { Fail(UnixMillis(), L"collection-result-parse-failed"); }
+}
+
+void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
+  if (!started_ || completed_ || resolving_) return;
+  auto state = std::make_shared<TwivideoRedirectResolutionState>();
+  redirectResolution_ = state;
+  resolving_ = true;
+  timeoutAt_ = nowMs + kTimeoutMs;
+  const std::vector<std::wstring> apiUrls(collectedApiUrls_.begin(), collectedApiUrls_.end());
+  RecordTwivideo(userDataFolder_, L"all three pages collected; starting native GET redirect resolution for " +
+      std::to_wstring(apiUrls.size()) + L" API URLs");
+  try {
+    std::thread([state, apiUrls] {
+      std::atomic<size_t> next{0};
+      std::atomic<size_t> attempted{0};
+      std::atomic<size_t> failed{0};
+      std::mutex resultsMutex;
+      std::vector<std::wstring> resolvedUrls;
+      const auto resolveNext = [&] {
+        for (;;) {
+          if (state->cancelled.load(std::memory_order_acquire)) return;
+          const size_t index = next.fetch_add(1, std::memory_order_relaxed);
+          if (index >= apiUrls.size()) return;
+          attempted.fetch_add(1, std::memory_order_relaxed);
+          std::wstring finalUrl;
+          if (ResolveTwivideoApiRedirect(apiUrls[index], &finalUrl)) {
+            std::lock_guard lock(resultsMutex);
+            resolvedUrls.push_back(std::move(finalUrl));
+          } else {
+            failed.fetch_add(1, std::memory_order_relaxed);
+          }
+        }
+      };
+      std::vector<std::thread> workers;
+      const size_t workerCount = std::min<size_t>(8, apiUrls.size());
+      try {
+        for (size_t i = 1; i < workerCount; ++i) workers.emplace_back(resolveNext);
+      } catch (...) {
+        // The caller thread continues draining the queue if worker creation is constrained.
+      }
+      resolveNext();
+      for (auto& worker : workers) if (worker.joinable()) worker.join();
+      {
+        std::lock_guard lock(state->mutex);
+        state->urls = std::move(resolvedUrls);
+        state->attempted = attempted.load(std::memory_order_relaxed);
+        state->failed = failed.load(std::memory_order_relaxed);
+      }
+      state->done.store(true, std::memory_order_release);
+    }).detach();
+  } catch (...) {
+    resolving_ = false;
+    redirectResolution_.reset();
+    Fail(nowMs, L"native-redirect-worker-start-failed");
+  }
+}
+
+void TwivideoCollector::FinishApiRedirectResolution() {
+  if (!resolving_ || !redirectResolution_) return;
+  std::vector<std::wstring> resolvedUrls;
+  size_t attempted = 0;
+  size_t failed = 0;
+  {
+    std::lock_guard lock(redirectResolution_->mutex);
+    resolvedUrls = redirectResolution_->urls;
+    attempted = redirectResolution_->attempted;
+    failed = redirectResolution_->failed;
+  }
+  std::set<std::wstring> finalUrls;
+  for (const auto& url : resolvedUrls) {
+    if (finalUrls.size() >= 80) break;
+    finalUrls.insert(url);
+  }
+  for (const auto& url : collectedUrls_) {
+    if (finalUrls.size() >= 80) break;
+    finalUrls.insert(url);
+  }
+  collectedUrls_ = std::move(finalUrls);
+  RecordTwivideo(userDataFolder_, L"native API GET redirect resolution completed attempted=" +
+      std::to_wstring(attempted) + L" resolved=" + std::to_wstring(resolvedUrls.size()) +
+      L" failed=" + std::to_wstring(failed));
+  log_.Info(L"Twivideo native redirects attempted=" + std::to_wstring(attempted) +
+      L" resolved=" + std::to_wstring(resolvedUrls.size()) +
+      L" failed=" + std::to_wstring(failed));
+  resolving_ = false;
+  redirectResolution_.reset();
+  ImportCollectedUrls();
+}
+
+void TwivideoCollector::ImportCollectedUrls() {
+  std::vector<std::wstring> urls;
+  urls.reserve(std::min<size_t>(80, collectedUrls_.size()));
+  for (const auto& url : collectedUrls_) {
+    if (urls.size() >= 80) break;
+    urls.push_back(url);
+  }
+  if (urls.empty()) {
+    Fail(UnixMillis(), L"no-video-urls-after-native-redirect-resolution");
+    return;
+  }
+  if (!cloud_.ImportTwivideoUrls(urls)) {
+    Fail(UnixMillis(), L"cloud-import-queue-failed");
+    return;
+  }
+  RecordTwivideo(userDataFolder_, L"all three pages completed; native redirect resolution finished; final_video_urls=" +
+      std::to_wstring(urls.size()) + L"; sending one batch to cloud");
+  completed_ = true;
+  timeoutAt_ = 0;
+  RestoreCollectionWindowZOrder(window_);
+  RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
+  log_.Info(L"Twivideo foreground collection completed final_video_urls=" +
+      std::to_wstring(urls.size()));
 }
 
 void TwivideoCollector::Fail(int64_t, std::wstring_view reason) {
   log_.Warn(L"Twivideo foreground collection failed: " + std::wstring(reason));
   RecordTwivideo(userDataFolder_, L"foreground collection failed: " + std::wstring(reason));
-  creating_ = running_ = false; timeoutAt_ = 0; completed_ = true; ++generation_;
+  creating_ = running_ = resolving_ = false;
+  timeoutAt_ = 0;
+  completed_ = true;
+  if (redirectResolution_) redirectResolution_->cancelled.store(true, std::memory_order_release);
+  redirectResolution_.reset();
+  ++generation_;
   // Keep the foreground WebView visible at the failing page for on-device diagnosis.
 }
 
