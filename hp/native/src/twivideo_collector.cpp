@@ -32,6 +32,25 @@ bool BringCollectionWindowToFront(HWND window) {
   return GetForegroundWindow() == window;
 }
 
+HWND CreateCollectionHostWindow(HWND parent, const RECT& bounds) {
+  if (!parent || !IsWindow(parent)) return nullptr;
+  const int width = std::max<LONG>(1, bounds.right - bounds.left);
+  const int height = std::max<LONG>(1, bounds.bottom - bounds.top);
+  return CreateWindowExW(
+      0, L"STATIC", L"",
+      WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | SS_BLACKRECT,
+      bounds.left, bounds.top, width, height, parent, nullptr,
+      GetModuleHandleW(nullptr), nullptr);
+}
+
+void PlaceCollectionHostWindow(HWND host, const RECT& bounds) {
+  if (!host || !IsWindow(host)) return;
+  SetWindowPos(host, HWND_TOP, bounds.left, bounds.top,
+      std::max<LONG>(1, bounds.right - bounds.left),
+      std::max<LONG>(1, bounds.bottom - bounds.top),
+      SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+}
+
 void RestoreCollectionWindowZOrder(HWND window) {
   if (!window || !IsWindow(window)) return;
   SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0,
@@ -91,7 +110,12 @@ void TwivideoCollector::Tick(int64_t nowMs) {
 void TwivideoCollector::SetBounds(const RECT& bounds) {
   bounds_ = bounds;
   if (bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top) return;
-  if (controller_) controller_->put_Bounds(bounds_);
+  PlaceCollectionHostWindow(collectionHostWindow_, bounds_);
+  if (controller_) {
+    const RECT localBounds{0, 0, std::max<LONG>(1, bounds_.right - bounds_.left),
+                           std::max<LONG>(1, bounds_.bottom - bounds_.top)};
+    controller_->put_Bounds(localBounds);
+  }
 }
 
 void TwivideoCollector::Begin(int64_t nowMs) {
@@ -117,7 +141,7 @@ void TwivideoCollector::Begin(int64_t nowMs) {
 }
 
 void TwivideoCollector::CreateController(uint64_t generation) {
-  if (!started_ || generation != generation_ || !environment_) return;
+  if (!started_ || generation != generation_ || !environment_ ||\n      !collectionHostWindow_ || !IsWindow(collectionHostWindow_)) return;
   ComPtr<ICoreWebView2Environment10> environment10;
   HRESULT result = environment_.As(&environment10);
   if (FAILED(result) || !environment10) {
@@ -137,7 +161,7 @@ void TwivideoCollector::CreateController(uint64_t generation) {
   }
   const auto alive = alive_;
   result = environment10->CreateCoreWebView2ControllerWithOptions(
-      window_, options.Get(),
+      collectionHostWindow_, options.Get(),
       Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
           [this, alive, generation](HRESULT status,
                                     ICoreWebView2Controller* controller) -> HRESULT {
@@ -345,26 +369,45 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
       if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' ||
           style.visibility === 'hidden' || Number(style.opacity) === 0 ||
           element.disabled || element.getAttribute('aria-disabled') === 'true') continue;
-      matches.push({element, area: rect.width * rect.height, textLength: text.length});
+      const target = element.closest('button,a,[role=\"button\"],[onclick]') || element;\n      matches.push({element: target, area: rect.width * rect.height, textLength: text.length});
     }
     matches.sort((a, b) => a.area - b.area || a.textLength - b.textLength);
     return matches[0]?.element || null;
   }
-  function scrollPageToBottom() {
+  function getScrollableTargets() {
     const root = document.scrollingElement || document.documentElement;
-    const containers = [root, ...document.querySelectorAll('body *')];
-    for (const element of containers) {
-      if (!element || element.clientHeight <= 0 || element.scrollHeight <= element.clientHeight + 80) continue;
+    const targets = root ? [root] : [];
+    for (const element of document.querySelectorAll('body *')) {
+      if (!element || element.clientHeight <= 0 ||
+          element.scrollHeight <= element.clientHeight + 40) continue;
       const overflowY = getComputedStyle(element).overflowY;
-      if (element === root || overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
-        element.scrollTop = element.scrollHeight;
+      if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+        targets.push(element);
       }
     }
-    window.scrollTo(0, Math.max(
-      document.documentElement?.scrollHeight || 0,
-      document.body?.scrollHeight || 0,
-      root?.scrollHeight || 0
-    ));
+    return unique(targets);
+  }
+  async function scrollPageToBottom() {
+    let steps = 0, stableSteps = 0;
+    for (; steps < 40 && stableSteps < 2; steps += 1) {
+      let moved = false;
+      for (const element of getScrollableTargets()) {
+        const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
+        if (maxTop - element.scrollTop <= 20) continue;
+        const delta = Math.max(240, Math.floor(element.clientHeight * 0.85));
+        element.scrollTop = Math.min(maxTop, element.scrollTop + delta);
+        if (typeof Event === 'function' && element.dispatchEvent) {
+          element.dispatchEvent(new Event('scroll', {bubbles: true}));
+        }
+        moved = true;
+      }
+      if (moved) stableSteps = 0;
+      else stableSteps += 1;
+      await sleep(140);
+    }
+    const root = document.scrollingElement || document.documentElement;
+    return {steps, scrollableCount: getScrollableTargets().length,
+      scrollTop: root?.scrollTop || 0, scrollHeight: root?.scrollHeight || 0};
   }
   function pageProgressMetrics() {
     const root = document.scrollingElement || document.documentElement;
@@ -424,7 +467,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='click-limit';
   const maxLoadMoreClicks=30;
   for (let index=0; index<maxLoadMoreClicks; index+=1) {
-    scrollPageToBottom(); await sleep(700);
+    lastScroll=await scrollPageToBottom(); await sleep(450);
     const button=findLoadMoreControl();
     if (!button) { loadMoreStop='button-not-found'; break; }
     const before=pageProgressMetrics();
@@ -456,7 +499,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     }
     await sleep(450);
   }
-  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
+  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:lastScroll.steps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
     statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
@@ -493,6 +536,10 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     std::wstring loadMoreStop = L"unknown";
     if (object.HasKey(L"loadMoreStop") && object.GetNamedValue(L"loadMoreStop").ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
       loadMoreStop = object.GetNamedString(L"loadMoreStop").c_str();
+    const int scrollSteps = static_cast<int>(object.GetNamedNumber(L"scrollSteps", 0));
+    const int scrollableCount = static_cast<int>(object.GetNamedNumber(L"scrollableCount", 0));
+    const int scrollTop = static_cast<int>(object.GetNamedNumber(L"scrollTop", 0));
+    const int scrollHeight = static_cast<int>(object.GetNamedNumber(L"scrollHeight", 0));
     const int apiCount = static_cast<int>(object.GetNamedNumber(L"apiUrlCount", 0));
     const int attempted = static_cast<int>(object.GetNamedNumber(L"attempted", 0));
     const int resolvedPages = static_cast<int>(object.GetNamedNumber(L"resolvedPages", 0));
@@ -500,7 +547,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     const int failedPages = static_cast<int>(object.GetNamedNumber(L"failedPages", 0));
     const int directCount = static_cast<int>(object.GetNamedNumber(L"directUrlCount", 0));
     RecordTwivideo(userDataFolder_, L"page processed page=" + pageName +
-      L" clicks=" + std::to_wstring(clicks) + L" load_more_stop=" + loadMoreStop + L" api_links=" + std::to_wstring(apiCount) +
+      L" clicks=" + std::to_wstring(clicks) + L" load_more_stop=" + loadMoreStop +\n      L" scroll_steps=" + std::to_wstring(scrollSteps) + L" scrollable=" + std::to_wstring(scrollableCount) +\n      L" scroll_top=" + std::to_wstring(scrollTop) + L" scroll_height=" + std::to_wstring(scrollHeight) +\n      L" api_links=" + std::to_wstring(apiCount) +
       L" attempted=" + std::to_wstring(attempted) + L" resolved_pages=" + std::to_wstring(resolvedPages) +
       L" empty_pages=" + std::to_wstring(emptyPages) + L" failed_pages=" + std::to_wstring(failedPages) +
       L" direct_urls=" + std::to_wstring(directCount) + L" page_video_urls=" + std::to_wstring(array.Size()) +
