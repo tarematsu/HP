@@ -1,3 +1,5 @@
+import { refreshFeedSnapshot } from './feed-snapshot.js';
+
 const MAX_ITEMS = 80;
 const MAX_GROUP_KEY_LENGTH = 200;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
@@ -124,6 +126,7 @@ export async function handleVideoMetadataImport(request, env) {
   }
   try {
     const updated = await persistVideoMetadata(env.DB, items);
+    await refreshFeedSnapshot(env);
     return Response.json({ ok: true, received: items.length, updated }, {
       headers: { 'Cache-Control': 'no-store' }
     });
