@@ -100,7 +100,12 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'getScrollableTargets',
     'scrollSteps',
     'CreateCollectionHostWindow',
-    'collectionHostWindow_'
+    'collectionHostWindow_',
+    'put_IsScriptEnabled(TRUE)',
+    'AddWebResourceRequestedFilter',
+    'COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE',
+    'image network requests blocked',
+    'ExecuteScript request accepted'
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
