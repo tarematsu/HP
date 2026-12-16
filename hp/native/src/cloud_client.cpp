@@ -461,6 +461,9 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
     body += "]}";
     const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
     if (first || fs::exists(pendingPath)) {
+      AppendTwivideoDiagnostic(diagnosticPath, first
+          ? L"cloud queue had no valid URLs after validation"
+          : L"cloud queue already contains an earlier pending payload; new batch not overwritten");
       log_.Warn(L"Twivideo import is already pending; retaining the earlier payload");
       return false;
     }
