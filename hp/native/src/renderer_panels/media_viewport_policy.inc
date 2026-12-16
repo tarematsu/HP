@@ -40,7 +40,7 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
   };
 
   mount();
-  if (tver) {
+  if (tver || x) {
     const attachPlayer = () => {
       const video = document.querySelector('video');
       if (!video) return false;
