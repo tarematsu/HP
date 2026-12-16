@@ -36,6 +36,7 @@ function normalizeItem(value) {
     url, width, height, durationMs, sizeBytes, bitrateBps,
     contentSha256: sha, variantGroupKey: group, classification,
     analysisState: state,
+    nativeProbeComplete: value.nativeProbeComplete === true,
     analysisVersion: typeof value.analysisVersion === 'string'
       ? value.analysisVersion.slice(0, 80) : null
   };
@@ -70,19 +71,21 @@ export async function persistVideoMetadata(db, items, updatedAt = new Date().toI
               json_extract(value, '$.variantGroupKey') AS variantGroupKey,
               json_extract(value, '$.classification') AS classification,
               json_extract(value, '$.analysisState') AS analysisState,
+              json_extract(value, '$.nativeProbeComplete') AS nativeProbeComplete,
               json_extract(value, '$.analysisVersion') AS analysisVersion
          FROM json_each(?)
      )
      INSERT INTO video_metadata (
        video_id, width, height, duration_ms, size_bytes, bitrate_bps,
        content_sha256, variant_group_key, classification, analysis_state,
-       analysis_version, analyzed_at, updated_at
+       analysis_version, analyzed_at, native_probe_at, updated_at
      )
      SELECT video.id, incoming.width, incoming.height, incoming.durationMs,
             incoming.sizeBytes, incoming.bitrateBps, incoming.contentSha256,
             incoming.variantGroupKey, incoming.classification, incoming.analysisState,
             incoming.analysisVersion,
-            CASE WHEN incoming.analysisState = 'complete' THEN ? ELSE NULL END, ?
+            CASE WHEN incoming.analysisState = 'complete' THEN ? ELSE NULL END,
+            CASE WHEN incoming.nativeProbeComplete THEN ? ELSE NULL END, ?
        FROM incoming
        INNER JOIN videos AS video ON video.media_url = incoming.mediaUrl
       WHERE 1
@@ -101,9 +104,10 @@ export async function persistVideoMetadata(db, items, updatedAt = new Date().toI
          ELSE excluded.analysis_state END,
        analysis_version = COALESCE(excluded.analysis_version, video_metadata.analysis_version),
        analyzed_at = COALESCE(excluded.analyzed_at, video_metadata.analyzed_at),
+       native_probe_at = COALESCE(excluded.native_probe_at, video_metadata.native_probe_at),
        updated_at = excluded.updated_at
      RETURNING video_id`
-  ).bind(payload, updatedAt, updatedAt).all();
+  ).bind(payload, updatedAt, updatedAt, updatedAt).all();
   return (result?.results || []).length;
 }
 
@@ -254,7 +258,10 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
         AND (metadata.video_id IS NULL
           OR metadata.width IS NULL
           OR metadata.height IS NULL
-          OR metadata.size_bytes IS NULL)
+          OR metadata.size_bytes IS NULL
+          OR metadata.duration_ms IS NULL)
+        AND (metadata.video_id IS NULL OR metadata.native_probe_at IS NULL
+          OR julianday('now') - julianday(metadata.native_probe_at) >= 7)
         AND NOT EXISTS (
           SELECT 1 FROM video_metadata_probe_queue AS queued
            WHERE queued.video_id = video.id
