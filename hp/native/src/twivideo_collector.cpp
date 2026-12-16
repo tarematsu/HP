@@ -136,8 +136,7 @@ void TwivideoCollector::CreateController(uint64_t generation) {
 
 void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   if (!started_ || generation != generation_ || !controller_) return;
-  // Keep the controller logically visible to avoid WebView2 background
-  // throttling. DevTools device metrics below provide the actual 390x844 page viewport.
+  // The WebView2 controller owns the entire native app client area during this device test.
   RECT bounds = bounds_;
   if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) GetClientRect(window_, &bounds);
   if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) bounds = RECT{0, 0, 1, 1};
@@ -165,10 +164,10 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
             if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
             BOOL success = FALSE;
             if (FAILED(args->get_IsSuccess(&success)) || !success) {
-              Fail(UnixMillis(), L"trending-navigation-failed");
+              Fail(UnixMillis(), pageIndex_ == 0 ? L"trending-navigation-failed" : L"ranking-navigation-failed");
               return S_OK;
             }
-            RecordTwivideo(userDataFolder_, L"trending page navigation completed");
+            RecordTwivideo(userDataFolder_, pageIndex_ == 0 ? L"trending page navigation completed" : L"ranking page navigation completed");
             RunCollectionScript(generation);
             return S_OK;
           }).Get(), &navigationToken_);
