@@ -2,6 +2,7 @@
 #include "winhttp_helpers.h"
 #include "twivideo_diagnostics.h"
 #include <charconv>
+#include <cwchar>
 #include <regex>
 #include <limits>
 #include <winrt/Windows.Data.Json.h>
