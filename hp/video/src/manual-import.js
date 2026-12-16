@@ -65,9 +65,26 @@ export async function runManualImport(request, env) {
     };
   }
 
-  const metadata = body.metadata == null ? [] : normalizeVideoMetadataPayload({ items: body.metadata });
+  let metadata = body.metadata == null ? [] : normalizeVideoMetadataPayload({ items: body.metadata });
   if (body.metadata != null && (!metadata || metadata.some((item) => !body.urls.includes(item.url)))) {
     return { status: 400, data: { ok: false, error: 'Invalid native video metadata' } };
+  }
+  if (body.classification != null) {
+    if (body.classification !== 'anime' || body.sourceAccount !== 'KaiyoYagi' ||
+        normalizeImportSourceUrl(body.sourceUrl) !== 'https://x.com/KaiyoYagi/media') {
+      return { status: 400, data: { ok: false, error: 'Invalid source classification' } };
+    }
+    const classified = body.urls
+      .filter((url) => typeof url === 'string' && /^https:\/\/video\.twimg\.com\//i.test(url))
+      .map((url) => ({
+        url, analysisState: 'complete', classification: 'anime',
+        analysisVersion: 'source-account:KaiyoYagi'
+      }));
+    const merged = new Map([...(metadata || []), ...classified].map((item) => [item.url, item]));
+    metadata = [...merged.values()];
+    if (metadata.length !== body.urls.length) {
+      return { status: 400, data: { ok: false, error: 'X anime import contains non-video URLs' } };
+    }
   }
   const sourceUrl = normalizeImportSourceUrl(body.sourceUrl);
   if (!sourceUrl) {
