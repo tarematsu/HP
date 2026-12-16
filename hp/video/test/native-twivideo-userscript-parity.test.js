@@ -104,10 +104,12 @@ test('native TwiVideo collector retains the tested userscript extraction surface
 });
 
 test('native TwiVideo collection is foreground-only and visits both requested pages', () => {
-  assert.match(nativeSource, /kCollectionUrls[\\s\\S]*?\\?trending[\\s\\S]*?\\?ranking/);
-  assert.match(nativeSource, /pageIndex_ \\+ 1 < kCollectionUrls\\.size\\(\\)/);
-  assert.match(nativeSource, /both pages completed/);
+  const trendingIndex = nativeSource.indexOf('L"https://twivideo.net/?trending"');
+  const rankingIndex = nativeSource.indexOf('L"https://twivideo.net/?ranking"');
+  assert.ok(trendingIndex >= 0 && rankingIndex > trendingIndex, 'trending must precede ranking');
+  assert.ok(nativeSource.includes('pageIndex_ + 1 < kCollectionUrls.size()'));
+  assert.ok(nativeSource.includes('both pages completed'));
   assert.doesNotMatch(nativeSource, /kDailyIntervalMs|kRetryIntervalMs|AlreadySucceededToday|ScheduleNext/);
-  assert.match(appSource, /kTwivideoForegroundTestMode = true/);
-  assert.match(appSource, /twivideoCollector_->SetBounds\\(workspaceBounds_\\)/);
+  assert.ok(appSource.includes('kTwivideoForegroundTestMode = true'));
+  assert.ok(appSource.includes('twivideoCollector_->SetBounds(workspaceBounds_)'));
 });
