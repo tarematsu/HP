@@ -529,26 +529,40 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     return unique(targets);
   }
   async function scrollPageToBottom() {
-    let steps = 0, stableSteps = 0;
-    for (; steps < 40 && stableSteps < 2; steps += 1) {
+    let steps = 0, stableSteps = 0, movedSteps = 0;
+    let previousHeight = -1;
+    for (; steps < 60 && stableSteps < 4; steps += 1) {
+      const targets = getScrollableTargets();
       let moved = false;
-      for (const element of getScrollableTargets()) {
+      for (const element of targets) {
         const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
-        if (maxTop - element.scrollTop <= 20) continue;
-        const delta = Math.max(240, Math.floor(element.clientHeight * 0.85));
-        element.scrollTop = Math.min(maxTop, element.scrollTop + delta);
-        if (typeof Event === 'function' && element.dispatchEvent) {
-          element.dispatchEvent(new Event('scroll', {bubbles: true}));
+        if (maxTop - element.scrollTop <= 24) continue;
+        const delta = Math.max(320, Math.floor(element.clientHeight * 0.8));
+        const nextTop = Math.min(maxTop, element.scrollTop + delta);
+        if (element === (document.scrollingElement || document.documentElement)) {
+          window.scrollTo({top: nextTop, behavior: 'instant'});
+        } else {
+          element.scrollTop = nextTop;
         }
+        element.dispatchEvent(new Event('scroll', {bubbles: true}));
         moved = true;
+        movedSteps += 1;
       }
-      if (moved) stableSteps = 0;
-      else stableSteps += 1;
-      await sleep(140);
+      const root = document.scrollingElement || document.documentElement;
+      const currentHeight = Math.max(root?.scrollHeight || 0, document.body?.scrollHeight || 0);
+      if (currentHeight !== previousHeight) {
+        previousHeight = currentHeight;
+        stableSteps = 0;
+      } else if (moved) {
+        stableSteps = 0;
+      } else {
+        stableSteps += 1;
+      }
+      await sleep(250);
     }
     const root = document.scrollingElement || document.documentElement;
-    return {steps, scrollableCount: getScrollableTargets().length,
-      scrollTop: root?.scrollTop || 0, scrollHeight: root?.scrollHeight || 0};
+    return {steps, movedSteps, scrollableCount: getScrollableTargets().length,
+      scrollTop: root?.scrollTop || 0, scrollHeight: Math.max(root?.scrollHeight || 0, document.body?.scrollHeight || 0)};
   }
   let domMutationCount = 0;
   const mutationObserver = typeof MutationObserver === 'function' && document.documentElement
