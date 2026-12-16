@@ -449,6 +449,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     }
     return false;
   }
+)JS";
+    value += LR"JS(
   async function fetchText(url) {
     const response = await fetch(url, {method:'GET',credentials:'include',cache:'no-store',redirect:'follow',
       headers:{accept:'text/html,application/xhtml+xml,application/xml,application/json,*/*;q=0.8','accept-language':'ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7'}});
