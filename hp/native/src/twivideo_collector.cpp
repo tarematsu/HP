@@ -206,7 +206,7 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
           }).Get());
   if (FAILED(emulation)) {
     log_.Warn(L"Twivideo device-metrics command could not start; using controller viewport");
-    const HRESULT navigate = webview_->Navigate(kTrendingUrl);
+    const HRESULT navigate = webview_->Navigate(kCollectionUrls[pageIndex_]);
     if (FAILED(navigate)) Fail(UnixMillis(), L"trending-navigation-start-failed");
   }
 }
