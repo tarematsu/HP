@@ -69,7 +69,7 @@ bool ParseAllowedHttpsUrl(const std::wstring& url, std::wstring* host,
   parts.dwExtraInfoLength = _countof(extraBuffer);
   if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) ||
       parts.nScheme != INTERNET_SCHEME_HTTPS ||
-      !parts.dwHostNameLength) return false;
+      parts.nPort != INTERNET_DEFAULT_HTTPS_PORT || !parts.dwHostNameLength) return false;
   *host = std::wstring(hostBuffer, parts.dwHostNameLength);
   std::transform(host->begin(), host->end(), host->begin(),
       [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
