@@ -54,7 +54,7 @@ test('OFF stops all six playback windows but leaves the independent leaderboard 
   assert.match(startup, /stationheadLeaderboardCollector_ =/);
   const deferredCollector = section(app, 'void App::StartDeferredServices(', 'void App::StopStationheadServices()');
   assert.match(deferredCollector, /stationheadLeaderboardCollector_->Start\(now\)/);
-  assert.ok(deferredCollector.indexOf('stationheadLeaderboardCollector_->Start(now)') < deferredCollector.indexOf('if (stationheadEnabled_)'));
+  assert.ok(deferredCollector.indexOf('stationheadLeaderboardCollector_->Start(now)') < deferredCollector.indexOf('if (stationheadEnabled_ && !kTwivideoForegroundTestMode)'));
   const shutdown = section(app, 'void App::StopServices()', 'void App::Tick()');
   assert.match(shutdown, /stationheadLeaderboardCollector_->Stop\(\)/);
   assert.match(shutdown, /stationheadLeaderboardCollector_\.reset\(\)/);
