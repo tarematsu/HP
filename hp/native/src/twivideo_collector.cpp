@@ -141,7 +141,8 @@ void TwivideoCollector::Begin(int64_t nowMs) {
 }
 
 void TwivideoCollector::CreateController(uint64_t generation) {
-  if (!started_ || generation != generation_ || !environment_ ||\n      !collectionHostWindow_ || !IsWindow(collectionHostWindow_)) return;
+  if (!started_ || generation != generation_ || !environment_ ||
+      !collectionHostWindow_ || !IsWindow(collectionHostWindow_)) return;
   ComPtr<ICoreWebView2Environment10> environment10;
   HRESULT result = environment_.As(&environment10);
   if (FAILED(result) || !environment10) {
@@ -438,7 +439,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   }
   function hasPageProgress(before, after) {
     return after.height > before.height || after.apiLinks > before.apiLinks ||
-      after.cards > before.cards || after.textLength > before.textLength ||\n      after.mutationCount > before.mutationCount;
+      after.cards > before.cards || after.textLength > before.textLength ||
+      after.mutationCount > before.mutationCount;
   }
   async function waitForPageProgress(before) {
     for (let attempt = 0; attempt < 16; attempt += 1) {
@@ -565,7 +567,10 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     const int failedPages = static_cast<int>(object.GetNamedNumber(L"failedPages", 0));
     const int directCount = static_cast<int>(object.GetNamedNumber(L"directUrlCount", 0));
     RecordTwivideo(userDataFolder_, L"page processed page=" + pageName +
-      L" clicks=" + std::to_wstring(clicks) + L" load_more_stop=" + loadMoreStop +\n      L" scroll_steps=" + std::to_wstring(scrollSteps) + L" scrollable=" + std::to_wstring(scrollableCount) +\n      L" scroll_top=" + std::to_wstring(scrollTop) + L" scroll_height=" + std::to_wstring(scrollHeight) +\n      L" api_links=" + std::to_wstring(apiCount) +
+      L" clicks=" + std::to_wstring(clicks) + L" load_more_stop=" + loadMoreStop +
+      L" scroll_steps=" + std::to_wstring(scrollSteps) + L" scrollable=" + std::to_wstring(scrollableCount) +
+      L" scroll_top=" + std::to_wstring(scrollTop) + L" scroll_height=" + std::to_wstring(scrollHeight) +
+      L" api_links=" + std::to_wstring(apiCount) +
       L" attempted=" + std::to_wstring(attempted) + L" resolved_pages=" + std::to_wstring(resolvedPages) +
       L" empty_pages=" + std::to_wstring(emptyPages) + L" failed_pages=" + std::to_wstring(failedPages) +
       L" direct_urls=" + std::to_wstring(directCount) + L" page_video_urls=" + std::to_wstring(array.Size()) +
