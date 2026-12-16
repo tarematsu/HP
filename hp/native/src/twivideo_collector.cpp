@@ -129,9 +129,9 @@ void TwivideoCollector::CreateController(uint64_t generation) {
 
 void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   if (!started_ || generation != generation_ || !controller_) return;
-  // A 390x844 controller bounds establishes a mobile layout viewport. It is
-  // hosted outside the visible dashboard surface but uses the real device browser.
-  RECT bounds{-400, -900, -10, -56};
+  // Keep the controller logically visible to avoid WebView2 background
+  // throttling. DevTools device metrics below provide the actual 390x844 page viewport.
+  RECT bounds{0, 0, 1, 1};
   controller_->put_Bounds(bounds);
   controller_->put_IsVisible(TRUE);
   if (FAILED(controller_->get_CoreWebView2(&webview_)) || !webview_) {
