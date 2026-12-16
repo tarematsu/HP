@@ -50,3 +50,14 @@ CREATE TABLE IF NOT EXISTS video_metadata_pending (
 );
 CREATE INDEX IF NOT EXISTS idx_video_metadata_pending_updated
   ON video_metadata_pending(updated_at);
+
+ 
+CREATE TABLE IF NOT EXISTS video_metadata_probe_queue (
+  video_id INTEGER PRIMARY KEY,
+  media_url TEXT NOT NULL,
+  queued_at TEXT NOT NULL,
+  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+  FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_video_metadata_probe_queue_order
+  ON video_metadata_probe_queue(queued_at, video_id);
