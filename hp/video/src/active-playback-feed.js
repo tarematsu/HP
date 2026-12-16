@@ -94,8 +94,30 @@ export function activePlaybackRowsStatement(db) {
          LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
         WHERE video.status <> 'dead'
      ),
+     compatible AS (
+       SELECT *,
+              CASE
+                WHEN referenceDuration IS NOT NULL AND durationMs IS NOT NULL
+                  AND ABS(durationMs - referenceDuration) > MAX(1000, referenceDuration * 0.02)
+                THEN groupKey || ':duration:' || CAST(durationMs / 1000 AS INTEGER)
+                ELSE groupKey
+              END AS playbackGroupKey
+         FROM candidates
+     ),
      ranked AS (
        SELECT id, mediaUrl, firstSeenAt, classification, status,
+              ROW_NUMBER() OVER (
+                PARTITION BY playbackGroupKey
+                ORDER BY
+                  COALESCE(width, 0) * COALESCE(height, 0) DESC,
+                  COALESCE(height, 0) DESC,
+                  COALESCE(bitrateBps, 0) DESC,
+                  COALESCE(sizeBytes, 0) DESC,
+                  id ASC
+              ) AS variantRank
+         FROM compatible
+     )
+     SELECT id, mediaUrl, firstSeenAt, classification, status,
               ROW_NUMBER() OVER (
                 PARTITION BY groupKey
                 ORDER BY
