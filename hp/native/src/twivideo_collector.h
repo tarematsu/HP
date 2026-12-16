@@ -27,7 +27,9 @@ class TwivideoCollector {
   void Stop();
   void Tick(int64_t nowMs);
   void SetBounds(const RECT& bounds);
-  int64_t NextWakeAt() const noexcept;\n  const std::wstring& StatusText() const noexcept { return statusText_; }\n  bool StatusVisible() const noexcept { return !statusText_.empty(); }
+  int64_t NextWakeAt() const noexcept;
+  const std::wstring& StatusText() const noexcept { return statusText_; }
+  bool StatusVisible() const noexcept { return !statusText_.empty(); }
 
  private:
   void Begin(int64_t nowMs);
@@ -39,13 +41,16 @@ class TwivideoCollector {
   void FinishApiRedirectResolution();
   void ImportCollectedUrls();
   void Fail(int64_t nowMs, std::wstring_view reason);
-  void CloseController() noexcept;\n  void SetStatus(std::wstring text, bool completed = false);
+  void CloseController() noexcept;
+  void SetStatus(std::wstring text, bool completed = false);
 
   HWND window_{};
   HWND collectionHostWindow_{};
   fs::path userDataFolder_;
   CloudClient& cloud_;
-  Logger& log_;\n  StatusCallback statusCallback_;\n  std::wstring statusText_;
+  Logger& log_;
+  StatusCallback statusCallback_;
+  std::wstring statusText_;
   ComPtr<ICoreWebView2Environment> environment_;
   ComPtr<ICoreWebView2Controller> controller_;
   ComPtr<ICoreWebView2> webview_;
@@ -65,7 +70,8 @@ class TwivideoCollector {
   std::shared_ptr<TwivideoRedirectResolutionState> redirectResolution_;
   RECT bounds_{0, 0, 1, 1};
   uint64_t generation_ = 0;
-  int64_t timeoutAt_ = 0;\n  int64_t hideStatusAt_ = 0;
+  int64_t timeoutAt_ = 0;
+  int64_t hideStatusAt_ = 0;
 };
 
 }  // namespace hp
