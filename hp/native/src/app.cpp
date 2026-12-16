@@ -60,7 +60,7 @@ void MixRestartHash(uint64_t& hash, uint64_t value) {
   }
 }
 
-LRESULT CALLBACK TwivideoStatusWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+LRESULT CALLBACK TwivideoStatusWindowProc(HWND hwnd, UINT message, WPARAM, LPARAM) {
   if (message == WM_NCHITTEST) return HTTRANSPARENT;
   if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
   if (message == WM_ERASEBKGND) return 1;
@@ -82,8 +82,8 @@ LRESULT CALLBACK TwivideoStatusWindowProc(HWND hwnd, UINT message, WPARAM wParam
       wchar_t buffer[1024]{};
       GetWindowTextW(hwnd, buffer, static_cast<int>(_countof(buffer)));
       std::wstring text = L"TwiVideo 収集状況\n" + std::wstring(buffer);
-      const UINT dpi = GetDpiForWindow(hwnd);
-      HFONT font = CreateFontW(-MulDiv(10, static_cast<int>(dpi ? dpi : 96), 72),
+      const int dpi = GetDeviceCaps(dc, LOGPIXELSY);
+      HFONT font = CreateFontW(-MulDiv(10, dpi > 0 ? dpi : 96, 72),
           0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
           DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
