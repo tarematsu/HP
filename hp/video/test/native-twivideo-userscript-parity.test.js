@@ -133,12 +133,11 @@ test('native TwiVideo collection runs hidden in the background and visits all th
 });
 
 
-test('native metadata worker polls bounded liveness tasks and probes only CDN metadata', () => {
-  assert.ok(cloudSource.includes('ProcessTwivideoMetadataTasks()'));
-  assert.ok(cloudSource.includes('ProbeTwivideoContentLength'));
-  assert.ok(cloudSource.includes('WINHTTP_QUERY_CONTENT_LENGTH'));
-  assert.ok(cloudSource.includes('Content-Duration'));
-  assert.ok(cloudSource.includes('nativeProbeComplete'));
-  assert.ok(cloudSource.includes('WINHTTP_OPTION_REDIRECT_POLICY_NEVER'));
-  assert.ok(cloudSource.includes('video.twimg.com'));
+test('native TwiVideo import sends only final URLs and never probes file metadata', () => {
+  assert.doesNotMatch(cloudSource, /ProbeTwivideoContentLength|WINHTTP_QUERY_CONTENT_LENGTH|Content-Duration/);
+  assert.doesNotMatch(cloudSource, /ProcessTwivideoMetadataTasks|twivideo-metadata-tasks|nativeProbeComplete/);
+  assert.doesNotMatch(cloudSource, /body \+= "\],\\"metadata\\":\["/);
+  assert.match(cloudSource, /body \+= "\]\}"/);
+  assert.match(cloudSource, /body \+= WideToUtf8\(JsonQuote\(url\)\)/);
+  assert.ok(workerSource.includes('const importUrls = [...new Set(body.urls)]'));
 });
