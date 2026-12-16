@@ -1,10 +1,11 @@
 // Read-only audit of persisted source evidence, never a live Spotify fetch.
-import { SPOTIFY_CHART_SOURCES, spotifyChartModelKey } from '../../packages/sh-shared/spotify-charts.mjs';
+import { SPOTIFY_CHART_SOURCES, SPOTIFY_JP_CHARTS, spotifyChartModelKey } from '../../packages/sh-shared/spotify-charts.mjs';
 import { SPOTIFY_MONTHLY_LISTENER_ARTISTS } from '../../worker/src/spotify-monthly-listeners.js';
 import { pagesR2ResponseKey } from '../../worker/src/pages-response-r2.js';
 import { SPOTIFY_TARGET_ARTISTS } from '../../worker/src/spotify-playcount-common.js';
 
 const HOUR = 3600000;
+const PAUSED_SPOTIFY_CHART_IDS = new Set(SPOTIFY_JP_CHARTS.map(spec => spec.id));
 const date = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? Date.parse(`${value}T00:00:00Z`) : NaN;
 const row = (service, status, detail) => ({ service, status, detail });
 function freshness(value, now, hours) {
@@ -26,7 +27,7 @@ export async function auditSpotifyCharts(r2, now = Date.now()) {
   const results = [];
   for (const spec of SPOTIFY_CHART_SOURCES) {
     const label = `spotify/${spec.id}`;
-    if (spec.type !== 'playlist') {
+    if (PAUSED_SPOTIFY_CHART_IDS.has(spec.id)) {
       results.push(row(label, 'PAUSED', 'official Japan chart collection and OAuth are intentionally paused'));
       continue;
     }
