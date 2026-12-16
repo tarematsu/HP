@@ -139,3 +139,90 @@ export async function handleVideoMetadataImport(request, env) {
     });
   }
 }
+
+export async function persistPendingVideoMetadata(db, items, updatedAt = new Date().toISOString()) {
+  if (!items.length) return 0;
+  const result = await db.prepare(
+    `WITH incoming AS (
+       SELECT json_extract(value, '$.url') AS mediaUrl,
+              json_extract(value, '$.width') AS width,
+              json_extract(value, '$.height') AS height,
+              json_extract(value, '$.durationMs') AS durationMs,
+              json_extract(value, '$.sizeBytes') AS sizeBytes,
+              json_extract(value, '$.bitrateBps') AS bitrateBps,
+              json_extract(value, '$.contentSha256') AS contentSha256,
+              json_extract(value, '$.variantGroupKey') AS variantGroupKey,
+              json_extract(value, '$.classification') AS classification,
+              json_extract(value, '$.analysisState') AS analysisState,
+              json_extract(value, '$.analysisVersion') AS analysisVersion
+         FROM json_each(?)
+     )
+     INSERT INTO video_metadata_pending (
+       media_url, width, height, duration_ms, size_bytes, bitrate_bps,
+       content_sha256, variant_group_key, classification, analysis_state,
+       analysis_version, analyzed_at, updated_at
+     )
+     SELECT mediaUrl, width, height, durationMs, sizeBytes, bitrateBps,
+            contentSha256, variantGroupKey, classification, analysisState,
+            analysisVersion,
+            CASE WHEN analysisState = 'complete' THEN ? ELSE NULL END, ?
+       FROM incoming
+     ON CONFLICT(media_url) DO UPDATE SET
+       width = COALESCE(excluded.width, video_metadata_pending.width),
+       height = COALESCE(excluded.height, video_metadata_pending.height),
+       duration_ms = COALESCE(excluded.duration_ms, video_metadata_pending.duration_ms),
+       size_bytes = COALESCE(excluded.size_bytes, video_metadata_pending.size_bytes),
+       bitrate_bps = COALESCE(excluded.bitrate_bps, video_metadata_pending.bitrate_bps),
+       content_sha256 = COALESCE(excluded.content_sha256, video_metadata_pending.content_sha256),
+       variant_group_key = COALESCE(excluded.variant_group_key, video_metadata_pending.variant_group_key),
+       classification = COALESCE(excluded.classification, video_metadata_pending.classification),
+       analysis_state = CASE WHEN excluded.analysis_state = 'complete'
+         THEN 'complete' ELSE video_metadata_pending.analysis_state END,
+       analysis_version = COALESCE(excluded.analysis_version, video_metadata_pending.analysis_version),
+       analyzed_at = COALESCE(excluded.analyzed_at, video_metadata_pending.analyzed_at),
+       updated_at = excluded.updated_at
+     RETURNING media_url`
+  ).bind(JSON.stringify(items), updatedAt, updatedAt).all();
+  return (result?.results || []).length;
+}
+
+export async function applyPendingVideoMetadata(db, urls) {
+  if (!Array.isArray(urls) || !urls.length) return 0;
+  const payload = JSON.stringify(urls);
+  const insert = db.prepare(
+    `INSERT INTO video_metadata (
+       video_id, width, height, duration_ms, size_bytes, bitrate_bps,
+       content_sha256, variant_group_key, classification, analysis_state,
+       analysis_version, analyzed_at, updated_at
+     )
+     SELECT video.id, pending.width, pending.height, pending.duration_ms,
+            pending.size_bytes, pending.bitrate_bps, pending.content_sha256,
+            pending.variant_group_key, pending.classification, pending.analysis_state,
+            pending.analysis_version, pending.analyzed_at, pending.updated_at
+       FROM video_metadata_pending AS pending
+       INNER JOIN videos AS video ON video.media_url = pending.media_url
+      WHERE pending.media_url IN (SELECT value FROM json_each(?))
+     ON CONFLICT(video_id) DO UPDATE SET
+       width = COALESCE(excluded.width, video_metadata.width),
+       height = COALESCE(excluded.height, video_metadata.height),
+       duration_ms = COALESCE(excluded.duration_ms, video_metadata.duration_ms),
+       size_bytes = COALESCE(excluded.size_bytes, video_metadata.size_bytes),
+       bitrate_bps = COALESCE(excluded.bitrate_bps, video_metadata.bitrate_bps),
+       content_sha256 = COALESCE(excluded.content_sha256, video_metadata.content_sha256),
+       variant_group_key = COALESCE(excluded.variant_group_key, video_metadata.variant_group_key),
+       classification = COALESCE(excluded.classification, video_metadata.classification),
+       analysis_state = CASE WHEN excluded.analysis_state = 'complete'
+         THEN 'complete' WHEN video_metadata.analysis_state = 'complete'
+         THEN 'complete' ELSE excluded.analysis_state END,
+       analysis_version = COALESCE(excluded.analysis_version, video_metadata.analysis_version),
+       analyzed_at = COALESCE(excluded.analyzed_at, video_metadata.analyzed_at),
+       updated_at = excluded.updated_at
+     RETURNING video_id`
+  ).bind(payload);
+  const remove = db.prepare(
+    `DELETE FROM video_metadata_pending
+      WHERE media_url IN (SELECT value FROM json_each(?))`
+  ).bind(payload);
+  const results = await db.batch([insert, remove]);
+  return (results?.[0]?.results || []).length;
+}
