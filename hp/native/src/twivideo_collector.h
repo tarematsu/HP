@@ -1,5 +1,6 @@
 #pragma once
 #include "cloud_client.h"
+#include <set>
 
 namespace hp {
 
@@ -11,7 +12,8 @@ class TwivideoCollector {
   void Start(int64_t nowMs);
   void Stop();
   void Tick(int64_t nowMs);
-  int64_t NextWakeAt() const noexcept { return timeoutAt_ > 0 ? timeoutAt_ : nextRunAt_; }
+  void SetBounds(const RECT& bounds);
+  int64_t NextWakeAt() const noexcept { return timeoutAt_; }
 
  private:
   void Begin(int64_t nowMs);
@@ -21,9 +23,6 @@ class TwivideoCollector {
   void Finish(uint64_t generation, HRESULT result, LPCWSTR json);
   void Fail(int64_t nowMs, std::wstring_view reason);
   void CloseController() noexcept;
-  void ScheduleNext(int64_t nowMs, bool success);
-  bool AlreadySucceededToday() const;
-  bool SaveSuccessToday() const;
 
   HWND window_{};
   fs::path userDataFolder_;
@@ -38,8 +37,11 @@ class TwivideoCollector {
   bool started_ = false;
   bool creating_ = false;
   bool running_ = false;
+  bool completed_ = false;
+  size_t pageIndex_ = 0;
+  std::set<std::wstring> collectedUrls_;
+  RECT bounds_{0, 0, 1, 1};
   uint64_t generation_ = 0;
-  int64_t nextRunAt_ = 0;
   int64_t timeoutAt_ = 0;
 };
 
