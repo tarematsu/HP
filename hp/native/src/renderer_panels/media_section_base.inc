@@ -7,7 +7,7 @@ constexpr wchar_t kNativeMvPanelHostClass[] = L"HomePanelNativeMvPanel";
 constexpr wchar_t kNativeMediaYoutubeContentUrl[] =
     L"https://homepanel-cloud.tarematsu.workers.dev/v1/native/youtube-start";
 constexpr wchar_t kNativeMediaStartupXUrl[] =
-    L"https://x.com/home?homepanel=startup";
+    L"https://x.com/KaiyoYagi/media?homepanel=startup";
 constexpr wchar_t kNativeMediaProfile[] = L"media-youtube";
 constexpr UINT_PTR kNativeMediaPhaseTimer = 0x4D560001;
 constexpr UINT_PTR kNativeMediaNavigationRetryTimer = 0x4D560005;
@@ -44,6 +44,7 @@ void NativeMediaForgetWatchdogExecution(HWND hostWindow) noexcept;
 LRESULT CALLBACK NativeMediaPanelWndProc(HWND, UINT, WPARAM, LPARAM);
 
 #include "media_viewport_policy.inc"
+#include "media_x_anime_collector.inc"
 
 #define kNativeMediaYoutubeUrl kNativeMediaYoutubeContentUrl
 #define kNativeMediaPhaseMs NativeMediaPhaseIntervalMs(phase_ == Phase::Tver)
