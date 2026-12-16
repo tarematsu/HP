@@ -277,15 +277,25 @@ export default {
       }
       const redirectEntries = await resolveTwivideoApiRedirectEntries(body.apiUrls || []);
       const resolvedApiUrls = redirectEntries.map((entry) => entry.mediaUrl);
-      const metadata = (body.metadata || []).flatMap((item) => {
-        if (typeof item?.url === 'string') return [item];
-        const match = redirectEntries.find((entry) => entry.apiUrl === item?.apiUrl);
-        return match ? [{ ...item, url: match.mediaUrl }] : [];
-      });
+      const importUrls = [...new Set([...body.urls, ...resolvedApiUrls])].slice(0, 80);
+      const importUrlSet = new Set(importUrls);
+      const metadataByUrl = new Map();
+      for (const item of body.metadata || []) {
+        const match = typeof item?.apiUrl === 'string'
+          ? redirectEntries.find((entry) => entry.apiUrl === item.apiUrl)
+          : null;
+        const normalized = typeof item?.url === 'string'
+          ? item
+          : match ? { ...item, url: match.mediaUrl } : null;
+        if (normalized?.url && importUrlSet.has(normalized.url) && !metadataByUrl.has(normalized.url)) {
+          metadataByUrl.set(normalized.url, normalized);
+        }
+      }
+      const metadata = [...metadataByUrl.values()];
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/import',
         { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: [...new Set([...body.urls, ...resolvedApiUrls])].slice(0, 80), ...(metadata.length ? { metadata } : {}) }) },
+          body: JSON.stringify({ sourceUrl, urls: importUrls, ...(metadata.length ? { metadata } : {}) }) },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });
