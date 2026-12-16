@@ -22,7 +22,7 @@ import { readStatusReport } from './status-report.js';
 import { normalizeVideoOrientationFilter } from './video-orientation.js';
 import { runAllScheduledCollections } from './scheduled-collection.js';
 import { runAdminCollector } from './worker.js';
-import { handleVideoMetadataImport } from './video-metadata.js';
+import { handleVideoMetadataImport, handleVideoMetadataTasks } from './video-metadata.js';
 import { refreshFeedSnapshot } from './feed-snapshot.js';
 
 const STATUS_CACHE_TTL_MS = 5 * 60_000;
@@ -344,6 +344,11 @@ export default {
       const job = await readManualImportJob(env.DB, jobId);
       if (!job) return json({ ok: false, error: 'Import job not found' }, { status: 404 });
       return json({ ok: true, job });
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/video-metadata/tasks') {
+      if (!authorized(request, env)) return unauthorized();
+      return handleVideoMetadataTasks(request, env);
     }
 
     if (method === 'POST' && pathname === '/api/admin/video-metadata') {
