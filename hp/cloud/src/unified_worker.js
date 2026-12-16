@@ -278,7 +278,7 @@ export default {
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/import',
         { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: [...new Set([...body.urls, ...resolvedApiUrls])] }) },
+          body: JSON.stringify({ sourceUrl, urls: [...new Set([...body.urls, ...resolvedApiUrls])].slice(0, 80) }) },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });
