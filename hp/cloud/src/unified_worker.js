@@ -265,7 +265,7 @@ export default {
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           !Array.isArray(body.urls) || body.urls.length === 0 || body.urls.length > 80 ||
           body.urls.some((value) => typeof value !== 'string' || value.length > 4096 ||
-            !/^https:\/\/(?:video\\.twimg\\.com|pbs\\.twimg\\.com)\//i.test(value))) {
+            !/^https:\/\/(?:video\.twimg\.com|pbs\.twimg\.com)\//i.test(value))) {
         return Response.json({ ok: false, error: 'Invalid final video URL list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
