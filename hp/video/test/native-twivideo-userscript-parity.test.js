@@ -129,11 +129,11 @@ test('native TwiVideo collection is foreground-only and visits all three pages',
 
 
 test('native metadata worker polls bounded liveness tasks and probes only CDN metadata', () => {
-  assert.match(cloudSource, /ProcessTwivideoMetadataTasks\\(\\)/);
-  assert.match(cloudSource, /ProbeTwivideoContentLength\\(/);
-  assert.match(cloudSource, /WINHTTP_QUERY_CONTENT_LENGTH/);
-  assert.match(cloudSource, /Content-Duration/);
-  assert.match(cloudSource, /nativeProbeComplete/);
-  assert.match(cloudSource, /WINHTTP_OPTION_REDIRECT_POLICY_NEVER/);
-  assert.match(cloudSource, /video\\.twimg\\.com/);
+  assert.ok(cloudSource.includes('ProcessTwivideoMetadataTasks()'));
+  assert.ok(cloudSource.includes('ProbeTwivideoContentLength'));
+  assert.ok(cloudSource.includes('WINHTTP_QUERY_CONTENT_LENGTH'));
+  assert.ok(cloudSource.includes('Content-Duration'));
+  assert.ok(cloudSource.includes('nativeProbeComplete'));
+  assert.ok(cloudSource.includes('WINHTTP_OPTION_REDIRECT_POLICY_NEVER'));
+  assert.ok(cloudSource.includes('video.twimg.com'));
 });
