@@ -25,7 +25,7 @@ const orientationButtons = [...orientationFilter.querySelectorAll('[data-orienta
 
 const LOAD_TIMEOUT_MS = 8000;
 const MAX_SKIP_ATTEMPTS = 12;
-const PLAYBACK_BAG_KEY = 'video-scraper-playback-bag-v1';
+const PLAYBACK_BAG_KEY = 'video-scraper-playback-bag-v2';
 const RECENT_PLAYBACK_KEY = 'video-scraper-recent-playback-v1';
 const MAX_RECENT_PLAYBACK = 40;
 const ORIENTATION_KEY = 'video-scraper-orientation';
