@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 
 const sourcePath = new URL('../../native/src/twivideo_collector.cpp', import.meta.url);
 const nativeSource = readFileSync(sourcePath, 'utf8');
-const scriptMatch = nativeSource.match(/static constexpr wchar_t script\[\] = LR"JS\(([\s\S]*?)\)JS";/);
-assert.ok(scriptMatch, 'native collector must contain its WebView2 collection script');
+const scriptChunks = [...nativeSource.matchAll(/value \+= LR"JS\(([\s\S]*?)\)JS";/g)].map(match => match[1]);
+const collectionScript = scriptChunks.join('');
+assert.ok(scriptChunks.length >= 2, 'native collector script must be split into compiler-safe literals');
 
 test('native TwiVideo collector follows API redirects and extracts detail-page video elements', async () => {
   const apiUrl = 'https://twivideo.net/api/video.php?id=4460434';
@@ -72,7 +73,7 @@ test('native TwiVideo collector follows API redirects and extracts detail-page v
     chrome: { webview: { postMessage(value) { posted = value; } } }
   };
 
-  await vm.runInNewContext(scriptMatch[1], context);
+  await vm.runInNewContext(collectionScript, context);
   const result = JSON.parse(posted);
   assert.deepEqual(fetched, [apiUrl, detailUrl]);
   assert.equal(result.apiUrlCount, 1);
