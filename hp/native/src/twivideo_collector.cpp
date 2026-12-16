@@ -369,7 +369,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
       if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' ||
           style.visibility === 'hidden' || Number(style.opacity) === 0 ||
           element.disabled || element.getAttribute('aria-disabled') === 'true') continue;
-      const target = element.closest('button,a,[role=\"button\"],[onclick]') || element;\n      matches.push({element: target, area: rect.width * rect.height, textLength: text.length});
+      const target = element.closest('button,a,[role=\"button\"],[onclick]') || element;
+      matches.push({element: target, area: rect.width * rect.height, textLength: text.length});
     }
     matches.sort((a, b) => a.area - b.area || a.textLength - b.textLength);
     return matches[0]?.element || null;
@@ -478,7 +479,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
     if (!progressed) { loadMoreStop='no-page-growth-after-click'; break; }
   }
-  scrollPageToBottom(); await sleep(700);
+  lastScroll=await scrollPageToBottom(); await sleep(450);
   apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
   const urls=new Set(), directUrls=extractUrlsFromDocument(document,location.href)
     .concat(extractUrlsFromText(document.documentElement?.innerHTML || '',location.href));
