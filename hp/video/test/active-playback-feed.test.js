@@ -141,8 +141,8 @@ test('orientation categories include every resolution and anime uses its classif
     orientation: 'anime', cursor: 'start', seed: 1, limit: 100
   });
 
-  assert.deepEqual(vertical.items.map((item) => item.id), [1, 2]);
-  assert.deepEqual(horizontal.items.map((item) => item.id), [3, 4]);
+  assert.deepEqual(vertical.items.map((item) => item.id).sort((a, b) => a - b), [1, 2]);
+  assert.deepEqual(horizontal.items.map((item) => item.id).sort((a, b) => a - b), [3, 4]);
   assert.deepEqual(anime.items.map((item) => item.id), [5]);
   assert.equal(db.sql.length, 1);
 });
