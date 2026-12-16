@@ -191,9 +191,15 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     Fail(UnixMillis(), L"web-message-handler-failed");
     return;
   }
+  const int viewportWidth = static_cast<int>(std::max<LONG>(320, bounds.right - bounds.left));
+  const int viewportHeight = static_cast<int>(std::max<LONG>(480, bounds.bottom - bounds.top));
+  const std::wstring deviceMetrics =
+      L"{\"width\":" + std::to_wstring(viewportWidth) +
+      L",\"height\":" + std::to_wstring(viewportHeight) +
+      L",\"deviceScaleFactor\":1,\"mobile\":true}";
   const HRESULT emulation = webview_->CallDevToolsProtocolMethod(
       L"Emulation.setDeviceMetricsOverride",
-      L"{\"width\":390,\"height\":844,\"deviceScaleFactor\":3,\"mobile\":true}",
+      deviceMetrics.c_str(),
       Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
           [this, alive, generation](HRESULT status, LPCWSTR) -> HRESULT {
             if (!Alive(alive) || !started_ || generation != generation_) return S_OK;
@@ -332,9 +338,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   }
 
   const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
-  viewport.name='viewport'; viewport.content='width=390, initial-scale=1, maximum-scale=1, viewport-fit=cover';
+  viewport.name='viewport'; viewport.content='width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
   if (!viewport.parentNode) document.head.appendChild(viewport);
-  document.documentElement.style.width='390px'; document.body.style.width='390px';
   await sleep(1800);
   let clicks=0, apiLinks=getTwiVideoApiLinks(80);
   for (let index=0; index<5; index+=1) {
