@@ -36,6 +36,20 @@ describe("HomePanel Worker", () => {
       body: JSON.stringify({ sourceUrl: "https://example.com/", urls: [] }),
     });
     expect(invalidSource.status).toBe(400);
+
+    const invalidApiUrls = await SELF.fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-device",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        sourceUrl: "https://twivideo.net/?trending",
+        urls: [],
+        apiUrls: "not-an-array",
+      }),
+    });
+    expect(invalidApiUrls.status).toBe(400);
   });
 
   it("requires bearer auth and returns ETag/304 for dashboard JSON", async () => {
