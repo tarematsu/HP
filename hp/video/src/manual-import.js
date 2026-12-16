@@ -78,7 +78,7 @@ export async function runManualImport(request, env) {
       .filter((url) => typeof url === 'string' && /^https:\/\/video\.twimg\.com\//i.test(url))
       .map((url) => ({
         url, analysisState: 'complete', classification: 'anime',
-        analysisVersion: 'source-account:KaiyoYagi'
+        sourceAccount: 'KaiyoYagi', analysisVersion: 'source-account:KaiyoYagi'
       }));
     const merged = new Map([...(metadata || []), ...classified].map((item) => [item.url, item]));
     metadata = [...merged.values()];
