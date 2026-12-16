@@ -3,6 +3,9 @@
 #include "twivideo_diagnostics.h"
 #include <charconv>
 #include <cwchar>
+#include <atomic>
+#include <set>
+#include <thread>
 #include <regex>
 #include <limits>
 #include <winrt/Windows.Data.Json.h>
@@ -692,6 +695,92 @@ void CloudClient::UploadPendingTwivideoImport() {
   const auto body = ReadTextFile(pendingPath);
   if (!body || body->empty() || deviceToken_.empty()) return;
   std::string enrichedBody = *body;
+  try {
+    JsonObject pending = JsonObject::Parse(Utf8ToWide(*body));
+    std::vector<std::wstring> apiUrls;
+    if (pending.HasKey(L"apiUrls") &&
+        pending.GetNamedValue(L"apiUrls").ValueType() == JsonValueType::Array) {
+      const JsonArray apiArray = pending.GetNamedArray(L"apiUrls");
+      for (uint32_t i = 0; i < apiArray.Size() && apiUrls.size() < 80; ++i) {
+        if (apiArray.GetAt(i).ValueType() == JsonValueType::String)
+          apiUrls.push_back(apiArray.GetStringAt(i).c_str());
+      }
+    }
+
+    std::vector<std::optional<std::wstring>> resolved(apiUrls.size());
+    std::atomic_size_t nextIndex{0};
+    std::vector<std::thread> workers;
+    const size_t workerCount = std::min<size_t>(5, apiUrls.size());
+    for (size_t worker = 0; worker < workerCount; ++worker) {
+      workers.emplace_back([&] {
+        for (;;) {
+          const size_t index = nextIndex.fetch_add(1);
+          if (index >= apiUrls.size()) break;
+          resolved[index] = ResolveTwivideoApiRedirect(apiUrls[index]);
+        }
+      });
+    }
+    for (auto& worker : workers) worker.join();
+
+    JsonArray mergedUrls;
+    std::set<std::wstring> seenUrls;
+    if (pending.HasKey(L"urls") &&
+        pending.GetNamedValue(L"urls").ValueType() == JsonValueType::Array) {
+      const JsonArray directUrls = pending.GetNamedArray(L"urls");
+      for (uint32_t i = 0; i < directUrls.Size(); ++i) {
+        if (directUrls.GetAt(i).ValueType() != JsonValueType::String) continue;
+        const std::wstring url = directUrls.GetStringAt(i).c_str();
+        if (!url.empty() && seenUrls.insert(url).second)
+          mergedUrls.Append(JsonValue::CreateStringValue(url));
+      }
+    }
+
+    size_t resolvedCount = 0;
+    for (const auto& url : resolved) {
+      if (url && seenUrls.insert(*url).second) {
+        mergedUrls.Append(JsonValue::CreateStringValue(*url));
+        ++resolvedCount;
+      }
+    }
+
+    JsonArray mergedMetadata;
+    if (pending.HasKey(L"metadata") &&
+        pending.GetNamedValue(L"metadata").ValueType() == JsonValueType::Array) {
+      const JsonArray originalMetadata = pending.GetNamedArray(L"metadata");
+      for (uint32_t i = 0; i < originalMetadata.Size(); ++i) {
+        if (originalMetadata.GetAt(i).ValueType() != JsonValueType::Object) continue;
+        JsonObject item = originalMetadata.GetObjectAt(i);
+        if (item.HasKey(L"apiUrl") &&
+            item.GetNamedValue(L"apiUrl").ValueType() == JsonValueType::String) {
+          const std::wstring apiUrl = item.GetNamedString(L"apiUrl").c_str();
+          for (size_t index = 0; index < apiUrls.size(); ++index) {
+            if (apiUrls[index] == apiUrl && resolved[index]) {
+              item.SetNamedValue(L"url", JsonValue::CreateStringValue(*resolved[index]));
+              break;
+            }
+          }
+        }
+        if (!item.HasKey(L"url") ||
+            item.GetNamedValue(L"url").ValueType() != JsonValueType::String) continue;
+        const std::wstring mediaUrl = item.GetNamedString(L"url").c_str();
+        if (seenUrls.contains(mediaUrl))
+          mergedMetadata.Append(JsonValue::CreateObjectValue(item));
+      }
+    }
+
+    pending.SetNamedValue(L"urls", JsonValue::CreateArrayValue(mergedUrls));
+    pending.SetNamedValue(L"apiUrls", JsonValue::CreateArrayValue(JsonArray{}));
+    pending.SetNamedValue(L"metadata", JsonValue::CreateArrayValue(mergedMetadata));
+    enrichedBody = WideToUtf8(pending.Stringify());
+    if (!apiUrls.empty()) {
+      AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
+          L"native redirect resolution completed: resolved=" +
+          std::to_wstring(resolvedCount) + L" api_urls=" + std::to_wstring(apiUrls.size()));
+    }
+  } catch (const std::exception& error) {
+    AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
+        L"native API redirect resolution failed; direct URLs retained: " + Utf8ToWide(error.what()));
+  }
   try {
     const std::regex mediaUrlPattern(R"("url":"(https://video\.twimg\.com/[^"]+)")");
     std::vector<std::string> mediaUrls;
