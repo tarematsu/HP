@@ -8,9 +8,8 @@
 namespace hp {
 namespace {
 constexpr wchar_t kWindowClass[] = L"HomePanelNativeWindow";
+constexpr wchar_t kTwivideoStatusWindowClass[] = L"HomePanelTwivideoStatusWindow";
 constexpr uint32_t kFastTickMs = 2000;
-// Temporary device-test mode: TWIVIDEO owns the full native client surface.
-constexpr bool kTwivideoForegroundTestMode = true;
 constexpr int64_t kErrorDialogCheckIntervalMs = 2 * 60'000;
 constexpr int64_t kErrorDialogRestartCooldownMs = 10LL * 60LL * 1000LL;
 // Windows can combine non-urgent App deadline wakeups with existing system
@@ -59,6 +58,57 @@ void MixRestartHash(uint64_t& hash, uint64_t value) {
     hash *= kRestartHashPrime;
     value >>= 8;
   }
+}
+
+LRESULT CALLBACK TwivideoStatusWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+  if (message == WM_NCHITTEST) return HTTRANSPARENT;
+  if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+  if (message == WM_ERASEBKGND) return 1;
+  if (message == WM_PAINT) {
+    PAINTSTRUCT paint{};
+    HDC dc = BeginPaint(hwnd, &paint);
+    if (dc) {
+      RECT bounds{};
+      GetClientRect(hwnd, &bounds);
+      HBRUSH background = CreateSolidBrush(RGB(8, 12, 18));
+      HPEN border = CreatePen(PS_SOLID, 1, RGB(76, 91, 108));
+      HGDIOBJ oldBrush = SelectObject(dc, background);
+      HGDIOBJ oldPen = SelectObject(dc, border);
+      RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, 10, 10);
+      SelectObject(dc, oldBrush);
+      SelectObject(dc, oldPen);
+      DeleteObject(background);
+      DeleteObject(border);
+      wchar_t buffer[1024]{};
+      GetWindowTextW(hwnd, buffer, static_cast<int>(_countof(buffer)));
+      std::wstring text = L"TwiVideo 収集状況\n" + std::wstring(buffer);
+      const UINT dpi = GetDpiForWindow(hwnd);
+      HFONT font = CreateFontW(-MulDiv(10, static_cast<int>(dpi ? dpi : 96), 72),
+          0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+          DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+      HGDIOBJ oldFont = SelectObject(dc, font);
+      SetBkMode(dc, TRANSPARENT);
+      SetTextColor(dc, RGB(245, 248, 252));
+      RECT textBounds{12, 8, bounds.right - 12, bounds.bottom - 8};
+      DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &textBounds,
+                DT_LEFT | DT_VCENTER | DT_WORDBREAK | DT_NOPREFIX);
+      SelectObject(dc, oldFont);
+      DeleteObject(font);
+      EndPaint(hwnd, &paint);
+    }
+    return 0;
+  }
+  return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+bool RegisterTwivideoStatusWindowClass(HINSTANCE instance) {
+  WNDCLASSEXW windowClass{sizeof(windowClass)};
+  windowClass.lpfnWndProc = TwivideoStatusWindowProc;
+  windowClass.hInstance = instance;
+  windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  windowClass.lpszClassName = kTwivideoStatusWindowClass;
+  return RegisterClassExW(&windowClass) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
 }
 
 uint64_t StableRestartHash(const SYSTEMTIME& date, size_t windowIndex) {
@@ -246,13 +296,11 @@ void App::StartServices() {
   stationheadLeaderboardCollector_ =
       std::make_unique<StationheadLeaderboardCollector>(
           window_, stationheadUserData, kStationheadOzekiProfile, *logger_);
-  if (stationheadEnabled_ && !kTwivideoForegroundTestMode) InitializeStationheadServices();
+  if (stationheadEnabled_) InitializeStationheadServices();
 
   startupAt_ = UnixMillis();
   stationheadStartupAt_ = startupAt_;
-  if (!kTwivideoForegroundTestMode) {
-    nextScheduledRestartAt_ = startupAt_ + MillisecondsUntilNextRandomizedRestart();
-  }
+  nextScheduledRestartAt_ = startupAt_ + MillisecondsUntilNextRandomizedRestart();
 
   // Stage 1: initialize the native dashboard and YouTube/MV WebView immediately.
   // Every Stationhead window uses the former six media profiles and starts at a
@@ -275,6 +323,12 @@ void App::StartServices() {
                RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
   ShowWindow(window_, startupShowCommand_);
   UpdateWindow(window_);
+  if (RegisterTwivideoStatusWindowClass(instance_)) {
+    twivideoStatusWindow_ = CreateWindowExW(WS_EX_NOACTIVATE,
+        kTwivideoStatusWindowClass, L"", WS_CHILD, 0, 0, 320, 88,
+        window_, nullptr, instance_, nullptr);
+  }
+  if (!twivideoStatusWindow_) logger_->Warn(L"TwiVideo status overlay could not be created");
   ScheduleNextTick(kFastTickMs);
   if (postRestartClickPending_) {
     postRestartClickAt_ = UnixMillis() + kPostRestartClickDelayMs;
@@ -289,7 +343,10 @@ void App::StartServices() {
   cloud_->Start();
   cloudStarted_ = true;
   twivideoCollector_ = std::make_unique<TwivideoCollector>(
-      window_, dataDir_ / L"webview2-twivideo", *cloud_, *logger_);
+      window_, dataDir_ / L"webview2-twivideo", *cloud_, *logger_,
+      [this](const std::wstring& text, bool visible) {
+        UpdateTwivideoStatus(text, visible);
+      });
   twivideoCollector_->SetBounds(workspaceBounds_);
   twivideoCollector_->Start(startupAt_);
 
@@ -317,7 +374,7 @@ void App::StartDeferredServices(int64_t now) {
     logger_->Info(L"Stationhead leaderboard collector started independently of playback windows");
   }
 
-  if (stationheadEnabled_ && !kTwivideoForegroundTestMode) {
+  if (stationheadEnabled_) {
   // Former Spotify slots now run the exact Stationhead lifecycle while retaining
   // their original WebView2 profiles, cookies and Spotify authentication state.
   for (size_t i = 0; i < stationheadPeers_.size(); ++i) {
@@ -385,6 +442,8 @@ void App::StopServices() {
   stationheadLeaderboardCollector_.reset();
   if (twivideoCollector_) twivideoCollector_->Stop();
   twivideoCollector_.reset();
+  if (twivideoStatusWindow_ && IsWindow(twivideoStatusWindow_)) DestroyWindow(twivideoStatusWindow_);
+  twivideoStatusWindow_ = nullptr;
   if (cloud_) cloud_->Stop();
   if (sensors_) sensors_->Stop();
   if (telemetryThread_.joinable()) telemetryThread_.join();
@@ -665,6 +724,24 @@ void App::Draw() {
   if (dc) EndPaint(window_, &paint);
 }
 
+void App::UpdateTwivideoStatus(const std::wstring& text, bool visible) {
+  if (!twivideoStatusWindow_ || !IsWindow(twivideoStatusWindow_)) return;
+  SetWindowTextW(twivideoStatusWindow_, text.c_str());
+  if (!visible || text.empty()) {
+    ShowWindow(twivideoStatusWindow_, SW_HIDE);
+    return;
+  }
+  RECT client{};
+  if (!GetClientRect(window_, &client)) return;
+  const int width = std::max(220, std::min(340, static_cast<int>(client.right - client.left) - 24));
+  const int height = 88;
+  const int x = std::max(12, static_cast<int>(client.right) - width - 12);
+  SetWindowPos(twivideoStatusWindow_, HWND_TOP, x, 12, width, height,
+      SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  InvalidateRect(twivideoStatusWindow_, nullptr, FALSE);
+  ScheduleNextTick(1);
+}
+
 void App::ShowToast(std::wstring message, int64_t durationMs, bool invalidate) {
   toastText_ = std::move(message);
   toastUntil_ = durationMs > 0 ? UnixMillis() + durationMs : 0;
@@ -684,6 +761,7 @@ void App::LayoutWorkspace() {
   renderer_->SetBounds(workspaceBounds_);
   renderer_->SetVisible(rendererStarted_);
   if (twivideoCollector_) twivideoCollector_->SetBounds(workspaceBounds_);
+  if (twivideoCollector_) UpdateTwivideoStatus(twivideoCollector_->StatusText(), twivideoCollector_->StatusVisible());
   MarkStationheadPlacementDirty();
   ApplyStationheadWindowPlacement();
   InvalidateAll();
@@ -767,7 +845,7 @@ void App::HandleAction(UiAction action) {
       }
       stationheadEnabled_ = enabled;
       PowerSavingController::SetStationheadFeatureEnabled(enabled);
-      if (enabled && !kTwivideoForegroundTestMode) {
+      if (enabled) {
         stationheadAudioMuted_ = true;
         stationheadStartupAt_ = UnixMillis();
         InitializeStationheadServices();
