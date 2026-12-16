@@ -24,7 +24,7 @@ class TwivideoCollector {
   void Fail(int64_t nowMs, std::wstring_view reason);
   void CloseController() noexcept;
 
-  HWND window_{};
+  HWND window_{};\n  HWND collectionHostWindow_{};
   fs::path userDataFolder_;
   CloudClient& cloud_;
   Logger& log_;
