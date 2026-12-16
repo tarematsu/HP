@@ -11,34 +11,18 @@ const scriptChunks = [...nativeSource.matchAll(/value \+= LR"JS\(([\s\S]*?)\)JS"
 const collectionScript = scriptChunks.join('');
 assert.ok(scriptChunks.length >= 2, 'native collector script must be split into compiler-safe literals');
 
-test('native TwiVideo collector follows API redirects and extracts detail-page video elements', async () => {
+test('native TwiVideo collector forwards API URLs for server-side redirect resolution', async () => {
   const apiUrl = 'https://twivideo.net/api/video.php?id=4460434';
-  const detailUrl = 'https://twivideo.net/video/detail/4460434';
-  const mediaUrl = 'https://video.twimg.com/ext_tw_video/4460434/pu/vid/1280x720/clip.mp4?tag=12';
   const fetched = [];
   let posted = '';
 
-  class FakeDOMParser {
-    parseFromString() {
-      return {
-        documentElement: { innerHTML: '' },
-        scripts: [],
-        querySelectorAll(selector) {
-          if (selector === 'meta[property="og:video"]') {
-            return [{ getAttribute: name => name === 'content' ? mediaUrl : null }];
-          }
-          return [];
-        }
-      };
-    }
-  }
-
   const document = {
-    documentElement: { innerHTML: '', style: {}, scrollHeight: 1000 },
+    documentElement: { innerHTML: '', style: {}, scrollHeight: 1000, clientHeight: 800, scrollTop: 0, dispatchEvent() {} },
     body: { style: {} },
     head: { appendChild() {} },
     scripts: [],
     querySelector() { return null; },
+    addEventListener() {},
     createElement() { return { style: {}, parentNode: null }; },
     querySelectorAll(selector) {
       if (selector === 'a[href]') {
@@ -50,40 +34,26 @@ test('native TwiVideo collector follows API redirects and extracts detail-page v
 
   const context = {
     document,
-    location: { href: 'https://twivideo.net/?trending' },
+    location: { href: 'https://twivideo.net/?trending', search: '?trending' },
     window: { scrollTo() {} },
     getComputedStyle() { return { overflowY: 'auto' }; },
     performance: { getEntriesByType() { return []; } },
-    DOMParser: FakeDOMParser,
+    MutationObserver: class { observe() {} disconnect() {} },
     URL,
+    Event: class {},
     setTimeout(callback) { callback(); return 1; },
-    fetch: async url => {
-      fetched.push(String(url));
-      if (String(url) === apiUrl) {
-        return {
-          status: 200, ok: true, url: detailUrl,
-          headers: { get() { return ''; } },
-          async text() { return ''; }
-        };
-      }
-      assert.equal(String(url), detailUrl);
-      return {
-        status: 200, ok: true, url: detailUrl,
-        headers: { get() { return ''; } },
-        async text() { return '<meta property="og:video" content="' + mediaUrl + '">'; }
-      };
-    },
+    fetch: async url => { fetched.push(String(url)); throw new Error('browser must not resolve cross-origin API redirects'); },
     chrome: { webview: { postMessage(value) { posted = value; } } }
   };
 
   await vm.runInNewContext(collectionScript, context);
   const result = JSON.parse(posted);
-  assert.deepEqual(fetched, [apiUrl, detailUrl]);
+  assert.deepEqual(fetched, []);
   assert.equal(result.apiUrlCount, 1);
-  assert.equal(result.attempted, 1);
-  assert.equal(result.resolvedPages, 1);
+  assert.equal(result.attempted, 0);
+  assert.equal(result.resolvedPages, 0);
   assert.equal(result.failedPages, 0);
-  assert.ok(result.urls.includes(mediaUrl));
+  assert.ok(result.apiUrls.includes(apiUrl));
 });
 
 test('native TwiVideo collector retains the tested userscript extraction surfaces', () => {
@@ -93,10 +63,9 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'og:video:secure_url',
     'twitter:player:stream',
     'data-playlist',
-    'response.url || url',
-    'credentials:\'include\'',
     'findLoadMoreControl',
-    'maxLoadMoreClicks',
+    'apiUrls:apiLinks.slice(0,80)',
+    'scrollPageToBottom',
     'getScrollableTargets',
     'scrollSteps',
     'CreateCollectionHostWindow',
@@ -104,12 +73,12 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'put_IsScriptEnabled(TRUE)',
     'AddWebResourceRequestedFilter',
     'COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE',
-    'image network requests blocked',
+    'all image requests and known ad-network resources blocked',
     'ExecuteScript request accepted'
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
-  assert.match(nativeSource, /const maxLoadMoreClicks\s*=\s*30/);
+  assert.doesNotMatch(collectionScript, /\.click\(\)/);
   assert.match(nativeSource, /collectionHostWindow_ = CreateCollectionHostWindow\(window_, bounds_/);
   assert.match(collectionScript, /mutationCount: domMutationCount/);
   assert.match(nativeSource, /controller_->put_Bounds\(localBounds\)/);
@@ -119,8 +88,8 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   assert.match(collectionScript, /await scrollPageToBottom\(\)/);
   assert.match(collectionScript, /mutationCount > before\.mutationCount/);
   assert.match(collectionScript, /buttonLabels:getVisibleButtonLabels/);
-  assert.match(nativeSource, /kMobileViewportWidth = 402/);
-  assert.match(nativeSource, /kMobileViewportHeight = 874/);
+  assert.match(nativeSource, /kMobileViewportWidth = 480/);
+  assert.match(nativeSource, /kMobileViewportHeight = 1040/);
   assert.match(nativeSource, /deviceScaleFactor.{0,12}3/);
   assert.match(nativeSource, /Emulation\.setDeviceMetricsOverride/);
   assert.match(nativeSource, /failedPages/);
@@ -132,7 +101,7 @@ test('native TwiVideo collection is foreground-only and visits both requested pa
   const rankingIndex = nativeSource.indexOf('L"https://twivideo.net/?ranking"');
   assert.ok(trendingIndex >= 0 && rankingIndex > trendingIndex, 'trending must precede ranking');
   assert.ok(nativeSource.includes('pageIndex_ + 1 < kCollectionUrls.size()'));
-  assert.ok(nativeSource.includes('both pages completed'));
+  assert.ok(nativeSource.includes('all pages completed'));
   assert.doesNotMatch(nativeSource, /kDailyIntervalMs|kRetryIntervalMs|AlreadySucceededToday|ScheduleNext/);
   assert.ok(appSource.includes('kTwivideoForegroundTestMode = true'));
   assert.ok(appSource.includes('twivideoCollector_->SetBounds(workspaceBounds_)'));

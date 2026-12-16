@@ -43,6 +43,7 @@ class TwivideoCollector {
   bool completed_ = false;
   size_t pageIndex_ = 0;
   std::set<std::wstring> collectedUrls_;
+  std::set<std::wstring> collectedApiUrls_;
   RECT bounds_{0, 0, 1, 1};
   uint64_t generation_ = 0;
   int64_t timeoutAt_ = 0;

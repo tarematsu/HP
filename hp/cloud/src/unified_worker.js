@@ -8,6 +8,7 @@ import { shouldRefreshTverFeed, tverFeedResponse } from './tver_feed_runtime.js'
 import { dispatchTverFeedRefresh } from './tver_feed_refresh_coordinator.js';
 import { tverFeedObservability } from './tver_feed_observability.js';
 import { coordinatedYoutubePlaylistStartResponse } from './youtube_playlist_start_coordinator.js';
+import { resolveTwivideoApiRedirects } from './twivideo_redirects.js';
 
 export { SchedulerCoordinator } from './scheduler_coordinator.ts';
 export { DeviceSyncCoordinator } from './device_sync_coordinator.ts';
@@ -37,6 +38,7 @@ function loadVideoWorker() {
   }
   return videoWorkerPromise;
 }
+
 
 function cookieValue(request, name) {
   const header = request.headers.get('cookie');
@@ -264,17 +266,20 @@ export default {
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           !Array.isArray(body.urls) || body.urls.length > 80 ||
           body.urls.some((value) => typeof value !== 'string' || value.length > 4096) ||
-          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 80))) {
-        return Response.json({ ok: false, error: 'Invalid video URL list' }, { status: 400 });
+          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 80)) ||
+          (body.apiUrls !== undefined && (!Array.isArray(body.apiUrls) || body.apiUrls.length > 80 ||
+            body.apiUrls.some((value) => typeof value !== 'string' || value.length > 4096)))) {
+        return Response.json({ ok: false, error: 'Invalid video or API URL list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
       if (sourceUrl !== 'https://twivideo.net/?trending') {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
+      const resolvedApiUrls = await resolveTwivideoApiRedirects(body.apiUrls || []);
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/import',
         { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: [...new Set(body.urls)], ...(body.metadata == null ? {} : { metadata: body.metadata }) }) },
+          body: JSON.stringify({ sourceUrl, urls: [...new Set([...body.urls, ...resolvedApiUrls])].slice(0, 80), ...(body.metadata == null ? {} : { metadata: body.metadata }) }) },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });
@@ -290,10 +295,13 @@ export default {
       if (contentLength > 256 * 1024) {
         return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
       }
+      const payload = await request.text();
+      if (new TextEncoder().encode(payload).byteLength > 256 * 1024) {
+        return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+      }
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/video-metadata',
-        { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: await request.text() },
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });
