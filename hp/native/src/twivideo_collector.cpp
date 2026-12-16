@@ -54,24 +54,27 @@ bool IsAllowedTwivideoRedirectHost(std::wstring host) {
          host == L"video.twimg.com";
 }
 
-bool CrackHttpsUrl(const std::wstring& url, URL_COMPONENTS* parts,
-                   std::wstring* host) {
-  if (!parts || !host) return false;
-  *parts = URL_COMPONENTS{sizeof(URL_COMPONENTS)};
+bool ParseAllowedHttpsUrl(const std::wstring& url, std::wstring* host,
+                           std::wstring* requestPath) {
+  if (!host || !requestPath) return false;
+  URL_COMPONENTS parts{sizeof(parts)};
   wchar_t hostBuffer[256]{};
   wchar_t pathBuffer[2048]{};
   wchar_t extraBuffer[2048]{};
-  parts->lpszHostName = hostBuffer;
-  parts->dwHostNameLength = _countof(hostBuffer);
-  parts->lpszUrlPath = pathBuffer;
-  parts->dwUrlPathLength = _countof(pathBuffer);
-  parts->lpszExtraInfo = extraBuffer;
-  parts->dwExtraInfoLength = _countof(extraBuffer);
-  if (!WinHttpCrackUrl(url.c_str(), 0, 0, parts) ||
-      parts->nScheme != INTERNET_SCHEME_HTTPS ||
-      !parts->dwHostNameLength || !IsAllowedTwivideoRedirectHost(
-          std::wstring(hostBuffer, parts->dwHostNameLength))) return false;
-  *host = std::wstring(hostBuffer, parts->dwHostNameLength);
+  parts.lpszHostName = hostBuffer;
+  parts.dwHostNameLength = _countof(hostBuffer);
+  parts.lpszUrlPath = pathBuffer;
+  parts.dwUrlPathLength = _countof(pathBuffer);
+  parts.lpszExtraInfo = extraBuffer;
+  parts.dwExtraInfoLength = _countof(extraBuffer);
+  if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) ||
+      parts.nScheme != INTERNET_SCHEME_HTTPS ||
+      !parts.dwHostNameLength) return false;
+  *host = std::wstring(hostBuffer, parts.dwHostNameLength);
+  std::transform(host->begin(), host->end(), host->begin(),
+      [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+  if (!IsAllowedTwivideoRedirectHost(*host)) return false;
+  *requestPath = WinHttpRequestPathFromUrl(parts);
   return true;
 }
 
@@ -87,10 +90,8 @@ bool ResolveTwivideoApiRedirect(const std::wstring& apiUrl,
     std::wstring currentUrl = apiUrl;
     bool retryWithDirectConnection = false;
     for (int redirect = 0; redirect <= 8; ++redirect) {
-      URL_COMPONENTS parts{};
-      std::wstring host;
-      if (!CrackHttpsUrl(currentUrl, &parts, &host)) return false;
-      const std::wstring path = WinHttpRequestPathFromUrl(parts);
+      std::wstring host, path;
+      if (!ParseAllowedHttpsUrl(currentUrl, &host, &path)) return false;
       WinHttpHandle connection(WinHttpConnect(session, host.c_str(), parts.nPort, 0));
       if (!connection) { retryWithDirectConnection = true; break; }
       WinHttpHandle request(WinHttpOpenRequest(connection, L"GET", path.c_str(),
@@ -128,9 +129,8 @@ bool ResolveTwivideoApiRedirect(const std::wstring& apiUrl,
       if (!WinHttpCombineUrl(currentUrl.c_str(), location.c_str(),
                              nextUrl.data(), &nextLength, 0)) return false;
       nextUrl.resize(wcsnlen(nextUrl.c_str(), nextUrl.size()));
-      URL_COMPONENTS nextParts{};
-      std::wstring nextHost;
-      if (!CrackHttpsUrl(nextUrl, &nextParts, &nextHost)) return false;
+      std::wstring nextHost, nextPath;
+      if (!ParseAllowedHttpsUrl(nextUrl, &nextHost, &nextPath)) return false;
       currentUrl = std::move(nextUrl);
     }
     if (!retryWithDirectConnection) break;
