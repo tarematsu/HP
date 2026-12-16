@@ -184,7 +184,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   const collectIds = () => {
     const source = document.documentElement?.innerHTML || '';
     const patterns = [
-      /(?:https?:\\/\\/twivideo\\.net)?\\/api\\/video\\.php\\?[^"'<>]*?\\bid=([A-Za-z0-9_-]+)/gi,
+      /(?:https?:\/\/twivideo\.net)?\/api\/video\.php\?[^"'<>]*?\bid=([A-Za-z0-9_-]+)/gi,
       /data-(?:id|video-id)=["']([A-Za-z0-9_-]{4,})["']/gi
     ];
     for (const pattern of patterns) {
@@ -217,7 +217,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   collectIds();
   const ids = [...seen].slice(0, 80);
   const urls = new Set();
-  const videoPattern = /https?:\\/\\/(?:video\\.twimg\\.com|pbs\\.twimg\\.com)\\/[^\s"'<>\\]+/gi;
+  const videoPattern = /https?:\/\/(?:video\.twimg\.com|pbs\.twimg\.com)\/[^\s"'<>]+/gi;
   for (const id of ids) {
     try {
       const response = await fetch('/api/video.php?id=' + encodeURIComponent(id), {
@@ -226,8 +226,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
       if (!response.ok) continue;
       const body = await response.text();
       for (const match of body.matchAll(videoPattern)) {
-        const value = match[0].replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&');
-        if (/^https:\\/\\/(?:video|pbs)\\.twimg\\.com\\//i.test(value)) urls.add(value);
+        const value = match[0].replace(/\\u0026/g, '&').replace(/&amp;/g, '&');/g, '&');
+        if (/^https:\/\/(?:video|pbs)\.twimg\.com\//i.test(value)) urls.add(value);
       }
     } catch (_) {}
   }
