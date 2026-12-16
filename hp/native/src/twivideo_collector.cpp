@@ -257,7 +257,7 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
               if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
               ComPtr<ICoreWebView2WebResourceResponse> response;
               const HRESULT createResult = environment_->CreateWebResourceResponse(
-                  nullptr, 204, L"No Content", L"Cache-Control: no-store\\r\\n",
+                  nullptr, 204, L"No Content", L"Cache-Control: no-store\r\n",
                   &response);
               if (FAILED(createResult) || !response) return createResult;
               return args->put_Response(response.Get());
