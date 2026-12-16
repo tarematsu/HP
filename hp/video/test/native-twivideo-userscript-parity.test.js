@@ -96,11 +96,16 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
   assert.doesNotMatch(collectionScript, /\.click\(\)/);
-  assert.match(nativeSource, /collectionHostWindow_ = CreateCollectionHostWindow\(window_, bounds_/);
+  assert.match(nativeSource, /collectionHostWindow_ = CreateCollectionHostWindow\(window_, RECT\{0, 0, 1, 1\}\)/);
   assert.match(collectionScript, /mutationCount: domMutationCount/);
   assert.match(nativeSource, /controller_->put_Bounds\(localBounds\)/);
   assert.match(nativeSource, /CreateCoreWebView2ControllerWithOptions\(\s*collectionHostWindow_/);
-  assert.match(nativeSource, /SetWindowPos\(host, HWND_TOP/);
+  assert.match(nativeSource, /controller_->put_IsVisible\(FALSE\)/);
+  assert.match(nativeSource, /SetStatus\(L"収集完了/);
+  assert.match(nativeSource, /10LL \* 60LL \* 1000LL/);
+  assert.match(nativeSource, /type:'progress'/);
+  assert.match(appSource, /RegisterTwivideoStatusWindowClass/);
+  assert.match(appSource, /UpdateTwivideoStatus/);
   assert.match(collectionScript, /async function scrollPageToBottom/);
   assert.match(collectionScript, /await scrollPageToBottom\(\)/);
   assert.match(collectionScript, /mutationCount > before\.mutationCount/);
@@ -113,7 +118,7 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   assert.match(nativeSource, /twivideo-collector\.log/);
 });
 
-test('native TwiVideo collection is foreground-only and visits all three pages', () => {
+test('native TwiVideo collection runs hidden in the background and visits all three pages', () => {
   const trendingIndex = nativeSource.indexOf('L"https://twivideo.net/?trending"');
   const rankingIndex = nativeSource.indexOf('L"https://twivideo.net/?ranking"');
   const likeIndex = nativeSource.indexOf('L"https://twivideo.net/?like"');
@@ -123,7 +128,7 @@ test('native TwiVideo collection is foreground-only and visits all three pages',
   assert.ok(nativeSource.includes('L"https://twivideo.net/?like"'));
   assert.doesNotMatch(nativeSource, /ImportTwivideoUrls\(urls,\s*apiUrls\)/);
   assert.doesNotMatch(nativeSource, /kDailyIntervalMs|kRetryIntervalMs|AlreadySucceededToday|ScheduleNext/);
-  assert.ok(appSource.includes('kTwivideoForegroundTestMode = true'));
+  assert.doesNotMatch(appSource, /kTwivideoForegroundTestMode/);
   assert.ok(appSource.includes('twivideoCollector_->SetBounds(workspaceBounds_)'));
 });
 
