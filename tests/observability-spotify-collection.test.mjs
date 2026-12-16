@@ -41,7 +41,8 @@ test('failed latest, failed history, invalid identity, stale chart and absent ca
     assert.equal(rows.filter(row => row.status === 'OK').length, 0);
   }
   const rows = await auditSpotifyCharts({ get: async () => { throw Error('Bearer SECRET'); } }, now);
-  assert(rows.every(row => row.status === 'UNKNOWN'));
+  assert.equal(rows.filter(row => row.status === 'PAUSED').length, 5);
+  assert.equal(rows.filter(row => row.status === 'UNKNOWN').length, 16);
   assert(!JSON.stringify(rows).includes('SECRET'));
 });
 function db({ missing = false, failed = false } = {}) {
