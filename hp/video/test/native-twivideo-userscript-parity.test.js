@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 
 const sourcePath = new URL('../../native/src/twivideo_collector.cpp', import.meta.url);
 const nativeSource = readFileSync(sourcePath, 'utf8');
+const cloudSourcePath = new URL('../../native/src/cloud_client.cpp', import.meta.url);
+const cloudSource = readFileSync(cloudSourcePath, 'utf8');
 const appSourcePath = new URL('../../native/src/app.cpp', import.meta.url);
 const appSource = readFileSync(appSourcePath, 'utf8');
 const scriptChunks = [...nativeSource.matchAll(/value \+= LR"JS\(([\s\S]*?)\)JS";/g)].map(match => match[1]);
@@ -109,4 +111,14 @@ test('native TwiVideo collection is foreground-only and visits both requested pa
   assert.doesNotMatch(nativeSource, /kDailyIntervalMs|kRetryIntervalMs|AlreadySucceededToday|ScheduleNext/);
   assert.ok(appSource.includes('kTwivideoForegroundTestMode = true'));
   assert.ok(appSource.includes('twivideoCollector_->SetBounds(workspaceBounds_)'));
+});
+
+
+test('native metadata worker polls bounded liveness tasks without following external redirects', () => {
+  assert.match(cloudSource, /ProcessTwivideoMetadataTasks\(\)/);
+  assert.match(cloudSource, /WINHTTP_OPTION_REDIRECT_POLICY_NEVER/);
+  assert.match(cloudSource, /parts\.nPort != INTERNET_DEFAULT_HTTPS_PORT/);
+  assert.match(cloudSource, /nativeProbeComplete/);
+  assert.match(cloudSource, /Content-Duration/);
+  assert.match(cloudSource, /WINHTTP_QUERY_CONTENT_LENGTH/);
 });
