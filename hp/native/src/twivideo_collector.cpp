@@ -176,6 +176,16 @@ void TwivideoCollector::Begin(int64_t nowMs) {
   creating_ = true;
   timeoutAt_ = nowMs + kTimeoutMs;
   const uint64_t generation = ++generation_;
+  const HRESULT popupHandlerResult = webview_->add_NewWindowRequested(
+      Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+            if (args) args->put_Handled(TRUE);
+            return S_OK;
+          }).Get(), &newWindowToken_);
+  RecordTwivideo(userDataFolder_, SUCCEEDED(popupHandlerResult)
+      ? L"new-window popups blocked"
+      : L"new-window popup handler registration failed hr=" +
+          std::to_wstring(static_cast<unsigned long>(popupHandlerResult)));
   const auto alive = alive_;
   log_.Info(L"Twivideo collection started on native mobile WebView2");
   RecordTwivideo(userDataFolder_, L"collection started; opening mobile WebView2 profile");
@@ -386,20 +396,26 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const statusPanelId = 'hp-twivideo-collector-status';
-  let statusPanel = null;
+  let statusPanel = null, statusRoot = null;
   function reportProgress(stage, detail = '') {
     try {
       if (!statusPanel || !statusPanel.isConnected) {
-        statusPanel = document.getElementById(statusPanelId);
+        let host = document.getElementById(statusPanelId);
+        if (!host) host = document.createElement('div');
+        host.id = statusPanelId;
+        host.setAttribute('aria-live','polite');
+        host.style.cssText = 'all:initial!important;position:fixed!important;top:8px!important;right:8px!important;z-index:2147483647!important;width:min(88vw,320px)!important;display:block!important;pointer-events:none!important;';
+        if (!host.parentNode) (document.documentElement || document).appendChild(host);
+        statusRoot = host.shadowRoot || host.attachShadow({mode:'open'});
+        statusPanel = statusRoot.querySelector('#panel');
         if (!statusPanel) {
           statusPanel = document.createElement('div');
-          statusPanel.id = statusPanelId;
-          statusPanel.setAttribute('aria-live', 'polite');
-          statusPanel.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483647;max-width:min(88vw,300px);padding:9px 11px;border:1px solid rgba(255,255,255,.22);border-radius:9px;background:rgba(8,12,18,.92);color:#fff;font:12px/1.45 system-ui,sans-serif;white-space:pre-line;box-shadow:0 3px 14px rgba(0,0,0,.35);pointer-events:none;overflow-wrap:anywhere;';
-          (document.body || document.documentElement).appendChild(statusPanel);
+          statusPanel.id = 'panel';
+          statusPanel.style.cssText = 'box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid rgba(255,255,255,.28);border-radius:9px;background:rgba(8,12,18,.96);color:#fff;font:600 13px/1.5 system-ui,sans-serif;white-space:pre-line;box-shadow:0 3px 14px rgba(0,0,0,.45);overflow-wrap:anywhere;';
+          statusRoot.appendChild(statusPanel);
         }
       }
-      statusPanel.textContent = 'TwiVideo 収集状況\n' + stage + (detail ? '\n' + detail : '');
+      statusPanel.textContent = 'TwiVideo 収集状況\\n' + stage + (detail ? '\\n' + detail : '');
     } catch (_) {}
   }
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -603,6 +619,35 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     return {urls:unique(urls.map(value => stripNoise(value,finalUrl || apiUrl))).filter(looksLikeVideoUrl),status:response.status};
   }
 
+  // Block popup windows at script level as a second line of defense.
+  try {
+    window.open = () => null;
+    for (const method of ['alert','confirm','prompt']) window[method] = () => method === 'confirm' ? false : null;
+    document.addEventListener('click', event => {
+      const link = event.target?.closest?.('a[target="_blank"],a[rel~="external"]');
+      if (!link) return;
+      const href = String(link.href || '').toLowerCase();
+      if (/ad|doubleclick|redirect|popup|sponsor|affiliate/.test(href)) {
+        event.preventDefault(); event.stopImmediatePropagation();
+      }
+    }, true);
+  } catch (_) {}
+  const popupAdSelector = '[id*="popup-ad" i],[class*="popup-ad" i],[id*="interstitial" i],[class*="interstitial" i],[id*="ad-modal" i],[class*="ad-modal" i],[data-ad-popup]';
+  const hidePopupAds = root => {
+    if (!root || root.nodeType !== 1) return;
+    const candidates = [];
+    if (root.matches?.(popupAdSelector)) candidates.push(root);
+    candidates.push(...(root.querySelectorAll?.(popupAdSelector) || []));
+    for (const element of candidates) element.style.setProperty('display','none','important');
+    const overlays = [root, ...(root.querySelectorAll?.('body *') || [])];
+    for (const element of overlays) {
+      if (!element || element.nodeType !== 1) continue;
+      const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+      if (style.position !== 'fixed' || rect.width < innerWidth * .75 || rect.height < innerHeight * .65) continue;
+      const marker = [element.id, element.className, element.getAttribute('aria-label'), element.getAttribute('title'), element.innerText?.slice(0,240)].join(' ').toLowerCase();
+      if (/(広告|advert|sponsor|promotion|pr\\b|ad[-_ ]?(popup|modal|overlay|interstitial))/i.test(marker)) element.style.setProperty('display','none','important');
+    }
+  };
   // Hide common ad slots even when the page inserts them after navigation.
   const adStyle = document.createElement('style');
   adStyle.textContent = 'ins.adsbygoogle,[id^="google_ads"],[id*="ad-container"],[class*="ad-slot"],[class*="ad_container"],[data-ad],[data-adunit],[aria-label*="広告"],[title*="広告"]{display:none!important;visibility:hidden!important;pointer-events:none!important;animation:none!important}';
@@ -613,9 +658,9 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     if (root.matches?.(selector)) root.style.setProperty('display','none','important');
     for (const element of root.querySelectorAll?.(selector) || []) element.style.setProperty('display','none','important');
   };
-  hideDynamicAdSlots(document.documentElement);
+  hideDynamicAdSlots(document.documentElement);\n  hidePopupAds(document.documentElement);
   const adMutationObserver = new MutationObserver(records => {
-    for (const record of records) for (const node of record.addedNodes) hideDynamicAdSlots(node);
+    for (const record of records) for (const node of record.addedNodes) { hideDynamicAdSlots(node); hidePopupAds(node); }
   });
   adMutationObserver.observe(document.documentElement,{childList:true,subtree:true});
   const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
@@ -768,10 +813,10 @@ void TwivideoCollector::Fail(int64_t, std::wstring_view reason) {
 void TwivideoCollector::CloseController() noexcept {
   if (webview_ && navigationToken_.value) webview_->remove_NavigationCompleted(navigationToken_);
   if (webview_ && messageToken_.value) webview_->remove_WebMessageReceived(messageToken_);
-  if (webview_ && imageRequestToken_.value) webview_->remove_WebResourceRequested(imageRequestToken_);
+  if (webview_ && imageRequestToken_.value) webview_->remove_WebResourceRequested(imageRequestToken_);\n  if (webview_ && newWindowToken_.value) webview_->remove_NewWindowRequested(newWindowToken_);
   navigationToken_ = {};
   messageToken_ = {};
-  imageRequestToken_ = {};
+  imageRequestToken_ = {};\n  newWindowToken_ = {};
   webview_.Reset();
   if (controller_) controller_->Close();
   controller_.Reset();
