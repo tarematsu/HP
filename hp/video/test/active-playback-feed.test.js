@@ -64,7 +64,7 @@ test('all-active weighted paging exhausts more than 2000 stored videos with one 
   assert.equal(ids.length, 2105);
   assert.equal(new Set(ids).size, 2105);
   assert.equal(db.sql.length, 1);
-  assert.ok(db.sql.every((sql) => sql.includes("video.status <> 'dead'")));
+  assert.ok(db.sql.every((sql) => sql.includes("video.status = 'active'")));
   assert.ok(db.sql.every((sql) => sql.includes('ROW_NUMBER() OVER')));
   assert.ok(db.sql.every((sql) => sql.includes('metadata.variant_group_key')));
   assert.ok(db.sql.every((sql) => sql.includes('FIRST_VALUE(metadata.duration_ms)')));
