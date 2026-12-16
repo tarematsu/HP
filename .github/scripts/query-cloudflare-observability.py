@@ -24,6 +24,9 @@ ERROR_LEVELS = {"error", "fatal"}
 WARNING_LEVELS = {"warn", "warning"}
 CPU_CLASS_ORDER = {"http": 0, "cron": 1, "queue": 2, "durableObject": 3}
 CPU_METRICS = {"count": "cpu_samples", "median": "cpu_p50_ms", "p99": "cpu_p99_ms"}
+CPU_BUDGET_MS = max(0.0, float(os.environ.get("CPU_BUDGET_MS", "10")))
+QUEUE_CPU_BUDGET_MS = max(0.0, float(os.environ.get("QUEUE_CPU_BUDGET_MS", "30000")))
+DURABLE_OBJECT_CPU_BUDGET_MS = max(0.0, float(os.environ.get("DURABLE_OBJECT_CPU_BUDGET_MS", "30000")))
 DIAGNOSTIC_FILTER_BATCH_SIZE = 7
 DIAGNOSTIC_EVENT_LIMIT = 100
 
@@ -151,6 +154,36 @@ def cpu_class_label(event_type: Any, execution_model: Any) -> str:
     if event == "fetch":
         return "http"
     return event or model or "unknown"
+
+
+def cpu_budget_ms(invocation_class: Any) -> float:
+    label = str(invocation_class or "").strip().split("/", 1)[0]
+    if label == "queue":
+        return QUEUE_CPU_BUDGET_MS
+    if label == "durableObject":
+        return DURABLE_OBJECT_CPU_BUDGET_MS
+    return CPU_BUDGET_MS
+
+
+def cpu_policy_violations(cpu_metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    violations: list[dict[str, Any]] = []
+    for item in cpu_metrics:
+        samples = item.get("samples")
+        try:
+            if samples is not None and float(samples) <= 0:
+                continue
+            p99 = float(item.get("cpu_p99_ms"))
+        except (TypeError, ValueError):
+            continue
+        budget = cpu_budget_ms(item.get("class"))
+        if p99 > budget:
+            violations.append({
+                "worker": str(item.get("worker") or "unknown"),
+                "class": str(item.get("class") or "unknown"),
+                "cpu_p99_ms": p99,
+                "budget_ms": budget,
+            })
+    return violations
 
 
 def calculation_metric(calculation: dict[str, Any]) -> str:
@@ -469,6 +502,24 @@ def self_test() -> int:
         assert [(row["class"], row["samples"]) for row in rows] == [("http", 9), ("queue", 2)]
         assert rows[0]["cpu_p50_ms"] == 1.5 and rows[0]["cpu_p99_ms"] == 8
         assert rows[1]["cpu_p50_ms"] == 40 and rows[1]["cpu_p99_ms"] == 200
+        assert cpu_policy_violations(rows) == []
+        assert cpu_policy_violations([{
+            "worker": "sh-ohisama-collector",
+            "class": "http",
+            "samples": 20,
+            "cpu_p99_ms": 46,
+        }]) == [{
+            "worker": "sh-ohisama-collector",
+            "class": "http",
+            "cpu_p99_ms": 46.0,
+            "budget_ms": CPU_BUDGET_MS,
+        }]
+        assert cpu_policy_violations([{
+            "worker": "sh-regional-music-collector",
+            "class": "queue",
+            "samples": 1,
+            "cpu_p99_ms": 56,
+        }]) == []
 
         aliasless_rows = parse_cpu_calculations(
             [
@@ -517,6 +568,7 @@ def main() -> int:
     start = end - dt.timedelta(minutes=LOOKBACK_MINUTES)
     metrics = [worker_metrics(ACCOUNT_ID, worker, start, end) for worker in WORKERS]
     cpu_metrics = telemetry_cpu_metrics(ACCOUNT_ID, start, end)
+    cpu_violations = cpu_policy_violations(cpu_metrics)
     diagnostics = telemetry_diagnostics(ACCOUNT_ID, start, end)
     errors = [event for event in diagnostics if event_severity(event) == "error"]
     warnings = [event for event in diagnostics if event_severity(event) == "warning"]
@@ -562,6 +614,21 @@ def main() -> int:
     else:
         lines.append("| - | - | - | - | 0 | - | - |")
 
+    lines.extend([
+        "",
+        "### CPU policy",
+        f"- HTTP/Cron p99 budget: `{number(CPU_BUDGET_MS)} ms`",
+        f"- Queue p99 budget: `{number(QUEUE_CPU_BUDGET_MS)} ms`",
+        f"- Durable Object p99 budget: `{number(DURABLE_OBJECT_CPU_BUDGET_MS)} ms`",
+        f"- CPU p99 violations: `{len(cpu_violations)}`",
+    ])
+    for violation in cpu_violations:
+        lines.append(
+            f"- `{violation['worker']}` / `{violation['class']}`: "
+            f"p99 `{number(violation['cpu_p99_ms'])} ms` > "
+            f"budget `{number(violation['budget_ms'])} ms`"
+        )
+
     append_event_section(
         lines,
         "Recent error events",
@@ -592,7 +659,14 @@ def main() -> int:
             f"invocation_errors={total_errors} persisted_error_events={len(errors)} "
             f"lookback_minutes={LOOKBACK_MINUTES}"
         )
-    return 1 if total_errors or errors else 0
+    for violation in cpu_violations:
+        print(
+            "::error title=Cloudflare Worker CPU budget violation::"
+            f"worker={violation['worker']} class={violation['class']} "
+            f"cpu_p99_ms={number(violation['cpu_p99_ms'])} "
+            f"budget_ms={number(violation['budget_ms'])}"
+        )
+    return 1 if total_errors or errors or cpu_violations else 0
 
 
 if __name__ == "__main__":
