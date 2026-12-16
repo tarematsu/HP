@@ -96,11 +96,27 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'response.url || url',
     'credentials:\'include\'',
     'findLoadMoreControl',
-    'maxLoadMoreClicks'
+    'maxLoadMoreClicks',
+    'getScrollableTargets',
+    'scrollSteps',
+    'CreateCollectionHostWindow',
+    'collectionHostWindow_'
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
   assert.match(nativeSource, /const maxLoadMoreClicks\s*=\s*30/);
+  assert.match(nativeSource, /collectionHostWindow_ = CreateCollectionHostWindow\(window_, bounds_/);
+  assert.match(collectionScript, /mutationCount: domMutationCount/);
+  assert.match(nativeSource, /controller_->put_Bounds\(localBounds\)/);
+  assert.match(nativeSource, /CreateCoreWebView2ControllerWithOptions\(\s*collectionHostWindow_/);
+  assert.match(nativeSource, /SetWindowPos\(host, HWND_TOP/);
+  assert.match(collectionScript, /async function scrollPageToBottom/);
+  assert.match(collectionScript, /await scrollPageToBottom\(\)/);
+  assert.match(collectionScript, /mutationCount > before\.mutationCount/);
+  assert.match(collectionScript, /buttonLabels:getVisibleButtonLabels/);
+  assert.match(nativeSource, /kMobileViewportWidth = 390/);
+  assert.match(nativeSource, /kMobileViewportHeight = 844/);
+  assert.match(nativeSource, /Emulation\.setDeviceMetricsOverride/);
   assert.match(nativeSource, /failedPages/);
   assert.match(nativeSource, /twivideo-collector\.log/);
 });
