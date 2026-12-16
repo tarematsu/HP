@@ -91,7 +91,7 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'data-playlist',
     'response.url || url',
     'credentials:\'include\'',
-    'loadMore'
+    'isLoadMore'
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
