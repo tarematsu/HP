@@ -62,6 +62,14 @@ test('rejects duplicate URLs, malformed fingerprints, and out-of-range dimension
   }), null);
 });
 
+test('accepts a full native TwiVideo metadata batch up to 200 items', () => {
+  const items = Array.from({ length: 200 }, (_, index) => ({
+    url: `https://video.twimg.com/batch/${index}.mp4`
+  }));
+  assert.equal(normalizeVideoMetadataPayload({ items }).length, 200);
+  assert.equal(normalizeVideoMetadataPayload({ items: [...items, { url: 'https://video.twimg.com/overflow.mp4' }] }), null);
+});
+
 test('persists metadata by matching the already-imported media URL', async () => {
   let captured;
   const db = {

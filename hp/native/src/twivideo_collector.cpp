@@ -18,6 +18,7 @@ constexpr wchar_t kMobileUserAgent[] =
     L"Mozilla/5.0 (Android 12; Mobile; rv:145.0) "
     L"Gecko/145.0 Firefox/145.0";
 constexpr int64_t kTimeoutMs = 5LL * 60 * 1000;
+constexpr size_t kMaxImportedVideoUrls = 200;
 
 bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
   return value && value->load(std::memory_order_acquire);
@@ -688,7 +689,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     const root = document.scrollingElement || document.documentElement;
     return {
       height: Math.max(root?.scrollHeight || 0, document.body?.scrollHeight || 0),
-      apiLinks: getTwiVideoApiLinks(500).length,
+      apiLinks: getTwiVideoApiLinks(50).length,
       cards: document.querySelectorAll('a[href*="/api/video.php?id="]').length,
       textLength: document.body?.innerText?.length || 0,
       mutationCount: domMutationCount
@@ -762,14 +763,14 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     location.search.includes('like') ? 'いいね' : 'トレンド';
   reportProgress(pageLabel + '：ページ読み込み待ち');
   await sleep(1800);
-  let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='scroll-only';
+  let clicks=0, apiLinks=getTwiVideoApiLinks(50), loadMoreStop='scroll-only';
   reportProgress(pageLabel + '：一覧を確認中', 'APIリンク ' + apiLinks.length + '件');
   let lastScroll={steps:0,scrollableCount:0,scrollTop:0,scrollHeight:0}, totalScrollSteps=0;
   reportProgress(pageLabel + '：最下部までスクロール中', '広告・ボタン操作なし');
   lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps;
   await sleep(1200);
   lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps;
-  apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
+  apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(50))).slice(0,50);
   const urls=new Set(), directUrls=extractUrlsFromDocument(document,location.href)
     .concat(extractUrlsFromText(document.documentElement?.innerHTML || '',location.href));
   try { for (const entry of performance.getEntriesByType('resource')) {
@@ -778,7 +779,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   for (const url of unique(directUrls)) urls.add(url);
   reportProgress(pageLabel + '：APIリンクを収集', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
 
-  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,apiUrls:apiLinks.slice(0,80),attempted:0,resolvedPages:0,emptyPages:0,failedPages:0,statuses:[],errors:[],directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
+  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,apiUrls:apiLinks.slice(0,50),attempted:0,resolvedPages:0,emptyPages:0,failedPages:0,statuses:[],errors:[],directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
     return value;
@@ -958,11 +959,11 @@ void TwivideoCollector::FinishApiRedirectResolution() {
   }
   std::set<std::wstring> finalUrls;
   for (const auto& url : resolvedUrls) {
-    if (finalUrls.size() >= 80) break;
+    if (finalUrls.size() >= kMaxImportedVideoUrls) break;
     finalUrls.insert(url);
   }
   for (const auto& url : collectedUrls_) {
-    if (finalUrls.size() >= 80) break;
+    if (finalUrls.size() >= kMaxImportedVideoUrls) break;
     finalUrls.insert(url);
   }
   collectedUrls_ = std::move(finalUrls);
@@ -979,9 +980,9 @@ void TwivideoCollector::FinishApiRedirectResolution() {
 
 void TwivideoCollector::ImportCollectedUrls() {
   std::vector<std::wstring> urls;
-  urls.reserve(std::min<size_t>(80, collectedUrls_.size()));
+  urls.reserve(std::min(kMaxImportedVideoUrls, collectedUrls_.size()));
   for (const auto& url : collectedUrls_) {
-    if (urls.size() >= 80) break;
+    if (urls.size() >= kMaxImportedVideoUrls) break;
     urls.push_back(url);
   }
   if (urls.empty()) {

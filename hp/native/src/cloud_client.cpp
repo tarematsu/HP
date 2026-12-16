@@ -515,7 +515,7 @@ TelemetryReceipt CloudClient::SendTelemetry(const std::string& jsonBody) {
 bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
   std::lock_guard pendingLock(pendingTwivideoImportMutex_);
   const fs::path diagnosticPath = dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log";
-  if (deviceToken_.empty() || urls.empty() || urls.size() > 80) {
+  if (deviceToken_.empty() || urls.empty() || urls.size() > 200) {
     AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue rejected payload: missing device token or invalid final URL count");
     return false;
   }
