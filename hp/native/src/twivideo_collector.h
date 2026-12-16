@@ -35,6 +35,7 @@ class TwivideoCollector {
   EventRegistrationToken navigationToken_{};
   EventRegistrationToken messageToken_{};
   EventRegistrationToken imageRequestToken_{};
+  EventRegistrationToken newWindowToken_{};
   std::shared_ptr<std::atomic<bool>> alive_;
   bool started_ = false;
   bool creating_ = false;
