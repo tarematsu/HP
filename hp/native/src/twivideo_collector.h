@@ -11,7 +11,7 @@ class TwivideoCollector {
   void Start(int64_t nowMs);
   void Stop();
   void Tick(int64_t nowMs);
-  int64_t NextWakeAt() const noexcept { return nextRunAt_; }
+  int64_t NextWakeAt() const noexcept { return timeoutAt_ > 0 ? timeoutAt_ : nextRunAt_; }
 
  private:
   void Begin(int64_t nowMs);
