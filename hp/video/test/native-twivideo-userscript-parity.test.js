@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,6 +51,7 @@ test('native TwiVideo collector follows API redirects and extracts detail-page v
     window: { scrollTo() {} },
     performance: { getEntriesByType() { return []; } },
     DOMParser: FakeDOMParser,
+    URL,
     setTimeout(callback) { callback(); return 1; },
     fetch: async url => {
       fetched.push(String(url));
