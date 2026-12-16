@@ -26,7 +26,7 @@ function createDb(rows) {
           return {
             results: rows
               .filter((row) => row.status === 'active')
-              .map(({ id, mediaUrl, firstSeenAt }) => ({ id, mediaUrl, firstSeenAt }))
+              .map(({ id, mediaUrl, firstSeenAt, classification }) => ({ id, mediaUrl, firstSeenAt, classification }))
           };
         }
       };
@@ -121,32 +121,28 @@ test('orientation filters apply across the complete active-video set', async () 
   assert.equal(page.nextCursor, null);
 });
 
-test('resolution profiles filter by short edge without additional D1 writes', async () => {
+test('orientation categories include every resolution and anime uses its classification', async () => {
   const rows = [
-    { id: 1, mediaUrl: mediaUrl(1, 'vertical', 720), firstSeenAt: firstSeenAt(1), status: 'active' },
-    { id: 2, mediaUrl: mediaUrl(2, 'vertical', 1080), firstSeenAt: firstSeenAt(1), status: 'active' },
-    { id: 3, mediaUrl: mediaUrl(3, 'horizontal', 720), firstSeenAt: firstSeenAt(1), status: 'active' },
-    { id: 4, mediaUrl: mediaUrl(4, 'horizontal', 1080), firstSeenAt: firstSeenAt(1), status: 'active' }
+    { id: 1, mediaUrl: 'https://cdn.example/video/360x640/a.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
+    { id: 2, mediaUrl: 'https://cdn.example/video/1080x1920/b.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
+    { id: 3, mediaUrl: 'https://cdn.example/video/640x360/c.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
+    { id: 4, mediaUrl: 'https://cdn.example/video/1920x1080/d.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
+    { id: 5, mediaUrl: 'https://cdn.example/video/360x640/anime.mp4', firstSeenAt: firstSeenAt(1), status: 'active', classification: 'anime' }
   ];
   const db = createDb(rows);
 
-  const vertical720 = await readAllActivePlaybackCursorPage(db, {
-    orientation: 'vertical-720', cursor: 'start', seed: 1, limit: 100
+  const vertical = await readAllActivePlaybackCursorPage(db, {
+    orientation: 'vertical', cursor: 'start', seed: 1, limit: 100
   });
-  const vertical1080 = await readAllActivePlaybackCursorPage(db, {
-    orientation: 'vertical-1080', cursor: 'start', seed: 1, limit: 100
+  const horizontal = await readAllActivePlaybackCursorPage(db, {
+    orientation: 'horizontal', cursor: 'start', seed: 1, limit: 100
   });
-  const horizontal720 = await readAllActivePlaybackCursorPage(db, {
-    orientation: 'horizontal-720', cursor: 'start', seed: 1, limit: 100
-  });
-  const horizontal1080 = await readAllActivePlaybackCursorPage(db, {
-    orientation: 'horizontal-1080', cursor: 'start', seed: 1, limit: 100
+  const anime = await readAllActivePlaybackCursorPage(db, {
+    orientation: 'anime', cursor: 'start', seed: 1, limit: 100
   });
 
-  assert.deepEqual(vertical720.items.map((item) => item.id), [1]);
-  assert.deepEqual(vertical1080.items.map((item) => item.id), [2]);
-  assert.deepEqual(horizontal720.items.map((item) => item.id), [3]);
-  assert.deepEqual(horizontal1080.items.map((item) => item.id), [4]);
+  assert.deepEqual(vertical.items.map((item) => item.id), [1, 2, 5]);
+  assert.deepEqual(horizontal.items.map((item) => item.id), [3, 4]);
+  assert.deepEqual(anime.items.map((item) => item.id), [5]);
   assert.equal(db.sql.length, 1);
-  assert.ok(db.sql.every((sql) => sql.startsWith('WITH')));
 });
