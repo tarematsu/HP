@@ -23,6 +23,7 @@ import { normalizeVideoOrientationFilter } from './video-orientation.js';
 import { runAllScheduledCollections } from './scheduled-collection.js';
 import { runAdminCollector } from './worker.js';
 import { handleVideoMetadataImport } from './video-metadata.js';
+import { refreshFeedSnapshot } from './feed-snapshot.js';
 
 const STATUS_CACHE_TTL_MS = 5 * 60_000;
 const STATUS_RESPONSE_HEADERS = Object.freeze([
@@ -128,6 +129,7 @@ function invalidateCaches(db) {
   invalidateStatusCache(db);
   invalidatePlaybackResponseCache(db);
   invalidateAllActivePlaybackCache(db);
+  await refreshFeedSnapshot({ DB: db, DATA_BUCKET: db?.DATA_BUCKET });
 }
 
 function invalidateAfterCollectionGroup(db, results) {
@@ -137,7 +139,7 @@ function invalidateAfterCollectionGroup(db, results) {
   else invalidateStatusCache(db);
 }
 
-function invalidateAfterLiveness(db, result) {
+async function invalidateAfterLiveness(db, result) {
   invalidateStatusCache(db);
   const deadCount = Number(result?.deadCount || 0);
   const revivedCount = Number(result?.revivedCount || 0);
@@ -405,7 +407,7 @@ export default {
       ctx.waitUntil(
         runLivenessMonitor(env)
           .then((result) => {
-            invalidateAfterLiveness(env.DB, result);
+            await invalidateAfterLiveness(env.DB, result);
             return result;
           })
           .catch((error) => {
