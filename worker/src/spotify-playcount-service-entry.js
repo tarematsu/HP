@@ -2,10 +2,11 @@ import { SPOTIFY_CHART_WORK, processJapanChartMessage } from './spotify-japan-ch
 import app from './spotify-playcount-entry.js';
 import {
   enqueueSpotifyScheduledDispatch,
+  SPOTIFY_EDITORIAL_PLAYLISTS_CRON,
   SPOTIFY_PLAYCOUNT_CRON,
 } from './spotify-scheduled-queue.js';
 
-export { SPOTIFY_PLAYCOUNT_CRON };
+export { SPOTIFY_EDITORIAL_PLAYLISTS_CRON, SPOTIFY_PLAYCOUNT_CRON };
 
 async function runScheduled(controller, env, ctx) {
   return app.scheduled(controller, env, ctx);
