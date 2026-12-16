@@ -165,6 +165,22 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     Fail(UnixMillis(), L"navigation-handler-failed");
     return;
   }
+  const HRESULT messageRegistered = webview_->add_WebMessageReceived(
+      Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+          [this, alive, generation](ICoreWebView2*,
+              ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+            if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
+            LPWSTR message = nullptr;
+            if (FAILED(args->TryGetWebMessageAsString(&message)) || !message) return S_OK;
+            const std::wstring payload(message);
+            CoTaskMemFree(message);
+            Finish(generation, S_OK, payload.c_str());
+            return S_OK;
+          }).Get(), &messageToken_);
+  if (FAILED(messageRegistered)) {
+    Fail(UnixMillis(), L"web-message-handler-failed");
+    return;
+  }
   const HRESULT navigate = webview_->Navigate(kTrendingUrl);
   if (FAILED(navigate)) Fail(UnixMillis(), L"trending-navigation-start-failed");
 }
@@ -235,16 +251,16 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
       }
     } catch (_) {}
   }
-  return { ok: true, clicks, apiUrlCount: ids.length, urls: [...urls] };
+  chrome.webview.postMessage(JSON.stringify({ ok: true, clicks, apiUrlCount: ids.length, urls: [...urls] }));
 })()
 )JS";
   const auto alive = alive_;
   const HRESULT result = webview_->ExecuteScript(
       script,
       Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-          [this, alive, generation](HRESULT status, LPCWSTR json) -> HRESULT {
+          [this, alive, generation](HRESULT status, LPCWSTR) -> HRESULT {
             if (!Alive(alive) || !started_ || generation != generation_) return S_OK;
-            Finish(generation, status, json);
+            if (FAILED(status)) Fail(UnixMillis(), L"collection-script-start-failed");
             return S_OK;
           }).Get());
   if (FAILED(result)) Fail(UnixMillis(), L"collection-script-start-failed");
@@ -324,7 +340,9 @@ bool TwivideoCollector::SaveSuccessToday() const {
 
 void TwivideoCollector::CloseController() noexcept {
   if (webview_ && navigationToken_.value) webview_->remove_NavigationCompleted(navigationToken_);
+  if (webview_ && messageToken_.value) webview_->remove_WebMessageReceived(messageToken_);
   navigationToken_ = {};
+  messageToken_ = {};
   webview_.Reset();
   if (controller_) controller_->Close();
   controller_.Reset();
