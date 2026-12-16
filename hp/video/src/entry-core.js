@@ -263,7 +263,7 @@ async function runAllAdminCollectors(env, ctx) {
 
 async function runOneAdminCollector(pathname, env, ctx) {
   const task = runAdminCollector(pathname, env)
-    .then((result) => {
+    .then(async (result) => {
       console.log('manual-source-collection-complete', {
         pathname,
         combinedFeedCount: result.combinedFeedCount
@@ -344,6 +344,11 @@ export default {
       const job = await readManualImportJob(env.DB, jobId);
       if (!job) return json({ ok: false, error: 'Import job not found' }, { status: 404 });
       return json({ ok: true, job });
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/video-metadata/tasks') {
+      if (!authorized(request, env)) return unauthorized();
+      return handleVideoMetadataTasks(request, env);
     }
 
     if (method === 'GET' && pathname === '/api/admin/video-metadata/tasks') {
