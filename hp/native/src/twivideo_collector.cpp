@@ -603,35 +603,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   }
 )JS";
     value += LR"JS(
-  async function fetchText(url) {
-    const response = await fetch(url, {method:'GET',credentials:'include',cache:'no-store',redirect:'follow',
-      headers:{accept:'text/html,application/xhtml+xml,application/xml,application/json,*/*;q=0.8','accept-language':'ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7'}});
-    return {status:response.status,ok:response.ok,finalUrl:response.url || url,locationUrl:response.headers?.get('location') || '',text:response.ok ? await response.text() : ''};
-  }
-  async function resolveApiLink(apiUrl) {
-    const response = await fetchText(apiUrl), urls = [];
-    const finalUrl = stripNoise(response.finalUrl,apiUrl), locationUrl = stripNoise(response.locationUrl,apiUrl);
-    if (looksLikeVideoUrl(finalUrl)) urls.push(finalUrl);
-    if (looksLikeVideoUrl(locationUrl)) urls.push(locationUrl);
-    const details = unique([finalUrl,locationUrl]).filter(value => {
-      if (!value || looksLikeVideoUrl(value)) return false;
-      try { return /(^|\.)twivideo\.net$/i.test(new URL(value).hostname); } catch (_) { return false; }
-    });
-    if (response.text) {
-      const doc = new DOMParser().parseFromString(response.text,'text/html');
-      urls.push(...extractUrlsFromDocument(doc,finalUrl || apiUrl),...extractUrlsFromText(response.text,finalUrl || apiUrl));
-    }
-    for (const detailUrl of details) {
-      if (detailUrl === apiUrl) continue;
-      try {
-        const detail = await fetchText(detailUrl); if (!detail.ok) continue;
-        const detailFinal = stripNoise(detail.finalUrl,detailUrl), doc = new DOMParser().parseFromString(detail.text,'text/html');
-        urls.push(...extractUrlsFromDocument(doc,detailFinal || detailUrl),...extractUrlsFromText(detail.text,detailFinal || detailUrl));
-        if (looksLikeVideoUrl(detailFinal)) urls.push(detailFinal);
-      } catch (_) {}
-    }
-    return {urls:unique(urls.map(value => stripNoise(value,finalUrl || apiUrl))).filter(looksLikeVideoUrl),status:response.status};
-  }
+
 
   // Block popup windows at script level as a second line of defense.
   try {
@@ -699,26 +671,9 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     const url=stripNoise(entry.name,location.href); if (looksLikeVideoUrl(url)) directUrls.push(url);
   }} catch (_) {}
   for (const url of unique(directUrls)) urls.add(url);
-  let attempted=0,resolvedPages=0,emptyPages=0,failedPages=0;
-  const statuses=[],errors=[];
-  reportProgress(pageLabel + '：API追跡開始', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
-  for (const apiUrl of apiLinks) {
-    attempted+=1;
-    if (attempted === 1 || attempted % 3 === 0 || attempted === apiLinks.length) {
-      reportProgress(pageLabel + '：動画URLを追跡中', 'API ' + attempted + '/' + apiLinks.length + '\n成功 ' + resolvedPages + ' / 空 ' + emptyPages + ' / 失敗 ' + failedPages + '\n動画URL候補 ' + urls.size + '件');
-    }
-    try {
-      const result=await resolveApiLink(apiUrl); statuses.push(result.status);
-      if (result.urls.length) { resolvedPages+=1; for (const url of result.urls) if (urls.size<80) urls.add(url); }
-      else emptyPages+=1;
-    } catch (error) {
-      failedPages+=1; if (errors.length<8) errors.push(String(error?.message || error).slice(0,160));
-    }
-    await sleep(450);
-  }
-  reportProgress(pageLabel + '：ページ収集完了', 'API ' + attempted + '件処理（成功 ' + resolvedPages + ' / 空 ' + emptyPages + ' / 失敗 ' + failedPages + '）\n動画URL候補 ' + urls.size + '件');
-  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
-    statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
+  reportProgress(pageLabel + '：APIリンクをクラウドへ引き渡し', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
+  reportProgress(pageLabel + '：ページ収集完了', 'APIリンク ' + apiLinks.length + '件をサーバー側でリダイレクト解決します\n動画URL候補 ' + urls.size + '件');
+  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,apiUrls:apiLinks.slice(0,80),attempted:0,resolvedPages:0,emptyPages:0,failedPages:0,statuses:[],errors:[],directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
     return value;
