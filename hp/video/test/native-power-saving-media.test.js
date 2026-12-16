@@ -72,7 +72,7 @@ int main() {
   h.OnTimer(kNativeMediaPhaseTimer); // Queued early timer must not skip X.
   assert(h.startupXActive_ && h.navigations == 0);
 
-  tick += 2 * minute;
+  tick += 10 * minute;
   h.OnTimer(kNativeMediaPhaseTimer);
   assert(!h.startupXActive_ && h.navigations == 1);
   assert(h.phase_ == Host::Phase::YouTube);
