@@ -176,7 +176,7 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url, std:
   parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUrlPathLength =
       parts.dwExtraInfoLength = static_cast<DWORD>(-1);
   if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) ||
-      parts.nScheme != INTERNET_SCHEME_HTTPS || !parts.lpszHostName ||
+      parts.nScheme != INTERNET_SCHEME_HTTPS || parts.nPort != INTERNET_DEFAULT_HTTPS_PORT || !parts.lpszHostName ||
       _wcsicmp(std::wstring(parts.lpszHostName, parts.dwHostNameLength).c_str(),
                L"video.twimg.com") != 0) return std::nullopt;
   const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
