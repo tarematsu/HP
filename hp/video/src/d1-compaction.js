@@ -131,7 +131,7 @@ function feedIdValue(row) {
 }
 
 function feedContentValue(row) {
-  return [feedIdValue(row), String(row?.mediaUrl || '')];
+  return [feedIdValue(row), String(row?.mediaUrl || ''), row?.classification === 'anime' || row?.classification === 'other' ? row.classification : null];
 }
 
 export async function feedContentHash(rows) {

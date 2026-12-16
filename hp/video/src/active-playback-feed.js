@@ -10,7 +10,7 @@ import { buildWeightedPlaybackPage } from './weighted-playback.js';
 
 const MAX_PAGE_SIZE = 100;
 const FALLBACK_CACHE_TTL_MS = 5 * 60_000;
-const FALLBACK_CACHE_URL = 'https://homepanel.internal/video/active-playback/d1-fallback-v1.json';
+const FALLBACK_CACHE_URL = 'https://homepanel.internal/video/active-playback/d1-fallback-v2.json';
 const fallbackRowsCaches = new WeakMap();
 
 function pageLimit(value) {

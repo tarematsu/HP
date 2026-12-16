@@ -1,4 +1,4 @@
-export const PLAYBACK_BAG_VERSION = 1;
+export const PLAYBACK_BAG_VERSION = 2;
 
 function itemId(value) {
   const id = value?.id ?? value;

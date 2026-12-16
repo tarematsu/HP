@@ -6,10 +6,10 @@ import {
 import { runtimeEnvForDb } from './runtime-env.js';
 import { buildWeightedPlaybackPage } from './weighted-playback.js';
 
-const SNAPSHOT_KEY = 'video/active-playback/v1.json';
-const SNAPSHOT_SCHEMA_VERSION = 4;
+const SNAPSHOT_KEY = 'video/active-playback/v2.json';
+const SNAPSHOT_SCHEMA_VERSION = 5;
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
-const SNAPSHOT_CACHE_URL = 'https://homepanel.internal/video/active-playback/v1.json';
+const SNAPSHOT_CACHE_URL = 'https://homepanel.internal/video/active-playback/v2.json';
 const SNAPSHOT_CACHES = new WeakMap();
 
 function validItem(value) {

@@ -31,7 +31,7 @@ test('previously played video is moved away from the first position without resh
 
 test('restored bag keeps saved order and ignores videos added mid-round', () => {
   const bag = {
-    version: 1,
+    version: 2,
     seed: 77,
     remainingIds: ['3', '1'],
     lastPlayedId: '2'
@@ -50,7 +50,7 @@ test('restored bag keeps saved order and ignores videos added mid-round', () => 
 
 test('videos removed during a round are skipped while remaining order is preserved', () => {
   const bag = {
-    version: 1,
+    version: 2,
     seed: 91,
     remainingIds: ['4', '2', '1'],
     lastPlayedId: '3'
@@ -62,16 +62,20 @@ test('videos removed during a round are skipped while remaining order is preserv
 test('consuming through an index persists only the unseen suffix', () => {
   const items = [{ id: 8 }, { id: 5 }, { id: 2 }, { id: 9 }];
   assert.deepEqual(playbackBagAfterIndex(items, 1, 55), {
-    version: 1,
+    version: 2,
     seed: 55,
     remainingIds: ['2', '9'],
     lastPlayedId: '5'
   });
 });
 
+test('old playback bags are rejected after the cache version changes', () => {
+  assert.equal(parsePlaybackBag({ version: 1, seed: 77, remainingIds: ['1'] }), null);
+});
+
 test('invalid saved state is rejected', () => {
   assert.equal(parsePlaybackBag('{broken'), null);
-  assert.equal(parsePlaybackBag({ version: 1, seed: 0, remainingIds: [] }), null);
+  assert.equal(parsePlaybackBag({ version: 2, seed: 0, remainingIds: [] }), null);
 });
 
 test('new sessions postpone the recently watched items but retain fresh weighted order', () => {

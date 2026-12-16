@@ -128,6 +128,15 @@ class FeedDb {
 
 const replacementItems = [{ key: 'one' }, { key: 'two' }];
 
+test('classification changes invalidate the playback feed content hash', async () => {
+  const base = [{ videoId: 7, mediaUrl: 'https://cdn.example/7.mp4', classification: null }];
+  const classified = [{ videoId: 7, mediaUrl: 'https://cdn.example/7.mp4', classification: 'anime' }];
+  const changedUrl = [{ videoId: 7, mediaUrl: 'https://cdn.example/7-new.mp4', classification: 'anime' }];
+
+  assert.notEqual(await feedContentHash(base), await feedContentHash(classified));
+  assert.notEqual(await feedContentHash(classified), await feedContentHash(changedUrl));
+});
+
 test('both playback feed entry points commit a consistent state through the unified diff path', async () => {
   const desiredRows = [
     { videoId: 1, canonicalKey: 'one', mediaUrl: 'https://cdn.example/1.mp4' },
