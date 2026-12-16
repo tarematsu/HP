@@ -3,6 +3,8 @@
 namespace hp {
 inline void AppendTwivideoDiagnostic(const fs::path& logPath, std::wstring_view message) noexcept {
   try {
+    static std::mutex logMutex;
+    std::lock_guard lock(logMutex);
     std::error_code error;
     fs::create_directories(logPath.parent_path(), error);
     if (error) return;
