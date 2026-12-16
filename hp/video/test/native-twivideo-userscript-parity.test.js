@@ -7,6 +7,7 @@ const sourcePath = new URL('../../native/src/twivideo_collector.cpp', import.met
 const nativeSource = readFileSync(sourcePath, 'utf8');
 const appSourcePath = new URL('../../native/src/app.cpp', import.meta.url);
 const appSource = readFileSync(appSourcePath, 'utf8');
+const workerSource = readFileSync(new URL('../../cloud/src/unified_worker.js', import.meta.url), 'utf8');
 const scriptChunks = [...nativeSource.matchAll(/value \+= LR"JS\(([\s\S]*?)\)JS";/g)].map(match => match[1]);
 const collectionScript = scriptChunks.join('');
 assert.ok(scriptChunks.length >= 2, 'native collector script must be split into compiler-safe literals');
@@ -54,6 +55,12 @@ test('native TwiVideo collector collects API URLs without browser-side redirect 
   assert.equal(result.resolvedPages, 0);
   assert.equal(result.failedPages, 0);
   assert.ok(result.apiUrls.includes(apiUrl));
+  assert.ok(nativeSource.includes('WinHttpSendRequest(request, headers'));
+  assert.ok(nativeSource.includes('WinHttpOpenRequest(connection, L"GET"'));
+  assert.ok(nativeSource.includes('StartApiRedirectResolution(UnixMillis())'));
+  assert.ok(nativeSource.includes('all three pages collected; starting native GET redirect resolution'));
+  assert.doesNotMatch(workerSource, /resolveTwivideoApiRedirects|twivideo_redirects/);
+  assert.doesNotMatch(workerSource, /fetch\([^)]*apiUrl/i);
 });
 
 test('native TwiVideo collector retains the tested userscript extraction surfaces', () => {
@@ -70,6 +77,7 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'WINHTTP_QUERY_LOCATION',
     'WINHTTP_OPTION_REDIRECT_POLICY_NEVER',
     'Range: bytes=0-0',
+    'INTERNET_DEFAULT_HTTPS_PORT',
     'all three pages collected; starting native GET redirect resolution',
     'ImportTwivideoUrls(urls)',
     'scrollPageToBottom',
