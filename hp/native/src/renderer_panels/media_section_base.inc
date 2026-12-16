@@ -7,16 +7,16 @@ constexpr wchar_t kNativeMvPanelHostClass[] = L"HomePanelNativeMvPanel";
 constexpr wchar_t kNativeMediaYoutubeContentUrl[] =
     L"https://homepanel-cloud.tarematsu.workers.dev/v1/native/youtube-start";
 constexpr wchar_t kNativeMediaStartupXUrl[] =
-    L"https://x.com/home?homepanel=startup";
+    L"https://x.com/KaiyoYagi/media?homepanel=startup";
 constexpr wchar_t kNativeMediaProfile[] = L"media-youtube";
 constexpr UINT_PTR kNativeMediaPhaseTimer = 0x4D560001;
 constexpr UINT_PTR kNativeMediaNavigationRetryTimer = 0x4D560005;
 constexpr UINT_PTR kNativeMediaYoutubeWatchdogTimer = 0x4D560006;
 constexpr UINT_PTR kNativeMediaTverWatchdogTimer = 0x4D560007;
 constexpr UINT kNativeMediaRecreateMessage = WM_USER + 0x4D;
-// The only X visit is the initial two-minute phase on each app launch.
-constexpr UINT kNativeMediaStartupXPhaseMs = 2U * 60U * 1000U;
-// Fixed alternating playback phases. Startup X runs once for two minutes;
+// The only X visit is the initial ten-minute phase on each app launch.
+constexpr UINT kNativeMediaStartupXPhaseMs = 10U * 60U * 1000U;
+// Fixed alternating playback phases. Startup X runs once for ten minutes;
 // it is never inserted between YouTube and TVer phases.
 constexpr UINT kNativeMediaYoutubeContentPhaseMs = 60U * 60U * 1000U;
 constexpr UINT kNativeMediaTverContentDurationMs = 58U * 60U * 1000U;
@@ -44,6 +44,7 @@ void NativeMediaForgetWatchdogExecution(HWND hostWindow) noexcept;
 LRESULT CALLBACK NativeMediaPanelWndProc(HWND, UINT, WPARAM, LPARAM);
 
 #include "media_viewport_policy.inc"
+#include "media_x_anime_collector.inc"
 
 #define kNativeMediaYoutubeUrl kNativeMediaYoutubeContentUrl
 #define kNativeMediaPhaseMs NativeMediaPhaseIntervalMs(phase_ == Phase::Tver)

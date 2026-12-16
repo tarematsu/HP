@@ -65,9 +65,39 @@ export async function runManualImport(request, env) {
     };
   }
 
-  const metadata = body.metadata == null ? [] : normalizeVideoMetadataPayload({ items: body.metadata });
+  let metadata = body.metadata == null ? [] : normalizeVideoMetadataPayload({ items: body.metadata });
   if (body.metadata != null && (!metadata || metadata.some((item) => !body.urls.includes(item.url)))) {
     return { status: 400, data: { ok: false, error: 'Invalid native video metadata' } };
+  }
+  if (body.classification != null) {
+    if (body.classification !== 'anime' || body.sourceAccount !== 'KaiyoYagi' ||
+        normalizeImportSourceUrl(body.sourceUrl) !== 'https://x.com/KaiyoYagi/media') {
+      return { status: 400, data: { ok: false, error: 'Invalid source classification' } };
+    }
+    const classifiedUrls = normalizeSourceFeedItems(body.urls, sourceMediaHost(env));
+    if (!classifiedUrls.length) {
+      return { status: 400, data: { ok: false, error: 'X anime import contains no playable video URLs' } };
+    }
+    const classified = classifiedUrls.map(({ url }) => {
+      const parsed = new URL(url);
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      const marker = segments.findIndex((part) =>
+        part === 'ext_tw_video' || part === 'amplify_video' || part === 'tweet_video');
+      const assetId = marker >= 0 ? segments[marker + 1] : null;
+      const resolution = parsed.pathname.match(/\/(\d{2,5})x(\d{2,5})(?:\/|$)/);
+      return {
+        url,
+        width: resolution ? Number(resolution[1]) : null,
+        height: resolution ? Number(resolution[2]) : null,
+        variantGroupKey: assetId ? `x-media-v1-${assetId}`.slice(0, 200) : null,
+        analysisState: 'complete',
+        classification: 'anime',
+        sourceAccount: 'KaiyoYagi',
+        analysisVersion: 'source-account:KaiyoYagi'
+      };
+    });
+    const merged = new Map([...(metadata || []), ...classified].map((item) => [item.url, item]));
+    metadata = [...merged.values()];
   }
   const sourceUrl = normalizeImportSourceUrl(body.sourceUrl);
   if (!sourceUrl) {

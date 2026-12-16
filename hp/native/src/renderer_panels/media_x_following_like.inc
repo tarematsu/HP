@@ -256,14 +256,14 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(    likedAutho
       /(?:^|[?&])homepanel=startup(?:&|$)/.test(String(location.search || ''));
   if (startupRequested) {
 )JS";
-constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const startupKey = 'homepanel:startup-x-until:v2';
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const startupKey = 'homepanel:startup-x-until:v3';
     const youtubeStart =
         'https://homepanel-cloud.tarematsu.workers.dev/v1/native/youtube-start';
     let startupUntil = 0;
     try { startupUntil = Number(sessionStorage.getItem(startupKey) || 0); }
     catch (_) {}
     if (!Number.isFinite(startupUntil) || startupUntil <= Date.now()) {
-      startupUntil = Date.now() + 120 * 1000;
+      startupUntil = Date.now() + 10 * 60 * 1000;
       try { sessionStorage.setItem(startupKey, String(startupUntil)); }
       catch (_) {}
     }
@@ -578,6 +578,18 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    if (typeof
     }
   };
 
+  const startupCollectionActive = startupRequested || (() => {
+    try {
+      return Number(sessionStorage.getItem('homepanel:startup-x-until:v3') || 0) > Date.now();
+    } catch (_) {
+      return false;
+    }
+  })();
+  if (startupCollectionActive) {
+    state.completed = true;
+    state.result = 'anime-media-collection';
+    return true;
+  }
   setTimeout(() => { void run(); }, 700);
   return true;
 })()

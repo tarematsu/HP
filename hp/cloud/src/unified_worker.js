@@ -293,7 +293,11 @@ export default {
         return Response.json({ ok: false, error: 'Invalid final video URL or metadata list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
-      if (sourceUrl !== 'https://twivideo.net/?trending') {
+      const isTwivideo = sourceUrl === 'https://twivideo.net/?trending';
+      const isKaiyoYagiMedia = sourceUrl === 'https://x.com/KaiyoYagi/media'
+        && body.sourceAccount === 'KaiyoYagi'
+        && body.classification === 'anime';
+      if (!isTwivideo && !isKaiyoYagiMedia) {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
       const importUrls = [...new Set(body.urls)].slice(0, 200);
@@ -309,7 +313,7 @@ export default {
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/import',
         { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: importUrls, ...(metadata.length ? { metadata } : {}) }) },
+          body: JSON.stringify({ sourceUrl, urls: importUrls, ...(isKaiyoYagiMedia ? { classification: 'anime', sourceAccount: 'KaiyoYagi' } : {}), ...(metadata.length ? { metadata } : {}) }) },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });

@@ -17,7 +17,7 @@ const onTimerForScheduleTest = (() => {
   return start >= 0 && end >= 0 ? source.slice(0, start) + source.slice(end) : source;
 })();
 
-test('startup-only X runs two minutes, then YouTube 60 and TVer 58 even in power saving', () => {
+test('startup-only X runs ten minutes, then YouTube 60 and TVer 58 even in power saving', () => {
   const dir = mkdtempSync(join(tmpdir(), 'native-media-power-'));
   try {
     const code = `
@@ -68,11 +68,11 @@ int main() {
   Host h;
   gNativeMediaPowerSaving = true; // 12:00-20:00 must still allow the startup X.
   h.ArmPhaseTimer();
-  assert(timers[kNativeMediaPhaseTimer] == 2 * minute);
+  assert(timers[kNativeMediaPhaseTimer] == 10 * minute);
   h.OnTimer(kNativeMediaPhaseTimer); // Queued early timer must not skip X.
   assert(h.startupXActive_ && h.navigations == 0);
 
-  tick += 2 * minute;
+  tick += 10 * minute;
   h.OnTimer(kNativeMediaPhaseTimer);
   assert(!h.startupXActive_ && h.navigations == 1);
   assert(h.phase_ == Host::Phase::YouTube);

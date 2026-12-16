@@ -12,7 +12,7 @@ const powerSavingSchedule = readFileSync(
   new URL('../../native/src/power_saving_schedule.inc', import.meta.url), 'utf8');
 
 test('regular launches run the startup-X phase before the YouTube/TVer cycle', () => {
-  assert.match(mediaBase, /kNativeMediaStartupXPhaseMs = 2U \* 60U \* 1000U/);
+  assert.match(mediaBase, /kNativeMediaStartupXPhaseMs = 10U \* 60U \* 1000U/);
   assert.match(mediaHost, /startupXActive_ = !IsErrorDialogRestartLaunch\(\);[\s\S]*CreateControllerForCurrentPhase\(\);[\s\S]*ArmPhaseTimer\(\)/);
   assert.doesNotMatch(mediaHost, /chartMode_|NavigateChart|native-market-chart/);
   const navigation = mediaHost.slice(

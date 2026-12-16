@@ -2,6 +2,7 @@
 #include "app_startup_tick_fallback.h"
 #include "stationhead_leaderboard_capture_spool.h"
 #include "web_renderer.h"
+#include <winrt/Windows.Data.Json.h>
 
 namespace hp {
 namespace {
@@ -29,6 +30,29 @@ LRESULT CALLBACK App::WindowProc(HWND window, UINT message, WPARAM wParam, LPARA
 
 LRESULT App::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
   switch (message) {
+    case WM_APP + 0x6A: {
+      std::unique_ptr<std::wstring> payload(reinterpret_cast<std::wstring*>(lParam));
+      if (!payload || !cloud_) return 0;
+      try {
+        const auto object = winrt::Windows::Data::Json::JsonValue::Parse(*payload).GetObject();
+        if (object.GetNamedString(L"type", L"") != L"homepanel-x-anime-media" ||
+            !object.HasKey(L"urls") ||
+            object.GetNamedValue(L"urls").ValueType() != winrt::Windows::Data::Json::JsonValueType::Array) return 0;
+        const auto values = object.GetNamedArray(L"urls");
+        std::vector<std::wstring> urls;
+        urls.reserve(std::min<uint32_t>(values.Size(), 200));
+        for (const auto& value : values) {
+          if (value.ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
+          const std::wstring url = value.GetString().c_str();
+          if (url.rfind(L"https://video.twimg.com/", 0) == 0 && urls.size() < 200)
+            urls.push_back(url);
+        }
+        if (!urls.empty()) cloud_->ImportXAnimeUrls(urls);
+      } catch (...) {
+        if (logger_) logger_->Warn(L"Rejected malformed X anime media WebView message");
+      }
+      return 0;
+    }
     case WM_TIMER:
       if (wParam == 0 && stationheadEnabled_) MarkStationheadPlacementDirty();
       Tick();

@@ -22,12 +22,14 @@ test('accepts native metadata with anime/other classification only after complet
       variantGroupKey: 'phash-v1-12345678',
       classification: 'anime',
       analysisState: 'complete',
-      analysisVersion: 'local-v1'
+      analysisVersion: 'local-v1',
+      sourceAccount: 'KaiyoYagi'
     }]
   });
   assert.equal(items.length, 1);
   assert.equal(items[0].classification, 'anime');
   assert.equal(items[0].analysisState, 'complete');
+  assert.equal(items[0].sourceAccount, 'KaiyoYagi');
   assert.equal(items[0].nativeProbeComplete, false);
 });
 
