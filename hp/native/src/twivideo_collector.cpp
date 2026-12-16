@@ -181,8 +181,24 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     Fail(UnixMillis(), L"web-message-handler-failed");
     return;
   }
-  const HRESULT navigate = webview_->Navigate(kTrendingUrl);
-  if (FAILED(navigate)) Fail(UnixMillis(), L"trending-navigation-start-failed");
+  const HRESULT emulation = webview_->CallDevToolsProtocolMethod(
+      L"Emulation.setDeviceMetricsOverride",
+      L"{\"width\":390,\"height\":844,\"deviceScaleFactor\":3,\"mobile\":true}",
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+          [this, alive, generation](HRESULT status, LPCWSTR) -> HRESULT {
+            if (!Alive(alive) || !started_ || generation != generation_) return S_OK;
+            if (FAILED(status)) {
+              log_.Warn(L"Twivideo device-metrics emulation unavailable; using controller viewport");
+            }
+            const HRESULT navigate = webview_->Navigate(kTrendingUrl);
+            if (FAILED(navigate)) Fail(UnixMillis(), L"trending-navigation-start-failed");
+            return S_OK;
+          }).Get());
+  if (FAILED(emulation)) {
+    log_.Warn(L"Twivideo device-metrics command could not start; using controller viewport");
+    const HRESULT navigate = webview_->Navigate(kTrendingUrl);
+    if (FAILED(navigate)) Fail(UnixMillis(), L"trending-navigation-start-failed");
+  }
 }
 
 void TwivideoCollector::RunCollectionScript(uint64_t generation) {
