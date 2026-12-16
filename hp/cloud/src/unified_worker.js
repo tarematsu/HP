@@ -38,6 +38,41 @@ function loadVideoWorker() {
   return videoWorkerPromise;
 }
 
+async function resolveTwivideoApiRedirects(apiUrls) {
+  const resolved = new Set();
+  for (const rawUrl of [...new Set(apiUrls)].slice(0, 80)) {
+    let apiUrl;
+    try {
+      apiUrl = new URL(rawUrl);
+      if (apiUrl.protocol !== 'https:' ||
+          !['twivideo.net', 'www.twivideo.net'].includes(apiUrl.hostname.toLowerCase()) ||
+          apiUrl.pathname !== '/api/video.php' ||
+          !/^[A-Za-z0-9_-]{4,}$/.test(apiUrl.searchParams.get('id') || '')) continue;
+    } catch {
+      continue;
+    }
+    try {
+      const response = await fetch(apiUrl.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        headers: { accept: '*/*', range: 'bytes=0-0' },
+      });
+      try { await response.body?.cancel(); } catch {}
+      const finalUrl = new URL(response.url || apiUrl.toString());
+      if (finalUrl.protocol === 'https:' && finalUrl.hostname.toLowerCase() === 'video.twimg.com') {
+        finalUrl.hash = '';
+        resolved.add(finalUrl.toString());
+      }
+    } catch (error) {
+      console.warn('twivideo-api-redirect-resolution-failed', {
+        apiUrl: apiUrl.toString(),
+        error: String(error?.message || error).slice(0, 180),
+      });
+    }
+  }
+  return [...resolved];
+}
+
 function cookieValue(request, name) {
   const header = request.headers.get('cookie');
   if (!header) return '';
@@ -263,17 +298,20 @@ export default {
       }
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           !Array.isArray(body.urls) || body.urls.length > 80 ||
-          body.urls.some((value) => typeof value !== 'string' || value.length > 4096)) {
-        return Response.json({ ok: false, error: 'Invalid video URL list' }, { status: 400 });
+          body.urls.some((value) => typeof value !== 'string' || value.length > 4096) ||
+          (body.apiUrls !== undefined && (!Array.isArray(body.apiUrls) || body.apiUrls.length > 80 ||
+            body.apiUrls.some((value) => typeof value !== 'string' || value.length > 4096)))) {
+        return Response.json({ ok: false, error: 'Invalid video or API URL list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
       if (sourceUrl !== 'https://twivideo.net/?trending') {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
+      const resolvedApiUrls = await resolveTwivideoApiRedirects(body.apiUrls || []);
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/import',
         { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: [...new Set(body.urls)] }) },
+          body: JSON.stringify({ sourceUrl, urls: [...new Set([...body.urls, ...resolvedApiUrls])] }) },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });
