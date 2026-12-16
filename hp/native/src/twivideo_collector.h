@@ -1,8 +1,18 @@
 #pragma once
 #include "cloud_client.h"
 #include <set>
+#include <mutex>
 
 namespace hp {
+
+struct TwivideoRedirectResolutionState {
+  std::mutex mutex;
+  std::atomic<bool> done{false};
+  std::atomic<bool> cancelled{false};
+  std::vector<std::wstring> urls;
+  size_t attempted = 0;
+  size_t failed = 0;
+};
 
 class TwivideoCollector {
  public:
@@ -21,6 +31,9 @@ class TwivideoCollector {
   void ConfigureAndNavigate(uint64_t generation);
   void RunCollectionScript(uint64_t generation);
   void Finish(uint64_t generation, HRESULT result, LPCWSTR json);
+  void StartApiRedirectResolution(int64_t nowMs);
+  void FinishApiRedirectResolution();
+  void ImportCollectedUrls();
   void Fail(int64_t nowMs, std::wstring_view reason);
   void CloseController() noexcept;
 
@@ -41,9 +54,11 @@ class TwivideoCollector {
   bool creating_ = false;
   bool running_ = false;
   bool completed_ = false;
+  bool resolving_ = false;
   size_t pageIndex_ = 0;
   std::set<std::wstring> collectedUrls_;
   std::set<std::wstring> collectedApiUrls_;
+  std::shared_ptr<TwivideoRedirectResolutionState> redirectResolution_;
   RECT bounds_{0, 0, 1, 1};
   uint64_t generation_ = 0;
   int64_t timeoutAt_ = 0;

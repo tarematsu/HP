@@ -7,11 +7,12 @@ const sourcePath = new URL('../../native/src/twivideo_collector.cpp', import.met
 const nativeSource = readFileSync(sourcePath, 'utf8');
 const appSourcePath = new URL('../../native/src/app.cpp', import.meta.url);
 const appSource = readFileSync(appSourcePath, 'utf8');
+const workerSource = readFileSync(new URL('../../cloud/src/unified_worker.js', import.meta.url), 'utf8');
 const scriptChunks = [...nativeSource.matchAll(/value \+= LR"JS\(([\s\S]*?)\)JS";/g)].map(match => match[1]);
 const collectionScript = scriptChunks.join('');
 assert.ok(scriptChunks.length >= 2, 'native collector script must be split into compiler-safe literals');
 
-test('native TwiVideo collector forwards API URLs for server-side redirect resolution', async () => {
+test('native TwiVideo collector collects API URLs without browser-side redirect requests', async () => {
   const apiUrl = 'https://twivideo.net/api/video.php?id=4460434';
   const fetched = [];
   let posted = '';
@@ -54,6 +55,12 @@ test('native TwiVideo collector forwards API URLs for server-side redirect resol
   assert.equal(result.resolvedPages, 0);
   assert.equal(result.failedPages, 0);
   assert.ok(result.apiUrls.includes(apiUrl));
+  assert.ok(nativeSource.includes('WinHttpSendRequest(request, headers'));
+  assert.ok(nativeSource.includes('WinHttpOpenRequest(connection, L"GET"'));
+  assert.ok(nativeSource.includes('StartApiRedirectResolution(UnixMillis())'));
+  assert.ok(nativeSource.includes('all three pages collected; starting native GET redirect resolution'));
+  assert.doesNotMatch(workerSource, /resolveTwivideoApiRedirects|twivideo_redirects/);
+  assert.doesNotMatch(workerSource, /fetch\([^)]*apiUrl/i);
 });
 
 test('native TwiVideo collector retains the tested userscript extraction surfaces', () => {
@@ -65,6 +72,14 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'data-playlist',
     'findLoadMoreControl',
     'apiUrls:apiLinks.slice(0,80)',
+    'StartApiRedirectResolution(UnixMillis())',
+    'ResolveTwivideoApiRedirect',
+    'WINHTTP_QUERY_LOCATION',
+    'WINHTTP_OPTION_REDIRECT_POLICY_NEVER',
+    'Range: bytes=0-0',
+    'INTERNET_DEFAULT_HTTPS_PORT',
+    'all three pages collected; starting native GET redirect resolution',
+    'ImportTwivideoUrls(urls)',
     'scrollPageToBottom',
     'getScrollableTargets',
     'scrollSteps',
@@ -96,12 +111,15 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   assert.match(nativeSource, /twivideo-collector\.log/);
 });
 
-test('native TwiVideo collection is foreground-only and visits both requested pages', () => {
+test('native TwiVideo collection is foreground-only and visits all three pages', () => {
   const trendingIndex = nativeSource.indexOf('L"https://twivideo.net/?trending"');
   const rankingIndex = nativeSource.indexOf('L"https://twivideo.net/?ranking"');
-  assert.ok(trendingIndex >= 0 && rankingIndex > trendingIndex, 'trending must precede ranking');
+  const likeIndex = nativeSource.indexOf('L"https://twivideo.net/?like"');
+  assert.ok(trendingIndex >= 0 && rankingIndex > trendingIndex && likeIndex > rankingIndex, 'trending, ranking and like pages must be collected in order');
   assert.ok(nativeSource.includes('pageIndex_ + 1 < kCollectionUrls.size()'));
-  assert.ok(nativeSource.includes('all pages completed'));
+  assert.ok(nativeSource.includes('all three pages completed'));
+  assert.ok(nativeSource.includes('L"https://twivideo.net/?like"'));
+  assert.doesNotMatch(nativeSource, /ImportTwivideoUrls\(urls,\s*apiUrls\)/);
   assert.doesNotMatch(nativeSource, /kDailyIntervalMs|kRetryIntervalMs|AlreadySucceededToday|ScheduleNext/);
   assert.ok(appSource.includes('kTwivideoForegroundTestMode = true'));
   assert.ok(appSource.includes('twivideoCollector_->SetBounds(workspaceBounds_)'));
