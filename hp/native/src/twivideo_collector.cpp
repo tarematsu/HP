@@ -343,6 +343,23 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     value += LR"JS(
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const statusPanelId = 'hp-twivideo-collector-status';
+  let statusPanel = null;
+  function reportProgress(stage, detail = '') {
+    try {
+      if (!statusPanel || !statusPanel.isConnected) {
+        statusPanel = document.getElementById(statusPanelId);
+        if (!statusPanel) {
+          statusPanel = document.createElement('div');
+          statusPanel.id = statusPanelId;
+          statusPanel.setAttribute('aria-live', 'polite');
+          statusPanel.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483647;max-width:min(88vw,300px);padding:9px 11px;border:1px solid rgba(255,255,255,.22);border-radius:9px;background:rgba(8,12,18,.92);color:#fff;font:12px/1.45 system-ui,sans-serif;white-space:pre-line;box-shadow:0 3px 14px rgba(0,0,0,.35);pointer-events:none;overflow-wrap:anywhere;';
+          (document.body || document.documentElement).appendChild(statusPanel);
+        }
+      }
+      statusPanel.textContent = 'TwiVideo 収集状況\n' + stage + (detail ? '\n' + detail : '');
+    } catch (_) {}
+  }
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
   const unique = values => [...new Set(values.filter(Boolean))];
   function decodeEscapedText(value) {
@@ -547,11 +564,15 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
   viewport.name='viewport'; viewport.content='width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
   if (!viewport.parentNode) document.head.appendChild(viewport);
+  const pageLabel = location.search.includes('ranking') ? 'ランキング' : 'トレンド';
+  reportProgress(pageLabel + '：ページ読み込み待ち');
   await sleep(1800);
   let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='click-limit';
+  reportProgress(pageLabel + '：一覧を確認中', 'APIリンク ' + apiLinks.length + '件');
   const maxLoadMoreClicks=30;
   let lastScroll={steps:0,scrollableCount:0,scrollTop:0,scrollHeight:0}, totalScrollSteps=0;
   for (let index=0; index<maxLoadMoreClicks; index+=1) {
+    reportProgress(pageLabel + '：スクロール・追加読み込み', '追加読み込み ' + clicks + '回 / APIリンク ' + apiLinks.length + '件');
     lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps; await sleep(450);
     const button=findLoadMoreControl();
     if (!button) { loadMoreStop='button-not-found'; break; }
@@ -561,6 +582,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     button.click(); clicks+=1;
     const progressed=await waitForPageProgress(before);
     apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
+    reportProgress(pageLabel + '：追加読み込み中', 'クリック ' + clicks + '回 / APIリンク ' + apiLinks.length + '件');
     if (!progressed) { loadMoreStop='no-page-growth-after-click'; break; }
   }
   lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps; await sleep(450);
@@ -573,8 +595,12 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   for (const url of unique(directUrls)) urls.add(url);
   let attempted=0,resolvedPages=0,emptyPages=0,failedPages=0;
   const statuses=[],errors=[];
+  reportProgress(pageLabel + '：API追跡開始', 'APIリンク ' + apiLinks.length + '件 / 直接検出 ' + urls.size + '件');
   for (const apiUrl of apiLinks) {
     attempted+=1;
+    if (attempted === 1 || attempted % 3 === 0 || attempted === apiLinks.length) {
+      reportProgress(pageLabel + '：動画URLを追跡中', 'API ' + attempted + '/' + apiLinks.length + '\n成功 ' + resolvedPages + ' / 空 ' + emptyPages + ' / 失敗 ' + failedPages + '\n動画URL候補 ' + urls.size + '件');
+    }
     try {
       const result=await resolveApiLink(apiUrl); statuses.push(result.status);
       if (result.urls.length) { resolvedPages+=1; for (const url of result.urls) if (urls.size<80) urls.add(url); }
@@ -584,6 +610,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     }
     await sleep(450);
   }
+  reportProgress(pageLabel + '：ページ収集完了', 'API ' + attempted + '件処理（成功 ' + resolvedPages + ' / 空 ' + emptyPages + ' / 失敗 ' + failedPages + '）\n動画URL候補 ' + urls.size + '件');
   chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
     statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
