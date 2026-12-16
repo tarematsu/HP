@@ -126,8 +126,8 @@ bool ResolveTwivideoApiRedirect(const std::wstring& apiUrl,
       if (location.empty() || redirect == 8) return false;
       std::wstring nextUrl(4096, L'\0');
       DWORD nextLength = static_cast<DWORD>(nextUrl.size());
-      if (!WinHttpCombineUrl(currentUrl.c_str(), location.c_str(),
-                             nextUrl.data(), &nextLength, 0)) return false;
+      if (FAILED(UrlCombineW(currentUrl.c_str(), location.c_str(),
+                             nextUrl.data(), &nextLength, URL_DONT_SIMPLIFY))) return false;
       nextUrl.resize(wcsnlen(nextUrl.c_str(), nextUrl.size()));
       std::wstring nextHost, nextPath;
       if (!ParseAllowedHttpsUrl(nextUrl, &nextHost, &nextPath)) return false;
