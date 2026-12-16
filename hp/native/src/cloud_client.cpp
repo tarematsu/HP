@@ -465,7 +465,7 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
       const auto pendingText = ReadTextFile(pendingPath);
       if (pendingText) {
         try {
-          const auto pendingObject = JsonValue::Parse(*pendingText).GetObject();
+          const auto pendingObject = JsonValue::Parse(Utf8ToWide(*pendingText)).GetObject();
           if (pendingObject.HasKey(L"apiUrls") &&
               pendingObject.GetNamedValue(L"apiUrls").ValueType() == JsonValueType::Array &&
               pendingObject.GetNamedArray(L"apiUrls").Size() > 0) {
