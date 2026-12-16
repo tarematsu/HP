@@ -10,10 +10,10 @@ import {
 import {
   inferVideoDimensions,
   inferVideoOrientation,
-  isVideoResolutionAllowed,
   normalizeVideoOrientationFilter,
 } from '../src/video-orientation.js';
 import { runScheduledConfigs } from '../src/worker.js';
+import { normalizeCollectionCandidates } from '../src/collection-candidates.js';
 
 test('playback shuffle and cursor primitives preserve deterministic order', () => {
   assert.equal(seedShufflePivot(1), 2_147_471_302);
@@ -42,16 +42,17 @@ test('orientation inference uses the final dimensions in a media URL', () => {
   assert.equal(normalizeVideoOrientationFilter(null), 'both');
 });
 
-test('video resolution filter rejects media below 720p equivalent', () => {
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/1280x720/video.mp4'), true);
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/720x1280/video.mp4'), true);
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/1920x1080/video.mp4'), true);
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/1279x720/video.mp4'), false);
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/1280x719/video.mp4'), false);
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/719x1280/video.mp4'), false);
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/720x1279/video.mp4'), false);
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/1080x1080/video.mp4'), false);
-  assert.equal(isVideoResolutionAllowed('https://cdn.example/no-dimensions/video.mp4'), true);
+test('collection accepts low-resolution URLs and classifies only by orientation', () => {
+  const items = normalizeCollectionCandidates([
+    'https://cdn.example/video/360x640/low-portrait.mp4',
+    'https://cdn.example/video/640x360/low-landscape.mp4',
+    'https://cdn.example/video/1920x1080/high-landscape.mp4'
+  ], 'cdn.example');
+
+  assert.deepEqual(items.map((item) => item.orientation), [
+    'vertical', 'horizontal', 'horizontal'
+  ]);
+  assert.equal(items.length, 3);
 });
 
 test('database initialization coalesces callers and retries after failure', async () => {
