@@ -5,26 +5,21 @@
 
 namespace hp {
 namespace {
-constexpr wchar_t kTrendingUrl[] = L"https://twivideo.net/?trending";
+constexpr std::array<const wchar_t*, 2> kCollectionUrls{
+    L"https://twivideo.net/?trending",
+    L"https://twivideo.net/?ranking",
+};
 constexpr wchar_t kMobileUserAgent[] =
     L"Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) "
     L"AppleWebKit/605.1.15 (KHTML, like Gecko) "
     L"Version/26.0 Mobile/15E148 Safari/604.1";
-constexpr int64_t kDailyIntervalMs = 24LL * 60 * 60 * 1000;
-constexpr int64_t kRetryIntervalMs = 60LL * 60 * 1000;
 constexpr int64_t kTimeoutMs = 5LL * 60 * 1000;
 
 bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
   return value && value->load(std::memory_order_acquire);
 }
 
-std::wstring LocalDateKey() {
-  SYSTEMTIME now{};
-  GetLocalTime(&now);
-  wchar_t value[16]{};
-  swprintf_s(value, L"%04u-%02u-%02u", now.wYear, now.wMonth, now.wDay);
-  return value;
-}
+
 }  // namespace
 
 namespace {
@@ -44,33 +39,36 @@ void TwivideoCollector::Start(int64_t nowMs) {
   if (started_) return;
   started_ = true;
   alive_ = std::make_shared<std::atomic<bool>>(true);
-  nextRunAt_ = AlreadySucceededToday() ? nowMs + kDailyIntervalMs : nowMs + 5'000;
-  log_.Info(L"Twivideo native collector scheduled");
-  RecordTwivideo(userDataFolder_, L"collector scheduled");
+  pageIndex_ = 0;
+  completed_ = false;
+  collectedUrls_.clear();
+  log_.Info(L"Twivideo foreground collection started");
+  RecordTwivideo(userDataFolder_, L"foreground collection started for trending and ranking");
+  Begin(nowMs);
 }
 
 void TwivideoCollector::Stop() {
   if (alive_) alive_->store(false, std::memory_order_release);
   started_ = creating_ = running_ = false;
   ++generation_;
-  timeoutAt_ = nextRunAt_ = 0;
+  timeoutAt_ = 0;
+  completed_ = true;
+  collectedUrls_.clear();
   CloseController();
   environment_.Reset();
 }
 
 void TwivideoCollector::Tick(int64_t nowMs) {
-  if (!started_) return;
+  if (!started_ || completed_) return;
   if ((creating_ || running_) && timeoutAt_ > 0 && nowMs >= timeoutAt_) {
     Fail(nowMs, L"collection-timeout");
-    return;
   }
-  if (!creating_ && !running_ && nextRunAt_ > 0 && nowMs >= nextRunAt_) {
-    if (AlreadySucceededToday()) {
-      nextRunAt_ = nowMs + kDailyIntervalMs;
-      return;
-    }
-    Begin(nowMs);
-  }
+}
+
+void TwivideoCollector::SetBounds(const RECT& bounds) {
+  bounds_ = bounds;
+  if (bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top) return;
+  if (controller_) controller_->put_Bounds(bounds_);
 }
 
 void TwivideoCollector::Begin(int64_t nowMs) {
@@ -140,7 +138,10 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   if (!started_ || generation != generation_ || !controller_) return;
   // Keep the controller logically visible to avoid WebView2 background
   // throttling. DevTools device metrics below provide the actual 390x844 page viewport.
-  RECT bounds{0, 0, 1, 1};
+  RECT bounds = bounds_;
+  if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) GetClientRect(window_, &bounds);
+  if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) bounds = RECT{0, 0, 1, 1};
+  bounds_ = bounds;
   controller_->put_Bounds(bounds);
   controller_->put_IsVisible(TRUE);
   if (FAILED(controller_->get_CoreWebView2(&webview_)) || !webview_) {
@@ -200,7 +201,7 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
             if (FAILED(status)) {
               log_.Warn(L"Twivideo device-metrics emulation unavailable; using controller viewport");
             }
-            const HRESULT navigate = webview_->Navigate(kTrendingUrl);
+            const HRESULT navigate = webview_->Navigate(kCollectionUrls[pageIndex_]);
             if (FAILED(navigate)) Fail(UnixMillis(), L"trending-navigation-start-failed");
             return S_OK;
           }).Get());
