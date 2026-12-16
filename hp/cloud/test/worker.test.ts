@@ -18,6 +18,7 @@ beforeEach(async () => {
 
 describe("HomePanel Worker", () => {
   it("requires device authentication and validates native Twivideo import payloads", async () => {
+    // The CI token map binds test-device to this configured device ID.
     const endpoint = "https://example.test/v1/native/twivideo-import?deviceId=homepanel-device";
     const unauthorized = await SELF.fetch(endpoint, {
       method: "POST",
