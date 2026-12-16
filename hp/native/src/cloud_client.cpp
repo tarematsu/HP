@@ -496,6 +496,18 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls,
       }
       body += ",\"analysisState\":\"pending\"}";
     }
+    const std::wregex apiIdPattern(L"/api/video\\.php\\?id=([A-Za-z0-9_-]+)");
+    for (const auto& apiUrl : apiUrls) {
+      if (apiUrl.empty() || apiUrl.size() > 4096) continue;
+      std::wsmatch apiId;
+      if (!std::regex_search(apiUrl, apiId, apiIdPattern)) continue;
+      if (!firstMetadata) body.push_back(',');
+      firstMetadata = false;
+      const std::wstring groupKey = L"twivideo-ext_tw_video-" + apiId[1].str();
+      body += "{\"apiUrl\":" + WideToUtf8(JsonQuote(apiUrl));
+      body += ",\"variantGroupKey\":" + WideToUtf8(JsonQuote(groupKey));
+      body += ",\"analysisState\":\"pending\"}";
+    }
     body += "]}";
     const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
     if ((first && firstApi) || fs::exists(pendingPath)) {
