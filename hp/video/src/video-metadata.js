@@ -275,6 +275,7 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
           OR metadata.height IS NULL
           OR metadata.size_bytes IS NULL
           OR metadata.duration_ms IS NULL)
+        AND metadata.source_account IS NULL
         AND (metadata.video_id IS NULL OR metadata.native_probe_at IS NULL
           OR julianday('now') - julianday(metadata.native_probe_at) >= 7)
         AND NOT EXISTS (
