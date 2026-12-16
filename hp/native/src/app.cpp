@@ -243,12 +243,10 @@ void App::StartServices() {
   }
 
   const fs::path stationheadUserData = dataDir_ / L"webview2-youtube-mv";
-  if (!kTwivideoForegroundTestMode) {
-    stationheadLeaderboardCollector_ =
-        std::make_unique<StationheadLeaderboardCollector>(
-            window_, stationheadUserData, kStationheadOzekiProfile, *logger_);
-    if (stationheadEnabled_) InitializeStationheadServices();
-  }
+  stationheadLeaderboardCollector_ =
+      std::make_unique<StationheadLeaderboardCollector>(
+          window_, stationheadUserData, kStationheadOzekiProfile, *logger_);
+  if (stationheadEnabled_ && !kTwivideoForegroundTestMode) InitializeStationheadServices();
 
   startupAt_ = UnixMillis();
   stationheadStartupAt_ = startupAt_;
@@ -311,13 +309,14 @@ void App::StartDeferredServices(int64_t now) {
     logger_->Warn(L"Native dashboard/YouTube started by deferred recovery");
   }
 
-  if (!kTwivideoForegroundTestMode && stationheadLeaderboardCollector_ && !stationheadLeaderboardCollectorStarted_) {
+  if (stationheadLeaderboardCollector_ && !stationheadLeaderboardCollectorStarted_) {
     stationheadLeaderboardCollector_->Start(now);
     stationheadLeaderboardCollectorStarted_ = true;
     logger_->Info(L"Stationhead leaderboard collector started independently of playback windows");
   }
 
-  if (stationheadEnabled_ && !kTwivideoForegroundTestMode) {
+  if (stationheadEnabled_) {
+  if (!kTwivideoForegroundTestMode) {
   // Former Spotify slots now run the exact Stationhead lifecycle while retaining
   // their original WebView2 profiles, cookies and Spotify authentication state.
   for (size_t i = 0; i < stationheadPeers_.size(); ++i) {
@@ -344,6 +343,7 @@ void App::StartDeferredServices(int64_t now) {
     logger_->Info(L"Stationhead #6 launch issued at +180 seconds");
   }
   ApplyStationheadWindowPlacement();
+  }
   }
 
   if (!cloudStarted_ && cloud_) {
