@@ -1,5 +1,6 @@
 import { readFeedState } from './d1-compaction.js';
 import { normalizeVideoMetadataPayload, persistPendingVideoMetadata, persistVideoMetadata } from './video-metadata.js';
+import { normalizeVideoMetadataPayload, persistPendingVideoMetadata, persistVideoMetadata } from './video-metadata.js';
 import {
   enqueueManualImportJob,
   failManualImportJob,
@@ -117,7 +118,6 @@ export async function runManualImport(request, env) {
       deferFeedMaintenance: true,
       details: { clicks: 0, elapsedMs: 0 }
     });
-    if (metadata.length) await persistVideoMetadata(env.DB, metadata);
     if (metadata.length) await persistVideoMetadata(env.DB, metadata);
     if (mergeItems.length && Number(result.changed || 0) > 0) {
       result.combinedFeedCount = await finalizeCompactedFeed(env, undefined, { mergeItems });
