@@ -26,6 +26,10 @@ export async function auditSpotifyCharts(r2, now = Date.now()) {
   const results = [];
   for (const spec of SPOTIFY_CHART_SOURCES) {
     const label = `spotify/${spec.id}`;
+    if (spec.type !== 'playlist') {
+      results.push(row(label, 'PAUSED', 'official Japan chart collection and OAuth are intentionally paused'));
+      continue;
+    }
     try {
       const state = await json(r2, `spotify/charts/state/${spec.id}.json`);
       if (!state || state.chart_id !== spec.id) {
