@@ -3,6 +3,7 @@ import { queueSchedulerWatchdog } from './scheduler_coordinator.ts';
 import { spotifyArtistChartHistoryResponse } from './spotify_artist_chart_read.ts';
 import { stationheadLeaderboardProbeStatusResponse } from './stationhead_leaderboard_probe_status.ts';
 import { requestFamily } from './unified_routes.js';
+import { authorizedDevice, deviceIdFromRequest } from './auth.ts';
 import { shouldRefreshTverFeed, tverFeedResponse } from './tver_feed_runtime.js';
 import { dispatchTverFeedRefresh } from './tver_feed_refresh_coordinator.js';
 import { tverFeedObservability } from './tver_feed_observability.js';
@@ -244,6 +245,38 @@ export default {
         });
       }
       return tverFeedResponse(env, ctx);
+    }
+
+    if (pathname === '/v1/native/twivideo-import') {
+      if (request.method !== 'POST') {
+        return new Response(null, { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } });
+      }
+      const deviceId = deviceIdFromRequest(request);
+      if (!deviceId || !authorizedDevice(request, env, deviceId)) return unauthorizedVideoResponse();
+      const contentLength = Number(request.headers.get('content-length') || 0);
+      if (contentLength > 256 * 1024) {
+        return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+      }
+      let body;
+      try { body = await request.json(); } catch {
+        return Response.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          !Array.isArray(body.urls) || body.urls.length > 80 ||
+          body.urls.some((value) => typeof value !== 'string' || value.length > 4096)) {
+        return Response.json({ ok: false, error: 'Invalid video URL list' }, { status: 400 });
+      }
+      const sourceUrl = String(body.sourceUrl || '');
+      if (sourceUrl !== 'https://twivideo.net/?trending') {
+        return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
+      }
+      const response = await integratedVideoFetch(
+        'https://video.internal/api/admin/import',
+        { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sourceUrl, urls: [...new Set(body.urls)] }) },
+        env, ctx
+      );
+      return new Response(response.body, { status: response.status, headers: response.headers });
     }
 
     if (pathname === YOUTUBE_START_PATH) {
