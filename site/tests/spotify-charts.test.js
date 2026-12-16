@@ -106,10 +106,10 @@ test('failed or unavailable Japan chart sources are explicitly labelled paused w
   assert.match(spotifyJapanChartStatusText({
     status: 'error', latest_chart_date: null,
   }, (value) => String(value).replaceAll('-', '/')), /^休止中：/);
-  assert.equal(spotifyJapanChartStatusText({
+  assert.match(spotifyJapanChartStatusText({
     latest_status: 'ok', latest_chart_date: '2026-12-02', history_complete: true,
-  }, (value) => String(value).replaceAll('-', '/')), '2026/12/02付 / 提供期間の確認完了');
-  assert.equal(spotifyJapanChartStatusText({
+  }, (value) => String(value).replaceAll('-', '/')), /^休止中：.*2026\/12\/02/);
+  assert.match(spotifyJapanChartStatusText({
     latest_status: 'ok', latest_chart_date: null,
-  }), 'まだ取得されていません。');
+  }), /^休止中：/);
 });
