@@ -380,7 +380,10 @@ video.is-moving { transition: transform 180ms ease-out; }
   top: calc(14px + env(safe-area-inset-top, 0px));
   right: calc(12px + env(safe-area-inset-right, 0px));
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
+  max-width: calc(100vw - 24px);
   gap: 2px;
   padding: 3px;
   border: 1px solid rgba(255,255,255,.13);
