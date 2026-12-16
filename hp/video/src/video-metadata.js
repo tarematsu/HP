@@ -14,7 +14,14 @@ function optionalInteger(value, min, max) {
 function normalizeItem(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const url = typeof value.url === 'string' ? value.url.trim() : '';
-  if (!url || url.length > 4096 || !/^https:\/\//i.test(url)) return null;
+  if (!url || url.length > 4096) return null;
+  try {
+    const parsedUrl = new URL(url);
+    if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'video.twimg.com'
+        || parsedUrl.username || parsedUrl.password || parsedUrl.port) return null;
+  } catch {
+    return null;
+  }
 
   const width = optionalInteger(value.width, 1, 16384);
   const height = optionalInteger(value.height, 1, 16384);
