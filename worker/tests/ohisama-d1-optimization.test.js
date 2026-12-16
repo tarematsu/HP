@@ -284,3 +284,72 @@ test('Ohisama collector uses R2 auth hot state and skips the per-run D1 state wr
   assert.equal(r2.gets, 1);
   assert.ok(r2.puts >= 1);
 });
+
+
+test('Ohisama incremental refresh recomputes only the touched week and preserves older weekly history', async () => {
+  const observedAt = Date.parse('2026-09-30T12:05:00Z');
+  const previousAt = observedAt - 300_000;
+  const currentDayStart = Date.parse('2026-09-30T00:00:00Z');
+  const daily = Array.from({ length: 400 }, (_, index) => {
+    const start = currentDayStart - index * 86_400_000;
+    const key = new Date(start).toISOString().slice(0, 10);
+    return {
+      period_key: key,
+      period_start: start,
+      period_end: start + 86_400_000,
+      sample_count: 1,
+      listener_avg: 100 + index,
+      listener_min: 90 + index,
+      listener_max: 110 + index,
+      stream_start: 1000 + index * 10,
+      stream_end: 1010 + index * 10,
+      stream_growth: 10,
+      member_start: 2000 + index,
+      member_end: 2001 + index,
+      member_growth: 1,
+    };
+  });
+  const initialWeekly = rollupStationheadWeekly(daily, previousAt);
+  const preservedWeek = initialWeekly.find((row) => row.period_key === '2026-09-21');
+  assert.ok(preservedWeek);
+  const r2 = new FakeR2(new Map([[
+    HINATA_KEY,
+    pageEnvelope({
+      ok: true,
+      model: 'hinata',
+      updated_at: previousAt,
+      latest: { observed_at: previousAt },
+      previous_day_history: [],
+      history_24h: [{ observed_at: previousAt, online_member_count: 100, stream_count: 5000 }],
+      daily,
+      weekly: initialWeekly,
+    }, previousAt),
+  ]]));
+  const env = {
+    PAGES_RESPONSE_R2: r2,
+    OHISAMA_DB: {
+      prepare() { throw new Error('incremental weekly refresh must not access D1'); },
+    },
+  };
+
+  const result = await refreshOhisamaReadModel(env, {
+    observed_at: observedAt,
+    channel_id: 46,
+    station_id: 99,
+    is_broadcasting: 1,
+    online_member_count: 120,
+    total_member_count: 2400,
+    reported_current_stream_count: 5030,
+  }, observedAt);
+
+  assert.equal(result.mode, 'incremental');
+  assert.equal(result.payload.daily.length, 400);
+  assert.equal(result.payload.weekly.length, initialWeekly.length);
+  assert.deepEqual(
+    result.payload.weekly.find((row) => row.period_key === '2026-09-21'),
+    preservedWeek,
+  );
+  assert.equal(result.payload.weekly[0].period_key, '2026-09-28');
+  assert.equal(result.payload.weekly[0].sample_count, 4);
+  assert.equal(result.payload.weekly[0].listener_avg, 105.75);
+});

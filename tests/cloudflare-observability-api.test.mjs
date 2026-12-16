@@ -52,7 +52,10 @@ test('query and audit scripts use resolved-account Cloudflare APIs without R2', 
     'persisted_warning_events=',
     'Cloudflare Worker warnings',
     'sanitize_text',
-    'return 1 if total_errors or errors else 0',
+    'cpu_policy_violations',
+    'CPU p99 violations',
+    'Worker CPU budget violation',
+    'return 1 if total_errors or errors or cpu_violations else 0',
   ]);
   expectNone(queryScript, [
     'discover_account_id',
