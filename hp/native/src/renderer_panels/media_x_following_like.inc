@@ -578,6 +578,11 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    if (typeof
     }
   };
 
+  if (startupRequested && location.pathname === '/KaiyoYagi/media') {
+    state.completed = true;
+    state.result = 'anime-media-collection';
+    return true;
+  }
   setTimeout(() => { void run(); }, 700);
   return true;
 })()
