@@ -443,6 +443,7 @@ TelemetryReceipt CloudClient::SendTelemetry(const std::string& jsonBody) {
 }
 
 bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
+  std::lock_guard pendingLock(pendingTwivideoImportMutex_);
   const fs::path diagnosticPath = dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log";
   if (deviceToken_.empty() || urls.empty() || urls.size() > 80) {
     AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue rejected payload: missing device token or invalid final URL count");
@@ -460,6 +461,27 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
     }
     body += "]}";
     const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
+    if (fs::exists(pendingPath)) {
+      const auto pendingText = ReadTextFile(pendingPath);
+      if (pendingText) {
+        try {
+          const auto pendingObject = JsonValue::Parse(*pendingText).GetObject();
+          if (pendingObject.HasKey(L"apiUrls") &&
+              pendingObject.GetNamedValue(L"apiUrls").ValueType() == JsonValueType::Array &&
+              pendingObject.GetNamedArray(L"apiUrls").Size() > 0) {
+            const bool hasFinalUrls = pendingObject.HasKey(L"urls") &&
+                pendingObject.GetNamedValue(L"urls").ValueType() == JsonValueType::Array &&
+                pendingObject.GetNamedArray(L"urls").Size() > 0;
+            if (!hasFinalUrls && DeleteFileW(pendingPath.c_str())) {
+              AppendTwivideoDiagnostic(diagnosticPath,
+                  L"removed obsolete API-only pending payload from previous cloud-side resolver version");
+            }
+          }
+        } catch (...) {
+          // Preserve malformed or unrecognized pending data for diagnosis.
+        }
+      }
+    }
     if (first || fs::exists(pendingPath)) {
       AppendTwivideoDiagnostic(diagnosticPath, first
           ? L"cloud queue had no valid final URLs after validation"
@@ -484,6 +506,7 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
 }
 
 void CloudClient::UploadPendingTwivideoImport() {
+  std::lock_guard pendingLock(pendingTwivideoImportMutex_);
   const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
   const auto body = ReadTextFile(pendingPath);
   if (!body || body->empty() || deviceToken_.empty()) return;
