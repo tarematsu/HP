@@ -18,6 +18,8 @@ test('HomePanel video runtime is integrated and bounded', async () => {
 
   expectAll(unifiedEntry, [
     "import('../../video/src/entry.js')",
+    "pathname === '/v1/native/twivideo-metadata-tasks'",
+    "pathname === '/v1/native/twivideo-metadata'",
     "export { VideoFeedCoordinator } from './tver_feed_refresh_coordinator.js'",
     'SCHEDULER_COORDINATOR: env?.VIDEO_FEED_COORDINATOR',
     'videoWorker.fetch(',
@@ -69,6 +71,7 @@ test('HomePanel video runtime is integrated and bounded', async () => {
     'video_liveness_bounds',
     'LIVENESS_BATCH_SIZE = 5',
     'PROBE_CONCURRENCY = 5',
+    'enqueueVideoMetadataProbeTasks(env.DB)',
     "video.status = 'active'",
   ]);
   assert.ok(!liveness.includes('MAX(video.id)'));
