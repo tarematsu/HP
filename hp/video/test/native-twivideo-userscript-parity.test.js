@@ -73,7 +73,7 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'twitter:player:stream',
     'data-playlist',
     'findLoadMoreControl',
-    'apiUrls:apiLinks.slice(0,80)',
+    'apiUrls:apiLinks.slice(0,50)',
     'StartApiRedirectResolution(UnixMillis())',
     'ResolveTwivideoApiRedirect',
     'WINHTTP_QUERY_LOCATION',
