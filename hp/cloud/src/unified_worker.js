@@ -8,6 +8,7 @@ import { shouldRefreshTverFeed, tverFeedResponse } from './tver_feed_runtime.js'
 import { dispatchTverFeedRefresh } from './tver_feed_refresh_coordinator.js';
 import { tverFeedObservability } from './tver_feed_observability.js';
 import { coordinatedYoutubePlaylistStartResponse } from './youtube_playlist_start_coordinator.js';
+import { resolveTwivideoApiRedirects } from './twivideo_redirects.js';
 
 export { SchedulerCoordinator } from './scheduler_coordinator.ts';
 export { DeviceSyncCoordinator } from './device_sync_coordinator.ts';
@@ -38,40 +39,6 @@ function loadVideoWorker() {
   return videoWorkerPromise;
 }
 
-async function resolveTwivideoApiRedirects(apiUrls) {
-  const resolved = new Set();
-  for (const rawUrl of [...new Set(apiUrls)].slice(0, 80)) {
-    let apiUrl;
-    try {
-      apiUrl = new URL(rawUrl);
-      if (apiUrl.protocol !== 'https:' ||
-          !['twivideo.net', 'www.twivideo.net'].includes(apiUrl.hostname.toLowerCase()) ||
-          apiUrl.pathname !== '/api/video.php' ||
-          !/^[A-Za-z0-9_-]{4,}$/.test(apiUrl.searchParams.get('id') || '')) continue;
-    } catch {
-      continue;
-    }
-    try {
-      const response = await fetch(apiUrl.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        headers: { accept: '*/*', range: 'bytes=0-0' },
-      });
-      try { await response.body?.cancel(); } catch {}
-      const finalUrl = new URL(response.url || apiUrl.toString());
-      if (finalUrl.protocol === 'https:' && finalUrl.hostname.toLowerCase() === 'video.twimg.com') {
-        finalUrl.hash = '';
-        resolved.add(finalUrl.toString());
-      }
-    } catch (error) {
-      console.warn('twivideo-api-redirect-resolution-failed', {
-        apiUrl: apiUrl.toString(),
-        error: String(error?.message || error).slice(0, 180),
-      });
-    }
-  }
-  return [...resolved];
-}
 
 function cookieValue(request, name) {
   const header = request.headers.get('cookie');
