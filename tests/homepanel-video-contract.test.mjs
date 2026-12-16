@@ -27,6 +27,7 @@ test('HomePanel video runtime is integrated and bounded', async () => {
     'dispatchVideoLiveness(env)',
   ]);
   expectNone(unifiedEntry, [
+    'resolveTwivideoApiRedirectEntries',
     "import videoWorker from '../../video/src/entry.js'",
     'videoWorker.scheduled(',
     "from './tver_feed.js'",
