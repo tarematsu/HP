@@ -19,7 +19,6 @@ constexpr wchar_t kMobileUserAgent[] =
     L"Gecko/145.0 Firefox/145.0";
 constexpr int64_t kTimeoutMs = 5LL * 60 * 1000;
 constexpr size_t kMaxImportedVideoUrls = 200;
-constexpr size_t kApiUrlsPerPage = 50;
 
 bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
   return value && value->load(std::memory_order_acquire);
