@@ -19,6 +19,25 @@ bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
   return value && value->load(std::memory_order_acquire);
 }
 
+bool BringCollectionWindowToFront(HWND window) {
+  if (!window || !IsWindow(window)) return false;
+  if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+  else ShowWindow(window, SW_SHOW);
+  SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+  BringWindowToTop(window);
+  SetForegroundWindow(window);
+  SetActiveWindow(window);
+  SetFocus(window);
+  return GetForegroundWindow() == window;
+}
+
+void RestoreCollectionWindowZOrder(HWND window) {
+  if (!window || !IsWindow(window)) return;
+  SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+}
+
 
 }  // namespace
 
@@ -42,6 +61,10 @@ void TwivideoCollector::Start(int64_t nowMs) {
   pageIndex_ = 0;
   completed_ = false;
   collectedUrls_.clear();
+  const bool foreground = BringCollectionWindowToFront(window_);
+  RecordTwivideo(userDataFolder_, foreground
+      ? L"native window promoted to foreground and topmost for TwiVideo collection"
+      : L"native window promoted to topmost; Windows foreground activation was denied");
   log_.Info(L"Twivideo foreground collection started");
   RecordTwivideo(userDataFolder_, L"foreground collection started for trending and ranking");
   Begin(nowMs);
@@ -136,6 +159,10 @@ void TwivideoCollector::CreateController(uint64_t generation) {
 
 void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   if (!started_ || generation != generation_ || !controller_) return;
+  const bool foreground = BringCollectionWindowToFront(window_);
+  RecordTwivideo(userDataFolder_, foreground
+      ? L"WebView2 ready; native collection window confirmed foreground and topmost"
+      : L"WebView2 ready; native collection window topmost but foreground activation was denied");
   // The WebView2 controller owns the entire native app client area during this device test.
   RECT bounds = bounds_;
   if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) GetClientRect(window_, &bounds);
@@ -500,6 +527,8 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     if (!cloud_.ImportTwivideoUrls(urls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
     RecordTwivideo(userDataFolder_, L"both pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
     completed_ = true; timeoutAt_ = 0;
+    RestoreCollectionWindowZOrder(window_);
+    RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
     log_.Info(L"Twivideo foreground collection completed urls=" + std::to_wstring(urls.size()));
   } catch (...) { Fail(UnixMillis(), L"collection-result-parse-failed"); }
 }
