@@ -225,8 +225,12 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
       });
       if (!response.ok) continue;
       const body = await response.text();
-      for (const match of body.matchAll(videoPattern)) {
-        const value = match[0].replace(/\\u0026/g, '&').replace(/&amp;/g, '&');/g, '&');
+      const normalizedBody = body
+        .replace(/\\\//g, '/')
+        .replace(/\\u0026/g, '&')
+        .replace(/&amp;/g, '&');
+      for (const match of normalizedBody.matchAll(videoPattern)) {
+        const value = match[0];
         if (/^https:\/\/(?:video|pbs)\.twimg\.com\//i.test(value)) urls.add(value);
       }
     } catch (_) {}
