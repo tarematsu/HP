@@ -15,6 +15,9 @@ class SharedWebViewEnvironment {
   }
   void Acquire(const fs::path& userDataFolder, bool blockImages,
                bool blockFonts, Completion completion);
+  void Acquire(const fs::path& userDataFolder, bool blockImages,
+               bool blockFonts, std::wstring additionalBrowserArguments,
+               Completion completion);
   void Invalidate(const fs::path& userDataFolder);
 
   // Final recovery for a shared browser process whose media services remain
@@ -38,6 +41,7 @@ class SharedWebViewEnvironment {
     bool recyclePending = false;
     bool blockImages = false;
     bool blockFonts = false;
+    std::wstring additionalBrowserArguments;
   };
 
   SharedWebViewEnvironment() = default;
