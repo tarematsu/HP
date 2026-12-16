@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS video_metadata (
     CHECK (analysis_state IN ('pending', 'complete', 'failed')),
   analysis_version TEXT,
   analyzed_at TEXT,
+  native_probe_at TEXT,
   updated_at TEXT NOT NULL,
   FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE,
   CHECK (width IS NULL OR width BETWEEN 1 AND 16384),
