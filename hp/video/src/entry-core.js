@@ -251,7 +251,7 @@ async function playbackResponse(url, env) {
 
 async function runAllAdminCollectors(env, ctx) {
   const task = runAllScheduledCollections(env)
-    .then((results) => {
+    .then(async (results) => {
       await invalidateAfterCollectionGroup(env, results);
       console.log('manual-all-source-collection-complete', { results });
       return results;
@@ -420,7 +420,7 @@ export default {
     if (controller.cron === LIVENESS_CRON) {
       ctx.waitUntil(
         runLivenessMonitor(env)
-          .then((result) => {
+          .then(async (result) => {
             await invalidateAfterLiveness(env, result);
             return result;
           })
