@@ -239,6 +239,7 @@ void TwivideoCollector::Stop() {
   completed_ = true;
   collectedUrls_.clear();
   collectedApiUrls_.clear();
+  if (redirectResolution_) redirectResolution_->cancelled.store(true, std::memory_order_release);
   redirectResolution_.reset();
   resolving_ = false;
   CloseController();
@@ -907,6 +908,7 @@ void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
       std::vector<std::wstring> resolvedUrls;
       const auto resolveNext = [&] {
         for (;;) {
+          if (state->cancelled.load(std::memory_order_acquire)) return;
           const size_t index = next.fetch_add(1, std::memory_order_relaxed);
           if (index >= apiUrls.size()) return;
           attempted.fetch_add(1, std::memory_order_relaxed);
@@ -991,7 +993,12 @@ void TwivideoCollector::ImportCollectedUrls() {
 void TwivideoCollector::Fail(int64_t, std::wstring_view reason) {
   log_.Warn(L"Twivideo foreground collection failed: " + std::wstring(reason));
   RecordTwivideo(userDataFolder_, L"foreground collection failed: " + std::wstring(reason));
-  creating_ = running_ = resolving_ = false; timeoutAt_ = 0; completed_ = true; redirectResolution_.reset(); ++generation_;
+  creating_ = running_ = resolving_ = false;
+  timeoutAt_ = 0;
+  completed_ = true;
+  if (redirectResolution_) redirectResolution_->cancelled.store(true, std::memory_order_release);
+  redirectResolution_.reset();
+  ++generation_;
   // Keep the foreground WebView visible at the failing page for on-device diagnosis.
 }
 
