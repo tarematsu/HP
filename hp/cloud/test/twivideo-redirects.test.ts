@@ -6,10 +6,10 @@ describe("TwiVideo API redirect resolver", () => {
     const apiUrl = "https://twivideo.net/api/video.php?id=4460434";
     const finalUrl = "https://video.twimg.com/ext_tw_video/4460434/pu/vid/1280x720/clip.mp4?tag=12";
     const cancel = vi.fn();
-    const fetchImpl = vi.fn(async (_url: string, options: RequestInit) => {
-      expect(options.method).toBe("GET");
-      expect(options.redirect).toBe("follow");
-      expect(new Headers(options.headers).get("range")).toBe("bytes=0-0");
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, options?: RequestInit) => {
+      expect(options?.method).toBe("GET");
+      expect(options?.redirect).toBe("follow");
+      expect(new Headers(options?.headers).get("range")).toBe("bytes=0-0");
       return {
         url: finalUrl,
         body: { cancel },
