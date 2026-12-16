@@ -34,7 +34,7 @@ test('native TwiVideo collector forwards API URLs for server-side redirect resol
 
   const context = {
     document,
-    location: { href: 'https://twivideo.net/?trending' },
+    location: { href: 'https://twivideo.net/?trending', search: '?trending' },
     window: { scrollTo() {} },
     getComputedStyle() { return { overflowY: 'auto' }; },
     performance: { getEntriesByType() { return []; } },
@@ -73,7 +73,7 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'put_IsScriptEnabled(TRUE)',
     'AddWebResourceRequestedFilter',
     'COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE',
-    'image network requests blocked',
+    'all image requests and known ad-network resources blocked',
     'ExecuteScript request accepted'
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
