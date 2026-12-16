@@ -34,6 +34,7 @@ class TwivideoCollector {
   ComPtr<ICoreWebView2> webview_;
   EventRegistrationToken navigationToken_{};
   EventRegistrationToken messageToken_{};
+  EventRegistrationToken imageRequestToken_{};
   std::shared_ptr<std::atomic<bool>> alive_;
   bool started_ = false;
   bool creating_ = false;
