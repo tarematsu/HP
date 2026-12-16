@@ -961,7 +961,7 @@ void TwivideoCollector::ImportCollectedUrls() {
     Fail(UnixMillis(), L"no-video-urls-after-native-redirect-resolution");
     return;
   }
-  SetStatus(L"クラウドへ送信中\n動画URL " + std::to_wstring(urls.size()) + L"件");
+  SetStatus(L"クラウド送信キューへ登録中\n動画URL " + std::to_wstring(urls.size()) + L"件");
   if (!cloud_.ImportTwivideoUrls(urls)) {
     Fail(UnixMillis(), L"cloud-import-queue-failed");
     return;
