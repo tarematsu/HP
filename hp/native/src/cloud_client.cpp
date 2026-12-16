@@ -197,8 +197,8 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url, std:
       WINHTTP_FLAG_SECURE) : nullptr;
   std::optional<uint64_t> length;
   DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-  if (request) WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
-  if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+  const bool redirectDisabled = request && WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy)) != FALSE;
+  if (request && redirectDisabled && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
       WinHttpReceiveResponse(request, nullptr)) {
     DWORD status = 0, statusSize = sizeof(status);
