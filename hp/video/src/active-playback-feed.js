@@ -92,7 +92,7 @@ export function activePlaybackRowsStatement(db) {
               ) AS referenceDuration
          FROM videos AS video
          LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
-        WHERE video.status <> 'dead'
+        WHERE video.status = 'active'
      ),
      compatible AS (
        SELECT *,
