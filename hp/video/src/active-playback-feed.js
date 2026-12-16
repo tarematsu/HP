@@ -77,6 +77,10 @@ export function activePlaybackRowsStatement(db) {
               video.status AS status,
               COALESCE(metadata.variant_group_key, 'video:' || video.id) AS groupKey,
               metadata.duration_ms AS durationMs,
+              metadata.width AS width,
+              metadata.height AS height,
+              metadata.bitrate_bps AS bitrateBps,
+              metadata.size_bytes AS sizeBytes,
               FIRST_VALUE(metadata.duration_ms) OVER (
                 PARTITION BY COALESCE(metadata.variant_group_key, 'video:' || video.id)
                 ORDER BY
@@ -95,9 +99,10 @@ export function activePlaybackRowsStatement(db) {
               ROW_NUMBER() OVER (
                 PARTITION BY groupKey
                 ORDER BY
-                  COALESCE((SELECT width FROM video_metadata WHERE video_id = candidates.id), 0) *
-                    COALESCE((SELECT height FROM video_metadata WHERE video_id = candidates.id), 0) DESC,
-                  COALESCE((SELECT height FROM video_metadata WHERE video_id = candidates.id), 0) DESC,
+                  COALESCE(width, 0) * COALESCE(height, 0) DESC,
+                  COALESCE(height, 0) DESC,
+                  COALESCE(bitrateBps, 0) DESC,
+                  COALESCE(sizeBytes, 0) DESC,
                   id ASC
               ) AS variantRank
          FROM candidates
