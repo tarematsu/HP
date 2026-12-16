@@ -8,7 +8,7 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
   const host = location.hostname;
   const youtube = /^(www\.)?youtube\.com$/.test(host);
   const tver = host === 'tver.jp' || host.endsWith('.tver.jp');
-  const x = /^(www\\.)?x\\.com$/.test(host);
+  const x = host === 'x.com' || host === 'www.x.com';
   if (!youtube && !tver && !x) return false;
 
   const id = '__homePanelNativeMediaViewport';
