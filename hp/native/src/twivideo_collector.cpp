@@ -1,9 +1,11 @@
 #include "twivideo_collector.h"
 #include "shared_webview_environment.h"
 #include "twivideo_diagnostics.h"
+#include "winhttp_helpers.h"
 #include <algorithm>
 #include <cwctype>
 #include <set>
+#include <thread>
 
 namespace hp {
 namespace {
@@ -41,6 +43,97 @@ bool IsAdvertisingResourceUrl(std::wstring_view url) {
       L"/advertising/", L"/banner_ad/", L"&ad_slot=", L"?ad_slot="};
   for (const auto path : kAdPaths) {
     if (value.find(path) != std::wstring::npos) return true;
+  }
+  return false;
+}
+
+bool IsAllowedTwivideoRedirectHost(std::wstring host) {
+  std::transform(host.begin(), host.end(), host.begin(),
+      [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+  return host == L"twivideo.net" || host == L"www.twivideo.net" ||
+         host == L"video.twimg.com";
+}
+
+bool CrackHttpsUrl(const std::wstring& url, URL_COMPONENTS* parts,
+                   std::wstring* host) {
+  if (!parts || !host) return false;
+  *parts = URL_COMPONENTS{sizeof(URL_COMPONENTS)};
+  wchar_t hostBuffer[256]{};
+  wchar_t pathBuffer[2048]{};
+  wchar_t extraBuffer[2048]{};
+  parts->lpszHostName = hostBuffer;
+  parts->dwHostNameLength = _countof(hostBuffer);
+  parts->lpszUrlPath = pathBuffer;
+  parts->dwUrlPathLength = _countof(pathBuffer);
+  parts->lpszExtraInfo = extraBuffer;
+  parts->dwExtraInfoLength = _countof(extraBuffer);
+  if (!WinHttpCrackUrl(url.c_str(), 0, 0, parts) ||
+      parts->nScheme != INTERNET_SCHEME_HTTPS ||
+      !parts->dwHostNameLength || !IsAllowedTwivideoRedirectHost(
+          std::wstring(hostBuffer, parts->dwHostNameLength))) return false;
+  *host = std::wstring(hostBuffer, parts->dwHostNameLength);
+  return true;
+}
+
+bool ResolveTwivideoApiRedirect(const std::wstring& apiUrl,
+                                std::wstring* finalUrl) {
+  if (!finalUrl || !(apiUrl.starts_with(L"https://twivideo.net/api/video.php?id=") ||
+      apiUrl.starts_with(L"https://www.twivideo.net/api/video.php?id="))) return false;
+  for (const DWORD accessType : kWinHttpAccessTypes) {
+    WinHttpHandle session(WinHttpOpen(kMobileUserAgent, accessType,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session) continue;
+    WinHttpSetTimeouts(session, 5000, 5000, 5000, 5000);
+    std::wstring currentUrl = apiUrl;
+    bool retryWithDirectConnection = false;
+    for (int redirect = 0; redirect <= 8; ++redirect) {
+      URL_COMPONENTS parts{};
+      std::wstring host;
+      if (!CrackHttpsUrl(currentUrl, &parts, &host)) return false;
+      const std::wstring path = WinHttpRequestPathFromUrl(parts);
+      WinHttpHandle connection(WinHttpConnect(session, host.c_str(), parts.nPort, 0));
+      if (!connection) { retryWithDirectConnection = true; break; }
+      WinHttpHandle request(WinHttpOpenRequest(connection, L"GET", path.c_str(),
+          nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+          WINHTTP_FLAG_SECURE));
+      if (!request) { retryWithDirectConnection = true; break; }
+      WinHttpSetTimeouts(request, 5000, 5000, 5000, 5000);
+      DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+      if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY,
+                            &redirectPolicy, sizeof(redirectPolicy))) return false;
+      constexpr wchar_t headers[] = L"Accept: */*\r\nRange: bytes=0-0\r\n";
+      if (!WinHttpSendRequest(request, headers,
+              static_cast<DWORD>(std::size(headers) - 1),
+              WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+          !WinHttpReceiveResponse(request, nullptr)) {
+        retryWithDirectConnection = true;
+        break;
+      }
+      DWORD status = 0, statusSize = sizeof(status);
+      if (!WinHttpQueryHeaders(request,
+              WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+              WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+              WINHTTP_NO_HEADER_INDEX)) return false;
+      if (status == 200 || status == 206) {
+        if (host != L"video.twimg.com") return false;
+        *finalUrl = currentUrl;
+        return true;
+      }
+      if (status != 301 && status != 302 && status != 303 &&
+          status != 307 && status != 308) return false;
+      const std::wstring location = QueryHeaderValue(request, WINHTTP_QUERY_LOCATION);
+      if (location.empty() || redirect == 8) return false;
+      std::wstring nextUrl(4096, L'\0');
+      DWORD nextLength = static_cast<DWORD>(nextUrl.size());
+      if (!WinHttpCombineUrl(currentUrl.c_str(), location.c_str(),
+                             nextUrl.data(), &nextLength, 0)) return false;
+      nextUrl.resize(wcsnlen(nextUrl.c_str(), nextUrl.size()));
+      URL_COMPONENTS nextParts{};
+      std::wstring nextHost;
+      if (!CrackHttpsUrl(nextUrl, &nextParts, &nextHost)) return false;
+      currentUrl = std::move(nextUrl);
+    }
+    if (!retryWithDirectConnection) break;
   }
   return false;
 }
