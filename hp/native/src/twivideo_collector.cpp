@@ -218,7 +218,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
       document.documentElement?.innerHTML || '',
       ...Array.from(document.querySelectorAll('a[href]'), link => link.href),
       ...Array.from(performance.getEntriesByType('resource'), entry => entry.name)
-    ].join('\\n');
+    ].join('\n');
     const patterns = [
       /(?:https?:\/\/twivideo\.net)?\/api\/video\.php\?[^"'<>]*?\bid=([A-Za-z0-9_-]+)/gi,
       /data-(?:id|video-id)=["']([A-Za-z0-9_-]{4,})["']/gi
