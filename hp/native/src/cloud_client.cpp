@@ -1,5 +1,6 @@
 #include "cloud_client.h"
 #include "winhttp_helpers.h"
+#include "twivideo_diagnostics.h"
 #include <charconv>
 #include <limits>
 #include <winrt/Windows.Data.Json.h>
@@ -442,7 +443,12 @@ TelemetryReceipt CloudClient::SendTelemetry(const std::string& jsonBody) {
 }
 
 bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
-  if (deviceToken_.empty() || urls.empty() || urls.size() > 80) return false;
+  const fs::path diagnosticPath = dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log";
+  if (deviceToken_.empty() || urls.empty() || urls.size() > 80) {
+    AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue rejected payload: missing device token or invalid URL count");
+    return false;
+  }
+  AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue requested URLs=" + std::to_wstring(urls.size()));
   try {
     std::string body = "{\"sourceUrl\":\"https://twivideo.net/?trending\",\"urls\":[";
     bool first = true;
@@ -455,17 +461,23 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
     body += "]}";
     const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
     if (first || fs::exists(pendingPath)) {
+      AppendTwivideoDiagnostic(diagnosticPath, first
+          ? L"cloud queue had no valid URLs after validation"
+          : L"cloud queue already contains an earlier pending payload; new batch not overwritten");
       log_.Warn(L"Twivideo import is already pending; retaining the earlier payload");
       return false;
     }
     if (!AtomicWriteText(pendingPath, body)) {
+      AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue failed to write pending payload");
       log_.Warn(L"Twivideo import could not be queued locally");
       return false;
     }
+    AppendTwivideoDiagnostic(diagnosticPath, L"cloud import payload saved to twivideo-import-pending.json");
     log_.Info(L"Twivideo import queued urls=" + std::to_wstring(urls.size()));
     RefreshNow();
     return true;
   } catch (const std::exception& error) {
+    AppendTwivideoDiagnostic(diagnosticPath, L"cloud queue exception: " + Utf8ToWide(error.what()));
     log_.Warn(L"Twivideo import queue failed: " + Utf8ToWide(error.what()));
     return false;
   }
@@ -475,22 +487,29 @@ void CloudClient::UploadPendingTwivideoImport() {
   const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
   const auto body = ReadTextFile(pendingPath);
   if (!body || body->empty() || deviceToken_.empty()) return;
+  const fs::path diagnosticPath = dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log";
+  AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload attempt started");
   try {
     const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
     const auto response = Request(L"POST", path, deviceToken_, {}, *body);
     if (response.status == 200 || response.status == 202) {
       if (DeleteFileW(pendingPath.c_str())) {
+        AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload acknowledged HTTP " + std::to_wstring(response.status) + L"; pending payload removed");
         log_.Info(L"Twivideo import uploaded to cloud");
       } else if (GetLastError() == ERROR_FILE_NOT_FOUND) {
+        AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload acknowledged; pending file already absent");
         log_.Info(L"Twivideo import upload acknowledged; pending file already absent");
       } else {
+        AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload acknowledged but pending payload could not be removed");
         log_.Warn(L"Twivideo import acknowledged but pending file could not be removed");
       }
       return;
     }
+    AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload returned HTTP " + std::to_wstring(response.status) + L"; pending payload retained");
     log_.Warn(L"Twivideo import returned HTTP " + std::to_wstring(response.status) +
               L"; pending payload retained");
   } catch (const std::exception& error) {
+    AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload exception; pending payload retained: " + Utf8ToWide(error.what()));
     log_.Warn(L"Twivideo import upload failed; pending payload retained: " +
               Utf8ToWide(error.what()));
   }
