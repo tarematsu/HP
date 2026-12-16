@@ -148,5 +148,5 @@ test('resolution profiles filter by short edge without additional D1 writes', as
   assert.deepEqual(horizontal720.items.map((item) => item.id), [3]);
   assert.deepEqual(horizontal1080.items.map((item) => item.id), [4]);
   assert.equal(db.sql.length, 1);
-  assert.ok(db.sql.every((sql) => sql.startsWith('SELECT')));
+  assert.ok(db.sql.every((sql) => sql.startsWith('WITH')));
 });
