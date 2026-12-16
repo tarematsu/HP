@@ -80,7 +80,8 @@ void TwivideoCollector::Begin(int64_t nowMs) {
   log_.Info(L"Twivideo collection started on native mobile WebView2");
   RecordTwivideo(userDataFolder_, L"collection started; opening mobile WebView2 profile");
   SharedWebViewEnvironment::Instance().Acquire(
-      userDataFolder_,
+      userDataFolder_, false, true,
+      L"--dns-over-https-mode=secure --dns-over-https-templates=https://dns.adguard-dns.com/dns-query",
       [this, alive, generation](HRESULT result,
                                 ICoreWebView2Environment* environment) {
         if (!Alive(alive) || !started_ || generation != generation_) return;
