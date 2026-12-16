@@ -351,11 +351,6 @@ export default {
       return handleVideoMetadataTasks(request, env);
     }
 
-    if (method === 'GET' && pathname === '/api/admin/video-metadata/tasks') {
-      if (!authorized(request, env)) return unauthorized();
-      return handleVideoMetadataTasks(request, env);
-    }
-
     if (method === 'POST' && pathname === '/api/admin/video-metadata') {
       if (!authorized(request, env)) return unauthorized();
       const response = await handleVideoMetadataImport(request, env);
