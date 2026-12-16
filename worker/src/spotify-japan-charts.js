@@ -1,4 +1,4 @@
-import { SPOTIFY_CHART_SOURCES, spotifyChartModelKey } from '../../packages/sh-shared/spotify-charts.mjs';
+import { SPOTIFY_CHART_SOURCES, SPOTIFY_EDITORIAL_PLAYLISTS, SPOTIFY_JP_CHARTS, spotifyChartModelKey } from '../../packages/sh-shared/spotify-charts.mjs';
 import { refreshSpotifyChartsAccessToken, updateSpotifyRefreshWorkerSecret } from './spotify-artist-chart-collector.js';
 import { normalizeJapanChart } from './spotify-japan-chart-data.js';
 import { parseSpotifyPlaylistPositions } from './spotify-playlist-collector.js';
@@ -7,7 +7,7 @@ import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response
 export const SPOTIFY_CHART_WORK = 'spotify-japan-chart-work';
 // Acknowledge jobs already queued before Viral charts were removed. Their retry
 // chains must stop without making Spotify, R2 or Queue requests.
-const RETIRED_CHART_IDS = new Set(['viral-jp-daily', 'viral-jp-weekly']);
+const DISABLED_CHART_IDS = new Set([...SPOTIFY_JP_CHARTS.map(spec => spec.id), 'viral-jp-daily', 'viral-jp-weekly']);
 const API = 'https://charts-spotify-com-service.spotify.com/auth/v0/charts/';
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=30, s-maxage=300', vary: 'accept-encoding' };
 const AUTH_CACHE_KEY = 'spotify/charts/private/access-session.json';
@@ -149,10 +149,10 @@ async function enqueue(env, body, delaySeconds = 30) {
 // Cron only enqueues bounded jobs. Spotify fetch/normalization/backfill never runs in Pages HTTP.
 export async function enqueueJapanCharts(env, scheduledTime = Date.now()) {
   const day = new Date(scheduledTime).toISOString().slice(0, 10);
-  for (const spec of SPOTIFY_CHART_SOURCES) await enqueue(env, { chart_id: spec.id, mode: 'latest', day });
+  for (const spec of SPOTIFY_EDITORIAL_PLAYLISTS) await enqueue(env, { chart_id: spec.id, mode: 'latest', day });
 }
 export async function runJapanChartWork(env, body, dependencies = {}) {
-  if (RETIRED_CHART_IDS.has(body?.chart_id)) return;
+  if (DISABLED_CHART_IDS.has(body?.chart_id)) return { skipped: true, reason: 'intentionally-paused' };
   const spec = SPOTIFY_CHART_SOURCES.find(item => item.id === body?.chart_id);
   if (!spec || body.message_version !== 1 || !['latest', 'history', 'publish'].includes(body.mode)) throw new Error('Invalid chart work');
   if (body.mode === 'publish') return publishIndex(env, body, spec, dependencies);
