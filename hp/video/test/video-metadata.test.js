@@ -124,6 +124,6 @@ test('stages metadata before a chunked URL import and applies it after insertion
   assert.match(calls[0].sql, /INSERT INTO video_metadata_pending/);
 
   assert.equal(await applyPendingVideoMetadata(db, [item.url]), 1);
-  assert.equal(calls[1].batchSize, 2);
-  assert.match(calls[2].sql, /INNER JOIN videos AS video ON video.media_url = pending.media_url/);
+  assert.match(calls[1].sql, /INNER JOIN videos AS video ON video.media_url = pending.media_url/);
+  assert.equal(calls[3].batchSize, 2);
 });
