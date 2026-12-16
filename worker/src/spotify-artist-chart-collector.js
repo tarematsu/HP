@@ -294,9 +294,6 @@ export function shouldPersistSpotifyArtistChart(chartDate, latestStoredDate = ''
 // The official Japan chart collector is intentionally paused. Keep the pure
 // parsing/token helpers for a possible explicitly approved restart, but never
 // touch D1, Spotify OAuth, Cloudflare secrets or R2 from scheduled work.
-// The official Japan chart collector is intentionally paused. Keep the pure
-// parsing/token helpers for a possible explicitly approved restart, but never
-// touch D1, Spotify OAuth, Cloudflare secrets or R2 from scheduled work.
 export async function runSpotifyArtistChartScheduled() {
   return { skipped: true, reason: 'intentionally-paused' };
 }
