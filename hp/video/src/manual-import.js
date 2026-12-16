@@ -64,6 +64,14 @@ export async function runManualImport(request, env) {
     };
   }
 
+  const metadata = body.metadata == null ? [] : normalizeVideoMetadataPayload({ items: body.metadata });
+  if (body.metadata != null && (!metadata || metadata.some((item) => !body.urls.includes(item.url)))) {
+    return { status: 400, data: { ok: false, error: 'Invalid native video metadata' } };
+  }
+  if (metadata.length && body.urls.length > MANUAL_IMPORT_SYNC_LIMIT) {
+    return { status: 413, data: { ok: false, error: 'Metadata import batch exceeds synchronous limit' } };
+  }
+
   const sourceUrl = normalizeImportSourceUrl(body.sourceUrl);
   if (!sourceUrl) {
     return {
@@ -111,6 +119,7 @@ export async function runManualImport(request, env) {
       deferFeedMaintenance: true,
       details: { clicks: 0, elapsedMs: 0 }
     });
+    if (metadata.length) await persistVideoMetadata(env.DB, metadata);
     if (mergeItems.length && Number(result.changed || 0) > 0) {
       result.combinedFeedCount = await finalizeCompactedFeed(env, undefined, { mergeItems });
     } else {
