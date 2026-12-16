@@ -813,7 +813,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     for (const auto& item : array) {
       if (item.ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
       const std::wstring url = item.GetString().c_str();
-      if (collectedUrls_.size() < 80 &&
+      if (collectedUrls_.size() < 240 &&
           (url.starts_with(L"https://video.twimg.com/") || url.starts_with(L"https://pbs.twimg.com/"))) collectedUrls_.insert(url);
     }
     if (object.HasKey(L"apiUrls") && object.GetNamedValue(L"apiUrls").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
@@ -821,7 +821,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       for (uint32_t i = 0; i < apiUrls.Size(); ++i) {
         if (apiUrls.GetAt(i).ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
         const std::wstring apiUrl = apiUrls.GetAt(i).GetString().c_str();
-        if (collectedApiUrls_.size() < 80 &&
+        if (collectedApiUrls_.size() < 240 &&
             (apiUrl.starts_with(L"https://twivideo.net/api/video.php?id=") ||
              apiUrl.starts_with(L"https://www.twivideo.net/api/video.php?id="))) collectedApiUrls_.insert(apiUrl);
       }
@@ -956,7 +956,11 @@ void TwivideoCollector::FinishApiRedirectResolution() {
     attempted = redirectResolution_->attempted;
     failed = redirectResolution_->failed;
   }
-  std::set<std::wstring> finalUrls(resolvedUrls.begin(), resolvedUrls.end());
+  std::set<std::wstring> finalUrls;
+  for (const auto& url : resolvedUrls) {
+    if (finalUrls.size() >= 80) break;
+    finalUrls.insert(url);
+  }
   for (const auto& url : collectedUrls_) {
     if (finalUrls.size() >= 80) break;
     finalUrls.insert(url);
@@ -974,7 +978,12 @@ void TwivideoCollector::FinishApiRedirectResolution() {
 }
 
 void TwivideoCollector::ImportCollectedUrls() {
-  std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
+  std::vector<std::wstring> urls;
+  urls.reserve(std::min<size_t>(80, collectedUrls_.size()));
+  for (const auto& url : collectedUrls_) {
+    if (urls.size() >= 80) break;
+    urls.push_back(url);
+  }
   if (urls.empty()) {
     Fail(UnixMillis(), L"no-video-urls-after-native-redirect-resolution");
     return;
