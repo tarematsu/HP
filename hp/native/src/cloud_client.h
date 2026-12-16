@@ -49,6 +49,7 @@ class CloudClient {
       const std::wstring& path,
       const std::wstring& token);
   void Loop();
+  void UploadPendingTwivideoImport();
   void Synchronize();
   void ApplyPresenceFallback();
   void LoadCacheMetadata();
