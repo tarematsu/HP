@@ -194,6 +194,8 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   bounds_ = bounds;
   controller_->put_Bounds(bounds);
   controller_->put_IsVisible(TRUE);
+  SetFocus(collectionHostWindow_);
+  controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
   if (FAILED(controller_->get_CoreWebView2(&webview_)) || !webview_) {
     Fail(UnixMillis(), L"webview-unavailable");
     return;
@@ -410,6 +412,21 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     return {steps, scrollableCount: getScrollableTargets().length,
       scrollTop: root?.scrollTop || 0, scrollHeight: root?.scrollHeight || 0};
   }
+  let domMutationCount = 0;
+  const mutationObserver = typeof MutationObserver === 'function' && document.documentElement
+    ? new MutationObserver(records => { domMutationCount += records.length; }) : null;
+  if (mutationObserver) mutationObserver.observe(document.documentElement,
+    {childList:true,subtree:true,attributes:true});
+  function getVisibleButtonLabels() {
+    return Array.from(document.querySelectorAll('button,a,[role="button"],input[type="button"],input[type="submit"]'))
+      .filter(element => {
+        const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' &&
+          style.visibility !== 'hidden' && !element.disabled;
+      }).map(element => clean([element.innerText,element.textContent,element.value,
+        element.getAttribute('aria-label'),element.getAttribute('title')].filter(Boolean).join(' ')))
+      .filter(Boolean).slice(0,20);
+  }
   function pageProgressMetrics() {
     const root = document.scrollingElement || document.documentElement;
     return {
@@ -421,7 +438,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   }
   function hasPageProgress(before, after) {
     return after.height > before.height || after.apiLinks > before.apiLinks ||
-      after.cards > before.cards || after.textLength > before.textLength;
+      after.cards > before.cards || after.textLength > before.textLength ||\n      after.mutationCount > before.mutationCount;
   }
   async function waitForPageProgress(before) {
     for (let attempt = 0; attempt < 16; attempt += 1) {
@@ -500,7 +517,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     }
     await sleep(450);
   }
-  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:lastScroll.steps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
+  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:lastScroll.steps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
     statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
