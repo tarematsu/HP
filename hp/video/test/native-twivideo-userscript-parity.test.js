@@ -52,6 +52,7 @@ test('native TwiVideo collector follows API redirects and extracts detail-page v
     document,
     location: { href: 'https://twivideo.net/?trending' },
     window: { scrollTo() {} },
+    getComputedStyle() { return { overflowY: 'auto' }; },
     performance: { getEntriesByType() { return []; } },
     DOMParser: FakeDOMParser,
     URL,
@@ -94,11 +95,12 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'data-playlist',
     'response.url || url',
     'credentials:\'include\'',
-    'isLoadMore'
+    'findLoadMoreControl',
+    'maxLoadMoreClicks'
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
-  assert.match(nativeSource, /index\s*<\s*5/);
+  assert.match(nativeSource, /const maxLoadMoreClicks\s*=\s*30/);
   assert.match(nativeSource, /failedPages/);
   assert.match(nativeSource, /twivideo-collector\.log/);
 });
