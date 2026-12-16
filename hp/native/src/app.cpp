@@ -284,6 +284,9 @@ void App::StartServices() {
   sensors_->Start();
   cloud_->Start();
   cloudStarted_ = true;
+  twivideoCollector_ = std::make_unique<TwivideoCollector>(
+      window_, dataDir_ / L"webview2-twivideo", *cloud_, *logger_);
+  twivideoCollector_->Start(startupAt_);
 
   LoadAirHistory();
   const SensorSnapshot sensors = sensors_->Snapshot();
@@ -375,6 +378,8 @@ void App::StopServices() {
   }
   stationheadLeaderboardCollectorStarted_ = false;
   stationheadLeaderboardCollector_.reset();
+  if (twivideoCollector_) twivideoCollector_->Stop();
+  twivideoCollector_.reset();
   if (cloud_) cloud_->Stop();
   if (sensors_) sensors_->Stop();
   if (telemetryThread_.joinable()) telemetryThread_.join();
@@ -446,6 +451,7 @@ void App::Tick() {
   if (stationheadLeaderboardCollectorStarted_ && stationheadLeaderboardCollector_) {
     stationheadLeaderboardCollector_->Tick(now);
   }
+  if (twivideoCollector_) twivideoCollector_->Tick(now);
 
   // Exactly one Stationhead may own an operational foreground surface at once.
   // Lower window numbers win so simultaneous auth/audio-recovery requests do not
@@ -555,6 +561,11 @@ void App::Tick() {
         nextTickMs,
         NextDelayFromDeadline(
             now, stationheadLeaderboardCollector_->NextWakeAt(), kMaxAppTimerMs));
+  }
+  if (twivideoCollector_) {
+    nextTickMs = std::min(
+        nextTickMs,
+        NextDelayFromDeadline(now, twivideoCollector_->NextWakeAt(), kMaxAppTimerMs));
   }
   if (toastUntil_ > 0) {
     nextTickMs = std::min(

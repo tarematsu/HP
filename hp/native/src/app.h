@@ -6,6 +6,7 @@
 #include "render_state.h"
 #include "sensors.h"
 #include "stationhead_leaderboard_collector.h"
+#include "twivideo_collector.h"
 #include "update_client.h"
 
 namespace hp {
@@ -82,6 +83,7 @@ class App {
   AppStationheadHandle stationhead_;
   std::array<AppStationheadHandle, kStationheadPeerCount> stationheadPeers_;
   std::unique_ptr<StationheadLeaderboardCollector> stationheadLeaderboardCollector_;
+  std::unique_ptr<TwivideoCollector> twivideoCollector_;
   std::vector<AirHistorySample> airHistory_;
   std::wstring toastText_;
   std::atomic<bool> telemetryBusy_{false};

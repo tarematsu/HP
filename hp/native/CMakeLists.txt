@@ -160,6 +160,7 @@ set(HOMEPANEL_STATIONHEAD_SOURCES
   src/media_pipeline_health.h
   src/media_recovery_coordinator.h
   src/stationhead_leaderboard_collector.cpp
+  src/twivideo_collector.cpp
   src/sh_layout.cpp
   src/sh_polling_policy.h
   src/sh_audio_loss_policy.h

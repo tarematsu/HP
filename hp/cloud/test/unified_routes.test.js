@@ -7,6 +7,7 @@ describe('unified Worker route boundaries', () => {
     ['/v1', 'homepanel'],
     ['/v1/health', 'homepanel'],
     ['/v1/device/exchange', 'homepanel'],
+    ['/v1/native/twivideo-import', 'homepanel'],
     ['/v1/update/file/app.exe', 'homepanel'],
     ['/api/videos', 'video'],
     ['/api/admin/import', 'video'],

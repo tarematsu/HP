@@ -17,6 +17,27 @@ beforeEach(async () => {
 });
 
 describe("HomePanel Worker", () => {
+  it("requires device authentication and validates native Twivideo import payloads", async () => {
+    // The CI token map binds test-device to this configured device ID.
+    const endpoint = "https://example.test/v1/native/twivideo-import?deviceId=homepanel-device";
+    const unauthorized = await SELF.fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceUrl: "https://twivideo.net/?trending", urls: [] }),
+    });
+    expect(unauthorized.status).toBe(401);
+
+    const invalidSource = await SELF.fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-device",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ sourceUrl: "https://example.com/", urls: [] }),
+    });
+    expect(invalidSource.status).toBe(400);
+  });
+
   it("requires bearer auth and returns ETag/304 for dashboard JSON", async () => {
     await updateState(env, { source: "news", observedAt: Date.now(), payload: { headlines: [] } });
     expect((await SELF.fetch("https://example.test/v1/dashboard.json")).status).toBe(401);
