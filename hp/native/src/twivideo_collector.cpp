@@ -690,7 +690,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     const root = document.scrollingElement || document.documentElement;
     return {
       height: Math.max(root?.scrollHeight || 0, document.body?.scrollHeight || 0),
-      apiLinks: getTwiVideoApiLinks(kApiUrlsPerPage).length,
+      apiLinks: getTwiVideoApiLinks(50).length,
       cards: document.querySelectorAll('a[href*="/api/video.php?id="]').length,
       textLength: document.body?.innerText?.length || 0,
       mutationCount: domMutationCount
@@ -964,7 +964,7 @@ void TwivideoCollector::FinishApiRedirectResolution() {
     finalUrls.insert(url);
   }
   for (const auto& url : collectedUrls_) {
-    if (finalUrls.size() >= 80) break;
+    if (finalUrls.size() >= kMaxImportedVideoUrls) break;
     finalUrls.insert(url);
   }
   collectedUrls_ = std::move(finalUrls);
