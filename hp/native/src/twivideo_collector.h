@@ -2,6 +2,7 @@
 #include "cloud_client.h"
 #include <set>
 #include <mutex>
+#include <functional>
 
 namespace hp {
 
@@ -10,20 +11,23 @@ struct TwivideoRedirectResolutionState {
   std::atomic<bool> done{false};
   std::atomic<bool> cancelled{false};
   std::vector<std::wstring> urls;
-  size_t attempted = 0;
-  size_t failed = 0;
+  std::atomic<size_t> attempted{0};
+  std::atomic<size_t> resolved{0};
+  std::atomic<size_t> failed{0};
+  size_t total = 0;
 };
 
 class TwivideoCollector {
  public:
+  using StatusCallback = std::function<void(const std::wstring&, bool)>;
   TwivideoCollector(HWND window, fs::path userDataFolder, CloudClient& cloud,
-                    Logger& log);
+                    Logger& log, StatusCallback statusCallback = {});
   ~TwivideoCollector();
   void Start(int64_t nowMs);
   void Stop();
   void Tick(int64_t nowMs);
   void SetBounds(const RECT& bounds);
-  int64_t NextWakeAt() const noexcept { return timeoutAt_; }
+  int64_t NextWakeAt() const noexcept;\n  const std::wstring& StatusText() const noexcept { return statusText_; }\n  bool StatusVisible() const noexcept { return !statusText_.empty(); }
 
  private:
   void Begin(int64_t nowMs);
@@ -35,13 +39,13 @@ class TwivideoCollector {
   void FinishApiRedirectResolution();
   void ImportCollectedUrls();
   void Fail(int64_t nowMs, std::wstring_view reason);
-  void CloseController() noexcept;
+  void CloseController() noexcept;\n  void SetStatus(std::wstring text, bool completed = false);
 
   HWND window_{};
   HWND collectionHostWindow_{};
   fs::path userDataFolder_;
   CloudClient& cloud_;
-  Logger& log_;
+  Logger& log_;\n  StatusCallback statusCallback_;\n  std::wstring statusText_;
   ComPtr<ICoreWebView2Environment> environment_;
   ComPtr<ICoreWebView2Controller> controller_;
   ComPtr<ICoreWebView2> webview_;
@@ -61,7 +65,7 @@ class TwivideoCollector {
   std::shared_ptr<TwivideoRedirectResolutionState> redirectResolution_;
   RECT bounds_{0, 0, 1, 1};
   uint64_t generation_ = 0;
-  int64_t timeoutAt_ = 0;
+  int64_t timeoutAt_ = 0;\n  int64_t hideStatusAt_ = 0;
 };
 
 }  // namespace hp
