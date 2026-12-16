@@ -191,6 +191,8 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url) {
       path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
       WINHTTP_FLAG_SECURE) : nullptr;
   std::optional<uint64_t> length;
+  DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+  if (request) WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
   if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
       WinHttpReceiveResponse(request, nullptr)) {
@@ -388,6 +390,7 @@ void CloudClient::SaveCacheMetadata() {
 void CloudClient::Loop() {
   while (!stopping_) {
     UploadPendingTwivideoImport();
+    ProcessTwivideoMetadataTasks();
     try { Synchronize(); }
     catch (const std::exception& error) {
       ApplyPresenceFallback();
@@ -634,6 +637,77 @@ void CloudClient::UploadPendingTwivideoImport() {
     AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload exception; pending payload retained: " + Utf8ToWide(error.what()));
     log_.Warn(L"Twivideo import upload failed; pending payload retained: " +
               Utf8ToWide(error.what()));
+  }
+}
+
+void CloudClient::ProcessTwivideoMetadataTasks() {
+  if (deviceToken_.empty()) return;
+  try {
+    const std::wstring taskPath =
+        L"/v1/native/twivideo-metadata-tasks?deviceId=" + config_.deviceId;
+    const auto response = Request(L"GET", taskPath, deviceToken_);
+    if (response.status != 200) return;
+
+    const JsonObject root = JsonObject::Parse(TelemetryUtf8BytesToWide(response.body));
+    if (!root.HasKey(L"items") ||
+        root.GetNamedValue(L"items").ValueType() != JsonValueType::Array) return;
+    const JsonArray tasks = root.GetNamedArray(L"items");
+    JsonArray metadata;
+    const std::wregex resolutionPattern(L"/([0-9]{3,5})x([0-9]{3,5})/");
+    const std::wregex mediaIdPattern(L"/(ext_tw_video|amplify_video|tweet_video)/([0-9]+)/");
+
+    for (uint32_t index = 0; index < tasks.Size() && index < 6; ++index) {
+      if (tasks.GetAt(index).ValueType() != JsonValueType::Object) continue;
+      const JsonObject task = tasks.GetObjectAt(index);
+      if (!task.HasKey(L"url") ||
+          task.GetNamedValue(L"url").ValueType() != JsonValueType::String) continue;
+      const std::wstring url = task.GetNamedString(L"url").c_str();
+      if (url.empty() || url.size() > 4096) continue;
+
+      JsonObject item;
+      item.SetNamedValue(L"url", JsonValue::CreateStringValue(url));
+      const auto size = ProbeTwivideoContentLength(url);
+      if (size) item.SetNamedValue(L"sizeBytes",
+          JsonValue::CreateNumberValue(static_cast<double>(*size)));
+
+      std::wsmatch resolution;
+      if (std::regex_search(url, resolution, resolutionPattern)) {
+        try {
+          const auto width = std::stoul(resolution[1].str());
+          const auto height = std::stoul(resolution[2].str());
+          if (width > 0 && width <= 16384 && height > 0 && height <= 16384) {
+            item.SetNamedValue(L"width", JsonValue::CreateNumberValue(static_cast<double>(width)));
+            item.SetNamedValue(L"height", JsonValue::CreateNumberValue(static_cast<double>(height)));
+          }
+        } catch (...) {}
+      }
+
+      std::wsmatch mediaId;
+      if (std::regex_search(url, mediaId, mediaIdPattern)) {
+        const std::wstring groupKey =
+            L"twivideo-" + mediaId[1].str() + L"-" + mediaId[2].str();
+        item.SetNamedValue(L"variantGroupKey", JsonValue::CreateStringValue(groupKey));
+      }
+      item.SetNamedValue(L"analysisState", JsonValue::CreateStringValue(L"pending"));
+      metadata.Append(JsonValue::CreateObjectValue(item));
+    }
+
+    if (metadata.Size() == 0) return;
+    JsonObject payload;
+    payload.SetNamedValue(L"items", JsonValue::CreateArrayValue(metadata));
+    const std::wstring uploadPath =
+        L"/v1/native/twivideo-metadata?deviceId=" + config_.deviceId;
+    const auto uploaded = Request(L"POST", uploadPath, deviceToken_, {},
+        WideToUtf8(payload.Stringify()));
+    if (uploaded.status == 200) {
+      AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
+          L"native metadata task batch uploaded successfully");
+    } else {
+      log_.Warn(L"TwiVideo metadata task upload returned HTTP " +
+                std::to_wstring(uploaded.status));
+    }
+  } catch (const std::exception& error) {
+    log_.Warn(L"TwiVideo metadata task processing failed: " + Utf8ToWide(error.what()));
   }
 }
 
