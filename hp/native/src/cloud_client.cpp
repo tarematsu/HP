@@ -185,7 +185,7 @@ std::optional<uint64_t> ProbeTwivideoContentLength(const std::wstring& url) {
       WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
       WINHTTP_NO_PROXY_BYPASS, 0);
   if (!session) return std::nullopt;
-  WinHttpSetTimeouts(session, 1500, 1500, 2000, 2000);
+  WinHttpSetTimeouts(session, 1000, 1000, 1500, 1500);
   HINTERNET connection = WinHttpConnect(session, host.c_str(), parts.nPort, 0);
   HINTERNET request = connection ? WinHttpOpenRequest(connection, L"HEAD",
       path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -590,7 +590,7 @@ void CloudClient::UploadPendingTwivideoImport() {
     const std::regex mediaUrlPattern(R"("url":"(https://video\.twimg\.com/[^"]+)")");
     std::vector<std::string> mediaUrls;
     for (std::sregex_iterator it(enrichedBody.begin(), enrichedBody.end(), mediaUrlPattern), end;
-         it != end && mediaUrls.size() < 12; ++it) mediaUrls.push_back((*it)[1].str());
+         it != end && mediaUrls.size() < 6; ++it) mediaUrls.push_back((*it)[1].str());
     for (const auto& encodedUrl : mediaUrls) {
       const auto size = ProbeTwivideoContentLength(Utf8ToWide(encodedUrl));
       if (!size) continue;
