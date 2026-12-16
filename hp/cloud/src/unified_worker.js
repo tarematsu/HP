@@ -260,11 +260,28 @@ export default {
       }
       let body;
       try {
-        const payload = await request.text();
-        if (new TextEncoder().encode(payload).byteLength > 512 * 1024) {
-          return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+        const reader = request.body?.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        if (reader) {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            totalBytes += value.byteLength;
+            if (totalBytes > 512 * 1024) {
+              await reader.cancel();
+              return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+            }
+            chunks.push(value);
+          }
         }
-        body = JSON.parse(payload);
+        const bytes = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        body = JSON.parse(new TextDecoder().decode(bytes));
       } catch {
         return Response.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
       }
