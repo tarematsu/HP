@@ -211,7 +211,7 @@ function trimPlaybackCache(cache) {
 
 async function cachedPlaybackPage(env, options) {
   const cache = playbackCacheFor(env.DB);
-  const key = `${options.orientation}:${options.seed}:${options.cursor}:${options.limit}`;
+  const key = `${options.orientation}:${options.classification || 'all'}:${options.seed}:${options.cursor}:${options.limit}`;
   const now = Date.now();
   const existing = cache.get(key);
   if (existing?.page && existing.expiresAt > now) return existing.page;
@@ -238,11 +238,13 @@ async function playbackResponse(url, env) {
   const cursor = url.searchParams.get('cursor') || 'start';
   const seed = intParam(url.searchParams.get('seed'), 1, 1, 2_147_483_646);
   const orientation = normalizeVideoOrientationFilter(url.searchParams.get('orientation'));
-  const page = await cachedPlaybackPage(env, { limit, cursor, seed, orientation });
+  const classification = url.searchParams.get('classification') === 'anime' ? 'anime' : 'all';
+  const page = await cachedPlaybackPage(env, { limit, cursor, seed, orientation, classification });
   return json({
     ok: true,
     seed,
     orientation,
+    classification,
     scope: 'all',
     items: page.items,
     nextCursor: page.nextCursor
