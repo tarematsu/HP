@@ -18,7 +18,7 @@ beforeEach(async () => {
 
 describe("HomePanel Worker", () => {
   it("requires device authentication and validates native Twivideo import payloads", async () => {
-    const endpoint = "https://example.test/v1/native/twivideo-import?deviceId=test-device";
+    const endpoint = "https://example.test/v1/native/twivideo-import?deviceId=homepanel-device";
     const unauthorized = await SELF.fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
