@@ -35,7 +35,6 @@ describe("TwiVideo API redirect resolver", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(result).toEqual([]);
   });
-});
 
   it("retains the native API URL to final media URL mapping for metadata handoff", async () => {
     const apiUrl = "https://twivideo.net/api/video.php?id=4460434";
@@ -46,3 +45,4 @@ describe("TwiVideo API redirect resolver", () => {
     } as unknown as Response));
     expect(entries).toEqual([{ apiUrl, mediaUrl: finalUrl }]);
   });
+});
