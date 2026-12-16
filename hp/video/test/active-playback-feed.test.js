@@ -69,6 +69,7 @@ test('all-active weighted paging exhausts more than 2000 stored videos with one 
   assert.ok(db.sql.every((sql) => sql.includes('metadata.variant_group_key')));
   assert.ok(db.sql.every((sql) => sql.includes('FIRST_VALUE(metadata.duration_ms)')));
   assert.ok(db.sql.every((sql) => sql.includes('ABS(durationMs - referenceDuration)')));
+  assert.ok(db.sql.every((sql) => sql.includes('playbackGroupKey')));
   assert.ok(db.sql.every((sql) => sql.includes('COALESCE(sizeBytes, 0) DESC')));
   assert.ok(db.sql.every((sql) => !sql.includes('ranking_entries')));
   assert.ok(db.sql.every((sql) => !sql.includes('LIMIT')));
