@@ -24,8 +24,7 @@ function resolveCollectionSeenKeys(env, options) {
 export async function persistMergedFeed(env, options) {
   throwIfCollectionAborted(options.signal);
   const run = options.run || await beginCollectionRun(env, options);
-  const normalized = normalizeCollectionCandidates(options.urls, resolveMediaHost(env));
-  const candidates = normalized.items;
+  const candidates = normalizeCollectionCandidates(options.urls, resolveMediaHost(env));
   const seenKeys = resolveCollectionSeenKeys(env, options);
   const { knownItems, uncheckedItems } = splitKnownCollectionItems(candidates, seenKeys);
   const filtered = await filterExcludedItems(env.DB, uncheckedItems);
@@ -36,14 +35,13 @@ export async function persistMergedFeed(env, options) {
   ]);
   const eligibleItems = candidates.filter((item) => eligibleKeys.has(item.key));
 
-  if ((candidates.length || normalized.lowResolutionCount) && !eligibleItems.length) {
+  if (candidates.length && !eligibleItems.length) {
     return finishExcludedOnlyRun(
       env,
       run,
       options,
       filtered.blockedCount,
-      filtered.deathCount,
-      normalized.lowResolutionCount
+      filtered.deathCount
     );
   }
 
@@ -56,7 +54,6 @@ export async function persistMergedFeed(env, options) {
     ...result,
     blockedSkipped: filtered.blockedCount,
     deathSkipped: filtered.deathCount,
-    lowResolutionSkipped: normalized.lowResolutionCount,
     reusedCollectionItems: knownItems.length
   };
 }

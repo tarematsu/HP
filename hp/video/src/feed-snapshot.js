@@ -102,7 +102,7 @@ export async function readFeedSnapshotPage(db, options) {
   const orientation = String(options.orientation || 'both');
   const candidates = orientation === 'both'
     ? snapshot.items
-    : snapshot.items.filter((item) => matchesVideoOrientationFilter(item.mediaUrl, orientation));
+    : snapshot.items.filter((item) => matchesVideoOrientationFilter(item.mediaUrl, orientation, item.classification));
   const snapshotTime = Date.parse(snapshot.generatedAt);
   const page = buildWeightedPlaybackPage(candidates, {
     ...options,
