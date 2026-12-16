@@ -69,13 +69,15 @@ async function writeSharedFallbackSnapshot(snapshot) {
 
 export function activePlaybackRowsStatement(db) {
   return db.prepare(
-    `WITH ranked AS (
+    `WITH candidates AS (
        SELECT video.id AS id,
               video.media_url AS mediaUrl,
               video.first_seen_at AS firstSeenAt,
               metadata.classification AS classification,
               video.status AS status,
-              ROW_NUMBER() OVER (
+              COALESCE(metadata.variant_group_key, 'video:' || video.id) AS groupKey,
+              metadata.duration_ms AS durationMs,
+              FIRST_VALUE(metadata.duration_ms) OVER (
                 PARTITION BY COALESCE(metadata.variant_group_key, 'video:' || video.id)
                 ORDER BY
                   COALESCE(metadata.width, 0) * COALESCE(metadata.height, 0) DESC,
@@ -83,10 +85,25 @@ export function activePlaybackRowsStatement(db) {
                   COALESCE(metadata.bitrate_bps, 0) DESC,
                   COALESCE(metadata.size_bytes, 0) DESC,
                   video.id ASC
-              ) AS variantRank
+              ) AS referenceDuration
          FROM videos AS video
          LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
         WHERE video.status <> 'dead'
+     ),
+     ranked AS (
+       SELECT id, mediaUrl, firstSeenAt, classification, status,
+              ROW_NUMBER() OVER (
+                PARTITION BY groupKey
+                ORDER BY
+                  COALESCE((SELECT width FROM video_metadata WHERE video_id = candidates.id), 0) *
+                    COALESCE((SELECT height FROM video_metadata WHERE video_id = candidates.id), 0) DESC,
+                  COALESCE((SELECT height FROM video_metadata WHERE video_id = candidates.id), 0) DESC,
+                  id ASC
+              ) AS variantRank
+         FROM candidates
+        WHERE referenceDuration IS NULL
+           OR durationMs IS NULL
+           OR ABS(durationMs - referenceDuration) <= MAX(1000, referenceDuration * 0.02)
      )
      SELECT id, mediaUrl, firstSeenAt, classification
        FROM ranked
