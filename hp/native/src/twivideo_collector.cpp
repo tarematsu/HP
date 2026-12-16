@@ -265,7 +265,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   }
   function extractUrlsFromText(value, baseUrl) {
     const source = decodeEscapedText(value), urls = [];
-    const patterns = [/https?:\/\/[^"'\\s<>]+/g, /https?:\\\/\\\/[^"'\\s<>]+/g, /\/\/video\.twimg\.com\/[^"'\\s<>]+/g];
+    const patterns = [/https?:\/\/[^"'\\\s<>]+/g, /https?:\\\/\\\/[^"'\\\s<>]+/g, /\/\/video\.twimg\.com\/[^"'\\\s<>]+/g];
     for (const pattern of patterns) for (const match of source.matchAll(pattern)) {
       const raw = match[0].startsWith('//') ? 'https:' + match[0] : match[0];
       const url = stripNoise(raw, baseUrl); if (looksLikeVideoUrl(url)) urls.push(url);
