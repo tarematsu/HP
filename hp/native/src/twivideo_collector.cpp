@@ -139,43 +139,17 @@ bool ResolveTwivideoApiRedirect(const std::wstring& apiUrl,
   return false;
 }
 
-bool BringCollectionWindowToFront(HWND window) {
-  if (!window || !IsWindow(window)) return false;
-  if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
-  else ShowWindow(window, SW_SHOW);
-  SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
-               SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
-  BringWindowToTop(window);
-  SetForegroundWindow(window);
-  SetActiveWindow(window);
-  SetFocus(window);
-  return GetForegroundWindow() == window;
-}
-
 HWND CreateCollectionHostWindow(HWND parent, const RECT& bounds) {
   if (!parent || !IsWindow(parent)) return nullptr;
   const int width = std::max<LONG>(1, bounds.right - bounds.left);
   const int height = std::max<LONG>(1, bounds.bottom - bounds.top);
   return CreateWindowExW(
       0, L"STATIC", L"",
-      WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | SS_BLACKRECT,
+      WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | SS_BLACKRECT,
       bounds.left, bounds.top, width, height, parent, nullptr,
       GetModuleHandleW(nullptr), nullptr);
 }
 
-void PlaceCollectionHostWindow(HWND host, const RECT& bounds) {
-  if (!host || !IsWindow(host)) return;
-  SetWindowPos(host, HWND_TOP, bounds.left, bounds.top,
-      std::max<LONG>(1, bounds.right - bounds.left),
-      std::max<LONG>(1, bounds.bottom - bounds.top),
-      SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
-}
-
-void RestoreCollectionWindowZOrder(HWND window) {
-  if (!window || !IsWindow(window)) return;
-  SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0,
-               SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
-}
 
 
 }  // namespace
@@ -187,15 +161,22 @@ void RecordTwivideo(const fs::path& folder, std::wstring_view message) noexcept 
 }  // namespace
 
 TwivideoCollector::TwivideoCollector(HWND window, fs::path userDataFolder,
-                                     CloudClient& cloud, Logger& log)
+                                     CloudClient& cloud, Logger& log,
+                                     StatusCallback statusCallback)
     : window_(window), userDataFolder_(std::move(userDataFolder)),
-      cloud_(cloud), log_(log) {
-  RECT bounds{};
-  if (window_ && IsWindow(window_) && GetClientRect(window_, &bounds) &&
-      bounds.right > bounds.left && bounds.bottom > bounds.top) {
-    bounds_ = bounds;
-    collectionHostWindow_ = CreateCollectionHostWindow(window_, bounds_);
-  }
+      cloud_(cloud), log_(log), statusCallback_(std::move(statusCallback)) {
+  collectionHostWindow_ = CreateCollectionHostWindow(window_, RECT{0, 0, 1, 1});
+}
+
+void TwivideoCollector::SetStatus(std::wstring text, bool completed) {
+  statusText_ = std::move(text);
+  hideStatusAt_ = completed ? UnixMillis() + 10LL * 60LL * 1000LL : 0;
+  if (statusCallback_) statusCallback_(statusText_, !statusText_.empty());
+}
+
+int64_t TwivideoCollector::NextWakeAt() const noexcept {
+  if (hideStatusAt_ > 0 && (timeoutAt_ <= 0 || hideStatusAt_ < timeoutAt_)) return hideStatusAt_;
+  return timeoutAt_;
 }
 
 TwivideoCollector::~TwivideoCollector() { Stop(); }
@@ -211,24 +192,15 @@ void TwivideoCollector::Start(int64_t nowMs) {
   redirectResolution_.reset();
   resolving_ = false;
   if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
-    RECT bounds{};
-    if (window_ && IsWindow(window_) && GetClientRect(window_, &bounds) &&
-        bounds.right > bounds.left && bounds.bottom > bounds.top) {
-      bounds_ = bounds;
-      collectionHostWindow_ = CreateCollectionHostWindow(window_, bounds_);
-    }
+    collectionHostWindow_ = CreateCollectionHostWindow(window_, RECT{0, 0, 1, 1});
   }
   if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
     Fail(nowMs, L"collection-host-window-create-failed");
     return;
   }
-  PlaceCollectionHostWindow(collectionHostWindow_, bounds_);
-  const bool foreground = BringCollectionWindowToFront(window_);
-  RecordTwivideo(userDataFolder_, foreground
-      ? L"native window promoted to foreground and topmost for TwiVideo collection"
-      : L"native window promoted to topmost; Windows foreground activation was denied");
-  log_.Info(L"Twivideo foreground collection started");
-  RecordTwivideo(userDataFolder_, L"foreground collection started for trending and ranking");
+  SetStatus(L"TwiVideo収集を開始");
+  RecordTwivideo(userDataFolder_, L"background collection started");
+  log_.Info(L"Twivideo background collection started");
   Begin(nowMs);
 }
 
@@ -249,14 +221,26 @@ void TwivideoCollector::Stop() {
     DestroyWindow(collectionHostWindow_);
   }
   collectionHostWindow_ = nullptr;
+  SetStatus(L"");
 }
 
 void TwivideoCollector::Tick(int64_t nowMs) {
+  if (hideStatusAt_ > 0 && nowMs >= hideStatusAt_) {
+    hideStatusAt_ = 0;
+    SetStatus(L"");
+  }
   if (!started_ || completed_) return;
-  if (resolving_ && redirectResolution_ &&
-      redirectResolution_->done.load(std::memory_order_acquire)) {
-    FinishApiRedirectResolution();
-    return;
+  if (resolving_ && redirectResolution_) {
+    const size_t attempted = redirectResolution_->attempted.load(std::memory_order_relaxed);
+    const size_t resolved = redirectResolution_->resolved.load(std::memory_order_relaxed);
+    const size_t failed = redirectResolution_->failed.load(std::memory_order_relaxed);
+    SetStatus(L"動画URLを確認中 " + std::to_wstring(attempted) + L"/" +
+        std::to_wstring(redirectResolution_->total) + L"\n成功 " +
+        std::to_wstring(resolved) + L" / 失敗 " + std::to_wstring(failed));
+    if (redirectResolution_->done.load(std::memory_order_acquire)) {
+      FinishApiRedirectResolution();
+      return;
+    }
   }
   if ((creating_ || running_ || resolving_) && timeoutAt_ > 0 && nowMs >= timeoutAt_) {
     Fail(nowMs, L"collection-timeout");
@@ -265,16 +249,6 @@ void TwivideoCollector::Tick(int64_t nowMs) {
 
 void TwivideoCollector::SetBounds(const RECT& bounds) {
   bounds_ = bounds;
-  if (bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top) return;
-  if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
-    collectionHostWindow_ = CreateCollectionHostWindow(window_, bounds_);
-  }
-  PlaceCollectionHostWindow(collectionHostWindow_, bounds_);
-  if (controller_) {
-    const RECT localBounds{0, 0, std::max<LONG>(1, bounds_.right - bounds_.left),
-                           std::max<LONG>(1, bounds_.bottom - bounds_.top)};
-    controller_->put_Bounds(localBounds);
-  }
 }
 
 void TwivideoCollector::Begin(int64_t nowMs) {
@@ -343,21 +317,10 @@ void TwivideoCollector::CreateController(uint64_t generation) {
 
 void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   if (!started_ || generation != generation_ || !controller_) return;
-  const bool foreground = BringCollectionWindowToFront(window_);
-  RecordTwivideo(userDataFolder_, foreground
-      ? L"WebView2 ready; native collection window confirmed foreground and topmost"
-      : L"WebView2 ready; native collection window topmost but foreground activation was denied");
-  // The WebView2 controller owns the entire native app client area during this device test.
-  RECT bounds = bounds_;
-  if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) GetClientRect(window_, &bounds);
-  if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) bounds = RECT{0, 0, 1, 1};
-  bounds_ = bounds;
-  const RECT localBounds{0, 0, std::max<LONG>(1, bounds.right - bounds.left),
-                         std::max<LONG>(1, bounds.bottom - bounds.top)};
+  // Keep the collection WebView hidden and isolated from the dashboard.
+  const RECT localBounds{0, 0, 1, 1};
   controller_->put_Bounds(localBounds);
-  controller_->put_IsVisible(TRUE);
-  SetFocus(collectionHostWindow_);
-  controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+  controller_->put_IsVisible(FALSE);
   if (FAILED(controller_->get_CoreWebView2(&webview_)) || !webview_) {
     Fail(UnixMillis(), L"webview-unavailable");
     return;
@@ -456,6 +419,15 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
             if (FAILED(args->TryGetWebMessageAsString(&message)) || !message) return S_OK;
             const std::wstring payload(message);
             CoTaskMemFree(message);
+            if (payload.find(L"\"type\":\"progress\"") != std::wstring::npos) {
+              try {
+                const auto progress = winrt::Windows::Data::Json::JsonValue::Parse(payload).GetObject();
+                const auto stage = progress.GetNamedString(L"stage", L"");
+                const auto detail = progress.GetNamedString(L"detail", L"");
+                SetStatus(stage + (detail.empty() ? L"" : L"\n" + detail));
+              } catch (...) {}
+              return S_OK;
+            }
             Finish(generation, S_OK, payload.c_str());
             return S_OK;
           }).Get(), &messageToken_);
@@ -501,27 +473,13 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     value += LR"JS(
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const statusPanelId = 'hp-twivideo-collector-status';
-  let statusPanel = null, statusRoot = null;
   function reportProgress(stage, detail = '') {
     try {
-      if (!statusPanel || !statusPanel.isConnected) {
-        let host = document.getElementById(statusPanelId);
-        if (!host) host = document.createElement('div');
-        host.id = statusPanelId;
-        host.setAttribute('aria-live','polite');
-        host.style.cssText = 'all:initial!important;position:fixed!important;top:8px!important;right:8px!important;z-index:2147483647!important;width:min(88vw,320px)!important;display:block!important;pointer-events:none!important;';
-        if (!host.parentNode) (document.documentElement || document).appendChild(host);
-        statusRoot = host.shadowRoot || host.attachShadow({mode:'open'});
-        statusPanel = statusRoot.querySelector('#panel');
-        if (!statusPanel) {
-          statusPanel = document.createElement('div');
-          statusPanel.id = 'panel';
-          statusPanel.style.cssText = 'box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid rgba(255,255,255,.28);border-radius:9px;background:rgba(8,12,18,.96);color:#fff;font:600 13px/1.5 system-ui,sans-serif;white-space:pre-line;box-shadow:0 3px 14px rgba(0,0,0,.45);overflow-wrap:anywhere;';
-          statusRoot.appendChild(statusPanel);
-        }
-      }
-      statusPanel.textContent = 'TwiVideo 収集状況\n' + stage + (detail ? '\n' + detail : '');
+      chrome.webview.postMessage(JSON.stringify({
+        type:'progress',
+        stage:String(stage || ''),
+        detail:String(detail || '')
+      }));
     } catch (_) {}
   }
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -873,8 +831,11 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
         summary += L" " + std::to_wstring(static_cast<int>(statuses.GetAt(i).GetNumber()));
       RecordTwivideo(userDataFolder_, summary);
     }
+    SetStatus((pageIndex_ == 0 ? L"トレンド" : pageIndex_ == 1 ? L"ランキング" : L"いいね") +
+        std::wstring(L"の収集完了\nAPI ") + std::to_wstring(apiCount) +
+        L"件 / 動画URL " + std::to_wstring(array.Size()) + L"件");
     if (pageIndex_ + 1 < kCollectionUrls.size()) {
-      ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching foreground WebView to next collection page");
+      ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching background WebView to next collection page");
       const HRESULT nav = webview_->Navigate(kCollectionUrls[pageIndex_]);
       if (FAILED(nav)) Fail(UnixMillis(), pageIndex_ == 1 ? L"ranking-navigation-start-failed" : L"like-navigation-start-failed");
       return;
@@ -898,13 +859,14 @@ void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
   resolving_ = true;
   timeoutAt_ = nowMs + kTimeoutMs;
   const std::vector<std::wstring> apiUrls(collectedApiUrls_.begin(), collectedApiUrls_.end());
+  state->total = apiUrls.size();
+  SetStatus(L"3ページの収集完了\nAPI URL " + std::to_wstring(apiUrls.size()) +
+      L"件を動画URLへ変換中");
   RecordTwivideo(userDataFolder_, L"all three pages collected; starting native GET redirect resolution for " +
       std::to_wstring(apiUrls.size()) + L" API URLs");
   try {
     std::thread([state, apiUrls] {
       std::atomic<size_t> next{0};
-      std::atomic<size_t> attempted{0};
-      std::atomic<size_t> failed{0};
       std::mutex resultsMutex;
       std::vector<std::wstring> resolvedUrls;
       const auto resolveNext = [&] {
@@ -912,13 +874,16 @@ void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
           if (state->cancelled.load(std::memory_order_acquire)) return;
           const size_t index = next.fetch_add(1, std::memory_order_relaxed);
           if (index >= apiUrls.size()) return;
-          attempted.fetch_add(1, std::memory_order_relaxed);
+          state->attempted.fetch_add(1, std::memory_order_relaxed);
           std::wstring finalUrl;
           if (ResolveTwivideoApiRedirect(apiUrls[index], &finalUrl)) {
-            std::lock_guard lock(resultsMutex);
-            resolvedUrls.push_back(std::move(finalUrl));
+            {
+              std::lock_guard lock(resultsMutex);
+              resolvedUrls.push_back(std::move(finalUrl));
+            }
+            state->resolved.fetch_add(1, std::memory_order_relaxed);
           } else {
-            failed.fetch_add(1, std::memory_order_relaxed);
+            state->failed.fetch_add(1, std::memory_order_relaxed);
           }
         }
       };
@@ -934,8 +899,7 @@ void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
       {
         std::lock_guard lock(state->mutex);
         state->urls = std::move(resolvedUrls);
-        state->attempted = attempted.load(std::memory_order_relaxed);
-        state->failed = failed.load(std::memory_order_relaxed);
+        // Progress counters are updated atomically by the workers.
       }
       state->done.store(true, std::memory_order_release);
     }).detach();
@@ -970,6 +934,8 @@ void TwivideoCollector::FinishApiRedirectResolution() {
   RecordTwivideo(userDataFolder_, L"native API GET redirect resolution completed attempted=" +
       std::to_wstring(attempted) + L" resolved=" + std::to_wstring(resolvedUrls.size()) +
       L" failed=" + std::to_wstring(failed));
+  SetStatus(L"動画URLの変換完了\n成功 " + std::to_wstring(resolvedUrls.size()) +
+      L" / 失敗 " + std::to_wstring(failed));
   log_.Info(L"Twivideo native redirects attempted=" + std::to_wstring(attempted) +
       L" resolved=" + std::to_wstring(resolvedUrls.size()) +
       L" failed=" + std::to_wstring(failed));
@@ -989,6 +955,7 @@ void TwivideoCollector::ImportCollectedUrls() {
     Fail(UnixMillis(), L"no-video-urls-after-native-redirect-resolution");
     return;
   }
+  SetStatus(L"クラウドへ送信中\n動画URL " + std::to_wstring(urls.size()) + L"件");
   if (!cloud_.ImportTwivideoUrls(urls)) {
     Fail(UnixMillis(), L"cloud-import-queue-failed");
     return;
@@ -997,22 +964,24 @@ void TwivideoCollector::ImportCollectedUrls() {
       std::to_wstring(urls.size()) + L"; sending one batch to cloud");
   completed_ = true;
   timeoutAt_ = 0;
-  RestoreCollectionWindowZOrder(window_);
-  RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
-  log_.Info(L"Twivideo foreground collection completed final_video_urls=" +
+  SetStatus(L"収集完了\n動画URL " + std::to_wstring(urls.size()) +
+      L"件をクラウド送信キューへ登録\n10分後に自動非表示", true);
+  RecordTwivideo(userDataFolder_, L"background collection completed; cloud import queued");
+  log_.Info(L"Twivideo background collection completed final_video_urls=" +
       std::to_wstring(urls.size()));
 }
 
 void TwivideoCollector::Fail(int64_t, std::wstring_view reason) {
-  log_.Warn(L"Twivideo foreground collection failed: " + std::wstring(reason));
-  RecordTwivideo(userDataFolder_, L"foreground collection failed: " + std::wstring(reason));
+  log_.Warn(L"Twivideo background collection failed: " + std::wstring(reason));
+  RecordTwivideo(userDataFolder_, L"background collection failed: " + std::wstring(reason));
+  SetStatus(L"収集失敗\n" + std::wstring(reason), true);
   creating_ = running_ = resolving_ = false;
   timeoutAt_ = 0;
   completed_ = true;
   if (redirectResolution_) redirectResolution_->cancelled.store(true, std::memory_order_release);
   redirectResolution_.reset();
   ++generation_;
-  // Keep the foreground WebView visible at the failing page for on-device diagnosis.
+  CloseController();
 }
 
 void TwivideoCollector::CloseController() noexcept {
