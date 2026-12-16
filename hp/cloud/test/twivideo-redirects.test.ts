@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { resolveTwivideoApiRedirects } from "../src/twivideo_redirects.js";
+import { resolveTwivideoApiRedirectEntries, resolveTwivideoApiRedirects } from "../src/twivideo_redirects.js";
 
 describe("TwiVideo API redirect resolver", () => {
   it("follows API redirects and records the final Twitter video URL without downloading the file", async () => {
@@ -36,3 +36,13 @@ describe("TwiVideo API redirect resolver", () => {
     expect(result).toEqual([]);
   });
 });
+
+  it("retains the native API URL to final media URL mapping for metadata handoff", async () => {
+    const apiUrl = "https://twivideo.net/api/video.php?id=4460434";
+    const finalUrl = "https://video.twimg.com/ext_tw_video/4460434/pu/vid/1280x720/clip.mp4?tag=12";
+    const entries = await resolveTwivideoApiRedirectEntries([apiUrl], async () => ({
+      url: finalUrl,
+      body: { cancel: vi.fn() },
+    } as unknown as Response));
+    expect(entries).toEqual([{ apiUrl, mediaUrl: finalUrl }]);
+  });
