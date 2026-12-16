@@ -1,13 +1,16 @@
 #include "twivideo_collector.h"
 #include "shared_webview_environment.h"
 #include "twivideo_diagnostics.h"
+#include <algorithm>
+#include <cwctype>
 #include <set>
 
 namespace hp {
 namespace {
-constexpr std::array<const wchar_t*, 2> kCollectionUrls{
+constexpr std::array<const wchar_t*, 3> kCollectionUrls{
     L"https://twivideo.net/?trending",
     L"https://twivideo.net/?ranking",
+    L"https://twivideo.net/?like",
 };
 constexpr wchar_t kMobileUserAgent[] =
     L"Mozilla/5.0 (Android 12; Mobile; rv:145.0) "
@@ -16,6 +19,30 @@ constexpr int64_t kTimeoutMs = 5LL * 60 * 1000;
 
 bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
   return value && value->load(std::memory_order_acquire);
+}
+
+bool IsAdvertisingResourceUrl(std::wstring_view url) {
+  std::wstring value(url);
+  std::transform(value.begin(), value.end(), value.begin(),
+      [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+  constexpr std::array<std::wstring_view, 25> kAdHosts{
+      L"doubleclick.net", L"googlesyndication.com", L"googleadservices.com",
+      L"adnxs.com", L"adsrvr.org", L"criteo.com", L"taboola.com",
+      L"outbrain.com", L"pubmatic.com", L"openx.net", L"rubiconproject.com",
+      L"smartadserver.com", L"advertising.com", L"adform.net",
+      L"casalemedia.com", L"2mdn.net", L"yieldmo.com", L"zemanta.com",
+      L"popin.cc", L"microad.jp", L"i-mobile.co.jp", L"nend.net",
+      L"fluct.jp", L"geniee.jp", L"ad-stir.com"};
+  for (const auto host : kAdHosts) {
+    if (value.find(host) != std::wstring::npos) return true;
+  }
+  constexpr std::array<std::wstring_view, 8> kAdPaths{
+      L"/ads/", L"/adserver/", L"/adservice/", L"/advertisement/",
+      L"/advertising/", L"/banner_ad/", L"&ad_slot=", L"?ad_slot="};
+  for (const auto path : kAdPaths) {
+    if (value.find(path) != std::wstring::npos) return true;
+  }
+  return false;
 }
 
 bool BringCollectionWindowToFront(HWND window) {
@@ -229,6 +256,16 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     Fail(UnixMillis(), L"webview-unavailable");
     return;
   }
+  const HRESULT popupHandlerResult = webview_->add_NewWindowRequested(
+      Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+            if (args) args->put_Handled(TRUE);
+            return S_OK;
+          }).Get(), &newWindowToken_);
+  RecordTwivideo(userDataFolder_, SUCCEEDED(popupHandlerResult)
+      ? L"new-window popups blocked"
+      : L"new-window popup handler registration failed hr=" +
+          std::to_wstring(static_cast<unsigned long>(popupHandlerResult)));
   ComPtr<ICoreWebView2Settings> settings;
   if (SUCCEEDED(webview_->get_Settings(&settings)) && settings) {
     const HRESULT scriptResult = settings->put_IsScriptEnabled(TRUE);
@@ -244,16 +281,29 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     RecordTwivideo(userDataFolder_, L"WebView2 settings unavailable; JavaScript state could not be confirmed");
   }
 
-  // Block image requests at the WebView2 network layer. This avoids both
-  // downloading image bytes and decoding/rendering them in the collector.
-  HRESULT imageFilterResult = webview_->AddWebResourceRequestedFilter(
-      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE);
-  if (SUCCEEDED(imageFilterResult)) {
-    const HRESULT imageHandlerResult = webview_->add_WebResourceRequested(
+  // Block every image request (including dynamically inserted GIFs and CSS
+  // backgrounds), plus known ad-network resources of any type such as scripts,
+  // stylesheets, frames, and animated creatives. Site/API/video traffic remains
+  // available unless it matches an advertising endpoint.
+  const HRESULT resourceFilterResult = webview_->AddWebResourceRequestedFilter(
+      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  if (SUCCEEDED(resourceFilterResult)) {
+    const HRESULT resourceHandlerResult = webview_->add_WebResourceRequested(
         Callback<ICoreWebView2WebResourceRequestedEventHandler>(
             [this, alive = alive_, generation](ICoreWebView2*,
                 ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
               if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
+              COREWEBVIEW2_WEB_RESOURCE_CONTEXT context{};
+              if (FAILED(args->get_ResourceContext(&context))) return S_OK;
+              ComPtr<ICoreWebView2WebResourceRequest> request;
+              if (FAILED(args->get_Request(&request)) || !request) return S_OK;
+              LPWSTR rawUri = nullptr;
+              if (FAILED(request->get_Uri(&rawUri)) || !rawUri) return S_OK;
+              const std::wstring uri(rawUri);
+              CoTaskMemFree(rawUri);
+              const bool block = context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE ||
+                                 IsAdvertisingResourceUrl(uri);
+              if (!block) return S_OK;
               ComPtr<ICoreWebView2WebResourceResponse> response;
               const HRESULT createResult = environment_->CreateWebResourceResponse(
                   nullptr, 204, L"No Content", L"Cache-Control: no-store\r\n",
@@ -261,13 +311,13 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
               if (FAILED(createResult) || !response) return createResult;
               return args->put_Response(response.Get());
             }).Get(), &imageRequestToken_);
-    RecordTwivideo(userDataFolder_, SUCCEEDED(imageHandlerResult)
-        ? L"image network requests blocked"
-        : L"image request handler registration failed hr=" +
-            std::to_wstring(static_cast<unsigned long>(imageHandlerResult)));
+    RecordTwivideo(userDataFolder_, SUCCEEDED(resourceHandlerResult)
+        ? L"all image requests and known ad-network resources blocked"
+        : L"resource blocking handler registration failed hr=" +
+            std::to_wstring(static_cast<unsigned long>(resourceHandlerResult)));
   } else {
-    RecordTwivideo(userDataFolder_, L"image request filter registration failed hr=" +
-        std::to_wstring(static_cast<unsigned long>(imageFilterResult)));
+    RecordTwivideo(userDataFolder_, L"resource blocking filter registration failed hr=" +
+        std::to_wstring(static_cast<unsigned long>(resourceFilterResult)));
   }
   const auto alive = alive_;
   const HRESULT registered = webview_->add_NavigationCompleted(
@@ -278,10 +328,12 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
             if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
             BOOL success = FALSE;
             if (FAILED(args->get_IsSuccess(&success)) || !success) {
-              Fail(UnixMillis(), pageIndex_ == 0 ? L"trending-navigation-failed" : L"ranking-navigation-failed");
+              Fail(UnixMillis(), pageIndex_ == 0 ? L"trending-navigation-failed" :
+                  pageIndex_ == 1 ? L"ranking-navigation-failed" : L"like-navigation-failed");
               return S_OK;
             }
-            RecordTwivideo(userDataFolder_, pageIndex_ == 0 ? L"trending page navigation completed" : L"ranking page navigation completed");
+            RecordTwivideo(userDataFolder_, pageIndex_ == 0 ? L"trending page navigation completed" :
+                pageIndex_ == 1 ? L"ranking page navigation completed" : L"like page navigation completed");
             RunCollectionScript(generation);
             return S_OK;
           }).Get(), &navigationToken_);
@@ -344,20 +396,26 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const statusPanelId = 'hp-twivideo-collector-status';
-  let statusPanel = null;
+  let statusPanel = null, statusRoot = null;
   function reportProgress(stage, detail = '') {
     try {
       if (!statusPanel || !statusPanel.isConnected) {
-        statusPanel = document.getElementById(statusPanelId);
+        let host = document.getElementById(statusPanelId);
+        if (!host) host = document.createElement('div');
+        host.id = statusPanelId;
+        host.setAttribute('aria-live','polite');
+        host.style.cssText = 'all:initial!important;position:fixed!important;top:8px!important;right:8px!important;z-index:2147483647!important;width:min(88vw,320px)!important;display:block!important;pointer-events:none!important;';
+        if (!host.parentNode) (document.documentElement || document).appendChild(host);
+        statusRoot = host.shadowRoot || host.attachShadow({mode:'open'});
+        statusPanel = statusRoot.querySelector('#panel');
         if (!statusPanel) {
           statusPanel = document.createElement('div');
-          statusPanel.id = statusPanelId;
-          statusPanel.setAttribute('aria-live', 'polite');
-          statusPanel.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483647;max-width:min(88vw,300px);padding:9px 11px;border:1px solid rgba(255,255,255,.22);border-radius:9px;background:rgba(8,12,18,.92);color:#fff;font:12px/1.45 system-ui,sans-serif;white-space:pre-line;box-shadow:0 3px 14px rgba(0,0,0,.35);pointer-events:none;overflow-wrap:anywhere;';
-          (document.body || document.documentElement).appendChild(statusPanel);
+          statusPanel.id = 'panel';
+          statusPanel.style.cssText = 'box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid rgba(255,255,255,.28);border-radius:9px;background:rgba(8,12,18,.96);color:#fff;font:600 13px/1.5 system-ui,sans-serif;white-space:pre-line;box-shadow:0 3px 14px rgba(0,0,0,.45);overflow-wrap:anywhere;';
+          statusRoot.appendChild(statusPanel);
         }
       }
-      statusPanel.textContent = 'TwiVideo 収集状況\n' + stage + (detail ? '\n' + detail : '');
+      statusPanel.textContent = 'TwiVideo 収集状況\\n' + stage + (detail ? '\\n' + detail : '');
     } catch (_) {}
   }
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -561,31 +619,64 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     return {urls:unique(urls.map(value => stripNoise(value,finalUrl || apiUrl))).filter(looksLikeVideoUrl),status:response.status};
   }
 
+  // Block popup windows at script level as a second line of defense.
+  try {
+    window.open = () => null;
+    for (const method of ['alert','confirm','prompt']) window[method] = () => method === 'confirm' ? false : null;
+    document.addEventListener('click', event => {
+      const link = event.target?.closest?.('a[target="_blank"],a[rel~="external"]');
+      if (!link) return;
+      const href = String(link.href || '').toLowerCase();
+      if (/ad|doubleclick|redirect|popup|sponsor|affiliate/.test(href)) {
+        event.preventDefault(); event.stopImmediatePropagation();
+      }
+    }, true);
+  } catch (_) {}
+  const popupAdSelector = '[id*="popup-ad" i],[class*="popup-ad" i],[id*="interstitial" i],[class*="interstitial" i],[id*="ad-modal" i],[class*="ad-modal" i],[data-ad-popup]';
+  const hidePopupAds = root => {
+    if (!root || root.nodeType !== 1) return;
+    const candidates = [];
+    if (root.matches?.(popupAdSelector)) candidates.push(root);
+    candidates.push(...(root.querySelectorAll?.(popupAdSelector) || []));
+    for (const element of candidates) element.style.setProperty('display','none','important');
+    const overlays = [root, ...(root.querySelectorAll?.('body *') || [])];
+    for (const element of overlays) {
+      if (!element || element.nodeType !== 1) continue;
+      const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+      if (style.position !== 'fixed' || rect.width < innerWidth * .75 || rect.height < innerHeight * .65) continue;
+      const marker = [element.id, element.className, element.getAttribute('aria-label'), element.getAttribute('title'), element.innerText?.slice(0,240)].join(' ').toLowerCase();
+      if (/(広告|advert|sponsor|promotion|pr\\b|ad[-_ ]?(popup|modal|overlay|interstitial))/i.test(marker)) element.style.setProperty('display','none','important');
+    }
+  };
+  // Hide common ad slots even when the page inserts them after navigation.
+  const adStyle = document.createElement('style');
+  adStyle.textContent = 'ins.adsbygoogle,[id^="google_ads"],[id*="ad-container"],[class*="ad-slot"],[class*="ad_container"],[data-ad],[data-adunit],[aria-label*="広告"],[title*="広告"]{display:none!important;visibility:hidden!important;pointer-events:none!important;animation:none!important}';
+  (document.head || document.documentElement).appendChild(adStyle);
+  const hideDynamicAdSlots = root => {
+    if (!root || root.nodeType !== 1) return;
+    const selector = 'ins.adsbygoogle,[id^="google_ads"],[id*="ad-container"],[class*="ad-slot"],[class*="ad_container"],[data-ad],[data-adunit],[aria-label*="広告"],[title*="広告"]';
+    if (root.matches?.(selector)) root.style.setProperty('display','none','important');
+    for (const element of root.querySelectorAll?.(selector) || []) element.style.setProperty('display','none','important');
+  };
+  hideDynamicAdSlots(document.documentElement);\n  hidePopupAds(document.documentElement);
+  const adMutationObserver = new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) { hideDynamicAdSlots(node); hidePopupAds(node); }
+  });
+  adMutationObserver.observe(document.documentElement,{childList:true,subtree:true});
   const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
   viewport.name='viewport'; viewport.content='width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
   if (!viewport.parentNode) document.head.appendChild(viewport);
-  const pageLabel = location.search.includes('ranking') ? 'ランキング' : 'トレンド';
+  const pageLabel = location.search.includes('ranking') ? 'ランキング' :
+    location.search.includes('like') ? 'いいね' : 'トレンド';
   reportProgress(pageLabel + '：ページ読み込み待ち');
   await sleep(1800);
-  let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='click-limit';
+  let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='scroll-only';
   reportProgress(pageLabel + '：一覧を確認中', 'APIリンク ' + apiLinks.length + '件');
-  const maxLoadMoreClicks=30;
   let lastScroll={steps:0,scrollableCount:0,scrollTop:0,scrollHeight:0}, totalScrollSteps=0;
-  for (let index=0; index<maxLoadMoreClicks; index+=1) {
-    reportProgress(pageLabel + '：スクロール・追加読み込み', '追加読み込み ' + clicks + '回 / APIリンク ' + apiLinks.length + '件');
-    lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps; await sleep(450);
-    const button=findLoadMoreControl();
-    if (!button) { loadMoreStop='button-not-found'; break; }
-    const before=pageProgressMetrics();
-    button.scrollIntoView({block:'center',inline:'center'});
-    await sleep(150);
-    button.click(); clicks+=1;
-    const progressed=await waitForPageProgress(before);
-    apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
-    reportProgress(pageLabel + '：追加読み込み中', 'クリック ' + clicks + '回 / APIリンク ' + apiLinks.length + '件');
-    if (!progressed) { loadMoreStop='no-page-growth-after-click'; break; }
-  }
-  lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps; await sleep(450);
+  reportProgress(pageLabel + '：最下部までスクロール中', '広告・ボタン操作なし');
+  lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps;
+  await sleep(1200);
+  lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps;
   apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
   const urls=new Set(), directUrls=extractUrlsFromDocument(document,location.href)
     .concat(extractUrlsFromText(document.documentElement?.innerHTML || '',location.href));
@@ -649,7 +740,8 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       const std::wstring url = item.GetString().c_str();
       if (url.starts_with(L"https://video.twimg.com/") || url.starts_with(L"https://pbs.twimg.com/")) collectedUrls_.insert(url);
     }
-    const std::wstring pageName = pageIndex_ == 0 ? L"trending" : L"ranking";
+    const std::wstring pageName = pageIndex_ == 0 ? L"trending" :
+        pageIndex_ == 1 ? L"ranking" : L"like";
     const int clicks = static_cast<int>(object.GetNamedNumber(L"clicks", 0));
     std::wstring loadMoreStop = L"unknown";
     if (object.HasKey(L"loadMoreStop") && object.GetNamedValue(L"loadMoreStop").ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
@@ -697,13 +789,13 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     if (pageIndex_ + 1 < kCollectionUrls.size()) {
       ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching foreground WebView to ranking page");
       const HRESULT nav = webview_->Navigate(kCollectionUrls[pageIndex_]);
-      if (FAILED(nav)) Fail(UnixMillis(), L"ranking-navigation-start-failed");
+      if (FAILED(nav)) Fail(UnixMillis(), pageIndex_ == 1 ? L"ranking-navigation-start-failed" : L"like-navigation-start-failed");
       return;
     }
-    if (collectedUrls_.empty()) { Fail(UnixMillis(), L"no-video-urls-from-trending-or-ranking"); return; }
+    if (collectedUrls_.empty()) { Fail(UnixMillis(), L"no-video-urls-from-all-pages"); return; }
     std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
     if (!cloud_.ImportTwivideoUrls(urls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
-    RecordTwivideo(userDataFolder_, L"both pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
+    RecordTwivideo(userDataFolder_, L"all pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
     completed_ = true; timeoutAt_ = 0;
     RestoreCollectionWindowZOrder(window_);
     RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
@@ -722,9 +814,11 @@ void TwivideoCollector::CloseController() noexcept {
   if (webview_ && navigationToken_.value) webview_->remove_NavigationCompleted(navigationToken_);
   if (webview_ && messageToken_.value) webview_->remove_WebMessageReceived(messageToken_);
   if (webview_ && imageRequestToken_.value) webview_->remove_WebResourceRequested(imageRequestToken_);
+  if (webview_ && newWindowToken_.value) webview_->remove_NewWindowRequested(newWindowToken_);
   navigationToken_ = {};
   messageToken_ = {};
   imageRequestToken_ = {};
+  newWindowToken_ = {};
   webview_.Reset();
   if (controller_) controller_->Close();
   controller_.Reset();
