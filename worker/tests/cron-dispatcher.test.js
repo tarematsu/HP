@@ -84,6 +84,12 @@ test('minute routing staggers Ohisama and grants a bounded retry after Buddies',
   assert.deepEqual(calls.map(({ name }) => name), ['collection-jobs', 'ohisama', 'nogizaka']);
 });
 
+test('former Spotify official chart schedule no longer dispatches any Spotify work', async () => {
+  const calls = [];
+  await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 4, 22, 20) }, env(calls));
+  assert.equal(calls.some(({ name }) => name === 'spotify'), false);
+});
+
 test('Amazon and Apple dispatcher window preserves 05:00 and 06:00 JST schedules', () => {
   const at = (hour, minute) => Date.UTC(2026, 9, 4, hour, minute);
   assert.equal(amazonMusicDue(at(20, 0)), true);
