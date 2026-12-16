@@ -117,7 +117,7 @@ function dailyRowsForWeek(dailyRows, key) {
   // Newest-first order lets this stop after at most the affected week's rows.
   for (const row of Array.isArray(dailyRows) ? dailyRows : []) {
     const start = integer(row?.period_start)
-      ?? (/^\\d{4}-\\d{2}-\\d{2}$/.test(String(row?.period_key || ''))
+      ?? (/^\d{4}-\d{2}-\d{2}$/.test(String(row?.period_key || ''))
         ? Date.parse(`${row.period_key}T00:00:00Z`)
         : null);
     if (start == null) continue;
