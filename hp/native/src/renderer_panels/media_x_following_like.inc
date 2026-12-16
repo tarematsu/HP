@@ -578,7 +578,14 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    if (typeof
     }
   };
 
-  if (startupRequested && location.pathname.toLowerCase() === '/kaiyoyagi/media') {
+  const startupCollectionActive = startupRequested || (() => {
+    try {
+      return Number(sessionStorage.getItem('homepanel:startup-x-until:v2') || 0) > Date.now();
+    } catch (_) {
+      return false;
+    }
+  })();
+  if (startupCollectionActive) {
     state.completed = true;
     state.result = 'anime-media-collection';
     return true;
