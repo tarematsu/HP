@@ -28,7 +28,8 @@ function validFallbackRow(value) {
     && Number.isSafeInteger(Number(value.id))
     && Number(value.id) > 0
     && typeof value.mediaUrl === 'string'
-    && typeof value.firstSeenAt === 'string';
+    && typeof value.firstSeenAt === 'string'
+    && (value.classification == null || ['anime', 'other'].includes(String(value.classification)));
 }
 
 function parseFallbackSnapshot(value) {
@@ -41,7 +42,8 @@ function parseFallbackSnapshot(value) {
     rows: value.rows.map((row) => ({
       id: Number(row.id),
       mediaUrl: row.mediaUrl,
-      firstSeenAt: row.firstSeenAt
+      firstSeenAt: row.firstSeenAt,
+      classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
     }))
   };
 }
@@ -71,6 +73,7 @@ export function activePlaybackRowsStatement(db) {
        SELECT video.id AS id,
               video.media_url AS mediaUrl,
               video.first_seen_at AS firstSeenAt,
+              metadata.classification AS classification,
               video.status AS status,
               ROW_NUMBER() OVER (
                 PARTITION BY COALESCE(metadata.variant_group_key, 'video:' || video.id)
@@ -85,7 +88,7 @@ export function activePlaybackRowsStatement(db) {
          LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
         WHERE video.status <> 'dead'
      )
-     SELECT id, mediaUrl, firstSeenAt
+     SELECT id, mediaUrl, firstSeenAt, classification
        FROM ranked
       WHERE variantRank = 1 AND status = 'active'
       ORDER BY id`
@@ -112,7 +115,8 @@ async function readFallbackSnapshot(db) {
     rows: (result?.results || []).map((row) => ({
       id: Number(row.id),
       mediaUrl: String(row.mediaUrl || ''),
-      firstSeenAt: String(row.firstSeenAt || '')
+      firstSeenAt: String(row.firstSeenAt || ''),
+      classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
     })).filter(validFallbackRow)
   };
   fallbackRowsCaches.set(db, {
@@ -151,7 +155,7 @@ export async function readAllActivePlaybackCursorPage(db, options = {}) {
     nowMs: Number.isFinite(generatedAtMs) ? generatedAtMs : Date.now()
   });
   return {
-    items: page.rows.map((row) => ({ id: row.id, mediaUrl: row.mediaUrl })),
+    items: page.rows.map((row) => ({ id: row.id, mediaUrl: row.mediaUrl, classification: row.classification ?? null })),
     nextCursor: page.nextCursor
   };
 }
