@@ -710,6 +710,7 @@ void CloudClient::ProcessTwivideoMetadataTasks() {
         item.SetNamedValue(L"variantGroupKey", JsonValue::CreateStringValue(groupKey));
       }
       item.SetNamedValue(L"analysisState", JsonValue::CreateStringValue(L"pending"));
+      item.SetNamedValue(L"nativeProbeComplete", JsonValue::CreateBooleanValue(true));
       metadata.Append(JsonValue::CreateObjectValue(item));
     }
 
