@@ -78,10 +78,24 @@ export async function runManualImport(request, env) {
     if (!classifiedUrls.length) {
       return { status: 400, data: { ok: false, error: 'X anime import contains no playable video URLs' } };
     }
-    const classified = classifiedUrls.map(({ url }) => ({
-      url, analysisState: 'complete', classification: 'anime',
-      sourceAccount: 'KaiyoYagi', analysisVersion: 'source-account:KaiyoYagi'
-    }));
+    const classified = classifiedUrls.map(({ url }) => {
+      const parsed = new URL(url);
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      const marker = segments.findIndex((part) =>
+        part === 'ext_tw_video' || part === 'amplify_video' || part === 'tweet_video');
+      const assetId = marker >= 0 ? segments[marker + 1] : null;
+      const resolution = parsed.pathname.match(/\/(\d{2,5})x(\d{2,5})(?:\/|$)/);
+      return {
+        url,
+        width: resolution ? Number(resolution[1]) : null,
+        height: resolution ? Number(resolution[2]) : null,
+        variantGroupKey: assetId ? `x-media-v1-${assetId}`.slice(0, 200) : null,
+        analysisState: 'complete',
+        classification: 'anime',
+        sourceAccount: 'KaiyoYagi',
+        analysisVersion: 'source-account:KaiyoYagi'
+      };
+    });
     const merged = new Map([...(metadata || []), ...classified].map((item) => [item.url, item]));
     metadata = [...merged.values()];
   }
