@@ -1,20 +1,16 @@
-const PROFILES = new Set([
-  'vertical-720',
-  'vertical-1080',
-  'horizontal-720',
-  'horizontal-1080'
-]);
-
-const LEGACY_PROFILE_MAP = Object.freeze({
-  vertical: 'vertical-720',
-  horizontal: 'horizontal-720',
-  both: 'vertical-720'
+const ORIENTATIONS = new Set(['vertical', 'horizontal', 'anime']);
+const LEGACY_ORIENTATION_MAP = Object.freeze({
+  'vertical-720': 'vertical',
+  'vertical-1080': 'vertical',
+  'horizontal-720': 'horizontal',
+  'horizontal-1080': 'horizontal',
+  both: 'vertical'
 });
 
 export function normalizeOrientation(value) {
   const normalized = String(value || '').trim().toLowerCase();
-  if (PROFILES.has(normalized)) return normalized;
-  return LEGACY_PROFILE_MAP[normalized] || 'vertical-720';
+  if (ORIENTATIONS.has(normalized)) return normalized;
+  return LEGACY_ORIENTATION_MAP[normalized] || 'vertical';
 }
 
 export function inferVideoDimensions(mediaUrl) {
@@ -39,26 +35,11 @@ export function inferVideoDimensions(mediaUrl) {
 
 export function inferVideoOrientation(mediaUrl) {
   const dimensions = inferVideoDimensions(mediaUrl);
-  if (!dimensions) return 'unknown';
-
-  const { width, height } = dimensions;
-  if (height > width) return 'vertical';
-  if (width > height) return 'horizontal';
-  return 'square';
+  return dimensions && dimensions.height > dimensions.width ? 'vertical' : 'horizontal';
 }
 
-export function matchesOrientation(mediaUrl, profile) {
-  const normalized = normalizeOrientation(profile);
-  const dimensions = inferVideoDimensions(mediaUrl);
-  if (!dimensions) return false;
-
-  const { width, height } = dimensions;
-  const orientation = height > width ? 'vertical' : width > height ? 'horizontal' : 'square';
-  const separator = normalized.lastIndexOf('-');
-  if (orientation !== normalized.slice(0, separator)) return false;
-
-  const shortEdge = Math.min(width, height);
-  const resolution = normalized.slice(separator + 1);
-  if (resolution === '1080') return shortEdge >= 1080;
-  return shortEdge >= 720 && shortEdge < 1080;
+export function matchesOrientation(mediaUrl, category, classification = null) {
+  const normalized = normalizeOrientation(category);
+  if (normalized === 'anime') return classification === 'anime';
+  return inferVideoOrientation(mediaUrl) === normalized;
 }
