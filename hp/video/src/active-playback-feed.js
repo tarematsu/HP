@@ -117,21 +117,6 @@ export function activePlaybackRowsStatement(db) {
               ) AS variantRank
          FROM compatible
      )
-     SELECT id, mediaUrl, firstSeenAt, classification, status,
-              ROW_NUMBER() OVER (
-                PARTITION BY groupKey
-                ORDER BY
-                  COALESCE(width, 0) * COALESCE(height, 0) DESC,
-                  COALESCE(height, 0) DESC,
-                  COALESCE(bitrateBps, 0) DESC,
-                  COALESCE(sizeBytes, 0) DESC,
-                  id ASC
-              ) AS variantRank
-         FROM candidates
-        WHERE referenceDuration IS NULL
-           OR durationMs IS NULL
-           OR ABS(durationMs - referenceDuration) <= MAX(1000, referenceDuration * 0.02)
-     )
      SELECT id, mediaUrl, firstSeenAt, classification
        FROM ranked
       WHERE variantRank = 1 AND status = 'active'
