@@ -257,9 +257,11 @@ std::optional<std::wstring> ResolveTwivideoApiRedirect(const std::wstring& apiUr
         parts.nPort != INTERNET_DEFAULT_HTTPS_PORT || !parts.lpszHostName) break;
 
     const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
-    const bool allowedHost = _wcsicmp(host.c_str(), L"twivideo.net") == 0 ||
+    const bool isTwiVideoHost = _wcsicmp(host.c_str(), L"twivideo.net") == 0 ||
+        _wcsicmp(host.c_str(), L"www.twivideo.net") == 0;
+    const bool allowedHost = isTwiVideoHost ||
         _wcsicmp(host.c_str(), L"video.twimg.com") == 0;
-    if (!allowedHost || (hop == 0 && _wcsicmp(host.c_str(), L"twivideo.net") != 0)) break;
+    if (!allowedHost || (hop == 0 && !isTwiVideoHost)) break;
 
     std::wstring path(parts.lpszUrlPath ? std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/");
     if (parts.lpszExtraInfo && parts.dwExtraInfoLength)
@@ -839,10 +841,9 @@ void CloudClient::UploadPendingTwivideoImport() {
       if (state == std::string::npos) continue;
       enrichedBody.insert(state, ",\"sizeBytes\":" + std::to_string(*size));
     }
-    if (enrichedBody != WideToUtf8(Utf8ToWide(*body))) {
-      if (AtomicWriteText(pendingPath, enrichedBody))
-        AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
-            L"native HEAD metadata probe added content length for eligible video URLs");
+    if (enrichedBody != *body) {
+      AppendTwivideoDiagnostic(dataDir_ / L"webview2-twivideo" / L"twivideo-collector.log",
+          L"native metadata enriched in-memory before cloud upload");
     }
   } catch (...) {
     // Metadata probing is best-effort; the original collection payload remains uploadable.
