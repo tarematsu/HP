@@ -739,7 +739,6 @@ void App::UpdateTwivideoStatus(const std::wstring& text, bool visible) {
   SetWindowPos(twivideoStatusWindow_, HWND_TOP, x, 12, width, height,
       SWP_NOACTIVATE | SWP_SHOWWINDOW);
   InvalidateRect(twivideoStatusWindow_, nullptr, FALSE);
-  ScheduleNextTick(1);
 }
 
 void App::ShowToast(std::wstring message, int64_t durationMs, bool invalidate) {
