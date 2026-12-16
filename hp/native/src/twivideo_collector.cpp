@@ -1,5 +1,6 @@
 #include "twivideo_collector.h"
 #include "shared_webview_environment.h"
+#include <set>
 
 namespace hp {
 namespace {
