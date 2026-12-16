@@ -92,6 +92,10 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   assert.match(nativeSource, /kMobileViewportHeight = 1040/);
   assert.match(nativeSource, /deviceScaleFactor.{0,12}3/);
   assert.match(nativeSource, /Emulation\.setDeviceMetricsOverride/);
+  assert.match(nativeSource, /std::wregex resolutionPattern/);
+  assert.match(nativeSource, /std::wregex mediaIdPattern/);
+  assert.match(nativeSource, /std::wregex apiIdPattern/);
+  assert.match(nativeSource, /analysisState.*pending/);
   assert.match(nativeSource, /failedPages/);
   assert.match(nativeSource, /twivideo-collector\.log/);
 });
