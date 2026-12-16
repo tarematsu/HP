@@ -253,7 +253,7 @@ test('event bridge is the only immediate wake path for media state transitions',
 test('native media crops video to fill the panel for YouTube, TVer and X', () => {
   assert.match(mediaViewport, /#movie_player video\\{object-fit:cover!important;\\}/);
   assert.match(mediaViewport, /homepanel-native-media-player video\\{[^}]*object-fit:cover!important/);
-  assert.match(mediaViewport, /const x = \/\\^\\(www\\\\\\.\\)\\?x\\\\\\.com\\$\//);
+  assert.ok(mediaViewport.includes("const x = host === 'x.com' || host === 'www.x.com';"));
   assert.match(mediaViewport, /if \\(tver \\|\\| x\\)/);
   assert.match(mediaViewport, /data-testid="videoPlayer"/);
   assert.match(mediaViewport, /object-position:center center!important/);
