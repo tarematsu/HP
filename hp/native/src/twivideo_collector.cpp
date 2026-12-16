@@ -426,7 +426,6 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   async function waitForPageProgress(before) {
     for (let attempt = 0; attempt < 16; attempt += 1) {
       await sleep(500);
-      scrollPageToBottom();
       if (hasPageProgress(before, pageProgressMetrics())) return true;
     }
     return false;
@@ -467,6 +466,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   await sleep(1800);
   let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='click-limit';
   const maxLoadMoreClicks=30;
+  let lastScroll={steps:0,scrollableCount:0,scrollTop:0,scrollHeight:0};
   for (let index=0; index<maxLoadMoreClicks; index+=1) {
     lastScroll=await scrollPageToBottom(); await sleep(450);
     const button=findLoadMoreControl();
