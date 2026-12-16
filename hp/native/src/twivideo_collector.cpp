@@ -10,9 +10,8 @@ constexpr std::array<const wchar_t*, 2> kCollectionUrls{
     L"https://twivideo.net/?ranking",
 };
 constexpr wchar_t kMobileUserAgent[] =
-    L"Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) "
-    L"AppleWebKit/605.1.15 (KHTML, like Gecko) "
-    L"Version/26.0 Mobile/15E148 Safari/604.1";
+    L"Mozilla/5.0 (Android 12; Mobile; rv:128.0) "
+    L"Gecko/128.0 Firefox/128.0";
 constexpr int64_t kTimeoutMs = 5LL * 60 * 1000;
 
 bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
@@ -308,12 +307,12 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   }
   // Keep the site layout in a fixed portrait-phone viewport regardless of
   // the native app window or the collector host's physical aspect ratio.
-  constexpr int kMobileViewportWidth = 402;
-  constexpr int kMobileViewportHeight = 874;
+  constexpr int kMobileViewportWidth = 480;
+  constexpr int kMobileViewportHeight = 1040;
   const std::wstring deviceMetrics =
       L"{\"width\":" + std::to_wstring(kMobileViewportWidth) +
       L",\"height\":" + std::to_wstring(kMobileViewportHeight) +
-      L",\"deviceScaleFactor\":3,\"mobile\":true}";
+      L",\"deviceScaleFactor\":4,\"mobile\":true}";
   const HRESULT emulation = webview_->CallDevToolsProtocolMethod(
       L"Emulation.setDeviceMetricsOverride",
       deviceMetrics.c_str(),
