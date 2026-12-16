@@ -2,6 +2,7 @@
 #include "winhttp_helpers.h"
 #include "twivideo_diagnostics.h"
 #include <charconv>
+#include <regex>
 #include <limits>
 #include <winrt/Windows.Data.Json.h>
 #include <iphlpapi.h>
@@ -452,11 +453,40 @@ bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
   try {
     std::string body = "{\"sourceUrl\":\"https://twivideo.net/?trending\",\"urls\":[";
     bool first = true;
+    std::vector<std::wstring> validUrls;
     for (const auto& url : urls) {
       if (url.empty() || url.size() > 4096) continue;
       if (!first) body.push_back(',');
       first = false;
       body += WideToUtf8(JsonQuote(url));
+      validUrls.push_back(url);
+    }
+    body += "],\"metadata\":[";
+    bool firstMetadata = true;
+    const std::wregex resolutionPattern(L"/([0-9]{3,5})x([0-9]{3,5})/");
+    const std::wregex mediaIdPattern(L"/(ext_tw_video|amplify_video|tweet_video)/([0-9]+)/");
+    for (const auto& url : validUrls) {
+      if (!firstMetadata) body.push_back(',');
+      firstMetadata = false;
+      body += "{\"url\":" + WideToUtf8(JsonQuote(url));
+      std::wsmatch resolution;
+      if (std::regex_search(url, resolution, resolutionPattern)) {
+        try {
+          const auto width = std::stoul(resolution[1].str());
+          const auto height = std::stoul(resolution[2].str());
+          if (width > 0 && width <= 16384 && height > 0 && height <= 16384) {
+            body += ",\"width\":" + std::to_string(width);
+            body += ",\"height\":" + std::to_string(height);
+          }
+        } catch (...) {
+        }
+      }
+      std::wsmatch mediaId;
+      if (std::regex_search(url, mediaId, mediaIdPattern)) {
+        const std::wstring groupKey = L"twivideo-" + mediaId[1].str() + L"-" + mediaId[2].str();
+        body += ",\"variantGroupKey\":" + WideToUtf8(JsonQuote(groupKey));
+      }
+      body += ",\"analysisState\":\"pending\"}";
     }
     body += "]}";
     const fs::path pendingPath = dataDir_ / L"twivideo-import-pending.json";
