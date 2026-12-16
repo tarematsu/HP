@@ -245,11 +245,13 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     Fail(UnixMillis(), L"web-message-handler-failed");
     return;
   }
-  const int viewportWidth = static_cast<int>(std::max<LONG>(320, bounds.right - bounds.left));
-  const int viewportHeight = static_cast<int>(std::max<LONG>(480, bounds.bottom - bounds.top));
+  // Keep the site layout in a fixed portrait-phone viewport regardless of
+  // the native app window or the collector host's physical aspect ratio.
+  constexpr int kMobileViewportWidth = 390;
+  constexpr int kMobileViewportHeight = 844;
   const std::wstring deviceMetrics =
-      L"{\"width\":" + std::to_wstring(viewportWidth) +
-      L",\"height\":" + std::to_wstring(viewportHeight) +
+      L"{\"width\":" + std::to_wstring(kMobileViewportWidth) +
+      L",\"height\":" + std::to_wstring(kMobileViewportHeight) +
       L",\"deviceScaleFactor\":1,\"mobile\":true}";
   const HRESULT emulation = webview_->CallDevToolsProtocolMethod(
       L"Emulation.setDeviceMetricsOverride",
