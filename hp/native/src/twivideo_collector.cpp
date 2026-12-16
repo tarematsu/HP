@@ -415,7 +415,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
           statusRoot.appendChild(statusPanel);
         }
       }
-      statusPanel.textContent = 'TwiVideo 収集状況\\n' + stage + (detail ? '\\n' + detail : '');
+      statusPanel.textContent = 'TwiVideo 収集状況\n' + stage + (detail ? '\n' + detail : '');
     } catch (_) {}
   }
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -659,7 +659,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
       const style = getComputedStyle(element), rect = element.getBoundingClientRect();
       if (style.position !== 'fixed' || rect.width < innerWidth * .75 || rect.height < innerHeight * .65) continue;
       const marker = [element.id, element.className, element.getAttribute('aria-label'), element.getAttribute('title'), element.innerText?.slice(0,240)].join(' ').toLowerCase();
-      if (/(広告|advert|sponsor|promotion|pr\\b|ad[-_ ]?(popup|modal|overlay|interstitial))/i.test(marker)) element.style.setProperty('display','none','important');
+      if (/(広告|advert|sponsor|promotion|pr\b|ad[-_ ]?(popup|modal|overlay|interstitial))/i.test(marker)) element.style.setProperty('display','none','important');
     }
   };
   // Hide common ad slots even when the page inserts them after navigation.
@@ -672,7 +672,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     if (root.matches?.(selector)) root.style.setProperty('display','none','important');
     for (const element of root.querySelectorAll?.(selector) || []) element.style.setProperty('display','none','important');
   };
-  hideDynamicAdSlots(document.documentElement);\n  hidePopupAds(document.documentElement);
+  hideDynamicAdSlots(document.documentElement);
+  hidePopupAds(document.documentElement);
   const adMutationObserver = new MutationObserver(records => {
     for (const record of records) for (const node of record.addedNodes) { hideDynamicAdSlots(node); hidePopupAds(node); }
   });
