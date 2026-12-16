@@ -1,0 +1,101 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const sourcePath = new URL('../../native/src/twivideo_collector.cpp', import.meta.url);
+const nativeSource = readFileSync(sourcePath, 'utf8');
+const scriptMatch = nativeSource.match(/static constexpr wchar_t script\[\] = LR"JS\(([\s\S]*?)\)JS";/);
+assert.ok(scriptMatch, 'native collector must contain its WebView2 collection script');
+
+test('native TwiVideo collector follows API redirects and extracts detail-page video elements', async () => {
+  const apiUrl = 'https://twivideo.net/api/video.php?id=4460434';
+  const detailUrl = 'https://twivideo.net/video/detail/4460434';
+  const mediaUrl = 'https://video.twimg.com/ext_tw_video/4460434/pu/vid/1280x720/clip.mp4?tag=12';
+  const fetched = [];
+  let posted = '';
+
+  class FakeDOMParser {
+    parseFromString() {
+      return {
+        documentElement: { innerHTML: '' },
+        scripts: [],
+        querySelectorAll(selector) {
+          if (selector === 'meta[property="og:video"]') {
+            return [{ getAttribute: name => name === 'content' ? mediaUrl : null }];
+          }
+          return [];
+        }
+      };
+    }
+  }
+
+  const document = {
+    documentElement: { innerHTML: '', style: {}, scrollHeight: 1000 },
+    body: { style: {} },
+    head: { appendChild() {} },
+    scripts: [],
+    querySelector() { return null; },
+    createElement() { return { style: {}, parentNode: null }; },
+    querySelectorAll(selector) {
+      if (selector === 'a[href]') {
+        return [{ getAttribute: name => name === 'href' ? apiUrl : null }];
+      }
+      return [];
+    }
+  };
+
+  const context = {
+    document,
+    location: { href: 'https://twivideo.net/?trending' },
+    window: { scrollTo() {} },
+    performance: { getEntriesByType() { return []; } },
+    DOMParser: FakeDOMParser,
+    setTimeout(callback) { callback(); return 1; },
+    fetch: async url => {
+      fetched.push(String(url));
+      if (String(url) === apiUrl) {
+        return {
+          status: 200, ok: true, url: detailUrl,
+          headers: { get() { return ''; } },
+          async text() { return ''; }
+        };
+      }
+      assert.equal(String(url), detailUrl);
+      return {
+        status: 200, ok: true, url: detailUrl,
+        headers: { get() { return ''; } },
+        async text() { return '<meta property="og:video" content="' + mediaUrl + '">'; }
+      };
+    },
+    chrome: { webview: { postMessage(value) { posted = value; } } }
+  };
+
+  await vm.runInNewContext(scriptMatch[1], context);
+  const result = JSON.parse(posted);
+  assert.deepEqual(fetched, [apiUrl, detailUrl]);
+  assert.equal(result.apiUrlCount, 1);
+  assert.equal(result.attempted, 1);
+  assert.equal(result.resolvedPages, 1);
+  assert.equal(result.failedPages, 0);
+  assert.ok(result.urls.includes(mediaUrl));
+});
+
+test('native TwiVideo collector retains the tested userscript extraction surfaces', () => {
+  for (const marker of [
+    '[data-url], [data-src], [data-href], [onclick]',
+    'document.scripts',
+    'og:video:secure_url',
+    'twitter:player:stream',
+    'data-playlist',
+    'response.url || url',
+    'credentials:\'include\'',
+    'loadMore'
+  ]) {
+    assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
+  }
+  assert.match(nativeSource, /index\s*<\s*5/);
+  assert.match(nativeSource, /failedPages/);
+  assert.match(nativeSource, /twivideo-collector\.log/);
+});
