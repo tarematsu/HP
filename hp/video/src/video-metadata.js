@@ -1,6 +1,6 @@
 import { refreshFeedSnapshot } from './feed-snapshot.js';
 
-const MAX_ITEMS = 80;
+const MAX_ITEMS = 200;
 const MAX_GROUP_KEY_LENGTH = 200;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 
