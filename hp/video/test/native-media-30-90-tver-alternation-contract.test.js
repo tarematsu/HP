@@ -26,7 +26,7 @@ test('media cadence keeps startup-only X and fixed 60/58-minute playback phases'
   assert.match(mediaBase, /kNativeMediaTverContentDurationMs = 58U \* 60U \* 1000U/);
   assert.match(mediaBase, /return tver \? kNativeMediaTverContentDurationMs[\s\S]*: kNativeMediaYoutubeContentPhaseMs;/);
   assert.match(mediaBase, /NativeMediaPhaseIntervalMs\(phase_ == Phase::Tver\)/);
-  assert.match(mediaBase, /https:\/\/x\.com\/home\?homepanel=startup/);
+  assert.match(mediaBase, /https:\/\/x\.com\/KaiyoYagi\/media\?homepanel=startup/);
   assert.match(mediaHost, /startupXActive_ = false/);
   assert.doesNotMatch(mediaBase, /NativeMediaRandomWord|NativeMediaRandomBelow|NativeMediaDrawContentPlan|NativeMediaCurrentContentPlan/);
   assert.doesNotMatch(mediaBase, /if \(gNativeMediaPowerSaving\)/);
