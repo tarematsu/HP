@@ -3,7 +3,7 @@ import { queueSchedulerWatchdog } from './scheduler_coordinator.ts';
 import { spotifyArtistChartHistoryResponse } from './spotify_artist_chart_read.ts';
 import { stationheadLeaderboardProbeStatusResponse } from './stationhead_leaderboard_probe_status.ts';
 import { requestFamily } from './unified_routes.js';
-import { authorizedDevice, deviceIdFromRequest } from './auth.ts';
+import { authorizedDevice, deviceIdFromRequest } from './auth';
 import { shouldRefreshTverFeed, tverFeedResponse } from './tver_feed_runtime.js';
 import { dispatchTverFeedRefresh } from './tver_feed_refresh_coordinator.js';
 import { tverFeedObservability } from './tver_feed_observability.js';
