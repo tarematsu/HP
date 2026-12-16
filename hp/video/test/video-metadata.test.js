@@ -28,6 +28,7 @@ test('accepts native metadata with anime/other classification only after complet
   assert.equal(items.length, 1);
   assert.equal(items[0].classification, 'anime');
   assert.equal(items[0].analysisState, 'complete');
+  assert.equal(items[0].nativeProbeComplete, false);
 });
 
 test('keeps unclassified media pending and rejects invalid classifications', () => {
@@ -90,7 +91,7 @@ test('persists metadata by matching the already-imported media URL', async () =>
   assert.equal(count, 1);
   assert.match(captured.sql, /INNER JOIN videos AS video ON video\.media_url = incoming\.mediaUrl/);
   assert.match(captured.sql, /ON CONFLICT\(video_id\) DO UPDATE/);
-  assert.equal(captured.bindings.length, 3);
+  assert.equal(captured.bindings.length, 4);
 });
 
 test('stages metadata before a chunked URL import and applies it after insertion', async () => {
