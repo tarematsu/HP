@@ -5,26 +5,21 @@
 
 namespace hp {
 namespace {
-constexpr wchar_t kTrendingUrl[] = L"https://twivideo.net/?trending";
+constexpr std::array<const wchar_t*, 2> kCollectionUrls{
+    L"https://twivideo.net/?trending",
+    L"https://twivideo.net/?ranking",
+};
 constexpr wchar_t kMobileUserAgent[] =
     L"Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) "
     L"AppleWebKit/605.1.15 (KHTML, like Gecko) "
     L"Version/26.0 Mobile/15E148 Safari/604.1";
-constexpr int64_t kDailyIntervalMs = 24LL * 60 * 60 * 1000;
-constexpr int64_t kRetryIntervalMs = 60LL * 60 * 1000;
 constexpr int64_t kTimeoutMs = 5LL * 60 * 1000;
 
 bool Alive(const std::shared_ptr<std::atomic<bool>>& value) {
   return value && value->load(std::memory_order_acquire);
 }
 
-std::wstring LocalDateKey() {
-  SYSTEMTIME now{};
-  GetLocalTime(&now);
-  wchar_t value[16]{};
-  swprintf_s(value, L"%04u-%02u-%02u", now.wYear, now.wMonth, now.wDay);
-  return value;
-}
+
 }  // namespace
 
 namespace {
@@ -44,33 +39,36 @@ void TwivideoCollector::Start(int64_t nowMs) {
   if (started_) return;
   started_ = true;
   alive_ = std::make_shared<std::atomic<bool>>(true);
-  nextRunAt_ = AlreadySucceededToday() ? nowMs + kDailyIntervalMs : nowMs + 5'000;
-  log_.Info(L"Twivideo native collector scheduled");
-  RecordTwivideo(userDataFolder_, L"collector scheduled");
+  pageIndex_ = 0;
+  completed_ = false;
+  collectedUrls_.clear();
+  log_.Info(L"Twivideo foreground collection started");
+  RecordTwivideo(userDataFolder_, L"foreground collection started for trending and ranking");
+  Begin(nowMs);
 }
 
 void TwivideoCollector::Stop() {
   if (alive_) alive_->store(false, std::memory_order_release);
   started_ = creating_ = running_ = false;
   ++generation_;
-  timeoutAt_ = nextRunAt_ = 0;
+  timeoutAt_ = 0;
+  completed_ = true;
+  collectedUrls_.clear();
   CloseController();
   environment_.Reset();
 }
 
 void TwivideoCollector::Tick(int64_t nowMs) {
-  if (!started_) return;
+  if (!started_ || completed_) return;
   if ((creating_ || running_) && timeoutAt_ > 0 && nowMs >= timeoutAt_) {
     Fail(nowMs, L"collection-timeout");
-    return;
   }
-  if (!creating_ && !running_ && nextRunAt_ > 0 && nowMs >= nextRunAt_) {
-    if (AlreadySucceededToday()) {
-      nextRunAt_ = nowMs + kDailyIntervalMs;
-      return;
-    }
-    Begin(nowMs);
-  }
+}
+
+void TwivideoCollector::SetBounds(const RECT& bounds) {
+  bounds_ = bounds;
+  if (bounds_.right <= bounds_.left || bounds_.bottom <= bounds_.top) return;
+  if (controller_) controller_->put_Bounds(bounds_);
 }
 
 void TwivideoCollector::Begin(int64_t nowMs) {
@@ -138,9 +136,11 @@ void TwivideoCollector::CreateController(uint64_t generation) {
 
 void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
   if (!started_ || generation != generation_ || !controller_) return;
-  // Keep the controller logically visible to avoid WebView2 background
-  // throttling. DevTools device metrics below provide the actual 390x844 page viewport.
-  RECT bounds{0, 0, 1, 1};
+  // The WebView2 controller owns the entire native app client area during this device test.
+  RECT bounds = bounds_;
+  if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) GetClientRect(window_, &bounds);
+  if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) bounds = RECT{0, 0, 1, 1};
+  bounds_ = bounds;
   controller_->put_Bounds(bounds);
   controller_->put_IsVisible(TRUE);
   if (FAILED(controller_->get_CoreWebView2(&webview_)) || !webview_) {
@@ -164,10 +164,10 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
             if (!Alive(alive) || !started_ || generation != generation_ || !args) return S_OK;
             BOOL success = FALSE;
             if (FAILED(args->get_IsSuccess(&success)) || !success) {
-              Fail(UnixMillis(), L"trending-navigation-failed");
+              Fail(UnixMillis(), pageIndex_ == 0 ? L"trending-navigation-failed" : L"ranking-navigation-failed");
               return S_OK;
             }
-            RecordTwivideo(userDataFolder_, L"trending page navigation completed");
+            RecordTwivideo(userDataFolder_, pageIndex_ == 0 ? L"trending page navigation completed" : L"ranking page navigation completed");
             RunCollectionScript(generation);
             return S_OK;
           }).Get(), &navigationToken_);
@@ -191,22 +191,28 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
     Fail(UnixMillis(), L"web-message-handler-failed");
     return;
   }
+  const int viewportWidth = static_cast<int>(std::max<LONG>(320, bounds.right - bounds.left));
+  const int viewportHeight = static_cast<int>(std::max<LONG>(480, bounds.bottom - bounds.top));
+  const std::wstring deviceMetrics =
+      L"{\"width\":" + std::to_wstring(viewportWidth) +
+      L",\"height\":" + std::to_wstring(viewportHeight) +
+      L",\"deviceScaleFactor\":1,\"mobile\":true}";
   const HRESULT emulation = webview_->CallDevToolsProtocolMethod(
       L"Emulation.setDeviceMetricsOverride",
-      L"{\"width\":390,\"height\":844,\"deviceScaleFactor\":3,\"mobile\":true}",
+      deviceMetrics.c_str(),
       Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
           [this, alive, generation](HRESULT status, LPCWSTR) -> HRESULT {
             if (!Alive(alive) || !started_ || generation != generation_) return S_OK;
             if (FAILED(status)) {
               log_.Warn(L"Twivideo device-metrics emulation unavailable; using controller viewport");
             }
-            const HRESULT navigate = webview_->Navigate(kTrendingUrl);
+            const HRESULT navigate = webview_->Navigate(kCollectionUrls[pageIndex_]);
             if (FAILED(navigate)) Fail(UnixMillis(), L"trending-navigation-start-failed");
             return S_OK;
           }).Get());
   if (FAILED(emulation)) {
     log_.Warn(L"Twivideo device-metrics command could not start; using controller viewport");
-    const HRESULT navigate = webview_->Navigate(kTrendingUrl);
+    const HRESULT navigate = webview_->Navigate(kCollectionUrls[pageIndex_]);
     if (FAILED(navigate)) Fail(UnixMillis(), L"trending-navigation-start-failed");
   }
 }
@@ -332,9 +338,8 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   }
 
   const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
-  viewport.name='viewport'; viewport.content='width=390, initial-scale=1, maximum-scale=1, viewport-fit=cover';
+  viewport.name='viewport'; viewport.content='width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
   if (!viewport.parentNode) document.head.appendChild(viewport);
-  document.documentElement.style.width='390px'; document.body.style.width='390px';
   await sleep(1800);
   let clicks=0, apiLinks=getTwiVideoApiLinks(80);
   for (let index=0; index<5; index+=1) {
@@ -387,30 +392,20 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
 }
 
 void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json) {
-  if (!started_ || generation != generation_) return;
+  if (!started_ || completed_ || generation != generation_) return;
   running_ = false;
-  if (FAILED(result) || !json) {
-    Fail(UnixMillis(), L"collection-script-failed");
-    return;
-  }
+  if (FAILED(result) || !json) { Fail(UnixMillis(), L"collection-script-failed"); return; }
   try {
     const auto value = winrt::Windows::Data::Json::JsonValue::Parse(json);
     const auto object = value.GetObject();
-    if (!object.GetNamedBoolean(L"ok", false)) {
-      Fail(UnixMillis(), L"collection-result-invalid");
-      return;
-    }
+    if (!object.GetNamedBoolean(L"ok", false)) { Fail(UnixMillis(), L"collection-result-invalid"); return; }
     const auto array = object.GetNamedArray(L"urls");
-    std::vector<std::wstring> urls;
-    std::set<std::wstring> seen;
     for (const auto& item : array) {
       if (item.ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
       const std::wstring url = item.GetString().c_str();
-      if (url.starts_with(L"https://video.twimg.com/") ||
-          url.starts_with(L"https://pbs.twimg.com/")) {
-        if (seen.insert(url).second) urls.push_back(url);
-      }
+      if (url.starts_with(L"https://video.twimg.com/") || url.starts_with(L"https://pbs.twimg.com/")) collectedUrls_.insert(url);
     }
+    const std::wstring pageName = pageIndex_ == 0 ? L"trending" : L"ranking";
     const int clicks = static_cast<int>(object.GetNamedNumber(L"clicks", 0));
     const int apiCount = static_cast<int>(object.GetNamedNumber(L"apiUrlCount", 0));
     const int attempted = static_cast<int>(object.GetNamedNumber(L"attempted", 0));
@@ -418,86 +413,43 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
     const int emptyPages = static_cast<int>(object.GetNamedNumber(L"emptyPages", 0));
     const int failedPages = static_cast<int>(object.GetNamedNumber(L"failedPages", 0));
     const int directCount = static_cast<int>(object.GetNamedNumber(L"directUrlCount", 0));
-    std::wstring summary = L"page processed clicks=" + std::to_wstring(clicks) +
-        L" api_links=" + std::to_wstring(apiCount) +
-        L" attempted=" + std::to_wstring(attempted) +
-        L" resolved_pages=" + std::to_wstring(resolvedPages) +
-        L" empty_pages=" + std::to_wstring(emptyPages) +
-        L" failed_pages=" + std::to_wstring(failedPages) +
-        L" direct_urls=" + std::to_wstring(directCount) +
-        L" video_urls=" + std::to_wstring(urls.size());
-    RecordTwivideo(userDataFolder_, summary);
-    if (object.HasKey(L"errors") &&
-        object.GetNamedValue(L"errors").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
+    RecordTwivideo(userDataFolder_, L"page processed page=" + pageName +
+      L" clicks=" + std::to_wstring(clicks) + L" api_links=" + std::to_wstring(apiCount) +
+      L" attempted=" + std::to_wstring(attempted) + L" resolved_pages=" + std::to_wstring(resolvedPages) +
+      L" empty_pages=" + std::to_wstring(emptyPages) + L" failed_pages=" + std::to_wstring(failedPages) +
+      L" direct_urls=" + std::to_wstring(directCount) + L" page_video_urls=" + std::to_wstring(array.Size()) +
+      L" accumulated_video_urls=" + std::to_wstring(collectedUrls_.size()));
+    if (object.HasKey(L"errors") && object.GetNamedValue(L"errors").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
       const auto errors = object.GetNamedArray(L"errors");
-      for (uint32_t index = 0; index < errors.Size(); ++index)
-        if (errors.GetAt(index).ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
-          RecordTwivideo(userDataFolder_, L"API error: " + std::wstring(errors.GetAt(index).GetString().c_str()));
+      for (uint32_t i = 0; i < errors.Size(); ++i) if (errors.GetAt(i).ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
+        RecordTwivideo(userDataFolder_, pageName + L" API error: " + std::wstring(errors.GetAt(i).GetString().c_str()));
     }
-    if (object.HasKey(L"statuses") &&
-        object.GetNamedValue(L"statuses").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
-      const auto statuses = object.GetNamedArray(L"statuses");
-      std::wstring statusSummary = L"API HTTP statuses:";
-      for (uint32_t index = 0; index < statuses.Size(); ++index)
-        if (statuses.GetAt(index).ValueType() == winrt::Windows::Data::Json::JsonValueType::Number)
-          statusSummary += L" " + std::to_wstring(static_cast<int>(statuses.GetAt(index).GetNumber()));
-      RecordTwivideo(userDataFolder_, statusSummary);
+    if (object.HasKey(L"statuses") && object.GetNamedValue(L"statuses").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
+      const auto statuses = object.GetNamedArray(L"statuses"); std::wstring summary = pageName + L" API HTTP statuses:";
+      for (uint32_t i = 0; i < statuses.Size(); ++i) if (statuses.GetAt(i).ValueType() == winrt::Windows::Data::Json::JsonValueType::Number)
+        summary += L" " + std::to_wstring(static_cast<int>(statuses.GetAt(i).GetNumber()));
+      RecordTwivideo(userDataFolder_, summary);
     }
-    log_.Info(L"Twivideo page processed clicks=" + std::to_wstring(clicks) +
-              L" api_urls=" + std::to_wstring(apiCount) +
-              L" video_urls=" + std::to_wstring(urls.size()));
-    if (urls.empty()) {
-      RecordTwivideo(userDataFolder_, L"collection produced no usable video URLs");
-      Fail(UnixMillis(), L"no-video-urls");
+    if (pageIndex_ + 1 < kCollectionUrls.size()) {
+      ++pageIndex_; RecordTwivideo(userDataFolder_, L"switching foreground WebView to ranking page");
+      const HRESULT nav = webview_->Navigate(kCollectionUrls[pageIndex_]);
+      if (FAILED(nav)) Fail(UnixMillis(), L"ranking-navigation-start-failed");
       return;
     }
-    if (!cloud_.ImportTwivideoUrls(urls)) {
-      RecordTwivideo(userDataFolder_, L"cloud import queue rejected collected URLs");
-      Fail(UnixMillis(), L"cloud-import-queue-failed");
-      return;
-    }
-    if (!SaveSuccessToday()) {
-      RecordTwivideo(userDataFolder_, L"failed to write twivideo-last-success.txt");
-      Fail(UnixMillis(), L"success-marker-write-failed");
-      return;
-    }
-    RecordTwivideo(userDataFolder_, L"URLs queued locally for cloud upload; success marker saved");
-    ScheduleNext(UnixMillis(), true);
-    log_.Info(L"Twivideo collection completed urls=" + std::to_wstring(urls.size()));
-    ++generation_;
-    CloseController();
-    environment_.Reset();
-  } catch (...) {
-    Fail(UnixMillis(), L"collection-result-parse-failed");
-  }
+    if (collectedUrls_.empty()) { Fail(UnixMillis(), L"no-video-urls-from-trending-or-ranking"); return; }
+    std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
+    if (!cloud_.ImportTwivideoUrls(urls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
+    RecordTwivideo(userDataFolder_, L"both pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
+    completed_ = true; timeoutAt_ = 0;
+    log_.Info(L"Twivideo foreground collection completed urls=" + std::to_wstring(urls.size()));
+  } catch (...) { Fail(UnixMillis(), L"collection-result-parse-failed"); }
 }
 
-void TwivideoCollector::Fail(int64_t nowMs, std::wstring_view reason) {
-  log_.Warn(L"Twivideo collection failed: " + std::wstring(reason));
-  RecordTwivideo(userDataFolder_, L"collection failed: " + std::wstring(reason));
-  creating_ = running_ = false;
-  timeoutAt_ = 0;
-  ++generation_;
-  CloseController();
-  environment_.Reset();
-  ScheduleNext(nowMs, false);
-}
-
-void TwivideoCollector::ScheduleNext(int64_t nowMs, bool success) {
-  timeoutAt_ = 0;
-  nextRunAt_ = nowMs + (success ? kDailyIntervalMs : kRetryIntervalMs);
-}
-
-bool TwivideoCollector::AlreadySucceededToday() const {
-  std::ifstream input(userDataFolder_ / L"twivideo-last-success.txt", std::ios::binary);
-  if (!input) return false;
-  std::string saved((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-  return Utf8ToWide(saved) == LocalDateKey();
-}
-
-bool TwivideoCollector::SaveSuccessToday() const {
-  return AtomicWriteText(userDataFolder_ / L"twivideo-last-success.txt",
-                         WideToUtf8(LocalDateKey()));
+void TwivideoCollector::Fail(int64_t, std::wstring_view reason) {
+  log_.Warn(L"Twivideo foreground collection failed: " + std::wstring(reason));
+  RecordTwivideo(userDataFolder_, L"foreground collection failed: " + std::wstring(reason));
+  creating_ = running_ = false; timeoutAt_ = 0; completed_ = true; ++generation_;
+  // Keep the foreground WebView visible at the failing page for on-device diagnosis.
 }
 
 void TwivideoCollector::CloseController() noexcept {

@@ -26,7 +26,7 @@ test('native app schedules one stable randomized restart in each of three daily 
   assert.match(app, /GetComputerNameW\(computerName, &length\)/);
   assert.match(app, /RestartTargetMillisecondsOfDay\(local, index\)/);
   assert.match(app, /RestartTargetMillisecondsOfDay\(tomorrow, 0\)/);
-  assert.match(app, /nextScheduledRestartAt_ = startupAt_ \+ MillisecondsUntilNextRandomizedRestart\(\)/);
+  assert.match(app, /if \(!kTwivideoForegroundTestMode\) \{[\s\S]*nextScheduledRestartAt_ = startupAt_ \+ MillisecondsUntilNextRandomizedRestart\(\)/);
   assert.match(app, /now >= nextScheduledRestartAt_/);
   assert.match(app, /exitCode_ = kScheduledRestartExitCode/);
   assert.match(appHeader, /kScheduledRestartExitCode = 43/);
