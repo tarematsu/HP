@@ -554,8 +554,15 @@ bool CloudClient::ImportXAnimeUrls(const std::vector<std::wstring>& urls) {
     }
     body += "]}";
     if (first) return false;
-    const fs::path pendingPath = dataDir_ / L"x-anime-import-pending.json";
-    if (fs::exists(pendingPath) || !AtomicWriteText(pendingPath, body)) return false;
+    const fs::path queueDir = dataDir_ / L"x-anime-import-queue";
+    std::error_code error;
+    fs::create_directories(queueDir, error);
+    if (error) return false;
+    static std::atomic<uint64_t> sequence{0};
+    const std::wstring fileName = L"batch-" + std::to_wstring(GetTickCount64()) +
+        L"-" + std::to_wstring(sequence.fetch_add(1, std::memory_order_relaxed)) + L".json";
+    const fs::path pendingPath = queueDir / fileName;
+    if (!AtomicWriteText(pendingPath, body)) return false;
     log_.Info(L"X anime media import queued final_video_urls=" + std::to_wstring(urls.size()));
     RefreshNow();
     return true;
@@ -567,21 +574,32 @@ bool CloudClient::ImportXAnimeUrls(const std::vector<std::wstring>& urls) {
 
 void CloudClient::UploadPendingXAnimeImport() {
   std::lock_guard pendingLock(pendingTwivideoImportMutex_);
-  const fs::path pendingPath = dataDir_ / L"x-anime-import-pending.json";
-  const auto body = ReadTextFile(pendingPath);
-  if (!body || body->empty() || deviceToken_.empty()) return;
-  try {
-    const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
-    const auto response = Request(L"POST", path, deviceToken_, {}, *body);
-    if (response.status == 200 || response.status == 202) {
-      if (!DeleteFileW(pendingPath.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
-        log_.Warn(L"X anime import acknowledged but pending file could not be removed");
-      else log_.Info(L"X anime media import uploaded to cloud");
-      return;
+  const fs::path queueDir = dataDir_ / L"x-anime-import-queue";
+  std::error_code error;
+  if (!fs::is_directory(queueDir, error) || error) return;
+  size_t uploaded = 0;
+  for (fs::directory_iterator it(queueDir, error), end; !error && it != end && uploaded < 8; it.increment(error)) {
+    if (!it->is_regular_file(error) || error || it->path().extension() != L".json") continue;
+    const auto body = ReadTextFile(it->path());
+    if (!body || body->empty() || deviceToken_.empty()) continue;
+    try {
+      const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
+      const auto response = Request(L"POST", path, deviceToken_, {}, *body);
+      if (response.status == 200 || response.status == 202) {
+        if (DeleteFileW(it->path().c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND) {
+          ++uploaded;
+          log_.Info(L"X anime media import uploaded to cloud");
+        } else {
+          log_.Warn(L"X anime import acknowledged but pending file could not be removed");
+        }
+      } else {
+        log_.Warn(L"X anime media import returned HTTP " + std::to_wstring(response.status));
+        break;
+      }
+    } catch (const std::exception& errorValue) {
+      log_.Warn(L"X anime media import upload failed: " + Utf8ToWide(errorValue.what()));
+      break;
     }
-    log_.Warn(L"X anime media import returned HTTP " + std::to_wstring(response.status));
-  } catch (const std::exception& error) {
-    log_.Warn(L"X anime media import upload failed: " + Utf8ToWide(error.what()));
   }
 }
 
