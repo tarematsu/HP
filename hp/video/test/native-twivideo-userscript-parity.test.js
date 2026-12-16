@@ -11,27 +11,10 @@ const scriptChunks = [...nativeSource.matchAll(/value \+= LR"JS\(([\s\S]*?)\)JS"
 const collectionScript = scriptChunks.join('');
 assert.ok(scriptChunks.length >= 2, 'native collector script must be split into compiler-safe literals');
 
-test('native TwiVideo collector follows API redirects and extracts detail-page video elements', async () => {
+test('native TwiVideo collector forwards API URLs for server-side redirect resolution', async () => {
   const apiUrl = 'https://twivideo.net/api/video.php?id=4460434';
-  const detailUrl = 'https://twivideo.net/video/detail/4460434';
-  const mediaUrl = 'https://video.twimg.com/ext_tw_video/4460434/pu/vid/1280x720/clip.mp4?tag=12';
   const fetched = [];
   let posted = '';
-
-  class FakeDOMParser {
-    parseFromString() {
-      return {
-        documentElement: { innerHTML: '' },
-        scripts: [],
-        querySelectorAll(selector) {
-          if (selector === 'meta[property="og:video"]') {
-            return [{ getAttribute: name => name === 'content' ? mediaUrl : null }];
-          }
-          return [];
-        }
-      };
-    }
-  }
 
   const document = {
     documentElement: { innerHTML: '', style: {}, scrollHeight: 1000 },
@@ -54,36 +37,20 @@ test('native TwiVideo collector follows API redirects and extracts detail-page v
     window: { scrollTo() {} },
     getComputedStyle() { return { overflowY: 'auto' }; },
     performance: { getEntriesByType() { return []; } },
-    DOMParser: FakeDOMParser,
     URL,
     setTimeout(callback) { callback(); return 1; },
-    fetch: async url => {
-      fetched.push(String(url));
-      if (String(url) === apiUrl) {
-        return {
-          status: 200, ok: true, url: detailUrl,
-          headers: { get() { return ''; } },
-          async text() { return ''; }
-        };
-      }
-      assert.equal(String(url), detailUrl);
-      return {
-        status: 200, ok: true, url: detailUrl,
-        headers: { get() { return ''; } },
-        async text() { return '<meta property="og:video" content="' + mediaUrl + '">'; }
-      };
-    },
+    fetch: async url => { fetched.push(String(url)); throw new Error('browser must not resolve cross-origin API redirects'); },
     chrome: { webview: { postMessage(value) { posted = value; } } }
   };
 
   await vm.runInNewContext(collectionScript, context);
   const result = JSON.parse(posted);
-  assert.deepEqual(fetched, [apiUrl, detailUrl]);
+  assert.deepEqual(fetched, []);
   assert.equal(result.apiUrlCount, 1);
-  assert.equal(result.attempted, 1);
-  assert.equal(result.resolvedPages, 1);
+  assert.equal(result.attempted, 0);
+  assert.equal(result.resolvedPages, 0);
   assert.equal(result.failedPages, 0);
-  assert.ok(result.urls.includes(mediaUrl));
+  assert.ok(result.apiUrls.includes(apiUrl));
 });
 
 test('native TwiVideo collector retains the tested userscript extraction surfaces', () => {
