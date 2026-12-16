@@ -255,7 +255,7 @@ export default {
       const deviceId = deviceIdFromRequest(request);
       if (!deviceId || !authorizedDevice(request, env, deviceId)) return unauthorizedVideoResponse();
       const contentLength = Number(request.headers.get('content-length') || 0);
-      if (contentLength > 256 * 1024) {
+      if (contentLength > 512 * 1024) {
         return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
       }
       let body;
@@ -263,17 +263,17 @@ export default {
         return Response.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
       }
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
-          !Array.isArray(body.urls) || body.urls.length === 0 || body.urls.length > 80 ||
+          !Array.isArray(body.urls) || body.urls.length === 0 || body.urls.length > 200 ||
           body.urls.some((value) => typeof value !== 'string' || value.length > 4096 ||
             !/^https:\/\/(?:video\.twimg\.com|pbs\.twimg\.com)\//i.test(value)) ||
-          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 160))) {
+          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 400))) {
         return Response.json({ ok: false, error: 'Invalid final video URL or metadata list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
       if (sourceUrl !== 'https://twivideo.net/?trending') {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
-      const importUrls = [...new Set(body.urls)].slice(0, 80);
+      const importUrls = [...new Set(body.urls)].slice(0, 200);
       const importUrlSet = new Set(importUrls);
       const metadataByUrl = new Map();
       for (const item of body.metadata || []) {
@@ -317,7 +317,7 @@ export default {
         return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
       }
       const payload = await request.text();
-      if (new TextEncoder().encode(payload).byteLength > 256 * 1024) {
+      if (new TextEncoder().encode(payload).byteLength > 512 * 1024) {
         return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
       }
       const response = await integratedVideoFetch(
