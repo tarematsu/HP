@@ -4,7 +4,9 @@ import {
   normalizeVideoMetadataPayload,
   persistVideoMetadata,
   persistPendingVideoMetadata,
-  applyPendingVideoMetadata
+  applyPendingVideoMetadata,
+  enqueueVideoMetadataProbeTasks,
+  handleVideoMetadataTasks
 } from '../src/video-metadata.js';
 
 test('accepts native metadata with anime/other classification only after completed analysis', () => {
@@ -126,4 +128,52 @@ test('stages metadata before a chunked URL import and applies it after insertion
   assert.equal(await applyPendingVideoMetadata(db, [item.url]), 1);
   assert.match(calls[1].sql, /INNER JOIN videos AS video ON video.media_url = pending.media_url/);
   assert.equal(calls[3].batchSize, 2);
+});
+
+
+test('liveness enqueues only a bounded set of active TwiVideo rows missing basic metadata', async () => {
+  let captured;
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...bindings) {
+          captured = { sql, bindings };
+          return { async run() { return { meta: { changes: 6 } }; } };
+        }
+      };
+    }
+  };
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:00:00.000Z'), 6);
+  assert.match(captured.sql, /video_metadata_probe_queue/);
+  assert.match(captured.sql, /video\.status = 'active'/);
+  assert.match(captured.sql, /video\.media_url LIKE 'https:\/\/video\.twimg\.com\/%'/);
+  assert.match(captured.sql, /metadata\.size_bytes IS NULL/);
+  assert.equal(captured.bindings[1], 6);
+});
+
+test('native metadata task endpoint returns queued URLs without exposing non-queued videos', async () => {
+  let captured;
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...bindings) {
+          captured = { sql, bindings };
+          return { async all() {
+            return { results: [{ id: 11, url: 'https://video.twimg.com/a.mp4' }] };
+          } };
+        }
+      };
+    }
+  };
+  const response = await handleVideoMetadataTasks(
+    new Request('https://video.internal/api/admin/video-metadata/tasks'),
+    { DB: db }
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    items: [{ id: 11, url: 'https://video.twimg.com/a.mp4' }]
+  });
+  assert.match(captured.sql, /FROM video_metadata_probe_queue/);
+  assert.equal(captured.bindings[0], 6);
 });
