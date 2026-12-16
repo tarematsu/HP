@@ -440,6 +440,33 @@ TelemetryReceipt CloudClient::SendTelemetry(const std::string& jsonBody) {
   return {};
 }
 
+bool CloudClient::ImportTwivideoUrls(const std::vector<std::wstring>& urls) {
+  if (deviceToken_.empty() || urls.empty() || urls.size() > 80) return false;
+  try {
+    std::string body = "{\"sourceUrl\":\"https://twivideo.net/?trending\",\"urls\":[";
+    bool first = true;
+    for (const auto& url : urls) {
+      if (url.empty() || url.size() > 4096) continue;
+      if (!first) body.push_back(',');
+      first = false;
+      body += WideToUtf8(JsonQuote(url));
+    }
+    body += "]}";
+    if (first) return false;
+    const std::wstring path = L"/v1/native/twivideo-import?deviceId=" + config_.deviceId;
+    const auto response = Request(L"POST", path, deviceToken_, {}, body);
+    if (response.status == 200 || response.status == 202) {
+      log_.Info(L"Twivideo import accepted urls=" + std::to_wstring(urls.size()));
+      RefreshNow();
+      return true;
+    }
+    log_.Warn(L"Twivideo import returned HTTP " + std::to_wstring(response.status));
+  } catch (const std::exception& error) {
+    log_.Warn(L"Twivideo import failed: " + Utf8ToWide(error.what()));
+  }
+  return false;
+}
+
 bool CloudClient::AcknowledgeCommand(int64_t id, bool success, const std::wstring& result) {
   try {
     const std::string escapedResult = EscapeJson(result);
