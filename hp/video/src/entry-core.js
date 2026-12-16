@@ -129,7 +129,7 @@ function invalidateCaches(db) {
   invalidateStatusCache(db);
   invalidatePlaybackResponseCache(db);
   invalidateAllActivePlaybackCache(db);
-  await refreshFeedSnapshot({ DB: db, DATA_BUCKET: db?.DATA_BUCKET });
+  await refreshFeedSnapshot(env);
 }
 
 function invalidateAfterCollectionGroup(db, results) {
@@ -139,7 +139,8 @@ function invalidateAfterCollectionGroup(db, results) {
   else invalidateStatusCache(db);
 }
 
-async function invalidateAfterLiveness(db, result) {
+async function invalidateAfterLiveness(env, result) {
+  const db = env.DB;
   invalidateStatusCache(db);
   const deadCount = Number(result?.deadCount || 0);
   const revivedCount = Number(result?.revivedCount || 0);
@@ -407,7 +408,7 @@ export default {
       ctx.waitUntil(
         runLivenessMonitor(env)
           .then((result) => {
-            await invalidateAfterLiveness(env.DB, result);
+            await invalidateAfterLiveness(env, result);
             return result;
           })
           .catch((error) => {
