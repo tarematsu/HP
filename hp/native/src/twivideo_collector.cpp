@@ -92,7 +92,7 @@ bool ResolveTwivideoApiRedirect(const std::wstring& apiUrl,
     for (int redirect = 0; redirect <= 8; ++redirect) {
       std::wstring host, path;
       if (!ParseAllowedHttpsUrl(currentUrl, &host, &path)) return false;
-      WinHttpHandle connection(WinHttpConnect(session, host.c_str(), parts.nPort, 0));
+      WinHttpHandle connection(WinHttpConnect(session, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0));
       if (!connection) { retryWithDirectConnection = true; break; }
       WinHttpHandle request(WinHttpOpenRequest(connection, L"GET", path.c_str(),
           nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
