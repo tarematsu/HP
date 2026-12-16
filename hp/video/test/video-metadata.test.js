@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizeVideoMetadataPayload,
-  persistVideoMetadata
+  persistVideoMetadata,
+  persistPendingVideoMetadata,
+  applyPendingVideoMetadata
 } from '../src/video-metadata.js';
 
 test('accepts native metadata with anime/other classification only after completed analysis', () => {
@@ -87,4 +89,41 @@ test('persists metadata by matching the already-imported media URL', async () =>
   assert.match(captured.sql, /INNER JOIN videos AS video ON video\.media_url = incoming\.mediaUrl/);
   assert.match(captured.sql, /ON CONFLICT\(video_id\) DO UPDATE/);
   assert.equal(captured.bindings.length, 3);
+});
+
+test('stages metadata before a chunked URL import and applies it after insertion', async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...bindings) {
+          calls.push({ sql, bindings });
+          return { async all() { return { results: [{ video_id: 9 }] }; } };
+        }
+      };
+    },
+    async batch(statements) {
+      calls.push({ batchSize: statements.length });
+      return [{ results: [{ video_id: 9 }] }, { success: true }];
+    }
+  };
+  const item = {
+    url: 'https://video.twimg.com/ext_tw_video/123/pu/vid/avc1/1280x720/a.mp4',
+    width: 1280,
+    height: 720,
+    durationMs: null,
+    sizeBytes: null,
+    bitrateBps: null,
+    contentSha256: null,
+    variantGroupKey: 'twivideo-ext_tw_video-123',
+    classification: null,
+    analysisState: 'pending',
+    analysisVersion: null
+  };
+  assert.equal(await persistPendingVideoMetadata(db, [item]), 1);
+  assert.match(calls[0].sql, /INSERT INTO video_metadata_pending/);
+
+  assert.equal(await applyPendingVideoMetadata(db, [item.url]), 1);
+  assert.equal(calls[1].batchSize, 2);
+  assert.match(calls[2].sql, /INNER JOIN videos AS video ON video.media_url = pending.media_url/);
 });
