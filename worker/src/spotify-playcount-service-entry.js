@@ -5,7 +5,7 @@ import {
   SPOTIFY_PLAYCOUNT_CRON,
 } from './spotify-scheduled-queue.js';
 
-export { SPOTIFY_ARTIST_CHART_CRON, SPOTIFY_PLAYCOUNT_CRON };
+export { SPOTIFY_PLAYCOUNT_CRON };
 
 async function runScheduled(controller, env, ctx) {
   return app.scheduled(controller, env, ctx);
