@@ -254,7 +254,7 @@ test('native media crops video to fill the panel for YouTube, TVer and X', () =>
   assert.ok(mediaViewport.includes("#movie_player video{object-fit:cover!important;}"));
   assert.ok(mediaViewport.includes(".homepanel-native-media-player video{display:block!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover!important;"));
   assert.ok(mediaViewport.includes("const x = host === 'x.com' || host === 'www.x.com';"));
-  assert.match(mediaViewport, /if \\(tver \\|\\| x\\)/);
+  assert.match(mediaViewport, /if \(tver \|\| x\)/);
   assert.match(mediaViewport, /data-testid="videoPlayer"/);
   assert.match(mediaViewport, /object-position:center center!important/);
 });
