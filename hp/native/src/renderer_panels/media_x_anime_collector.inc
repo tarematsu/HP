@@ -1,6 +1,6 @@
 constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
 (() => {
-  if (location.hostname !== 'x.com' || location.pathname !== '/KaiyoYagi/media' ||
+  if (location.hostname !== 'x.com' || location.pathname.toLowerCase() !== '/kaiyoyagi/media' ||
       !/(?:^|[?&])homepanel=startup(?:&|$)/.test(location.search)) return false;
   const runtime = window.__homePanelXAnimeCollector || (window.__homePanelXAnimeCollector = {});
   if (runtime.started) return true;
