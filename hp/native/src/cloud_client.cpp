@@ -271,10 +271,16 @@ std::optional<std::wstring> ResolveTwivideoApiRedirect(const std::wstring& apiUr
         WINHTTP_FLAG_SECURE) : nullptr;
     DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     if (request) {
-      WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY,
-          &redirectPolicy, sizeof(redirectPolicy));
-      WinHttpAddRequestHeaders(request, L"Range: bytes=0-0\r\n", -1,
-          WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+      const bool redirectDisabled = WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY,
+          &redirectPolicy, sizeof(redirectPolicy)) != FALSE;
+      const bool rangeAdded = WinHttpAddRequestHeaders(request, L"Range: bytes=0-0\r\n",
+          static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE) != FALSE;
+      if (!redirectDisabled || !rangeAdded) {
+        WinHttpCloseHandle(request);
+        WinHttpCloseHandle(connection);
+        request = nullptr;
+        connection = nullptr;
+      }
     }
 
     DWORD status = 0;
