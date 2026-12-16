@@ -116,6 +116,9 @@ test('native TwiVideo collection is foreground-only and visits both requested pa
 
 test('native metadata worker polls bounded liveness tasks without following external redirects', () => {
   assert.match(cloudSource, /ProcessTwivideoMetadataTasks\(\)/);
+  assert.match(cloudSource, /ResolveTwivideoApiRedirect\(/);
+  assert.match(cloudSource, /WINHTTP_QUERY_LOCATION/);
+  assert.match(cloudSource, /apiUrls\[index\]/);
   assert.match(cloudSource, /WINHTTP_OPTION_REDIRECT_POLICY_NEVER/);
   assert.match(cloudSource, /parts\.nPort != INTERNET_DEFAULT_HTTPS_PORT/);
   assert.match(cloudSource, /nativeProbeComplete/);
