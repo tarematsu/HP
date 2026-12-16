@@ -100,7 +100,7 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
-  assert.match(nativeSource, /index\s*<\s*5/);
+  assert.match(nativeSource, /const maxLoadMoreClicks\s*=\s*30/);
   assert.match(nativeSource, /failedPages/);
   assert.match(nativeSource, /twivideo-collector\.log/);
 });
