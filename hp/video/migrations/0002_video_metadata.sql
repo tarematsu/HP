@@ -31,3 +31,22 @@ CREATE INDEX IF NOT EXISTS idx_video_metadata_classification
   ON video_metadata(classification, analysis_state, video_id);
 CREATE INDEX IF NOT EXISTS idx_video_metadata_sha256
   ON video_metadata(content_sha256, video_id);
+
+CREATE TABLE IF NOT EXISTS video_metadata_pending (
+  media_url TEXT PRIMARY KEY,
+  width INTEGER,
+  height INTEGER,
+  duration_ms INTEGER,
+  size_bytes INTEGER,
+  bitrate_bps INTEGER,
+  content_sha256 TEXT,
+  variant_group_key TEXT,
+  classification TEXT CHECK (classification IN ('anime', 'other')),
+  analysis_state TEXT NOT NULL DEFAULT 'pending'
+    CHECK (analysis_state IN ('pending', 'complete', 'failed')),
+  analysis_version TEXT,
+  analyzed_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_video_metadata_pending_updated
+  ON video_metadata_pending(updated_at);
