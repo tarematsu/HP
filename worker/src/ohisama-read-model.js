@@ -51,7 +51,9 @@ function validPayload(payload) {
 
 function upgradeLegacyPayload(payload) {
   if (!validPayload(payload)) return null;
-  if (Array.isArray(payload.weekly)) return payload;
+  if (Array.isArray(payload.weekly) && (payload.weekly.length || !payload.daily.length)) return payload;
+  // Backfill an empty weekly array once. After this migration, incremental
+  // refreshes replace only affected weeks instead of rebuilding all history.
   return {
     ...payload,
     weekly: rollupStationheadWeekly(payload.daily, integer(payload.updated_at) ?? Date.now()),
