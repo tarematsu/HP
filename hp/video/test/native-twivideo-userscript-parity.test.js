@@ -105,6 +105,9 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
   assert.match(nativeSource, /const maxLoadMoreClicks\s*=\s*30/);
+  assert.match(nativeSource, /collectionHostWindow_ = CreateCollectionHostWindow\\(window_, bounds_/);
+  assert.match(collectionScript, /mutationCount: domMutationCount/);
+  assert.match(nativeSource, /controller_->put_Bounds\\(localBounds\\)/);
   assert.match(nativeSource, /CreateCoreWebView2ControllerWithOptions\(\s*collectionHostWindow_/);
   assert.match(nativeSource, /SetWindowPos\(host, HWND_TOP/);
   assert.match(collectionScript, /async function scrollPageToBottom/);
