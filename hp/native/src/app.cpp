@@ -60,7 +60,7 @@ void MixRestartHash(uint64_t& hash, uint64_t value) {
   }
 }
 
-LRESULT CALLBACK TwivideoStatusWindowProc(HWND hwnd, UINT message, WPARAM, LPARAM) {
+LRESULT CALLBACK TwivideoStatusWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
   if (message == WM_NCHITTEST) return HTTRANSPARENT;
   if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
   if (message == WM_ERASEBKGND) return 1;
