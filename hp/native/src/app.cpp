@@ -9,6 +9,8 @@ namespace hp {
 namespace {
 constexpr wchar_t kWindowClass[] = L"HomePanelNativeWindow";
 constexpr uint32_t kFastTickMs = 2000;
+// Temporary device-test mode: TWIVIDEO owns the full native client surface.
+constexpr bool kTwivideoForegroundTestMode = true;
 constexpr int64_t kErrorDialogCheckIntervalMs = 2 * 60'000;
 constexpr int64_t kErrorDialogRestartCooldownMs = 10LL * 60LL * 1000LL;
 // Windows can combine non-urgent App deadline wakeups with existing system
@@ -241,10 +243,12 @@ void App::StartServices() {
   }
 
   const fs::path stationheadUserData = dataDir_ / L"webview2-youtube-mv";
-  stationheadLeaderboardCollector_ =
-      std::make_unique<StationheadLeaderboardCollector>(
-          window_, stationheadUserData, kStationheadOzekiProfile, *logger_);
-  if (stationheadEnabled_) InitializeStationheadServices();
+  if (!kTwivideoForegroundTestMode) {
+    stationheadLeaderboardCollector_ =
+        std::make_unique<StationheadLeaderboardCollector>(
+            window_, stationheadUserData, kStationheadOzekiProfile, *logger_);
+    if (stationheadEnabled_) InitializeStationheadServices();
+  }
 
   startupAt_ = UnixMillis();
   stationheadStartupAt_ = startupAt_;
@@ -286,6 +290,7 @@ void App::StartServices() {
   cloudStarted_ = true;
   twivideoCollector_ = std::make_unique<TwivideoCollector>(
       window_, dataDir_ / L"webview2-twivideo", *cloud_, *logger_);
+  twivideoCollector_->SetBounds(workspaceBounds_);
   twivideoCollector_->Start(startupAt_);
 
   LoadAirHistory();
@@ -306,13 +311,13 @@ void App::StartDeferredServices(int64_t now) {
     logger_->Warn(L"Native dashboard/YouTube started by deferred recovery");
   }
 
-  if (stationheadLeaderboardCollector_ && !stationheadLeaderboardCollectorStarted_) {
+  if (!kTwivideoForegroundTestMode && stationheadLeaderboardCollector_ && !stationheadLeaderboardCollectorStarted_) {
     stationheadLeaderboardCollector_->Start(now);
     stationheadLeaderboardCollectorStarted_ = true;
     logger_->Info(L"Stationhead leaderboard collector started independently of playback windows");
   }
 
-  if (stationheadEnabled_) {
+  if (stationheadEnabled_ && !kTwivideoForegroundTestMode) {
   // Former Spotify slots now run the exact Stationhead lifecycle while retaining
   // their original WebView2 profiles, cookies and Spotify authentication state.
   for (size_t i = 0; i < stationheadPeers_.size(); ++i) {
@@ -678,6 +683,7 @@ void App::LayoutWorkspace() {
   selectedTab_ = WorkspaceTab::Main;
   renderer_->SetBounds(workspaceBounds_);
   renderer_->SetVisible(rendererStarted_);
+  if (twivideoCollector_) twivideoCollector_->SetBounds(workspaceBounds_);
   MarkStationheadPlacementDirty();
   ApplyStationheadWindowPlacement();
   InvalidateAll();
@@ -761,7 +767,7 @@ void App::HandleAction(UiAction action) {
       }
       stationheadEnabled_ = enabled;
       PowerSavingController::SetStationheadFeatureEnabled(enabled);
-      if (enabled) {
+      if (enabled && !kTwivideoForegroundTestMode) {
         stationheadAudioMuted_ = true;
         stationheadStartupAt_ = UnixMillis();
         InitializeStationheadServices();
