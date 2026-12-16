@@ -279,6 +279,25 @@ export default {
       return new Response(response.body, { status: response.status, headers: response.headers });
     }
 
+    if (pathname === '/v1/native/twivideo-metadata') {
+      if (request.method !== 'POST') {
+        return new Response(null, { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } });
+      }
+      const deviceId = deviceIdFromRequest(request);
+      if (!deviceId || !authorizedDevice(request, env, deviceId)) return unauthorizedVideoResponse();
+      const contentLength = Number(request.headers.get('content-length') || 0);
+      if (contentLength > 256 * 1024) {
+        return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+      }
+      const response = await integratedVideoFetch(
+        'https://video.internal/api/admin/video-metadata',
+        { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: await request.text() },
+        env, ctx
+      );
+      return new Response(response.body, { status: response.status, headers: response.headers });
+    }
+
     if (pathname === YOUTUBE_START_PATH) {
       if (request.method !== 'GET') {
         return new Response(null, {
