@@ -113,6 +113,7 @@ void TwivideoCollector::Start(int64_t nowMs) {
   pageIndex_ = 0;
   completed_ = false;
   collectedUrls_.clear();
+  collectedApiUrls_.clear();
   if (!collectionHostWindow_ || !IsWindow(collectionHostWindow_)) {
     RECT bounds{};
     if (window_ && IsWindow(window_) && GetClientRect(window_, &bounds) &&
@@ -142,6 +143,7 @@ void TwivideoCollector::Stop() {
   timeoutAt_ = 0;
   completed_ = true;
   collectedUrls_.clear();
+  collectedApiUrls_.clear();
   CloseController();
   environment_.Reset();
   if (collectionHostWindow_ && IsWindow(collectionHostWindow_)) {
