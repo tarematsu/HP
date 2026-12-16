@@ -428,8 +428,8 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
             if (payload.find(L"\"type\":\"progress\"") != std::wstring::npos) {
               try {
                 const auto progress = winrt::Windows::Data::Json::JsonValue::Parse(payload).GetObject();
-                const auto stage = progress.GetNamedString(L"stage", L"");
-                const auto detail = progress.GetNamedString(L"detail", L"");
+                const std::wstring stage = progress.GetNamedString(L"stage", L"").c_str();
+                const std::wstring detail = progress.GetNamedString(L"detail", L"").c_str();
                 SetStatus(stage + (detail.empty() ? L"" : L"\n" + detail));
               } catch (...) {}
               return S_OK;
