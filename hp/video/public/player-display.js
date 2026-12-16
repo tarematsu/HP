@@ -1,6 +1,6 @@
 import { currentLandscapeLayout } from './gesture-layout.js';
 import { normalizedStoredVolume } from './player-state-bridge.js';
-import { inferVideoOrientation } from './video-orientation.js';
+import { inferVideoDimensions } from './video-orientation.js';
 
 const SOUND_ENABLED_KEY = 'video-scraper-sound-enabled';
 const SOUND_VOLUME_KEY = 'video-scraper-volume';
@@ -38,10 +38,9 @@ export function orientationLockForVideo(videoWidth, videoHeight, mediaUrl = '') 
     return null;
   }
 
-  const inferred = inferVideoOrientation(mediaUrl);
-  if (inferred === 'vertical') return 'portrait-primary';
-  if (inferred === 'horizontal') return 'landscape-primary';
-  return null;
+  const dimensions = inferVideoDimensions(mediaUrl);
+  if (!dimensions || dimensions.width === dimensions.height) return null;
+  return dimensions.height > dimensions.width ? 'portrait-primary' : 'landscape-primary';
 }
 
 function nativeUsesPortraitFixedTouchAxes() {
