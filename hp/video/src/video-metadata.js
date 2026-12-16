@@ -231,3 +231,47 @@ export async function applyPendingVideoMetadata(db, urls) {
   const results = await db.batch([insert, remove]);
   return (results?.[0]?.results || []).length;
 }
+
+
+const NATIVE_PROBE_TASK_LIMIT = 6;
+
+export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().toISOString()) {
+  const result = await db.prepare(
+    `INSERT OR IGNORE INTO video_metadata_probe_queue (
+       video_id, media_url, queued_at, attempt_count
+     )
+     SELECT video.id, video.media_url, ?, 0
+       FROM videos AS video
+       LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
+      WHERE video.status = 'active'
+        AND video.media_url LIKE 'https://video.twimg.com/%'
+        AND (metadata.video_id IS NULL
+          OR metadata.width IS NULL
+          OR metadata.height IS NULL
+          OR metadata.size_bytes IS NULL)
+        AND NOT EXISTS (
+          SELECT 1 FROM video_metadata_probe_queue AS queued
+           WHERE queued.video_id = video.id
+        )
+      ORDER BY video.id
+      LIMIT ?`
+  ).bind(queuedAt, NATIVE_PROBE_TASK_LIMIT).run();
+  return Number(result?.meta?.changes || 0);
+}
+
+export async function handleVideoMetadataTasks(request, env) {
+  if (request.method !== 'GET') {
+    return Response.json({ ok: false, error: 'Method not allowed' }, {
+      status: 405, headers: { Allow: 'GET', 'Cache-Control': 'no-store' }
+    });
+  }
+  const result = await env.DB.prepare(
+    `SELECT video_id AS id, media_url AS url
+       FROM video_metadata_probe_queue
+      ORDER BY queued_at, video_id
+      LIMIT ?`
+  ).bind(NATIVE_PROBE_TASK_LIMIT).all();
+  return Response.json({ ok: true, items: result?.results || [] }, {
+    headers: { 'Cache-Control': 'private, no-store' }
+  });
+}
