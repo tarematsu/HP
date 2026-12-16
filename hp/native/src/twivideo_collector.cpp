@@ -215,7 +215,10 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   if (!started_ || generation != generation_ || !webview_ || running_) return;
   running_ = true;
   RecordTwivideo(userDataFolder_, L"running DOM/API/video URL collection script");
-  static constexpr wchar_t script[] = LR"JS(
+  static const std::wstring script = [] {
+    std::wstring value;
+    value.reserve(9177);
+    value += LR"JS(
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -277,6 +280,9 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     const attrTargets = [['video','src'],['video','currentSrc'],['source','src'],['a','href'],['iframe','src'],['embed','src'],['object','data'],
       ['meta[property="og:video"]','content'],['meta[property="og:video:url"]','content'],['meta[property="og:video:secure_url"]','content'],
       ['meta[name="twitter:player"]','content'],['meta[name="twitter:player:stream"]','content']];
+
+)JS";
+    value += LR"JS(
     for (const [selector, attr] of attrTargets) for (const element of doc.querySelectorAll(selector)) {
       const raw = attr === 'currentSrc' ? element.currentSrc : element.getAttribute(attr);
       const url = stripNoise(raw, baseUrl); if (looksLikeVideoUrl(url)) urls.push(url);
@@ -334,6 +340,9 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   for (let index=0; index<5; index+=1) {
     window.scrollTo(0,document.documentElement.scrollHeight); await sleep(500);
     const button=Array.from(document.querySelectorAll('button,a,[role="button"],input[type="button"]')).find(isLoadMore);
+
+)JS";
+    value += LR"JS(
     if (!button) break;
     button.click(); clicks+=1; await sleep(1600);
     apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
@@ -363,9 +372,11 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
+    return value;
+  }();
   const auto alive = alive_;
   const HRESULT result = webview_->ExecuteScript(
-      script,
+      script.c_str(),
       Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
           [this, alive, generation](HRESULT status, LPCWSTR) -> HRESULT {
             if (!Alive(alive) || !started_ || generation != generation_) return S_OK;
