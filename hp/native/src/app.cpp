@@ -555,6 +555,11 @@ void App::Tick() {
   }
 
   ApplyStationheadWindowPlacement();
+  if (twivideoStatusWindow_ && IsWindow(twivideoStatusWindow_) &&
+      IsWindowVisible(twivideoStatusWindow_)) {
+    SetWindowPos(twivideoStatusWindow_, HWND_TOP, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
 
   const int64_t telemetryIntervalMs =
       static_cast<int64_t>(std::max(1, config_.telemetryMinutes)) * 60'000;
