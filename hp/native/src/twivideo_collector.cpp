@@ -639,7 +639,8 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       const std::wstring url = item.GetString().c_str();
       if (url.starts_with(L"https://video.twimg.com/") || url.starts_with(L"https://pbs.twimg.com/")) collectedUrls_.insert(url);
     }
-    const std::wstring pageName = pageIndex_ == 0 ? L"trending" : L"ranking";
+    const std::wstring pageName = pageIndex_ == 0 ? L"trending" :
+        pageIndex_ == 1 ? L"ranking" : L"like";
     const int clicks = static_cast<int>(object.GetNamedNumber(L"clicks", 0));
     std::wstring loadMoreStop = L"unknown";
     if (object.HasKey(L"loadMoreStop") && object.GetNamedValue(L"loadMoreStop").ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
