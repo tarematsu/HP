@@ -8,7 +8,7 @@ import { shouldRefreshTverFeed, tverFeedResponse } from './tver_feed_runtime.js'
 import { dispatchTverFeedRefresh } from './tver_feed_refresh_coordinator.js';
 import { tverFeedObservability } from './tver_feed_observability.js';
 import { coordinatedYoutubePlaylistStartResponse } from './youtube_playlist_start_coordinator.js';
-import { resolveTwivideoApiRedirects } from './twivideo_redirects.js';
+import { resolveTwivideoApiRedirectEntries } from './twivideo_redirects.js';
 
 export { SchedulerCoordinator } from './scheduler_coordinator.ts';
 export { DeviceSyncCoordinator } from './device_sync_coordinator.ts';
@@ -275,11 +275,17 @@ export default {
       if (sourceUrl !== 'https://twivideo.net/?trending') {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
-      const resolvedApiUrls = await resolveTwivideoApiRedirects(body.apiUrls || []);
+      const redirectEntries = await resolveTwivideoApiRedirectEntries(body.apiUrls || []);
+      const resolvedApiUrls = redirectEntries.map((entry) => entry.mediaUrl);
+      const metadata = (body.metadata || []).flatMap((item) => {
+        if (typeof item?.url === 'string') return [item];
+        const match = redirectEntries.find((entry) => entry.apiUrl === item?.apiUrl);
+        return match ? [{ ...item, url: match.mediaUrl }] : [];
+      });
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/import',
         { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: [...new Set([...body.urls, ...resolvedApiUrls])].slice(0, 80), ...(body.metadata == null ? {} : { metadata: body.metadata }) }) },
+          body: JSON.stringify({ sourceUrl, urls: [...new Set([...body.urls, ...resolvedApiUrls])].slice(0, 80), ...(metadata.length ? { metadata } : {}) }) },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });
