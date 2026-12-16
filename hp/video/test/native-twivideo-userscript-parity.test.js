@@ -119,8 +119,8 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   assert.match(collectionScript, /await scrollPageToBottom\(\)/);
   assert.match(collectionScript, /mutationCount > before\.mutationCount/);
   assert.match(collectionScript, /buttonLabels:getVisibleButtonLabels/);
-  assert.match(nativeSource, /kMobileViewportWidth = 390/);
-  assert.match(nativeSource, /kMobileViewportHeight = 844/);
+  assert.match(nativeSource, /kMobileViewportWidth = 402/);
+  assert.match(nativeSource, /kMobileViewportHeight = 874/);
   assert.match(nativeSource, /Emulation\.setDeviceMetricsOverride/);
   assert.match(nativeSource, /failedPages/);
   assert.match(nativeSource, /twivideo-collector\.log/);
