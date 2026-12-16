@@ -53,7 +53,7 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
     }
   };
   const run = async () => {
-    const deadline = Date.now() + 112000;
+    const deadline = Date.now() + 592000;
     let stableBottom = 0, previousHeight = 0, steps = 0;
     try {
       await sleep(1800);
