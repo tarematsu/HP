@@ -37,6 +37,7 @@ test('native TwiVideo collector forwards API URLs for server-side redirect resol
     window: { scrollTo() {} },
     getComputedStyle() { return { overflowY: 'auto' }; },
     performance: { getEntriesByType() { return []; } },
+    MutationObserver: class { observe() {} disconnect() {} },
     URL,
     setTimeout(callback) { callback(); return 1; },
     fetch: async url => { fetched.push(String(url)); throw new Error('browser must not resolve cross-origin API redirects'); },
@@ -62,7 +63,7 @@ test('native TwiVideo collector retains the tested userscript extraction surface
     'data-playlist',
     'findLoadMoreControl',
     'apiUrls:apiLinks.slice(0,80)',
-    'maxLoadMoreClicks',
+    'scrollPageToBottom',
     'getScrollableTargets',
     'scrollSteps',
     'CreateCollectionHostWindow',
@@ -75,7 +76,7 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   ]) {
     assert.ok(nativeSource.includes(marker), 'missing extraction feature: ' + marker);
   }
-  assert.match(nativeSource, /const maxLoadMoreClicks\s*=\s*30/);
+  assert.doesNotMatch(collectionScript, /\.click\(\)/);
   assert.match(nativeSource, /collectionHostWindow_ = CreateCollectionHostWindow\(window_, bounds_/);
   assert.match(collectionScript, /mutationCount: domMutationCount/);
   assert.match(nativeSource, /controller_->put_Bounds\(localBounds\)/);
@@ -98,7 +99,7 @@ test('native TwiVideo collection is foreground-only and visits both requested pa
   const rankingIndex = nativeSource.indexOf('L"https://twivideo.net/?ranking"');
   assert.ok(trendingIndex >= 0 && rankingIndex > trendingIndex, 'trending must precede ranking');
   assert.ok(nativeSource.includes('pageIndex_ + 1 < kCollectionUrls.size()'));
-  assert.ok(nativeSource.includes('both pages completed'));
+  assert.ok(nativeSource.includes('all pages completed'));
   assert.doesNotMatch(nativeSource, /kDailyIntervalMs|kRetryIntervalMs|AlreadySucceededToday|ScheduleNext/);
   assert.ok(appSource.includes('kTwivideoForegroundTestMode = true'));
   assert.ok(appSource.includes('twivideoCollector_->SetBounds(workspaceBounds_)'));
