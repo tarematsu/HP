@@ -483,9 +483,9 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
   await sleep(1800);
   let clicks=0, apiLinks=getTwiVideoApiLinks(80), loadMoreStop='click-limit';
   const maxLoadMoreClicks=30;
-  let lastScroll={steps:0,scrollableCount:0,scrollTop:0,scrollHeight:0};
+  let lastScroll={steps:0,scrollableCount:0,scrollTop:0,scrollHeight:0}, totalScrollSteps=0;
   for (let index=0; index<maxLoadMoreClicks; index+=1) {
-    lastScroll=await scrollPageToBottom(); await sleep(450);
+    lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps; await sleep(450);
     const button=findLoadMoreControl();
     if (!button) { loadMoreStop='button-not-found'; break; }
     const before=pageProgressMetrics();
@@ -496,7 +496,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
     if (!progressed) { loadMoreStop='no-page-growth-after-click'; break; }
   }
-  lastScroll=await scrollPageToBottom(); await sleep(450);
+  lastScroll=await scrollPageToBottom(); totalScrollSteps+=lastScroll.steps; await sleep(450);
   apiLinks=unique(apiLinks.concat(getTwiVideoApiLinks(80))).slice(0,80);
   const urls=new Set(), directUrls=extractUrlsFromDocument(document,location.href)
     .concat(extractUrlsFromText(document.documentElement?.innerHTML || '',location.href));
@@ -517,7 +517,7 @@ void TwivideoCollector::RunCollectionScript(uint64_t generation) {
     }
     await sleep(450);
   }
-  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:lastScroll.steps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
+  chrome.webview.postMessage(JSON.stringify({ok:true,clicks,loadMoreStop,scrollSteps:totalScrollSteps,scrollableCount:lastScroll.scrollableCount,scrollTop:lastScroll.scrollTop,scrollHeight:lastScroll.scrollHeight,buttonLabels:getVisibleButtonLabels(),apiUrlCount:apiLinks.length,attempted,resolvedPages,emptyPages,failedPages,
     statuses:statuses.slice(0,80),errors,directUrlCount:unique(directUrls).length,urls:[...urls].slice(0,80)}));
 })()
 )JS";
@@ -570,6 +570,16 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       L" empty_pages=" + std::to_wstring(emptyPages) + L" failed_pages=" + std::to_wstring(failedPages) +
       L" direct_urls=" + std::to_wstring(directCount) + L" page_video_urls=" + std::to_wstring(array.Size()) +
       L" accumulated_video_urls=" + std::to_wstring(collectedUrls_.size()));
+    if (object.HasKey(L"buttonLabels") && object.GetNamedValue(L"buttonLabels").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
+      const auto labels = object.GetNamedArray(L"buttonLabels");
+      std::wstring summary = pageName + L" visible button labels:";
+      for (uint32_t i = 0; i < labels.Size(); ++i) {
+        if (labels.GetAt(i).ValueType() == winrt::Windows::Data::Json::JsonValueType::String) {
+          summary += L" [" + std::wstring(labels.GetAt(i).GetString().c_str()) + L"]";
+        }
+      }
+      RecordTwivideo(userDataFolder_, summary);
+    }
     if (object.HasKey(L"errors") && object.GetNamedValue(L"errors").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
       const auto errors = object.GetNamedArray(L"errors");
       for (uint32_t i = 0; i < errors.Size(); ++i) if (errors.GetAt(i).ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
