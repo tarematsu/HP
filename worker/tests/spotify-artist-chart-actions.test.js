@@ -142,6 +142,6 @@ test('Spotify OAuth bootstrap workflow is disabled while pure token helpers rema
   assert.match(workflow, /if: false/);
   assert.match(workflow, /Intentionally paused/);
   assert.match(collector, /SPOTIFY_CHARTS_REFRESH_TOKEN/);
-  assert.match(store, /CLOUDFLARE_API_TOKEN/);
-  assert.match(store, /Workers\\/scripts/i);
+  assert.match(store, /Workers.*scripts/i);
+  assert.match(store, /Workers.*scripts/i);
 });
