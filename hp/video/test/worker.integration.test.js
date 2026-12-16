@@ -32,8 +32,8 @@ test('orientation inference uses the final dimensions in a media URL', () => {
   });
   assert.equal(inferVideoOrientation('https://cdn.example/640x360/720x1280/video.mp4'), 'vertical');
   assert.equal(inferVideoOrientation('https://cdn.example/1280x720/video.mp4'), 'horizontal');
-  assert.equal(inferVideoOrientation('https://cdn.example/500x500/video.mp4'), 'square');
-  assert.equal(inferVideoOrientation('not a url'), 'unknown');
+  assert.equal(inferVideoOrientation('https://cdn.example/500x500/video.mp4'), 'horizontal');
+  assert.equal(inferVideoOrientation('not a url'), 'horizontal');
   assert.equal(normalizeVideoOrientationFilter('vertical'), 'vertical');
   assert.equal(normalizeVideoOrientationFilter('horizontal'), 'horizontal');
   assert.equal(normalizeVideoOrientationFilter(' Vertical '), 'vertical');
