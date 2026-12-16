@@ -1,4 +1,5 @@
 import { readFeedState } from './d1-compaction.js';
+import { normalizeVideoMetadataPayload, persistPendingVideoMetadata, persistVideoMetadata } from './video-metadata.js';
 import {
   enqueueManualImportJob,
   failManualImportJob,
@@ -68,10 +69,6 @@ export async function runManualImport(request, env) {
   if (body.metadata != null && (!metadata || metadata.some((item) => !body.urls.includes(item.url)))) {
     return { status: 400, data: { ok: false, error: 'Invalid native video metadata' } };
   }
-  if (metadata.length && body.urls.length > MANUAL_IMPORT_SYNC_LIMIT) {
-    return { status: 413, data: { ok: false, error: 'Metadata import batch exceeds synchronous limit' } };
-  }
-
   const sourceUrl = normalizeImportSourceUrl(body.sourceUrl);
   if (!sourceUrl) {
     return {
@@ -81,6 +78,7 @@ export async function runManualImport(request, env) {
   }
 
   if (body.urls.length > MANUAL_IMPORT_SYNC_LIMIT) {
+    if (metadata.length) await persistPendingVideoMetadata(env.DB, metadata);
     const job = await enqueueManualImportJob(env.DB, {
       sourceUrl,
       urls: body.urls
