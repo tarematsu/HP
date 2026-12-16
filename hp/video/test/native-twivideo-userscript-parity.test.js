@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 
 const sourcePath = new URL('../../native/src/twivideo_collector.cpp', import.meta.url);
 const nativeSource = readFileSync(sourcePath, 'utf8');
+const appSourcePath = new URL('../../native/src/app.cpp', import.meta.url);
+const appSource = readFileSync(appSourcePath, 'utf8');
 const scriptChunks = [...nativeSource.matchAll(/value \+= LR"JS\(([\s\S]*?)\)JS";/g)].map(match => match[1]);
 const collectionScript = scriptChunks.join('');
 assert.ok(scriptChunks.length >= 2, 'native collector script must be split into compiler-safe literals');
@@ -99,4 +101,13 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   assert.match(nativeSource, /index\s*<\s*5/);
   assert.match(nativeSource, /failedPages/);
   assert.match(nativeSource, /twivideo-collector\.log/);
+});
+
+test('native TwiVideo collection is foreground-only and visits both requested pages', () => {
+  assert.match(nativeSource, /kCollectionUrls[\\s\\S]*?\\?trending[\\s\\S]*?\\?ranking/);
+  assert.match(nativeSource, /pageIndex_ \\+ 1 < kCollectionUrls\\.size\\(\\)/);
+  assert.match(nativeSource, /both pages completed/);
+  assert.doesNotMatch(nativeSource, /kDailyIntervalMs|kRetryIntervalMs|AlreadySucceededToday|ScheduleNext/);
+  assert.match(appSource, /kTwivideoForegroundTestMode = true/);
+  assert.match(appSource, /twivideoCollector_->SetBounds\\(workspaceBounds_\\)/);
 });
