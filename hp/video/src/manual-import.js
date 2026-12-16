@@ -1,6 +1,5 @@
 import { readFeedState } from './d1-compaction.js';
 import { normalizeVideoMetadataPayload, persistPendingVideoMetadata, persistVideoMetadata } from './video-metadata.js';
-import { normalizeVideoMetadataPayload, persistPendingVideoMetadata, persistVideoMetadata } from './video-metadata.js';
 import {
   enqueueManualImportJob,
   failManualImportJob,
