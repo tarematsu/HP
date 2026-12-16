@@ -136,7 +136,6 @@ test('native TwiVideo collection runs hidden in the background and visits all th
 test('native TwiVideo import sends only final URLs and never probes file metadata', () => {
   assert.doesNotMatch(cloudSource, /ProbeTwivideoContentLength|WINHTTP_QUERY_CONTENT_LENGTH|Content-Duration/);
   assert.ok(!cloudSource.includes('body += "],\\"metadata\\":["'));
-  assert.doesNotMatch(cloudSource, /body \+= "\],\\"metadata\\":\["/);
   assert.match(cloudSource, /body \+= "\]\}"/);
   assert.match(cloudSource, /body \+= WideToUtf8\(JsonQuote\(url\)\)/);
   assert.ok(workerSource.includes('const importUrls = [...new Set(body.urls)]'));
