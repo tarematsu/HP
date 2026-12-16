@@ -74,17 +74,16 @@ export async function runManualImport(request, env) {
         normalizeImportSourceUrl(body.sourceUrl) !== 'https://x.com/KaiyoYagi/media') {
       return { status: 400, data: { ok: false, error: 'Invalid source classification' } };
     }
-    const classified = body.urls
-      .filter((url) => typeof url === 'string' && /^https:\/\/video\.twimg\.com\//i.test(url))
-      .map((url) => ({
-        url, analysisState: 'complete', classification: 'anime',
-        sourceAccount: 'KaiyoYagi', analysisVersion: 'source-account:KaiyoYagi'
-      }));
+    const classifiedUrls = normalizeSourceFeedItems(body.urls, sourceMediaHost(env));
+    if (!classifiedUrls.length) {
+      return { status: 400, data: { ok: false, error: 'X anime import contains no playable video URLs' } };
+    }
+    const classified = classifiedUrls.map(({ url }) => ({
+      url, analysisState: 'complete', classification: 'anime',
+      sourceAccount: 'KaiyoYagi', analysisVersion: 'source-account:KaiyoYagi'
+    }));
     const merged = new Map([...(metadata || []), ...classified].map((item) => [item.url, item]));
     metadata = [...merged.values()];
-    if (metadata.length !== body.urls.length) {
-      return { status: 400, data: { ok: false, error: 'X anime import contains non-video URLs' } };
-    }
   }
   const sourceUrl = normalizeImportSourceUrl(body.sourceUrl);
   if (!sourceUrl) {
