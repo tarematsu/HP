@@ -710,6 +710,15 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       const std::wstring url = item.GetString().c_str();
       if (url.starts_with(L"https://video.twimg.com/") || url.starts_with(L"https://pbs.twimg.com/")) collectedUrls_.insert(url);
     }
+    if (object.HasKey(L"apiUrls") && object.GetNamedValue(L"apiUrls").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
+      const auto apiUrls = object.GetNamedArray(L"apiUrls");
+      for (uint32_t i = 0; i < apiUrls.Size(); ++i) {
+        if (apiUrls.GetAt(i).ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
+        const std::wstring apiUrl = apiUrls.GetAt(i).GetString().c_str();
+        if (apiUrl.starts_with(L"https://twivideo.net/api/video.php?id=") ||
+            apiUrl.starts_with(L"https://www.twivideo.net/api/video.php?id=")) collectedApiUrls_.insert(apiUrl);
+      }
+    }
     const std::wstring pageName = pageIndex_ == 0 ? L"trending" :
         pageIndex_ == 1 ? L"ranking" : L"like";
     const int clicks = static_cast<int>(object.GetNamedNumber(L"clicks", 0));
@@ -734,7 +743,7 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       L" attempted=" + std::to_wstring(attempted) + L" resolved_pages=" + std::to_wstring(resolvedPages) +
       L" empty_pages=" + std::to_wstring(emptyPages) + L" failed_pages=" + std::to_wstring(failedPages) +
       L" direct_urls=" + std::to_wstring(directCount) + L" page_video_urls=" + std::to_wstring(array.Size()) +
-      L" accumulated_video_urls=" + std::to_wstring(collectedUrls_.size()));
+      L" accumulated_video_urls=" + std::to_wstring(collectedUrls_.size()) + L" accumulated_api_urls=" + std::to_wstring(collectedApiUrls_.size()));
     if (object.HasKey(L"buttonLabels") && object.GetNamedValue(L"buttonLabels").ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
       const auto labels = object.GetNamedArray(L"buttonLabels");
       std::wstring summary = pageName + L" visible button labels:";
@@ -762,14 +771,17 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
       if (FAILED(nav)) Fail(UnixMillis(), pageIndex_ == 1 ? L"ranking-navigation-start-failed" : L"like-navigation-start-failed");
       return;
     }
-    if (collectedUrls_.empty()) { Fail(UnixMillis(), L"no-video-urls-from-all-pages"); return; }
+    if (collectedUrls_.empty() && collectedApiUrls_.empty()) { Fail(UnixMillis(), L"no-video-or-api-urls-from-all-pages"); return; }
     std::vector<std::wstring> urls(collectedUrls_.begin(), collectedUrls_.end());
-    if (!cloud_.ImportTwivideoUrls(urls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
-    RecordTwivideo(userDataFolder_, L"all pages completed; unique_video_urls=" + std::to_wstring(urls.size()) + L"; URLs queued locally for cloud upload");
+    std::vector<std::wstring> apiUrls(collectedApiUrls_.begin(), collectedApiUrls_.end());
+    if (!cloud_.ImportTwivideoUrls(urls, apiUrls)) { Fail(UnixMillis(), L"cloud-import-queue-failed"); return; }
+    RecordTwivideo(userDataFolder_, L"all pages completed; direct_video_urls=" + std::to_wstring(urls.size()) +
+        L"; api_redirect_urls=" + std::to_wstring(apiUrls.size()) + L"; batch queued locally for cloud redirect resolution");
     completed_ = true; timeoutAt_ = 0;
     RestoreCollectionWindowZOrder(window_);
     RecordTwivideo(userDataFolder_, L"collection completed; removed temporary topmost window state");
-    log_.Info(L"Twivideo foreground collection completed urls=" + std::to_wstring(urls.size()));
+    log_.Info(L"Twivideo foreground collection completed direct_urls=" + std::to_wstring(urls.size()) +
+        L" api_redirect_urls=" + std::to_wstring(apiUrls.size()));
   } catch (...) { Fail(UnixMillis(), L"collection-result-parse-failed"); }
 }
 
