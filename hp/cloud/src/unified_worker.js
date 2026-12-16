@@ -263,7 +263,8 @@ export default {
       }
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           !Array.isArray(body.urls) || body.urls.length > 80 ||
-          body.urls.some((value) => typeof value !== 'string' || value.length > 4096)) {
+          body.urls.some((value) => typeof value !== 'string' || value.length > 4096) ||
+          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 80))) {
         return Response.json({ ok: false, error: 'Invalid video URL list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
@@ -273,7 +274,7 @@ export default {
       const response = await integratedVideoFetch(
         'https://video.internal/api/admin/import',
         { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: [...new Set(body.urls)] }) },
+          body: JSON.stringify({ sourceUrl, urls: [...new Set(body.urls)], ...(body.metadata == null ? {} : { metadata: body.metadata }) }) },
         env, ctx
       );
       return new Response(response.body, { status: response.status, headers: response.headers });
