@@ -8,6 +8,7 @@ namespace hp {
 struct TwivideoRedirectResolutionState {
   std::mutex mutex;
   std::atomic<bool> done{false};
+  std::atomic<bool> cancelled{false};
   std::vector<std::wstring> urls;
   size_t attempted = 0;
   size_t failed = 0;
