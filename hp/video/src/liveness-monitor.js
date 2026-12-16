@@ -449,7 +449,13 @@ export async function runLivenessMonitor(env) {
       totals.unknownCount += result.unknownCount;
       remaining -= rows.length;
     }
-    await enqueueVideoMetadataProbeTasks(env.DB);
+    try {
+      await enqueueVideoMetadataProbeTasks(env.DB);
+    } catch (queueError) {
+      console.warn('video-metadata-probe-queue-failed', {
+        error: shortError(queueError)
+      });
+    }
   } catch (caught) {
     error = shortError(caught);
     console.error('video-liveness-monitor-failed', { error });
