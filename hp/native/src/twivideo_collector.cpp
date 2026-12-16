@@ -38,7 +38,7 @@ bool IsAdvertisingResourceUrl(std::wstring_view url) {
   }
   constexpr std::array<std::wstring_view, 8> kAdPaths{
       L"/ads/", L"/adserver/", L"/adservice/", L"/advertisement/",
-      L"/advertising/", L"/banner_ad/", L"\u0026ad_slot=", L"\u003fad_slot="};
+      L"/advertising/", L"/banner_ad/", L"&ad_slot=", L"?ad_slot="};
   for (const auto path : kAdPaths) {
     if (value.find(path) != std::wstring::npos) return true;
   }
@@ -296,7 +296,7 @@ void TwivideoCollector::ConfigureAndNavigate(uint64_t generation) {
               if (!block) return S_OK;
               ComPtr<ICoreWebView2WebResourceResponse> response;
               const HRESULT createResult = environment_->CreateWebResourceResponse(
-                  nullptr, 204, L"No Content", L"Cache-Control: no-store\\r\\n",
+                  nullptr, 204, L"No Content", L"Cache-Control: no-store\r\n",
                   &response);
               if (FAILED(createResult) || !response) return createResult;
               return args->put_Response(response.Get());
