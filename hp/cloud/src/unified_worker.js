@@ -259,14 +259,20 @@ export default {
         return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
       }
       let body;
-      try { body = await request.json(); } catch {
+      try {
+        const payload = await request.text();
+        if (new TextEncoder().encode(payload).byteLength > 512 * 1024) {
+          return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });
+        }
+        body = JSON.parse(payload);
+      } catch {
         return Response.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
       }
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           !Array.isArray(body.urls) || body.urls.length === 0 || body.urls.length > 200 ||
           body.urls.some((value) => typeof value !== 'string' || value.length > 4096 ||
             !/^https:\/\/(?:video\.twimg\.com|pbs\.twimg\.com)\//i.test(value)) ||
-          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 400))) {
+          (body.metadata != null && (!Array.isArray(body.metadata) || body.metadata.length > 200))) {
         return Response.json({ ok: false, error: 'Invalid final video URL or metadata list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
