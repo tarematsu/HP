@@ -1,5 +1,7 @@
 #pragma once
 
+// Tariff values are refreshed from the cloud payload; compiled values are fallback only.
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
