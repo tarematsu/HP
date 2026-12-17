@@ -11,11 +11,15 @@ const MAX_MAX_BATCHES = 100;
 const MAX_FACT_CHECK_DAYS = 4;
 const FACT_PROBE_MINUTES_PER_QUERY = 99;
 const STATE_ID = 'snapshot-retention-v1';
+// The like-observations entry is the (observed_at DESC, track_key, id DESC)
+// index: its observed_at prefix bounds the retention delete, and the older
+// (observed_at DESC) duplicate was dropped as pure write amplification
+// (buddies migration 021). Requiring the dropped name would skip retention.
 const REQUIRED_RETENTION_INDEXES = Object.freeze([
   'idx_sh_channel_snapshots_observed_id',
   'idx_sh_queue_snapshots_time',
   'idx_sh_queue_items_observed',
-  'idx_sh_track_like_observations_time',
+  'idx_sh_track_like_observations_time_track',
   'idx_sh_track_metadata_fetched_at',
   'idx_sh_ingest_claims_observed',
   'idx_sh_ingest_conflicts_observed',

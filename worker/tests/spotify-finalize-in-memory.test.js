@@ -33,8 +33,6 @@ function createDatabase() {
       collected_at INTEGER NOT NULL, is_carried_forward INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (snapshot_date,track_id)
     );
-    CREATE INDEX idx_sh_spotify_playcount_daily_track
-      ON sh_spotify_playcount_daily (track_id,snapshot_date);
     CREATE TABLE sh_spotify_track_targets (
       track_id TEXT NOT NULL, artist_key TEXT NOT NULL,
       PRIMARY KEY (track_id,artist_key)

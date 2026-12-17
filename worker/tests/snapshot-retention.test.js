@@ -15,7 +15,7 @@ const RETENTION_INDEXES = [
   'idx_sh_channel_snapshots_observed_id',
   'idx_sh_queue_snapshots_time',
   'idx_sh_queue_items_observed',
-  'idx_sh_track_like_observations_time',
+  'idx_sh_track_like_observations_time_track',
   'idx_sh_track_metadata_fetched_at',
   'idx_sh_ingest_claims_observed',
   'idx_sh_ingest_conflicts_observed',
