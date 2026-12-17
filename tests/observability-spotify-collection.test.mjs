@@ -51,8 +51,8 @@ function db({ missing = false, failed = false } = {}) {
   return { prepare(sql) {
     assert.match(sql, /snapshot_date>=\?|snapshot_date=\?/);
     return { bind(...args) { return {
-      all: async () => sql.includes('GROUP BY target.artist_key')
-        ? { results: SPOTIFY_TARGET_ARTISTS.map(artist => ({ artist_key: artist.artist_key, tracks: 123, collected_at: now })) }
+      all: async () => sql.includes('sh_spotify_artist_daily')
+        ? { results: SPOTIFY_TARGET_ARTISTS.map(artist => ({ snapshot_date: '2026-10-18', artist_key: artist.artist_key, actual_track_count: 123, actual_collected_at: now })) }
         : { results: [{ snapshot_date: '2026-10-18', status: failed ? 'error' : 'complete', completed_at: now, tracks_collected: 123, albums_queued: 4, albums_completed: 4 }] },
       first: async () => missing && args[1] === SPOTIFY_MONTHLY_LISTENER_ARTISTS[0].artist_key ? null : { snapshot_date: '2026-10-18', monthly_listeners: 0, tracks: 123, collected_at: now },
     }; } };
@@ -73,13 +73,13 @@ test('carried-forward rows cannot satisfy per-artist source evidence', async () 
   }; } }; } };
   const rows = await auditSpotifyD1(empty, now);
   assert(rows.every(row => row.status === 'UNKNOWN'));
-  const actualQueries = statements.filter(sql => sql.includes('sh_spotify_track_targets'));
-  assert.equal(actualQueries.length, 3);
-  assert(actualQueries.every(sql => sql.includes('COALESCE(d.is_carried_forward,0)=0')));
-  assert(actualQueries.every(sql => sql.includes('target.artist_key=?')));
+  // One bounded artist-daily summary read covers every artist; with no
+  // summary rows at all there is no daily probe to fall back to.
+  assert.equal(statements.filter(sql => sql.includes('sh_spotify_artist_daily')).length, 1);
+  assert.equal(statements.filter(sql => sql.includes('sh_spotify_track_targets')).length, 0);
 });
 
-test('exact-date grouped audit matches per-artist evidence and falls back for carried-only artists', async () => {
+test('artist-daily summary audit matches per-artist evidence, carried-only and NULL fallback', async () => {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(`
     CREATE TABLE sh_spotify_collection_runs(
@@ -89,6 +89,9 @@ test('exact-date grouped audit matches per-artist evidence and falls back for ca
     CREATE TABLE sh_spotify_playcount_daily(
       snapshot_date TEXT,track_id TEXT,playcount INTEGER,delta INTEGER,
       collected_at INTEGER,is_carried_forward INTEGER,PRIMARY KEY(snapshot_date,track_id));
+    CREATE TABLE sh_spotify_artist_daily(
+      snapshot_date TEXT,artist_key TEXT,actual_track_count INTEGER,
+      actual_collected_at INTEGER,PRIMARY KEY(snapshot_date,artist_key));
     CREATE TABLE sh_spotify_artist_monthly_listeners_daily(
       snapshot_date TEXT,artist_key TEXT,monthly_listeners INTEGER,collected_at INTEGER,
       PRIMARY KEY(snapshot_date,artist_key));
@@ -96,17 +99,20 @@ test('exact-date grouped audit matches per-artist evidence and falls back for ca
   const [first, second, third] = SPOTIFY_TARGET_ARTISTS.map(artist => artist.artist_key);
   sqlite.prepare('INSERT INTO sh_spotify_collection_runs VALUES(?,?,?,?,?,?,?)')
     .run('2026-10-18', 'complete', now, now, 4, 1, 1);
+  const summary = sqlite.prepare('INSERT INTO sh_spotify_artist_daily VALUES(?,?,?,?)');
+  // first: actual rows on the complete date; second: carried-only that day
+  // (actual_track_count=0) with actual rows the day before; third: newest
+  // summary row predates migration 080 (NULL evidence) while daily actual
+  // rows exist that day, so only third pays the daily range probe.
+  summary.run('2026-10-18', first, 2, now);
+  summary.run('2026-10-18', second, 0, null);
+  summary.run('2026-10-17', second, 1, now - 24 * 3600000);
+  summary.run('2026-10-18', third, null, null);
   const target = sqlite.prepare('INSERT INTO sh_spotify_track_targets VALUES(?,?)');
   const daily = sqlite.prepare('INSERT INTO sh_spotify_playcount_daily VALUES(?,?,?,?,?,?)');
-  // first: actual rows on the complete date; second: carried-only that day
-  // with actual rows the day before; third: no rows at all.
-  target.run('t1', first); target.run('t2', first);
-  daily.run('2026-10-18', 't1', 10, 1, now - 1000, 0);
-  daily.run('2026-10-18', 't2', 20, 2, now, 0);
-  target.run('t3', second);
-  daily.run('2026-10-18', 't3', 30, 0, now, 1);
-  daily.run('2026-10-17', 't3', 30, 3, now - 24 * 3600000, 0);
   target.run('t4', third);
+  daily.run('2026-10-18', 't4', 40, 4, now - 1000, 0);
+  daily.run('2026-10-17', 't4', 36, 3, now - 24 * 3600000, 0);
   const statements = [];
   const adapter = { prepare(sql) {
     statements.push(sql);
@@ -118,31 +124,37 @@ test('exact-date grouped audit matches per-artist evidence and falls back for ca
   const rows = await auditSpotifyD1(adapter, now);
   assert.match(rows[1].detail, /latest actual=2026-10-18; tracks=2/);
   assert.equal(rows[1].status, 'OK');
-  // Carried-only artist falls back to the previous actual day.
+  // Carried-only artist reports the previous actual day from the summary.
   assert.match(rows[2].detail, /latest actual=2026-10-17; tracks=1/);
-  assert.equal(rows[3].status, 'UNKNOWN');
-  const grouped = statements.filter(sql => sql.includes('GROUP BY target.artist_key'));
+  assert.equal(rows[2].status, 'OK');
+  // NULL-evidence artist falls back to the daily probe and finds today.
+  assert.match(rows[3].detail, /latest actual=2026-10-18; tracks=1/);
+  assert.equal(rows[3].status, 'OK');
+  assert.equal(statements.filter(sql => sql.includes('sh_spotify_artist_daily')).length, 1);
   const rangeProbes = statements.filter(sql => sql.includes('target.artist_key=?'));
-  assert.equal(grouped.length, 1);
-  // Only the carried-only and missing artists pay the range probe.
-  assert.equal(rangeProbes.length, 2);
-  assert.ok(grouped.every(sql => sql.includes('COALESCE(d.is_carried_forward,0)=0')));
+  assert.equal(rangeProbes.length, 1);
+  assert.ok(rangeProbes.every(sql => sql.includes('COALESCE(d.is_carried_forward,0)=0')));
 });
 
-test('newer non-complete run keeps the per-artist range probe', async () => {
+test('newer non-complete run still reads actual evidence from the summary', async () => {
   const statements = [];
   const db = { prepare(sql) {
     statements.push(sql);
     return { bind() { return {
-      all: async () => ({ results: [
-        { snapshot_date: '2026-10-18', status: 'queued', completed_at: null, tracks_collected: 0, albums_queued: 1, albums_completed: 0 },
-        { snapshot_date: '2026-10-17', status: 'complete', completed_at: now, tracks_collected: 4, albums_queued: 1, albums_completed: 1 },
-      ] }),
+      all: async () => sql.includes('sh_spotify_artist_daily')
+        ? { results: SPOTIFY_TARGET_ARTISTS.map(artist => ({
+          snapshot_date: '2026-10-18', artist_key: artist.artist_key,
+          actual_track_count: 5, actual_collected_at: now,
+        })) }
+        : { results: [
+          { snapshot_date: '2026-10-18', status: 'queued', completed_at: null, tracks_collected: 0, albums_queued: 1, albums_completed: 0 },
+          { snapshot_date: '2026-10-17', status: 'complete', completed_at: now, tracks_collected: 4, albums_queued: 1, albums_completed: 1 },
+        ] },
       first: async () => ({ snapshot_date: '2026-10-18', tracks: 5, collected_at: now, monthly_listeners: 0 }),
     }; } };
   } };
   const rows = await auditSpotifyD1(db, now);
   assert.ok(rows.slice(1, 4).every(row => row.status === 'OK'));
-  assert.equal(statements.filter(sql => sql.includes('GROUP BY target.artist_key')).length, 0);
-  assert.equal(statements.filter(sql => sql.includes('target.artist_key=?')).length, 3);
+  assert.equal(statements.filter(sql => sql.includes('sh_spotify_artist_daily')).length, 1);
+  assert.equal(statements.filter(sql => sql.includes('target.artist_key=?')).length, 0);
 });

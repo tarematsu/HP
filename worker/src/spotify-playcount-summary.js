@@ -17,7 +17,9 @@ export function spotifyArtistDailyRefreshStatements(db, snapshotDate, updatedAt 
           target.artist_key,
           d.track_id,
           d.playcount,
-          d.delta
+          d.delta,
+          d.collected_at,
+          d.is_carried_forward
         FROM sh_spotify_playcount_daily d
         INNER JOIN sh_spotify_track_targets target ON target.track_id=d.track_id
         WHERE d.snapshot_date=?
@@ -52,7 +54,11 @@ export function spotifyArtistDailyRefreshStatements(db, snapshotDate, updatedAt 
           snapshot_date,
           artist_key,
           CASE WHEN COUNT(delta)=0 THEN NULL ELSE SUM(delta) END AS total_delta,
-          COUNT(*) AS track_count
+          COUNT(*) AS track_count,
+          SUM(CASE WHEN COALESCE(is_carried_forward,0)=0 THEN 1 ELSE 0 END)
+            AS actual_track_count,
+          MAX(CASE WHEN COALESCE(is_carried_forward,0)=0 THEN collected_at END)
+            AS actual_collected_at
         FROM daily_base
         GROUP BY snapshot_date,artist_key
       ),
@@ -108,7 +114,7 @@ export function spotifyArtistDailyRefreshStatements(db, snapshotDate, updatedAt 
       )
       INSERT INTO sh_spotify_artist_daily (
         snapshot_date,artist_key,total_delta,track_count,updated_at,
-        top10_delta,top10_year_delta
+        top10_delta,top10_year_delta,actual_track_count,actual_collected_at
       )
       SELECT
         totals.snapshot_date,
@@ -117,7 +123,9 @@ export function spotifyArtistDailyRefreshStatements(db, snapshotDate, updatedAt 
         totals.track_count,
         ?,
         top10_all.top10_delta,
-        top10_year.top10_year_delta
+        top10_year.top10_year_delta,
+        totals.actual_track_count,
+        totals.actual_collected_at
       FROM totals
       LEFT JOIN top10_all
         ON top10_all.snapshot_date=totals.snapshot_date
@@ -131,11 +139,15 @@ export function spotifyArtistDailyRefreshStatements(db, snapshotDate, updatedAt 
         track_count=excluded.track_count,
         top10_delta=excluded.top10_delta,
         top10_year_delta=excluded.top10_year_delta,
+        actual_track_count=excluded.actual_track_count,
+        actual_collected_at=excluded.actual_collected_at,
         updated_at=excluded.updated_at
       WHERE sh_spotify_artist_daily.total_delta IS NOT excluded.total_delta
         OR sh_spotify_artist_daily.track_count IS NOT excluded.track_count
         OR sh_spotify_artist_daily.top10_delta IS NOT excluded.top10_delta
-        OR sh_spotify_artist_daily.top10_year_delta IS NOT excluded.top10_year_delta`)
+        OR sh_spotify_artist_daily.top10_year_delta IS NOT excluded.top10_year_delta
+        OR sh_spotify_artist_daily.actual_track_count IS NOT excluded.actual_track_count
+        OR sh_spotify_artist_daily.actual_collected_at IS NOT excluded.actual_collected_at`)
       .bind(snapshotDate, updatedAt),
   ];
 }
@@ -216,12 +228,27 @@ export function computeSpotifyArtistDailyRows(
       const releaseDate = canonicalReleaseDateByTrack?.get(row.track_id);
       return releaseDate != null && String(releaseDate).slice(0, 4) === snapshotYear;
     });
+    // Actual-collection evidence for the observability audit: carried-
+    // forward rows must never count as a fresh source observation.
+    let actualTrackCount = 0;
+    let actualCollectedAt = null;
+    for (const row of rows) {
+      if (Number(row.is_carried_forward || 0) !== 0) continue;
+      actualTrackCount += 1;
+      const collectedAt = Number(row.collected_at);
+      if (Number.isFinite(collectedAt)) {
+        actualCollectedAt = actualCollectedAt == null
+          ? collectedAt : Math.max(actualCollectedAt, collectedAt);
+      }
+    }
     return {
       artist_key: artistKey,
       total_delta: totalDelta,
       track_count: rows.length,
       top10_delta: top10Delta(rows),
       top10_year_delta: top10Delta(yearRows),
+      actual_track_count: actualTrackCount,
+      actual_collected_at: actualCollectedAt,
     };
   }).sort((left, right) => (left.artist_key < right.artist_key ? -1 : 1));
 }
@@ -233,6 +260,7 @@ export function spotifyArtistDailyComputedStatements(db, snapshotDate, computedR
   const artistKeys = JSON.stringify(computedRows.map((row) => row.artist_key));
   const values = JSON.stringify(computedRows.map((row) => [
     row.artist_key, row.total_delta, row.track_count, row.top10_delta, row.top10_year_delta,
+    row.actual_track_count ?? null, row.actual_collected_at ?? null,
   ]));
   return [
     db.prepare(`DELETE FROM sh_spotify_artist_daily
@@ -241,10 +269,11 @@ export function spotifyArtistDailyComputedStatements(db, snapshotDate, computedR
       .bind(snapshotDate, artistKeys),
     db.prepare(`INSERT INTO sh_spotify_artist_daily (
         snapshot_date,artist_key,total_delta,track_count,updated_at,
-        top10_delta,top10_year_delta
+        top10_delta,top10_year_delta,actual_track_count,actual_collected_at
       )
       SELECT ?,json_extract(value,'$[0]'),json_extract(value,'$[1]'),
-        json_extract(value,'$[2]'),?,json_extract(value,'$[3]'),json_extract(value,'$[4]')
+        json_extract(value,'$[2]'),?,json_extract(value,'$[3]'),json_extract(value,'$[4]'),
+        json_extract(value,'$[5]'),json_extract(value,'$[6]')
       FROM json_each(?)
       WHERE 1
       ON CONFLICT(snapshot_date,artist_key) DO UPDATE SET
@@ -252,11 +281,15 @@ export function spotifyArtistDailyComputedStatements(db, snapshotDate, computedR
         track_count=excluded.track_count,
         top10_delta=excluded.top10_delta,
         top10_year_delta=excluded.top10_year_delta,
+        actual_track_count=excluded.actual_track_count,
+        actual_collected_at=excluded.actual_collected_at,
         updated_at=excluded.updated_at
       WHERE sh_spotify_artist_daily.total_delta IS NOT excluded.total_delta
         OR sh_spotify_artist_daily.track_count IS NOT excluded.track_count
         OR sh_spotify_artist_daily.top10_delta IS NOT excluded.top10_delta
-        OR sh_spotify_artist_daily.top10_year_delta IS NOT excluded.top10_year_delta`)
+        OR sh_spotify_artist_daily.top10_year_delta IS NOT excluded.top10_year_delta
+        OR sh_spotify_artist_daily.actual_track_count IS NOT excluded.actual_track_count
+        OR sh_spotify_artist_daily.actual_collected_at IS NOT excluded.actual_collected_at`)
       .bind(snapshotDate, updatedAt, values),
   ];
 }

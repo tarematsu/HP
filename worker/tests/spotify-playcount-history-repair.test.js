@@ -84,6 +84,8 @@ function fixture() {
       updated_at INTEGER NOT NULL DEFAULT 0,
       top10_delta INTEGER,
       top10_year_delta INTEGER,
+      actual_track_count INTEGER,
+      actual_collected_at INTEGER,
       PRIMARY KEY(snapshot_date,artist_key)
     );
   `);

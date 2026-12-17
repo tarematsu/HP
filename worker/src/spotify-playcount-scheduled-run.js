@@ -15,9 +15,12 @@ async function carryForwardExpiredStaleDays(db, scheduledTime) {
   if (!db?.prepare || jstHour(scheduledTime) !== 5) return 0;
 
   const today = jstDateKey(scheduledTime);
+  // status<>'complete' is spelled out so SQLite can prove the partial
+  // idx_sh_spotify_collection_runs_open predicate (migration 080); the
+  // status='stale' term alone does not imply it to the planner.
   const result = await db.prepare(`SELECT snapshot_date
     FROM sh_spotify_collection_runs
-    WHERE snapshot_date < ? AND status='stale'
+    WHERE snapshot_date < ? AND status='stale' AND status<>'complete'
     ORDER BY snapshot_date`).bind(today).all();
   const staleDates = Array.isArray(result?.results) ? result.results : [];
   let carried = 0;

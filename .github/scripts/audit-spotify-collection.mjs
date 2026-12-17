@@ -66,7 +66,6 @@ export async function auditSpotifyCharts(r2, now = Date.now()) {
 
 export async function auditSpotifyD1(db, now = Date.now()) {
   const results = [];
-  let latestCompleteDate = null;
   try {
     // Primary-key date range: bounded to the two most recent days, no history scan.
     const since = new Date(now - 48 * HOUR).toISOString().slice(0, 10);
@@ -75,57 +74,67 @@ export async function auditSpotifyD1(db, now = Date.now()) {
       WHERE snapshot_date>=? ORDER BY snapshot_date DESC LIMIT 3`).bind(since).all()).results || [];
     const latest = runs[0];
     const completed = runs.find(run => run.status === 'complete');
-    // Only when the newest run itself completed is its snapshot_date
-    // necessarily the latest actual date for every artist that has actual
-    // rows that day. A newer partial/stale run can hold fresher actual rows
-    // than the last complete one, so those states keep the range probe.
-    if (latest?.status === 'complete' && /^\d{4}-\d{2}-\d{2}$/.test(String(latest.snapshot_date || ''))) {
-      latestCompleteDate = String(latest.snapshot_date);
-    }
     const state = completed ? freshness(completed.completed_at, now, 48) : 'UNKNOWN';
     const terminalError = ['error', 'incomplete'].includes(latest?.status);
     results.push(row('spotify/playcounts', terminalError ? 'FAIL' : state,
       `latest run=${latest?.snapshot_date || 'missing'}; state=${latest?.status || 'missing'}; albums=${latest?.albums_completed ?? '?'}/${latest?.albums_queued ?? '?'}; last complete=${completed?.snapshot_date || 'missing'}; tracks=${completed?.tracks_collected ?? '?'}; limit=48h`));
   } catch { results.push(row('spotify/playcounts', 'UNKNOWN', 'D1 collection-run read failed')); }
   const since = new Date(now - 48 * HOUR).toISOString().slice(0, 10);
-  // Fast path: one exact-date grouped probe for all artists instead of one
-  // 48-hour target/daily join per artist (~4.2k D1 rows read per audit run
-  // measured, repeated by every observability cycle). The daily primary key
-  // (snapshot_date, track_id) bounds the scan to the completed day. Artists
-  // with no actual rows that day (carried-forward only or missing) fall back
-  // to the per-artist range probe below, preserving the exact evidence.
-  let actualByArtist = null;
-  if (latestCompleteDate) {
-    try {
-      const artistKeys = SPOTIFY_TARGET_ARTISTS.map(artist => artist.artist_key);
-      const grouped = (await db.prepare(`SELECT target.artist_key,
-          MAX(d.collected_at) AS collected_at,COUNT(*) AS tracks
-        FROM sh_spotify_playcount_daily AS d
-        INNER JOIN sh_spotify_track_targets AS target ON target.track_id=d.track_id
-        WHERE d.snapshot_date=? AND target.artist_key IN (${artistKeys.map(() => '?').join(',')})
-          AND COALESCE(d.is_carried_forward,0)=0
-        GROUP BY target.artist_key`)
-        .bind(latestCompleteDate, ...artistKeys).all()).results || [];
-      actualByArtist = new Map(grouped
-        .filter(value => value?.tracks > 0)
-        .map(value => [String(value.artist_key), {
-          snapshot_date: latestCompleteDate,
-          collected_at: value.collected_at,
-          tracks: value.tracks,
-        }]));
-    } catch { actualByArtist = null; }
-  }
+  // One bounded summary read for every artist: the artist-daily writers
+  // maintain actual_track_count/actual_collected_at (non-carried-forward
+  // evidence, migration 080), so the 48-hour window is at most three
+  // summary rows per artist instead of re-aggregating ~880 daily rows
+  // joined with track targets plus a range probe per carried-only artist
+  // on every observability cycle. JS picks each artist's latest actual
+  // day, so a carried-only newest day still reports the previous actual
+  // day. Rows written before migration 080 carry NULL actual evidence;
+  // when such a row could hide fresher actual rows (it is newer than the
+  // latest known actual day, or none is known) that artist alone falls
+  // back to the daily range probe, preserving the exact evidence. A
+  // failed summary read (e.g. columns not migrated yet) falls back for
+  // every artist.
+  const artistKeys = SPOTIFY_TARGET_ARTISTS.map(artist => artist.artist_key);
+  let summaryByArtist = null;
+  try {
+    const summary = (await db.prepare(`SELECT snapshot_date,artist_key,
+        actual_track_count,actual_collected_at
+      FROM sh_spotify_artist_daily
+      WHERE snapshot_date>=? AND artist_key IN (${artistKeys.map(() => '?').join(',')})
+      ORDER BY snapshot_date DESC`)
+      .bind(since, ...artistKeys).all()).results || [];
+    summaryByArtist = new Map(artistKeys.map(key => [key, []]));
+    for (const value of summary) {
+      summaryByArtist.get(String(value?.artist_key))?.push(value);
+    }
+  } catch { summaryByArtist = null; }
   for (const artist of SPOTIFY_TARGET_ARTISTS) {
     const label = `spotify/playcounts/${artist.artist_key}`;
     try {
       // A completed run may only have carried yesterday's values forward. Those
       // rows must never refresh source-success evidence or hide a missing artist.
-      const value = actualByArtist?.get(artist.artist_key) || await db.prepare(`SELECT d.snapshot_date,MAX(d.collected_at) AS collected_at,COUNT(*) AS tracks
-        FROM sh_spotify_track_targets AS target
-        INNER JOIN sh_spotify_playcount_daily AS d ON d.track_id=target.track_id
-        WHERE d.snapshot_date>=? AND target.artist_key=? AND COALESCE(d.is_carried_forward,0)=0
-        GROUP BY d.snapshot_date ORDER BY d.snapshot_date DESC LIMIT 1`)
-        .bind(since, artist.artist_key).first();
+      let value = null;
+      let needsProbe = summaryByArtist === null;
+      if (!needsProbe) {
+        const rows = summaryByArtist.get(artist.artist_key) || [];
+        const actual = rows.find(entry => Number(entry?.actual_track_count) > 0);
+        needsProbe = rows.some(entry => entry?.actual_track_count == null
+          && (!actual || String(entry.snapshot_date) > String(actual.snapshot_date)));
+        if (!needsProbe && actual) {
+          value = {
+            snapshot_date: actual.snapshot_date,
+            collected_at: actual.actual_collected_at,
+            tracks: Number(actual.actual_track_count),
+          };
+        }
+      }
+      if (needsProbe) {
+        value = await db.prepare(`SELECT d.snapshot_date,MAX(d.collected_at) AS collected_at,COUNT(*) AS tracks
+          FROM sh_spotify_track_targets AS target
+          INNER JOIN sh_spotify_playcount_daily AS d ON d.track_id=target.track_id
+          WHERE d.snapshot_date>=? AND target.artist_key=? AND COALESCE(d.is_carried_forward,0)=0
+          GROUP BY d.snapshot_date ORDER BY d.snapshot_date DESC LIMIT 1`)
+          .bind(since, artist.artist_key).first();
+      }
       const state = value?.tracks > 0 ? freshness(value.collected_at, now, 48) : 'UNKNOWN';
       results.push(row(label, state, `latest actual=${value?.snapshot_date || 'missing'}; tracks=${value?.tracks ?? 0}; carried-forward rows excluded; limit=48h`));
     } catch { results.push(row(label, 'UNKNOWN', 'D1 actual playcount sample read failed')); }

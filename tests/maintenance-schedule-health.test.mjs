@@ -37,7 +37,8 @@ test('repair layers use isolated lightweight, four-hour, and daily cadences', ()
   assert.match(dataRepair, /run-runtime-offline-maintenance-actions\.mjs/);
   assert.match(dataRepair, /RUNTIME_MAINTENANCE_COLLECTOR_ID: data-integrity-repair-actions/);
   assert.match(dataRepair, /RUNTIME_MAINTENANCE_REBUILD_ONLY: 'true'/);
-  assert.match(dataRepair, /RUNTIME_MAINTENANCE_FORCE: 'true'/);
+  // Force only on manual dispatch; scheduled runs respect the D1 budget cap.
+  assert.match(dataRepair, /RUNTIME_MAINTENANCE_FORCE: \$\{\{ github\.event_name == 'workflow_dispatch' && 'true' \|\| 'false' \}\}/);
   assert.doesNotMatch(dataRepair, /publish-recent-daily-summaries-actions\.mjs/);
   assert.doesNotMatch(dataRepair, /detect-pages-read-model-revision-drift-actions\.mjs/);
   assert.doesNotMatch(dataRepair, /PAGES_RESPONSE_BUCKET/);

@@ -16,6 +16,14 @@ export const AMAZON_MUSIC_TRACK_PLAYLIST_BATCH_SIZE = 2;
 let cachedConfig = null;
 let configExpiresAt = 0;
 let primePromise = null;
+// Parsed R2 objects reused across queue invocations in the same isolate,
+// keyed by object etag and only trusted after a head() etag match. The
+// source read model is ~5.9MB (90% history this collector never reads);
+// parsing it on every 2-track batch was the dominant per-invocation CPU
+// cost and the exceededCpu trigger. The state object is ~200KB and was
+// likewise re-parsed and re-stringified per batch.
+let cachedSource = null;
+let cachedState = null;
 
 function integer(value) {
   const parsed = Number(value);
@@ -37,7 +45,7 @@ function deepValues(value, visit, depth = 0) {
   const entry = object(value);
   if (!entry) return false;
   if (visit(entry)) return true;
-  for (const child of Object.values(entry)) if (deepValues(child, visit, depth + 1)) return true;
+  for (const key in entry) if (deepValues(entry[key], visit, depth + 1)) return true;
   return false;
 }
 
@@ -82,23 +90,29 @@ function subtreeFirsts(value, budget, cache, stringCache) {
     return firsts;
   }
   if (typeof value !== 'object') return null;
+  // Budget is bounded by the caller's 12, so a plain array indexed by
+  // budget replaces a Map allocation per node.
   let byBudget = cache.get(value);
-  if (byBudget?.has(budget)) return byBudget.get(budget);
+  if (byBudget?.[budget]) return byBudget[budget];
   const firsts = { deeplink: null, catalogId: null, image: null };
-  const children = Array.isArray(value) ? value : Object.values(value);
-  for (const child of children) {
+  const absorb = (child) => {
     const childFirsts = subtreeFirsts(child, budget - 1, cache, stringCache);
-    if (!childFirsts) continue;
+    if (!childFirsts) return false;
     firsts.deeplink ??= childFirsts.deeplink;
     firsts.catalogId ??= childFirsts.catalogId;
     firsts.image ??= childFirsts.image;
-    if (firsts.deeplink && firsts.catalogId && firsts.image) break;
+    return Boolean(firsts.deeplink && firsts.catalogId && firsts.image);
+  };
+  if (Array.isArray(value)) {
+    for (const child of value) if (absorb(child)) break;
+  } else {
+    for (const key in value) if (absorb(value[key])) break;
   }
   if (!byBudget) {
-    byBudget = new Map();
+    byBudget = [];
     cache.set(value, byBudget);
   }
-  byBudget.set(budget, firsts);
+  byBudget[budget] = firsts;
   return firsts;
 }
 
@@ -110,11 +124,29 @@ function imageFromNode(node, subtreeImage) {
   return subtreeImage || null;
 }
 
-export function extractAmazonTrackRelatedPlaylists(document) {
+// One traversal yields both the related playlists and the see-more page
+// URL; the previous separate relatedPlaylistsUrl() pass re-walked every
+// fetched document in full.
+function extractTrackDetail(document, currentUrl = null) {
   const byId = new Map();
   const cache = new WeakMap();
   const stringCache = new Map();
+  let nextUrl = null;
   deepValues(document, (node) => {
+    if (!nextUrl) {
+      for (const key in node) {
+        const value = node[key];
+        if (typeof value !== 'string'
+          || !value.includes('/api/cosmicTrack/showTrackDetailSeeMore?')
+          || !value.includes('pageType=related-playlists')) continue;
+        try {
+          const url = new URL(value, CATALOG_SKILL_BASE).toString();
+          if (url !== currentUrl) nextUrl = url;
+        } catch {
+          // Ignore malformed action URLs.
+        }
+      }
+    }
     const firsts = subtreeFirsts(node, 12, cache, stringCache);
     const deeplink = firsts?.deeplink;
     const publicId = playlistIdFromDeeplink(deeplink);
@@ -141,26 +173,11 @@ export function extractAmazonTrackRelatedPlaylists(document) {
       url: previous.url || candidate.url,
     });
   });
-  return [...byId.values()];
+  return { playlists: [...byId.values()], nextUrl };
 }
 
-function relatedPlaylistsUrl(document, currentUrl = null) {
-  let found = null;
-  deepValues(document, (node) => {
-    if (found) return true;
-    for (const value of Object.values(node)) {
-      if (typeof value !== 'string'
-        || !value.includes('/api/cosmicTrack/showTrackDetailSeeMore?')
-        || !value.includes('pageType=related-playlists')) continue;
-      try {
-        const url = new URL(value, CATALOG_SKILL_BASE).toString();
-        if (url !== currentUrl) found = url;
-      } catch {
-        // Ignore malformed action URLs.
-      }
-    }
-  });
-  return found;
+export function extractAmazonTrackRelatedPlaylists(document) {
+  return extractTrackDetail(document).playlists;
 }
 
 async function responseJson(response, label) {
@@ -276,14 +293,25 @@ async function fetchTrackRelatedPlaylists(trackId, fetchImpl = fetch) {
     userHash: USER_HASH,
   }, pageUrl);
 
-  const byId = new Map(extractAmazonTrackRelatedPlaylists(detail).map((item) => [item.playlist_id, item]));
-  let url = relatedPlaylistsUrl(detail);
+  const first = extractTrackDetail(detail);
+  const byId = new Map(first.playlists.map((item) => [item.playlist_id, item]));
+  let url = first.nextUrl;
   const seen = new Set();
   for (let page = 0; page < 10 && url && !seen.has(url); page += 1) {
     seen.add(url);
     const document = await postAmazon(fetchImpl, url, {}, pageUrl);
-    for (const item of extractAmazonTrackRelatedPlaylists(document)) byId.set(item.playlist_id, item);
-    url = relatedPlaylistsUrl(document, url);
+    const extracted = extractTrackDetail(document, url);
+    let added = 0;
+    for (const item of extracted.playlists) {
+      if (!byId.has(item.playlist_id)) added += 1;
+      byId.set(item.playlist_id, item);
+    }
+    // Most tracks have 0-3 related playlists (state avg 0.1/track), yet a
+    // see-more chain can run 10 pages. A page contributing no new playlist
+    // means the ordered list is exhausted or repeating; chasing the rest
+    // of the chain was pure fetch+parse+extract CPU per track.
+    if (!added) break;
+    url = extracted.nextUrl;
   }
   return [...byId.values()];
 }
@@ -333,6 +361,120 @@ function publicTrackRecord(track, entry) {
   };
 }
 
+// Raw JSON text of the top-level `"key": [...]` array, without parsing the
+// rest of the document. Returns null when the shape is not recognised so
+// callers can fall back to a full parse.
+function jsonArraySlice(raw, key) {
+  const keyIndex = raw.indexOf(`"${key}"`);
+  if (keyIndex < 0) return null;
+  const start = raw.indexOf('[', keyIndex + key.length + 2);
+  if (start < 0 || !/^\s*:\s*$/.test(raw.slice(keyIndex + key.length + 2, start))) return null;
+  let depth = 0;
+  let index = start;
+  while (index < raw.length) {
+    const char = raw[index];
+    if (char === '"') {
+      index += 1;
+      while (index < raw.length) {
+        const quote = raw.indexOf('"', index);
+        if (quote < 0) return null;
+        let backslashes = 0;
+        for (let before = quote - 1; raw[before] === '\\'; before -= 1) backslashes += 1;
+        index = quote + 1;
+        if (backslashes % 2 === 0) break;
+      }
+      continue;
+    }
+    if (char === '[' || char === '{') depth += 1;
+    else if (char === ']' || char === '}') {
+      depth -= 1;
+      if (depth === 0) return raw.slice(start, index + 1);
+    }
+    index += 1;
+  }
+  return null;
+}
+
+async function headEtag(r2, key) {
+  if (typeof r2?.head !== 'function') return null;
+  try {
+    return (await r2.head(key))?.etag || null;
+  } catch {
+    return null;
+  }
+}
+
+// Only the tracks array (~240KB of the ~5.9MB source model; the rest is
+// history) plus observed_at are needed. Warm isolates skip the download
+// entirely via a head() etag check; cold isolates parse just the slice.
+async function readSourceTracks(r2) {
+  const head = await headEtag(r2, SOURCE_MODEL_KEY);
+  if (head && cachedSource?.etag === head) return cachedSource;
+  const stored = await r2.get(SOURCE_MODEL_KEY);
+  if (!stored) return null;
+  if (stored.etag && cachedSource?.etag === stored.etag) return cachedSource;
+
+  let tracks = null;
+  let observedAt = null;
+  if (typeof stored.text === 'function') {
+    const raw = await stored.text();
+    const slice = jsonArraySlice(raw, 'tracks');
+    if (slice) {
+      try {
+        tracks = JSON.parse(slice);
+      } catch {
+        tracks = null;
+      }
+    }
+    const usable = Array.isArray(tracks)
+      && (tracks.length === 0 || tracks.some((track) => text(object(track)?.amazon_music_id)));
+    if (usable) {
+      const prefix = raw.slice(0, raw.indexOf('"tracks"'));
+      observedAt = integer(prefix.match(/"observed_at"\s*:\s*(\d+)/)?.[1])
+        ?? integer(prefix.match(/"updated_at"\s*:\s*(\d+)/)?.[1]);
+    } else {
+      // Unrecognised shape: preserve the old full-parse semantics.
+      tracks = null;
+      try {
+        const model = JSON.parse(raw);
+        tracks = Array.isArray(model?.tracks) ? model.tracks : null;
+        observedAt = integer(model?.observed_at ?? model?.updated_at);
+      } catch {
+        tracks = null;
+      }
+    }
+  } else if (typeof stored.json === 'function') {
+    const model = await stored.json().catch(() => null);
+    tracks = Array.isArray(model?.tracks) ? model.tracks : null;
+    observedAt = integer(model?.observed_at ?? model?.updated_at);
+  }
+  const source = { etag: stored.etag || head, tracks: Array.isArray(tracks) ? tracks : [], observedAt };
+  if (source.etag) cachedSource = source;
+  return source;
+}
+
+async function readState(r2) {
+  const head = await headEtag(r2, AMAZON_MUSIC_TRACK_PLAYLIST_STATE_KEY);
+  if (head && cachedState?.etag === head) return cachedState.state;
+  const state = await getJson(r2, AMAZON_MUSIC_TRACK_PLAYLIST_STATE_KEY) || { version: 1, tracks: {} };
+  if (!object(state.tracks)) state.tracks = {};
+  return state;
+}
+
+async function writeState(r2, state) {
+  try {
+    const stored = await r2.put(
+      AMAZON_MUSIC_TRACK_PLAYLIST_STATE_KEY,
+      JSON.stringify(state),
+      { httpMetadata: { contentType: 'application/json; charset=utf-8' } },
+    );
+    cachedState = stored?.etag ? { etag: stored.etag, state } : null;
+  } catch (error) {
+    cachedState = null;
+    throw error;
+  }
+}
+
 export async function collectAmazonMusicTrackPlaylists(
   env,
   observedAt = Date.now(),
@@ -343,12 +485,15 @@ export async function collectAmazonMusicTrackPlaylists(
   const r2 = env?.PAGES_RESPONSE_R2;
   if (!r2?.get || !r2?.put) throw new Error('PAGES_RESPONSE_R2 binding is required');
   const now = integer(observedAt) ?? Date.now();
-  const model = await getJson(r2, SOURCE_MODEL_KEY);
-  const tracks = Array.isArray(model?.tracks) ? model.tracks : [];
+  const source = await readSourceTracks(r2);
+  const tracks = source?.tracks || [];
   if (!tracks.length) throw new Error('Amazon Music Sakamichi read model is empty');
 
-  const state = await getJson(r2, AMAZON_MUSIC_TRACK_PLAYLIST_STATE_KEY) || { version: 1, tracks: {} };
-  if (!object(state.tracks)) state.tracks = {};
+  const state = await readState(r2);
+  // The cached state object is about to be mutated; drop the cache entry
+  // until writeState() re-caches it under the new etag, so a failed or
+  // killed batch can never serve unpersisted mutations as current.
+  cachedState = null;
   const batch = selectAmazonTrackPlaylistBatch(tracks, state);
   let succeeded = 0;
   let failed = 0;
@@ -386,8 +531,8 @@ export async function collectAmazonMusicTrackPlaylists(
 
   state.version = 1;
   state.updated_at = now;
-  state.source_model_updated_at = integer(model?.observed_at ?? model?.updated_at);
-  await putJson(r2, AMAZON_MUSIC_TRACK_PLAYLIST_STATE_KEY, state);
+  state.source_model_updated_at = source.observedAt;
+  await writeState(r2, state);
 
   if (deferPublish) {
     // Intermediate batches only advance the sweep state. Rebuilding and
@@ -421,7 +566,7 @@ export async function collectAmazonMusicTrackPlaylists(
     version: 1,
     source: 'amazon-music-track-related-playlists',
     observed_at: now,
-    source_model_observed_at: integer(model?.observed_at ?? model?.updated_at),
+    source_model_observed_at: source.observedAt,
     coverage: {
       total_tracks: publicTracks.length,
       checked_tracks: checked,

@@ -56,6 +56,7 @@ function createDatabase() {
       snapshot_date TEXT NOT NULL, artist_key TEXT NOT NULL,
       total_delta INTEGER, track_count INTEGER NOT NULL,
       updated_at INTEGER NOT NULL, top10_delta INTEGER, top10_year_delta INTEGER,
+      actual_track_count INTEGER, actual_collected_at INTEGER,
       PRIMARY KEY (snapshot_date,artist_key)
     );
   `);
@@ -70,8 +71,8 @@ function seed(sqlite) {
       ('album-old','2024-03-01'),('album-new','2026-09-15'),
       ('album-mid','2025-06-01'),('album-blank','');
     INSERT INTO sh_spotify_artist_daily VALUES
-      ('${SNAPSHOT_DATE}','artist-gone',1,1,10,1,1),
-      ('${SNAPSHOT_DATE}','artist-a',999,99,10,999,999);
+      ('${SNAPSHOT_DATE}','artist-gone',1,1,10,1,1,NULL,NULL),
+      ('${SNAPSHOT_DATE}','artist-a',999,99,10,999,999,NULL,NULL);
   `);
   const candidates = [];
   const addTrack = (trackId, albumId, artists, previous, playcount) => {
@@ -122,7 +123,7 @@ function snapshot(sqlite) {
       FROM sh_spotify_playcount_daily WHERE snapshot_date=? ORDER BY track_id`)
       .all(SNAPSHOT_DATE).map((row) => ({ ...row })),
     artistDaily: sqlite.prepare(`SELECT artist_key,total_delta,track_count,updated_at,
-        top10_delta,top10_year_delta
+        top10_delta,top10_year_delta,actual_track_count,actual_collected_at
       FROM sh_spotify_artist_daily WHERE snapshot_date=? ORDER BY artist_key`)
       .all(SNAPSHOT_DATE).map((row) => ({ ...row })),
   };
@@ -162,6 +163,24 @@ test('in-memory finalize leaves exactly the SQL finalize and summary state', asy
   const artistA = snapshot(memDb).artistDaily.find((row) => row.artist_key === 'artist-a');
   assert.equal(artistA.track_count, 13);
   assert.ok(artistA.top10_delta < artistA.total_delta, 'top 10 must truncate');
+  // Actual evidence excludes the carried-forward 'zeroed' track (artist-b).
+  assert.equal(artistA.actual_track_count, 13);
+  assert.equal(artistA.actual_collected_at, 5000);
+  const artistB = snapshot(memDb).artistDaily.find((row) => row.artist_key === 'artist-b');
+  assert.equal(artistB.track_count, 10);
+  assert.equal(artistB.actual_track_count, 9);
+  assert.equal(artistB.actual_collected_at, 5000);
+
+  // Replaying either writer with identical values writes zero rows: the
+  // no-op guard covers the actual-evidence columns too.
+  for (const statement of spotifyArtistDailyComputedStatements(
+    memD1, SNAPSHOT_DATE, computed.computed, 9500,
+  )) {
+    assert.equal((await statement.run()).meta.changes, 0);
+  }
+  for (const statement of spotifyArtistDailyRefreshStatements(sqlD1, SNAPSHOT_DATE, 9500)) {
+    assert.equal((await statement.run()).meta.changes, 0);
+  }
 });
 
 test('computed finalize falls back when the candidate set is not the whole daily set', async () => {

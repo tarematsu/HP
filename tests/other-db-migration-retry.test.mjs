@@ -17,6 +17,9 @@ test('OTHER_DB provisioning makes ADD COLUMN migrations retry-safe', () => {
   assert.match(migration('039_official_party_materialized_metrics.sql'), /ADD COLUMN listener_min REAL/);
   assert.match(migration('044_spotify_catalog_progress.sql'), /ADD COLUMN catalog_total INTEGER NOT NULL DEFAULT 0/);
   assert.match(migration('052_spotify_stationhead_identity.sql'), /ADD COLUMN stationhead_track_id INTEGER/);
+  assert.match(provisioner, /ensureSpotifyArtistDailyActualColumns\(\)/);
+  assert.match(migration('080_spotify_artist_daily_actual_evidence.sql'), /ADD COLUMN actual_track_count INTEGER/);
+  assert.match(migration('080_spotify_artist_daily_actual_evidence.sql'), /ADD COLUMN actual_collected_at INTEGER/);
 });
 
 test('Spotify Top 10 summary migration is safe to replay during full provisioning', () => {

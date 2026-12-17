@@ -30,6 +30,11 @@ function enabled(value) {
   return ['1', 'true', 'yes', 'on'].includes(String(value ?? '').trim().toLowerCase());
 }
 
+function budgetCap(value, fallback) {
+  if (value === undefined || value === null || String(value).trim() === '') return fallback;
+  return positiveInteger(value, fallback, 0, 100_000_000);
+}
+
 function collectorId(value, fallback = DEFAULT_RUNTIME_MAINTENANCE_COLLECTOR_ID) {
   const normalized = String(value ?? '').trim();
   return normalized || fallback;
@@ -56,13 +61,22 @@ function productionEnvironment() {
   };
 }
 
-// Observe-only D1 metering summary. Production bindings are remote-D1
-// adapters exposing cumulative `counters`; injected bindings without them
-// report available:false and zero totals. Phase values are additive-field
-// diffs between snapshots (max_single_rows_read is cumulative-only, so it
-// appears in totals/by_database, not in per-phase diffs). Anything outside a
-// named phase (status reads/writes) lands in `unattributed`, so phases +
-// unattributed reconcile to totals. No caps: this never alters execution.
+// D1 metering summary plus a soft budget cap. Production bindings are
+// remote-D1 adapters exposing cumulative `counters`; injected bindings
+// without them report available:false and zero totals. Phase values are
+// additive-field diffs between snapshots (max_single_rows_read is
+// cumulative-only, so it appears in totals/by_database, not in per-phase
+// diffs). Anything outside a named phase (status reads/writes) lands in
+// `unattributed`, so phases + unattributed reconcile to totals.
+//
+// The cap is checked only at heavy-phase boundaries (rollup, rebuilds,
+// retention): if cumulative metered rows_read/rows_written already exceed
+// the caps, that phase and subsequent heavy phases are deferred to a later
+// run (result `budget_skipped`, status still ok, no rebuild success status
+// written, so internal cadence/state does not advance). Light phases
+// (inbox recovery, prediction) always run. force bypasses the cap entirely
+// and forceRebuild bypasses it for the rebuild phase. Unmetered bindings
+// (available:false) fail open.
 const METERING_BINDINGS = [
   ['buddies', 'BUDDIES_DB'],
   ['minute', 'MINUTE_DB'],
@@ -280,6 +294,35 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
     0,
     24 * 60 * 60_000,
   );
+  const rowsReadCap = budgetCap(
+    options.rowsReadCap ?? process.env.RUNTIME_MAINTENANCE_ROWS_READ_CAP,
+    500_000,
+  );
+  const rowsWrittenCap = budgetCap(
+    options.rowsWrittenCap ?? process.env.RUNTIME_MAINTENANCE_ROWS_WRITTEN_CAP,
+    50_000,
+  );
+  const budgetSkipped = [];
+  let budgetExceeded = false;
+  const budgetCapExceeded = () => {
+    if (force) return false;
+    const snapshot = meteringSnapshot(env);
+    if (!Object.values(snapshot).some((entry) => entry.available)) return false;
+    const totals = meteringTotals(snapshot);
+    return totals.rows_read > rowsReadCap || totals.rows_written > rowsWrittenCap;
+  };
+  // Heavy phases only. Once the cap is exceeded at a phase boundary, that
+  // phase and subsequent heavy phases defer (latch); a bypassed phase
+  // (forceRebuild rebuilds) still runs without clearing the latch.
+  const heavyPhase = async (name, run, skippedValue, bypass = false) => {
+    if (!bypass && (budgetExceeded || budgetCapExceeded())) {
+      budgetExceeded = true;
+      budgetSkipped.push(name);
+      meteringPhases[name] = { statements: 0, rows_read: 0, rows_written: 0, changes: 0 };
+      return skippedValue;
+    }
+    return meteredPhase(name, run);
+  };
   const readRuntimeStatus = options.loadMaintenanceStatus
     || ((db) => loadMaintenanceStatus(db, runtimeCollectorId));
   const readRebuildStatus = options.loadRebuildStatus
@@ -355,7 +398,12 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
     ensureTime();
 
     if (rebuildOnly) {
-      const rebuilds = await meteredPhase('rebuilds', runRebuildPhase);
+      const rebuilds = await heavyPhase(
+        'rebuilds',
+        runRebuildPhase,
+        skippedOfflineRebuildSummary('budget-cap'),
+        skipRebuild || options.forceRebuild === true,
+      );
       const finishedAt = timestamp(clock, startedAt);
       await writeRuntimeStatus(env.OTHER_DB, {
         status: 'ok',
@@ -369,6 +417,7 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
         elapsed_ms: Math.max(0, finishedAt - startedAt),
         inbox_recovery: inboxRecovery,
         rebuilds,
+        budget_skipped: budgetSkipped,
         d1_metering: d1MeteringSummary(env, meteringPhases),
       };
     }
@@ -394,11 +443,24 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
       };
     }
 
-    const rollup = await meteredPhase('rollup', () => runRollup(env.BUDDIES_DB, env.OTHER_DB, env.MINUTE_DB, startedAt));
+    const rollup = await heavyPhase(
+      'rollup',
+      () => runRollup(env.BUDDIES_DB, env.OTHER_DB, env.MINUTE_DB, startedAt),
+      { skipped: true, reason: 'budget-cap' },
+    );
     ensureTime();
-    const rebuilds = await meteredPhase('rebuilds', runRebuildPhase);
+    const rebuilds = await heavyPhase(
+      'rebuilds',
+      runRebuildPhase,
+      skippedOfflineRebuildSummary('budget-cap'),
+      skipRebuild || options.forceRebuild === true,
+    );
     ensureTime();
-    const retention = await meteredPhase('retention', () => runRetention(env, startedAt));
+    const retention = await heavyPhase(
+      'retention',
+      () => runRetention(env, startedAt),
+      { skipped: true, reason: 'budget-cap' },
+    );
     const finishedAt = timestamp(clock, startedAt);
 
     await writeRuntimeStatus(env.OTHER_DB, {
@@ -417,6 +479,7 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
       rollup,
       rebuilds,
       retention,
+      budget_skipped: budgetSkipped,
       d1_metering: d1MeteringSummary(env, meteringPhases),
     };
   } catch (error) {

@@ -44,7 +44,11 @@ test('repair responsibilities are split across independent 30-minute, four-hour,
   assert.match(dataRepairWorkflow, /run-runtime-offline-maintenance-actions\.mjs/);
   assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_COLLECTOR_ID: data-integrity-repair-actions/);
   assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_REBUILD_ONLY: 'true'/);
-  assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_FORCE: 'true'/);
+  // Scheduled runs must not force (force bypasses the D1 budget cap);
+  // only manual dispatch keeps the override.
+  assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_FORCE: \$\{\{ github\.event_name == 'workflow_dispatch' && 'true' \|\| 'false' \}\}/);
+  assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_ROWS_READ_CAP: '500000'/);
+  assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_ROWS_WRITTEN_CAP: '50000'/);
   assert.doesNotMatch(dataRepairWorkflow, /publish-recent-daily-summaries-actions\.mjs/);
   assert.doesNotMatch(dataRepairWorkflow, /detect-pages-read-model-revision-drift-actions\.mjs/);
 
@@ -63,11 +67,14 @@ test('repair responsibilities are split across independent 30-minute, four-hour,
   assert.match(runner, /OFFLINE_REBUILD_MIN_INTERVAL_MS = 4 \* 60 \* 60_000/);
 });
 
-test('runtime read-model maintenance has no D1 budget guard', () => {
+test('runtime read-model maintenance has a soft in-process D1 budget cap, no external write guard', () => {
   assert.doesNotMatch(workflow, /cloudflare-d1-write-guard\.mjs/);
   assert.doesNotMatch(dataRepairWorkflow, /cloudflare-d1-write-guard\.mjs/);
   assert.doesNotMatch(dailyDeepWorkflow, /cloudflare-d1-write-guard\.mjs/);
-  assert.doesNotMatch(runner, /d1BudgetSkip|runtime_offline_maintenance_actions_budget_skipped|d1-budget-guard/);
+  assert.doesNotMatch(runner, /d1-budget-guard/);
+  assert.match(runner, /RUNTIME_MAINTENANCE_ROWS_READ_CAP/);
+  assert.match(runner, /RUNTIME_MAINTENANCE_ROWS_WRITTEN_CAP/);
+  assert.match(runner, /budget_skipped/);
 });
 
 test('lightweight mode stops after inbox recovery and prediction', async () => {
@@ -328,4 +335,173 @@ test('maintenance summary reports metering unavailable for unmetered bindings', 
   assert.equal(result.d1_metering.available, false);
   assert.equal(result.d1_metering.totals.rows_read, 0);
   assert.equal(result.d1_metering.by_database.other.available, false);
+});
+
+function meteredEnv(writes) {
+  const counters = () => ({
+    statements: 0, rows_read: 0, rows_written: 0, changes: 0, max_single_rows_read: 0,
+  });
+  const other = statusDatabase(writes);
+  other.counters = counters();
+  return {
+    env: { BUDDIES_DB: { counters: counters() }, MINUTE_DB: { counters: counters() }, OTHER_DB: other },
+    other,
+  };
+}
+
+test('budget cap exceeded in light phases skips heavy phases, still completes ok, writes no rebuild status', async () => {
+  const writes = [];
+  const calls = [];
+  const { env, other } = meteredEnv(writes);
+  const result = await runRuntimeOfflineMaintenanceActions({
+    now: () => 6_000_000,
+    minimumIntervalMs: 0,
+    env,
+    runInboxRecovery: async () => { calls.push('inbox'); return 'inbox'; },
+    runPrediction: async () => {
+      calls.push('prediction');
+      other.counters.rows_read += 500_001; // past the default read cap
+      return 'prediction';
+    },
+    runRollup: async () => assert.fail('rollup must defer past the budget cap'),
+    runRebuilds: async () => assert.fail('rebuilds must defer past the budget cap'),
+    runRetention: async () => assert.fail('retention must defer past the budget cap'),
+  });
+
+  assert.deepEqual(calls, ['inbox', 'prediction']);
+  assert.equal(result.ok, true);
+  assert.equal(result.event, 'runtime_offline_maintenance_actions_complete');
+  assert.deepEqual(result.budget_skipped, ['rollup', 'rebuilds', 'retention']);
+  assert.deepEqual(result.rollup, { skipped: true, reason: 'budget-cap' });
+  assert.equal(result.rebuilds.skipped, true);
+  assert.equal(result.rebuilds.reason, 'budget-cap');
+  assert.deepEqual(result.retention, { skipped: true, reason: 'budget-cap' });
+  // Runtime status still ok; no rebuild success status, so rebuild cadence
+  // state does not advance.
+  assert.deepEqual(writes.map(({ values }) => values[1]), ['running', 'ok']);
+  assert.deepEqual(
+    writes.map(({ values }) => values[0]),
+    ['other-cron', 'other-cron'],
+  );
+});
+
+test('budget cap is rechecked at each heavy-phase boundary (written cap)', async () => {
+  const writes = [];
+  const calls = [];
+  const { env, other } = meteredEnv(writes);
+  const result = await runRuntimeOfflineMaintenanceActions({
+    now: () => 7_000_000,
+    minimumIntervalMs: 0,
+    rowsWrittenCap: 10,
+    env,
+    runInboxRecovery: async () => { calls.push('inbox'); return 'inbox'; },
+    runPrediction: async () => { calls.push('prediction'); return 'prediction'; },
+    runRollup: async () => {
+      calls.push('rollup');
+      other.counters.rows_written += 11;
+      return 'rollup';
+    },
+    runRebuilds: async () => assert.fail('rebuilds must defer once the written cap is exceeded'),
+    runRetention: async () => assert.fail('retention must defer once the written cap is exceeded'),
+  });
+
+  assert.deepEqual(calls, ['inbox', 'prediction', 'rollup']);
+  assert.equal(result.rollup, 'rollup');
+  assert.deepEqual(result.budget_skipped, ['rebuilds', 'retention']);
+  assert.equal(writes.some(({ values }) => values[0] === 'minute-offline-rebuild-actions'), false);
+});
+
+test('rebuild-only path applies the same budget preflight', async () => {
+  const writes = [];
+  const calls = [];
+  const { env, other } = meteredEnv(writes);
+  const result = await runRuntimeOfflineMaintenanceActions({
+    now: () => 8_000_000,
+    minimumIntervalMs: 0,
+    rebuildOnly: true,
+    env,
+    runInboxRecovery: async () => {
+      calls.push('inbox');
+      other.counters.rows_read += 500_001;
+      return 'inbox';
+    },
+    runRebuilds: async () => assert.fail('rebuilds must defer past the budget cap'),
+  });
+
+  assert.deepEqual(calls, ['inbox']);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.budget_skipped, ['rebuilds']);
+  assert.equal(result.rebuilds.reason, 'budget-cap');
+  assert.deepEqual(writes.map(({ values }) => values[1]), ['running', 'ok']);
+  assert.equal(writes.some(({ values }) => values[0] === 'minute-offline-rebuild-actions'), false);
+});
+
+test('force bypasses the budget cap for every heavy phase', async () => {
+  const writes = [];
+  const calls = [];
+  const { env, other } = meteredEnv(writes);
+  const result = await runRuntimeOfflineMaintenanceActions({
+    now: () => 9_000_000,
+    force: true,
+    env,
+    runInboxRecovery: async () => { calls.push('inbox'); return 'inbox'; },
+    runPrediction: async () => {
+      calls.push('prediction');
+      other.counters.rows_read += 500_001;
+      return 'prediction';
+    },
+    runRollup: async () => { calls.push('rollup'); return 'rollup'; },
+    runRebuilds: async () => { calls.push('rebuilds'); return 'rebuilds'; },
+    runRetention: async () => { calls.push('retention'); return 'retention'; },
+  });
+
+  assert.deepEqual(calls, ['inbox', 'prediction', 'rollup', 'rebuilds', 'retention']);
+  assert.deepEqual(result.budget_skipped, []);
+});
+
+test('forceRebuild bypasses the budget cap for rebuilds only', async () => {
+  const writes = [];
+  const calls = [];
+  const { env, other } = meteredEnv(writes);
+  const result = await runRuntimeOfflineMaintenanceActions({
+    now: () => 10_000_000,
+    minimumIntervalMs: 0,
+    forceRebuild: true,
+    env,
+    runInboxRecovery: async () => { calls.push('inbox'); return 'inbox'; },
+    runPrediction: async () => {
+      calls.push('prediction');
+      other.counters.rows_read += 500_001;
+      return 'prediction';
+    },
+    runRollup: async () => assert.fail('rollup must still defer past the budget cap'),
+    runRebuilds: async () => { calls.push('rebuilds'); return 'rebuilds'; },
+    runRetention: async () => assert.fail('retention must still defer past the budget cap'),
+  });
+
+  assert.deepEqual(calls, ['inbox', 'prediction', 'rebuilds']);
+  assert.equal(result.rebuilds, 'rebuilds');
+  assert.deepEqual(result.budget_skipped, ['rollup', 'retention']);
+  assert.equal(writes.some(({ values }) => values[0] === 'minute-offline-rebuild-actions'), true);
+});
+
+test('unmetered bindings fail open past the budget cap', async () => {
+  const writes = [];
+  const calls = [];
+  const result = await runRuntimeOfflineMaintenanceActions({
+    now: () => 11_000_000,
+    minimumIntervalMs: 0,
+    rowsReadCap: 0,
+    rowsWrittenCap: 0,
+    env: { BUDDIES_DB: {}, MINUTE_DB: {}, OTHER_DB: statusDatabase(writes) },
+    runInboxRecovery: async () => { calls.push('inbox'); return 'inbox'; },
+    runPrediction: async () => { calls.push('prediction'); return 'prediction'; },
+    runRollup: async () => { calls.push('rollup'); return 'rollup'; },
+    runRebuilds: async () => { calls.push('rebuilds'); return 'rebuilds'; },
+    runRetention: async () => { calls.push('retention'); return 'retention'; },
+  });
+
+  assert.deepEqual(calls, ['inbox', 'prediction', 'rollup', 'rebuilds', 'retention']);
+  assert.deepEqual(result.budget_skipped, []);
+  assert.equal(result.d1_metering.available, false);
 });

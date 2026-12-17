@@ -69,6 +69,7 @@ function createDatabase() {
       snapshot_date TEXT NOT NULL, artist_key TEXT NOT NULL, total_delta INTEGER,
       track_count INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       top10_delta INTEGER, top10_year_delta INTEGER,
+      actual_track_count INTEGER, actual_collected_at INTEGER,
       PRIMARY KEY (snapshot_date,artist_key)
     );
     CREATE TABLE sh_spotify_maintenance_state (

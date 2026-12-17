@@ -28,8 +28,12 @@ jobs:
       OTHER_DATABASE_NAME: stationhead-other
       RUNTIME_MAINTENANCE_DEADLINE_MS: '720000'
       RUNTIME_MAINTENANCE_COLLECTOR_ID: data-integrity-repair-actions
-      RUNTIME_MAINTENANCE_FORCE: 'true'
+      # Scheduled runs respect the soft D1 budget cap (force would bypass
+      # it); manual dispatch keeps the force override.
+      RUNTIME_MAINTENANCE_FORCE: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
       RUNTIME_MAINTENANCE_REBUILD_ONLY: 'true'
+      RUNTIME_MAINTENANCE_ROWS_READ_CAP: '500000'
+      RUNTIME_MAINTENANCE_ROWS_WRITTEN_CAP: '50000'
     steps:
       - uses: actions/checkout@v7
       - name: Resolve Cloudflare account context

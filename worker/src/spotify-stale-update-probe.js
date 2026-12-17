@@ -16,9 +16,12 @@ function resultsOf(result) {
 }
 
 async function readOldestStaleRun(db, today) {
+  // status<>'complete' is spelled out so SQLite can prove the partial
+  // idx_sh_spotify_collection_runs_open predicate (migration 080); the
+  // status='stale' term alone does not imply it to the planner.
   return db.prepare(`SELECT snapshot_date,run_token
     FROM sh_spotify_collection_runs
-    WHERE snapshot_date <= ? AND status='stale'
+    WHERE snapshot_date <= ? AND status='stale' AND status<>'complete'
     ORDER BY snapshot_date LIMIT 1`).bind(today).first();
 }
 

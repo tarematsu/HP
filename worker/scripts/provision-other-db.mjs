@@ -29,6 +29,8 @@ const SPOTIFY_COLLECTION_RUNS_TABLE = 'sh_spotify_collection_runs';
 const SPOTIFY_CATALOG_PROGRESS_MIGRATION = '044_spotify_catalog_progress.sql';
 const SPOTIFY_TRACK_ALIASES_TABLE = 'sh_spotify_track_aliases';
 const SPOTIFY_STATIONHEAD_IDENTITY_MIGRATION = '052_spotify_stationhead_identity.sql';
+const SPOTIFY_ARTIST_DAILY_TABLE = 'sh_spotify_artist_daily';
+const SPOTIFY_ARTIST_DAILY_ACTUAL_MIGRATION = '080_spotify_artist_daily_actual_evidence.sql';
 
 // Runtime writes the operational tables and Pages reads the public projections.
 // Provisioning updates only those two explicit owners.
@@ -186,6 +188,23 @@ function ensureSpotifyStationheadIdentityColumn() {
   ]);
 }
 
+function ensureSpotifyArtistDailyActualColumns() {
+  const columns = tableColumns(SPOTIFY_ARTIST_DAILY_TABLE);
+  const requiredColumns = [
+    ['actual_track_count', 'INTEGER'],
+    ['actual_collected_at', 'INTEGER'],
+  ];
+  for (const [name, type] of requiredColumns) {
+    if (columns.has(name)) continue;
+    wrangler([
+      'd1', 'execute', databaseName,
+      '--remote', '--yes',
+      '--command', `ALTER TABLE ${SPOTIFY_ARTIST_DAILY_TABLE} ADD COLUMN ${name} ${type}`,
+    ]);
+    columns.add(name);
+  }
+}
+
 function applyMigration(migrationFile) {
   const migrationPath = resolve(migrationsDir, migrationFile);
   if (migrationFile === SPOTIFY_CATALOG_PROGRESS_MIGRATION) {
@@ -201,6 +220,20 @@ function applyMigration(migrationFile) {
     ensureSpotifyStationheadIdentityColumn();
     const remainderSql = readFileSync(migrationPath, 'utf8')
       .replace(/^[\s\S]*?ALTER TABLE sh_spotify_track_aliases\s+ADD COLUMN stationhead_track_id INTEGER;\s*/u, '');
+    wrangler([
+      'd1', 'execute', databaseName,
+      '--remote', '--yes',
+      `--command=${remainderSql}`,
+    ]);
+    return;
+  }
+  if (migrationFile === SPOTIFY_ARTIST_DAILY_ACTUAL_MIGRATION) {
+    // Add the actual-evidence columns only once; the indexes and the
+    // bounded three-day backfill in the remainder are replay-safe.
+    ensureSpotifyArtistDailyActualColumns();
+    const remainderSql = readFileSync(migrationPath, 'utf8')
+      .replace(/^ALTER TABLE sh_spotify_artist_daily ADD COLUMN actual_track_count INTEGER;\s*/mu, '')
+      .replace(/^ALTER TABLE sh_spotify_artist_daily ADD COLUMN actual_collected_at INTEGER;\s*/mu, '');
     wrangler([
       'd1', 'execute', databaseName,
       '--remote', '--yes',

@@ -15,6 +15,10 @@ const top10Migration = readFileSync(
   new URL('../../database/other-migrations/050_spotify_artist_top10_daily.sql', import.meta.url),
   'utf8',
 );
+const actualEvidenceMigration = readFileSync(
+  new URL('../../database/other-migrations/080_spotify_artist_daily_actual_evidence.sql', import.meta.url),
+  'utf8',
+);
 
 function d1(sqlite) {
   return sqliteD1(sqlite);
@@ -45,6 +49,10 @@ function createSpotifySchema(sqlite) {
       album_id TEXT PRIMARY KEY,
       release_date TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE sh_spotify_collection_runs (
+      snapshot_date TEXT PRIMARY KEY,
+      status TEXT
+    );
     CREATE TABLE sh_spotify_track_aliases (
       source_track_id TEXT PRIMARY KEY,
       canonical_track_id TEXT NOT NULL
@@ -54,7 +62,8 @@ function createSpotifySchema(sqlite) {
 
 function rows(sqlite) {
   return sqlite.prepare(`SELECT
-      snapshot_date,artist_key,total_delta,track_count,top10_delta,top10_year_delta
+      snapshot_date,artist_key,total_delta,track_count,top10_delta,top10_year_delta,
+      actual_track_count,actual_collected_at
     FROM sh_spotify_artist_daily ORDER BY snapshot_date,artist_key`).all()
     .map((row) => ({ ...row }));
 }
@@ -78,11 +87,12 @@ test('Spotify artist-day migrations backfill total and top-10 trend metrics', as
 
   sqlite.exec(migration);
   sqlite.exec(top10Migration);
+  sqlite.exec(actualEvidenceMigration);
   assert.deepEqual(rows(sqlite), [
-    { snapshot_date: '2026-09-27', artist_key: 'artist-a', total_delta: 5, track_count: 2, top10_delta: 5, top10_year_delta: 5 },
-    { snapshot_date: '2026-09-27', artist_key: 'artist-b', total_delta: 5, track_count: 1, top10_delta: 5, top10_year_delta: 5 },
-    { snapshot_date: '2026-09-28', artist_key: 'artist-a', total_delta: null, track_count: 2, top10_delta: null, top10_year_delta: null },
-    { snapshot_date: '2026-09-28', artist_key: 'artist-b', total_delta: null, track_count: 1, top10_delta: null, top10_year_delta: null },
+    { snapshot_date: '2026-09-27', artist_key: 'artist-a', total_delta: 5, track_count: 2, top10_delta: 5, top10_year_delta: 5, actual_track_count: 2, actual_collected_at: 1001 },
+    { snapshot_date: '2026-09-27', artist_key: 'artist-b', total_delta: 5, track_count: 1, top10_delta: 5, top10_year_delta: 5, actual_track_count: 1, actual_collected_at: 1000 },
+    { snapshot_date: '2026-09-28', artist_key: 'artist-a', total_delta: null, track_count: 2, top10_delta: null, top10_year_delta: null, actual_track_count: 0, actual_collected_at: null },
+    { snapshot_date: '2026-09-28', artist_key: 'artist-b', total_delta: null, track_count: 1, top10_delta: null, top10_year_delta: null, actual_track_count: 0, actual_collected_at: null },
   ]);
 
   sqlite.exec(`
@@ -101,9 +111,9 @@ test('Spotify artist-day migrations backfill total and top-10 trend metrics', as
   for (const item of refresh) await item.run();
 
   assert.deepEqual(rows(sqlite), [
-    { snapshot_date: '2026-09-27', artist_key: 'artist-a', total_delta: 7, track_count: 2, top10_delta: 7, top10_year_delta: 7 },
-    { snapshot_date: '2026-09-28', artist_key: 'artist-a', total_delta: null, track_count: 2, top10_delta: null, top10_year_delta: null },
-    { snapshot_date: '2026-09-28', artist_key: 'artist-b', total_delta: null, track_count: 1, top10_delta: null, top10_year_delta: null },
+    { snapshot_date: '2026-09-27', artist_key: 'artist-a', total_delta: 7, track_count: 2, top10_delta: 7, top10_year_delta: 7, actual_track_count: 2, actual_collected_at: 3000 },
+    { snapshot_date: '2026-09-28', artist_key: 'artist-a', total_delta: null, track_count: 2, top10_delta: null, top10_year_delta: null, actual_track_count: 0, actual_collected_at: null },
+    { snapshot_date: '2026-09-28', artist_key: 'artist-b', total_delta: null, track_count: 1, top10_delta: null, top10_year_delta: null, actual_track_count: 0, actual_collected_at: null },
   ]);
 });
 
@@ -126,6 +136,7 @@ test('Spotify artist-day summary keeps only the ten largest deltas and filters c
 
   sqlite.exec(migration);
   sqlite.exec(top10Migration);
+  sqlite.exec(actualEvidenceMigration);
   assert.deepEqual(rows(sqlite), [
     {
       snapshot_date: '2026-09-28',
@@ -134,6 +145,8 @@ test('Spotify artist-day summary keeps only the ten largest deltas and filters c
       track_count: 12,
       top10_delta: 75,
       top10_year_delta: 21,
+      actual_track_count: 12,
+      actual_collected_at: 2012,
     },
   ]);
 });
@@ -154,6 +167,7 @@ test('top-10 migration computes grouped rankings once per replay and keeps ident
     }
     sqlite.exec(migration);
     sqlite.exec(top10Migration.replaceAll('AS MATERIALIZED (', 'AS ('));
+    sqlite.exec(actualEvidenceMigration);
     const expected = rows(sqlite);
     sqlite.exec(top10Migration);
     assert.deepEqual(rows(sqlite), expected);
@@ -184,6 +198,7 @@ test('unchanged Spotify artist-day refresh writes zero rows and preserves timest
     `);
     sqlite.exec(migration);
     sqlite.exec(top10Migration);
+    sqlite.exec(actualEvidenceMigration);
 
     const refresh = async (now) => {
       const changes = [];
@@ -208,9 +223,11 @@ test('unchanged Spotify artist-day refresh writes zero rows and preserves timest
     assert.deepEqual(await refresh(5000), [0, 1], 'only the modified artist is updated');
     assert.deepEqual(rows(sqlite).filter(row => row.snapshot_date === '2026-09-28'), [
       { snapshot_date: '2026-09-28', artist_key: 'artist-a', total_delta: 10,
-        track_count: 2, top10_delta: 10, top10_year_delta: 10 },
+        track_count: 2, top10_delta: 10, top10_year_delta: 10,
+        actual_track_count: 2, actual_collected_at: 1002 },
       { snapshot_date: '2026-09-28', artist_key: 'artist-b', total_delta: null,
-        track_count: 1, top10_delta: null, top10_year_delta: null },
+        track_count: 1, top10_delta: null, top10_year_delta: null,
+        actual_track_count: 1, actual_collected_at: 1001 },
     ]);
     assert.equal(timestamps().find(row => row.artist_key === 'artist-a').updated_at, 5000);
     assert.equal(timestamps().find(row => row.artist_key === 'artist-b').updated_at,

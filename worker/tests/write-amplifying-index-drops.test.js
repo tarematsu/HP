@@ -5,6 +5,7 @@ import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const otherMigration = read('../../database/other-migrations/079_drop_spotify_playcount_track_index.sql');
+const actualEvidenceMigration = read('../../database/other-migrations/080_spotify_artist_daily_actual_evidence.sql');
 const factsMigration = read('../../database/facts-migrations/076_drop_write_amplifying_indexes.sql');
 const cloudMigration = read('../../hp/cloud/migrations/202612180200_drop_unused_collection_run_indexes.sql');
 const retentionSource = read('../src/snapshot-retention.js');
@@ -181,4 +182,106 @@ test('snapshot retention requires the surviving like-observations time index', (
       WHERE observed_at<? ORDER BY observed_at ASC LIMIT ?)`, 50, 10);
   assert.ok(details.some((line) => line.includes('idx_sh_track_like_observations_time_track')), details.join('\n'));
   assert.ok(details.every((line) => !line.includes('SCAN sh_track_like_observations')), details.join('\n'));
+});
+
+test('migration 080 open-run and artist-date indexes serve the spotify seeks', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE sh_spotify_collection_runs(
+      snapshot_date TEXT PRIMARY KEY,status TEXT,run_token TEXT,updated_at INTEGER);
+    CREATE TABLE sh_spotify_artist_daily(
+      snapshot_date TEXT NOT NULL,artist_key TEXT NOT NULL,total_delta INTEGER,
+      track_count INTEGER NOT NULL DEFAULT 0,top10_delta INTEGER,
+      top10_year_delta INTEGER,updated_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(snapshot_date,artist_key));
+    CREATE TABLE sh_spotify_playcount_daily(
+      snapshot_date TEXT NOT NULL,track_id TEXT NOT NULL,playcount INTEGER NOT NULL,
+      delta INTEGER,collected_at INTEGER NOT NULL,
+      is_carried_forward INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(snapshot_date,track_id));
+    CREATE TABLE sh_spotify_track_targets(
+      track_id TEXT NOT NULL,artist_key TEXT NOT NULL,
+      PRIMARY KEY(track_id,artist_key));
+  `);
+  const run = db.prepare('INSERT INTO sh_spotify_collection_runs VALUES(?,?,?,?)');
+  const summary = db.prepare(
+    'INSERT INTO sh_spotify_artist_daily(snapshot_date,artist_key,track_count) VALUES(?,?,2)');
+  const daily = db.prepare('INSERT INTO sh_spotify_playcount_daily VALUES(?,?,?,?,?,?)');
+  db.exec(`INSERT INTO sh_spotify_track_targets VALUES
+    ('t1','artist-a'),('t2','artist-a'),('t3','artist-b')`);
+  for (let day = 0; day < 400; day += 1) {
+    const date = new Date(Date.UTC(2025, 0, 1 + day)).toISOString().slice(0, 10);
+    run.run(date, day === 399 ? 'stale' : 'complete', 'tok', day);
+    summary.run(date, 'artist-a');
+    summary.run(date, 'artist-b');
+  }
+  // Last summary day 2026-02-04: artist-a actual, artist-b carried-only.
+  // The day before both actual; four days before actual but outside the
+  // bounded three-day backfill, so it must stay NULL.
+  daily.run('2026-02-04', 't1', 10, 1, 4000, 0);
+  daily.run('2026-02-04', 't2', 20, 2, 4001, 1);
+  daily.run('2026-02-04', 't3', 30, 0, 4002, 1);
+  daily.run('2026-02-03', 't1', 9, 1, 3000, 0);
+  daily.run('2026-02-03', 't3', 29, 1, 3001, 0);
+  daily.run('2026-02-01', 't1', 8, 1, 1000, 0);
+
+  db.exec(actualEvidenceMigration);
+  assert.ok(indexNames(db, 'sh_spotify_collection_runs')
+    .includes('idx_sh_spotify_collection_runs_open'));
+  assert.ok(indexNames(db, 'sh_spotify_artist_daily')
+    .includes('idx_sh_spotify_artist_daily_artist_date'));
+  const evidence = (date, artist) => db.prepare(`SELECT actual_track_count,
+      actual_collected_at FROM sh_spotify_artist_daily
+    WHERE snapshot_date=? AND artist_key=?`).get(date, artist);
+  assert.deepEqual({ ...evidence('2026-02-04', 'artist-a') },
+    { actual_track_count: 1, actual_collected_at: 4000 });
+  assert.deepEqual({ ...evidence('2026-02-04', 'artist-b') },
+    { actual_track_count: 0, actual_collected_at: null });
+  assert.deepEqual({ ...evidence('2026-02-03', 'artist-b') },
+    { actual_track_count: 1, actual_collected_at: 3001 });
+  assert.deepEqual({ ...evidence('2026-02-01', 'artist-a') },
+    { actual_track_count: null, actual_collected_at: null },
+    'backfill is bounded to the last three summary days');
+
+  // The three open-run readers: oldest incomplete, stale-day list, oldest
+  // stale probe. The stale readers spell out status<>'complete' so SQLite
+  // can prove the partial-index predicate.
+  for (const [sql, binding] of [
+    [`SELECT snapshot_date,status,updated_at FROM sh_spotify_collection_runs
+      WHERE snapshot_date < ? AND status != 'complete'
+      ORDER BY snapshot_date LIMIT 1`, '2026-02-05'],
+    [`SELECT snapshot_date FROM sh_spotify_collection_runs
+      WHERE snapshot_date < ? AND status='stale' AND status<>'complete'
+      ORDER BY snapshot_date`, '2026-02-05'],
+    [`SELECT snapshot_date,run_token FROM sh_spotify_collection_runs
+      WHERE snapshot_date <= ? AND status='stale' AND status<>'complete'
+      ORDER BY snapshot_date LIMIT 1`, '2026-02-05'],
+  ]) {
+    const details = plan(db, sql, binding);
+    assert.ok(details.some((line) =>
+      line.includes('idx_sh_spotify_collection_runs_open')), details.join('\n'));
+    assert.ok(details.every((line) => !line.startsWith('SCAN')), details.join('\n'));
+  }
+
+  // Audit summary read: bounded date window, no scan.
+  const audit = plan(db, `SELECT snapshot_date,artist_key,
+      actual_track_count,actual_collected_at
+    FROM sh_spotify_artist_daily
+    WHERE snapshot_date>=? AND artist_key IN (?,?)
+    ORDER BY snapshot_date DESC`, '2026-02-02', 'artist-a', 'artist-b');
+  assert.ok(audit.every((line) => !line.startsWith('SCAN')), audit.join('\n'));
+
+  // Latest snapshot per artist seeks the artist-date index.
+  for (const [sql, bindings] of [
+    [`SELECT artist_key,MAX(snapshot_date) AS snapshot_date
+      FROM sh_spotify_artist_daily WHERE artist_key IN (?,?)
+      GROUP BY artist_key`, ['artist-a', 'artist-b']],
+    [`SELECT snapshot_date FROM sh_spotify_artist_daily
+      WHERE artist_key=? ORDER BY snapshot_date DESC LIMIT 1`, ['artist-a']],
+  ]) {
+    const details = plan(db, sql, ...bindings);
+    assert.ok(details.some((line) =>
+      line.includes('idx_sh_spotify_artist_daily_artist_date')), details.join('\n'));
+    assert.ok(details.every((line) => !line.startsWith('SCAN')), details.join('\n'));
+  }
 });
