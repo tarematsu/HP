@@ -22,7 +22,7 @@ test('Live Tail errors from every monitored Worker are grouped in the canonical 
     { worker: 'homepanel-cloud', text: [
       'LIVE_TAIL_EVENT=' + JSON.stringify({ $workers: { outcome: 'ok' }, message: 'healthy request' }),
       'LIVE_TAIL_EVENT=' + JSON.stringify({ $workers: { outcome: 'exception' }, message: 'TwiVideo import failed', exception: { message: 'D1_ERROR' } }),
-    ].join('\\n') },
+    ].join('\n') },
     { worker: 'stationhead-worker', text: 'LIVE_TAIL_EVENT=' + JSON.stringify({ $metadata: { level: 'error' }, message: 'Queue publish failed' }) },
   ];
   const summary = extractWorkerLiveTailDiagnostics(workerLogs);
