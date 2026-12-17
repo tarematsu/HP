@@ -13,7 +13,8 @@ const PRIMARY_ARTIST = APPLE_MUSIC_PLAYLIST_ARTISTS[0];
 const STATE_KEY = 'apple-music/playlists/state.json';
 const LATEST_KEY = 'apple-music/playlists/latest.json';
 const APPLE_MODEL_KEY = 'apple-music/read-model/latest.json';
-const MAX_PLAYLISTS_PER_RUN = 5;
+export const APPLE_MUSIC_PLAYLIST_BATCH_SIZE = 2;
+const MAX_PLAYLISTS_PER_RUN = APPLE_MUSIC_PLAYLIST_BATCH_SIZE;
 const MAX_KNOWN_PLAYLISTS = 900;
 const MAX_RELATED_LINKS_PER_PAGE = 12;
 
@@ -84,9 +85,9 @@ function canonicalPlaylistUrl(value) {
 }
 
 export function extractAppleMusicPlaylistLinks(html) {
-  const source = String(html || '')
-    .replaceAll('\\/', '/')
-    .replaceAll('\\u002F', '/');
+  let source = String(html || '');
+  if (source.includes('\\/')) source = source.replaceAll('\\/', '/');
+  if (source.includes('\\u002F')) source = source.replaceAll('\\u002F', '/');
   const seen = new Set();
   const links = [];
   const patterns = [
@@ -238,8 +239,8 @@ function serializedTrackArtist(item) {
 
 function firstSerializedTrackUrl(item) {
   const queue = [{ value: item, depth: 0 }];
-  while (queue.length) {
-    const { value, depth } = queue.shift();
+  for (let head = 0; head < queue.length; head += 1) {
+    const { value, depth } = queue[head];
     if (depth > 5 || value === null || value === undefined) continue;
     if (typeof value === 'string') {
       if ((value.includes('music.apple.com') || value.startsWith('/')) && songIdFromUrl(value)) {
@@ -299,8 +300,8 @@ function collectSerializedTracks(node, tracks, seen) {
 
 function firstSchemaValue(documents, keys) {
   const queue = [...documents];
-  while (queue.length) {
-    const node = queue.shift();
+  for (let head = 0; head < queue.length; head += 1) {
+    const node = queue[head];
     if (Array.isArray(node)) {
       queue.push(...node);
       continue;
@@ -417,11 +418,13 @@ function currentTrackMetadata(appleModel) {
 
 function stateEntries(state) {
   const entries = Array.isArray(state?.playlists) ? state.playlists : [];
-  return new Map(entries
-    .filter((entry) => canonicalPlaylistUrl(entry?.url))
-    .map((entry) => [canonicalPlaylistUrl(entry.url), {
-      url: canonicalPlaylistUrl(entry.url),
-      id: playlistIdFromUrl(entry.url),
+  const map = new Map();
+  for (const entry of entries) {
+    const url = canonicalPlaylistUrl(entry?.url);
+    if (!url) continue;
+    map.set(url, {
+      url,
+      id: playlistIdFromUrl(url),
       name: text(entry.name),
       curator: text(entry.curator),
       artwork: text(entry.artwork),
@@ -431,7 +434,9 @@ function stateEntries(state) {
       last_match_at: Number(entry.last_match_at) || null,
       last_error: text(entry.last_error),
       tracks: Array.isArray(entry.tracks) ? entry.tracks : [],
-    }]));
+    });
+  }
+  return map;
 }
 
 function upsertDiscovery(map, url, now, priority) {
@@ -458,7 +463,7 @@ function upsertDiscovery(map, url, now, priority) {
   });
 }
 
-function scanCandidates(entries) {
+function scanCandidates(entries, limit = MAX_PLAYLISTS_PER_RUN) {
   return [...entries.values()]
     .sort((a, b) => {
       const aNever = a.last_scanned_at ? 1 : 0;
@@ -469,7 +474,7 @@ function scanCandidates(entries) {
         || (a.priority || 999999) - (b.priority || 999999)
         || a.url.localeCompare(b.url);
     })
-    .slice(0, MAX_PLAYLISTS_PER_RUN);
+    .slice(0, Math.max(0, Number(limit) || 0));
 }
 
 function trackArtist(track, known) {
@@ -574,14 +579,40 @@ async function publishReadModel(r2, model, observedAt) {
   return { objectKey, bytes: body.length };
 }
 
-export async function collectAppleMusicPlaylists(env, now = Date.now(), fetchImpl = fetch) {
+// Cheap matched counts for batches that defer publishing the public model;
+// avoids building/stringifying the full model just to log progress.
+function matchedCounts(entries) {
+  let matchedPlaylists = 0;
+  const seen = new Set();
+  const byArtist = Object.fromEntries(APPLE_MUSIC_PLAYLIST_ARTISTS.map((artist) => [artist.key, 0]));
+  for (const entry of entries.values()) {
+    if (!Array.isArray(entry.tracks) || !entry.tracks.length) continue;
+    matchedPlaylists += 1;
+    for (const track of entry.tracks) {
+      const key = text(track.apple_music_id)
+        ? `apple:${text(track.apple_music_id)}`
+        : `title:${track.artist_key || PRIMARY_ARTIST.key}:${normalizedTrackTitle(track.title)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (track.artist_key in byArtist) byArtist[track.artist_key] += 1;
+    }
+  }
+  return { matchedPlaylists, matchedTracks: seen.size, matchedTracksByArtist: byArtist };
+}
+
+export async function collectAppleMusicPlaylists(
+  env,
+  now = Date.now(),
+  fetchImpl = fetch,
+  { discover = true, force = false, publish = true, maxPlaylists = MAX_PLAYLISTS_PER_RUN } = {},
+) {
   const r2 = env?.PAGES_RESPONSE_R2;
   if (typeof r2?.put !== 'function') throw new Error('PAGES_RESPONSE_R2 binding is required');
 
   const observedAt = Number(now) || Date.now();
   const date = jstDate(observedAt);
   const previousState = await getJson(r2, STATE_KEY);
-  if (previousState?.scan_date === date) {
+  if (!force && previousState?.scan_date === date) {
     return {
       ok: true,
       skipped: true,
@@ -593,14 +624,17 @@ export async function collectAppleMusicPlaylists(env, now = Date.now(), fetchImp
   }
 
   const entries = stateEntries(previousState);
-  const seedSettled = await Promise.allSettled(
+  // Seed discovery fetches and link-scans 9 large pages; doing it on every
+  // batch of a sweep dominated per-invocation CPU. Only the first batch of a
+  // run discovers; later batches reuse the stored seed results.
+  const seedSettled = discover ? await Promise.allSettled(
     APPLE_MUSIC_PLAYLIST_SEEDS.map(async (url, seedIndex) => ({
       url,
       seedIndex,
       html: await fetchHtml(fetchImpl, url),
     })),
-  );
-  const seedResults = [];
+  ) : [];
+  const seedResults = discover ? [] : (Array.isArray(previousState?.seeds) ? previousState.seeds : []);
   seedSettled.forEach((result, seedIndex) => {
     if (result.status === 'fulfilled') {
       const links = extractAppleMusicPlaylistLinks(result.value.html);
@@ -622,7 +656,7 @@ export async function collectAppleMusicPlaylists(env, now = Date.now(), fetchImp
 
   if (!entries.size) throw new Error('Apple Music playlist discovery returned no playlist links');
 
-  const candidates = scanCandidates(entries);
+  const candidates = scanCandidates(entries, maxPlaylists);
   const scanned = await Promise.all(candidates.map(async (entry) => {
     try {
       const html = await fetchHtml(fetchImpl, entry.url);
@@ -664,6 +698,26 @@ export async function collectAppleMusicPlaylists(env, now = Date.now(), fetchImp
     seeds: seedResults,
     playlists: [...entries.values()].slice(0, MAX_KNOWN_PLAYLISTS),
   };
+  if (!publish) {
+    // Intermediate sweep batch: persist progress state only. Rebuilding and
+    // stringifying the full public model (~600KB, twice) on every batch was
+    // a large share of per-invocation CPU; the final batches publish it.
+    const counts = matchedCounts(entries);
+    const bytesWritten = await putJson(r2, STATE_KEY, state, { scanDate: date, observedAt });
+    return {
+      ok: true,
+      skipped: false,
+      scan_date: date,
+      discovered_playlists: entries.size,
+      scanned_playlists: candidates.length,
+      matched_playlists: counts.matchedPlaylists,
+      matched_tracks: counts.matchedTracks,
+      matched_tracks_by_artist: counts.matchedTracksByArtist,
+      bytes_written: bytesWritten,
+      pages_object_key: pagesR2ResponseKey(APPLE_MUSIC_PLAYLIST_PAGES_MODEL_KEY),
+    };
+  }
+
   const appleModel = await getJson(r2, APPLE_MODEL_KEY);
   const model = publicModel(entries, appleModel, observedAt, seedResults, candidates.length);
 

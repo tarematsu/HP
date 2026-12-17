@@ -105,22 +105,44 @@ function titleLookupVariants(value) {
   return [...variants];
 }
 
+const titleKeysCache = new Map();
+
 export function regionalMusicTitleKeys(value) {
-  return [...new Set(titleParts(value).map(compactTitle).filter(Boolean))];
+  const cacheKey = typeof value === 'string' ? value : null;
+  if (cacheKey !== null && titleKeysCache.has(cacheKey)) return titleKeysCache.get(cacheKey);
+  const keys = [...new Set(titleParts(value).map(compactTitle).filter(Boolean))];
+  if (cacheKey !== null) {
+    if (titleKeysCache.size >= 4096) titleKeysCache.clear();
+    titleKeysCache.set(cacheKey, keys);
+  }
+  return keys;
 }
 
-function candidateMatchScore(providerTitle, candidateTitle) {
-  const providerKeys = regionalMusicTitleKeys(providerTitle);
-  const candidateKeys = regionalMusicTitleKeys(candidateTitle);
-  if (!providerKeys.length || !candidateKeys.length) return 0;
-  if (candidateKeys.some((key) => providerKeys.includes(key))) return 100;
+// Candidate title keys are recomputed for every provider track otherwise:
+// canonicalizing a snapshot matched ~450 tracks against a several-hundred-row
+// catalog, re-normalizing every candidate title each time. That quadratic
+// normalization was the dominant CPU cost of the regional daily queue.
+const candidateTitleKeysCache = new WeakMap();
+
+function candidateTitleKeys(candidate) {
+  if (!candidate || typeof candidate !== 'object') return regionalMusicTitleKeys(candidate?.title);
+  let keys = candidateTitleKeysCache.get(candidate);
+  if (!keys) {
+    keys = regionalMusicTitleKeys(candidate.title);
+    candidateTitleKeysCache.set(candidate, keys);
+  }
+  return keys;
+}
+
+function candidateMatchScore(provider, candidate) {
+  const candidateKeys = candidateTitleKeys(candidate);
+  if (!provider.keys.length || !candidateKeys.length) return 0;
+  if (candidateKeys.some((key) => provider.keys.includes(key))) return 100;
 
   // Only allow containment when the provider explicitly marks a translated or
   // alternate title. This avoids treating ordinary title prefixes as matches.
-  const decorated = /[（(【\[《「『）)】\]》」』|｜/／]/u.test(String(providerTitle || ''));
-  if (!decorated) return 0;
-  const providerFull = compactTitle(providerTitle);
-  const contained = candidateKeys.some((key) => key.length >= 2 && providerFull?.includes(key));
+  if (!provider.decorated) return 0;
+  const contained = candidateKeys.some((key) => key.length >= 2 && provider.full?.includes(key));
   return contained ? 80 : 0;
 }
 
@@ -131,29 +153,71 @@ function candidateIdentityScore(candidate) {
   return (text(candidate?.isrc) ? 4 : 0) + (text(candidate?.spotify_id) ? 2 : 0);
 }
 
+const candidateIndexCache = new WeakMap();
+
+function candidateIndex(candidates) {
+  let index = candidateIndexCache.get(candidates);
+  if (index) return index;
+  index = new Map();
+  candidates.forEach((candidate, position) => {
+    if (positiveInteger(candidate?.id) == null) return;
+    for (const key of candidateTitleKeys(candidate)) {
+      const bucket = index.get(key);
+      if (bucket) bucket.push([position, candidate]);
+      else index.set(key, [[position, candidate]]);
+    }
+  });
+  candidateIndexCache.set(candidates, index);
+  return index;
+}
+
 export function matchRegionalMusicCanonicalTrack(providerTitle, candidates = []) {
-  const matches=[];
-  let bestTitleScore=0;
-  for (const candidate of candidates || []) {
-    const id = positiveInteger(candidate?.id);
-    if (id == null) continue;
-    const titleScore = candidateMatchScore(providerTitle, candidate?.title);
-    if (!titleScore) continue;
-    if (titleScore > bestTitleScore) bestTitleScore=titleScore;
-    matches.push({candidate,id,titleScore,identityScore:candidateIdentityScore(candidate)});
+  const provider = {
+    keys: regionalMusicTitleKeys(providerTitle),
+    decorated: /[（(【\[《「『）)】\]》」』|｜/／]/u.test(String(providerTitle || '')),
+    full: compactTitle(providerTitle),
+  };
+  const list = Array.isArray(candidates) ? candidates : [];
+  let matches = [];
+  if (provider.keys.length && list.length) {
+    const index = candidateIndex(list);
+    const seen = new Set();
+    const exact = [];
+    for (const key of provider.keys) {
+      for (const [position, candidate] of index.get(key) || []) {
+        if (seen.has(position)) continue;
+        seen.add(position);
+        exact.push([position, candidate]);
+      }
+    }
+    exact.sort((a, b) => a[0] - b[0]);
+    matches = exact.map(([, candidate]) => ({
+      candidate, id: positiveInteger(candidate.id), titleScore: 100,
+      identityScore: candidateIdentityScore(candidate),
+    }));
+    if (!matches.length && provider.decorated) {
+      // Containment (score 80) only matters when no exact key match exists.
+      for (const candidate of list) {
+        const id = positiveInteger(candidate?.id);
+        if (id == null) continue;
+        if (candidateMatchScore(provider, candidate) !== 80) continue;
+        matches.push({ candidate, id, titleScore: 80, identityScore: candidateIdentityScore(candidate) });
+      }
+    }
   }
-  const best=matches.filter(row=>row.titleScore===bestTitleScore);
-  if (!best.length) return null;
-  const ids=new Set(best.map(row=>row.id));
-  if (ids.size===1) return best[0].candidate;
+  if (!matches.length) return null;
+  const bestTitleScore = matches[0].titleScore;
+  const best = matches.filter((row) => row.titleScore === bestTitleScore);
+  const ids = new Set(best.map((row) => row.id));
+  if (ids.size === 1) return best[0].candidate;
 
   // Duplicate sh_tracks rows are common. Prefer one enriched identity only when
   // it is uniquely stronger; ties stay unresolved rather than guessing.
-  const strongest=Math.max(...best.map(row=>row.identityScore));
-  if (strongest<=0) return null;
-  const preferred=best.filter(row=>row.identityScore===strongest);
-  const preferredIds=new Set(preferred.map(row=>row.id));
-  return preferredIds.size===1 ? preferred[0].candidate : null;
+  const strongest = Math.max(...best.map((row) => row.identityScore));
+  if (strongest <= 0) return null;
+  const preferred = best.filter((row) => row.identityScore === strongest);
+  const preferredIds = new Set(preferred.map((row) => row.id));
+  return preferredIds.size === 1 ? preferred[0].candidate : null;
 }
 
 async function rows(db, sql, bindings = []) {

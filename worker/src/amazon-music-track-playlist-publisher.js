@@ -16,12 +16,14 @@ async function readJson(r2, key) {
   return null;
 }
 
-export async function publishAmazonMusicTrackPlaylistModel(env, observedAt = Date.now()) {
+export async function publishAmazonMusicTrackPlaylistModel(env, observedAt = Date.now(), modelOverride = null) {
   const r2 = env?.PAGES_RESPONSE_R2;
   if (typeof r2?.get !== 'function' || typeof r2?.put !== 'function') {
     throw new Error('PAGES_RESPONSE_R2 binding is required');
   }
-  const model = await readJson(r2, AMAZON_MUSIC_TRACK_PLAYLIST_MODEL_KEY);
+  // Prefer the in-memory model from the collector: re-reading and re-parsing
+  // the full latest.json it just wrote is pure CPU overhead.
+  const model = modelOverride || await readJson(r2, AMAZON_MUSIC_TRACK_PLAYLIST_MODEL_KEY);
   if (!model) return { published: false, reason: 'model-empty' };
 
   const now = Number(observedAt) || Date.now();

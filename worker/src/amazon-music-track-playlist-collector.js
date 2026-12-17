@@ -1,4 +1,4 @@
-import { getJson, nestedStrings, putJson, text, objectValue as object } from './shared-utils.js';
+import { getJson, putJson, text, objectValue as object } from './shared-utils.js';
 const AMAZON_HOST = 'music.amazon.co.jp';
 const AMAZON_ORIGIN = `https://${AMAZON_HOST}`;
 const CONFIG_URL = `${AMAZON_ORIGIN}/config.json?skipToken=false&clientApplication=skyfire`;
@@ -11,7 +11,7 @@ const SOURCE_MODEL_KEY = 'amazon-music/read-model/latest.json';
 
 export const AMAZON_MUSIC_TRACK_PLAYLIST_STATE_KEY = 'amazon-music/track-playlists/state.json';
 export const AMAZON_MUSIC_TRACK_PLAYLIST_MODEL_KEY = 'amazon-music/track-playlists/latest.json';
-export const AMAZON_MUSIC_TRACK_PLAYLIST_BATCH_SIZE = 4;
+export const AMAZON_MUSIC_TRACK_PLAYLIST_BATCH_SIZE = 2;
 
 let cachedConfig = null;
 let configExpiresAt = 0;
@@ -29,15 +29,16 @@ function stringValue(value) {
 }
 
 function deepValues(value, visit, depth = 0) {
-  if (depth > 22 || value === null || value === undefined) return;
+  if (depth > 22 || value === null || value === undefined) return false;
   if (Array.isArray(value)) {
-    for (const child of value) deepValues(child, visit, depth + 1);
-    return;
+    for (const child of value) if (deepValues(child, visit, depth + 1)) return true;
+    return false;
   }
   const entry = object(value);
-  if (!entry) return;
-  visit(entry);
-  for (const child of Object.values(entry)) deepValues(child, visit, depth + 1);
+  if (!entry) return false;
+  if (visit(entry)) return true;
+  for (const child of Object.values(entry)) if (deepValues(child, visit, depth + 1)) return true;
+  return false;
 }
 
 function playlistIdFromDeeplink(value) {
@@ -59,27 +60,71 @@ function catalogPlaylistId(strings) {
   return null;
 }
 
-function imageFromNode(node) {
+const IMAGE_URL_PATTERN = /^https:\/\/[^\s]+(?:jpg|jpeg|png|webp)(?:\?|$)/iu;
+
+// First deeplink / catalog link / image string in a subtree, in the same DFS
+// order nestedStrings() would produce, memoised per (node, depth budget).
+// Collecting every descendant string for every node (the previous approach)
+// is quadratic in document size and was the dominant CPU cost of a batch:
+// a ~85KB detail document took ~40ms locally, before pagination.
+function subtreeFirsts(value, budget, cache, stringCache) {
+  if (budget < 0 || value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    let firsts = stringCache.get(value);
+    if (!firsts) {
+      firsts = {
+        deeplink: value.includes('playlists/') && playlistIdFromDeeplink(value) ? value : null,
+        catalogId: catalogPlaylistId([value]),
+        image: value.startsWith('https://') && IMAGE_URL_PATTERN.test(value) ? value : null,
+      };
+      stringCache.set(value, firsts);
+    }
+    return firsts;
+  }
+  if (typeof value !== 'object') return null;
+  let byBudget = cache.get(value);
+  if (byBudget?.has(budget)) return byBudget.get(budget);
+  const firsts = { deeplink: null, catalogId: null, image: null };
+  const children = Array.isArray(value) ? value : Object.values(value);
+  for (const child of children) {
+    const childFirsts = subtreeFirsts(child, budget - 1, cache, stringCache);
+    if (!childFirsts) continue;
+    firsts.deeplink ??= childFirsts.deeplink;
+    firsts.catalogId ??= childFirsts.catalogId;
+    firsts.image ??= childFirsts.image;
+    if (firsts.deeplink && firsts.catalogId && firsts.image) break;
+  }
+  if (!byBudget) {
+    byBudget = new Map();
+    cache.set(value, byBudget);
+  }
+  byBudget.set(budget, firsts);
+  return firsts;
+}
+
+function imageFromNode(node, subtreeImage) {
   const direct = node?.image ?? node?.cover ?? node?.artwork;
   if (typeof direct === 'string') return text(direct);
   const entry = object(direct);
   if (entry) return text(entry.url ?? entry.src ?? entry.uri);
-  return nestedStrings(node, 12).find((value) => /^https:\/\/[^\s]+(?:jpg|jpeg|png|webp)(?:\?|$)/iu.test(value)) || null;
+  return subtreeImage || null;
 }
 
 export function extractAmazonTrackRelatedPlaylists(document) {
   const byId = new Map();
+  const cache = new WeakMap();
+  const stringCache = new Map();
   deepValues(document, (node) => {
-    const strings = nestedStrings(node, 12);
-    const deeplink = strings.find((value) => playlistIdFromDeeplink(value));
+    const firsts = subtreeFirsts(node, 12, cache, stringCache);
+    const deeplink = firsts?.deeplink;
     const publicId = playlistIdFromDeeplink(deeplink);
     if (!publicId) return;
     const candidate = {
       playlist_id: publicId,
-      catalog_id: catalogPlaylistId(strings),
+      catalog_id: firsts.catalogId,
       name: stringValue(node?.primaryText ?? node?.title ?? node?.headerText),
       curator: stringValue(node?.secondaryText ?? node?.subtitle),
-      image: imageFromNode(node),
+      image: imageFromNode(node, firsts.image),
       url: new URL(deeplink, AMAZON_ORIGIN).toString(),
     };
     const previous = byId.get(publicId);
@@ -102,7 +147,7 @@ export function extractAmazonTrackRelatedPlaylists(document) {
 function relatedPlaylistsUrl(document, currentUrl = null) {
   let found = null;
   deepValues(document, (node) => {
-    if (found) return;
+    if (found) return true;
     for (const value of Object.values(node)) {
       if (typeof value !== 'string'
         || !value.includes('/api/cosmicTrack/showTrackDetailSeeMore?')
@@ -252,15 +297,14 @@ export function selectAmazonTrackPlaylistBatch(tracks, state = {}, limit = AMAZO
     unique.set(id, track);
   }
   return [...unique.values()]
-    .sort((left, right) => {
-      const leftAt = integer(previous[text(left?.amazon_music_id)]?.last_attempt_at) ?? 0;
-      const rightAt = integer(previous[text(right?.amazon_music_id)]?.last_attempt_at) ?? 0;
-      if (leftAt !== rightAt) return leftAt - rightAt;
-      const leftRank = integer(left?.amazon_rank) ?? Number.MAX_SAFE_INTEGER;
-      const rightRank = integer(right?.amazon_rank) ?? Number.MAX_SAFE_INTEGER;
-      return leftRank - rightRank;
-    })
-    .slice(0, Math.max(0, Number(limit) || 0));
+    .map((track) => ({
+      track,
+      attemptedAt: integer(previous[text(track?.amazon_music_id)]?.last_attempt_at) ?? 0,
+      rank: integer(track?.amazon_rank) ?? Number.MAX_SAFE_INTEGER,
+    }))
+    .sort((left, right) => left.attemptedAt - right.attemptedAt || left.rank - right.rank)
+    .slice(0, Math.max(0, Number(limit) || 0))
+    .map((entry) => entry.track);
 }
 
 function mergePlaylistHistory(previous, current, now) {
@@ -294,6 +338,7 @@ export async function collectAmazonMusicTrackPlaylists(
   observedAt = Date.now(),
   fetchImpl = fetch,
   lookup = fetchTrackRelatedPlaylists,
+  { deferPublish = false, returnModel = false } = {},
 ) {
   const r2 = env?.PAGES_RESPONSE_R2;
   if (!r2?.get || !r2?.put) throw new Error('PAGES_RESPONSE_R2 binding is required');
@@ -344,6 +389,29 @@ export async function collectAmazonMusicTrackPlaylists(
   state.source_model_updated_at = integer(model?.observed_at ?? model?.updated_at);
   await putJson(r2, AMAZON_MUSIC_TRACK_PLAYLIST_STATE_KEY, state);
 
+  if (deferPublish) {
+    // Intermediate batches only advance the sweep state. Rebuilding and
+    // re-stringifying the full public model (864 tracks) on every batch was
+    // a large share of per-invocation CPU; the final batches publish it.
+    let total = 0;
+    let checked = 0;
+    for (const track of tracks) {
+      const id = text(track?.amazon_music_id);
+      if (!id) continue;
+      total += 1;
+      if (integer(state.tracks[id]?.checked_at) != null) checked += 1;
+    }
+    return {
+      handled: true,
+      batch_tracks: batch.length,
+      succeeded,
+      failed,
+      total_tracks: total,
+      checked_tracks: checked,
+      pending_tracks: Math.max(0, total - checked),
+    };
+  }
+
   const publicTracks = tracks
     .filter((track) => text(track?.amazon_music_id))
     .map((track) => publicTrackRecord(track, state.tracks[text(track.amazon_music_id)]));
@@ -373,6 +441,7 @@ export async function collectAmazonMusicTrackPlaylists(
     total_tracks: publicTracks.length,
     checked_tracks: checked,
     pending_tracks: Math.max(0, publicTracks.length - checked),
+    ...(returnModel ? { model: latest } : {}),
   };
 }
 

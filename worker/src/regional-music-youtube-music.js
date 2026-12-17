@@ -25,21 +25,26 @@ const YOUTUBE_CHANNEL_FALLBACKS = Object.freeze({
   }),
 });
 
+// Visitor returns false to stop traversal; search-style walks previously
+// traversed the whole payload even after finding their target.
 function walk(value, visitor) {
-  if (!value || typeof value !== 'object') return;
-  visitor(value);
+  if (!value || typeof value !== 'object') return true;
+  if (visitor(value) === false) return false;
   if (Array.isArray(value)) {
-    for (const item of value) walk(item, visitor);
-    return;
+    for (const item of value) if (!walk(item, visitor)) return false;
+    return true;
   }
-  for (const item of Object.values(value)) walk(item, visitor);
+  for (const item of Object.values(value)) if (!walk(item, visitor)) return false;
+  return true;
 }
 
 function firstObjectByKey(value, key) {
   let found = null;
   walk(value, (node) => {
-    if (found || Array.isArray(node)) return;
+    if (found) return false;
+    if (Array.isArray(node)) return undefined;
     if (node[key] && typeof node[key] === 'object') found = node[key];
+    return undefined;
   });
   return found;
 }
@@ -47,8 +52,10 @@ function firstObjectByKey(value, key) {
 function firstValueByKey(value, key) {
   let found = null;
   walk(value, (node) => {
-    if (found !== null || Array.isArray(node)) return;
+    if (found !== null) return false;
+    if (Array.isArray(node)) return undefined;
     if (Object.hasOwn(node, key) && node[key] != null) found = node[key];
+    return undefined;
   });
   return found;
 }
@@ -310,9 +317,20 @@ async function requestYtm(fetchImpl, endpoint, body, observedAt, visitorData = n
   return response.json();
 }
 
+const normalizedAliasesCache = new WeakMap();
+
+function normalizedAliases(artist) {
+  let aliases = normalizedAliasesCache.get(artist);
+  if (!aliases) {
+    aliases = artist.aliases.map((alias) => normalizeArtistAlias(alias));
+    normalizedAliasesCache.set(artist, aliases);
+  }
+  return aliases;
+}
+
 function exactArtistName(value, artist) {
   const normalized = normalizeArtistAlias(value);
-  return artist.aliases.some((alias) => normalizeArtistAlias(alias) === normalized);
+  return normalizedAliases(artist).some((alias) => alias === normalized);
 }
 
 export function parseYouTubeMusicArtistSearch(payload, canonicalArtist) {
@@ -320,12 +338,13 @@ export function parseYouTubeMusicArtistSearch(payload, canonicalArtist) {
   if (!artist) return null;
   let match = null;
   walk(payload, (node) => {
-    if (match) return;
+    if (match) return false;
     const renderer = node?.musicResponsiveListItemRenderer;
-    if (!renderer) return;
+    if (!renderer) return undefined;
     const name = firstFlexText(renderer, 0);
     const browseId = renderer?.navigationEndpoint?.browseEndpoint?.browseId || browseIdFrom(renderer);
     if (browseId && exactArtistName(name, artist)) match = { browseId, name };
+    return undefined;
   });
   return match;
 }
@@ -373,8 +392,9 @@ function parseTrack(renderer, canonicalArtist) {
   if (musicVideoType && musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV') return null;
   const artist = YOUTUBE_MUSIC_ARTISTS[canonicalArtist];
   const text = allRendererText(renderer);
-  if (artist && !artist.aliases.some((alias) => normalizeArtistAlias(text).includes(normalizeArtistAlias(alias)))) {
-    return null;
+  if (artist) {
+    const normalizedText = normalizeArtistAlias(text);
+    if (!normalizedAliases(artist).some((alias) => normalizedText.includes(alias))) return null;
   }
   return {
     service_track_id: videoId,
@@ -402,15 +422,17 @@ function trackRowsFromPayload(payload, canonicalArtist) {
 function continuationTokenFromPayload(payload) {
   let token = null;
   walk(payload, (node) => {
-    if (token || Array.isArray(node)) return;
+    if (token) return false;
+    if (Array.isArray(node)) return undefined;
     const renderer = node?.continuationItemRenderer;
     const command = renderer?.continuationEndpoint?.continuationCommand;
     if (command?.token && (!command.request || command.request === 'CONTINUATION_REQUEST_TYPE_BROWSE')) {
       token = String(command.token);
-      return;
+      return false;
     }
     const next = node?.nextContinuationData?.continuation;
     if (next) token = String(next);
+    return undefined;
   });
   return token;
 }
