@@ -22,7 +22,7 @@ on:
     types: [completed]
     branches: [main]
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '17 10,22 * * *'
 
 permissions:
   contents: read
