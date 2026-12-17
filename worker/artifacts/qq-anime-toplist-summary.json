@@ -2,11 +2,11 @@
   "version": 1,
   "chart": "动漫音乐榜",
   "top_id": 72,
-  "generated_at": "2026-10-02T18:14:27.556Z",
-  "requested_periods": 457,
-  "stored_periods": 328,
+  "generated_at": "2026-12-17T16:32:41.790Z",
+  "requested_periods": 468,
+  "stored_periods": 339,
   "earliest_period": "2020_23",
-  "latest_period": "2026_40",
+  "latest_period": "2026_51",
   "hits": [
     {
       "period": "2025_15",
