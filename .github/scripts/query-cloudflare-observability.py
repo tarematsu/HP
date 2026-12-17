@@ -29,7 +29,7 @@ CPU_METRICS = {"count": "cpu_samples", "median": "cpu_p50_ms", "p99": "cpu_p99_m
 CPU_BUDGET_MS = max(0.0, float(os.environ.get("CPU_BUDGET_MS", "10")))
 QUEUE_CPU_BUDGET_MS = max(0.0, float(os.environ.get("QUEUE_CPU_BUDGET_MS", "30000")))
 DURABLE_OBJECT_CPU_BUDGET_MS = max(0.0, float(os.environ.get("DURABLE_OBJECT_CPU_BUDGET_MS", "30000")))
-DIAGNOSTIC_FILTER_BATCH_SIZE = 6
+DIAGNOSTIC_FILTER_BATCH_SIZE = 3
 DIAGNOSTIC_EVENT_LIMIT = 100
 
 
@@ -343,6 +343,27 @@ def telemetry_diagnostic_payload(
             }
             for outcome in DIAGNOSTIC_OUTCOME_FILTERS
         ],
+        {
+            "kind": "filter",
+            "key": "$metadata.statusCode",
+            "operation": "gte",
+            "type": "number",
+            "value": 500,
+        },
+        {
+            "kind": "filter",
+            "key": "outcome",
+            "operation": "eq",
+            "type": "string",
+            "value": "error",
+        },
+        {
+            "kind": "filter",
+            "key": "event",
+            "operation": "eq",
+            "type": "string",
+            "value": "twivideo_import",
+        },
     ]
     return {
         "queryId": f"github-actions-worker-diagnostics-batch-{batch_number}",
@@ -495,6 +516,17 @@ def number(value: Any) -> str:
     return f"{float(value):.3f}".rstrip("0").rstrip(".")
 
 
+def persisted_error_coverage(total_errors: int, persisted_errors: int) -> str:
+    if total_errors <= 0:
+        return "No invocation errors were counted in this window."
+    if persisted_errors <= 0:
+        return (
+            f"GraphQL counted {total_errors} invocation error(s), but no persisted error detail "
+            "was returned; sampling or diagnostic filters may still be hiding the cause."
+        )
+    return f"Persisted error detail returned {persisted_errors} sample(s) for {total_errors} counted invocation error(s)."
+
+
 def append_event_section(lines: list[str], title: str, events: list[dict[str, Any]], empty: str) -> None:
     lines.extend(["", f"### {title} ({len(events)} samples)", ""])
     if not events:
@@ -601,7 +633,9 @@ def self_test() -> int:
         assert worker_script_filters()[0]["key"] == "$workers.scriptName"
         WORKERS[:] = [f"worker-{index}" for index in range(12)]
         batches = worker_filter_batches(WORKERS)
-        assert [len(batch) for batch in batches] == [6, 6]
+        assert [len(batch) for batch in batches] == [3, 3, 3, 3]
+        assert "no persisted error detail" in persisted_error_coverage(3, 0)
+        assert "2 sample(s) for 3" in persisted_error_coverage(3, 2)
         for batch_number, batch in enumerate(batches, start=1):
             payload = telemetry_diagnostic_payload(
                 dt.datetime(2026, 11, 3, tzinfo=dt.timezone.utc),
@@ -613,12 +647,20 @@ def self_test() -> int:
             filter_nodes = len(filters) + sum(len(group["filters"]) for group in filters)
             assert filter_nodes <= 16
             assert len(filters[0]["filters"]) == len(batch)
-            assert len(filters[1]["filters"]) == 8
+            assert len(filters[1]["filters"]) == 11
             assert {
                 item.get("value")
                 for item in filters[1]["filters"]
                 if item.get("key") == "$workers.outcome"
             } == {"exception", "exceededCpu", "exceededMemory"}
+            assert {
+                (item.get("key"), item.get("operation"), item.get("value"))
+                for item in filters[1]["filters"]
+            } >= {
+                ("$metadata.statusCode", "gte", 500),
+                ("outcome", "eq", "error"),
+                ("event", "eq", "twivideo_import"),
+            }
             assert payload["queryId"].endswith(str(batch_number))
         WORKERS[:] = ["a"]
         assert cpu_class_label("scheduled", "stateless") == "cron"
@@ -653,6 +695,7 @@ def main() -> int:
         "- Sources: GraphQL Analytics API and Workers Observability Telemetry API",
         "- CPU percentiles are separated by invocation event type and execution model when available.",
         f"- Persisted warnings: `{len(warnings)}` (reported without failing the gate)",
+        f"- Persisted error detail coverage: {persisted_error_coverage(total_errors, len(errors))}",
         "",
         "### Worker activity",
         "",

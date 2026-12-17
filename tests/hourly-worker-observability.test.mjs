@@ -11,6 +11,14 @@ const dispatcher = JSON.parse(readFileSync(
   'utf8',
 ));
 
+test('HomePanel Cloud persists all logs so error details are not sampled away', () => {
+  assert.equal(cloud.observability?.enabled, true);
+  assert.equal(cloud.observability?.head_sampling_rate, 1);
+  assert.equal(cloud.observability?.logs?.head_sampling_rate, 1);
+  assert.equal(cloud.observability?.logs?.persist, true);
+  assert.equal(cloud.observability?.logs?.invocation_logs, true);
+});
+
 test('generic Cron dispatcher persists invocations for CPU coverage', () => {
   assert.deepEqual(cloud.triggers, { crons: [] });
   assert.deepEqual(dispatcher.triggers?.crons, ['* * * * *']);
