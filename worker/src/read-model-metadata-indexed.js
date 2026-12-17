@@ -17,10 +17,6 @@ function placeholders(count) {
   return Array.from({ length: count }, () => '?').join(',');
 }
 
-function numberedPlaceholders(count, start = 1) {
-  return Array.from({ length: count }, (_, index) => `?${start + index}`).join(',');
-}
-
 function missingSchema(error) {
   return /no such table|no such column/i.test(String(error?.message || error));
 }
@@ -115,38 +111,6 @@ async function dictionaryRowsBySpotify(db, spotifyIds) {
       AND spotify_id IN (${placeholders(spotifyIds.length)})`, spotifyIds);
 }
 
-async function legacyRowsDuringMigration(db, spotifyIds, isrcs) {
-  if (!db?.prepare) return [];
-  const clauses = [];
-  const bindings = [];
-  if (isrcs.length) {
-    clauses.push(`isrc IN (${numberedPlaceholders(isrcs.length, bindings.length + 1)})`);
-    bindings.push(...isrcs);
-  }
-  if (spotifyIds.length) {
-    clauses.push(`spotify_id IN (${numberedPlaceholders(spotifyIds.length, bindings.length + 1)})`);
-    bindings.push(...spotifyIds);
-  }
-  if (!clauses.length) return [];
-  try {
-    return uniqueRows(await runRows(db, `SELECT NULL AS track_id,spotify_id,isrc,title,artist,thumbnail_url,fetched_at
-      FROM sh_track_metadata
-      WHERE ${clauses.join(' OR ')}
-      ORDER BY fetched_at DESC`, bindings));
-  } catch (error) {
-    if (!missingSchema(error)) throw error;
-    if (!spotifyIds.length) return [];
-    const marks = numberedPlaceholders(spotifyIds.length);
-    try {
-      return uniqueRows(await runRows(db, `SELECT NULL AS track_id,spotify_id,NULL AS isrc,title,artist,thumbnail_url,fetched_at
-        FROM sh_track_metadata WHERE spotify_id IN (${marks}) ORDER BY fetched_at DESC`, spotifyIds));
-    } catch (legacyError) {
-      if (missingSchema(legacyError)) return [];
-      throw legacyError;
-    }
-  }
-}
-
 function coveredKeys(rows) {
   return {
     isrcs: new Set((rows || []).map((row) => normalizedIsrc(row?.isrc)).filter(Boolean)),
@@ -159,8 +123,7 @@ function coveredKeys(rows) {
  *
  * sh_tracks.id is the primary lookup. Provider identities are bounded alias
  * fallbacks for rows that have not yet been assigned a canonical track id.
- * Source caches are consulted only when the canonical schema itself is unavailable
- * during a rolling migration.
+ * When the canonical schema itself is unavailable, degrade to no metadata.
  */
 export async function loadReadModelTrackMetadata(env, spotifyIds, isrcs, trackIds = []) {
   const requestedTrackIds = [...new Set(
@@ -221,8 +184,6 @@ export async function loadReadModelTrackMetadata(env, spotifyIds, isrcs, trackId
     return uniqueRows([...resolved, ...bySpotify]);
   } catch (error) {
     if (!canonicalUnavailable(error)) throw error;
-    const fallback = env?.BUDDIES_DB;
-    if (!fallback || fallback === db) return [];
-    return legacyRowsDuringMigration(fallback, requestedSpotifyIds, requestedIsrcs);
+    return [];
   }
 }

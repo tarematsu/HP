@@ -32,7 +32,10 @@ test('Ohisama deployment migrates existing storage and binds MINUTE_DB', () => {
   assert.match(deploy, /ensureColumn\('sh_track_plays', 'track_id', 'INTEGER'\)/);
   assert.match(deploy, /ensureColumn\('sh_track_like_current', 'track_id', 'INTEGER'\)/);
   assert.match(deploy, /ensureColumn\('sh_track_like_observations', 'track_id', 'INTEGER'\)/);
-  assert.match(deploy, /idx_sh_track_plays_track_id/);
+  assert.doesNotMatch(deploy, /CREATE INDEX IF NOT EXISTS idx_sh_track_plays_track_id/);
+  assert.match(schema, /DROP INDEX IF EXISTS idx_sh_track_plays_track_id;/);
+  assert.match(schema, /DROP INDEX IF EXISTS idx_sh_minute_facts_time;/);
+  assert.doesNotMatch(schema, /CREATE INDEX IF NOT EXISTS idx_sh_minute_facts_time/);
   assert.match(deploy, /idx_sh_track_like_current_track_id/);
   assert.match(deploy, /idx_sh_track_like_observations_track_id/);
   assert.match(deploy, /MINUTE_DB binding is missing from Wrangler config/);

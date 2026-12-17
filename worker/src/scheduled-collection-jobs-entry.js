@@ -27,8 +27,15 @@ export const SCHEDULED_COLLECTION_JOB_CRONS = Object.freeze([
 export async function runScheduledCollectionJob(controller, env, dependencies = {}) {
   const scheduledAt = Number(controller?.scheduledTime) || Date.now();
   const publishDaily = dependencies.publishDaily || publishRecentDailySummariesFromWorker;
-  if (controller?.cron === DAILY_SUMMARY_PUBLICATION_CRON) return publishDaily(env, scheduledAt);
   const enqueueHistory = dependencies.enqueueHistory || enqueueChangedHistoryModels;
+  if (controller?.cron === DAILY_SUMMARY_PUBLICATION_CRON) {
+    const result = await publishDaily(env, scheduledAt);
+    // History recovery now runs every five minutes; reconcile once here too
+    // (mirroring the leaderboard hook) so the daily publication is not left
+    // waiting for the next recovery slot.
+    const readModels = await enqueueHistory(env, scheduledAt);
+    return { ...result, read_models: readModels };
+  }
   const collectFollowers = dependencies.collectFollowers || collectStationheadFollowers;
   const refreshLeaderboard = dependencies.refreshLeaderboard || refreshStationheadLeaderboard;
   if (controller?.cron === HISTORY_READ_MODEL_RECOVERY_CRON) {

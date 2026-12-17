@@ -264,7 +264,10 @@ test('current bite reuses the resolved track and indexed queue entry', async () 
   });
 
   assert.equal(result, 7);
-  assert.equal(queries.some((sql) => sql.includes('FROM sh_queue_revision_items')), false);
+  // No separate track lookup: the revision item is only probed inside the
+  // single conditional insert's NOT EXISTS dedupe.
+  assert.equal(queries.length, 1);
+  assert.match(queries[0], /AND NOT EXISTS \([\s\S]*FROM sh_queue_revision_items/);
   assert.equal(insertParams[12], 42);
 });
 

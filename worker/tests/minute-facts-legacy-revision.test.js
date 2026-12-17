@@ -31,7 +31,8 @@ function createDatabase() {
       track_id INTEGER,
       duration_ms INTEGER,
       playback_offset_ms INTEGER,
-      schedule_valid INTEGER
+      schedule_valid INTEGER,
+      bite_count INTEGER
     );
     CREATE TABLE sh_queue_state_events (
       revision_id INTEGER,
@@ -94,8 +95,8 @@ test('revision changes within one queue instance preserve pause accumulation', a
   const db = createDatabase();
   const queueStartTime = 1_700_000_000_000;
   db.sqlite.exec(`
-    INSERT INTO sh_queue_revision_items VALUES (1,0,101,180000,0,1);
-    INSERT INTO sh_queue_revision_items VALUES (2,0,102,180000,0,1);
+    INSERT INTO sh_queue_revision_items VALUES (1,0,101,180000,0,1,NULL);
+    INSERT INTO sh_queue_revision_items VALUES (2,0,102,180000,0,1,NULL);
   `);
 
   await updatePlaybackState(db, {
@@ -134,7 +135,7 @@ test('unchanged playback state writes only on the bounded heartbeat', async () =
   const db = createDatabase();
   const queueStartTime = 1_700_000_000_000;
   const firstObservedAt = queueStartTime + 60_000;
-  db.sqlite.exec('INSERT INTO sh_queue_revision_items VALUES (1,0,101,7200000,0,1)');
+  db.sqlite.exec('INSERT INTO sh_queue_revision_items VALUES (1,0,101,7200000,0,1,NULL)');
 
   await updatePlaybackState(db, {
     channelId: 10,
@@ -228,4 +229,43 @@ test('current bite uses one conditional insert and records only count changes', 
   assert.ok(db.preparedSql.every((sql) => sql.includes('INSERT OR IGNORE INTO sh_track_counter_changes')));
   assert.ok(db.preparedSql.every((sql) => sql.includes('WHERE ? IS NOT')));
   assert.ok(db.preparedSql.every((sql) => sql.includes('FROM sh_track_counter_current')));
+  assert.ok(db.preparedSql.every((sql) => sql.includes('AND NOT EXISTS')));
+  assert.ok(db.preparedSql.every((sql) => sql.includes('bite_count=?')));
+});
+
+test('current bite already stored on the revision item writes no counter change', async () => {
+  const db = createDatabase();
+  db.sqlite.exec('INSERT INTO sh_queue_revision_items VALUES (60,0,70,180000,0,1,5)');
+  const queue = {
+    queue_id: 30,
+    start_time: 1_700_000_000,
+    tracks: [{ position: 0, queue_track_id: 40, spotify_id: 'spotify-1', bite_count: 5 }],
+  };
+  const input = {
+    channelId: 10, stationId: 20, revisionId: 60, position: 0,
+    observedAt: 1_700_000_060_000, queue, trackId: 70,
+  };
+  await writeCurrentBite(db, input);
+  assert.equal(
+    db.sqlite.prepare('SELECT COUNT(*) AS n FROM sh_track_counter_changes').get().n, 0,
+  );
+  // A value differing from the stored item bite still records a change.
+  queue.tracks[0].bite_count = 6;
+  await writeCurrentBite(db, { ...input, observedAt: 1_700_000_120_000 });
+  const rows = db.sqlite.prepare('SELECT count_value FROM sh_track_counter_changes').all();
+  assert.deepEqual(rows.map((row) => Number(row.count_value)), [6]);
+});
+
+test('current bite with no revision item still records a counter change', async () => {
+  const db = createDatabase();
+  await writeCurrentBite(db, {
+    channelId: 10, stationId: 20, revisionId: 61, position: 0,
+    observedAt: 1_700_000_060_000, trackId: 70,
+    queue: {
+      queue_id: 30, start_time: 1_700_000_000,
+      tracks: [{ position: 0, queue_track_id: 40, spotify_id: 'spotify-1', bite_count: 5 }],
+    },
+  });
+  const rows = db.sqlite.prepare('SELECT count_value FROM sh_track_counter_changes').all();
+  assert.deepEqual(rows.map((row) => Number(row.count_value)), [5]);
 });

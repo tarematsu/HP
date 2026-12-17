@@ -38,3 +38,6 @@ hp/native/data/
 hp/cloud/node_modules/
 hp/cloud/.wrangler/
 hp/cloud/dist/
+*.sqlite-shm
+*.sqlite-wal
+worker/.wrangler-*/

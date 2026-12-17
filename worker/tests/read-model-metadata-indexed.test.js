@@ -216,7 +216,12 @@ test('BUDDIES metadata is not blended into unresolved canonical metadata', async
 test('missing canonical schema degrades to no metadata instead of reading a source cache', async () => {
   const db = new CanonicalDb([], { missing: true });
   const rows = await loadReadModelTrackMetadata(
-    { MINUTE_DB: db },
+    {
+      MINUTE_DB: db,
+      BUDDIES_DB: {
+        prepare() { throw new Error('BUDDIES_DB must not be queried by canonical metadata loader'); },
+      },
+    },
     ['sp1'],
     ['JPTEST000001'],
   );

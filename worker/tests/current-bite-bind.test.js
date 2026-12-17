@@ -35,7 +35,11 @@ test('writeCurrentBite converts missing optional metadata to null before D1 bind
   assert.equal(result, 7);
   const insert = calls.find(({ sql }) => sql.includes('INSERT OR IGNORE INTO sh_track_counter_changes'));
   assert.ok(insert);
-  assert.equal(insert.values.length, 19);
+  assert.equal(insert.values.length, 22);
+  assert.match(insert.sql, /AND NOT EXISTS \([\s\S]*FROM sh_queue_revision_items[\s\S]*revision_id=\? AND position=\? AND bite_count=\?\s*\)/);
+  assert.equal(insert.values[19], 322);
+  assert.equal(insert.values[20], 0);
+  assert.equal(insert.values[21], 7);
   assert.equal(insert.values.includes(undefined), false);
   assert.equal(insert.values[3], null);
   assert.equal(insert.values[4], null);

@@ -34,7 +34,8 @@ test('leaderboard collection reconciles read-model revisions immediately after c
   assert.deepEqual(result.read_models, { queued: 1, keys: ['weekly-ranking'] });
 });
 
-test('minute history cron is recovery-only reconciliation', async () => {
+test('five-minute history cron is recovery-only reconciliation', async () => {
+  assert.equal(HISTORY_READ_MODEL_RECOVERY_CRON, '*/5 * * * *');
   const calls = [];
   const result = await runScheduledCollectionJob(
     { cron: HISTORY_READ_MODEL_RECOVERY_CRON, scheduledTime: NOW },
@@ -59,12 +60,20 @@ test('daily summary publication is routed to the bounded Worker-native publisher
     env,
     {
       async publishDaily(receivedEnv, now) {
-        calls.push([receivedEnv, now]);
+        calls.push(['publish', receivedEnv, now]);
         return { published: ['2026-10-05'], unavailable: [] };
+      },
+      async enqueueHistory(receivedEnv, now) {
+        calls.push(['enqueue', receivedEnv, now]);
+        return { queued: 1, keys: ['daily'] };
       },
     },
   );
 
-  assert.deepEqual(calls, [[env, NOW]]);
-  assert.deepEqual(result, { published: ['2026-10-05'], unavailable: [] });
+  // Daily publication also reconciles history once, mirroring the
+  // leaderboard hook, instead of waiting for the next recovery slot.
+  assert.deepEqual(calls, [['publish', env, NOW], ['enqueue', env, NOW]]);
+  assert.deepEqual(result, {
+    published: ['2026-10-05'], unavailable: [], read_models: { queued: 1, keys: ['daily'] },
+  });
 });

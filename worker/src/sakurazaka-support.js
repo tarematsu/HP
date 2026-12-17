@@ -1,14 +1,17 @@
 import { positiveNumber as positiveMs } from './shared-utils.js';
 // One combined statement per minute tick: the monitor-state probe and the
-// scheduled/active announcement existence probe used to be two SELECTs.
+// scheduled/active announcement existence probes used to be two SELECTs.
+// Independent indexed existence probes (matching the Nogizaka form) avoid
+// scanning old announcements through the OR predicate on every minute tick.
 const OFFICIAL_NEWS_DUE_SQL = `SELECT
     (SELECT last_check_at FROM sh_official_news_monitor_state
       WHERE id='official-news' LIMIT 1) AS last_check_at,
-    EXISTS(SELECT 1 FROM sh_official_news_announcements
-      WHERE scheduled_at IS NOT NULL AND (
-        (status='scheduled' AND scheduled_at>=? AND scheduled_at<=?) OR status='active'
-      )
-      AND scheduled_at<>1789958700000) AS due`;
+    (EXISTS(SELECT 1 FROM sh_official_news_announcements
+        WHERE status='scheduled' AND scheduled_at>=? AND scheduled_at<=?
+          AND scheduled_at<>1789958700000)
+      OR EXISTS(SELECT 1 FROM sh_official_news_announcements
+        WHERE status='active' AND scheduled_at IS NOT NULL
+          AND scheduled_at<>1789958700000)) AS due`;
 
 const DUE_CACHE_SLOT_MS = 60_000;
 const officialNewsDueCaches = new WeakMap();

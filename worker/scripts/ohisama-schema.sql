@@ -37,8 +37,10 @@ CREATE TABLE IF NOT EXISTS sh_minute_facts (
   UNIQUE(channel_id, minute_at)
 );
 
-CREATE INDEX IF NOT EXISTS idx_sh_minute_facts_time
-  ON sh_minute_facts(minute_at DESC, id DESC);
+-- Readers seek channel_id+minute_at (covered by UNIQUE(channel_id,minute_at))
+-- or channel_id+observed_at (covered by the observed index below); a
+-- minute_at-only index only amplifies writes.
+DROP INDEX IF EXISTS idx_sh_minute_facts_time;
 CREATE INDEX IF NOT EXISTS idx_sh_minute_facts_observed
   ON sh_minute_facts(observed_at DESC, id DESC);
 
@@ -102,6 +104,7 @@ CREATE INDEX IF NOT EXISTS idx_sh_track_plays_period
 -- Readers seek period_key only; drop the write-amplifying track index.
 DROP INDEX IF EXISTS idx_sh_track_plays_track_key;
 DROP INDEX IF EXISTS idx_sh_track_plays_track;
+DROP INDEX IF EXISTS idx_sh_track_plays_track_id;
 
 CREATE TABLE IF NOT EXISTS sh_track_daily_summary (
   period_key TEXT PRIMARY KEY,

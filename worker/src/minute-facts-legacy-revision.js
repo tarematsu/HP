@@ -196,6 +196,10 @@ export async function writeCurrentBite(db, input) {
     ) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
     WHERE ? IS NOT (
       SELECT count_value FROM sh_track_counter_current WHERE occurrence_key=?
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM sh_queue_revision_items
+      WHERE revision_id=? AND position=? AND bite_count=?
     )`).bind(
     integer(observedAt), occurrenceKey, integer(channelId), integer(stationId), integer(queue?.queue_id),
     timestampMs(queue?.start_time), integer(position), integer(sourceTrack?.queue_track_id),
@@ -203,6 +207,7 @@ export async function writeCurrentBite(db, input) {
     text(sourceTrack?.isrc), integer(revisionId), trackId, trackKey,
     biteCount, 'live_collector', `live:${channelId}:${revisionId}:${position}:${observedAt}:${biteCount}`,
     biteCount, occurrenceKey,
+    integer(revisionId), integer(position), biteCount,
   ).run();
   return biteCount;
 }

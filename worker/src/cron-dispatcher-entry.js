@@ -92,11 +92,13 @@ const due = {
   qqToplists: ({ day, hour, minute }) => day === 4 && hour >= 9 && hour <= 21 && minute === 30,
   dailySummary: ({ hour, minute }) => hour === 0 && minute === 6,
   leaderboard: ({ day, hour, minute }) => day === 1 && hour === 12 && minute === 17,
+  // Offset from Ohisama (+1/+2) so recovery does not stack on its slot.
+  historyRecovery: ({ minute }) => minute % 5 === 3,
 };
 
 const JOBS = Object.freeze([
   // Recovery only: the normal Stationhead leaderboard path reconciles revisions immediately after collection.
-  ['pages-history-recovery', 'SCHEDULED_COLLECTION_JOBS', HISTORY_READ_MODEL_RECOVERY_CRON, due.always],
+  ['pages-history-recovery', 'SCHEDULED_COLLECTION_JOBS', HISTORY_READ_MODEL_RECOVERY_CRON, due.historyRecovery],
   // Lower-priority Stationhead work is serialized only in overlapping slots.
   // +2 minute is a retry probe only when the +1 slot deferred to Buddies.
   ['ohisama', 'OHISAMA_SCHEDULED', OHISAMA_CRON, due.ohisama],

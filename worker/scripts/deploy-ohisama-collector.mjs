@@ -86,7 +86,6 @@ function applyCanonicalTrackIdSchema() {
     'd1', 'execute', DATABASE_NAME,
     '--remote', '--yes',
     '--command', [
-      'CREATE INDEX IF NOT EXISTS idx_sh_track_plays_track_id ON sh_track_plays(track_id, played_at DESC)',
       'CREATE UNIQUE INDEX IF NOT EXISTS idx_sh_track_like_current_track_id ON sh_track_like_current(station_id, track_id)',
       'CREATE UNIQUE INDEX IF NOT EXISTS idx_sh_track_like_observations_track_id ON sh_track_like_observations(station_id, track_id, observed_at)',
     ].join(';'),

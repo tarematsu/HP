@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   amazonMusicDue,
   CRON_DISPATCHER_CRON,
+  HISTORY_READ_MODEL_RECOVERY_CRON,
   KKBOX_WEEKLY_CRON,
   SPOTIFY_EDITORIAL_PLAYLISTS_CRON,
   runCronDispatcher,
@@ -76,13 +77,12 @@ test('generic dispatcher is the only shared Cron owner and has no data bindings'
 test('minute routing staggers Ohisama and grants a bounded retry after Buddies', async () => {
   const calls = [];
   await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 4, 10, 2) }, env(calls));
-  assert.deepEqual(calls.map(({ name }) => name), ['collection-jobs', 'ohisama', 'nogizaka']);
-  assert.equal(calls[0].body.cron, '* * * * *');
-  assert.equal(calls[1].body.cron, '*/5 * * * *');
+  assert.deepEqual(calls.map(({ name }) => name), ['ohisama', 'nogizaka']);
+  assert.equal(calls[0].body.cron, '*/5 * * * *');
 
   calls.length = 0;
   await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 4, 10, 1) }, env(calls));
-  assert.deepEqual(calls.map(({ name }) => name), ['collection-jobs', 'ohisama', 'nogizaka']);
+  assert.deepEqual(calls.map(({ name }) => name), ['ohisama', 'nogizaka']);
 });
 
 test('Spotify editorial playlists keep one daily slot without the old hourly OAuth retries', async () => {
@@ -110,15 +110,15 @@ test('regional and Stationhead collection schedules are dispatched to target Wor
   const calls = [];
   // Thursday 18:30 JST: QQ toplist poll, staggered after the 18:00 base collection.
   await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 8, 9, 30) }, env(calls));
-  assert.deepEqual(calls.map(({ name }) => name), ['collection-jobs', 'nogizaka', 'regional']);
+  assert.deepEqual(calls.map(({ name }) => name), ['nogizaka', 'regional']);
   assert.equal(calls.at(-1).body.cron, '30 9-21 * * 4');
 
   calls.length = 0;
   // Monday 21:17 JST: weekly Stationhead leaderboard import.
   await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 5, 12, 17) }, env(calls));
-  assert.deepEqual(calls.map(({ name }) => name), ['collection-jobs', 'ohisama', 'collection-jobs', 'nogizaka']);
-  assert.equal(calls[1].body.cron, '*/5 * * * *');
-  assert.equal(calls[2].body.cron, '17 12 * * 1');
+  assert.deepEqual(calls.map(({ name }) => name), ['ohisama', 'collection-jobs', 'nogizaka']);
+  assert.equal(calls[0].body.cron, '*/5 * * * *');
+  assert.equal(calls[1].body.cron, '17 12 * * 1');
 });
 
 test('KKBOX weekly collection runs after Thursday provider periods close', async () => {
@@ -152,9 +152,9 @@ test('daily midnight JST dispatches followers and YouTube Music from the shared 
   const calls = [];
   await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 6, 15, 0) }, env(calls));
   const serviceCalls = calls.filter((call) => ['nogizaka', 'regional', 'collection-jobs'].includes(call.name));
-  assert.deepEqual(serviceCalls.map(({ name }) => name), ['collection-jobs', 'nogizaka', 'regional', 'collection-jobs']);
+  assert.deepEqual(serviceCalls.map(({ name }) => name), ['nogizaka', 'regional', 'collection-jobs']);
+  assert.equal(serviceCalls[1].body.cron, '0 15 * * *');
   assert.equal(serviceCalls[2].body.cron, '0 15 * * *');
-  assert.equal(serviceCalls[3].body.cron, '0 15 * * *');
   assert.equal(calls.filter((call) => call.name.startsWith('homepanel')).length, 3);
 });
 
@@ -177,8 +177,20 @@ test('overlapping Stationhead dispatch waits for Ohisama before Nogizaka, even o
   };
   const pending = runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 4, 10, 1) }, active);
   await Promise.resolve();
-  assert.deepEqual(calls.map(x => x.name), ['collection-jobs', 'ohisama']);
+  assert.deepEqual(calls.map(x => x.name), ['ohisama']);
   releaseOhisama(new Response('temporary failure', { status: 503 }));
   await assert.rejects(pending, /cron dispatcher target failure/);
-  assert.deepEqual(calls.map(x => x.name), ['collection-jobs', 'ohisama', 'nogizaka']);
+  assert.deepEqual(calls.map(x => x.name), ['ohisama', 'nogizaka']);
+});
+
+test('history recovery is dispatched only on the +3 minute of each five', async () => {
+  assert.equal(HISTORY_READ_MODEL_RECOVERY_CRON, '*/5 * * * *');
+  for (const [minute, expected] of [[0, 0], [1, 0], [2, 0], [3, 1], [4, 0], [8, 1], [13, 1]]) {
+    const calls = [];
+    await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 4, 10, minute) }, env(calls));
+    const recovery = calls.filter(
+      ({ name, body }) => name === 'collection-jobs' && body?.cron === HISTORY_READ_MODEL_RECOVERY_CRON,
+    );
+    assert.equal(recovery.length, expected, `minute ${minute}`);
+  }
 });
