@@ -220,3 +220,8 @@ test('routine Workers retain full invocation telemetry while collector lanes sam
     assert.doesNotMatch(source, /"logpush"\s*:\s*true/u, name);
   }
 });
+
+
+test('persisted telemetry error classification has explicit failure signals', () => {
+  expectAll(auditScript, ['ERROR_OUTCOMES', 'def is_error_flag', 'status >= 500', 'outcome in ERROR_OUTCOMES']);
+});
