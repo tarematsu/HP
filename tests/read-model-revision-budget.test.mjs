@@ -16,7 +16,8 @@ test('history source freshness reads compact revision rows without historical sc
   const db = { prepare(sql) {
     calls.push(sql);
     return { bind(...keys) { this.keys = keys; return this; }, async all() {
-      return { results: this.keys.map((key, index) => ({ model_key: key, revision: index + 1, updated_at: 34 })) };
+      const keys = this.keys || ['history:daily', 'history:weekly', 'unrelated'];
+      return { results: keys.map((key, index) => ({ model_key: key, revision: index + 1, updated_at: 34 })) };
     } };
   } };
   const result = await loadReadModelRevisions(db, ['history:daily', 'history:weekly']);

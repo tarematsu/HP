@@ -279,6 +279,15 @@ const NATIVE_PROBE_TASK_LIMIT = 60;
 // count) and back off for six hours; new videos only wait for the
 // metadata probe, never for playback.
 const PROBE_ENQUEUE_EMPTY_BACKOFF_MS = 6 * 60 * 60_000;
+// The candidate scan is additionally bounded by a persisted id cursor:
+// each scan only walks videos past probe_cursor_id, so once the
+// backfill drains an hourly run reads just the newly added tail
+// instead of re-walking every active video to reach the few
+// candidates (or none). A full rescan from id 0 once a day still
+// picks up rows that become candidates again behind the cursor
+// (native-probe retries after seven days, status flips back to
+// active, metadata rows removed).
+const PROBE_FULL_SCAN_INTERVAL_MS = 24 * 60 * 60_000;
 const LAST_EMPTY_PROBE_SCAN_BY_DB = new WeakMap();
 
 async function persistEmptyProbeScanMarker(db, atMs) {
@@ -287,20 +296,35 @@ async function persistEmptyProbeScanMarker(db, atMs) {
   ).bind(atMs).run().catch(() => {});
 }
 
+function nonNegativeInteger(value) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : 0;
+}
+
 export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().toISOString()) {
-  // Cheap queue-size + empty-marker check first: the candidate scan
+  // Cheap queue-size + probe-state check first: the candidate scan
   // below walks active videos (thousands of rows read) even when the
-  // queue is already full or the last scan found nothing.
+  // queue is already full or the last scan found nothing. MAX(id) is
+  // a primary-key seek to the last row, and snapshots the exhaustion
+  // cursor before the scan so videos inserted mid-scan stay ahead of
+  // it and are seen by the next run.
   let queued = null;
+  let cursorAvailable = false;
   try {
     queued = await db.prepare(
       `SELECT (SELECT COUNT(*) FROM video_metadata_probe_queue) AS count,
               (SELECT probe_empty_scan_at FROM d1_maintenance_state WHERE id = 1)
-                AS empty_scan_at`
+                AS empty_scan_at,
+              (SELECT probe_cursor_id FROM d1_maintenance_state WHERE id = 1)
+                AS cursor_id,
+              (SELECT probe_full_scan_at FROM d1_maintenance_state WHERE id = 1)
+                AS full_scan_at,
+              (SELECT MAX(id) FROM videos) AS max_video_id`
     ).first();
+    cursorAvailable = true;
   } catch {
-    // Pre-migration database: fall back to the queue count alone and
-    // the in-isolate marker below.
+    // Pre-migration database: fall back to the queue count alone, the
+    // in-isolate marker below, and the unbounded scan.
     const countStatement = db.prepare(
       'SELECT COUNT(*) AS count FROM video_metadata_probe_queue'
     );
@@ -309,6 +333,8 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
       : null;
   }
   const queuedCount = Number(queued?.count || 0);
+  // A full queue leaves the cursor and full-scan stamp untouched, so
+  // a pending daily wrap still happens once the queue drains.
   if (queuedCount >= 240) return 0;
   const queuedAtMs = Date.parse(queuedAt);
   if (Number.isFinite(queuedAtMs)) {
@@ -320,7 +346,20 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
       return 0;
     }
   }
-  const result = await db.prepare(
+  let cursorId = nonNegativeInteger(queued?.cursor_id);
+  let fullScanAt = nonNegativeInteger(queued?.full_scan_at);
+  if (cursorAvailable && Number.isFinite(queuedAtMs)
+      && queuedAtMs - fullScanAt >= PROBE_FULL_SCAN_INTERVAL_MS) {
+    // Daily wrap (also the first scan after the migration, when the
+    // stamp defaults to 0): one full scan from the start, then the
+    // cursor resumes advancing from wherever this scan reached.
+    cursorId = 0;
+    fullScanAt = queuedAtMs;
+  }
+  // The limit is the queue's remaining capacity, capped per run;
+  // inserted === limit therefore means "stopped early", not "done".
+  const limit = Math.min(NATIVE_PROBE_TASK_LIMIT, 240 - queuedCount);
+  const statement = db.prepare(
     `INSERT OR IGNORE INTO video_metadata_probe_queue (
        video_id, media_url, queued_at, attempt_count
      )
@@ -328,6 +367,7 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
        FROM videos AS video
        LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
       WHERE video.status = 'active'
+        ${cursorAvailable ? 'AND video.id > ?' : ''}
         AND video.media_url LIKE 'https://video.twimg.com/%'
         AND (metadata.video_id IS NULL
           OR metadata.width IS NULL
@@ -342,19 +382,50 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
            WHERE queued.video_id = video.id
         )
       ORDER BY video.id
-      LIMIT ?`
-  ).bind(queuedAt, Math.min(NATIVE_PROBE_TASK_LIMIT, 240 - queuedCount)).run();
-  const inserted = Number(result?.meta?.changes || 0);
+      LIMIT ?${cursorAvailable ? '\n     RETURNING video_id' : ''}`
+  );
+  let inserted;
+  let maxEnqueuedId = 0;
+  if (cursorAvailable) {
+    const result = await statement.bind(queuedAt, cursorId, limit).all();
+    const rows = result?.results || [];
+    inserted = rows.length;
+    for (const row of rows) {
+      maxEnqueuedId = Math.max(maxEnqueuedId, nonNegativeInteger(row?.video_id));
+    }
+  } else {
+    const result = await statement.bind(queuedAt, limit).run();
+    inserted = Number(result?.meta?.changes || 0);
+  }
   if (Number.isFinite(queuedAtMs)) {
     if (inserted === 0) {
       // Back off even when the queue still holds rows: a stuck/slow
       // queue plus no new candidates otherwise rescans every hour.
       LAST_EMPTY_PROBE_SCAN_BY_DB.set(db, queuedAtMs);
-      await persistEmptyProbeScanMarker(db, queuedAtMs);
     } else if (inserted > 0) {
       LAST_EMPTY_PROBE_SCAN_BY_DB.delete(db);
-      await persistEmptyProbeScanMarker(db, 0);
     }
+  }
+  if (cursorAvailable) {
+    // A full batch stopped at the limit, so resume after the last
+    // enqueued id; a short batch exhausted the range past the cursor,
+    // so jump to the pre-scan MAX(id) snapshot and only new videos
+    // are walked until the next daily wrap. The empty-scan marker
+    // rides along in the same single-row update.
+    const nextCursorId = inserted >= limit
+      ? maxEnqueuedId
+      : nonNegativeInteger(queued?.max_video_id);
+    const emptyScanAt = !Number.isFinite(queuedAtMs)
+      ? nonNegativeInteger(queued?.empty_scan_at)
+      : inserted === 0 ? queuedAtMs : 0;
+    await db.prepare(
+      `UPDATE d1_maintenance_state
+          SET probe_empty_scan_at = ?, probe_cursor_id = ?,
+              probe_full_scan_at = ?
+        WHERE id = 1`
+    ).bind(emptyScanAt, nextCursorId, fullScanAt).run().catch(() => {});
+  } else if (Number.isFinite(queuedAtMs)) {
+    await persistEmptyProbeScanMarker(db, inserted === 0 ? queuedAtMs : 0);
   }
   return inserted;
 }

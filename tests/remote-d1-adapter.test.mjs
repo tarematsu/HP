@@ -240,3 +240,82 @@ test('remote D1 defaults to the worker root and its Wrangler script', async () =
   assert.equal(calls[0].options.cwd.replace(/\/$/, ''), workerRoot.replace(/\/$/, ''));
   assert.match(calls[0].args[0], /worker\/node_modules\/wrangler\/bin\/wrangler\.js$/);
 });
+
+test('remote D1 metering accumulates per-database counters and reports onMeta', async () => {
+  const counters = {};
+  const observed = [];
+  const warnings = [];
+  const metas = [
+    { rows_read: 120, rows_written: 3, changes: 2 },
+    { rows_read: 60_001, rows_written: 0, changes: 0 },
+  ];
+  const db = createWranglerRemoteD1({
+    database: 'metered-db',
+    cwd: workerRoot,
+    wranglerScript: '/tmp/wrangler.js',
+    counters,
+    onMeta: (entry) => observed.push(entry),
+    logger: { warn: (line) => warnings.push(JSON.parse(line)) },
+    execFileSync(_command, args) {
+      if (args.includes('--file')) {
+        return resultJson([{ success: true, results: [], meta: { rows_read: 9, rows_written: 1, changes: 1 } }]);
+      }
+      const command = args[args.indexOf('--command') + 1];
+      if (command.includes('batch_a')) {
+        return resultJson([
+          { success: true, results: [], meta: { rows_read: 5, rows_written: 7, changes: 7 } },
+          { success: true, results: [], meta: { rows_read: 1, rows_written: 0, changes: 0 } },
+        ]);
+      }
+      return resultJson([{ success: true, results: [{ value: 1 }], meta: metas.shift() }]);
+    },
+  });
+  assert.equal(db.database, 'metered-db');
+  assert.equal(db.counters, counters);
+  await db.prepare('SELECT * FROM items WHERE id=?1').bind(1).all();
+  await db.prepare("SELECT * FROM secrets WHERE token='hunter2' AND n=42").all();
+  await db.batch([
+    db.prepare('UPDATE batch_a SET value=1'),
+    db.prepare('SELECT value FROM batch_b'),
+  ]);
+  await db.script([
+    db.prepare('INSERT INTO chunks(id) VALUES(1)'),
+    db.prepare('INSERT INTO chunks(id) VALUES(2)'),
+  ]);
+
+  assert.deepEqual(counters, {
+    statements: 6,
+    rows_read: 120 + 60_001 + 5 + 1 + 9,
+    rows_written: 3 + 0 + 7 + 0 + 1,
+    changes: 2 + 0 + 7 + 0 + 1,
+    // Script aggregate (9 over 2 statements) is not a single-statement read.
+    max_single_rows_read: 60_001,
+  });
+  assert.deepEqual(observed.map(({ kind, statement_count }) => [kind, statement_count]), [
+    ['statement', 1], ['statement', 1], ['batch', 1], ['batch', 1], ['script', 2],
+  ]);
+  assert.equal(observed.at(-1).counters.rows_read, counters.rows_read);
+  // Only the >50k statement warns, with a literal-free fingerprint.
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].event, 'remote_d1_large_rows_read');
+  assert.equal(warnings[0].database, 'metered-db');
+  assert.equal(warnings[0].rows_read, 60_001);
+  assert.match(warnings[0].sql_fingerprint, /^[0-9a-f]{16}$/);
+  assert.doesNotMatch(JSON.stringify(warnings), /hunter2|secrets/);
+});
+
+test('remote D1 metering is observe-only when callbacks or logging fail', async () => {
+  const db = createWranglerRemoteD1({
+    database: 'metered-db',
+    cwd: workerRoot,
+    wranglerScript: '/tmp/wrangler.js',
+    onMeta() { throw new Error('observer failed'); },
+    logger: { warn() { throw new Error('logger failed'); } },
+    execFileSync() {
+      return resultJson([{ success: true, results: [], meta: { rows_read: 999_999 } }]);
+    },
+  });
+  const result = await db.prepare('SELECT * FROM huge_table').run();
+  assert.equal(result.meta.rows_read, 999_999);
+  assert.equal(db.counters.max_single_rows_read, 999_999);
+});

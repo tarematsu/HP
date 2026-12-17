@@ -21,6 +21,7 @@ export function publishFeedSnapshot(
   rows: FeedSnapshotRow[],
   contentHash: string,
   generatedAt: string,
+  feedVersion?: number | null,
 ): Promise<{ written: boolean; rowCount?: number; reason?: string }>;
 
 export function refreshFeedSnapshot(env: unknown, generatedAt?: string): Promise<number>;

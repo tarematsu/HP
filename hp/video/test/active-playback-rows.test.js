@@ -15,6 +15,7 @@ function countingDb() {
     prepare(sql) {
       db.sql.push(sql);
       return {
+        async first() { return { version: 3 }; },
         async all() {
           db.scans += 1;
           return {
@@ -47,10 +48,13 @@ test('snapshot refresh and D1 fallback share one feed scan per cycle', async () 
   assert.equal(db.scans, 1);
 
   // Invalidation drops primed rows, so the next fallback read rescans.
+  // The fallback captures feed_dirty_version before its scan so the
+  // primed rows record the checkpoint they reflect.
   invalidateAllActivePlaybackCache(db);
   await readAllActivePlaybackCursorPage(db, {
     orientation: 'both', cursor: 'start', seed: 7, limit: 10
   });
   assert.equal(db.scans, 2);
-  assert.equal(db.sql[1], ACTIVE_PLAYBACK_ROWS_SQL);
+  assert.match(db.sql[1], /feed_dirty_version/);
+  assert.equal(db.sql[2], ACTIVE_PLAYBACK_ROWS_SQL);
 });

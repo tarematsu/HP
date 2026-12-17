@@ -1,5 +1,12 @@
 name: HomePanel unified Worker CI
-# Pull requests and main intentionally use the same path filters and validation job.
+# Pull requests validate every path below. Main pushes use the same positive
+# paths, then negate exactly the cloud-deploy.yml deploy paths: a deploy-only
+# push is already validated once by the deploy job (cloud check/test, video
+# test/check, unified bundle), so unified CI only runs on main when the push
+# also touches a non-deploy path (tests, observability, CI config, ...).
+# GitHub evaluates path patterns in order and a workflow runs when at least
+# one changed file ends up included, so negations must follow the positives
+# and mixed pushes (e.g. src + test) still trigger this workflow.
 
 on:
   push:
@@ -52,6 +59,26 @@ on:
       - 'tests/helpers/source-contract.mjs'
       - 'tests/homepanel-*.test.mjs'
       - 'tests/observability-*.test.mjs'
+      # Negations mirroring cloud-deploy.yml deploy paths (see header).
+      - '!hp/package.json'
+      - '!hp/package-lock.json'
+      - '!hp/cloud/src/**'
+      - '!hp/cloud/migrations/**'
+      - '!hp/cloud/scripts/**'
+      - '!hp/cloud/wrangler.jsonc'
+      - '!hp/cloud/package.json'
+      - '!hp/video/src/**'
+      - '!hp/video/public/**'
+      - '!hp/video/migrations/**'
+      - '!hp/video/package.json'
+      - '!.github/actions/cloudflare-context/action.yml'
+      - '!.github/scripts/resolve-cloudflare-account.mjs'
+      - '!.github/scripts/ensure-leaderboard-refresh-queue.mjs'
+      - '!.github/scripts/cloudflare-worker-public-url.mjs'
+      - '!.github/scripts/delete-cloudflare-worker.mjs'
+      - '!.github/scripts/summarize-homepanel-deploy-failure.mjs'
+      - '!.github/workflows/cloud-deploy.yml'
+      - '!.github/scripts/assert-actions-only-cloudflare.mjs'
   pull_request:
     paths:
       - 'hp/package.json'

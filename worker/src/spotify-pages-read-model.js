@@ -1,4 +1,5 @@
 import {
+  SPOTIFY_DETAIL_ARTISTS,
   spotifyArtistChartSql,
   spotifyMonthlyListenersSql,
   spotifyReadModelAll,
@@ -49,6 +50,143 @@ function recordModel(record) {
   } catch {
     return null;
   }
+}
+
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isDateString(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+function isNullableDate(value) {
+  return value === null || isDateString(value);
+}
+
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isNullableFiniteNumber(value) {
+  return value === null || isFiniteNumber(value);
+}
+
+function isArtistRef(value) {
+  return isRecord(value)
+    && typeof value.key === 'string' && value.key !== ''
+    && typeof value.name === 'string';
+}
+
+// A previous model is only reused section-by-section when it was rendered by
+// this exact renderer and every section still has the shape that renderer
+// writes; anything else (bootstrap, corrupt body, older revision) reloads all
+// sections so a scoped publish can never propagate a malformed section.
+function reusablePreviousModel(previous) {
+  if (previous?.metadata?.renderer_revision !== RENDERER_REVISION) return null;
+  const model = recordModel(previous);
+  if (!model || model.ok !== true) return null;
+  if (typeof model.default_artist !== 'string' || !model.default_artist) return null;
+  if (!Array.isArray(model.detail_artists) || !model.detail_artists.length
+    || !model.detail_artists.every(isArtistRef)) return null;
+  if (!isRecord(model.groups)) return null;
+  for (const artist of SPOTIFY_DETAIL_ARTISTS) {
+    const group = model.groups[artist.key];
+    if (!isRecord(group) || !isArtistRef(group.artist)
+      || !isNullableDate(group.snapshot_date)
+      || typeof group.carried_forward !== 'boolean'
+      || !isFiniteNumber(group.track_count)
+      || !isFiniteNumber(group.unresolved_track_count)
+      || !isNullableFiniteNumber(group.total_delta)
+      || !Array.isArray(group.tracks)
+      || !group.tracks.every((track) => isRecord(track)
+        && isFiniteNumber(track.rank)
+        && isNullableFiniteNumber(track.track_id)
+        && typeof track.spotify_track_id === 'string'
+        && typeof track.name === 'string'
+        && isFiniteNumber(track.playcount)
+        && isNullableFiniteNumber(track.delta)
+        && typeof track.is_carried_forward === 'boolean'
+        && isNullableFiniteNumber(track.collected_at))) return null;
+  }
+  if (!isRecord(model.trend)) return null;
+  for (const points of Object.values(model.trend)) {
+    if (!Array.isArray(points)
+      || !points.every((point) => isRecord(point)
+        && isDateString(point.snapshot_date)
+        && typeof point.artist_name === 'string'
+        && isNullableFiniteNumber(point.current_rank)
+        && isNullableFiniteNumber(point.total_delta)
+        && isNullableFiniteNumber(point.top10_delta)
+        && isNullableFiniteNumber(point.top10_year_delta))) return null;
+  }
+  const chart = model.artist_chart;
+  if (!isRecord(chart) || typeof chart.chart_id !== 'string'
+    || !isNullableDate(chart.latest_chart_date)
+    || !isNullableFiniteNumber(chart.latest_observed_at)
+    || !Array.isArray(chart.days)
+    || !chart.days.every((day) => isRecord(day)
+      && isDateString(day.chart_date)
+      && Array.isArray(day.entries)
+      && day.entries.every((entry) => isRecord(entry)
+        && typeof entry.artist_key === 'string'
+        && typeof entry.artist_name === 'string'
+        && isFiniteNumber(entry.rank)
+        && isNullableFiniteNumber(entry.previous_rank)
+        && isNullableFiniteNumber(entry.peak_rank)
+        && isNullableFiniteNumber(entry.streak)))) return null;
+  if (!Array.isArray(model.monthly_listener_rows)
+    || !model.monthly_listener_rows.every((row) => isRecord(row)
+      && isDateString(row.snapshot_date)
+      && typeof row.artist_key === 'string'
+      && typeof row.artist_name === 'string'
+      && isNullableFiniteNumber(row.monthly_listeners)
+      && isNullableFiniteNumber(row.collected_at)
+      && isNullableFiniteNumber(row.current_rank))) return null;
+  return model;
+}
+
+// Sections each refresh reason can change. Detail and trend always move
+// together (the trend's latest total is patched from the detail groups), and
+// the chart section includes its sync confirmation. A batch unions the scopes
+// of its messages; an unknown reason, or no messages at all, returns null and
+// forces a full reload.
+function refreshScope(messages) {
+  if (!messages.length) return null;
+  const scope = new Set();
+  for (const message of messages) {
+    const reason = String(message?.reason || '').trim();
+    if (reason === 'playcount-complete' || reason === 'playcount-carry-forward') {
+      scope.add('detail');
+      scope.add('trend');
+    } else if (reason === 'monthly-listeners-complete') {
+      scope.add('monthly');
+    } else if (reason === 'artist-chart') {
+      scope.add('chart');
+    } else {
+      return null;
+    }
+  }
+  return scope;
+}
+
+// Reused history sections are pruned to the same rolling window the SQL
+// applies on a reload (snapshot_date/chart_date >= windowStart), including
+// dropping trend artists whose points have all aged out.
+function prunedTrend(trend, windowStart) {
+  const pruned = {};
+  for (const [artistKey, points] of Object.entries(trend)) {
+    const kept = points.filter((point) => point.snapshot_date >= windowStart);
+    if (kept.length) pruned[artistKey] = kept;
+  }
+  return pruned;
+}
+
+function prunedArtistChart(chart, windowStart) {
+  // latest_chart_date/latest_observed_at are the sync confirmation, not rows:
+  // a full reload re-derives them from chart sync even when every chart day
+  // has aged out of the window, so they survive day pruning.
+  return { ...chart, days: chart.days.filter((day) => day.chart_date >= windowStart) };
 }
 
 function groupSnapshotDates(model) {
@@ -182,16 +320,38 @@ export async function publishSpotifyPagesReadModel(env, options = {}) {
   if (!db?.prepare) throw new Error('OTHER_DB binding is required for Spotify read-model refresh');
 
   const windowStart = spotifyReadModelWindowStart(options.now ?? Date.now());
+  // Reload only the sections this batch's reasons can change and reuse the
+  // rest of the previous model; without a reusable previous model (bootstrap,
+  // corrupt/shape/revision mismatch, unknown or absent reasons) every section
+  // reloads exactly as before.
+  const scope = refreshScope(messages);
+  const previousModel = scope ? reusablePreviousModel(previous) : null;
+  const reloads = (section) => !previousModel || scope.has(section);
   const [latestRows, trendResult, artistChartResult, monthlyListenersResult, chartSync] = await Promise.all([
-    loadSpotifyLatestDetailRows(db),
-    db.prepare(spotifyTrendSql(windowStart)).all(),
-    db.prepare(spotifyArtistChartSql(windowStart)).all(),
-    db.prepare(spotifyMonthlyListenersSql(windowStart)).all(),
-    db.prepare('SELECT latest_chart_date,latest_observed_at FROM sh_spotify_artist_chart_sync_state WHERE id=1').first(),
+    reloads('detail') ? loadSpotifyLatestDetailRows(db) : null,
+    reloads('trend') ? db.prepare(spotifyTrendSql(windowStart)).all() : null,
+    reloads('chart') ? db.prepare(spotifyArtistChartSql(windowStart)).all() : null,
+    reloads('monthly') ? db.prepare(spotifyMonthlyListenersSql(windowStart)).all() : null,
+    reloads('chart')
+      ? db.prepare('SELECT latest_chart_date,latest_observed_at FROM sh_spotify_artist_chart_sync_state WHERE id=1').first()
+      : null,
   ]);
-  const monthlyListenerRows = rows(monthlyListenersResult);
+  // Fresh sections are only consulted for reloaded scopes; detail and trend
+  // are always reloaded together, so the trend total patched from the detail
+  // groups stays consistent, and reused groups/trend were patched when the
+  // previous model was published.
+  const fresh = spotifyReadModelAll(latestRows ?? [], rows(trendResult), rows(artistChartResult));
+  const monthlyListenerRows = reloads('monthly')
+    ? rows(monthlyListenersResult)
+    : previousModel.monthly_listener_rows.filter((row) => row.snapshot_date >= windowStart);
   const model = {
-    ...spotifyReadModelAll(latestRows, rows(trendResult), rows(artistChartResult)),
+    default_artist: reloads('detail') ? fresh.default_artist : previousModel.default_artist,
+    detail_artists: reloads('detail') ? fresh.detail_artists : previousModel.detail_artists,
+    groups: reloads('detail') ? fresh.groups : previousModel.groups,
+    trend: reloads('trend') ? fresh.trend : prunedTrend(previousModel.trend, windowStart),
+    artist_chart: reloads('chart')
+      ? fresh.artist_chart
+      : prunedArtistChart(previousModel.artist_chart, windowStart),
     monthly_listener_rows: monthlyListenerRows,
   };
   if (chartSync?.latest_chart_date && chartSync.latest_chart_date >= (model.artist_chart.latest_chart_date || '')) {

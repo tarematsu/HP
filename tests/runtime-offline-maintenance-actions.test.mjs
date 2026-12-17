@@ -268,3 +268,64 @@ test('runtime deployment has no scheduled surface or offline relay queues', () =
   assert.equal(runtime.queues.consumers.some(({ queue }) => queue === 'stationhead-host-monitor'), false);
   assert.equal(runtime.queues.producers.some(({ binding }) => binding === 'HOST_MONITOR_QUEUE'), false);
 });
+
+test('maintenance summary carries observe-only D1 metering totals, per-database, and per-phase', async () => {
+  const writes = [];
+  const counters = () => ({
+    statements: 0, rows_read: 0, rows_written: 0, changes: 0, max_single_rows_read: 0,
+  });
+  const buddies = { database: 'stationhead-buddies', counters: counters() };
+  const minute = { database: 'stationhead-minute', counters: counters() };
+  const other = statusDatabase(writes);
+  other.database = 'stationhead-other';
+  other.counters = counters();
+  const bump = (db, rowsRead, rowsWritten = 0) => {
+    db.counters.statements += 1;
+    db.counters.rows_read += rowsRead;
+    db.counters.rows_written += rowsWritten;
+    db.counters.changes += rowsWritten;
+    db.counters.max_single_rows_read = Math.max(db.counters.max_single_rows_read, rowsRead);
+  };
+  const result = await runRuntimeOfflineMaintenanceActions({
+    now: () => 4_000_000,
+    force: true,
+    skipRebuild: true,
+    env: { BUDDIES_DB: buddies, MINUTE_DB: minute, OTHER_DB: other },
+    runInboxRecovery: async () => { bump(minute, 100, 2); return 'inbox'; },
+    runPrediction: async () => { bump(other, 50, 1); return 'prediction'; },
+    runRollup: async () => { bump(buddies, 1_000, 10); bump(other, 20); return 'rollup'; },
+    runRebuilds: async () => assert.fail('rebuilds skipped'),
+    runRetention: async () => { bump(other, 5, 5); return 'retention'; },
+  });
+  const metering = result.d1_metering;
+  assert.equal(metering.available, true);
+  assert.deepEqual(metering.totals, {
+    statements: 5, rows_read: 1_175, rows_written: 18, changes: 18, max_single_rows_read: 1_000,
+  });
+  assert.equal(metering.by_database.buddies.database, 'stationhead-buddies');
+  assert.equal(metering.by_database.minute.rows_read, 100);
+  assert.equal(metering.by_database.other.rows_read, 75);
+  assert.deepEqual(metering.phases.inbox_recovery, {
+    statements: 1, rows_read: 100, rows_written: 2, changes: 2,
+  });
+  assert.equal(metering.phases.rollup.rows_read, 1_020);
+  assert.equal(metering.phases.rebuilds.rows_read, 0);
+  assert.deepEqual(metering.unattributed, {
+    statements: 0, rows_read: 0, rows_written: 0, changes: 0,
+  });
+});
+
+test('maintenance summary reports metering unavailable for unmetered bindings', async () => {
+  const writes = [];
+  const result = await runRuntimeOfflineMaintenanceActions({
+    now: () => 5_000_000,
+    force: true,
+    lightOnly: true,
+    env: { BUDDIES_DB: {}, MINUTE_DB: {}, OTHER_DB: statusDatabase(writes) },
+    runInboxRecovery: async () => 'inbox',
+    runPrediction: async () => 'prediction',
+  });
+  assert.equal(result.d1_metering.available, false);
+  assert.equal(result.d1_metering.totals.rows_read, 0);
+  assert.equal(result.d1_metering.by_database.other.available, false);
+});

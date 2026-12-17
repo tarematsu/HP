@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Collect sanitized per-query D1 costs with inferred runtime ownership."""
+"""Collect sanitized per-query D1 costs with inferred runtime ownership.
+
+Also reconciles account-level D1 analytics totals against the per-query
+union: usage present in analytics but absent from every per-query group
+(export / offline full-scan suspect) is reported and gated.
+"""
 
 from __future__ import annotations
 
@@ -36,6 +41,17 @@ ORDERS = {
     "rowsWritten": "sum_rowsWritten_DESC",
     "count": "count_DESC",
 }
+
+# Reconciliation alert thresholds. Alerts only arm when analytics rows read
+# in the window exceed ANALYTICS_ALERT_MIN_ROWS_READ (per database or total);
+# below that, tail queries outside the top-LIMIT union dominate the gap.
+ANALYTICS_ALERT_MIN_ROWS_READ = 500_000
+WARN_UNATTRIBUTED_ROWS_READ = 250_000
+WARN_UNATTRIBUTED_READ_RATIO = 0.25
+FAIL_UNATTRIBUTED_ROWS_READ = 1_000_000
+FAIL_UNATTRIBUTED_READ_RATIO = 0.50
+WARN_UNATTRIBUTED_ROWS_WRITTEN = 10_000
+WARN_UNATTRIBUTED_WRITE_RATIO = 0.50
 
 OPERATION_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (re.compile(r"\b(?:INSERT\s+INTO|UPDATE)\s+sh_period_boundary_evidence\b", re.I), "period-boundary-write", "sh-buddies-collector/recovery"),
@@ -79,6 +95,30 @@ def query_window(now: dt.datetime, minutes: int) -> tuple[dt.datetime, dt.dateti
     start = (now - dt.timedelta(minutes=minutes)).replace(minute=0, second=0, microsecond=0)
     end = now.replace(minute=0, second=0, microsecond=0) + dt.timedelta(hours=1)
     return start, end
+
+
+def analytics_document(limit: int = 10000) -> str:
+    return f"""query D1AnalyticsTotals($account: string, $filter: ZoneWorkersRequestsFilter_InputObject) {{
+      viewer {{ accounts(filter: {{accountTag: $account}}) {{
+        d1AnalyticsAdaptiveGroups(limit: {limit}, filter: $filter) {{
+          sum {{ rowsRead rowsWritten }}
+          dimensions {{ databaseId }}
+        }}
+      }} }}
+    }}"""
+
+
+def analytics_window(start: dt.datetime, end: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
+    # Same start bucket as the per-query window, but end at the previous
+    # complete hour: the current partial bucket ingests at different rates
+    # in the two datasets. The per-query union still includes that partial
+    # bucket, so the unattributed gap is a conservative lower bound.
+    # A lookback shorter than one bucket has no complete hour; fall back to
+    # the per-query window so the comparison stays aligned.
+    analytics_end = end - dt.timedelta(hours=1)
+    if analytics_end <= start:
+        analytics_end = end
+    return start, analytics_end
 
 
 def sanitize_query(value: Any) -> str:
@@ -125,7 +165,9 @@ def databases(resolve_id_by_name: Any | None = None) -> dict[str, str]:
     return result
 
 
-def request(document: str, variables: dict[str, Any]) -> list[dict[str, Any]]:
+def request(
+    document: str, variables: dict[str, Any], field: str = "d1QueriesAdaptiveGroups"
+) -> list[dict[str, Any]]:
     body = cloudflare_api.request_json(
         API, token=TOKEN, user_agent="github-actions-d1-query-costs",
         payload={"query": document, "variables": variables},
@@ -137,7 +179,7 @@ def request(document: str, variables: dict[str, Any]) -> list[dict[str, Any]]:
     accounts = (((body.get("data") or {}).get("viewer") or {}).get("accounts") or [])
     if len(accounts) != 1:
         raise RuntimeError(f"Expected one GraphQL account row, got {len(accounts)}")
-    return accounts[0].get("d1QueriesAdaptiveGroups") or []
+    return accounts[0].get(field) or []
 
 
 def query_attribution(database: str, raw_query: str) -> tuple[str, str, str]:
@@ -175,6 +217,124 @@ def normalized_row(database: str, raw: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def aggregate_analytics(
+    raw_groups: list[dict[str, Any]], databases_by_id: dict[str, str]
+) -> dict[str, dict[str, int]]:
+    """Sum d1AnalyticsAdaptiveGroups rows per configured database name.
+
+    Databases outside the repository configuration are ignored so the total
+    covers the same scope as the per-query union. Raw database IDs never
+    leave this function.
+    """
+    result: dict[str, dict[str, int]] = {}
+    for raw in raw_groups:
+        database_id = str((raw.get("dimensions") or {}).get("databaseId") or "")
+        name = databases_by_id.get(database_id) or databases_by_id.get(database_id.lower())
+        if not name:
+            continue
+        sums = raw.get("sum") or {}
+        entry = result.setdefault(name, {"rowsRead": 0, "rowsWritten": 0})
+        entry["rowsRead"] += round(number(sums.get("rowsRead")))
+        entry["rowsWritten"] += round(number(sums.get("rowsWritten")))
+    return result
+
+
+def per_query_union(values: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    result: dict[str, dict[str, int]] = {}
+    for row in values:
+        entry = result.setdefault(row["database"], {"rowsRead": 0, "rowsWritten": 0})
+        entry["rowsRead"] += row["rowsRead"]
+        entry["rowsWritten"] += row["rowsWritten"]
+    return result
+
+
+def reconciliation_status(
+    analytics_read: int, unattributed_read: int,
+    analytics_written: int, unattributed_written: int,
+) -> str:
+    if analytics_read <= ANALYTICS_ALERT_MIN_ROWS_READ:
+        return "ok"
+    if unattributed_read > max(
+        FAIL_UNATTRIBUTED_ROWS_READ, FAIL_UNATTRIBUTED_READ_RATIO * analytics_read
+    ):
+        return "fail"
+    if unattributed_read > max(
+        WARN_UNATTRIBUTED_ROWS_READ, WARN_UNATTRIBUTED_READ_RATIO * analytics_read
+    ) or unattributed_written > max(
+        WARN_UNATTRIBUTED_ROWS_WRITTEN, WARN_UNATTRIBUTED_WRITE_RATIO * analytics_written
+    ):
+        return "warn"
+    return "ok"
+
+
+def reconciliation_row(
+    database: str, analytics: dict[str, int], per_query: dict[str, int]
+) -> dict[str, Any]:
+    analytics_read = analytics.get("rowsRead", 0)
+    analytics_written = analytics.get("rowsWritten", 0)
+    # Ingestion lag (or the per-query partial bucket) can put the union
+    # ahead of analytics; floor the gap at zero instead of alerting.
+    unattributed_read = max(0, analytics_read - per_query.get("rowsRead", 0))
+    unattributed_written = max(0, analytics_written - per_query.get("rowsWritten", 0))
+    return {
+        "database": database,
+        "analyticsRowsRead": analytics_read,
+        "perQueryRowsRead": per_query.get("rowsRead", 0),
+        "unattributedRowsRead": unattributed_read,
+        "unattributedReadRatio": round(unattributed_read / analytics_read, 6) if analytics_read else 0,
+        "analyticsRowsWritten": analytics_written,
+        "perQueryRowsWritten": per_query.get("rowsWritten", 0),
+        "unattributedRowsWritten": unattributed_written,
+        "unattributedWriteRatio": round(unattributed_written / analytics_written, 6) if analytics_written else 0,
+        "status": reconciliation_status(
+            analytics_read, unattributed_read, analytics_written, unattributed_written
+        ),
+    }
+
+
+def reconcile(
+    analytics_by_database: dict[str, dict[str, int]],
+    per_query_by_database: dict[str, dict[str, int]],
+    database_names: list[str] | None = None,
+) -> dict[str, Any]:
+    names = sorted(database_names or set(analytics_by_database) | set(per_query_by_database))
+    rows = [
+        reconciliation_row(
+            name,
+            analytics_by_database.get(name, {}),
+            per_query_by_database.get(name, {}),
+        )
+        for name in names
+    ]
+    total = reconciliation_row(
+        "Total",
+        {
+            key: sum(analytics_by_database.get(name, {}).get(key, 0) for name in names)
+            for key in ("rowsRead", "rowsWritten")
+        },
+        {
+            key: sum(per_query_by_database.get(name, {}).get(key, 0) for name in names)
+            for key in ("rowsRead", "rowsWritten")
+        },
+    )
+    severity = {"ok": 0, "warn": 1, "fail": 2}
+    status = max([total, *rows], key=lambda row: severity[row["status"]])["status"]
+    return {
+        "status": status,
+        "databases": rows,
+        "total": total,
+        "thresholds": {
+            "alertMinAnalyticsRowsRead": ANALYTICS_ALERT_MIN_ROWS_READ,
+            "warnUnattributedRowsRead": WARN_UNATTRIBUTED_ROWS_READ,
+            "warnUnattributedReadRatio": WARN_UNATTRIBUTED_READ_RATIO,
+            "failUnattributedRowsRead": FAIL_UNATTRIBUTED_ROWS_READ,
+            "failUnattributedReadRatio": FAIL_UNATTRIBUTED_READ_RATIO,
+            "warnUnattributedRowsWritten": WARN_UNATTRIBUTED_ROWS_WRITTEN,
+            "warnUnattributedWriteRatio": WARN_UNATTRIBUTED_WRITE_RATIO,
+        },
+    }
+
+
 def markdown(report: dict[str, Any]) -> str:
     lines = [
         "## D1 query cost insights", "",
@@ -184,6 +344,35 @@ def markdown(report: dict[str, Any]) -> str:
         f"- GraphQL requests: `{report['graphqlRequests']}`",
         "- Worker and operation columns are inferred from SQL signatures; Queue messages carry explicit producer metadata.", "",
     ]
+    reconciliation = report.get("reconciliation")
+    if reconciliation:
+        window = reconciliation["window"]
+        lines.extend([
+            "### Unattributed D1 usage (export/full-scan suspect)", "",
+            f"- Analytics window: `{window['start']}` to `{window['end']}` "
+            "(whole UTC hour buckets ending at the previous complete hour).",
+            "- Unattributed = analytics total minus the per-query union "
+            f"(top {LIMIT} per ordering), floored at zero. The union includes the "
+            "current partial hour bucket, so this is a conservative lower bound; "
+            "a small gap is expected from tail queries outside the union.",
+            f"- Status: `{reconciliation['status'].upper()}` — alerts arm only above "
+            f"{ANALYTICS_ALERT_MIN_ROWS_READ:,} analytics rows read; warn above "
+            f"max({WARN_UNATTRIBUTED_ROWS_READ:,}, {WARN_UNATTRIBUTED_READ_RATIO:.0%}) unattributed read "
+            f"or max({WARN_UNATTRIBUTED_ROWS_WRITTEN:,}, {WARN_UNATTRIBUTED_WRITE_RATIO:.0%}) unattributed written; "
+            f"fail above max({FAIL_UNATTRIBUTED_ROWS_READ:,}, {FAIL_UNATTRIBUTED_READ_RATIO:.0%}) unattributed read.",
+            "",
+            "| DB | Analytics read | Per-query read | Unattributed read | Unattributed % | Analytics written | Per-query written | Unattributed written | Status |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---|",
+        ])
+        for row in [*reconciliation["databases"], reconciliation["total"]]:
+            name = f"**{row['database']}**" if row["database"] == "Total" else row["database"]
+            lines.append(
+                f"| {name} | {row['analyticsRowsRead']:,} | {row['perQueryRowsRead']:,} | "
+                f"{row['unattributedRowsRead']:,} | {row['unattributedReadRatio']:.1%} | "
+                f"{row['analyticsRowsWritten']:,} | {row['perQueryRowsWritten']:,} | "
+                f"{row['unattributedRowsWritten']:,} | `{row['status'].upper()}` |"
+            )
+        lines.append("")
     for key, label in (("rowsRead", "Rows read"), ("rowsWritten", "Rows written"), ("count", "Executions")):
         lines.extend([
             f"### Top by {label.lower()}", "",
@@ -244,6 +433,66 @@ def self_test() -> int:
     })
     assert write and write["worker"] == "sh-buddies-collector/recovery"
     assert write["operation"] == "period-boundary-write"
+
+    # Analytics reconciliation: same start bucket, previous complete hour end.
+    analytics_start, analytics_end = analytics_window(start, end)
+    assert analytics_start == start
+    assert analytics_end == dt.datetime(2026, 10, 10, 1, tzinfo=dt.timezone.utc)
+    short_start, short_end = query_window(now, 15)
+    assert analytics_window(short_start, short_end) == (short_start, short_end)
+    assert "d1AnalyticsAdaptiveGroups" in analytics_document()
+    assert "dimensions { databaseId }" in analytics_document()
+    aggregated = aggregate_analytics(
+        [
+            {"dimensions": {"databaseId": "db-a-id"}, "sum": {"rowsRead": 10, "rowsWritten": 1}},
+            {"dimensions": {"databaseId": "db-a-id"}, "sum": {"rowsRead": 5, "rowsWritten": 2}},
+            {"dimensions": {"databaseId": "unconfigured-id"}, "sum": {"rowsRead": 999, "rowsWritten": 999}},
+        ],
+        {"db-a-id": "db-a"},
+    )
+    assert aggregated == {"db-a": {"rowsRead": 15, "rowsWritten": 3}}
+
+    def usage(read: int, written: int = 0) -> dict[str, int]:
+        return {"rowsRead": read, "rowsWritten": written}
+
+    # Normal: small tail gap outside the union stays ok.
+    normal = reconcile({"db-a": usage(1_000_000, 20_000)}, {"db-a": usage(950_000, 19_500)})
+    assert normal["status"] == "ok" and normal["total"]["unattributedRowsRead"] == 50_000
+    # Below the arming threshold even a total gap does not alert.
+    quiet = reconcile({"db-a": usage(500_000)}, {"db-a": usage(0)})
+    assert quiet["status"] == "ok"
+    # Dec 17-like: analytics far above the per-query union fails.
+    dec17 = reconcile(
+        {"homepanel-data": usage(4_560_000, 30_000), "db-a": usage(800_000, 10_000)},
+        {"homepanel-data": usage(900_000, 29_000), "db-a": usage(780_000, 9_800)},
+    )
+    assert dec17["status"] == "fail"
+    assert dec17["databases"][1]["status"] == "fail"
+    assert dec17["total"]["unattributedRowsRead"] == 3_680_000
+    # Warn: gap above max(250k, 25%) but below the fail bar.
+    warned = reconcile({"db-a": usage(2_000_000)}, {"db-a": usage(1_400_000)})
+    assert warned["status"] == "warn" and warned["total"]["unattributedReadRatio"] == 0.3
+    # Writes alone can warn once reads arm the alert.
+    write_warned = reconcile({"db-a": usage(1_000_000, 40_000)}, {"db-a": usage(990_000, 5_000)})
+    assert write_warned["status"] == "warn"
+    # Ingestion lag: union ahead of analytics floors the gap at zero.
+    lagged = reconcile({"db-a": usage(1_000_000, 10_000)}, {"db-a": usage(1_200_000, 12_000)})
+    assert lagged["status"] == "ok"
+    assert lagged["total"]["unattributedRowsRead"] == 0
+    assert lagged["total"]["unattributedRowsWritten"] == 0
+    assert lagged["total"]["unattributedReadRatio"] == 0
+
+    dec17["window"] = {"start": "2026-12-17T00:00:00.000Z", "end": "2026-12-18T00:00:00.000Z"}
+    summary = markdown({
+        "window": {"start": "2026-12-17T00:00:00.000Z", "end": "2026-12-18T01:00:00.000Z"},
+        "databaseCount": 2,
+        "graphqlRequests": 7,
+        "reconciliation": dec17,
+        "top": {"rowsRead": [], "rowsWritten": [], "count": []},
+    })
+    assert "### Unattributed D1 usage (export/full-scan suspect)" in summary
+    assert "homepanel-data" in summary and "`FAIL`" in summary
+    assert "db-a-id" not in summary
     print("D1 query cost self-test passed")
     return 0
 
@@ -275,6 +524,40 @@ def main() -> int:
                     rows[(database_name, row["fingerprint"])] = row
 
     values = list(rows.values())
+    analytics_start, analytics_end = analytics_window(start, end)
+    requests += 1
+    analytics_groups = request(
+        analytics_document(),
+        {
+            "account": ACCOUNT,
+            "filter": {
+                "AND": [{
+                    "datetimeHour_geq": analytics_start.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                    "datetimeHour_leq": (analytics_end - dt.timedelta(hours=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                }]
+            },
+        },
+        field="d1AnalyticsAdaptiveGroups",
+    )
+    reconciliation = reconcile(
+        aggregate_analytics(analytics_groups, dbs),
+        per_query_union(values),
+        sorted(dbs.values()),
+    )
+    reconciliation["window"] = {
+        "start": analytics_start.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "end": analytics_end.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "granularity": "hour",
+        "endsAtPreviousCompleteHour": analytics_end == end - dt.timedelta(hours=1),
+    }
+    reconciliation["note"] = (
+        "Analytics totals (d1AnalyticsAdaptiveGroups by databaseId) minus the "
+        "per-query union, floored at zero. The per-query union includes the "
+        "current partial hour bucket while analytics ends at the previous "
+        "complete hour, so unattributed usage is a conservative lower bound. "
+        "Usage in analytics with no matching per-query group indicates an "
+        "export or offline full scan."
+    )
     report = {
         "generatedAt": now.isoformat().replace("+00:00", "Z"),
         "window": {
@@ -291,6 +574,7 @@ def main() -> int:
             key: sorted(values, key=lambda row: row[key], reverse=True)[:LIMIT]
             for key in ("rowsRead", "rowsWritten", "count")
         },
+        "reconciliation": reconciliation,
         "attribution": "Queue producer metadata is explicit. D1 worker ownership is inferred from SQL patterns because the D1 analytics dataset does not expose the calling Worker.",
         "privacy": "Bound parameters are omitted by Cloudflare; SQL string literals and long hex values are additionally redacted.",
     }
@@ -302,7 +586,20 @@ def main() -> int:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
             output.write(summary + "\n")
     print(summary)
-    return 0
+    # Report files and the step summary are already written, so a fail here
+    # still publishes the evidence through the workflow's gate plumbing.
+    # Warn is summary/annotation only and does not fail the step.
+    if reconciliation["status"] in ("warn", "fail"):
+        total = reconciliation["total"]
+        level = "error" if reconciliation["status"] == "fail" else "warning"
+        print(
+            f"::{level} title=Unattributed D1 usage::"
+            f"{total['unattributedRowsRead']:,} rows read "
+            f"({total['unattributedReadRatio']:.1%} of analytics) and "
+            f"{total['unattributedRowsWritten']:,} rows written have no matching "
+            "per-query group; export/full-scan suspect. See the D1 query cost summary."
+        )
+    return 1 if reconciliation["status"] == "fail" else 0
 
 
 if __name__ == "__main__":

@@ -56,6 +56,76 @@ function productionEnvironment() {
   };
 }
 
+// Observe-only D1 metering summary. Production bindings are remote-D1
+// adapters exposing cumulative `counters`; injected bindings without them
+// report available:false and zero totals. Phase values are additive-field
+// diffs between snapshots (max_single_rows_read is cumulative-only, so it
+// appears in totals/by_database, not in per-phase diffs). Anything outside a
+// named phase (status reads/writes) lands in `unattributed`, so phases +
+// unattributed reconcile to totals. No caps: this never alters execution.
+const METERING_BINDINGS = [
+  ['buddies', 'BUDDIES_DB'],
+  ['minute', 'MINUTE_DB'],
+  ['other', 'OTHER_DB'],
+];
+const METERING_ADDITIVE_FIELDS = ['statements', 'rows_read', 'rows_written', 'changes'];
+
+function meteringSnapshot(env) {
+  const snapshot = {};
+  for (const [name, binding] of METERING_BINDINGS) {
+    const counters = env?.[binding]?.counters;
+    const available = Boolean(counters && typeof counters === 'object');
+    snapshot[name] = {
+      available,
+      database: typeof env?.[binding]?.database === 'string' ? env[binding].database : null,
+      statements: 0,
+      rows_read: 0,
+      rows_written: 0,
+      changes: 0,
+      max_single_rows_read: 0,
+    };
+    if (available) {
+      for (const field of [...METERING_ADDITIVE_FIELDS, 'max_single_rows_read']) {
+        const value = Number(counters[field]);
+        snapshot[name][field] = Number.isFinite(value) && value > 0 ? value : 0;
+      }
+    }
+  }
+  return snapshot;
+}
+
+function meteringDiff(after, before) {
+  const diff = {};
+  for (const field of METERING_ADDITIVE_FIELDS) diff[field] = after[field] - before[field];
+  return diff;
+}
+
+function meteringTotals(snapshot) {
+  const totals = { statements: 0, rows_read: 0, rows_written: 0, changes: 0, max_single_rows_read: 0 };
+  for (const entry of Object.values(snapshot)) {
+    for (const field of METERING_ADDITIVE_FIELDS) totals[field] += entry[field];
+    totals.max_single_rows_read = Math.max(totals.max_single_rows_read, entry.max_single_rows_read);
+  }
+  return totals;
+}
+
+function d1MeteringSummary(env, phases) {
+  const byDatabase = meteringSnapshot(env);
+  const totals = meteringTotals(byDatabase);
+  const unattributed = {};
+  for (const field of METERING_ADDITIVE_FIELDS) {
+    unattributed[field] = totals[field]
+      - Object.values(phases).reduce((sum, phase) => sum + (phase[field] || 0), 0);
+  }
+  return {
+    available: Object.values(byDatabase).some((entry) => entry.available),
+    totals,
+    by_database: byDatabase,
+    phases,
+    unattributed,
+  };
+}
+
 function timestamp(clock, fallback) {
   const value = Number(clock());
   return Number.isFinite(value) ? value : fallback;
@@ -177,6 +247,15 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
     14 * 60_000,
   );
   const env = options.env || productionEnvironment();
+  const meteringPhases = {};
+  const meteredPhase = async (name, run) => {
+    const before = meteringTotals(meteringSnapshot(env));
+    try {
+      return await run();
+    } finally {
+      meteringPhases[name] = meteringDiff(meteringTotals(meteringSnapshot(env)), before);
+    }
+  };
   const runInboxRecovery = options.runInboxRecovery || recoverStalledMinuteFactJobs;
   const runPrediction = options.runPrediction || runStreamGoalPrediction;
   const runRollup = options.runRollup || runRollupMaintenance;
@@ -225,6 +304,7 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
         reason: 'recent-success',
         elapsed_ms: 0,
         last_success_preserved: true,
+        d1_metering: d1MeteringSummary(env, meteringPhases),
       };
     }
   }
@@ -268,14 +348,14 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
 
   try {
     ensureTime();
-    const inboxRecovery = await runInboxRecovery(
+    const inboxRecovery = await meteredPhase('inbox_recovery', () => runInboxRecovery(
       env,
       inboxRecoveryOptions(options, startedAt),
-    );
+    ));
     ensureTime();
 
     if (rebuildOnly) {
-      const rebuilds = await runRebuildPhase();
+      const rebuilds = await meteredPhase('rebuilds', runRebuildPhase);
       const finishedAt = timestamp(clock, startedAt);
       await writeRuntimeStatus(env.OTHER_DB, {
         status: 'ok',
@@ -289,10 +369,11 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
         elapsed_ms: Math.max(0, finishedAt - startedAt),
         inbox_recovery: inboxRecovery,
         rebuilds,
+        d1_metering: d1MeteringSummary(env, meteringPhases),
       };
     }
 
-    const prediction = await runPrediction(env, startedAt);
+    const prediction = await meteredPhase('prediction', () => runPrediction(env, startedAt));
     ensureTime();
 
     if (lightOnly) {
@@ -309,14 +390,15 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
         elapsed_ms: Math.max(0, finishedAt - startedAt),
         inbox_recovery: inboxRecovery,
         prediction,
+        d1_metering: d1MeteringSummary(env, meteringPhases),
       };
     }
 
-    const rollup = await runRollup(env.BUDDIES_DB, env.OTHER_DB, env.MINUTE_DB, startedAt);
+    const rollup = await meteredPhase('rollup', () => runRollup(env.BUDDIES_DB, env.OTHER_DB, env.MINUTE_DB, startedAt));
     ensureTime();
-    const rebuilds = await runRebuildPhase();
+    const rebuilds = await meteredPhase('rebuilds', runRebuildPhase);
     ensureTime();
-    const retention = await runRetention(env, startedAt);
+    const retention = await meteredPhase('retention', () => runRetention(env, startedAt));
     const finishedAt = timestamp(clock, startedAt);
 
     await writeRuntimeStatus(env.OTHER_DB, {
@@ -335,6 +417,7 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
       rollup,
       rebuilds,
       retention,
+      d1_metering: d1MeteringSummary(env, meteringPhases),
     };
   } catch (error) {
     const failedAt = timestamp(clock, startedAt);
@@ -354,6 +437,14 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
       console.error(JSON.stringify({
         event: 'runtime_offline_maintenance_status_failed',
         error: errorText(statusError),
+      }));
+    }
+    const failureMetering = d1MeteringSummary(env, meteringPhases);
+    if (failureMetering.available) {
+      console.error(JSON.stringify({
+        event: 'runtime_offline_maintenance_d1_metering',
+        ok: false,
+        d1_metering: failureMetering,
       }));
     }
     throw error;

@@ -199,12 +199,22 @@ test('probe enqueue skips the candidate scan when the queue is already full', as
     prepare(sql) {
       sqls.push(sql);
       return {
-        async first() { return { count: 240 }; },
+        async first() {
+          return {
+            count: 240,
+            empty_scan_at: 0,
+            cursor_id: 123,
+            full_scan_at: 0,
+            max_video_id: 999
+          };
+        },
         bind() { return { async run() { return { meta: { changes: 6 } }; } }; }
       };
     }
   };
   assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:00:00.000Z'), 0);
+  // Only the cheap pre-query ran: no scan and no state update, so the
+  // cursor and the pending daily wrap stay untouched.
   assert.equal(sqls.length, 1);
   assert.match(sqls[0], /COUNT\(\*\)/);
 });
@@ -379,6 +389,7 @@ test('probe enqueue backs off after an empty scan with an empty queue', async ()
       return {
         bind() {
           return {
+            async all() { scans += 1; return { results: [] }; },
             async run() {
               if (sql.includes('probe_empty_scan_at')) markerWrites += 1;
               else scans += 1;
@@ -431,10 +442,13 @@ test('probe enqueue backs off after an empty scan even with a non-empty queue', 
       if (sql.includes('AS empty_scan_at')) {
         return { async first() { return { count: 5, empty_scan_at: 0 }; } };
       }
-      return { bind() { return { async run() {
-        if (sql.includes('probe_empty_scan_at')) markerWrites += 1; else scans += 1;
-        return { meta: { changes: 0 } };
-      } }; } };
+      return { bind() { return {
+        async all() { scans += 1; return { results: [] }; },
+        async run() {
+          if (sql.includes('probe_empty_scan_at')) markerWrites += 1; else scans += 1;
+          return { meta: { changes: 0 } };
+        }
+      }; } };
     },
   };
   assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T00:00:00.000Z'), 0);
@@ -442,4 +456,164 @@ test('probe enqueue backs off after an empty scan even with a non-empty queue', 
   assert.equal(markerWrites, 1);
   assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T01:00:00.000Z'), 0);
   assert.equal(scans, 1);
+});
+
+// Stateful fake for the cursor-bounded enqueue: serves the pre-query
+// from `state`, returns queued scan id batches via RETURNING, and
+// applies the single-row state update back onto `state`.
+function probeEnqueueDb({ count = 0, emptyScanAt = 0, cursorId = 0,
+  fullScanAt = 0, maxVideoId = 0, scanBatches = [] } = {}) {
+  const state = { count, emptyScanAt, cursorId, fullScanAt, maxVideoId };
+  const scans = [];
+  const db = {
+    prepare(sql) {
+      if (sql.includes('AS cursor_id')) {
+        return {
+          async first() {
+            return {
+              count: state.count,
+              empty_scan_at: state.emptyScanAt,
+              cursor_id: state.cursorId,
+              full_scan_at: state.fullScanAt,
+              max_video_id: state.maxVideoId
+            };
+          }
+        };
+      }
+      return {
+        bind(...bindings) {
+          if (sql.includes('INSERT OR IGNORE INTO video_metadata_probe_queue')) {
+            scans.push({ sql, bindings });
+            return {
+              async all() {
+                const ids = scanBatches.shift() || [];
+                return { results: ids.map(video_id => ({ video_id })) };
+              }
+            };
+          }
+          return {
+            async run() {
+              [state.emptyScanAt, state.cursorId, state.fullScanAt] = bindings;
+              return { meta: { changes: 1 } };
+            }
+          };
+        }
+      };
+    }
+  };
+  return { db, state, scans };
+}
+
+const idRange = (start, length) => Array.from({ length }, (_, index) => start + index);
+
+test('probe enqueue advances and persists the cursor after a full batch', async () => {
+  const now = '2026-12-18T12:00:00.000Z';
+  const fullScanAt = Date.parse(now) - 60 * 60_000;
+  // Queue holds 210 rows, so the limit is the remaining capacity (30),
+  // not the per-run cap of 60.
+  const { db, state, scans } = probeEnqueueDb({
+    count: 210,
+    cursorId: 100,
+    fullScanAt,
+    maxVideoId: 5000,
+    scanBatches: [idRange(101, 30), idRange(131, 30)]
+  });
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, now), 30);
+  assert.match(scans[0].sql, /AND video\.id > \?/);
+  assert.match(scans[0].sql, /RETURNING video_id/);
+  assert.deepEqual(scans[0].bindings, [now, 100, 30]);
+  // inserted === limit stopped early: resume after the max enqueued
+  // id, not at MAX(id); the full-scan stamp is unchanged.
+  assert.equal(state.cursorId, 130);
+  assert.equal(state.fullScanAt, fullScanAt);
+  assert.equal(state.emptyScanAt, 0);
+  // The persisted cursor bounds the next scan.
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T13:00:00.000Z'), 30);
+  assert.equal(scans[1].bindings[1], 130);
+  assert.equal(state.cursorId, 160);
+});
+
+test('probe enqueue jumps the cursor to the MAX(id) snapshot on exhaustion', async () => {
+  const now = '2026-12-18T12:00:00.000Z';
+  const { db, state, scans } = probeEnqueueDb({
+    cursorId: 100,
+    fullScanAt: Date.parse(now) - 60 * 60_000,
+    maxVideoId: 5000,
+    scanBatches: [[150, 900], []]
+  });
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, now), 2);
+  // inserted < limit exhausted the range: only videos newer than the
+  // pre-scan MAX(id) snapshot are walked next time.
+  assert.equal(state.cursorId, 5000);
+  assert.equal(state.emptyScanAt, 0);
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T13:00:00.000Z'), 0);
+  assert.equal(scans[1].bindings[1], 5000);
+  assert.equal(state.cursorId, 5000);
+  // The empty scan still arms the marker backoff, cursor untouched.
+  assert.equal(state.emptyScanAt, Date.parse('2026-12-18T13:00:00.000Z'));
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T14:00:00.000Z'), 0);
+  assert.equal(scans.length, 2);
+  assert.equal(state.cursorId, 5000);
+});
+
+test('probe enqueue wraps to a full scan once the full-scan stamp is 24h old', async () => {
+  const now = '2026-12-18T12:00:00.000Z';
+  const { db, state, scans } = probeEnqueueDb({
+    cursorId: 4000,
+    fullScanAt: Date.parse(now) - 24 * 60 * 60_000,
+    maxVideoId: 5000,
+    scanBatches: [idRange(10, 60), idRange(70, 60)]
+  });
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, now), 60);
+  // Cursor reset to 0 for one full scan and the stamp refreshed, so
+  // the following run resumes from the advanced cursor instead of
+  // wrapping again.
+  assert.equal(scans[0].bindings[1], 0);
+  assert.equal(state.fullScanAt, Date.parse(now));
+  assert.equal(state.cursorId, 69);
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T13:00:00.000Z'), 60);
+  assert.equal(scans[1].bindings[1], 69);
+  assert.equal(state.cursorId, 129);
+
+  // The migration defaults (stamp 0) also trigger the first full scan.
+  const fresh = probeEnqueueDb({
+    cursorId: 4000, fullScanAt: 0, maxVideoId: 5000, scanBatches: [[7]]
+  });
+  assert.equal(await enqueueVideoMetadataProbeTasks(fresh.db, now), 1);
+  assert.equal(fresh.scans[0].bindings[1], 0);
+  assert.equal(fresh.state.fullScanAt, Date.parse(now));
+  assert.equal(fresh.state.cursorId, 5000);
+});
+
+test('probe enqueue falls back to the unbounded scan before the cursor migration', async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      if (sql.includes('AS cursor_id')) {
+        return {
+          async first() { throw new Error('no such column: probe_cursor_id'); }
+        };
+      }
+      if (sql.includes('COUNT(*) AS count')) {
+        return { async first() { return { count: 5 }; } };
+      }
+      return {
+        bind(...bindings) {
+          calls.push({ sql, bindings });
+          return { async run() { return { meta: { changes: 3 } }; } };
+        }
+      };
+    }
+  };
+  const now = '2026-12-18T12:00:00.000Z';
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, now), 3);
+  const [scan, marker] = calls;
+  assert.doesNotMatch(scan.sql, /video\.id > \?/);
+  assert.doesNotMatch(scan.sql, /RETURNING/);
+  assert.deepEqual(scan.bindings, [now, 60]);
+  // Only the empty-scan marker is persisted; no cursor columns are
+  // referenced, so this also works between the two migrations.
+  assert.match(marker.sql, /probe_empty_scan_at/);
+  assert.doesNotMatch(marker.sql, /probe_cursor_id|probe_full_scan_at/);
+  assert.deepEqual(marker.bindings, [0]);
 });

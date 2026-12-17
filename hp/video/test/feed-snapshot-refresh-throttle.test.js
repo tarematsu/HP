@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { refreshFeedSnapshot } from '../src/feed-snapshot.js';
+import { publishFeedSnapshot, refreshFeedSnapshot } from '../src/feed-snapshot.js';
 
 test('feed snapshot refresh coalesces bursts to avoid repeated full scans', async () => {
   let dbQueries = 0;
@@ -122,32 +122,73 @@ test('scan claim throttles a concurrent isolate before the scan finishes', async
 
 test('refresh reuses primed fallback rows instead of repeating the full scan', async () => {
   const { primeActivePlaybackRows } = await import('../src/active-playback-rows.js');
-  const db = { prepare() { throw new Error('must not scan'); } };
+  const cleared = [];
+  const db = {
+    prepare(sql) {
+      if (sql.includes('feed_dirty_epoch')) {
+        return { async first() { return { version: 9, epoch: 4 }; } };
+      }
+      if (sql.startsWith('DELETE FROM feed_dirty_groups')) {
+        return { bind(version) { cleared.push(version); return { async run() {} }; } };
+      }
+      throw new Error('must not scan');
+    }
+  };
   const generatedAt = new Date().toISOString();
+  // Primed rows carry the version captured before the fallback scan;
+  // publishing them records that checkpoint and clears dirty rows
+  // only up to it, not up to the current version.
   primeActivePlaybackRows(db, [{
     id: 7,
     mediaUrl: 'https://cdn.example/video/1280x720/7.mp4',
     firstSeenAt: '2026-12-16T00:00:00.000Z',
     classification: null,
-  }], generatedAt);
+  }], generatedAt, 7);
   const puts = [];
   const bucket = {
     async head() { return null; },
-    async put(key) { puts.push(key); },
+    async put(key, body, options) { puts.push({ key, customMetadata: options?.customMetadata }); },
   };
   const requestedAt = new Date(Date.parse(generatedAt) + 60_000).toISOString();
   assert.equal(await refreshFeedSnapshot({ DB: db, DATA_BUCKET: bucket }, requestedAt), 1);
-  assert.ok(puts.includes('video/active-playback/v1.json'));
+  assert.ok(puts.some((put) => put.key === 'video/active-playback/v1.json'));
+  const marker = puts.find((put) => put.key === 'video/active-playback/v1.refresh.json');
+  assert.equal(marker.customMetadata.feedVersion, '7');
+  assert.ok(marker.customMetadata.contentHash);
+  assert.deepEqual(cleared, [7]);
+});
+
+test('publish writes the snapshot body before the checkpoint marker', async () => {
+  const puts = [];
+  const bucket = {
+    async head() { return null; },
+    async put(key, body, options) { puts.push({ key, customMetadata: options?.customMetadata }); },
+  };
+  await publishFeedSnapshot({ DATA_BUCKET: bucket }, [{
+    id: 1,
+    mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
+    firstSeenAt: '2026-12-16T00:00:00.000Z',
+    classification: null,
+  }], 'hash-1', '2026-12-18T00:00:00.000Z', 42);
+  assert.deepEqual(puts.map((put) => put.key), [
+    'video/active-playback/v1.json',
+    'video/active-playback/v1.refresh.json',
+  ]);
+  assert.equal(puts[1].customMetadata.feedVersion, '42');
+  assert.equal(puts[1].customMetadata.contentHash, 'hash-1');
+  assert.equal(puts[1].customMetadata.rowCount, '1');
 });
 
 test('dirty-version gate skips the full scan when nothing feed-relevant changed', async () => {
   const objects = new Map();
+  const puts = [];
   const bucket = {
     async head(key) {
       const object = objects.get(key);
       return object ? { customMetadata: object.customMetadata } : null;
     },
     async put(key, body, options) {
+      puts.push({ key, customMetadata: options?.customMetadata || {} });
       objects.set(key, { body, customMetadata: options?.customMetadata || {} });
     },
   };
@@ -155,8 +196,15 @@ test('dirty-version gate skips the full scan when nothing feed-relevant changed'
   let version = 7;
   const makeDb = () => ({
     prepare(sql) {
-      if (sql.includes('feed_dirty_version')) {
-        return { async first() { return { version }; } };
+      if (sql.includes('feed_dirty_epoch')) {
+        return { async first() { return { version, epoch: 0 }; } };
+      }
+      if (sql.includes('COUNT(*)')) {
+        // No recorded dirty rows: incremental is not eligible.
+        return { bind() { return { async first() { return { count: 0 }; } }; } };
+      }
+      if (sql.startsWith('DELETE FROM feed_dirty_groups')) {
+        return { bind() { return { async run() {} }; } };
       }
       return { async all() { scans += 1; return { results: [{
         id: 1, mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
@@ -170,10 +218,19 @@ test('dirty-version gate skips the full scan when nothing feed-relevant changed'
   // Hours later, same version and UTC day: no scan.
   assert.equal(await refresh('2026-12-17T20:00:00.000Z'), 1);
   assert.equal(scans, 1);
-  // A feed-relevant change bumps the version: scan again.
+  // A feed-relevant change bumps the version: scan again. The claim
+  // marker written before the scan preserves the checkpoint trio and
+  // only backdates generatedAt.
   version = 8;
+  puts.length = 0;
   assert.equal(await refresh('2026-12-17T21:00:00.000Z'), 1);
   assert.equal(scans, 2);
+  const claim = puts[0];
+  assert.equal(claim.key, 'video/active-playback/v1.refresh.json');
+  assert.equal(claim.customMetadata.feedVersion, '7');
+  assert.ok(claim.customMetadata.contentHash);
+  assert.equal(claim.customMetadata.rowCount, '1');
+  assert.equal(claim.customMetadata.generatedAt, '2026-12-17T20:56:00.000Z');
   // Next UTC day forces the daily freshness rewrite scan.
   assert.equal(await refresh('2026-12-18T01:00:00.000Z'), 1);
   assert.equal(scans, 3);

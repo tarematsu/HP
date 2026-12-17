@@ -94,13 +94,30 @@ async function readFallbackSnapshot(db) {
   // A snapshot refresh in this cycle already paid for the full scan;
   // reuse its rows instead of scanning active videos a second time.
   const primed = readPrimedActivePlaybackRows(db);
+  // Capture the dirty version before scanning so primed rows record
+  // exactly the checkpoint they reflect; changes landing during or
+  // after the scan bump the version and stay dirty for the merge.
+  let feedVersion = null;
+  if (!primed) {
+    try {
+      const statement = db.prepare(
+        'SELECT feed_dirty_version AS version FROM d1_maintenance_state WHERE id = 1'
+      );
+      if (typeof statement?.first === 'function') {
+        const row = await statement.first();
+        if (row && Number.isSafeInteger(Number(row.version))) {
+          feedVersion = Number(row.version);
+        }
+      }
+    } catch { feedVersion = null; }
+  }
   const result = primed ? null : await activePlaybackRowsStatement(db).all();
   const generatedAt = primed ? primed.generatedAt : new Date(now).toISOString();
   if (!primed) {
     // Share this scan in the other direction too: a snapshot refresh
     // in the same cycle reuses these rows instead of repeating the
     // full active-video scan it would otherwise claim and run.
-    primeActivePlaybackRows(db, result?.results || [], generatedAt);
+    primeActivePlaybackRows(db, result?.results || [], generatedAt, feedVersion);
   }
   const snapshot = {
     generatedAt,

@@ -96,8 +96,10 @@ test('metadata consolidation compares canonical ISRC values and recognizes missi
 
 test('database workflow tracks contracts and serializes cross-database cleanup', () => {
   const databaseWorkflow = readFileSync('.github/workflows/database.yml', 'utf8');
-  assert.match(databaseWorkflow, /worker\/scripts\/other-db-tables\.mjs/);
-  assert.match(databaseWorkflow, /worker\/scripts\/track-metadata-consolidation-lib\.mjs/);
-  assert.match(databaseWorkflow, /other-db:\n[\s\S]*?needs: buddies-db/);
-  assert.match(databaseWorkflow, /needs\.buddies-db\.result == 'success'/);
+  // OTHER_DB is provisioned exactly once (Deploy production workflow_call);
+  // the workflow no longer path-tracks the table contract or chains
+  // other-db behind buddies-db (double-provision removal).
+  assert.match(databaseWorkflow, /run: node scripts\/provision-other-db\.mjs/);
+  assert.match(databaseWorkflow, /group: sh-database-operations-v2/);
+  assert.doesNotMatch(databaseWorkflow, /needs: buddies-db/);
 });

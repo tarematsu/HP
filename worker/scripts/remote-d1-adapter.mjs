@@ -1,4 +1,5 @@
 import { execFileSync as defaultExecFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,49 @@ const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_RETRY_DELAY_MS = 1_000;
 const DEFAULT_MAX_COMMAND_BYTES = 64 * 1024;
 const DEFAULT_MAX_FILE_STATEMENT_BYTES = 90_000;
+export const DEFAULT_D1_WARN_ROWS_READ = 50_000;
+
+// Observe-only D1 metering: cumulative counters per adapter (one database).
+// No caps or behavior changes; callers may pass `counters` to own the object
+// and/or `onMeta` to observe each successful result's metadata.
+export function createD1MeteringCounters() {
+  return {
+    statements: 0,
+    rows_read: 0,
+    rows_written: 0,
+    changes: 0,
+    max_single_rows_read: 0,
+  };
+}
+
+function normalizeCounters(counters) {
+  const target = counters && typeof counters === 'object' ? counters : {};
+  for (const [key, fallback] of Object.entries(createD1MeteringCounters())) {
+    const value = Number(target[key]);
+    target[key] = Number.isFinite(value) && value > 0 ? value : fallback;
+  }
+  return target;
+}
+
+function metaCount(meta, key) {
+  const value = Number(meta?.[key]);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+// Fingerprint of the SQL shape only: comments, string/blob literals, and
+// numbers are stripped before hashing, so logs never carry literal values.
+export function sqlFingerprint(sql) {
+  const shape = String(sql ?? '')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\b[xX]'(?:[^']|'')*'/g, '?')
+    .replace(/'(?:[^']|'')*'/g, '?')
+    .replace(/\b\d+(?:\.\d+)?\b/g, '?')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return createHash('sha256').update(shape).digest('hex').slice(0, 16);
+}
 
 function jsonStartIndexes(text) {
   const indexes = [];
@@ -202,6 +246,10 @@ export function createWranglerRemoteD1({
   maxCommandBytes = DEFAULT_MAX_COMMAND_BYTES,
   maxFileStatementBytes = DEFAULT_MAX_FILE_STATEMENT_BYTES,
   sleepSync = defaultSleepSync,
+  onMeta = null,
+  counters = null,
+  warnRowsReadThreshold = DEFAULT_D1_WARN_ROWS_READ,
+  logger = console,
 }) {
   if (!String(database || '').trim()) throw new Error('remote D1 database name is required');
   if (!String(cwd || '').trim()) throw new Error('remote D1 working directory is required');
@@ -213,6 +261,58 @@ export function createWranglerRemoteD1({
     commandByteLimit,
     Math.trunc(Number(maxFileStatementBytes)) || DEFAULT_MAX_FILE_STATEMENT_BYTES,
   );
+
+  const metering = normalizeCounters(counters);
+  const warnThreshold = Number(warnRowsReadThreshold);
+  const warnLimit = Number.isFinite(warnThreshold) && warnThreshold > 0
+    ? warnThreshold
+    : DEFAULT_D1_WARN_ROWS_READ;
+
+  // Records one successful result. `statementCount` exceeds 1 only for
+  // script(), whose --file result metadata is an aggregate over the file;
+  // its rows_read is then not attributed to max_single_rows_read.
+  const recordMeta = ({ kind, sql, statementCount = 1, meta = {} }) => {
+    const rowsRead = metaCount(meta, 'rows_read');
+    const rowsWritten = metaCount(meta, 'rows_written');
+    const changes = metaCount(meta, 'changes');
+    metering.statements += statementCount;
+    metering.rows_read += rowsRead;
+    metering.rows_written += rowsWritten;
+    metering.changes += changes;
+    if (statementCount === 1) {
+      metering.max_single_rows_read = Math.max(metering.max_single_rows_read, rowsRead);
+    }
+    const fingerprint = sqlFingerprint(sql);
+    if (rowsRead > warnLimit) {
+      try {
+        logger?.warn?.(JSON.stringify({
+          event: 'remote_d1_large_rows_read',
+          database,
+          kind,
+          statement_count: statementCount,
+          rows_read: rowsRead,
+          rows_written: rowsWritten,
+          changes,
+          warn_threshold_rows_read: warnLimit,
+          sql_fingerprint: fingerprint,
+        }));
+      } catch { /* observe-only: logging must not fail the statement */ }
+    }
+    if (typeof onMeta === 'function') {
+      try {
+        onMeta({
+          database,
+          kind,
+          statement_count: statementCount,
+          rows_read: rowsRead,
+          rows_written: rowsWritten,
+          changes,
+          sql_fingerprint: fingerprint,
+          counters: { ...metering },
+        });
+      } catch { /* observe-only: callbacks must not fail the statement */ }
+    }
+  };
 
   const execute = (tail) => {
     for (let attempt = 0; attempt <= retryCount; attempt += 1) {
@@ -273,24 +373,39 @@ export function createWranglerRemoteD1({
     __bindings: bindings,
     bind(...values) { return createStatement(sql, values); },
     async all() {
-      return statementResult(executeStatement(bindD1Sql(sql, bindings)));
+      const result = statementResult(executeStatement(bindD1Sql(sql, bindings)));
+      recordMeta({ kind: 'statement', sql, meta: result.meta });
+      return result;
     },
     async first(columnName) {
-      const row = statementResult(executeStatement(bindD1Sql(sql, bindings))).results[0] || null;
+      const result = statementResult(executeStatement(bindD1Sql(sql, bindings)));
+      recordMeta({ kind: 'statement', sql, meta: result.meta });
+      const row = result.results[0] || null;
       return columnName == null ? row : row?.[columnName] ?? null;
     },
     async run() {
-      return statementResult(executeStatement(bindD1Sql(sql, bindings)));
+      const result = statementResult(executeStatement(bindD1Sql(sql, bindings)));
+      recordMeta({ kind: 'statement', sql, meta: result.meta });
+      return result;
     },
   });
 
   return {
+    database,
+    counters: metering,
     prepare(sql) { return createStatement(sql); },
     async script(statements = []) {
       if (!statements.length) return { success: true, results: [], meta: {} };
       const rendered = statements.map(renderPreparedStatement);
       for (const statement of rendered) ensureStatementSize(statement);
-      return scriptResult(executeFile(`${rendered.join('\n')}\n`));
+      const result = scriptResult(executeFile(`${rendered.join('\n')}\n`));
+      recordMeta({
+        kind: 'script',
+        sql: statements.map((item) => item.__sql).join(';\n'),
+        statementCount: statements.length,
+        meta: result.meta,
+      });
+      return result;
     },
     async batch(statements = []) {
       if (!statements.length) return [];
@@ -308,6 +423,9 @@ export function createWranglerRemoteD1({
       if (results.some((result) => !result.success)) {
         throw new Error('Wrangler reported an unsuccessful D1 batch statement');
       }
+      results.forEach((result, index) => {
+        recordMeta({ kind: 'batch', sql: statements[index].__sql, meta: result.meta });
+      });
       return results;
     },
   };

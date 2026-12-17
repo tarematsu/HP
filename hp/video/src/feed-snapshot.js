@@ -1,4 +1,5 @@
 import {
+  activePlaybackDirtyRowsStatement,
   activePlaybackRowsStatement,
   primeActivePlaybackRows,
   readPrimedActivePlaybackRows
@@ -21,6 +22,10 @@ const SNAPSHOT_READ_VERSIONS = new Set([4, 5]);
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
 // Full active-video scan costs ~42k rows read per refresh; coalesce bursts.
 const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
+// Above this many dirty-group rows the scoped recompute stops being
+// clearly cheaper than the full scan (and the merge base is suspect),
+// so refresh falls back to the full scan.
+const SNAPSHOT_INCREMENTAL_MAX_DIRTY_ROWS = 2000;
 const SNAPSHOT_CACHE_URL = 'https://homepanel.internal/video/active-playback/v1.json';
 const SNAPSHOT_CACHES = new WeakMap();
 const LAST_REFRESH_BY_DB = new WeakMap();
@@ -206,18 +211,12 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, f
     && Number(existing?.customMetadata?.rowCount) === snapshot.items.length
     && Number(existing?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION
     && existingDay === snapshotDay;
-  // Record the scan even when the snapshot body is unchanged so the
-  // refresh throttle measures from the last scan, not the last change.
-  await bucket.put(SNAPSHOT_REFRESH_MARKER_KEY, '{}', {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    customMetadata: {
-      generatedAt: snapshot.generatedAt,
-      rowCount: String(snapshot.items.length),
-      schemaVersion: String(SNAPSHOT_SCHEMA_VERSION),
-      ...(feedVersion == null ? {} : { feedVersion: String(feedVersion) })
-    }
-  }).catch(() => {});
   const snapshotBody = encodeSnapshotBody(snapshot);
+  // Publish the body before the marker: the marker is the checkpoint
+  // (feedVersion/contentHash) later refreshes merge from and clear
+  // dirty rows against, so it must never claim a version whose body
+  // is not yet in R2. A crash between the two leaves a body newer
+  // than the marker, which the incremental base check accepts.
   if (!unchanged) {
     await bucket.put(SNAPSHOT_KEY, snapshotBody, {
       httpMetadata: {
@@ -233,6 +232,21 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, f
       }
     });
   }
+  // Record the scan even when the snapshot body is unchanged so the
+  // refresh throttle measures from the last scan, not the last change.
+  // contentHash lets a later incremental refresh verify that an
+  // older body (unchanged content, not rewritten) still matches the
+  // checkpoint the marker claims.
+  await bucket.put(SNAPSHOT_REFRESH_MARKER_KEY, '{}', {
+    httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    customMetadata: {
+      generatedAt: snapshot.generatedAt,
+      contentHash: snapshot.contentHash,
+      rowCount: String(snapshot.items.length),
+      schemaVersion: String(SNAPSHOT_SCHEMA_VERSION),
+      ...(feedVersion == null ? {} : { feedVersion: String(feedVersion) })
+    }
+  }).catch(() => {});
   const generatedMs = Date.parse(snapshot.generatedAt);
   prepareWeightedRows(snapshot.items, Number.isFinite(generatedMs) ? generatedMs : Date.now());
   SNAPSHOT_CACHES.set(bucket, {
@@ -241,6 +255,67 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, f
   });
   await cacheSnapshot(snapshot, snapshotBody);
   return { written: !unchanged, rowCount: snapshot.items.length };
+}
+
+function metadataFeedVersion(object) {
+  const value = object?.customMetadata?.feedVersion;
+  return value != null && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+}
+
+// One-row read of the dirty counter and the epoch recording started
+// at. Pre-migration databases have no feed_dirty_epoch column (or no
+// feed_dirty_version at all); those fall back to the version-only
+// read / no version, which disables incremental recompute and dirty
+// clearing but keeps the unchanged gate working where possible.
+async function readFeedDirtyState(db) {
+  try {
+    const statement = db.prepare(
+      'SELECT feed_dirty_version AS version, feed_dirty_epoch AS epoch'
+      + ' FROM d1_maintenance_state WHERE id = 1'
+    );
+    if (typeof statement?.first === 'function') {
+      const row = await statement.first();
+      if (row && Number.isSafeInteger(Number(row.version))) {
+        return {
+          version: Number(row.version),
+          epoch: row.epoch != null && Number.isSafeInteger(Number(row.epoch))
+            ? Number(row.epoch)
+            : null
+        };
+      }
+      return { version: null, epoch: null };
+    }
+  } catch { /* fall through to the pre-migration read */ }
+  try {
+    const statement = db.prepare(
+      'SELECT feed_dirty_version AS version FROM d1_maintenance_state WHERE id = 1'
+    );
+    if (typeof statement?.first === 'function') {
+      const row = await statement.first();
+      if (row && Number.isSafeInteger(Number(row.version))) {
+        return { version: Number(row.version), epoch: null };
+      }
+    }
+  } catch { /* no dirty tracking at all */ }
+  return { version: null, epoch: null };
+}
+
+// Dirty rows are only cleared after a publish recorded their version
+// as the checkpoint; a failed delete just leaves them to be
+// recomputed (idempotently) by the next refresh.
+async function clearFeedDirtyGroups(db, feedVersion) {
+  if (feedVersion == null) return;
+  try {
+    await db.prepare(
+      'DELETE FROM feed_dirty_groups INDEXED BY idx_feed_dirty_groups_seq WHERE seq <= ?1'
+    )
+      .bind(feedVersion)
+      .run();
+  } catch { /* leftover dirty rows are safe */ }
+}
+
+function logFeedSnapshotRefresh(mode, dirtyRows, rowCount) {
+  console.log('feed-snapshot-refresh', { mode, dirtyRows, rowCount });
 }
 
 export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOString()) {
@@ -256,8 +331,14 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
     return last.rowCount;
   }
   let existingRowCount = 0;
-  let existingFeedVersion = null;
+  // Checkpoint recorded by the last publish: the marker trio when the
+  // marker carries a feedVersion, otherwise the snapshot body's own
+  // metadata (marker lost, or a crash between body and marker put on
+  // a first publish). Incremental merges and dirty clearing are only
+  // sound against this checkpoint.
+  let checkpoint = null;
   let existingSnapshotDay = '';
+  let existingSnapshotHash = '';
   if (bucket) {
     const [existing, marker] = await Promise.all([
       bucket.head(SNAPSHOT_KEY).catch(() => null),
@@ -281,49 +362,78 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
     }
     if (Number(existing?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION) {
       existingSnapshotDay = String(existing.customMetadata.generatedAt || '').slice(0, 10);
-      const markerVersion = marker?.customMetadata?.feedVersion;
-      const snapshotVersion = existing.customMetadata.feedVersion;
-      existingFeedVersion = markerVersion ?? snapshotVersion ?? null;
-    }
-  }
-  // A fallback read in this cycle already paid for the full scan and
-  // primed its rows; publish from them instead of scanning again. The
-  // primed TTL equals the refresh throttle, so reuse cannot serve rows
-  // older than the throttle already allows.
-  const primed = readPrimedActivePlaybackRows(env.DB);
-  if (primed && Number.isFinite(requestedAt)) {
-    const primedAt = Date.parse(primed.generatedAt);
-    if (Number.isFinite(primedAt)
-        && requestedAt - primedAt >= 0
-        && requestedAt - primedAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
-      const hash = await feedContentHash(primed.rows);
-      await publishFeedSnapshot(env, primed.rows, hash, primed.generatedAt);
-      LAST_REFRESH_BY_DB.set(env.DB, { at: primedAt, rowCount: primed.rows.length });
-      return primed.rows.length;
+      existingSnapshotHash = String(existing.customMetadata.contentHash || '');
+      const markerVersion = Number(marker?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION
+        ? metadataFeedVersion(marker)
+        : null;
+      const snapshotVersion = metadataFeedVersion(existing);
+      if (markerVersion != null) {
+        checkpoint = {
+          version: markerVersion,
+          contentHash: String(marker.customMetadata.contentHash || ''),
+          rowCount: Number(marker.customMetadata.rowCount) || 0
+        };
+      } else if (snapshotVersion != null) {
+        checkpoint = {
+          version: snapshotVersion,
+          contentHash: existingSnapshotHash,
+          rowCount: Number(existing.customMetadata.rowCount) || 0
+        };
+      }
     }
   }
   // Dirty-version gate: triggers bump feed_dirty_version only on
   // feed-relevant changes. If it matches the version recorded at the
   // last publish (same UTC day, so the daily freshness rewrite still
-  // happens), the full scan would reproduce the same snapshot.
+  // happens), the full scan would reproduce the same snapshot. The
+  // epoch bounds incremental merges to checkpoints recorded after
+  // dirty-group recording started.
   let feedVersion = null;
-  if (bucket) try {
-    const statement = env.DB.prepare(
-      'SELECT feed_dirty_version AS version FROM d1_maintenance_state WHERE id = 1'
-    );
-    if (typeof statement?.first === 'function') {
-      const row = await statement.first();
-      if (row && Number.isSafeInteger(Number(row.version))) feedVersion = Number(row.version);
-    }
-  } catch { feedVersion = null; }
-  if (bucket && feedVersion != null && existingFeedVersion != null
-      && String(feedVersion) === String(existingFeedVersion)
-      && existingSnapshotDay
-      && existingSnapshotDay === String(generatedAt).slice(0, 10)) {
+  let feedEpoch = null;
+  if (bucket) {
+    const state = await readFeedDirtyState(env.DB);
+    feedVersion = state.version;
+    feedEpoch = state.epoch;
+  }
+  const snapshotDay = String(generatedAt).slice(0, 10);
+  const sameSnapshotDay = Boolean(existingSnapshotDay) && existingSnapshotDay === snapshotDay;
+  if (bucket && feedVersion != null && checkpoint
+      && feedVersion === checkpoint.version
+      && sameSnapshotDay) {
     if (Number.isFinite(requestedAt)) {
       LAST_REFRESH_BY_DB.set(env.DB, { at: requestedAt, rowCount: existingRowCount });
     }
+    logFeedSnapshotRefresh('skip', null, existingRowCount);
     return existingRowCount;
+  }
+  // A fallback read in this cycle already paid for the full scan and
+  // primed its rows; publish from them instead of scanning again. The
+  // primed TTL equals the refresh throttle, so reuse cannot serve rows
+  // older than the throttle already allows. Primed rows carry the
+  // feed_dirty_version captured before their scan, so the publish
+  // records exactly that checkpoint; rows at or behind the current
+  // checkpoint (or with no version against a known checkpoint) would
+  // regress or erase it, so those fall through to the merge/scan.
+  const primed = readPrimedActivePlaybackRows(env.DB);
+  if (primed && Number.isFinite(requestedAt)) {
+    const primedAt = Date.parse(primed.generatedAt);
+    const primedVersion = primed.feedVersion ?? null;
+    const primedUsable = !(bucket && checkpoint
+        && (primedVersion == null || primedVersion <= checkpoint.version))
+      && !(bucket && feedVersion != null && primedVersion != null
+        && primedVersion > feedVersion);
+    if (primedUsable && Number.isFinite(primedAt)
+        && requestedAt - primedAt >= 0
+        && requestedAt - primedAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
+      const hash = await feedContentHash(primed.rows);
+      await publishFeedSnapshot(env, primed.rows, hash, primed.generatedAt, primedVersion);
+      if (bucket && feedEpoch != null) {
+        await clearFeedDirtyGroups(env.DB, primedVersion);
+      }
+      LAST_REFRESH_BY_DB.set(env.DB, { at: primedAt, rowCount: primed.rows.length });
+      logFeedSnapshotRefresh('primed', null, primed.rows.length);
+      return primed.rows.length;
+    }
   }
   if (bucket && Number.isFinite(requestedAt)) {
     // Claim the scan before paying for it: the marker is otherwise only
@@ -331,17 +441,134 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
     // head check and duplicate the ~42k-row full scan. Backdating the
     // claim leaves a one-minute single-flight window; if this scan fails,
     // a retry is only throttled for that minute, and publishFeedSnapshot
-    // rewrites the marker with the real scan time on success.
+    // rewrites the marker with the real scan time on success. The claim
+    // only backdates generatedAt: it preserves the checkpoint
+    // feedVersion/contentHash/rowCount so a crash or concurrent reader
+    // still sees the last published checkpoint, not a blank one.
     await bucket.put(SNAPSHOT_REFRESH_MARKER_KEY, '{}', {
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
       customMetadata: {
         generatedAt: new Date(
           requestedAt - SNAPSHOT_REFRESH_MIN_INTERVAL_MS + 60_000
         ).toISOString(),
-        rowCount: String(existingRowCount),
-        schemaVersion: String(SNAPSHOT_SCHEMA_VERSION)
+        ...((checkpoint?.contentHash || existingSnapshotHash)
+          ? { contentHash: checkpoint?.contentHash || existingSnapshotHash }
+          : {}),
+        rowCount: String(checkpoint ? checkpoint.rowCount : existingRowCount),
+        schemaVersion: String(SNAPSHOT_SCHEMA_VERSION),
+        ...(checkpoint ? { feedVersion: String(checkpoint.version) } : {})
       }
     }).catch(() => {});
+  }
+  // Incremental recompute: when the checkpoint is inside the recorded
+  // epoch, the snapshot is from today, and only a bounded number of
+  // dirty-group rows accumulated, recompute just those groups and
+  // merge them over the published snapshot. Anything unverifiable
+  // falls through to the full scan below.
+  let dirtyRows = null;
+  if (bucket && feedVersion != null && feedEpoch != null && checkpoint
+      && feedEpoch <= checkpoint.version
+      && checkpoint.version < feedVersion
+      && sameSnapshotDay) {
+    try {
+      const statement = env.DB.prepare(
+        'SELECT COUNT(*) AS count FROM ('
+        + 'SELECT 1 FROM feed_dirty_groups INDEXED BY idx_feed_dirty_groups_seq'
+        + ' WHERE seq <= ?1 LIMIT '
+        + `${SNAPSHOT_INCREMENTAL_MAX_DIRTY_ROWS + 1})`
+      ).bind(feedVersion);
+      const row = typeof statement?.first === 'function' ? await statement.first() : null;
+      if (row && Number.isSafeInteger(Number(row.count))) dirtyRows = Number(row.count);
+    } catch { dirtyRows = null; }
+    if (dirtyRows != null && dirtyRows >= 1
+        && dirtyRows <= SNAPSHOT_INCREMENTAL_MAX_DIRTY_ROWS) {
+      let mergedRows = null;
+      try {
+        // Read the base body directly from R2, bypassing the isolate
+        // and Cache API copies, which may lag the checkpoint.
+        const object = await bucket.get(SNAPSHOT_KEY);
+        const bodyText = object ? await object.text() : null;
+        let parsed = null;
+        try { parsed = bodyText ? JSON.parse(bodyText) : null; } catch { parsed = null; }
+        const base = parseSnapshot(parsed);
+        const bodyVersion = metadataFeedVersion(object);
+        // The base must reflect the checkpoint: either its body was
+        // published at or after the checkpoint version (crash between
+        // body and marker put), or its content hash matches the
+        // checkpoint exactly (unchanged content was not rewritten, so
+        // the body predates the marker). Otherwise dirty rows up to
+        // the checkpoint may already be cleared and the merge would
+        // silently keep stale groups.
+        const baseVerified = base
+          && base.generatedAt.slice(0, 10) === snapshotDay
+          && ((bodyVersion != null && bodyVersion >= checkpoint.version)
+            || (checkpoint.contentHash
+              && base.contentHash === checkpoint.contentHash
+              && base.items.length === checkpoint.rowCount));
+        if (baseVerified) {
+          const scoped = await activePlaybackDirtyRowsStatement(env.DB, feedVersion).all();
+          const dropIds = new Set();
+          const winners = [];
+          let scopedValid = true;
+          for (const row of scoped?.results || []) {
+            const id = Number(row?.id);
+            if (!Number.isSafeInteger(id) || id <= 0) { scopedValid = false; break; }
+            if (row.kind === 'member') {
+              dropIds.add(id);
+            } else if (row.kind === 'winner') {
+              winners.push(row);
+            } else {
+              scopedValid = false;
+              break;
+            }
+          }
+          // Every winner belongs to a dirty group, so it must also be
+          // in the drop set (current member or dirty subject).
+          if (scopedValid && winners.every((row) => dropIds.has(Number(row.id))
+              && typeof row.mediaUrl === 'string' && row.mediaUrl)) {
+            mergedRows = base.items
+              .filter((item) => !dropIds.has(item.id))
+              .map((item) => ({
+                id: item.id,
+                mediaUrl: item.mediaUrl,
+                firstSeenAt: item.firstSeenAt,
+                classification: item.classification ?? null
+              }));
+            const seen = new Set(mergedRows.map((row) => row.id));
+            for (const row of winners) {
+              const id = Number(row.id);
+              if (seen.has(id)) continue;
+              seen.add(id);
+              mergedRows.push({
+                id,
+                mediaUrl: String(row.mediaUrl),
+                firstSeenAt: String(row.firstSeenAt || ''),
+                classification: row.classification === 'anime' || row.classification === 'other'
+                  ? row.classification
+                  : null
+              });
+            }
+            mergedRows.sort((a, b) => a.id - b.id);
+          }
+        }
+      } catch (error) {
+        console.error('feed-snapshot-incremental-failed', {
+          error: String(error?.message || error)
+        });
+        mergedRows = null;
+      }
+      if (mergedRows) {
+        const hash = await feedContentHash(mergedRows);
+        await publishFeedSnapshot(env, mergedRows, hash, generatedAt, feedVersion);
+        primeActivePlaybackRows(env.DB, mergedRows, generatedAt, feedVersion);
+        await clearFeedDirtyGroups(env.DB, feedVersion);
+        if (Number.isFinite(requestedAt)) {
+          LAST_REFRESH_BY_DB.set(env.DB, { at: requestedAt, rowCount: mergedRows.length });
+        }
+        logFeedSnapshotRefresh('incremental', dirtyRows, mergedRows.length);
+        return mergedRows.length;
+      }
+    }
   }
   const result = await activePlaybackRowsStatement(env.DB).all();
   const rows = result?.results || [];
@@ -349,11 +576,15 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
   await publishFeedSnapshot(env, rows, hash, generatedAt, feedVersion);
   // Share this scan with the D1 fallback path so a snapshot-miss read
   // in the same cycle does not repeat the full active-video scan.
-  primeActivePlaybackRows(env.DB, rows, generatedAt);
+  primeActivePlaybackRows(env.DB, rows, generatedAt, feedVersion);
+  if (bucket && feedEpoch != null) {
+    await clearFeedDirtyGroups(env.DB, feedVersion);
+  }
   const refreshedAt = Date.parse(generatedAt);
   if (Number.isFinite(refreshedAt)) {
     LAST_REFRESH_BY_DB.set(env.DB, { at: refreshedAt, rowCount: rows.length });
   }
+  logFeedSnapshotRefresh('full', dirtyRows, rows.length);
   return rows.length;
 }
 

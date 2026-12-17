@@ -65,13 +65,58 @@ test('Pages visual audit never deploys and PRs only check isolated fixtures', ()
   );
 });
 
-test('HomePanel CI trigger paths match between push and pull_request', () => {
+test('HomePanel CI push negates deploy paths so main validates deploy-only pushes once', () => {
+  // Interim Option C: PRs keep the full positive path set. On main, a
+  // deploy-only push already runs cloud check/test, video test/check, and
+  // the unified bundle inside cloud-deploy.yml, so unified CI negates
+  // exactly those deploy paths on push only. Any additional non-deploy
+  // file in the same push (tests, observability, CI config) re-triggers it.
   const trigger = homePanelCi.slice(0, homePanelCi.indexOf('\npermissions:'));
   assert.match(trigger, /^  pull_request:\n/m);
+  const pushPaths = triggerPaths(homePanelCi, 'push', 'pull_request');
+  const pullRequestPaths = triggerPaths(homePanelCi, 'pull_request', 'workflow_dispatch');
   assert.deepEqual(
-    triggerPaths(homePanelCi, 'push', 'pull_request'),
-    triggerPaths(homePanelCi, 'pull_request', 'workflow_dispatch'),
+    pushPaths.filter((path) => !path.startsWith('!')),
+    pullRequestPaths,
+    'push positives stay identical to the untouched PR trigger',
   );
+  assert.ok(pullRequestPaths.every((path) => !path.startsWith('!')), 'PR trigger has no negations');
+  // GitHub evaluates patterns in order; every negation must follow all
+  // positives or a later positive would re-include the deploy path.
+  const firstNegation = pushPaths.findIndex((path) => path.startsWith('!'));
+  assert.ok(firstNegation > 0, 'push trigger has negations after at least one positive');
+  assert.ok(
+    pushPaths.slice(firstNegation).every((path) => path.startsWith('!')),
+    'no positive pattern follows a negation',
+  );
+  const cloudDeploy = workflow('cloud-deploy.yml');
+  const deployTrigger = cloudDeploy.slice(0, cloudDeploy.indexOf('\npermissions:'));
+  const deployPaths = [...deployTrigger.matchAll(/^      - "([^"]+)"$/gm)].map((match) => match[1]);
+  assert.ok(deployPaths.length > 0);
+  assert.deepEqual(
+    pushPaths.slice(firstNegation).map((path) => path.slice(1)),
+    deployPaths,
+    'push negations mirror cloud-deploy.yml deploy paths exactly',
+  );
+  // Ordered-pattern semantics: a file is included when its last matching
+  // pattern is positive; the workflow runs if any changed file is included.
+  const matches = (file, pattern) => new RegExp(`^${pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replaceAll('**', '\0')
+    .replaceAll('*', '[^/]*')
+    .replaceAll('\0', '.*')}$`).test(file);
+  const triggers = (files) => files.some((file) => pushPaths.reduce(
+    (included, pattern) => (matches(file, pattern.replace(/^!/, ''))
+      ? !pattern.startsWith('!')
+      : included),
+    false,
+  ));
+  assert.equal(triggers(['hp/cloud/src/index.js']), false, 'src-only push runs deploy validation only');
+  assert.equal(triggers(['hp/video/public/app.js', 'hp/cloud/migrations/0001.sql']), false);
+  assert.equal(triggers(['.github/workflows/cloud-deploy.yml']), false);
+  assert.equal(triggers(['hp/cloud/src/index.js', 'hp/cloud/test/index.test.ts']), true, 'mixed src+test push still triggers');
+  assert.equal(triggers(['hp/cloud/src/index.js', '.github/scripts/observability-report.mjs']), true, 'src+observability push still triggers');
+  assert.equal(triggers(['hp/cloud/tsconfig.json']), true);
   assert.doesNotMatch(trigger, /hp\/cloud\/\*\*/);
   for (const scope of ['cloud', 'video', 'bundle', 'contracts', 'integration', 'migrations']) {
     assert.match(homePanelCi, new RegExp(`needs\\.changes\\.outputs\\.${scope} == 'true'`));

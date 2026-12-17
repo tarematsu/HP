@@ -126,7 +126,9 @@ jobs:
       # Daily usage can spike before the CPU/telemetry window. Keep SQL costs
       # visible for a full day without increasing live telemetry collection.
       D1_QUERY_LOOKBACK_MINUTES: ${{ inputs.lookback_minutes || '1440' }}
-      D1_QUERY_LIMIT: "20"
+      # Top-100 union per ordering feeds the analytics reconciliation;
+      # the step summary still shows only the top 15 per ordering.
+      D1_QUERY_LIMIT: "100"
       D1_HISTORY_DAYS: "7"
       LOOKBACK_MINUTES: ${{ inputs.lookback_minutes || '60' }}
       CPU_BUDGET_MS: "10"
