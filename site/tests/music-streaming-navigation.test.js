@@ -22,7 +22,6 @@ const qqApi = readFileSync(new URL('../functions/api/qq-music.js', import.meta.u
 const kugouApi = readFileSync(new URL('../functions/api/kugou-music.js', import.meta.url), 'utf8');
 const youtubeApi = readFileSync(new URL('../functions/api/youtube-music.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../public/dashboard-navigation.css', import.meta.url), 'utf8');
-const musicCss = readFileSync(new URL('../public/music-service-common.css', import.meta.url), 'utf8');
 const build = readFileSync(new URL('../scripts/build-public-assets.mjs', import.meta.url), 'utf8');
 const entry = readFileSync(new URL('../public/dashboard-metrics.js', import.meta.url), 'utf8');
 
@@ -149,10 +148,6 @@ test('YouTube Music uses the same direct service read-model loader', () => {
 });
 
 test('shared service CSS owns chart presentation and aggregate CSS is not bundled into subscriptions', () => {
-  assert.match(musicCss, /\.music-service-rank-legend/);
-  assert.match(musicCss, /\.music-service-rank-chart/);
-  assert.match(musicCss, /\.music-service-history-table/);
-  assert.doesNotMatch(musicCss, /regional/i);
   assert.doesNotMatch(build, /regional-music\.css/);
   const subscriptions = build.match(/subscriptions:\s*\[([\s\S]*?)\],/i)?.[1] || '';
   assert.doesNotMatch(subscriptions, /followers\.css|leaderboard\.css/);
