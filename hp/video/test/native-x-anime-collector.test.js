@@ -5,8 +5,12 @@ import test from 'node:test';
 
 const rawSource = readFileSync(
   new URL('../../native/src/renderer_panels/media_x_anime_collector.inc', import.meta.url), 'utf8');
-const source = [...rawSource.matchAll(/LR"JS\(([\s\S]*?)\)JS"/g)]
-  .map(([, chunk]) => chunk).join('');
+const chunks = [...rawSource.matchAll(/LR"JS\(([\s\S]*?)\)JS"/g)]
+  .map(([, chunk]) => chunk);
+const source = chunks.join('');
+// MSVC rejects a single wide string literal over ~16 KB (error C2026),
+// which silently blocked the native release build; keep chunks bounded.
+for (const chunk of chunks) assert.ok(chunk.length <= 8000, `raw JS chunk too big: ${chunk.length}`);
 
 const videoUrl = index => `https://video.twimg.com/ext_tw_video/${index}/pu/vid/avc1/1280x720/a.mp4`;
 

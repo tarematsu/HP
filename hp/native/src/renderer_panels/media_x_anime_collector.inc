@@ -87,6 +87,7 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
       };
     }
   } catch (_) {}
+)JS" LR"JS(
   try {
     const xhrProto = window.XMLHttpRequest?.prototype;
     if (xhrProto && !window.__homePanelXAnimeXhrHooked) {
@@ -172,6 +173,7 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
   const scan = () => {
     let newlyDiscovered = 0;
     if (apiUrls.size) newlyDiscovered += collect([...apiUrls]);
+)JS" LR"JS(
     // Actually-loaded progressive MP4s also surface as resource entries
     // even when the element itself only holds a blob: URL.
     try {
