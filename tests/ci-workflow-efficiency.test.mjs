@@ -75,7 +75,7 @@ test('Pages production screenshots run after deployment or repair while PRs only
   assert.match(visualAudit, /^  push:\n/m);
   assert.match(visualAudit, /branches: \[main\]/);
   assert.match(visualAudit, /^  schedule:\n/m);
-  assert.match(visualAudit, /cron: '17 \*\/6 \* \* \*'/);
+  assert.match(visualAudit, /cron: '17 10,22 \* \* \*'/);
   assert.match(visualAudit, /github.event_name != 'pull_request'/);
   assert.match(visualAudit, /workflows: \[Deploy production, Refresh Amazon Music read model, Rebuild Ohisama Track History, Recollect regional music manually, Recollect Spotify today manually\]/);
   assert.match(spotifyRecovery, /Wait for official production deployment/);
