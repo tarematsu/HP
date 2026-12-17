@@ -47,7 +47,7 @@ function fakeDb() {
                 };
               }
               if (/FROM sh_tracks WHERE isrc IN/.test(sql)) return { results: [] };
-              if (/FROM sh_track_canonical_metadata WHERE track_id IN/.test(sql)) {
+              if (/FROM sh_tracks AS t[\s\S]*WHERE t\.id IN/.test(sql)) {
                 return {
                   results: [{
                     track_id: 42,
@@ -99,11 +99,11 @@ test('Stationhead aliases resolve through indexed sh_tracks before canonical met
   assert.equal(queries.length, 2);
   assert.match(queries[0].sql, /FROM sh_tracks WHERE stationhead_track_id IN/);
   assert.deepEqual(queries[0].bindings, [9001]);
-  assert.match(queries[1].sql, /FROM sh_track_canonical_metadata WHERE track_id IN/);
+  assert.match(queries[1].sql, /FROM sh_tracks AS t[\s\S]*WHERE t\.id IN/);
   assert.deepEqual(queries[1].bindings, [42]);
   assert.ok(
-    queries.every(({ sql }) => !/LEFT JOIN sh_track_canonical_metadata/.test(sql)),
-    'Stationhead lookup must not join the canonical view before track_id is resolved',
+    queries.every(({ sql }) => !/sh_track_canonical_metadata/.test(sql)),
+    'Stationhead lookup must not touch the canonical view',
   );
   assert.ok(
     queries.every(({ sql }) => !/WHERE track_id IS NOT NULL AND (?:isrc|spotify_id) IN/.test(sql)),
@@ -125,7 +125,7 @@ test('canonical track_id suppresses Stationhead, ISRC, and Spotify fallback quer
   assert.equal(rows[0].title, 'Canonical Song');
   assert.equal(rows[0].artist, '櫻坂46');
   assert.equal(queries.length, 1);
-  assert.match(queries[0].sql, /FROM sh_track_canonical_metadata WHERE track_id IN/);
+  assert.match(queries[0].sql, /FROM sh_tracks AS t[\s\S]*WHERE t\.id IN/);
   assert.deepEqual(queries[0].bindings, [42]);
 });
 
@@ -162,7 +162,7 @@ test('Spotify IDs resolve through indexed sh_tracks before canonical metadata', 
   assert.equal(queries.length, 2);
   assert.match(queries[0].sql, /FROM sh_tracks WHERE spotify_id IN/);
   assert.deepEqual(queries[0].bindings, ['spotify-42']);
-  assert.match(queries[1].sql, /FROM sh_track_canonical_metadata WHERE track_id IN/);
+  assert.match(queries[1].sql, /FROM sh_tracks AS t[\s\S]*WHERE t\.id IN/);
   assert.deepEqual(queries[1].bindings, [42]);
   assert.ok(
     queries.every(({ sql }) => !/sh_track_canonical_metadata WHERE track_id IS NOT NULL AND spotify_id IN/.test(sql)),
@@ -186,7 +186,7 @@ test('legacy Spotify aliases use indexed sh_track_aliases then canonical track_i
   assert.match(queries[1].sql, /FROM sh_track_aliases/);
   assert.match(queries[1].sql, /alias_type='spotify_id'/);
   assert.deepEqual(queries[1].bindings, ['spotify-legacy']);
-  assert.match(queries[2].sql, /FROM sh_track_canonical_metadata WHERE track_id IN/);
+  assert.match(queries[2].sql, /FROM sh_tracks AS t[\s\S]*WHERE t\.id IN/);
   assert.deepEqual(queries[2].bindings, [42]);
   assert.ok(
     queries.every(({ sql }) => !/sh_track_canonical_metadata WHERE track_id IS NOT NULL AND spotify_id IN/.test(sql)),
@@ -214,7 +214,7 @@ test('dictionary-only Spotify IDs resolve through the existing partial dictionar
   assert.deepEqual(queries[2].bindings, ['spotify-dictionary']);
   assert.match(queries[3].sql, /alias_type='isrc'/);
   assert.deepEqual(queries[3].bindings, ['JPAAA0000042']);
-  assert.match(queries[4].sql, /FROM sh_track_canonical_metadata WHERE track_id IN/);
+  assert.match(queries[4].sql, /FROM sh_tracks AS t[\s\S]*WHERE t\.id IN/);
   assert.deepEqual(queries[4].bindings, [42]);
   assert.ok(
     queries.every(({ sql }) => !/sh_track_canonical_metadata WHERE track_id IS NOT NULL AND spotify_id IN/.test(sql)),

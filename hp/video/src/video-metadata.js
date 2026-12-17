@@ -271,6 +271,12 @@ export async function applyPendingVideoMetadata(db, urls) {
 
 
 const NATIVE_PROBE_TASK_LIMIT = 60;
+// After the backfill drains, the candidate scan still walks active videos
+// (thousands of rows read) to insert nothing. Remember empty scans per
+// isolate and skip re-scanning for a while; new videos only wait for the
+// metadata probe, never for playback.
+const PROBE_ENQUEUE_EMPTY_BACKOFF_MS = 45 * 60_000;
+const LAST_EMPTY_PROBE_SCAN_BY_DB = new WeakMap();
 
 export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().toISOString()) {
   // Cheap queue-size check first: the candidate scan below walks active
@@ -281,7 +287,17 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
   const queued = typeof countStatement?.first === 'function'
     ? await countStatement.first().catch(() => null)
     : null;
-  if (Number(queued?.count || 0) >= 240) return 0;
+  const queuedCount = Number(queued?.count || 0);
+  if (queuedCount >= 240) return 0;
+  const queuedAtMs = Date.parse(queuedAt);
+  if (queuedCount === 0 && Number.isFinite(queuedAtMs)) {
+    const lastEmpty = LAST_EMPTY_PROBE_SCAN_BY_DB.get(db);
+    if (lastEmpty != null
+        && queuedAtMs - lastEmpty >= 0
+        && queuedAtMs - lastEmpty < PROBE_ENQUEUE_EMPTY_BACKOFF_MS) {
+      return 0;
+    }
+  }
   const result = await db.prepare(
     `INSERT OR IGNORE INTO video_metadata_probe_queue (
        video_id, media_url, queued_at, attempt_count
@@ -307,7 +323,15 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
       ORDER BY video.id
       LIMIT ?`
   ).bind(queuedAt, NATIVE_PROBE_TASK_LIMIT).run();
-  return Number(result?.meta?.changes || 0);
+  const inserted = Number(result?.meta?.changes || 0);
+  if (Number.isFinite(queuedAtMs)) {
+    if (inserted === 0 && queuedCount === 0) {
+      LAST_EMPTY_PROBE_SCAN_BY_DB.set(db, queuedAtMs);
+    } else if (inserted > 0) {
+      LAST_EMPTY_PROBE_SCAN_BY_DB.delete(db);
+    }
+  }
+  return inserted;
 }
 
 export async function handleVideoMetadataTasks(request, env) {

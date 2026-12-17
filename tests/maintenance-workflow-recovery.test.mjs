@@ -176,7 +176,7 @@ test('recovery watchdog has an independent timer and remains budget-safe', () =>
   const script = read('.github/scripts/recover-maintenance-workflows.mjs');
 
   assert.match(workflow, /workflow_run:/);
-  assert.match(workflow, /cron: '7,22,37,52 \* \* \* \*'/);
+  assert.match(workflow, /cron: '7,37 \* \* \* \*'/);
   assert.match(workflow, /actions: write/);
   assert.doesNotMatch(workflow, /CLOUDFLARE_(?:API_TOKEN|ACCOUNT_ID)|wrangler|d1 execute/i);
   assert.match(script, /RECOVERY_WORKFLOWS/);

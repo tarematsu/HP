@@ -256,7 +256,6 @@ export function createSoloRawMaterializer({
   pruneRawHistory = false,
   canonicalizeQueue = null,
   claimBiteCountChanges = false,
-  trackMetadataTable = null,
 }) {
   function positive(value, fallback) {
     const parsed = Number(value);
@@ -441,59 +440,8 @@ export function createSoloRawMaterializer({
     }, observedAt);
   }
 
-  async function saveTrackMetadataMinute(env, sessionId, queue, observedAt) {
-    if (!queue?.tracks?.length) return 0;
-    const statements = queue.tracks.map((track) => env.OTHER_DB.prepare(`INSERT INTO ${trackMetadataTable} (
-      session_id,observed_at,station_id,queue_id,queue_start_time,position,
-      queue_track_id,stationhead_track_id,spotify_id,apple_music_id,deezer_id,isrc,
-      duration_ms,preview_url,bite_count,title,artist,album_name,thumbnail_url
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(session_id,observed_at,position) DO UPDATE SET
-      station_id=excluded.station_id,queue_id=excluded.queue_id,
-      queue_start_time=excluded.queue_start_time,queue_track_id=excluded.queue_track_id,
-      stationhead_track_id=excluded.stationhead_track_id,spotify_id=excluded.spotify_id,
-      apple_music_id=excluded.apple_music_id,deezer_id=excluded.deezer_id,isrc=excluded.isrc,
-      duration_ms=excluded.duration_ms,preview_url=excluded.preview_url,
-      bite_count=excluded.bite_count,title=excluded.title,artist=excluded.artist,
-      album_name=excluded.album_name,thumbnail_url=excluded.thumbnail_url`)
-      .bind(
-        sessionId,
-        observedAt,
-        queue.station_id,
-        queue.queue_id,
-        queue.start_time,
-        track.position,
-        track.queue_track_id,
-        track.stationhead_track_id,
-        track.spotify_id,
-        track.apple_music_id,
-        track.deezer_id,
-        track.isrc,
-        track.duration_ms,
-        track.preview_url,
-        track.bite_count,
-        track.title,
-        track.artist,
-        track.album_name,
-        track.thumbnail_url,
-      ));
-    try {
-      await env.OTHER_DB.batch(statements);
-      return statements.length;
-    } catch (error) {
-      if (/no such table/i.test(String(error?.message || ''))) {
-        console.warn(JSON.stringify({
-          event: `${label.toLowerCase()}_raw_track_metadata_schema_pending`,
-          error: String(error?.message || error).slice(0, 300),
-        }));
-        return 0;
-      }
-      throw error;
-    }
-  }
-
   async function saveQueueMinute(env, sessionId, queue, observedAt) {
-    if (!queue) return { saved: false, metadata: 0 };
+    if (!queue) return { saved: false };
     const hash = await queueHash(queue);
     const result = await writeEvent(env, 'solo_queue', {
       session_id: sessionId,
@@ -501,15 +449,7 @@ export function createSoloRawMaterializer({
       ...(claimBiteCountChanges ? { claim_bite_count_changes: true } : {}),
       ...queue,
     }, observedAt);
-    // Track metadata has no reader; only persist it when the queue claim
-    // was accepted (queue changed), not on every minute re-observation.
-    const metadata = trackMetadataTable && result?.accepted !== false
-      ? await saveTrackMetadataMinute(env, sessionId, queue, observedAt)
-      : 0;
-    return {
-      saved: claimBiteCountChanges ? result?.accepted !== false : true,
-      metadata,
-    };
+    return { saved: claimBiteCountChanges ? result?.accepted !== false : true };
   }
 
   return async function materialize(env, now = Date.now()) {
@@ -561,12 +501,10 @@ export function createSoloRawMaterializer({
     await saveStationMinute(env, Number(session.id), handle, station, main, queue, observedAt);
 
     let queueSaved = false;
-    let trackMetadataWritten = 0;
     let profileSaved = false;
     if (active) {
       const queueResult = await saveQueueMinute(env, Number(session.id), queue, observedAt);
       queueSaved = queueResult.saved;
-      trackMetadataWritten = queueResult.metadata;
       profileSaved = await saveProfile(env, Number(session.id), station, handle, observedAt);
 
       if (!opened && session.status === 'provisional') {
@@ -591,7 +529,6 @@ export function createSoloRawMaterializer({
       active,
       session_status: session.status,
       queue_saved: queueSaved,
-      track_metadata_written: trackMetadataWritten,
       ...prunedField,
       profile_saved: profileSaved,
     }));
@@ -604,7 +541,6 @@ export function createSoloRawMaterializer({
       active,
       session_status: session.status,
       queue_saved: queueSaved,
-      track_metadata_written: trackMetadataWritten,
       ...prunedField,
       profile_saved: profileSaved,
     };

@@ -6,6 +6,32 @@ export const SPOTIFY_DETAIL_ARTISTS = Object.freeze([SAKURAZAKA, NOGIZAKA, HINAT
 export const SPOTIFY_DEFAULT_ARTIST_KEY = SAKURAZAKA.key;
 export const SPOTIFY_TREND_START_DATE = '2026-09-28';
 
+export function spotifyLatestDetailSql() {
+  return `SELECT
+    target.artist_key,
+    d.snapshot_date,
+    ref.track_id,
+    d.track_id AS spotify_track_id,
+    track.name,
+    d.playcount,
+    d.delta,
+    d.collected_at,
+    COALESCE(d.is_carried_forward,0) AS is_carried_forward
+  FROM sh_spotify_track_targets AS target INDEXED BY idx_sh_spotify_track_targets_artist
+  INNER JOIN sh_spotify_playcount_daily AS d
+    ON d.track_id=target.track_id AND d.snapshot_date=?
+  INNER JOIN sh_spotify_tracks AS track ON track.track_id=d.track_id
+  LEFT JOIN music_service_track_refs AS ref
+    ON ref.service='spotify' AND ref.source_track_id=d.track_id
+  WHERE target.artist_key=?
+  ORDER BY
+    CASE WHEN d.delta IS NULL THEN 1 ELSE 0 END,
+    d.delta DESC,
+    d.playcount DESC,
+    track.name COLLATE NOCASE ASC,
+    d.track_id ASC`;
+}
+
 export function spotifyTrendSql() {
   return `WITH latest_ranking_date AS (
     SELECT MAX(ranking_date) AS ranking_date FROM sh_spotify_top20_history

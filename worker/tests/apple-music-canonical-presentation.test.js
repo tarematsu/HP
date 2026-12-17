@@ -24,7 +24,17 @@ class FakeD1 {
       },
       async all() {
         database.reads += 1;
-        if (!sql.includes('FROM sh_track_canonical_metadata')) {
+        if (sql.includes('FROM sh_tracks WHERE stationhead_track_id IN')) return { results: [] };
+        if (sql.includes('FROM sh_tracks WHERE isrc IN')) {
+          const values = new Set(this.args.map(String));
+          return {
+            results: database.rows
+              .filter((row) => values.has(String(row.isrc)))
+              .map((row) => ({ track_id: row.track_id })),
+          };
+        }
+        if (sql.includes('FROM sh_track_dictionary AS d')) return { results: [] };
+        if (!(sql.includes('FROM sh_tracks AS t') && sql.includes('WHERE t.id IN'))) {
           throw new Error(`unexpected SQL: ${sql}`);
         }
         const ids = new Set(this.args.map((value) => Number(value)));

@@ -103,7 +103,7 @@ test('non-native main merges retain the active native release evidence', () => {
   assert.match(summary, /R2 update assets/);
 });
 
-test('deployment diagnostics refresh on every main merge and operational workflow completion', async () => {
+test('deployment diagnostics refresh on deploy and operational workflow completion', async () => {
   const workflow = await readFile(
     new URL('../.github/workflows/publish-github-deployment-health.yml', import.meta.url),
     'utf8',
@@ -113,9 +113,9 @@ test('deployment diagnostics refresh on every main merge and operational workflo
     'utf8',
   );
 
-  assert.match(workflow, /workflows: \["Deploy production", "Deploy HomePanel Cloud services", "Native Windows Build", "Unified Cloudflare Observability", "Rebuild pages read models", "Run runtime offline maintenance", "Repair track metadata", "Run local minute facts rebuild"\]/);
+  assert.match(workflow, /workflows: \["Deploy production", "Deploy HomePanel Cloud services", "Native Windows Build", "Unified Cloudflare Observability", "Rebuild pages read models", "Repair track metadata", "Run local minute facts rebuild"\]/);
   assert.doesNotMatch(workflow, /Refresh Cloudflare observability/);
-  assert.match(workflow, /push:\s*\n\s*branches: \[main\]/);
+  assert.doesNotMatch(workflow, /^\s*push:\s*$/m);
   assert.match(workflow, /workflow_run:/);
   assert.doesNotMatch(workflow, /^\s*schedule:\s*$/m);
   assert.match(publisher, /collectNativeReleaseStatus/);

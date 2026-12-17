@@ -250,5 +250,6 @@ test('full repair still canonicalizes complete rows after a metadata save', asyn
   const result = await repairPlaybackReadModels({ MINUTE_DB: db });
 
   assert.deepEqual(result, { repaired: 0, skipped: false });
-  assert.ok(calls.some((sql) => /sh_track_canonical_metadata/.test(sql)));
+  assert.ok(calls.some((sql) => /FROM sh_tracks AS t[\s\S]*WHERE t\.id IN/.test(sql)));
+  assert.ok(calls.every((sql) => !/sh_track_canonical_metadata/.test(sql)));
 });

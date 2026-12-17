@@ -202,7 +202,7 @@ function queueItemLookupStatements(db, stationId, startTime, positions) {
   });
 }
 
-function latestLikeLookupStatements(db, stationId, analysis) {
+export function latestLikeLookupStatements(db, stationId, analysis) {
   const statements = [];
   for (const group of chunks(analysis.trackKeys, QUERY_CHUNK)) {
     if (!group.length) continue;

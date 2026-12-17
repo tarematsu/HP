@@ -365,3 +365,32 @@ test('probe queue fetches the tail range when moov is not in the first chunk', a
   assert.equal(item.height, 360);
   assert.equal(item.sizeBytes, total);
 });
+
+test('probe enqueue backs off after an empty scan with an empty queue', async () => {
+  let scans = 0;
+  const db = {
+    prepare(sql) {
+      if (sql.startsWith('SELECT COUNT(*)')) {
+        return { async first() { return { count: 0 }; } };
+      }
+      return {
+        bind() {
+          return {
+            async run() {
+              scans += 1;
+              return { meta: { changes: 0 } };
+            }
+          };
+        }
+      };
+    }
+  };
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:00:00.000Z'), 0);
+  assert.equal(scans, 1);
+  // Within the backoff window the candidate scan is skipped entirely.
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:30:00.000Z'), 0);
+  assert.equal(scans, 1);
+  // After the window a fresh scan runs again.
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:46:00.000Z'), 0);
+  assert.equal(scans, 2);
+});

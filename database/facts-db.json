@@ -2,7 +2,7 @@
   "binding": "MINUTE_DB",
   "database_name": "stationhead-minute",
   "database_id": "43c12c1e-886d-4496-9c37-61bc8a15bbd7",
-  "schema": "database/facts-migrations/074_drop_write_amplifying_indexes.sql",
+  "schema": "database/facts-migrations/075_drop_write_only_dashboard_queue_tables.sql",
   "migrations": [
     "database/facts-migrations/025_d1_budget_hotpath_index.sql",
     "database/facts-migrations/026_remove_apple_music_compatibility.sql",
@@ -50,6 +50,7 @@
     "database/facts-migrations/071_normalize_audition_artist_names_ja.sql",
     "database/facts-migrations/072_spotify_presentation_authority.sql",
     "database/facts-migrations/073_normalize_sakamichi_artist_display.sql",
-    "database/facts-migrations/074_drop_write_amplifying_indexes.sql"
+    "database/facts-migrations/074_drop_write_amplifying_indexes.sql",
+    "database/facts-migrations/075_drop_write_only_dashboard_queue_tables.sql"
   ]
 }

@@ -65,18 +65,29 @@ class FakeMinuteDb {
             results: database.rows.filter((row) => titles.has(String(row.title).trim().toLocaleLowerCase('ja-JP'))),
           };
         }
-        if (sql.includes('FROM sh_track_canonical_metadata WHERE track_id IN')) {
+        if (sql.includes('FROM sh_tracks AS t') && sql.includes('WHERE t.id IN')) {
           const ids = new Set(this.args.map(Number));
           return { results: database.rows.filter((row) => ids.has(Number(row.track_id))) };
         }
-        if (sql.includes('FROM sh_track_canonical_metadata WHERE track_id IS NOT NULL AND isrc IN')) {
+        if (sql.includes('FROM sh_tracks WHERE isrc IN')) {
           const values = new Set(this.args.map(String));
-          return { results: database.rows.filter((row) => values.has(String(row.isrc))) };
+          return {
+            results: database.rows
+              .filter((row) => values.has(String(row.isrc)))
+              .map((row) => ({ track_id: row.track_id })),
+          };
         }
-        if (sql.includes('FROM sh_track_canonical_metadata WHERE track_id IS NOT NULL AND spotify_id IN')) {
+        if (sql.includes('FROM sh_track_dictionary AS d')) return { results: [] };
+        if (sql.includes('FROM sh_tracks WHERE spotify_id IN')) {
           const values = new Set(this.args.map(String));
-          return { results: database.rows.filter((row) => values.has(String(row.spotify_id))) };
+          return {
+            results: database.rows
+              .filter((row) => values.has(String(row.spotify_id)))
+              .map((row) => ({ track_id: row.track_id, alias_value: row.spotify_id })),
+          };
         }
+        if (sql.includes('FROM sh_track_aliases')) return { results: [] };
+        if (sql.includes('FROM sh_track_dictionary')) return { results: [] };
         throw new Error(`unexpected SQL: ${sql}`);
       },
     };

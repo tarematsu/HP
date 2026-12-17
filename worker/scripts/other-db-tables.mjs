@@ -78,4 +78,5 @@ export const OTHER_RETIRED_OBJECTS = Object.freeze([
   'sh_sakurazaka46jp_chat',
   'sh_nogizaka46smej_chat',
   'sh_nogizaka46smej_track_metadata',
+  'amazon_music_group_rank_history',
 ]);

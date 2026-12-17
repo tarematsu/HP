@@ -1,4 +1,9 @@
-import { SPOTIFY_DETAIL_ARTISTS } from 'sh-shared/spotify-read-model.mjs';
+import {
+  SPOTIFY_DETAIL_ARTISTS,
+  spotifyLatestDetailSql,
+} from 'sh-shared/spotify-read-model.mjs';
+
+export { spotifyLatestDetailSql };
 
 const DEFAULT_ARTIST_KEYS = Object.freeze(SPOTIFY_DETAIL_ARTISTS.map((artist) => artist.key));
 const ALLOWED_ARTIST_KEYS = new Set(DEFAULT_ARTIST_KEYS);
@@ -29,31 +34,6 @@ export function spotifyLatestSnapshotDatesSql(artistCount = DEFAULT_ARTIST_KEYS.
     FROM requested`;
 }
 
-export function spotifyLatestDetailSql() {
-  return `SELECT
-    target.artist_key,
-    d.snapshot_date,
-    ref.track_id,
-    d.track_id AS spotify_track_id,
-    track.name,
-    d.playcount,
-    d.delta,
-    d.collected_at,
-    COALESCE(d.is_carried_forward,0) AS is_carried_forward
-  FROM sh_spotify_track_targets AS target INDEXED BY idx_sh_spotify_track_targets_artist
-  INNER JOIN sh_spotify_playcount_daily AS d
-    ON d.track_id=target.track_id AND d.snapshot_date=?
-  INNER JOIN sh_spotify_tracks AS track ON track.track_id=d.track_id
-  LEFT JOIN music_service_track_refs AS ref
-    ON ref.service='spotify' AND ref.source_track_id=d.track_id
-  WHERE target.artist_key=?
-  ORDER BY
-    CASE WHEN d.delta IS NULL THEN 1 ELSE 0 END,
-    d.delta DESC,
-    d.playcount DESC,
-    track.name COLLATE NOCASE ASC,
-    d.track_id ASC`;
-}
 
 async function all(db, sql, bindings = []) {
   const statement = db.prepare(sql);

@@ -11,6 +11,10 @@ import { runtimeEnvForDb } from './runtime-env.js';
 import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
 
 const SNAPSHOT_KEY = 'video/active-playback/v1.json';
+// Throttle marker: a tiny object whose customMetadata records the last
+// full scan. Content-unchanged refreshes do not rewrite the snapshot, so
+// its generatedAt goes stale and cannot throttle later scans by itself.
+const SNAPSHOT_REFRESH_MARKER_KEY = 'video/active-playback/v1.refresh.json';
 const SNAPSHOT_SCHEMA_VERSION = 5;
 const SNAPSHOT_READ_VERSIONS = new Set([4, 5]);
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
@@ -201,6 +205,16 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
     && Number(existing?.customMetadata?.rowCount) === snapshot.items.length
     && Number(existing?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION
     && existingDay === snapshotDay;
+  // Record the scan even when the snapshot body is unchanged so the
+  // refresh throttle measures from the last scan, not the last change.
+  await bucket.put(SNAPSHOT_REFRESH_MARKER_KEY, '{}', {
+    httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    customMetadata: {
+      generatedAt: snapshot.generatedAt,
+      rowCount: String(snapshot.items.length),
+      schemaVersion: String(SNAPSHOT_SCHEMA_VERSION)
+    }
+  }).catch(() => {});
   if (!unchanged) {
     await bucket.put(SNAPSHOT_KEY, encodeSnapshotBody(snapshot), {
       httpMetadata: {
@@ -231,26 +245,36 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
 export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOString()) {
   if (!env?.DB) return 0;
   const bucket = env?.DATA_BUCKET;
-  if (!bucket) {
-    // Without R2 there is no cross-isolate throttle marker; still coalesce
-    // bursts in-isolate so invalidate storms cannot full-scan repeatedly.
-    const requestedAt = Date.parse(generatedAt);
-    const last = LAST_REFRESH_BY_DB.get(env.DB);
-    if (last && Number.isFinite(requestedAt)
-        && requestedAt - last.at >= 0
-        && requestedAt - last.at < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
-      return last.rowCount;
-    }
+  const requestedAt = Date.parse(generatedAt);
+  // Coalesce bursts in-isolate first so repeat calls in one isolate do not
+  // even pay the R2 head checks.
+  const last = LAST_REFRESH_BY_DB.get(env.DB);
+  if (last && Number.isFinite(requestedAt)
+      && requestedAt - last.at >= 0
+      && requestedAt - last.at < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
+    return last.rowCount;
   }
   if (bucket) {
-    const existing = await bucket.head(SNAPSHOT_KEY).catch(() => null);
-    const existingAt = Date.parse(String(existing?.customMetadata?.generatedAt || ''));
-    const requestedAt = Date.parse(generatedAt);
+    const [existing, marker] = await Promise.all([
+      bucket.head(SNAPSHOT_KEY).catch(() => null),
+      bucket.head(SNAPSHOT_REFRESH_MARKER_KEY).catch(() => null)
+    ]);
+    // The marker tracks the last scan; the snapshot metadata tracks the
+    // last content change. Throttle from whichever is newer.
+    let existingAt = Number.NaN;
+    let existingRowCount = 0;
+    for (const object of [existing, marker]) {
+      if (Number(object?.customMetadata?.schemaVersion) !== SNAPSHOT_SCHEMA_VERSION) continue;
+      const at = Date.parse(String(object?.customMetadata?.generatedAt || ''));
+      if (Number.isFinite(at) && (!Number.isFinite(existingAt) || at > existingAt)) {
+        existingAt = at;
+        existingRowCount = Number(object.customMetadata.rowCount) || 0;
+      }
+    }
     if (Number.isFinite(existingAt) && Number.isFinite(requestedAt)
         && requestedAt - existingAt >= 0
-        && requestedAt - existingAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS
-        && Number(existing?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION) {
-      return Number(existing.customMetadata.rowCount) || 0;
+        && requestedAt - existingAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
+      return existingRowCount;
     }
   }
   const result = await activePlaybackRowsStatement(env.DB).all();

@@ -7,10 +7,10 @@ const workflow = readFileSync(
   'utf8',
 );
 
-test('observability refreshes after runtime maintenance completes', () => {
+test('observability refreshes after deploys, not after twice-hourly runtime maintenance', () => {
   assert.match(
     workflow,
-    /workflows: \["Deploy production", "Deploy HomePanel Cloud services", "Run runtime offline maintenance", "Repair Spotify historical delta outliers"\]/,
+    /workflows: \["Deploy production", "Deploy HomePanel Cloud services", "Repair Spotify historical delta outliers"\]/,
   );
   assert.match(
     workflow,

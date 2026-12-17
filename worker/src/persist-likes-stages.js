@@ -2,6 +2,7 @@ import { bool, num, rawJson } from '../../packages/sh-shared/api-utils.mjs';
 import { prepared, runPreparedD1Batches } from '../../packages/sh-shared/d1-batch.mjs';
 import {
   analyzeQueueLikes,
+  latestLikeLookupStatements,
   D1_BATCH_STATEMENT_LIMIT,
   D1_BATCH_VARIABLE_LIMIT,
   D1_SINGLE_STATEMENT_VARIABLE_LIMIT,
@@ -14,12 +15,11 @@ import {
 } from '../../packages/sh-shared/d1-lean-ingest.mjs';
 import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
 import { restoreQueueAnalysis } from './queue-analysis-transfer.js';
-import { JSON_QUEUE_SEND_OPTIONS, chunks } from './shared-utils.js';
+import { JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
 export const QUEUE_STAGE_LIKES_WRITE = 'likes-write';
 export const LIKES_WRITE_TRACK_LIMIT = 24;
 
-const QUERY_CHUNK = 80;
 const EMPTY_TRACKS = Object.freeze([]);
 
 function uniqueNumbers(values) {
@@ -53,39 +53,6 @@ function analyzeQueueIdentity(tracks) {
   };
 }
 
-function latestLikeLookupStatements(db, stationId, analysis) {
-  const statements = [];
-  for (const group of chunks(analysis.trackKeys, QUERY_CHUNK)) {
-    if (!group.length) continue;
-    const placeholders = group.map(() => '?').join(',');
-    statements.push(prepared(db.prepare(`SELECT track_key,observed_at,like_count,
-      queue_track_id,stationhead_track_id,spotify_id,isrc
-      FROM sh_track_like_current
-      WHERE station_id IS ? AND track_key IN (${placeholders})`)
-      .bind(stationId, ...group), 1 + group.length));
-  }
-  for (const group of chunks(analysis.isrcs, QUERY_CHUNK)) {
-    if (!group.length) continue;
-    const placeholders = group.map(() => '?').join(',');
-    statements.push(prepared(db.prepare(`SELECT track_key,observed_at,like_count,
-      queue_track_id,stationhead_track_id,spotify_id,isrc
-      FROM sh_track_like_current
-      WHERE station_id IS ? AND UPPER(TRIM(isrc)) IN (${placeholders})`)
-      .bind(stationId, ...group), 1 + group.length));
-  }
-  for (const group of chunks(analysis.spotifyIds, QUERY_CHUNK)) {
-    if (!group.length) continue;
-    const placeholders = group.map(() => '?').join(',');
-    statements.push(prepared(db.prepare(`SELECT track_key,observed_at,like_count,
-      queue_track_id,stationhead_track_id,spotify_id,isrc
-      FROM sh_track_like_current
-      WHERE station_id IS ?
-        AND (isrc IS NULL OR TRIM(isrc)='')
-        AND spotify_id IN (${placeholders})`)
-      .bind(stationId, ...group), 1 + group.length));
-  }
-  return statements;
-}
 
 async function loadLikesComparisonState(db, stationId, startTime, analysis, includeLatest) {
   const statements = [prepared(db.prepare(`SELECT position

@@ -154,7 +154,7 @@ test('unified workflow publishes one retrievable account-wide status', async () 
   const deployWorkflow = await readFile(new URL('.github/workflows/deploy-split-pipeline.yml', root), 'utf8');
   const publisher = await readFile(new URL('.github/scripts/publish-cloudflare-observability-status.mjs', root), 'utf8');
 
-  assert.match(workflow, /workflows: \["Deploy production", "Deploy HomePanel Cloud services", "Run runtime offline maintenance", "Repair Spotify historical delta outliers"\]/);
+  assert.match(workflow, /workflows: \["Deploy production", "Deploy HomePanel Cloud services", "Repair Spotify historical delta outliers"\]/);
   assert.match(workflow, /CLOUDFLARE_WORKERS: sh-sakurazaka46jp,sh-nogizaka46smej,sh-buddies-recovery,sh-buddies-collector,sh-ohisama-collector,sh-spotify-playcount-collector,sh-amazon-music-collector,sh-regional-music-collector,sh-scheduled-collection-jobs,sh-cron-dispatcher,sh-runtime-orchestrator,homepanel-cloud/);
   assert.doesNotMatch(workflow, /homepanel-cloud,homepanel-video/);
   assert.match(workflow, /D1_CONFIG_GLOBS: worker\/wrangler\*\.jsonc,site\/wrangler\.jsonc,hp\/cloud\/wrangler\.jsonc/);

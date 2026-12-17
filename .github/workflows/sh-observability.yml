@@ -4,7 +4,10 @@ name: Unified Cloudflare Observability
 on:
   workflow_run:
     # Core deployment triggers remain explicit: workflows: ["Deploy production", "Deploy HomePanel Cloud services"]
-    workflows: ["Deploy production", "Deploy HomePanel Cloud services", "Run runtime offline maintenance", "Repair Spotify historical delta outliers"]
+    # Runtime offline maintenance completes twice an hour; refreshing the
+    # full observability issue after each run amplifies Actions usage.
+    # The daily schedule and deploy completions keep the issue current.
+    workflows: ["Deploy production", "Deploy HomePanel Cloud services", "Repair Spotify historical delta outliers"]
     types: [completed]
   push:
     branches: [main]

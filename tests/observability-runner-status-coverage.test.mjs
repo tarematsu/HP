@@ -52,7 +52,6 @@ test('deployment publisher refreshes after operational workflows without periodi
   for (const name of [
     'Unified Cloudflare Observability',
     'Rebuild pages read models',
-    'Run runtime offline maintenance',
     'Repair track metadata',
     'Run local minute facts rebuild',
   ]) assert.match(workflow, new RegExp(name));

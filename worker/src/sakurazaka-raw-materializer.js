@@ -8,5 +8,4 @@ export const materializeSakurazakaRawMinute = createSoloRawMaterializer({
   mainTable: 'sh_sakurazaka46jp_main',
   logEvent: 'sakurazaka_raw_materialized',
   sessionOpenError: 'raw-derived session open returned no session ID',
-  trackMetadataTable: 'sh_sakurazaka46jp_track_metadata',
 });

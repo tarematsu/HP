@@ -327,7 +327,7 @@ for (const config of MATERIALIZERS) {
     const expectedActive = {
       skipped: false, observed_minute: MINUTE, session_id: 77, station_id: 111,
       active: true, session_status: 'provisional', queue_saved: true,
-      track_metadata_written: config.pruned == null ? 1 : 0, ...prunedField,
+      ...prunedField,
       profile_saved: true,
     };
     assert.deepEqual(active.result, expectedActive);
@@ -349,11 +349,11 @@ for (const config of MATERIALIZERS) {
       ['run', 'INSERT INTO sh_host_station_snapshots ('],
       ['first', 'SELECT collector_id,collector_kind,source_priority,'],
       ['run', 'INSERT INTO sh_ingest_claims ('],
+      ['first', 'SELECT queue_start_time'],
       ['run', 'INSERT INTO sh_host_queue_snapshots ('],
       ['batch', 'INSERT INTO sh_host_queue_items ('],
       ['first', 'SELECT COUNT(DISTINCT COALESCE('],
-      ['run', 'UPDATE sh_host_broadcast_sessions SET track_count=? WHERE id=?'],
-      ...(config.pruned == null ? [['batch', 'INSERT INTO sh_sakurazaka46jp_track_metadata (']] : []),
+      ['run', 'UPDATE sh_host_broadcast_sessions SET track_count=?'],
       ['first', 'SELECT collector_id,collector_kind,source_priority,'],
       ['run', 'INSERT INTO sh_ingest_claims ('],
       ['run', 'UPDATE sh_host_broadcast_sessions SET'],
@@ -368,13 +368,11 @@ for (const config of MATERIALIZERS) {
     ]);
     if (config.pruned == null) {
       assert.deepEqual(minuteDb.calls, []); // Sakurazaka never canonicalizes
-      const metadata = activeCalls.find(([op, sql]) => op === 'batch' && sql[0][0].includes('track_metadata'));
-      assert.equal(metadata[1].length, 1);
-      assert.deepEqual(metadata[1][0][1].slice(0, 6), [77, NOW, 111, 444, 1_767_225_000, 0]);
     } else {
       assert.ok(minuteDb.calls.length > 0); // Nogizaka canonicalizes via MINUTE_DB
-      assert.ok(!activeCalls.some(([, sql]) => JSON.stringify(sql).includes('track_metadata')));
     }
+    // The write-only track metadata table has no writer for either station.
+    assert.ok(!activeCalls.some(([, sql]) => JSON.stringify(sql).includes('track_metadata')));
 
     // inactive with open session -> snapshot + confirmed close
     const inactiveDb = materializerDb({
@@ -385,7 +383,7 @@ for (const config of MATERIALIZERS) {
     assert.deepEqual(inactive.result, {
       skipped: false, observed_minute: MINUTE, session_id: 77, station_id: 111,
       active: false, session_status: 'ended', queue_saved: false,
-      track_metadata_written: 0, ...prunedField, profile_saved: false,
+      ...prunedField, profile_saved: false,
     });
     const inactiveCalls = summarize(inactiveDb.calls);
     assert.deepEqual(inactiveCalls[0], ['first', mainSql, [MINUTE]]);
@@ -406,12 +404,11 @@ for (const config of MATERIALIZERS) {
     ]);
 
     // duplicate queue claim: Nogizaka reports queue_saved=false
-    // (accepted!==false), Sakurazaka still reports true; track metadata
-    // is gated on the accepted claim, so duplicates write nothing.
+    // (accepted!==false), Sakurazaka still reports true; duplicates
+    // write nothing.
     const dupDb = materializerDb({ main: mainRow(true), session: null, rejectQueueClaim: true });
     const dup = await captureLog(() => config.materialize({ OTHER_DB: dupDb }, NOW));
     assert.equal(dup.result.queue_saved, config.pruned != null ? false : true);
-    assert.equal(dup.result.track_metadata_written, 0);
     assert.ok(!summarize(dupDb.calls).some(([, sql]) => typeof sql === 'string'
       && sql.includes('sh_host_queue_snapshots')));
   });

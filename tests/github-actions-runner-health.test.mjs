@@ -213,7 +213,6 @@ test('lightweight workflow refreshes after operational workflows and synchronize
   const workflow = read('.github/workflows/publish-github-actions-runner-health.yml');
   for (const name of [
     'Unified Cloudflare Observability',
-    'Run runtime offline maintenance',
     'Repair track metadata',
     'Run local minute facts rebuild',
     'Publish GitHub deployment health',

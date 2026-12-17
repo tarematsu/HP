@@ -22,3 +22,62 @@ test('feed snapshot refresh coalesces bursts to avoid repeated full scans', asyn
   assert.equal(await refreshFeedSnapshot(env, '2026-12-17T16:03:00.000Z'), 123);
   assert.equal(dbQueries, 0);
 });
+
+test('unchanged refresh updates the throttle marker so stale snapshot metadata cannot retrigger scans', async () => {
+  const objects = new Map();
+  const puts = [];
+  const bucket = {
+    async head(key) {
+      const object = objects.get(key);
+      return object ? { customMetadata: object.customMetadata } : null;
+    },
+    async put(key, body, options) {
+      puts.push(key);
+      objects.set(key, { body, customMetadata: options?.customMetadata || {} });
+    }
+  };
+  let scans = 0;
+  const makeDb = () => ({
+    prepare() {
+      return {
+        async all() {
+          scans += 1;
+          return {
+            results: [{
+              id: 1,
+              mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
+              firstSeenAt: '2026-12-16T00:00:00.000Z',
+              classification: null
+            }]
+          };
+        }
+      };
+    }
+  });
+  // Fresh DB object per call so only the R2 marker can throttle.
+  const refresh = (at) => refreshFeedSnapshot({ DB: makeDb(), DATA_BUCKET: bucket }, at);
+
+  assert.equal(await refresh('2026-12-17T16:00:00.000Z'), 1);
+  assert.equal(scans, 1);
+  const snapshotPuts = () => puts.filter((key) => key.endsWith('v1.json')).length;
+  assert.equal(snapshotPuts(), 1);
+
+  // Six minutes later the throttle expires and a scan runs, but content is
+  // unchanged: the snapshot body is not rewritten, only the marker moves.
+  assert.equal(await refresh('2026-12-17T16:06:00.000Z'), 1);
+  assert.equal(scans, 2);
+  assert.equal(snapshotPuts(), 1);
+  assert.equal(
+    objects.get('video/active-playback/v1.json').customMetadata.generatedAt,
+    '2026-12-17T16:00:00.000Z'
+  );
+  assert.equal(
+    objects.get('video/active-playback/v1.refresh.json').customMetadata.generatedAt,
+    '2026-12-17T16:06:00.000Z'
+  );
+
+  // Two minutes after that scan the marker throttles, even though the
+  // snapshot generatedAt is eight minutes old.
+  assert.equal(await refresh('2026-12-17T16:08:00.000Z'), 1);
+  assert.equal(scans, 2);
+});

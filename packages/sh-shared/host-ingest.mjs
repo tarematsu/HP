@@ -230,9 +230,33 @@ export async function saveStationSnapshot(db, observedAt, data) {
   await sessionAggregateStatement(db, data, observedAt, sessionId, peak, listenerSum, sampleCount).run();
 }
 
+async function recountSessionTracks(db, sessionId) {
+  const count = await db.prepare(`SELECT COUNT(DISTINCT COALESCE(
+      CAST(stationhead_track_id AS TEXT),spotify_id,CAST(queue_track_id AS TEXT))) AS count
+    FROM sh_host_queue_items WHERE session_id=?`).bind(sessionId).first();
+  const trackCount = num(count?.count) ?? 0;
+  await db.prepare(`UPDATE sh_host_broadcast_sessions SET track_count=?
+    WHERE id=? AND track_count IS NOT ?`)
+    .bind(trackCount, sessionId, trackCount)
+    .run();
+}
+
 async function saveQueue(db, observedAt, data) {
   const sessionId = num(data.session_id);
   const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+  // The distinct-track recount scans every queue item in the session, but
+  // most accepted saves only move bite counts within the same queue. Only
+  // recount when a new queue starts (or on close, for the final value);
+  // intra-queue additions refresh the display count at the next queue.
+  let previous = null;
+  try {
+    previous = await db.prepare(`SELECT queue_start_time
+      FROM sh_host_queue_snapshots WHERE session_id=?
+      ORDER BY observed_at DESC LIMIT 1`).bind(sessionId).first();
+  } catch { previous = null; }
+  const queueStartTime = num(data.start_time);
+  const recount = !previous
+    || num(previous.queue_start_time) !== queueStartTime;
   await db.prepare(`INSERT INTO sh_host_queue_snapshots (
       session_id,observed_at,station_id,queue_id,queue_start_time,is_paused,
       queue_hash,current_track_id,current_spotify_id,raw_json
@@ -288,15 +312,11 @@ async function saveQueue(db, observedAt, data) {
       )));
   }
 
-  const count = await db.prepare(`SELECT COUNT(DISTINCT COALESCE(
-      CAST(stationhead_track_id AS TEXT),spotify_id,CAST(queue_track_id AS TEXT))) AS count
-    FROM sh_host_queue_items WHERE session_id=?`).bind(sessionId).first();
-  await db.prepare(`UPDATE sh_host_broadcast_sessions SET track_count=? WHERE id=?`)
-    .bind(num(count?.count) ?? 0, sessionId)
-    .run();
+  if (recount) await recountSessionTracks(db, sessionId);
 }
 
 async function closeSession(db, observedAt, data) {
+  await recountSessionTracks(db, num(data.session_id)).catch(() => {});
   await db.prepare(`UPDATE sh_host_broadcast_sessions SET
       ended_at=?,status=?,end_reason=?,total_listens_end=COALESCE(?,total_listens_end),
       followers_end=COALESCE(?,followers_end),total_streams_end=COALESCE(?,total_streams_end),
