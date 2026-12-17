@@ -31,6 +31,7 @@ EXEMPT_MARKERS = tuple(
 PAGE_SIZE = 2000
 MAX_PAGES = 10
 OK_OUTCOMES = {"", "ok", "canceled", "cancelled", "success"}
+ERROR_OUTCOMES = {"error", "failed", "failure", "exception", "exceededcpu", "timeout", "timedout"}
 
 
 def request_json(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -182,14 +183,15 @@ def request_id(event: dict[str, Any]) -> str:
 def error_priority(event: dict[str, Any]) -> int:
     metadata, workers = fields(event)
     source = event.get("source") if isinstance(event.get("source"), dict) else {}
-    outcome = str(workers.get("outcome") or "").lower()
-    level = str(metadata.get("level") or source.get("level") or "").lower()
+    outcome = "".join(character for character in str(workers.get("outcome") or "").lower() if character.isalnum())
+    level = str(metadata.get("level") or source.get("level") or "").strip().lower()
     status = finite(metadata.get("statusCode") or workers.get("statusCode"))
+    error_flag = is_error_flag(metadata.get("error")) or is_error_flag(source.get("error"))
     return (
-        (8 if outcome not in OK_OUTCOMES else 0)
+        (8 if outcome in ERROR_OUTCOMES else 0)
         + (4 if finite(workers.get("cpuTimeMs")) is not None else 0)
         + (2 if status is not None and status >= 500 else 0)
-        + (1 if bool(metadata.get("error")) or level in {"error", "fatal"} else 0)
+        + (1 if error_flag or level in {"error", "fatal"} else 0)
     )
 
 
@@ -314,12 +316,29 @@ def exempt(event: dict[str, Any]) -> bool:
     return any(marker in compact for marker in EXEMPT_MARKERS)
 
 
+def is_error_flag(value: Any) -> bool:
+    if value is True:
+        return True
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() not in {"", "0", "false", "no", "null", "none"}
+    return isinstance(value, (dict, list)) and bool(value)
+
+
 def error_event(event: dict[str, Any]) -> bool:
     metadata, workers = fields(event)
     source = event.get("source") if isinstance(event.get("source"), dict) else {}
-    level = str(metadata.get("level") or source.get("level") or "").lower()
-    outcome = str(workers.get("outcome") or "").lower()
-    return bool(metadata.get("error")) or level in {"error", "fatal"} or outcome not in OK_OUTCOMES
+    level = str(metadata.get("level") or source.get("level") or "").strip().lower()
+    outcome = "".join(character for character in str(workers.get("outcome") or "").lower() if character.isalnum())
+    status = finite(metadata.get("statusCode") or workers.get("statusCode"))
+    return (
+        is_error_flag(metadata.get("error"))
+        or is_error_flag(source.get("error"))
+        or level in {"error", "fatal"}
+        or outcome in ERROR_OUTCOMES
+        or (status is not None and status >= 500)
+    )
 
 
 def current_events(
