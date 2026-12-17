@@ -12,6 +12,7 @@
       "@cloudflare/vitest-pool-workers/types"
     ],
     "strict": true,
+    "resolveJsonModule": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,

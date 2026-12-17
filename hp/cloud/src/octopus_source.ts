@@ -9,6 +9,7 @@ import {
   type OctopusReading,
 } from "./octopus_history";
 import { JST_MS, jstDayKey as jstDayKeyMs, type Env, type SourceResult } from "./sources";
+import { resolveOctopusTariff } from "./octopus_tariff";
 
 const OCTOPUS_TOKEN_TTL_MS = 55 * 60_000;
 const DAY_MS = 86_400_000;
@@ -385,6 +386,10 @@ export async function fetchOctopus(env: Env): Promise<SourceResult> {
         expectedDays,
         coveredSlots: previousDays * SLOTS_PER_DAY,
         expectedSlots: expectedDays * SLOTS_PER_DAY,
+      },
+      tariff: {
+        lastMonth: resolveOctopusTariff(currentStartMs),
+        forecast: resolveOctopusTariff(nextStart.getTime()),
       },
       thisMonth: {
         usageToDate: Number(currentUsage.toFixed(3)),

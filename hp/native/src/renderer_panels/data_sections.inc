@@ -61,19 +61,20 @@ void Renderer::DrawEnergySectionUncached(HDC dc, const RECT& card) {
   const auto usageText = [](double value) {
     return std::isfinite(value) ? Fixed(value, 1) + L" kWh" : L"-- kWh";
   };
-  const auto costText = [](double value, double fuelAdjustment) {
+  const auto costText = [](double value,
+                           const electricity_cost::Tariff& tariff) {
     if (!std::isfinite(value) || value <= 0) return std::wstring{};
-    const double yen = electricity_cost::EstimateYen(value, fuelAdjustment);
+    const double yen = electricity_cost::EstimateYen(value, tariff);
     return L"約¥" + std::to_wstring(static_cast<int>(std::round(yen)));
   };
 
   const std::array<std::tuple<std::wstring, std::wstring, std::wstring>, 2> summary{{
       {L"先月", usageText(nativeDashboard_.lastMonthUsage),
        costText(nativeDashboard_.lastMonthUsage,
-                electricity_cost::kLastMonthFuelAdjustmentYenPerKwh)},
+                nativeDashboard_.lastMonthTariff)},
       {L"今月見込み", usageText(nativeDashboard_.projectedUsage),
        costText(nativeDashboard_.projectedUsage,
-                electricity_cost::kForecastFuelAdjustmentYenPerKwh)},
+                nativeDashboard_.forecastTariff)},
   }};
 
   const int summaryHeight = SpanY(body, 300);

@@ -27,6 +27,23 @@ double NumberOrNaN(const JsonObject& object, const wchar_t* name) {
   return json::Number(object, name, std::numeric_limits<double>::quiet_NaN());
 }
 
+electricity_cost::Tariff ParseTariff(const JsonObject& object) {
+  electricity_cost::Tariff tariff;
+  tariff.basicYenPerDay30A = NumberOrNaN(object, L"basicYenPerDay30A");
+  tariff.tier1LimitKwh = NumberOrNaN(object, L"tier1LimitKwh");
+  tariff.tier2LimitKwh = NumberOrNaN(object, L"tier2LimitKwh");
+  tariff.tier1YenPerKwh = NumberOrNaN(object, L"tier1YenPerKwh");
+  tariff.tier2YenPerKwh = NumberOrNaN(object, L"tier2YenPerKwh");
+  tariff.tier3YenPerKwh = NumberOrNaN(object, L"tier3YenPerKwh");
+  tariff.fuelAdjustmentYenPerKwh =
+      NumberOrNaN(object, L"fuelAdjustmentYenPerKwh");
+  tariff.renewableLevyYenPerKwh =
+      NumberOrNaN(object, L"renewableLevyYenPerKwh");
+  tariff.governmentSubsidyYenPerKwh =
+      NumberOrNaN(object, L"governmentSubsidyYenPerKwh");
+  return tariff;
+}
+
 double CompleteTotal(const JsonObject& object, const wchar_t* complete,
                      const wchar_t* total) {
   return json::Boolean(object, complete) ? NumberOrNaN(object, total)
@@ -69,6 +86,29 @@ bool ParseDashboardSnapshot(const std::string& text, DashboardSnapshot& output,
       next.lastMonthUsage = NumberOrNaN(json::Object(octopus, L"lastMonth"), L"usage");
       next.projectedUsage =
           NumberOrNaN(json::Object(octopus, L"thisMonth"), L"projectedUsage");
+      const JsonObject tariff = json::Object(octopus, L"tariff");
+      next.lastMonthTariff = ParseTariff(json::Object(tariff, L"lastMonth"));
+      next.forecastTariff = ParseTariff(json::Object(tariff, L"forecast"));
+      // Older cloud payloads carry no tariff; keep period-correct
+      // compiled fallbacks for fuel adjustment and subsidy.
+      const auto lastFallback = electricity_cost::FallbackLastMonthTariff();
+      if (!std::isfinite(next.lastMonthTariff.fuelAdjustmentYenPerKwh)) {
+        next.lastMonthTariff.fuelAdjustmentYenPerKwh =
+            lastFallback.fuelAdjustmentYenPerKwh;
+      }
+      if (!std::isfinite(next.lastMonthTariff.governmentSubsidyYenPerKwh)) {
+        next.lastMonthTariff.governmentSubsidyYenPerKwh =
+            lastFallback.governmentSubsidyYenPerKwh;
+      }
+      const auto forecastFallback = electricity_cost::FallbackForecastTariff();
+      if (!std::isfinite(next.forecastTariff.fuelAdjustmentYenPerKwh)) {
+        next.forecastTariff.fuelAdjustmentYenPerKwh =
+            forecastFallback.fuelAdjustmentYenPerKwh;
+      }
+      if (!std::isfinite(next.forecastTariff.governmentSubsidyYenPerKwh)) {
+        next.forecastTariff.governmentSubsidyYenPerKwh =
+            forecastFallback.governmentSubsidyYenPerKwh;
+      }
       const JsonObject comparison = json::Object(octopus, L"comparison");
       next.currentEnergyLabel = json::Text(comparison, L"currentLabel", L"今週");
       next.previousEnergyLabel = json::Text(comparison, L"previousLabel", L"先週");

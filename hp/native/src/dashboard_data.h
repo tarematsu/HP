@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "electricity_cost.h"
 #include <limits>
 
 namespace hp {
@@ -27,6 +28,10 @@ struct DashboardSnapshot {
 
   double lastMonthUsage = std::numeric_limits<double>::quiet_NaN();
   double projectedUsage = std::numeric_limits<double>::quiet_NaN();
+  // Cloud-served tariff (plan/fuel/levy/subsidy); NaN fields fall back to
+  // compiled constants in electricity_cost.h.
+  electricity_cost::Tariff lastMonthTariff;
+  electricity_cost::Tariff forecastTariff;
   std::wstring currentEnergyLabel = L"今週";
   std::wstring previousEnergyLabel = L"先週";
   std::vector<OctopusProfileData> octopusProfile;

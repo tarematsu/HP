@@ -1,0 +1,33 @@
+{
+  "comment": "Auto-updated weekly by .github/workflows/update-octopus-tariff.yml from official sources. Do not edit by hand except to seed last-good values.",
+  "fuelAdjustmentByMonth": {
+    "2026-11": 7.22,
+    "2026-12": 8.0,
+    "2027-01": 8.44
+  },
+  "governmentSubsidyByMeterMonth": {
+    "2027-01": 1.0,
+    "2027-02": 4.5,
+    "2027-03": 4.5
+  },
+  "plans": [
+    {
+      "basicYenPerDay30A": 36.9,
+      "effectiveFrom": "2026-10-01",
+      "name": "グリーンオクトパス 2026-10",
+      "tier1LimitKwh": 120,
+      "tier1YenPerKwh": 19.95,
+      "tier2LimitKwh": 300,
+      "tier2YenPerKwh": 25.15,
+      "tier3YenPerKwh": 28.54
+    }
+  ],
+  "renewableLevyByFiscalYear": {
+    "2026": 4.18
+  },
+  "sources": {
+    "governmentSubsidy": "https://www.tepco.co.jp/ep/private/fuelcost2/gekihenkanwa.html",
+    "renewableLevy": "https://www.yonden.co.jp/customer/price/renewable.html",
+    "terms": "https://octopusenergy.co.jp/terms"
+  }
+}

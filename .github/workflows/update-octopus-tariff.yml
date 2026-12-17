@@ -1,0 +1,52 @@
+name: Update Octopus electricity tariff data
+
+# Weekly refresh of plan rates, monthly fuel adjustment, yearly renewable
+# levy, and government subsidy from official sources into
+# hp/cloud/src/octopus_tariff.json. A failed parse leaves the last-good
+# JSON untouched and fails the run visibly.
+on:
+  schedule:
+    - cron: '23 1 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: update-octopus-tariff
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test tariff parsers
+        run: python3 scripts/test_update_octopus_tariff.py
+
+      - name: Install pypdf
+        run: pip install --quiet pypdf
+
+      - name: Refresh tariff data from official sources
+        run: python3 scripts/update-octopus-tariff.py
+
+      - name: Commit and redeploy cloud when changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- hp/cloud/src/octopus_tariff.json; then
+            echo "Tariff data unchanged."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add hp/cloud/src/octopus_tariff.json
+          git commit -m 'Update Octopus electricity tariff data from official sources'
+          git push origin main
+          # Pushes made with GITHUB_TOKEN do not trigger push workflows,
+          # so dispatch the cloud deploy explicitly.
+          gh workflow run cloud-deploy.yml --ref main
