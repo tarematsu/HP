@@ -31,7 +31,19 @@ EXEMPT_MARKERS = tuple(
 PAGE_SIZE = 2000
 MAX_PAGES = 10
 OK_OUTCOMES = {"", "ok", "canceled", "cancelled", "success"}
-ERROR_OUTCOMES = {"error", "failed", "failure", "exception", "exceededcpu", "timeout", "timedout"}
+ERROR_OUTCOMES = {
+    "error",
+    "failed",
+    "failure",
+    "exception",
+    "exceededcpu",
+    "exceededmemory",
+    "internalerror",
+    "scriptnotfound",
+    "responsestreamdisconnected",
+    "timeout",
+    "timedout",
+}
 
 
 def request_json(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -180,15 +192,34 @@ def request_id(event: dict[str, Any]) -> str:
     return f"{worker_name(event)}:{identifier}" if identifier else ""
 
 
+def normalized_outcomes(event: dict[str, Any]) -> set[str]:
+    _, workers = fields(event)
+    source = event.get("source") if isinstance(event.get("source"), dict) else {}
+    return {
+        "".join(character for character in str(value or "").lower() if character.isalnum())
+        for value in (workers.get("outcome"), source.get("outcome"), event.get("outcome"))
+    }
+
+
+def event_status(event: dict[str, Any]) -> float | None:
+    metadata, workers = fields(event)
+    worker_event = workers.get("event") if isinstance(workers.get("event"), dict) else {}
+    response = worker_event.get("response") if isinstance(worker_event.get("response"), dict) else {}
+    for value in (metadata.get("statusCode"), workers.get("statusCode"), response.get("status")):
+        status = finite(value)
+        if status is not None:
+            return status
+    return None
+
+
 def error_priority(event: dict[str, Any]) -> int:
     metadata, workers = fields(event)
     source = event.get("source") if isinstance(event.get("source"), dict) else {}
-    outcome = "".join(character for character in str(workers.get("outcome") or "").lower() if character.isalnum())
     level = str(metadata.get("level") or source.get("level") or "").strip().lower()
-    status = finite(metadata.get("statusCode") or workers.get("statusCode"))
+    status = event_status(event)
     error_flag = is_error_flag(metadata.get("error")) or is_error_flag(source.get("error"))
     return (
-        (8 if outcome in ERROR_OUTCOMES else 0)
+        (8 if normalized_outcomes(event).intersection(ERROR_OUTCOMES) else 0)
         + (4 if finite(workers.get("cpuTimeMs")) is not None else 0)
         + (2 if status is not None and status >= 500 else 0)
         + (1 if error_flag or level in {"error", "fatal"} else 0)
@@ -327,16 +358,17 @@ def is_error_flag(value: Any) -> bool:
 
 
 def error_event(event: dict[str, Any]) -> bool:
-    metadata, workers = fields(event)
+    metadata, _ = fields(event)
     source = event.get("source") if isinstance(event.get("source"), dict) else {}
     level = str(metadata.get("level") or source.get("level") or "").strip().lower()
-    outcome = "".join(character for character in str(workers.get("outcome") or "").lower() if character.isalnum())
-    status = finite(metadata.get("statusCode") or workers.get("statusCode"))
+    status = event_status(event)
     return (
         is_error_flag(metadata.get("error"))
         or is_error_flag(source.get("error"))
+        or bool(event.get("exception"))
+        or bool(source.get("exception"))
         or level in {"error", "fatal"}
-        or outcome in ERROR_OUTCOMES
+        or bool(normalized_outcomes(event).intersection(ERROR_OUTCOMES))
         or (status is not None and status >= 500)
     )
 
@@ -543,6 +575,9 @@ def self_test() -> int:
         assert detail(queue_ok)["budget_class"] == "queue"
         assert detail(queue_ok)["budget_ms"] == QUEUE_CPU_BUDGET_MS
         assert detail(durable_ok)["budget_ms"] == DURABLE_OBJECT_CPU_BUDGET_MS
+        assert error_event({"$workers": {"outcome": "exceededMemory"}})
+        assert error_event({"source": {"outcome": "error", "event": "twivideo_import"}})
+        assert error_event({"$workers": {"event": {"response": {"status": 503}}}})
         assert detail(cron_overage)["budget_ms"] == STATELESS_CPU_BUDGET_MS
         assert timestamp_ms(queue_terminal) > timestamp_ms(persisted_current) > timestamp_ms(old)
     finally:

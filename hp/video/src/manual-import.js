@@ -171,6 +171,7 @@ export async function runManualImport(request, env) {
     };
   }
 
+  let stage = 'persist-feed';
   try {
     const mergeItems = normalizeSourceFeedItems(body.urls, sourceMediaHost(env));
     const result = await persistMergedFeed(env, {
@@ -181,10 +182,15 @@ export async function runManualImport(request, env) {
       deferFeedMaintenance: true,
       details: { clicks: 0, elapsedMs: 0 }
     });
-    if (metadata.length) await persistVideoMetadata(env.DB, metadata);
+    if (metadata.length) {
+      stage = 'persist-metadata';
+      await persistVideoMetadata(env.DB, metadata);
+    }
     if (mergeItems.length && Number(result.changed || 0) > 0) {
+      stage = 'finalize-feed';
       result.combinedFeedCount = await finalizeCompactedFeed(env, undefined, { mergeItems });
     } else {
+      stage = 'read-feed-state';
       const feedState = await readFeedState(env.DB);
       result.combinedFeedCount = Number(feedState?.rowCount || 0);
     }
@@ -193,6 +199,27 @@ export async function runManualImport(request, env) {
     if (/No valid video URLs/i.test(String(error?.message || error))) {
       return { status: 422, data: { ok: false, error: 'No valid video URLs were supplied' } };
     }
-    throw error;
+    const diagnosticId = request.headers.get('X-HomePanel-Diagnostic-Id') || crypto.randomUUID();
+    const detail = diagnosticErrorText(error);
+    console.error('manual-import-sync-failed', {
+      outcome: 'error',
+      event: 'twivideo_import',
+      diagnosticId,
+      stage,
+      urlCount: body.urls.length,
+      sourceUrl,
+      error: detail
+    });
+    return {
+      status: 503,
+      data: {
+        ok: false,
+        error: 'Manual import could not be completed',
+        retryable: true,
+        diagnosticId,
+        stage,
+        detail
+      }
+    };
   }
 }

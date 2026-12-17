@@ -24,12 +24,21 @@ test('Live Tail errors from every monitored Worker are grouped in the canonical 
       'LIVE_TAIL_EVENT=' + JSON.stringify({ $workers: { outcome: 'exception' }, message: 'TwiVideo import failed', exception: { message: 'D1_ERROR' } }),
     ].join('\n') },
     { worker: 'stationhead-worker', text: 'LIVE_TAIL_EVENT=' + JSON.stringify({ $metadata: { level: 'error' }, message: 'Queue publish failed' }) },
+    { worker: 'homepanel-cloud', text: [
+      'LIVE_TAIL_EVENT=' + JSON.stringify({ $workers: { outcome: 'exceededMemory' }, message: 'memory limit' }),
+      'LIVE_TAIL_EVENT=' + JSON.stringify({ source: { outcome: 'error', event: 'twivideo_import', stage: 'persist-feed', detail: 'D1 unavailable' } }),
+      'LIVE_TAIL_EVENT=' + JSON.stringify({ $metadata: { statusCode: 503 }, message: 'retryable import failure' }),
+    ].join('\n') },
   ];
   const summary = extractWorkerLiveTailDiagnostics(workerLogs);
   assert.match(summary, /homepanel-cloud/);
   assert.match(summary, /TwiVideo import failed/);
   assert.match(summary, /stationhead-worker/);
   assert.match(summary, /Queue publish failed/);
+  assert.match(summary, /exceededMemory/);
+  assert.match(summary, /twivideo_import/);
+  assert.match(summary, /persist-feed/);
+  assert.match(summary, /retryable import failure/);
   assert.doesNotMatch(summary, /healthy request/);
   const body = buildIssueBody({
     generatedAt: '2026-12-17T00:00:00.000Z',
@@ -40,7 +49,8 @@ test('Live Tail errors from every monitored Worker are grouped in the canonical 
     outcomes: { daily: 'success', freeTier: 'success', contract: 'success', d1Insights: 'success', query: 'success', telemetry: 'success', r2Collection: 'success' },
     summaries: { workerLiveTail: summary },
   });
-  assert.match(body, /Worker Live Tail errors \(all monitored Workers\)/);
+  assert.match(body, /\[INFO\] Worker Live Tail errors \(all monitored Workers\)/);
+  assert.doesNotMatch(body, /\[FAIL\] Worker Live Tail errors/);
   assert.match(body, /Queue publish failed/);
 });
 

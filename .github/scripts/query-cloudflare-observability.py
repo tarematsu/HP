@@ -22,12 +22,14 @@ WORKERS = [item.strip() for item in os.environ.get("CLOUDFLARE_WORKERS", "").spl
 LOOKBACK_MINUTES = max(1, int(os.environ.get("LOOKBACK_MINUTES", "60")))
 ERROR_LEVELS = {"error", "fatal"}
 WARNING_LEVELS = {"warn", "warning"}
+ERROR_OUTCOMES = {"exception", "exceededcpu", "exceededmemory", "internalerror", "scriptnotfound"}
+DIAGNOSTIC_OUTCOME_FILTERS = ("exception", "exceededCpu", "exceededMemory")
 CPU_CLASS_ORDER = {"http": 0, "cron": 1, "queue": 2, "durableObject": 3}
 CPU_METRICS = {"count": "cpu_samples", "median": "cpu_p50_ms", "p99": "cpu_p99_ms"}
 CPU_BUDGET_MS = max(0.0, float(os.environ.get("CPU_BUDGET_MS", "10")))
 QUEUE_CPU_BUDGET_MS = max(0.0, float(os.environ.get("QUEUE_CPU_BUDGET_MS", "30000")))
 DURABLE_OBJECT_CPU_BUDGET_MS = max(0.0, float(os.environ.get("DURABLE_OBJECT_CPU_BUDGET_MS", "30000")))
-DIAGNOSTIC_FILTER_BATCH_SIZE = 7
+DIAGNOSTIC_FILTER_BATCH_SIZE = 6
 DIAGNOSTIC_EVENT_LIMIT = 100
 
 
@@ -331,6 +333,16 @@ def telemetry_diagnostic_payload(
             }
             for level in ("error", "fatal", "warn", "warning")
         ],
+        *[
+            {
+                "kind": "filter",
+                "key": "$workers.outcome",
+                "operation": "eq",
+                "type": "string",
+                "value": outcome,
+            }
+            for outcome in DIAGNOSTIC_OUTCOME_FILTERS
+        ],
     ]
     return {
         "queryId": f"github-actions-worker-diagnostics-batch-{batch_number}",
@@ -378,11 +390,43 @@ def telemetry_diagnostics(account_id: str, start: dt.datetime, end: dt.datetime)
     return selected
 
 
+def normalized_outcome(value: Any) -> str:
+    return "".join(character for character in str(value or "").lower() if character.isalnum())
+
+
+def event_status(event: dict[str, Any]) -> float | None:
+    metadata = event.get("$metadata") if isinstance(event.get("$metadata"), dict) else {}
+    workers = event.get("$workers") if isinstance(event.get("$workers"), dict) else {}
+    worker_event = workers.get("event") if isinstance(workers.get("event"), dict) else {}
+    response = worker_event.get("response") if isinstance(worker_event.get("response"), dict) else {}
+    for value in (metadata.get("statusCode"), workers.get("statusCode"), response.get("status")):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
 def event_severity(event: dict[str, Any]) -> str:
     metadata = event.get("$metadata") if isinstance(event.get("$metadata"), dict) else {}
+    workers = event.get("$workers") if isinstance(event.get("$workers"), dict) else {}
     source = event.get("source") if isinstance(event.get("source"), dict) else {}
     level = str(metadata.get("level") or source.get("level") or "").strip().lower()
-    if bool(metadata.get("error")) or level in ERROR_LEVELS:
+    outcomes = {
+        normalized_outcome(workers.get("outcome")),
+        normalized_outcome(source.get("outcome")),
+        normalized_outcome(event.get("outcome")),
+    }
+    status = event_status(event)
+    if (
+        bool(metadata.get("error"))
+        or bool(source.get("error"))
+        or bool(event.get("exception"))
+        or bool(source.get("exception"))
+        or level in ERROR_LEVELS
+        or outcomes.intersection(ERROR_OUTCOMES | {"error", "failed", "failure"})
+        or (status is not None and status >= 500)
+    ):
         return "error"
     if level in WARNING_LEVELS:
         return "warning"
@@ -428,8 +472,21 @@ def event_row(event: dict[str, Any]) -> tuple[str, str, str, str]:
     service = metadata.get("service") or workers.get("scriptName") or "unknown"
     timestamp = event.get("timestamp") or metadata.get("timestamp") or "-"
     message = metadata.get("error") or metadata.get("message") or source.get("message") or source or "diagnostic event"
+    details = []
+    outcome = workers.get("outcome") or source.get("outcome") or event.get("outcome")
+    if outcome:
+        details.append(f"outcome={outcome}")
+    status = event_status(event)
+    if status is not None:
+        details.append(f"status={int(status)}")
+    for key in ("event", "stage", "diagnosticId", "detail"):
+        value = source.get(key) or event.get(key)
+        if value:
+            details.append(f"{key}={value}")
+    if details:
+        message = f"{message} ({'; '.join(details)})"
     url = metadata.get("url") or request.get("url") or worker_event.get("url")
-    return clean_text(timestamp, 40), clean_text(service, 80), clean_text(message), clean_url(url)
+    return clean_text(timestamp, 40), clean_text(service, 80), clean_text(message, 320), clean_url(url)
 
 
 def number(value: Any) -> str:
@@ -464,6 +521,15 @@ def self_test() -> int:
     assert event_severity(event("warn")) == "warning"
     assert event_severity(event("warning")) == "warning"
     assert event_severity(event("info")) == "info"
+    assert event_severity({"$workers": {"outcome": "exception"}}) == "error"
+    assert event_severity({"$workers": {"outcome": "exceededCpu"}}) == "error"
+    assert event_severity({"$workers": {"outcome": "exceededMemory"}}) == "error"
+    assert event_severity({"$metadata": {"statusCode": 503}}) == "error"
+    assert event_severity({"source": {"outcome": "error", "event": "twivideo_import"}}) == "error"
+    assert "stage=persist-feed" in event_row({
+        "$metadata": {"service": "homepanel-cloud", "level": "error", "message": "manual-import-sync-failed"},
+        "source": {"outcome": "error", "event": "twivideo_import", "stage": "persist-feed", "detail": "D1 unavailable"},
+    })[2]
     assert sanitize_text("Bearer abcdefghijklmnop") == "Bearer [redacted]"
     assert "supersecret" not in sanitize_text("token=supersecret")
 
@@ -535,7 +601,7 @@ def self_test() -> int:
         assert worker_script_filters()[0]["key"] == "$workers.scriptName"
         WORKERS[:] = [f"worker-{index}" for index in range(12)]
         batches = worker_filter_batches(WORKERS)
-        assert [len(batch) for batch in batches] == [7, 5]
+        assert [len(batch) for batch in batches] == [6, 6]
         for batch_number, batch in enumerate(batches, start=1):
             payload = telemetry_diagnostic_payload(
                 dt.datetime(2026, 11, 3, tzinfo=dt.timezone.utc),
@@ -547,7 +613,12 @@ def self_test() -> int:
             filter_nodes = len(filters) + sum(len(group["filters"]) for group in filters)
             assert filter_nodes <= 16
             assert len(filters[0]["filters"]) == len(batch)
-            assert len(filters[1]["filters"]) == 5
+            assert len(filters[1]["filters"]) == 8
+            assert {
+                item.get("value")
+                for item in filters[1]["filters"]
+                if item.get("key") == "$workers.outcome"
+            } == {"exception", "exceededCpu", "exceededMemory"}
             assert payload["queryId"].endswith(str(batch_number))
         WORKERS[:] = ["a"]
         assert cpu_class_label("scheduled", "stateless") == "cron"

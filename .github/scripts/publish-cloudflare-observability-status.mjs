@@ -110,9 +110,21 @@ export function extractWorkerLiveTailDiagnostics(workerLogs) {
       const workers = event?.$workers && typeof event.$workers === 'object' ? event.$workers : {};
       const metadata = event?.$metadata && typeof event.$metadata === 'object' ? event.$metadata : {};
       const source = event?.source && typeof event.source === 'object' ? event.source : {};
-      const outcome = String(workers.outcome || source.outcome || '').toLowerCase();
+      const normalizeOutcome = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const outcomes = [workers.outcome, source.outcome, event?.outcome].map(normalizeOutcome);
       const level = String(metadata.level || source.level || '').toLowerCase();
-      if (['error', 'failed', 'failure', 'exception'].includes(outcome) || ['error', 'fatal'].includes(level) || metadata.error || source.error) matches.push(JSON.stringify(event));
+      const response = workers.event?.response && typeof workers.event.response === 'object' ? workers.event.response : {};
+      const status = Number(metadata.statusCode ?? workers.statusCode ?? response.status);
+      const errorOutcomes = ['error', 'failed', 'failure', 'exception', 'exceededcpu', 'exceededmemory', 'internalerror', 'scriptnotfound', 'responsestreamdisconnected'];
+      if (
+        outcomes.some((outcome) => errorOutcomes.includes(outcome))
+        || ['error', 'fatal'].includes(level)
+        || metadata.error
+        || source.error
+        || event?.exception
+        || source.exception
+        || (Number.isFinite(status) && status >= 500)
+      ) matches.push(JSON.stringify(event));
     }
     if (matches.length) grouped.set(worker, [...(grouped.get(worker) || []), ...matches]);
   }
