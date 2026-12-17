@@ -81,3 +81,41 @@ test('unchanged refresh updates the throttle marker so stale snapshot metadata c
   assert.equal(await refresh('2026-12-17T16:08:00.000Z'), 1);
   assert.equal(scans, 2);
 });
+
+test('scan claim throttles a concurrent isolate before the scan finishes', async () => {
+  const objects = new Map();
+  const bucket = {
+    async head(key) {
+      const object = objects.get(key);
+      return object ? { customMetadata: object.customMetadata } : null;
+    },
+    async put(key, body, options) {
+      objects.set(key, { body, customMetadata: options?.customMetadata || {} });
+    }
+  };
+  let scans = 0;
+  let releaseScan;
+  const scanGate = new Promise((resolve) => { releaseScan = resolve; });
+  const makeDb = () => ({
+    prepare() {
+      return {
+        async all() {
+          scans += 1;
+          await scanGate;
+          return { results: [] };
+        }
+      };
+    }
+  });
+  const first = refreshFeedSnapshot(
+    { DB: makeDb(), DATA_BUCKET: bucket }, '2026-12-17T16:00:00.000Z');
+  // Let the first refresh write its claim and enter the scan.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const second = await refreshFeedSnapshot(
+    { DB: makeDb(), DATA_BUCKET: bucket }, '2026-12-17T16:00:30.000Z');
+  assert.equal(second, 0);
+  assert.equal(scans, 1);
+  releaseScan();
+  assert.equal(await first, 0);
+  assert.equal(scans, 1);
+});

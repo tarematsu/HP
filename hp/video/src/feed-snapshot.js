@@ -215,8 +215,9 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
       schemaVersion: String(SNAPSHOT_SCHEMA_VERSION)
     }
   }).catch(() => {});
+  const snapshotBody = encodeSnapshotBody(snapshot);
   if (!unchanged) {
-    await bucket.put(SNAPSHOT_KEY, encodeSnapshotBody(snapshot), {
+    await bucket.put(SNAPSHOT_KEY, snapshotBody, {
       httpMetadata: {
         contentType: 'application/json; charset=utf-8',
         cacheControl: 'private, max-age=300'
@@ -235,10 +236,7 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
     snapshot,
     expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS
   });
-  await cacheSnapshot(snapshot, encodeSnapshotBody({
-    ...snapshot,
-    items: snapshot.items.map(({ weightExponent, ...item }) => item)
-  }));
+  await cacheSnapshot(snapshot, snapshotBody);
   return { written: !unchanged, rowCount: snapshot.items.length };
 }
 
@@ -254,6 +252,7 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
       && requestedAt - last.at < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
     return last.rowCount;
   }
+  let existingRowCount = 0;
   if (bucket) {
     const [existing, marker] = await Promise.all([
       bucket.head(SNAPSHOT_KEY).catch(() => null),
@@ -262,7 +261,6 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
     // The marker tracks the last scan; the snapshot metadata tracks the
     // last content change. Throttle from whichever is newer.
     let existingAt = Number.NaN;
-    let existingRowCount = 0;
     for (const object of [existing, marker]) {
       if (Number(object?.customMetadata?.schemaVersion) !== SNAPSHOT_SCHEMA_VERSION) continue;
       const at = Date.parse(String(object?.customMetadata?.generatedAt || ''));
@@ -276,6 +274,24 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
         && requestedAt - existingAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
       return existingRowCount;
     }
+  }
+  if (bucket && Number.isFinite(requestedAt)) {
+    // Claim the scan before paying for it: the marker is otherwise only
+    // written after the scan, so concurrent isolates can both pass the
+    // head check and duplicate the ~42k-row full scan. Backdating the
+    // claim leaves a one-minute single-flight window; if this scan fails,
+    // a retry is only throttled for that minute, and publishFeedSnapshot
+    // rewrites the marker with the real scan time on success.
+    await bucket.put(SNAPSHOT_REFRESH_MARKER_KEY, '{}', {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      customMetadata: {
+        generatedAt: new Date(
+          requestedAt - SNAPSHOT_REFRESH_MIN_INTERVAL_MS + 60_000
+        ).toISOString(),
+        rowCount: String(existingRowCount),
+        schemaVersion: String(SNAPSHOT_SCHEMA_VERSION)
+      }
+    }).catch(() => {});
   }
   const result = await activePlaybackRowsStatement(env.DB).all();
   const rows = result?.results || [];
