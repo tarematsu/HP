@@ -73,6 +73,15 @@ std::wstring TelemetryUtf8BytesToWide(const std::vector<uint8_t>& bytes) {
   return output;
 }
 
+std::wstring DiagnosticResponseText(const std::vector<uint8_t>& bytes) {
+  std::wstring detail = TelemetryUtf8BytesToWide(bytes);
+  for (wchar_t& value : detail) {
+    if (value == L'\r' || value == L'\n' || value == L'\t' || value < 0x20) value = L' ';
+  }
+  if (detail.size() > 1800) detail.resize(1800);
+  return detail;
+}
+
 std::vector<uint8_t> WideToUtf8Bytes(const wchar_t* input, size_t length) {
   if (!input || length == 0) return {};
   if (length > static_cast<size_t>(std::numeric_limits<int>::max())) return {};
@@ -530,8 +539,14 @@ void CloudClient::UploadPendingTwivideoImport() {
       }
       return;
     }
-    AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload returned HTTP " + std::to_wstring(response.status) + L"; pending payload retained");
+    const std::wstring detail = DiagnosticResponseText(response.body);
+    const std::wstring message = L"cloud upload returned HTTP " +
+        std::to_wstring(response.status) + L"; response=" +
+        (detail.empty() ? L"<empty response body>" : detail) +
+        L"; pending payload retained";
+    AppendTwivideoDiagnostic(diagnosticPath, message);
     log_.Warn(L"Twivideo import returned HTTP " + std::to_wstring(response.status) +
+              L"; " + (detail.empty() ? L"response body empty" : detail) +
               L"; pending payload retained");
   } catch (const std::exception& error) {
     AppendTwivideoDiagnostic(diagnosticPath, L"cloud upload exception; pending payload retained: " + Utf8ToWide(error.what()));

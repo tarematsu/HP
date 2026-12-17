@@ -29,6 +29,14 @@ const RADAR_STALE_AFTER_MS = 90 * 60 * 1000;
 const VIDEO_LIVENESS_COORDINATOR_NAME = 'video-liveness';
 const VIDEO_LIVENESS_COORDINATOR_URL = 'https://homepanel.internal/video-liveness-run';
 
+function diagnosticErrorText(error) {
+  return String(error?.message || error)
+    .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+    .replace(/((?:token|secret|password|authorization)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .slice(0, 300);
+}
+
 let videoWorkerPromise;
 
 function loadVideoWorker() {
@@ -310,25 +318,37 @@ export default {
         }
       }
       const metadata = [...metadataByUrl.values()];
+      const diagnosticId = crypto.randomUUID();
       try {
         const response = await integratedVideoFetch(
           'https://video.internal/api/admin/import',
-          { method: 'POST', headers: { 'content-type': 'application/json' },
+          { method: 'POST', headers: {
+              'content-type': 'application/json',
+              'X-HomePanel-Diagnostic-Id': diagnosticId
+            },
             body: JSON.stringify({ sourceUrl, urls: importUrls, ...(isKaiyoYagiMedia ? { classification: 'anime', sourceAccount: 'KaiyoYagi' } : {}), ...(metadata.length ? { metadata } : {}) }) },
           env, ctx
         );
         return new Response(response.body, { status: response.status, headers: response.headers });
       } catch (error) {
+        const detail = diagnosticErrorText(error);
         console.error('native-twivideo-import-failed', {
+          outcome: 'error',
+          event: 'twivideo_import',
+          diagnosticId,
+          stage: 'video-runtime',
           sourceUrl,
           urlCount: importUrls.length,
           metadataCount: metadata.length,
-          error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500)
+          error: detail
         });
         return Response.json({
           ok: false,
           error: 'Video import service temporarily unavailable',
-          retryable: true
+          retryable: true,
+          diagnosticId,
+          stage: 'video-runtime',
+          detail
         }, {
           status: 503,
           headers: {
