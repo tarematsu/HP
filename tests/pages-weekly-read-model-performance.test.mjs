@@ -5,11 +5,7 @@ import test from 'node:test';
 import {
   WEEKLY_RANKING_MODEL_VERSION,
   buildWeeklyRankingReadModel,
-} from '../worker/scripts/materialize-weekly-ranking-read-model.mjs';
-import {
-  shouldRefreshWeeklyRankingReadModel,
-  sourceRevision,
-} from '../worker/scripts/materialize-weekly-ranking-read-model-if-stale.mjs';
+} from '../worker/src/weekly-ranking-materializer.js';
 
 test('weekly leaderboard read model materializes missing weeks and fandom metadata ahead of Pages reads', () => {
   const model = buildWeeklyRankingReadModel([
@@ -77,59 +73,11 @@ test('weekly leaderboard publication is Worker-owned and uses compact revision m
     new URL('../worker/src/leaderboard-refresh.js', import.meta.url),
     'utf8',
   );
-  const gate = readFileSync(
-    new URL('../worker/scripts/materialize-weekly-ranking-read-model-if-stale.mjs', import.meta.url),
-    'utf8',
-  );
   assert.match(worker, /materializeWeeklyRankingReadModel/);
   assert.match(worker, /publishReadModelR2/);
   assert.match(worker, /message\.body\?\.type !== 'stationhead-leaderboard-refresh'/);
   assert.match(worker, /consumeLeaderboardRefresh/);
   assert.doesNotMatch(worker, /wrangler|r2 object put|publish-stationhead-leaderboard-read-model/);
-  assert.match(gate, /sh_read_model_revision/);
-  assert.match(gate, /sh_weekly_ranking_revision_state/);
-  assert.doesNotMatch(gate, /MAX\(imported_at\)|MAX\(verified_at\)/);
-  assert.match(gate, /materializeWeeklyRankingReadModel/);
-  assert.match(gate, /WEEKLY_RANKING_MODEL_VERSION/);
-});
-
-test('weekly leaderboard freshness gate skips current compact revision and rebuilds same-week changes', () => {
-  const source = {
-    max_ranking_date: '2026-09-21',
-    compact_revision: 10,
-  };
-  const current = {
-    source_max_ranking_date: '2026-09-21',
-    source_revision: 10,
-    refreshed_at: 200,
-    model_version: WEEKLY_RANKING_MODEL_VERSION,
-    chunk_complete: true,
-  };
-  assert.equal(sourceRevision(source), '2026-09-21:r10');
-  assert.equal(shouldRefreshWeeklyRankingReadModel(source, current), false);
-  assert.equal(shouldRefreshWeeklyRankingReadModel({
-    ...source,
-    compact_revision: 11,
-  }, {
-    ...current,
-    refreshed_at: 999,
-  }), true);
-  assert.equal(shouldRefreshWeeklyRankingReadModel({
-    ...source,
-    max_ranking_date: '2026-09-28',
-  }, {
-    ...current,
-    refreshed_at: 999,
-  }), true);
-  assert.equal(shouldRefreshWeeklyRankingReadModel(source, {
-    ...current,
-    refreshed_at: 999,
-    chunk_complete: false,
-  }), true);
-  assert.equal(shouldRefreshWeeklyRankingReadModel(source, {
-    ...current,
-    model_version: WEEKLY_RANKING_MODEL_VERSION - 1,
-  }), true);
 });
 
 test('official listening-party Pages read path never reconstructs minute series or probes at request time', () => {

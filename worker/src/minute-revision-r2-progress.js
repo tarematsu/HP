@@ -1,17 +1,11 @@
 import { integer } from './minute-facts-track-descriptor.js';
 import { resolveSparseTracks } from './minute-sparse-track-resolution.js';
-import { enabled } from './shared-utils.js';
+import { enabled, positiveInteger } from './shared-utils.js';
 
 const VERSION = 1;
 const KEY_PREFIX = 'minute-revision-progress/v1/';
 const DEFAULT_CHUNK_TRACKS = 1;
 const D1_BATCH_SIZE = 35;
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function chunkTracks(env) {
   return positiveInteger(env?.DERIVE_REVISION_CHUNK_TRACKS, DEFAULT_CHUNK_TRACKS, 20);

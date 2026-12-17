@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { splitUtf8String } from '../worker/scripts/materialize-weekly-ranking-read-model.mjs';
+import { splitUtf8String } from '../worker/src/weekly-ranking-materializer.js';
 
 test('weekly ranking payload chunks round-trip without splitting unicode code points', () => {
   const source = JSON.stringify({

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildWeeklyRankingReadModel } from '../worker/scripts/materialize-weekly-ranking-read-model.mjs';
+import { buildWeeklyRankingReadModel } from '../worker/src/weekly-ranking-materializer.js';
 
 test('weekly ranking read model can grow well beyond a safe argv-sized payload', () => {
   const rankingRows = [];

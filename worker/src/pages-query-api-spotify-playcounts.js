@@ -1,5 +1,4 @@
 import {
-  SPOTIFY_DEFAULT_ARTIST_KEY,
   SPOTIFY_DETAIL_ARTISTS,
   SPOTIFY_TREND_START_DATE,
   spotifyArtistChart,
@@ -24,8 +23,6 @@ export {
   spotifyTrendSql,
 };
 
-const SAKURAZAKA = SPOTIFY_DETAIL_ARTISTS[0];
-const DEFAULT_ARTIST_KEY = SPOTIFY_DEFAULT_ARTIST_KEY;
 const JSON_HEADERS = Object.freeze({
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600',
@@ -38,11 +35,6 @@ function json(data, status = 200, headers = {}) {
     status,
     headers: { ...JSON_HEADERS, ...headers },
   });
-}
-
-export function spotifyArtist(value) {
-  const key = String(value || DEFAULT_ARTIST_KEY).trim().toLowerCase();
-  return key === DEFAULT_ARTIST_KEY ? SAKURAZAKA : null;
 }
 
 export function spotifyPlaycountSql() {

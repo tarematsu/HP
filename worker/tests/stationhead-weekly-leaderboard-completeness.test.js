@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { importLeaderboardArtifact } from '../scripts/import-stationhead-weekly-leaderboard-actions.mjs';
+import { importLeaderboardArtifact } from '../src/stationhead-leaderboard-worker.js';
 
 function artifactWithCount(count, digest = `digest-${count}`) {
   const observedAt = Date.parse('2026-09-21T15:30:00Z');

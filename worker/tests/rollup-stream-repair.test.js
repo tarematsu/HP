@@ -4,7 +4,6 @@ import test from 'node:test';
 
 const source = readFileSync(new URL('../src/rollup-maintenance.js', import.meta.url), 'utf8');
 const reconcile = readFileSync(new URL('../src/minute-facts-day-reconcile.js', import.meta.url), 'utf8');
-const repair = readFileSync(new URL('../scripts/repair-july-stream-facts.mjs', import.meta.url), 'utf8');
 const observedIndexMigration = readFileSync(
   new URL('../../database/facts-migrations/048_force_rollup_observed_index.sql', import.meta.url),
   'utf8',
@@ -51,7 +50,4 @@ test('minute rollup compatibility view forces the observed-time index', () => {
 
 test('legacy special-case runtime repair is removed', () => {
   assert.doesNotMatch(source, /runMinuteFactsRepair/);
-  assert.match(repair, /--apply/);
-  assert.doesNotMatch(repair, /SET reported_current_stream_count=NULL/);
-  assert.doesNotMatch(repair, /UPDATE sh_minute_facts/);
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseLeaderboardSnapshot } from '../scripts/import-stationhead-weekly-leaderboard-actions.mjs';
+import { parseLeaderboardSnapshot } from '../src/stationhead-leaderboard-worker.js';
 
 test('parses rank-only structured Stationhead weekly leaderboard', () => {
   const parsed = parseLeaderboardSnapshot({ ranking: [

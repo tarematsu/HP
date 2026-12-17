@@ -167,8 +167,3 @@ export async function verifyRuntimeDeployment(options = {}) {
   };
 }
 
-export const RUNTIME_DEPLOYMENT_CONTRACT = Object.freeze({
-  live_job_coordinator_binding: LIVE_JOB_COORDINATOR_BINDING,
-  pages_history_api_coordinator_binding: PAGES_HISTORY_COORDINATOR_BINDING,
-  migrations: RUNTIME_MIGRATIONS,
-});

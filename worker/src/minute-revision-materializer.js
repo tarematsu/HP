@@ -1,4 +1,5 @@
 import { queueRevisionItemStatement } from './minute-facts-normalize.js';
+import { positiveInteger } from './shared-utils.js';
 import { countQueueRevisionItems } from './minute-queue-revision-progress.js';
 import { findReusableQueueRevision, findStoredQueueRevision } from './minute-queue-revision-lookup.js';
 import { insertPendingQueueRevision } from './minute-queue-revision-insert.js';
@@ -17,12 +18,6 @@ import { resolveSparseTracks } from './minute-sparse-track-resolution.js';
 import { shouldStageLiveRevision } from './minute-revision-stages.js';
 
 const DEFAULT_CHUNK_TRACKS = 1;
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function chunkTracks(env) {
   return positiveInteger(env?.DERIVE_REVISION_CHUNK_TRACKS, DEFAULT_CHUNK_TRACKS, 20);

@@ -1,4 +1,5 @@
 import { findReusableQueueRevision } from './minute-queue-revision-lookup.js';
+import { positiveInteger } from './shared-utils.js';
 import { insertPendingQueueRevision } from './minute-queue-revision-insert.js';
 import {
   bool,
@@ -15,12 +16,6 @@ import { resolveTracksAliasFirst } from './minute-track-resolution-optimized.js'
 
 const DEFAULT_STAGE_THRESHOLD = 12;
 const DEFAULT_CHUNK_TRACKS = 5;
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function stageThreshold(env) {
   return positiveInteger(env?.DERIVE_REVISION_STAGE_TRACKS, DEFAULT_STAGE_THRESHOLD, 200);

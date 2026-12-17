@@ -170,20 +170,6 @@ export async function publishTrackHistoryR2DayRows({
   };
 }
 
-export async function syncTrackHistoryR2Day({
-  db = remoteMinuteDatabase(),
-  day,
-  now = Date.now(),
-  upload = uploadJson,
-  load = loadJson,
-} = {}) {
-  if (!db?.prepare) throw new Error('MINUTE_DB adapter is missing');
-  if (!validDay(day)) throw new Error(`invalid Track History R2 sync day: ${day}`);
-  const source = await loadDayRows(db, day);
-  const rows = await canonicalizeTrackRows(db, source.map((row) => parseRowJson(row, day)));
-  return publishTrackHistoryR2DayRows({ day, rows, now, upload, load });
-}
-
 async function legacySourceAvailable(db) {
   try {
     const row = await db.prepare(`SELECT 1 AS present FROM sqlite_schema

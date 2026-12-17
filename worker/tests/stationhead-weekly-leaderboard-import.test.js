@@ -8,7 +8,7 @@ import {
   importLeaderboardArtifact,
   mondayDateInJst,
   parseLeaderboardSnapshot,
-} from '../scripts/import-stationhead-weekly-leaderboard-actions.mjs';
+} from '../src/stationhead-leaderboard-worker.js';
 
 function artifactWith(snapshot, overrides = {}) {
   const observedAt = overrides.observed_at ?? Date.parse('2026-09-21T15:30:00Z'); // Tue 00:30 JST

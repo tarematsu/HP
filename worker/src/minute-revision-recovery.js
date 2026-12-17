@@ -1,12 +1,7 @@
 import { integer } from './minute-facts-track-descriptor.js';
+import { positiveInteger } from './shared-utils.js';
 
 const DEFAULT_RECOVERY_SCAN_INTERVAL_MS = 60 * 60_000;
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function text(value) {
   const parsed = String(value ?? '').trim();
