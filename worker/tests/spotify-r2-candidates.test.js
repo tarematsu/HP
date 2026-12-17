@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import {
   cleanupSpotifyR2RunCandidates,
   loadSpotifyR2RunCandidates,
@@ -124,9 +126,7 @@ test('direct R2 candidate SQLite finalization matches the original daily candida
         ('2026-10-14','run:1','new-release-track','new-release',40,9),
         ('2026-10-14','run:1','zeroed','old-release',0,9);
     `);
-    const db = { prepare(sql) {
-      return { bind(...values) { return { run() { return sqlite.prepare(sql).run(...values); } }; } };
-    } };
+    const db = sqliteD1(sqlite, { rawRun: true });
     const message = observation('A');
     const rows = [
       { track_id:'a',playcount:103,collected_at:9,album_id:'old-release' },

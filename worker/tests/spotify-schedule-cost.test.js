@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import {
   packSpotifyQueueBodies,
   queueActiveReleases,
@@ -28,21 +30,14 @@ function database() {
     );
   `);
   let writes = 0;
-  const db = {
-    prepare(sql) {
-      let args = [];
-      return {
-        bind(...values) { args = values; return this; },
-        async all() { return { results: sqlite.prepare(sql).all(...args) }; },
-        async run() {
-          const result = sqlite.prepare(sql).run(...args);
-          writes += Number(result.changes);
-          return result;
-        },
-      };
+  const db = sqliteD1(sqlite, {
+    mutateBind: true,
+    rawRun: true,
+    batch: 'parallel',
+    onResult: (kind, sql, args, result) => {
+      if (kind === 'run') writes += Number(result.changes);
     },
-    async batch(statements) { return Promise.all(statements.map((stmt) => stmt.run())); },
-  };
+  });
   return { sqlite, db, writes: () => writes };
 }
 

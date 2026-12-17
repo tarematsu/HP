@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { totalMemberDailyChangeStatement } from '../src/minute-facts-daily-state.js';
 
 function database() {
@@ -26,25 +28,7 @@ function database() {
 }
 
 function d1Adapter(sqlite) {
-  return {
-    prepare(sql) {
-      const statement = sqlite.prepare(sql);
-      return {
-        bind(...params) {
-          return {
-            async run() {
-              const result = statement.run(...params);
-              return { meta: { changes: Number(result.changes || 0) } };
-            },
-          };
-        },
-        async run() {
-          const result = statement.run();
-          return { meta: { changes: Number(result.changes || 0) } };
-        },
-      };
-    },
-  };
+  return sqliteD1(sqlite, { eagerPrepare: true });
 }
 
 function fact(observedAt, count, overrides = {}) {

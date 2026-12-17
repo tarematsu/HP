@@ -19,6 +19,7 @@ on:
       - '.github/scripts/audit-spotify-collection.mjs'
       - '.github/scripts/cloudflare-worker-public-url.mjs'
       - '.github/scripts/cloudflare_free_tier_audit.py'
+      - '.github/scripts/cloudflare_api.py'
       - '.github/scripts/audit-observability-budget-gates.py'
       - '.github/scripts/query-cloudflare-observability.py'
       - '.github/scripts/query-cloudflare-d1-costs.py'

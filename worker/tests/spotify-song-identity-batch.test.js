@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { spotifySongIdentityBatchStatement } from '../src/spotify-track-identity.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -15,17 +17,9 @@ function fixture() {
     updated_at INTEGER NOT NULL
   )`);
   const prepared = [];
-  const db = { prepare(sql) {
-    return { bind(...params) {
-      prepared.push({ sql, params });
-      return {
-        async run() {
-          const result = sqlite.prepare(sql).run(...params);
-          return { meta: { changes: Number(result.changes) } };
-        },
-      };
-    } };
-  } };
+  const db = sqliteD1(sqlite, {
+    onBind: (sql, params) => prepared.push({ sql, params }),
+  });
   const rows = () => sqlite.prepare(`SELECT song_key,canonical_track_id,created_at,updated_at
     FROM sh_spotify_song_identities ORDER BY song_key`).all().map(row => ({ ...row }));
   return { db, sqlite, rows, prepared };

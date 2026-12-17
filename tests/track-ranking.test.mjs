@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { sqliteD1 } from '../worker/tests/helpers/sqlite-d1.js';
 
 import {
   loadTrackRanking,
@@ -98,22 +99,11 @@ function rankingDatabase() {
 }
 
 function d1Adapter(db, calls = null) {
-  return {
-    prepare(sql) {
-      if (calls) calls.push(sql);
-      const statement = db.prepare(sql);
-      return {
-        bind(...args) {
-          return {
-            async all() { return { results: statement.all(...args) }; },
-            async first() { return statement.get(...args) || null; },
-            async run() { return statement.run(...args); },
-          };
-        },
-        async first() { return statement.get() || null; },
-      };
-    },
-  };
+  return sqliteD1(db, {
+    eagerPrepare: true,
+    rawRun: true,
+    onPrepare: calls ? (sql) => calls.push(sql) : undefined,
+  });
 }
 
 test('ranking scan avoids three canonical metadata joins and resolves direct track ids once', async () => {

@@ -23,9 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+      - uses: ./.github/actions/setup-node
       - name: Resolve Cloudflare account context
         uses: ./.github/actions/cloudflare-context
         with:

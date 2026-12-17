@@ -6,6 +6,7 @@ import { loadStationheadMinuteFactGapRows } from '../src/stationhead-minute-fact
 import { upsertStationheadPeriodSummary } from '../src/stationhead-period-summary-store.js';
 import { publishStationheadReadModel } from '../src/stationhead-read-model-state.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
+import { sqliteD1 as createSqliteD1 } from './helpers/sqlite-d1.js';
 
 function fakeDb(result = { results: [] }) {
   const calls = [];
@@ -26,16 +27,7 @@ function fakeDb(result = { results: [] }) {
 }
 
 function sqliteD1(db) {
-  return {
-    prepare(sql) {
-      const statement = db.prepare(sql);
-      return {
-        bind(...args) {
-          return { async all() { return { results: statement.all(...args) }; } };
-        },
-      };
-    },
-  };
+  return createSqliteD1(db, { eagerPrepare: true });
 }
 
 test('Buddies gap recovery resolves station and broadcast context from the sparse context view', async () => {

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { upsertStationheadPeriodSummary } from '../src/stationhead-period-summary-store.js';
 
 function fixture() {
@@ -10,15 +12,9 @@ function fixture() {
     stream_growth INTEGER,member_start INTEGER,member_end INTEGER,member_growth INTEGER,updated_at INTEGER)`;
   sqlite.exec(`CREATE TABLE sh_daily_summary ${schema}; CREATE TABLE sh_weekly_summary ${schema};`);
   let writes = 0;
-  const db = { prepare(sql) {
-    return { bind(...params) {
-      return { async run() {
-        const changed = Number(sqlite.prepare(sql).run(...params).changes);
-        writes += changed;
-        return { meta: { changes: changed } };
-      } };
-    } };
-  } };
+  const db = sqliteD1(sqlite, {
+    onResult: (kind, sql, params, result) => { writes += result.meta.changes; },
+  });
   const row = (table) => ({ ...sqlite.prepare(`SELECT * FROM ${table}`).get() });
   return { sqlite, db, row, written: () => writes };
 }

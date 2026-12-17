@@ -13,10 +13,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node
         with:
-          node-version: '22'
-          cache: npm
           cache-dependency-path: |
             package-lock.json
             site/package-lock.json

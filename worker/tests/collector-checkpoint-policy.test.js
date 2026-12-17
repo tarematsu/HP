@@ -3,32 +3,15 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { processIngestFinalizeTask } from '../src/ingest-finalize-entry.js';
 
 const MINUTE_MS = 60_000;
 const CHECKPOINT_MS = 20 * MINUTE_MS;
 
 function d1Database(sqlite) {
-  return {
-    prepare(sql) {
-      const statement = sqlite.prepare(String(sql));
-      let params = [];
-      const wrapped = {
-        bind(...values) {
-          params = values;
-          return wrapped;
-        },
-        async run() {
-          const result = statement.run(...params);
-          return { success: true, meta: { changes: Number(result.changes || 0) } };
-        },
-        async first() {
-          return statement.get(...params) || null;
-        },
-      };
-      return wrapped;
-    },
-  };
+  return sqliteD1(sqlite, { eagerPrepare: true, mutateBind: true, success: true });
 }
 
 function fixture() {

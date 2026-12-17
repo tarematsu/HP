@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sqliteD1 } from '../worker/tests/helpers/sqlite-d1.js';
 import { DatabaseSync } from 'node:sqlite';
 import { repairZeroStreamSummaries } from '../worker/scripts/repair-zero-stream-summaries.mjs';
 
 function adapter(db) {
-  return { prepare(sql) {
-    let args=[];
-    return { bind(...values) { args=values; return this; },
-      async all() { return {results:db.prepare(sql).all(...args)}; },
-      async first() { return db.prepare(sql).get(...args) ?? null; },
-      async run() { return db.prepare(sql).run(...args); } };
-  }, async batch(statements) { db.exec('BEGIN'); try { const result=[]; for (const s of statements) result.push(await s.run()); db.exec('COMMIT'); return result; } catch(e) { db.exec('ROLLBACK'); throw e; } } };
+  return sqliteD1(db, { mutateBind: true, rawRun: true, batch: 'transaction' });
 }
 function fixture() {
   const minute=new DatabaseSync(':memory:');

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { createPartialRevision } from '../src/minute-partial-revision.js';
@@ -24,19 +26,10 @@ for (const createRevision of [createOptimizedRevision, createPartialRevision]) {
     const sqlite = new DatabaseSync(':memory:');
     sqlite.exec(readFileSync(new URL('../../database/facts-migrations/001_initial_schema.sql', import.meta.url), 'utf8'));
     const calls = [];
-    const db = {
-      prepare(sql) {
-        return { bind(...args) {
-          const statement = sqlite.prepare(sql);
-          return {
-            async first() { calls.push({ sql, args }); return statement.get(...args) ?? null; },
-            async all() { calls.push({ sql, args }); return { results: statement.all(...args) }; },
-            async run() { calls.push({ sql, args }); return { meta: { changes: Number(statement.run(...args).changes) } }; },
-          };
-        } };
-      },
-      async batch(statements) { return Promise.all(statements.map((statement) => statement.run())); },
-    };
+    const db = sqliteD1(sqlite, {
+      batch: 'parallel',
+      onExecute: (kind, sql, args) => calls.push({ sql, args }),
+    });
     const queue = { queue_id: 7, start_time: 1700000000000, tracks: [0, 1, 2].map((position) => ({ position, isrc: `JP-${position}`, duration_ms: 100 })) };
     const hash = await queueStructuralHash(queue, queueStructurePayload(queue));
     sqlite.prepare(`INSERT INTO sh_queue_revisions(id,channel_id,queue_id,queue_start_time,effective_at,received_at,structural_hash,item_count,status,source,source_priority) VALUES(1,318,7,?,1,1,?,3,'pending','live_collector',100)`).run(queue.start_time, hash);

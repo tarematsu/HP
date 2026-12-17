@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { nogizakaStationProbeDue, saveAnnouncement } from '../src/nogizaka-official-news.js';
 
 const migration = readFileSync(
@@ -15,20 +17,11 @@ function fixture() {
   database.exec(migration);
   let dueSql = null;
   const env = {
-    OTHER_DB: {
-      prepare(sql) {
-        if (sql.includes(' AS due')) dueSql = sql;
-        const statement = database.prepare(sql);
-        return {
-          bind(...args) {
-            return {
-              async first() { return statement.get(...args) ?? null; },
-              async run() { return statement.run(...args); },
-            };
-          },
-        };
-      },
-    },
+    OTHER_DB: sqliteD1(database, {
+      eagerPrepare: true,
+      rawRun: true,
+      onPrepare: (sql) => { if (sql.includes(' AS due')) dueSql = sql; },
+    }),
   };
   return { database, env, dueSql: () => dueSql };
 }

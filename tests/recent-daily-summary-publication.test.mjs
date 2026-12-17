@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { sqliteD1 } from '../worker/tests/helpers/sqlite-d1.js';
 
 import {
   EXISTING_RECENT_DAILY_SQL,
@@ -12,28 +13,7 @@ import {
 const DAY_MS = 86_400_000;
 
 function d1(db) {
-  return {
-    prepare(sql) {
-      const statement = db.prepare(sql);
-      let values = [];
-      return {
-        bind(...next) {
-          values = next;
-          return this;
-        },
-        async all() {
-          return { results: statement.all(...values) };
-        },
-        async first() {
-          return statement.get(...values) || null;
-        },
-        async run() {
-          const result = statement.run(...values);
-          return { meta: { changes: Number(result.changes || 0) } };
-        },
-      };
-    },
-  };
+  return sqliteD1(db, { eagerPrepare: true, mutateBind: true });
 }
 
 function createMinuteDb() {

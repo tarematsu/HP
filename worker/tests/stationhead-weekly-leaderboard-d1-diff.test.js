@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { importLeaderboardArtifact } from '../src/stationhead-leaderboard-worker.js';
 
 function database() {
@@ -20,29 +22,7 @@ function database() {
       INSERT INTO revision_write_log(kind) VALUES('delete');
     END;
   `);
-  const d1Statement = (sql, bindings = []) => ({
-    sql,
-    bindings,
-    bind(...args) { return d1Statement(sql, args); },
-    async first() { return sqlite.prepare(sql).get(...bindings) || null; },
-    async all() { return { results: sqlite.prepare(sql).all(...bindings) }; },
-    async run() { return { meta: { changes: sqlite.prepare(sql).run(...bindings).changes } }; },
-  });
-  const db = {
-    prepare(sql) { return d1Statement(sql); },
-    async batch(statements) {
-      sqlite.exec('BEGIN');
-      try {
-        const changes = [];
-        for (const stmt of statements) changes.push((await stmt.run()).meta.changes);
-        sqlite.exec('COMMIT');
-        return changes;
-      } catch (error) {
-        sqlite.exec('ROLLBACK');
-        throw error;
-      }
-    },
-  };
+  const db = sqliteD1(sqlite, { batch: 'changes' });
   const history = () => sqlite.prepare('SELECT kind,COUNT(*) AS count FROM revision_write_log GROUP BY kind ORDER BY kind')
     .all().map(row => ({ ...row }));
   const ranking = () => sqlite.prepare(`SELECT rank,channel_name,total_listens,raw_json,observed_at

@@ -46,10 +46,8 @@ jobs:
           api-token: ${{ secrets.CLOUDFLARE_BUILDS_API_TOKEN }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: ./.github/actions/setup-node
         with:
-          node-version: 22
-          cache: npm
           cache-dependency-path: hp/package-lock.json
 
       - name: Install HomePanel workspace dependencies

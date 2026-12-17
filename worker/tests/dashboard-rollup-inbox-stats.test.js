@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { dashboardHistoryRollupStatement } from '../src/minute-facts-statement-plan.js';
 import {
   MINUTE_FACT_INBOX_STATS_SQL,
@@ -60,29 +62,7 @@ function database() {
 }
 
 function d1Adapter(sqlite) {
-  return {
-    prepare(sql) {
-      const statement = sqlite.prepare(sql);
-      return {
-        bind(...params) {
-          return {
-            async run() {
-              const result = statement.run(...params);
-              return { meta: { changes: Number(result.changes || 0) } };
-            },
-            async first() { return statement.get(...params) || null; },
-            async all() { return { results: statement.all(...params) }; },
-          };
-        },
-        async run() {
-          const result = statement.run();
-          return { meta: { changes: Number(result.changes || 0) } };
-        },
-        async first() { return statement.get() || null; },
-        async all() { return { results: statement.all() }; },
-      };
-    },
-  };
+  return sqliteD1(sqlite, { eagerPrepare: true });
 }
 
 function insertFact(sqlite, values) {

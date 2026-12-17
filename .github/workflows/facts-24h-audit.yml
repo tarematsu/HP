@@ -30,15 +30,10 @@ jobs:
         with:
           api-token: ${{ secrets.CLOUDFLARE_BUILDS_API_TOKEN }}
 
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/setup-node
         with:
-          node-version: '22'
-          cache: npm
           cache-dependency-path: worker/package-lock.json
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+          python: 'true'
 
       - name: Install Worker dependencies
         working-directory: worker

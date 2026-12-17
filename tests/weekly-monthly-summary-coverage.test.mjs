@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sqliteD1 } from '../worker/tests/helpers/sqlite-d1.js';
 import { DatabaseSync } from 'node:sqlite';
 import { loadMaterializedSummary } from '../packages/sh-shared/materialized-history-summary.mjs';
 import { applySummaryCompleteness, expectedPeriodBounds } from '../site/functions/lib/period-completeness.js';
@@ -26,16 +27,7 @@ function setup(mode, key) {
       day, at + MINUTE, at + DAY - MINUTE, 1440, 1440, 125, 100, 140,
       1000, 2000, 1000, 300, 310, 10, null, null, 'host', 1, '["daily_reconciled"]');
   }
-  const adapter = {
-    prepare(sql) {
-      let binds = [];
-      return {
-        bind(...values) { binds = values; return this; },
-        async all() { return { results: db.prepare(sql).all(...binds) }; },
-        async run() { return db.prepare(sql).run(...binds); },
-      };
-    },
-  };
+  const adapter = sqliteD1(db, { mutateBind: true, rawRun: true });
   const get = () => loadMaterializedSummary({ OTHER_DB: adapter }, mode, key, key, NOW);
   return { db, bounds, get };
 }

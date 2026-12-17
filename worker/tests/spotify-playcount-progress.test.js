@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { updateAlbumProgress } from '../src/spotify-playcount-consumer.js';
 
 function createDatabase() {
@@ -38,29 +40,7 @@ function createDatabase() {
 }
 
 function d1(sqlite) {
-  return {
-    prepare(sql) {
-      return {
-        bind(...bindings) {
-          return { sql, bindings };
-        },
-      };
-    },
-    async batch(statements) {
-      sqlite.exec('BEGIN');
-      try {
-        const results = statements.map(({ sql, bindings }) => {
-          const result = sqlite.prepare(sql).run(...bindings);
-          return { meta: { changes: Number(result.changes || 0) } };
-        });
-        sqlite.exec('COMMIT');
-        return results;
-      } catch (error) {
-        sqlite.exec('ROLLBACK');
-        throw error;
-      }
-    },
-  };
+  return sqliteD1(sqlite, { batch: 'transaction' });
 }
 
 function runRow(sqlite) {

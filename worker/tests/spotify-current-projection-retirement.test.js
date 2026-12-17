@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { spotifyDailyFinalizeStatement } from '../src/spotify-playcount-daily-write.js';
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -36,11 +38,7 @@ test('canonical daily table retains the current and historical snapshots indepen
       INSERT INTO sh_spotify_playcount_daily VALUES ('2026-10-12','track-a',1000,NULL,10,0);
       INSERT INTO sh_spotify_playcount_candidates VALUES ('2026-10-13','run-13','track-a','old-release',1030,20);
       `);
-    const fake = { prepare(sql) {
-      return { bind(...args) {
-        return { run: () => sqlite.prepare(sql).run(...args) };
-      } };
-    } };
+    const fake = sqliteD1(sqlite, { rawRun: true });
     spotifyDailyFinalizeStatement(fake, { snapshot_date: '2026-10-13', run_token: 'run-13' }, '2026-10-12').run();
     const latest = sqlite.prepare(`SELECT snapshot_date,playcount,delta FROM sh_spotify_playcount_daily
       WHERE track_id='track-a' ORDER BY snapshot_date DESC LIMIT 1`).get();

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import {
   SPOTIFY_CANDIDATE_CHUNK_SIZE,
   spotifyCandidateBatchStatement,
@@ -28,19 +30,10 @@ function setup() {
   `);
   let sql;
   let bindings;
-  const d1 = {
-    prepare(value) {
-      sql = value;
-      return {
-        bind(...values) {
-          bindings = values;
-          return {
-            run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } }),
-          };
-        },
-      };
-    },
-  };
+  const d1 = sqliteD1(sqlite, {
+    onPrepare: (value) => { sql = value; },
+    onBind: (value, values) => { bindings = values; },
+  });
   return {
     sqlite,
     d1,

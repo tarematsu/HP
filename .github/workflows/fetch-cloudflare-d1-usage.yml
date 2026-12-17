@@ -29,9 +29,7 @@ jobs:
         with:
           api-token: ${{ secrets.CLOUDFLARE_BUILDS_API_TOKEN }}
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - uses: ./.github/actions/setup-node
 
       - name: Query D1 daily usage
         run: |

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { spotifyTargetBatchStatement } from '../src/spotify-playcount-consumer.js';
 
 function setup() {
@@ -13,18 +15,9 @@ function setup() {
     );
   `);
   const seen = [];
-  const db = {
-    prepare(sql) {
-      return {
-        bind(...bindings) {
-          seen.push({ sql, bindings });
-          return {
-            run: async () => ({ meta: { changes: sqlite.prepare(sql).run(...bindings).changes } }),
-          };
-        },
-      };
-    },
-  };
+  const db = sqliteD1(sqlite, {
+    onBind: (sql, bindings) => seen.push({ sql, bindings }),
+  });
   return { sqlite, db, seen };
 }
 function rows(sqlite) {

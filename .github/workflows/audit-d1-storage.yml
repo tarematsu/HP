@@ -32,10 +32,8 @@ jobs:
         uses: ./.github/actions/cloudflare-context
         with:
           api-token: ${{ secrets.CLOUDFLARE_BUILDS_API_TOKEN }}
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node
         with:
-          node-version: 22
-          cache: npm
           cache-dependency-path: worker/package-lock.json
 
       - name: Install Wrangler

@@ -11,9 +11,10 @@ const scheduledWorkerActions = [
   '.github/workflows/run-pages-read-model-rebuild.yml',
 ];
 
+const setupNodeAction = read('.github/actions/setup-node/action.yml');
+
 function assertVerifiedNpmCache(workflow, path) {
-  assert.match(workflow, /uses: actions\/setup-node@v7/, path);
-  assert.match(workflow, /cache: npm/, path);
+  assert.match(workflow, /uses: \.\/\.github\/actions\/setup-node/, path);
   assert.match(workflow, /cache-dependency-path: worker\/package-lock\.json/, path);
   assert.match(workflow, /npm ci --prefer-offline --no-audit --no-fund/, path);
   assert.doesNotMatch(workflow, /uses: actions\/cache@v4/, path);
@@ -25,6 +26,19 @@ test('frequent Worker maintenance Actions verify dependencies against the lockfi
   for (const path of scheduledWorkerActions) {
     assertVerifiedNpmCache(read(path), path);
   }
+});
+
+test('shared setup-node action pins Node 22 and caches npm only with a lockfile path', () => {
+  assert.match(setupNodeAction, /uses: actions\/setup-node@v7/);
+  assert.match(setupNodeAction, /node-version: '22'/);
+  assert.match(
+    setupNodeAction,
+    /cache: \$\{\{ inputs\.cache-dependency-path != '' && 'npm' \|\| '' \}\}/,
+  );
+  assert.match(
+    setupNodeAction,
+    /cache-dependency-path: \$\{\{ inputs\.cache-dependency-path \}\}/,
+  );
 });
 
 test('incremental minute rebuild never cancels a partially committed upload', () => {
@@ -39,8 +53,7 @@ test('minute rebuild keeps package-manager caching without restoring node_module
   const rebuild = database.match(
     /  minute-facts-local-rebuild:([\s\S]*?)\n  payload-purge:/,
   )?.[1] || '';
-  assert.match(rebuild, /uses: actions\/setup-node@v7/);
-  assert.match(rebuild, /cache: npm/);
+  assert.match(rebuild, /uses: \.\/\.github\/actions\/setup-node/);
   assert.match(rebuild, /cache-dependency-path: worker\/package-lock\.json/);
   assert.match(rebuild, /npm ci --no-audit --no-fund/);
   assert.doesNotMatch(rebuild, /uses: actions\/cache@v4/);

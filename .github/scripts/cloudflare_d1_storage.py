@@ -5,12 +5,11 @@ from __future__ import annotations
 import glob
 import json
 import os
-import re
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable
+
+import cloudflare_api
 
 API = "https://api.cloudflare.com/client/v4"
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -21,12 +20,12 @@ CONFIGS = tuple(
     if value.strip()
 )
 OUT = Path(os.environ.get("FREE_TIER_USAGE_OUTPUT_DIR", "free-tier-usage"))
-ZERO_UUID = "00000000-0000-0000-0000-000000000000"
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+ZERO_UUID = cloudflare_api.ZERO_UUID
+UUID_RE = cloudflare_api.UUID_RE
 
 
 def is_placeholder_database_id(value: str) -> bool:
-    return str(value or "").strip().lower() == ZERO_UUID
+    return cloudflare_api.is_placeholder_database_id(value)
 
 
 def configured_d1_databases() -> list[dict[str, Any]]:
@@ -70,25 +69,11 @@ def configured_d1_databases() -> list[dict[str, Any]]:
 
 def _request_database(database_id: str) -> dict[str, Any]:
     query = urllib.parse.urlencode({"fields": "uuid,name,file_size"})
-    request = urllib.request.Request(
+    body = cloudflare_api.request_json(
         f"{API}/accounts/{ACCOUNT}/d1/database/{database_id}?{query}",
-        method="GET",
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Accept": "application/json",
-            "User-Agent": "github-actions-cloudflare-observability-d1-storage",
-        },
+        token=TOKEN, user_agent="github-actions-cloudflare-observability-d1-storage", method="GET",
+        timeout=30, detail_limit=500, content_type=False,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            body = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:500]
-        raise RuntimeError(f"Cloudflare HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Cloudflare request failed: {error.reason}") from error
-    if body.get("success") is False or body.get("errors"):
-        raise RuntimeError(f"Cloudflare API error: {json.dumps(body.get('errors'))[:500]}")
     result = body.get("result") or {}
     if not isinstance(result, dict):
         raise RuntimeError("Cloudflare D1 database response did not contain an object result")
@@ -96,27 +81,10 @@ def _request_database(database_id: str) -> dict[str, Any]:
 
 
 def _request_database_by_name(database_name: str) -> dict[str, Any]:
-    query = urllib.parse.urlencode({"name": database_name, "per_page": 100})
-    request = urllib.request.Request(
-        f"{API}/accounts/{ACCOUNT}/d1/database?{query}",
-        method="GET",
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Accept": "application/json",
-            "User-Agent": "github-actions-cloudflare-observability-d1-storage",
-        },
+    rows = cloudflare_api.request_databases_by_name(
+        database_name, token=TOKEN, account=ACCOUNT, user_agent="github-actions-cloudflare-observability-d1-storage",
+        detail_limit=500, quote_account=False, api_base=API,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            body = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:500]
-        raise RuntimeError(f"Cloudflare D1 name lookup HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Cloudflare D1 name lookup failed: {error.reason}") from error
-    if body.get("success") is False or body.get("errors"):
-        raise RuntimeError(f"Cloudflare D1 name lookup error: {json.dumps(body.get('errors'))[:500]}")
-    rows = body.get("result") or []
     matches = [
         row for row in rows
         if isinstance(row, dict) and str(row.get("name") or "") == database_name

@@ -12,9 +12,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+      - uses: ./.github/actions/setup-node
       - run: npm install --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - name: Fetch Buddies total_streams without Start Listening

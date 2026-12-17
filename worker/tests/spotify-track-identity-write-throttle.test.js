@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { resolveCanonicalSpotifyTracks } from '../src/spotify-track-identity.js';
 
 const aliasCoveringMigration = readFileSync(
@@ -10,47 +12,8 @@ const aliasCoveringMigration = readFileSync(
   'utf8',
 );
 
-function boundStatement(sqlite, sql, bindings = []) {
-  return {
-    sql,
-    bindings,
-    bind(...nextBindings) {
-      return boundStatement(sqlite, sql, nextBindings);
-    },
-    async first() {
-      const row = sqlite.prepare(sql).get(...bindings);
-      return row ? { ...row } : null;
-    },
-    async all() {
-      return {
-        results: sqlite.prepare(sql).all(...bindings).map((row) => ({ ...row })),
-      };
-    },
-    async run() {
-      const result = sqlite.prepare(sql).run(...bindings);
-      return { meta: { changes: Number(result.changes || 0) } };
-    },
-  };
-}
-
 function d1(sqlite) {
-  return {
-    prepare(sql) {
-      return boundStatement(sqlite, sql);
-    },
-    async batch(statements) {
-      sqlite.exec('BEGIN');
-      try {
-        const results = [];
-        for (const statement of statements) results.push(await statement.run());
-        sqlite.exec('COMMIT');
-        return results;
-      } catch (error) {
-        sqlite.exec('ROLLBACK');
-        throw error;
-      }
-    },
-  };
+  return sqliteD1(sqlite, { plainRows: true, batch: 'transaction' });
 }
 
 function createDatabase() {

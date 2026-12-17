@@ -10,10 +10,10 @@ import math
 import os
 import re
 import sys
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
+
+import cloudflare_api
 
 API = "https://api.cloudflare.com/client/v4"
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -38,28 +38,9 @@ PROJECTION_MIN_ELAPSED_SECONDS = max(
 
 
 def api(url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=None if payload is None else json.dumps(payload, separators=(",", ":")).encode(),
-        method="POST" if payload is not None else "GET",
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "User-Agent": "github-actions-cloudflare-budget",
-        },
+    return cloudflare_api.request_json(
+        url, token=TOKEN, user_agent="github-actions-cloudflare-budget", payload=payload
     )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            body = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:1200]
-        raise RuntimeError(f"Cloudflare HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Cloudflare request failed: {error.reason}") from error
-    if body.get("success") is False or body.get("errors"):
-        raise RuntimeError(f"Cloudflare API error: {json.dumps(body.get('errors'))[:1200]}")
-    return body
 
 
 def configured_resources() -> tuple[set[str], set[str]]:
@@ -143,10 +124,7 @@ def query(workers: tuple[str, ...]) -> tuple[str, dict[str, str]]:
 
 
 def number(value: Any) -> int:
-    try:
-        return max(0, int(float(value or 0)))
-    except (TypeError, ValueError):
-        return 0
+    return cloudflare_api.int_number(value)
 
 
 def aggregate(

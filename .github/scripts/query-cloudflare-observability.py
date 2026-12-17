@@ -9,10 +9,10 @@ import json
 import os
 import re
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any
+
+import cloudflare_api
 
 API_BASE = "https://api.cloudflare.com/client/v4"
 GRAPHQL_URL = f"{API_BASE}/graphql"
@@ -34,30 +34,11 @@ DIAGNOSTIC_EVENT_LIMIT = 100
 
 
 def request_json(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    body = None if payload is None else json.dumps(payload, separators=(",", ":")).encode()
-    request = urllib.request.Request(
-        url,
-        data=body,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "User-Agent": "github-actions-cloudflare-observability",
-        },
+    return cloudflare_api.request_json(
+        url, token=TOKEN, user_agent="github-actions-cloudflare-observability", method=method, payload=payload,
+        timeout=45, detail_limit=2000, http_label="Cloudflare API HTTP",
+        url_label="Cloudflare API request failed", ensure_ascii=False,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=45) as response:
-            data = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:2000]
-        raise RuntimeError(f"Cloudflare API HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Cloudflare API request failed: {error.reason}") from error
-    errors = data.get("errors")
-    if data.get("success") is False or errors:
-        raise RuntimeError(f"Cloudflare API error: {json.dumps(errors, ensure_ascii=False)[:2000]}")
-    return data
 
 
 def iso(value: dt.datetime) -> str:

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
@@ -81,26 +83,10 @@ function createDatabase() {
   return {
     sqlite,
     preparedSql,
-    prepare(sql) {
-      preparedSql.push(sql);
-      const statement = sqlite.prepare(sql);
-      return {
-        bind(...params) {
-          return {
-            async first() {
-              return statement.get(...params) || null;
-            },
-            async all() {
-              return { results: statement.all(...params) };
-            },
-            async run() {
-              const result = statement.run(...params);
-              return { meta: { changes: Number(result.changes || 0) } };
-            },
-          };
-        },
-      };
-    },
+    ...sqliteD1(sqlite, {
+      eagerPrepare: true,
+      onPrepare: (sql) => preparedSql.push(sql),
+    }),
   };
 }
 

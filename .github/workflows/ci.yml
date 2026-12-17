@@ -38,17 +38,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node
         with:
-          node-version: '22'
-          cache: npm
           cache-dependency-path: |
             site/package-lock.json
             worker/package-lock.json
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+          python: 'true'
 
       - name: Install dependencies
         run: |

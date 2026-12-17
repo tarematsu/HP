@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { spotifyKnownAliasStatement } from '../src/spotify-track-identity.js';
 
 const migration = readFileSync(
@@ -34,15 +36,7 @@ function fixture() {
 }
 
 function adapter(sqlite) {
-  return { prepare(sql) {
-    return { bind(...bindings) {
-      return {
-        async all() { return { results: sqlite.prepare(sql).all(...bindings) }; },
-        sql,
-        bindings,
-      };
-    } };
-  } };
+  return sqliteD1(sqlite);
 }
 
 test('source-alias covering index preserves results and eliminates row-body lookup', async () => {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { resolveTracksAliasFirst } from '../src/minute-track-resolution-optimized.js';
@@ -13,21 +15,14 @@ function database() {
   const reads = [];
   const writes = [];
   let changedRows = 0;
-  const statement = (sql, args = []) => ({
-    bind(...values) { return statement(sql, values); },
-    async all() { reads.push({ sql, args }); return { results: sqlite.prepare(sql).all(...args) }; },
-    async first() { reads.push({ sql, args }); return sqlite.prepare(sql).get(...args) ?? null; },
-    async run() {
-      writes.push({ sql, args });
-      const changes = Number(sqlite.prepare(sql).run(...args).changes);
-      changedRows += changes;
-      return { success: true, meta: { changes } };
+  const raw = sqliteD1(sqlite, {
+    success: true,
+    batch: 'parallel',
+    onExecute: (kind, sql, args) => (kind === 'run' ? writes : reads).push({ sql, args }),
+    onResult: (kind, sql, args, result) => {
+      if (kind === 'run') changedRows += result.meta.changes;
     },
   });
-  const raw = {
-    prepare: statement,
-    async batch(statements) { return Promise.all(statements.map((item) => item.run())); },
-  };
   return {
     sqlite, reads, writes, db: withMinuteD1WriteThrottling({ MINUTE_DB: raw }).MINUTE_DB,
     changes: () => changedRows,

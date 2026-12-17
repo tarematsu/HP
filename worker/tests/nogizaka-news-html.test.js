@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { parseNogizakaNewsArticle } from '../src/nogizaka-news-html.js';
@@ -16,14 +18,7 @@ function page(title, body) {
 function database() {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('../../database/other-migrations/054_nogizaka46smej_official_news_collection.sql', import.meta.url), 'utf8'));
-  return { db, env: { OTHER_DB: { prepare(sql) {
-    let args = [];
-    return {
-      bind(...values) { args = values; return this; },
-      async run() { return db.prepare(sql).run(...args); },
-      async first() { return db.prepare(sql).get(...args); },
-    };
-  } } } };
+  return { db, env: { OTHER_DB: sqliteD1(db, { mutateBind: true, rawRun: true }) } };
 }
 const cfg = nogizakaOfficialNewsConfig();
 const now = Date.UTC(2026, 8, 30, 12);

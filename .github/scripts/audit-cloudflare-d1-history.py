@@ -9,11 +9,10 @@ import json
 import os
 import re
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
+
+import cloudflare_api
 
 API = "https://api.cloudflare.com/client/v4"
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -22,87 +21,26 @@ CONFIGS = tuple(x.strip() for x in os.environ.get("D1_CONFIG_GLOBS", "").split("
 OUT = Path(os.environ.get("DAILY_USAGE_OUTPUT_DIR", "daily-usage"))
 DAYS = max(1, min(31, int(os.environ.get("D1_HISTORY_DAYS", "7"))))
 DB_RE = re.compile(r'"database_name"\s*:\s*"([^"]+)"[\s\S]{0,400}?"database_id"\s*:\s*"([0-9a-fA-F-]{36})"')
-ZERO_UUID = "00000000-0000-0000-0000-000000000000"
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+ZERO_UUID = cloudflare_api.ZERO_UUID
+UUID_RE = cloudflare_api.UUID_RE
 
 
 def api(url: str, payload: dict[str, Any]) -> dict[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload, separators=(",", ":")).encode(),
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "User-Agent": "github-actions-cloudflare-d1-history",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            body = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:1200]
-        raise RuntimeError(f"Cloudflare HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Cloudflare request failed: {error.reason}") from error
-    if body.get("success") is False or body.get("errors"):
-        raise RuntimeError(f"Cloudflare API error: {json.dumps(body.get('errors'))[:1200]}")
-    return body
+    return cloudflare_api.request_json(url, token=TOKEN, user_agent="github-actions-cloudflare-d1-history", payload=payload)
 
 
 def is_placeholder_database_id(value: str) -> bool:
-    return str(value or "").strip().lower() == ZERO_UUID
+    return cloudflare_api.is_placeholder_database_id(value)
 
 
 def request_database_id_by_name(name: str) -> str:
-    if not TOKEN or not ACCOUNT:
-        raise RuntimeError("Cloudflare credentials are required to resolve a placeholder D1 database ID")
-    query = urllib.parse.urlencode({"name": name, "per_page": 100})
-    url = f"{API}/accounts/{urllib.parse.quote(ACCOUNT, safe='')}/d1/database?{query}"
-    request = urllib.request.Request(
-        url,
-        method="GET",
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Accept": "application/json",
-            "User-Agent": "github-actions-cloudflare-d1-history",
-        },
+    return cloudflare_api.request_database_id_by_name(
+        name, token=TOKEN, account=ACCOUNT, user_agent="github-actions-cloudflare-d1-history", api_base=API
     )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            body = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:800]
-        raise RuntimeError(f"Cloudflare D1 name lookup HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Cloudflare D1 name lookup failed: {error.reason}") from error
-    if body.get("success") is False or body.get("errors"):
-        raise RuntimeError(f"Cloudflare D1 name lookup error: {json.dumps(body.get('errors'))[:800]}")
-    rows = body.get("result") or []
-    matches = [
-        str(row.get("uuid") or row.get("id") or row.get("database_id") or "").strip().lower()
-        for row in rows
-        if str(row.get("name") or "") == name
-    ]
-    matches = [value for value in matches if UUID_RE.fullmatch(value) and not is_placeholder_database_id(value)]
-    if len(matches) != 1:
-        raise RuntimeError(f"Expected exactly one Cloudflare D1 database named {name}, found {len(matches)}")
-    return matches[0]
 
 
 def resolve_database_id(name: str, configured_id: str, lookup: Any | None = None) -> str:
-    database_id = str(configured_id or "").strip().lower()
-    if not database_id:
-        raise RuntimeError(f"D1 database {name} has no configured database_id")
-    if not is_placeholder_database_id(database_id):
-        if not UUID_RE.fullmatch(database_id):
-            raise RuntimeError(f"D1 database {name} has an invalid database_id")
-        return database_id
-    resolved = str((lookup or request_database_id_by_name)(name) or "").strip().lower()
-    if not UUID_RE.fullmatch(resolved) or is_placeholder_database_id(resolved):
-        raise RuntimeError(f"Cloudflare did not resolve a valid D1 database ID for {name}")
-    return resolved
+    return cloudflare_api.resolve_database_id(name, configured_id, lookup or request_database_id_by_name)
 
 
 def configured_database_ids(resolve_by_name: Any | None = None) -> set[str]:
@@ -146,10 +84,7 @@ def document() -> str:
 
 
 def number(value: Any) -> int:
-    try:
-        return max(0, int(float(value or 0)))
-    except (TypeError, ValueError):
-        return 0
+    return cloudflare_api.int_number(value)
 
 
 def aggregate(groups: list[dict[str, Any]], database_ids: set[str], start: dt.date, days: int) -> list[dict[str, Any]]:

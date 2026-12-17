@@ -10,16 +10,15 @@ import json
 import os
 import re
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
+import cloudflare_api
+
 API = "https://api.cloudflare.com/client/v4/graphql"
-D1_API = "https://api.cloudflare.com/client/v4"
-ZERO_UUID = "00000000-0000-0000-0000-000000000000"
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+D1_API = cloudflare_api.API_BASE
+ZERO_UUID = cloudflare_api.ZERO_UUID
+UUID_RE = cloudflare_api.UUID_RE
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
 ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CONFIGS = tuple(x.strip() for x in os.environ.get("D1_CONFIG_GLOBS", "worker/wrangler*.jsonc").split(",") if x.strip())
@@ -90,65 +89,21 @@ def sanitize_query(value: Any) -> str:
 
 
 def number(value: Any) -> float:
-    try:
-        parsed = float(value or 0)
-        return max(0, parsed)
-    except (TypeError, ValueError):
-        return 0
+    return cloudflare_api.float_number(value)
 
 
 def is_placeholder_database_id(value: str) -> bool:
-    return str(value or "").strip().lower() == ZERO_UUID
+    return cloudflare_api.is_placeholder_database_id(value)
 
 
 def request_database_id_by_name(name: str) -> str:
-    if not TOKEN or not ACCOUNT:
-        raise RuntimeError("Cloudflare credentials are required to resolve a placeholder D1 database ID")
-    query = urllib.parse.urlencode({"name": name, "per_page": 100})
-    url = f"{D1_API}/accounts/{urllib.parse.quote(ACCOUNT, safe='')}/d1/database?{query}"
-    req = urllib.request.Request(
-        url,
-        method="GET",
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Accept": "application/json",
-            "User-Agent": "github-actions-d1-query-costs",
-        },
+    return cloudflare_api.request_database_id_by_name(
+        name, token=TOKEN, account=ACCOUNT, user_agent="github-actions-d1-query-costs", api_base=D1_API
     )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            body = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:800]
-        raise RuntimeError(f"Cloudflare D1 name lookup HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Cloudflare D1 name lookup failed: {error.reason}") from error
-    if body.get("success") is False or body.get("errors"):
-        raise RuntimeError(f"Cloudflare D1 name lookup error: {json.dumps(body.get('errors'))[:800]}")
-    rows = body.get("result") or []
-    matches = [
-        str(row.get("uuid") or row.get("id") or row.get("database_id") or "").strip().lower()
-        for row in rows
-        if str(row.get("name") or "") == name
-    ]
-    matches = [value for value in matches if UUID_RE.fullmatch(value) and not is_placeholder_database_id(value)]
-    if len(matches) != 1:
-        raise RuntimeError(f"Expected exactly one Cloudflare D1 database named {name}, found {len(matches)}")
-    return matches[0]
 
 
 def resolve_database_id(name: str, configured_id: str, lookup: Any | None = None) -> str:
-    database_id = str(configured_id or "").strip().lower()
-    if not database_id:
-        raise RuntimeError(f"D1 database {name} has no configured database_id")
-    if not is_placeholder_database_id(database_id):
-        if not UUID_RE.fullmatch(database_id):
-            raise RuntimeError(f"D1 database {name} has an invalid database_id")
-        return database_id
-    resolved = str((lookup or request_database_id_by_name)(name) or "").strip().lower()
-    if not UUID_RE.fullmatch(resolved) or is_placeholder_database_id(resolved):
-        raise RuntimeError(f"Cloudflare did not resolve a valid D1 database ID for {name}")
-    return resolved
+    return cloudflare_api.resolve_database_id(name, configured_id, lookup or request_database_id_by_name)
 
 
 def databases(resolve_id_by_name: Any | None = None) -> dict[str, str]:
@@ -171,28 +126,14 @@ def databases(resolve_id_by_name: Any | None = None) -> dict[str, str]:
 
 
 def request(document: str, variables: dict[str, Any]) -> list[dict[str, Any]]:
-    payload = json.dumps({"query": document, "variables": variables}, separators=(",", ":")).encode()
-    req = urllib.request.Request(
-        API,
-        data=payload,
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "User-Agent": "github-actions-d1-query-costs",
-        },
+    body = cloudflare_api.request_json(
+        API, token=TOKEN, user_agent="github-actions-d1-query-costs",
+        payload={"query": document, "variables": variables},
+        http_label="Cloudflare GraphQL HTTP",
+        url_label="Cloudflare GraphQL request failed",
+        api_label="Cloudflare GraphQL error",
+        check_success=False,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=60) as response:
-            body = json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:1200]
-        raise RuntimeError(f"Cloudflare GraphQL HTTP {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Cloudflare GraphQL request failed: {error.reason}") from error
-    if body.get("errors"):
-        raise RuntimeError(f"Cloudflare GraphQL error: {json.dumps(body['errors'])[:1200]}")
     accounts = (((body.get("data") or {}).get("viewer") or {}).get("accounts") or [])
     if len(accounts) != 1:
         raise RuntimeError(f"Expected one GraphQL account row, got {len(accounts)}")

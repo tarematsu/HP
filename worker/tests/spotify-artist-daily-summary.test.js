@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
+import { sqliteD1 } from './helpers/sqlite-d1.js';
+
 import { spotifyArtistDailyRefreshStatements } from '../src/spotify-playcount-summary.js';
 
 const migration = readFileSync(
@@ -14,26 +16,8 @@ const top10Migration = readFileSync(
   'utf8',
 );
 
-function statement(sqlite, sql, bindings = []) {
-  return {
-    sql,
-    bindings,
-    bind(...nextBindings) {
-      return statement(sqlite, sql, nextBindings);
-    },
-    async run() {
-      const result = sqlite.prepare(sql).run(...bindings);
-      return { meta: { changes: Number(result.changes || 0) } };
-    },
-  };
-}
-
 function d1(sqlite) {
-  return {
-    prepare(sql) {
-      return statement(sqlite, sql);
-    },
-  };
+  return sqliteD1(sqlite);
 }
 
 function createSpotifySchema(sqlite) {

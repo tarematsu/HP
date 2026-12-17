@@ -7,6 +7,7 @@ import {
   saveQueueReachability,
 } from '../../packages/sh-shared/queue-reachability.mjs';
 import { FakeD1Database } from './helpers/fake-d1.js';
+import { sqliteD1 as createSqliteD1 } from '../../worker/tests/helpers/sqlite-d1.js';
 
 function sqliteD1() {
   const sqlite = new DatabaseSync(':memory:');
@@ -21,19 +22,7 @@ function sqliteD1() {
   )`);
   return {
     sqlite,
-    prepare(sql) {
-      const statement = sqlite.prepare(sql);
-      return {
-        bind(...params) {
-          return {
-            async run() {
-              const result = statement.run(...params);
-              return { meta: { changes: Number(result.changes || 0) } };
-            },
-          };
-        },
-      };
-    },
+    ...createSqliteD1(sqlite, { eagerPrepare: true }),
   };
 }
 

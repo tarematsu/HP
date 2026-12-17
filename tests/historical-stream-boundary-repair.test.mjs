@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sqliteD1 } from '../worker/tests/helpers/sqlite-d1.js';
 import { DatabaseSync } from 'node:sqlite';
 
 import { repairHistoricalStreamBoundaries } from '../worker/scripts/repair-historical-stream-boundaries.mjs';
@@ -8,15 +9,7 @@ const DAY = 86_400_000;
 const ts = (iso) => Date.parse(iso);
 
 function adapter(db) {
-  return { prepare(sql) {
-    let args = [];
-    return {
-      bind(...values) { args = values; return this; },
-      async all() { return { results: db.prepare(sql).all(...args) }; },
-      async first() { return db.prepare(sql).get(...args) ?? null; },
-      async run() { return db.prepare(sql).run(...args); },
-    };
-  } };
+  return sqliteD1(db, { mutateBind: true, rawRun: true });
 }
 
 function fixture() {

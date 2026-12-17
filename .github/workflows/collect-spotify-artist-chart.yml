@@ -37,13 +37,9 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node
         with:
-          node-version: '22'
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+          python: 'true'
 
       - name: Install Spotify auth client
         run: python -m pip install --disable-pip-version-check --no-cache-dir 'curl-cffi==0.16.3'
