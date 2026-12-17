@@ -23,7 +23,7 @@ test('HomePanel Live Tail errors are filtered and exposed in the canonical obser
     { $workers: { outcome: 'exception' }, message: 'Twivideo import failed', exception: { message: 'D1_ERROR' } },
     { $metadata: { level: 'error' }, message: 'unrelated worker error' },
   ];
-  const log = events.map((event) => `LIVE_TAIL_EVENT=${JSON.stringify(event)}`).join('\\n');
+  const log = events.map((event) => `LIVE_TAIL_EVENT=${JSON.stringify(event)}`).join('\n');
   const summary = extractHomePanelLiveTailDiagnostics(log);
   assert.match(summary, /Twivideo import failed/);
   assert.match(summary, /unrelated worker error/);
