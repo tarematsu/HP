@@ -102,7 +102,6 @@ test('manual recovery entry point is a no-op and pause workflows cannot execute 
   assert.match(script, /intentionally disabled/i);
   assert.doesNotMatch(script, /fetch\(|\.send\(/);
   for (const path of [
-    '../../.github/workflows/backfill-spotify-japan-charts.yml',
     '../../.github/workflows/diagnose-spotify-japan-charts.yml',
     '../../.github/workflows/collect-spotify-chart-now.yml',
     '../../.github/workflows/collect-spotify-artist-chart.yml',
