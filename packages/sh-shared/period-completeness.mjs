@@ -344,13 +344,6 @@ function summaryMetricAssessment(row, mode, dailyRows) {
   };
 }
 
-export function summaryDailyCoverageReasons(row, mode, dailyRows) {
-  if (mode === 'daily' || !Array.isArray(dailyRows)) return [];
-  if (mode === 'weekly' && isTrustedEmailWeekly(row)
-      && parseQualityFlags(row?.quality_flags).includes('stationhead_email_recap')) return [];
-  return summaryMetricAssessment(row, mode, dailyRows)?.reasons || [];
-}
-
 function isBoundaryOnlyIncomplete(reasons) {
   return reasons.length > 0 && reasons.every((reason) => (
     reason === 'missing_period_start' || reason === 'missing_period_end'

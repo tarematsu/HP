@@ -383,11 +383,6 @@ async function auditMaterializedVariant(baseUrl, variant, options = {}) {
   };
 }
 
-export async function auditMaterializedDashboard(baseUrl, options = {}) {
-  const dashboard = MATERIALIZED_API_VARIANTS.find(({ key }) => key === 'dashboard');
-  return auditMaterializedVariant(baseUrl, dashboard, options);
-}
-
 export async function auditMaterializedPages(baseUrl, options = {}) {
   const now = Number(options.now ?? Date.now());
   const variants = [];

@@ -61,20 +61,3 @@ export async function refreshMissingMetadata(rows, env) {
   return persisted;
 }
 
-export async function enrichMissingRows(rows, env) {
-  const { resolved, persisted } = await resolveMissingMetadata(rows, env);
-  if (!resolved.size) return { rows, persisted };
-  return {
-    persisted,
-    rows: rows.map((row) => {
-      const value = resolved.get(row.spotify_id);
-      if (!value) return row;
-      return {
-        ...row,
-        title: bestText(row.title, row.raw_title, row.display_title, value.title),
-        artist: bestText(row.artist, row.raw_artist, value.artist),
-        spotify_url: row.spotify_url || value.spotify_url || null,
-      };
-    }),
-  };
-}

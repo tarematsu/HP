@@ -92,9 +92,3 @@ export async function applyStationheadLeaderboardProbeInput(value: unknown, env:
   return { status: 200, body: { accepted: records.length, stored: true, unchanged: false, reported: true, delivery: "queue", historyKey } };
 }
 
-export async function stationheadLeaderboardLatestProbeResponse(env: Env): Promise<Response> {
-  if (!env.LEADERBOARD_SOURCE_R2) return Response.json({ error: "probe storage unavailable" }, { status: 503 });
-  const object = await env.LEADERBOARD_SOURCE_R2.get(LATEST_KEY);
-  if (!object) return Response.json({ error: "probe unavailable" }, { status: 404, headers: { "Cache-Control": "no-store" } });
-  return new Response(object.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
-}

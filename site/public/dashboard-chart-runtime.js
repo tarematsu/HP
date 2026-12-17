@@ -22,13 +22,6 @@ export function dashboardValueBounds(values, {
   return { minimum, maximum, range: maximum - minimum };
 }
 
-export function roundedDashboardMaximum(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number) || number <= 0) return 1;
-  const step = number <= 20 ? 5 : number <= 100 ? 10 : number <= 500 ? 50 : 100;
-  return Math.max(step, Math.ceil(number / step) * step);
-}
-
 export function appendDashboardLegendItem(label, color, {
   className = '',
   datasetKey = '',
@@ -119,29 +112,6 @@ export function dashboardMissingIndexBands(rows, positions, area, {
       });
       start = -1;
     }
-  }
-  return bands;
-}
-
-export function dashboardMissingGapBands(rows, positions, area, {
-  time = (row) => Number(row?.timestamp ?? row?.observed_at),
-  maxGap,
-  edgeInset = 0,
-} = {}) {
-  if (!Array.isArray(rows) || rows.length < 2 || !Array.isArray(positions) || positions.length < 2 || !area || !Number.isFinite(maxGap)) return [];
-  const inset = Math.max(0, Number(edgeInset) || 0);
-  const bands = [];
-  for (let index = 1; index < rows.length; index += 1) {
-    const previousTime = Number(time(rows[index - 1], index - 1));
-    const currentTime = Number(time(rows[index], index));
-    if (!Number.isFinite(previousTime) || !Number.isFinite(currentTime) || currentTime - previousTime <= maxGap) continue;
-    const previousX = Number(positions[index - 1]);
-    const currentX = Number(positions[index]);
-    if (!Number.isFinite(previousX) || !Number.isFinite(currentX)) continue;
-    bands.push({
-      left: Math.max(Number(area.left), previousX + inset),
-      right: Math.min(Number(area.left) + Number(area.width), currentX - inset),
-    });
   }
   return bands;
 }

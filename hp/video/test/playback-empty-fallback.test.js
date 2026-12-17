@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { readSeededPlaybackCursorPage } from '../src/playback-feed.js';
-import { readOrientationPlaybackCursorPage } from '../src/oriented-playback-feed.js';
 
 function createDb({ rankingUpper = [], rankingLower = [], fallbackRows = [] }) {
   const db = {
@@ -79,47 +78,5 @@ test('normal playback does not use fallback when compacted feed has rows', async
   });
 
   assert.deepEqual(page.items.map((row) => row.id), [1]);
-  assert.ok(db.sql.every((sql) => !sql.includes('FROM videos AS video')));
-});
-
-test('orientation playback falls back when the compacted feed is empty', async () => {
-  const db = createDb({
-    fallbackRows: [
-      { id: 22, mediaUrl: 'https://cdn.example/video/1280x720/22.mp4' },
-      { id: 21, mediaUrl: 'https://cdn.example/video/720x1280/21.mp4' }
-    ]
-  });
-
-  const page = await readOrientationPlaybackCursorPage(db, {
-    orientation: 'vertical',
-    seed: 17,
-    cursor: 'start',
-    limit: 2
-  });
-
-  assert.deepEqual(page.items.map((row) => row.id), [21]);
-  assert.equal(page.nextCursor, null);
-  assert.ok(db.sql.some((sql) => sql.includes('FROM videos AS video')));
-});
-
-test('orientation playback does not fall back when compacted candidates exist', async () => {
-  const db = createDb({
-    rankingUpper: [
-      { id: 1, shuffleKey: 100, mediaUrl: 'https://cdn.example/video/1280x720/1.mp4' }
-    ],
-    fallbackRows: [
-      { id: 21, mediaUrl: 'https://cdn.example/video/720x1280/21.mp4' }
-    ]
-  });
-
-  const page = await readOrientationPlaybackCursorPage(db, {
-    orientation: 'vertical',
-    seed: 17,
-    cursor: 'start',
-    limit: 2
-  });
-
-  assert.deepEqual(page.items, []);
-  assert.equal(page.nextCursor, null);
   assert.ok(db.sql.every((sql) => !sql.includes('FROM videos AS video')));
 });

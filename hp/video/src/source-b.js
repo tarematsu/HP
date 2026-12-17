@@ -101,14 +101,6 @@ export function addMediaCandidates(output, value, mediaHost = mediaHostFor()) {
   return output;
 }
 
-export function validNextUrl(value, fallback = '') {
-  try {
-    return normalizeSourceUrl(value || fallback);
-  } catch {
-    return '';
-  }
-}
-
 export async function collectSourceBApi(env = {}, signal, fetchImpl = globalThis.fetch) {
   return collectSourceBMediaUrls(env, signal, fetchImpl);
 }
