@@ -54,6 +54,8 @@ const DIAGNOSTIC_SECTION_LIMITS = Object.freeze({
   observability: 6_500,
   telemetry: 6_500,
   r2Collection: 12_000,
+  homePanelLiveTail: 6_500,
+  homePanelLiveTail: 6_500,
 });
 
 export function isCurrentMainTarget(targetSha, mainSha) {
@@ -95,6 +97,29 @@ function diagnosticSection(id, title, body, state, maximum) {
   return `<a id="${id}" name="${id}"></a>${renderSection(diagnosticSectionTitle(title, state), bounded)}`;
 }
 
+export function extractHomePanelLiveTailDiagnostics(text) {
+  const matches = [];
+  for (const line of String(text || '').split(/\\r?\\n/)) {
+    const marker = 'LIVE_TAIL_EVENT=';
+    const offset = line.indexOf(marker);
+    if (offset < 0) continue;
+    let event;
+    try { event = JSON.parse(line.slice(offset + marker.length)); } catch { continue; }
+    const workers = event?.$workers && typeof event.$workers === 'object' ? event.$workers : {};
+    const metadata = event?.$metadata && typeof event.$metadata === 'object' ? event.$metadata : {};
+    const source = event?.source && typeof event.source === 'object' ? event.source : {};
+    const outcome = String(workers.outcome || source.outcome || '').toLowerCase();
+    const level = String(metadata.level || source.level || '').toLowerCase();
+    const serialized = JSON.stringify(event);
+    const twivideoFailure = /twivideo-import|api\\/admin\\/import/i.test(serialized) && /500|internal server error|exception/i.test(serialized);
+    if (['error', 'failed', 'failure', 'exception'].includes(outcome) || ['error', 'fatal'].includes(level) || metadata.error || source.error || twivideoFailure) {
+      matches.push(JSON.stringify(event));
+    }
+  }
+  const unique = [...new Set(matches)].slice(-20);
+  if (!unique.length) return 'No error-like HomePanel Cloud events captured in this Live Tail window. This is a short sampling window, not persistent request history.';
+  return ['Captured error-like events (latest 20):', '', '```json', ...unique, '```'].join('\\n');
+}
 function pendingRunnerHealthBlock() {
   return renderActionsRunnerHealthBlock(`### GitHub Actions runner health
 
@@ -186,6 +211,7 @@ ${diagnosticSection('diagnostic-d1', 'Top D1 queries by rows read', renderedSumm
 ${diagnosticSection('diagnostic-observability', 'Cloudflare metrics and live diagnostics', renderedSummaries.observability, outcomes.query, DIAGNOSTIC_SECTION_LIMITS.observability)}
 ${diagnosticSection('diagnostic-telemetry', 'Current-deployment telemetry policy', renderedSummaries.telemetry, outcomes.telemetry, DIAGNOSTIC_SECTION_LIMITS.telemetry)}
 ${diagnosticSection('diagnostic-r2-collection', 'R2 collection freshness', renderedSummaries.r2Collection || 'R2 diagnostic unavailable', outcomes.r2Collection, DIAGNOSTIC_SECTION_LIMITS.r2Collection)}
+${diagnosticSection('diagnostic-homepanel-live-tail', 'HomePanel Cloud Live Tail errors', renderedSummaries.homePanelLiveTail, 'informational', DIAGNOSTIC_SECTION_LIMITS.homePanelLiveTail)}
 `;
   const safeBody = sanitizeText(body).trim();
   if (safeBody.length > MAX_ISSUE_BODY_CHARS) {
@@ -246,6 +272,7 @@ export async function publishFromEnvironment() {
     observability,
     telemetry,
     r2Collection,
+    homePanelLiveTailRaw,
   ] = await Promise.all([
     currentMainSha(request),
     readOptionalJson('active-worker-deployments.json'),
@@ -258,7 +285,9 @@ export async function publishFromEnvironment() {
     readOptionalText('observability-summary.md'),
     readOptionalText('telemetry-summary.md'),
     readOptionalText('r2-collection-summary.md'),
+    readOptionalText('live-tail/homepanel-cloud.log'),
   ]);
+  const homePanelLiveTail = extractHomePanelLiveTailDiagnostics(homePanelLiveTailRaw);
   if (!isCurrentMainTarget(targetSha, mainSha)) {
     console.log(`::warning title=Skip stale observability issue::target_sha=${targetSha} current_main_sha=${mainSha}`);
     return;
@@ -294,7 +323,7 @@ export async function publishFromEnvironment() {
     trigger: process.env.OBSERVABILITY_TRIGGER || 'unknown',
     lookbackMinutes: process.env.LOOKBACK_MINUTES || '60',
     outcomes,
-    summaries: { publicHealth, daily, freeTier, contract, d1Insights, observability, telemetry, r2Collection },
+    summaries: { publicHealth, daily, freeTier, contract, d1Insights, observability, telemetry, r2Collection, homePanelLiveTail },
     activeDeployments,
     recentMerges,
     actionsRunnerHealthBlock: extractActionsRunnerHealthBlock(existingIssue?.body),
