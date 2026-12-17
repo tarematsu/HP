@@ -19,9 +19,9 @@ const DEFAULT_IMPORT_SOURCE_URL = 'https://example.invalid/manual-import';
 
 function diagnosticErrorText(error) {
   return String(error?.message || error)
-    .replace(/Bearer\\s+[^\\s,;]+/gi, 'Bearer [redacted]')
-    .replace(/((?:token|secret|password|authorization)\\s*[=:]\\s*)[^\\s,;]+/gi, '$1[redacted]')
-    .replace(/[\\r\\n\\t]+/g, ' ')
+    .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+    .replace(/((?:token|secret|password|authorization)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/[\r\n\t]+/g, ' ')
     .slice(0, 300);
 }
 
