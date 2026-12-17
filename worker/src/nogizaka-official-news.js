@@ -265,10 +265,6 @@ export async function nogizakaNewsDueState(env, now = Date.now()) {
   }
 }
 
-export async function nogizakaNewsCheckDue(env, now = Date.now()) {
-  return (await nogizakaNewsDueState(env, now)).newsCheckDue;
-}
-
 export async function nogizakaStationProbeDue(env, now = Date.now()) {
   return (await nogizakaNewsDueState(env, now)).stationProbeDue;
 }

@@ -18,7 +18,7 @@ jobs:
       MANUAL_IMPORT_QUEUE: videoscraper-manual-imports
       MANUAL_IMPORT_DLQ: videoscraper-manual-imports-dlq
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Resolve Cloudflare account context
         uses: ./.github/actions/cloudflare-context
         with:

@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   TRACK_HISTORY_GRACE_MS,
   TRACK_HISTORY_SQL,
-} from '../functions/lib/track-history-handler.js';
+} from '../functions/lib/track-history-restored-handler.js';
 
 function createDatabase() {
   const db = new DatabaseSync(':memory:');

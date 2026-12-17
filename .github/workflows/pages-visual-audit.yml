@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node
         uses: ./.github/actions/setup-node
@@ -46,6 +46,10 @@ jobs:
       - name: Install Playwright
         run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.54.0
 
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.54.0
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
@@ -115,13 +119,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
       - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npm ci --prefer-offline --no-audit --no-fund
         working-directory: site
       - run: npm run assets:build
         working-directory: site
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.54.0
       - run: npx playwright install --with-deps chromium
       - name: Check responsive navigation with isolated API fixtures
         run: node site/scripts/check-pages-browser.mjs

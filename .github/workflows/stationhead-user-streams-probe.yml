@@ -11,9 +11,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
       - run: npm install --no-audit --no-fund
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.54.0
       - run: npx playwright install --with-deps chromium
       - name: Fetch Buddies total_streams without Start Listening
         run: node .github/scripts/probe-stationhead-user-streams.mjs

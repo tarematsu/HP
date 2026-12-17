@@ -28,7 +28,7 @@ jobs:
       - name: Validate confirmation
         run: test "${{ inputs.confirmation }}" = "ROLLBACK_HOMEPANEL"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Resolve Cloudflare account context
         uses: ./.github/actions/cloudflare-context

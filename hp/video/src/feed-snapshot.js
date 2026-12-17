@@ -4,7 +4,7 @@ import {
   matchesVideoOrientationFilter
 } from './video-orientation.js';
 import { runtimeEnvForDb } from './runtime-env.js';
-import { buildWeightedPlaybackPage } from './weighted-playback.js';
+import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
 
 const SNAPSHOT_KEY = 'video/active-playback/v1.json';
 const SNAPSHOT_SCHEMA_VERSION = 4;
@@ -13,6 +13,7 @@ const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
 const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
 const SNAPSHOT_CACHE_URL = 'https://homepanel.internal/video/active-playback/v1.json';
 const SNAPSHOT_CACHES = new WeakMap();
+const LAST_REFRESH_BY_DB = new WeakMap();
 
 function validItem(value) {
   return value
@@ -29,17 +30,19 @@ function parseSnapshot(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (value.schemaVersion !== SNAPSHOT_SCHEMA_VERSION || !Array.isArray(value.items)) return null;
   if (!value.items.every(validItem)) return null;
+  const generatedAt = String(value.generatedAt || '');
+  const generatedMs = Date.parse(generatedAt);
   return {
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     contentHash: String(value.contentHash || ''),
-    generatedAt: String(value.generatedAt || ''),
-    items: value.items.map((item) => ({
+    generatedAt,
+    items: prepareWeightedRows(value.items.map((item) => ({
       id: Number(item.id),
       mediaUrl: item.mediaUrl,
       firstSeenAt: String(item.firstSeenAt || ''),
       orientation: String(item.orientation),
       classification: item.classification === 'anime' || item.classification === 'other' ? item.classification : null
-    }))
+    })), Number.isFinite(generatedMs) ? generatedMs : Date.now())
   };
 }
 
@@ -47,10 +50,10 @@ function cacheApi() {
   return globalThis.caches?.default || null;
 }
 
-async function cacheSnapshot(snapshot) {
+async function cacheSnapshot(snapshot, bodyText = null) {
   const cache = cacheApi();
   if (!cache) return;
-  await cache.put(SNAPSHOT_CACHE_URL, new Response(JSON.stringify(snapshot), {
+  await cache.put(SNAPSHOT_CACHE_URL, new Response(bodyText ?? JSON.stringify(snapshot), {
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'public, max-age=300'
@@ -77,10 +80,13 @@ async function readSnapshot(bucket) {
 
   const object = await bucket.get(SNAPSHOT_KEY);
   if (!object) return null;
-  const snapshot = parseSnapshot(await object.json());
+  const bodyText = await object.text();
+  let parsed = null;
+  try { parsed = JSON.parse(bodyText); } catch { parsed = null; }
+  const snapshot = parseSnapshot(parsed);
   if (!snapshot) throw new Error('R2 active playback snapshot is invalid');
   SNAPSHOT_CACHES.set(bucket, { snapshot, expiresAt: now + SNAPSHOT_CACHE_TTL_MS });
-  void cacheSnapshot(snapshot);
+  void cacheSnapshot(snapshot, bodyText);
   return snapshot;
 }
 
@@ -104,7 +110,11 @@ export async function readFeedSnapshotPage(db, options) {
   const orientation = String(options.orientation || 'both');
   const candidates = orientation === 'both'
     ? snapshot.items
-    : snapshot.items.filter((item) => matchesVideoOrientationFilter(item.mediaUrl, orientation, item.classification));
+    : snapshot.items.filter((item) => (item.orientation === 'vertical' || item.orientation === 'horizontal')
+      ? (orientation === 'anime'
+        ? item.classification === 'anime'
+        : item.classification !== 'anime' && item.orientation === orientation)
+      : matchesVideoOrientationFilter(item.mediaUrl, orientation, item.classification));
   const snapshotTime = Date.parse(snapshot.generatedAt);
   const page = buildWeightedPlaybackPage(candidates, {
     ...options,
@@ -162,17 +172,35 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
       }
     });
   }
+  const generatedMs = Date.parse(snapshot.generatedAt);
+  prepareWeightedRows(snapshot.items, Number.isFinite(generatedMs) ? generatedMs : Date.now());
   SNAPSHOT_CACHES.set(bucket, {
     snapshot,
     expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS
   });
-  await cacheSnapshot(snapshot);
+  await cacheSnapshot({
+    schemaVersion: snapshot.schemaVersion,
+    contentHash: snapshot.contentHash,
+    generatedAt: snapshot.generatedAt,
+    items: snapshot.items.map(({ weightExponent, ...item }) => item)
+  });
   return { written: !unchanged, rowCount: snapshot.items.length };
 }
 
 export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOString()) {
   if (!env?.DB) return 0;
   const bucket = env?.DATA_BUCKET;
+  if (!bucket) {
+    // Without R2 there is no cross-isolate throttle marker; still coalesce
+    // bursts in-isolate so invalidate storms cannot full-scan repeatedly.
+    const requestedAt = Date.parse(generatedAt);
+    const last = LAST_REFRESH_BY_DB.get(env.DB);
+    if (last && Number.isFinite(requestedAt)
+        && requestedAt - last.at >= 0
+        && requestedAt - last.at < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
+      return last.rowCount;
+    }
+  }
   if (bucket) {
     const existing = await bucket.head(SNAPSHOT_KEY).catch(() => null);
     const existingAt = Date.parse(String(existing?.customMetadata?.generatedAt || ''));
@@ -241,6 +269,10 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
   const rows = result?.results || [];
   const hash = await feedContentHash(rows);
   await publishFeedSnapshot(env, rows, hash, generatedAt);
+  const refreshedAt = Date.parse(generatedAt);
+  if (Number.isFinite(refreshedAt)) {
+    LAST_REFRESH_BY_DB.set(env.DB, { at: refreshedAt, rowCount: rows.length });
+  }
   return rows.length;
 }
 

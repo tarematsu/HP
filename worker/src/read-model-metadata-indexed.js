@@ -4,6 +4,7 @@ import {
   trackTitleValue,
 } from './track-metadata-quality.js';
 import { text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
+import { canonicalTrackPresentationSql } from './canonical-track-presentation.js';
 
 const MAX_KEYS_PER_TYPE = 80;
 const CANONICAL_QUERY_UNAVAILABLE = 'canonical metadata query unavailable';
@@ -73,16 +74,29 @@ function uniqueRows(rows) {
 
 async function canonicalRowsByTrackId(db, trackIds) {
   if (!trackIds.length) return [];
-  return runRows(db, `SELECT track_id,spotify_id,isrc,title,artist,thumbnail_url,fetched_at
-    FROM sh_track_canonical_metadata
-    WHERE track_id IN (${placeholders(trackIds.length)})`, trackIds);
+  return runRows(db, canonicalTrackPresentationSql(`t.id IN (${placeholders(trackIds.length)})`), trackIds);
 }
 
 async function canonicalRowsByIsrc(db, isrcs) {
   if (!isrcs.length) return [];
-  return runRows(db, `SELECT track_id,spotify_id,isrc,title,artist,thumbnail_url,fetched_at
-    FROM sh_track_canonical_metadata
-    WHERE isrc IN (${placeholders(isrcs.length)})`, isrcs);
+  // Avoid filtering the UNION canonical view by isrc (full scans of both
+  // branches). Resolve track ids through the isrc indexes, read the track
+  // branch directly, and take dictionary-only rows from the dictionary PK.
+  const marks = placeholders(isrcs.length);
+  const [trackRows, dictionaryRows] = await Promise.all([
+    runRows(db, `SELECT id AS track_id,isrc FROM sh_tracks WHERE isrc IN (${marks})`, isrcs),
+    runRows(db, `SELECT NULL AS track_id,spotify_id,isrc,title,artist,thumbnail_url,
+        metadata_fetched_at AS fetched_at
+      FROM sh_track_dictionary WHERE isrc IN (${marks})`, isrcs),
+  ]);
+  const trackIds = [...new Set(trackRows
+    .map((row) => positiveInteger(row?.track_id)).filter(Boolean))];
+  const canonical = await canonicalRowsByTrackId(db, trackIds);
+  const coveredIsrcs = new Set(canonical.map((row) => normalizedIsrc(row?.isrc)).filter(Boolean));
+  const dictionaryOnly = dictionaryRows.filter(
+    (row) => !coveredIsrcs.has(normalizedIsrc(row?.isrc)),
+  );
+  return [...canonical, ...dictionaryOnly];
 }
 
 async function trackIdsBySpotify(db, spotifyIds) {

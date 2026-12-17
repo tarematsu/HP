@@ -18,7 +18,10 @@ function metadataDb(calls) {
         },
         async all() {
           calls.push({ sql, bindings: this.bindings });
-          if (/FROM sh_tracks/.test(sql)) {
+          if (/FROM sh_tracks/.test(sql) && /WHERE isrc IN/.test(sql)) {
+            return { results: [{ track_id: 42, isrc: 'JPX42' }] };
+          }
+          if (/FROM sh_tracks(?! AS t)/.test(sql)) {
             return { results: [{
               stationhead_track_id: 42,
               spotify_id: 'spotify-42',
@@ -30,9 +33,9 @@ function metadataDb(calls) {
               fetched_at: 10,
             }] };
           }
-          if (/FROM sh_track_canonical_metadata/.test(sql)) {
+          if (/FROM sh_tracks AS t/.test(sql)) {
             const wanted = new Set(this.bindings);
-            if (!wanted.has('spotify-42') && !wanted.has('JPX42')) return { results: [] };
+            if (!wanted.has('spotify-42') && !wanted.has('JPX42') && !wanted.has(42)) return { results: [] };
             return { results: [{
               track_id: 42,
               spotify_id: 'spotify-42',
@@ -74,7 +77,7 @@ test('Stationhead-only playback tracks use sh_tracks for identity and canonical 
   const identityCall = calls.find((call) => /FROM sh_tracks/.test(call.sql));
   assert.ok(identityCall);
   assert.match(identityCall.sql, /NULL AS title,NULL AS artist/);
-  assert.ok(calls.some((call) => /FROM sh_track_canonical_metadata/.test(call.sql)));
+  assert.ok(calls.some((call) => /FROM sh_tracks AS t/.test(call.sql)));
   assert.equal(calls.some((call) => /FROM sh_track_metadata/.test(call.sql)), false);
 });
 

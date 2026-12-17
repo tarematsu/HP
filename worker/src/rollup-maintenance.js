@@ -8,46 +8,6 @@ import { minuteFactReconcileCandidates, reconcileMinuteFactsForDay } from './min
 import { finiteNumber as finite } from './shared-utils.js';
 
 const MAX_DAILY_MINUTE_SAMPLES = 1_440;
-const STREAM_VALUE_SQL = `COALESCE(
-  CASE WHEN validated_stream_count IS NOT NULL AND validated_stream_count>0
-    AND validated_stream_count IS NOT total_listens THEN validated_stream_count END,
-  CASE WHEN current_stream_count IS NOT NULL AND current_stream_count>0
-    AND current_stream_count IS NOT total_listens THEN current_stream_count END
-)`;
-const DAILY_MINUTE_ROWS_CTE = `WITH ranked_daily_rows AS (
-  SELECT snapshots.*,
-    ROW_NUMBER() OVER (
-      PARTITION BY snapshots.channel_id,CAST(snapshots.observed_at/60000 AS INTEGER)
-      ORDER BY snapshots.observed_at DESC,snapshots.id DESC
-    ) AS minute_rank
-  FROM sh_channel_snapshots snapshots
-  WHERE snapshots.observed_at>=?1 AND snapshots.observed_at<?2
-), daily_minute_rows AS (
-  SELECT * FROM ranked_daily_rows WHERE minute_rank=1
-), selected_channel AS (
-  SELECT channel_id FROM daily_minute_rows
-  GROUP BY channel_id
-  ORDER BY COUNT(*) DESC,MAX(observed_at) DESC,channel_id ASC
-  LIMIT 1
-)`;
-const DAILY_BOUNDARIES_SQL = `${DAILY_MINUTE_ROWS_CTE}
-SELECT
-    (SELECT ${STREAM_VALUE_SQL} FROM daily_minute_rows
-     WHERE channel_id=(SELECT channel_id FROM selected_channel) AND ${STREAM_VALUE_SQL} IS NOT NULL
-     ORDER BY observed_at ASC,id ASC LIMIT 1) AS stream_start,
-    (SELECT ${STREAM_VALUE_SQL} FROM daily_minute_rows
-     WHERE channel_id=(SELECT channel_id FROM selected_channel) AND ${STREAM_VALUE_SQL} IS NOT NULL
-     ORDER BY observed_at DESC,id DESC LIMIT 1) AS stream_end,
-    (SELECT total_member_count FROM daily_minute_rows
-     WHERE channel_id=(SELECT channel_id FROM selected_channel) AND total_member_count IS NOT NULL
-     ORDER BY observed_at ASC,id ASC LIMIT 1) AS member_start,
-    (SELECT total_member_count FROM daily_minute_rows
-     WHERE channel_id=(SELECT channel_id FROM selected_channel) AND total_member_count IS NOT NULL
-     ORDER BY observed_at DESC,id DESC LIMIT 1) AS member_end,
-    (SELECT host_handle FROM daily_minute_rows
-     WHERE channel_id=(SELECT channel_id FROM selected_channel) AND host_handle IS NOT NULL AND host_handle<>''
-     GROUP BY host_handle ORDER BY COUNT(*) DESC,host_handle ASC LIMIT 1) AS primary_host`;
-
 // The normal maintenance path reads MINUTE_DB. Do not route that through the
 // sh_channel_snapshots compatibility view: the view alias plus the ranking CTE
 // can make SQLite materialize the full minute-fact history before applying the
@@ -184,23 +144,6 @@ async function upsertSummary(db, table, key, aggregate, boundaries, updatedAt, q
     finite(aggregate.quality_score) ?? 1, qualityFlags, updatedAt,
   ).run();
   return true;
-}
-
-async function rollupDaily(sourceDb, otherDb, period, now, qualityFlags = '["live_rollup"]') {
-  const aggregate = await sourceDb.prepare(`${DAILY_MINUTE_ROWS_CTE}
-    SELECT channel_id,MIN(observed_at) AS period_start,MAX(observed_at) AS period_end,
-      COUNT(*) AS sample_count,COUNT(listener_count) AS reliable_sample_count,
-      AVG(listener_count) AS listener_avg,MIN(listener_count) AS listener_min,
-      MAX(listener_count) AS listener_max,NULL AS likes_max,NULL AS distinct_tracks,1 AS quality_score
-    FROM daily_minute_rows
-    WHERE channel_id=(SELECT channel_id FROM selected_channel)
-    GROUP BY channel_id`)
-    .bind(period.start, period.end).first();
-  if (!aggregate || Number(aggregate.sample_count || 0) < 1) return false;
-  validateSummaryCounts('sh_daily_summary', aggregate);
-  const boundaries = await sourceDb.prepare(DAILY_BOUNDARIES_SQL)
-    .bind(period.start, period.end).first();
-  return upsertSummary(otherDb, 'sh_daily_summary', period.key, aggregate, boundaries, now, qualityFlags);
 }
 
 async function rollupMinuteDaily(minuteDb, otherDb, period, now, qualityFlags) {

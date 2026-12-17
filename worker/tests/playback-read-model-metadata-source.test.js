@@ -15,6 +15,16 @@ function metadataDb(rows, calls, name) {
         },
         async all() {
           const wanted = new Set(call.bindings);
+          if (/FROM sh_tracks AS t/.test(sql)) {
+            return { results: rows.filter((row) => wanted.has(row.track_id)) };
+          }
+          if (/FROM sh_tracks/.test(sql) && /WHERE isrc IN/.test(sql)) {
+            return {
+              results: rows
+                .filter((row) => row.track_id != null && wanted.has(row.isrc))
+                .map((row) => ({ track_id: row.track_id, isrc: row.isrc })),
+            };
+          }
           if (/FROM sh_tracks/.test(sql)) {
             return {
               results: rows
@@ -23,16 +33,14 @@ function metadataDb(rows, calls, name) {
             };
           }
           if (/FROM sh_track_dictionary/.test(sql)) {
+            const key = /WHERE isrc IN/.test(sql) ? 'isrc' : 'spotify_id';
             return {
               results: rows
-                .filter((row) => wanted.has(row.spotify_id))
+                .filter((row) => wanted.has(row[key]))
                 .map((row) => ({ ...row, track_id: null })),
             };
           }
-          const key = sql.includes('WHERE track_id IN')
-            ? 'track_id'
-            : (sql.includes('WHERE isrc IN') ? 'isrc' : 'spotify_id');
-          return { results: rows.filter((row) => wanted.has(row[key])) };
+          return { results: [] };
         },
       };
     },
@@ -67,8 +75,8 @@ test('playback read-model hydration reads canonical MINUTE_DB metadata only', as
   assert.equal(rows[0].title, 'Song');
   assert.equal(rows[0].artist, 'Artist');
   assert.equal(rows[0].thumbnail_url, 'https://img.example/cover.jpg');
-  assert.deepEqual(calls.map((call) => call.name), ['minute']);
-  assert.ok(calls.every(({ sql }) => /sh_track_canonical_metadata/.test(sql)));
+  assert.ok(calls.every((call) => call.name === 'minute'));
+  assert.ok(calls.every(({ sql }) => !/FROM sh_track_canonical_metadata/.test(sql)));
 });
 
 test('missing canonical metadata is not filled from BUDDIES_DB', async () => {
@@ -87,12 +95,12 @@ test('missing canonical metadata is not filled from BUDDIES_DB', async () => {
   }, ['sp1', 'sp2'], ['JPX1', 'JPX2']);
 
   assert.deepEqual(rows.map((row) => row.spotify_id), ['sp1']);
-  assert.deepEqual(calls.map((call) => call.name), ['minute', 'minute', 'minute']);
-  assert.match(calls[1].sql, /FROM sh_tracks/);
-  assert.match(calls[2].sql, /FROM sh_track_dictionary/);
-  assert.match(calls[2].sql, /WHERE spotify_id IS NOT NULL/);
-  assert.match(calls[2].sql, /spotify_id IN/);
-  assert.deepEqual(calls[2].bindings, ['sp2']);
+  assert.ok(calls.every((call) => call.name === 'minute'));
+  const dictionaryCall = calls.at(-1);
+  assert.match(dictionaryCall.sql, /FROM sh_track_dictionary/);
+  assert.match(dictionaryCall.sql, /WHERE spotify_id IS NOT NULL/);
+  assert.match(dictionaryCall.sql, /spotify_id IN/);
+  assert.deepEqual(dictionaryCall.bindings, ['sp2']);
 });
 
 test('incomplete canonical presentation remains authoritative instead of being patched by legacy cache', async () => {
@@ -114,5 +122,5 @@ test('incomplete canonical presentation remains authoritative instead of being p
   assert.equal(rows[0].isrc, 'JPBRIDGE1');
   assert.equal(rows[0].spotify_id, 'sp-bridge');
   assert.equal(rows[0].thumbnail_url, null);
-  assert.deepEqual(calls.map(({ name }) => name), ['minute']);
+  assert.ok(calls.every(({ name }) => name === 'minute'));
 });

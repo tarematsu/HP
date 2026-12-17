@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { loadTrackHistoryData } from '../site/functions/lib/track-history-handler.js';
+import { loadTrackHistoryData } from '../site/functions/lib/track-history-restored-handler.js';
 import { loadSakurazakaSeriesRows } from '../worker/src/pages-query-api-sakurazaka46jp.js';
 
 test('track history and compact realtime likes share one D1 batch', async () => {

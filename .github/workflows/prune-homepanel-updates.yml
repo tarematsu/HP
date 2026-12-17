@@ -27,7 +27,7 @@ jobs:
       UPDATE_BUCKET: ${{ vars.HOMEPANEL_UPDATE_BUCKET || 'homepanel-updates' }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           show-progress: false
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}

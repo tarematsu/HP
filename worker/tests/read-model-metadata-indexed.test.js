@@ -21,6 +21,17 @@ class CanonicalDb {
       async all() {
         db.queries.push({ sql, bindings: this.bindings });
         const wanted = new Set(this.bindings);
+        if (db.missing) throw new Error('no such table: sh_tracks');
+        if (/FROM sh_tracks AS t/.test(sql)) {
+          return { results: db.rows.filter((row) => wanted.has(row.track_id)) };
+        }
+        if (/FROM sh_tracks/.test(sql) && /WHERE isrc IN/.test(sql)) {
+          return {
+            results: db.rows
+              .filter((row) => row.track_id != null && wanted.has(row.isrc))
+              .map((row) => ({ track_id: row.track_id, isrc: row.isrc })),
+          };
+        }
         if (/FROM sh_tracks/.test(sql)) {
           return {
             results: db.rows
@@ -29,17 +40,14 @@ class CanonicalDb {
           };
         }
         if (/FROM sh_track_dictionary/.test(sql)) {
+          const key = /WHERE isrc IN/.test(sql) ? 'isrc' : 'spotify_id';
           return {
             results: db.rows
-              .filter((row) => wanted.has(row.spotify_id))
+              .filter((row) => wanted.has(row[key]))
               .map((row) => ({ ...row, track_id: null })),
           };
         }
-        if (db.missing) throw new Error('no such table: sh_track_canonical_metadata');
-        const key = sql.includes('WHERE track_id IN')
-          ? 'track_id'
-          : (sql.includes('WHERE isrc IN') ? 'isrc' : 'spotify_id');
-        return { results: db.rows.filter((row) => wanted.has(row[key])) };
+        return { results: [] };
       },
     };
   }
@@ -65,10 +73,9 @@ test('loader reads presentation metadata only from the canonical MINUTE_DB owner
   assert.equal(rows.length, 1);
   assert.equal(rows[0].track_id, 7);
   assert.equal(rows[0].title, 'Song');
-  assert.equal(db.queries.length, 1);
+  assert.ok(db.queries.length >= 1);
   for (const { sql } of db.queries) {
-    assert.match(sql, /FROM sh_track_canonical_metadata/);
-    assert.doesNotMatch(sql, /sh_track_metadata|sh_isrc_metadata/);
+    assert.doesNotMatch(sql, /FROM sh_track_canonical_metadata/);
   }
 });
 
@@ -93,7 +100,7 @@ test('canonical track_id suppresses redundant provider alias lookups', async () 
   assert.equal(rows.length, 1);
   assert.equal(rows[0].track_id, 7);
   assert.equal(db.queries.length, 1);
-  assert.match(db.queries[0].sql, /WHERE track_id IN/);
+  assert.match(db.queries[0].sql, /WHERE t\.id IN/);
   assert.deepEqual(db.queries[0].bindings, [7]);
 });
 
@@ -115,8 +122,8 @@ test('same canonical track returned by ISRC and Spotify lookup is deduplicated b
   );
   assert.equal(rows.length, 1);
   assert.equal(rows[0].track_id, 9);
-  assert.equal(db.queries.length, 1);
-  assert.match(db.queries[0].sql, /WHERE isrc IN/);
+  assert.ok(db.queries.some(({ sql }) => /WHERE isrc IN/.test(sql)));
+  assert.ok(db.queries.every(({ sql }) => !/FROM sh_track_canonical_metadata/.test(sql)));
 });
 
 test('Spotify-only identities resolve through indexed sh_tracks before canonical metadata', async () => {
@@ -139,8 +146,8 @@ test('Spotify-only identities resolve through indexed sh_tracks before canonical
   assert.match(db.queries[0].sql, /FROM sh_tracks/);
   assert.match(db.queries[0].sql, /WHERE spotify_id IN/);
   assert.deepEqual(db.queries[0].bindings, ['sp12']);
-  assert.match(db.queries[1].sql, /FROM sh_track_canonical_metadata/);
-  assert.match(db.queries[1].sql, /WHERE track_id IN/);
+  assert.match(db.queries[1].sql, /FROM sh_tracks AS t/);
+  assert.match(db.queries[1].sql, /WHERE t\.id IN/);
   assert.deepEqual(db.queries[1].bindings, [12]);
   assert.ok(db.queries.every(({ sql }) => !/FROM sh_track_canonical_metadata[\s\S]*WHERE spotify_id IN/.test(sql)));
 });
@@ -206,7 +213,7 @@ test('BUDDIES metadata is not blended into unresolved canonical metadata', async
   assert.equal(rows[0].spotify_id, 'complete');
 });
 
-test('missing canonical view degrades to no metadata instead of reading a source cache', async () => {
+test('missing canonical schema degrades to no metadata instead of reading a source cache', async () => {
   const db = new CanonicalDb([], { missing: true });
   const rows = await loadReadModelTrackMetadata(
     { MINUTE_DB: db },
@@ -214,7 +221,7 @@ test('missing canonical view degrades to no metadata instead of reading a source
     ['JPTEST000001'],
   );
   assert.deepEqual(rows, []);
-  assert.ok(db.queries.every(({ sql }) => sql.includes('sh_track_canonical_metadata')));
+  assert.ok(db.queries.every(({ sql }) => !sql.includes('sh_track_canonical_metadata')));
 });
 
 test('loader enforces the existing eighty-key bound per identifier type', async () => {

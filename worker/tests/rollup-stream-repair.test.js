@@ -10,9 +10,8 @@ const observedIndexMigration = readFileSync(
 );
 
 test('rollups reject total-listener values masquerading as total streams', () => {
-  assert.match(source, /validated_stream_count IS NOT total_listens/);
   assert.match(source, /current_stream_count IS NOT total_listens/);
-  assert.match(source, /COALESCE\([\s\S]*validated_stream_count[\s\S]*current_stream_count/);
+  assert.match(source, /WHEN source_code IN \(3,4\) THEN CASE WHEN total_listens>0/);
 });
 
 test('daily reconciliation waits for complete source coverage', () => {

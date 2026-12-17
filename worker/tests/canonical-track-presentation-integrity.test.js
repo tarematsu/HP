@@ -55,7 +55,7 @@ test('canonical metadata loader queries directly by track_id', async () => {
           return {
             async all() {
               calls.push({ sql, bindings });
-              if (sql.includes('WHERE track_id IN')) {
+              if (sql.includes('WHERE t.id IN')) {
                 return { results: [{
                   track_id: 42,
                   spotify_id: 'spotify-42',
@@ -78,7 +78,7 @@ test('canonical metadata loader queries directly by track_id', async () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].track_id, 42);
   assert.equal(rows[0].thumbnail_url, 'cover');
-  assert.equal(calls.some((call) => call.sql.includes('WHERE track_id IN') && call.bindings[0] === 42), true);
+  assert.equal(calls.some((call) => call.sql.includes('WHERE t.id IN') && call.bindings[0] === 42), true);
 });
 
 test('playback hydration applies canonical metadata by track_id before provider fallbacks', () => {

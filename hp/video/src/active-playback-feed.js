@@ -6,7 +6,8 @@ import {
   invalidateFeedSnapshotCache,
   readFeedSnapshotPage
 } from './feed-snapshot.js';
-import { buildWeightedPlaybackPage } from './weighted-playback.js';
+import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
+import { inferVideoOrientation } from './video-orientation.js';
 
 const MAX_PAGE_SIZE = 100;
 const FALLBACK_CACHE_TTL_MS = 5 * 60_000;
@@ -39,12 +40,13 @@ function parseFallbackSnapshot(value) {
   if (!Number.isFinite(Date.parse(generatedAt))) return null;
   return {
     generatedAt,
-    rows: value.rows.map((row) => ({
+    rows: prepareWeightedRows(value.rows.map((row) => ({
       id: Number(row.id),
       mediaUrl: row.mediaUrl,
       firstSeenAt: row.firstSeenAt,
+      orientation: inferVideoOrientation(row.mediaUrl),
       classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
-    }))
+    })), Date.parse(generatedAt))
   };
 }
 
@@ -59,7 +61,7 @@ async function readSharedFallbackSnapshot() {
 async function writeSharedFallbackSnapshot(snapshot) {
   const cache = cacheApi();
   if (!cache) return;
-  await cache.put(FALLBACK_CACHE_URL, new Response(JSON.stringify(snapshot), {
+  await cache.put(FALLBACK_CACHE_URL, new Response(JSON.stringify({ generatedAt: snapshot.generatedAt, rows: snapshot.rows.map(({ weightExponent, orientation, ...row }) => row) }), {
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'public, max-age=300'
@@ -141,12 +143,13 @@ async function readFallbackSnapshot(db) {
   const result = await activePlaybackRowsStatement(db).all();
   const snapshot = {
     generatedAt: new Date(now).toISOString(),
-    rows: (result?.results || []).map((row) => ({
+    rows: prepareWeightedRows((result?.results || []).map((row) => ({
       id: Number(row.id),
       mediaUrl: String(row.mediaUrl || ''),
       firstSeenAt: String(row.firstSeenAt || ''),
+      orientation: inferVideoOrientation(String(row.mediaUrl || '')),
       classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
-    })).filter(validFallbackRow)
+    })).filter(validFallbackRow), now)
   };
   fallbackRowsCaches.set(db, {
     snapshot,
@@ -176,7 +179,11 @@ export async function readAllActivePlaybackCursorPage(db, options = {}) {
   const fallback = await readFallbackSnapshot(db);
   const candidates = orientation === 'both'
     ? fallback.rows
-    : fallback.rows.filter((row) => matchesVideoOrientationFilter(row.mediaUrl, orientation, row.classification));
+    : fallback.rows.filter((row) => (row.orientation === 'vertical' || row.orientation === 'horizontal')
+      ? (orientation === 'anime'
+        ? row.classification === 'anime'
+        : row.classification !== 'anime' && row.orientation === orientation)
+      : matchesVideoOrientationFilter(row.mediaUrl, orientation, row.classification));
   const generatedAtMs = Date.parse(fallback.generatedAt);
   const page = buildWeightedPlaybackPage(candidates, {
     ...options,

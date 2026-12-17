@@ -37,7 +37,10 @@ function database(updates) {
               }] }),
             }] };
           }
-          if (/FROM sh_track_canonical_metadata/.test(sql)) return { results: metadata };
+          if (/FROM sh_tracks AS t/.test(sql)) return { results: metadata };
+          if (/FROM sh_tracks/.test(sql) && /WHERE isrc IN/.test(sql)) {
+            return { results: [{ track_id: 1, isrc: 'JPX1' }] };
+          }
           return { results: [] };
         },
         async run() {

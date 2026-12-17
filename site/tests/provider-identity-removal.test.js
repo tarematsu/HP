@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { TRACK_HISTORY_SQL } from '../functions/lib/track-history-handler.js';
+import { TRACK_HISTORY_SQL } from '../functions/lib/track-history-restored-handler.js';
 const activeSql = TRACK_HISTORY_SQL;
 
 test('active history and like SQL use Spotify and ISRC without Apple Music columns', () => {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   TRACK_HISTORY_GRACE_MS,
   TRACK_HISTORY_SQL,
-} from '../site/functions/lib/track-history-handler.js';
+} from '../site/functions/lib/track-history-restored-handler.js';
 import { createDatabase } from './helpers/track-history-db.mjs';
 
 function addQueue(db, { start, tracks, evidenceAt = start, station = 1, queueId = start }) {

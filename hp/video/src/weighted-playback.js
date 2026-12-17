@@ -48,10 +48,12 @@ export function seededPlaybackUnit(videoId, seed) {
   return (mixed + 1) / (UINT32_RANGE + 1);
 }
 
-export function weightedPlaybackKey(videoId, firstSeenAt, seed, nowMs = Date.now()) {
+export function weightedPlaybackKey(videoId, firstSeenAt, seed, nowMs = Date.now(), exponent = null) {
   const unit = seededPlaybackUnit(videoId, seed);
-  const weight = freshnessWeight(firstSeenAt, nowMs);
-  const weightedPriority = Math.pow(unit, 1 / weight);
+  const weightedPriority = Math.pow(
+    unit,
+    Number.isFinite(exponent) ? exponent : 1 / freshnessWeight(firstSeenAt, nowMs),
+  );
   return Math.min(
     MAX_CURSOR_KEY,
     Math.max(0, Math.floor((1 - weightedPriority) * MAX_CURSOR_KEY))
@@ -82,7 +84,7 @@ export function buildWeightedPlaybackPage(rows, options = {}) {
       source: row,
       order: order++,
       id: Number(row.id),
-      shuffleKey: weightedPlaybackKey(row.id, row.firstSeenAt, options.seed, referenceMs)
+      shuffleKey: weightedPlaybackKey(row.id, row.firstSeenAt, options.seed, referenceMs, row.weightExponent)
     };
     if (!rowAfterCursor(candidate, cursor)) continue;
     eligible += 1;
@@ -116,4 +118,17 @@ export function buildWeightedPlaybackPage(rows, options = {}) {
     rows: pageRows,
     nextCursor: hasMore && last ? encodePlaybackCursor(0, last) : null
   };
+}
+
+// Precompute per-row weight exponents once per snapshot so page builds avoid
+// a Date.parse per candidate per request. Keys stay bit-identical: the
+// exponent is exactly 1/freshnessWeight(firstSeenAt, referenceMs).
+export function prepareWeightedRows(rows, nowMs = Date.now()) {
+  const referenceMs = stableReferenceMs(nowMs);
+  for (const row of rows || []) {
+    if (row && typeof row === 'object') {
+      row.weightExponent = 1 / freshnessWeight(row.firstSeenAt, referenceMs);
+    }
+  }
+  return rows;
 }

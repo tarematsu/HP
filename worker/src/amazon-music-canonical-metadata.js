@@ -1,4 +1,5 @@
 import { text } from './shared-utils.js';
+import { canonicalTrackPresentationSql } from './canonical-track-presentation.js';
 const CANONICAL_METADATA_CHUNK_SIZE = 80;
 
 export async function loadAmazonMusicCanonicalMetadata(db, trackIdByAmazonId) {
@@ -10,9 +11,7 @@ export async function loadAmazonMusicCanonicalMetadata(db, trackIdByAmazonId) {
   for (let offset = 0; offset < trackIds.length; offset += CANONICAL_METADATA_CHUNK_SIZE) {
     const part = trackIds.slice(offset, offset + CANONICAL_METADATA_CHUNK_SIZE);
     const placeholders = part.map(() => '?').join(',');
-    const rows = await db.prepare(`SELECT track_id,title,artist
-      FROM sh_track_canonical_metadata
-      WHERE track_id IN (${placeholders})`)
+    const rows = await db.prepare(canonicalTrackPresentationSql(`t.id IN (${placeholders})`))
       .bind(...part).all();
     for (const row of rows?.results || []) {
       const trackId = Number(row?.track_id);

@@ -24,10 +24,17 @@ function queueDb(canonicalMetadata, updates, metadataCalls = []) {
               }] }),
             }] };
           }
-          if (/FROM sh_track_canonical_metadata|FROM sh_track_dictionary/.test(sql)) {
+          if (/FROM sh_tracks/.test(sql) && /WHERE isrc IN/.test(sql)) {
+            return {
+              results: canonicalMetadata
+                .filter((row) => this.bindings.includes(row.isrc))
+                .map((row) => ({ track_id: row.track_id, isrc: row.isrc })),
+            };
+          }
+          if (/FROM sh_tracks AS t|FROM sh_track_dictionary/.test(sql)) {
             metadataCalls.push({ sql, bindings: this.bindings });
             const wanted = new Set(this.bindings);
-            const key = /WHERE track_id IN/.test(sql)
+            const key = /WHERE t\.id IN/.test(sql)
               ? 'track_id'
               : (/WHERE isrc IN/.test(sql) ? 'isrc' : 'spotify_id');
             const rows = canonicalMetadata.filter((row) => wanted.has(row[key]));
@@ -75,8 +82,10 @@ test('metadata sync repairs an already persisted sparse playback queue', async (
 
   assert.deepEqual(result, { repaired: 1, skipped: false });
   assert.equal(updates.length, 1);
-  assert.equal(metadataCalls.length, 1);
+  assert.equal(metadataCalls.length, 2);
+  assert.match(metadataCalls[0].sql, /FROM sh_track_dictionary/);
   assert.match(metadataCalls[0].sql, /WHERE isrc IN/);
+  assert.match(metadataCalls[1].sql, /FROM sh_tracks AS t/);
   const saved = JSON.parse(updates[0].bindings[0]);
   assert.deepEqual(saved.tracks[0], {
     position: 0,
@@ -143,10 +152,7 @@ test('playback repair scans incomplete tracks once and preserves first-seen uniq
           if (/FROM sh_queue_read_model_current/.test(sql)) {
             return { results: [{ channel_id: 1, queue_json: JSON.stringify(queue) }] };
           }
-          if (/FROM sh_track_canonical_metadata|FROM sh_track_dictionary/.test(sql)) {
-            metadataCalls.push(this.bindings);
-            return { results: [] };
-          }
+          metadataCalls.push(this.bindings);
           return { results: [] };
         },
       };
@@ -157,5 +163,5 @@ test('playback repair scans incomplete tracks once and preserves first-seen uniq
   const result = await repairPlaybackReadModels({ MINUTE_DB: minuteDb });
 
   assert.deepEqual(result, { repaired: 0, skipped: false });
-  assert.deepEqual(metadataCalls, [['JPX1', 'JPX2'], ['sp1', 'sp2']]);
+  assert.deepEqual(metadataCalls, [['JPX1', 'JPX2'], ['JPX1', 'JPX2'], ['sp1', 'sp2'], ['sp1', 'sp2']]);
 });

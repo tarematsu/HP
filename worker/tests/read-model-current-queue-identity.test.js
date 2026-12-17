@@ -27,7 +27,10 @@ function database(calls) {
               fetched_at: 100,
             }] };
           }
-          if (/FROM sh_tracks/.test(sql)) {
+          if (/FROM sh_tracks/.test(sql) && /WHERE isrc IN/.test(sql)) {
+            return { results: [{ track_id: 77, isrc: 'JPABC770001' }] };
+          }
+          if (/FROM sh_tracks(?! AS t)/.test(sql)) {
             return { results: [{
               stationhead_track_id: 77,
               spotify_id: 'spotify-77',
@@ -37,7 +40,7 @@ function database(calls) {
               fetched_at: 200,
             }] };
           }
-          if (/FROM sh_track_canonical_metadata/.test(sql)) {
+          if (/FROM sh_tracks AS t/.test(sql)) {
             return { results: [{
               track_id: 77,
               spotify_id: 'spotify-77',
@@ -84,6 +87,6 @@ test('current placeholder track resolves identity by position and presentation f
   assert.equal(hydrated.tracks[0].thumbnail_url, 'https://img.example/current.jpg');
   assert.ok(calls.some((call) => /JOIN sh_queue_items/.test(call.sql)));
   assert.ok(calls.some((call) => /FROM sh_tracks/.test(call.sql)));
-  assert.ok(calls.some((call) => /FROM sh_track_canonical_metadata/.test(call.sql)));
+  assert.ok(calls.some((call) => /FROM sh_tracks AS t/.test(call.sql)));
   assert.equal(calls.some((call) => /FROM sh_track_metadata/.test(call.sql)), false);
 });

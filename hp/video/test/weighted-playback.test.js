@@ -97,3 +97,24 @@ test('weighted paging is deterministic for a seed and has no duplicates', () => 
   const firstIds = new Set(first.rows.map((row) => row.id));
   assert.ok(second.rows.every((row) => !firstIds.has(row.id)));
 });
+
+test('prepared weight exponents produce identical shuffle keys', async () => {
+  const { buildWeightedPlaybackPage, prepareWeightedRows } = await import('../src/weighted-playback.js');
+  const nowMs = Date.parse('2026-12-17T00:00:00Z');
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    id: i + 1,
+    mediaUrl: `https://example.test/${i}.mp4`,
+    firstSeenAt: new Date(nowMs - (i % 400) * 86_400_000).toISOString(),
+    classification: i % 3 ? 'other' : 'anime',
+  }));
+  const plain = buildWeightedPlaybackPage(rows.map((r) => ({ ...r })), { limit: 50, seed: 42, nowMs });
+  const prepared = buildWeightedPlaybackPage(
+    prepareWeightedRows(rows.map((r) => ({ ...r })), nowMs),
+    { limit: 50, seed: 42, nowMs },
+  );
+  assert.deepEqual(
+    prepared.rows.map((r) => [r.id, r.shuffleKey]),
+    plain.rows.map((r) => [r.id, r.shuffleKey]),
+  );
+  assert.equal(prepared.nextCursor, plain.nextCursor);
+});

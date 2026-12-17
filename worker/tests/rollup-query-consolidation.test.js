@@ -11,20 +11,6 @@ function section(start, end) {
   return source.slice(from, to);
 }
 
-test('legacy daily rollups dedupe each channel to one row per minute and select one channel', () => {
-  const cte = section('const DAILY_MINUTE_ROWS_CTE', 'const DAILY_BOUNDARIES_SQL');
-  assert.match(cte, /PARTITION BY snapshots\.channel_id,CAST\(snapshots\.observed_at\/60000 AS INTEGER\)/);
-  assert.match(cte, /WHERE minute_rank=1/);
-  assert.match(cte, /ORDER BY COUNT\(\*\) DESC,MAX\(observed_at\) DESC,channel_id ASC/);
-  const boundaries = section('const DAILY_BOUNDARIES_SQL', '// The normal maintenance path');
-  assert.equal((boundaries.match(/channel_id=\(SELECT channel_id FROM selected_channel\)/g) || []).length, 5);
-  for (const alias of ['stream_start', 'stream_end', 'member_start', 'member_end', 'primary_host']) {
-    assert.match(boundaries, new RegExp(`AS ${alias}`));
-  }
-  const daily = section('async function rollupDaily', 'async function rollupMinuteDaily');
-  assert.match(daily, /validateSummaryCounts\('sh_daily_summary', aggregate\)/);
-});
-
 test('normal daily maintenance selects the dominant channel before context joins', () => {
   const cte = section('const MINUTE_DAILY_ROWS_CTE', 'const MINUTE_DAILY_SUMMARY_SQL');
   assert.match(cte, /FROM sh_minute_facts AS f INDEXED BY idx_sh_minute_facts_time/);
@@ -55,7 +41,7 @@ test('daily summary upserts enforce the 1440 sample invariant', () => {
   const validation = section('function dailySummaryCountsValid', 'async function upsertSummary');
   assert.match(validation, /MAX_DAILY_MINUTE_SAMPLES/);
   assert.match(validation, /reliableSampleCount <= sampleCount/);
-  const upsert = section('async function upsertSummary', 'async function rollupDaily');
+  const upsert = section('async function upsertSummary', 'async function rollupMinuteDaily');
   assert.match(upsert, /validateSummaryCounts\(table, aggregate\)/);
   assert.doesNotMatch(upsert, /\bfirst\?\.|\blast\?\.|\bprimaryHost\b/);
 });

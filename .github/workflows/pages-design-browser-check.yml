@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
         with:
           cache-dependency-path: |
@@ -23,6 +23,10 @@ jobs:
         working-directory: site
       - run: npm run assets:build
         working-directory: site
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.54.0
       - run: npx playwright install --with-deps chromium
       - run: node site/scripts/check-pages-browser.mjs
       - run: node site/scripts/check-pages-browser.mjs --live

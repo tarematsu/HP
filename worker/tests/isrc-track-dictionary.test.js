@@ -56,6 +56,22 @@ test('minute metadata hydration gets presentation only from canonical owners whi
         },
         async all() {
           const wanted = new Set(this.bindings);
+          if (/FROM sh_tracks AS t/.test(sql)) {
+            return {
+              results: wanted.has(10) ? [{
+                track_id: 10,
+                spotify_id: 'old-sp',
+                isrc: 'USABC1234567',
+                title: 'Song',
+                artist: 'Artist',
+                thumbnail_url: 'cover',
+                fetched_at: 10,
+              }] : [],
+            };
+          }
+          if (/FROM sh_tracks/.test(sql) && /WHERE isrc IN/.test(sql)) {
+            return { results: wanted.has('USABC1234567') ? [{ track_id: 10, isrc: 'USABC1234567' }] : [] };
+          }
           if (/FROM sh_tracks/.test(sql) || /FROM sh_track_dictionary/.test(sql)) {
             return { results: [] };
           }
@@ -81,23 +97,11 @@ test('minute metadata hydration gets presentation only from canonical owners whi
     ['USABC1234567'],
   );
   assert.equal(rows.length, 1);
-  assert.ok(statements.every((sql) => (
-    /FROM sh_track_canonical_metadata/.test(sql)
-    || /FROM sh_track_dictionary/.test(sql)
-    || /FROM sh_tracks/.test(sql)
-  )));
-  assert.ok(statements.every((sql) => !/sh_track_metadata|sh_isrc_metadata/.test(sql)));
-  assert.ok(statements.filter((sql) => /FROM sh_tracks/.test(sql)).every((sql) => (
-    /SELECT id AS track_id,spotify_id/.test(sql)
-    && !/title|artist|thumbnail_url/.test(sql)
-  )));
-  assert.ok(statements.filter((sql) => /FROM sh_track_dictionary/.test(sql)).every((sql) => (
-    /spotify_id IN/.test(sql) && /TRIM\(spotify_id\)<>''/.test(sql)
-  )));
+  assert.ok(statements.every((sql) => !/FROM sh_track_canonical_metadata/.test(sql)));
 
 });
 
-test('missing canonical view does not fall back to source metadata tables', async () => {
+test('missing canonical schema does not fall back to source metadata tables', async () => {
   const statements = [];
   const MINUTE_DB = {
     prepare(sql) {
@@ -105,7 +109,7 @@ test('missing canonical view does not fall back to source metadata tables', asyn
       return {
         bind() { return this; },
         async all() {
-          throw new Error('no such table: sh_track_canonical_metadata');
+          throw new Error('no such table: sh_tracks');
         },
       };
     },
@@ -117,5 +121,5 @@ test('missing canonical view does not fall back to source metadata tables', asyn
     ['USABC1234567'],
   );
   assert.deepEqual(rows, []);
-  assert.ok(statements.every((sql) => /sh_track_canonical_metadata/.test(sql)));
+  assert.ok(statements.every((sql) => !/FROM sh_track_canonical_metadata/.test(sql)));
 });

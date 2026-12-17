@@ -23,7 +23,7 @@ jobs:
       SPOTIFY_CHARTS_SP_DC: ${{ secrets.SPOTIFY_CHARTS_SP_DC || secrets.SPOTIFY_SP_DC }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN || secrets.CLOUDFLARE_BUILDS_API_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify bootstrap secrets
         shell: bash

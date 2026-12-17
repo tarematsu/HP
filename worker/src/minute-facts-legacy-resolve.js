@@ -13,21 +13,29 @@ const SESSION_GAP_MS = 6 * 60 * 60_000;
 export const SESSION_HEARTBEAT_MS = 20 * 60_000;
 
 async function findAlias(db, table, idColumn, aliases) {
-  for (const alias of aliases) {
-    const row = await db.prepare(`SELECT ${idColumn} AS id FROM ${table}
-      WHERE alias_type=? AND alias_value=?`).bind(alias.type, alias.value).first();
-    if (row?.id != null) return Number(row.id);
-  }
-  return null;
+  if (!aliases.length) return null;
+  const requested = aliases.map((_, index) => `(?,?,${index})`).join(',');
+  const row = await db.prepare(`WITH requested(alias_type,alias_value,priority) AS (
+      VALUES ${requested}
+    )
+    SELECT alias.${idColumn} AS id
+    FROM requested
+    JOIN ${table} AS alias
+      ON alias.alias_type=requested.alias_type AND alias.alias_value=requested.alias_value
+    ORDER BY requested.priority LIMIT 1`)
+    .bind(...aliases.flatMap(alias => [alias.type, alias.value]))
+    .first();
+  return row?.id == null ? null : Number(row.id);
 }
 
 async function upsertAliases(db, table, idColumn, entityId, aliases, observedAt) {
-  for (const alias of aliases) {
-    await db.prepare(`INSERT INTO ${table}(alias_type,alias_value,${idColumn},first_seen_at,last_seen_at)
+  const statements = aliases.map(alias => db.prepare(
+    `INSERT INTO ${table}(alias_type,alias_value,${idColumn},first_seen_at,last_seen_at)
       VALUES(?,?,?,?,?) ON CONFLICT(alias_type,alias_value) DO UPDATE SET
-      last_seen_at=MAX(${table}.last_seen_at,excluded.last_seen_at)`)
-      .bind(alias.type, alias.value, entityId, observedAt, observedAt).run();
-  }
+      last_seen_at=MAX(${table}.last_seen_at,excluded.last_seen_at)`,
+  ).bind(alias.type, alias.value, entityId, observedAt, observedAt));
+  if (typeof db.batch === 'function') await db.batch(statements);
+  else for (const statement of statements) await statement.run();
 }
 
 async function findExistingHost(db, aliases) {
