@@ -102,3 +102,104 @@ test('played-tracks refresh runs once daily or by explicit manual dispatch, neve
   assert.match(workflow, /repair-track-history-day-actions\.mjs/);
   assert.match(workflow, /timeout-minutes: 15/);
 });
+
+import {
+  playbackEventsComplete,
+  repairTrackHistoryDay,
+} from '../worker/scripts/repair-track-history-day-actions.mjs';
+
+test('playback event completeness gate requires summary match and bounded gaps', () => {
+  const from = Date.UTC(2026, 11, 16);
+  const to = from + 86_400_000;
+  const times = [];
+  for (let at = from + 60_000; at < to; at += 30 * 60_000) times.push(at);
+  times.push(to - 60_000);
+  assert.equal(playbackEventsComplete(times, times.length, from, to), true);
+  assert.equal(playbackEventsComplete(times, times.length - 1, from, to), false);
+  assert.equal(playbackEventsComplete(times.slice(10), times.length - 10, from, to), false);
+  const gapped = times.filter((at) => at < from + 3_600_000 || at > from + 7_200_000);
+  assert.equal(playbackEventsComplete(gapped, gapped.length, from, to), false);
+  assert.equal(playbackEventsComplete([], 0, from, to), false);
+});
+
+function repairFakes({ summaryTotal }) {
+  const day = '2026-12-16';
+  const from = Date.parse(`${day}T00:00:00Z`);
+  const times = [];
+  for (let at = from + 60_000; at < from + 86_400_000; at += 30 * 60_000) times.push(at);
+  times.push(from + 86_400_000 - 60_000);
+  const prepared = [];
+  const statement = (rows) => ({
+    bind: () => ({ all: async () => ({ results: rows }) }),
+  });
+  const sourceDb = {
+    prepare(sql) {
+      prepared.push(sql);
+      if (sql.includes('GROUP BY period_key,track_id')) {
+        return statement([{
+          play_date: day, track_id: 7, played_at: times[0],
+          first_played_at: times[0], last_played_at: times[times.length - 1],
+          play_count: times.length,
+        }]);
+      }
+      if (sql.includes('sh_track_daily_summary')) {
+        return statement([{ total_plays: summaryTotal ?? times.length }]);
+      }
+      return statement(times.map((played_at) => ({ played_at })));
+    },
+  };
+  const db = {
+    prepare(sql) {
+      prepared.push(sql);
+      if (sql.includes('history_channel_snapshots') || sql.includes('queue_starts')) {
+        return statement([{
+          play_date: day, track_id: 7, played_at: times[0],
+          first_played_at: times[0], last_played_at: times[times.length - 1],
+          play_count: times.length,
+          period_first_observed_at: from, period_last_observed_at: from + 86_400_000,
+        }]);
+      }
+      if (sql.includes('sh_minute_facts')) {
+        return {
+          bind: (target) => ({
+            all: async () => ({ results: [{ observed_at: target }] }),
+          }),
+        };
+      }
+      if (sql.includes('FROM sh_tracks')) {
+        return statement([{ track_id: 7, title: 'Song', artist: 'Artist' }]);
+      }
+      return statement([]);
+    },
+  };
+  return { day, from, times, prepared, sourceDb, db };
+}
+
+test('complete playback events skip the legacy reconstruction entirely', async () => {
+  const fakes = repairFakes({});
+  let published = null;
+  const result = await repairTrackHistoryDay({
+    sourceDb: fakes.sourceDb,
+    db: fakes.db,
+    day: fakes.day,
+    now: fakes.from + 86_400_000 + 3_600_000,
+    publish: async (input) => { published = input; return { rows: input.rows.length, plays: fakes.times.length }; },
+  });
+  assert.equal(result.source, 'playback-events-complete');
+  assert.equal(result.total_plays, fakes.times.length);
+  assert.equal(published.rows[0].period_complete, true);
+  assert.ok(!fakes.prepared.some((sql) => sql.includes('history_channel_snapshots')));
+});
+
+test('summary mismatch falls back to the legacy reconstruction', async () => {
+  const fakes = repairFakes({ summaryTotal: 1 });
+  const result = await repairTrackHistoryDay({
+    sourceDb: fakes.sourceDb,
+    db: fakes.db,
+    day: fakes.day,
+    now: fakes.from + 86_400_000 + 3_600_000,
+    publish: async (input) => ({ rows: input.rows.length, plays: fakes.times.length }),
+  });
+  assert.notEqual(result.source, 'playback-events-complete');
+  assert.ok(fakes.prepared.some((sql) => sql.includes('history_channel_snapshots')));
+});

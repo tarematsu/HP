@@ -122,3 +122,50 @@ export async function loadDirectRevisionTrackHistoryData(
   }));
   return data;
 }
+
+// Boundary coverage without the full reconstruction. The legacy coverage
+// CTE only picks, per day boundary, the channel-snapshot observation
+// nearest the boundary within PERIOD_BOUNDARY_TOLERANCE_MS (ties: start
+// prefers the later observation, end the earlier, then lowest id), with
+// no station/broadcasting filter. Channel snapshots are minute facts
+// keyed by minute_at, so two index seeks per boundary reproduce it
+// exactly while reading a handful of rows instead of ~500k.
+const COVERAGE_BEFORE_SQL = `SELECT minute_at AS observed_at
+  FROM sh_minute_facts INDEXED BY idx_sh_minute_facts_time
+  WHERE minute_at<=? AND minute_at>=?
+  ORDER BY minute_at DESC,id ASC LIMIT 1`;
+const COVERAGE_AFTER_SQL = `SELECT minute_at AS observed_at
+  FROM sh_minute_facts INDEXED BY idx_sh_minute_facts_time
+  WHERE minute_at>=? AND minute_at<=?
+  ORDER BY minute_at ASC,id ASC LIMIT 1`;
+
+async function coverageBoundary(db, targetAt, preferLater) {
+  const [before, after] = await Promise.all([
+    db.prepare(COVERAGE_BEFORE_SQL)
+      .bind(targetAt, targetAt - PERIOD_BOUNDARY_TOLERANCE_MS).all(),
+    db.prepare(COVERAGE_AFTER_SQL)
+      .bind(targetAt, targetAt + PERIOD_BOUNDARY_TOLERANCE_MS).all(),
+  ]);
+  const candidates = [before?.results?.[0], after?.results?.[0]]
+    .map((row) => Number(row?.observed_at))
+    .filter(Number.isFinite);
+  if (!candidates.length) return null;
+  candidates.sort((left, right) => {
+    const distance = Math.abs(left - targetAt) - Math.abs(right - targetAt);
+    if (distance) return distance;
+    return preferLater ? right - left : left - right;
+  });
+  return candidates[0];
+}
+
+export async function loadTrackHistoryCoverageRows(db, playDate, fromTs, toTs) {
+  const [first, last] = await Promise.all([
+    coverageBoundary(db, fromTs, true),
+    coverageBoundary(db, toTs, false),
+  ]);
+  return [{
+    play_date: playDate,
+    period_first_observed_at: first,
+    period_last_observed_at: last,
+  }];
+}

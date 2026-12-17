@@ -4,9 +4,13 @@ import { resolve } from 'node:path';
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { mergeTrackRows } from '../../packages/sh-shared/track-history-merge.mjs';
 import { applyTrackPeriodCompleteness } from '../../packages/sh-shared/period-completeness.mjs';
-import { attachCompactTrackLikes } from '../../packages/sh-shared/track-likes.mjs';
+import { attachCompactTrackLikes, loadTrackLikeRows } from '../../packages/sh-shared/track-likes.mjs';
+import { PERIOD_BOUNDARY_TOLERANCE_MS } from '../../packages/sh-shared/period-completeness.mjs';
 import { PLAYBACK_EVENT_HISTORY_SQL } from '../src/pages-track-history-r2-shards.js';
-import { loadDirectRevisionTrackHistoryData } from '../src/track-history-direct-revision-sql.js';
+import {
+  loadDirectRevisionTrackHistoryData,
+  loadTrackHistoryCoverageRows,
+} from '../src/track-history-direct-revision-sql.js';
 import { createWranglerRemoteD1 } from './remote-d1-adapter.mjs';
 import { publishTrackHistoryR2DayRows } from './sync-track-history-r2-days-actions.mjs';
 
@@ -64,37 +68,95 @@ function firstEventAt(eventRows, fallback) {
   return values.length ? Math.min(...values) : fallback;
 }
 
+const PLAYBACK_EVENT_TIMES_SQL = `SELECT played_at
+  FROM sh_track_plays
+  WHERE period_key=? AND played_at>=? AND played_at<?
+  ORDER BY played_at ASC`;
+const PLAYBACK_EVENT_SUMMARY_SQL = `SELECT total_plays
+  FROM sh_track_daily_summary WHERE period_key=?`;
+const MAX_EVENT_GAP_MS = 60 * 60_000;
+
+// Event-first gate: the incremental playback-event record is complete for
+// the day, so the legacy reconstruction (which reads ~500k D1 rows and
+// whose grouped rows are then discarded in favour of the events) can be
+// skipped entirely. Any doubt falls back to the legacy path unchanged.
+export function playbackEventsComplete(eventTimes, summaryTotal, fromTs, toTs) {
+  const times = (eventTimes || []).map(Number).filter(Number.isFinite)
+    .sort((left, right) => left - right);
+  if (!times.length || Number(summaryTotal) !== times.length) return false;
+  if (times[0] - fromTs > PERIOD_BOUNDARY_TOLERANCE_MS) return false;
+  if (toTs - times[times.length - 1] > PERIOD_BOUNDARY_TOLERANCE_MS) return false;
+  for (let index = 1; index < times.length; index += 1) {
+    if (times[index] - times[index - 1] > MAX_EVENT_GAP_MS) return false;
+  }
+  return true;
+}
+
+async function loadPlaybackEventCompleteness(db, targetDay, fromTs, toTs) {
+  if (!db?.prepare) return null;
+  try {
+    const [times, summary] = await Promise.all([
+      db.prepare(PLAYBACK_EVENT_TIMES_SQL).bind(targetDay, fromTs, toTs).all(),
+      db.prepare(PLAYBACK_EVENT_SUMMARY_SQL).bind(targetDay).all(),
+    ]);
+    return {
+      eventTimes: (times?.results || []).map((row) => row?.played_at),
+      summaryTotal: summary?.results?.[0]?.total_plays,
+    };
+  } catch (error) {
+    if (/no such table|no such column/i.test(String(error?.message || error))) return null;
+    throw error;
+  }
+}
+
 async function repairedRows(sourceDb, db, targetDay, generation) {
   const fromTs = Date.parse(`${targetDay}T00:00:00Z`);
   const toTs = fromTs + DAY_MS;
-  const [{ result, likeRows }, eventRows] = await Promise.all([
-    loadDirectRevisionTrackHistoryData(
+  const [eventRows, completeness] = await Promise.all([
+    loadPlaybackEventRows(sourceDb, targetDay, fromTs, toTs),
+    loadPlaybackEventCompleteness(sourceDb, targetDay, fromTs, toTs),
+  ]);
+  let groupedRows;
+  let likeRows;
+  let coverageRows;
+  let source;
+  if (eventRows.length && completeness
+      && playbackEventsComplete(completeness.eventTimes, completeness.summaryTotal, fromTs, toTs)) {
+    groupedRows = eventRows;
+    source = 'playback-events-complete';
+    [likeRows, coverageRows] = await Promise.all([
+      loadTrackLikeRows(db, fromTs, toTs),
+      loadTrackHistoryCoverageRows(db, targetDay, fromTs, toTs),
+    ]);
+  } else {
+    const legacy = await loadDirectRevisionTrackHistoryData(
       db,
       fromTs,
       toTs,
       TRACK_HISTORY_LIMIT,
       true,
-    ),
-    loadPlaybackEventRows(sourceDb, targetDay, fromTs, toTs),
-  ]);
-  const legacyGroupedRows = result.results || [];
-  let groupedRows = legacyGroupedRows;
-  let source = 'legacy-reconstruction';
-  if (eventRows.length) {
-    const eventStart = Math.max(fromTs, Math.min(toTs, firstEventAt(eventRows, fromTs)));
-    let legacyPrefixRows = [];
-    if (eventStart > fromTs) {
-      const prefix = await loadDirectRevisionTrackHistoryData(
-        db,
-        fromTs,
-        eventStart,
-        TRACK_HISTORY_LIMIT,
-        false,
-      );
-      legacyPrefixRows = prefix.result?.results || [];
+    );
+    const legacyGroupedRows = legacy.result.results || [];
+    likeRows = legacy.likeRows;
+    groupedRows = legacyGroupedRows;
+    source = 'legacy-reconstruction';
+    if (eventRows.length) {
+      const eventStart = Math.max(fromTs, Math.min(toTs, firstEventAt(eventRows, fromTs)));
+      let legacyPrefixRows = [];
+      if (eventStart > fromTs) {
+        const prefix = await loadDirectRevisionTrackHistoryData(
+          db,
+          fromTs,
+          eventStart,
+          TRACK_HISTORY_LIMIT,
+          false,
+        );
+        legacyPrefixRows = prefix.result?.results || [];
+      }
+      groupedRows = [...legacyPrefixRows, ...eventRows];
+      source = legacyPrefixRows.length ? 'legacy-prefix+playback-events' : 'playback-events';
     }
-    groupedRows = [...legacyPrefixRows, ...eventRows];
-    source = legacyPrefixRows.length ? 'legacy-prefix+playback-events' : 'playback-events';
+    coverageRows = eventRows.length ? legacyGroupedRows : null;
   }
   if (groupedRows.length > TRACK_HISTORY_LIMIT) {
     throw new Error(`track-history repair exceeded ${TRACK_HISTORY_LIMIT} grouped rows`);
@@ -107,7 +169,7 @@ async function repairedRows(sourceDb, db, targetDay, generation) {
   const likedRows = attachCompactTrackLikes(mergedRows, canonicalLikeRows);
   const completed = applyTrackPeriodCompleteness(
     likedRows,
-    eventRows.length ? legacyGroupedRows : canonicalGroupedRows,
+    coverageRows ?? canonicalGroupedRows,
     generation,
   );
   const rows = completed.rows.filter((row) => String(row?.play_date || '') === targetDay);
