@@ -153,26 +153,6 @@ video.is-moving { transition: transform 180ms ease-out; }
   box-shadow: 0 4px 24px rgba(0,0,0,.28);
 }
 #message[hidden] { display: none; }
-#hint {
-  position: absolute;
-  z-index: 7;
-  top: calc(14px + env(safe-area-inset-top, 0px));
-  left: 50%;
-  max-width: calc(100vw - 32px);
-  transform: translateX(-50%);
-  padding: 7px 11px;
-  border-radius: 999px;
-  color: rgba(255,255,255,.78);
-  font-size: 11px;
-  line-height: 1.25;
-  text-align: center;
-  white-space: nowrap;
-  background: rgba(0,0,0,.40);
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-  transition: opacity .35s;
-}
-#hint.is-hidden { opacity: 0; }
 #centerPlayButton {
   position: absolute;
   z-index: 9;
@@ -444,7 +424,6 @@ video.is-moving { transition: transform 180ms ease-out; }
 }
 #player.controls-hidden #playbackControls,
 #player.controls-hidden #orientationFilter,
-#player.controls-hidden #hint,
 #player.controls-hidden #controlShade {
   opacity: 0;
   pointer-events: none;
@@ -461,11 +440,6 @@ video.is-moving { transition: transform 180ms ease-out; }
   pointer-events: auto;
 }
 @media (max-width: 680px) {
-  #hint {
-    top: calc(62px + env(safe-area-inset-top, 0px));
-    max-width: calc(100vw - 24px);
-    font-size: 10px;
-  }
   #volumeBar { display: none; }
   #timeDisplay { font-size: 11px; }
   .controlIcon {

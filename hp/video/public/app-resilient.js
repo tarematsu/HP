@@ -19,7 +19,6 @@ const player = document.querySelector('#player');
 const videos = [document.querySelector('#videoA'), document.querySelector('#videoB')];
 const loader = document.querySelector('#loader');
 const message = document.querySelector('#message');
-const hint = document.querySelector('#hint');
 const orientationFilter = document.querySelector('#orientationFilter');
 const orientationButtons = [...orientationFilter.querySelectorAll('[data-orientation]')];
 
@@ -414,7 +413,6 @@ async function nextVideo(direction = -1) {
   }
   if (state.moving || !state.items.length) return;
   state.moving = true;
-  hint.classList.add('is-hidden');
   setMessage('');
   const currentSlot = state.activeSlot;
   const nextSlot = 1 - currentSlot;

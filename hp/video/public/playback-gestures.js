@@ -66,7 +66,6 @@ async function blockMediaUrl(mediaUrl) {
 function initialize() {
   const player = document.querySelector('#player');
   const blockButton = document.querySelector('#blockButton');
-  const hint = document.querySelector('#hint');
   const videos = [...document.querySelectorAll('#player > video')];
   if (!player || !blockButton || !videos.length) return;
 
@@ -80,12 +79,6 @@ function initialize() {
   const activeVideo = () => videos.find((video) => video.classList.contains('is-active')) || null;
   const isInteractive = (target) => target instanceof Element
     && Boolean(target.closest('#playbackControls, #orientationFilter, #centerPlayButton'));
-
-  function updateHint() {
-    hint.textContent = currentLandscapeLayout()
-      ? '左右スワイプ: 次へ / 上下スワイプ: 時間移動 / 左右ダブルタップ: 10秒移動'
-      : '上下スワイプ: 次へ / 左右スワイプ: 時間移動 / 左右ダブルタップ: 10秒移動';
-  }
 
   function resetGesture() {
     pointerId = null;
@@ -193,9 +186,6 @@ function initialize() {
     });
   }
 
-  updateHint();
-  window.addEventListener('resize', updateHint);
-  screen.orientation?.addEventListener?.('change', updateHint);
   void ensureViewerAdminTokenPrompt().catch(() => {});
 }
 
