@@ -252,6 +252,8 @@ def telemetry_cpu_metrics(account_id: str, start: dt.datetime, end: dt.datetime)
     payload = {
         "queryId": "github-actions-worker-cpu-by-invocation-class",
         "dry": True,
+        "view": "calculations",
+        "limit": 2000,
         "ignoreSeries": True,
         "timeframe": {
             "from": int(start.timestamp() * 1000),
@@ -368,6 +370,8 @@ def telemetry_diagnostic_payload(
     return {
         "queryId": f"github-actions-worker-diagnostics-batch-{batch_number}",
         "dry": True,
+        "view": "events",
+        "limit": DIAGNOSTIC_EVENT_LIMIT,
         "timeframe": {
             "from": int(start.timestamp() * 1000),
             "to": int(end.timestamp() * 1000),
@@ -662,6 +666,8 @@ def self_test() -> int:
                 ("event", "eq", "twivideo_import"),
             }
             assert payload["queryId"].endswith(str(batch_number))
+            assert payload["view"] == "events"
+            assert payload["limit"] == DIAGNOSTIC_EVENT_LIMIT
         WORKERS[:] = ["a"]
         assert cpu_class_label("scheduled", "stateless") == "cron"
         assert cpu_class_label("fetch", "durableObject") == "durableObject/fetch"

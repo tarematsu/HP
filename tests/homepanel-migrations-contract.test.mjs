@@ -34,3 +34,13 @@ test('HomePanel migrations preserve optimized runtime schema', () => {
   ]);
   assert.ok(!switchBotSplit.includes("'weather','news','octopus','switchbot','stationhead','environment'\n         ) THEN NEW.version"));
 });
+
+test('HomePanel Cloud migration creates video metadata tables used by TwiVideo import', () => {
+  const videoMetadata = readSource('hp/cloud/migrations/202612170100_video_metadata.sql');
+  expectAll(videoMetadata, [
+    'CREATE TABLE IF NOT EXISTS video_metadata (',
+    'CREATE TABLE IF NOT EXISTS video_metadata_pending (',
+    'CREATE TABLE IF NOT EXISTS video_metadata_probe_queue (',
+    'source_account TEXT',
+  ]);
+});
