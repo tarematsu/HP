@@ -99,7 +99,7 @@ test('Spotify deploy bootstrap republishes the latest D1 model when R2 is stale 
   assert.equal(body.monthly_listener_rows.length, 1);
   assert.equal(body.monthly_listener_rows[0].monthly_listeners, 345678);
   assert.match(uploaded.source_revision, /^spotify-event:2026-09-29:/);
-  assert.match(uploaded.source_revision, /:2026-09-29:1790636500000:1$/);
+  assert.match(uploaded.source_revision, /:2026-09-29:1790636500000:1:w2026-09-28$/);
 });
 
 test('Spotify Worker deployment reconciles the event-driven R2 model after deploy', () => {
@@ -109,4 +109,42 @@ test('Spotify Worker deployment reconciles the event-driven R2 model after deplo
   assert.match(deployScript, /import \{ bootstrapSpotifyReadModel \} from '\.\/bootstrap-spotify-read-model\.mjs'/);
   assert.ok(deploy >= 0);
   assert.ok(bootstrap > deploy);
+});
+
+test('Spotify deploy bootstrap skips the full D1 load when the cheap revision matches R2', async () => {
+  const existing = spotifyBootstrapEnvelope(model(), 1000);
+  let fullLoads = 0;
+  const result = await bootstrapSpotifyReadModel({
+    db: {},
+    now: 2000,
+    loadModel: async () => { fullLoads += 1; return model(); },
+    loadExistingEnvelope: async () => existing,
+    loadSourceRevision: async () => ({
+      source_revision: existing.source_revision,
+      snapshot_dates: { sakurazaka46: '2026-09-29', nogizaka46: null, hinatazaka46: null },
+      chart_date: '2026-09-29',
+      monthly_listener_revision: '2026-09-29:1790636500000:1',
+    }),
+    uploadEnvelope: async () => { throw new Error('must not upload'); },
+  });
+  assert.equal(fullLoads, 0);
+  assert.equal(result.published, false);
+  assert.equal(result.skipped_full_load, true);
+  assert.equal(result.snapshot_date, '2026-09-29');
+});
+
+test('Spotify bootstrap force bypasses the revision skip for repairs', async () => {
+  const existing = spotifyBootstrapEnvelope(model(), 1000);
+  let fullLoads = 0;
+  const result = await bootstrapSpotifyReadModel({
+    db: {},
+    now: 2000,
+    force: true,
+    loadModel: async () => { fullLoads += 1; return model(); },
+    loadExistingEnvelope: async () => existing,
+    loadSourceRevision: async () => { throw new Error('must not check revision when forced'); },
+    uploadEnvelope: async () => 'unexpected',
+  });
+  assert.equal(fullLoads, 1);
+  assert.equal(result.published, false);
 });

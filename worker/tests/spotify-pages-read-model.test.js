@@ -60,7 +60,7 @@ function db() {
               hinatazaka46: detailRow('hinatazaka46', 43, 'Song H', 1500, 30),
             };
             results = detailByArtist[artistKey] ? [detailByArtist[artistKey]] : [];
-          } else if (sql === spotifyTrendSql()) {
+          } else if (sql === spotifyTrendSql() || sql.includes('FROM sh_spotify_artist_daily daily')) {
             results = [
               {
                 artist_key: 'sakurazaka46',
@@ -90,7 +90,7 @@ function db() {
                 top10_year_delta: 30,
               },
             ];
-          } else if (sql === spotifyArtistChartSql()) {
+          } else if (sql === spotifyArtistChartSql() || sql.includes('FROM sh_spotify_artist_chart_daily chart')) {
             results = [{
               chart_date: '2026-09-29',
               artist_key: 'sakurazaka46',
@@ -101,7 +101,7 @@ function db() {
               streak: 3,
               observed_at: 456,
             }];
-          } else if (sql === spotifyMonthlyListenersSql()) {
+          } else if (sql === spotifyMonthlyListenersSql() || sql.includes('FROM sh_spotify_artist_monthly_listeners_daily daily')) {
             results = [{
               snapshot_date: '2026-09-29',
               artist_key: 'sakurazaka46',
@@ -134,7 +134,7 @@ test('a successful empty chart retains confirmation date separately from ranking
   const prepare = database.prepare.bind(database);
   database.prepare = (sql) => {
     const statement = prepare(sql);
-    if (sql === spotifyArtistChartSql()) statement.all = async () => ({ results: [] });
+    if (sql.includes('FROM sh_spotify_artist_chart_daily chart')) statement.all = async () => ({ results: [] });
     return statement;
   };
   const objects = new Map();

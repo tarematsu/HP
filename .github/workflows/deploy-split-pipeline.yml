@@ -8,7 +8,22 @@ on:
       - 'database/facts-migrations/**'
       - 'database/other-migrations/**'
       - 'worker/src/**'
-      - 'worker/scripts/**'
+      # Only scripts that run during deployment; other worker/scripts/**
+      # changes (repairs, audits, one-off collectors) must not redeploy
+      # Workers or rerun their D1-reading deploy bootstraps.
+      - 'worker/scripts/deploy-*.mjs'
+      - 'worker/scripts/bootstrap-*.mjs'
+      - 'worker/scripts/select-worker-deploys.mjs'
+      - 'worker/scripts/cloudflare-*.mjs'
+      - 'worker/scripts/wrangler-command*.mjs'
+      - 'worker/scripts/remote-*-adapter.mjs'
+      - 'worker/scripts/history-renderer-revision.mjs'
+      - 'worker/scripts/verify-runtime-deployment.mjs'
+      - 'worker/scripts/apply-facts-pr-schema.mjs'
+      - 'worker/scripts/provision-other-db.mjs'
+      - 'worker/scripts/other-db-tables.mjs'
+      - 'worker/scripts/ohisama-schema.sql'
+      - 'worker/scripts/ohisama-legacy-daily-data.mjs'
       - 'worker/wrangler*.jsonc'
       - 'worker/package.json'
       - 'worker/package-lock.json'

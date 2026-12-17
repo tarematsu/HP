@@ -6,8 +6,17 @@ on:
     paths:
       - "hp/package.json"
       - "hp/package-lock.json"
-      - "hp/cloud/**"
-      - "hp/video/**"
+      # Source, migrations, and config only: test/docs-only changes must
+      # not redeploy (each deploy revalidates and hits D1 health paths).
+      - "hp/cloud/src/**"
+      - "hp/cloud/migrations/**"
+      - "hp/cloud/scripts/**"
+      - "hp/cloud/wrangler.jsonc"
+      - "hp/cloud/package.json"
+      - "hp/video/src/**"
+      - "hp/video/public/**"
+      - "hp/video/migrations/**"
+      - "hp/video/package.json"
       - ".github/actions/cloudflare-context/action.yml"
       - ".github/scripts/resolve-cloudflare-account.mjs"
       - ".github/scripts/ensure-leaderboard-refresh-queue.mjs"

@@ -1,6 +1,7 @@
 import {
   activePlaybackRowsStatement,
-  primeActivePlaybackRows
+  primeActivePlaybackRows,
+  readPrimedActivePlaybackRows
 } from './active-playback-rows.js';
 import { feedContentHash } from './d1-compaction.js';
 import {
@@ -273,6 +274,22 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
         && requestedAt - existingAt >= 0
         && requestedAt - existingAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
       return existingRowCount;
+    }
+  }
+  // A fallback read in this cycle already paid for the full scan and
+  // primed its rows; publish from them instead of scanning again. The
+  // primed TTL equals the refresh throttle, so reuse cannot serve rows
+  // older than the throttle already allows.
+  const primed = readPrimedActivePlaybackRows(env.DB);
+  if (primed && Number.isFinite(requestedAt)) {
+    const primedAt = Date.parse(primed.generatedAt);
+    if (Number.isFinite(primedAt)
+        && requestedAt - primedAt >= 0
+        && requestedAt - primedAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
+      const hash = await feedContentHash(primed.rows);
+      await publishFeedSnapshot(env, primed.rows, hash, primed.generatedAt);
+      LAST_REFRESH_BY_DB.set(env.DB, { at: primedAt, rowCount: primed.rows.length });
+      return primed.rows.length;
     }
   }
   if (bucket && Number.isFinite(requestedAt)) {

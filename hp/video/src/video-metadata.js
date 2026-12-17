@@ -272,26 +272,48 @@ export async function applyPendingVideoMetadata(db, urls) {
 
 const NATIVE_PROBE_TASK_LIMIT = 60;
 // After the backfill drains, the candidate scan still walks active videos
-// (thousands of rows read) to insert nothing. Remember empty scans per
-// isolate and skip re-scanning for a while; new videos only wait for the
+// (thousands of rows read) to insert nothing. The liveness caller runs
+// hourly, so a sub-hour in-isolate backoff never actually skipped a
+// scan, and isolate recycling forgot it anyway. Persist the empty-scan
+// marker in d1_maintenance_state (one row, read together with the queue
+// count) and back off for six hours; new videos only wait for the
 // metadata probe, never for playback.
-const PROBE_ENQUEUE_EMPTY_BACKOFF_MS = 45 * 60_000;
+const PROBE_ENQUEUE_EMPTY_BACKOFF_MS = 6 * 60 * 60_000;
 const LAST_EMPTY_PROBE_SCAN_BY_DB = new WeakMap();
 
+async function persistEmptyProbeScanMarker(db, atMs) {
+  await db.prepare(
+    'UPDATE d1_maintenance_state SET probe_empty_scan_at = ? WHERE id = 1'
+  ).bind(atMs).run().catch(() => {});
+}
+
 export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().toISOString()) {
-  // Cheap queue-size check first: the candidate scan below walks active
-  // videos (thousands of rows read) even when the queue is already full.
-  const countStatement = db.prepare(
-    'SELECT COUNT(*) AS count FROM video_metadata_probe_queue'
-  );
-  const queued = typeof countStatement?.first === 'function'
-    ? await countStatement.first().catch(() => null)
-    : null;
+  // Cheap queue-size + empty-marker check first: the candidate scan
+  // below walks active videos (thousands of rows read) even when the
+  // queue is already full or the last scan found nothing.
+  let queued = null;
+  try {
+    queued = await db.prepare(
+      `SELECT (SELECT COUNT(*) FROM video_metadata_probe_queue) AS count,
+              (SELECT probe_empty_scan_at FROM d1_maintenance_state WHERE id = 1)
+                AS empty_scan_at`
+    ).first();
+  } catch {
+    // Pre-migration database: fall back to the queue count alone and
+    // the in-isolate marker below.
+    const countStatement = db.prepare(
+      'SELECT COUNT(*) AS count FROM video_metadata_probe_queue'
+    );
+    queued = typeof countStatement?.first === 'function'
+      ? await countStatement.first().catch(() => null)
+      : null;
+  }
   const queuedCount = Number(queued?.count || 0);
   if (queuedCount >= 240) return 0;
   const queuedAtMs = Date.parse(queuedAt);
   if (queuedCount === 0 && Number.isFinite(queuedAtMs)) {
-    const lastEmpty = LAST_EMPTY_PROBE_SCAN_BY_DB.get(db);
+    const persisted = Number(queued?.empty_scan_at || 0);
+    const lastEmpty = persisted > 0 ? persisted : LAST_EMPTY_PROBE_SCAN_BY_DB.get(db);
     if (lastEmpty != null
         && queuedAtMs - lastEmpty >= 0
         && queuedAtMs - lastEmpty < PROBE_ENQUEUE_EMPTY_BACKOFF_MS) {
@@ -327,8 +349,10 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
   if (Number.isFinite(queuedAtMs)) {
     if (inserted === 0 && queuedCount === 0) {
       LAST_EMPTY_PROBE_SCAN_BY_DB.set(db, queuedAtMs);
+      await persistEmptyProbeScanMarker(db, queuedAtMs);
     } else if (inserted > 0) {
       LAST_EMPTY_PROBE_SCAN_BY_DB.delete(db);
+      await persistEmptyProbeScanMarker(db, 0);
     }
   }
   return inserted;

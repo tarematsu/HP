@@ -53,7 +53,11 @@ test('CI trigger paths stay inside the Stationhead boundary', () => {
 
 test('Pages visual audit never deploys and PRs only check isolated fixtures', () => {
   assert.match(visualAudit, /github\.event_name != 'pull_request'/);
-  assert.match(visualAudit, /^permissions:\n  contents: read$/m);
+  assert.match(visualAudit, /^permissions:\n  actions: read\n  contents: read$/m);
+  // Deploy-triggered captures only run when Pages/site inputs changed
+  // since the previous successful deploy.
+  assert.match(visualAudit, /needs\.classify\.outputs\.run == 'true'/);
+  assert.match(visualAudit, /No Pages\/site changes since previous deploy/);
   assert.doesNotMatch(visualAudit, /wrangler pages deploy|audit-pages-live\.mjs|audit-pages-materialized-production\.mjs/);
   assert.equal(
     existsSync(new URL('../.github/workflows/pages-live-browser-audit.yml', import.meta.url)),
@@ -99,4 +103,25 @@ test('unified Cloudflare observability stays off PRs and sanitizes its report', 
   assert.match(observability, /steps\.resolve-outcome\.outputs\.overall == 'failure'/);
   assert.doesNotMatch(observability, /R2_BUCKET|AWS_ACCESS_KEY_ID|aws s3api/);
   assert.doesNotMatch(observability, /observability-logs\/|raw\/|\.ndjson/);
+});
+
+test('deploy triggers exclude test/docs and non-deploy scripts', () => {
+  assert.doesNotMatch(productionDeploy, /'worker\/scripts\/\*\*'/);
+  assert.match(productionDeploy, /'worker\/scripts\/deploy-\*\.mjs'/);
+  assert.match(productionDeploy, /'worker\/scripts\/bootstrap-\*\.mjs'/);
+  const cloudDeploy = workflow('cloud-deploy.yml');
+  assert.doesNotMatch(cloudDeploy, /"hp\/(cloud|video)\/\*\*"/);
+  for (const path of ['hp/cloud/src/**', 'hp/cloud/migrations/**', 'hp/cloud/wrangler.jsonc', 'hp/video/src/**']) {
+    assert.ok(cloudDeploy.includes(`"${path}"`), `${path} still deploys HomePanel Cloud`);
+  }
+});
+
+test('database push trigger provisions buddies only; other-db runs once via deploy', () => {
+  const database = workflow('database.yml');
+  const trigger = database.slice(0, database.indexOf('\npermissions:'));
+  assert.match(trigger, /database\/buddies-migrations\/\*\*/);
+  assert.doesNotMatch(trigger, /database\/other-migrations/);
+  assert.doesNotMatch(trigger, /provision-other-db/);
+  assert.match(database, /group: sh-database-operations-v2\n\s+cancel-in-progress: false\n\s+queue: max/);
+  assert.match(database, /other-db:\n\s+name: Provision or update stationhead-other\n\s+if: inputs\.operation == 'other-db'/);
 });

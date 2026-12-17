@@ -150,7 +150,9 @@ test('liveness enqueues only a bounded set of active TwiVideo rows missing basic
     prepare(sql) {
       return {
         bind(...bindings) {
-          captured = { sql, bindings };
+          if (sql.includes('INSERT OR IGNORE INTO video_metadata_probe_queue')) {
+            captured = { sql, bindings };
+          }
           return { async run() { return { meta: { changes: 6 } }; } };
         }
       };
@@ -368,16 +370,18 @@ test('probe queue fetches the tail range when moov is not in the first chunk', a
 
 test('probe enqueue backs off after an empty scan with an empty queue', async () => {
   let scans = 0;
+  let markerWrites = 0;
   const db = {
     prepare(sql) {
-      if (sql.startsWith('SELECT COUNT(*)')) {
-        return { async first() { return { count: 0 }; } };
+      if (sql.includes('AS empty_scan_at')) {
+        return { async first() { return { count: 0, empty_scan_at: 0 }; } };
       }
       return {
         bind() {
           return {
             async run() {
-              scans += 1;
+              if (sql.includes('probe_empty_scan_at')) markerWrites += 1;
+              else scans += 1;
               return { meta: { changes: 0 } };
             }
           };
@@ -387,10 +391,34 @@ test('probe enqueue backs off after an empty scan with an empty queue', async ()
   };
   assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:00:00.000Z'), 0);
   assert.equal(scans, 1);
-  // Within the backoff window the candidate scan is skipped entirely.
-  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:30:00.000Z'), 0);
+  assert.equal(markerWrites, 1);
+  // The hourly liveness cadence stays inside the backoff window, so
+  // the candidate scan is skipped entirely.
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T01:00:00.000Z'), 0);
   assert.equal(scans, 1);
   // After the window a fresh scan runs again.
-  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:46:00.000Z'), 0);
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T06:01:00.000Z'), 0);
   assert.equal(scans, 2);
+});
+
+test('persisted empty-scan marker skips the scan in a fresh isolate', async () => {
+  let scans = 0;
+  const db = {
+    prepare(sql) {
+      if (sql.includes('AS empty_scan_at')) {
+        return {
+          async first() {
+            return { count: 0, empty_scan_at: Date.parse('2026-12-17T00:00:00.000Z') };
+          },
+        };
+      }
+      return {
+        bind() {
+          return { async run() { scans += 1; return { meta: { changes: 0 } }; } };
+        },
+      };
+    },
+  };
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T03:00:00.000Z'), 0);
+  assert.equal(scans, 0);
 });

@@ -49,6 +49,10 @@ jobs:
       - name: Republish Spotify Pages read model
         if: steps.repair.outputs.repaired == 'true'
         working-directory: worker
+        env:
+          # A delta repair changes historical rows without necessarily
+          # moving the source revision; force the full republish.
+          SPOTIFY_BOOTSTRAP_FORCE: '1'
         run: node scripts/bootstrap-spotify-read-model.mjs
       - name: Wait for public API cache to expire
         if: steps.repair.outputs.repaired == 'true'

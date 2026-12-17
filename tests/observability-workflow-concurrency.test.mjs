@@ -5,10 +5,20 @@ import test from 'node:test';
 const workflow = readFileSync('.github/workflows/sh-observability.yml', 'utf8');
 const publisher = readFileSync('.github/scripts/publish-cloudflare-observability-status.mjs', 'utf8');
 
-test('observability runs are not cancelled by workflow or job concurrency', () => {
-  assert.doesNotMatch(workflow, /cloudflare-observability-unified-/);
+test('newer observability collection cancels the stale in-progress one', () => {
+  // Job-level concurrency: classify-only deferral runs must not cancel
+  // a real collection, and the status-issue lock stays with the
+  // lightweight publisher.
+  assert.match(workflow, /group: cloudflare-observability-unified\n\s+cancel-in-progress: true/);
   assert.doesNotMatch(workflow, /cloudflare-observability-status-issue/);
-  assert.doesNotMatch(workflow, /cancel-in-progress:/);
+  const observabilityJob = workflow.slice(workflow.indexOf('\n  observability:'));
+  assert.match(observabilityJob, /concurrency:/);
+  assert.doesNotMatch(workflow.slice(0, workflow.indexOf('\njobs:')), /concurrency:/);
+});
+
+test('stale deploy head skips observability collection entirely', () => {
+  assert.match(workflow, /WORKFLOW_RUN_HEAD_SHA/);
+  assert.match(workflow, /Skipping observability for stale deploy head/);
 });
 
 test('stale observability runs cannot overwrite the current-main issue', () => {

@@ -4,12 +4,11 @@ on:
   push:
     branches:
       - main
+    # Buddies only: OTHER_DB migrations are provisioned exactly once by
+    # Deploy production (workflow_call below) before Workers deploy.
+    # Listing other-migrations here double-provisioned stationhead-other
+    # (and needlessly provisioned buddies) on every such push.
     paths:
-      - 'database/other-migrations/**'
-      - 'worker/scripts/provision-other-db.mjs'
-      - 'worker/scripts/consolidate-track-metadata.mjs'
-      - 'worker/scripts/other-db-tables.mjs'
-      - 'worker/scripts/track-metadata-consolidation-lib.mjs'
       - 'database/buddies-migrations/**'
       - 'worker/scripts/provision-buddies-db.mjs'
       - 'worker/scripts/buddies-db-tables.mjs'
@@ -59,8 +58,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: sh-database-operations-v2-${{ inputs.operation || github.event_name }}
+  # One group for every database operation so provisioning never races
+  # itself across operations; queue: max keeps parallel minute-db /
+  # other-db calls from Deploy production instead of cancelling the
+  # pending one.
+  group: sh-database-operations-v2
   cancel-in-progress: false
+  queue: max
 
 jobs:
   minute-db:
@@ -198,12 +202,7 @@ jobs:
 
   other-db:
     name: Provision or update stationhead-other
-    needs: buddies-db
-    if: >-
-      always() && (
-        (github.event_name == 'push' && needs.buddies-db.result == 'success') ||
-        inputs.operation == 'other-db'
-      )
+    if: inputs.operation == 'other-db'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

@@ -5,6 +5,7 @@ import {
 import {
   activePlaybackRowsStatement,
   invalidatePrimedActivePlaybackRows,
+  primeActivePlaybackRows,
   readPrimedActivePlaybackRows
 } from './active-playback-rows.js';
 import {
@@ -95,6 +96,12 @@ async function readFallbackSnapshot(db) {
   const primed = readPrimedActivePlaybackRows(db);
   const result = primed ? null : await activePlaybackRowsStatement(db).all();
   const generatedAt = primed ? primed.generatedAt : new Date(now).toISOString();
+  if (!primed) {
+    // Share this scan in the other direction too: a snapshot refresh
+    // in the same cycle reuses these rows instead of repeating the
+    // full active-video scan it would otherwise claim and run.
+    primeActivePlaybackRows(db, result?.results || [], generatedAt);
+  }
   const snapshot = {
     generatedAt,
     rows: prepareWeightedRows((primed ? primed.rows : (result?.results || [])).map((row) => ({

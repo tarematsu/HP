@@ -2,6 +2,7 @@ import {
   spotifyArtistChartSql,
   spotifyMonthlyListenersSql,
   spotifyReadModelAll,
+  spotifyReadModelWindowStart,
   spotifyTrendSql,
 } from 'sh-shared/spotify-read-model.mjs';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
@@ -180,11 +181,12 @@ export async function publishSpotifyPagesReadModel(env, options = {}) {
   const db = env?.OTHER_DB;
   if (!db?.prepare) throw new Error('OTHER_DB binding is required for Spotify read-model refresh');
 
+  const windowStart = spotifyReadModelWindowStart(options.now ?? Date.now());
   const [latestRows, trendResult, artistChartResult, monthlyListenersResult, chartSync] = await Promise.all([
     loadSpotifyLatestDetailRows(db),
-    db.prepare(spotifyTrendSql()).all(),
-    db.prepare(spotifyArtistChartSql()).all(),
-    db.prepare(spotifyMonthlyListenersSql()).all(),
+    db.prepare(spotifyTrendSql(windowStart)).all(),
+    db.prepare(spotifyArtistChartSql(windowStart)).all(),
+    db.prepare(spotifyMonthlyListenersSql(windowStart)).all(),
     db.prepare('SELECT latest_chart_date,latest_observed_at FROM sh_spotify_artist_chart_sync_state WHERE id=1').first(),
   ]);
   const monthlyListenerRows = rows(monthlyListenersResult);
@@ -225,6 +227,7 @@ export async function publishSpotifyPagesReadModel(env, options = {}) {
     model.artist_chart?.latest_chart_date ?? '',
     model.artist_chart?.latest_observed_at ?? '',
     monthlyListenerRevision(monthlyListenerRows),
+    `w${windowStart}`,
   ].join(':');
   await saveMaterializedR2Response(
     r2,

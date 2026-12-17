@@ -79,32 +79,32 @@ test('Actions-only offline modules do not redeploy Workers', () => {
 
 test('deployment support changes select the owning Worker', () => {
   assert.deepEqual(select(['worker/scripts/deploy-buddies-recovery.mjs']), {
-    changed_paths: ['worker/scripts/deploy-buddies-recovery.mjs'], workers: [RECOVERY], commands: ['deploy:buddies-recovery'], diagnostics: [],
+    changed_paths: ['worker/scripts/deploy-buddies-recovery.mjs'], workers: [RECOVERY], commands: ['deploy:buddies-recovery'], diagnostics: [], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/deploy-buddies-collector.mjs']), {
-    changed_paths: ['worker/scripts/deploy-buddies-collector.mjs'], workers: [COLLECTOR], commands: ['deploy:buddies-collector'], diagnostics: [],
+    changed_paths: ['worker/scripts/deploy-buddies-collector.mjs'], workers: [COLLECTOR], commands: ['deploy:buddies-collector'], diagnostics: [], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/deploy-ohisama-collector.mjs']), {
-    changed_paths: ['worker/scripts/deploy-ohisama-collector.mjs'], workers: [OHISAMA], commands: ['deploy:ohisama-collector'], diagnostics: [],
+    changed_paths: ['worker/scripts/deploy-ohisama-collector.mjs'], workers: [OHISAMA], commands: ['deploy:ohisama-collector'], diagnostics: [], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/ohisama-schema.sql']).workers, [OHISAMA]);
   assert.deepEqual(select(['worker/scripts/deploy-spotify-playcount.mjs']), {
-    changed_paths: ['worker/scripts/deploy-spotify-playcount.mjs'], workers: [SPOTIFY], commands: ['deploy:spotify-playcount'], diagnostics: [],
+    changed_paths: ['worker/scripts/deploy-spotify-playcount.mjs'], workers: [SPOTIFY], commands: ['deploy:spotify-playcount'], diagnostics: [], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/deploy-amazon-music.mjs']), {
-    changed_paths: ['worker/scripts/deploy-amazon-music.mjs'], workers: [AMAZON], commands: ['deploy:amazon-music'], diagnostics: [],
+    changed_paths: ['worker/scripts/deploy-amazon-music.mjs'], workers: [AMAZON], commands: ['deploy:amazon-music'], diagnostics: [], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/deploy-regional-music.mjs']), {
-    changed_paths: ['worker/scripts/deploy-regional-music.mjs'], workers: [REGIONAL], commands: ['deploy:regional-music'], diagnostics: [],
+    changed_paths: ['worker/scripts/deploy-regional-music.mjs'], workers: [REGIONAL], commands: ['deploy:regional-music'], diagnostics: [], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/deploy-scheduled-collection-jobs.mjs']), {
-    changed_paths: ['worker/scripts/deploy-scheduled-collection-jobs.mjs'], workers: [SCHEDULED], commands: ['deploy:scheduled-collection-jobs'], diagnostics: [],
+    changed_paths: ['worker/scripts/deploy-scheduled-collection-jobs.mjs'], workers: [SCHEDULED], commands: ['deploy:scheduled-collection-jobs'], diagnostics: [], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/deploy-cron-dispatcher.mjs']), {
-    changed_paths: ['worker/scripts/deploy-cron-dispatcher.mjs'], workers: [CRON_DISPATCHER], commands: ['deploy:cron-dispatcher'], diagnostics: [],
+    changed_paths: ['worker/scripts/deploy-cron-dispatcher.mjs'], workers: [CRON_DISPATCHER], commands: ['deploy:cron-dispatcher'], diagnostics: [], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/deploy-runtime.mjs']), {
-    changed_paths: ['worker/scripts/deploy-runtime.mjs'], workers: [RUNTIME], commands: ['deploy:runtime'], diagnostics: [RUNTIME],
+    changed_paths: ['worker/scripts/deploy-runtime.mjs'], workers: [RUNTIME], commands: ['deploy:runtime'], diagnostics: [RUNTIME], warnings: [],
   });
   assert.deepEqual(select(['worker/scripts/verify-runtime-deployment.mjs']).workers, [RUNTIME]);
   assert.deepEqual(select(['worker/scripts/deploy-sakurazaka46jp.mjs']).workers, [SAKURAZAKA]);
@@ -159,9 +159,22 @@ test('tests and unrelated verification scripts do not deploy Workers', () => {
   assert.deepEqual(result.commands, []);
 });
 
-test('shared package only redeploys importers while unresolved Worker source remains fail-safe', () => {
+test('shared package only redeploys importers; unmatched Worker source selects none with a warning', () => {
   assert.equal(select(['packages/sh-shared/index.mjs']).workers.length, 10);
-  assert.equal(select(['worker/src/deleted-runtime-module.js']).workers.length, 11);
+  // Deleted or not-yet-imported modules are in no bundle, so redeploying
+  // all 11 Workers cannot change anything; warn instead.
+  const unmatched = select(['worker/src/deleted-runtime-module.js']);
+  assert.deepEqual(unmatched.workers, []);
+  assert.deepEqual(unmatched.commands, []);
+  assert.deepEqual(unmatched.warnings, [
+    'unmatched worker source selects no Workers: worker/src/deleted-runtime-module.js',
+  ]);
+  // An unmatched module alongside a real change does not widen selection.
+  assert.deepEqual(
+    select(['worker/src/deleted-runtime-module.js', 'worker/src/cron-dispatcher-entry.js']).workers,
+    [CRON_DISPATCHER],
+  );
+  assert.deepEqual(select(['worker/scripts/bootstrap-producer-read-model.mjs']).workers, [NOGIZAKA, REGIONAL]);
 });
 
 test('manual selection preserves dependency order', () => {

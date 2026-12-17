@@ -44,6 +44,13 @@ const deployScriptWorkers = new Map([
   ['worker/scripts/verify-runtime-deployment.mjs', runtimeWorker],
   ['worker/scripts/deploy-sakurazaka46jp.mjs', 'sh-sakurazaka46jp'],
   ['worker/scripts/deploy-nogizaka46smej.mjs', 'sh-nogizaka46smej'],
+  // Bootstrap helpers run as part of these Workers' deploy scripts, so a
+  // bootstrap-only change must redeploy (and re-bootstrap) its owners
+  // instead of falling through to no selection.
+  ['worker/scripts/bootstrap-producer-read-model.mjs', [regionalMusicWorker, 'sh-nogizaka46smej']],
+  ['worker/scripts/remote-d1-adapter.mjs', [spotifyPlaycountWorker, regionalMusicWorker, 'sh-nogizaka46smej']],
+  ['worker/scripts/remote-r2-json-adapter.mjs', [regionalMusicWorker, 'sh-nogizaka46smej']],
+  ['worker/scripts/ohisama-legacy-daily-data.mjs', ohisamaCollectorWorker],
 ]);
 
 const allWorkerDeployScripts = new Set([
@@ -153,6 +160,7 @@ function changesOhisamaDbSchema(changedPath) {
 
 const changed = readChangedPaths();
 const selected = new Set();
+const warnings = [];
 
 if (changed.all) {
   for (const definition of definitions) selected.add(definition.name);
@@ -175,7 +183,7 @@ if (changed.all) {
 
     const deployWorker = deployScriptWorkers.get(changedPath);
     if (deployWorker) {
-      selected.add(deployWorker);
+      for (const name of [deployWorker].flat()) selected.add(name);
       continue;
     }
 
@@ -192,7 +200,12 @@ if (changed.all) {
     if (!matched
         && changedPath.startsWith('worker/src/')
         && !changedPath.startsWith('worker/src/__fixtures__/')) {
-      for (const definition of definitions) selected.add(definition.name);
+      // No Worker bundle imports this module (all imports, including
+      // literal dynamic imports, are in the dependency sets). It is a
+      // deleted module whose importers changed in the same push, a new
+      // not-yet-imported module, or test-only code: redeploying all 11
+      // Workers (and their deploy bootstraps) cannot change any bundle.
+      warnings.push(`unmatched worker source selects no Workers: ${changedPath}`);
     }
 
     if (!matched && /^worker\/wrangler.*\.jsonc$/.test(changedPath)) {
@@ -209,4 +222,6 @@ process.stdout.write(`${JSON.stringify({
   diagnostics: workers
     .map((definition) => definition.name)
     .filter((name) => gitConnectedWorkers.has(name)),
+  warnings,
 })}\n`);
+for (const warning of warnings) process.stderr.write(`::warning::${warning}\n`);

@@ -5,6 +5,25 @@ const HINATAZAKA = Object.freeze({ key: 'hinatazaka46', name: '日向坂46' });
 export const SPOTIFY_DETAIL_ARTISTS = Object.freeze([SAKURAZAKA, NOGIZAKA, HINATAZAKA]);
 export const SPOTIFY_DEFAULT_ARTIST_KEY = SAKURAZAKA.key;
 export const SPOTIFY_TREND_START_DATE = '2026-09-28';
+// Trend/chart/monthly history is a rolling window, not an ever-growing
+// archive: the artist chart alone adds ~200 rows/day to every read-model
+// load, so an unbounded window makes each deploy bootstrap and publish
+// read more D1 rows forever.
+export const SPOTIFY_READ_MODEL_WINDOW_DAYS = 120;
+
+export function spotifyReadModelWindowStart(now = Date.now()) {
+  const at = Number(now);
+  const base = Number.isFinite(at) && at > 0 ? at : Date.now();
+  const rolling = new Date(base - (SPOTIFY_READ_MODEL_WINDOW_DAYS - 1) * 86_400_000)
+    .toISOString().slice(0, 10);
+  return rolling > SPOTIFY_TREND_START_DATE ? rolling : SPOTIFY_TREND_START_DATE;
+}
+
+function windowStartDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))
+    ? String(value)
+    : SPOTIFY_TREND_START_DATE;
+}
 
 export function spotifyLatestDetailSql() {
   return `SELECT
@@ -32,7 +51,7 @@ export function spotifyLatestDetailSql() {
     d.track_id ASC`;
 }
 
-export function spotifyTrendSql() {
+export function spotifyTrendSql(startDate = SPOTIFY_TREND_START_DATE) {
   return `WITH latest_ranking_date AS (
     SELECT MAX(ranking_date) AS ranking_date FROM sh_spotify_top20_history
   ), current_rank AS (
@@ -51,7 +70,7 @@ export function spotifyTrendSql() {
   FROM sh_spotify_artist_daily daily
   INNER JOIN sh_spotify_artists artist ON artist.artist_key=daily.artist_key
   LEFT JOIN current_rank ON current_rank.artist_key=daily.artist_key
-  WHERE daily.snapshot_date >= '${SPOTIFY_TREND_START_DATE}'
+  WHERE daily.snapshot_date >= '${windowStartDate(startDate)}'
   ORDER BY
     CASE WHEN current_rank.rank IS NULL THEN 1 ELSE 0 END,
     current_rank.rank ASC,
@@ -59,7 +78,7 @@ export function spotifyTrendSql() {
     daily.snapshot_date ASC`;
 }
 
-export function spotifyArtistChartSql() {
+export function spotifyArtistChartSql(startDate = SPOTIFY_TREND_START_DATE) {
   return `SELECT
     chart.chart_date,
     chart.artist_key,
@@ -70,11 +89,14 @@ export function spotifyArtistChartSql() {
     chart.streak,
     chart.observed_at
   FROM sh_spotify_artist_chart_daily chart
-  WHERE chart.chart_date >= '${SPOTIFY_TREND_START_DATE}'
+  WHERE chart.chart_date >= '${windowStartDate(startDate)}'
   ORDER BY chart.chart_date ASC,chart.rank ASC,chart.artist_name COLLATE NOCASE ASC`;
 }
 
-export function spotifyMonthlyListenersSql() {
+export function spotifyMonthlyListenersSql(startDate = null) {
+  const windowFilter = startDate == null
+    ? ''
+    : `WHERE daily.snapshot_date >= '${windowStartDate(startDate)}'`;
   return `WITH latest_ranking_date AS (
     SELECT MAX(ranking_date) AS ranking_date FROM sh_spotify_top20_history
   ), current_rank AS (
@@ -92,6 +114,7 @@ export function spotifyMonthlyListenersSql() {
   FROM sh_spotify_artist_monthly_listeners_daily daily
   INNER JOIN sh_spotify_artists artist ON artist.artist_key=daily.artist_key
   LEFT JOIN current_rank ON current_rank.artist_key=daily.artist_key
+  ${windowFilter}
   ORDER BY daily.snapshot_date ASC,artist.artist_name COLLATE NOCASE ASC`;
 }
 

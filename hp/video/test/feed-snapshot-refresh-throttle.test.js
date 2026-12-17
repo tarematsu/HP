@@ -119,3 +119,23 @@ test('scan claim throttles a concurrent isolate before the scan finishes', async
   assert.equal(await first, 0);
   assert.equal(scans, 1);
 });
+
+test('refresh reuses primed fallback rows instead of repeating the full scan', async () => {
+  const { primeActivePlaybackRows } = await import('../src/active-playback-rows.js');
+  const db = { prepare() { throw new Error('must not scan'); } };
+  const generatedAt = new Date().toISOString();
+  primeActivePlaybackRows(db, [{
+    id: 7,
+    mediaUrl: 'https://cdn.example/video/1280x720/7.mp4',
+    firstSeenAt: '2026-12-16T00:00:00.000Z',
+    classification: null,
+  }], generatedAt);
+  const puts = [];
+  const bucket = {
+    async head() { return null; },
+    async put(key) { puts.push(key); },
+  };
+  const requestedAt = new Date(Date.parse(generatedAt) + 60_000).toISOString();
+  assert.equal(await refreshFeedSnapshot({ DB: db, DATA_BUCKET: bucket }, requestedAt), 1);
+  assert.ok(puts.includes('video/active-playback/v1.json'));
+});

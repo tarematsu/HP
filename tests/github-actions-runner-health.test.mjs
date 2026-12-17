@@ -200,7 +200,9 @@ test('lightweight status writer uses a non-cancelling issue lock', () => {
 
   const observability = read('.github/workflows/sh-observability.yml');
   assert.doesNotMatch(observability, /group: cloudflare-observability-status-issue/);
-  assert.doesNotMatch(observability, /cancel-in-progress:/);
+  // Collection itself is latest-wins so deploy bursts do not queue
+  // repeated full diagnostic passes.
+  assert.match(observability, /group: cloudflare-observability-unified\n\s+cancel-in-progress: true/);
 });
 
 test('merged health workflow refreshes after deploy and operational workflows and synchronizes system status once', () => {

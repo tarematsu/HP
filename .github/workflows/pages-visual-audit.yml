@@ -25,6 +25,7 @@ on:
     - cron: '17 10,22 * * *'
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -32,8 +33,67 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  classify:
+    name: Select visual audit trigger
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decision.outputs.run }}
+    steps:
+      - name: Checkout history
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Deploy production'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          show-progress: false
+      - name: Audit only when Pages/site changed since the previous deploy
+        id: decision
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TRIGGER_WORKFLOW: ${{ github.event.workflow_run.name || '' }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id || '' }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Schedule, dispatch, audit-script pushes, and data-refresh
+          # workflows keep their existing cadence. A production deploy
+          # only earns a full screenshot/API capture pass (which reads
+          # D1 through the Pages APIs) when Pages/site inputs changed
+          # since the previous successful deploy.
+          if [[ "$EVENT_NAME" != 'workflow_run' || "$TRIGGER_WORKFLOW" != 'Deploy production' ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          previous_sha="$(gh api "repos/${{ github.repository }}/actions/workflows/deploy-split-pipeline.yml/runs?branch=main&status=success&per_page=20" \
+            --jq "[.workflow_runs[] | select(.id < $TRIGGER_RUN_ID)][0].head_sha // empty" 2>/dev/null || true)"
+          if [[ -z "$previous_sha" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "No previous successful deploy found; auditing."
+            exit 0
+          fi
+          if [[ "$previous_sha" == "$HEAD_SHA" ]]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Same head as previous deploy; skipping visual audit."
+            exit 0
+          fi
+          if ! changed_files="$(git diff --name-only "$previous_sha" "$HEAD_SHA" 2>/dev/null)"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Could not diff against previous deploy; auditing."
+            exit 0
+          fi
+          printf '%s\n' "$changed_files"
+          if grep -Eq '^(site/(functions|public)/|site/wrangler\.jsonc$|site/package(-lock)?\.json$|packages/sh-shared/)' <<<"$changed_files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No Pages/site changes since previous deploy; skipping visual audit."
+          fi
+
   capture:
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    needs: classify
+    if: needs.classify.outputs.run == 'true' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
