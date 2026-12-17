@@ -98,7 +98,7 @@ function diagnosticSection(id, title, body, state, maximum) {
 
 export function extractHomePanelLiveTailDiagnostics(text) {
   const matches = [];
-  for (const line of String(text || '').split(/\\r?\\n/)) {
+  for (const line of String(text || '').split(/\r?\n/)) {
     const marker = 'LIVE_TAIL_EVENT=';
     const offset = line.indexOf(marker);
     if (offset < 0) continue;
@@ -110,14 +110,15 @@ export function extractHomePanelLiveTailDiagnostics(text) {
     const outcome = String(workers.outcome || source.outcome || '').toLowerCase();
     const level = String(metadata.level || source.level || '').toLowerCase();
     const serialized = JSON.stringify(event);
-    const twivideoFailure = /twivideo-import|api\\/admin\\/import/i.test(serialized) && /500|internal server error|exception/i.test(serialized);
+    const hasImportRoute = serialized.toLowerCase().includes('twivideo-import') || serialized.toLowerCase().includes('/api/admin/import');
+    const twivideoFailure = hasImportRoute && /500|internal server error|exception/i.test(serialized);
     if (['error', 'failed', 'failure', 'exception'].includes(outcome) || ['error', 'fatal'].includes(level) || metadata.error || source.error || twivideoFailure) {
       matches.push(JSON.stringify(event));
     }
   }
   const unique = [...new Set(matches)].slice(-20);
   if (!unique.length) return 'No error-like HomePanel Cloud events captured in this Live Tail window. This is a short sampling window, not persistent request history.';
-  return ['Captured error-like events (latest 20):', '', '```json', ...unique, '```'].join('\\n');
+  return ['Captured error-like events (latest 20):', '', '```json', ...unique, '```'].join('\n');
 }
 function pendingRunnerHealthBlock() {
   return renderActionsRunnerHealthBlock(`### GitHub Actions runner health
