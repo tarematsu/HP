@@ -100,10 +100,6 @@ export async function prepareQueueAnalysis(queue, serialized = null) {
   return attachPreparedQueueAnalysis(queue, prepared);
 }
 
-export function restoredQueueTransferAnalysis(queue) {
-  return objectValue(queue?.[QUEUE_TRANSFER_ANALYSIS]);
-}
-
 export function restoreQueueAnalysis(queue, envelope) {
   if (!queue || !envelope) return queue;
   const structural = objectValue(envelope.structural);

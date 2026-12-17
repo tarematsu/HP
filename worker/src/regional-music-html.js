@@ -32,13 +32,3 @@ export function parseCompactCount(value) {
   return Math.round(number * multiplier);
 }
 
-export function firstHrefId(html, pattern) {
-  const source = String(html || '');
-  const match = source.match(pattern);
-  return match?.[1] || null;
-}
-
-export function extractTitle(html) {
-  const match = String(html || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  return match ? decodeBasicHtml(match[1]).replace(/\s+/g, ' ').trim() : null;
-}

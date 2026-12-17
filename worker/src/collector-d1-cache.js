@@ -1,7 +1,4 @@
-import {
-  getCollectorHotState,
-  putCollectorHotState,
-} from './collector-do-hot-state.js';
+import { getCollectorHotState, putCollectorHotState } from './collector-do-hot-state.js';
 
 const RAW_STATEMENT = Symbol('collector-d1-cache-raw-statement');
 const STATEMENT_SQL = Symbol('collector-d1-cache-statement-sql');
@@ -204,7 +201,3 @@ export function resetCollectorD1CacheForTests(db) {
   if (db && databaseStates.has(db)) databaseStates.delete(db);
 }
 
-export const COLLECTOR_D1_CACHE_DEFAULTS = Object.freeze({
-  queue_current_ms: DEFAULT_QUEUE_CURRENT_CACHE_MS,
-  materialization_ms: DEFAULT_MATERIALIZATION_CACHE_MS,
-});

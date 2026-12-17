@@ -1,4 +1,3 @@
-export const STATIONHEAD_LEADERBOARD_STATUS_KEY = 'diagnostics/stationhead-leaderboard/status.json';
 export const STATIONHEAD_LEADERBOARD_LATEST_KEY = 'diagnostics/stationhead-leaderboard/latest.json';
 export const RANKING_TYPE = '週間リーダーボード';
 export const SOURCE_SHEET = 'weekly';
@@ -346,16 +345,3 @@ export async function importLeaderboardArtifact(artifact, db, now = Date.now()) 
   return { status: 'imported', ranking_date: extracted.ranking_date, row_count: extracted.rows.length, digest: extracted.digest, parser: extracted.parser };
 }
 
-async function readJson(r2, key) {
-  const object = await r2.get(key);
-  if (!object) return null;
-  return typeof object.json === 'function' ? object.json() : JSON.parse(await object.text());
-}
-
-export async function importStationheadLeaderboardFromR2(env, now = Date.now()) {
-  if (!env?.PAGES_RESPONSE_R2?.get) throw new Error('PAGES_RESPONSE_R2 binding is required');
-  if (!env?.OTHER_DB?.prepare) throw new Error('OTHER_DB binding is required');
-  const artifact = await readJson(env.PAGES_RESPONSE_R2, STATIONHEAD_LEADERBOARD_LATEST_KEY);
-  if (!artifact) return { status: 'skipped', reason: 'r2-payload-unavailable' };
-  return importLeaderboardArtifact(artifact, env.OTHER_DB, now);
-}

@@ -1,7 +1,4 @@
-import {
-  BUDDIES_COLLECTOR_COORDINATOR_STATE,
-  BuddiesCollectorCoordinator as BaseBuddiesCollectorCoordinator,
-} from './buddies-collector-do-entry.js';
+import { BUDDIES_COLLECTOR_COORDINATOR_STATE, BuddiesCollectorCoordinator as BaseBuddiesCollectorCoordinator } from './buddies-collector-do-entry.js';
 
 const LAST_SUCCESS_KEY = 'collector:last-success';
 const MINUTE_MS = 60_000;
@@ -113,8 +110,3 @@ export class BuddiesCollectorCoordinator extends BaseBuddiesCollectorCoordinator
   }
 }
 
-export const BUDDIES_COLLECTOR_STATUS_STATE = Object.freeze({
-  last_success_key: LAST_SUCCESS_KEY,
-  max_wait_ms: MAX_WAIT_MS,
-  max_poll_ms: MAX_POLL_MS,
-});

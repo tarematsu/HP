@@ -1,35 +1,6 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { loadReadModelTrackMetadata as loadCanonicalTrackMetadata } from './read-model-metadata-indexed.js';
 
-export const MINUTE_FACT_QUEUE_RECEIPT_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_minute_fact_queue_receipts (
-  job_id TEXT PRIMARY KEY,
-  received_at INTEGER NOT NULL
-)`;
-
-export const CHANNEL_READ_MODEL_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_channel_read_model (
-  channel_id INTEGER PRIMARY KEY,
-  observed_at INTEGER NOT NULL,
-  presentation_json TEXT NOT NULL
-)`;
-
-export const QUEUE_READ_MODEL_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_queue_read_model_current (
-  channel_id INTEGER PRIMARY KEY,
-  observed_at INTEGER NOT NULL,
-  station_id INTEGER,
-  queue_id INTEGER,
-  start_time INTEGER,
-  is_paused INTEGER,
-  queue_json TEXT
-)`;
-
-export const COLLECTOR_READ_MODEL_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_collector_read_model (
-  collector_id TEXT PRIMARY KEY,
-  last_run_at INTEGER,
-  last_success_at INTEGER,
-  last_error_present INTEGER NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL
-)`;
-
 function integer(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
@@ -253,21 +224,6 @@ export async function ensureMinuteFactReadModelSchema(env) {
   return false;
 }
 
-export async function hasMinuteFactQueueReceipt(env, jobId) {
-  await ensureMinuteFactReadModelSchema(env);
-  const row = await env.MINUTE_DB.prepare(
-    'SELECT job_id FROM sh_minute_fact_queue_receipts WHERE job_id=? LIMIT 1',
-  ).bind(String(jobId)).first();
-  return Boolean(row);
-}
-
-export async function saveMinuteFactQueueReceipt(env, jobId) {
-  await ensureMinuteFactReadModelSchema(env);
-  await env.MINUTE_DB.prepare(
-    'INSERT OR IGNORE INTO sh_minute_fact_queue_receipts(job_id,received_at) VALUES(?,?)',
-  ).bind(String(jobId), Date.now()).run();
-}
-
 export async function saveMinuteFactReadModels(env, readModel, _jobId) {
   await ensureMinuteFactReadModelSchema(env);
   const hydratedReadModel = await hydrateQueueMetadataFromSource(env, readModel);
@@ -320,4 +276,3 @@ export async function saveMinuteFactReadModels(env, readModel, _jobId) {
   ]);
 }
 
-export function resetMinuteFactReadModelForTests() {}

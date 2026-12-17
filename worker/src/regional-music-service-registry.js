@@ -61,11 +61,3 @@ export function regionalMusicServicesByPhase(phase) {
     .map(([name]) => name);
 }
 
-export function regionalMusicCollectionPlan() {
-  return Object.entries(REGIONAL_MUSIC_SERVICES).map(([service, definition]) => ({
-    service,
-    region: definition.region,
-    phase: definition.phase,
-    metrics: [...definition.metrics],
-  }));
-}

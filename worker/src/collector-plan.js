@@ -1,9 +1,5 @@
 const DEFAULT_METADATA_REFRESH_MS = 15 * 60_000;
 
-function enabled(value) {
-  return value !== false && value !== null && value !== undefined;
-}
-
 export function metadataRefreshDue(
   previousRunAt,
   observedAt,
@@ -43,6 +39,3 @@ export function buildCollectionPlan({
   });
 }
 
-export function plannedStep(plan, name) {
-  return enabled(plan?.[name]);
-}
