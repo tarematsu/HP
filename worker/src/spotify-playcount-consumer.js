@@ -1,4 +1,10 @@
-import { spotifyDailyAliasCleanupStatement, spotifyDailyFinalizeR2Statement, spotifyDailyFinalizeStatement } from './spotify-playcount-daily-write.js';
+import {
+  adjustSpotifyCandidateRows,
+  spotifyDailyAdjustedStatement,
+  spotifyDailyAliasCleanupStatement,
+  spotifyDailyFinalizeR2Statement,
+  spotifyDailyFinalizeStatement,
+} from './spotify-playcount-daily-write.js';
 import {
   cleanupSpotifyR2RunCandidates,
   loadSpotifyR2RunCandidates,
@@ -27,7 +33,13 @@ import {
   bootstrapSpotifyTrackAliases,
   resolveCanonicalSpotifyTracks,
 } from './spotify-track-identity.js';
-import { spotifyArtistDailyRefreshStatements } from './spotify-playcount-summary.js';
+import {
+  computeSpotifyArtistDailyRows,
+  spotifyArtistDailyComputedStatements,
+  spotifyArtistDailyRanking,
+  spotifyArtistDailyRefreshStatements,
+  spotifyCanonicalReleasePendingTracks,
+} from './spotify-playcount-summary.js';
 
 // Batch the album's candidate observations so that the active-run guard is
 // checked once per chunk, rather than once for every track. Each INSERT is
@@ -284,6 +296,93 @@ export function spotifyPreviousTargetPlaycountsStatement(db, previousDate, targe
     .bind(...keys, previousDate);
 }
 
+// Build the finalize writes from data already in memory: candidates plus
+// the previous-day validation map. Only narrow metadata is fetched (track
+// artists, candidate album release dates, canonical release dates for the
+// tracks that can enter the current-year top 10). Returns null when the
+// in-memory set might not be the complete daily set, so the caller keeps
+// the exact SQL finalize/summary path: a candidate without a track-target
+// row (previous map may not cover it), a candidate the alias cleanup would
+// delete, or pre-existing daily rows outside the candidate set that the
+// artist summary would include.
+export async function loadComputedFinalize(db, message, candidates, previous) {
+  const candidateIds = candidates.map((row) => String(row.track_id));
+  if (new Set(candidateIds).size !== candidateIds.length) return null;
+  const payload = JSON.stringify(candidates.map((row) => [String(row.track_id), row.album_id ?? null]));
+  const artistRows = resultsOf(await db.prepare(`WITH cand AS (
+      SELECT json_extract(value,'$[0]') AS track_id,json_extract(value,'$[1]') AS album_id
+      FROM json_each(?)
+    )
+    SELECT cand.track_id,target.artist_key,rel.release_date AS album_release_date,
+      EXISTS (
+        SELECT 1 FROM sh_spotify_track_aliases alias
+        WHERE alias.source_track_id=cand.track_id
+          AND alias.source_track_id<>alias.canonical_track_id
+      ) AS alias_source
+    FROM cand
+    LEFT JOIN sh_spotify_track_targets target ON target.track_id=cand.track_id
+    LEFT JOIN sh_spotify_releases rel ON rel.album_id=cand.album_id`)
+    .bind(payload).all());
+  const artistKeysByTrack = new Map();
+  const releaseDateByAlbum = new Map();
+  const albumByTrack = new Map(candidates.map((row) => [String(row.track_id), row.album_id ?? null]));
+  for (const row of artistRows) {
+    if (!row.artist_key || Number(row.alias_source || 0)) return null;
+    const trackId = String(row.track_id);
+    if (!artistKeysByTrack.has(trackId)) artistKeysByTrack.set(trackId, []);
+    artistKeysByTrack.get(trackId).push(String(row.artist_key));
+    const albumId = albumByTrack.get(trackId);
+    if (albumId != null && !releaseDateByAlbum.has(String(albumId))) {
+      releaseDateByAlbum.set(String(albumId), row.album_release_date ?? null);
+    }
+  }
+  if (artistKeysByTrack.size !== candidates.length) return null;
+
+  const extras = await db.prepare(`SELECT COUNT(*) AS extra_count
+    FROM sh_spotify_playcount_daily
+    WHERE snapshot_date=?
+      AND track_id NOT IN (SELECT value FROM json_each(?))`)
+    .bind(message.snapshot_date, JSON.stringify(candidateIds)).first();
+  if (Number(extras?.extra_count || 0) > 0) return null;
+
+  const adjusted = adjustSpotifyCandidateRows(
+    candidates, previous, releaseDateByAlbum, message.snapshot_date,
+  );
+  const ranked = spotifyArtistDailyRanking(adjusted, artistKeysByTrack);
+  const canonicalReleaseDateByTrack = new Map();
+  const fetchedTrackIds = new Set();
+  for (;;) {
+    const pending = spotifyCanonicalReleasePendingTracks(
+      ranked, canonicalReleaseDateByTrack, fetchedTrackIds, message.snapshot_date,
+    );
+    if (!pending.length) break;
+    const releaseRows = resultsOf(await db.prepare(`WITH cand AS (
+        SELECT value AS track_id FROM json_each(?)
+      ), rel AS (
+        SELECT cand.track_id,release.release_date FROM cand
+        INNER JOIN sh_spotify_tracks track ON track.track_id=cand.track_id
+        INNER JOIN sh_spotify_releases release ON release.album_id=track.album_id
+        WHERE trim(release.release_date)<>''
+        UNION ALL
+        SELECT cand.track_id,release.release_date FROM cand
+        INNER JOIN sh_spotify_track_aliases alias ON alias.canonical_track_id=cand.track_id
+        INNER JOIN sh_spotify_tracks source_track ON source_track.track_id=alias.source_track_id
+        INNER JOIN sh_spotify_releases release ON release.album_id=source_track.album_id
+        WHERE trim(release.release_date)<>''
+      )
+      SELECT track_id,MIN(release_date) AS release_date FROM rel GROUP BY track_id`)
+      .bind(JSON.stringify(pending)).all());
+    for (const trackId of pending) fetchedTrackIds.add(trackId);
+    for (const row of releaseRows) {
+      canonicalReleaseDateByTrack.set(String(row.track_id), row.release_date ?? null);
+    }
+  }
+  const computed = computeSpotifyArtistDailyRows(
+    adjusted, artistKeysByTrack, canonicalReleaseDateByTrack, message.snapshot_date,
+  );
+  return computed.length ? { adjusted, computed } : null;
+}
+
 async function finalizeAttempt(env, message) {
   const db = env.OTHER_DB;
   const r2Mode = spotifyR2CandidatesEnabled(env);
@@ -313,7 +412,7 @@ async function finalizeAttempt(env, message) {
         ORDER BY album_id`).bind(message.snapshot_date, message.run_token).all();
       candidates = await loadSpotifyR2RunCandidates(env, message, resultsOf(albumResult));
     } else {
-      const candidateResult = await db.prepare(`SELECT track_id,playcount,collected_at
+      const candidateResult = await db.prepare(`SELECT track_id,album_id,playcount,collected_at
         FROM sh_spotify_playcount_candidates WHERE snapshot_date=? AND run_token=? ORDER BY track_id`)
         .bind(message.snapshot_date, message.run_token).all();
       candidates = resultsOf(candidateResult);
@@ -374,12 +473,23 @@ async function finalizeAttempt(env, message) {
   }
 
   const now = Date.now();
+  const computedFinalize = await loadComputedFinalize(db, message, candidates, previous)
+    .catch((error) => {
+      logEvent('spotify_finalize_computed_fallback', {
+        snapshot_date: message.snapshot_date, error: truncateError(error, 200),
+      });
+      return null;
+    });
   await db.batch([
-    r2Mode
-      ? spotifyDailyFinalizeR2Statement(db, message, previousDate, candidates)
-      : spotifyDailyFinalizeStatement(db, message, previousDate),
+    ...(computedFinalize
+      ? [spotifyDailyAdjustedStatement(db, message.snapshot_date, computedFinalize.adjusted)]
+      : [r2Mode
+        ? spotifyDailyFinalizeR2Statement(db, message, previousDate, candidates)
+        : spotifyDailyFinalizeStatement(db, message, previousDate)]),
     spotifyDailyAliasCleanupStatement(db, message.snapshot_date),
-    ...spotifyArtistDailyRefreshStatements(db, message.snapshot_date, now),
+    ...(computedFinalize
+      ? spotifyArtistDailyComputedStatements(db, message.snapshot_date, computedFinalize.computed, now)
+      : spotifyArtistDailyRefreshStatements(db, message.snapshot_date, now)),
     // The canonical daily table is the sole latest-value source. The former
     // sh_spotify_playcount_current copy had no production readers and doubled
     // the per-track writes at every completed snapshot.
@@ -401,87 +511,112 @@ async function finalizeAttempt(env, message) {
   return { complete: true, tracks: candidates.length };
 }
 
-export async function updateAlbumProgress(db, message, outcome, now = Date.now()) {
-  if (outcome?.status === 'complete') {
-    const trackCount = Math.max(0, integer(outcome.trackCount) ?? 0);
-    await db.batch([
-      db.prepare(`UPDATE sh_spotify_collection_runs SET
-          albums_completed=albums_completed+CASE
-            WHEN EXISTS (
-              SELECT 1 FROM sh_spotify_collection_album_runs
-              WHERE snapshot_date=? AND album_id=? AND run_token=? AND status='complete'
-            ) THEN 0 ELSE 1 END,
-          errors=MAX(0,errors-CASE
-            WHEN EXISTS (
-              SELECT 1 FROM sh_spotify_collection_album_runs
-              WHERE snapshot_date=? AND album_id=? AND run_token=? AND status='error'
-            ) THEN 1 ELSE 0 END),
-          updated_at=?
-        WHERE snapshot_date=? AND run_token=? AND status IN ('catalog','queued')`)
-        .bind(
-          message.snapshot_date, message.album_id, message.run_token,
-          message.snapshot_date, message.album_id, message.run_token,
-          now, message.snapshot_date, message.run_token,
-        ),
-      db.prepare(`INSERT INTO sh_spotify_collection_album_runs (
-          snapshot_date,run_token,album_id,status,track_count,attempts,last_error,updated_at
-        ) SELECT ?,?,?,'complete',?,1,NULL,? WHERE EXISTS (
-          SELECT 1 FROM sh_spotify_collection_runs
-          WHERE snapshot_date=? AND run_token=? AND status IN ('catalog','queued')
-        ) ON CONFLICT(snapshot_date,album_id) DO UPDATE SET
-          run_token=excluded.run_token,status='complete',track_count=excluded.track_count,
-          attempts=sh_spotify_collection_album_runs.attempts+1,last_error=NULL,updated_at=excluded.updated_at`)
-        .bind(
-          message.snapshot_date, message.run_token, message.album_id, trackCount, now,
-          message.snapshot_date, message.run_token,
-        ),
-    ]);
-    return;
+// Coalesce one queue envelope's album outcomes into a single run-row
+// update plus one batched album-receipt upsert. Outcomes are folded per
+// album in delivery order first, so the final counters, receipts, attempt
+// counts and last_error are exactly what per-album writes would leave;
+// only the intermediate run-row rewrites (one per album) disappear. The
+// album receipts stay per album: finalization uses them as the R2
+// completion receipt and duplicate deliveries dedupe against them.
+// Entries must share one snapshot_date/run_token.
+export async function updateAlbumProgressBatch(db, entries, now = Date.now()) {
+  if (!entries?.length) return;
+  const { snapshot_date: snapshotDate, run_token: runToken } = entries[0].message;
+  const folded = new Map();
+  let lastErrorDetail = null;
+  let hasErrorOutcome = false;
+  for (const { message, outcome } of entries) {
+    if (message.snapshot_date !== snapshotDate || message.run_token !== runToken) {
+      throw new Error('Spotify album progress batch must share one run');
+    }
+    let album = folded.get(message.album_id);
+    if (!album) {
+      album = { album_id: message.album_id, attempts: 0, hasComplete: false, trackCount: 0, errorDetail: null };
+      folded.set(message.album_id, album);
+    }
+    album.attempts += 1;
+    if (outcome?.status === 'complete') {
+      album.hasComplete = true;
+      album.trackCount = Math.max(0, integer(outcome.trackCount) ?? 0);
+      album.errorDetail = null;
+    } else if (outcome?.status === 'error') {
+      album.errorDetail = truncateError(outcome.error);
+      lastErrorDetail = album.errorDetail;
+      hasErrorOutcome = true;
+    } else {
+      throw new Error('Spotify album outcome must be complete or error');
+    }
   }
-
-  if (outcome?.status !== 'error') throw new Error('Spotify album outcome must be complete or error');
-  const detail = truncateError(outcome.error);
+  const albums = [...folded.values()];
+  const counterValues = JSON.stringify(albums.map((album) => [album.album_id, album.hasComplete ? 1 : 0]));
+  const receiptValues = JSON.stringify(albums.map((album) => [
+    album.album_id, album.attempts, album.hasComplete ? 1 : 0, album.trackCount,
+    album.hasComplete ? null : album.errorDetail,
+  ]));
   await db.batch([
-    db.prepare(`UPDATE sh_spotify_collection_runs SET
-        errors=errors+CASE
-          WHEN EXISTS (
-            SELECT 1 FROM sh_spotify_collection_album_runs
-            WHERE snapshot_date=? AND album_id=? AND run_token=? AND status IN ('complete','error')
-          ) THEN 0 ELSE 1 END,
-        updated_at=?,last_error=?
+    db.prepare(`WITH outcomes AS (
+        SELECT json_extract(value,'$[0]') AS album_id,json_extract(value,'$[1]') AS has_complete
+        FROM json_each(?)
+      )
+      UPDATE sh_spotify_collection_runs SET
+        albums_completed=albums_completed+(
+          SELECT COUNT(*) FROM outcomes
+          WHERE outcomes.has_complete=1 AND NOT EXISTS (
+            SELECT 1 FROM sh_spotify_collection_album_runs prior
+            WHERE prior.snapshot_date=? AND prior.album_id=outcomes.album_id
+              AND prior.run_token=? AND prior.status='complete'
+          )
+        ),
+        errors=MAX(0,errors+(
+          SELECT COALESCE(SUM(CASE
+            WHEN prior.status='complete' THEN 0
+            WHEN outcomes.has_complete=1 THEN CASE WHEN prior.status='error' THEN -1 ELSE 0 END
+            WHEN prior.status='error' THEN 0
+            ELSE 1 END),0)
+          FROM outcomes
+          LEFT JOIN sh_spotify_collection_album_runs prior
+            ON prior.snapshot_date=? AND prior.album_id=outcomes.album_id AND prior.run_token=?
+        )),
+        updated_at=?,
+        last_error=CASE WHEN ? THEN ? ELSE last_error END
       WHERE snapshot_date=? AND run_token=? AND status IN ('catalog','queued')`)
       .bind(
-        message.snapshot_date, message.album_id, message.run_token,
-        now, detail, message.snapshot_date, message.run_token,
+        counterValues, snapshotDate, runToken, snapshotDate, runToken,
+        now, hasErrorOutcome ? 1 : 0, lastErrorDetail, snapshotDate, runToken,
       ),
     db.prepare(`INSERT INTO sh_spotify_collection_album_runs (
         snapshot_date,run_token,album_id,status,track_count,attempts,last_error,updated_at
-      ) SELECT ?,?,?,'error',0,1,?,? WHERE EXISTS (
+      ) SELECT ?,?,json_extract(value,'$[0]'),
+        CASE WHEN json_extract(value,'$[2]')=1 THEN 'complete' ELSE 'error' END,
+        json_extract(value,'$[3]'),json_extract(value,'$[1]'),json_extract(value,'$[4]'),?
+      FROM json_each(?)
+      WHERE EXISTS (
         SELECT 1 FROM sh_spotify_collection_runs
         WHERE snapshot_date=? AND run_token=? AND status IN ('catalog','queued')
-      ) ON CONFLICT(snapshot_date,album_id) DO UPDATE SET
+      )
+      ON CONFLICT(snapshot_date,album_id) DO UPDATE SET
         run_token=excluded.run_token,
-        status=CASE WHEN sh_spotify_collection_album_runs.run_token=excluded.run_token
-          AND sh_spotify_collection_album_runs.status='complete' THEN 'complete' ELSE 'error' END,
-        attempts=sh_spotify_collection_album_runs.attempts+1,
-        last_error=CASE WHEN sh_spotify_collection_album_runs.run_token=excluded.run_token
-          AND sh_spotify_collection_album_runs.status='complete' THEN NULL ELSE excluded.last_error END,
+        status=CASE
+          WHEN sh_spotify_collection_album_runs.run_token=excluded.run_token
+            AND sh_spotify_collection_album_runs.status='complete'
+          THEN 'complete' ELSE excluded.status END,
+        track_count=CASE WHEN excluded.status='complete'
+          THEN excluded.track_count ELSE sh_spotify_collection_album_runs.track_count END,
+        attempts=sh_spotify_collection_album_runs.attempts+excluded.attempts,
+        last_error=CASE
+          WHEN excluded.status='complete'
+            OR (sh_spotify_collection_album_runs.run_token=excluded.run_token
+              AND sh_spotify_collection_album_runs.status='complete')
+          THEN NULL ELSE excluded.last_error END,
         updated_at=excluded.updated_at`)
-      .bind(
-        message.snapshot_date, message.run_token, message.album_id, detail, now,
-        message.snapshot_date, message.run_token,
-      ),
+      .bind(snapshotDate, runToken, now, receiptValues, snapshotDate, runToken),
   ]);
 }
 
-async function completeAlbum(env, message, trackCount) {
-  await updateAlbumProgress(env.OTHER_DB, message, { status: 'complete', trackCount });
-  return finalizeAttempt(env, message);
+export async function updateAlbumProgress(db, message, outcome, now = Date.now()) {
+  await updateAlbumProgressBatch(db, [{ message, outcome }], now);
 }
 
-async function recordAlbumError(db, message, error) {
-  await updateAlbumProgress(db, message, { status: 'error', error });
-}
 
 function validAlbumMessage(body) {
   if (body?.message_type !== 'spotify-playcount-album' || ![2, 3].includes(Number(body?.message_version))) return false;
@@ -501,9 +636,22 @@ export async function processSpotifyPlaycountBatch(batch, env, dependencies = {}
   if (!db?.prepare || !db?.batch) throw new Error('OTHER_DB binding is required');
   const active = [];
   let ignored = 0;
+  // One envelope shares a run; check it once instead of once per album.
+  // collectAlbum still rechecks before persisting, and the progress flush
+  // is token-guarded, so a run replaced mid-envelope cannot write.
+  const activeRunCache = new Map();
   for (const entry of batch?.messages || []) {
     const message = entry?.body;
-    if (!validAlbumMessage(message) || !(await activeRunMatches(db, message))) {
+    if (!validAlbumMessage(message)) {
+      entry.ack?.();
+      ignored += 1;
+      continue;
+    }
+    const cacheKey = `${message.snapshot_date}\0${message.run_token}`;
+    if (!activeRunCache.has(cacheKey)) {
+      activeRunCache.set(cacheKey, await activeRunMatches(db, message));
+    }
+    if (!activeRunCache.get(cacheKey)) {
       entry.ack?.();
       ignored += 1;
     } else {
@@ -526,8 +674,74 @@ export async function processSpotifyPlaycountBatch(batch, env, dependencies = {}
 
   let processed = 0;
   let failed = 0;
+  // Album outcomes are buffered per run and flushed once per envelope
+  // (see updateAlbumProgressBatch). Entries are acked only after their
+  // progress is durable; a crash before the flush redelivers the whole
+  // envelope, exactly as the envelope-level queue ack already required,
+  // and recollection is idempotent against the receipts/candidates.
+  let pending = [];
+  let pendingKey = null;
+  let fatalError = null;
+  const flushPending = async () => {
+    if (!pending.length) return;
+    const group = pending;
+    pending = [];
+    pendingKey = null;
+    try {
+      await updateAlbumProgressBatch(db, group);
+    } catch (error) {
+      logEvent('spotify_playcount_collection_error', {
+        stage: 'progress', snapshot_date: group[0].message.snapshot_date,
+        error: truncateError(error, 500),
+      });
+      for (const item of group) {
+        failed += 1;
+        if (typeof item.entry.retry === 'function') item.entry.retry({ delaySeconds: 300 });
+        else fatalError ??= error;
+      }
+      return;
+    }
+    let lastComplete = null;
+    for (const item of group) {
+      if (item.outcome.status === 'complete') {
+        if (lastComplete) {
+          lastComplete.entry.ack?.();
+          processed += 1;
+        }
+        lastComplete = item;
+      } else {
+        failed += 1;
+        if (typeof item.entry.retry === 'function') item.entry.retry({ delaySeconds: 300 });
+        else fatalError ??= item.outcome.error;
+      }
+    }
+    if (!lastComplete) return;
+    try {
+      await finalizeAttempt(env, lastComplete.message);
+      lastComplete.entry.ack?.();
+      processed += 1;
+    } catch (error) {
+      // Mirror the former per-album path: a finalize failure is recorded
+      // against the album (its receipt stays complete) and redelivered,
+      // which re-attempts finalization.
+      failed += 1;
+      await updateAlbumProgress(db, lastComplete.message, { status: 'error', error }).catch(() => {});
+      logEvent('spotify_playcount_collection_error', {
+        stage: 'album', snapshot_date: lastComplete.message.snapshot_date,
+        album_id: lastComplete.message.album_id, error: truncateError(error, 500),
+      });
+      if (typeof lastComplete.entry.retry === 'function') {
+        lastComplete.entry.retry({ delaySeconds: 300 });
+      } else {
+        fatalError ??= error;
+      }
+    }
+  };
+
   for (const entry of active) {
     const message = entry.body;
+    const groupKey = `${message.snapshot_date}\0${message.run_token}`;
+    if (pending.length && groupKey !== pendingKey) await flushPending();
     try {
       const result = await collectAlbum(env, message, session, dependencies);
       if (result.stale) {
@@ -536,20 +750,19 @@ export async function processSpotifyPlaycountBatch(batch, env, dependencies = {}
         continue;
       }
       if (result.unrelated) await deactivateUnrelatedRelease(db, message);
-      await completeAlbum(env, message, result.trackCount);
-      entry.ack?.();
-      processed += 1;
+      pending.push({ entry, message, outcome: { status: 'complete', trackCount: result.trackCount } });
+      pendingKey = groupKey;
     } catch (error) {
-      failed += 1;
-      await recordAlbumError(db, message, error).catch(() => {});
       logEvent('spotify_playcount_collection_error', {
         stage: 'album', snapshot_date: message.snapshot_date,
         album_id: message.album_id, error: truncateError(error, 500),
       });
-      if (typeof entry.retry === 'function') entry.retry({ delaySeconds: 300 });
-      else throw error;
+      pending.push({ entry, message, outcome: { status: 'error', error } });
+      pendingKey = groupKey;
     }
   }
+  await flushPending();
+  if (fatalError) throw fatalError;
   logEvent('spotify_playcount_queue_batch', { processed, failed, ignored });
   return { processed, failed, ignored };
 }

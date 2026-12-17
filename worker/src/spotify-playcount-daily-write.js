@@ -87,3 +87,63 @@ export function spotifyDailyAliasCleanupStatement(db, snapshotDate) {
         AND alias.source_track_id<>alias.canonical_track_id
     )`).bind(snapshotDate);
 }
+
+// In-memory equivalent of the finalizeStatement adjustment above. The caller
+// already holds the candidate rows and the previous-day map (read for the
+// missing/regression/advance validation), so re-deriving previous_playcount
+// with a correlated alias/daily subquery per candidate only repeats those
+// reads. previousRows must be the validation map: it is keyed by target
+// track and expands the same alias sources as the SQL subquery, so a
+// candidate with a track-target row resolves identically (absent = NULL).
+export function adjustSpotifyCandidateRows(candidates, previousRows, releaseDateByAlbum, snapshotDate) {
+  const previous = new Map((previousRows || []).map((row) => [String(row.track_id), Number(row.playcount)]));
+  const snapshotYear = String(snapshotDate).slice(0, 4);
+  return (candidates || []).map((row) => {
+    const trackId = String(row.track_id);
+    const playcount = Number(row.playcount);
+    const previousPlaycount = previous.has(trackId) ? previous.get(trackId) : null;
+    const releaseDate = row.album_id == null ? null : (releaseDateByAlbum?.get(String(row.album_id)) ?? null);
+    const releaseYear = releaseDate == null ? null : String(releaseDate).slice(0, 4);
+    const carried = playcount === 0 && previousPlaycount != null && previousPlaycount > 0;
+    let delta;
+    if (carried) delta = 0;
+    else if (previousPlaycount == null && releaseYear === snapshotYear) delta = playcount;
+    else if (previousPlaycount == null) delta = null;
+    else if (previousPlaycount === 0 && playcount > 0 && (releaseYear ?? '') !== snapshotYear) delta = null;
+    else if (playcount < previousPlaycount && releaseYear === snapshotYear) delta = playcount;
+    else delta = playcount - previousPlaycount;
+    return {
+      track_id: trackId,
+      playcount: carried ? previousPlaycount : playcount,
+      delta,
+      collected_at: Number(row.collected_at),
+      is_carried_forward: carried ? 1 : 0,
+    };
+  });
+}
+
+// Insert rows adjusted by adjustSpotifyCandidateRows with the same
+// no-op write guard as the SQL finalize statement (collected_at alone
+// never rewrites a row).
+export function spotifyDailyAdjustedStatement(db, snapshotDate, adjustedRows) {
+  if (!Array.isArray(adjustedRows) || !adjustedRows.length) {
+    throw new Error('Spotify adjusted finalization has no rows');
+  }
+  const values = JSON.stringify(adjustedRows.map((row) => [
+    row.track_id, row.playcount, row.delta, row.collected_at, row.is_carried_forward,
+  ]));
+  return db.prepare(`INSERT INTO sh_spotify_playcount_daily (
+      snapshot_date,track_id,playcount,delta,collected_at,is_carried_forward
+    )
+    SELECT ?,json_extract(value,'$[0]'),json_extract(value,'$[1]'),
+      json_extract(value,'$[2]'),json_extract(value,'$[3]'),json_extract(value,'$[4]')
+    FROM json_each(?)
+    WHERE 1
+    ON CONFLICT(snapshot_date,track_id) DO UPDATE SET
+      playcount=excluded.playcount,delta=excluded.delta,
+      collected_at=excluded.collected_at,is_carried_forward=excluded.is_carried_forward
+    WHERE sh_spotify_playcount_daily.playcount IS NOT excluded.playcount
+      OR sh_spotify_playcount_daily.delta IS NOT excluded.delta
+      OR sh_spotify_playcount_daily.is_carried_forward IS NOT excluded.is_carried_forward`)
+    .bind(snapshotDate, values);
+}

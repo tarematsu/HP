@@ -5,7 +5,7 @@ import test from 'node:test';
 
 import { sqliteD1 } from './helpers/sqlite-d1.js';
 
-import { updateAlbumProgress } from '../src/spotify-playcount-consumer.js';
+import { updateAlbumProgress, updateAlbumProgressBatch } from '../src/spotify-playcount-consumer.js';
 
 function createDatabase() {
   const sqlite = new DatabaseSync(':memory:');
@@ -117,6 +117,64 @@ test('album progress no longer recounts every album row after each Queue deliver
     source,
     /SELECT COUNT\(\*\) FROM sh_spotify_collection_album_runs/,
   );
-  assert.match(source, /albums_completed=albums_completed\+CASE/);
-  assert.match(source, /errors=MAX\(0,errors-CASE/);
+  assert.match(source, /albums_completed=albums_completed\+\(/);
+  assert.match(source, /errors=MAX\(0,errors\+\(/);
+  assert.match(source, /updateAlbumProgressBatch/);
+});
+
+test('batched album progress leaves exactly the per-album final state', async () => {
+  const priorAlbums = [
+    // album_id, run_token, status, track_count, attempts
+    ['prior-complete', 'run-1', 'complete', 7, 2],
+    ['prior-error', 'run-1', 'error', 0, 3],
+    ['prior-other-token', 'old-run', 'complete', 9, 4],
+    ['prior-other-error', 'old-run', 'error', 5, 1],
+  ];
+  const outcomes = [
+    ['fresh-complete', { status: 'complete', trackCount: 3 }],
+    ['fresh-error', { status: 'error', error: new Error('fresh failure') }],
+    ['error-then-complete', { status: 'error', error: new Error('first failure') }],
+    ['error-then-complete', { status: 'complete', trackCount: 4 }],
+    ['complete-then-error', { status: 'complete', trackCount: 6 }],
+    ['complete-then-error', { status: 'error', error: new Error('late failure') }],
+    ['prior-complete', { status: 'error', error: new Error('duplicate failure') }],
+    ['prior-error', { status: 'complete', trackCount: 8 }],
+    ['prior-other-token', { status: 'error', error: new Error('replaced failure') }],
+    ['prior-other-error', { status: 'complete', trackCount: 2 }],
+    ['fresh-complete', { status: 'complete', trackCount: 3 }],
+  ];
+  const setup = () => {
+    const sqlite = createDatabase();
+    sqlite.prepare(`UPDATE sh_spotify_collection_runs
+      SET albums_queued=10,albums_completed=1,errors=1,last_error='seed'`).run();
+    const insert = sqlite.prepare(`INSERT INTO sh_spotify_collection_album_runs (
+        snapshot_date,run_token,album_id,status,track_count,attempts,last_error,updated_at
+      ) VALUES ('2026-09-28',?,?,?,?,?,NULL,1)`);
+    for (const [albumId, token, status, trackCount, attempts] of priorAlbums) {
+      insert.run(token, albumId, status, trackCount, attempts);
+    }
+    return sqlite;
+  };
+  const snapshot = (sqlite) => ({
+    run: { ...sqlite.prepare(`SELECT albums_completed,errors,updated_at,last_error
+      FROM sh_spotify_collection_runs WHERE snapshot_date='2026-09-28'`).get() },
+    albums: sqlite.prepare(`SELECT album_id,run_token,status,track_count,attempts,last_error,updated_at
+      FROM sh_spotify_collection_album_runs ORDER BY album_id`).all().map((row) => ({ ...row })),
+  });
+  const message = (albumId) => ({ snapshot_date: '2026-09-28', run_token: 'run-1', album_id: albumId });
+
+  const sequential = setup();
+  for (const [albumId, outcome] of outcomes) {
+    await updateAlbumProgress(d1(sequential), message(albumId), outcome, 100);
+  }
+  const batched = setup();
+  await updateAlbumProgressBatch(
+    d1(batched),
+    outcomes.map(([albumId, outcome]) => ({ message: message(albumId), outcome })),
+    100,
+  );
+  assert.deepEqual(snapshot(batched), snapshot(sequential));
+  assert.equal(snapshot(batched).run.albums_completed, 6);
+  assert.equal(snapshot(batched).run.errors, 2);
+  assert.equal(snapshot(batched).run.last_error, 'replaced failure');
 });
