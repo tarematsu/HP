@@ -6,6 +6,107 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
   if (runtime.started) return true;
   runtime.started = true;
   const storageKey = 'homepanel:x-anime-media:v1';
+  // X plays video through blob: MSE URLs, so DOM <video> elements almost
+  // never expose a video.twimg.com URL. The playable MP4 variants only
+  // appear in the GraphQL timeline payloads, so capture those responses
+  // (this script runs at document creation, before the X app fetches).
+  // Only media from tweets authored by KaiyoYagi are kept: the owner id is
+  // learned from user objects naming that screen name, and retweets and
+  // quoted tweets by other authors are skipped.
+  const apiUrls = new Set();
+  const ownerIds = new Set();
+  const pendingTweets = [];
+  let apiDiscovered = 0, perfDiscovered = 0;
+  const collectApiPayload = text => {
+    let payload;
+    try { payload = JSON.parse(text); } catch (_) { return; }
+    const stack = [payload];
+    const seenObjects = new WeakSet();
+    const tweets = [];
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object' || seenObjects.has(node)) continue;
+      seenObjects.add(node);
+      if (Array.isArray(node)) { stack.push(...node); continue; }
+      const legacy = node.legacy;
+      if (legacy && typeof legacy === 'object') {
+        if (String(legacy.screen_name || '').toLowerCase() === 'kaiyoyagi') {
+          const id = node.rest_id || legacy.id_str;
+          if (id) ownerIds.add(String(id));
+        }
+        if (legacy.user_id_str && (legacy.extended_entities || legacy.entities)) {
+          tweets.push(node);
+        }
+      }
+      stack.push(...Object.values(node));
+    }
+    // Timeline pages may arrive before the user object that identifies
+    // the owner; buffer those tweets and replay them once it is known.
+    if (!ownerIds.size) {
+      pendingTweets.push(...tweets.slice(0, 500));
+      return;
+    }
+    if (pendingTweets.length) tweets.push(...pendingTweets.splice(0));
+    for (const tweet of tweets) {
+      const legacy = tweet.legacy;
+      if (!ownerIds.has(String(legacy.user_id_str))) continue;
+      if (legacy.retweeted_status_id_str || tweet.retweeted_status_result) continue;
+      const media = legacy.extended_entities?.media || legacy.entities?.media || [];
+      for (const item of Array.isArray(media) ? media : []) {
+        const variants = item?.video_info?.variants;
+        if (!Array.isArray(variants)) continue;
+        let best = null;
+        for (const variant of variants) {
+          if (variant?.content_type !== 'video/mp4' || typeof variant.url !== 'string') continue;
+          if (!best || (Number(variant.bitrate) || 0) > (Number(best.bitrate) || 0)) best = variant;
+        }
+        if (best && !apiUrls.has(best.url)) { apiUrls.add(best.url); apiDiscovered++; }
+      }
+    }
+  };
+  const isApiUrl = value => {
+    try {
+      const url = new URL(String(value || ''), location.href);
+      return (url.hostname === 'x.com' || url.hostname === 'api.x.com') &&
+        url.pathname.includes('/api/');
+    } catch (_) { return false; }
+  };
+  try {
+    if (typeof window.fetch === 'function' && !window.__homePanelXAnimeFetchHooked) {
+      window.__homePanelXAnimeFetchHooked = true;
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (...args) => {
+        const response = await originalFetch(...args);
+        try {
+          const target = typeof args[0] === 'string' ? args[0] : args[0]?.url;
+          if (isApiUrl(target)) {
+            response.clone().text().then(collectApiPayload).catch(() => {});
+          }
+        } catch (_) {}
+        return response;
+      };
+    }
+  } catch (_) {}
+  try {
+    const xhrProto = window.XMLHttpRequest?.prototype;
+    if (xhrProto && !window.__homePanelXAnimeXhrHooked) {
+      window.__homePanelXAnimeXhrHooked = true;
+      const originalOpen = xhrProto.open;
+      const originalSend = xhrProto.send;
+      xhrProto.open = function (method, url, ...rest) {
+        this.__homePanelUrl = url;
+        return originalOpen.call(this, method, url, ...rest);
+      };
+      xhrProto.send = function (...args) {
+        if (isApiUrl(this.__homePanelUrl)) {
+          this.addEventListener('load', () => {
+            try { collectApiPayload(this.responseText); } catch (_) {}
+          });
+        }
+        return originalSend.apply(this, args);
+      };
+    }
+  } catch (_) {}
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const isRepost = article => {
     const context = article.querySelector('[data-testid="socialContext"]');
@@ -70,6 +171,24 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
   };
   const scan = () => {
     let newlyDiscovered = 0;
+    if (apiUrls.size) newlyDiscovered += collect([...apiUrls]);
+    // Actually-loaded progressive MP4s also surface as resource entries
+    // even when the element itself only holds a blob: URL.
+    try {
+      const perfUrls = [];
+      for (const entry of performance.getEntriesByType('resource')) {
+        const name = String(entry?.name || '');
+        if (/^https:\/\/video\.twimg\.com\//.test(name) &&
+            /\.mp4(?:[?#]|$)/i.test(name) && !/segment/i.test(name)) {
+          perfUrls.push(name);
+        }
+      }
+      if (perfUrls.length) {
+        const before = discovered.size;
+        newlyDiscovered += collect(perfUrls);
+        perfDiscovered += discovered.size - before;
+      }
+    } catch (_) {}
     for (const article of document.querySelectorAll('article[data-testid="tweet"]')) {
       if (isRepost(article)) continue;
       scannedPosts++;
@@ -91,11 +210,13 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
     runtime.sentCount = sentCount;
     runtime.scannedPosts = scannedPosts;
     runtime.discovered = discovered.size;
+    runtime.apiDiscovered = apiDiscovered;
+    runtime.perfDiscovered = perfDiscovered;
     runtime.backfillComplete = saved.backfillComplete === true;
     try {
       window.chrome?.webview?.postMessage({
         type: 'homepanel-x-anime-status', result,
-        scannedPosts, discovered: discovered.size, sentCount
+        scannedPosts, discovered: discovered.size, sentCount, apiDiscovered, perfDiscovered
       });
     } catch (_) {}
   };

@@ -53,7 +53,9 @@ LRESULT App::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             logger_->Info(L"X anime collector finished result=" + result +
                 L" scanned=" + std::to_wstring(number(L"scannedPosts")) +
                 L" discovered=" + std::to_wstring(number(L"discovered")) +
-                L" sent=" + std::to_wstring(number(L"sentCount")));
+                L" sent=" + std::to_wstring(number(L"sentCount")) +
+                L" api=" + std::to_wstring(number(L"apiDiscovered")) +
+                L" perf=" + std::to_wstring(number(L"perfDiscovered")));
           }
           return 0;
         }

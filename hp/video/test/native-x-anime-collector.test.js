@@ -29,7 +29,7 @@ function makeArticle(videos, repost = false) {
   return article;
 }
 
-async function runCollector({ articles = [], videos = [], saved = {}, scrollHeight = 1000 } = {}) {
+async function runCollector({ articles = [], videos = [], saved = {}, scrollHeight = 1000, apiPayload = null, perfEntries = [] } = {}) {
   let now = 0;
   const timers = [];
   const messages = [];
@@ -39,6 +39,9 @@ async function runCollector({ articles = [], videos = [], saved = {}, scrollHeig
     scrollY: 0,
     scrollTo: () => { windowObject.scrollY = 0; },
     scrollBy: ({ top }) => { windowObject.scrollY += top; },
+    fetch: async () => ({
+      clone: () => ({ text: async () => apiPayload || '{}' })
+    }),
     chrome: {
       webview: {
         postMessage: message => {
@@ -72,11 +75,16 @@ async function runCollector({ articles = [], videos = [], saved = {}, scrollHeig
       }
     },
     innerHeight: 1000,
+    performance: { getEntriesByType: () => perfEntries },
     setTimeout: (callback, ms) => { timers.push({ at: now + ms, callback }); },
     Date: { now: () => now },
     URL
   });
   vm.runInContext(source, context);
+  if (apiPayload) {
+    await windowObject.fetch('https://x.com/i/api/graphql/abc/UserMedia');
+    await new Promise(resolve => setImmediate(resolve));
+  }
   for (let step = 0; step < 10000 && timers.length; step++) {
     timers.sort((a, b) => a.at - b.at);
     const timer = timers.shift();
@@ -157,4 +165,48 @@ test('collector keeps a deadline margin inside the native phase', () => {
   assert.doesNotMatch(source, /592000/);
   assert.match(source, /querySelectorAll\('video'\)/);
   assert.match(source, /homepanel-x-anime-status/);
+});
+
+test('collector extracts MP4 variants from GraphQL payloads when DOM only has blob URLs', async () => {
+  const blobVideo = makeVideo('blob:https://x.com/1234');
+  const tweet = (userId, url, extra = {}) => ({
+    result: {
+      legacy: {
+        user_id_str: userId,
+        ...extra,
+        extended_entities: { media: [{ video_info: { variants: [
+          { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/ext_tw_video/1/pu/pl/a.m3u8' },
+          { content_type: 'video/mp4', bitrate: 832000, url: videoUrl(1) },
+          { content_type: 'video/mp4', bitrate: 2176000, url }
+        ] } }] }
+      }
+    }
+  });
+  const payload = JSON.stringify({
+    data: {
+      user: { result: { rest_id: '42', legacy: { screen_name: 'KaiyoYagi' } } },
+      entries: [
+        tweet('42', videoUrl(2)),
+        tweet('99', videoUrl(3)),
+        tweet('42', videoUrl(4), { retweeted_status_id_str: '9' })
+      ]
+    }
+  });
+  const result = await runCollector({
+    videos: [blobVideo],
+    apiPayload: payload,
+    perfEntries: [
+      { name: videoUrl(5) },
+      { name: 'https://video.twimg.com/ext_tw_video/6/pu/vid/avc1/720x720/seg-1.m4s' }
+    ]
+  });
+  const media = result.messages.filter(message => message.type === 'homepanel-x-anime-media');
+  const urls = media.flatMap(message => message.urls);
+  // Highest-bitrate MP4 of the owner's tweet plus the loaded MP4 resource;
+  // other authors, retweets, HLS playlists and segments are excluded.
+  assert.deepEqual(urls.sort(), [videoUrl(2), videoUrl(5)].sort());
+  const status = result.messages.at(-1);
+  assert.equal(status.result, 'complete');
+  assert.equal(status.apiDiscovered, 1);
+  assert.equal(status.perfDiscovered, 1);
 });
