@@ -158,14 +158,6 @@ export async function loadQueueComparisonState(db, stationId, startTime, positio
   };
 }
 
-export const QUEUE_INSPECTION_STATE_SQL = `SELECT snapshots.raw_json,
-  (SELECT MAX(items.observed_at) FROM sh_queue_items items
-    WHERE items.station_id IS ? AND items.start_time IS ?) AS item_observed_at
-FROM sh_queue_snapshots snapshots
-WHERE snapshots.station_id IS ? AND snapshots.start_time IS ?
-ORDER BY snapshots.observed_at DESC,snapshots.id DESC
-LIMIT 1`;
-
 export function queueInspectionDue(previous, payloadJson, observedAt) {
   if (!previous || previous.raw_json !== payloadJson) return true;
   const itemObservedAt = num(previous.item_observed_at);

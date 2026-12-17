@@ -6,15 +6,6 @@ export function videoItemPayloads(items) {
   return makePayloadChunks(items).map((chunk) => JSON.stringify(chunk));
 }
 
-export function countExistingVideoItemsStatement(db, payload) {
-  return db.prepare(
-    `SELECT COUNT(*) AS count FROM videos
-     WHERE canonical_key IN (
-       SELECT json_extract(value, '$.key') FROM json_each(?)
-     )`
-  ).bind(payload);
-}
-
 function baseVideoUpsertSql({ conditional, returningInserted }) {
   return `WITH incoming AS (
      SELECT json_extract(value, '$.url') AS mediaUrl,

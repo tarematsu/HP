@@ -336,11 +336,3 @@ export async function runRuntimeSchedulerTick(
   return jobs.map(job => job.name);
 }
 
-export async function resetRuntimeFromD1(
-  state: DurableObjectState,
-  env: Env,
-  nowSeconds = Math.floor(Date.now() / 1000),
-): Promise<void> {
-  await state.storage.delete(RUNTIME_STORAGE_KEY);
-  await bootstrapRuntime(state, env, nowSeconds);
-}

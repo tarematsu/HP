@@ -21,14 +21,6 @@ export {
   closeStaleCollectionRuns
 };
 
-export async function runScheduledCollectionMethods(env, methods, parentSignal) {
-  const uniqueMethods = [...new Set(methods || [])];
-  const configs = uniqueMethods
-    .map((method) => COLLECTION_CONFIG_BY_METHOD.get(method))
-    .filter(Boolean);
-  return runCollectionConfigs(env, configs, parentSignal, 'manual-selected-source-collection');
-}
-
 export async function runAllScheduledCollections(env, parentSignal) {
   return runCollectionConfigs(env, ALL_COLLECTION_CONFIGS, parentSignal, 'manual-all-source-collection');
 }

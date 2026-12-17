@@ -87,10 +87,6 @@ export function extractItemIds(values, limit = Infinity) {
   return ids;
 }
 
-export function extractTweetIds(values, limit = Infinity) {
-  return extractItemIds(values, limit);
-}
-
 export function extractBestMp4Urls(value, limit = Infinity) {
   const output = [];
   const seen = new Set();
@@ -129,10 +125,6 @@ export function itemResolverToken(id) {
   const numeric = Number(id);
   if (!Number.isFinite(numeric) || numeric <= 0) return '';
   return ((numeric / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
-}
-
-export function tweetSyndicationToken(id) {
-  return itemResolverToken(id);
 }
 
 async function fetchItemJson(fetchImpl, url, signal, timeoutMs) {
@@ -193,6 +185,3 @@ export async function resolveItemVideos(_browser, itemIds, maxVideos = itemIds.l
   return [...output];
 }
 
-export async function resolveTweetVideos(browser, tweetIds, maxVideos = tweetIds.length, batchSize = BATCH_SIZE, signal, fetchImpl = globalThis.fetch, options = {}) {
-  return resolveItemVideos(browser, tweetIds, maxVideos, batchSize, signal, fetchImpl, options);
-}

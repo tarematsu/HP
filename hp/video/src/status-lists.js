@@ -99,22 +99,6 @@ export async function readPlaybackExclusionStatus(db, limit) {
 
 export const readBlocklistStatus = readPlaybackExclusionStatus;
 
-export async function readStatusLists(db, limit) {
-  const [excluded, countResult] = await db.batch([
-    preparePlaybackExclusionListRead(db, limit),
-    prepareStatusCountsRead(db)
-  ]);
-  const counts = persistedStatusCounts(unpackStatusCounts(countResult));
-  return {
-    excludedCount: Number(counts.blockedVideos || 0),
-    excludedItems: unpackStatusItems(excluded),
-    deathCount: Number(counts.deathVideos || 0),
-    deathItems: [],
-    countsStale: counts.stale,
-    countsRepair: counts.repair
-  };
-}
-
 export async function readStatusSnapshot(db, limit) {
   const [state, excluded, countResult] = await db.batch([
     prepareLivenessStateRead(db),
