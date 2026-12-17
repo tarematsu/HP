@@ -108,22 +108,40 @@ export async function runManualImport(request, env) {
   }
 
   if (body.urls.length > MANUAL_IMPORT_SYNC_LIMIT) {
-    if (metadata.length) await persistPendingVideoMetadata(env.DB, metadata);
-    const job = await enqueueManualImportJob(env.DB, {
-      sourceUrl,
-      urls: body.urls
-    });
+    let job = null;
+    let stage = 'persist-metadata';
     try {
+      if (metadata.length) await persistPendingVideoMetadata(env.DB, metadata);
+      stage = 'create-job';
+      job = await enqueueManualImportJob(env.DB, {
+        sourceUrl,
+        urls: body.urls
+      });
+      stage = 'publish-queue';
       await publishManualImportJob(env, job.jobId);
     } catch (error) {
-      await failManualImportJob(env.DB, job.jobId, error).catch(() => {});
-      console.error('manual-import-queue-publish-failed', {
-        jobId: job.jobId,
-        error: String(error?.message || error)
+      if (job?.jobId) {
+        await failManualImportJob(env.DB, job.jobId, error).catch((cleanupError) => {
+          console.error('manual-import-job-cleanup-failed', {
+            jobId: job.jobId,
+            error: String(cleanupError?.message || cleanupError)
+          });
+        });
+      }
+      console.error('manual-import-queue-failed', {
+        stage,
+        jobId: job?.jobId || null,
+        urlCount: body.urls.length,
+        sourceUrl,
+        error: String(error?.message || error).slice(0, 500)
       });
       return {
         status: 503,
-        data: { ok: false, error: 'Manual import queue is unavailable' }
+        data: {
+          ok: false,
+          error: 'Manual import could not be queued',
+          retryable: true
+        }
       };
     }
     return {
