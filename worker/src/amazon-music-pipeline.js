@@ -6,6 +6,7 @@ import {
   monitorAmazonTop500,
 } from './amazon-music-rank-monitor.js';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
+import { getJson, putJson, text } from './shared-utils.js';
 
 export const AMAZON_MUSIC_PIPELINE_STATE_KEY = 'amazon-music/rank-monitor/pipeline.json';
 const AMAZON_MUSIC_READ_MODEL_KEY = 'amazon-music/read-model/latest.json';
@@ -17,12 +18,6 @@ const PUBLIC_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   vary: 'accept-encoding',
 });
-
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
-}
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -37,25 +32,6 @@ function integer(value) {
 function jstDate(now) {
   const shifted = new Date(Number(now) + 9 * 60 * 60_000);
   return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const stored = await r2.get(key);
-  if (!stored) return null;
-  try {
-    if (typeof stored.json === 'function') return await stored.json();
-    if (typeof stored.text === 'function') return JSON.parse(await stored.text());
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-async function putJson(r2, key, value) {
-  await r2.put(key, JSON.stringify(value), {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-  });
 }
 
 function sakurazakaTracks(deepState) {

@@ -1,4 +1,5 @@
 import { enqueueMinuteFactJob } from './minute-facts-inbox.js';
+import { integer, positiveInteger } from './shared-utils.js';
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -20,17 +21,6 @@ const FINGERPRINT_COLUMNS = Object.freeze([
   'guest_count', 'total_listens', 'stream_goal', 'current_stream_count',
   'host_account_id', 'host_handle', 'broadcast_start_time',
 ]);
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function compactSnapshot(row = {}) {
   return {

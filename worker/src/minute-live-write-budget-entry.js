@@ -1,13 +1,9 @@
 import { failBudgetedLiveDeriveJob } from './minute-live-trigger-lease.js';
+import { integer } from './shared-utils.js';
 
 const RETRY_60_SECONDS = Object.freeze({ delaySeconds: 60 });
 const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 export const BUDGET_LIVE_WRITE_STAGE = 'budget-live-write';
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function invalidMessage(message) {
   return Object.assign(new Error(message), { code: 'MINUTE_DERIVE_INVALID_TRIGGER' });

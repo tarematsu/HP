@@ -5,6 +5,7 @@ import {
 } from './track-title-artist-identity.js';
 import { APPLE_MUSIC_PLAYLIST_PAGES_MODEL_KEY } from './apple-music-playlist-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
+import { getJson } from './shared-utils.js';
 
 const LATEST_KEY = 'apple-music/playlists/latest.json';
 const PRESENTATION_VERSION = 2;
@@ -54,19 +55,6 @@ function sourceKey(track) {
 
 function placeholders(count) {
   return Array.from({ length: count }, () => '?').join(',');
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const object = await r2.get(key);
-  if (!object) return null;
-  try {
-    if (typeof object.json === 'function') return await object.json();
-    if (typeof object.text === 'function') return JSON.parse(await object.text());
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 async function putJson(r2, key, value, metadata = {}) {

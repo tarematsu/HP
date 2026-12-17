@@ -1,10 +1,6 @@
+import { integer } from './shared-utils.js';
 const QUEUE_STRUCTURAL_PAYLOAD = Symbol.for('stationhead.queue.structural-payload');
 const QUEUE_LIKE_ANALYSIS = Symbol.for('stationhead.queue.like-analysis');
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function text(value, maximum = 2_048) {
   const normalized = String(value ?? '').trim();

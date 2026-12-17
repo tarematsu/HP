@@ -9,15 +9,7 @@ import {
 } from './collector-payload.js';
 import { collectorStateFromAuthState } from './collector-state.js';
 import { parseMinuteFactQueueMessage } from './minute-facts-queue.js';
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function objectValue(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
+import { integer, objectValue } from './shared-utils.js';
 
 function legacyChannelFromRawCollection(message, version) {
   if (version === 2) {

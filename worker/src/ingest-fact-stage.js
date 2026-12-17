@@ -4,15 +4,7 @@ import {
   minuteFactQueueSourceMessage,
   stageMinuteFactOutboxJob,
 } from './minute-facts-queue.js';
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function objectValue(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
+import { integer, objectValue } from './shared-utils.js';
 
 function validateFactTask(body) {
   const fact = objectValue(body?.fact);

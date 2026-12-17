@@ -1,19 +1,9 @@
+import { integer, positiveInteger } from './shared-utils.js';
 const COORDINATOR_NAME = 'live-v1';
 const COORDINATOR_URL = 'https://minute-live-job-coordinator.internal/state';
 const DEFAULT_LEASE_MS = 60_000;
 const MAX_LEASE_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 1_000;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function coordinatorStub(namespace) {
   if (typeof namespace?.getByName === 'function') return namespace.getByName(COORDINATOR_NAME);

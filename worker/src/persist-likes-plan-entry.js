@@ -14,6 +14,7 @@ import {
 import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
 import { restoreQueueAnalysis } from './queue-analysis-transfer.js';
 import { saveQueuePlanR2 } from './queue-plan-r2.js';
+import { chunks } from './shared-utils.js';
 
 const QUERY_CHUNK = 80;
 const EMPTY_TRACKS = Object.freeze([]);
@@ -22,14 +23,6 @@ const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 function enabled(value, fallback = true) {
   if (value == null || value === '') return fallback;
   return !['0', 'false', 'no', 'off'].includes(String(value).trim().toLowerCase());
-}
-
-function chunks(values, size) {
-  const result = [];
-  for (let index = 0; index < values.length; index += size) {
-    result.push(values.slice(index, index + size));
-  }
-  return result;
 }
 
 function uniqueNumbers(values) {

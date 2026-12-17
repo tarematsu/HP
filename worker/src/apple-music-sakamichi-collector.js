@@ -9,6 +9,7 @@ import {
   resolveAppleMusicTrackIds,
 } from './apple-music-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
+import { getJson } from './shared-utils.js';
 
 export const APPLE_MUSIC_ARTISTS = Object.freeze([
   Object.freeze({ key: 'sakurazaka46', id: APPLE_MUSIC_ARTIST_ID, name: '櫻坂46' }),
@@ -37,19 +38,6 @@ function modelKey(artist) {
 
 function dailyKey(artist, snapshotDate) {
   return `apple-music/artist/${artist.id}/daily/${snapshotDate}.json`;
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const object = await r2.get(key);
-  if (!object) return null;
-  try {
-    if (typeof object.json === 'function') return await object.json();
-    if (typeof object.text === 'function') return JSON.parse(await object.text());
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 async function putJson(r2, key, value, metadata = {}) {

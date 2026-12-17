@@ -5,22 +5,12 @@ import {
   releaseMinuteFactJobs,
 } from './minute-facts-inbox.js';
 import { parseMinuteDeriveTrigger } from './minute-derive-trigger.js';
+import { integer, positiveInteger } from './shared-utils.js';
 
 export * from './minute-derive-trigger.js';
 
 const MINUTE_DERIVE_STAGE_TYPE = 'minute-fact-derive-stage';
 const MINUTE_DERIVE_STAGE_VERSION = 1;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 export async function claimMinuteDeriveJob(env, trigger, options = {}) {
   if (!env?.MINUTE_DB) throw new Error('minute derive MINUTE_DB binding is missing');

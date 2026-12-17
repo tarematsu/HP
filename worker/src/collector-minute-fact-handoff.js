@@ -2,6 +2,7 @@ import { sanitizeFailureDetail } from './collector-failure.js';
 import { processInlineMinuteFactJob } from './collector-minute-fact-inline.js';
 import { flushResilientMinuteFactOutbox } from './collector-minute-fact-outbox.js';
 import { sendMinuteFactJob, stageMinuteFactOutboxJob } from './minute-facts-queue.js';
+import { enabled } from './shared-utils.js';
 
 const EMPTY_DELIVERY = Object.freeze({
   sent: 0,
@@ -21,10 +22,6 @@ let lastDailyCleanupMinute = null;
 function count(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0;
-}
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
 }
 
 function positiveInteger(value, fallback) {

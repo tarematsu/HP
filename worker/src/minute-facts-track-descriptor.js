@@ -1,3 +1,4 @@
+import { text } from './shared-utils.js';
 function num(value) {
   if (value === null || value === undefined || value === '') return null;
   const parsed = Number(value);
@@ -7,12 +8,6 @@ function num(value) {
 export function integer(value) {
   const parsed = num(value);
   return parsed == null ? null : Math.trunc(parsed);
-}
-
-export function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
 }
 
 export function bool(value) {
@@ -111,3 +106,4 @@ export function buildTrackDescriptor(track = {}, details = {}, fallbackPosition 
     trackId: null,
   };
 }
+export { text };

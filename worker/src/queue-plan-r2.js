@@ -1,9 +1,5 @@
+import { integer } from './shared-utils.js';
 const QUEUE_PLAN_PREFIX = 'operational/queue-plan/v1/';
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function cacheKey(body) {
   const stationId = integer(body?.data?.station_id);

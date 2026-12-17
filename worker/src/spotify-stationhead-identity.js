@@ -1,3 +1,4 @@
+import { chunks } from './shared-utils.js';
 const QUERY_CHUNK_SIZE = 80;
 const CACHE_LIMIT = 2048;
 const HIT_CACHE_MS = 12 * 60 * 60 * 1000;
@@ -5,14 +6,6 @@ const MISS_CACHE_MS = 30 * 60 * 1000;
 
 let minuteDb = null;
 const stationheadTrackBySpotifyId = new Map();
-
-function chunks(values, size) {
-  const result = [];
-  for (let index = 0; index < values.length; index += size) {
-    result.push(values.slice(index, index + size));
-  }
-  return result;
-}
 
 function positiveInteger(value) {
   const number = Number(value);

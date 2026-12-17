@@ -1,3 +1,4 @@
+import { integer } from './shared-utils.js';
 const DAY_MS = 86_400_000;
 const DEFAULT_LOOKBACK_DAYS = 7;
 const MAX_LOOKBACK_DAYS = 45;
@@ -79,11 +80,6 @@ WHERE
       THEN excluded.member_end-excluded.member_start
     ELSE sh_daily_summary.member_growth
   END`;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function finite(value) {
   if (value == null || value === '') return null;

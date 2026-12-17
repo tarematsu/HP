@@ -1,5 +1,6 @@
 import { resolveAmazonMusicTracks } from './amazon-music-track-identity.js';
 import { extractAmazonMusicTracks } from './amazon-music-web-client.js';
+import { getJson, putJson, text } from './shared-utils.js';
 
 const AMAZON_HOST = 'music.amazon.co.jp';
 const AMAZON_ORIGIN = `https://${AMAZON_HOST}`;
@@ -26,12 +27,6 @@ const GROUP_ALIASES = Object.freeze([
   ['日向坂46', ['日向坂46', 'Hinatazaka46', 'Hinatazaka 46']],
   ['乃木坂46', ['乃木坂46', 'Nogizaka46', 'Nogizaka 46']],
 ]);
-
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
-}
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -270,23 +265,6 @@ function groupTracks(tracks) {
     const group = canonicalGroup(track.artist);
     return group ? [{ ...track, group_name: group }] : [];
   });
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const stored = await r2.get(key);
-  if (!stored) return null;
-  try {
-    if (typeof stored.json === 'function') return await stored.json();
-    if (typeof stored.text === 'function') return JSON.parse(await stored.text());
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-async function putJson(r2, key, value) {
-  await r2.put(key, JSON.stringify(value), { httpMetadata: { contentType: 'application/json; charset=utf-8' } });
 }
 
 async function sha256(value) {

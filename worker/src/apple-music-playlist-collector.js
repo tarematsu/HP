@@ -1,4 +1,5 @@
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
+import { getJson, text } from './shared-utils.js';
 
 export const APPLE_MUSIC_PLAYLIST_PAGES_MODEL_KEY = 'apple-music-playlists';
 
@@ -32,12 +33,6 @@ export const APPLE_MUSIC_PLAYLIST_SEEDS = Object.freeze([
   'https://music.apple.com/jp/new/top-charts/playlists',
   'https://music.apple.com/jp/genre/j-pop/27',
 ]);
-
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
-}
 
 function jstDate(now = Date.now()) {
   const date = new Date(Number(now) + 9 * 60 * 60_000);
@@ -395,19 +390,6 @@ export function parseAppleMusicPlaylistPage(html, sourceUrl) {
       .filter((item) => item !== url)
       .slice(0, MAX_RELATED_LINKS_PER_PAGE),
   };
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const object = await r2.get(key);
-  if (!object) return null;
-  try {
-    if (typeof object.json === 'function') return await object.json();
-    if (typeof object.text === 'function') return JSON.parse(await object.text());
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 async function putJson(r2, key, value, metadata = {}) {

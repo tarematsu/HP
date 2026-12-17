@@ -1,10 +1,6 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { loadReadModelTrackMetadata as loadCanonicalTrackMetadata } from './read-model-metadata-indexed.js';
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
+import { integer } from './shared-utils.js';
 
 function positiveInteger(value) {
   if (value === null || value === undefined || value === '') return null;

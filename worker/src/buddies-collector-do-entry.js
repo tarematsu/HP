@@ -6,16 +6,13 @@ import {
 import { withCollectorDoHotState } from './collector-do-hot-state.js';
 import { recordCollectorOperationalTelemetry } from './collector-operational-telemetry.js';
 import { queueAttributedEnv } from './queue-attribution.js';
+import { enabled } from './shared-utils.js';
 
 const COORDINATOR_NAME = 'scheduled-v1';
 const COORDINATOR_URL = 'https://buddies-collector-coordinator.internal/run';
 const PENDING_SCHEDULE_KEY = 'collector:pending-schedule';
 const MINUTE_STATE_KEY = 'collector:minute-state';
 const MINUTE_MS = 60_000;
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
-}
 
 function coordinatorStub(namespace) {
   if (typeof namespace?.getByName === 'function') return namespace.getByName(COORDINATOR_NAME);

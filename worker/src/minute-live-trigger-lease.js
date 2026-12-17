@@ -3,17 +3,7 @@ import {
   claimCoordinatedLiveJob,
   releaseCoordinatedLiveJobs,
 } from './minute-live-job-coordinator.js';
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
+import { integer, positiveInteger } from './shared-utils.js';
 
 async function claimD1LiveDeriveJob(env, trigger, options = {}) {
   const db = env?.MINUTE_DB;

@@ -12,6 +12,7 @@ import { recordAmazonTop500Check } from './amazon-music-top500-history.js';
 import { resolveAmazonMusicTracks } from './amazon-music-track-identity.js';
 import { isAmazonMusicTitleTrack } from './amazon-music-title-tracks.js';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
+import { getJson, putJson, text } from './shared-utils.js';
 
 export const AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK = 50_000;
 export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 20;
@@ -35,12 +36,6 @@ const PUBLIC_HEADERS = Object.freeze({
   vary: 'accept-encoding',
 });
 
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
-}
-
 function integer(value) {
   if (value === null || value === undefined || value === '') return null;
   const parsed = Number(value);
@@ -54,25 +49,6 @@ function object(value) {
 function jstDate(now) {
   const shifted = new Date(Number(now) + 9 * 60 * 60_000);
   return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const stored = await r2.get(key);
-  if (!stored) return null;
-  try {
-    if (typeof stored.json === 'function') return await stored.json();
-    if (typeof stored.text === 'function') return JSON.parse(await stored.text());
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-async function putJson(r2, key, value) {
-  await r2.put(key, JSON.stringify(value), {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-  });
 }
 
 function canonicalGroup(artist) {

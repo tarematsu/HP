@@ -1,5 +1,6 @@
 import { budgetedLiveCompleteMessage } from './minute-live-complete-message.js';
 import { completeCoordinatedLiveJob } from './minute-live-job-coordinator.js';
+import { integer } from './shared-utils.js';
 
 const RETRY_60_SECONDS = Object.freeze({ delaySeconds: 60 });
 
@@ -9,11 +10,6 @@ export const COMPLETE_LIVE_MINUTE_FACT_JOB_SQL = `UPDATE sh_minute_fact_jobs SET
     status='done',lease_until=NULL,processed_at=?,last_error=NULL,
     payload_clearable=0,updated_at=?
   WHERE id=? AND status IN ('pending','processing')`;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function invalidMessage(message) {
   return Object.assign(new Error(message), { code: 'MINUTE_DERIVE_INVALID_TRIGGER' });

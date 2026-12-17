@@ -7,6 +7,7 @@ import {
   MINUTE_DIRECT_LIVE_DERIVE_MESSAGE_TYPE,
   parseDirectLiveMinuteDeriveMessage,
 } from './minute-derive-trigger.js';
+import { integer } from './shared-utils.js';
 
 export const LIVE_DERIVE_QUEUE_NAME = 'stationhead-minute-live-derive';
 export const REBUILD_DERIVE_QUEUE_NAME = 'stationhead-minute-derive';
@@ -19,11 +20,6 @@ const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json', delaySecond
 const SOURCE_PAYLOAD_ERROR = /queue revision \d+ source payload is unavailable or incomplete/i;
 const QUEUE_OVERLOAD_ERROR = /queue is overloaded|\(10250\)/i;
 const activeDeriveEnvs = new WeakMap();
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 export function shouldLogMinuteDeriveResult(result) {
   if (Number(result?.failed || 0) > 0 || result?.terminal === true || result?.reason) return true;

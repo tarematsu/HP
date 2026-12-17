@@ -1,38 +1,14 @@
 import { AMAZON_MUSIC_DEEP_STATE_KEY } from './amazon-music-rank-monitor.js';
+import { getJson, putJson, text } from './shared-utils.js';
 
 export const AMAZON_MUSIC_DEEP_BASE_RANK = 100_000;
 export const AMAZON_MUSIC_DEEP_TARGET_RANK = 150_000;
 export const AMAZON_MUSIC_150K_EXTENSION_STATE_KEY = 'amazon-music/rank-monitor/deep-150k-extension.json';
 
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
-}
-
 function integer(value) {
   if (value === null || value === undefined || value === '') return null;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : null;
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const stored = await r2.get(key);
-  if (!stored) return null;
-  try {
-    if (typeof stored.json === 'function') return await stored.json();
-    if (typeof stored.text === 'function') return JSON.parse(await stored.text());
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-async function putJson(r2, key, value) {
-  await r2.put(key, JSON.stringify(value), {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-  });
 }
 
 export function amazon150kExtensionPlan(deepState, extensionState = null) {

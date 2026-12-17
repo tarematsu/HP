@@ -1,3 +1,4 @@
+import { getJson } from './shared-utils.js';
 const REFRESH_MS = 24 * 60 * 60_000;
 const BATCH_SIZE = 40;
 const APPLE_MODEL_KEY = 'apple-music/read-model/latest.json';
@@ -24,19 +25,6 @@ function chunks(values, size = BATCH_SIZE) {
     result.push(values.slice(index, index + size));
   }
   return result;
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const object = await r2.get(key);
-  if (!object) return null;
-  try {
-    if (typeof object.json === 'function') return await object.json();
-    if (typeof object.text === 'function') return JSON.parse(await object.text());
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 async function runBatches(db, statements) {

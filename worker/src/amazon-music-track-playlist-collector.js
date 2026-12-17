@@ -1,3 +1,4 @@
+import { getJson, putJson, text } from './shared-utils.js';
 const AMAZON_HOST = 'music.amazon.co.jp';
 const AMAZON_ORIGIN = `https://${AMAZON_HOST}`;
 const CONFIG_URL = `${AMAZON_ORIGIN}/config.json?skipToken=false&clientApplication=skyfire`;
@@ -15,12 +16,6 @@ export const AMAZON_MUSIC_TRACK_PLAYLIST_BATCH_SIZE = 4;
 let cachedConfig = null;
 let configExpiresAt = 0;
 let primePromise = null;
-
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
-}
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -258,25 +253,6 @@ async function fetchTrackRelatedPlaylists(trackId, fetchImpl = fetch) {
     url = relatedPlaylistsUrl(document, url);
   }
   return [...byId.values()];
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const stored = await r2.get(key);
-  if (!stored) return null;
-  try {
-    if (typeof stored.json === 'function') return await stored.json();
-    if (typeof stored.text === 'function') return JSON.parse(await stored.text());
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-async function putJson(r2, key, value) {
-  await r2.put(key, JSON.stringify(value), {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-  });
 }
 
 export function selectAmazonTrackPlaylistBatch(tracks, state = {}, limit = AMAZON_MUSIC_TRACK_PLAYLIST_BATCH_SIZE) {

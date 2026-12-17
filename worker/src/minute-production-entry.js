@@ -2,6 +2,7 @@ import {
   enqueueDirectLiveMinuteDerive,
   enqueueMinuteDeriveTrigger,
 } from './minute-derive-trigger.js';
+import { enabled, integer } from './shared-utils.js';
 
 const EMPTY_DEPENDENCIES = Object.freeze({});
 const SKIPPED_COMMENT_TASK = Object.freeze({ created: false, skipped: true });
@@ -23,15 +24,6 @@ function ignoreReceipt() {}
 
 function skipCommentTask() {
   return SKIPPED_COMMENT_TASK;
-}
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
-}
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
 }
 
 function liveJobKind(payload, options = {}) {
