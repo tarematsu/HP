@@ -298,7 +298,6 @@ export async function publishFromEnvironment() {
     readOptionalText('r2-collection-summary.md'),
     readWorkerLiveTailDiagnostics(),
   ]);
-  const workerLiveTail = extractHomePanelLiveTailDiagnostics(workerLiveTailRaw);
   if (!isCurrentMainTarget(targetSha, mainSha)) {
     console.log(`::warning title=Skip stale observability issue::target_sha=${targetSha} current_main_sha=${mainSha}`);
     return;
