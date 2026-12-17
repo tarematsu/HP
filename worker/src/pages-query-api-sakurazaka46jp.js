@@ -125,39 +125,6 @@ SELECT json_group_array(json_array(elapsed_minute,listener_count,source_samples)
   COUNT(*) AS point_count,COALESCE(MAX(total_points),0) AS total_points
 FROM ordered`;
 
-// Kept as a compatibility export only. Ended events are materialized by the
-// official-news Worker into sh_official_broadcast_series before Pages reads them.
-export const SAKURAZAKA_FAILSAFE_SERIES_SQL = `WITH minute_points AS (
-  SELECT
-    'news:' || announcements.id AS series_key,
-    announcements.event_name AS event_name,
-    COALESCE(announcements.first_broadcast_at,announcements.scheduled_at) AS started_at,
-    CAST((probes.observed_at - COALESCE(announcements.first_broadcast_at,announcements.scheduled_at)) / 60000 AS INTEGER) AS elapsed_minute,
-    ROUND(AVG(probes.listener_count), 1) AS listener_count,
-    COUNT(*) AS source_samples
-  FROM sh_official_news_announcements announcements
-  JOIN sh_official_news_station_probes probes ON probes.announcement_id=announcements.id
-  WHERE COALESCE(announcements.first_broadcast_at,announcements.scheduled_at)>=?
-    AND COALESCE(announcements.first_broadcast_at,announcements.scheduled_at)<?
-    AND probes.is_broadcasting=1
-    AND probes.listener_count IS NOT NULL
-  GROUP BY announcements.id,announcements.event_name,started_at,elapsed_minute
-), ranked AS (
-  SELECT *,ROW_NUMBER() OVER (ORDER BY started_at ASC,elapsed_minute ASC) AS point_rank,
-    COUNT(*) OVER () AS total_points
-  FROM minute_points
-), ordered AS (
-  SELECT series_key,event_name,started_at,elapsed_minute,listener_count,source_samples,total_points
-  FROM ranked WHERE point_rank<=${MAX_POINTS}
-  ORDER BY started_at ASC,elapsed_minute ASC
-)
-SELECT series_key,event_name,started_at,
-  json_group_array(json_array(elapsed_minute,listener_count,source_samples)) AS points_json,
-  COUNT(*) AS point_count,MAX(total_points) AS total_points
-FROM ordered
-GROUP BY series_key,event_name,started_at
-ORDER BY started_at ASC`;
-
 export function decodeSakurazakaSeriesRows(rows, source) {
   const result = [];
   for (const row of rows || []) {

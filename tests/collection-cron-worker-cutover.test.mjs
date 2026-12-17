@@ -57,13 +57,9 @@ test('Sakurazaka and Buddies remain the only standalone collection cron owners',
   assert.ok(scheduledJobs.d1_databases.some(({ binding }) => binding === 'OTHER_DB'));
 });
 
-test('high-frequency status workflows are event-driven instead of cron-polled', () => {
-  for (const path of [
-    '.github/workflows/publish-github-deployment-health.yml',
-    '.github/workflows/publish-github-actions-runner-health.yml',
-  ]) {
-    const workflow = read(path);
-    assert.doesNotMatch(workflow, /^\s*schedule:\s*$/m, path);
-    assert.match(workflow, /workflow_run:/, path);
-  }
+test('high-frequency status workflow is event-driven instead of cron-polled', () => {
+  const path = '.github/workflows/publish-github-actions-runner-health.yml';
+  const workflow = read(path);
+  assert.doesNotMatch(workflow, /^\s*schedule:\s*$/m, path);
+  assert.match(workflow, /workflow_run:/, path);
 });

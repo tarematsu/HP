@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import {
+  MINUTE_DAILY_SUMMARY_SQL,
+  SUMMARY_BOUNDARIES_SQL,
+} from '../../packages/sh-shared/rollup-summary-sql.mjs';
+
 const source = readFileSync(new URL('../src/rollup-maintenance.js', import.meta.url), 'utf8');
 
 function section(start, end) {
@@ -12,7 +17,7 @@ function section(start, end) {
 }
 
 test('normal daily maintenance selects the dominant channel before context joins', () => {
-  const cte = section('const MINUTE_DAILY_ROWS_CTE', 'const MINUTE_DAILY_SUMMARY_SQL');
+  const cte = MINUTE_DAILY_SUMMARY_SQL;
   assert.match(cte, /FROM sh_minute_facts AS f INDEXED BY idx_sh_minute_facts_time/);
   assert.match(cte, /WHERE f\.minute_at>=\?1 AND f\.minute_at<\?2/);
   assert.equal((cte.match(/\?1/g) || []).length, 1);
@@ -28,7 +33,7 @@ test('normal daily maintenance selects the dominant channel before context joins
 });
 
 test('weekly and monthly boundary SQL reuses the same two numbered parameters', () => {
-  const sql = section('const SUMMARY_BOUNDARIES_SQL', 'function dailySummaryCountsValid');
+  const sql = SUMMARY_BOUNDARIES_SQL;
   assert.equal((sql.match(/\?1/g) || []).length, 5);
   assert.equal((sql.match(/\?2/g) || []).length, 5);
   assert.doesNotMatch(sql, /\?(?![12])/);
@@ -42,6 +47,7 @@ test('daily summary upserts enforce the 1440 sample invariant', () => {
   assert.match(validation, /MAX_DAILY_MINUTE_SAMPLES/);
   assert.match(validation, /reliableSampleCount <= sampleCount/);
   const upsert = section('async function upsertSummary', 'async function rollupMinuteDaily');
+  assert.match(upsert, /upsertSummaryRow\(db, table, key, aggregate, boundaries, updatedAt, qualityFlags,/);
   assert.match(upsert, /validateSummaryCounts\(table, aggregate\)/);
   assert.doesNotMatch(upsert, /\bfirst\?\.|\blast\?\.|\bprimaryHost\b/);
 });

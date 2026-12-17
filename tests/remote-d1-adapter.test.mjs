@@ -222,3 +222,21 @@ test('remote D1 batch uses command JSON output and returns per-statement metadat
   assert.match(command, /DELETE FROM first_table WHERE observed_at<100;/);
   assert.match(command, /DELETE FROM second_table WHERE observed_at<100;/);
 });
+
+test('remote D1 defaults to the worker root and its Wrangler script', async () => {
+  const calls = [];
+  const db = createWranglerRemoteD1({
+    database: 'test-db',
+    execFileSync(_command, args, options) {
+      calls.push({ args, options });
+      return resultJson([{ success: true, results: [{ value: 1 }], meta: {} }]);
+    },
+  });
+  assert.deepEqual(await db.prepare('SELECT 1 AS value').all(), {
+    success: true,
+    results: [{ value: 1 }],
+    meta: {},
+  });
+  assert.equal(calls[0].options.cwd.replace(/\/$/, ''), workerRoot.replace(/\/$/, ''));
+  assert.match(calls[0].args[0], /worker\/node_modules\/wrangler\/bin\/wrangler\.js$/);
+});

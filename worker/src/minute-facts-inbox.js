@@ -2,30 +2,6 @@ import { sanitizeFailureDetail } from './collector-failure.js';
 import { minuteBucket } from './minute-facts-store.js';
 import { integer, positiveInteger, text } from './shared-utils.js';
 
-export const MINUTE_FACT_INBOX_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_minute_fact_jobs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel_id INTEGER NOT NULL,
-  minute_at INTEGER NOT NULL,
-  observed_at INTEGER NOT NULL,
-  payload_version INTEGER NOT NULL DEFAULT 1,
-  payload_json TEXT NOT NULL,
-  payload_clearable INTEGER NOT NULL DEFAULT 0,
-  job_kind TEXT NOT NULL DEFAULT 'live',
-  job_priority INTEGER NOT NULL DEFAULT 100,
-  status TEXT NOT NULL DEFAULT 'pending',
-  attempts INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at INTEGER NOT NULL DEFAULT 0,
-  lease_until INTEGER,
-  processed_at INTEGER,
-  last_error TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  UNIQUE(channel_id, minute_at)
-)`;
-
-export const MINUTE_FACT_INBOX_INDEX_SQL = `CREATE INDEX IF NOT EXISTS idx_sh_minute_fact_jobs_pending
-  ON sh_minute_fact_jobs(status, job_priority DESC, next_attempt_at, minute_at)`;
-
 export const REQUEUE_DEAD_MINUTE_FACT_JOBS_SQL = `UPDATE sh_minute_fact_jobs SET
     status='pending',attempts=0,next_attempt_at=0,lease_until=NULL,last_error=NULL,
     payload_clearable=0,updated_at=?
@@ -74,15 +50,6 @@ export const COMPLETE_MINUTE_FACT_JOB_SQL = `UPDATE sh_minute_fact_jobs SET
     status='done',lease_until=NULL,processed_at=?,last_error=NULL,
     payload_clearable=0,updated_at=?
   WHERE id=? AND status='processing'`;
-
-export const CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL = `UPDATE sh_minute_fact_jobs SET
-    payload_json='{}',payload_clearable=0,updated_at=?
-  WHERE id IN (
-    SELECT jobs.id FROM sh_minute_fact_jobs jobs
-    WHERE jobs.payload_clearable=1 AND LENGTH(jobs.payload_json)>2
-    ORDER BY COALESCE(jobs.processed_at,jobs.updated_at) ASC,jobs.id ASC LIMIT ?
-  )
-  RETURNING id`;
 
 export const MINUTE_FACT_INBOX_STATS_SQL = `SELECT
     stats.pending_count,stats.processing_count,stats.dead_count,

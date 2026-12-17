@@ -25,14 +25,20 @@ function fixture() {
     id TEXT PRIMARY KEY,last_check_at INTEGER,last_success_at INTEGER,
     last_error TEXT,updated_at INTEGER)`);
   let dueSql = null;
+  let duePrepares = 0;
   const env = {
     OTHER_DB: sqliteD1(database, {
       eagerPrepare: true,
       rawRun: true,
-      onPrepare: (sql) => { if (sql.includes(' AS due')) dueSql = sql; },
+      onPrepare: (sql) => {
+        if (sql.includes(' AS due')) {
+          dueSql = sql;
+          duePrepares += 1;
+        }
+      },
     }),
   };
-  return { database, env, dueSql: () => dueSql };
+  return { database, env, dueSql: () => dueSql, duePrepares: () => duePrepares };
 }
 
 test('repeated identical time-unknown articles do not write or advance updated_at', async () => {
@@ -71,15 +77,17 @@ test('scheduled and active announcements use indexed existence probes without lo
   assert.equal(await nogizakaStationProbeDue(env, now), false, 'future scheduled event');
   assert.equal(await nogizakaStationProbeDue(env, now + 60_000), true, 'due scheduled event');
 
+  // A due result is coalesced within its minute tick; advancing a minute
+  // re-reads state, matching the per-minute cron cadence.
   database.exec("UPDATE sh_nogizaka_official_news_announcements SET status='ended'");
-  assert.equal(await nogizakaStationProbeDue(env, now + 60_000), false, 'ended event');
+  assert.equal(await nogizakaStationProbeDue(env, now + 120_000), false, 'ended event');
   database.exec("UPDATE sh_nogizaka_official_news_announcements SET status='active'");
-  assert.equal(await nogizakaStationProbeDue(env, now), true, 'active event');
+  assert.equal(await nogizakaStationProbeDue(env, now + 180_000), true, 'active event');
   database.exec('UPDATE sh_nogizaka_official_news_announcements SET scheduled_at=NULL');
-  assert.equal(await nogizakaStationProbeDue(env, now), false, 'undated active event');
+  assert.equal(await nogizakaStationProbeDue(env, now + 240_000), false, 'undated active event');
 
   const plan = database.prepare('EXPLAIN QUERY PLAN ' + dueSql())
-    .all('official-news:nogizaka46smej', now - 90 * 60_000, now)
+    .all('official-news:nogizaka46smej', now - 90 * 60_000, now, now)
     .map(row => row.detail).join('\n');
   assert.match(plan, /idx_sh_nogizaka_official_news_schedule/);
   database.close();
@@ -100,11 +108,64 @@ test('combined due state reads monitor state and announcements in one statement'
     VALUES (?,?,?,?,?,?,?,?)`).run(
     'news-2', 'https://example.test/2', 'News', 'Event', now, now, now, 'scheduled',
   );
-  assert.deepEqual(await nogizakaNewsDueState(env, now), {
+  // The first (due) result is coalesced within its minute tick.
+  assert.deepEqual(await nogizakaNewsDueState(env, now + 60_000), {
     newsCheckDue: false, stationProbeDue: true,
   });
   assert.deepEqual(await nogizakaNewsDueState(env, now + 60 * 60_000), {
     newsCheckDue: true, stationProbeDue: true,
+  });
+  database.close();
+});
+
+test('not-due state is cached until the next transition without per-minute reads', async () => {
+  const { database, env, duePrepares } = fixture();
+  const now = Date.UTC(2026, 9, 14, 12, 0);
+  database.prepare(`INSERT INTO sh_official_news_monitor_state
+    (id,last_check_at,last_success_at,last_error,updated_at) VALUES (?,?,?,?,?)`)
+    .run('official-news:nogizaka46smej', now, now, null, now);
+  database.prepare(`INSERT INTO sh_nogizaka_official_news_announcements
+    (news_id,news_url,title,event_name,scheduled_at,detected_at,updated_at,status)
+    VALUES (?,?,?,?,?,?,?,?)`).run(
+    'news-3', 'https://example.test/3', 'News', 'Event', now + 180_000, now, now, 'scheduled',
+  );
+  assert.deepEqual(await nogizakaNewsDueState(env, now), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.deepEqual(await nogizakaNewsDueState(env, now + 60_000), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.deepEqual(await nogizakaNewsDueState(env, now + 120_000), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.equal(duePrepares(), 1);
+  // Probe dispatch is not delayed past the scheduled time.
+  assert.deepEqual(await nogizakaNewsDueState(env, now + 180_000), {
+    newsCheckDue: false, stationProbeDue: true,
+  });
+  assert.equal(duePrepares(), 2);
+  database.close();
+});
+
+test('saving an announcement invalidates the cached not-due state', async () => {
+  const { database, env } = fixture();
+  const now = Date.UTC(2026, 9, 14, 12, 0);
+  database.prepare(`INSERT INTO sh_official_news_monitor_state
+    (id,last_check_at,last_success_at,last_error,updated_at) VALUES (?,?,?,?,?)`)
+    .run('official-news:nogizaka46smej', now, now, null, now);
+  assert.deepEqual(await nogizakaNewsDueState(env, now), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  await saveAnnouncement(env, {
+    newsId: 'news-4',
+    href: 'https://www.nogizaka46.com/s/n46/news/detail/news-4',
+    publishedDate: null,
+    title: 'Stationhead announcement',
+    eventName: 'Stationhead announcement',
+    text: 'Stationhead',
+  }, now + 60_000, now);
+  assert.deepEqual(await nogizakaNewsDueState(env, now + 60_000), {
+    newsCheckDue: false, stationProbeDue: true,
   });
   database.close();
 });

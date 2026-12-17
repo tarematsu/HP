@@ -143,7 +143,6 @@ test('current runner target set covers recurring operational workflows and exclu
     'run-runtime-offline-maintenance.yml',
     'run-track-metadata-repair.yml',
     'sh-observability.yml',
-    'publish-github-deployment-health.yml',
     'publish-github-actions-runner-health.yml',
   ]) assert.ok(byWorkflow.has(workflow), workflow);
   assert.equal(byWorkflow.has('run-pages-read-model-rebuild.yml'), false);
@@ -194,36 +193,38 @@ test('runner health publisher fits a replacement into a near-limit issue body', 
   assert.ok(body.length <= 65_000);
 });
 
-test('lightweight status writers share a non-cancelling issue lock', () => {
-  const workflows = [
-    read('.github/workflows/publish-github-actions-runner-health.yml'),
-    read('.github/workflows/publish-github-deployment-health.yml'),
-  ];
-  for (const workflow of workflows) {
-    assert.match(workflow, /group: cloudflare-observability-status-issue/);
-    assert.match(workflow, /cancel-in-progress: false/);
-  }
+test('lightweight status writer uses a non-cancelling issue lock', () => {
+  const workflow = read('.github/workflows/publish-github-actions-runner-health.yml');
+  assert.match(workflow, /group: cloudflare-observability-status-issue/);
+  assert.match(workflow, /cancel-in-progress: false/);
 
   const observability = read('.github/workflows/sh-observability.yml');
   assert.doesNotMatch(observability, /group: cloudflare-observability-status-issue/);
   assert.doesNotMatch(observability, /cancel-in-progress:/);
 });
 
-test('lightweight workflow refreshes after operational workflows and synchronizes system status', () => {
+test('merged health workflow refreshes after deploy and operational workflows and synchronizes system status once', () => {
   const workflow = read('.github/workflows/publish-github-actions-runner-health.yml');
   for (const name of [
+    'Deploy production',
+    'Deploy HomePanel Cloud services',
+    'Native Windows Build',
     'Unified Cloudflare Observability',
+    'Rebuild pages read models',
+    'Run data integrity repair',
     'Repair track metadata',
     'Run local minute facts rebuild',
-    'Publish GitHub deployment health',
   ]) assert.match(workflow, new RegExp(name));
-  assert.doesNotMatch(workflow, /Refresh Cloudflare observability|Rebuild pages read models/);
+  // No chained refresh after a separate deployment publisher anymore.
+  assert.doesNotMatch(workflow, /Publish GitHub deployment health|Refresh Cloudflare observability/);
   assert.match(workflow, /github-actions-runner-health-current\.mjs/);
-  assert.match(workflow, /observability-system-status\.mjs/);
   assert.match(workflow, /workflow_run:/);
   assert.doesNotMatch(workflow, /^\s*schedule:\s*$/m);
   assert.match(workflow, /actions: read/);
   assert.match(workflow, /issues: write/);
-  assert.match(workflow, /timeout-minutes: 5/);
+  assert.match(workflow, /timeout-minutes: 10/);
+  assert.match(workflow, /publish-github-deployment-health\.mjs/);
   assert.match(workflow, /publish-github-actions-runner-health\.mjs/);
+  assert.equal(workflow.match(/observability-system-status\.mjs/g).length, 2);
+  assert.equal(workflow.match(/run: node \.github\/scripts\/observability-system-status\.mjs/g).length, 1);
 });

@@ -1,18 +1,20 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { resolveConfiguredD1DatabaseId } from './cloudflare-d1-database-resolver.mjs';
+import {
+  FREE_READ_ROWS_PER_DAY as FREE_READ_ROWS,
+  FREE_WRITE_ROWS_PER_DAY as FREE_WRITE_ROWS,
+  TARGET_RATIO,
+  addUsage,
+  emptyUsage,
+  fetchD1AnalyticsGroups,
+  percentage,
+  referencedD1Databases,
+  requireCloudflareCredentials,
+} from './cloudflare-d1-usage-common.mjs';
 
-const GRAPHQL_URL = 'https://api.cloudflare.com/client/v4/graphql';
-const FREE_READ_ROWS = 5_000_000;
-const FREE_WRITE_ROWS = 100_000;
-const TARGET_RATIO = 1;
 const TARGET_READ_ROWS = FREE_READ_ROWS * TARGET_RATIO;
 const TARGET_WRITE_ROWS = FREE_WRITE_ROWS * TARGET_RATIO;
-const token = String(process.env.CLOUDFLARE_API_TOKEN || '').trim();
-const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
-if (!token || !accountId) {
-  throw new Error('CLOUDFLARE_API_TOKEN and resolved CLOUDFLARE_ACCOUNT_ID are required');
-}
+const { token, accountId } = requireCloudflareCredentials();
 
 const outputDir = path.resolve(process.env.D1_USAGE_OUTPUT_DIR || 'd1-usage');
 await mkdir(outputDir, { recursive: true });
@@ -25,66 +27,6 @@ function shiftUtcDate(date, days) {
   const next = new Date(date);
   next.setUTCDate(next.getUTCDate() + days);
   return next;
-}
-
-function numeric(value) {
-  const number = Number(value || 0);
-  return Number.isFinite(number) ? number : 0;
-}
-
-function percentage(value, limit) {
-  return limit > 0 ? (value / limit) * 100 : 0;
-}
-
-async function graphql(query, variables) {
-  const response = await fetch(GRAPHQL_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ query, variables }),
-  });
-  const text = await response.text();
-  let body;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    throw new Error(`Cloudflare returned non-JSON (${response.status}): ${text.slice(0, 500)}`);
-  }
-  if (!response.ok || body?.errors?.length) {
-    throw new Error(`Cloudflare GraphQL failed (${response.status}): ${JSON.stringify(body?.errors || body).slice(0, 1200)}`);
-  }
-  const accounts = body?.data?.viewer?.accounts || [];
-  if (accounts.length !== 1) throw new Error(`Expected one GraphQL account row, got ${accounts.length}`);
-  return accounts[0].d1AnalyticsAdaptiveGroups || [];
-}
-
-async function referencedDatabases() {
-  const workerDir = path.resolve('worker');
-  const files = (await readdir(workerDir)).filter((name) => /^wrangler.*\.jsonc$/.test(name));
-  const databases = new Map();
-  const pattern = /"database_name"\s*:\s*"([^"]+)"[\s\S]{0,300}?"database_id"\s*:\s*"([^"]+)"/g;
-  for (const file of files) {
-    const text = await readFile(path.join(workerDir, file), 'utf8');
-    for (const match of text.matchAll(pattern)) {
-      const [, name, configuredId] = match;
-      const id = await resolveConfiguredD1DatabaseId({
-        databaseId: configuredId,
-        databaseName: name,
-        token,
-        accountId,
-      });
-      const current = databases.get(id) || { id, name, configs: [] };
-      if (current.name !== name) {
-        throw new Error(`D1 database ID ${id} maps to conflicting names ${current.name} and ${name}`);
-      }
-      current.configs.push(file);
-      databases.set(id, current);
-    }
-  }
-  if (!databases.size) throw new Error('No D1 databases found in worker/wrangler*.jsonc');
-  return databases;
 }
 
 const query = `query D1DailyUsage($accountTag: string!, $start: Date!, $end: Date!) {
@@ -115,47 +57,37 @@ const now = new Date();
 const today = isoDate(now);
 const yesterday = isoDate(shiftUtcDate(now, -1));
 const start = isoDate(shiftUtcDate(now, -7));
-const referenced = await referencedDatabases();
-const groups = await graphql(query, { accountTag: accountId, start, end: today });
+const referenced = await referencedD1Databases({ token, accountId });
+const groups = await fetchD1AnalyticsGroups({ token, query, variables: { accountTag: accountId, start, end: today } });
 const databaseNames = new Map([...referenced.values()].map(({ id, name }) => [id, name]));
 
 const daily = new Map();
 const databaseDaily = new Map();
 for (let cursor = new Date(`${start}T00:00:00Z`); isoDate(cursor) <= today; cursor = shiftUtcDate(cursor, 1)) {
-  daily.set(isoDate(cursor), { date: isoDate(cursor), rowsRead: 0, rowsWritten: 0, readQueries: 0, writeQueries: 0 });
+  daily.set(isoDate(cursor), emptyUsage({ date: isoDate(cursor) }));
 }
 for (const group of groups) {
   const date = String(group.dimensions?.date || '');
   const databaseId = String(group.dimensions?.databaseId || '');
   if (!referenced.has(databaseId)) continue;
-  const sum = group.sum || {};
-  const values = {
-    rowsRead: numeric(sum.rowsRead),
-    rowsWritten: numeric(sum.rowsWritten),
-    readQueries: numeric(sum.readQueries),
-    writeQueries: numeric(sum.writeQueries),
-  };
-  const total = daily.get(date) || { date, rowsRead: 0, rowsWritten: 0, readQueries: 0, writeQueries: 0 };
-  for (const key of ['rowsRead', 'rowsWritten', 'readQueries', 'writeQueries']) total[key] += values[key];
+  const values = group.sum || {};
+  const total = daily.get(date) || emptyUsage({ date });
+  addUsage(total, values);
   daily.set(date, total);
   const dbKey = `${date}:${databaseId}`;
-  const db = databaseDaily.get(dbKey) || {
+  const db = databaseDaily.get(dbKey) || emptyUsage({
     date,
     databaseId,
     databaseName: databaseNames.get(databaseId) || databaseId,
-    rowsRead: 0,
-    rowsWritten: 0,
-    readQueries: 0,
-    writeQueries: 0,
-  };
-  for (const key of ['rowsRead', 'rowsWritten', 'readQueries', 'writeQueries']) db[key] += values[key];
+  });
+  addUsage(db, values);
   databaseDaily.set(dbKey, db);
 }
 
 const completeDays = [...daily.values()].filter((item) => item.date < today).sort((a, b) => a.date.localeCompare(b.date));
 const lastSeven = completeDays.slice(-7);
-const latestComplete = daily.get(yesterday) || { date: yesterday, rowsRead: 0, rowsWritten: 0, readQueries: 0, writeQueries: 0 };
-const currentPartial = daily.get(today) || { date: today, rowsRead: 0, rowsWritten: 0, readQueries: 0, writeQueries: 0 };
+const latestComplete = daily.get(yesterday) || emptyUsage({ date: yesterday });
+const currentPartial = daily.get(today) || emptyUsage({ date: today });
 const elapsedHours = Math.max(1, now.getUTCHours() + now.getUTCMinutes() / 60 + now.getUTCSeconds() / 3600);
 const projectionFactor = Math.min(24, 24 / elapsedHours);
 const projectedToday = {

@@ -1,11 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fetchIsrcMetadata } from '../src/isrc-metadata.js';
-import { quoteSqlValue as quote } from './wrangler-command.mjs';
+import { quoteSqlValue as quote, createWranglerD1Executor, d1RowsFromWranglerJsonOutput as rows } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
+const wrangler = createWranglerD1Executor({ cwd: workerRoot });
 const factsDatabase = process.env.FACTS_DATABASE_NAME || 'stationhead-minute';
 const candidateLimit = Math.max(1, Math.min(1000, Math.trunc(Number(process.env.TRACK_METADATA_LEGACY_LIMIT) || 500)));
 const now = Date.now();
@@ -15,28 +14,7 @@ const ARTIST_SQL = `artist IS NULL OR TRIM(artist)='' OR LOWER(TRIM(artist)) IN 
 const TITLE_PLACEHOLDERS = new Set(['曲名不明','曲名…','曲名...','unknown','unknown title','_','-','—']);
 const ARTIST_PLACEHOLDERS = new Set(['アーティスト不明','unknown','unknown artist','_','-','—']);
 
-function wrangler(command, options = {}) {
-  const args = [wranglerScript, 'd1', 'execute', factsDatabase, '--remote', '--yes'];
-  if (options.file) args.push('--file', options.file);
-  else args.push('--json', '--command', command);
-  return execFileSync(process.execPath, args, {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-}
-
-function rows(output) {
-  const value = String(output || '').trim();
-  const starts = [value.indexOf('['), value.indexOf('{')].filter((index) => index >= 0);
-  if (!starts.length) throw new Error(`Wrangler did not return JSON: ${value.slice(0, 300)}`);
-  const payload = JSON.parse(value.slice(Math.min(...starts)));
-  const containers = Array.isArray(payload) ? payload : [payload];
-  return containers.flatMap((container) => container?.results || container?.result?.results || container?.result?.[0]?.results || []);
-}
-
-function query(sql) { return rows(wrangler(sql)); }
+function query(sql) { return rows(wrangler(factsDatabase, sql)); }
 function text(value) { const normalized = String(value ?? '').trim(); return normalized || null; }
 function normalizeIsrc(value) {
   const normalized = String(value ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
@@ -155,7 +133,7 @@ for (const candidate of backlog) {
 const statements=recovered.flatMap(repairStatements);
 if (statements.length) {
   const directory=mkdtempSync(join(workerRoot,'.legacy-ranking-all-actions-'));
-  try { const path=join(directory,'apply.sql'); writeFileSync(path,`${statements.join('\n')}\n`,'utf8'); wrangler('',{file:path}); }
+  try { const path=join(directory,'apply.sql'); writeFileSync(path,`${statements.join('\n')}\n`,'utf8'); wrangler(factsDatabase,'',{file:path}); }
   finally { rmSync(directory,{recursive:true,force:true}); }
 }
 const remaining=query(`SELECT COUNT(*) AS total,

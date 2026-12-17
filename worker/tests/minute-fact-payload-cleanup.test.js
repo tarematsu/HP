@@ -3,10 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-import {
-  CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL,
-  COMPLETE_MINUTE_FACT_JOB_SQL,
-} from '../src/minute-facts-inbox.js';
+import { COMPLETE_MINUTE_FACT_JOB_SQL } from '../src/minute-facts-inbox.js';
 import {
   payloadPurgeBatch,
   payloadPurgeStatement,
@@ -188,14 +185,14 @@ test('migration backfill marks only payloads without incomplete revisions', () =
 
   assert.equal(db.prepare('SELECT payload_clearable FROM sh_minute_fact_jobs WHERE id=1').get().payload_clearable, 1);
   assert.equal(db.prepare('SELECT payload_clearable FROM sh_minute_fact_jobs WHERE id=2').get().payload_clearable, 0);
-  const cleared = db.prepare(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL).all(200, 1000);
-  assert.deepEqual(cleared.map(({ id }) => id), [1]);
+  assert.equal(db.prepare(payloadPurgeStatement(1000)).run().changes, 1);
+  assert.equal(db.prepare('SELECT payload_json FROM sh_minute_fact_jobs WHERE id=1').get().payload_json, '{}');
 
   db.prepare(`UPDATE sh_queue_revisions SET
     status='complete',materialized_item_count=3 WHERE id=20`).run();
   assert.equal(db.prepare('SELECT payload_clearable FROM sh_minute_fact_jobs WHERE id=2').get().payload_clearable, 1);
   assert.equal(db.prepare('SELECT payload_json FROM sh_minute_fact_jobs WHERE id=2').get().payload_json, 'revision-pending');
-  db.prepare(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL).all(201, 1000);
+  db.prepare(payloadPurgeStatement(1000)).run();
   assert.equal(db.prepare('SELECT payload_json FROM sh_minute_fact_jobs WHERE id=2').get().payload_json, '{}');
 });
 
@@ -204,10 +201,9 @@ test('bounded maintenance cleanup remains idempotent', () => {
   db.exec(`INSERT INTO sh_minute_fact_jobs(
       id,status,payload_json,payload_clearable,processed_at,lease_until,last_error,updated_at
     ) VALUES(6,'done','late-backlog',1,100,NULL,NULL,100);`);
-  const cleared = db.prepare(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL).all(200, 1000);
-  assert.deepEqual(cleared.map(({ id }) => id), [6]);
+  assert.equal(db.prepare(payloadPurgeStatement(1000)).run().changes, 1);
   assert.equal(db.prepare('SELECT payload_json FROM sh_minute_fact_jobs WHERE id=6').get().payload_json, '{}');
-  assert.deepEqual(db.prepare(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL).all(201, 1000), []);
+  assert.equal(db.prepare(payloadPurgeStatement(1000)).run().changes, 0);
 });
 
 test('job completion marks payload clearable when its revision already finished', () => {

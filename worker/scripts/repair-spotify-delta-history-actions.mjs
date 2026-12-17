@@ -173,8 +173,6 @@ async function main() {
 
   const db = createWranglerRemoteD1({
     database,
-    cwd: workerRoot,
-    wranglerScript: join(workerRoot, 'node_modules/wrangler/bin/wrangler.js'),
     tempPrefix: '.spotify-delta-history-repair-',
   });
   const report = await runSpotifyDeltaHistoryRepair({ db });

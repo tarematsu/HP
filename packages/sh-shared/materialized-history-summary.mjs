@@ -1,4 +1,5 @@
 import { isRealIsoDate } from './api-utils.mjs';
+import { SUMMARY_COLUMNS } from './rollup-summary-sql.mjs';
 import {
   previousSummaryPeriodKey,
   SUMMARY_TABLES,
@@ -15,10 +16,6 @@ import {
 
 const MAX_DAILY_MINUTE_SAMPLES = 1_440;
 const TRACK_HISTORY_DAY_INDEX_KEY = 'track-history-days/v1/index.json';
-const SUMMARY_COLUMNS = `period_key,period_start,period_end,sample_count,reliable_sample_count,
-listener_avg,listener_min,listener_max,stream_start,stream_end,stream_growth,
-member_start,member_end,member_growth,likes_max,distinct_tracks,primary_host,
-quality_score,quality_flags`;
 
 function finiteNumber(value) {
   if (value == null || value === '') return null;

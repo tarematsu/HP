@@ -11,8 +11,6 @@ const KNOWN_RANGES = [
   { start: '2024-09-02', end: '2024-10-07', reason: 'known_2024_daily_opening_only' },
   { start: '2025-08-01', end: '2025-09-30', reason: 'known_2025_aug_sep_daily_opening_only' },
 ];
-const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
 
 function finite(value) {
   if (value == null || value === '') return null;
@@ -134,8 +132,6 @@ export async function repairSingleSampleStreamSummaries({ otherDb, now = Date.no
 async function main() {
   const otherDb = createWranglerRemoteD1({
     database: process.env.OTHER_DATABASE_NAME || 'stationhead-other',
-    cwd: workerRoot,
-    wranglerScript,
   });
   const result = await repairSingleSampleStreamSummaries({ otherDb });
   console.log(JSON.stringify({ event: 'single_sample_stream_summary_repair', ...result }));

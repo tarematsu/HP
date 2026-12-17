@@ -1,12 +1,11 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { fetchTrackMetadata } from '../src/track-metadata.js';
-import { boundedInteger as bounded, quoteSqlValue as quote } from './wrangler-command.mjs';
+import { boundedInteger as bounded, quoteSqlValue as quote, createWranglerD1Executor, d1RowsFromWranglerJsonOutput as rows } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
+const wrangler = createWranglerD1Executor({ cwd: workerRoot });
 const buddiesDatabase = process.env.BUDDIES_DATABASE_NAME || 'stationhead-buddies';
 const factsDatabase = process.env.FACTS_DATABASE_NAME || 'stationhead-minute';
 const candidateLimit = bounded(process.env.TRACK_METADATA_ACTIONS_LIMIT, 100, 1, 500);
@@ -16,29 +15,6 @@ const refreshMs = bounded(process.env.TRACK_METADATA_REFRESH_MS, 24 * 60 * 60_00
 const fetchConcurrency = bounded(process.env.TRACK_METADATA_FETCH_CONCURRENCY, 4, 1, 8);
 const PRESENTATION_RETRY_MS = 15 * 60_000;
 const now = Date.now();
-
-function wrangler(database, command, options = {}) {
-  const args = [wranglerScript, 'd1', 'execute', database, '--remote', '--yes'];
-  if (options.file) args.push('--file', options.file);
-  else args.push('--json', '--command', command);
-  return execFileSync(process.execPath, args, {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-}
-
-function rows(output) {
-  const textValue = String(output || '').trim();
-  const starts = [textValue.indexOf('['), textValue.indexOf('{')].filter((index) => index >= 0);
-  if (!starts.length) throw new Error(`Wrangler did not return JSON: ${textValue.slice(0, 300)}`);
-  const payload = JSON.parse(textValue.slice(Math.min(...starts)));
-  const containers = Array.isArray(payload) ? payload : [payload];
-  return containers.flatMap((container) => (
-    container?.results || container?.result?.results || container?.result?.[0]?.results || []
-  ));
-}
 
 function query(database, sql) {
   return rows(wrangler(database, sql));

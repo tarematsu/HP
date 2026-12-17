@@ -190,10 +190,12 @@ function renderPreparedStatement(item) {
   return `${bindD1Sql(item.__sql, item.__bindings).replace(/;+\s*$/, '')};`;
 }
 
+const DEFAULT_CWD = join(import.meta.dirname, '..');
+
 export function createWranglerRemoteD1({
   database,
-  cwd,
-  wranglerScript,
+  cwd = DEFAULT_CWD,
+  wranglerScript = join(cwd, 'node_modules/wrangler/bin/wrangler.js'),
   execFileSync = defaultExecFileSync,
   maxRetries = DEFAULT_MAX_RETRIES,
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,

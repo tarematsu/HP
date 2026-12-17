@@ -12,8 +12,6 @@ import { publishTrackHistoryR2DayRows } from './sync-track-history-r2-days-actio
 
 const DAY_MS = 86_400_000;
 const TRACK_HISTORY_LIMIT = 40_000;
-const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
 const factsDatabase = process.env.FACTS_DATABASE_NAME || 'stationhead-minute';
 const buddiesDatabase = process.env.BUDDIES_DATABASE_NAME || 'stationhead-buddies';
 
@@ -34,8 +32,6 @@ export function defaultRepairDay(now = Date.now()) {
 function remoteDatabase(database, tempPrefix) {
   return createWranglerRemoteD1({
     database,
-    cwd: workerRoot,
-    wranglerScript,
     tempPrefix,
   });
 }

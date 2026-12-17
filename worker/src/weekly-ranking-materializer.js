@@ -17,6 +17,7 @@ import {
   stationheadChannelNameForHost,
   stationheadRankingHostKey as hostKey,
 } from '../../packages/sh-shared/stationhead-ranking-hosts.mjs';
+import { SUMMARY_COLUMNS } from '../../packages/sh-shared/rollup-summary-sql.mjs';
 import { DAY_MS } from './shared-utils.js';
 export const WEEKLY_RANKING_MODEL_VERSION = 4;
 const MODEL_VERSION = WEEKLY_RANKING_MODEL_VERSION;
@@ -240,10 +241,7 @@ export async function materializeWeeklyRankingReadModel(db, now = Date.now(), { 
   const [rankingResult, fandomResult, weeklyResult, latestResult, existing] = await Promise.all([
     db.prepare(WEEKLY_RANKING_FEATURED_HOST_SQL).all(),
     db.prepare(WEEKLY_RANKING_FANDOM_HOST_SQL).all(),
-    db.prepare(`SELECT period_key,period_start,period_end,sample_count,reliable_sample_count,
-      listener_avg,listener_min,listener_max,stream_start,stream_end,stream_growth,
-      member_start,member_end,member_growth,likes_max,distinct_tracks,primary_host,
-      quality_score,quality_flags
+    db.prepare(`SELECT ${SUMMARY_COLUMNS}
       FROM sh_weekly_summary ORDER BY period_key ASC`).all(),
     db.prepare(`SELECT MAX(ranking_date) AS latest_ranking_date
       FROM sh_channel_rankings WHERE ranking_type='週間リーダーボード'`).first(),

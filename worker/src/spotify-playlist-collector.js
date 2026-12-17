@@ -1,5 +1,6 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
+import { createPlaylistCollectorState, fetchPlaylistHtml } from './playlist-collector-state.js';
 import { SPOTIFY_MONTHLY_LISTENER_ARTISTS } from './spotify-monthly-listeners.js';
 import { decodeHtml, getJson, jstDate, nestedStrings, PUBLIC_HEADERS, putJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
@@ -11,6 +12,13 @@ export const SPOTIFY_PLAYLIST_BATCH_SIZE = 5;
 const TARGET_ARTIST_ID = '0Ti7MfCiVVQAK8zLSiqlto';
 const TARGET_ARTIST_NAME = '櫻坂46';
 const MAX_KNOWN_PLAYLISTS = 600;
+const { stateEntries, upsertDiscovery, selectBatch } = createPlaylistCollectorState({
+  canonicalPlaylistUrl, playlistIdFromUrl, maxKnownPlaylists: MAX_KNOWN_PLAYLISTS,
+});
+const fetchHtml = (fetchImpl, url) => fetchPlaylistHtml(fetchImpl, url, {
+  label: 'Spotify',
+  userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',
+});
 const MAX_RELATED_LINKS_PER_PAGE = 20;
 
 export const SPOTIFY_PLAYLIST_DISCOVERY_SEEDS = Object.freeze([
@@ -239,76 +247,6 @@ export function parseSpotifyPlaylistPositions(html, sourceUrl) {
     total: entity.trackList.length, tracks };
 }
 
-async function fetchHtml(fetchImpl, url) {
-  const response = await fetchImpl(url, {
-    headers: {
-      accept: 'text/html,application/xhtml+xml',
-      'accept-language': 'ja-JP,ja;q=0.9,en;q=0.5',
-      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',
-    },
-    redirect: 'follow',
-  });
-  if (!response?.ok) throw new Error(`Spotify page HTTP ${response?.status || 0}: ${url}`);
-  return response.text();
-}
-
-function stateEntries(state) {
-  return new Map((Array.isArray(state?.playlists) ? state.playlists : [])
-    .filter((entry) => canonicalPlaylistUrl(entry?.url))
-    .map((entry) => [canonicalPlaylistUrl(entry.url), {
-      url: canonicalPlaylistUrl(entry.url),
-      id: playlistIdFromUrl(entry.url),
-      name: text(entry.name),
-      curator: text(entry.curator),
-      artwork: text(entry.artwork),
-      priority: Number.isFinite(Number(entry.priority)) ? Number(entry.priority) : 999999,
-      discovered_at: Number(entry.discovered_at) || null,
-      last_scanned_at: Number(entry.last_scanned_at) || null,
-      last_match_at: Number(entry.last_match_at) || null,
-      last_error: text(entry.last_error),
-      tracks: Array.isArray(entry.tracks) ? entry.tracks : [],
-    }]));
-}
-
-function upsertDiscovery(map, url, now, priority) {
-  const canonical = canonicalPlaylistUrl(url);
-  if (!canonical) return;
-  const existing = map.get(canonical);
-  if (existing) {
-    existing.priority = Math.min(existing.priority ?? 999999, priority);
-    return;
-  }
-  if (map.size >= MAX_KNOWN_PLAYLISTS) return;
-  map.set(canonical, {
-    url: canonical,
-    id: playlistIdFromUrl(canonical),
-    name: null,
-    curator: null,
-    artwork: null,
-    priority,
-    discovered_at: now,
-    last_scanned_at: null,
-    last_match_at: null,
-    last_error: null,
-    tracks: [],
-  });
-}
-
-export function selectSpotifyPlaylistBatch(entries, limit = SPOTIFY_PLAYLIST_BATCH_SIZE) {
-  const values = entries instanceof Map ? [...entries.values()] : Array.isArray(entries) ? entries : [];
-  return values
-    .sort((a, b) => {
-      const aNever = a.last_scanned_at ? 1 : 0;
-      const bNever = b.last_scanned_at ? 1 : 0;
-      if (aNever !== bNever) return aNever - bNever;
-      return (a.last_scanned_at || 0) - (b.last_scanned_at || 0)
-        || (a.tracks?.length ? 0 : 1) - (b.tracks?.length ? 0 : 1)
-        || (a.priority || 999999) - (b.priority || 999999)
-        || String(a.url).localeCompare(String(b.url));
-    })
-    .slice(0, Math.max(0, Number(limit) || 0));
-}
-
 async function canonicalizePlaylistTracks(db, playlists) {
   const flattened = [];
   const counts = [];
@@ -463,7 +401,7 @@ export async function collectSpotifyPlaylists(
 
   if (!entries.size) throw new Error('Spotify playlist discovery returned no playlist links');
 
-  const candidates = selectSpotifyPlaylistBatch(entries);
+  const candidates = selectBatch(entries, SPOTIFY_PLAYLIST_BATCH_SIZE);
   const scanned = await Promise.all(candidates.map(async (entry) => {
     try {
       const html = await fetchHtml(fetchImpl, embedPlaylistUrl(entry.id));

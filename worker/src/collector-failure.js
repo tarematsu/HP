@@ -1,6 +1,21 @@
 import { finiteNumber as finite } from './shared-utils.js';
 const STATE_ID = 'stationhead';
 
+// The buddies collector runs every five minutes and clears failure state
+// after each success, so an unconditional DELETE costs ~288 D1 row writes
+// per day even when no failure row exists. Remember, per DB binding (stable
+// within an isolate), when this isolate last verified the row absent and
+// skip the write entirely until the hourly revalidation, which still clears
+// a failure recorded by another isolate within the hour. When absence is
+// unknown, one primary-key existence SELECT gates the DELETE so the write
+// only happens when there is a row to remove.
+const FAILURE_STATE_REVALIDATE_MS = 60 * 60_000;
+const failureStateAbsentAt = new WeakMap();
+
+function failureStateMemo(db) {
+  return db && (typeof db === 'object' || typeof db === 'function') ? db : null;
+}
+
 const DEFINITIONS = {
   D1_BINDING_MISSING: {
     summary: 'Cloudflare D1のバインディングが見つかりません',
@@ -184,6 +199,10 @@ export async function recordCollectorFailure(
   const eventAt = finite(diagnosis.at) ?? at;
   const firstAt = finite(diagnosis.firstAt) ?? eventAt;
   if (!env?.DB) return { diagnosis, recorded: false, recordError: 'DB binding missing' };
+  // A row may exist after this attempt (and may have existed already if the
+  // insert fails), so the verified-absent memo no longer holds.
+  const memo = failureStateMemo(env.DB);
+  if (memo) failureStateAbsentAt.delete(memo);
 
   try {
     await env.DB.prepare(`INSERT INTO sh_collector_failure_state (
@@ -219,10 +238,26 @@ export async function recordCollectorFailure(
   }
 }
 
-export async function clearCollectorFailure(env) {
-  if (!env?.DB) return false;
-  await env.DB.prepare('DELETE FROM sh_collector_failure_state WHERE id=?')
+// Returns true only when a failure row was actually deleted.
+export async function clearCollectorFailure(env, now = Date.now()) {
+  const db = env?.DB;
+  if (!db) return false;
+  const memo = failureStateMemo(db);
+  const absentAt = memo ? failureStateAbsentAt.get(memo) : undefined;
+  if (absentAt !== undefined && now >= absentAt
+      && now - absentAt < FAILURE_STATE_REVALIDATE_MS) {
+    return false;
+  }
+  const row = await db.prepare(
+    'SELECT 1 AS present FROM sh_collector_failure_state WHERE id=? LIMIT 1',
+  ).bind(STATE_ID).first();
+  if (!row) {
+    if (memo) failureStateAbsentAt.set(memo, now);
+    return false;
+  }
+  await db.prepare('DELETE FROM sh_collector_failure_state WHERE id=?')
     .bind(STATE_ID).run();
+  if (memo) failureStateAbsentAt.set(memo, now);
   return true;
 }
 

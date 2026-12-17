@@ -40,6 +40,33 @@ export function rowsFromWranglerJsonOutput(output) {
     .flatMap((container) => container?.results || []);
 }
 
+// Repair/report scripts historically also accept the nested result shapes
+// Wrangler emits for some D1 execute invocations.
+export function d1RowsFromWranglerJsonOutput(output) {
+  const parsed = parseWranglerJsonOutput(output);
+  return (Array.isArray(parsed) ? parsed : [parsed])
+    .flatMap((container) => container?.results
+      || container?.result?.results
+      || container?.result?.[0]?.results
+      || []);
+}
+
+export function wranglerD1ExecuteArgs(database, command, options = {}) {
+  const args = ['d1', 'execute', database, '--remote', '--yes'];
+  if (options.file) args.push('--file', options.file);
+  else args.push('--json', '--command', command);
+  return args;
+}
+
+// Synchronous remote-D1 executor shared by the repair scripts. Stderr stays
+// inherited so Wrangler progress/errors remain visible in Actions logs.
+export function createWranglerD1Executor({ cwd } = {}) {
+  return (database, command, options = {}) => runWranglerSync(
+    wranglerD1ExecuteArgs(database, command, options),
+    { cwd, stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+}
+
 export function quoteSqlValue(value) {
   if (value == null) return 'NULL';
   if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));

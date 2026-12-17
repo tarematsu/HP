@@ -21,6 +21,23 @@ const NEWS_API_HEADERS = Object.freeze({
   'user-agent': 'stationhead-monitor/1.0',
 });
 
+// In-isolate due-state cache keyed by the DB binding (stable within an
+// isolate). A not-due result is held until the earliest moment it could
+// change, capped at five minutes so announcements inserted by another
+// isolate are still picked up promptly; writers in this module invalidate
+// it immediately. This replaces a D1 SELECT on every minute tick
+// (~1,440 row reads/day) with at most one per five minutes while idle.
+const DUE_CACHE_SLOT_MS = 60_000;
+const DUE_CACHE_MAX_MS = 5 * 60_000;
+const nogizakaDueCaches = new WeakMap();
+
+function invalidateNogizakaDueCache(env) {
+  const db = env?.OTHER_DB;
+  if (db && (typeof db === 'object' || typeof db === 'function')) {
+    nogizakaDueCaches.delete(db);
+  }
+}
+
 function positive(value, fallback) {
   const parsed = Math.trunc(Number(value));
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -106,6 +123,7 @@ export async function nogizakaMonitorState(env) {
 }
 
 async function saveMonitorState(env, values) {
+  invalidateNogizakaDueCache(env);
   const now = Date.now();
   await env.OTHER_DB.prepare(`INSERT INTO sh_official_news_monitor_state
       (id,last_check_at,last_success_at,last_error,updated_at)
@@ -126,6 +144,7 @@ async function saveMonitorState(env, values) {
 }
 
 async function markMissedAnnouncements(env, cfg, now) {
+  invalidateNogizakaDueCache(env);
   await env.OTHER_DB.prepare(`UPDATE ${ANNOUNCEMENTS} SET status='missed',updated_at=?
       WHERE status='scheduled' AND scheduled_at IS NOT NULL AND scheduled_at<?`)
     .bind(now, now - cfg.lateWindowMs)
@@ -133,6 +152,7 @@ async function markMissedAnnouncements(env, cfg, now) {
 }
 
 export async function saveAnnouncement(env, article, scheduledAt, detectedAt) {
+  invalidateNogizakaDueCache(env);
   const rawText = String(article.text || '').slice(0, 50_000);
   if (scheduledAt != null) {
     await env.OTHER_DB.prepare(`INSERT INTO ${ANNOUNCEMENTS}
@@ -229,28 +249,58 @@ async function recordFailure(env, now, error, event) {
   return { skipped: true, failed: true, reason: event };
 }
 
-// One combined statement per minute tick: the monitor-state probe and the
-// scheduled/active announcement existence probes used to be two SELECTs.
-// Independent indexed existence probes avoid scanning old announcements
-// through the OR predicate on every minute tick.
+// One combined statement per due evaluation: the monitor-state probe and
+// the scheduled/active announcement existence probes used to be two
+// SELECTs. Independent indexed existence probes avoid scanning old
+// announcements through the OR predicate. The next future scheduled_at
+// rides along (one index row via the (status, scheduled_at) index) so a
+// not-due result can be cached until the earliest moment it could change
+// instead of re-reading D1 every minute tick.
 export async function nogizakaNewsDueState(env, now = Date.now()) {
-  if (!env?.OTHER_DB?.prepare) return { newsCheckDue: false, stationProbeDue: false };
+  const db = env?.OTHER_DB;
+  if (!db?.prepare) return { newsCheckDue: false, stationProbeDue: false };
+  const cached = nogizakaDueCaches.get(db);
+  if (cached && now < cached.validUntilMs) return cached.state;
   const cfg = nogizakaOfficialNewsConfig(env);
   try {
-    const row = await env.OTHER_DB.prepare(`SELECT
+    const row = await db.prepare(`SELECT
         (SELECT last_check_at FROM sh_official_news_monitor_state
           WHERE id=? LIMIT 1) AS last_check_at,
         (EXISTS(SELECT 1 FROM ${ANNOUNCEMENTS}
             WHERE status='scheduled' AND scheduled_at>=? AND scheduled_at<=?)
           OR EXISTS(SELECT 1 FROM ${ANNOUNCEMENTS}
-            WHERE status='active' AND scheduled_at IS NOT NULL)) AS due`)
-      .bind(NOGIZAKA_MONITOR_STATE_ID, now - cfg.lateWindowMs, now + cfg.earlyWindowMs)
+            WHERE status='active' AND scheduled_at IS NOT NULL)) AS due,
+        (SELECT MIN(scheduled_at) FROM ${ANNOUNCEMENTS}
+          WHERE status='scheduled' AND scheduled_at>?) AS next_scheduled_at`)
+      .bind(
+        NOGIZAKA_MONITOR_STATE_ID,
+        now - cfg.lateWindowMs,
+        now + cfg.earlyWindowMs,
+        now + cfg.earlyWindowMs,
+      )
       .first();
     const lastCheckAt = Number(row?.last_check_at || 0);
-    return {
+    const state = {
       newsCheckDue: !lastCheckAt || now - lastCheckAt >= cfg.checkIntervalMs,
       stationProbeDue: Boolean(row?.due),
     };
+    let validUntilMs;
+    if (state.newsCheckDue || state.stationProbeDue) {
+      // Dispatched work may change the underlying state, so only coalesce
+      // repeated calls within the same minute tick.
+      validUntilMs = (Math.floor(now / DUE_CACHE_SLOT_MS) + 1) * DUE_CACHE_SLOT_MS;
+    } else {
+      // Neither due: the result cannot change before the next hourly news
+      // check or the next scheduled announcement enters its early window.
+      const nextScheduledAt = Number(row?.next_scheduled_at || 0);
+      validUntilMs = Math.min(
+        now + DUE_CACHE_MAX_MS,
+        lastCheckAt + cfg.checkIntervalMs,
+        nextScheduledAt > 0 ? nextScheduledAt - cfg.earlyWindowMs : Number.POSITIVE_INFINITY,
+      );
+    }
+    nogizakaDueCaches.set(db, { state, validUntilMs });
+    return state;
   } catch (error) {
     if (!/no such table/i.test(String(error?.message || ''))) {
       console.warn(JSON.stringify({

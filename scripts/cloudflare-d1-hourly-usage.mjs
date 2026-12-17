@@ -1,29 +1,22 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { resolveConfiguredD1DatabaseId } from './cloudflare-d1-database-resolver.mjs';
+import {
+  FREE_READ_ROWS_PER_DAY,
+  FREE_WRITE_ROWS_PER_DAY,
+  TARGET_RATIO,
+  addUsage,
+  emptyUsage,
+  fetchD1AnalyticsGroups,
+  percentage,
+  referencedD1Databases,
+  requireCloudflareCredentials,
+} from './cloudflare-d1-usage-common.mjs';
 
-const GRAPHQL_URL = 'https://api.cloudflare.com/client/v4/graphql';
-const FREE_READ_ROWS_PER_DAY = 5_000_000;
-const FREE_WRITE_ROWS_PER_DAY = 100_000;
-const TARGET_RATIO = 1;
 const DEFAULT_WINDOW_MINUTES = 60;
-const token = String(process.env.CLOUDFLARE_API_TOKEN || '').trim();
-const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
-if (!token || !accountId) {
-  throw new Error('CLOUDFLARE_API_TOKEN and resolved CLOUDFLARE_ACCOUNT_ID are required');
-}
+const { token, accountId } = requireCloudflareCredentials();
 
 const outputDir = path.resolve(process.env.D1_USAGE_OUTPUT_DIR || 'd1-usage');
 await mkdir(outputDir, { recursive: true });
-
-function numeric(value) {
-  const parsed = Number(value || 0);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function percentage(value, limit) {
-  return limit > 0 ? (value / limit) * 100 : 0;
-}
 
 function configuredWindowMinutes() {
   const parsed = Number(process.env.D1_USAGE_WINDOW_MINUTES || DEFAULT_WINDOW_MINUTES);
@@ -42,57 +35,6 @@ function configuredStart(end) {
   return parsed < earliest ? earliest : parsed;
 }
 
-async function graphql(query, variables) {
-  const response = await fetch(GRAPHQL_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ query, variables }),
-  });
-  const text = await response.text();
-  let body;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    throw new Error(`Cloudflare returned non-JSON (${response.status}): ${text.slice(0, 500)}`);
-  }
-  if (!response.ok || body?.errors?.length) {
-    throw new Error(`Cloudflare GraphQL failed (${response.status}): ${JSON.stringify(body?.errors || body).slice(0, 1200)}`);
-  }
-  const accounts = body?.data?.viewer?.accounts || [];
-  if (accounts.length !== 1) throw new Error(`Expected one GraphQL account row, got ${accounts.length}`);
-  return accounts[0].d1AnalyticsAdaptiveGroups || [];
-}
-
-async function referencedDatabases() {
-  const workerDir = path.resolve('worker');
-  const files = (await readdir(workerDir)).filter((name) => /^wrangler.*\.jsonc$/.test(name));
-  const databases = new Map();
-  const pattern = /"database_name"\s*:\s*"([^"]+)"[\s\S]{0,300}?"database_id"\s*:\s*"([^"]+)"/g;
-  for (const file of files) {
-    const source = await readFile(path.join(workerDir, file), 'utf8');
-    for (const match of source.matchAll(pattern)) {
-      const [, name, configuredId] = match;
-      const id = await resolveConfiguredD1DatabaseId({
-        databaseId: configuredId,
-        databaseName: name,
-        token,
-        accountId,
-      });
-      const current = databases.get(id) || { id, name, configs: [] };
-      if (current.name !== name) {
-        throw new Error(`D1 database ID ${id} maps to conflicting names ${current.name} and ${name}`);
-      }
-      current.configs.push(file);
-      databases.set(id, current);
-    }
-  }
-  if (!databases.size) throw new Error('No D1 databases found in worker/wrangler*.jsonc');
-  return databases;
-}
-
 const query = `query D1HourlyUsage($accountTag: string!, $start: Time!, $end: Time!) {
   viewer {
     accounts(filter: { accountTag: $accountTag }) {
@@ -108,24 +50,13 @@ const query = `query D1HourlyUsage($accountTag: string!, $start: Time!, $end: Ti
   }
 }`;
 
-function emptyUsage(extra = {}) {
-  return { ...extra, rowsRead: 0, rowsWritten: 0, readQueries: 0, writeQueries: 0 };
-}
-
-function addUsage(target, source) {
-  target.rowsRead += numeric(source.rowsRead);
-  target.rowsWritten += numeric(source.rowsWritten);
-  target.readQueries += numeric(source.readQueries);
-  target.writeQueries += numeric(source.writeQueries);
-}
-
 const generatedAt = new Date();
 const startDate = configuredStart(generatedAt);
 const end = generatedAt.toISOString();
 const start = startDate.toISOString();
 const windowMinutes = Math.max(1, (generatedAt.getTime() - startDate.getTime()) / 60_000);
-const referenced = await referencedDatabases();
-const groups = await graphql(query, { accountTag: accountId, start, end });
+const referenced = await referencedD1Databases({ token, accountId });
+const groups = await fetchD1AnalyticsGroups({ token, query, variables: { accountTag: accountId, start, end } });
 const databaseNames = new Map([...referenced.values()].map(({ id, name }) => [id, name]));
 const total = emptyUsage();
 const byDatabase = new Map();

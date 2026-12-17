@@ -44,19 +44,25 @@ for (const status of ['queued', 'in_progress', 'requested', 'waiting', 'pending'
   });
 }
 
-test('deployment publisher refreshes after operational workflows without periodic polling', () => {
+test('merged health publisher refreshes after deploy and operational workflows without periodic polling', () => {
   const workflow = readFileSync(
-    new URL('../.github/workflows/publish-github-deployment-health.yml', import.meta.url),
+    new URL('../.github/workflows/publish-github-actions-runner-health.yml', import.meta.url),
     'utf8',
   );
   for (const name of [
+    'Deploy production',
+    'Deploy HomePanel Cloud services',
+    'Native Windows Build',
     'Unified Cloudflare Observability',
     'Rebuild pages read models',
+    'Run data integrity repair',
     'Repair track metadata',
     'Run local minute facts rebuild',
   ]) assert.match(workflow, new RegExp(name));
   assert.doesNotMatch(workflow, /Refresh Cloudflare observability/);
-  assert.doesNotMatch(workflow, /Publish GitHub Actions runner health/);
+  assert.doesNotMatch(workflow, /Publish GitHub deployment health/);
+  assert.match(workflow, /publish-github-deployment-health\.mjs/);
+  assert.match(workflow, /publish-github-actions-runner-health\.mjs/);
   assert.match(workflow, /workflow_run:/);
   assert.doesNotMatch(workflow, /^\s*schedule:\s*$/m);
 });

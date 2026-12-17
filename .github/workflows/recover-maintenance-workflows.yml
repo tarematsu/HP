@@ -5,7 +5,7 @@ on:
     - cron: '7,37 * * * *'
   workflow_run:
     workflows:
-      - "Publish GitHub Actions runner health"
+      - "Publish GitHub health"
       - "Unified Cloudflare Observability"
       - "Run runtime offline maintenance"
       - "Run data integrity repair"

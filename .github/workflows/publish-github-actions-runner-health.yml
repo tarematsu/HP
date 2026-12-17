@@ -1,15 +1,19 @@
-name: Publish GitHub Actions runner health
+name: Publish GitHub health
 
+# Single publisher for the deployment/release and Actions runner sections of
+# the observability issue (#259). Previously two workflows each ran on the
+# same operational completions and the runner publisher refreshed again after
+# the deployment publisher, doubling Actions runs and issue writes.
 on:
   workflow_run:
-    # Refresh after every monitored operational workflow that can complete independently.
-    workflows: ["Unified Cloudflare Observability", "Run data integrity repair", "Repair track metadata", "Run local minute facts rebuild", "Publish GitHub deployment health"]
+    # Union of both former publishers' triggers: deploys/releases plus the
+    # monitored operational workflows that can complete independently.
+    workflows: ["Deploy production", "Deploy HomePanel Cloud services", "Native Windows Build", "Unified Cloudflare Observability", "Rebuild pages read models", "Run data integrity repair", "Repair track metadata", "Run local minute facts rebuild"]
     types: [completed]
   push:
     branches: [main]
     paths:
       - '.github/workflows/publish-github-actions-runner-health.yml'
-      - '.github/workflows/publish-github-deployment-health.yml'
       - '.github/workflows/refresh-cloudflare-observability.yml'
       - '.github/workflows/run-runtime-offline-maintenance.yml'
       - '.github/workflows/run-data-integrity-repair.yml'
@@ -21,6 +25,7 @@ on:
       - '.github/scripts/github-actions-runner-health.mjs'
       - '.github/scripts/github-actions-runner-health-current.mjs'
       - '.github/scripts/publish-github-actions-runner-health.mjs'
+      - '.github/scripts/publish-github-deployment-health.mjs'
       - '.github/scripts/observability-system-status.mjs'
   workflow_dispatch:
 
@@ -35,21 +40,30 @@ concurrency:
 
 jobs:
   publish:
-    name: Update observability issue with runner health
+    name: Update observability issue with deployment and runner health
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     concurrency:
       group: cloudflare-observability-status-issue
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
+      - name: Publish Pages, Worker, and native release health
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEPLOYMENT_HEALTH_ISSUE_NUMBER: '259'
+        run: node .github/scripts/publish-github-deployment-health.mjs
+      # Keep publishing the remaining sections if one publisher fails, as the
+      # former separate workflows did; the job still reports the failure.
       - name: Publish scheduled runner health
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ACTIONS_HEALTH_ISSUE_NUMBER: '259'
         run: node .github/scripts/publish-github-actions-runner-health.mjs
       - name: Synchronize unified system status
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           OBSERVABILITY_STATUS_ISSUE_NUMBER: '259'

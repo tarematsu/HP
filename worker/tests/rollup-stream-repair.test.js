@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { MINUTE_DAILY_SUMMARY_SQL } from '../../packages/sh-shared/rollup-summary-sql.mjs';
+
 const source = readFileSync(new URL('../src/rollup-maintenance.js', import.meta.url), 'utf8');
 const reconcile = readFileSync(new URL('../src/minute-facts-day-reconcile.js', import.meta.url), 'utf8');
 const observedIndexMigration = readFileSync(
@@ -10,8 +12,8 @@ const observedIndexMigration = readFileSync(
 );
 
 test('rollups reject total-listener values masquerading as total streams', () => {
-  assert.match(source, /current_stream_count IS NOT total_listens/);
-  assert.match(source, /WHEN source_code IN \(3,4\) THEN CASE WHEN total_listens>0/);
+  assert.match(MINUTE_DAILY_SUMMARY_SQL, /current_stream_count IS NOT total_listens/);
+  assert.match(MINUTE_DAILY_SUMMARY_SQL, /WHEN source_code IN \(3,4\) THEN CASE WHEN total_listens>0/);
 });
 
 test('daily reconciliation waits for complete source coverage', () => {

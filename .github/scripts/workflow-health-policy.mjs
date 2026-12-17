@@ -47,17 +47,8 @@ export const WORKFLOW_HEALTH_POLICIES = Object.freeze([
     refreshAfterMinutes: 60,
   }),
   freeze({
-    key: 'deploymentPublisher',
-    name: 'Deployment health publisher',
-    workflow: 'publish-github-deployment-health.yml',
-    cadenceMinutes: 30,
-    staleAfterMinutes: 75,
-    stalledAfterMinutes: 10,
-    ignoreSupersededCancellations: true,
-  }),
-  freeze({
     key: 'runnerPublisher',
-    name: 'Runner health publisher',
+    name: 'GitHub health publisher',
     workflow: 'publish-github-actions-runner-health.yml',
     cadenceMinutes: 30,
     staleAfterMinutes: 75,

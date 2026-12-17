@@ -47,14 +47,66 @@ test('combined due state is one statement and preserves both probe semantics', a
   assert.deepEqual(await officialNewsDueState(env, now + 120_000), {
     newsCheckDue: false, stationProbeDue: false,
   });
-  database.exec("UPDATE sh_official_news_announcements SET status='active'");
+  assert.equal(prepares(), 3);
+  // A not-due result is cached in-isolate (five-minute cap) instead of
+  // re-reading D1 on every minute tick.
   assert.deepEqual(await officialNewsDueState(env, now + 180_000), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.deepEqual(await officialNewsDueState(env, now + 360_000), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.equal(prepares(), 3);
+  database.exec("UPDATE sh_official_news_announcements SET status='active'");
+  // The cache cap expires five minutes after the not-due read, so an
+  // externally inserted/activated announcement is picked up by then.
+  assert.deepEqual(await officialNewsDueState(env, now + 420_000), {
     newsCheckDue: false, stationProbeDue: true,
   });
   // The excluded historical timestamp never probes, even when active.
   database.exec('UPDATE sh_official_news_announcements SET scheduled_at=1789958700000');
-  assert.deepEqual(await officialNewsDueState(env, now + 240_000), {
+  assert.deepEqual(await officialNewsDueState(env, now + 480_000), {
     newsCheckDue: false, stationProbeDue: false,
   });
   database.close();
+});
+
+test('not-due cache expires at the next scheduled announcement and news check', async () => {
+  const { database, env, prepares } = fixture();
+  const now = Date.UTC(2026, 9, 14, 12, 0);
+  database.prepare(`INSERT INTO sh_official_news_monitor_state
+    (id,last_check_at,updated_at) VALUES ('official-news',?,?)`).run(now, now);
+  database.prepare(`INSERT INTO sh_official_news_announcements
+    (news_id,scheduled_at,status) VALUES ('news-1',?,'scheduled')`).run(now + 180_000);
+  assert.deepEqual(await officialNewsDueState(env, now), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.deepEqual(await officialNewsDueState(env, now + 120_000), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.equal(prepares(), 1);
+  // Probe dispatch is not delayed past the scheduled time.
+  assert.deepEqual(await officialNewsDueState(env, now + 180_000), {
+    newsCheckDue: false, stationProbeDue: true,
+  });
+  assert.equal(prepares(), 2);
+  database.close();
+
+  const hourly = fixture();
+  hourly.database.prepare(`INSERT INTO sh_official_news_monitor_state
+    (id,last_check_at,updated_at) VALUES ('official-news',?,?)`)
+    .run(now - 58 * 60_000, now - 58 * 60_000);
+  assert.deepEqual(await officialNewsDueState(hourly.env, now), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.deepEqual(await officialNewsDueState(hourly.env, now + 60_000), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+  assert.equal(hourly.prepares(), 1);
+  // News-check dispatch is not delayed past the hourly boundary.
+  assert.deepEqual(await officialNewsDueState(hourly.env, now + 120_000), {
+    newsCheckDue: true, stationProbeDue: false,
+  });
+  assert.equal(hourly.prepares(), 2);
+  hourly.database.close();
 });

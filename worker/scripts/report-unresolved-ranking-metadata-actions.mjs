@@ -1,32 +1,11 @@
-import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { createWranglerD1Executor, d1RowsFromWranglerJsonOutput as rows } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
+const wrangler = createWranglerD1Executor({ cwd: workerRoot });
 const factsDatabase = process.env.FACTS_DATABASE_NAME || 'stationhead-minute';
 
-function rows(output) {
-  const value = String(output || '').trim();
-  const starts = [value.indexOf('['), value.indexOf('{')].filter((index) => index >= 0);
-  if (!starts.length) throw new Error(`Wrangler did not return JSON: ${value.slice(0, 300)}`);
-  const payload = JSON.parse(value.slice(Math.min(...starts)));
-  const containers = Array.isArray(payload) ? payload : [payload];
-  return containers.flatMap((container) => container?.results || container?.result?.results || container?.result?.[0]?.results || []);
-}
-
-function query(sql) {
-  const output = execFileSync(process.execPath, [
-    wranglerScript,
-    'd1', 'execute', factsDatabase,
-    '--remote', '--yes', '--json', '--command', sql,
-  ], {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  return rows(output);
-}
+function query(sql) { return rows(wrangler(factsDatabase, sql)); }
 
 const unresolved = query(`SELECT
   current.track_identity,

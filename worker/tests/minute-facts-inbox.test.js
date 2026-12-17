@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
-  CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL,
   COMPLETE_MINUTE_FACT_JOB_SQL,
   FINALIZE_MATERIALIZED_MINUTE_FACT_JOBS_SQL,
   MINUTE_FACT_INBOX_STATS_SQL,
-  MINUTE_FACT_INBOX_INDEX_SQL,
-  MINUTE_FACT_INBOX_SCHEMA_SQL,
   minuteFactJobPayload,
   RELEASE_EXPIRED_MINUTE_FACT_JOBS_SQL,
   REQUEUE_DEAD_MINUTE_FACT_JOBS_SQL,
@@ -32,11 +30,14 @@ test('minute fact inbox payload preserves raw capture input until generation com
   });
 });
 
-test('minute fact inbox schema is unique per channel minute and indexed for pending work', () => {
-  assert.match(MINUTE_FACT_INBOX_SCHEMA_SQL, /UNIQUE\(channel_id, minute_at\)/);
-  assert.match(MINUTE_FACT_INBOX_SCHEMA_SQL, /payload_json TEXT NOT NULL/);
-  assert.match(MINUTE_FACT_INBOX_SCHEMA_SQL, /payload_clearable INTEGER NOT NULL DEFAULT 0/);
-  assert.match(MINUTE_FACT_INBOX_INDEX_SQL, /status, job_priority DESC, next_attempt_at, minute_at/);
+test('minute fact inbox schema is unique per channel minute in its owning migration', () => {
+  const migration = readFileSync(
+    new URL('../../database/facts-migrations/013_minute_runtime_tables.sql', import.meta.url),
+    'utf8',
+  );
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS sh_minute_fact_jobs/);
+  assert.match(migration, /UNIQUE\(channel_id, minute_at\)/);
+  assert.match(migration, /payload_json TEXT NOT NULL/);
 });
 
 test('job completion delegates payload eligibility to update-time triggers', () => {
@@ -44,16 +45,6 @@ test('job completion delegates payload eligibility to update-time triggers', () 
   assert.match(COMPLETE_MINUTE_FACT_JOB_SQL, /payload_clearable=0/);
   assert.doesNotMatch(COMPLETE_MINUTE_FACT_JOB_SQL, /sh_queue_revisions/);
   assert.doesNotMatch(COMPLETE_MINUTE_FACT_JOB_SQL, /payload_json=CASE/);
-});
-
-test('bounded cleanup seeks only precomputed clearable payloads', () => {
-  assert.match(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL, /jobs\.payload_clearable=1/);
-  assert.match(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL, /LENGTH\(jobs\.payload_json\)>2/);
-  assert.match(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL, /payload_json='\{\}'/);
-  assert.match(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL, /payload_clearable=0/);
-  assert.doesNotMatch(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL, /NOT EXISTS/);
-  assert.match(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL, /LIMIT \?/);
-  assert.match(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL, /RETURNING id/);
 });
 
 test('dead-job recovery only retries missing facts and leaves poison payloads for rebuild', () => {

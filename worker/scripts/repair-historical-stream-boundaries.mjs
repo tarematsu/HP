@@ -12,8 +12,6 @@ const FLAG = 'stream_boundary_interpolated_v1';
 const KNOWN_RANGES = [
   { start: '2024-06-28', end: '2024-07-13', reason: 'missing_utc_day_boundary_samples' },
 ];
-const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
 
 function finite(value) {
   if (value == null || value === '') return null;
@@ -211,8 +209,6 @@ export async function repairHistoricalStreamBoundaries({
 async function main() {
   const otherDb = createWranglerRemoteD1({
     database: process.env.OTHER_DATABASE_NAME || 'stationhead-other',
-    cwd: workerRoot,
-    wranglerScript,
   });
   const result = await repairHistoricalStreamBoundaries({ otherDb });
   console.log(JSON.stringify({ event: 'historical_stream_boundary_repair', ...result }));

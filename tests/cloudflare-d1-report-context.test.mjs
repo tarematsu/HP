@@ -7,10 +7,12 @@ import { resolveConfiguredD1DatabaseId } from '../scripts/cloudflare-d1-database
 const workflow = readSource('.github/workflows/fetch-cloudflare-d1-usage.yml');
 const daily = readSource('scripts/cloudflare-d1-usage.mjs');
 const rolling = readSource('scripts/cloudflare-d1-hourly-usage.mjs');
+const usageCommon = readSource('scripts/cloudflare-d1-usage-common.mjs');
 const queryCosts = readSource('.github/scripts/query-cloudflare-d1-costs.py');
 
 test('manual D1 reports use the resolved account and support placeholder D1 IDs', () => {
-  for (const source of [daily, rolling, queryCosts]) {
+  for (const source of [daily, rolling]) assert.match(source, /requireCloudflareCredentials\(\)/);
+  for (const source of [usageCommon, queryCosts]) {
     assert.match(source, /CLOUDFLARE_ACCOUNT_ID/);
     assert.match(source, /resolved CLOUDFLARE_ACCOUNT_ID/);
     assert.doesNotMatch(source, /accounts\?per_page=50|discoverAccounts|def account_id|REST_API/);
@@ -18,8 +20,9 @@ test('manual D1 reports use the resolved account and support placeholder D1 IDs'
 });
 
 test('daily and rolling D1 usage query GraphQL once and retain repository scope', () => {
+  assert.match(usageCommon, /api\.cloudflare\.com\/client\/v4\/graphql/);
   for (const source of [daily, rolling]) {
-    assert.match(source, /api\.cloudflare\.com\/client\/v4\/graphql/);
+    assert.match(source, /fetchD1AnalyticsGroups\(/);
     assert.match(source, /repository-referenced-databases/);
     assert.match(source, /if \(!referenced\.has\(databaseId\)\) continue/);
     assert.match(source, /accounts: \[\{ id: accountId, name: null \}\]/);

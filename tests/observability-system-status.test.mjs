@@ -87,11 +87,14 @@ test('pending system data cannot remain labeled healthy in immediate triage', ()
 
 test('every status writer synchronizes the unified system line', () => {
   const outcome = read('.github/scripts/observability-workflow-outcome.mjs');
-  const runnerWorkflow = read('.github/workflows/publish-github-actions-runner-health.yml');
-  const deploymentWorkflow = read('.github/workflows/publish-github-deployment-health.yml');
+  const healthWorkflow = read('.github/workflows/publish-github-actions-runner-health.yml');
   assert.match(outcome, /publishObservabilitySystemStatusFromEnvironment/);
-  assert.match(runnerWorkflow, /observability-system-status\.mjs/);
-  assert.match(deploymentWorkflow, /observability-system-status\.mjs/);
+  assert.match(healthWorkflow, /publish-github-deployment-health\.mjs/);
+  assert.match(healthWorkflow, /publish-github-actions-runner-health\.mjs/);
+  assert.equal(
+    healthWorkflow.match(/run: node \.github\/scripts\/observability-system-status\.mjs/g).length,
+    1,
+  );
 });
 
 test('synthetic runner incident clears after recovery without erasing other incidents', () => {
