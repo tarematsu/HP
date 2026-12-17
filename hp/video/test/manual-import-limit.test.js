@@ -35,3 +35,34 @@ test('a lower MAX_VIDEOS setting remains a stricter manual import cap', async ()
     error: 'At most 200 URLs are allowed'
   });
 });
+
+
+test('large import reports D1 job creation failures as retryable instead of throwing', async () => {
+  const db = {
+    prepare() {
+      return { bind() { return this; } };
+    },
+    async batch() {
+      throw new Error('D1 batch unavailable');
+    }
+  };
+  const originalError = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  try {
+    const result = await runManualImport(importRequest(79), { DB: db });
+    assert.equal(result.status, 503);
+    assert.deepEqual(result.data, {
+      ok: false,
+      error: 'Manual import could not be queued',
+      retryable: true
+    });
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0][0], 'manual-import-queue-failed');
+    assert.equal(logged[0][1].stage, 'create-job');
+    assert.equal(logged[0][1].urlCount, 79);
+    assert.match(logged[0][1].error, /D1 batch unavailable/);
+  } finally {
+    console.error = originalError;
+  }
+});

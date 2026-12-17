@@ -310,13 +310,34 @@ export default {
         }
       }
       const metadata = [...metadataByUrl.values()];
-      const response = await integratedVideoFetch(
-        'https://video.internal/api/admin/import',
-        { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sourceUrl, urls: importUrls, ...(isKaiyoYagiMedia ? { classification: 'anime', sourceAccount: 'KaiyoYagi' } : {}), ...(metadata.length ? { metadata } : {}) }) },
-        env, ctx
-      );
-      return new Response(response.body, { status: response.status, headers: response.headers });
+      try {
+        const response = await integratedVideoFetch(
+          'https://video.internal/api/admin/import',
+          { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sourceUrl, urls: importUrls, ...(isKaiyoYagiMedia ? { classification: 'anime', sourceAccount: 'KaiyoYagi' } : {}), ...(metadata.length ? { metadata } : {}) }) },
+          env, ctx
+        );
+        return new Response(response.body, { status: response.status, headers: response.headers });
+      } catch (error) {
+        console.error('native-twivideo-import-failed', {
+          sourceUrl,
+          urlCount: importUrls.length,
+          metadataCount: metadata.length,
+          error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500)
+        });
+        return Response.json({
+          ok: false,
+          error: 'Video import service temporarily unavailable',
+          retryable: true
+        }, {
+          status: 503,
+          headers: {
+            'Cache-Control': 'no-store',
+            'Retry-After': '60',
+            'X-Content-Type-Options': 'nosniff'
+          }
+        });
+      }
     }
 
     if (pathname === '/v1/native/twivideo-metadata-tasks') {
