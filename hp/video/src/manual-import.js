@@ -17,6 +17,14 @@ import {
 const MAX_SOURCE_URL_LENGTH = 2048;
 const DEFAULT_IMPORT_SOURCE_URL = 'https://example.invalid/manual-import';
 
+function diagnosticErrorText(error) {
+  return String(error?.message || error)
+    .replace(/Bearer\\s+[^\\s,;]+/gi, 'Bearer [redacted]')
+    .replace(/((?:token|secret|password|authorization)\\s*[=:]\\s*)[^\\s,;]+/gi, '$1[redacted]')
+    .replace(/[\\r\\n\\t]+/g, ' ')
+    .slice(0, 300);
+}
+
 function intValue(value, fallback, min, max) {
   const parsed = Number.parseInt(value ?? '', 10);
   return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
@@ -128,19 +136,27 @@ export async function runManualImport(request, env) {
           });
         });
       }
+      const diagnosticId = request.headers.get('X-HomePanel-Diagnostic-Id') || crypto.randomUUID();
+      const detail = diagnosticErrorText(error);
       console.error('manual-import-queue-failed', {
+        outcome: 'error',
+        event: 'twivideo_import',
+        diagnosticId,
         stage,
         jobId: job?.jobId || null,
         urlCount: body.urls.length,
         sourceUrl,
-        error: String(error?.message || error).slice(0, 500)
+        error: detail
       });
       return {
         status: 503,
         data: {
           ok: false,
           error: 'Manual import could not be queued',
-          retryable: true
+          retryable: true,
+          diagnosticId,
+          stage,
+          detail
         }
       };
     }
