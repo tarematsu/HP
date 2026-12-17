@@ -17,7 +17,6 @@ on:
       - 'worker/src/scheduled-crons.js'
       - 'worker/src/regional-music-dispatch-plan.js'
       - 'worker/scripts/resolve-regional-recollection-services.mjs'
-      - '.github/workflows/recollect-regional-music-manual.yml'
 
 permissions:
   contents: read

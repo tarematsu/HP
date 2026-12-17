@@ -9,7 +9,6 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/run-track-metadata-repair.yml'
       - 'worker/scripts/repair-track-metadata-actions.mjs'
       - 'worker/scripts/repair-playback-read-model-actions.mjs'
       - 'worker/scripts/repair-legacy-ranking-isrc-actions.mjs'

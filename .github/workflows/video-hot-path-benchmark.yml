@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - '.github/workflows/video-hot-path-benchmark.yml'
       - 'hp/package.json'
       - 'hp/package-lock.json'
       - 'hp/video/package.json'

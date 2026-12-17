@@ -422,3 +422,24 @@ test('persisted empty-scan marker skips the scan in a fresh isolate', async () =
   assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T03:00:00.000Z'), 0);
   assert.equal(scans, 0);
 });
+
+test('probe enqueue backs off after an empty scan even with a non-empty queue', async () => {
+  let scans = 0;
+  let markerWrites = 0;
+  const db = {
+    prepare(sql) {
+      if (sql.includes('AS empty_scan_at')) {
+        return { async first() { return { count: 5, empty_scan_at: 0 }; } };
+      }
+      return { bind() { return { async run() {
+        if (sql.includes('probe_empty_scan_at')) markerWrites += 1; else scans += 1;
+        return { meta: { changes: 0 } };
+      } }; } };
+    },
+  };
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T00:00:00.000Z'), 0);
+  assert.equal(scans, 1);
+  assert.equal(markerWrites, 1);
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T01:00:00.000Z'), 0);
+  assert.equal(scans, 1);
+});

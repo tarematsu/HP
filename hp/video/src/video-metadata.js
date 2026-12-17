@@ -311,7 +311,7 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
   const queuedCount = Number(queued?.count || 0);
   if (queuedCount >= 240) return 0;
   const queuedAtMs = Date.parse(queuedAt);
-  if (queuedCount === 0 && Number.isFinite(queuedAtMs)) {
+  if (Number.isFinite(queuedAtMs)) {
     const persisted = Number(queued?.empty_scan_at || 0);
     const lastEmpty = persisted > 0 ? persisted : LAST_EMPTY_PROBE_SCAN_BY_DB.get(db);
     if (lastEmpty != null
@@ -341,13 +341,14 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
           SELECT 1 FROM video_metadata_probe_queue AS queued
            WHERE queued.video_id = video.id
         )
-        AND (SELECT COUNT(*) FROM video_metadata_probe_queue) < 240
       ORDER BY video.id
       LIMIT ?`
-  ).bind(queuedAt, NATIVE_PROBE_TASK_LIMIT).run();
+  ).bind(queuedAt, Math.min(NATIVE_PROBE_TASK_LIMIT, 240 - queuedCount)).run();
   const inserted = Number(result?.meta?.changes || 0);
   if (Number.isFinite(queuedAtMs)) {
-    if (inserted === 0 && queuedCount === 0) {
+    if (inserted === 0) {
+      // Back off even when the queue still holds rows: a stuck/slow
+      // queue plus no new candidates otherwise rescans every hour.
       LAST_EMPTY_PROBE_SCAN_BY_DB.set(db, queuedAtMs);
       await persistEmptyProbeScanMarker(db, queuedAtMs);
     } else if (inserted > 0) {

@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/diagnose-spotify-japan-charts.yml'
       - 'worker/scripts/diagnose-spotify-artist-chart-actions.mjs'
       - 'packages/sh-shared/spotify-charts.mjs'
 permissions:

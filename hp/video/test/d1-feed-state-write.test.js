@@ -78,3 +78,9 @@ test('feed hash changes when a stable video id receives a new media URL', async 
 
   assert.notEqual(first, second);
 });
+
+test('feed hash changes on classification-only and first-seen-only changes', async () => {
+  const base = { id: 42, mediaUrl: 'https://cdn.example/v.mp4', firstSeenAt: '2026-12-01T00:00:00.000Z', classification: null };
+  assert.notEqual(await feedContentHash([base]), await feedContentHash([{ ...base, classification: 'anime' }]));
+  assert.notEqual(await feedContentHash([base]), await feedContentHash([{ ...base, firstSeenAt: '2026-12-02T00:00:00.000Z' }]));
+});

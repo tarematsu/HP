@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/sync-track-history-r2-days.yml'
       - 'worker/scripts/sync-track-history-r2-days-actions.mjs'
       - 'worker/src/pages-track-history-day-index.js'
       - 'worker/src/pages-track-history-r2-shards.js'

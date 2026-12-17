@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/probe-track-history-legacy-day.yml'
       - 'worker/scripts/probe-track-history-legacy-day-actions.mjs'
   workflow_dispatch:
     inputs:

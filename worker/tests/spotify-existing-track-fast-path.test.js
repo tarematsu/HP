@@ -26,7 +26,7 @@ test('known Spotify aliases are resolved before expensive identity enrichment', 
   assert.match(identity, /alias\.songKey === entry\.songKey/);
   assert.match(identity, /identity_cached: identityCached/);
 
-  const aliasRead = identity.indexOf('await readKnownAliases(db, keyedTracks)');
+  const aliasRead = identity.indexOf('await readKnownAliases(db, keyedTracks, seenAt)');
   const stationhead = identity.indexOf('await attachStationheadTrackIds(pending.map');
   assert.ok(aliasRead >= 0 && stationhead > aliasRead);
 });

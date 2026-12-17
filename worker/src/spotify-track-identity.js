@@ -7,6 +7,24 @@ const IDENTITY_SEEN_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 const LEGACY_ALIAS_BOOTSTRAP_KEY = 'legacy-alias-bootstrap-v1';
 const LEGACY_ALIAS_BOOTSTRAP_WINDOW = 100;
 let aliasBootstrapComplete = false;
+// Isolate-level alias cache: hourly collection re-resolves the same
+// tracks, and each IN lookup reads ~24 rows. Entries expire at the
+// earlier of 1h and the 7-day seen-refresh boundary, so the refresh
+// throttle is never extended. Keyed by db to avoid cross-DB leakage.
+const ALIAS_CACHE_TTL_MS = 60 * 60 * 1000;
+const ALIAS_CACHE_MAX = 5000;
+const aliasCacheByDb = new WeakMap();
+function aliasCache(db) {
+  let cache = aliasCacheByDb.get(db);
+  if (!cache) { cache = new Map(); aliasCacheByDb.set(db, cache); }
+  return cache;
+}
+function cacheAlias(db, sourceTrackId, alias, seenAt) {
+  const cache = aliasCache(db);
+  if (cache.size >= ALIAS_CACHE_MAX) cache.clear();
+  const refreshAt = Number(alias.lastSeenAt || 0) + IDENTITY_SEEN_REFRESH_MS;
+  cache.set(sourceTrackId, { ...alias, expiresAt: Math.min(Number(seenAt) + ALIAS_CACHE_TTL_MS, refreshAt) });
+}
 
 function normalizedText(value) {
   return String(value ?? '')
@@ -82,19 +100,28 @@ export function spotifySongIdentityBatchStatement(db, entries, seenAt) {
     .bind(seenAt, seenAt, JSON.stringify(entries), IDENTITY_SEEN_REFRESH_MS);
 }
 
-async function readKnownAliases(db, keyedTracks) {
+async function readKnownAliases(db, keyedTracks, seenAt) {
   const sourceTrackIds = [...new Set(keyedTracks
     .map(({ track }) => String(track?.track_id || '').trim())
     .filter(Boolean))];
   const aliasBySourceTrackId = new Map();
-  for (const group of chunks(sourceTrackIds, QUERY_CHUNK_SIZE)) {
+  const cache = aliasCache(db);
+  const misses = [];
+  for (const id of sourceTrackIds) {
+    const hit = cache.get(id);
+    if (hit && Number(seenAt) < hit.expiresAt) aliasBySourceTrackId.set(id, hit);
+    else { cache.delete(id); misses.push(id); }
+  }
+  for (const group of chunks(misses, QUERY_CHUNK_SIZE)) {
     const result = await spotifyKnownAliasStatement(db, group).all();
     for (const row of rowsOf(result)) {
-      aliasBySourceTrackId.set(String(row.source_track_id), {
+      const alias = {
         songKey: String(row.song_key || ''),
         canonicalTrackId: String(row.canonical_track_id || ''),
         lastSeenAt: Number(row.last_seen_at || 0),
-      });
+      };
+      aliasBySourceTrackId.set(String(row.source_track_id), alias);
+      if (alias.canonicalTrackId) cacheAlias(db, String(row.source_track_id), alias, seenAt);
     }
   }
   return aliasBySourceTrackId;
@@ -120,7 +147,7 @@ export async function resolveCanonicalSpotifyTracks(db, tracks, seenAt) {
   }));
   if (!keyedTracks.length) return [];
 
-  const aliasBySourceTrackId = await readKnownAliases(db, keyedTracks);
+  const aliasBySourceTrackId = await readKnownAliases(db, keyedTracks, seenAt);
   const resolved = new Array(keyedTracks.length);
   const pending = [];
   const refreshCutoff = Number(seenAt) - IDENTITY_SEEN_REFRESH_MS;
@@ -211,6 +238,9 @@ export async function resolveCanonicalSpotifyTracks(db, tracks, seenAt) {
 
   for (const { index, track, songKey } of pendingKeyedTracks) {
     resolved[index] = canonicalizedTrack(track, canonicalByKey.get(songKey), false);
+    cacheAlias(db, String(track.track_id), {
+      songKey, canonicalTrackId: canonicalByKey.get(songKey), lastSeenAt: Number(seenAt),
+    }, seenAt);
   }
   return resolved;
 }

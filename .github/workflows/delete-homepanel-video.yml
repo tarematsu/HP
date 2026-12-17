@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/delete-homepanel-video.yml'
       - '.github/scripts/delete-cloudflare-worker.mjs'
   workflow_dispatch:
 

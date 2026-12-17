@@ -84,8 +84,8 @@ test('source checks use one compact revision query and no R2 reads', async () =>
   ]);
   const env = { OTHER_DB: { prepare(sql) {
     queries.push(sql);
-    return { bind(...keys) { this.keys = keys; return this; }, async all() {
-      return { results: this.keys.map((key) => ({ model_key: key, revision: values.get(key)?.[0], updated_at: values.get(key)?.[1] })) };
+    return { bind() { return this; }, async all() {
+      return { results: [...values].map(([key, v]) => ({ model_key: key, revision: v[0], updated_at: v[1] })) };
     } };
   } } };
   const revisions = await loadHistorySourceRevisions(env, Date.parse('2026-10-05T00:00:00Z'));
@@ -97,8 +97,9 @@ test('source checks use one compact revision query and no R2 reads', async () =>
 });
 
 test('daily boundary invalidates date-bounded history without any storage scan', async () => {
-  const env = { OTHER_DB: { prepare() { return { bind(...keys) { this.keys = keys; return this; }, async all() {
-    return { results: this.keys.map((key) => ({ model_key: key, revision: 1, updated_at: 1 })) };
+  const env = { OTHER_DB: { prepare() { return { bind() { return this; }, async all() {
+    return { results: ['history:daily','history:weekly','history:broadcasts','host-history:summary','track-history','weekly-ranking']
+      .map((key) => ({ model_key: key, revision: 1, updated_at: 1 })) };
   } }; } } };
   const before = await loadHistorySourceRevisions(env, Date.parse('2026-10-05T23:59:00Z'));
   const after = await loadHistorySourceRevisions(env, Date.parse('2026-10-06T00:00:00Z'));
@@ -127,27 +128,22 @@ test('publication stores source and renderer identity as R2 metadata', async () 
 });
 
 
-test('single-model revision checks read only dependencies and keep identical tokens', async () => {
-  const calls = [];
-  const env = { OTHER_DB: { prepare() { return { bind(...keys) {
-    calls.push(keys);
-    return { async all() { return { results: keys.map(model_key => ({
-      model_key, revision: 3, updated_at: 100,
-    })) }; } };
-  } }; } } };
+test('single-model revision checks keep identical tokens via one bounded scan', async () => {
+  const queries = [];
+  const env = { OTHER_DB: { prepare(sql) {
+    queries.push(sql);
+    return { bind() { return this; }, async all() { return { results: [
+      'history:daily','history:weekly','history:broadcasts','host-history:summary','track-history','weekly-ranking',
+    ].map(model_key => ({ model_key, revision: 3, updated_at: 100 })) }; } };
+  } } };
   const now = Date.UTC(2026, 9, 9);
   const all = await loadHistorySourceRevisions(env, now);
-  const expected = {
-    'history:daily': ['history:daily','track-history'],
-    'history:weekly': ['history:weekly','track-history','weekly-ranking'],
-    'history:broadcasts': ['history:broadcasts'],
-    'host-history:summary': ['host-history:summary','history:broadcasts'],
-  };
-  for (const [key,dependencies] of Object.entries(expected)) {
+  for (const key of HISTORY_READ_MODEL_KEYS) {
     const result = await loadHistorySourceRevisions(env, now, [key]);
-    assert.deepEqual(calls.at(-1), dependencies);
     assert.deepEqual(result, { [key]: all[key] });
   }
+  // Tiny table: bounded scan, no per-key IN seeks.
+  assert.ok(queries.every(sql => /LIMIT 64/.test(sql) && !/IN \(/.test(sql)));
 });
 
 test('refresh scopes both race-safety checks to the model being published', async () => {

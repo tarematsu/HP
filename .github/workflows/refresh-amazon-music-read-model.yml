@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/refresh-amazon-music-read-model.yml'
       - 'worker/scripts/refresh-amazon-music-actions.mjs'
   workflow_dispatch:
 

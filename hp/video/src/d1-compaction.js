@@ -131,13 +131,21 @@ function feedIdValue(row) {
 }
 
 function feedContentValue(row) {
-  return [feedIdValue(row), String(row?.mediaUrl || '')];
+  // Hash every field persisted in the v5 snapshot tuple. Classification
+  // or firstSeenAt changes alone must republish; otherwise the anime
+  // filter can serve stale data until the UTC day rollover.
+  const firstSeenMs = Date.parse(row?.firstSeenAt || '');
+  return [
+    feedIdValue(row),
+    String(row?.mediaUrl || ''),
+    Number.isFinite(firstSeenMs) ? firstSeenMs : String(row?.firstSeenAt || ''),
+    row?.classification === 'anime' ? 'a' : row?.classification === 'other' ? 'o' : '',
+  ];
 }
 
 export async function feedContentHash(rows) {
-  // The R2 playback snapshot contains both the stable video id and the current
-  // media URL. Hash both fields so an in-place URL refresh cannot be mistaken
-  // for unchanged feed content and leave clients reading a stale source URL.
+  // Hash the full snapshot tuple so an in-place URL, first-seen, or
+  // classification change cannot be mistaken for unchanged feed content.
   const value = JSON.stringify((rows || []).map(feedContentValue));
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
