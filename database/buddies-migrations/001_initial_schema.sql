@@ -139,6 +139,7 @@ CREATE INDEX IF NOT EXISTS idx_sh_track_like_observations_time
 
 CREATE TABLE IF NOT EXISTS sh_track_metadata (
   spotify_id TEXT PRIMARY KEY,
+  isrc TEXT,
   title TEXT,
   artist TEXT,
   display_title TEXT,

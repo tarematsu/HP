@@ -132,7 +132,7 @@ test('metadata change repair canonicalizes both live queue and likes status payl
   assert.match(repairSource, /const canonicalSeeds = metadataRows\.filter/);
   assert.match(
     repairSource,
-    /canonicalizeTrackRows\(\s*db,\s*hydrated\.tracks,\s*\{ seedRows: canonicalSeeds \},\s*\)/s,
+    /canonicalizeTrackRows\(db, hydrated\.tracks, \{ seedRows: canonicalSeeds \}\)/,
   );
   assert.match(repairSource, /model_key='track-history-status'/);
   assert.match(repairSource, /canonicalizeTrackRows\(db, status\.ranking\)/);

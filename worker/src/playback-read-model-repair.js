@@ -79,6 +79,27 @@ function rowCompleteCanonical(row) {
   return Number.isSafeInteger(trackId) && trackId > 0 && !trackNeedsHydration(row);
 }
 
+// Without a metadata-save event, complete rows cannot change (see above),
+// so canonicalize only the incomplete subset of a mixed queue/ranking and
+// merge it back by index instead of probing the canonical tables for
+// every row. canonicalizeTrackRows is a row-independent map.
+async function canonicalizeIncompleteSubset(db, rows, options) {
+  const indexes = [];
+  const subset = [];
+  rows.forEach((row, index) => {
+    if (!rowCompleteCanonical(row)) {
+      indexes.push(index);
+      subset.push(row);
+    }
+  });
+  if (!subset.length) return rows;
+  const resolved = await canonicalizeTrackRows(db, subset, options);
+  if (resolved === subset) return rows;
+  const next = [...rows];
+  indexes.forEach((index, position) => { next[index] = resolved[position]; });
+  return next;
+}
+
 async function repairTrackHistoryStatusRanking(env, db, fullCanonicalize = true) {
   let row;
   try {
@@ -98,7 +119,9 @@ async function repairTrackHistoryStatusRanking(env, db, fullCanonicalize = true)
     await publishTrackHistoryStatus(env, status);
     return 0;
   }
-  const canonicalRanking = await canonicalizeTrackRows(db, status.ranking);
+  const canonicalRanking = fullCanonicalize
+    ? await canonicalizeTrackRows(db, status.ranking)
+    : await canonicalizeIncompleteSubset(db, status.ranking);
   const changed = canonicalRanking !== status.ranking;
   const nextStatus = changed ? { ...status, ranking: canonicalRanking } : status;
   if (changed) {
@@ -139,11 +162,13 @@ export async function repairPlaybackReadModels(env, options = {}) {
       && Number(metadata.track_id) > 0
       && !trackNeedsHydration(metadata)
     ));
-    const canonicalTracks = await canonicalizeTrackRows(
-      db,
-      hydrated.tracks,
-      { seedRows: canonicalSeeds },
-    );
+    const canonicalTracks = fullCanonicalize
+      ? await canonicalizeTrackRows(db, hydrated.tracks, { seedRows: canonicalSeeds })
+      : await canonicalizeIncompleteSubset(
+        db,
+        hydrated.tracks,
+        { seedRows: canonicalSeeds },
+      );
     const canonicalQueue = canonicalTracks === hydrated.tracks
       ? hydrated
       : { ...hydrated, tracks: canonicalTracks };

@@ -16,7 +16,8 @@ test('OTHER_DB schema contract retains rankings and active Sakurazaka raw/derive
   assert.ok(OTHER_REQUIRED_TABLES.includes('sh_weekly_ranking_read_model'));
   assert.ok(OTHER_REQUIRED_TABLES.includes('sh_sakurazaka46jp_main'));
   assert.equal(OTHER_REQUIRED_TABLES.includes('sh_sakurazaka46jp_chat'), false);
-  assert.ok(OTHER_REQUIRED_TABLES.includes('sh_sakurazaka46jp_track_metadata'));
+  assert.equal(OTHER_REQUIRED_TABLES.includes('sh_sakurazaka46jp_track_metadata'), false);
+  assert.ok(OTHER_RETIRED_OBJECTS.includes('sh_sakurazaka46jp_track_metadata'));
   assert.ok(OTHER_REQUIRED_TABLES.includes('sh_sakurazaka46jp_collection_tests'));
   assert.ok(OTHER_RETIRED_OBJECTS.includes('sh_track_metadata'));
   assert.ok(OTHER_RETIRED_OBJECTS.includes('sh_playback_channel_current'));

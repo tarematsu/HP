@@ -9,7 +9,6 @@ export const OTHER_REQUIRED_TABLES = Object.freeze([
   'sh_official_news_announcements',
   'sh_official_news_station_probes',
   'sh_sakurazaka46jp_main',
-  'sh_sakurazaka46jp_track_metadata',
   'sh_sakurazaka46jp_collection_tests',
   'sh_nogizaka_official_news_announcements',
   'sh_nogizaka_official_news_station_probes',
@@ -79,4 +78,5 @@ export const OTHER_RETIRED_OBJECTS = Object.freeze([
   'sh_nogizaka46smej_chat',
   'sh_nogizaka46smej_track_metadata',
   'amazon_music_group_rank_history',
+  'sh_sakurazaka46jp_track_metadata',
 ]);
