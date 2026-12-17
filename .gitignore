@@ -41,3 +41,6 @@ hp/cloud/dist/
 *.sqlite-shm
 *.sqlite-wal
 worker/.wrangler-*/
+
+# Wrangler dry-run bundle output (check:worker-bundle)
+worker/dist-*-dry-run/

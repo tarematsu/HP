@@ -1,1 +1,0 @@
-This folder contains the built output assets for the worker "sh-spotify-playcount-collector" generated at 2026-12-17T21:53:57.561Z.

@@ -1,1 +1,0 @@
-This folder contains the built output assets for the worker "sh-scheduled-collection-jobs" generated at 2026-12-17T21:54:06.054Z.

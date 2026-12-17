@@ -1,1 +1,0 @@
-This folder contains the built output assets for the worker "sh-amazon-music-collector" generated at 2026-12-17T21:54:00.404Z.
