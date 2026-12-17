@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   STATUS_MARKER,
   buildIssueBody,
+  extractHomePanelLiveTailDiagnostics,
 } from '../.github/scripts/publish-cloudflare-observability-status.mjs';
 
 const root = new URL('../', import.meta.url);
@@ -15,6 +16,30 @@ const deploymentHealthBlock = `<!-- github-deployment-health:start -->
 - **Overall:** success
 - preserved deployment status
 <!-- github-deployment-health:end -->`;
+
+test('HomePanel Live Tail errors are filtered and exposed in the canonical observability issue', () => {
+  const events = [
+    { $workers: { outcome: 'ok' }, message: 'healthy request' },
+    { $workers: { outcome: 'exception' }, message: 'Twivideo import failed', exception: { message: 'D1_ERROR' } },
+    { $metadata: { level: 'error' }, message: 'unrelated worker error' },
+  ];
+  const log = events.map((event) => `LIVE_TAIL_EVENT=${JSON.stringify(event)}`).join('\\n');
+  const summary = extractHomePanelLiveTailDiagnostics(log);
+  assert.match(summary, /Twivideo import failed/);
+  assert.match(summary, /unrelated worker error/);
+  assert.doesNotMatch(summary, /healthy request/);
+  const body = buildIssueBody({
+    generatedAt: '2026-12-17T00:00:00.000Z',
+    targetSha: 'abcdef123456',
+    mainSha: 'abcdef123456',
+    runUrl: 'https://github.com/tarematsu/HP/actions/runs/123',
+    trigger: 'schedule',
+    outcomes: { daily: 'success', freeTier: 'success', contract: 'success', d1Insights: 'success', query: 'success', telemetry: 'success', r2Collection: 'success' },
+    summaries: { homePanelLiveTail: summary },
+  });
+  assert.match(body, /HomePanel Cloud Live Tail errors/);
+  assert.match(body, /Twivideo import failed/);
+});
 
 test('unified observability issue body includes HP and Stationhead deployment context', () => {
   const body = buildIssueBody({
