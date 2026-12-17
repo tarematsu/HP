@@ -8,6 +8,7 @@ function importRequest(count) {
   return new Request('https://example.com/api/admin/import', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
+    headers: { 'X-HomePanel-Diagnostic-Id': 'diag-test-123' },
     body: JSON.stringify({
       sourceUrl: 'https://example.com/source',
       urls: Array.from({ length: count }, (_, index) => `https://cdn.example/${index}.mp4`)
@@ -55,7 +56,10 @@ test('large import reports D1 job creation failures as retryable instead of thro
     assert.deepEqual(result.data, {
       ok: false,
       error: 'Manual import could not be queued',
-      retryable: true
+      retryable: true,
+      diagnosticId: 'diag-test-123',
+      stage: 'create-job',
+      detail: 'D1 batch unavailable'
     });
     assert.equal(logged.length, 1);
     assert.equal(logged[0][0], 'manual-import-queue-failed');
