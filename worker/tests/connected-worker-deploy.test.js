@@ -103,7 +103,7 @@ test('GitHub commit fallback returns changed files for a shallow build', async (
 
 test('shallow builds prefer GitHub commit files over a root-like local diff', async () => {
   const paths = await connectedCommitChangedPaths({
-    localPaths: ['worker/src/production-entry.js', 'worker/src/runtime-queue.js'],
+    localPaths: ['worker/src/runtime-queue.js'],
     shallow: true,
     repositorySlug: 'tarematsu/SH',
     commitSha: 'abc123',

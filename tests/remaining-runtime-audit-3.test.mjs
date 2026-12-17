@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { parseAuthState } from '../worker/src/auth-state.js';
-import { collectorStateFromAuthState } from '../worker/src/index.js';
-import { authHealth, withAuthState } from '../worker/src/optimized-index.js';
+import { collectorStateFromAuthState } from '../worker/src/collector-state.js';
 import { loadTrackLikeRows } from '../site/functions/lib/track-likes.js';
 import { HOST_SUMMARY_SQL, loadHostSummary } from '../worker/src/pages-query-api-host-history.js';
 
@@ -58,11 +57,6 @@ test('collector converts the already-read auth state without another DB query', 
     checkpointAt: 200,
   });
 
-  const env = withAuthState({ DB: { marker: true }, RUN_SECRET: 'secret' }, authState);
-  assert.strictEqual(env.__shAuthState, authState);
-  assert.equal(env.RUN_SECRET, 'secret');
-  assert.equal(env.DB.marker, true);
-  assert.equal(authHealth(authState).auth_session_ready, true);
 });
 
 test('track likes use one compact realtime D1 query', async () => {

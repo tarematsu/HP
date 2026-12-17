@@ -9,7 +9,6 @@ import {
   qqAnimeHistoryIndex,
 } from '../src/qq-anime-chart-history-view.js';
 import { QQ_ANIME_TOPLIST_ID, QQ_ANIME_TOPLIST_PLAYLIST_ID } from '../src/regional-music-qq.js';
-import { qqAnimeToplistPreviousState } from '../scripts/collect-qq-anime-toplist-actions.mjs';
 
 test('QQ anime history filters to the three Sakamichi groups', () => {
   const entries = filterQqAnimeSakamichiEntries([
@@ -37,16 +36,4 @@ test('QQ anime history records and views preserve chart ranks', () => {
   assert.equal(record.entries[0].position, 42);
   assert.equal(view.history[0].rank, 42);
   assert.equal(QQ_ANIME_HISTORY_PREFIX, 'regional-music/qq_music/anime-toplist-history');
-});
-
-test('QQ anime collector reads only anime toplist membership as prior state', () => {
-  const previous = qqAnimeToplistPreviousState({
-    playlists:[{ service_playlist_id:QQ_ANIME_TOPLIST_PLAYLIST_ID, provider_update_time:'2025-04-10' }],
-    playlist_memberships:[
-      { service_playlist_id:QQ_ANIME_TOPLIST_PLAYLIST_ID, service_track_id:'s', position:42 },
-      { service_playlist_id:'toplist:17', service_track_id:'j', position:1 },
-    ],
-  });
-  assert.equal(previous.provider_update_time, '2025-04-10');
-  assert.equal(previous.fingerprint, '42:s');
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { requestWithParsedJson } from '../site/functions/lib/parsed-request.js';
 import { AUTH_STATE_SQL, parseAuthState, readAuthState } from '../worker/src/auth-state.js';
-import { runCollection } from '../worker/src/index.js';
+import { runCollection } from '../worker/src/collector-runner.js';
 
 test('parsed internal ingest requests reuse one JSON body for fallback handling', async () => {
   const request = new Request('https://worker.internal/ingest', {
