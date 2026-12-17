@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { trackArtistValue, trackTitleValue } from '../src/track-metadata-quality.js';
+import { quoteSqlValue as quote } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
 const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
@@ -33,12 +34,6 @@ function rows(output) {
 
 function query(database, sql) {
   return rows(wrangler(database, sql));
-}
-
-function quote(value) {
-  if (value == null) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
-  return `'${String(value).replaceAll('\u0000', '').replaceAll("'", "''")}'`;
 }
 
 function text(value) {

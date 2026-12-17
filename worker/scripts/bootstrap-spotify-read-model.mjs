@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +11,13 @@ import {
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
 import { loadSpotifyLatestDetailRows } from '../src/spotify-read-model-detail.js';
 import { createWranglerRemoteD1 } from './remote-d1-adapter.mjs';
+import { runWranglerSync } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
+const wrangler = (args, options = {}) => runWranglerSync(args, {
+  cwd: workerRoot,
+  stdio: options.capture === false ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+});
 const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
 const otherDatabase = process.env.OTHER_DATABASE_NAME || 'stationhead-other';
 const responseBucket = process.env.PAGES_RESPONSE_BUCKET || 'sh-pages-responses';
@@ -29,15 +33,6 @@ const RESPONSE_HEADERS = Object.freeze({
 
 function rows(result) {
   return Array.isArray(result?.results) ? result.results : [];
-}
-
-function wrangler(args, options = {}) {
-  return execFileSync(process.execPath, [wranglerScript, ...args], {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: options.capture === false ? 'inherit' : ['ignore', 'pipe', 'pipe'],
-  });
 }
 
 function remoteOtherDb() {

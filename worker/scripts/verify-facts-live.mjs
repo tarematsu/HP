@@ -1,10 +1,12 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseWranglerJsonOutput, runWranglerSync } from './wrangler-command.mjs';
+
+const parseJsonOutput = (output) => parseWranglerJsonOutput(output, 500);
 
 const workerRoot = resolve(import.meta.dirname, '..');
+const wrangler = (args) => runWranglerSync(args, { cwd: workerRoot, stdio: ['ignore', 'pipe', 'inherit'] });
 const repositoryRoot = resolve(workerRoot, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
 const outputPath = resolve(repositoryRoot, 'database/facts-live-verification.json');
 const databaseName = process.env.FACTS_DATABASE_NAME || 'stationhead-minute';
 const attempts = Math.max(1, Math.min(10, Number(process.env.FACTS_VERIFY_ATTEMPTS || 5)));
@@ -13,22 +15,6 @@ const freshnessMs = Math.max(120_000, Number(process.env.FACTS_VERIFY_FRESHNESS_
 const includeRevisionReach = /^(1|true|yes)$/i.test(
   String(process.env.FACTS_VERIFY_REVISION_REACH || '').trim(),
 );
-
-function wrangler(args) {
-  return execFileSync(process.execPath, [wranglerScript, ...args], {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-}
-
-function parseJsonOutput(output) {
-  const text = String(output || '').trim();
-  const starts = [text.indexOf('['), text.indexOf('{')].filter((index) => index >= 0);
-  if (!starts.length) throw new Error(`Wrangler did not return JSON: ${text.slice(0, 500)}`);
-  return JSON.parse(text.slice(Math.min(...starts)));
-}
 
 function resultRows(payload) {
   const containers = Array.isArray(payload) ? payload : [payload];

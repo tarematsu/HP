@@ -62,17 +62,6 @@ const actionsOnlySources = new Set([
   'worker/src/minute-facts-gap-scan.js',
   'worker/src/minute-maintenance-entry.js',
   'worker/src/minute-rebuild-entry.js',
-  'worker/src/monitor-maintenance-entry.js',
-  'worker/src/pages-read-model-dispatch.js',
-  'worker/src/pages-read-model-entry.js',
-  'worker/src/pages-six-hour-read-model.js',
-  'worker/src/pages-track-history-publication-queue.js',
-  'worker/src/runtime-budgeted-entry.js',
-  'worker/src/runtime-d1-coordinator.js',
-  'worker/src/runtime-do-orchestrator.js',
-  'worker/src/runtime-scheduled.js',
-  'worker/src/runtime-slim-orchestrator.js',
-  'worker/src/runtime-stream-prediction-dispatch.js',
 ]);
 
 function repositoryPath(path) {

@@ -229,45 +229,48 @@ async function recordFailure(env, now, error, event) {
   return { skipped: true, failed: true, reason: event };
 }
 
-export async function nogizakaNewsCheckDue(env, now = Date.now()) {
-  if (!env?.OTHER_DB?.prepare) return false;
+// One combined statement per minute tick: the monitor-state probe and the
+// scheduled/active announcement existence probes used to be two SELECTs.
+// Independent indexed existence probes avoid scanning old announcements
+// through the OR predicate on every minute tick.
+export async function nogizakaNewsDueState(env, now = Date.now()) {
+  if (!env?.OTHER_DB?.prepare) return { newsCheckDue: false, stationProbeDue: false };
   const cfg = nogizakaOfficialNewsConfig(env);
   try {
-    const state = await nogizakaMonitorState(env);
-    const lastCheckAt = Number(state?.last_check_at || 0);
-    return !lastCheckAt || now - lastCheckAt >= cfg.checkIntervalMs;
+    const row = await env.OTHER_DB.prepare(`SELECT
+        (SELECT last_check_at FROM sh_official_news_monitor_state
+          WHERE id=? LIMIT 1) AS last_check_at,
+        (EXISTS(SELECT 1 FROM ${ANNOUNCEMENTS}
+            WHERE status='scheduled' AND scheduled_at>=? AND scheduled_at<=?)
+          OR EXISTS(SELECT 1 FROM ${ANNOUNCEMENTS}
+            WHERE status='active' AND scheduled_at IS NOT NULL)) AS due`)
+      .bind(NOGIZAKA_MONITOR_STATE_ID, now - cfg.lateWindowMs, now + cfg.earlyWindowMs)
+      .first();
+    const lastCheckAt = Number(row?.last_check_at || 0);
+    return {
+      newsCheckDue: !lastCheckAt || now - lastCheckAt >= cfg.checkIntervalMs,
+      stationProbeDue: Boolean(row?.due),
+    };
   } catch (error) {
-    console.warn(JSON.stringify({
-      event: 'nogizaka_official_news_check_due_failed',
-      error: String(error?.message || error).slice(0, 500),
-    }));
-    return true;
+    if (!/no such table/i.test(String(error?.message || ''))) {
+      console.warn(JSON.stringify({
+        event: 'nogizaka_official_news_due_check_failed',
+        error: String(error?.message || error).slice(0, 500),
+      }));
+    }
+    // Preserve the former per-probe failure defaults: a failed check-state
+    // read dispatched a news check, a failed announcement probe did not
+    // dispatch a station probe.
+    return { newsCheckDue: true, stationProbeDue: false };
   }
 }
 
+export async function nogizakaNewsCheckDue(env, now = Date.now()) {
+  return (await nogizakaNewsDueState(env, now)).newsCheckDue;
+}
+
 export async function nogizakaStationProbeDue(env, now = Date.now()) {
-  if (!env?.OTHER_DB?.prepare) return false;
-  const cfg = nogizakaOfficialNewsConfig(env);
-  try {
-    // Independent indexed existence probes avoid scanning old announcements
-    // through the OR predicate on every minute tick.
-    const row = await env.OTHER_DB.prepare(`SELECT (
-        EXISTS(SELECT 1 FROM ${ANNOUNCEMENTS}
-          WHERE status='scheduled' AND scheduled_at>=? AND scheduled_at<=?)
-        OR EXISTS(SELECT 1 FROM ${ANNOUNCEMENTS}
-          WHERE status='active' AND scheduled_at IS NOT NULL)
-      ) AS due`)
-      .bind(now - cfg.lateWindowMs, now + cfg.earlyWindowMs)
-      .first();
-    return Boolean(row?.due);
-  } catch (error) {
-    if (/no such table/i.test(String(error?.message || ''))) return false;
-    console.warn(JSON.stringify({
-      event: 'nogizaka_official_news_probe_due_failed',
-      error: String(error?.message || error).slice(0, 500),
-    }));
-    return false;
-  }
+  return (await nogizakaNewsDueState(env, now)).stationProbeDue;
 }
 
 export async function runNogizakaNewsListStage(env, cfg, now, dependencies = {}) {

@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { auditListenerAnomalies } from '../src/listener-anomaly-audit.js';
+import { runWranglerSync } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
+const wrangler = (args) => runWranglerSync(args, { cwd: workerRoot, stdio: ['ignore', 'pipe', 'inherit'] });
 const databaseName = process.env.FACTS_DATABASE_NAME || 'stationhead-minute';
 const channelId = Math.max(1, Math.trunc(Number(process.env.CHANNEL_ID || 318)));
 const minuteMs = 60_000;
@@ -18,15 +18,6 @@ const endMinute = fixedWindow
   ? Math.trunc(requestedEnd)
   : Math.floor((Date.now() - recentGuardMs) / minuteMs) * minuteMs;
 const startMinute = fixedWindow ? Math.trunc(requestedStart) : endMinute - windowMs;
-
-function wrangler(args) {
-  return execFileSync(process.execPath, [wranglerScript, ...args], {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-}
 
 function rows(payload) {
   const containers = Array.isArray(payload) ? payload : [payload];

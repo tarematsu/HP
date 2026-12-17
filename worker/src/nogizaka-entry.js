@@ -11,9 +11,8 @@ import {
   NOGIZAKA_HANDLE,
   NOGIZAKA_MONITOR_STATE_ID,
   completeNogizakaNewsCheck,
-  nogizakaNewsCheckDue,
+  nogizakaNewsDueState,
   nogizakaOfficialNewsConfig,
-  nogizakaStationProbeDue,
   runNogizakaNewsDetailStage,
   runNogizakaNewsListStage,
 } from './nogizaka-official-news.js';
@@ -56,12 +55,15 @@ export async function runNogizakaScheduled(controller, env, dependencies = {}) {
   if (cron !== NOGIZAKA_CRON) return { skipped: true, reason: 'unsupported-cron', cron };
   const scheduledAt = scheduledTimestamp(controller);
   const activeEnv = queueAttributedEnv(env, 'sh-nogizaka46smej');
-  const checkDue = dependencies.newsCheckDue || nogizakaNewsCheckDue;
-  const probeDue = dependencies.stationProbeDue || nogizakaStationProbeDue;
-  const [newsCheckDue, stationProbeDue] = await Promise.all([
-    checkDue(activeEnv, scheduledAt),
-    probeDue(activeEnv, scheduledAt),
-  ]);
+  const { newsCheckDue, stationProbeDue } = !dependencies.newsCheckDue && !dependencies.stationProbeDue
+    ? await nogizakaNewsDueState(activeEnv, scheduledAt)
+    : await (async () => {
+      const [check, probe] = await Promise.all([
+        dependencies.newsCheckDue?.(activeEnv, scheduledAt),
+        dependencies.stationProbeDue?.(activeEnv, scheduledAt),
+      ]);
+      return { newsCheckDue: Boolean(check), stationProbeDue: Boolean(probe) };
+    })();
 
   if (stationProbeDue) {
     await send(activeEnv.HOST_MONITOR_QUEUE, stageBody('station-auth', scheduledAt, {

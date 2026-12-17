@@ -52,12 +52,21 @@ function queueClaimPayload(data) {
 async function updateSessionProfile(db, data) {
   const sessionId = num(data.session_id);
   if (sessionId == null) throw new Error('session-scoped profile requires session_id');
+  // Start values only fill NULLs; once set, the per-minute profile snapshot
+  // must not rewrite the session row.
   await db.prepare(`UPDATE sh_host_broadcast_sessions SET
       account_id=COALESCE(account_id,?),
       followers_start=COALESCE(followers_start,?),
       total_streams_start=COALESCE(total_streams_start,?)
-    WHERE id=?`)
-    .bind(num(data.account_id), num(data.followers), num(data.total_streams), sessionId)
+    WHERE id=? AND (
+      (account_id IS NULL AND ? IS NOT NULL)
+      OR (followers_start IS NULL AND ? IS NOT NULL)
+      OR (total_streams_start IS NULL AND ? IS NOT NULL)
+    )`)
+    .bind(
+      num(data.account_id), num(data.followers), num(data.total_streams), sessionId,
+      num(data.account_id), num(data.followers), num(data.total_streams),
+    )
     .run();
 }
 

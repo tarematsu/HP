@@ -1,5 +1,19 @@
 import { REGIONAL_MUSIC_ARTISTS } from './regional-music-service-registry.js';
 import { DAY_MS } from './shared-utils.js';
+import {
+  kugouArtistCandidates,
+  kugouDateFromVolume as dateFromVolume,
+  kugouFetchJson,
+  kugouHistoryRecord,
+  kugouHistoryRows,
+  kugouParseSongs,
+  kugouSongsUrl,
+  kugouTitleFromEntry as titleFromEntry,
+  kugouVolumeUrl,
+  parseKugouApiJson,
+} from './kugou-chart-shared.js';
+
+export { parseKugouApiJson };
 
 export const KUGOU_ACG_RANK_ID = 33162;
 export const KUGOU_ACG_HISTORY_PREFIX = 'regional-music/kugou_music/acg-new-chart-history';
@@ -77,15 +91,6 @@ function isoWeekPeriodFromDate(dateText) {
   return `${year}_${week}`;
 }
 
-function dateFromVolume(value) {
-  const text = String(value || '');
-  const compact = text.match(/(?:^|\D)(20\d{2})(\d{2})(\d{2})(?:\D|$)/);
-  if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
-  const separated = text.match(/(?:^|\D)(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D|$)/);
-  if (!separated) return '';
-  return `${separated[1]}-${String(Number(separated[2])).padStart(2,'0')}-${String(Number(separated[3])).padStart(2,'0')}`;
-}
-
 function issueNumber(volume) {
   for (const value of [volume?.volname, volume?.voltitle, volume?.issue]) {
     const text = String(value || '').trim();
@@ -128,55 +133,8 @@ export function kugouAcgVolumeList(payload) {
   return volumes.sort((a,b) => compareKugouAcgPeriods(b.period,a.period) || Number(b.volid)-Number(a.volid));
 }
 
-export function kugouAcgVolumeUrl() {
-  const params = new URLSearchParams({ rankid:String(KUGOU_ACG_RANK_ID), ranktype:'1', plat:'0', with_rest_tag:'1' });
-  return `http://mobilecdnbj.kugou.com/api/v3/rank/vol?${params}`;
-}
-
-export function kugouAcgSongsUrl(volid) {
-  const params = new URLSearchParams({
-    rankid:String(KUGOU_ACG_RANK_ID),
-    volid:String(volid),
-    pagesize:'100',
-    page:'1',
-    version:'9108',
-    ranktype:'1',
-    plat:'0',
-    with_res_tag:'1',
-  });
-  return `http://mobilecdnbj.kugou.com/api/v3/rank/song?${params}`;
-}
-
-export function parseKugouApiJson(value) {
-  const text = String(value ?? '')
-    .replaceAll('<!--KG_TAG_RES_START-->', '')
-    .replaceAll('<!--KG_TAG_RES_END-->', '')
-    .trim();
-  if (!text) throw new Error('Kugou ACG returned an empty response');
-  return JSON.parse(text);
-}
-
-async function responsePayload(response) {
-  if (typeof response?.text === 'function') return parseKugouApiJson(await response.text());
-  if (typeof response?.json === 'function') return response.json();
-  throw new Error('Kugou ACG response body is unavailable');
-}
-
-function entryArtistCandidates(entry) {
-  const filename = String(entry?.filename || entry?.FileName || '');
-  const artistPart = filename.split(/\s+-\s+/,1)[0] || '';
-  return [
-    artistPart,
-    entry?.singername,
-    entry?.SingerName,
-    entry?.author_name,
-    entry?.AuthorName,
-    ...(Array.isArray(entry?.authors) ? entry.authors.flatMap((author) => [author?.author_name,author?.name]) : []),
-  ].filter(Boolean);
-}
-
 function canonicalArtistFromEntry(entry) {
-  const candidates = entryArtistCandidates(entry);
+  const candidates = kugouArtistCandidates(entry);
   const normalizedCandidates = candidates.map(normalize).filter(Boolean);
   for (const [canonicalArtist, artist] of Object.entries(REGIONAL_MUSIC_ARTISTS)) {
     const aliases = artist.aliases.map(normalize).filter(Boolean);
@@ -196,65 +154,36 @@ function canonicalArtistFromEntry(entry) {
   return null;
 }
 
-function titleFromEntry(entry) {
-  const filename = String(entry?.filename || entry?.FileName || '').trim();
-  const split = filename.match(/^.+?\s+-\s+(.+)$/);
-  return String(entry?.remark || entry?.songname || entry?.SongName || split?.[1] || filename || '').trim() || null;
-}
-
-function trackIdFromEntry(entry) {
-  const direct = entry?.album_audio_id ?? entry?.audio_id ?? entry?.Audioid ?? entry?.audioid;
-  if (direct != null && String(direct)) return String(direct);
-  const hash = entry?.hash || entry?.FileHash || entry?.filehash;
-  return hash ? `hash:${String(hash).toUpperCase()}` : null;
-}
-
-export function parseKugouAcgSongs(payload) {
-  const rows = Array.isArray(payload?.data?.info) ? payload.data.info : [];
-  return rows.map((entry,index) => ({
-    position:index + 1,
-    canonical_artist:canonicalArtistFromEntry(entry),
-    track_id:trackIdFromEntry(entry),
-    title:titleFromEntry(entry),
-    filename:entry?.filename || entry?.FileName || null,
-    hash:entry?.hash || entry?.FileHash || entry?.filehash || null,
-  })).filter((entry) => entry.canonical_artist && entry.track_id);
-}
-
 export function kugouAcgHistoryR2Key(period) {
   if (!periodParts(period)) throw new Error('invalid Kugou ACG period');
   return `${KUGOU_ACG_HISTORY_PREFIX}/weeks/${period}.json`;
 }
 
-function countTargets(entries) {
-  return Object.fromEntries(KUGOU_ACG_HISTORY_TARGETS.map((artist) => [artist,
-    entries.filter((row) => row.canonical_artist === artist).length]));
+export function kugouAcgVolumeUrl() {
+  return kugouVolumeUrl(KUGOU_ACG_RANK_ID);
+}
+
+export function kugouAcgSongsUrl(volid) {
+  return kugouSongsUrl(KUGOU_ACG_RANK_ID, volid);
+}
+
+export function parseKugouAcgSongs(payload) {
+  return kugouParseSongs(payload, canonicalArtistFromEntry);
 }
 
 export function kugouAcgHistoryRecord(volume, entries, collectedAt = Date.now()) {
   if (!volume?.period || !volume?.volid) throw new Error('Kugou ACG volume is incomplete');
-  const filtered = (Array.isArray(entries) ? entries : []).filter((entry) => KUGOU_ACG_HISTORY_TARGETS.includes(entry.canonical_artist));
-  return {
-    version:1,
-    service:'kugou_music',
-    chart:'acg_new_chart',
-    rank_id:KUGOU_ACG_RANK_ID,
-    period:volume.period,
-    published_at:volume.published_at,
-    issue:volume.issue,
-    volid:String(volume.volid),
-    collected_at:Number(collectedAt),
-    source_url:`https://www.kugou.com/yy/rank/home/1-${KUGOU_ACG_RANK_ID}.html?from=rank`,
-    counts:countTargets(filtered),
-    entries:filtered.map((entry) => ({
-      position:Number(entry.position),
-      canonical_artist:entry.canonical_artist,
-      track_id:entry.track_id,
-      title:entry.title ?? null,
-      filename:entry.filename ?? null,
-      hash:entry.hash ?? null,
-    })),
-  };
+  return kugouHistoryRecord({
+    chart: 'acg_new_chart',
+    rankId: KUGOU_ACG_RANK_ID,
+    period: volume.period,
+    publishedAt: volume.published_at,
+    issue: volume.issue,
+    volid: volume.volid,
+    collectedAt,
+    targets: KUGOU_ACG_HISTORY_TARGETS,
+    entries,
+  });
 }
 
 export function kugouAcgHistorySummary(record) {
@@ -270,16 +199,7 @@ export function kugouAcgHistorySummary(record) {
 }
 
 export function kugouAcgHistoryRows(record) {
-  return (Array.isArray(record?.entries) ? record.entries : []).map((entry) => ({
-    period:record.period,
-    published_at:record.published_at,
-    issue:record.issue,
-    volid:record.volid,
-    canonical_artist:entry.canonical_artist,
-    rank:Number(entry.position),
-    title:entry.title ?? null,
-    track_id:entry.track_id ?? null,
-  }));
+  return kugouHistoryRows(record);
 }
 
 export function kugouAcgHistoryIndex(weeks = {}, updatedAt = Date.now(), base = {}) {
@@ -336,15 +256,12 @@ export async function upsertKugouAcgHistoryArtifacts({ load, save, record, updat
   return { index, view };
 }
 
-async function fetchJson(fetchImpl, url) {
-  const response = await fetchImpl(url, {
-    headers:{ accept:'application/json,text/plain,*/*', referer:'https://www.kugou.com/', 'user-agent':'Mozilla/5.0 compatible; skrzk-pages-kugou-acg/1.0' },
-    signal:AbortSignal.timeout(30_000),
+function fetchJson(fetchImpl, url) {
+  return kugouFetchJson(fetchImpl, url, {
+    label: 'Kugou ACG',
+    referer: 'https://www.kugou.com/',
+    userAgent: 'Mozilla/5.0 compatible; skrzk-pages-kugou-acg/1.0',
   });
-  if (!response.ok) throw new Error(`Kugou ACG HTTP ${response.status}`);
-  const payload = await responsePayload(response);
-  if (Number(payload?.status) !== 1 || Number(payload?.errcode || 0) !== 0) throw new Error('Kugou ACG provider error');
-  return payload;
 }
 
 export async function collectLatestKugouAcgHistory({ load, save, fetchImpl = fetch, now = Date.now() }) {

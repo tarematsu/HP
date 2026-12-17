@@ -77,7 +77,7 @@ export function selectHomePanelScopes(files, { all = false } = {}) {
       || file === 'hp/cloud/src/unified_worker.js') scopes.bundle = true;
     if (/^hp\/cloud\/test\/.*\.integration\.test\.ts$/.test(file)) scopes.integration = true;
     if (/^hp\/cloud\/migrations\//.test(file)
-      || ['hp/cloud/scripts/deploy-existing.mjs', 'hp/cloud/scripts/d1-import-utils.mjs', 'hp/cloud/wrangler.jsonc'].includes(file)) {
+      || ['hp/cloud/scripts/deploy-existing.mjs', 'hp/cloud/wrangler.jsonc'].includes(file)) {
       scopes.migrations = true;
     }
     if (/^\.github\/actions\/cloudflare-/.test(file)

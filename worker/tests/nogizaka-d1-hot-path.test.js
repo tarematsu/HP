@@ -5,7 +5,11 @@ import test from 'node:test';
 
 import { sqliteD1 } from './helpers/sqlite-d1.js';
 
-import { nogizakaStationProbeDue, saveAnnouncement } from '../src/nogizaka-official-news.js';
+import {
+  nogizakaNewsDueState,
+  nogizakaStationProbeDue,
+  saveAnnouncement,
+} from '../src/nogizaka-official-news.js';
 
 const migration = readFileSync(
   new URL('../../database/other-migrations/054_nogizaka46smej_official_news_collection.sql', import.meta.url),
@@ -15,6 +19,11 @@ const migration = readFileSync(
 function fixture() {
   const database = new DatabaseSync(':memory:');
   database.exec(migration);
+  // Monitor state lives in other-migrations/001 in production; the combined
+  // due statement reads it together with the announcements table.
+  database.exec(`CREATE TABLE IF NOT EXISTS sh_official_news_monitor_state (
+    id TEXT PRIMARY KEY,last_check_at INTEGER,last_success_at INTEGER,
+    last_error TEXT,updated_at INTEGER)`);
   let dueSql = null;
   const env = {
     OTHER_DB: sqliteD1(database, {
@@ -69,8 +78,33 @@ test('scheduled and active announcements use indexed existence probes without lo
   database.exec('UPDATE sh_nogizaka_official_news_announcements SET scheduled_at=NULL');
   assert.equal(await nogizakaStationProbeDue(env, now), false, 'undated active event');
 
-  const plan = database.prepare('EXPLAIN QUERY PLAN ' + dueSql()).all(now - 90 * 60_000, now)
+  const plan = database.prepare('EXPLAIN QUERY PLAN ' + dueSql())
+    .all('official-news:nogizaka46smej', now - 90 * 60_000, now)
     .map(row => row.detail).join('\n');
   assert.match(plan, /idx_sh_nogizaka_official_news_schedule/);
+  database.close();
+});
+
+test('combined due state reads monitor state and announcements in one statement', async () => {
+  const { database, env } = fixture();
+  const now = Date.UTC(2026, 9, 14, 12, 0);
+  // No monitor-state row and no announcements: news check due, no probe.
+  assert.deepEqual(await nogizakaNewsDueState(env, now), {
+    newsCheckDue: true, stationProbeDue: false,
+  });
+  database.prepare(`INSERT INTO sh_official_news_monitor_state
+    (id,last_check_at,last_success_at,last_error,updated_at) VALUES (?,?,?,?,?)`)
+    .run('official-news:nogizaka46smej', now, now, null, now);
+  database.prepare(`INSERT INTO sh_nogizaka_official_news_announcements
+    (news_id,news_url,title,event_name,scheduled_at,detected_at,updated_at,status)
+    VALUES (?,?,?,?,?,?,?,?)`).run(
+    'news-2', 'https://example.test/2', 'News', 'Event', now, now, now, 'scheduled',
+  );
+  assert.deepEqual(await nogizakaNewsDueState(env, now), {
+    newsCheckDue: false, stationProbeDue: true,
+  });
+  assert.deepEqual(await nogizakaNewsDueState(env, now + 60 * 60_000), {
+    newsCheckDue: true, stationProbeDue: true,
+  });
   database.close();
 });

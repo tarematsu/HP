@@ -4,6 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { OHISAMA_LEGACY_DAILY_SQL_GZIP_BASE64 } from './ohisama-legacy-daily-data.mjs';
 
 import { runWrangler } from './cloudflare-queues.mjs';
+import { parseWranglerJsonOutput as parseJsonOutput } from './wrangler-command.mjs';
 
 const DATABASE_NAME = 'stationhead-ohisama';
 const BUDDIES_DATABASE_NAME = 'stationhead-buddies';
@@ -14,13 +15,6 @@ const LEGACY_DAILY_MIGRATION_ID = 'ohisama-legacy-daily-2024-2025-v1';
 const LEGACY_DAILY_SQL_NAME = '.ohisama-legacy-daily-import.sql';
 const generatedConfigUrl = new URL(`../${GENERATED_CONFIG_NAME}`, import.meta.url);
 const legacyDailySqlUrl = new URL(`../${LEGACY_DAILY_SQL_NAME}`, import.meta.url);
-
-function parseJsonOutput(value) {
-  const source = String(value || '').trim();
-  const starts = [source.indexOf('['), source.indexOf('{')].filter((index) => index >= 0);
-  if (!starts.length) throw new Error(`Wrangler did not return JSON: ${source.slice(0, 300)}`);
-  return JSON.parse(source.slice(Math.min(...starts)));
-}
 
 function wranglerJson(args, { allowFailure = false } = {}) {
   const result = runWrangler(args, { capture: true, allowFailure });

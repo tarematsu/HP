@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { boundedInteger as bounded, quoteSqlValue as quote } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
 const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
@@ -8,12 +9,6 @@ const factsDatabase = process.env.FACTS_DATABASE_NAME || 'stationhead-minute';
 const candidateLimit = bounded(process.env.TRACK_METADATA_LEGACY_LIMIT, 500, 1, 1000);
 const fetchConcurrency = bounded(process.env.TRACK_METADATA_FETCH_CONCURRENCY, 4, 1, 8);
 const now = Date.now();
-
-function bounded(value, fallback, minimum, maximum) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(minimum, Math.min(maximum, parsed));
-}
 
 function wrangler(database, command, options = {}) {
   const args = [wranglerScript, 'd1', 'execute', database, '--remote', '--yes'];
@@ -40,12 +35,6 @@ function rows(output) {
 
 function query(sql) {
   return rows(wrangler(factsDatabase, sql));
-}
-
-function quote(value) {
-  if (value == null) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
-  return `'${String(value).replaceAll('\u0000', '').replaceAll("'", "''")}'`;
 }
 
 function text(value) {

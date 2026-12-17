@@ -1,13 +1,13 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   metadataValuePresent,
   normalizedIsrc,
 } from './track-metadata-consolidation-lib.mjs';
+import { parseWranglerJsonOutput as parseJsonOutput, runWranglerSync } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
+const wrangler = (args) => runWranglerSync(args, { cwd: workerRoot, stdio: ['ignore', 'pipe', 'pipe'] });
 const sourceDatabase = process.env.OTHER_DATABASE_NAME || 'stationhead-other';
 const targetDatabase = process.env.BUDDIES_DATABASE_NAME || 'stationhead-buddies';
 const configuredPageSize = Number(process.env.TRACK_METADATA_PAGE_SIZE || 25);
@@ -24,22 +24,6 @@ const mergeColumns = columns.filter((column) => !['spotify_id', 'fetched_at'].in
 
 if (dropSource && !apply) {
   throw new Error('TRACK_METADATA_DROP_SOURCE=true requires TRACK_METADATA_APPLY=true');
-}
-
-function wrangler(args) {
-  return execFileSync(process.execPath, [wranglerScript, ...args], {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-}
-
-function parseJsonOutput(output) {
-  const text = String(output || '').trim();
-  const starts = [text.indexOf('['), text.indexOf('{')].filter((index) => index >= 0);
-  if (!starts.length) throw new Error(`Wrangler did not return JSON: ${text.slice(0, 300)}`);
-  return JSON.parse(text.slice(Math.min(...starts)));
 }
 
 function rowsFrom(payload) {

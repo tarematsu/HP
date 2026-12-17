@@ -70,15 +70,8 @@ test('Actions-only offline modules do not redeploy Workers', () => {
   for (const path of [
     'worker/src/minute-facts-backfill-stages.js',
     'worker/src/minute-facts-gap-scan.js',
+    'worker/src/minute-maintenance-entry.js',
     'worker/src/minute-rebuild-entry.js',
-    'worker/src/monitor-maintenance-entry.js',
-    'worker/src/pages-read-model-entry.js',
-    'worker/src/pages-read-model-dispatch.js',
-    'worker/src/pages-track-history-publication-queue.js',
-    'worker/src/runtime-budgeted-entry.js',
-    'worker/src/runtime-d1-coordinator.js',
-    'worker/src/runtime-scheduled.js',
-    'worker/src/runtime-stream-prediction-dispatch.js',
   ]) {
     assert.deepEqual(select([path]).workers, [], path);
   }

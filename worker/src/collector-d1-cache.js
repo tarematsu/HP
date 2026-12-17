@@ -141,7 +141,10 @@ function wrapStatement(statement, sql, params, state) {
       if (property === 'run') {
         return async (...args) => {
           const result = await target.run(...args);
-          await invalidateForSql(state, sql);
+          // A guarded no-change write (meta.changes=0) cannot stale the
+          // cached reads, so skip the generation bump it used to cause.
+          const changes = result?.meta?.changes;
+          if (changes == null || Number(changes) > 0) await invalidateForSql(state, sql);
           return result;
         };
       }
@@ -162,8 +165,11 @@ function createDatabaseProxy(db, state) {
         return async (statements) => {
           const source = Array.isArray(statements) ? statements : [];
           const result = await target.batch(source.map((statement) => statement?.[RAW_STATEMENT] || statement));
-          for (const statement of source) {
-            await invalidateForSql(state, statement?.[STATEMENT_SQL] || '');
+          for (const [index, statement] of source.entries()) {
+            const changes = result?.[index]?.meta?.changes;
+            if (changes == null || Number(changes) > 0) {
+              await invalidateForSql(state, statement?.[STATEMENT_SQL] || '');
+            }
           }
           return result;
         };

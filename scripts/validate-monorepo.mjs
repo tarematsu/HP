@@ -11,7 +11,7 @@ for (const path of ['cloud', 'video', 'native']) {
   assert.equal(existsSync(resolve(root, path)), false, `legacy HP path remains: ${path}`);
 }
 const workflows = resolve(root, '.github/workflows');
-for (const name of ['deploy-split-pipeline.yml', 'database.yml', 'sh-observability.yml', 'cloud-deploy.yml', 'hp-observability.yml']) {
+for (const name of ['deploy-split-pipeline.yml', 'database.yml', 'sh-observability.yml', 'cloud-deploy.yml']) {
   assert.equal(existsSync(resolve(workflows, name)), true, `missing workflow ${name}`);
 }
 for (const name of readdirSync(workflows).filter((name) => name.endsWith('.yml'))) {

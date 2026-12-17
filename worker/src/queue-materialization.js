@@ -281,7 +281,7 @@ export async function recordQueueMaterialization(db, queue, analysis, observedAt
   );
   if (!db?.prepare || identity.stationId == null || !sourceStructuralHash || total <= 0) return false;
   try {
-    await db.prepare(`INSERT INTO sh_queue_materialization_state(
+    const result = await db.prepare(`INSERT INTO sh_queue_materialization_state(
         station_id,queue_id,start_time,source_structural_hash,source_likes_hash,
         total_track_count,materialized_count,requested_count,last_position,observed_at,updated_at
       ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?)
@@ -313,11 +313,27 @@ export async function recordQueueMaterialization(db, queue, analysis, observedAt
         END,
         observed_at=MAX(sh_queue_materialization_state.observed_at,excluded.observed_at),
         updated_at=excluded.updated_at
-      WHERE excluded.observed_at>=sh_queue_materialization_state.observed_at
+      WHERE (excluded.observed_at>=sh_queue_materialization_state.observed_at
         OR (
           sh_queue_materialization_state.queue_id IS excluded.queue_id
           AND sh_queue_materialization_state.start_time IS excluded.start_time
           AND sh_queue_materialization_state.source_structural_hash=excluded.source_structural_hash
+        ))
+        -- Skip the write when nothing material changed. No reader depends on
+        -- observed_at/updated_at freshness (state reads use the hash and
+        -- requested_count); a 20-minute checkpoint still advances them.
+        AND (
+          sh_queue_materialization_state.queue_id IS NOT excluded.queue_id
+          OR sh_queue_materialization_state.start_time IS NOT excluded.start_time
+          OR sh_queue_materialization_state.source_structural_hash
+            IS NOT excluded.source_structural_hash
+          OR sh_queue_materialization_state.source_likes_hash
+            IS NOT excluded.source_likes_hash
+          OR sh_queue_materialization_state.total_track_count
+            IS NOT excluded.total_track_count
+          OR sh_queue_materialization_state.materialized_count<excluded.materialized_count
+          OR sh_queue_materialization_state.requested_count<excluded.materialized_count
+          OR excluded.observed_at-sh_queue_materialization_state.observed_at>=1200000
         )`)
       .bind(
         identity.stationId,
@@ -331,7 +347,7 @@ export async function recordQueueMaterialization(db, queue, analysis, observedAt
         integer(observedAt) ?? Date.now(),
         Date.now(),
       ).run();
-    return true;
+    return Number(result?.meta?.changes || 0) > 0;
   } catch (error) {
     if (!/no such table/i.test(String(error?.message || ''))) throw error;
     await installStateTable(db);

@@ -23,7 +23,6 @@ import { updatePlaybackState, writeCurrentBite } from './minute-facts-legacy-rev
 
 export {
   buildTrackDescriptor,
-  createPartialRevision as createOptimizedRevision,
   missingRevisionPositions,
   resolveTracksBulk,
 };

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { fetchTrackMetadata } from '../src/track-metadata.js';
+import { boundedInteger as bounded, quoteSqlValue as quote } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
 const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
@@ -15,12 +16,6 @@ const refreshMs = bounded(process.env.TRACK_METADATA_REFRESH_MS, 24 * 60 * 60_00
 const fetchConcurrency = bounded(process.env.TRACK_METADATA_FETCH_CONCURRENCY, 4, 1, 8);
 const PRESENTATION_RETRY_MS = 15 * 60_000;
 const now = Date.now();
-
-function bounded(value, fallback, minimum, maximum) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(minimum, Math.min(maximum, parsed));
-}
 
 function wrangler(database, command, options = {}) {
   const args = [wranglerScript, 'd1', 'execute', database, '--remote', '--yes'];
@@ -47,12 +42,6 @@ function rows(output) {
 
 function query(database, sql) {
   return rows(wrangler(database, sql));
-}
-
-function quote(value) {
-  if (value == null) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
-  return `'${String(value).replaceAll('\u0000', '').replaceAll("'", "''")}'`;
 }
 
 function text(value) {

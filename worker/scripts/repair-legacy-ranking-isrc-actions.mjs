@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fetchIsrcMetadata } from '../src/isrc-metadata.js';
+import { boundedInteger as bounded, quoteSqlValue as quote } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
 const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
@@ -13,12 +14,6 @@ const TITLE_PLACEHOLDERS = new Set(['曲名不明', '曲名…', '曲名...', 'u
 const ARTIST_PLACEHOLDERS = new Set(['アーティスト不明', 'unknown', 'unknown artist', '_', '-', '—']);
 const TITLE_SQL = `title IS NULL OR TRIM(title)='' OR LOWER(TRIM(title)) IN ('曲名不明','曲名…','曲名...','unknown','unknown title','_','-','—')`;
 const ARTIST_SQL = `artist IS NULL OR TRIM(artist)='' OR LOWER(TRIM(artist)) IN ('アーティスト不明','unknown','unknown artist','_','-','—')`;
-
-function bounded(value, fallback, minimum, maximum) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(minimum, Math.min(maximum, parsed));
-}
 
 function wrangler(database, command, options = {}) {
   const args = [wranglerScript, 'd1', 'execute', database, '--remote', '--yes'];
@@ -45,12 +40,6 @@ function rows(output) {
 
 function query(sql) {
   return rows(wrangler(factsDatabase, sql));
-}
-
-function quote(value) {
-  if (value == null) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
-  return `'${String(value).replaceAll('\u0000', '').replaceAll("'", "''")}'`;
 }
 
 function text(value) {

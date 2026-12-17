@@ -406,7 +406,13 @@ export function createSoloRawMaterializer({
     await env.OTHER_DB.prepare(`UPDATE sh_host_broadcast_sessions SET
       followers_end=COALESCE(?,followers_end),
       total_streams_end=COALESCE(?,total_streams_end)
-    WHERE id=?`).bind(profile.followers, profile.total_streams, sessionId).run();
+    WHERE id=? AND (
+      followers_end IS NOT COALESCE(?,followers_end)
+      OR total_streams_end IS NOT COALESCE(?,total_streams_end)
+    )`).bind(
+      profile.followers, profile.total_streams, sessionId,
+      profile.followers, profile.total_streams,
+    ).run();
     return true;
   }
 

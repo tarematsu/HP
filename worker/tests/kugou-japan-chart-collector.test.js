@@ -131,3 +131,27 @@ test('Kugou Japan collector does not overwrite a newer stored period after provi
   assert.equal(result.stored_period, '2026-11-13');
   assert.equal(writes, 0);
 });
+
+test('shared Kugou leaf helpers pin exact URLs and per-chart error labels', async () => {
+  assert.equal(
+    kugouJapanVolumeUrl(),
+    'http://mobilecdnbj.kugou.com/api/v3/rank/vol?rankid=31312&ranktype=1&plat=0&with_rest_tag=1',
+  );
+  assert.equal(
+    kugouJapanSongsUrl('126999'),
+    'http://mobilecdnbj.kugou.com/api/v3/rank/song?rankid=31312&volid=126999&pagesize=100&page=1&version=9108&ranktype=1&plat=0&with_res_tag=1',
+  );
+  const base = { load: async () => null, save: async () => {} };
+  await assert.rejects(
+    () => collectLatestKugouJapanHistory({
+      ...base, fetchImpl: async () => new Response('x', { status: 503 }),
+    }),
+    /Kugou Japan chart HTTP 503/,
+  );
+  await assert.rejects(
+    () => collectLatestKugouJapanHistory({
+      ...base, fetchImpl: async () => response({ status: 0, errcode: 1 }),
+    }),
+    /Kugou Japan chart provider error/,
+  );
+});

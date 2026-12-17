@@ -7,8 +7,7 @@ import {
 import { queueAttributedEnv } from './queue-attribution.js';
 import { sakurazakaCollectionTestWindow } from './sakurazaka-collection-test.js';
 import {
-  officialNewsCheckDue,
-  officialNewsProbeDue,
+  officialNewsDueState,
   scheduledTimestamp,
 } from './sakurazaka-support.js';
 import { JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
@@ -38,11 +37,12 @@ function stageBody(stage, scheduledAt, extra = null) {
 }
 
 async function dueWork(env, scheduledAt, dependencies = {}) {
-  const checkDue = dependencies.officialNewsCheckDue || officialNewsCheckDue;
-  const probeDue = dependencies.officialNewsProbeDue || officialNewsProbeDue;
+  if (!dependencies.officialNewsCheckDue && !dependencies.officialNewsProbeDue) {
+    return officialNewsDueState(env, scheduledAt);
+  }
   const [newsCheckDue, stationProbeDue] = await Promise.all([
-    checkDue(env, scheduledAt),
-    probeDue(env, scheduledAt),
+    dependencies.officialNewsCheckDue?.(env, scheduledAt),
+    dependencies.officialNewsProbeDue?.(env, scheduledAt),
   ]);
   return {
     newsCheckDue: Boolean(newsCheckDue),

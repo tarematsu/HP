@@ -2,10 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { BUDDIES_ALL_TABLES } from './buddies-db-tables.mjs';
+import { parseWranglerJsonOutput as parseJsonOutput, rowsFromWranglerJsonOutput as rowsFromJsonOutput, runWranglerSync } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
+const wrangler = (args) => runWranglerSync(args, { cwd: workerRoot, stdio: ['ignore', 'pipe', 'inherit'] });
 const repositoryRoot = resolve(workerRoot, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
 const migrationsDir = resolve(repositoryRoot, 'database/buddies-migrations');
 const metadataPath = resolve(repositoryRoot, 'database/buddies-db.json');
 const databaseName = process.env.BUDDIES_DATABASE_NAME || 'stationhead-buddies';
@@ -15,29 +16,6 @@ const APPLE_MUSIC_COMPATIBILITY_TABLES = Object.freeze([
   'sh_track_like_current',
   'sh_track_like_observations',
 ]);
-
-function wrangler(args) {
-  return execFileSync(process.execPath, [wranglerScript, ...args], {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-}
-
-function parseJsonOutput(output) {
-  const trimmed = String(output || '').trim();
-  const starts = [trimmed.indexOf('['), trimmed.indexOf('{')].filter((index) => index >= 0);
-  const start = starts.length ? Math.min(...starts) : -1;
-  if (start < 0) throw new Error(`Wrangler did not return JSON: ${trimmed.slice(0, 300)}`);
-  return JSON.parse(trimmed.slice(start));
-}
-
-function rowsFromJsonOutput(output) {
-  const parsed = parseJsonOutput(output);
-  return (Array.isArray(parsed) ? parsed : [parsed])
-    .flatMap((container) => container?.results || []);
-}
 
 function listDatabases() {
   return parseJsonOutput(wrangler(['d1', 'list', '--json']));

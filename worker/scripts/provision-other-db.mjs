@@ -6,6 +6,7 @@ import {
   OTHER_RETIRED_MIGRATIONS,
   OTHER_RETIRED_OBJECTS,
 } from './other-db-tables.mjs';
+import { parseWranglerJsonOutput as parseJsonOutput, rowsFromWranglerJsonOutput as rowsFromJsonOutput } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
 const repositoryRoot = resolve(workerRoot, '..');
@@ -67,20 +68,6 @@ function wrangler(args) {
     if (error.stderr) process.stderr.write(error.stderr);
     throw error;
   }
-}
-
-function parseJsonOutput(output) {
-  const trimmed = String(output || '').trim();
-  const starts = [trimmed.indexOf('['), trimmed.indexOf('{')].filter((index) => index >= 0);
-  const start = starts.length ? Math.min(...starts) : -1;
-  if (start < 0) throw new Error(`Wrangler did not return JSON: ${trimmed.slice(0, 300)}`);
-  return JSON.parse(trimmed.slice(start));
-}
-
-function rowsFromJsonOutput(output) {
-  const parsed = parseJsonOutput(output);
-  return (Array.isArray(parsed) ? parsed : [parsed])
-    .flatMap((container) => container?.results || []);
 }
 
 function listDatabases() {

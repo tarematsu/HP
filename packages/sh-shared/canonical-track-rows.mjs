@@ -313,39 +313,6 @@ export async function canonicalizeTrackRows(
   }
 }
 
-/**
- * Legacy full-catalog helper retained for compatibility with older callers.
- * New publication paths should prefer bounded canonicalizeTrackRows lookups.
- */
-export async function canonicalizeTrackRowsFromCatalog(db, rows = []) {
-  if (!supportsCanonicalQueries(db) || !Array.isArray(rows) || !rows.length) return rows;
-  try {
-    const canonicalStatement = db.prepare(`SELECT track_id,NULL AS stationhead_track_id,
-        isrc,spotify_id,title,artist,thumbnail_url
-      FROM sh_track_canonical_metadata
-      WHERE track_id IS NOT NULL`);
-    const stationheadStatement = db.prepare(`SELECT id AS track_id,stationhead_track_id
-      FROM sh_tracks
-      WHERE stationhead_track_id IS NOT NULL`);
-    if (typeof canonicalStatement?.all !== 'function' || typeof stationheadStatement?.all !== 'function') return rows;
-    const [canonicalResult, stationheadResult] = await Promise.all([
-      canonicalStatement.all(),
-      stationheadStatement.all(),
-    ]);
-    const stationheadByTrackId = new Map((stationheadResult?.results || [])
-      .map((row) => [positiveInteger(row?.track_id), positiveInteger(row?.stationhead_track_id)])
-      .filter(([trackId, stationheadTrackId]) => trackId != null && stationheadTrackId != null));
-    const catalog = (canonicalResult?.results || []).map((row) => ({
-      ...row,
-      stationhead_track_id: stationheadByTrackId.get(positiveInteger(row?.track_id)) || null,
-    }));
-    return applyCanonicalIndexes(rows, canonicalIndexes(catalog));
-  } catch (error) {
-    if (missingCanonicalSchema(error)) return rows;
-    throw error;
-  }
-}
-
 export function canonicalTrackKey(row) {
   const trackId = positiveInteger(row?.track_id);
   if (trackId != null) return `track:${trackId}`;

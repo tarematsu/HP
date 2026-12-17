@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fetchIsrcMetadata } from '../src/isrc-metadata.js';
+import { quoteSqlValue as quote } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
 const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
@@ -40,11 +41,6 @@ function text(value) { const normalized = String(value ?? '').trim(); return nor
 function normalizeIsrc(value) {
   const normalized = String(value ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(normalized) ? normalized : null;
-}
-function quote(value) {
-  if (value == null) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
-  return `'${String(value).replaceAll('\u0000','').replaceAll("'","''")}'`;
 }
 function usable(value, type) {
   const source = text(value);

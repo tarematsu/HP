@@ -24,13 +24,20 @@ test('Worker maintenance gates and rebuild Queue wrappers remain deleted', () =>
   ), false);
 });
 
-test('lower-level rebuild primitives remain available only to bounded Actions code', () => {
-  const rebuild = source('../src/minute-rebuild-entry.js');
+test('rebuild Queue entry and backfill stages are deleted; gap scan stays Actions-only', () => {
+  for (const path of [
+    '../src/minute-rebuild-entry.js',
+    '../src/minute-facts-backfill-stages.js',
+    '../src/minute-facts-backfill.js',
+  ]) {
+    assert.equal(existsSync(new URL(path, import.meta.url)), false, path);
+  }
   const selector = source('../scripts/select-worker-deploys.mjs');
   const actions = source('../scripts/minute-facts-actions-window.mjs');
-
-  assert.match(rebuild, /processMinuteRebuildStage/);
+  // Selector entries for the just-deleted paths stay one batch so the
+  // deletion commit itself does not fall into the redeploy-all fail-safe.
   assert.match(selector, /worker\/src\/minute-rebuild-entry\.js/);
+  assert.match(selector, /worker\/src\/minute-facts-gap-scan\.js/);
   assert.match(actions, /cutoff_ms|complete/);
 });
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const dashboardLoader = readFileSync(
@@ -7,10 +7,6 @@ const dashboardLoader = readFileSync(
   'utf8',
 );
 
-const artworkCache = readFileSync(
-  new URL('../../native/src/artwork_cache.h', import.meta.url),
-  'utf8',
-);
 const airHistory = readFileSync(
   new URL('../../native/src/app_air_history.cpp', import.meta.url),
   'utf8',
@@ -64,11 +60,9 @@ test('dashboard loader retains a compact signature instead of the full JSON copy
 });
 
 test('unused artwork pipeline performs no native caching or download', () => {
-  assert.match(artworkCache, /inline std::wstring CacheArtworkUrl/);
-  assert.match(artworkCache, /return \{\};/);
-  assert.doesNotMatch(
-    artworkCache,
-    /MemoryIndex|WinHttpDownload|spotify-artwork-cache|NetworkRequestCoordinator/,
+  assert.equal(
+    existsSync(new URL('../../native/src/artwork_cache.h', import.meta.url)),
+    false,
   );
 });
 

@@ -7,10 +7,8 @@ const QUEUE_OPERATION_BY_BINDING = Object.freeze({
   MINUTE_DERIVE_QUEUE: 'minute-derive',
   MINUTE_LIVE_DERIVE_QUEUE: 'minute-live-derive',
   MINUTE_ENRICHMENT_QUEUE: 'minute-enrichment',
-  MINUTE_REBUILD_QUEUE: 'minute-rebuild',
   TRACK_METADATA_QUEUE: 'track-metadata',
   READ_MODEL_QUEUE: 'read-model',
-  PAGES_READ_MODEL_QUEUE: 'pages-read-model',
   SAKURAZAKA_QUEUE: 'sakurazaka-cycle',
 });
 

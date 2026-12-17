@@ -13,7 +13,6 @@ const probe = createSoloStationProbe({
 export const OFFICIAL_PROBE_CONTEXT_SQL = probe.contextSql;
 export const OFFICIAL_BUDDIES_STATION_SQL = probe.buddiesSql;
 export const DECODE_STATION_MAIN_SQL = probe.decodeSql;
-export const loadOfficialSession = probe.loadSession;
 export const loadOfficialProbeContext = probe.loadContext;
 export const collectStationMain = probe.collect;
 export const decodeStationMain = probe.decode;

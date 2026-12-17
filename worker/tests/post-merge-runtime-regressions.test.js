@@ -15,7 +15,6 @@ import {
   staleUnavailableRevisionSource,
   transientQueueOverload,
 } from '../src/minute-derive-entry.js';
-import { processReadModelMessage } from '../src/read-model-entry.js';
 
 const MINUTE = 60_000;
 
@@ -23,28 +22,7 @@ function config(name) {
   return JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), 'utf8'));
 }
 
-test('read-model compatibility handoff remains available without a runtime Queue consumer', async () => {
-  const events = [];
-  const result = await processReadModelMessage({
-    TRACK_METADATA_QUEUE: {
-      async send() { events.push('metadata'); },
-    },
-  }, {
-    message_type: 'stationhead-read-model',
-    message_version: 1,
-    job_id: 'read-model:1:2',
-    observed_at: 2,
-    read_model: {
-      queue: {
-        value: {
-          tracks: [{ spotify_id: 'track', title: 'Song', artist: 'Artist', album_name: null, thumbnail_url: null }],
-        },
-      },
-    },
-  });
-
-  assert.deepEqual(result, { deferred: true });
-  assert.deepEqual(events, ['metadata']);
+test('retired read-model Queue has no runtime consumer', () => {
   const runtime = config('wrangler.runtime.jsonc');
   assert.equal(runtime.queues.consumers.some(({ queue }) => queue === 'stationhead-read-model'), false);
 });

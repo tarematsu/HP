@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,9 +7,10 @@ import {
   canonicalizeD1Export,
   ownershipPolicyRequiresCleanup,
 } from './buddies-db-export.mjs';
+import { parseWranglerJsonOutput as parseJsonOutput, runWranglerSync } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
-const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
+const wrangler = (args) => runWranglerSync(args, { cwd: workerRoot, stdio: ['ignore', 'pipe', 'inherit'] });
 const source = process.env.BUDDIES_SOURCE_DATABASE_NAME;
 if (!source) {
   throw new Error('BUDDIES_SOURCE_DATABASE_NAME is required; refusing to use an implicit legacy database');
@@ -27,15 +27,6 @@ if (mode !== 'verify' && process.env.BUDDIES_TARGET_WRITES_DISABLED !== 'true') 
 }
 if (mode === 'finalize' && process.env.BUDDIES_SOURCE_QUIESCED !== 'true') {
   throw new Error('Final sync requires BUDDIES_SOURCE_QUIESCED=true after the old collector cron is stopped');
-}
-
-function wrangler(args) {
-  return execFileSync(process.execPath, [wranglerScript, ...args], {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
 }
 
 function exportData(database, output) {
@@ -68,14 +59,6 @@ function exportCounts(path) {
     table,
     statements.filter((statement) => statement.startsWith(`${table}|`)).length,
   ]));
-}
-
-function parseJsonOutput(output) {
-  const trimmed = String(output || '').trim();
-  const starts = [trimmed.indexOf('['), trimmed.indexOf('{')].filter((index) => index >= 0);
-  const start = starts.length ? Math.min(...starts) : -1;
-  if (start < 0) throw new Error(`Wrangler did not return JSON: ${trimmed.slice(0, 300)}`);
-  return JSON.parse(trimmed.slice(start));
 }
 
 function applyOwnershipPolicy() {

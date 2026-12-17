@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import readModelWorker, {
-  processReadModelMessage,
+import {
+  queueNeedsPreservation,
   readModelNeedsHydration,
-} from '../src/read-model-entry.js';
-import { queueNeedsPreservation } from '../src/read-model-metadata-plan.js';
+} from '../src/read-model-metadata-plan.js';
 
 const readModelNeedsPreservation = (model) => queueNeedsPreservation(model?.queue?.value);
 
@@ -63,134 +61,4 @@ test('read-model metadata scans distinguish hydration from preservation', () => 
   assert.equal(readModelNeedsPreservation({ queue: { value: { tracks: [] } } }), false);
   assert.equal(readModelNeedsHydration(null), false);
   assert.equal(readModelNeedsPreservation(null), false);
-});
-
-test('read-model hydration handoff reuses Queue options and preserves its payload', async () => {
-  const readModel = readModelWithTracks([{ ...completeTrack(0), thumbnail_url: null }]);
-  const sends = [];
-  const env = {
-    TRACK_METADATA_QUEUE: {
-      async send(payload, options) {
-        sends.push({ payload, options });
-      },
-    },
-  };
-  const body = {
-    message_type: 'stationhead-read-model',
-    message_version: 1,
-    job_id: 'read-model-job',
-    observed_at: '123',
-    read_model: readModel,
-  };
-  const originalLog = console.log;
-  console.log = () => {};
-  try {
-    assert.deepEqual(await processReadModelMessage(env, body), { deferred: true });
-    assert.deepEqual(await processReadModelMessage(env, body), { deferred: true });
-  } finally {
-    console.log = originalLog;
-  }
-
-  assert.equal(sends.length, 2);
-  assert.strictEqual(sends[0].options, sends[1].options);
-  assert.deepEqual(sends[0].options, { contentType: 'json' });
-  assert.strictEqual(sends[0].payload.read_model, readModel);
-  assert.deepEqual(sends[0].payload, {
-    message_type: 'stationhead-track-metadata',
-    message_version: 1,
-    task: 'read-model-hydration',
-    job_id: 'read-model-job',
-    observed_at: 123,
-    read_model: readModel,
-  });
-});
-
-test('album-only gaps skip hydration and start at preservation', async () => {
-  const readModel = readModelWithTracks([{ ...completeTrack(0), album_name: null }]);
-  const sends = [];
-  const originalLog = console.log;
-  console.log = () => {};
-  try {
-    assert.deepEqual(await processReadModelMessage({
-      TRACK_METADATA_QUEUE: {
-        async send(payload, options) { sends.push({ payload, options }); },
-      },
-    }, {
-      message_type: 'stationhead-read-model',
-      message_version: 1,
-      job_id: 'read-model-job',
-      observed_at: 123,
-      read_model: readModel,
-    }), { deferred: true });
-  } finally {
-    console.log = originalLog;
-  }
-
-  assert.equal(sends.length, 1);
-  assert.equal(sends[0].payload.task, 'read-model-preserve');
-  assert.strictEqual(sends[0].payload.read_model, readModel);
-  assert.deepEqual(sends[0].options, { contentType: 'json' });
-});
-
-test('complete read models use the checkpointed writer directly', async () => {
-  const readModel = readModelWithTracks([completeTrack(0)]);
-  let written = null;
-  const originalLog = console.log;
-  console.log = () => {};
-  try {
-    assert.deepEqual(await processReadModelMessage({
-      TRACK_METADATA_QUEUE: {
-        async send() { assert.fail('complete read-model writes must not enqueue metadata work'); },
-      },
-    }, {
-      message_type: 'stationhead-read-model',
-      message_version: 1,
-      job_id: 'read-model-job',
-      observed_at: 123,
-      read_model: readModel,
-    }, {
-      async writePreparedReadModel(_env, value) { written = value; },
-    }), { deferred: false });
-  } finally {
-    console.log = originalLog;
-  }
-  assert.strictEqual(written, readModel);
-});
-
-test('compatibility read-model worker remains one-message but is not deployed as a runtime Queue', async () => {
-  const config = JSON.parse(readFileSync(new URL('../wrangler.runtime.jsonc', import.meta.url), 'utf8'));
-  const consumer = config.queues.consumers.find(({ queue }) => queue === 'stationhead-read-model');
-  assert.equal(consumer, undefined);
-  assert.deepEqual(Object.keys(readModelWorker), ['queue']);
-
-  let acknowledged = 0;
-  const readModel = readModelWithTracks([{ ...completeTrack(0), thumbnail_url: null }]);
-  const messages = [{
-    body: {
-      message_type: 'stationhead-read-model',
-      message_version: 1,
-      job_id: 'read-model-job',
-      observed_at: 123,
-      read_model: readModel,
-    },
-    ack() { acknowledged += 1; },
-    retry() { assert.fail('valid read-model handoff must not retry'); },
-  }, {
-    get body() { assert.fail('single-message dispatch must not read a second body'); },
-  }];
-  Object.defineProperty(messages, Symbol.iterator, {
-    configurable: true,
-    get() { assert.fail('read-model batch iterator was accessed'); },
-  });
-
-  const originalLog = console.log;
-  console.log = () => {};
-  try {
-    await readModelWorker.queue({ messages }, {
-      TRACK_METADATA_QUEUE: { send: async () => {} },
-    });
-  } finally {
-    console.log = originalLog;
-  }
-  assert.equal(acknowledged, 1);
 });

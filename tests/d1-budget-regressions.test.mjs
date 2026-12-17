@@ -34,14 +34,6 @@ test('minute derive samples full inbox statistics hourly by default', () => {
   assert.match(text, /summary\.stats_skipped = true/);
 });
 
-test('facts provisioning updates only unrepaired revision rows', () => {
-  const text = source('../worker/scripts/provision-facts-db.mjs');
-  assert.match(text, /WHERE coverage_complete IS NOT CASE/);
-  assert.match(text, /WHERE source_visible_count IS NULL/);
-  assert.match(text, /019_d1_budget_indexes\.sql/);
-  assert.doesNotMatch(text, /SET source_visible_count=COALESCE\(source_visible_count,materialized_item_count,item_count\)/);
-});
-
 test('live verification uses primary-key probes and keeps revision analytics opt-in', () => {
   const text = source('../worker/scripts/verify-facts-live.mjs');
   assert.match(text, /SELECT id FROM sh_minute_facts ORDER BY id DESC LIMIT 1/);

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+
+import { sqliteD1 } from './helpers/sqlite-d1.js';
 
 import {
   chooseMaterializedTrackCount,
@@ -7,6 +10,7 @@ import {
   materializeQueueWindow,
   prepareMaterializedQueue,
   QUEUE_MATERIALIZATION_DEFAULTS,
+  recordQueueMaterialization,
 } from '../src/queue-materialization.js';
 import { queueStructuralHash } from '../src/minute-facts-queue-cache.js';
 
@@ -145,4 +149,49 @@ test('expansion requests ten more tracks only at the five-track low-water mark',
   assert.equal(expansionRequest(materialized, 15), null);
   assert.equal(expansionRequest(materialized, 16), 32);
   assert.equal(expansionRequest({ ...materialized, materialized_track_count: 80 }, 74), null);
+});
+
+test('recordQueueMaterialization skips no-change writes until change or 20-minute checkpoint', async () => {
+  const database = new DatabaseSync(':memory:');
+  const db = sqliteD1(database);
+  const queue = {
+    station_id: 20, queue_id: 30, start_time: 40,
+    total_track_count: 80, materialized_track_count: 22,
+    source_structural_hash: 'hash-a', source_likes_hash: 'likes-a',
+    tracks: [],
+  };
+  const t0 = 1_700_000_000_000;
+  assert.equal(await recordQueueMaterialization(db, queue, null, t0), true);
+  // Identical finalize one minute later: no row written, observed_at frozen.
+  assert.equal(await recordQueueMaterialization(db, queue, null, t0 + 60_000), false);
+  let row = database.prepare('SELECT * FROM sh_queue_materialization_state').get();
+  assert.equal(row.observed_at, t0);
+  // Likes-hash change writes immediately.
+  assert.equal(await recordQueueMaterialization(
+    db, { ...queue, source_likes_hash: 'likes-b' }, null, t0 + 120_000,
+  ), true);
+  // Materialized-count growth writes; a smaller window does not shrink it.
+  assert.equal(await recordQueueMaterialization(
+    db, { ...queue, source_likes_hash: 'likes-b', materialized_track_count: 32 }, null, t0 + 180_000,
+  ), true);
+  assert.equal(await recordQueueMaterialization(
+    db, { ...queue, source_likes_hash: 'likes-b' }, null, t0 + 240_000,
+  ), false);
+  row = database.prepare('SELECT * FROM sh_queue_materialization_state').get();
+  assert.equal(row.materialized_count, 32);
+  assert.equal(row.requested_count, 32);
+  // 20-minute checkpoint advances observed_at even without changes.
+  assert.equal(await recordQueueMaterialization(
+    db, { ...queue, source_likes_hash: 'likes-b' }, null, t0 + 180_000 + 20 * 60_000,
+  ), true);
+  row = database.prepare('SELECT * FROM sh_queue_materialization_state').get();
+  assert.equal(row.observed_at, t0 + 180_000 + 20 * 60_000);
+  // A new generation always writes and resets the window.
+  assert.equal(await recordQueueMaterialization(
+    db, { ...queue, queue_id: 31, source_structural_hash: 'hash-b' }, null, t0 + 1_500_000,
+  ), true);
+  row = database.prepare('SELECT * FROM sh_queue_materialization_state').get();
+  assert.equal(row.queue_id, 31);
+  assert.equal(row.materialized_count, 22);
+  database.close();
 });

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,20 +8,16 @@ import {
 } from '../src/pages-track-history-day-index.js';
 import { trackHistoryDayObjectKey } from '../src/pages-track-history-r2-shards.js';
 import { createWranglerRemoteD1 } from './remote-d1-adapter.mjs';
+import { runWranglerSync } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
+const wrangler = (args, options = {}) => runWranglerSync(args, {
+  cwd: workerRoot,
+  stdio: options.capture === false ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+});
 const wranglerScript = resolve(workerRoot, 'node_modules/wrangler/bin/wrangler.js');
 const factsDatabase = process.env.FACTS_DATABASE_NAME || 'stationhead-minute';
 const responseBucket = process.env.PAGES_RESPONSE_BUCKET || 'sh-pages-responses';
-
-function wrangler(args, options = {}) {
-  return execFileSync(process.execPath, [wranglerScript, ...args], {
-    cwd: workerRoot,
-    env: process.env,
-    encoding: 'utf8',
-    stdio: options.capture === false ? 'inherit' : ['ignore', 'pipe', 'pipe'],
-  });
-}
 
 function remoteMinuteDatabase() {
   return createWranglerRemoteD1({

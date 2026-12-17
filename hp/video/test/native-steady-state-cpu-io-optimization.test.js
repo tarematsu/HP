@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const appSource = readFileSync(
@@ -25,10 +25,6 @@ const airHistory = readFileSync(
 );
 const sensorSerial = readFileSync(
   new URL('../../native/src/sensors_serial.cpp', import.meta.url),
-  'utf8',
-);
-const artworkCache = readFileSync(
-  new URL('../../native/src/artwork_cache.h', import.meta.url),
   'utf8',
 );
 
@@ -83,9 +79,9 @@ test('UD-CO2S stream is stopped on every serial exit path', () => {
 });
 
 test('unused artwork pipeline performs no steady-state memory, disk, or network work', () => {
-  assert.doesNotMatch(
-    artworkCache,
-    /MemoryIndex|WinHttpDownload|NetworkRequestCoordinator|spotify-artwork-cache/,
+  assert.equal(
+    existsSync(new URL('../../native/src/artwork_cache.h', import.meta.url)),
+    false,
   );
 });
 
@@ -126,7 +122,6 @@ test('Stationhead retry map only allocates entries for armed recovery windows', 
   assert.match(allocator, /ArmBoundaryRetryState\(/);
 });
 
-
 test('nonurgent App timer wakes are coalesced without delaying urgent recovery', () => {
   const begin = appSource.indexOf('void App::ScheduleNextTick(uint32_t milliseconds) {');
   const end = appSource.indexOf('void App::InvalidateAll()', begin);
@@ -148,7 +143,6 @@ test('nonurgent App timer wakes are coalesced without delaying urgent recovery',
   assert.equal(usesCoalescing(2000), true);
   assert.equal(usesCoalescing(60_000), true);
 });
-
 
 test('nonurgent YouTube and media phase timers use OS wake coalescing with exact recovery fallback', () => {
   const begin = nativeMediaHost.indexOf('  UINT_PTR ArmTimer(UINT_PTR timerId, UINT intervalMs) noexcept {');

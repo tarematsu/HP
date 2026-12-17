@@ -5,6 +5,7 @@ import { basename, resolve } from 'node:path';
 import { createWranglerRemoteD1 } from './remote-d1-adapter.mjs';
 import { syncTrackHistoryR2Days } from './sync-track-history-r2-days-actions.mjs';
 import { runWranglerCommandWithRetry } from './wrangler-command-retry.mjs';
+import { parseWranglerJsonOutput as parseJsonOutput } from './wrangler-command.mjs';
 
 const workerRoot = resolve(import.meta.dirname, '..');
 const repositoryRoot = resolve(workerRoot, '..');
@@ -68,13 +69,6 @@ function wrangler(args, stdio = 'inherit') {
   });
   if (echoOutput && output) process.stdout.write(String(output));
   return output;
-}
-
-function parseJsonOutput(output) {
-  const text = String(output || '').trim();
-  const starts = [text.indexOf('['), text.indexOf('{')].filter((index) => index >= 0);
-  if (!starts.length) throw new Error(`Wrangler did not return JSON: ${text.slice(0, 300)}`);
-  return JSON.parse(text.slice(Math.min(...starts)));
 }
 
 function resultRows(payload) {

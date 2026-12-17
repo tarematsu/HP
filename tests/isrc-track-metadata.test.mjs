@@ -5,14 +5,7 @@ import test from 'node:test';
 import { fetchTrackMetadata } from '../worker/src/track-metadata.js';
 
 const migrationUrl = new URL('../database/migrations/037_isrc_track_metadata.sql', import.meta.url);
-const schemaUrl = new URL('../database/schema.sql', import.meta.url);
 const ingestUrl = new URL('../packages/sh-shared/ingest.mjs', import.meta.url);
-
-test('track metadata schema stores normalized ISRC values', async () => {
-  const schema = await readFile(schemaUrl, 'utf8');
-  assert.match(schema, /CREATE TABLE IF NOT EXISTS sh_track_metadata[\s\S]*?isrc TEXT/);
-  assert.match(schema, /idx_sh_track_metadata_isrc_fetched/);
-});
 
 test('migration backfills ISRC and keeps future metadata writes covered', async () => {
   const migration = await readFile(migrationUrl, 'utf8');
