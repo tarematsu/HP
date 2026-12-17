@@ -58,7 +58,6 @@ function finalizeStatement(db, message, previousDate, payloadRows = null) {
       collected_at=excluded.collected_at,is_carried_forward=excluded.is_carried_forward
     WHERE sh_spotify_playcount_daily.playcount IS NOT excluded.playcount
       OR sh_spotify_playcount_daily.delta IS NOT excluded.delta
-      OR sh_spotify_playcount_daily.collected_at IS NOT excluded.collected_at
       OR sh_spotify_playcount_daily.is_carried_forward IS NOT excluded.is_carried_forward`)
     .bind(previousDate,
       ...(payloadRows == null

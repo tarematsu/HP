@@ -260,7 +260,16 @@ async function saveQueue(db, observedAt, data) {
         queue_track_id=excluded.queue_track_id,stationhead_track_id=excluded.stationhead_track_id,
         spotify_id=excluded.spotify_id,deezer_id=excluded.deezer_id,isrc=excluded.isrc,
         duration_ms=excluded.duration_ms,preview_url=excluded.preview_url,
-        bite_count=excluded.bite_count,raw_json=NULL`)
+        bite_count=excluded.bite_count,raw_json=NULL
+      WHERE sh_host_queue_items.queue_id IS NOT excluded.queue_id
+        OR sh_host_queue_items.queue_track_id IS NOT excluded.queue_track_id
+        OR sh_host_queue_items.stationhead_track_id IS NOT excluded.stationhead_track_id
+        OR sh_host_queue_items.spotify_id IS NOT excluded.spotify_id
+        OR sh_host_queue_items.deezer_id IS NOT excluded.deezer_id
+        OR sh_host_queue_items.isrc IS NOT excluded.isrc
+        OR sh_host_queue_items.duration_ms IS NOT excluded.duration_ms
+        OR sh_host_queue_items.preview_url IS NOT excluded.preview_url
+        OR sh_host_queue_items.bite_count IS NOT excluded.bite_count`)
       .bind(
         sessionId,
         observedAt,

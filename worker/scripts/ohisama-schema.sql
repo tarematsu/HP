@@ -99,8 +99,9 @@ CREATE TABLE IF NOT EXISTS sh_track_plays (
 
 CREATE INDEX IF NOT EXISTS idx_sh_track_plays_period
   ON sh_track_plays(period_key DESC, played_at DESC);
-CREATE INDEX IF NOT EXISTS idx_sh_track_plays_track_key
-  ON sh_track_plays(track_key, played_at DESC);
+-- Readers seek period_key only; drop the write-amplifying track index.
+DROP INDEX IF EXISTS idx_sh_track_plays_track_key;
+DROP INDEX IF EXISTS idx_sh_track_plays_track;
 
 CREATE TABLE IF NOT EXISTS sh_track_daily_summary (
   period_key TEXT PRIMARY KEY,

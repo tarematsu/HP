@@ -176,7 +176,7 @@ export async function processSpotifyCatalogBatch(batch, env, dependencies = {}) 
         artist_key: entry.body.artist?.artist_key,
         error: truncateError(error, 500),
       });
-      if (typeof entry.retry === 'function') entry.retry();
+      if (typeof entry.retry === 'function') entry.retry({ delaySeconds: 300 });
       else throw error;
     }
   }

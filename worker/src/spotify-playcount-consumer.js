@@ -327,6 +327,14 @@ async function finalizeAttempt(env, message) {
     return { error: true };
   }
 
+  const cleanupCandidates = async () => {
+    if (!r2Mode) return;
+    await cleanupSpotifyR2RunCandidates(env, message).catch(error => {
+      logEvent('spotify_candidate_r2_cleanup_failed', {
+        snapshot_date: message.snapshot_date, error: truncateError(error, 200),
+      });
+    });
+  };
   const previousDate = previousDateKey(message.snapshot_date);
   const targetKeys = SPOTIFY_TARGET_ARTISTS.map((artist) => artist.artist_key);
   const previous = resultsOf(await spotifyPreviousTargetPlaycountsStatement(
@@ -342,6 +350,7 @@ async function finalizeAttempt(env, message) {
         SET status='incomplete',updated_at=?,completed_at=?,last_error=?
         WHERE snapshot_date=? AND run_token=?`)
         .bind(now, now, detail, message.snapshot_date, message.run_token).run();
+      await cleanupCandidates();
       return { incomplete: true, missing: missing.length };
     }
     const regressions = countPlaycountRegressions(previous, candidates);
@@ -359,6 +368,7 @@ async function finalizeAttempt(env, message) {
             last_error='Spotify playcounts have not changed from the previous day'
         WHERE snapshot_date=? AND run_token=?`)
         .bind(now, now, message.snapshot_date, message.run_token).run();
+      await cleanupCandidates();
       return { stale: true };
     }
   }
@@ -386,13 +396,7 @@ async function finalizeAttempt(env, message) {
   ]);
   // The canonical D1 commit is complete; R2 cleanup is best effort. If
   // deletion fails, the run-token prefix isolates leftovers from future days.
-  if (r2Mode) {
-    await cleanupSpotifyR2RunCandidates(env, message).catch(error => {
-      logEvent('spotify_candidate_r2_cleanup_failed', {
-        snapshot_date: message.snapshot_date, error: truncateError(error, 200),
-      });
-    });
-  }
+  await cleanupCandidates();
   logEvent('spotify_playcount_complete', { snapshot_date: message.snapshot_date, tracks: candidates.length });
   return { complete: true, tracks: candidates.length };
 }
@@ -542,7 +546,7 @@ export async function processSpotifyPlaycountBatch(batch, env, dependencies = {}
         stage: 'album', snapshot_date: message.snapshot_date,
         album_id: message.album_id, error: truncateError(error, 500),
       });
-      if (typeof entry.retry === 'function') entry.retry();
+      if (typeof entry.retry === 'function') entry.retry({ delaySeconds: 300 });
       else throw error;
     }
   }

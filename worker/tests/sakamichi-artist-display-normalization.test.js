@@ -146,9 +146,8 @@ test('migration backfills stored source data without creating display-time fallb
   assert.doesNotMatch(migration, /CREATE\s+VIEW|CREATE\s+TRIGGER/i);
 });
 
-test('MINUTE_DB registers data-source normalization as the schema tip', () => {
+test('MINUTE_DB registers data-source normalization before the schema tip', () => {
   const path = 'database/facts-migrations/073_normalize_sakamichi_artist_display.sql';
-  assert.equal(factsDescriptor.schema, path);
-  assert.equal(factsDescriptor.migrations.at(-1), path);
   assert.equal(factsDescriptor.migrations.filter((value) => value === path).length, 1);
+  assert.ok(factsDescriptor.migrations.indexOf(path) < factsDescriptor.migrations.length - 1);
 });

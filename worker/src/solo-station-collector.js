@@ -501,7 +501,9 @@ export function createSoloRawMaterializer({
       ...(claimBiteCountChanges ? { claim_bite_count_changes: true } : {}),
       ...queue,
     }, observedAt);
-    const metadata = trackMetadataTable
+    // Track metadata has no reader; only persist it when the queue claim
+    // was accepted (queue changed), not on every minute re-observation.
+    const metadata = trackMetadataTable && result?.accepted !== false
       ? await saveTrackMetadataMinute(env, sessionId, queue, observedAt)
       : 0;
     return {

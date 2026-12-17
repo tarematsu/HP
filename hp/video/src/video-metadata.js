@@ -207,6 +207,18 @@ export async function persistPendingVideoMetadata(db, items, updatedAt = new Dat
        source_account = COALESCE(excluded.source_account, video_metadata_pending.source_account),
        analyzed_at = COALESCE(excluded.analyzed_at, video_metadata_pending.analyzed_at),
        updated_at = excluded.updated_at
+     WHERE video_metadata_pending.width IS NOT COALESCE(excluded.width, video_metadata_pending.width)
+        OR video_metadata_pending.height IS NOT COALESCE(excluded.height, video_metadata_pending.height)
+        OR video_metadata_pending.duration_ms IS NOT COALESCE(excluded.duration_ms, video_metadata_pending.duration_ms)
+        OR video_metadata_pending.size_bytes IS NOT COALESCE(excluded.size_bytes, video_metadata_pending.size_bytes)
+        OR video_metadata_pending.bitrate_bps IS NOT COALESCE(excluded.bitrate_bps, video_metadata_pending.bitrate_bps)
+        OR video_metadata_pending.content_sha256 IS NOT COALESCE(excluded.content_sha256, video_metadata_pending.content_sha256)
+        OR video_metadata_pending.variant_group_key IS NOT COALESCE(excluded.variant_group_key, video_metadata_pending.variant_group_key)
+        OR video_metadata_pending.classification IS NOT COALESCE(excluded.classification, video_metadata_pending.classification)
+        OR (excluded.analysis_state = 'complete' AND video_metadata_pending.analysis_state IS NOT 'complete')
+        OR video_metadata_pending.analysis_version IS NOT COALESCE(excluded.analysis_version, video_metadata_pending.analysis_version)
+        OR video_metadata_pending.source_account IS NOT COALESCE(excluded.source_account, video_metadata_pending.source_account)
+        OR video_metadata_pending.analyzed_at IS NOT COALESCE(excluded.analyzed_at, video_metadata_pending.analyzed_at)
      RETURNING media_url`
   ).bind(JSON.stringify(items), updatedAt, updatedAt).all();
   return (result?.results || []).length;

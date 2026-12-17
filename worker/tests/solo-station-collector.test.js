@@ -406,11 +406,12 @@ for (const config of MATERIALIZERS) {
     ]);
 
     // duplicate queue claim: Nogizaka reports queue_saved=false
-    // (accepted!==false), Sakurazaka still reports true and writes metadata.
+    // (accepted!==false), Sakurazaka still reports true; track metadata
+    // is gated on the accepted claim, so duplicates write nothing.
     const dupDb = materializerDb({ main: mainRow(true), session: null, rejectQueueClaim: true });
     const dup = await captureLog(() => config.materialize({ OTHER_DB: dupDb }, NOW));
     assert.equal(dup.result.queue_saved, config.pruned != null ? false : true);
-    assert.equal(dup.result.track_metadata_written, config.pruned == null ? 1 : 0);
+    assert.equal(dup.result.track_metadata_written, 0);
     assert.ok(!summarize(dupDb.calls).some(([, sql]) => typeof sql === 'string'
       && sql.includes('sh_host_queue_snapshots')));
   });

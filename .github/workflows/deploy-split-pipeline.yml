@@ -210,16 +210,13 @@ jobs:
             stationhead-raw-collection stationhead-raw-collection-dlq \
             stationhead-buddies-persist stationhead-buddies-persist-dlq \
             stationhead-ingest-finalize stationhead-ingest-finalize-dlq \
-            stationhead-comments stationhead-comments-dlq \
             stationhead-read-model stationhead-read-model-dlq \
             stationhead-track-metadata stationhead-track-metadata-dlq \
             stationhead-buddies-facts stationhead-buddies-facts-dlq \
             stationhead-minute-derive stationhead-minute-derive-dlq \
             stationhead-minute-live-derive stationhead-minute-live-derive-dlq \
             stationhead-minute-enrichment stationhead-minute-enrichment-dlq \
-            stationhead-host-monitor stationhead-host-monitor-dlq \
             stationhead-sakurazaka46jp stationhead-sakurazaka46jp-dlq \
-            stationhead-pages-read-model-publication stationhead-pages-read-model-publication-dlq \
             stationhead-leaderboard-refresh stationhead-leaderboard-refresh-dlq \
             pages-history-refresh pages-history-refresh-dlq
           do
