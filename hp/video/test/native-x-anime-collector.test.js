@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import test from 'node:test';
+
+const rawSource = readFileSync(
+  new URL('../../native/src/renderer_panels/media_x_anime_collector.inc', import.meta.url), 'utf8');
+const source = [...rawSource.matchAll(/LR"JS\(([\s\S]*?)\)JS"/g)]
+  .map(([, chunk]) => chunk).join('');
+
+const videoUrl = index => `https://video.twimg.com/ext_tw_video/${index}/pu/vid/avc1/1280x720/a.mp4`;
+
+function makeVideo(url, article = null) {
+  return {
+    currentSrc: url,
+    src: '',
+    querySelectorAll: () => [],
+    closest: () => article
+  };
+}
+
+function makeArticle(videos, repost = false) {
+  const article = {
+    querySelector: selector => (selector === '[data-testid="socialContext"]' && repost
+      ? { textContent: 'Someone reposted' } : null),
+    querySelectorAll: selector => (selector === 'video' ? videos : [])
+  };
+  for (const video of videos) video.closest = () => article;
+  return article;
+}
+
+async function runCollector({ articles = [], videos = [], saved = {}, scrollHeight = 1000 } = {}) {
+  let now = 0;
+  const timers = [];
+  const messages = [];
+  const events = [];
+  const storage = new Map([['homepanel:x-anime-media:v1', JSON.stringify(saved)]]);
+  const windowObject = {
+    scrollY: 0,
+    scrollTo: () => { windowObject.scrollY = 0; },
+    scrollBy: ({ top }) => { windowObject.scrollY += top; },
+    chrome: {
+      webview: {
+        postMessage: message => {
+          messages.push(message);
+          events.push(`message:${message.type}`);
+        }
+      }
+    }
+  };
+  const context = vm.createContext({
+    window: windowObject,
+    document: {
+      documentElement: { scrollHeight },
+      querySelectorAll: selector => {
+        if (selector === 'article[data-testid="tweet"]') return articles;
+        if (selector === 'video') return videos;
+        return [];
+      }
+    },
+    location: {
+      hostname: 'x.com',
+      pathname: '/KaiyoYagi/media',
+      search: '?homepanel=startup',
+      href: 'https://x.com/KaiyoYagi/media?homepanel=startup'
+    },
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => {
+        storage.set(key, value);
+        events.push('storage');
+      }
+    },
+    innerHeight: 1000,
+    setTimeout: (callback, ms) => { timers.push({ at: now + ms, callback }); },
+    Date: { now: () => now },
+    URL
+  });
+  vm.runInContext(source, context);
+  for (let step = 0; step < 10000 && timers.length; step++) {
+    timers.sort((a, b) => a.at - b.at);
+    const timer = timers.shift();
+    now = Math.max(now, timer.at);
+    timer.callback();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  return {
+    messages,
+    events,
+    saved: JSON.parse(storage.get('homepanel:x-anime-media:v1') || '{}'),
+    runtime: windowObject.__homePanelXAnimeCollector,
+    elapsed: now
+  };
+}
+
+test('collector scans grid videos without articles, skips reposts, and reports status', async () => {
+  const gridVideos = Array.from({ length: 90 }, (_, index) => makeVideo(videoUrl(index)));
+  const repostVideo = makeVideo(videoUrl(999));
+  const repostArticle = makeArticle([repostVideo], true);
+  const result = await runCollector({
+    articles: [repostArticle],
+    videos: [...gridVideos, repostVideo, gridVideos[0]]
+  });
+
+  const media = result.messages.filter(message => message.type === 'homepanel-x-anime-media');
+  assert.equal(media.reduce((sum, message) => sum + message.urls.length, 0), 90);
+  assert.ok(!media.some(message => message.urls.includes(videoUrl(999))));
+  // Seen state persists right after the first 80-URL batch, before the
+  // final status message, so a crash mid-scroll keeps progress.
+  const firstMedia = result.events.indexOf('message:homepanel-x-anime-media');
+  assert.equal(result.events[firstMedia + 1], 'storage');
+  assert.ok(result.events.lastIndexOf('storage')
+    < result.events.indexOf('message:homepanel-x-anime-status'));
+
+  const status = result.messages.at(-1);
+  assert.equal(status.type, 'homepanel-x-anime-status');
+  assert.equal(status.result, 'complete');
+  assert.equal(status.discovered, 90);
+  assert.equal(status.sentCount, 90);
+  assert.ok(status.scannedPosts > 0);
+  assert.equal(result.saved.backfillComplete, true);
+  assert.equal(result.saved.lastDiscovered, 90);
+  assert.equal(result.saved.urls.length, 90);
+  assert.equal(result.runtime.result, 'complete');
+});
+
+test('collector stops with no-content instead of completing an empty page', async () => {
+  const result = await runCollector({ scrollHeight: 1000000 });
+  const status = result.messages.at(-1);
+  assert.equal(status.type, 'homepanel-x-anime-status');
+  assert.equal(status.result, 'no-content');
+  assert.equal(status.discovered, 0);
+  assert.equal(status.sentCount, 0);
+  assert.notEqual(result.saved.backfillComplete, true);
+  assert.ok(result.elapsed >= 60000 && result.elapsed < 70000);
+});
+
+test('collector exits early with complete-known when screens show only known items', async () => {
+  const known = Array.from({ length: 5 }, (_, index) => videoUrl(index));
+  const result = await runCollector({
+    videos: known.map(url => makeVideo(url)),
+    saved: { urls: known, backfillComplete: true, lastDiscovered: 5 },
+    scrollHeight: 1000000
+  });
+  const status = result.messages.at(-1);
+  assert.equal(status.result, 'complete-known');
+  assert.equal(status.discovered, 5);
+  assert.equal(status.sentCount, 0);
+  assert.equal(result.saved.backfillComplete, true);
+  assert.equal(result.saved.lastDiscovered, 5);
+  // 20 empty screens at ~850ms each, well before the 540s deadline.
+  assert.ok(result.elapsed < 60000);
+});
+
+test('collector keeps a deadline margin inside the native phase', () => {
+  assert.match(source, /540000/);
+  assert.doesNotMatch(source, /592000/);
+  assert.match(source, /querySelectorAll\('video'\)/);
+  assert.match(source, /homepanel-x-anime-status/);
+});

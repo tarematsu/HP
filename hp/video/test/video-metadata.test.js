@@ -6,7 +6,9 @@ import {
   persistPendingVideoMetadata,
   applyPendingVideoMetadata,
   enqueueVideoMetadataProbeTasks,
-  handleVideoMetadataTasks
+  handleVideoMetadataTasks,
+  parseMp4Metadata,
+  processVideoMetadataProbeQueue
 } from '../src/video-metadata.js';
 
 test('accepts native metadata with anime/other classification only after completed analysis', () => {
@@ -203,4 +205,163 @@ test('probe enqueue skips the candidate scan when the queue is already full', as
   assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:00:00.000Z'), 0);
   assert.equal(sqls.length, 1);
   assert.match(sqls[0], /COUNT\(\*\)/);
+});
+
+function mp4Box(type, payload) {
+  const bytes = new Uint8Array(8 + payload.length);
+  new DataView(bytes.buffer).setUint32(0, bytes.length);
+  bytes.set([...type].map(char => char.charCodeAt(0)), 4);
+  bytes.set(payload, 8);
+  return bytes;
+}
+
+function concatBytes(parts) {
+  const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes;
+}
+
+function syntheticMp4({ width = 1280, height = 720, timescale = 600, duration = 7200 } = {}) {
+  const mvhdPayload = new Uint8Array(100);
+  const mvhdView = new DataView(mvhdPayload.buffer);
+  mvhdView.setUint32(12, timescale);
+  mvhdView.setUint32(16, duration);
+  const trak = (handler, trackWidth, trackHeight) => {
+    const tkhdPayload = new Uint8Array(84);
+    const tkhdView = new DataView(tkhdPayload.buffer);
+    tkhdView.setUint32(76, trackWidth * 65536);
+    tkhdView.setUint32(80, trackHeight * 65536);
+    const hdlrPayload = new Uint8Array(24);
+    hdlrPayload.set([...handler].map(char => char.charCodeAt(0)), 8);
+    return mp4Box('trak', concatBytes([
+      mp4Box('tkhd', tkhdPayload),
+      mp4Box('mdia', mp4Box('hdlr', hdlrPayload))
+    ]));
+  };
+  return concatBytes([
+    mp4Box('ftyp', new Uint8Array([0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0])),
+    mp4Box('moov', concatBytes([
+      mp4Box('mvhd', mvhdPayload),
+      trak('soun', 1920, 1080),
+      trak('vide', width, height)
+    ]))
+  ]);
+}
+
+function probeDb(rows) {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      const statement = {
+        bind(...bindings) {
+          calls.push({ sql, bindings });
+          return {
+            async all() {
+              if (sql.includes('FROM video_metadata_probe_queue')) return { results: rows };
+              return { results: [{ video_id: rows[0]?.id ?? 1 }] };
+            },
+            async run() { return { meta: { changes: 1 } }; }
+          };
+        },
+        async all() { return { results: [] }; }
+      };
+      return statement;
+    }
+  };
+  return { db, calls };
+}
+
+const probeRow = (attemptCount = 0) => ({
+  id: 42,
+  url: 'https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/1280x720/a.mp4',
+  attemptCount
+});
+
+test('parseMp4Metadata reads mvhd duration and the video trak dimensions', () => {
+  assert.deepEqual(parseMp4Metadata(syntheticMp4()), {
+    width: 1280, height: 720, durationMs: 12000
+  });
+  assert.deepEqual(parseMp4Metadata(new Uint8Array([1, 2, 3])), {
+    width: null, height: null, durationMs: null
+  });
+});
+
+test('probe queue persists parsed metadata and deletes the queue row', async () => {
+  const bytes = syntheticMp4();
+  const { db, calls } = probeDb([probeRow()]);
+  const ranges = [];
+  const fetchImpl = async (url, init) => {
+    ranges.push(init.headers.Range);
+    return new Response(bytes, {
+      status: 206,
+      headers: { 'content-range': `bytes 0-${bytes.length - 1}/900000` }
+    });
+  };
+  const result = await processVideoMetadataProbeQueue({ DB: db }, fetchImpl);
+  assert.deepEqual(result, { processed: 1, updated: 1, failed: 0, deleted: 1 });
+  assert.deepEqual(ranges, ['bytes=0-262143']);
+  const persist = calls.find(call => call.sql.includes('INSERT INTO video_metadata ('));
+  const [item] = JSON.parse(persist.bindings[0]);
+  assert.equal(item.width, 1280);
+  assert.equal(item.height, 720);
+  assert.equal(item.durationMs, 12000);
+  assert.equal(item.sizeBytes, 900000);
+  assert.equal(item.bitrateBps, 600000);
+  assert.equal(item.nativeProbeComplete, true);
+  assert.equal(item.analysisVersion, 'worker-mp4-probe-v1');
+  assert.ok(calls.some(call => call.sql.startsWith('DELETE FROM video_metadata_probe_queue')
+    && call.bindings[0] === 42));
+});
+
+test('probe queue deletes dead URLs and increments attempts on fetch failure', async () => {
+  const dead = probeDb([probeRow()]);
+  const deadResult = await processVideoMetadataProbeQueue(
+    { DB: dead.db }, async () => new Response(null, { status: 404 }));
+  assert.equal(deadResult.deleted, 1);
+  assert.equal(deadResult.updated, 0);
+  assert.ok(dead.calls.some(call => call.sql.startsWith('DELETE FROM video_metadata_probe_queue')));
+
+  const failing = probeDb([probeRow(1)]);
+  const failResult = await processVideoMetadataProbeQueue(
+    { DB: failing.db }, async () => { throw new Error('network down'); });
+  assert.equal(failResult.failed, 1);
+  assert.ok(failing.calls.some(call => call.sql.includes('attempt_count = attempt_count + 1')));
+
+  const poison = probeDb([probeRow(4)]);
+  await processVideoMetadataProbeQueue(
+    { DB: poison.db }, async () => new Response(null, { status: 503 }));
+  assert.ok(poison.calls.some(call => call.sql.startsWith('DELETE FROM video_metadata_probe_queue')));
+});
+
+test('probe queue fetches the tail range when moov is not in the first chunk', async () => {
+  const moov = syntheticMp4({ width: 640, height: 360 });
+  const total = 600000;
+  const { db, calls } = probeDb([probeRow()]);
+  const ranges = [];
+  const fetchImpl = async (url, init) => {
+    ranges.push(init.headers.Range);
+    if (ranges.length === 1) {
+      return new Response(mp4Box('ftyp', new Uint8Array(8)), {
+        status: 206,
+        headers: { 'content-range': `bytes 0-262143/${total}` }
+      });
+    }
+    // Tail ranges start mid-mdat; moov follows unaligned padding.
+    return new Response(concatBytes([new Uint8Array(100), moov]), {
+      status: 206,
+      headers: { 'content-range': `bytes ${total - 262144}-${total - 1}/${total}` }
+    });
+  };
+  const result = await processVideoMetadataProbeQueue({ DB: db }, fetchImpl);
+  assert.equal(result.updated, 1);
+  assert.deepEqual(ranges, ['bytes=0-262143', `bytes=${total - 262144}-${total - 1}`]);
+  const persist = calls.find(call => call.sql.includes('INSERT INTO video_metadata ('));
+  const [item] = JSON.parse(persist.bindings[0]);
+  assert.equal(item.width, 640);
+  assert.equal(item.height, 360);
+  assert.equal(item.sizeBytes, total);
 });

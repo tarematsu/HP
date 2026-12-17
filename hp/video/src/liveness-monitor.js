@@ -1,6 +1,6 @@
 import { restoreRevivedRankingStatement } from './liveness-feed-maintenance.js';
 import { LIVENESS_CRON } from './liveness-schedule.js';
-import { enqueueVideoMetadataProbeTasks } from './video-metadata.js';
+import { enqueueVideoMetadataProbeTasks, processVideoMetadataProbeQueue } from './video-metadata.js';
 
 const BASE_PHASE = 'base';
 const DEATH_PHASE = 'death';
@@ -453,6 +453,13 @@ export async function runLivenessMonitor(env) {
     } catch (queueError) {
       console.warn('video-metadata-probe-queue-failed', {
         error: shortError(queueError)
+      });
+    }
+    try {
+      await processVideoMetadataProbeQueue(env);
+    } catch (probeError) {
+      console.warn('video-metadata-probe-process-failed', {
+        error: shortError(probeError)
       });
     }
   } catch (caught) {

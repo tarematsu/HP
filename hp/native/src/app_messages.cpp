@@ -32,10 +32,32 @@ LRESULT App::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
   switch (message) {
     case WM_APP + 0x6A: {
       std::unique_ptr<std::wstring> payload(reinterpret_cast<std::wstring*>(lParam));
-      if (!payload || !cloud_) return 0;
+      if (!payload) return 0;
       try {
         const auto object = winrt::Windows::Data::Json::JsonValue::Parse(*payload).GetObject();
-        if (object.GetNamedString(L"type", L"") != L"homepanel-x-anime-media" ||
+        const std::wstring type = object.GetNamedString(L"type", L"").c_str();
+        if (type == L"homepanel-x-anime-status") {
+          const auto number = [&object](const wchar_t* name) -> long long {
+            if (!object.HasKey(name) ||
+                object.GetNamedValue(name).ValueType() !=
+                    winrt::Windows::Data::Json::JsonValueType::Number) return 0;
+            return static_cast<long long>(object.GetNamedNumber(name, 0));
+          };
+          const std::wstring result =
+              object.HasKey(L"result") &&
+                      object.GetNamedValue(L"result").ValueType() ==
+                          winrt::Windows::Data::Json::JsonValueType::String
+                  ? std::wstring(object.GetNamedString(L"result", L"unknown").c_str())
+                  : L"unknown";
+          if (logger_) {
+            logger_->Info(L"X anime collector finished result=" + result +
+                L" scanned=" + std::to_wstring(number(L"scannedPosts")) +
+                L" discovered=" + std::to_wstring(number(L"discovered")) +
+                L" sent=" + std::to_wstring(number(L"sentCount")));
+          }
+          return 0;
+        }
+        if (!cloud_ || type != L"homepanel-x-anime-media" ||
             !object.HasKey(L"urls") ||
             object.GetNamedValue(L"urls").ValueType() != winrt::Windows::Data::Json::JsonValueType::Array) return 0;
         const auto values = object.GetNamedArray(L"urls");
@@ -47,7 +69,10 @@ LRESULT App::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
           if (url.rfind(L"https://video.twimg.com/", 0) == 0 && urls.size() < 200)
             urls.push_back(url);
         }
-        if (!urls.empty()) cloud_->ImportXAnimeUrls(urls);
+        if (!urls.empty() && !cloud_->ImportXAnimeUrls(urls) && logger_) {
+          logger_->Warn(L"X anime media import was not queued urls=" +
+                        std::to_wstring(urls.size()));
+        }
       } catch (...) {
         if (logger_) logger_->Warn(L"Rejected malformed X anime media WebView message");
       }

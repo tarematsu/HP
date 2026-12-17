@@ -314,3 +314,316 @@ export async function handleVideoMetadataTasks(request, env) {
     headers: { 'Cache-Control': 'private, no-store' }
   });
 }
+
+const PROBE_RANGE_BYTES = 262144;
+const PROBE_FETCH_TIMEOUT_MS = 8000;
+const PROBE_MAX_ATTEMPTS = 5;
+
+function readUint32(bytes, offset) {
+  return ((bytes[offset] << 24) >>> 0) + (bytes[offset + 1] << 16)
+    + (bytes[offset + 2] << 8) + bytes[offset + 3];
+}
+
+function readUint64(bytes, offset) {
+  const high = readUint32(bytes, offset);
+  const low = readUint32(bytes, offset + 4);
+  const value = high * 4294967296 + low;
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+function boxType(bytes, offset) {
+  return String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+}
+
+// Iterates MP4 boxes in bytes[start, end). Declared sizes may extend past
+// the available bytes (range-truncated chunk); ends are clamped so children
+// near the start of a truncated container box remain parseable.
+function* iterateBoxes(bytes, start, end) {
+  let offset = start;
+  while (offset + 8 <= end) {
+    let size = readUint32(bytes, offset);
+    const type = boxType(bytes, offset + 4);
+    let headerSize = 8;
+    if (size === 1) {
+      if (offset + 16 > end) return;
+      size = readUint64(bytes, offset + 8);
+      headerSize = 16;
+      if (size == null) return;
+    } else if (size === 0) {
+      size = end - offset;
+    }
+    if (size < headerSize) return;
+    yield {
+      type,
+      payloadStart: offset + headerSize,
+      end: Math.min(offset + size, end),
+      declaredEnd: offset + size
+    };
+    if (offset + size <= offset) return;
+    offset += size;
+  }
+}
+
+function parseMvhd(bytes, box) {
+  const start = box.payloadStart;
+  if (start + 4 > box.end) return null;
+  const version = bytes[start];
+  let timescale;
+  let duration;
+  if (version === 1) {
+    if (start + 32 > box.end) return null;
+    timescale = readUint32(bytes, start + 20);
+    duration = readUint64(bytes, start + 24);
+  } else if (version === 0) {
+    if (start + 20 > box.end) return null;
+    timescale = readUint32(bytes, start + 12);
+    duration = readUint32(bytes, start + 16);
+  } else {
+    return null;
+  }
+  if (!timescale || !duration) return null;
+  const durationMs = Math.round((duration * 1000) / timescale);
+  return durationMs > 0 ? durationMs : null;
+}
+
+function parseTkhd(bytes, box) {
+  // Width/height are the last 8 bytes of tkhd, 16.16 fixed point.
+  if (box.end - box.payloadStart < 8) return null;
+  const width = Math.round(readUint32(bytes, box.end - 8) / 65536);
+  const height = Math.round(readUint32(bytes, box.end - 4) / 65536);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+function parseTrak(bytes, box) {
+  let dimensions = null;
+  let handler = null;
+  for (const child of iterateBoxes(bytes, box.payloadStart, box.end)) {
+    if (child.type === 'tkhd') {
+      dimensions = parseTkhd(bytes, child) || dimensions;
+    } else if (child.type === 'mdia') {
+      for (const mediaChild of iterateBoxes(bytes, child.payloadStart, child.end)) {
+        if (mediaChild.type === 'hdlr' && mediaChild.payloadStart + 12 <= mediaChild.end) {
+          handler = boxType(bytes, mediaChild.payloadStart + 8);
+        }
+      }
+    }
+  }
+  return dimensions ? { ...dimensions, handler } : null;
+}
+
+function parseMoov(bytes, box) {
+  let durationMs = null;
+  const tracks = [];
+  for (const child of iterateBoxes(bytes, box.payloadStart, box.end)) {
+    if (child.type === 'mvhd') durationMs = parseMvhd(bytes, child) ?? durationMs;
+    else if (child.type === 'trak') {
+      const track = parseTrak(bytes, child);
+      if (track) tracks.push(track);
+    }
+  }
+  const videoTrack = tracks.find(track => track.handler === 'vide')
+    || tracks.reduce((best, track) => (!best
+      || track.width * track.height > best.width * best.height ? track : best), null);
+  return {
+    width: videoTrack?.width ?? null,
+    height: videoTrack?.height ?? null,
+    durationMs,
+    moovFound: true
+  };
+}
+
+function parseMp4(bytes) {
+  const empty = { width: null, height: null, durationMs: null, moovFound: false };
+  if (!bytes || bytes.length < 8) return empty;
+  for (const box of iterateBoxes(bytes, 0, bytes.length)) {
+    if (box.type === 'moov') return parseMoov(bytes, box);
+  }
+  // A tail range starts mid-file, so top-level iteration cannot align.
+  // Scan for the moov signature and validate by parsing its children.
+  for (let index = 4; index + 4 <= bytes.length; index++) {
+    if (bytes[index] !== 0x6d || bytes[index + 1] !== 0x6f
+        || bytes[index + 2] !== 0x6f || bytes[index + 3] !== 0x76) continue;
+    const start = index - 4;
+    let size = readUint32(bytes, start);
+    let headerSize = 8;
+    if (size === 1) {
+      if (start + 16 > bytes.length) continue;
+      size = readUint64(bytes, start + 8);
+      headerSize = 16;
+      if (size == null) continue;
+    } else if (size === 0) {
+      size = bytes.length - start;
+    }
+    if (size < headerSize + 8) continue;
+    const parsed = parseMoov(bytes, {
+      payloadStart: start + headerSize,
+      end: Math.min(start + size, bytes.length)
+    });
+    if (parsed.width != null || parsed.durationMs != null) return parsed;
+  }
+  return empty;
+}
+
+export function parseMp4Metadata(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes
+    : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null;
+  const { width, height, durationMs } = parseMp4(view);
+  return { width, height, durationMs };
+}
+
+async function readBoundedBody(response, limit) {
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const buffer = await response.arrayBuffer();
+    return new Uint8Array(buffer).subarray(0, limit);
+  }
+  const chunks = [];
+  let total = 0;
+  try {
+    while (total < limit) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value?.length) {
+        chunks.push(value.subarray(0, limit - total));
+        total += Math.min(value.length, limit - total);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+async function fetchProbeRange(fetchImpl, url, range) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(url, {
+      headers: { Range: range },
+      redirect: 'follow',
+      signal: controller.signal
+    });
+    const contentRange = response.headers?.get?.('content-range') || '';
+    const rangeMatch = /^bytes\s+\d+-\d+\/(\d+)$/i.exec(contentRange.trim());
+    let sizeBytes = rangeMatch ? Number(rangeMatch[1]) : null;
+    if (sizeBytes == null && response.status === 200) {
+      const length = Number(response.headers?.get?.('content-length'));
+      if (Number.isSafeInteger(length) && length > 0) sizeBytes = length;
+    }
+    const ok = response.status === 200 || response.status === 206;
+    const bytes = ok ? await readBoundedBody(response, PROBE_RANGE_BYTES) : null;
+    return { status: response.status, sizeBytes, bytes };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function boundedProbeInteger(value, min, max) {
+  return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
+}
+
+export async function processVideoMetadataProbeQueue(env, fetchImpl = fetch) {
+  const db = env?.DB;
+  if (!db) return { processed: 0, updated: 0, failed: 0, deleted: 0 };
+  const result = await db.prepare(
+    `SELECT video_id AS id, media_url AS url, attempt_count AS attemptCount
+       FROM video_metadata_probe_queue
+      ORDER BY queued_at, video_id
+      LIMIT ?`
+  ).bind(NATIVE_PROBE_TASK_LIMIT).all();
+  const rows = result?.results || [];
+  let updated = 0;
+  let failed = 0;
+  let deleted = 0;
+
+  const deleteRow = async row => {
+    await db.prepare('DELETE FROM video_metadata_probe_queue WHERE video_id = ?')
+      .bind(row.id).run();
+    deleted++;
+  };
+  const failRow = async row => {
+    failed++;
+    if (Number(row.attemptCount || 0) + 1 >= PROBE_MAX_ATTEMPTS) {
+      await deleteRow(row);
+    } else {
+      await db.prepare(
+        'UPDATE video_metadata_probe_queue SET attempt_count = attempt_count + 1 WHERE video_id = ?'
+      ).bind(row.id).run();
+    }
+  };
+
+  for (const row of rows) {
+    try {
+      const head = await fetchProbeRange(fetchImpl, row.url, `bytes=0-${PROBE_RANGE_BYTES - 1}`);
+      if (head.status === 404 || head.status === 410) {
+        await deleteRow(row);
+        continue;
+      }
+      if (!head.bytes) {
+        await failRow(row);
+        continue;
+      }
+      let parsed = parseMp4(head.bytes);
+      let sizeBytes = head.sizeBytes;
+      if (!parsed.moovFound && sizeBytes != null && sizeBytes > PROBE_RANGE_BYTES) {
+        const tailStart = sizeBytes - PROBE_RANGE_BYTES;
+        const tail = await fetchProbeRange(
+          fetchImpl, row.url, `bytes=${tailStart}-${sizeBytes - 1}`);
+        if (tail.status === 404 || tail.status === 410) {
+          await deleteRow(row);
+          continue;
+        }
+        if (tail.bytes) {
+          const tailParsed = parseMp4(tail.bytes);
+          parsed = {
+            width: parsed.width ?? tailParsed.width,
+            height: parsed.height ?? tailParsed.height,
+            durationMs: parsed.durationMs ?? tailParsed.durationMs,
+            moovFound: tailParsed.moovFound
+          };
+          sizeBytes = tail.sizeBytes ?? sizeBytes;
+        }
+      }
+      const width = boundedProbeInteger(parsed.width, 1, 16384);
+      const height = boundedProbeInteger(parsed.height, 1, 16384);
+      const durationMs = boundedProbeInteger(parsed.durationMs, 1, 86400000);
+      const boundedSize = boundedProbeInteger(sizeBytes, 1, 1099511627776);
+      if (width == null && height == null && durationMs == null && boundedSize == null) {
+        await failRow(row);
+        continue;
+      }
+      const bitrateBps = boundedSize != null && durationMs != null
+        ? boundedProbeInteger(Math.round((boundedSize * 8 * 1000) / durationMs), 1, 1000000000)
+        : null;
+      const item = normalizeItem({
+        url: row.url,
+        width,
+        height,
+        durationMs,
+        sizeBytes: boundedSize,
+        bitrateBps,
+        analysisState: 'pending',
+        nativeProbeComplete: true,
+        analysisVersion: 'worker-mp4-probe-v1'
+      });
+      if (!item) {
+        await failRow(row);
+        continue;
+      }
+      await persistVideoMetadata(db, [item]);
+      await deleteRow(row);
+      updated++;
+    } catch {
+      await failRow(row).catch(() => {});
+    }
+  }
+
+  if (updated > 0) await refreshFeedSnapshot(env);
+  return { processed: rows.length, updated, failed, deleted };
+}
