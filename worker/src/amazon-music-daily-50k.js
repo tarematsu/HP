@@ -118,65 +118,6 @@ function historyPoint(snapshotDate, observedAt, tracks) {
   };
 }
 
-async function saveGroupChanges(db, observedAt, previousTracks, currentTracks) {
-  if (!db?.prepare) return 0;
-  const previous = new Map();
-  for (const track of previousTracks) {
-    const id = text(track?.amazon_music_id);
-    const rank = integer(track?.amazon_rank);
-    const groupName = text(track?.group_name);
-    if (id && rank != null && groupName) previous.set(id, { ...track, amazon_music_id: id, amazon_rank: rank, group_name: groupName });
-  }
-  const changes = [];
-  const currentIds = new Set();
-  for (const track of currentTracks) {
-    const id = text(track?.amazon_music_id);
-    const rank = integer(track?.amazon_rank);
-    if (!id || rank == null) continue;
-    currentIds.add(id);
-    const before = previous.get(id);
-    if (!before || integer(before.amazon_rank) !== rank) {
-      changes.push({
-        ...track,
-        previous_rank: before ? integer(before.amazon_rank) : null,
-        change_type: before ? 'move' : 'enter',
-      });
-    }
-  }
-  for (const [id, before] of previous) {
-    if (currentIds.has(id)) continue;
-    changes.push({
-      ...before,
-      amazon_music_id: id,
-      amazon_rank: null,
-      previous_rank: integer(before.amazon_rank),
-      change_type: 'exit',
-    });
-  }
-  if (!changes.length) return 0;
-  const resolved = await resolveAmazonMusicTracks(db, changes, observedAt);
-  const statements = changes.map((item, index) => db.prepare(`INSERT OR IGNORE INTO amazon_music_group_rank_history
-    (observed_at, group_name, amazon_music_id, track_id, rank, previous_rank, change_type, title, artist)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(
-      observedAt,
-      item.group_name,
-      item.amazon_music_id,
-      integer(resolved[index]?.trackId),
-      integer(item.amazon_rank),
-      integer(item.previous_rank),
-      item.change_type,
-      item.title ?? null,
-      item.artist ?? item.group_name ?? null,
-    ));
-  if (typeof db.batch === 'function') {
-    for (let offset = 0; offset < statements.length; offset += 20) {
-      await db.batch(statements.slice(offset, offset + 20));
-    }
-  } else for (const statement of statements) await statement.run();
-  return statements.length;
-}
-
 async function publishCompletedScan(env, state, observedAt) {
   const r2 = env?.PAGES_RESPONSE_R2;
   const previousModel = await getJson(r2, AMAZON_MUSIC_READ_MODEL_KEY);
@@ -260,7 +201,6 @@ async function publishCompletedScan(env, state, observedAt) {
     },
   };
 
-  await saveGroupChanges(env?.MINUTE_DB, observedAt, previousTracks, tracks);
   await putJson(r2, AMAZON_MUSIC_READ_MODEL_KEY, model);
   const objectKey = pagesR2ResponseKey(AMAZON_MUSIC_PAGES_MODEL_KEY);
   if (!objectKey) throw new Error('Amazon Music public read-model key is unavailable');

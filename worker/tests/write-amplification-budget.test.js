@@ -18,7 +18,6 @@ const counterProjectionMigration = readFileSync(
 );
 
 const MINUTES_PER_DAY = 24 * 60;
-const FIVE_MINUTE_BUCKETS_PER_DAY = MINUTES_PER_DAY / 5;
 const COUNTER_CHANGES_PER_HOUR = 9;
 const QUEUE_REVISIONS_PER_HOUR = 3;
 const RETIRED_QUEUE_REVISION_INDEXES = 4;
@@ -28,8 +27,8 @@ const PLAYBACK_HEARTBEATS_PER_HOUR = 3;
 test('steady-state write reductions cover the measured daily overage', () => {
   assert.doesNotMatch(dailyState, /CHECKPOINT/);
   assert.match(dailyState, /excluded\.last_total_member_count IS NOT/);
-  assert.match(statementPlan, /Math\.floor\(minuteAt \/ DASHBOARD_BUCKET_MS\)/);
-  assert.match(statementPlan, /ON CONFLICT\(channel_id,bucket_at\) DO UPDATE/);
+  assert.doesNotMatch(statementPlan, /sh_dashboard_history_5m/);
+  assert.doesNotMatch(legacyRevision, /sh_queue_state_events/);
   assert.match(reductionMigration, /idx_sh_minute_facts_source_minute_desc/);
   assert.match(reductionMigration, /idx_sh_minute_facts_total_listens_baseline/);
   assert.match(reductionMigration, /idx_sh_counter_changes_source/);
@@ -49,7 +48,7 @@ test('steady-state write reductions cover the measured daily overage', () => {
   const savedDailyMemberWrites = MINUTES_PER_DAY - 1;
   const savedDuplicateIndexWrites = MINUTES_PER_DAY;
   const savedTotalListensIndexWrites = MINUTES_PER_DAY;
-  const savedRollupWrites = MINUTES_PER_DAY - FIVE_MINUTE_BUCKETS_PER_DAY;
+  const savedRollupWrites = MINUTES_PER_DAY;
   const savedCounterIndexWrites = COUNTER_CHANGES_PER_HOUR * 24 * 2;
   const savedCounterOccurrenceIndexWrites = COUNTER_CHANGES_PER_HOUR * 24;
   const savedQueueRevisionIndexWrites = QUEUE_REVISIONS_PER_HOUR
@@ -67,6 +66,6 @@ test('steady-state write reductions cover the measured daily overage', () => {
     + savedQueueRevisionIndexWrites
     + savedPlaybackHeartbeatWrites;
 
-  assert.equal(projectedSavedWrites, 6_719);
+  assert.equal(projectedSavedWrites, 7_007);
   assert.ok(projectedSavedWrites > 5_027);
 });

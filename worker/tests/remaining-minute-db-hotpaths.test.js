@@ -171,12 +171,8 @@ test('track resolution reports the failing D1 substage', async () => {
   );
 });
 
-test('dashboard rollup uses one exact indexed five-minute fact lookup without bucket scans', () => {
-  assert.match(rollup, /dashboardBucket/);
-  assert.match(rollup, /f\.channel_id=\? AND f\.minute_at=\?/);
-  assert.match(rollup, /INDEXED BY idx_sh_minute_facts_source_channel_minute_desc/);
-  assert.doesNotMatch(rollup, /completedDashboardBucket|bucket_facts|f\.minute_at>=\? AND f\.minute_at<\?/);
-  assert.doesNotMatch(rollup, /previous\.|comment_count|comment_velocity|RANGE BETWEEN|ROW_NUMBER\(\)/);
+test('minute fact statement plan has no write-only dashboard rollup', () => {
+  assert.doesNotMatch(rollup, /sh_dashboard_history_5m|dashboardBucket/);
 });
 
 test('playback patch writes finalized position on the fact row only', () => {

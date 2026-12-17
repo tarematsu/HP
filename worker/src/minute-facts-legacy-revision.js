@@ -112,12 +112,6 @@ export async function updatePlaybackState(db, input) {
     if (pauseStartedAt != null) pausedTotal += Math.max(0, observedAt - pauseStartedAt);
     pauseStartedAt = null;
   }
-  if (revisionChanged || wasPaused !== paused) {
-    await db.prepare(`INSERT OR IGNORE INTO sh_queue_state_events(
-      revision_id,observed_at,is_paused,source
-    ) VALUES(?,?,?,'live_collector')`).bind(revisionId, observedAt, paused ? 1 : 0).run();
-  }
-
   const activePause = paused && pauseStartedAt != null ? Math.max(0, observedAt - pauseStartedAt) : 0;
   const elapsed = queueStartTime == null
     ? null

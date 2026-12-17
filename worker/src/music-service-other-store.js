@@ -5,7 +5,6 @@ const APPLE_MODEL_KEY = 'apple-music/read-model/latest.json';
 const AMAZON_MODEL_KEY = 'amazon-music/read-model/latest.json';
 const AMAZON_OTHER_TABLES = Object.freeze([
   'amazon_music_chart_change_events',
-  'amazon_music_group_rank_history',
 ]);
 
 async function runBatches(db, statements) {

@@ -54,7 +54,6 @@ export const OTHER_REQUIRED_TABLES = Object.freeze([
   'apple_music_rank_snapshots',
   'amazon_music_rank_snapshots',
   'amazon_music_chart_change_events',
-  'amazon_music_group_rank_history',
 ]);
 
 export const OTHER_RETIRED_OBJECTS = Object.freeze([

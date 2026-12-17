@@ -67,8 +67,8 @@ test('Amazon DB router splits mixed batches without changing result order', asyn
   const other = fakeDb('other');
   const db = createAmazonMusicDbRouter(minute, other);
   const minuteStatement = db.prepare('UPDATE sh_track_aliases SET last_seen_at=?').bind(1);
-  const otherStatement = db.prepare('INSERT INTO amazon_music_group_rank_history VALUES (?,?,?,?,?,?,?,?,?)')
-    .bind(1, '櫻坂46', 'A', 2, 3, null, 'enter', 'Song', '櫻坂46');
+  const otherStatement = db.prepare('INSERT INTO amazon_music_chart_change_events VALUES (?,?,?,?,?)')
+    .bind(1, 'chart', 'a', 'b', 1);
   const results = await db.batch([minuteStatement, otherStatement]);
   assert.equal(results.length, 2);
   assert.deepEqual(minute.batches, [1]);

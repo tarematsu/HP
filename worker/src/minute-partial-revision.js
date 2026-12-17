@@ -1,6 +1,13 @@
 import { queueRevisionItemStatement } from './minute-facts-normalize.js';
+import { findStoredQueueRevision } from './minute-queue-revision-lookup.js';
 import { loadQueueRevisionPositions, resolveMissingQueueRevisionTracks } from './minute-queue-revision-progress.js';
-import { insertPendingQueueRevision } from './minute-queue-revision-insert.js';
+import {
+  ATOMIC_COMPLETE_REVISION_MAX_ITEMS,
+  completeQueueRevisionGuardStatement,
+  insertCompleteQueueRevisionStatement,
+  insertPendingQueueRevision,
+  queueRevisionIdByUniqueKey,
+} from './minute-queue-revision-insert.js';
 import {
   minuteBucket,
   queueStructuralHash,
@@ -90,6 +97,66 @@ export async function createPartialRevision(db, oldDb, input) {
       totalCount,
       coverageComplete: storedMaterializedCount >= totalCount,
     };
+  }
+
+  // Brand-new revision with every item resolved here: insert it directly as
+  // complete in one atomic batch with its items instead of pending + update.
+  const distinctPositions = new Set(payload.tracks.map((track) => track.position)).size;
+  if (!revision
+    && typeof db.batch === 'function'
+    && visibleCount <= ATOMIC_COMPLETE_REVISION_MAX_ITEMS
+    && distinctPositions === visibleCount) {
+    const missing = await timedStage('resolve_tracks_alias_first', context, () => (
+      resolveMissingQueueRevisionTracks(payload.tracks, [],
+        (tracks) => resolveTracksAliasFirst(db, oldDb, tracks, observedAt))
+    ));
+    const byPosition = new Map((queue?.tracks || []).map((track, index) => [
+      integer(track?.position) ?? index,
+      track,
+    ]));
+    const revisionKey = { channelId, observedAt, structuralHash };
+    const coverageComplete = visibleCount >= totalCount;
+    const statements = [
+      insertCompleteQueueRevisionStatement(db, {
+        sessionId, channelId, stationId, queueId: integer(queue?.queue_id),
+        queueStart, observedAt, receivedAt, structuralHash, itemCount: totalCount,
+        materializedCount: visibleCount, coverageComplete,
+      }),
+      ...missing.map((track) => queueRevisionItemStatement(
+        db, queueRevisionIdByUniqueKey(revisionKey), track,
+        integer(byPosition.get(track.position)?.bite_count), { updateBite: true },
+      )),
+      completeQueueRevisionGuardStatement(db, {
+        ...revisionKey, itemCount: totalCount,
+        materializedCount: visibleCount, coverageComplete,
+      }),
+    ];
+    let inserted = true;
+    try {
+      await timedStage('insert_queue_revision', context, () => db.batch(statements));
+    } catch (error) {
+      // Pre-materialization-column schemas keep the pending flow below; the
+      // atomic batch persisted nothing.
+      if (!/no such column/i.test(String(error?.message || ''))) throw error;
+      inserted = false;
+    }
+    if (inserted) {
+      revision = await findStoredQueueRevision(db, {
+        channelId,
+        observedAt,
+        structuralHash,
+      });
+      if (revision?.status !== 'complete') throw new Error('failed to create or resume partial queue revision');
+      context.revisionId = Number(revision.id);
+      return {
+        revisionId: Number(revision.id),
+        created: true,
+        resumed: false,
+        materializedCount: visibleCount,
+        totalCount,
+        coverageComplete,
+      };
+    }
   }
 
   if (!revision) {

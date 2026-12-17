@@ -1,5 +1,12 @@
 import { countQueueRevisionItems, loadQueueRevisionPositions, resolveMissingQueueRevisionTracks } from './minute-queue-revision-progress.js';
-import { insertPendingQueueRevision } from './minute-queue-revision-insert.js';
+import { findStoredQueueRevision } from './minute-queue-revision-lookup.js';
+import {
+  ATOMIC_COMPLETE_REVISION_MAX_ITEMS,
+  completeQueueRevisionGuardStatement,
+  insertCompleteQueueRevisionStatement,
+  insertPendingQueueRevision,
+  queueRevisionIdByUniqueKey,
+} from './minute-queue-revision-insert.js';
 import { saveMinuteFactWithinBudget } from './minute-facts-write-budget.js';
 import {
   resolveTracksBulk,
@@ -53,6 +60,64 @@ async function createRebuildRevision(db, sourceDb, input) {
     queueStart,
   });
   if (revision?.status === 'complete') return Number(revision.id);
+
+  // Brand-new revision with every item resolved here: insert it directly as
+  // complete in one atomic batch with its items instead of pending + update.
+  const distinctPositions = new Set(payload.tracks.map((track) => track.position)).size;
+  if (!revision
+    && typeof db.batch === 'function'
+    && payload.tracks.length <= ATOMIC_COMPLETE_REVISION_MAX_ITEMS
+    && distinctPositions === payload.tracks.length) {
+    const missing = await resolveMissingQueueRevisionTracks(payload.tracks, [],
+      (tracks) => resolveTracksBulk(db, sourceDb, tracks, input.observedAt, {
+        channelId: input.channelId,
+        minuteAt: minuteBucket(input.observedAt),
+        queueTracks: payload.tracks.length,
+        revisionId: null,
+      }));
+    const byPosition = new Map((input.queue?.tracks || []).map(
+      (track, index) => [integer(track?.position) ?? index, track],
+    ));
+    const revisionKey = {
+      channelId: input.channelId, observedAt: input.observedAt, structuralHash,
+    };
+    const statements = [
+      insertCompleteQueueRevisionStatement(db, {
+        sessionId: input.sessionId, channelId: input.channelId,
+        stationId: input.stationId, queueId: integer(input.queue?.queue_id),
+        queueStart, observedAt: input.observedAt, receivedAt: input.receivedAt,
+        structuralHash, itemCount: payload.tracks.length,
+        materializedCount: payload.tracks.length, coverageComplete: true,
+        source: 'live_reconstructed', sourcePriority: input.sourcePriority,
+      }),
+      ...missing.map((track) => queueRevisionItemStatement(
+        db, queueRevisionIdByUniqueKey(revisionKey), track,
+        integer(byPosition.get(track.position)?.bite_count),
+      )),
+      completeQueueRevisionGuardStatement(db, {
+        ...revisionKey, itemCount: payload.tracks.length,
+        materializedCount: payload.tracks.length, coverageComplete: true,
+      }),
+    ];
+    let inserted = true;
+    try {
+      await db.batch(statements);
+    } catch (error) {
+      // Pre-materialization-column schemas keep the pending flow below; the
+      // atomic batch persisted nothing.
+      if (!/no such column/i.test(String(error?.message || ''))) throw error;
+      inserted = false;
+    }
+    if (inserted) {
+      revision = await findStoredQueueRevision(db, {
+        channelId: input.channelId,
+        observedAt: input.observedAt,
+        structuralHash,
+      });
+      if (revision?.status !== 'complete') throw new Error('failed to create historical queue revision');
+      return Number(revision.id);
+    }
+  }
 
   if (!revision) {
     await insertPendingQueueRevision(db, {

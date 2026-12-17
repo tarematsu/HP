@@ -100,10 +100,16 @@ export function scheduleQueueTracks(tracks) {
 }
 
 export function queueRevisionItemStatement(db, revisionId, track, biteCount, { updateBite = false } = {}) {
+  // revisionId may be a { sql, bindings } expression (atomic complete insert
+  // referencing the row inserted earlier in the same batch by unique key).
+  const revisionExpression = revisionId && typeof revisionId === 'object' ? revisionId.sql : '?';
+  const revisionBindings = revisionId && typeof revisionId === 'object'
+    ? revisionId.bindings
+    : [revisionId];
   return db.prepare(`INSERT INTO sh_queue_revision_items(
       revision_id,position,track_id,queue_track_id,stationhead_track_id,isrc,spotify_id,
       deezer_id,duration_ms,playback_offset_ms,schedule_valid,bite_count
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+    ) VALUES(${revisionExpression},?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(revision_id,position) DO UPDATE SET
       track_id=excluded.track_id,queue_track_id=excluded.queue_track_id,
       stationhead_track_id=excluded.stationhead_track_id,isrc=excluded.isrc,
@@ -119,7 +125,7 @@ export function queueRevisionItemStatement(db, revisionId, track, biteCount, { u
       OR duration_ms IS NOT excluded.duration_ms
       OR playback_offset_ms IS NOT excluded.playback_offset_ms
       OR schedule_valid IS NOT excluded.schedule_valid${updateBite ? '\n      OR bite_count IS NOT excluded.bite_count' : ''}`).bind(
-    revisionId, track.position, track.trackId, track.queue_track_id, track.stationhead_track_id,
+    ...revisionBindings, track.position, track.trackId, track.queue_track_id, track.stationhead_track_id,
     track.isrc, track.spotify_id, track.deezer_id, track.duration_ms,
     track.playbackOffset, track.scheduleValid ? 1 : 0, biteCount,
   );

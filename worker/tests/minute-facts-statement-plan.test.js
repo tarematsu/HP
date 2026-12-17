@@ -40,24 +40,21 @@ function fact(overrides = {}) {
 
 beforeEach(() => resetMinuteFactStatementPlanCacheForTests());
 
-test('live five-minute fact upserts its own dashboard bucket and checkpoints changed member state', () => {
+test('live five-minute fact checkpoints changed member state without a dashboard rollup write', () => {
   const db = fakeDb();
   const statements = minuteFactStatements(db, fact({
     queue_revision_id: 44,
     queue_available: 1,
     queue_position: 3,
   }));
-  const rollup = statements.find(({ sql }) => sql.includes('INSERT INTO sh_dashboard_history_5m'));
-
-  assert.equal(statements.length, 4);
-  assert.ok(rollup);
-  assert.deepEqual(rollup.params, [1_700_000_100_000, 318, 1_700_000_100_000]);
+  assert.equal(statements.length, 3);
+  assert.equal(statements.some(({ sql }) => sql.includes('sh_dashboard_history_5m')), false);
   assert.equal(statements.some(({ sql }) => sql.includes('INSERT INTO sh_total_member_daily')), true);
   assert.equal(statements.some(({ sql }) => sql.includes('INSERT INTO sh_minute_fact_context_v2')), true);
   assert.equal(statements.some(({ sql }) => sql.includes('DELETE FROM sh_minute_fact_context_v2')), false);
 });
 
-test('stable live fact still updates dashboard but skips unchanged member D1 work', () => {
+test('stable live fact skips unchanged member D1 work', () => {
   const db = fakeDb();
   minuteFactStatements(db, fact());
   const statements = minuteFactStatements(db, fact({
@@ -65,13 +62,13 @@ test('stable live fact still updates dashboard but skips unchanged member D1 wor
     observed_at: 1_700_000_401_000,
   }));
 
-  assert.equal(statements.length, 3);
-  assert.equal(statements.some(({ sql }) => sql.includes('INSERT INTO sh_dashboard_history_5m')), true);
+  assert.equal(statements.length, 2);
+  assert.equal(statements.some(({ sql }) => sql.includes('sh_dashboard_history_5m')), false);
   assert.equal(statements.some(({ sql }) => sql.includes('INSERT INTO sh_total_member_daily')), false);
   assert.equal(statements.some(({ sql }) => sql.includes('DELETE FROM sh_minute_fact_context_v2')), true);
 });
 
-test('member changes are persisted immediately with the same direct dashboard point', () => {
+test('member changes are persisted immediately', () => {
   const db = fakeDb();
   minuteFactStatements(db, fact());
   const statements = minuteFactStatements(db, fact({
@@ -80,7 +77,7 @@ test('member changes are persisted immediately with the same direct dashboard po
     total_member_count: 10_001,
   }));
 
-  assert.equal(statements.some(({ sql }) => sql.includes('INSERT INTO sh_dashboard_history_5m')), true);
+  assert.equal(statements.some(({ sql }) => sql.includes('sh_dashboard_history_5m')), false);
   assert.equal(statements.some(({ sql }) => sql.includes('INSERT INTO sh_total_member_daily')), true);
 });
 

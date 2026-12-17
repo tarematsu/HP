@@ -6,15 +6,9 @@ import {
   minuteFactContextPresent,
 } from './minute-facts-write-guards.js';
 
-const DASHBOARD_BUCKET_MS = 5 * 60_000;
+const LATE_REPAIR_MS = 5 * 60_000;
 const TOTAL_MEMBER_HOT_CACHE_MAX = 128;
 const totalMemberHotCache = new Map();
-
-function dashboardBucket(minuteAt) {
-  return Number.isFinite(minuteAt)
-    ? Math.floor(minuteAt / DASHBOARD_BUCKET_MS) * DASHBOARD_BUCKET_MS
-    : null;
-}
 
 function totalMemberDailyDue(fact) {
   const count = Number(fact?.total_member_count);
@@ -41,7 +35,7 @@ function totalMemberDailyDue(fact) {
     const oldest = totalMemberHotCache.keys().next().value;
     if (oldest !== undefined) totalMemberHotCache.delete(oldest);
   }
-  const lateRepair = observedAt - minuteAt >= DASHBOARD_BUCKET_MS;
+  const lateRepair = observedAt - minuteAt >= LATE_REPAIR_MS;
   return changed || lateRepair;
 }
 
@@ -49,50 +43,8 @@ export function resetMinuteFactStatementPlanCacheForTests() {
   totalMemberHotCache.clear();
 }
 
-export function dashboardHistoryRollupStatement(db, fact) {
-  if (Number(fact?.source_code) !== 1) return db.prepare('SELECT 1 WHERE 0');
-  const bucketAt = dashboardBucket(Number(fact?.minute_at));
-  if (bucketAt == null) return db.prepare('SELECT 1 WHERE 0');
-  return db.prepare(`INSERT INTO sh_dashboard_history_5m(
-      channel_id,bucket_at,fact_id,minute_at,observed_at,
-      listener_count,online_member_count,total_member_count,total_listens,
-      current_stream_count
-    )
-    SELECT f.channel_id,?,f.id,f.minute_at,f.observed_at,
-      f.listener_count,f.online_member_count,f.total_member_count,
-      f.reported_total_listens,f.reported_current_stream_count
-    FROM sh_minute_facts AS f
-      INDEXED BY idx_sh_minute_facts_source_channel_minute_desc
-    WHERE f.source_code=1 AND f.channel_id=? AND f.minute_at=?
-    ORDER BY f.id DESC
-    LIMIT 1
-    ON CONFLICT(channel_id,bucket_at) DO UPDATE SET
-      fact_id=excluded.fact_id,
-      minute_at=excluded.minute_at,
-      observed_at=excluded.observed_at,
-      listener_count=excluded.listener_count,
-      online_member_count=excluded.online_member_count,
-      total_member_count=excluded.total_member_count,
-      total_listens=excluded.total_listens,
-      current_stream_count=excluded.current_stream_count
-    WHERE excluded.minute_at>sh_dashboard_history_5m.minute_at
-      OR (excluded.minute_at=sh_dashboard_history_5m.minute_at AND (
-        excluded.fact_id IS NOT sh_dashboard_history_5m.fact_id
-        OR excluded.observed_at IS NOT sh_dashboard_history_5m.observed_at
-        OR excluded.listener_count IS NOT sh_dashboard_history_5m.listener_count
-        OR excluded.online_member_count IS NOT sh_dashboard_history_5m.online_member_count
-        OR excluded.total_member_count IS NOT sh_dashboard_history_5m.total_member_count
-        OR excluded.total_listens IS NOT sh_dashboard_history_5m.total_listens
-        OR excluded.current_stream_count IS NOT sh_dashboard_history_5m.current_stream_count
-      ))`)
-    .bind(bucketAt, fact.channel_id, fact.minute_at);
-}
-
 export function minuteFactStatements(db, fact) {
   const statements = [guardedMinuteFactStatement(db, fact)];
-  if (Number(fact?.source_code) === 1) {
-    statements.push(dashboardHistoryRollupStatement(db, fact));
-  }
   if (totalMemberDailyDue(fact)) {
     statements.push(totalMemberDailyChangeStatement(db, fact));
   }
