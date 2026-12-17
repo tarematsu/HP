@@ -10,7 +10,7 @@ const SOURCE_MODEL_KEY = 'amazon-music/read-model/latest.json';
 
 export const AMAZON_MUSIC_TRACK_PLAYLIST_STATE_KEY = 'amazon-music/track-playlists/state.json';
 export const AMAZON_MUSIC_TRACK_PLAYLIST_MODEL_KEY = 'amazon-music/track-playlists/latest.json';
-export const AMAZON_MUSIC_TRACK_PLAYLIST_BATCH_SIZE = 25;
+export const AMAZON_MUSIC_TRACK_PLAYLIST_BATCH_SIZE = 4;
 
 let cachedConfig = null;
 let configExpiresAt = 0;

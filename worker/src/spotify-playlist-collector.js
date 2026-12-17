@@ -5,7 +5,7 @@ import { SPOTIFY_MONTHLY_LISTENER_ARTISTS } from './spotify-monthly-listeners.js
 export const SPOTIFY_PLAYLIST_PAGES_MODEL_KEY = 'spotify-playlists';
 export const SPOTIFY_PLAYLIST_STATE_KEY = 'spotify/playlists/state.json';
 export const SPOTIFY_PLAYLIST_MODEL_KEY = 'spotify/playlists/latest.json';
-export const SPOTIFY_PLAYLIST_BATCH_SIZE = 20;
+export const SPOTIFY_PLAYLIST_BATCH_SIZE = 5;
 
 const TARGET_ARTIST_ID = '0Ti7MfCiVVQAK8zLSiqlto';
 const TARGET_ARTIST_NAME = '櫻坂46';

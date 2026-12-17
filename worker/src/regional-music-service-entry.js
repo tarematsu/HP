@@ -8,6 +8,7 @@ import {
 } from './kugou-acg-backfill.js';
 import { KUGOU_ACG_HISTORY_PROGRESS_KEY } from './kugou-acg-chart-history.js';
 import { publishRegionalMusicServiceReadModel } from './regional-music-read-model.js';
+import { YOUTUBE_MUSIC_ARTISTS } from './regional-music-service-registry.js';
 import {
   REGIONAL_SCHEDULED_JOB_CRONS,
   runRegionalScheduledJob,
@@ -26,10 +27,12 @@ async function runScheduled(controller, env, ctx) {
   if (controller?.cron === YOUTUBE_MUSIC_DAILY_CRON) {
     const scheduledAt = Number(controller.scheduledTime) || Date.now();
     if (!env?.REGIONAL_MUSIC_QUEUE?.send) throw new Error('REGIONAL_MUSIC_QUEUE binding is required');
-    await env.REGIONAL_MUSIC_QUEUE.send({
-      message_type: YOUTUBE_MUSIC_QUEUE_MESSAGE_TYPE, message_version: 1, scheduled_at: scheduledAt,
-    }, { contentType: 'json' });
-    return { queued: true, scheduled_at: scheduledAt };
+    for (const canonicalArtist of Object.keys(YOUTUBE_MUSIC_ARTISTS)) {
+      await env.REGIONAL_MUSIC_QUEUE.send({
+        message_type: YOUTUBE_MUSIC_QUEUE_MESSAGE_TYPE, message_version: 1, scheduled_at: scheduledAt, canonical_artist: canonicalArtist,
+      }, { contentType: 'json' });
+    }
+    return { queued: true, scheduled_at: scheduledAt, artists: Object.keys(YOUTUBE_MUSIC_ARTISTS).length };
   }
   if (REGIONAL_SCHEDULED_JOB_CRONS.includes(controller?.cron)) {
     const scheduledAt = Number(controller?.scheduledTime) || Date.now();
@@ -79,7 +82,7 @@ export async function runRegionalMusicServiceQueue(batch, env, context, dependen
     const fetchCollector = (url, init = {}) => globalThis.fetch(url, {
       ...init, signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal,
     });
-    const result = await collect('youtube_music', env, body.scheduled_at, fetchCollector);
+    const result = await collect('youtube_music', env, body.scheduled_at, fetchCollector, { canonicalArtist: body.canonical_artist || null });
     if (!result.skipped && result.snapshot_status !== 'ok') throw new Error('YouTube Music collector did not complete successfully; retained data and failure state have been published');
     message.ack?.();
     return result;

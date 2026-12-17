@@ -67,7 +67,7 @@ async function saveJson(r2, key, value) {
   await r2.put(key, JSON.stringify(value), { httpMetadata: { contentType: 'application/json; charset=utf-8' } });
 }
 
-export async function collectRegionalServiceToR2(service, env, observedAt = Date.now(), fetchImpl = fetch) {
+export async function collectRegionalServiceToR2(service, env, observedAt = Date.now(), fetchImpl = fetch, collectorOptions = {}) {
   const collector = REGIONAL_COLLECTORS[service];
   if (!collector) throw new Error(`unknown regional music service: ${service}`);
   const previous = await loadJson(env?.PAGES_RESPONSE_R2, regionalSnapshotKey(service));
@@ -76,7 +76,7 @@ export async function collectRegionalServiceToR2(service, env, observedAt = Date
   }
   const snapshot = await collectRegionalR2Snapshot({
     service,
-    collect: collector,
+    collect: (collectorEnv, now, collectFetch) => collector(collectorEnv, now, collectFetch, collectorOptions),
     previous,
     now: observedAt,
     fetchImpl,

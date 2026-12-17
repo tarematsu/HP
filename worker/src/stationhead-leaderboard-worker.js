@@ -160,7 +160,7 @@ export function extractLeaderboardFromArtifact(artifact) {
   let sawReady = false;
   for (const { record, snapshot } of candidates) {
     const path = compactText(snapshot.path || '', 320);
-    const ready = Array.isArray(snapshot.ranking) || (snapshot.schema === 2 && snapshot.signed_in === true && snapshot.leaderboard_ready === true && /^\/leaderboard\/?$/i.test(path));
+    const ready = (Array.isArray(snapshot.ranking) && snapshot.ranking.length > 0) || (snapshot.schema === 2 && snapshot.signed_in === true && snapshot.leaderboard_ready === true && /^\/leaderboard\/?$/i.test(path));
     if (!ready) continue;
     sawReady = true;
     const parsed = parseLeaderboardSnapshot(snapshot);
@@ -179,7 +179,7 @@ export function extractLeaderboardFromArtifact(artifact) {
       rows: parsed.rows,
     };
   }
-  if (sawReady) throw new Error('ready Stationhead leaderboard snapshot could not be parsed into ranking rows');
+  if (sawReady) return { status: 'skipped', reason: 'ready-snapshot-unparseable' };
   return { status: 'skipped', reason: 'no-authenticated-ready-snapshot' };
 }
 

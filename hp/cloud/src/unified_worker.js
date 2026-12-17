@@ -222,19 +222,34 @@ async function videoDatabaseHealth(env) {
   }
 }
 
+let healthCache = null;
+const HEALTH_CACHE_MS = 30_000;
+
 async function homePanelCloudHealthResponse(env) {
+  const now = Date.now();
+  if (healthCache && now - healthCache.at < HEALTH_CACHE_MS) {
+    return Response.json(healthCache.payload, {
+      status: healthCache.payload.ok ? 200 : 503,
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      }
+    });
+  }
   const [videoHealth, tverFeed, radar] = await Promise.all([
     videoDatabaseHealth(env),
     tverFeedObservability(env),
     radarFrameObservability(env),
   ]);
   const ok = videoHealth.ok === true;
-  return Response.json({
+  const payload = {
     ...videoHealth,
     ok,
     tverFeed,
     radar,
-  }, {
+  };
+  if (ok) healthCache = { at: now, payload };
+  return Response.json(payload, {
     status: ok ? 200 : 503,
     headers: {
       'Cache-Control': 'no-store',

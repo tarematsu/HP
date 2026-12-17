@@ -14,8 +14,8 @@ import { isAmazonMusicTitleTrack } from './amazon-music-title-tracks.js';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
 
 export const AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK = 50_000;
-export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 1_000;
-export const AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS = 570_000;
+export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 20;
+export const AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS = 12_000;
 export const AMAZON_MUSIC_DAILY_SCAN_STATE_KEY = 'amazon-music/rank-monitor/daily-50k.json';
 export const AMAZON_MUSIC_DAILY_SCAN_HISTORY_KEY = 'amazon-music/rank-monitor/daily-50k-history.json';
 

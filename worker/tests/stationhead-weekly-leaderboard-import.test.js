@@ -209,6 +209,11 @@ test('extracts only an authenticated ready leaderboard and assigns the JST Monda
   assert.equal(extracted.rows[0].streams, 12345);
 });
 
+test('signed-out empty ranking snapshot is skipped without error', () => {
+  const artifact = artifactWith({ schema: 2, path: '/sign-in', signed_in: false, leaderboard_ready: false, ranking: [] });
+  assert.deepEqual(extractLeaderboardFromArtifact(artifact), { status: 'skipped', reason: 'no-authenticated-ready-snapshot' });
+});
+
 test('imports the weekly leaderboard once and skips the same R2 digest', async () => {
   const db = createFakeDb();
   const artifact = artifactWith({
