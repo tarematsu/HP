@@ -3,7 +3,6 @@ import {
   normalizeMediaHost,
   normalizeVideoUrl
 } from './extractor.js';
-import { createJsonKeyPayloads } from './key-payloads.js';
 import { mediaHostFor } from './source-locator.js';
 import { refreshCompactedFeedSnapshot } from './source-feed-compacted.js';
 
@@ -144,48 +143,3 @@ export async function blockPlaybackMedia(env, request, options = {}) {
     }
   };
 }
-
-function uniqueLookupItems(items) {
-  const lookupItems = [];
-  const seenKeys = new Set();
-  for (const item of items) {
-    const key = String(item?.key || '');
-    if (!key || seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    lookupItems.push({ key });
-  }
-  return lookupItems;
-}
-
-export async function filterExcludedItems(db, items) {
-  const sourceItems = Array.isArray(items) ? items : [];
-  if (!sourceItems.length) return { items: [], blockedCount: 0 };
-
-  const payloads = createJsonKeyPayloads(uniqueLookupItems(sourceItems));
-  if (!payloads.length) return { items: sourceItems, blockedCount: 0 };
-
-  const statements = payloads.map((payload) => (
-    db.prepare(
-      `SELECT canonical_key AS canonicalKey
-         FROM video_blocklist
-        WHERE canonical_key IN (SELECT value FROM json_each(?))`
-    ).bind(payload)
-  ));
-  const results = statements.length === 1
-    ? [await statements[0].all()]
-    : await db.batch(statements);
-  const blockedKeys = new Set(
-    results.flatMap((result) => result?.results || []).map((row) => row.canonicalKey)
-  );
-
-  const filtered = [];
-  let blockedCount = 0;
-  for (const item of sourceItems) {
-    if (blockedKeys.has(item?.key)) blockedCount += 1;
-    else filtered.push(item);
-  }
-
-  return { items: filtered, blockedCount };
-}
-
-export const filterBlockedItems = filterExcludedItems;

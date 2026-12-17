@@ -1,6 +1,5 @@
 import {
   text,
-  finiteNumber as num,
   integerOrNull as integer,
   booleanCode as bool,
   chunks as sharedChunks,

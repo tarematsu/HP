@@ -11,9 +11,6 @@ const refresh = readFileSync(
 test('TVer playback does not special-case a series page or recommended episode', () => {
   assert.doesNotMatch(episode, /__homePanelTverEpisodeQueue|sessionStorage|location\.replace\(/);
   assert.doesNotMatch(episode, /deathGameSeriesPath|findSeriesEpisodeContainer|おすすめ/);
-  assert.match(refresh, /struct NativeMediaTverNativeQueueState/);
-  assert.match(refresh, /queueEpisodeIds/);
   assert.match(refresh, /NativeMediaTverCurrentEpisodeUrl/);
-  assert.match(refresh, /NativeMediaTverAdvanceEpisode/);
   assert.doesNotMatch(refresh, /deathGameSeriesPath|findSeriesEpisodeContainer|おすすめ/);
 });

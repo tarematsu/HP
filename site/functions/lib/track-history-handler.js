@@ -1,5 +1,4 @@
 export {
-  handleTrackHistory,
   loadTrackHistoryData,
   TRACK_HISTORY_GRACE_MS,
   TRACK_HISTORY_SQL,

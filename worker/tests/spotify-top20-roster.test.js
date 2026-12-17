@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
-  SPOTIFY_ALWAYS_COLLECT_ARTISTS,
   SPOTIFY_CURRENT_TOP20_ARTISTS,
   SPOTIFY_TARGET_ARTISTS,
   SPOTIFY_TOP20_RANKING_DATE,
@@ -25,11 +24,7 @@ test('initial Top 20 includes all three Sakamichi groups at the agreed filtered 
   assert.equal(byKey.get('hinatazaka46')?.rank, 18);
 });
 
-test('historical explicit additions remain defined but are not collection targets', () => {
-  assert.deepEqual(SPOTIFY_ALWAYS_COLLECT_ARTISTS.map(({ artist_key }) => artist_key), [
-    'shiritsu-ebisu-chugaku',
-    'nearly-equal-joy',
-  ]);
+test('collection targets are only the three Sakamichi groups', () => {
   assert.deepEqual(SPOTIFY_TARGET_ARTISTS.map(({ artist_key }) => artist_key), [
     'nogizaka46',
     'sakurazaka46',

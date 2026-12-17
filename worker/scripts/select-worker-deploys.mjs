@@ -67,7 +67,6 @@ const actionsOnlySources = new Set([
   'worker/src/pages-read-model-entry.js',
   'worker/src/pages-six-hour-read-model.js',
   'worker/src/pages-track-history-publication-queue.js',
-  'worker/src/pages-track-history-split-cycle.js',
   'worker/src/runtime-budgeted-entry.js',
   'worker/src/runtime-d1-coordinator.js',
   'worker/src/runtime-do-orchestrator.js',

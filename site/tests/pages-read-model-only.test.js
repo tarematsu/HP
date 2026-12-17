@@ -6,8 +6,6 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const dashboard = read('../functions/api/dashboard.js');
 const dashboardDetails = read('../../worker/src/pages-query-api-dashboard-details.js');
 const tracks = read('../functions/api/track-history.js');
-const trackStage = read('../../worker/src/pages-track-history-stage.js');
-const splitCycle = read('../../worker/src/pages-track-history-split-cycle.js');
 const entry = read('../../worker/src/runtime-orchestrator-entry.js');
 const responseFetch = read('../../worker/src/pages-response-fetch-entry.js');
 const runtime = JSON.parse(read('../../worker/wrangler.runtime.jsonc'));
@@ -26,9 +24,6 @@ test('like ranking is read only through the worker R2 materialized service', () 
 });
 
 test('track-history builders persist only R2 day models while D1 keeps compact control state', () => {
-  assert.doesNotMatch(trackStage, /sh_pages_track_history_read_model/);
-  assert.doesNotMatch(splitCycle, /advanceTrackHistoryPublication|promoteMaterializedD1ResponseToR2|sh_pages_response_manifest/);
-  assert.doesNotMatch(splitCycle, /PAGES_READ_MODEL_QUEUE|enqueueTrackHistoryPublication/);
   assert.doesNotMatch(entry, /pages-read-model-entry|runPagesReadModelCron|scheduled\s*:/);
   assert.doesNotMatch(responseFetch, /loadMaterializedResponse|pages-response-store\.js/);
   assert.doesNotMatch(responseFetch, /loadMaterializedR2Response|PAGES_RESPONSE_KV|pages-read-model-dispatch|track-history-publication|PAGES_READ_MODEL_QUEUE/);

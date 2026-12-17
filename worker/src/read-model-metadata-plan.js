@@ -103,6 +103,3 @@ export function readModelNeedsHydration(readModel) {
   return queueNeedsHydration(readModel?.queue?.value);
 }
 
-export function readModelNeedsPreservation(readModel) {
-  return queueNeedsPreservation(readModel?.queue?.value);
-}

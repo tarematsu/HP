@@ -1,4 +1,3 @@
-import { resolveAmazonMusicTracks } from './amazon-music-track-identity.js';
 import { extractAmazonMusicTracks } from './amazon-music-web-client.js';
 import { getJson, putJson, text, objectValue as object } from './shared-utils.js';
 
@@ -11,23 +10,8 @@ const OVERALL_CHART_PAGE_URL = `${AMAZON_ORIGIN}/popular/songs/browsePanel/popul
 const OVERALL_CHART_INITIAL_URL = `${CATALOG_SKILL_BASE}/showChartsWidget?genreTitle=browsePanel&genreId=popularTracks&widgetId=top-songs&userHash=%7B%22level%22%3A%22LIBRARY_MEMBER%22%7D`;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const RETRY_ATTEMPTS = 6;
-const AMAZON_MUSIC_DEEP_SCAN_CHECKPOINT_HEADROOM_MS = 60_000;
-
 export const AMAZON_MUSIC_TOP_SCAN_RANK = 500;
-export const AMAZON_MUSIC_DEEP_SCAN_TARGET_RANK = 100_000;
-export const AMAZON_MUSIC_DEEP_SCAN_PAGES_PER_RUN = 300;
-export const AMAZON_MUSIC_DEEP_SCAN_CHECKPOINT_PAGES = 25;
-export const AMAZON_MUSIC_DEEP_SCAN_PACING_WINDOW_MS = 570_000;
 export const AMAZON_MUSIC_TOP_STATE_KEY = 'amazon-music/rank-monitor/top-500.json';
-export const AMAZON_MUSIC_DEEP_STATE_KEY = 'amazon-music/rank-monitor/deep-100k.json';
-export const AMAZON_MUSIC_GROUP_KNOWN_KEY = 'amazon-music/rank-monitor/sakamichi-100k-known.json';
-
-const GROUP_ALIASES = Object.freeze([
-  ['櫻坂46', ['櫻坂46', 'Sakurazaka46', 'Sakurazaka 46']],
-  ['日向坂46', ['日向坂46', 'Hinatazaka46', 'Hinatazaka 46']],
-  ['乃木坂46', ['乃木坂46', 'Nogizaka46', 'Nogizaka 46']],
-]);
-
 function deepValues(value, visit, depth = 0) {
   if (depth > 20 || value === null || value === undefined) return;
   if (Array.isArray(value)) {
@@ -248,21 +232,6 @@ export async function scanAmazonChart(fetchImpl = fetch, options = {}) {
   };
 }
 
-function canonicalGroup(artist) {
-  const value = text(artist)?.normalize('NFKC').toLowerCase() || '';
-  for (const [group, aliases] of GROUP_ALIASES) {
-    if (aliases.some((alias) => value.includes(alias.normalize('NFKC').toLowerCase()))) return group;
-  }
-  return null;
-}
-
-function groupTracks(tracks) {
-  return tracks.flatMap((track) => {
-    const group = canonicalGroup(track.artist);
-    return group ? [{ ...track, group_name: group }] : [];
-  });
-}
-
 async function sha256(value) {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -291,44 +260,6 @@ async function saveChartUpdate(db, observedAt, previousHash, currentHash, change
     .bind(observedAt, previousHash, currentHash, changedCount)
     .run();
   return true;
-}
-
-async function saveGroupChanges(db, observedAt, changes) {
-  if (!db?.prepare || !changes.length) return 0;
-  const resolved = await resolveAmazonMusicTracks(db, changes, observedAt);
-  const statements = changes.map((item, index) => db.prepare(`INSERT OR IGNORE INTO amazon_music_group_rank_history
-    (observed_at, group_name, amazon_music_id, track_id, rank, previous_rank, change_type, title, artist)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`) 
-    .bind(
-      observedAt,
-      item.group_name,
-      item.amazon_music_id,
-      Number.isSafeInteger(Number(resolved[index]?.trackId)) ? Number(resolved[index].trackId) : null,
-      item.rank ?? null,
-      item.previous_rank ?? null,
-      item.change_type,
-      item.title ?? null,
-      item.artist ?? null,
-    ));
-  if (typeof db.batch === 'function') await db.batch(statements);
-  else for (const statement of statements) await statement.run();
-  return statements.length;
-}
-
-function groupStateMap(state) {
-  const map = new Map();
-  for (const item of Array.isArray(state?.tracks) ? state.tracks : []) {
-    if (item?.amazon_music_id) map.set(String(item.amazon_music_id), item);
-  }
-  return map;
-}
-
-function rankChange(before, item) {
-  if (!before) return { ...item, previous_rank: null, change_type: 'enter' };
-  if (Number(before.rank) !== Number(item.rank)) {
-    return { ...item, previous_rank: Number(before.rank) || null, change_type: 'move' };
-  }
-  return null;
 }
 
 export async function monitorAmazonTop500(env, observedAt = Date.now(), fetchImpl = fetch) {
@@ -366,124 +297,3 @@ export async function monitorAmazonTop500(env, observedAt = Date.now(), fetchImp
   };
 }
 
-export async function continueAmazon100kScan(env, observedAt = Date.now(), fetchImpl = fetch) {
-  const r2 = env?.PAGES_RESPONSE_R2;
-  if (!r2?.put) throw new Error('PAGES_RESPONSE_R2 binding is required');
-  const previous = await getJson(r2, AMAZON_MUSIC_DEEP_STATE_KEY);
-  const startingNewCycle = !previous || Boolean(previous.complete);
-  const startRank = startingNewCycle ? 0 : Math.max(0, Number(previous.scanned_tracks) || 0);
-  const startUrl = startingNewCycle ? null : text(previous.next_url);
-  if (!startingNewCycle && startRank > 0 && !startUrl) {
-    throw new Error('Amazon deep-scan continuation URL is missing');
-  }
-
-  const cycle = startingNewCycle
-    ? Math.max(1, (Number(previous?.cycle) || 0) + 1)
-    : Math.max(1, Number(previous?.cycle) || 1);
-  const cycleMap = startingNewCycle
-    ? new Map()
-    : groupStateMap({ tracks: previous?.cycle_tracks });
-  const reported = new Set(startingNewCycle ? [] : (previous?.reported_ids || []).map(String));
-  const knownState = await getJson(r2, AMAZON_MUSIC_GROUP_KNOWN_KEY);
-  const known = groupStateMap(knownState);
-
-  let currentRank = startRank;
-  let currentUrl = startUrl;
-  let exhausted = false;
-  let complete = false;
-  let remainingPages = AMAZON_MUSIC_DEEP_SCAN_PAGES_PER_RUN;
-  let pagesScanned = 0;
-  let checkpoints = 0;
-  let d1Changes = 0;
-  const pacingBudgetMs = Math.max(
-    0,
-    AMAZON_MUSIC_DEEP_SCAN_PACING_WINDOW_MS - AMAZON_MUSIC_DEEP_SCAN_CHECKPOINT_HEADROOM_MS,
-  );
-
-  while (remainingPages > 0 && currentRank < AMAZON_MUSIC_DEEP_SCAN_TARGET_RANK) {
-    const pagesThisChunk = Math.min(AMAZON_MUSIC_DEEP_SCAN_CHECKPOINT_PAGES, remainingPages);
-    const chunkPacingWindowMs = Math.floor(
-      pacingBudgetMs * pagesThisChunk / AMAZON_MUSIC_DEEP_SCAN_PAGES_PER_RUN,
-    );
-    const scan = await scanAmazonChart(fetchImpl, {
-      startRank: currentRank,
-      startUrl: currentUrl,
-      stopRank: AMAZON_MUSIC_DEEP_SCAN_TARGET_RANK,
-      maxPages: pagesThisChunk,
-      pacingWindowMs: chunkPacingWindowMs,
-    });
-
-    currentRank = scan.scanned_tracks;
-    currentUrl = scan.continuation_url;
-    exhausted = scan.exhausted;
-    pagesScanned += scan.pages_scanned;
-    remainingPages -= scan.pages_scanned;
-
-    const changes = [];
-    for (const item of groupTracks(scan.tracks)) {
-      const id = String(item.amazon_music_id);
-      cycleMap.set(id, item);
-      if (!knownState || reported.has(id)) continue;
-      const change = rankChange(known.get(id), item);
-      if (change) changes.push(change);
-      reported.add(id);
-    }
-
-    complete = currentRank >= AMAZON_MUSIC_DEEP_SCAN_TARGET_RANK || exhausted;
-    if (complete && knownState) {
-      for (const [id, before] of known.entries()) {
-        if (cycleMap.has(id) || reported.has(id)) continue;
-        changes.push({
-          ...before,
-          rank: null,
-          previous_rank: Number(before.rank) || null,
-          change_type: 'exit',
-        });
-        reported.add(id);
-      }
-    }
-
-    if (knownState && changes.length) {
-      await saveGroupChanges(env?.MINUTE_DB, observedAt, changes);
-      d1Changes += changes.length;
-    }
-
-    const cycleTracks = [...cycleMap.values()].sort((a, b) => Number(a.rank) - Number(b.rank));
-    if (complete) {
-      await putJson(r2, AMAZON_MUSIC_GROUP_KNOWN_KEY, {
-        observed_at: observedAt,
-        cycle,
-        tracks: cycleTracks,
-      });
-    }
-
-    await putJson(r2, AMAZON_MUSIC_DEEP_STATE_KEY, {
-      observed_at: observedAt,
-      cycle,
-      scanned_tracks: currentRank,
-      next_url: complete ? null : currentUrl,
-      complete,
-      exhausted,
-      cycle_tracks: cycleTracks,
-      reported_ids: [...reported],
-    });
-    checkpoints += 1;
-
-    if (complete || scan.pages_scanned <= 0) break;
-    if (!currentUrl) throw new Error('Amazon deep-scan continuation URL is missing after checkpoint');
-  }
-
-  const cycleTracks = [...cycleMap.values()].sort((a, b) => Number(a.rank) - Number(b.rank));
-  return {
-    ok: true,
-    cycle,
-    scanned_tracks: currentRank,
-    pages_scanned: pagesScanned,
-    checkpoints,
-    complete,
-    exhausted,
-    pacing_window_ms: pacingBudgetMs,
-    sakamichi_tracks_seen: cycleTracks.length,
-    d1_changes: d1Changes,
-  };
-}

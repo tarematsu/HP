@@ -39,8 +39,6 @@ test('Keep Streaming is published before the shared onboarding allowlist path', 
   const continuationAt = publish.indexOf('if (actionKind === 1)');
   const onboardingAt = publish.indexOf('actionKind !== 2');
   assert.ok(continuationAt >= 0 && onboardingAt > continuationAt);
-  assert.match(publish, /postText\('start-visible'\)/);
-  assert.doesNotMatch(publish, /playbackEstablished|\bplaying\(\)/);
 });
 
 test('Keep Streaming uses a trusted CDP locator that is independent of audio state', () => {

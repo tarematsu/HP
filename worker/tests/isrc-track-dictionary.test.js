@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import {
-  attachReadModelTrackMetadata,
-  loadReadModelTrackMetadata,
-} from '../src/minute-facts-read-model.js';
+import { loadReadModelTrackMetadata } from '../src/read-model-metadata-indexed.js';
 
 const migration = await readFile(
   new URL('../../database/facts-migrations/020_isrc_track_dictionary.sql', import.meta.url),
@@ -98,17 +95,6 @@ test('minute metadata hydration gets presentation only from canonical owners whi
     /spotify_id IN/.test(sql) && /TRIM\(spotify_id\)<>''/.test(sql)
   )));
 
-  const hydrated = attachReadModelTrackMetadata({
-    tracks: [{
-      spotify_id: 'new-sp',
-      isrc: 'US-ABC-12-34567',
-      title: null,
-      artist: null,
-      thumbnail_url: null,
-    }],
-  }, rows);
-  assert.equal(hydrated.tracks[0].title, 'Song');
-  assert.equal(hydrated.tracks[0].thumbnail_url, 'cover');
 });
 
 test('missing canonical view does not fall back to source metadata tables', async () => {

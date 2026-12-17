@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { currentFeedRowsStatement } from '../src/playback-feed-sync.js';
 import {
-  desiredFeedStatement,
   persistMergedFeed,
   planPlaybackFeedChanges,
   PLAYBACK_FEED_LIMIT
@@ -168,7 +168,7 @@ class AbortDuringFinishDb {
 }
 
 test('desired playback feed reads the compacted active ranking without last-seen or exclusion scans', () => {
-  const statement = desiredFeedStatement(createStatementCaptureDb());
+  const statement = currentFeedRowsStatement(createStatementCaptureDb());
 
   assert.match(statement.sql, /FROM ranking_entries AS ranking/);
   assert.match(statement.sql, /INNER JOIN videos AS video/);

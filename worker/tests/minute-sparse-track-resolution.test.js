@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  resolveSparseTracks,
-  sparseAliasLookupShape,
-} from '../src/minute-sparse-track-resolution.js';
+import { resolveSparseTracks } from '../src/minute-sparse-track-resolution.js';
 
 class Statement {
   constructor(db, sql, args = []) {
@@ -56,19 +53,6 @@ const track = {
   artist: 'Artist',
   duration_ms: 180_000,
 };
-
-test('sparse lookup keeps alias precedence in one D1 query', () => {
-  const shape = sparseAliasLookupShape(track);
-  assert.deepEqual(shape.aliases.map(({ type }) => type), [
-    'isrc',
-    'spotify_id',
-    'stationhead_track_id',
-    'legacy_name',
-  ]);
-  assert.equal(shape.direct.isrc, 'JPTEST000700');
-  assert.equal(shape.direct.spotify_id, 'spotify-700');
-  assert.equal(shape.direct.stationhead_track_id, 700);
-});
 
 test('one known sparse track performs indexed union probes without rewrite churn', async () => {
   const db = new FakeDb();

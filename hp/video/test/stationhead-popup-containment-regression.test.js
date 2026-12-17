@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const eventPolicy = readFileSync(
   new URL('../../native/src/sh_webview_event_policy.h', import.meta.url),
@@ -10,14 +11,6 @@ const webviewSource = readFileSync(
   new URL('../../native/src/sh_webview.cpp', import.meta.url),
   'utf8',
 );
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('trusted popup failures cannot escape the native Stationhead surface', () => {
   const wrapper = section(

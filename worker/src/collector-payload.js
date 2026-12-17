@@ -105,22 +105,6 @@ function normalizedText(value) {
   return value === undefined || value === null ? null : String(value);
 }
 
-function normalizedBoolean(value) {
-  if (value === undefined || value === null) return null;
-  if (typeof value === 'boolean') return value ? 1 : 0;
-  if (typeof value === 'string') {
-    const normalized = value.trim().toLowerCase();
-    if (['true', '1', 'yes', 'on'].includes(normalized)) return 1;
-    if (['false', '0', 'no', 'off', ''].includes(normalized)) return 0;
-    return null;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return null;
-    return value === 0 ? 0 : 1;
-  }
-  return null;
-}
-
 function likeTrackKey(isrcValue, spotifyIdValue) {
   const isrc = normalizedText(isrcValue)?.trim().toUpperCase();
   if (isrc) return `isrc:${isrc}`;
@@ -200,25 +184,6 @@ export function minuteFactQueue(queue) {
           2_048,
         ),
         ...(displayTitle ? { display_title: displayTitle } : {}),
-      };
-    }),
-  };
-}
-
-export function attachMinuteFactQueueMetadata(queue, rows = []) {
-  if (!queue?.tracks?.length || !rows?.length) return queue;
-  const metadata = new Map(rows.map((row) => [String(row.spotify_id || ''), row]));
-  return {
-    ...queue,
-    tracks: queue.tracks.map((track) => {
-      const row = track.spotify_id ? metadata.get(String(track.spotify_id)) : null;
-      if (!row) return track;
-      return {
-        ...track,
-        title: track.title || boundedText(row.title, 500),
-        artist: track.artist || boundedText(row.artist, 500),
-        album_name: track.album_name || boundedText(row.album_name, 500),
-        thumbnail_url: track.thumbnail_url || boundedText(row.thumbnail_url, 2_048),
       };
     }),
   };

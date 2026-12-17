@@ -70,10 +70,8 @@ test('OFF stops all six playback windows but leaves the independent leaderboard 
 });
 
 test('OFF suppresses Stationhead monitor probes and restricts audio to YT or mute', () => {
-  assert.match(schedule, /if \(!stationheadEnabled_ \|\| monitorMode_ == MonitorMode::Off \|\| powerSaving_\) return/);
   assert.match(schedule, /if \(stationheadEnabled_ && monitorMode_ != MonitorMode::Off\) \{/);
   assert.match(schedule, /void PowerSavingController::CycleAudioMode\(\) noexcept \{\s*if \(!stationheadEnabled_\)/);
   assert.match(schedule, /void PowerSavingController::CycleMonitorMode\(\) noexcept \{\s*if \(!stationheadEnabled_\)/);
   assert.match(routing, /if \(!stationheadEnabled_ \|\| monitorMode_ == MonitorMode::Off\) break/);
-  assert.match(routing, /stationheadEnabled_ && monitorMode_ == MonitorMode::ServiceGrid/);
 });

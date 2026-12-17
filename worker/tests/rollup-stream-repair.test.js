@@ -33,7 +33,6 @@ test('daily reconciliation repairs listener-count drift and bumps rebuild genera
 });
 
 test('daily rebuild refreshes dependent weekly and monthly summaries', () => {
-  assert.match(source, /completeDailyRange/);
   assert.match(source, /daily-summaries-incomplete/);
   assert.match(source, /completeWeeklyCoverage/);
   assert.match(source, /weekly-summaries-incomplete/);

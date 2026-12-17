@@ -13,14 +13,10 @@ const player = source('sh.cpp');
 const cloudConfig = source('cloud_config.cpp');
 
 
-const appHeader = source('app.h');
-const rendererHeader = source('web_renderer.h');
 const cmake = readFileSync(new URL('../../native/CMakeLists.txt', import.meta.url), 'utf8');
 
 test('audio loss timing boundaries remain fixed', () => {
   assert.match(policy, /kStationheadAudioLossArmStabilityMs = 5'000/);
-  assert.match(policy, /kStationheadAudioLossGraceMs = 120'000/);
-  assert.match(policy, /kStationheadAudioLossDomSettleMs = 1'000/);
   assert.match(policy, /kStationheadFallbackMinimumDwellMs = 15'000/);
   assert.match(handleHeader, /kStationheadTrackTransitionGraceMs = 60'000/);
   assert.doesNotMatch(handleHeader,

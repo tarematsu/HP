@@ -1,31 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const cmakeSource = readFileSync(
   new URL('../../native/CMakeLists.txt', import.meta.url),
   'utf8',
 );
 const activePolicySource = readFileSync(new URL('../../native/src/sh_runtime_script_resource_policy_fix.h', import.meta.url), 'utf8');
-const webviewSource = readFileSync(new URL('../../native/src/sh_webview.cpp', import.meta.url), 'utf8');
 const boundarySource = readFileSync(
   new URL('../../native/src/sh_runtime_resource_boundary_policy_fix.h', import.meta.url),
   'utf8',
 );
 
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
-
 test('strict resource boundary classifiers remain active without an overriding callback', () => {
   assert.match(cmakeSource, /src\/sh_runtime_resource_boundary_policy_fix\.h/);
   assert.match(boundarySource, /inline constexpr bool StationheadRequestIsBlockableBoundaryFixed\(/);
   assert.match(activePolicySource, /StationheadRequestIsBlockableBoundaryFixed\(lower\)/);
-  assert.match(webviewSource, /ApplyStationheadResourceBlockingScriptFixed\(/);
   assert.doesNotMatch(boundarySource, /ApplyStationheadResourceBlockingBoundaryFixed\(/);
   assert.doesNotMatch(boundarySource, /#(?:define|undef) ApplyStationheadResourceBlocking/);
 });
@@ -107,7 +98,6 @@ test('directly called final resource callback consolidates strict, script, and p
     'inline void ApplyStationheadResourceBlockingScriptFixed(', '}  // namespace hp');
   assert.equal((active.match(/add_WebResourceRequested\(/g) || []).length, 1);
   assert.match(active, /StationheadRequestIsBlockableBoundaryFixed\(lower\)/);
-  assert.match(active, /StationheadKnownOptionalModuleStubBoundaryFixed\(lower\)/);
   assert.match(active, /StationheadExpandedNonPlaybackScriptBoundaryFixed\(lower\)/);
   assert.match(active, /StationheadCorePlaybackRequestBoundaryFixed\(lower\)/);
   assert.match(active, /BlockStationheadTelemetrySocketsBoundaryFixed\(webview\)/);

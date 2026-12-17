@@ -138,24 +138,3 @@ export async function runAdminCollector(pathname, env) {
   });
   return { ...result, combinedFeedCount };
 }
-
-export async function runScheduledConfigs(env, configs, cron, runSource = runAndRecord) {
-  const tasks = configs.map(async (config) => {
-    try {
-      return await runSource(env, {
-        ...config,
-        deferFeedMaintenance: false,
-        collectionSeenKeys: new Set(),
-        collectionItems: new Map()
-      });
-    } catch (error) {
-      console.error('scheduled-source-collection-failed', {
-        cron,
-        method: config.method,
-        error: String(error?.message || error)
-      });
-      return null;
-    }
-  });
-  return Promise.all(tasks);
-}

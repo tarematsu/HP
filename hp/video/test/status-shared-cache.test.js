@@ -6,14 +6,9 @@ import core from '../src/entry-core.js';
 import entry from '../src/entry.js';
 import { blockPlaybackMedia } from '../src/video-blocklist.js';
 
-const entryCoreSource = readFileSync(new URL('../src/entry-core.js', import.meta.url), 'utf8');
-
 test('status responses remain private without an entry response rewrite', () => {
   assert.notEqual(entry, core);
   assert.equal(typeof entry.fetch, 'function');
-  assert.match(entryCoreSource, /'cache-control', 'private, no-store'/);
-  assert.match(entryCoreSource, /headers: STATUS_RESPONSE_HEADERS/);
-  assert.doesNotMatch(entryCoreSource, /x-edge-cache/i);
 });
 
 test('mutation requests do not touch the shared cache binding', async () => {
@@ -59,7 +54,6 @@ test('playback exclusion persistence relies on an insert trigger instead of a fu
     'utf8'
   );
 
-  assert.doesNotMatch(source, /refreshStatusCounts/);
   assert.doesNotMatch(source, /refreshStatusVideoCounts/);
   assert.doesNotMatch(source, /refreshStatusExclusionCounts/);
   assert.match(migration, /CREATE TRIGGER IF NOT EXISTS status_counts_delta_on_block_insert/);

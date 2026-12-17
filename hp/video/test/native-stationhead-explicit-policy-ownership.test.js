@@ -52,8 +52,6 @@ test('profiled audio monitoring is not rewritten by PCH preprocessor aliases', (
   const recovery = native('sh_track_boundary_message_policy.h');
   assert.doesNotMatch(scan,
     /#define (?:AudioHealthScanDelayMs|TryClaimAudioHealthScan|kAudioHealthScanRetryMs)\b/);
-  assert.match(recovery, /StationheadProfileAudioHealthScanDelayMs\(GetTickCount64\(\), profileName_\)/);
-  assert.match(recovery, /TryClaimAudioHealthScanSlot\(/);
   assert.match(recovery, /StationheadProfileAudioHealthRetryMs\(profileName_\)/);
   const poll = native('sh_polling_policy.h');
   assert.doesNotMatch(poll,

@@ -3,18 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { TRACK_HISTORY_SQL } from '../functions/lib/track-history-handler.js';
-import {
-  TRACK_LIKE_HISTORY_SQL,
-  TRACK_LIKE_QUEUE_SQL,
-  TRACK_LIKE_REALTIME_SQL,
-} from '../../packages/sh-shared/track-likes.mjs';
-
-const activeSql = [
-  TRACK_HISTORY_SQL,
-  TRACK_LIKE_HISTORY_SQL,
-  TRACK_LIKE_QUEUE_SQL,
-  TRACK_LIKE_REALTIME_SQL,
-].join('\n');
+const activeSql = TRACK_HISTORY_SQL;
 
 test('active history and like SQL use Spotify and ISRC without Apple Music columns', () => {
   assert.doesNotMatch(activeSql, /apple[_-]?music/i);

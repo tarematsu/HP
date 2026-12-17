@@ -11,7 +11,6 @@ const watchdog = source('media_tver_playback_policy.inc');
 test('TVer uses one YouTube-style control recovery runtime', () => {
   assert.match(episode, /media_tver_control_recovery\.inc/);
   assert.match(episode, /kNativeMediaTverControlRecoveryScript/);
-  assert.match(watchdog, /kNativeMediaTverControlRecoveryScript/);
   assert.doesNotMatch(episode, /media_tver_episode_loop_policy_part/);
   assert.doesNotMatch(watchdog, /media_tver_playback_policy_(?:guard|main1|main2)\.inc/);
 });

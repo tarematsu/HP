@@ -75,22 +75,14 @@ function predictionFromModel(model, goal, now) {
   };
 }
 
-export function linearRegressionPrediction(rows, goal, now = Date.now()) {
-  return predictionFromModel(linearRegressionModel(rows), num(goal), now);
-}
-
-export function linearRegressionPredictionFromAggregate(row, goal, now = Date.now()) {
-  return predictionFromModel(aggregateRegressionModel(row), num(goal), now);
-}
-
-export function linearRegressionPredictions(rows, goals, now = Date.now()) {
+function linearRegressionPredictions(rows, goals, now = Date.now()) {
   const model = linearRegressionModel(rows);
   return (Array.isArray(goals) ? goals : [])
     .map((goal) => predictionFromModel(model, num(goal), now))
     .filter(Boolean);
 }
 
-export function linearRegressionPredictionsFromAggregate(row, goals, now = Date.now()) {
+function linearRegressionPredictionsFromAggregate(row, goals, now = Date.now()) {
   const model = aggregateRegressionModel(row);
   return (Array.isArray(goals) ? goals : [])
     .map((goal) => predictionFromModel(model, num(goal), now))

@@ -2,7 +2,7 @@ import { parseCompactCount } from './regional-music-html.js';
 import { YOUTUBE_MUSIC_ARTISTS, normalizeArtistAlias } from './regional-music-service-registry.js';
 import {
   saveRegionalArtist,
-  saveRegionalCollectorState,
+  finishRegionalCollection,
   saveRegionalPlaylist,
   saveRegionalPlaylistMembership,
   saveRegionalPlaylistSnapshot,
@@ -719,17 +719,10 @@ export async function collectYouTubeMusic(env, observedAt = Date.now(), fetchImp
     }
   }
 
-  const useful = artists + tracks + releases + playlists;
-  const status = failures.length === 0 ? 'ok' : useful ? 'degraded' : 'error';
-  await saveRegionalCollectorState(env, {
-    service: YOUTUBE_MUSIC_SERVICE,
-    status,
-    last_attempt_at: observedAt,
-    last_success_at: useful ? observedAt : null,
-    last_error_class: failures.length ? 'collection_error' : null,
-    last_error_message: failures.length ? JSON.stringify(failures).slice(0, 1000) : null,
-    entity_counts: { artists, tracks, releases, playlists, memberships, failures: failures.length },
-    updated_at: observedAt,
+  const status = await finishRegionalCollection(env, {
+    service: YOUTUBE_MUSIC_SERVICE, observedAt, failures,
+    useful: artists + tracks + releases + playlists,
+    counts: { artists, tracks, releases, playlists, memberships },
   });
 
   return { service: YOUTUBE_MUSIC_SERVICE, status, artists, tracks, releases, playlists, memberships, failures };

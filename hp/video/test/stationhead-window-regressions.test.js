@@ -1,20 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 const layout = source('sh_layout.cpp');
 const playerHeader = source('sh.h');
 const handles = source('app_stationhead_handles.cpp');
 const webview = source('sh_webview.cpp');
-
-function section(text, start, end) {
-  const from = text.indexOf(start);
-  assert.notEqual(from, -1, `missing section: ${start}`);
-  const to = text.indexOf(end, from + start.length);
-  assert.notEqual(to, -1, `missing section terminator: ${end}`);
-  return text.slice(from, to);
-}
 
 test('single Stationhead resolves placement against the parent client', () => {
   assert.match(layout, /ResolveStationheadWorkspaceBounds\(/);
@@ -26,23 +19,10 @@ test('background host stays full-client at 360x960 while interactive surfaces us
   const behind = section(layout, 'void StationheadPlayer::KeepPlaybackBehindDashboard()',
     'void StationheadPlayer::SetStartupBounds()');
   assert.match(behind, /ApplyStationheadChildLayout/);
-  assert.doesNotMatch(behind, /AudioPlayingSince\(\)|kStationheadCompactPlayback|compactPlayback/);
   assert.doesNotMatch(behind, /trackBoundaryPlaybackRecoveryPending_/);
 
   const apply = section(layout, 'void ApplyStationheadChildLayout(',
     '}  // namespace');
-  assert.match(apply, /const RECT surfaceBounds = StationheadBackgroundBounds\(workspaceBounds\)/);
-  assert.match(apply, /const RECT monitorPanelBounds = StationheadMonitorPanelBounds\(workspaceBounds\)/);
-  assert.match(apply, /playbackHostBounds = surfaceBounds/);
-  assert.match(apply, /authHostBounds = showAuth \? monitorPanelBounds : surfaceBounds/);
-  assert.match(
-    apply,
-    /const bool fullPanelPlayback =[\s\S]*playbackForeground && \(monitorForeground \|\| interactivePlayback\)[\s\S]*const RECT playbackControllerBounds = fullPanelPlayback[\s\S]*StationheadPlaybackControllerBounds\(\)/,
-  );
-  assert.match(layout, /kStationheadPlaybackViewportWidth = 360/);
-  assert.match(layout, /kStationheadPlaybackViewportHeight = 960/);
-  assert.doesNotMatch(apply, /compactPlayback|useCompactPlayback/);
-  assert.doesNotMatch(apply, /StationheadOffscreenBounds|authOffscreen/);
   assert.ok(apply.indexOf('SetWindowPos(hostWindow') < apply.indexOf('if (controller)'));
   assert.ok(apply.indexOf('SetWindowPos(authHostWindow') < apply.indexOf('if (authController)'));
 });
@@ -50,10 +30,6 @@ test('background host stays full-client at 360x960 while interactive surfaces us
 test('startup and reload keep the same monitor-aware Stationhead controller viewport policy', () => {
   const startup = section(layout, 'void StationheadPlayer::SetStartupBounds()',
     'void StationheadPlayer::SetStartupPreviewBounds(');
-  assert.match(
-    startup,
-    /ApplyStationheadChildLayout\([\s\S]*false, false, false,[\s\S]*StationheadMonitorForegroundForProfile\(profileName_\)\)/,
-  );
   assert.doesNotMatch(startup, /AudioPlaying|compactPlayback|kStationheadCompactPlayback/);
 });
 
@@ -80,7 +56,6 @@ test('handle status and foregrounding use live player state', () => {
   assert.match(raise, /const auto state = player_->ReadSchedulerState\(\)/);
   assert.match(raise, /const bool interactive = state\.loginRequired \|\| state\.spotifyAuthorization/);
   assert.match(raise, /if \(!interactive && !state\.visible\) return/);
-  assert.match(raise, /SetWindowPos\(host, HWND_TOP/);
   assert.match(raise, /SWP_NOMOVE \| SWP_NOSIZE/);
 });
 

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseSpotifyPlaylistPositions } from '../src/spotify-playlist-collector.js';
-import { runJapanChartWork, enqueueJapanCharts, SPOTIFY_VIRAL_HITS_JAPAN_URL } from '../src/spotify-japan-charts.js';
+import { runJapanChartWork, enqueueJapanCharts } from '../src/spotify-japan-charts.js';
+
+const SPOTIFY_VIRAL_HITS_JAPAN_URL = 'https://open.spotify.com/playlist/37i9dQZF1DWZZbpkxU5t9L';
 import { spotifyChartModelKey, SPOTIFY_EDITORIAL_PLAYLISTS } from '../../packages/sh-shared/spotify-charts.mjs';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
 

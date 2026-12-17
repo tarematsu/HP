@@ -2,7 +2,6 @@ import { getCollectionContext } from './collection-context.js';
 import { throwIfCollectionAborted } from './collection-abort.js';
 import { PLAYBACK_FEED_LIMIT } from './feed-limits.js';
 import {
-  desiredFeedStatement,
   finalizeCollectionDatabase,
   planPlaybackFeedChanges,
   rebuildPlaybackFeed
@@ -28,7 +27,6 @@ import { saveSourceFeedItems } from './source-feed-storage.js';
 export { PLAYBACK_FEED_LIMIT };
 export {
   beginCollectionRun,
-  desiredFeedStatement,
   ensureCollectionTimingTable,
   finalizeCollectionDatabase,
   planPlaybackFeedChanges,

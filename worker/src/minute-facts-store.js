@@ -1,4 +1,4 @@
-import { FACT_QUALITY_FLAGS, minuteBucket, minuteFactStatement, qualityScore, queueRevisionItemStatement, reportedStreamCount, scheduleQueueTracks, findScheduledPosition, timestampMs, batchRun, ensureMinuteFactCollectorCode } from './minute-facts-normalize.js';
+import { FACT_QUALITY_FLAGS, minuteBucket, qualityScore, queueRevisionItemStatement, reportedStreamCount, scheduleQueueTracks, findScheduledPosition, timestampMs, batchRun, ensureMinuteFactCollectorCode } from './minute-facts-normalize.js';
 import { queueStructuralHash, queueStructurePayload, resetQueueStructureCacheForTests } from './minute-facts-queue-cache.js';
 import { minuteFactStatements } from './minute-facts-statement-plan.js';
 import { resolveHost, resolveLiveSession, resolveTrack } from './minute-facts-legacy-resolve.js';
@@ -6,7 +6,6 @@ import { resolveHost, resolveLiveSession, resolveTrack } from './minute-facts-le
 export {
   FACT_QUALITY_FLAGS,
   minuteBucket,
-  minuteFactStatement,
   minuteFactStatements,
   qualityScore,
   queueRevisionItemStatement,

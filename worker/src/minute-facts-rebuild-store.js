@@ -20,7 +20,7 @@ import {
   TRACK_DETECTION_METHOD_CODES,
   upsertMinuteFact,
 } from './minute-facts-store.js';
-import { text, finiteNumber as num, integerOrNull as integer, booleanCode as bool } from './shared-utils.js';
+import { text, integerOrNull as integer, booleanCode as bool } from './shared-utils.js';
 
 async function findHistoricalSession(db, input) {
   const broadcastStart = timestampMs(input.broadcastStartTime);

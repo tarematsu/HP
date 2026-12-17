@@ -10,7 +10,6 @@ test('YouTube ads prefer an available skip control before fullscreen recovery', 
   const skipAction = runtime.indexOf("arm(target, 'skip-ad', 600)", adBranch);
   const fullscreen = runtime.indexOf('return requestFullscreen();', skipAction);
   const guard = runtime.indexOf("return 'recovery';", fullscreen);
-  assert.match(runtime, /const skipSelector =/);
   assert.ok(
     adBranch >= 0 && skipAction > adBranch &&
     fullscreen > skipAction && guard > fullscreen);

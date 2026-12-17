@@ -41,8 +41,5 @@ test('obsolete feed-dirty triggers are retired without removing error recovery',
 test('scheduled liveness delegates directly inside the private video Worker', () => {
   assert.doesNotMatch(entrySource, /liveness-feed-repair/);
   assert.doesNotMatch(entrySource, /createLivenessRepairContext/);
-  assert.match(entrySource, /return core\.scheduled\(controller, env, ctx\)/);
-  assert.match(entrySource, /X-HomePanel-Internal-Service/);
-  assert.doesNotMatch(entrySource, /migrationFreezeEnabled/);
   assert.doesNotMatch(entrySource, /liveness.*acknowledg/i);
 });

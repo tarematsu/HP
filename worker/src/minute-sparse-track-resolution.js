@@ -1,7 +1,6 @@
 import {
   buildTrackDescriptor,
   integer,
-  text,
 } from './minute-facts-track-descriptor.js';
 import { resolveTracksBulk } from './minute-facts-track-resolution.js';
 import {
@@ -120,15 +119,3 @@ export async function resolveSparseTracks(db, oldDb, tracks, observedAt, context
   return [descriptor];
 }
 
-export function sparseAliasLookupShape(track) {
-  const descriptor = buildTrackDescriptor(track, {}, integer(track?.position) ?? 0);
-  return {
-    aliases: descriptor.aliases.map((alias, index) => ({ index, ...alias })),
-    direct: {
-      isrc: text(descriptor.isrc),
-      spotify_id: text(descriptor.spotify_id),
-      stationhead_track_id: integer(descriptor.stationhead_track_id),
-      canonical_key: text(descriptor.canonicalKey),
-    },
-  };
-}

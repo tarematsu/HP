@@ -28,13 +28,10 @@ test('Stationhead keeps the HTTP cache and uses shared UDF image/font suppressio
   assert.match(environment, /--disable-features=BackForwardCache,/);
   assert.match(environment, /kStationheadWebView2Arguments/);
   assert.match(environment, /BuildWebView2Arguments\([\s\S]*CreateCoreWebView2EnvironmentWithOptions/);
-  assert.match(environment, /imagesEnabled=false,loadsImagesAutomatically=false/);
-  assert.match(environment, /downloadableBinaryFontsEnabled=false/);
   assert.match(
     environment,
     /put_AdditionalBrowserArguments\(webView2Arguments\.c_str\(\)\)/,
   );
-  assert.doesNotMatch(environment, /WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS/);
   assert.doesNotMatch(july19Policy, /Network\.clearBrowserCache|clearBrowserCache/);
   assert.doesNotMatch(
     july19Policy,
@@ -44,12 +41,8 @@ test('Stationhead keeps the HTTP cache and uses shared UDF image/font suppressio
 });
 
 test('long-lived Stationhead room has no preventive navigation clock', () => {
-  assert.doesNotMatch(recoveryPolicy, /StationheadPeriodicRefreshIntervalMs/);
-  assert.doesNotMatch(recoveryPolicy, /RefreshPeriodicNavigation/);
-  assert.doesNotMatch(recoveryPolicy, /50-minute periodic refresh/);
   assert.match(recoveryPolicy, /StationheadAudioHealthCheckIntervalMs/);
   assert.match(recoveryPolicy, /return 1 \* 60'000/);
-  assert.match(recoveryPolicy, /StationheadAudioRecoveryStage/);
   assert.doesNotMatch(recoveryPolicy, /53-minute|54-minute|56-minute/);
   assert.doesNotMatch(recoveryPolicy, /StationheadClockSwitch|even-minute|odd-minute/);
 

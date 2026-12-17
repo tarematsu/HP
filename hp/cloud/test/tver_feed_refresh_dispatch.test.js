@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   dispatchTverFeedRefresh,
-  TVER_FEED_COORDINATOR_NAME,
-  TVER_FEED_REFRESH_PATH,
   VideoFeedCoordinator,
 } from '../src/tver_feed_refresh_coordinator.js';
 
@@ -25,8 +23,8 @@ describe('TVer feed refresh dispatch', () => {
     };
 
     await expect(dispatchTverFeedRefresh(env)).resolves.toEqual({ ok: true, episodeCount: 5 });
-    expect(calls[0]).toEqual({ name: TVER_FEED_COORDINATOR_NAME });
-    expect(calls[1].url).toBe(`https://homepanel.internal${TVER_FEED_REFRESH_PATH}`);
+    expect(calls[0]).toEqual({ name: 'tver-feed-refresh' });
+    expect(calls[1].url).toBe('https://homepanel.internal/tver-feed-refresh-run');
     expect(calls[1].init).toEqual({ method: 'POST' });
   });
 
@@ -37,7 +35,7 @@ describe('TVer feed refresh dispatch', () => {
   it('keeps the TVer refresh route POST-only before doing heavy work', async () => {
     const coordinator = new VideoFeedCoordinator({}, {});
     const response = await coordinator.fetch(new Request(
-      `https://homepanel.internal${TVER_FEED_REFRESH_PATH}`,
+      'https://homepanel.internal/tver-feed-refresh-run',
       { method: 'GET' },
     ));
     expect(response.status).toBe(405);

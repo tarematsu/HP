@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 const messages = source('app_messages.cpp');
 const layout = source('sh_layout.cpp');
 const webview = source('sh_webview.cpp');
-
-function section(text, start, end) {
-  const from = text.indexOf(start);
-  assert.notEqual(from, -1, `missing section: ${start}`);
-  const to = text.indexOf(end, from + start.length);
-  assert.notEqual(to, -1, `missing section terminator: ${end}`);
-  return text.slice(from, to);
-}
 
 function ordered(text, markers) {
   let previous = -1;

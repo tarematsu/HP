@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const readNative = relative => readFileSync(
   new URL(`../../native/src/${relative}`, import.meta.url),
@@ -11,14 +12,6 @@ const lifecycle = readNative('renderer_lifecycle.cpp');
 
 const panelWindows = readNative('renderer_panels/windows.inc');
 const bitmapCache = readNative('renderer_bitmap_cache.cpp');
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('dashboard initialization rolls back every partially started stage', () => {
   const initialize = section(

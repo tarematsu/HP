@@ -22,7 +22,6 @@ import {
   REGIONAL_MUSIC_ARTISTS,
   REGIONAL_MUSIC_SERVICES,
   YOUTUBE_MUSIC_ARTISTS,
-  regionalMusicServicesByPhase,
 } from '../src/regional-music-service-registry.js';
 
 const regionalConfig = JSON.parse(readFileSync(new URL('../wrangler.regional-music.jsonc', import.meta.url), 'utf8'));
@@ -39,9 +38,12 @@ test('regional music registry covers only the retained services and collectors',
     REGIONAL_MUSIC_DAILY_COLLECTORS.filter((collector) => !REGIONAL_MUSIC_SERVICE_COLLECTORS.includes(collector)).length,
     1,
   );
-  assert.deepEqual(regionalMusicServicesByPhase(1), ['youtube_music']);
-  assert.deepEqual(regionalMusicServicesByPhase(2), ['qq_music','kugou_music','kkbox']);
-  assert.deepEqual(regionalMusicServicesByPhase(3), []);
+  const byPhase = (phase) => Object.entries(REGIONAL_MUSIC_SERVICES)
+    .filter(([, service]) => service.phase === phase)
+    .map(([id]) => id);
+  assert.deepEqual(byPhase(1), ['youtube_music']);
+  assert.deepEqual(byPhase(2), ['qq_music','kugou_music','kkbox']);
+  assert.deepEqual(byPhase(3), []);
 });
 
 test('YouTube Music alone targets Aobazaka46 in addition to the three existing groups', () => {

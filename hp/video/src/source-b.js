@@ -95,12 +95,6 @@ async function resolveTwivideoApiUrls(sourceUrl, ids, mediaHost, signal, fetchIm
   return [...output];
 }
 
-export function addMediaCandidates(output, value, mediaHost = mediaHostFor()) {
-  const urls = extractVideoUrls(normalizeSignalText(value), Infinity, normalizeMediaHost(mediaHost));
-  for (const url of urls) output.add(url);
-  return output;
-}
-
 export async function collectSourceBMediaUrls(env = {}, signal, fetchImpl = globalThis.fetch) {
   if (typeof fetchImpl !== 'function') throw new Error('fetch is unavailable');
   throwIfBrowserSourceAborted(signal);

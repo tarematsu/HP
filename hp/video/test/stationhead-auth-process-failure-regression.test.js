@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const navigationPolicy = readFileSync(
   new URL('../../native/src/sh_auth_navigation_policy_fix.h', import.meta.url),
@@ -19,17 +20,8 @@ const webviewSource = readFileSync(
   'utf8',
 );
 
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
-
 test('auth process-failure policy remains in the final policy chain without a memory-target override', () => {
   assert.match(navigationPolicy, /#include "sh_auth_process_failure_policy_fix\.h"/);
-  assert.doesNotMatch(navigationPolicy, /kInteractiveAuthMemoryTarget/);
   assert.doesNotMatch(
     navigationPolicy,
     /COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_(?:LOW|NORMAL)|put_MemoryUsageTargetLevel/,

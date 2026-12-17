@@ -1,6 +1,6 @@
 import { REGIONAL_MUSIC_ARTISTS } from './regional-music-service-registry.js';
 import {
-  saveRegionalCollectorState,
+  finishRegionalCollection,
   saveRegionalPlaylist,
   saveRegionalPlaylistMembership,
   saveRegionalPlaylistSnapshot,
@@ -257,21 +257,9 @@ export async function collectKkbox(
   }
   tracks = uniqueTracks.size;
 
-  const status = failures.length === 0 ? 'ok' : charts ? 'degraded' : 'error';
-  await saveRegionalCollectorState(env, {
-    service: 'kkbox',
-    status,
-    last_attempt_at: observedAt,
-    last_success_at: charts ? observedAt : null,
-    last_error_class: failures.length ? 'collection_error' : null,
-    last_error_message: failures.length ? JSON.stringify(failures).slice(0, 1000) : null,
-    entity_counts: {
-      charts,
-      tracks,
-      playlist_memberships: memberships,
-      failures: failures.length,
-    },
-    updated_at: observedAt,
+  const status = await finishRegionalCollection(env, {
+    service: 'kkbox', observedAt, failures, useful: charts,
+    counts: { charts, tracks, playlist_memberships: memberships },
   });
 
   return {

@@ -1,7 +1,7 @@
 import { ensureAuthControlRow, readAuthState } from './auth-state.js';
 import { configFromEnv, snapshotPersistenceDue } from './collector-config.js';
 import { sanitizeFailureDetail } from './collector-failure.js';
-import { jwtExpiryMs, normalizeBearer } from './shared.js';
+import { jwtExpiryMs } from './shared.js';
 import { stationheadInitialFollowerRegistrar } from './stationhead-source-runtime.js';
 import { acquireStationheadGuestSession } from './stationhead-guest-session.js';
 import { persistStationheadCollectorD1Credentials } from './stationhead-collector-state-d1.js';

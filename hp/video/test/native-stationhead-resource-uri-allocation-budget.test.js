@@ -13,7 +13,6 @@ const webview = readFileSync(new URL('../../native/src/sh_webview.cpp', import.m
 const cmake = readFileSync(new URL('../../native/CMakeLists.txt', import.meta.url), 'utf8');
 
 test('the single active Stationhead resource callback is allocation-free and explicitly selected', () => {
-  assert.match(webview, /#include "sh_runtime_script_resource_policy_fix\.h"/);
   assert.match(webview, /ApplyStationheadResourceBlockingScriptFixed\(/);
   const active = activePolicy.slice(activePolicy.indexOf('inline void ApplyStationheadResourceBlockingScriptFixed('));
   assert.equal((active.match(/add_WebResourceRequested\(/g) || []).length, 1);

@@ -76,6 +76,3 @@ export class VideoFeedCoordinator {
     });
   }
 }
-
-export const TVER_FEED_COORDINATOR_NAME = COORDINATOR_NAME;
-export const TVER_FEED_REFRESH_PATH = REFRESH_PATH;

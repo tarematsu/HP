@@ -270,14 +270,3 @@ export async function pruneOldSnapshots(env, now = Date.now()) {
   };
 }
 
-export async function pruneOldSnapshotsSafely(env, now = Date.now()) {
-  try {
-    return await pruneOldSnapshots(env, now);
-  } catch (error) {
-    console.error(JSON.stringify({
-      event: 'snapshot_retention_failed',
-      error: String(error?.message || error).slice(0, 1000),
-    }));
-    return { skipped: true, reason: 'retention-error', error: error?.message || String(error) };
-  }
-}

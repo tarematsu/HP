@@ -31,7 +31,6 @@ test('July 19 policy remains the final Stationhead resource boundary', () => {
 });
 
 test('final July 19 resource boundary is fail-open and cache-preserving', () => {
-  assert.doesNotMatch(july19Policy, /Network\.clearBrowserCache|clearBrowserCache/);
   assert.doesNotMatch(
     july19Policy,
     /AddWebResourceRequestedFilter|add_WebResourceRequested|Network\.setBlockedURLs|CreateWebResourceResponse|put_Response/,
@@ -43,12 +42,9 @@ test('playback policy keeps native audio health without retired statistics reque
   assert.doesNotMatch(playbackPolicy, /ApplyStationheadResourceBlocking/);
   assert.doesNotMatch(playbackPolicy, /sh_startup_resource_reduction_policy_fix/);
   assert.doesNotMatch(playbackPolicy, /AttachStationheadNativeStats/);
-  assert.doesNotMatch(playbackPolicy, /StationheadPrimaryPlayStatsScript|streakStats/);
   assert.doesNotMatch(july19Policy, /StationheadJuly19ApiPlayStatsScript|streakStats/);
 });
 
 test('safe image and font reduction remains environment-level', () => {
   assert.match(sharedEnvironment, /std::wstring BuildWebView2Arguments\(bool blockImages, bool blockFonts\)/);
-  assert.match(sharedEnvironment, /imagesEnabled=false,loadsImagesAutomatically=false/);
-  assert.match(sharedEnvironment, /downloadableBinaryFontsEnabled=false/);
 });

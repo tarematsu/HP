@@ -16,7 +16,6 @@ const layout = readFileSync(
 );
 
 test('Plug Mini footer shows rounded integer watts without ON/OFF state', () => {
-  assert.match(dashboardParser, /const double watts = NumberOrNaN\(item, L"watts"\)/);
   assert.match(
     dashboardParser,
     /std::to_wstring\(static_cast<int>\(std::round\(watts\)\)\) \+ L"W"/,

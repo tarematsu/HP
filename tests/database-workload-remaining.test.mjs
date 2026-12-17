@@ -92,10 +92,10 @@ test('snapshot health count keeps D1 work request-scoped', async () => {
 });
 
 test('Sakurazaka raw main save stage does not parse or stringify upstream payloads', () => {
-  const source = readFileSync(new URL('../worker/src/official-news-probe.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../worker/src/solo-station-collector.js', import.meta.url), 'utf8');
   const main = source.slice(
-    source.indexOf('export async function collectStationMain'),
-    source.indexOf('export async function decodeStationMain'),
+    source.indexOf('async function collect('),
+    source.indexOf('async function decode('),
   );
   assert.match(main, /response\.text|stationTextRequest/);
   assert.doesNotMatch(main, /JSON\.(?:parse|stringify)|response\.json|json_(?:valid|extract)/);

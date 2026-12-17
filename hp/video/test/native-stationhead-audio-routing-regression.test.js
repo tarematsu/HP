@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const readNative = relative => readFileSync(
   new URL(`../../native/src/${relative}`, import.meta.url), 'utf8');
@@ -8,14 +9,6 @@ const audio = readNative('sh_audio.cpp');
 const app = readNative('app.cpp');
 const handles = readNative('app_stationhead_handles.cpp');
 const assets = readNative('embedded_ui.cpp');
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('single Stationhead mute path uses only the native WebView2 mute API', () => {
   const setMuted = section(audio, 'void StationheadPlayer::SetMuted(bool muted) noexcept',

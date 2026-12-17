@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  hourBucket,
   minuteBucket,
   payloadHash,
   sourceIdentity,
@@ -9,7 +8,6 @@ import {
 
 test('time buckets are deterministic', () => {
   assert.equal(minuteBucket(1782133437000), 1782133380000);
-  assert.equal(hourBucket(1782133437000), 1782133200000);
 });
 
 test('all internal writes use the cloud collector identity and priority', () => {

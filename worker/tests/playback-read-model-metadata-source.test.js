@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { loadReadModelTrackMetadata } from '../src/minute-facts-read-model.js';
+import { loadReadModelTrackMetadata } from '../src/read-model-metadata-indexed.js';
 
 function metadataDb(rows, calls, name) {
   return {

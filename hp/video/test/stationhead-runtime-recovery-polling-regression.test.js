@@ -25,7 +25,6 @@ test('blank recovery owns only bounded one-shot checks', () => {
 });
 
 test('lifecycle owns recovery arming and teardown', () => {
-  assert.match(lifecycle, /armBlankRecovery\(\)/);
   assert.match(lifecycle, /pagehide/);
   assert.match(lifecycle, /blankTimer, blankConfirmTimer/);
   assert.doesNotMatch(lifecycle, /location\.reload\(\)|sessionStorage/);

@@ -11,16 +11,8 @@ const appHeader = readFileSync(
   'utf8',
 );
 
-const rendererHeader = readFileSync(
-  new URL('../../native/src/web_renderer.h', import.meta.url),
-  'utf8',
-);
 const nativeMediaHost = readFileSync(
   new URL('../../native/src/renderer_panels/media_host.inc', import.meta.url),
-  'utf8',
-);
-const stationheadPlayerHeader = readFileSync(
-  new URL('../../native/src/sh.h', import.meta.url),
   'utf8',
 );
 const stationheadHandles = readFileSync(
@@ -56,12 +48,6 @@ test('healthy hidden Stationhead profiles skip costly maintenance during another
   assert.match(stationheadHandles, /player_->EvaluateAudioLossRecovery\(nowMs\);\s*return;/);
 });
 
-test('steady Stationhead ticks read only the authorization flag', () => {
-  assert.match(stationheadPlayerHeader, /bool SpotifyAuthorizationActive\(\) const/);
-  assert.match(stationheadHandles, /player_->SpotifyAuthorizationActive\(\)/);
-  assert.doesNotMatch(stationheadHandles, /player_->Status\(\)\.spotifyAuthorization/);
-});
-
 test('only active air history flushes dirty data on normal shutdown', () => {
   assert.match(appHeader, /struct HistoryFlushGuard/);
   assert.match(appHeader, /bool SaveAirHistory\(\) const;/);
@@ -76,16 +62,7 @@ test('only active air history flushes dirty data on normal shutdown', () => {
   assert.match(airHistory, /airHistoryDirty_ = true;/);
 });
 
-test('missing serial sensors use bounded exponential retry backoff', () => {
-  assert.match(sensorSerial, /kSerialRetryInitial = std::chrono::seconds\(10\)/);
-  assert.match(sensorSerial, /kSerialRetryMaximum = std::chrono::seconds\(60\)/);
-  assert.match(sensorSerial, /retryDelay = std::min\(retryDelay \* 2, kSerialRetryMaximum\)/);
-  assert.match(sensorSerial, /if \(changed\) PostMessageW\(window_, WM_HP_SENSOR_UPDATED/);
-  assert.doesNotMatch(sensorSerial, /wait_for\(lock, std::chrono::seconds\(10\)/);
-});
-
 test('UD-CO2S sampling and renderer publication have a one-minute minimum interval', () => {
-  assert.match(sensorSerial, /kSensorReadInterval = std::chrono::minutes\(1\)/);
   assert.match(
     sensorSerial,
     /sampleReceived = true;[\s\S]*sampleAcceptedAt = std::chrono::steady_clock::now\(\);[\s\S]*PostMessageW\(window_, WM_HP_SENSOR_UPDATED, 0, 0\);[\s\S]*break;/,
@@ -106,8 +83,6 @@ test('UD-CO2S stream is stopped on every serial exit path', () => {
 });
 
 test('unused artwork pipeline performs no steady-state memory, disk, or network work', () => {
-  assert.match(artworkCache, /inline std::wstring CacheArtworkUrl/);
-  assert.match(artworkCache, /return \{\};/);
   assert.doesNotMatch(
     artworkCache,
     /MemoryIndex|WinHttpDownload|NetworkRequestCoordinator|spotify-artwork-cache/,

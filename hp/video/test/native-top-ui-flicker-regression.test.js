@@ -57,6 +57,5 @@ test('top controls remain back buffered after media status-strip removal', () =>
   assert.match(overlay, /BitBlt\(dc, 0, 0, width, height, paintDc, 0, 0, SRCCOPY\)/);
 
   assert.match(mediaWindow, /case WM_ERASEBKGND:[\s\S]*return 1/);
-  assert.doesNotMatch(mediaWindow, /HomePanelNativeSpotifyStatus/);
   assert.doesNotMatch(mediaWindow, /CreateCompatibleDC\(dc\)/);
 });

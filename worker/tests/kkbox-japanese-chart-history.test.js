@@ -2,12 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  kkboxHistoryRecord,
   mergeKkboxJapaneseHistory,
   upsertKkboxJapaneseHistoryArtifacts,
 } from '../src/kkbox-japanese-chart-history.js';
 
 const chart = { territory: 'tw', period: 'weekly', type: 'newrelease' };
+function kkboxHistoryRecord(chartValue, resultValue, requestedDate) {
+  return {
+    territory: chartValue.territory,
+    period_type: chartValue.period,
+    chart_type: chartValue.type,
+    requested_date: requestedDate,
+    period: resultValue.provider_date,
+    status: 'ok',
+    source_url: resultValue.source_url ?? null,
+    source_rows: Number(resultValue.source_rows) || 0,
+    entries: resultValue.entries || [],
+  };
+}
 const result = {
   provider_date: '2024-10-03',
   source_url: 'https://example.invalid/chart',

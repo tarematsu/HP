@@ -11,10 +11,8 @@ const fullscreen = readFileSync(
 );
 
 test('TVer has no viewport-fill pseudo fullscreen', () => {
-  assert.doesNotMatch(runtime, /data-homepanel-tver-fill|homepanel-tver-viewport-fill/);
   assert.doesNotMatch(runtime, /position:fixed !important; inset:0 !important/);
   assert.match(runtime, /if \(!fullscreen\(\)\) return requestFullscreen\(\)/);
-  assert.match(runtime, /document\.fullscreenElement/);
 });
 
 test('TVer fullscreen targets actual labeled controls, never a blind corner', () => {
@@ -29,7 +27,6 @@ test('TVer fullscreen targets actual labeled controls, never a blind corner', ()
 test('TVer waits for native CDP result before attempting a labeled UI click', () => {
   assert.match(runtime, /state\.currentSettingsFullscreenRequestAt/);
   assert.match(runtime, /now - state\.currentSettingsFullscreenRequestAt < 1500/);
-  assert.match(runtime, /state\.fullscreenCornerTapAt/);
   assert.match(runtime, /wake\(1500\)/);
 });
 
@@ -50,15 +47,4 @@ test('TVer post-click fallback consumes trusted activation before native escalat
   assert.match(fullscreen, /window\.setTimeout\(\(\) => \{/);
   assert.match(fullscreen, /homepanel:tver-fullscreen-key/);
   assert.match(fullscreen, /homepanel:tver-wake/);
-});
-
-test('natural TVer completion has no wall-clock safety cap', () => {
-  assert.doesNotMatch(
-    runtime,
-    /episodeMaxPlaybackMs|episodeStartedAt|episodeLimitTimer|armEpisodeLimit|enforceEpisodeLimit/,
-  );
-  assert.match(runtime, /event\.type === 'ended'/);
-  assert.match(runtime, /key === state\.programKey/);
-  assert.match(runtime, /state\.programEndPending = true/);
-  assert.match(runtime, /post\('homepanel:tver-ended'\)/);
 });

@@ -97,8 +97,6 @@ export async function readPlaybackExclusionStatus(db, limit) {
   }, items, limit);
 }
 
-export const readBlocklistStatus = readPlaybackExclusionStatus;
-
 export async function readStatusSnapshot(db, limit) {
   const [state, excluded, countResult] = await db.batch([
     prepareLivenessStateRead(db),

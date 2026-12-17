@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runCollection } from '../src/collector-runner.js';
 import { combinedAbortSignal } from '../src/request-signal.js';
 
 function context() {
@@ -11,22 +10,6 @@ function context() {
     waitUntil(task) { tasks.push(Promise.resolve(task)); },
   };
 }
-
-test('collector calls are never deduplicated through a module-level promise', async () => {
-  const resolvers = [];
-  let calls = 0;
-  const collector = () => {
-    calls += 1;
-    return new Promise((resolve) => resolvers.push(resolve));
-  };
-  const first = runCollection({}, 'first', collector);
-  const second = runCollection({}, 'second', collector);
-  await Promise.resolve();
-  assert.equal(calls, 2);
-  resolvers[0]('first');
-  resolvers[1]('second');
-  assert.deepEqual(await Promise.all([first, second]), ['first', 'second']);
-});
 
 test('chat fallback preserves the caller abort signal', async () => {
   const controller = new AbortController();

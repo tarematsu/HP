@@ -3,8 +3,6 @@ import test from 'node:test';
 
 import {
   diagnoseCollectorFailure,
-  diagnosisFromState,
-  isD1Failure,
   recordCollectorFailure,
   sanitizeFailureDetail,
 } from '../src/collector-failure.js';
@@ -115,42 +113,3 @@ test('recordCollectorFailure reports missing and failing D1 without throwing awa
   assert.equal(failed.recordError.includes('hidden-secret'), false);
 });
 
-test('diagnosisFromState preserves active incidents and ignores stale recovered errors', () => {
-  const active = diagnosisFromState({
-    last_success_at: 1_000,
-    failure_last_at: 2_000,
-    failure_first_at: 1_500,
-    failure_code: 'STATIONHEAD_TIMEOUT',
-    failure_stage: 'sh_channel_request',
-    failure_detail: 'request timed out',
-    failure_count: 4,
-    failure_source: 'cloudflare',
-  });
-  assert.equal(active.code, 'STATIONHEAD_TIMEOUT');
-  assert.equal(active.firstAt, 1_500);
-  assert.equal(active.count, 4);
-  assert.equal(active.source, 'cloudflare');
-  assert.equal(isD1Failure(active), false);
-
-  const recovered = diagnosisFromState({
-    last_success_at: 3_000,
-    failure_last_at: 2_000,
-    failure_code: 'D1_READ_ERROR',
-  });
-  assert.equal(recovered, null);
-
-  const staleCollectorError = diagnosisFromState({
-    last_success_at: 3_000,
-    last_run_at: 2_000,
-    last_error: 'Stationhead API 503',
-  });
-  assert.equal(staleCollectorError, null);
-
-  const activeCollectorError = diagnosisFromState({
-    last_success_at: 3_000,
-    last_run_at: 4_000,
-    last_error: 'Stationhead API 503',
-  });
-  assert.equal(activeCollectorError.code, 'STATIONHEAD_UPSTREAM_ERROR');
-  assert.equal(activeCollectorError.at, 4_000);
-});

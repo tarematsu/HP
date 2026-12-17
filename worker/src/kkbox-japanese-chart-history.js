@@ -88,21 +88,6 @@ function sortHistory(a, b) {
     || String(a.title || '').localeCompare(String(b.title || ''));
 }
 
-export function kkboxHistoryRecord(chart, result, requestedDate = null) {
-  const period = dateOnly(result?.provider_date) || dateOnly(requestedDate);
-  return {
-    territory: chart.territory,
-    period_type: chart.period,
-    chart_type: chart.type,
-    requested_date: dateOnly(requestedDate) || period,
-    period,
-    status: 'ok',
-    source_url: result?.source_url ?? null,
-    source_rows: Number(result?.source_rows) || 0,
-    entries: Array.isArray(result?.entries) ? result.entries.filter(currentGroupEntry) : [],
-  };
-}
-
 export function kkboxHistoryRecordsFromSnapshot(snapshot) {
   if (snapshot?.service !== 'kkbox') return [];
   const tracks = new Map((Array.isArray(snapshot?.tracks) ? snapshot.tracks : [])

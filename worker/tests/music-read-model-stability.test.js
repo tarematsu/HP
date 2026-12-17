@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { runPagesResponseFetch } from '../src/pages-response-fetch-entry.js';
@@ -43,8 +42,3 @@ for (const modelKey of ['apple-music', 'amazon-music', 'regional-music']) {
   });
 }
 
-test('Amazon replacement scans keep the previous complete ranks until the new scan completes', () => {
-  const source = readFileSync(new URL('../src/amazon-music-pipeline.js', import.meta.url), 'utf8');
-  assert.match(source, /resetRanks: complete/);
-  assert.doesNotMatch(source, /resetRanks\s*=\s*true/);
-});

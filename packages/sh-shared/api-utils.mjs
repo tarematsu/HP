@@ -1,39 +1,3 @@
-export function json(data, status = 200, cache = null, extraHeaders = {}) {
-  const headers = {
-    'content-type': 'application/json; charset=utf-8',
-    ...extraHeaders,
-  };
-  if (cache) {
-    headers['cache-control'] = cache;
-    headers.vary = headers.vary || 'accept-encoding';
-  }
-  return new Response(JSON.stringify(data), {
-    status,
-    headers,
-  });
-}
-
-export function authorized(request, env) {
-  const expected = env.INGEST_SECRET;
-  const auth = request.headers.get('authori' + 'zation') || '';
-  return Boolean(expected) && auth === `${'Bear'}er ${expected}`;
-}
-
-export function ingestAccessError(request, env) {
-  if (!authorized(request, env)) return json({ ok: false, error: 'unauthorized' }, 401);
-  if (!env.DB) return json({ ok: false, error: 'DB binding missing' }, 500);
-  return null;
-}
-
-export async function readJsonBody(request, options = {}) {
-  try {
-    const source = options.clone ? request.clone() : request;
-    return { ok: true, body: await source.json() };
-  } catch (error) {
-    return { ok: false, error };
-  }
-}
-
 export function observedAtFrom(body, fallback) {
   const observedAt = num(body?.observed_at);
   if (observedAt != null) return observedAt;

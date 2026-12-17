@@ -124,9 +124,3 @@ export function buildRebuildCandidates(rows = [], previousRow = null, options = 
   };
 }
 
-export function retainUncommittedRebuildCandidate(result, candidate, remaining) {
-  if (result?.enqueued) return true;
-  remaining.push(candidate);
-  return false;
-}
-

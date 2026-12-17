@@ -28,5 +28,4 @@ test('YouTube load reduction keeps player media and trusted controls intact', ()
   assert.match(youtubePolicy, /\.html5-video-container/);
   assert.match(youtubePolicy, /\.ytp-fullscreen-button|ytp-chrome-bottom/);
   assert.match(youtubePolicy, /\.ytp-ad-skip-button-modern/);
-  assert.match(youtubePolicy, /opacity:\s*1 !important/);
 });

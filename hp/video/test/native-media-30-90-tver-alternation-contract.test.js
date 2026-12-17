@@ -91,6 +91,5 @@ test('YouTube health uses a 60-second backstop plus unified event wakeups', () =
 
 test('TVer episode navigation keeps the existing controller and profile', () => {
   assert.match(mediaHost, /NativeMediaTverCurrentEpisodeUrl\(hostWindow_, alive_\)/);
-  assert.match(mediaHost, /webview_->Navigate\(url\.c_str\(\)\)/);
   assert.doesNotMatch(mediaHost, /ClearBrowsingData|COREWEBVIEW2_BROWSING_DATA_KINDS/);
 });

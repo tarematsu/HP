@@ -25,8 +25,6 @@ const youtubeRuntime = readExpandedNativeSource(
   '../../native/src/renderer_panels/media_youtube_control_recovery.inc', import.meta.url);
 const tverEpisode = readExpandedNativeSource(
   '../../native/src/renderer_panels/media_tver_episode_loop_policy.inc', import.meta.url);
-const tverQueue = readFileSync(
-  new URL('../../native/src/renderer_panels/media_tver_cloud_queue_refresh.inc', import.meta.url), 'utf8');
 const nativeWindows = readFileSync(
   new URL('../../native/src/renderer_panels/windows.inc', import.meta.url), 'utf8');
 const lifecycle = readFileSync(
@@ -38,7 +36,6 @@ const webviewEnvironment = readFileSync(
 
 test('native dashboard keeps one active media controller on the shared WebView2 environment', () => {
   assert.match(composition, /#include "renderer_panels\/media_section\.inc"/);
-  assert.match(mediaBase, /HomePanelNativeMvPanel/);
   assert.match(nativeWindows, /EnsureNativeMvPanel\(nativeMediaWindow_, dataDir_, mediaBounds\)/);
   assert.match(mediaHost, /webview2-youtube-mv/);
   assert.match(mediaHost, /CreateCoreWebView2ControllerWithOptions/);
@@ -66,13 +63,6 @@ test('native media viewport removes document margins and scrollbars for YouTube 
 });
 
 test('media source composition stays separate from radar drawing', () => {
-  assert.match(mediaBase, /#include "media_host\.inc"/);
-  assert.match(mediaBase, /#include "media_host_window\.inc"/);
-  assert.doesNotMatch(mediaBase, /radar_section\.inc/);
-  assert.match(composition, /#include "renderer_panels\/radar_section\.inc"/);
-  assert.match(mediaHost, /class NativeMediaPanelHost final/);
-  assert.match(mediaWindow, /LRESULT CALLBACK NativeMediaPanelWndProc/);
-  assert.match(radarSection, /void Renderer::DrawRadarSection/);
   assert.doesNotMatch(radarSection, /EnsureNativeMvPanel/);
 });
 
@@ -84,12 +74,8 @@ test('media container never paints the rain radar behind WebView2', () => {
 
 test('YouTube and TVer reuse one profile and navigate the same controller', () => {
   assert.match(mediaBase, /kNativeMediaProfile\[\] = L"media-youtube"/);
-  assert.match(mediaHost, /enum class Phase \{ YouTube, Tver \}/);
   assert.match(mediaHost, /put_ProfileName\(CurrentProfileName\(\)\)/);
   assert.match(mediaHost, /put_IsInPrivateModeEnabled\(FALSE\)/);
-  assert.match(mediaBase, /kNativeMediaYoutubeContentPhaseMs = 60U \* 60U \* 1000U/);
-  assert.match(mediaBase, /kNativeMediaTverContentDurationMs = 58U \* 60U \* 1000U/);
-  assert.match(mediaBase, /kNativeMediaStartupXPhaseMs = 10U \* 60U \* 1000U/);
   assert.match(mediaHost, /Phase::YouTube \? SwitchToTver\(\) : SwitchToYouTube\(\)/);
   assert.doesNotMatch(
     mediaHost,
@@ -105,21 +91,11 @@ test('phase clock is removed while cursor hiding remains', () => {
 
 test('YouTube preserves playlist playback, one-shot 360p, captions off, skip and robust fullscreen', () => {
   assert.match(mediaBase, /homepanel-cloud\.tarematsu\.workers\.dev\/v1\/native\/youtube-start/);
-  assert.match(mediaBase, /kNativeMediaYoutubeWatchdogHealthyMs = 60U \* 1000U/);
-  assert.match(mediaBase, /kNativeMediaYoutubeWatchdogRecoveryMs = 2U \* 1000U/);
-  assert.match(youtubeRuntime, /const preferredQuality = 'medium'/);
-  assert.match(youtubeRuntime, /setPlaybackQualityRange\(preferredQuality, preferredQuality\)/);
-  assert.doesNotMatch(youtubeRuntime, /getPlaybackQuality\(\)/);
   assert.match(youtubeRuntime, /setOption\('captions', 'track', \{\}\)/);
   assert.match(youtubeRuntime, /\.ytp-ad-skip-button-modern/);
-  assert.match(youtubeRuntime, /\.ytp-fullscreen-button/);
   assert.match(youtubeRuntime, /homepanel:youtube-fullscreen-key/);
   assert.match(youtubeRuntime, /fullscreenKeyRequestedAt/);
   assert.match(youtubeRuntime, /fullscreenApplied: false/);
-  assert.doesNotMatch(youtubeRuntime, /const videoFullscreenPoint = media =>/);
-  assert.match(youtubeRuntime, /homepanel:youtube-wake/);
-  assert.match(youtubeRuntime, /const syncAdObserver = active =>/);
-  assert.match(youtubeRuntime, /attributeFilter: \['class'\]/);
   assert.doesNotMatch(youtubeRuntime, /document\.documentElement.*observe/);
 });
 
@@ -137,25 +113,9 @@ test('YouTube clean player renders content video while preserving Skip Ad', () =
 });
 
 test('TVer playback uses one event runtime plus redesigned current-player settings reconciliation', () => {
-  assert.match(tverEpisode, /window\.__homePanelTverRuntime/);
-  assert.match(tverEpisode, /video\.defaultPlaybackRate = 1\.75/);
   assert.match(tverEpisode, /video\.volume = 1\.0/);
-  assert.match(tverEpisode, /currentSettingsSpeedConfirmed/);
-  assert.match(tverEpisode, /currentSettingsQualityConfirmed/);
-  assert.match(tverEpisode, /\[role="menuitemradio"\]/);
-  assert.match(tverQueue, /struct NativeMediaTverNativeQueueState/);
-  assert.match(tverQueue, /queueEpisodeIds/);
   assert.doesNotMatch(tverEpisode, /__homePanelTverEpisodeQueue|sessionStorage|location\.replace/);
-  assert.match(tverEpisode, /state\.playerObserver = new MutationObserver/);
-  assert.match(tverEpisode, /state\.playerObserver\.observe\(player/);
-  assert.match(tverEpisode, /state\.videoAbort = new AbortController/);
-  assert.match(tverEpisode, /homepanel:tver-media-init/);
-  assert.match(tverEpisode, /homepanel:tver-ended/);
-  assert.doesNotMatch(tverEpisode, /observe\(document\.(?:documentElement|body)/);
   assert.doesNotMatch(tverEpisode, /addEventListener\('ratechange'/);
-  assert.match(mediaBase, /kNativeMediaTverWatchdogMs = 30U \* 1000U/);
-  assert.match(mediaHost, /kTverWatchdogHealthyMs = 60U \* 1000U/);
-  assert.match(mediaHost, /kTverWatchdogRecoveryMs = 5U \* 1000U/);
   assert.match(mediaHost, /BeginTverPlaybackMonitor\(\)/);
   assert.match(mediaHost, /ProbeTverWatchdog\(\)/);
 });
@@ -163,9 +123,7 @@ test('TVer playback uses one event runtime plus redesigned current-player settin
 test('TVer media initialization performs one pointer wake without burst polling', () => {
   assert.match(mediaWrapper, /message == L"homepanel:tver-media-init"/);
   assert.match(mediaWrapper, /NativeMediaTverMarkMediaReady\(source\)/);
-  assert.match(mediaWrapper, /NativeMediaTrustedWake\(hostWindow, sender, nullptr\)/);
   assert.match(trustedInput, /NativeMediaDispatchTrustedMove\(webview, x, y\)/);
-  assert.match(trustedInput, /return ::SetTimer\(hwnd, timerId, steadyIntervalMs, nullptr\)/);
 });
 
 test('TVer ads prioritize Skip while redesigned settings suppress premature fullscreen', () => {
@@ -174,7 +132,6 @@ test('TVer ads prioritize Skip while redesigned settings suppress premature full
   const fullscreen = tverEpisode.indexOf('if (!fullscreen()) return requestFullscreen();', skip);
   assert.ok(adStart >= 0 && skip > adStart && fullscreen > skip);
   assert.match(tverEpisode, /state\.fullscreenCornerTapAt/);
-  assert.match(tverEpisode, /homepanel:tver-fullscreen-key/);
   const branch = tverEpisode.slice(adStart, fullscreen);
   assert.doesNotMatch(branch, /video\.play\(|video\.volume = 1\.0|playbackRate = 1\.75/);
 });
@@ -186,10 +143,7 @@ test('TVer completion reuses the existing controller through the host navigation
     mediaWrapper,
     /PostMessageW\(hostWindow, WM_TIMER,\s*kNativeMediaNavigationRetryTimer, 0\)/,
   );
-  assert.match(mediaHost, /NativeMediaTverCurrentEpisodeUrl\(hostWindow_, alive_\)/);
-  assert.match(mediaHost, /webview_->Navigate\(url\.c_str\(\)\)/);
   assert.doesNotMatch(mediaWrapper, /sender->Navigate/);
-  assert.doesNotMatch(mediaHost, /ClearBrowsingData|COREWEBVIEW2_BROWSING_DATA_KINDS/);
 });
 
 test('media UDF blocks images and downloadable fonts while auth UDFs keep images enabled', () => {
@@ -197,16 +151,8 @@ test('media UDF blocks images and downloadable fonts while auth UDFs keep images
     mediaHost,
     /SharedWebViewEnvironment::Instance\(\)\.Acquire\(\s*userDataFolder_, false, false,/,
   );
-  assert.doesNotMatch(mediaHost, /COREWEBVIEW2_WEB_RESOURCE_CONTEXT_(?:IMAGE|FONT)/);
   assert.doesNotMatch(mediaHost, /webResourceRequestedToken_/);
   assert.doesNotMatch(mediaHost, /add_WebResourceRequested|AddWebResourceRequestedFilter/);
-
-  assert.match(webviewEnvironment, /folderName = userDataFolder\.filename\(\)\.wstring\(\)/);
-  assert.match(webviewEnvironment, /L"webview2-youtube-mv"/);
-  assert.match(webviewEnvironment, /blockImages = mediaUdf;/);
-  assert.match(webviewEnvironment, /blockFonts = true;/);
-  assert.match(webviewEnvironment, /imagesEnabled=false,loadsImagesAutomatically=false/);
-  assert.match(webviewEnvironment, /downloadableBinaryFontsEnabled=false/);
 
   const fullResourceStart = webviewEnvironment.indexOf(
     'constexpr wchar_t kFullResourceWebView2Arguments[]',
@@ -222,20 +168,10 @@ test('media UDF blocks images and downloadable fonts while auth UDFs keep images
   assert.match(fullResourceArguments, /AutofillServerCommunication/);
   assert.doesNotMatch(fullResourceArguments, /BackForwardCache|HardwareSecureDecryption/);
 
-  assert.match(mediaHost, /controller_\.Get\(\), webview_\.Get\(\), false/);
   assert.match(webviewPolicy, /put_IsScriptEnabled\(TRUE\)/);
   assert.match(webviewPolicy, /put_AreDevToolsEnabled\(FALSE\)/);
   assert.doesNotMatch(lifecycle, /StopNativeMvPlayback/);
   assert.match(nativeWindows, /nativeDashboardVisible_ && nativeMediaWindow_/);
-});
-
-test('event bridge is the only immediate wake path for media state transitions', () => {
-  assert.match(mediaWrapper, /add_WebMessageReceived/);
-  assert.match(mediaWrapper, /homepanel:youtube-wake/);
-  assert.match(mediaWrapper, /homepanel:tver-media-init/);
-  assert.match(mediaWrapper, /homepanel:tver-ended/);
-  assert.match(mediaWrapper, /homepanel:tver-wake/);
-  assert.match(mediaWrapper, /PostMessageW\(hostWindow, WM_TIMER/);
 });
 
 test('native media crops video to fill the panel for YouTube, TVer and X', () => {

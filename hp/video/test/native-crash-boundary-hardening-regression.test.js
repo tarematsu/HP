@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const readNative = relative => readFileSync(
   new URL(`../../native/src/${relative}`, import.meta.url),
@@ -13,14 +14,6 @@ const loggerSource = readNative('logger.cpp');
 const updateSource = readNative('app_update.cpp');
 const sensorsSource = readNative('sensors.cpp');
 const sharedEnvironment = readNative('shared_webview_environment.cpp');
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('runtime logging is a noexcept zero-I/O compatibility stub', () => {
   assert.match(loggerHeader, /explicit Logger\([^)]*\) noexcept \{\}/);

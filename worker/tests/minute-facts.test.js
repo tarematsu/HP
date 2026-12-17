@@ -4,7 +4,6 @@ import test from 'node:test';
 import {
   minuteFactCollectorCode,
   scoreCode,
-  scoreFromCode,
 } from '../src/minute-facts-normalize.js';
 import {
   FACT_QUALITY_FLAGS,
@@ -132,5 +131,4 @@ test('minute fact repeated labels and scores use compact codes', () => {
   assert.equal(minuteFactCollectorCode('legacy-migration'), 3);
   assert.equal(scoreCode(0.9), 90);
   assert.equal(scoreCode(1), 100);
-  assert.equal(scoreFromCode(55), 0.55);
 });

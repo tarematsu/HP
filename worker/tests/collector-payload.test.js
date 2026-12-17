@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  attachMinuteFactQueueMetadata,
   extractQueue,
   minuteFactQueue,
   minuteFactSnapshot,
@@ -157,26 +156,3 @@ test('read models retain bounded channel and track presentation fields without r
   });
 });
 
-test('attachMinuteFactQueueMetadata fills missing presentation fields without overwriting upstream values', () => {
-  const queue = {
-    tracks: [
-      { spotify_id: 'a', title: null, artist: null, album_name: null, thumbnail_url: null },
-      { spotify_id: 'b', title: 'Upstream title', artist: null, thumbnail_url: null },
-      { spotify_id: 'missing', title: null },
-    ],
-  };
-  const hydrated = attachMinuteFactQueueMetadata(queue, [
-    { spotify_id: 'a', title: 'Stored title', artist: 'Stored artist', thumbnail_url: 'https://example.com/a.jpg' },
-    { spotify_id: 'b', title: 'Stored replacement', artist: 'Stored artist B' },
-  ]);
-  assert.deepEqual(hydrated.tracks[0], {
-    spotify_id: 'a',
-    title: 'Stored title',
-    artist: 'Stored artist',
-    album_name: null,
-    thumbnail_url: 'https://example.com/a.jpg',
-  });
-  assert.equal(hydrated.tracks[1].title, 'Upstream title');
-  assert.equal(hydrated.tracks[1].artist, 'Stored artist B');
-  assert.deepEqual(hydrated.tracks[2], queue.tracks[2]);
-});

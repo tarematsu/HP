@@ -9,14 +9,10 @@ const tverRuntime = readExpandedNativeSource(
   '../../native/src/renderer_panels/media_tver_episode_loop_policy.inc', import.meta.url);
 const host = readFileSync(
   new URL('../../native/src/renderer_panels/media_host.inc', import.meta.url), 'utf8');
-const youtubePolicy = readFileSync(
-  new URL('../../native/src/renderer_panels/media_youtube_policy.inc', import.meta.url), 'utf8');
 const xRuntime = readFileSync(
   new URL('../../native/src/renderer_panels/media_x_following_like.inc', import.meta.url), 'utf8');
 
 test('normal startups run X for ten minutes; error recovery does not', () => {
-  assert.match(mediaBase, /kNativeMediaStartupXPhaseMs = 10U \* 60U \* 1000U/);
-  assert.match(mediaBase, /https:\/\/x\.com\/KaiyoYagi\/media\?homepanel=startup/);
   assert.match(host, /bool startupXActive_ = true/);
   assert.match(host, /startupXActive_ = !IsErrorDialogRestartLaunch\(\);[\s\S]*CreateControllerForCurrentPhase\(\)/);
   assert.match(host, /const UINT duration = startupXActive_ \? kNativeMediaStartupXPhaseMs : kNativeMediaPhaseMs/);
@@ -29,8 +25,6 @@ test('normal startups run X for ten minutes; error recovery does not', () => {
 });
 
 test('YouTube and TVer use fixed 60/58-minute durations without X interruptions', () => {
-  assert.match(mediaBase, /kNativeMediaYoutubeContentPhaseMs = 60U \* 60U \* 1000U/);
-  assert.match(mediaBase, /kNativeMediaTverContentDurationMs = 58U \* 60U \* 1000U/);
   assert.match(mediaBase, /NativeMediaPhaseIntervalMs\(bool tver\) noexcept/);
   assert.doesNotMatch(mediaBase, /NativeMediaDrawContentPlan|NativeMediaCurrentYoutubeContentDurationMs|NativeMediaCurrentTverContentDurationMs/);
   assert.match(host, /phase_ == Phase::YouTube \? SwitchToTver\(\) : SwitchToYouTube\(\)/);

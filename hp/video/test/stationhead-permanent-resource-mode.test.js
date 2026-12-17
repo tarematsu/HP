@@ -24,9 +24,3 @@ test('Stationhead playback always applies LOW memory and Windows Efficiency mode
     /PROCESS_POWER_THROTTLING_EXECUTION_SPEED[\s\S]*SetProcessInformation\(process, ProcessPowerThrottling/,
   );
 });
-
-test('Chromium keeps background timers active without disabling renderer backgrounding', () => {
-  assert.doesNotMatch(environment, /--disable-backgrounding-occluded-windows/);
-  assert.doesNotMatch(environment, /--disable-renderer-backgrounding/);
-  assert.match(environment, /--disable-background-timer-throttling/);
-});

@@ -125,7 +125,6 @@ test('audio-loss recovery reuses the same validated playback flag as monitor sel
   const recovery = section(audioLoss,
     'void StationheadPlayer::EvaluateAudioLossRecovery(int64_t nowMs) {',
     '}  // namespace hp');
-  assert.match(recovery, /const SchedulerState snapshot = ReadSchedulerState\(\)/);
   assert.match(recovery, /const bool audioPlaying = snapshot\.audioPlaying;/);
   assert.doesNotMatch(recovery, /const bool audioPlaying = AudioPlaying\(\)/);
   assert.match(playerHeader, /playingSince > 0 &&\s*audioPlaying_\.load/);
@@ -144,7 +143,6 @@ test('Stationhead placement reconciles bounds once before refreshing visibility'
   const refresh = section(handles,
     'void StationheadHandleBase::RefreshVisibility() {',
     'void StationheadHandleBase::Start() {');
-  assert.match(refresh, /player_->SelectTab\(StationheadTabKind::None\)/);
   assert.doesNotMatch(refresh, /\bApplyBounds\(\)/,
     'the preceding SetBounds already restores geometry and z-order');
 
@@ -167,7 +165,6 @@ test('healthy hidden Stationhead skips a second full WebView2 layout after App b
     refresh.indexOf('player_->SelectTab(StationheadTabKind::None)'),
     'same-state hidden profiles must bypass the redundant second layout');
   assert.match(refresh, /if \(SuppressTrackTransitionGap\(state\.audioPlaying, interactive\)\)/);
-  assert.match(refresh, /if \(state\.visible\) player_->KeepPlaybackBehindDashboard\(\)/);
 
   const guard = section(playerHeader,
     '  [[nodiscard]] bool HiddenPlaybackFullyReconciled() const noexcept {',

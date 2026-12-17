@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  collectQqJapanToplist,
   collectQqMusic,
+  fetchQqJapanToplist,
+  saveQqJapanToplist,
   parseQqJapanToplist,
-  qqJapanToplistUrl,
   QQ_JAPAN_TOPLIST_ID,
   QQ_JAPAN_TOPLIST_LIMIT,
   QQ_JAPAN_TOPLIST_PLAYLIST_ID,
@@ -14,8 +14,13 @@ function jsonResponse(payload) {
   return { ok:true, status:200, text:async()=>JSON.stringify(payload) };
 }
 
-test('QQ Japan toplist request targets topId 17 and asks for the full Top 100', () => {
-  const url = new URL(qqJapanToplistUrl());
+test('QQ Japan toplist request targets topId 17 and asks for the full Top 100', async () => {
+  let requested = null;
+  await fetchQqJapanToplist(async (input) => {
+    requested = input;
+    return jsonResponse({ req_1:{ data:{ title:'日本榜', updateTime:'2026-10-01', songInfoList:[{ songInfo:{ mid:'chart-1', title:'One', album:{name:'A'}, singer:[{mid:'sakura',name:'櫻坂46'}] } }] } } });
+  });
+  const url = new URL(requested);
   const data = JSON.parse(url.searchParams.get('data'));
   assert.equal(data.req_1.module, 'musicToplist.ToplistInfoServer');
   assert.equal(data.req_1.method, 'GetDetail');
@@ -59,9 +64,9 @@ test('QQ Japan toplist collector stores chart tracks and ordered memberships in 
 
   const writes = [];
   const env = { REGIONAL_MUSIC_SNAPSHOT_STORE:async (field,value) => writes.push({field,value}) };
-  const result = await collectQqJapanToplist(env, Date.parse('2026-10-02T15:00:00Z'), fetchImpl);
-  assert.equal(result.status, 'ok');
-  assert.equal(result.japan_chart_entries, 2);
+  const chart = await fetchQqJapanToplist(fetchImpl);
+  const result = await saveQqJapanToplist(env, chart, Date.parse('2026-10-02T15:00:00Z'));
+  assert.equal(result.entries.length, 2);
 
   const playlist = writes.find((row) => row.field === 'playlists' && row.value.service_playlist_id === QQ_JAPAN_TOPLIST_PLAYLIST_ID)?.value;
   assert.equal(playlist.playlist_name, '日本榜');

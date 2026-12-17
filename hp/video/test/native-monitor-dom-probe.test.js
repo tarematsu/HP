@@ -52,7 +52,6 @@ test('visible monitor modes probe targeted Stationhead controls every five minut
 test('named Stationhead monitor probes only the selected or authentication-candidate profiles', () => {
   assert.match(routing, /stationheadEnabled_ && monitorMode_ == MonitorMode::ServiceGrid/);
   assert.match(routing, /SetStationheadMonitorProfile\(selectedProfile\)/);
-  assert.match(routing, /StationheadProfileNumberFromWindow\(child\) != context->selectedProfile/);
   assert.match(routing, /monitorAuthSlots_/);
   assert.match(audioLoss, /const bool needsDomProbe = selectedMonitor \|\|/);
   assert.match(audioLoss, /if \(needsDomProbe\)/);
@@ -66,8 +65,5 @@ test('YT stays alive behind a named Stationhead media-panel overlay while auth i
     routing,
     /case kStationheadMonitorProbeResultMessage:[\s\S]*const unsigned slot = static_cast<unsigned>\(lParam\);[\s\S]*const uint32_t bit = 1u << slot;[\s\S]*const bool detected = monitorAuthSlots_ != 0;[\s\S]*monitorAuthForeground_ = detected;[\s\S]*ApplyStationheadMonitorPlacement\(\)/,
   );
-  assert.match(routing, /const bool nativeMediaForeground = monitorMode_ != MonitorMode::Off;/);
-  assert.match(routing, /const RECT monitorBounds = ComputeNativeDashboardLayout\(parentClient\)\.media;/);
-  assert.match(routing, /const RECT target = context->monitorBounds;/);
   assert.doesNotMatch(routing, /nativeMediaForeground =\s*monitorMode_ == MonitorMode::Native && !monitorAuthForeground_/);
 });

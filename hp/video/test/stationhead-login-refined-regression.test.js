@@ -1,20 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(
   new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 const interaction = source('sh_runtime_interaction_script.h');
 const reuse = source('sh_auth_capture_reuse_policy.h');
 const validation = source('sh_auth_capture_validation_policy_fix.h');
-
-function section(text, start, end) {
-  const startAt = text.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = text.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return text.slice(startAt, endAt);
-}
 
 test('blocking-login detection invalidates captured auth before native notification', () => {
   const blocking = section(

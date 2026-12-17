@@ -4,8 +4,6 @@ import assert from 'node:assert/strict';
 import {
   dashboardGoalPredictions,
   dashboardGoalTargets,
-  linearRegressionPrediction,
-  linearRegressionPredictionFromAggregate,
 } from '../packages/sh-shared/dashboard-prediction.mjs';
 
 test('aggregate prediction matches row-based regression without returning source rows', () => {
@@ -27,8 +25,10 @@ test('aggregate prediction matches row-based regression without returning source
     latest_y: ys.at(-1),
   };
   const now = rows.at(-1).observed_at;
-  const fromRows = linearRegressionPrediction(rows, 180, now);
-  const fromAggregate = linearRegressionPredictionFromAggregate(aggregate, 180, now);
+  const fromRows = dashboardGoalPredictions({ rows, current: 120, configuredGoal: 180, now }).goalPrediction;
+  const fromAggregate = dashboardGoalPredictions({
+    aggregate, current: 120, configuredGoal: 180, now, useAggregate: true,
+  }).goalPrediction;
 
   assert.ok(fromRows);
   assert.ok(fromAggregate);

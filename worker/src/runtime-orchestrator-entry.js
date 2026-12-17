@@ -59,10 +59,6 @@ export function lightweightLiveBudgetKind(batch, env) {
     : null;
 }
 
-export function lightweightLiveCompleteBatch(batch, env) {
-  return lightweightLiveBudgetKind(batch, env) === 'complete';
-}
-
 function loadFetchGuard() {
   fetchGuardPromise ||= import('./fetch-guard.js');
   return fetchGuardPromise;

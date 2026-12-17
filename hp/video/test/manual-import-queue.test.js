@@ -4,7 +4,6 @@ import test from 'node:test';
 import {
   consumeManualImportMessage,
   MANUAL_IMPORT_QUEUE_BINDING,
-  MANUAL_IMPORT_QUEUE_NAME,
   MANUAL_IMPORT_RECOVERY_MESSAGE_TYPE,
   manualImportQueueMessage,
   publishManualImportJob
@@ -42,7 +41,6 @@ test('manual import queue publisher sends only the durable D1 job ID', async () 
   await publishManualImportJob(env, JOB_ID);
   await publishManualImportJob(env, JOB_ID, { delaySeconds: 5 });
 
-  assert.equal(MANUAL_IMPORT_QUEUE_NAME, 'videoscraper-manual-imports');
   assert.deepEqual(sent, [
     { body: { type: 'manual-import-job', jobId: JOB_ID }, options: undefined },
     { body: { type: 'manual-import-job', jobId: JOB_ID }, options: { delaySeconds: 5 } }

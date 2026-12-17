@@ -13,9 +13,7 @@ test('active ingest modules contain no Apple compatibility fields or adapters', 
 });
 
 test('ingest accepts only current direct handlers without a fallback writer', () => {
-  assert.match(ingest, /const body = parsed\.body/);
-  assert.match(ingest, /ingestOptimizedBody\(env, body\)/);
-  assert.match(ingest, /unknown type/);
+  assert.match(ingest, /export function ingestOptimizedBody\(env, body\)/);
   assert.doesNotMatch(ingest, /fallbackContext|corePost|legacyPost|requestWithParsedJson/);
   assert.equal(existsSync(new URL('../functions/lib/ingest-core.js', import.meta.url)), false);
   assert.equal(existsSync(new URL('../functions/lib/ingest-legacy.mjs', import.meta.url)), false);

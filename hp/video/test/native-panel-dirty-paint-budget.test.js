@@ -8,7 +8,6 @@ const app = source('app.cpp');
 const lifecycle = source('renderer_lifecycle.cpp');
 const renderer = source('web_renderer.h');
 const panels = source('renderer_panels/windows.inc');
-const backBuffer = source('renderer_bitmap_cache.cpp');
 
 function section(code, start, end) {
   const at = code.indexOf(start);
@@ -53,7 +52,6 @@ test('media-only child paints its dirty area black without shared GDI bitmap or 
   assert.match(mediaPaint, /GetStockObject\(BLACK_BRUSH\)/);
   assert.match(mediaPaint, /EndPaint\(hwnd, &paint\)/);
   assert.doesNotMatch(mediaPaint, /\b(?:NativePanelBackBuffer|BitBlt|StretchRadarInto)\s*\(|NativePanelPaintScope\s+scope|radarFrameBitmap_/);
-  assert.match(backBuffer, /HBITMAP Renderer::NativePanelBackBuffer/);
 });
 
 test('actual dashboard and radar panels retain buffered painting', () => {

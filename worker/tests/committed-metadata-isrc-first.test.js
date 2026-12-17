@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runCommittedMetadataEnrichment } from '../src/committed-metadata-enrichment.js';
+import {
+  repairCommittedPlaybackReadModels,
+  runCommittedIsrcMetadataEnrichment,
+  runCommittedSpotifyMetadataEnrichment,
+} from '../src/committed-metadata-enrichment.js';
+
+async function runCommittedMetadataEnrichment(env, jobs, dependencies = {}) {
+  const isrcSaved = await runCommittedIsrcMetadataEnrichment(env, jobs, dependencies);
+  const spotifySaved = await runCommittedSpotifyMetadataEnrichment(env, jobs, dependencies);
+  const playbackRepair = await repairCommittedPlaybackReadModels(
+    env,
+    isrcSaved + spotifySaved,
+    dependencies,
+  );
+  return { isrcSaved, spotifySaved, playbackRepair };
+}
 
 function minuteDb(resultSets) {
   let reads = 0;

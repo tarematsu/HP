@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const cmake = readFileSync(
   new URL('../../native/CMakeLists.txt', import.meta.url), 'utf8');
 const policy = readFileSync(
   new URL('../../native/src/sh_auth_capture_origin_policy.h', import.meta.url), 'utf8');
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('auth capture origin policy has an explicit PCH slot', () => {
   assert.match(cmake, /src\/sh_auth_capture_origin_policy\.h/);

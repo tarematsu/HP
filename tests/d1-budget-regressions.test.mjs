@@ -3,16 +3,11 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { deriveConfig } from '../worker/src/minute-facts-derive.js';
-import { boundedTrackHistorySql } from '../worker/src/pages-track-history-stage.js';
 import { streamGoalPredictionIntervalMs } from '../worker/src/stream-goal-prediction.js';
-import { trackHistoryRefreshRanges } from '../worker/src/pages-track-history-support.js';
-import { TRACK_HISTORY_SQL } from '../site/functions/lib/track-history-restored-handler.js';
 
 function source(path) {
   return readFileSync(new URL(path, import.meta.url), 'utf8');
 }
-
-const DAY_MS = 86_400_000;
 
 test('public health uses a primary-key high-water mark instead of a full fact count', () => {
   const text = source('../site/functions/api/health.js');
@@ -30,40 +25,6 @@ test('stream-goal prediction keeps a six-hour library default and Actions owns p
   assert.equal(Object.hasOwn(runtime.vars, 'STREAM_GOAL_PREDICTION_INTERVAL_MS'), false);
   assert.match(actions, /STREAM_GOAL_PREDICTION_INTERVAL_MS: 30 \* 60_000/);
   assert.match(actions, /runStreamGoalPrediction/);
-});
-
-test('track-history refresh scans one completed recent and one backfill day per cycle', () => {
-  const now = Date.UTC(2026, 6, 19, 12);
-  const currentDay = Math.floor(now / DAY_MS) * DAY_MS;
-  const previousFullAt = currentDay - 2 * DAY_MS;
-  const ranges = trackHistoryRefreshRanges(
-    now,
-    { next_to: currentDay - 35 * DAY_MS },
-    { full_reconciled_at: previousFullAt },
-  );
-  assert.equal(ranges.fullReconcile, false);
-  assert.equal(ranges.recent.fromTs, currentDay - DAY_MS);
-  assert.equal(ranges.recent.toTs, currentDay);
-  assert.equal(ranges.backfill.toTs - ranges.backfill.fromTs, DAY_MS);
-
-  const monthly = trackHistoryRefreshRanges(
-    now,
-    { next_to: currentDay - 35 * DAY_MS },
-    { full_reconciled_at: currentDay - 31 * DAY_MS },
-  );
-  assert.equal(monthly.fullReconcile, true);
-  assert.equal(monthly.recent.fromTs, currentDay - 35 * DAY_MS);
-  assert.equal(monthly.recent.toTs, currentDay);
-});
-
-test('Pages track-history shards use materialized queue starts without changing binds', () => {
-  const bounded = boundedTrackHistorySql();
-  assert.match(bounded, /queue_bounds AS \(\s*SELECT \? AS range_end/);
-  assert.match(bounded, /FROM sh_track_history_queue_starts starts/);
-  assert.match(bounded, /starts\.start_time>=bounds\.range_end-172800000/);
-  assert.doesNotMatch(bounded, /WHERE start_time IS NOT NULL AND start_time < \?/);
-  assert.doesNotMatch(bounded, /FROM sh_queue_items items/);
-  assert.equal((bounded.match(/\?/g) || []).length, (TRACK_HISTORY_SQL.match(/\?/g) || []).length);
 });
 
 test('minute derive samples full inbox statistics hourly by default', () => {

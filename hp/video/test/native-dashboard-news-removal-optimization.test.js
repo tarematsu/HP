@@ -27,14 +27,6 @@ const sensorSerial = readFileSync(
   new URL('../../native/src/sensors_serial.cpp', import.meta.url),
   'utf8',
 );
-const loggerHeader = readFileSync(
-  new URL('../../native/src/logger.h', import.meta.url),
-  'utf8',
-);
-const loggerSource = readFileSync(
-  new URL('../../native/src/logger.cpp', import.meta.url),
-  'utf8',
-);
 const radarUi = readFileSync(
   new URL('../../native/src/renderer_radar_ui.cpp', import.meta.url),
   'utf8',
@@ -106,15 +98,6 @@ test('missing serial sensors use bounded exponential retry backoff', () => {
   assert.match(sensorSerial, /retryDelay = std::min\(retryDelay \* 2, kSerialRetryMaximum\)/);
   assert.match(sensorSerial, /if \(changed\) PostMessageW\(window_, WM_HP_SENSOR_UPDATED/);
   assert.doesNotMatch(sensorSerial, /wait_for\(lock, std::chrono::seconds\(10\)/);
-});
-
-test('runtime logger performs no file I/O', () => {
-  assert.match(loggerHeader, /explicit Logger\([^)]*\) noexcept \{\}/);
-  assert.match(loggerHeader, /void Info\([^)]*\) const noexcept \{\}/);
-  assert.match(loggerHeader, /void Warn\([^)]*\) const noexcept \{\}/);
-  assert.match(loggerHeader, /void Error\([^)]*\) const noexcept \{\}/);
-  assert.doesNotMatch(loggerHeader, /ofstream|mutex_|path_|currentBytes_|pendingBytes_/);
-  assert.doesNotMatch(loggerSource, /ofstream|wofstream|write\(|flush\(|Rotate|create_directories|file_size/);
 });
 
 test('single radar waits only for cloud update notifications', () => {

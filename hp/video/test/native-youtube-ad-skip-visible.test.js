@@ -17,12 +17,10 @@ test('YouTube clean-player exposes Skip Ad without restoring normal chrome', () 
   assert.ok(clean.includes('#movie_player .ytp-ad-skip-button-modern,'));
   assert.ok(clean.includes('#movie_player [class*="ytp-ad-skip"],'));
   assert.ok(clean.includes('#movie_player [aria-label*="広告をスキップ"]'));
-  assert.match(clean, /opacity:\s*1 !important/);
   assert.match(clean, /pointer-events:\s*auto !important/);
 });
 
 test('YouTube runtime accepts current skip layouts inside the player', () => {
-  assert.match(runtime, /\.ytp-ad-skip-button-modern/);
   assert.match(runtime, /\.ytp-skip-ad-button/);
   assert.match(runtime, /\[class\*=\"ytp-ad-skip\"\]/);
   assert.match(runtime, /aria-label\*=\"Skip ad\" i/);

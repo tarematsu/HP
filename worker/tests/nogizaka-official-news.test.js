@@ -5,7 +5,6 @@ import test from 'node:test';
 import {
   NOGIZAKA_HANDLE,
   NOGIZAKA_NEWS_API_URL,
-  NOGIZAKA_NEWS_LIST_URL,
   nogizakaEventName,
   nogizakaNewsApiCandidates,
   nogizakaOfficialNewsConfig,
@@ -27,7 +26,6 @@ function queueEnv() {
 
 test('Nogizaka official source points at the official news API and Stationhead handle', () => {
   assert.equal(NOGIZAKA_HANDLE, 'nogizaka46smej');
-  assert.equal(NOGIZAKA_NEWS_LIST_URL, 'https://www.nogizaka46.com/s/n46/news/list');
   assert.equal(
     NOGIZAKA_NEWS_API_URL,
     'https://www.nogizaka46.com/s/n46/api/list/news_v2?rw=400',

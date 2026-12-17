@@ -4,7 +4,6 @@ import test from 'node:test';
 import {
   currentPeriodKey,
   expectedPeriodBounds,
-  parseRangeStart,
 } from '../functions/lib/period-completeness.js';
 
 test('summary period boundaries and range starts use UTC', () => {
@@ -15,7 +14,6 @@ test('summary period boundaries and range starts use UTC', () => {
   });
   const monthly = expectedPeriodBounds('monthly', '2026-07');
   assert.equal(monthly.start, Date.parse('2026-07-01T00:00:00Z'));
-  assert.equal(parseRangeStart('weekly', '2026-07-13', '2026-01-01'), Date.parse('2026-07-13T00:00:00Z'));
   assert.equal(currentPeriodKey('weekly', Date.parse('2026-07-13T00:01:00Z')), '2026-07-13');
 });
 

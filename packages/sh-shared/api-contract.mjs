@@ -161,34 +161,3 @@ export function materializedResponseMaximumAge(modelKey, env = {}) {
   return Number.isFinite(configured) && configured >= minimum ? configured : fallback;
 }
 
-export function canonicalApiCacheRequest(request) {
-  const url = new URL(request.url);
-  const pathname = normalizedPathname(url.pathname);
-  url.searchParams.delete('v');
-  if (pathname === '/api/dashboard') {
-    url.searchParams.delete('since');
-    url.searchParams.delete('queue_revision');
-    url.searchParams.delete('history');
-  }
-  if (pathname === '/api/history'
-      && String(url.searchParams.get('mode') || 'weekly').trim().toLowerCase() === 'weekly') {
-    url.searchParams.delete('mode');
-  }
-  if (pathname === '/api/host-history'
-      && String(url.searchParams.get('mode') || 'summary').trim().toLowerCase() === 'summary') {
-    url.searchParams.delete('mode');
-  }
-  if (pathname === '/api/spotify-playcounts') {
-    url.searchParams.delete('artist');
-    url.searchParams.delete('artists');
-  }
-  const sorted = [...url.searchParams.entries()].sort(([aKey, aValue], [bKey, bValue]) =>
-    aKey.localeCompare(bKey) || aValue.localeCompare(bValue));
-  url.search = '';
-  for (const [key, value] of sorted) url.searchParams.append(key, value);
-  return new Request(url.toString(), { method: 'GET', headers: { accept: 'application/json' } });
-}
-
-export function canonicalApiPaths() {
-  return Object.values(API_GROUPS).flat().map(({ path }) => path);
-}

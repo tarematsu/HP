@@ -136,7 +136,6 @@ test('interactive recovery always invalidates the healthy-scan budget', () => {
   const lifecycle = source('sh_runtime_lifecycle_script.h');
   const onboarding = source('sh_runtime_onboarding_script.h');
   assert.match(lifecycle, /const onInteractiveEvent = \(\) => \{\s*lastOnboardingScanAt = 0;\s*schedule\(150\);/);
-  assert.match(lifecycle, /probeStartedAt - lastOnboardingScanAt >= recoverableHealthyProbeMs/);
   assert.match(onboarding, /lastOnboardingScanAt = Date\.now\(\)/);
   assert.doesNotMatch(lifecycle, /lastRecoverableProbeAt/);
 });

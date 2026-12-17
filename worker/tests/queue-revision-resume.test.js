@@ -5,7 +5,6 @@ import { sqliteD1 } from './helpers/sqlite-d1.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { createPartialRevision } from '../src/minute-partial-revision.js';
-import { createOptimizedRevision } from '../src/minute-facts-track-resolution.js';
 import { queueStructuralHash, queueStructurePayload } from '../src/minute-facts-normalize.js';
 import { resolveMissingQueueRevisionTracks } from '../src/minute-queue-revision-progress.js';
 
@@ -21,7 +20,7 @@ test('resume resolves only holes while preserving preceding duration and invalid
   await resolveMissingQueueRevisionTracks(tracks, tracks, () => assert.fail('complete positions must not resolve again'));
 });
 
-for (const createRevision of [createOptimizedRevision, createPartialRevision]) {
+for (const createRevision of [createPartialRevision]) {
   test(`${createRevision.name}: resume does not read or rewrite persisted track identities`, async () => {
     const sqlite = new DatabaseSync(':memory:');
     sqlite.exec(readFileSync(new URL('../../database/facts-migrations/001_initial_schema.sql', import.meta.url), 'utf8'));

@@ -54,10 +54,3 @@ export function regionalMusicService(name) {
   return REGIONAL_MUSIC_SERVICES[String(name || '')] || null;
 }
 
-export function regionalMusicServicesByPhase(phase) {
-  const numericPhase = Number(phase);
-  return Object.entries(REGIONAL_MUSIC_SERVICES)
-    .filter(([, definition]) => definition.phase === numericPhase)
-    .map(([name]) => name);
-}
-

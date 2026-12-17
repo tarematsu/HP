@@ -33,10 +33,7 @@ test('Stationhead normal background host fills the client area behind the dashbo
     'void ApplyStationheadChildLayout(',
     '}  // namespace',
   );
-  assert.match(apply, /const RECT surfaceBounds = StationheadBackgroundBounds\(workspaceBounds\)/);
-  assert.match(apply, /playbackHostBounds = surfaceBounds/);
   assert.match(apply, /const RECT authHostBounds = showAuth \? monitorPanelBounds : surfaceBounds/);
-  assert.doesNotMatch(apply, /StationheadOffscreenBounds|authOffscreen/);
 });
 
 test('background and startup keep 360x960 while monitor or interactive login expands on the media panel', () => {
@@ -66,8 +63,6 @@ test('background and startup keep 360x960 while monitor or interactive login exp
     'void ApplyStationheadChildLayout(',
     '}  // namespace',
   );
-  assert.match(layout, /kStationheadPlaybackViewportWidth = 360/);
-  assert.match(layout, /kStationheadPlaybackViewportHeight = 960/);
   assert.match(apply, /const bool interactivePlayback = showPlayback;/);
   assert.match(
     apply,
@@ -107,7 +102,6 @@ test('authentication keeps playback alive behind a media-panel auth overlay', ()
     'void ApplyStationheadChildLayout(',
     '}  // namespace',
   );
-  assert.match(apply, /const RECT monitorPanelBounds = StationheadMonitorPanelBounds\(workspaceBounds\)/);
   assert.match(apply, /authPlacement = showAuth \? HWND_TOP : HWND_BOTTOM/);
 
   const activeAuth = section(

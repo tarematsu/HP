@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { saveRegionalTrack } from '../src/regional-music-store.js';
-import { regionalMusicReadModelPayload } from '../src/regional-music-read-model.js';
+import { musicServiceReadModelPayload } from '../src/music-service-read-model.js';
 
 test('the same collaboration keeps separate artist ranks and inference sources', async () => {
   const writes = [];
@@ -31,5 +31,5 @@ test('a missing rank stays missing while known provider popularity order retains
 
 test('the read model exposes per-artist order and provenance', () => {
   const orders = [{service:'kugou_music',canonical_artist:'sakurazaka46',service_track_id:'song',position:1,rank_source:'artist_page_order'}];
-  assert.deepEqual(regionalMusicReadModelPayload({artistTrackOrders:orders},1).artist_track_orders,orders);
+  assert.deepEqual(musicServiceReadModelPayload({artistTrackOrders:orders},'kugou_music',1).artist_track_orders,orders);
 });

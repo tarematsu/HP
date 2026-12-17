@@ -1,20 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 const app = source('app.cpp');
 const layout = source('sh_layout.cpp');
 const handles = source('app_stationhead_handles.h');
 const playerHeader = source('sh.h');
-
-function section(text, start, end) {
-  const from = text.indexOf(start);
-  assert.notEqual(from, -1, `missing section: ${start}`);
-  const to = text.indexOf(end, from + start.length);
-  assert.notEqual(to, -1, `missing section terminator: ${end}`);
-  return text.slice(from, to);
-}
 
 test('all Stationhead instances start without independent foreground permission', () => {
   const start = section(app, 'void App::InitializeStationheadServices()', 'void App::StartServices()');

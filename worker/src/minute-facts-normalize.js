@@ -160,11 +160,6 @@ export function scoreCode(value, fallback = null) {
   return Math.max(0, Math.min(100, Math.round(parsed * 100)));
 }
 
-export function scoreFromCode(value, fallback = null) {
-  const parsed = integer(value);
-  return parsed == null ? fallback : parsed / 100;
-}
-
 export const MINUTE_FACT_COLLECTOR_CODES = Object.freeze({
   'cloudflare-worker': 1,
   'cloudflare-worker:rebuild': 2,
@@ -186,49 +181,6 @@ export async function ensureMinuteFactCollectorCode(db, value) {
   return integer(row?.collector_code) || 0;
 }
 
-const FACT_COLUMNS = [
-  'channel_id', 'minute_at', 'observed_at', 'received_at', 'source_code', 'source_priority',
-  'source_record_id', 'collector_code', 'broadcast_session_id', 'is_broadcasting',
-  'listener_count', 'online_member_count', 'total_member_count', 'guest_count',
-  'reported_total_listens', 'reported_current_stream_count', 'is_paused',
-  'track_detection_code', 'track_confidence_code', 'schedule_valid', 'comment_count',
-  'comment_total', 'comments_degraded', 'quality_score_code', 'quality_flags',
-];
-
-export function minuteFactStatement(db, fact) {
-  const collectorCode = integer(fact.collector_code)
-    ?? minuteFactCollectorCode(fact.collector_id);
-  const trackConfidenceCode = integer(fact.track_confidence_code)
-    ?? scoreCode(fact.track_confidence, 0);
-  const qualityScoreCode = integer(fact.quality_score_code)
-    ?? scoreCode(fact.quality_score, 100);
-  const values = [
-    fact.channel_id, fact.minute_at, fact.observed_at, fact.received_at,
-    fact.source_code, fact.source_priority, fact.source_record_id, collectorCode,
-    fact.broadcast_session_id, fact.is_broadcasting,
-    fact.listener_count, fact.online_member_count,
-    fact.store_total_member_count ? fact.total_member_count : null, fact.guest_count,
-    fact.reported_total_listens, fact.reported_current_stream_count, fact.is_paused,
-    fact.track_detection_code, trackConfidenceCode, fact.schedule_valid,
-    fact.comment_count, fact.comment_total, fact.comments_degraded,
-    qualityScoreCode, fact.quality_flags,
-  ];
-  const assignments = FACT_COLUMNS.slice(1).map((column) => `${column}=excluded.${column}`).join(',');
-  const placeholders = FACT_COLUMNS.map(() => '?').join(',');
-  return db.prepare(`INSERT INTO sh_minute_facts(${FACT_COLUMNS.join(',')}) VALUES(${placeholders})
-    ON CONFLICT(channel_id,minute_at) DO UPDATE SET ${assignments}
-    WHERE excluded.source_priority>sh_minute_facts.source_priority
-      OR (excluded.source_priority=sh_minute_facts.source_priority
-        AND excluded.quality_score_code>sh_minute_facts.quality_score_code)
-      OR (excluded.source_priority=sh_minute_facts.source_priority
-        AND excluded.quality_score_code=sh_minute_facts.quality_score_code
-        AND excluded.observed_at>=sh_minute_facts.observed_at)`).bind(...values);
-}
-
-const CONTEXT_COLUMNS = [
-  'queue_revision_id', 'queue_available', 'queue_position',
-];
-
 const WINNER_CONDITION = `
   ? > f.source_priority
   OR (? = f.source_priority AND ? > f.quality_score_code)
@@ -243,47 +195,6 @@ function contextPresent(fact) {
 
 function compactScoreCode(fact) {
   return integer(fact.quality_score_code) ?? scoreCode(fact.quality_score, 100);
-}
-
-export function minuteFactContextUpsertStatement(db, fact) {
-  const values = [
-    fact.station_id, fact.station_id,
-    fact.host_id, fact.host_id,
-    fact.broadcast_start_time, fact.broadcast_start_time,
-    fact.queue_revision_id, fact.queue_available, fact.queue_position,
-  ];
-  return db.prepare(`INSERT INTO sh_minute_fact_context_v2(
-      fact_id,station_id_override,host_id_override,broadcast_start_time_override,
-      queue_revision_id,queue_available,queue_position
-    )
-    SELECT f.id,
-      CASE WHEN f.broadcast_session_id IS NULL OR ? IS NOT
-        (SELECT station_id FROM sh_broadcast_sessions s WHERE s.id=f.broadcast_session_id)
-        THEN ? END,
-      CASE WHEN f.broadcast_session_id IS NULL OR ? IS NOT
-        (SELECT host_id FROM sh_broadcast_sessions s WHERE s.id=f.broadcast_session_id)
-        THEN ? END,
-      CASE WHEN f.broadcast_session_id IS NULL OR ? IS NOT
-        (SELECT broadcast_start_time FROM sh_broadcast_sessions s WHERE s.id=f.broadcast_session_id)
-        THEN ? END,
-      ?,?,?
-    FROM sh_minute_facts f
-    WHERE f.channel_id=? AND f.minute_at=?
-      AND (${WINNER_CONDITION})
-      AND (?=1)
-    ON CONFLICT(fact_id) DO UPDATE SET
-      ${CONTEXT_COLUMNS.map((column) => `${column}=excluded.${column}`).join(',')}`).bind(
-    ...values,
-    fact.channel_id,
-    fact.minute_at,
-    fact.source_priority,
-    fact.source_priority,
-    compactScoreCode(fact),
-    fact.source_priority,
-    compactScoreCode(fact),
-    fact.observed_at,
-    contextPresent(fact) ? 1 : 0,
-  );
 }
 
 export function minuteFactContextDeleteStatement(db, fact) {
@@ -306,49 +217,4 @@ export function minuteFactContextDeleteStatement(db, fact) {
   );
 }
 
-export function totalMemberDailyStatement(db, fact) {
-  const count = integer(fact.total_member_count);
-  if (count == null || count < 0) return db.prepare('SELECT 1 WHERE 0');
-  const observedAt = integer(fact.observed_at);
-  const dayAt = Math.floor(observedAt / 86400000) * 86400000;
-  const rawHostId = integer(fact.host_id);
-  const hostId = rawHostId != null && rawHostId > 0 ? rawHostId : null;
-  const hostKey = hostId ?? 0;
-  return db.prepare(`INSERT INTO sh_total_member_daily(
-      channel_id,day_at,host_key,host_id,first_observed_at,last_observed_at,
-      first_total_member_count,last_total_member_count,min_total_member_count,
-      max_total_member_count,source_code,source_priority,quality_score_code
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(channel_id,day_at,host_key) DO UPDATE SET
-      first_observed_at=MIN(sh_total_member_daily.first_observed_at,excluded.first_observed_at),
-      first_total_member_count=CASE WHEN excluded.first_observed_at<sh_total_member_daily.first_observed_at
-        THEN excluded.first_total_member_count ELSE sh_total_member_daily.first_total_member_count END,
-      last_observed_at=MAX(sh_total_member_daily.last_observed_at,excluded.last_observed_at),
-      last_total_member_count=CASE WHEN excluded.last_observed_at>=sh_total_member_daily.last_observed_at
-        THEN excluded.last_total_member_count ELSE sh_total_member_daily.last_total_member_count END,
-      min_total_member_count=MIN(sh_total_member_daily.min_total_member_count,excluded.min_total_member_count),
-      max_total_member_count=MAX(sh_total_member_daily.max_total_member_count,excluded.max_total_member_count),
-      source_code=excluded.source_code,source_priority=excluded.source_priority,
-      quality_score_code=excluded.quality_score_code
-    WHERE excluded.first_observed_at<sh_total_member_daily.first_observed_at
-      OR excluded.last_observed_at>sh_total_member_daily.last_observed_at
-      OR (excluded.last_observed_at=sh_total_member_daily.last_observed_at
-        AND (excluded.last_total_member_count IS NOT sh_total_member_daily.last_total_member_count
-        OR excluded.source_priority>sh_total_member_daily.source_priority
-        OR (excluded.source_priority=sh_total_member_daily.source_priority
-          AND excluded.quality_score_code>sh_total_member_daily.quality_score_code)))`).bind(
-    fact.channel_id, dayAt, hostKey, hostId, observedAt, observedAt,
-    count, count, count, count, fact.source_code, fact.source_priority,
-    compactScoreCode(fact),
-  );
-}
-
-export function minuteFactStatements(db, fact) {
-  return [
-    minuteFactStatement(db, fact),
-    totalMemberDailyStatement(db, fact),
-    minuteFactContextUpsertStatement(db, fact),
-    minuteFactContextDeleteStatement(db, fact),
-  ];
-}
 export { text };

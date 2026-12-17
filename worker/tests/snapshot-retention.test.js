@@ -4,7 +4,6 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   pruneOldSnapshots,
-  pruneOldSnapshotsSafely,
   REBUILD_SOURCE_RETENTION_MS,
   shouldRunSnapshotRetention,
   snapshotRetentionEnabled,
@@ -227,7 +226,7 @@ test('retention observes the cleanup interval', async () => {
 
 test('missing binding is reported safely', async () => {
   assert.deepEqual(
-    await pruneOldSnapshotsSafely({}, 100_000_000),
+    await pruneOldSnapshots({}, 100_000_000),
     { skipped: true, reason: 'db-binding-missing' },
   );
 });

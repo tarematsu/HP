@@ -84,10 +84,6 @@ if (DIRECT_TRACK_HISTORY_SQL === TRACK_HISTORY_SQL
   throw new Error('track-history direct revision-item rewrite did not match');
 }
 
-export function directRevisionTrackHistorySql() {
-  return DIRECT_TRACK_HISTORY_SQL;
-}
-
 function directRevisionDatabase(db) {
   return new Proxy(db, {
     get(target, property) {

@@ -7,7 +7,6 @@ export const SPOTIFY_CHART_WORK = 'spotify-japan-chart-work';
 // public editorial-playlist collector.
 const DISABLED_CHART_IDS = new Set([...SPOTIFY_JP_CHARTS.map(spec => spec.id), 'viral-jp-daily', 'viral-jp-weekly']);
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=30, s-maxage=300', vary: 'accept-encoding' };
-export const SPOTIFY_VIRAL_HITS_JAPAN_URL = 'https://open.spotify.com/playlist/37i9dQZF1DWZZbpkxU5t9L';
 async function read(r2, key, fallback) {
   const object = await r2.get(pagesR2ResponseKey(key));
   return object ? await object.json() : fallback;

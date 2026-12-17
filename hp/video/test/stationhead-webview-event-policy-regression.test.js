@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const cmakeSource = readFileSync(
   new URL('../../native/CMakeLists.txt', import.meta.url),
@@ -14,18 +15,6 @@ const webviewSource = readFileSync(
   new URL('../../native/src/sh_webview.cpp', import.meta.url),
   'utf8',
 );
-const resourceBoundarySource = readFileSync(
-  new URL('../../native/src/sh_runtime_resource_boundary_policy_fix.h', import.meta.url),
-  'utf8',
-);
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('WebView event policy is compiled without disturbing resource policy order', () => {
   assert.match(
@@ -150,12 +139,10 @@ test('the one active WebResourceRequested callback is wrapped explicitly, withou
     'inline void ApplyStationheadResourceBlockingScriptFixed(', '}  // namespace hp');
   assert.match(policySource,
     /WrapStationheadWebResourceRequestedHandler\([\s\S]*InvokeEventNoexcept\(inner, sender, args\)/);
-  assert.doesNotMatch(policySource, /#define add_WebResourceRequested\(/);
   assert.equal((callback.match(/add_WebResourceRequested\(/g) || []).length, 1);
   assert.match(callback,
     /stationhead_webview_policy::WrapStationheadWebResourceRequestedHandler\(/);
   assert.match(callback,
     /Callback<ICoreWebView2WebResourceRequestedEventHandler>\(/);
   assert.match(callback, /\}\)\.Get\(\)\)\.Get\(\),\s*&token\)/);
-  assert.doesNotMatch(resourceBoundarySource, /add_WebResourceRequested\(/);
 });

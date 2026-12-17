@@ -89,10 +89,6 @@ export function currentFeedRowsStatement(db) {
   ).bind(PLAYBACK_FEED_LIMIT);
 }
 
-export function desiredFeedStatement(db) {
-  return currentFeedRowsStatement(db);
-}
-
 function itemPayload(items) {
   const rows = [];
   const seen = new Set();

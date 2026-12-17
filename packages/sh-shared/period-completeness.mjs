@@ -93,12 +93,6 @@ export function expectedPeriodBounds(mode, periodKey) {
   return null;
 }
 
-export function parseRangeStart(mode, value, fallback) {
-  const text = validDate(value) ? value : fallback;
-  if (!validDate(text)) return NaN;
-  return Date.parse(`${text}T00:00:00Z`);
-}
-
 export function currentPeriodKey(mode, now = Date.now()) {
   const current = new Date(now);
   const year = current.getUTCFullYear();

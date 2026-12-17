@@ -1,6 +1,5 @@
 import {
   DAY_MS,
-  previousUtcDay,
   utcDayStart,
   utcMonthlyRange,
   utcWeeklyRange,
@@ -8,19 +7,6 @@ import {
 import { minuteFactReconcileCandidates, reconcileMinuteFactsForDay } from './minute-facts-day-reconcile.js';
 import { finiteNumber as finite } from './shared-utils.js';
 
-const STATE_ID = 'rollup-retention-v1';
-const STREAM_REPAIR_STATE_ID = 'rollup-stream-repair-2026-07-v4';
-const STREAM_REPAIR_KEYS = Object.freeze(['2026-07-10', '2026-07-11', '2026-07-12', '2026-07-13']);
-const MINUTE_SOURCE_REPAIR_STATE_ID = 'rollup-minute-source-repair-2026-07-v1';
-const MINUTE_SOURCE_REPAIR_KEYS = Object.freeze([
-  '2026-07-20',
-  '2026-07-21',
-  '2026-07-22',
-  '2026-07-23',
-  '2026-07-24',
-  '2026-07-25',
-  '2026-07-26',
-]);
 const MAX_DAILY_MINUTE_SAMPLES = 1_440;
 const STREAM_VALUE_SQL = `COALESCE(
   CASE WHEN validated_stream_count IS NOT NULL AND validated_stream_count>0
@@ -248,113 +234,9 @@ function utcPeriod(dayKey) {
   return { key: dayKey, start, end: start + DAY_MS };
 }
 
-async function repairSummaryKeys(stateDb, sourceDb, otherDb, stateId, keys, now) {
-  const state = await stateDb.prepare(`SELECT last_rollup_key FROM sh_data_maintenance_state WHERE id=?`)
-    .bind(stateId).first();
-  if (state?.last_rollup_key === keys.at(-1)) {
-    return { skipped: true, reason: 'already-repaired' };
-  }
-
-  const repairedDays = [];
-  for (const key of keys) {
-    if (await rollupDaily(sourceDb, otherDb, utcPeriod(key), now)) repairedDays.push(key);
-  }
-  if (repairedDays.length !== keys.length) {
-    return { skipped: true, reason: 'repair-source-data-missing', repairedDays };
-  }
-
-  const weeks = new Map();
-  const months = new Map();
-  for (const key of repairedDays) {
-    const week = utcWeeklyRange(key);
-    const month = utcMonthlyRange(key);
-    weeks.set(week.key, week);
-    months.set(month.key, month);
-  }
-
-  const repairedWeeks = [];
-  for (const [key, range] of weeks) {
-    if (await rollupFromDaily(otherDb, 'sh_weekly_summary', range, now)) repairedWeeks.push(key);
-  }
-  const repairedMonths = [];
-  for (const [key, range] of months) {
-    if (await rollupFromDaily(otherDb, 'sh_monthly_summary', range, now)) repairedMonths.push(key);
-  }
-  if (repairedWeeks.length !== weeks.size || repairedMonths.length !== months.size) {
-    return {
-      skipped: true,
-      reason: 'repair-summary-write-incomplete',
-      repairedDays,
-      repairedWeeks,
-      repairedMonths,
-    };
-  }
-
-  await stateDb.prepare(`INSERT INTO sh_data_maintenance_state(
-      id,last_rollup_key,last_cleanup_at,legacy_backfill_id,updated_at
-    ) VALUES(?,?,0,0,?) ON CONFLICT(id) DO UPDATE SET
-      last_rollup_key=excluded.last_rollup_key,updated_at=excluded.updated_at`)
-    .bind(stateId, keys.at(-1), now).run();
-  return { skipped: false, repairedDays, repairedWeeks, repairedMonths };
-}
-
-async function repairContaminatedSummaries(stateDb, sourceDb, otherDb, now) {
-  return repairSummaryKeys(
-    stateDb,
-    sourceDb,
-    otherDb,
-    STREAM_REPAIR_STATE_ID,
-    STREAM_REPAIR_KEYS,
-    now,
-  );
-}
-
-async function repairMinuteSourceSummaries(stateDb, minuteDb, otherDb, now) {
-  if (!minuteDb) return { skipped: true, reason: 'minute-db-missing' };
-  return repairSummaryKeys(
-    stateDb,
-    minuteDb,
-    otherDb,
-    MINUTE_SOURCE_REPAIR_STATE_ID,
-    MINUTE_SOURCE_REPAIR_KEYS,
-    now,
-  );
-}
-
-const IMMUTABLE_SUMMARY_STATE_ID = 'immutable-summary-rollups-v1';
-
 async function loadSummary(db, table, key) {
   return db.prepare(`SELECT period_key,sample_count,reliable_sample_count,quality_flags,updated_at FROM ${table}
     WHERE period_key=? LIMIT 1`).bind(key).first();
-}
-
-async function distinctSourceMinutes(db, period) {
-  const row = await db.prepare(`SELECT COUNT(DISTINCT CAST(channel_id AS TEXT)||':'||CAST(observed_at/60000 AS INTEGER)) AS count
-    FROM sh_channel_snapshots WHERE observed_at>=? AND observed_at<?`)
-    .bind(period.start, period.end).first();
-  return Number(row?.count || 0);
-}
-
-async function blockedMinuteJobs(minuteDb, period) {
-  const row = await minuteDb.prepare(`SELECT COUNT(*) AS count
-    FROM sh_minute_fact_jobs
-    WHERE minute_at>=? AND minute_at<? AND status<>'done'`)
-    .bind(period.start, period.end).first();
-  return Number(row?.count || 0);
-}
-
-async function immutableDailyReady(sourceDb, minuteDb, period) {
-  const [sourceMinutes, factMinutes, blocked] = await Promise.all([
-    distinctSourceMinutes(sourceDb, period),
-    distinctSourceMinutes(minuteDb, period),
-    blockedMinuteJobs(minuteDb, period),
-  ]);
-  return {
-    ready: sourceMinutes > 0 && factMinutes >= sourceMinutes && blocked === 0,
-    sourceMinutes,
-    factMinutes,
-    blocked,
-  };
 }
 
 function taggedGeneration(summary, tag = 'minute_generation') {
@@ -464,14 +346,6 @@ async function rebuildDailyWhenComplete(minuteDb, otherDb, period, reconciliatio
 
 function dayKey(timestamp) {
   return new Date(timestamp).toISOString().slice(0, 10);
-}
-
-async function completeDailyRange(otherDb, range) {
-  const expected = Math.round((range.end - range.start) / DAY_MS);
-  const row = await otherDb.prepare(`SELECT COUNT(*) AS count FROM sh_daily_summary
-    WHERE period_key>=? AND period_key<?`)
-    .bind(dayKey(range.start), dayKey(range.end)).first();
-  return Number(row?.count || 0) === expected;
 }
 
 async function refreshWeekly(otherDb, range, now, force = false) {

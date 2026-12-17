@@ -2,7 +2,6 @@ import { asCollectorFailure } from './collector-failure.js';
 import { configFromEnv } from './collector-config.js';
 import { ingest } from './collector-ingest.js';
 import { handoffMinuteFactJob } from './collector-minute-fact-handoff.js';
-import { buildCollectionPlan } from './collector-plan.js';
 import {
   minuteFactQueue,
   minuteFactSnapshot,
@@ -18,8 +17,12 @@ import { jwtExpiryMs } from './shared.js';
 import { stationheadPlaybackEnabled } from './stationhead-playback-config.js';
 import { stationheadPlaybackCapture } from './stationhead-source-runtime.js';
 import { enabled } from './shared-utils.js';
+import {
+  preparedCollectionPayload,
+  throwIfCollectionAborted as throwIfAborted,
+  withCollectionSignal,
+} from './collector-run-shared.js';
 
-const RAW_D1_STATEMENT = Symbol('prepared-collector-raw-d1-statement');
 const PREPARED_COLLECTOR_FINALIZE = Symbol('prepared-collector-finalize');
 const PREPARED_COLLECTOR_FACT = Symbol('prepared-collector-fact');
 const COLLECTOR_STATE_CHECKPOINT_MS = 20 * 60_000;
@@ -40,88 +43,13 @@ export function preparedCollectorFactStage(result) {
   return result?.[PREPARED_COLLECTOR_FACT] || null;
 }
 
-function signalFrom(value) {
-  if (value && typeof value.aborted === 'boolean') return value;
-  return value?.__COLLECTION_ABORT_SIGNAL || null;
-}
-
 function collectionObservedAt(env, fallback) {
   const value = Number(env?.__shCollectionObservedAt);
   return Number.isFinite(value) && value > 0 ? Math.trunc(value) : fallback;
 }
 
-function collectionAbortError(signal, stage) {
-  if (signal?.reason instanceof Error) return signal.reason;
-  const error = new Error(`Collection aborted during ${stage}`);
-  error.name = 'AbortError';
-  error.code = 'COLLECTION_ABORTED';
-  return error;
-}
-
-function throwIfAborted(value, stage) {
-  const signal = signalFrom(value);
-  if (signal?.aborted) throw collectionAbortError(signal, stage);
-}
-
-function wrapD1Statement(statement, signal, stage) {
-  return new Proxy(statement, {
-    get(target, property) {
-      if (property === RAW_D1_STATEMENT) return target;
-      if (property === 'bind') {
-        return (...args) => wrapD1Statement(target.bind(...args), signal, stage);
-      }
-      const value = Reflect.get(target, property, target);
-      if (typeof value !== 'function') return value;
-      if (!['first', 'run', 'all', 'raw'].includes(String(property))) return value.bind(target);
-      return async (...args) => {
-        throwIfAborted(signal, stage);
-        const result = await value.apply(target, args);
-        throwIfAborted(signal, stage);
-        return result;
-      };
-    },
-  });
-}
-
-function abortableDb(db, signal, stage = 'stationhead-buddies') {
-  if (!db || !signal) return db;
-  return new Proxy(db, {
-    get(target, property) {
-      if (property === 'prepare') {
-        return (sql) => {
-          throwIfAborted(signal, stage);
-          return wrapD1Statement(target.prepare(sql), signal, stage);
-        };
-      }
-      if (property === 'batch') {
-        return async (statements) => {
-          throwIfAborted(signal, stage);
-          const result = await target.batch(
-            (statements || []).map((statement) => statement?.[RAW_D1_STATEMENT] || statement),
-          );
-          throwIfAborted(signal, stage);
-          return result;
-        };
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-}
-
-function activeEnvWithSignal(env) {
-  const signal = signalFrom(env);
-  if (!signal) return env;
-  const active = Object.create(env || null);
-  Object.defineProperties(active, {
-    __COLLECTION_ABORT_SIGNAL: { value: signal, enumerable: false },
-    DB: { value: abortableDb(env?.DB, signal), enumerable: false },
-  });
-  return active;
-}
-
 function activeCollectorEnv(env) {
-  const active = activeEnvWithSignal(env);
+  const active = withCollectionSignal(env);
   if (!enabled(active?.COLLECTOR_INLINE_PIPELINE_ENABLED)) return active;
   const scoped = Object.create(active || null);
   Object.defineProperties(scoped, {
@@ -129,32 +57,6 @@ function activeCollectorEnv(env) {
     INGEST_FINALIZE_QUEUE: { value: null, enumerable: false, configurable: true },
   });
   return scoped;
-}
-
-function preparedPayload(env, state, config, previousRunAt, observedAt, metadataRetry) {
-  const prepared = env?.__shPreparedCollection;
-  const snapshot = prepared?.snapshot;
-  const queue = prepared?.queue ?? null;
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
-    throw new Error('prepared collection snapshot is missing');
-  }
-  if (queue !== null && (typeof queue !== 'object' || Array.isArray(queue))) {
-    throw new Error('prepared collection queue is invalid');
-  }
-  state.channelId = snapshot.channel_id;
-  state.stationId = snapshot.station_id;
-  return {
-    snapshot,
-    queue,
-    plan: buildCollectionPlan({
-      state,
-      queue,
-      previousRunAt,
-      observedAt,
-      metadataRefreshIntervalMs: config.metadataRefreshIntervalMs,
-      metadataRetry,
-    }),
-  };
 }
 
 function finalizeState(state, observedAt, lastSuccessAt, checkpointDue = true) {
@@ -237,13 +139,14 @@ export async function collectPreparedOnce(env, source = 'raw-collection-queue') 
     state.lastError = null;
 
     stage = 'sh_channel_payload';
-    const { snapshot, queue, plan } = preparedPayload(
-      activeEnv,
+    const { snapshot, queue, plan } = preparedCollectionPayload(
+      activeEnv.__shPreparedCollection,
       state,
       config,
       previousRunAt,
       observedAt,
       metadataRetry,
+      'plan',
     );
     const playbackCapture = stationheadPlaybackCapture(config.channelAlias);
     const r2PlaybackMode = stationheadPlaybackEnabled(activeEnv) && Boolean(playbackCapture);

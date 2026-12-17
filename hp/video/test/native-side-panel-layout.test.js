@@ -41,9 +41,7 @@ test('left column uses three equal rows and media spans the top two', () => {
 
 test('clock, air, electricity and weather use the same pixel dimensions', () => {
   assert.match(rendererPanels, /SplitWeatherRadarMatchedMainSections/);
-  assert.match(rendererPanels, /dashboard\.side\.right - dashboard\.side\.left/);
   assert.match(rendererPanels, /const LONG rowHeight = std::max<LONG>\(1, \(sideHeight - sideGap \* 2\) \/ 3\);/);
-  assert.match(rendererPanels, /const LONG weatherWidth = std::clamp<LONG>\(\s*sideWidth/);
   assert.match(rendererPanels, /client\.top \+ rowHeight/);
   assert.match(
     rendererPanels,
@@ -52,7 +50,6 @@ test('clock, air, electricity and weather use the same pixel dimensions', () => 
 });
 
 test('YouTube and TVer host fill the complete dedicated media cell', () => {
-  assert.match(mediaHost, /const RECT videoBounds = bounds;/);
   assert.doesNotMatch(mediaHost, /totalHeight \* 16 \/ 9|videoWidth \* 9 \/ 16/);
   assert.doesNotMatch(mediaHost, /statusBounds/);
 });

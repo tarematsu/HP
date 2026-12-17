@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const layout = readFileSync(
   new URL('../../native/src/sh_layout.cpp', import.meta.url),
@@ -10,14 +11,6 @@ const audioLoss = readFileSync(
   new URL('../../native/src/sh_audio_loss.cpp', import.meta.url),
   'utf8',
 );
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('Stationhead monitor and confirmed login share the media-panel foreground geometry', () => {
   const policy = section(
@@ -47,12 +40,10 @@ test('Stationhead monitor and confirmed login share the media-panel foreground g
   assert.match(layout, /StationheadMonitorPanelBounds\(const RECT& workspaceBounds\)[\s\S]*ComputeNativeDashboardLayout\(workspaceBounds\)\.media/);
   assert.match(childLayout, /const bool playbackForeground\s*=\s*[\s\S]*showPlayback \|\|/);
   assert.match(childLayout, /!showAuth && !hidePlayback && monitorForeground/);
-  assert.match(childLayout, /const bool interactivePlayback = showPlayback;/);
   assert.match(childLayout, /if \(playbackForeground && \(monitorForeground \|\| interactivePlayback\)\) \{[\s\S]*playbackHostBounds = monitorPanelBounds;/);
   assert.match(childLayout, /const RECT authHostBounds = showAuth \? monitorPanelBounds : surfaceBounds;/);
   assert.match(childLayout, /const HWND hostPlacement = playbackForeground \? HWND_TOP : HWND_BOTTOM;/);
   assert.doesNotMatch(childLayout, /StationheadOffscreenBounds/);
-  assert.match(childLayout, /controller->put_IsVisible\(TRUE\)/);
 });
 
 test('pending Stationhead authentication cannot be hidden by normal placement refreshes', () => {

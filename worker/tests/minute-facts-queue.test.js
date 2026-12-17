@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runCommittedMetadataEnrichment } from '../src/committed-metadata-enrichment.js';
+import { runCommittedSpotifyMetadataEnrichment } from '../src/committed-metadata-enrichment.js';
 import { consumeMinuteQueue } from '../src/minute-production-entry.js';
-import { saveMinuteFactReadModels } from '../src/minute-facts-read-model.js';
 import {
   consumeMinuteFactBatch,
   flushMinuteFactOutbox,
@@ -281,7 +280,7 @@ test('delegated metadata enrichment uses MINUTE_DB and cannot fail the Queue job
   let receivedEnv = null;
   let receivedQueue = null;
   let receivedObservedAt = null;
-  await runCommittedMetadataEnrichment(env, [{
+  await runCommittedSpotifyMetadataEnrichment(env, [{
     jobId: 'minute-fact:10:120000',
     payload: { queue: { tracks: [{ spotify_id: 'track-1' }] }, observedAt: 123_456 },
   }], {
@@ -297,7 +296,7 @@ test('delegated metadata enrichment uses MINUTE_DB and cannot fail the Queue job
   assert.equal(receivedQueue.tracks[0].spotify_id, 'track-1');
   assert.equal(receivedObservedAt, 123_456);
 
-  await assert.doesNotReject(runCommittedMetadataEnrichment(env, [{
+  await assert.doesNotReject(runCommittedSpotifyMetadataEnrichment(env, [{
     jobId: 'minute-fact:10:120000',
     payload: { queue: { tracks: [{ spotify_id: 'track-1' }] }, observedAt: 123_456 },
   }], { enrichTracks: async () => { throw new Error('Spotify unavailable'); } }));
@@ -392,91 +391,6 @@ test('producer can reuse collector presentation without rescanning snapshot fiel
 
   assert.equal(message.read_model.channel.presentation.listener_count, 42);
   assert.equal(message.read_model.channel.presentation.description, 'channel details');
-});
-
-test('consumer read model writes channel, queue, and collector state to MINUTE_DB without runtime DDL', async () => {
-  const batches = [];
-  const MINUTE_DB = {
-    prepare(sql) {
-      return {
-        sql,
-        params: [],
-        bind(...params) { this.params = params; return this; },
-      };
-    },
-    async batch(statements) {
-      batches.push(statements);
-      return statements.map(() => ({ success: true }));
-    },
-  };
-  await saveMinuteFactReadModels({ MINUTE_DB }, {
-    channel: { channel_id: 10, observed_at: 123_456, presentation: { channel_name: 'Buddies' } },
-    queue: { station_id: 5, queue_id: 9, start_time: 100, is_paused: false, value: { tracks: [] } },
-    collector: {
-      collector_id: 'buddies-worker',
-      last_run_at: 123_456,
-      last_success_at: 123_456,
-      last_error_present: false,
-      updated_at: 123_456,
-    },
-  }, 'minute-fact:10:120000');
-
-  assert.equal(batches.length, 1);
-  assert.equal(batches[0].length, 3);
-  assert.match(batches[0][0].sql, /sh_channel_read_model/);
-  assert.match(batches[0][1].sql, /sh_queue_read_model_current/);
-  assert.match(batches[0][2].sql, /sh_collector_read_model/);
-  assert.equal(batches[0][0].params[0], 10);
-  assert.equal(batches[0][2].params[0], 'buddies-worker');
-  assert.equal(batches[0].some(({ sql }) => /CREATE TABLE/.test(sql)), false);
-});
-
-test('minute worker hydrates queue metadata from BUDDIES_DB instead of the primary collector', async () => {
-  let metadataBindings = [];
-  const BUDDIES_DB = {
-    prepare(sql) {
-      assert.match(sql, /FROM sh_track_metadata/);
-      return {
-        bind(...values) {
-          metadataBindings = values;
-          return this;
-        },
-        async all() {
-          return { results: [{ spotify_id: 'track-1', title: 'Song', artist: 'Artist' }] };
-        },
-      };
-    },
-  };
-  const batches = [];
-  const MINUTE_DB = {
-    prepare(sql) {
-      return {
-        sql,
-        params: [],
-        bind(...params) { this.params = params; return this; },
-      };
-    },
-    async batch(statements) {
-      batches.push(statements);
-      return statements.map(() => ({ success: true }));
-    },
-  };
-
-  await saveMinuteFactReadModels({ BUDDIES_DB, MINUTE_DB }, {
-    channel: { channel_id: 10, observed_at: 123_456, presentation: {} },
-    queue: {
-      station_id: 5,
-      queue_id: 9,
-      start_time: 100,
-      is_paused: false,
-      value: { tracks: [{ spotify_id: 'track-1', title: null, artist: null }] },
-    },
-    collector: { collector_id: 'cloudflare-worker', updated_at: 123_456 },
-  }, 'minute-fact:10:120000');
-
-  assert.deepEqual(metadataBindings, ['track-1']);
-  assert.match(batches[0][1].params[6], /"title":"Song"/);
-  assert.match(batches[0][1].params[6], /"artist":"Artist"/);
 });
 
 test('minute worker does not hydrate retired comment facts', async () => {

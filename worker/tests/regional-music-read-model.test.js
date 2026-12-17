@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  loadMusicServicesReadModel,
+  loadMusicServiceReadModel,
   publishMusicServiceReadModels,
   publishMusicServiceReadModel,
   qqAnimeChartReadModel,
@@ -10,7 +10,6 @@ import {
   kugouJapanChartReadModel,
   chartHistoryReadModel,
   musicServiceReadModelKey,
-  musicServicesReadModelPayload,
   musicServiceReadModelPayload,
 } from '../src/music-service-read-model.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
@@ -21,7 +20,7 @@ import { KUGOU_JAPAN_CHART_HISTORY_VIEW_KEY } from '../src/kugou-japan-chart-col
 import { KUGOU_ACG_HISTORY_INDEX_KEY, KUGOU_ACG_HISTORY_VIEW_KEY } from '../src/kugou-acg-chart-history.js';
 
 test('music service read model normalizes collector health for retained services', () => {
-  const payload = musicServicesReadModelPayload({
+  const payload = musicServiceReadModelPayload({
     artists: [{ service: 'kkbox', canonical_artist: 'sakurazaka46', followers: 478 }],
     tracks: [],
     releases: [],
@@ -37,23 +36,18 @@ test('music service read model normalizes collector health for retained services
       status: 'degraded',
       entity_counts_json: 'not-json',
     }],
-  }, 456);
+  }, 'kkbox', 456);
 
   assert.equal(payload.ok, true);
   assert.equal(payload.updated_at, 456);
   assert.equal(payload.artists[0].followers, 478);
   assert.deepEqual(payload.releases, []);
-  assert.deepEqual(payload.qq_japan_chart, { coverage:{}, history:[] });
-  assert.deepEqual(payload.qq_anime_chart, { coverage:{}, history:[] });
   assert.deepEqual(payload.kkbox_japanese_chart, { coverage:{}, periods:[], history:[] });
   assert.deepEqual(payload.services[0].entity_counts, { artists: 3 });
   assert.equal(payload.services[0].region, 'TW/HK');
   assert.equal(payload.services[0].phase, 2);
   assert.deepEqual(payload.services[0].metrics, ['catalog','rankings']);
-  assert.deepEqual(payload.services[1].entity_counts, {});
-  assert.equal(payload.services[1].region, null);
-  assert.equal(payload.services[1].phase, null);
-  assert.deepEqual(payload.services[1].metrics, []);
+  assert.equal(payload.services.length, 1);
 });
 
 test('service read model contains only the selected service and owns its update timestamp', () => {
@@ -109,7 +103,7 @@ test('music chart view normalizers preserve compact history payloads', () => {
 });
 
 test('music service read model includes complete Kugou Japan chart seed and coverage boundary', () => {
-  const payload = musicServicesReadModelPayload({}, 456);
+  const payload = musicServiceReadModelPayload({}, 'kugou_music', 456);
   const history = payload.kugou_japan_chart.history;
   const counts = history.reduce((map, item) => map.set(item.canonical_artist, (map.get(item.canonical_artist) || 0) + 1), new Map());
   const best = (artist) => Math.min(...history.filter((item) => item.canonical_artist === artist).map((item) => item.rank));
@@ -224,11 +218,11 @@ test('playlist membership query follows the latest playlist snapshot, including 
   const db = {
     prepare(sql) {
       queries.push(sql);
-      return { async all() { return { results: [] }; } };
+      return { bind() { return this; }, async all() { return { results: [] }; } };
     },
   };
 
-  const snapshot = await loadMusicServicesReadModel(db);
+  const snapshot = await loadMusicServiceReadModel(db, 'kkbox');
   assert.deepEqual(snapshot.memberships, []);
   assert.deepEqual(snapshot.releases, []);
   const membershipQuery = queries.find((sql) => sql.includes('regional_music_playlist_memberships AS m'));

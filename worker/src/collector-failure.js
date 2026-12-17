@@ -78,10 +78,6 @@ function text(value) {
   return String(value ?? '').trim();
 }
 
-function occurredAfterSuccess(eventAt, lastSuccessAt) {
-  return eventAt != null && eventAt > lastSuccessAt;
-}
-
 export function sanitizeFailureDetail(value) {
   return text(value)
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
@@ -177,11 +173,6 @@ export function asCollectorFailure(error, stage = 'collector_unknown', at = Date
   return new CollectorFailure(diagnoseCollectorFailure(error, stage, at), error);
 }
 
-export function isD1Failure(value) {
-  const diagnosis = value?.code ? value : diagnoseCollectorFailure(value);
-  return diagnosis.code.startsWith('D1_');
-}
-
 export async function recordCollectorFailure(
   env,
   error,
@@ -235,41 +226,3 @@ export async function clearCollectorFailure(env) {
   return true;
 }
 
-export function diagnosisFromState(state = {}) {
-  const lastSuccessAt = finite(state.last_success_at) ?? 0;
-  const failureAt = finite(state.failure_last_at);
-  if (failureAt != null && occurredAfterSuccess(failureAt, lastSuccessAt) && state.failure_code) {
-    return {
-      code: text(state.failure_code),
-      stage: text(state.failure_stage) || 'collector_unknown',
-      stageLabel: stageLabel(state.failure_stage),
-      summary: text(state.failure_summary) || definition(state.failure_code).summary,
-      detail: sanitizeFailureDetail(state.failure_detail),
-      hint: text(state.failure_hint) || definition(state.failure_code).hint,
-      at: failureAt,
-      firstAt: finite(state.failure_first_at),
-      count: finite(state.failure_count),
-      source: text(state.failure_source) || null,
-    };
-  }
-
-  const authAttemptAt = finite(state.auth_last_attempt_at);
-  if (state.auth_last_error && occurredAfterSuccess(authAttemptAt, lastSuccessAt)) {
-    return {
-      ...diagnoseCollectorFailure(state.auth_last_error, 'sh_auth', authAttemptAt || Date.now()),
-      count: null,
-      source: 'auth-control',
-    };
-  }
-
-  const collectorRunAt = finite(state.last_run_at);
-  if (state.last_error && occurredAfterSuccess(collectorRunAt, lastSuccessAt)) {
-    return {
-      ...diagnoseCollectorFailure(state.last_error, 'collector_unknown', collectorRunAt || Date.now()),
-      count: null,
-      source: 'collector-state',
-    };
-  }
-
-  return null;
-}

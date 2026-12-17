@@ -103,12 +103,6 @@ test('monitor button cycles YT, six named Stationhead windows, OFF, then YT', ()
   assert.match(schedule, /std::clamp\(monitorStationheadProfile_ \+ 1, 1u, 5u\)/);
   assert.match(schedule, /monitorStationheadProfile_ == 5[\s\S]*ApplyMonitorMode\(MonitorMode::Off\)/);
   assert.match(schedule, /case MonitorMode::Off:[\s\S]*ApplyMonitorMode\(MonitorMode::Native\)/);
-  assert.match(routing, /StationheadProfileNumberFromWindow\(HWND window\)/);
-  assert.match(routing, /StationheadProfileNumberFromWindow\(child\) != context->selectedProfile/);
-  assert.match(routing, /const RECT monitorBounds = ComputeNativeDashboardLayout\(parentClient\)\.media;/);
-  assert.match(routing, /const RECT target = context->monitorBounds;/);
-  assert.match(routing, /const bool nativeMediaForeground = monitorMode_ != MonitorMode::Off;/);
-  assert.match(routing, /SetStationheadMonitorProfile\(selectedProfile\)/);
   assert.match(schedule, /powerSaving_ = nextPowerSaving/);
   assert.match(schedule, /ApplyStationheadMonitorPlacement\(\)/);
 });
@@ -160,10 +154,6 @@ test('audio output cycles YT and six named Stationhead windows, then OFF', () =>
     app,
     /case UiAction::StationheadAudioMute:[\s\S]*stationhead_->SetAudioMuted\(true\)[\s\S]*mutePeers\(-1\)/,
   );
-  assert.match(
-    app,
-    /case UiAction::StationheadPeer1Audio:[\s\S]*case UiAction::StationheadPeer5Audio:[\s\S]*mutePeers\(selectedPeer\)/,
-  );
 });
 
 test('Stationhead host attachment preserves the startup media mute state', () => {
@@ -193,11 +183,8 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
 });
 
 test('native media has no market-chart mode and retains the video/X startup cycle', () => {
-  assert.doesNotMatch(mediaHost, /chartMode_|NavigateChart|native-market-chart/);
   assert.doesNotMatch(composition, /SetNativeMediaChartMode|IsNativeMediaChartMode/);
-  assert.match(mediaHost, /startupXActive_ = !IsErrorDialogRestartLaunch\(\)/);
   assert.match(mediaHost, /void NavigateCurrentPhase\(\) noexcept/);
   assert.match(mediaHost, /webview_->Navigate\(kNativeMediaStartupXUrl\)/);
-  assert.match(mediaHost, /webview_->Navigate\(kNativeMediaYoutubeUrl\)/);
   assert.match(mediaHost, /NativeMediaTverCurrentEpisodeUrl/);
 });

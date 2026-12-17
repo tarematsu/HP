@@ -28,7 +28,6 @@ test('shared policy disables optional browser UI but retains native automation',
   ]) {
     assert.match(policy, new RegExp(`put_${setting}\\(FALSE\\)`));
   }
-  assert.match(policy, /put_IsScriptEnabled\(TRUE\)/);
 });
 
 test('shared policy keeps remembered form input and password saving enabled', () => {

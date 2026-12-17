@@ -3,9 +3,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import deployedWorker from '../worker/src/runtime-orchestrator-deployed-entry.js';
-import {
-  TRACK_HISTORY_RESPONSE_MAX_CHUNKS,
-} from '../worker/src/pages-track-history-response.js';
 
 test('deployed runtime is queue-only with materialized-response serving and live-job coordination', () => {
   assert.deepEqual(Object.keys(deployedWorker).sort(), ['fetch', 'queue']);
@@ -38,7 +35,3 @@ test('deployed runtime is queue-only with materialized-response serving and live
   assert.match(actions, /runStreamGoalPrediction/);
 });
 
-test('track-history response capacity covers the production publication', () => {
-  assert.equal(TRACK_HISTORY_RESPONSE_MAX_CHUNKS, 256);
-  assert.ok(TRACK_HISTORY_RESPONSE_MAX_CHUNKS > 80);
-});

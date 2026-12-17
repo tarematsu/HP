@@ -78,8 +78,6 @@ test('native playback uses the cloud feed as its only discovery source', () => {
 test('native TVer phase selects and navigates an episode without a data-page bootstrap', () => {
   assert.doesNotMatch(mediaPanel, /kNativeMediaTverUrl|data:text\/html|homepanel_launch/);
   assert.match(mediaHost, /NativeMediaTverBeginQueuePhase\(hostWindow_, alive_\)/);
-  assert.match(mediaHost, /NativeMediaTverCurrentEpisodeUrl\(hostWindow_, alive_\)/);
-  assert.match(mediaHost, /webview_->Navigate\(url\.c_str\(\)\)/);
   assert.match(mediaHost, /NativeMediaTverMarkNavigationStarted\(url\)/);
   assert.doesNotMatch(playbackPolicy, /launcherParam|episodeQueueKey|sessionStorage/);
   assert.doesNotMatch(playbackPolicy, /location\.replace\(/);
@@ -97,14 +95,12 @@ test('native TVer refresh preserves valid state but rejects stale or redirected 
   assert.match(cloudQueueRefresh, /NativeMediaTverFetchCloudFeed\(\)/);
   assert.match(cloudQueueRefresh, /NativeMediaTverParseCloudFeed/);
   assert.match(cloudQueueRefresh, /GetNamedString\(L"generatedAt"/);
-  assert.match(cloudQueueRefresh, /struct NativeMediaTverNativeQueueState/);
   assert.match(cloudQueueRefresh, /latestEpisodeIds/);
   assert.match(cloudQueueRefresh, /queueEpisodeIds/);
   assert.match(cloudQueueRefresh, /consumedEpisodeIds/);
   assert.match(cloudQueueRefresh, /rejectedEpisodeIds/);
   assert.match(cloudQueueRefresh, /NativeMediaTverSourceMatchesEpisode/);
   assert.match(cloudQueueRefresh, /missingFromLatest/);
-  assert.match(cloudQueueRefresh, /Queue exhaustion starts a fresh cycle/);
   assert.doesNotMatch(
     cloudQueueRefresh,
     /ExecuteScript\s*\(|sessionStorage\s*\.|location\.replace\s*\(|\bfetch\s*\(/,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(
   new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
@@ -12,14 +13,6 @@ const lifecycle = source('sh_runtime_lifecycle_script.h');
 const compact = source('sh_compact_runtime_script.h');
 const july19Policy = source('sh_july19_stats_policy_fix.h');
 const webview = source('sh_webview.cpp');
-
-function section(text, start, end) {
-  const startAt = text.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = text.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return text.slice(startAt, endAt);
-}
 
 function rawScript(text) {
   const chunks = [...text.matchAll(/LR"JS\(([\s\S]*?)\)JS"/g)]
@@ -63,9 +56,6 @@ test('real blocking auth surfaces beat stale account presentation without blocki
 });
 
 test('July 19 credential capture remains before the inert settlement slot', () => {
-  assert.match(july19Policy, /StationheadJuly19AuthCaptureScript/);
-  assert.match(july19Policy, /window\.fetch = function\(input, init\)/);
-  assert.match(july19Policy, /NativeXhr\.prototype\.send = function/);
   assert.match(july19Policy, /script\.append\(StationheadLoginSettlementScript\(\)\)/);
   assert.match(
     july19Policy,
@@ -80,9 +70,6 @@ test('responsibility fragments assemble into one valid compact runtime', () => {
     .replaceAll('{{GLOBAL}}', '__homepanelPrimaryStationhead')
     .replaceAll('{{PREFIX}}', 'stationhead');
   assert.doesNotThrow(() => new vm.Script(script));
-  assert.match(compact, /StationheadRuntimeInteractionFragment\(\)/);
-  assert.match(compact, /StationheadRuntimeBlankRecoveryFragment\(\)/);
-  assert.match(compact, /StationheadRuntimeLifecycleFragment\(\)/);
 });
 
 test('auth capture registration still precedes startup runtime registration', () => {

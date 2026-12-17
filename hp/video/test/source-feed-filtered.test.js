@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createJsonKeyPayloads } from '../src/key-payloads.js';
 import {
   filterExcludedItems,
   splitKnownCollectionItems
@@ -59,18 +58,6 @@ function createDb({ orientationKeys = [] } = {}) {
     }
   };
 }
-
-test('key payloads stay bounded while retaining every key', () => {
-  const items = Array.from({ length: 12 }, (_, index) => ({
-    key: `key-${index}-${'x'.repeat(40)}`
-  }));
-  const payloads = createJsonKeyPayloads(items, { maxBytes: 256, maxItems: 100 });
-  assert.ok(payloads.length > 1);
-  assert.deepEqual(
-    payloads.flatMap((payload) => JSON.parse(payload)),
-    items.map((item) => item.key)
-  );
-});
 
 test('empty exclusion filtering performs no D1 work', async () => {
   let prepares = 0;

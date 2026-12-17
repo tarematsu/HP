@@ -5,7 +5,6 @@ import {
 import { buildCollectionPlan } from './collector-plan.js';
 import { configFromEnv, shJson } from './collector-config.js';
 import {
-  attachMinuteFactQueueMetadata,
   extractIds,
   extractQueue,
   minuteFactQueue,
@@ -15,110 +14,20 @@ import {
   validateChannelPayload,
 } from './collector-payload.js';
 import { ingest } from './collector-ingest.js';
-import { loadCollectorState, saveCollectorStateAndClearFailure } from './collector-state.js';
+import { loadCollectorState, saveCollectorState, saveCollectorStateAndClearFailure } from './collector-state.js';
 import { handoffMinuteFactJob } from './minute-facts-queue.js';
+import {
+  preparedCollectionPayload,
+  withCollectionSignal,
+} from './collector-run-shared.js';
+
+export {
+  preparedCollectionPayload,
+  throwIfCollectionAborted,
+  withAbortableD1,
+} from './collector-run-shared.js';
 
 const SLOW_STAGE_THRESHOLD_MS = 1_000;
-const RAW_D1_STATEMENT = Symbol('collector-raw-d1-statement');
-
-export async function loadMinuteFactQueueMetadata(db, queue, providedRows = []) {
-  let hydratedQueue = attachMinuteFactQueueMetadata(queue, providedRows);
-  const spotifyIds = [...new Set(
-    (hydratedQueue?.tracks || [])
-      .filter((track) => track?.spotify_id
-        && (!track.title || !track.artist || !track.thumbnail_url))
-      .map((track) => String(track.spotify_id).trim())
-      .filter(Boolean),
-  )].slice(0, 80);
-  if (!spotifyIds.length) return hydratedQueue;
-  const placeholders = spotifyIds.map(() => '?').join(',');
-  const result = await db.prepare(`SELECT spotify_id,title,artist,thumbnail_url
-    FROM sh_track_metadata WHERE spotify_id IN (${placeholders})`)
-    .bind(...spotifyIds).all();
-  return attachMinuteFactQueueMetadata(hydratedQueue, result.results || []);
-}
-
-function signalFrom(value) {
-  if (value && typeof value.aborted === 'boolean') return value;
-  return value?.__COLLECTION_ABORT_SIGNAL || null;
-}
-
-function collectionAbortError(signal, stage) {
-  if (signal?.reason instanceof Error) return signal.reason;
-  const error = new Error(`Collection aborted during ${stage}`);
-  error.name = 'AbortError';
-  error.code = 'COLLECTION_ABORTED';
-  return error;
-}
-
-export function throwIfCollectionAborted(value, stage = 'collection') {
-  const signal = signalFrom(value);
-  if (signal?.aborted) throw collectionAbortError(signal, stage);
-}
-
-function wrapD1Statement(statement, signal, stage) {
-  return new Proxy(statement, {
-    get(target, property) {
-      if (property === RAW_D1_STATEMENT) return target;
-      if (property === 'bind') {
-        return (...args) => wrapD1Statement(target.bind(...args), signal, stage);
-      }
-      const value = Reflect.get(target, property, target);
-      if (typeof value !== 'function') return value;
-      if (!['first', 'run', 'all', 'raw'].includes(String(property))) return value.bind(target);
-      return async (...args) => {
-        throwIfCollectionAborted(signal, stage);
-        const result = await value.apply(target, args);
-        throwIfCollectionAborted(signal, stage);
-        return result;
-      };
-    },
-  });
-}
-
-export function withAbortableD1(db, signal, stage = 'd1') {
-  if (!db || !signal) return db;
-  return new Proxy(db, {
-    get(target, property) {
-      if (property === 'prepare') {
-        return (sql) => {
-          throwIfCollectionAborted(signal, stage);
-          return wrapD1Statement(target.prepare(sql), signal, stage);
-        };
-      }
-      if (property === 'batch') {
-        return async (statements) => {
-          throwIfCollectionAborted(signal, stage);
-          const result = await target.batch(
-            (statements || []).map((statement) => statement?.[RAW_D1_STATEMENT] || statement),
-          );
-          throwIfCollectionAborted(signal, stage);
-          return result;
-        };
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-}
-
-function withCollectionSignal(env, signal) {
-  const db = withAbortableD1(env?.DB, signal, 'stationhead-buddies');
-  if (!signal && db === env?.DB) return env;
-
-  const activeEnv = Object.create(env || null);
-  Object.defineProperties(activeEnv, {
-    __COLLECTION_ABORT_SIGNAL: {
-      value: signal,
-      enumerable: false,
-    },
-    DB: {
-      value: db,
-      enumerable: false,
-    },
-  });
-  return activeEnv;
-}
 
 export function timedStage(
   stage,
@@ -170,37 +79,6 @@ function collectionTimingEnabled(env = {}) {
   );
 }
 
-export function preparedCollectionPayload(
-  prepared,
-  state,
-  config,
-  previousRunAt,
-  observedAt,
-  metadataRetry,
-) {
-  const snapshot = prepared?.snapshot;
-  const queue = prepared?.queue ?? null;
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
-    throw new Error('prepared collection snapshot is missing');
-  }
-  if (queue !== null && (typeof queue !== 'object' || Array.isArray(queue))) {
-    throw new Error('prepared collection queue is invalid');
-  }
-  state.channelId = snapshot.channel_id;
-  state.stationId = snapshot.station_id;
-  return {
-    snapshot,
-    queue,
-    initialPlan: buildCollectionPlan({
-      queue,
-      previousRunAt,
-      observedAt,
-      metadataRefreshIntervalMs: config.metadataRefreshIntervalMs,
-      metadataRetry,
-    }),
-  };
-}
-
 export async function collectOnce(env, source = 'manual') {
   const observedAt = Date.now();
   const startedAt = observedAt;
@@ -213,7 +91,7 @@ export async function collectOnce(env, source = 'manual') {
   );
   let stage = 'collector_start';
   let state = null;
-  const activeEnv = withCollectionSignal(env, signalFrom(env));
+  const activeEnv = withCollectionSignal(env);
 
   try {
     if (!activeEnv.DB) throw new Error('DB binding is missing');
@@ -374,6 +252,3 @@ export async function collectOnce(env, source = 'manual') {
   }
 }
 
-export function runCollection(env, source = 'manual', collector = collectOnce) {
-  return Promise.resolve().then(() => collector(env, source));
-}

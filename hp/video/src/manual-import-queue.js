@@ -3,7 +3,6 @@ import {
   runManualImportJobChunk
 } from './manual-import-jobs.js';
 
-export const MANUAL_IMPORT_QUEUE_NAME = 'videoscraper-manual-imports';
 export const MANUAL_IMPORT_QUEUE_BINDING = 'MANUAL_IMPORT_QUEUE';
 export const MANUAL_IMPORT_RECOVERY_MESSAGE_TYPE = 'manual-import-recovery';
 

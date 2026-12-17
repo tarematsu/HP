@@ -16,9 +16,7 @@ test('YouTube recovery uses one wake timer for events and rechecks', () => {
 });
 
 test('TVer uses the same single wake timer for stalled, waiting and paused recovery', () => {
-  assert.match(tver, /const wake = \(delay = 80\) =>/);
   assert.match(tver, /const recheck = \(\) => wake\(2000\)/);
-  assert.match(tver, /'playing','pause','waiting','stalled','ended','error'/);
   assert.match(tver, /wake\(event\.type === 'waiting' \|\| event\.type === 'stalled' \? 0 : 80\)/);
   assert.match(tver, /if \(video\.paused && !video\.ended\)/);
   assert.match(tver, /recheck\(\)/);

@@ -1,7 +1,7 @@
 import { REGIONAL_MUSIC_ARTISTS } from './regional-music-service-registry.js';
 import {
   saveRegionalArtist,
-  saveRegionalCollectorState,
+  finishRegionalCollection,
   saveRegionalPlaylist,
   saveRegionalPlaylistMembership,
   saveRegionalPlaylistSnapshot,
@@ -64,10 +64,6 @@ export function qqToplistUrl(topId, limit = 100, period = '') {
     param: { topId:Number(topId), offset:0, num:Number(limit) || 100, period:String(period || '') },
   } };
   return `https://u.y.qq.com/cgi-bin/musicu.fcg?${new URLSearchParams({g_tk:'5381',format:'json',data:JSON.stringify(data)})}`;
-}
-
-export function qqJapanToplistUrl() {
-  return qqToplistUrl(QQ_JAPAN_TOPLIST_ID, QQ_JAPAN_TOPLIST_LIMIT);
 }
 
 export function qqSingerUrl(singerMid) {
@@ -281,22 +277,6 @@ export async function saveQqAnimeToplist(env, chart, observedAt = Date.now()) {
   });
 }
 
-export async function collectQqJapanToplist(env, observedAt = Date.now(), fetchImpl = fetch) {
-  const chart = await fetchQqJapanToplist(fetchImpl);
-  await saveQqJapanToplist(env, chart, observedAt);
-  await saveRegionalCollectorState(env, {
-    service:'qq_music',
-    status:'ok',
-    last_attempt_at:observedAt,
-    last_success_at:observedAt,
-    last_error_class:null,
-    last_error_message:null,
-    entity_counts:{ japan_chart_entries:chart.entries.length },
-    updated_at:observedAt,
-  });
-  return { service:'qq_music', status:'ok', japan_chart_entries:chart.entries.length, chart };
-}
-
 export async function collectQqMusic(env, observedAt = Date.now(), fetchImpl = fetch) {
   const failures = [];
   let artists = 0;
@@ -339,16 +319,9 @@ export async function collectQqMusic(env, observedAt = Date.now(), fetchImpl = f
     }
   }
 
-  const status = failures.length === 0 ? 'ok' : (artists || tracks) ? 'degraded' : 'error';
-  await saveRegionalCollectorState(env, {
-    service: 'qq_music',
-    status,
-    last_attempt_at: observedAt,
-    last_success_at: (artists || tracks) ? observedAt : null,
-    last_error_class: failures.length ? 'collection_error' : null,
-    last_error_message: failures.length ? JSON.stringify(failures).slice(0, 1000) : null,
-    entity_counts: { artists, tracks, failures: failures.length },
-    updated_at: observedAt,
+  const status = await finishRegionalCollection(env, {
+    service: 'qq_music', observedAt, failures, useful: artists || tracks,
+    counts: { artists, tracks },
   });
   return { service: 'qq_music', status, artists, tracks, failures };
 }

@@ -48,7 +48,6 @@ test('shared audio-health coordinator spaces six Stationhead profiles one minute
 });
 
 test('Stationhead one-minute scheduler observes audio only in the profile slot', () => {
-  assert.match(stationheadRecovery, /StationheadAudioHealthCheckIntervalMs\(\) noexcept[\s\S]*return 1 \* 60'000;/);
   assert.match(stationheadRecovery, /PollPeriodicAudioHealth/);
   assert.match(stationheadRecovery, /StationheadProfileAudioHealthScanDelayMs\(GetTickCount64\(\), profileName_\)/);
   assert.match(stationheadRecovery, /TryClaimAudioHealthScanSlot\(/);

@@ -25,8 +25,6 @@ const CLAIM_SQL = `INSERT INTO sh_primary_run_lock (scope,holder_id,claimed_at,l
   RETURNING holder_id`;
 
 const RELEASE_SQL = `UPDATE sh_primary_run_lock SET lease_until=? WHERE scope=? AND holder_id=?`;
-const STATUS_SQL = `SELECT lease_until FROM sh_primary_run_lock WHERE scope=?`;
-
 function ttlMs(env = {}) {
   const configured = Number(env.PRIMARY_RUN_LOCK_TTL_MS ?? DEFAULT_TTL_MS);
   if (!Number.isFinite(configured) || configured <= 0) return DEFAULT_TTL_MS;
@@ -99,33 +97,6 @@ export async function claimPrimaryRunLock(env, holderId, now = Date.now()) {
   }
 }
 
-export async function isPrimaryRunLockActive(env, now = Date.now()) {
-  if (hotStateAvailable(env)) {
-    try {
-      const current = await getCollectorHotState(env, HOT_STATE_KEY);
-      return Boolean(current) && Number(current.lease_until) > now;
-    } catch (error) {
-      console.error(JSON.stringify({
-        event: 'primary_run_lock_do_status_check_failed',
-        error: String(error?.message || error).slice(0, 500),
-      }));
-      return false;
-    }
-  }
-  if (!env?.DB) return false;
-  try {
-    const row = await env.DB.prepare(STATUS_SQL).bind(SCOPE).first();
-    return Boolean(row) && Number(row.lease_until) > now;
-  } catch (error) {
-    if (noSuchTable(error)) return false;
-    console.error(JSON.stringify({
-      event: 'primary_run_lock_status_check_failed',
-      error: String(error?.message || error).slice(0, 500),
-    }));
-    return false;
-  }
-}
-
 export async function releasePrimaryRunLock(env, holderId, now = Date.now()) {
   if (!primaryRunLockEnabled(env)) return false;
   if (hotStateAvailable(env)) {
@@ -153,9 +124,3 @@ export async function releasePrimaryRunLock(env, holderId, now = Date.now()) {
   }
 }
 
-export const PRIMARY_RUN_LOCK_STATE = Object.freeze({
-  scope: SCOPE,
-  hot_state_key: HOT_STATE_KEY,
-  preferred_store: 'durable-object',
-  fallback_store: 'd1',
-});

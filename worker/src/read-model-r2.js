@@ -1,5 +1,4 @@
 import {
-  loadMaterializedR2Response,
   pagesR2ResponseKey,
   saveMaterializedR2Response,
 } from './pages-response-r2.js';
@@ -31,7 +30,4 @@ export async function publishReadModelR2(bucket, modelKey, body, {
       ...objectOrEmpty(metadata),
     },
   );
-}
-export function loadReadModelR2(bucket, modelKey, now = Date.now(), maximumAgeMs = Number.MAX_SAFE_INTEGER) {
-  return loadMaterializedR2Response(bucket, modelKey, now, maximumAgeMs);
 }

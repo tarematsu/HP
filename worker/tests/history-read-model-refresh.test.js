@@ -3,8 +3,7 @@ import test from 'node:test';
 import { enqueueChangedHistoryModels, refreshHistoryReadModel, consumeHistoryRefresh } from '../src/history-read-model-refresh.js';
 import { HISTORY_READ_MODEL_KEYS, loadHistorySourceRevisions } from '../src/history-read-model-source.js';
 import { renderHistoryReadModel } from '../src/history-read-model-renderer.js';
-import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
-import { loadReadModelR2 } from '../src/read-model-r2.js';
+import { loadMaterializedR2Response, pagesR2ResponseKey } from '../src/pages-response-r2.js';
 
 function fixture() {
   const objects = new Map();
@@ -54,7 +53,7 @@ test('duplicate and delayed queue messages render only the latest revision once'
   await refreshHistoryReadModel(f.env, delayed, 100, f.deps);
   assert.equal((await refreshHistoryReadModel(f.env, delayed, 200, f.deps)).status, 'unchanged');
   assert.equal(rendered, 1);
-  const response = await loadReadModelR2(f.env.PAGES_RESPONSE_R2, 'history:daily', 200);
+  const response = await loadMaterializedR2Response(f.env.PAGES_RESPONSE_R2, 'history:daily', 200);
   assert.equal(response.headers.get('x-api-source'), 'worker-r2');
   assert.equal((await response.json()).rows[0].revision, 'new');
 });

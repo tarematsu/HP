@@ -11,6 +11,7 @@ const OWNED = [
   'stream-goal-prediction.js',
   'snapshot-retention.js',
   'sakurazaka-raw-materializer.js',
+  'solo-station-collector.js',
 ];
 
 test('OTHER_DB-owned modules do not fall back to an ambiguous env.DB binding', () => {
@@ -27,7 +28,8 @@ test('stream-goal prediction reads minute facts and presentation read model', ()
 });
 
 test('official probing resolves the dedicated Sakurazaka authentication state', () => {
-  const source = readFileSync(new URL('../src/official-news-probe.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/official-news-probe.js', import.meta.url), 'utf8')
+    + readFileSync(new URL('../src/solo-station-collector.js', import.meta.url), 'utf8');
   assert.match(OFFICIAL_PROBE_CONTEXT_SQL, /WHERE id=\?/);
   assert.match(source, /SAKURAZAKA_AUTH_STATE_ID/);
   assert.match(source, /sakurazaka46jp/);

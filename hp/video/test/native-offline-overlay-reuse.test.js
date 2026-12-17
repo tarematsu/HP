@@ -46,9 +46,6 @@ test('offline warning overlay suppresses repeated unchanged hide/paint/repositio
 test('cancelled X acceleration restores previous scroll cadence and distances', () => {
   assert.match(xRuntime, /const scrollDelayMs = 450/);
   assert.match(xRuntime, /const idleScrollDelayMs = 600/);
-  assert.match(xRuntime, /const maxScrollStepPx = 70/);
-  assert.match(xRuntime, /const minScrollStepPx = 30/);
-  assert.match(xRuntime, /Math\.ceil\(Math\.abs\(distance\) \* 0\.70\)/);
   assert.match(xRuntime, /accountCooldownMinDays = 2/);
   assert.match(xRuntime, /accountCooldownMaxDays = 7/);
   assert.match(xRuntime, /cooldownMs: randomAccountCooldownMs\(\)/);

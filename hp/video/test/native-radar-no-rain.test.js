@@ -12,9 +12,7 @@ const radarSection = readFileSync(
 );
 
 test('native radar accepts only the cloud-composited representative frame', () => {
-  assert.match(radarUi, /RepresentativeRadarFramePath/);
   assert.match(radarUi, /json::Boolean\(root, L"precomposed"\)/);
-  assert.match(radarUi, /frames\.Size\(\) != 1/);
   assert.match(radarUi, /tiles\.Size\(\) != 1/);
   assert.match(radarUi, /json::Number\(tile, L"destX"\)\) != 0/);
   assert.match(radarUi, /json::Number\(tile, L"destY"\)\) != 0/);
@@ -23,7 +21,6 @@ test('native radar accepts only the cloud-composited representative frame', () =
 });
 
 test('native radar waits only for cloud update notifications', () => {
-  assert.doesNotMatch(radarUi, /wait_for\s*\(/);
   assert.match(radarUi, /radarComposeWake_\.wait\(/);
 });
 

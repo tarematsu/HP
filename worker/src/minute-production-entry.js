@@ -230,12 +230,7 @@ function injectedHandlers(
       await enqueueDerive(activeEnv, accepted);
       return accepted;
     },
-    saveReadModels: dependencies.saveMinuteFactReadModels
-      ? async (activeEnv, readModel, jobId) => {
-          if (consumeQuarantinedJob(jobId) || !readModel) return;
-          await dependencies.saveMinuteFactReadModels(activeEnv, readModel, jobId);
-        }
-      : saveDefaultReadModels,
+    saveReadModels: saveDefaultReadModels,
   };
 }
 

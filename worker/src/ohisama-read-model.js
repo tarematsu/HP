@@ -4,6 +4,7 @@ import {
   previousStationheadHistory,
   rollupStationheadWeekly,
   normalizeStationheadDaily,
+  mergeStationheadDailyRows,
   stationheadAggregateReadModelPayload,
   stationheadUtcDayStart as dayStart,
   stationheadUtcDayKey as periodKey,

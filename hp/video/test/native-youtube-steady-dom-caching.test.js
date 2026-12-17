@@ -17,30 +17,6 @@ function section(start, end) {
   return runtime.slice(a, b);
 }
 
-class MockObserver {
-  constructor(callback) { this.callback = callback; }
-  observe(target, options) { this.target = target; this.options = options; }
-  disconnect() { this.disconnected = true; }
-}
-
-function makeNode(kind = 'other', children = [], parent = null) {
-  const node = {
-    nodeType: 1, kind, isConnected: true, parentElement: parent, children,
-    firstElementChild: children[0] || null,
-    matches: selector => kind === 'dialog' && selector.includes('[role="dialog"]'),
-    closest: selector => {
-      for (let p = node; p; p = p.parentElement) {
-        if (p.matches?.(selector)) return p;
-      }
-      return null;
-    },
-    querySelector: selector =>
-      children.find(child => child.matches(selector) || child.querySelector(selector)) || null,
-  };
-  for (const child of children) child.parentElement = node;
-  return node;
-}
-
 test('stable YouTube playback reuses its video node until SPA refresh or detach', () => {
   const code = section('  const bindVideo = (refresh = false) => {', '  const syncAdObserver =');
   let selected;

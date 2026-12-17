@@ -1,7 +1,6 @@
 const encoder = new TextEncoder();
 
 export const minuteBucket = (value) => Math.floor(Number(value) / 60000) * 60000;
-export const hourBucket = (value) => Math.floor(Number(value) / 3600000) * 3600000;
 export const QUEUE_DUPLICATE_WINDOW_MS = 60 * 60 * 1000;
 
 export function sourceIdentity(body, defaults = {}) {

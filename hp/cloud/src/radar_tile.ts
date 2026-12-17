@@ -130,14 +130,6 @@ export async function signedRadarTilePath(
   return `${pathname}?expires=${expires}&signature=${signed}`;
 }
 
-export async function verifyRadarTileRequest(
-  request: Request,
-  env: Env,
-  nowSeconds = Math.floor(Date.now() / 1000),
-): Promise<boolean> {
-  return verifyRadarTileUrl(new URL(request.url), env, nowSeconds);
-}
-
 export async function proxyRadarTile(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const target = radarTileTargetForPath(url.pathname);

@@ -1,21 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 const handles = source('app_stationhead_handles.h');
 const app = source('app.cpp');
 const player = source('sh.cpp');
 const shared = source('sh_shared.h');
-const webview = source('sh_webview.cpp');
-
-function section(text, start, end) {
-  const from = text.indexOf(start);
-  assert.notEqual(from, -1, `missing section: ${start}`);
-  const to = text.indexOf(end, from + start.length);
-  assert.notEqual(to, -1, `missing section terminator: ${end}`);
-  return text.slice(from, to);
-}
 
 test('Stationhead handles expose interactive states as pending playback', () => {
   const handle = section(handles, 'class AppStationheadHandle final', '}  // namespace hp');

@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const policy = readFileSync(
   new URL('../../native/src/sh_track_boundary_message_policy.h', import.meta.url),
   'utf8',
 );
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('expired projected deadlines retain an unambiguous reached value', () => {
   const projection = section(
@@ -54,7 +47,5 @@ test('Start Listening proxy exposes reached rather than moving wall time', () =>
     'inline int64_t& StationheadAutoClickDeadlineStorage(',
     'class StationheadBoundaryReloadClockProxy',
   );
-  assert.match(proxy, /if \(storage != exposed\) deadline = storage;/);
-  assert.match(proxy, /storage = StationheadProjectedDeadlineValue\(deadline\);/);
   assert.doesNotMatch(proxy, /storage = static_cast<int64_t>\(deadline\);/);
 });

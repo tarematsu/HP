@@ -137,34 +137,6 @@ export function stableChannelPresentation(value) {
 
 const TRACK_METADATA_KEY_LIMIT = 80;
 
-function incompleteTrackMetadataKeys(tracks) {
-  const spotifyIds = new Set();
-  const isrcs = new Set();
-
-  for (let index = 0, length = tracks.length; index < length; index += 1) {
-    const track = tracks[index];
-    if (!track || !trackNeedsHydration(track)) continue;
-
-    if (spotifyIds.size < TRACK_METADATA_KEY_LIMIT) {
-      const spotifyId = String(track.spotify_id || '').trim();
-      if (spotifyId) spotifyIds.add(spotifyId);
-    }
-
-    if (isrcs.size < TRACK_METADATA_KEY_LIMIT) {
-      const isrc = normalizedIsrc(track.isrc);
-      if (isrc) isrcs.add(isrc);
-    }
-
-    if (spotifyIds.size === TRACK_METADATA_KEY_LIMIT
-        && isrcs.size === TRACK_METADATA_KEY_LIMIT) break;
-  }
-
-  return {
-    spotifyIds: Array.from(spotifyIds),
-    isrcs: Array.from(isrcs),
-  };
-}
-
 export async function hydrateReadModelMetadata(env, readModel) {
   if (!readModel || typeof readModel !== 'object') throw new Error('minute fact read model payload is missing');
   const originalQueue = readModel?.queue?.value;

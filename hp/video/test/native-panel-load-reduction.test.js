@@ -84,8 +84,6 @@ test('air sensor values and five-minute history update renderer independently', 
     panelState,
     /void Renderer::UpdateAirHistory[\s\S]*nativeAirHistory_ = history;[\s\S]*PanelSection::AirGraph/s,
   );
-  assert.doesNotMatch(rendererHeader, /AirGraphProjection|nativeAirGraph_|RebuildNativeAirGraph/);
-  assert.match(environment, /const auto& samples = nativeAirHistory_;/);
   assert.match(environment, /GetClipBox\(dc, &clip\)/);
   assert.match(environment, /if \(!drawGraph\) return;/);
   assert.match(panelWindows, /RearrangedAirStatsRectFromCard\(sections\.controls\)/);
@@ -154,12 +152,7 @@ test('plug parser keeps only the reachable Plug Mini path', () => {
 });
 
 test('clock paint consumes cached network-clock strings', () => {
-  assert.doesNotMatch(layout, /NetworkClockJstNow\(&hpNow\)/);
-  assert.match(layout, /nativeClockDateText_/);
-  assert.match(layout, /nativeClockTimeText_/);
   assert.match(panelState, /const bool clockReady = NetworkClockJstNow\(&localTime\)/);
-  assert.match(panelState, /nativeClockDateText_ = ClockDateText\(localTime\)/);
-  assert.match(panelState, /nativeClockTimeText_ = ClockTimeText\(localTime\)/);
 });
 
 

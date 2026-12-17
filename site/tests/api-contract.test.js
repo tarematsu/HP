@@ -6,8 +6,6 @@ import {
   API_CONTRACT_VERSION,
   API_GROUPS,
   apiCacheTtlSeconds,
-  canonicalApiCacheRequest,
-  canonicalApiPaths,
   edgeCacheableApiRequest,
   materializedApiKey,
   materializedResponseCadenceSeconds,
@@ -20,7 +18,7 @@ function unique(values, label) {
 }
 
 test('API contract contains unique canonical paths only', () => {
-  const canonical = canonicalApiPaths();
+  const canonical = Object.values(API_GROUPS).flat().map(({ path }) => path);
   unique(canonical, 'canonical API paths');
   assert.equal(canonical.length, 31);
   assert.ok(canonical.includes('/api/market-open-interest'));
@@ -105,10 +103,6 @@ test('Sakamichi Spotify request uses the shared materialized read model and cach
   assert.equal(
     materializedApiKey('https://skrzk.test/api/spotify-playcounts?artists=other'),
     null,
-  );
-  assert.equal(
-    canonicalApiCacheRequest(new Request('https://skrzk.test/api/spotify-playcounts?artists=sakamichi')).url,
-    'https://skrzk.test/api/spotify-playcounts',
   );
 });
 

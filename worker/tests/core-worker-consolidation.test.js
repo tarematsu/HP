@@ -4,7 +4,6 @@ import test from 'node:test';
 
 import coreWorker, {
   lightweightLiveBudgetKind,
-  lightweightLiveCompleteBatch,
   runCoreFetch,
   runCoreQueue,
 } from '../src/runtime-orchestrator-entry.js';
@@ -67,10 +66,6 @@ test('all budgeted live stages bypass the common runtime and derive graphs', asy
       kind,
     );
   }
-  assert.equal(lightweightLiveCompleteBatch(
-    batch('stationhead-minute-live-derive', liveCompleteBody()),
-    LIVE_ENV,
-  ), true);
   assert.equal(lightweightLiveBudgetKind(
     batch('stationhead-minute-live-derive', liveCompleteBody('rebuild')),
     LIVE_ENV,

@@ -15,10 +15,6 @@ const runtimeSmoke = readNative('scripts/ci-native-runtime-smoke.ps1');
 const updaterSmoke = readNative('scripts/ci-updater-runtime-smoke.ps1');
 
 test('HomePanel Logger is a zero-allocation zero-file-I/O sink', () => {
-  assert.match(loggerHeader, /explicit Logger\([^)]*\) noexcept \{\}/);
-  assert.match(loggerHeader, /void Info\([^)]*\) const noexcept \{\}/);
-  assert.match(loggerHeader, /void Warn\([^)]*\) const noexcept \{\}/);
-  assert.match(loggerHeader, /void Error\([^)]*\) const noexcept \{\}/);
   assert.doesNotMatch(loggerHeader, /std::ofstream|std::wofstream|mutex_|path_|currentBytes_|pendingBytes_/);
   assert.doesNotMatch(loggerSource, /std::ofstream|std::wofstream|\.write\(|\.flush\(|create_directories|file_size/);
 });

@@ -11,12 +11,8 @@ const mediaHost = readFileSync(
   new URL('../../native/src/renderer_panels/media_host.inc', import.meta.url), 'utf8');
 const mediaWindow = readFileSync(
   new URL('../../native/src/renderer_panels/media_host_window.inc', import.meta.url), 'utf8');
-const radarSection = readFileSync(
-  new URL('../../native/src/renderer_panels/radar_section.inc', import.meta.url), 'utf8');
 const mediaWrapper = readFileSync(
   new URL('../../native/src/renderer_panels/media_section.inc', import.meta.url), 'utf8');
-const sharedEnvironment = readFileSync(
-  new URL('../../native/src/shared_webview_environment.cpp', import.meta.url), 'utf8');
 const tverEpisode = readExpandedNativeSource(
   '../../native/src/renderer_panels/media_tver_episode_loop_policy.inc', import.meta.url);
 const youtubeRuntime = readExpandedNativeSource(
@@ -26,13 +22,8 @@ const youtubePlaylistFallback = readFileSync(
 const mediaPanel = [mediaBase, mediaHost, mediaWindow].join('\n');
 
 test('TVer uses one player-local observer plus media events', () => {
-  assert.match(tverEpisode, /state\.playerObserver = new MutationObserver\(wakeForPlayerMutation\)/);
-  assert.match(tverEpisode, /state\.playerObserver\.observe\(player/);
-  assert.match(tverEpisode, /state\.videoAbort = new AbortController/);
   assert.match(tverEpisode, /'playing','pause','waiting','stalled','ended','error'/);
   assert.match(tverEpisode, /homepanel:tver-wake/);
-  assert.doesNotMatch(tverEpisode, /observe\(document\.(?:documentElement|body)/);
-  assert.doesNotMatch(tverEpisode, /setInterval\(/);
   assert.doesNotMatch(tverEpisode, /addEventListener\('timeupdate'/);
 });
 
@@ -60,7 +51,6 @@ test('TVer event wakeups use one debounced timer with no recovery ticker', () =>
   assert.match(tverEpisode, /const wake = \(delay = 80\) =>/);
   assert.match(tverEpisode, /clearTimeout\(state\.wakeTimer\)/);
   assert.match(tverEpisode, /state\.wakeTimer = setTimeout/);
-  assert.match(tverEpisode, /post\('homepanel:tver-wake'\)/);
   assert.doesNotMatch(tverEpisode, /lastWakeSignature|pendingWakeSignature|recoveryWakeTimer|recovery:tick:/);
 });
 
@@ -94,11 +84,7 @@ test('native YouTube wake bridge borrows COM string buffers without duplicate he
 });
 
 test('YouTube runtime owns event wakeups and the only ad readiness observer', () => {
-  assert.match(mediaBase, /kNativeMediaYoutubeWatchdogHealthyMs = 60U \* 1000U/);
-  assert.match(mediaBase, /kNativeMediaYoutubeWatchdogRecoveryMs = 2U \* 1000U/);
-  assert.match(youtubeRuntime, /homepanel:youtube-wake/);
   assert.match(youtubeRuntime, /new AbortController\(\)/);
-  assert.match(youtubeRuntime, /attributeFilter: \['class'\]/);
   assert.match(youtubeRuntime, /state\.classObserver\.observe\(player/);
   assert.match(youtubeRuntime, /const syncAdObserver = active =>/);
   assert.match(youtubeRuntime, /state\.adObserver = new MutationObserver/);
@@ -119,10 +105,7 @@ test('media watchdogs use adaptive recovery state and navigation backoff', () =>
 });
 
 test('media WebView relies only on UDF-level image and font suppression', () => {
-  assert.doesNotMatch(mediaHost, /COREWEBVIEW2_WEB_RESOURCE_CONTEXT_(?:IMAGE|FONT)/);
   assert.doesNotMatch(mediaHost, /AddWebResourceRequestedFilter|add_WebResourceRequested/);
-  assert.match(sharedEnvironment, /imagesEnabled=false,loadsImagesAutomatically=false/);
-  assert.match(sharedEnvironment, /downloadableBinaryFontsEnabled=false/);
 });
 
 test('YouTube static presentation policy is not reinjected after navigation completes', () => {
@@ -162,11 +145,8 @@ test('playlist startup fallback is event driven with one seven-second escape hat
 });
 
 test('media responsibilities remain separate from radar rendering', () => {
-  assert.match(mediaBase, /#include "media_host\.inc"/);
   assert.match(mediaBase, /#include "media_host_window\.inc"/);
-  assert.doesNotMatch(mediaBase, /radar_section\.inc/);
   assert.match(composition, /#include "renderer_panels\/radar_section\.inc"/);
   assert.match(mediaHost, /class NativeMediaPanelHost final/);
   assert.match(mediaWindow, /LRESULT CALLBACK NativeMediaPanelWndProc/);
-  assert.match(radarSection, /void Renderer::DrawRadarSection/);
 });

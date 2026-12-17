@@ -2,42 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { AUTH_STATE_SQL, parseAuthState, readAuthState } from '../worker/src/auth-state.js';
-import { runCollection } from '../worker/src/collector-runner.js';
-
-test('concurrent collection triggers remain request-scoped', async () => {
-  let calls = 0;
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  const collector = async (_env, source) => {
-    calls += 1;
-    await gate;
-    return { ok: true, source };
-  };
-
-  const first = runCollection({}, 'cron', collector);
-  const second = runCollection({}, 'http', collector);
-  assert.notStrictEqual(first, second);
-  assert.equal(calls, 0);
-  await Promise.resolve();
-  assert.equal(calls, 2);
-  release();
-  assert.deepEqual(await first, { ok: true, source: 'cron' });
-  assert.deepEqual(await second, { ok: true, source: 'http' });
-});
-
-test('collection runner accepts a new invocation after failure', async () => {
-  let calls = 0;
-  await assert.rejects(() => runCollection({}, 'first', async () => {
-    calls += 1;
-    throw new Error('temporary');
-  }));
-  const result = await runCollection({}, 'second', async () => {
-    calls += 1;
-    return { ok: true };
-  });
-  assert.deepEqual(result, { ok: true });
-  assert.equal(calls, 2);
-});
 
 test('auth state loads session and lock control in one D1 query', async () => {
   let prepareCalls = 0;

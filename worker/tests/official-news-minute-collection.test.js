@@ -33,12 +33,13 @@ test('main response decoding is delegated to D1 JSON functions', () => {
 });
 
 test('main save stage persists response text without Worker JSON processing or chat collection', () => {
-  const source = readFileSync(new URL('../src/official-news-probe.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/solo-station-collector.js', import.meta.url), 'utf8');
+  const wrapper = readFileSync(new URL('../src/official-news-probe.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /response\.json\(/);
-  const main = source.slice(source.indexOf('export async function collectStationMain'), source.indexOf('export async function decodeStationMain'));
+  const main = source.slice(source.indexOf('async function collect('), source.indexOf('async function decode('));
   assert.doesNotMatch(main, /JSON\.(?:parse|stringify)|json_(?:valid|extract)/);
   assert.match(main, /rawText/);
-  assert.match(main, /sh_sakurazaka46jp_main/);
+  assert.match(wrapper, /sh_sakurazaka46jp_main/);
   assert.doesNotMatch(source, /collectStationChat|chatHistory|sh_sakurazaka46jp_chat/);
 });
 
@@ -53,8 +54,11 @@ test('raw-derived materialization is a separate Queue stage after every collecte
 });
 
 test('raw materializer reads saved non-comment raw only and performs no Stationhead fetch', () => {
-  const source = readFileSync(new URL('../src/sakurazaka-raw-materializer.js', import.meta.url), 'utf8');
-  assert.match(source, /FROM sh_sakurazaka46jp_main/);
+  const factory = readFileSync(new URL('../src/solo-station-collector.js', import.meta.url), 'utf8');
+  const source = factory.slice(factory.indexOf('createSoloRawMaterializer'));
+  const wrapper = readFileSync(new URL('../src/sakurazaka-raw-materializer.js', import.meta.url), 'utf8');
+  assert.match(wrapper, /sh_sakurazaka46jp_main/);
+  assert.match(source, /FROM \$\{mainTable\}/);
   assert.doesNotMatch(source, /sh_sakurazaka46jp_chat|solo_comments|chatHistory/);
   assert.match(source, /solo_station_snapshot/);
   assert.match(source, /solo_queue/);

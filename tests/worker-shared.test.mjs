@@ -4,13 +4,11 @@ import assert from 'node:assert/strict';
 import {
   createShReadFetch,
   cleanSpotifyTitle,
-  enrichTracks,
   fetchTrackMetadata,
-  jsonResponse,
-  normalizeComments,
   resetTrackMetadataQueueCache,
 } from '../worker/src/shared.js';
 import { cleanSpotifyTitle as sharedCleanSpotifyTitle } from '../worker/src/shared-utils.js';
+import { enrichTracks } from '../worker/src/track-metadata.js';
 
 async function withFetch(fetchImpl, callback) {
   const originalFetch = globalThis.fetch;
@@ -113,24 +111,6 @@ test('concurrent Stationhead reads stay request-local and settled reads share sn
   assert.equal(calls, 5);
 });
 
-test('comment normalization ignores duplicate upstream IDs before reporting saved counts', () => {
-  const comments = normalizeComments({
-    chats: {
-      items: [
-        { id: 101, text: 'first', account: { id: 1, handle: 'a' } },
-        { id: 101, text: 'duplicate', account: { id: 1, handle: 'a' } },
-        { id: 'external-1', text: 'raw string id', account: { id: 2, handle: 'b' } },
-        { id: 'external-1', text: 'duplicate raw string id', account: { id: 2, handle: 'b' } },
-      ],
-    },
-  }, 55);
-
-  assert.equal(comments.length, 2);
-  assert.deepEqual(comments.map((comment) => comment.id), [101, 'external-1']);
-  assert.deepEqual(comments.map((comment) => comment.text), ['first', 'raw string id']);
-  assert.deepEqual(comments.map((comment) => comment.station_id), [55, 55]);
-});
-
 test('failed Stationhead reads are not retained after the in-flight request', async () => {
   let calls = 0;
   const cachedFetch = createShReadFetch(async () => {
@@ -178,7 +158,3 @@ test('Stationhead guest Request bodies bypass response sharing', async () => {
   assert.equal(calls, 2);
 });
 
-test('worker JSON responses do not add pretty-print transfer bytes', async () => {
-  const response = jsonResponse({ ok: true, count: 1 });
-  assert.equal(await response.text(), '{"ok":true,"count":1}');
-});

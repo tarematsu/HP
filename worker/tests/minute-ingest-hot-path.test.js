@@ -66,23 +66,3 @@ test('default rollout no-op avoids an extra Promise on the normal null read-mode
   assert.equal(handlers.saveReadModels({}, null, 'missing'), undefined);
 });
 
-test('dependency-injected rollout read-model handling remains compatible', async () => {
-  const saved = [];
-  let handlers = null;
-  await consumeMinuteQueue({ messages: [] }, {}, null, {
-    consumeMinuteFactBatch: async (_batch, _env, value) => {
-      handlers = value;
-      return { received: 0 };
-    },
-    enqueueMinuteFactJob: async () => ({ jobId: 'unused' }),
-    saveMinuteFactReadModels: async (...args) => saved.push(args),
-  });
-
-  await handlers.saveReadModels({}, null, 'missing');
-  const readModel = { channel: { channel_id: 10 } };
-  await handlers.saveReadModels({ MINUTE_DB: {} }, readModel, 'read-model:10:20');
-
-  assert.equal(saved.length, 1);
-  assert.equal(saved[0][1], readModel);
-  assert.equal(saved[0][2], 'read-model:10:20');
-});

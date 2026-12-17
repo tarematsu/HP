@@ -154,16 +154,6 @@ export function dashboardVersion(rows: Record<string, Pick<StateRow, "version">>
   return version;
 }
 
-function dashboardStatus(rows: Record<string, Pick<StateRow, "status">>): StateRow["status"] {
-  let stale = false;
-  for (const source of DASHBOARD_SOURCE_NAMES) {
-    const status = rows[source]?.status;
-    if (status === "error") return "error";
-    if (status === "stale") stale = true;
-  }
-  return stale ? "stale" : "ok";
-}
-
 export async function dashboardSnapshotFromRows(rows: Record<string, StateRow>): Promise<StateRow> {
   const payload = JSON.stringify(dashboardPayload(rows));
   let fetchedAt = 0;

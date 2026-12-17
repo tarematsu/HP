@@ -64,21 +64,6 @@ test('committed metadata separates Spotify and ISRC work into Queue Invocations'
   assert.equal(second.pending, false);
 });
 
-test('legacy injected combined enrichment remains a direct-call compatibility path', async () => {
-  const calls = [];
-  const body = committedBody();
-  const result = await processTrackMetadataTask({}, body, {
-    async runCommittedMetadataEnrichment(_env, jobs) {
-      calls.push(jobs[0].jobId);
-    },
-  });
-  assert.deepEqual(calls, [body.job.jobId]);
-  assert.deepEqual(result, {
-    task: 'committed-enrichment',
-    job_id: body.job.jobId,
-  });
-});
-
 test('committed Spotify enrichment disables queue-history peer repair scans', () => {
   const original = { metadataLimit: 1, metadataRepairLimit: 1 };
   const active = spotifyEnrichmentConfig(original);

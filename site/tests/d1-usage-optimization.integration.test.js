@@ -12,8 +12,6 @@ import {
 import {
   D1_BATCH_VARIABLE_LIMIT,
   analyzeQueueLikes,
-  hasCompleteLikeSnapshot,
-  queueLikesPayload,
   resetQueueHashCacheForTests,
   saveLeanQueue,
   saveLeanSnapshot,
@@ -60,18 +58,18 @@ test('like history uses ISRC first and Spotify only when ISRC is missing', () =>
 });
 
 test('queue like hash payload follows ISRC then Spotify priority and stays ordered', () => {
-  const first = queueLikesPayload([
+  const first = analyzeQueueLikes([
     { spotify_id: 'spotify-b', isrc: 'jpbbb0000002', bite_count: 2 },
     { spotify_id: 'spotify-a', isrc: 'jpaaa0000001', bite_count: 1 },
     { spotify_id: 'spotify-fallback', bite_count: 3 },
     { queue_track_id: 99, bite_count: 99 },
-  ]);
-  const second = queueLikesPayload([
+  ]).payload;
+  const second = analyzeQueueLikes([
     { queue_track_id: 100, bite_count: 500 },
     { spotify_id: 'spotify-fallback', bite_count: 3 },
     { spotify_id: 'changed-a', isrc: 'JPAAA0000001', bite_count: 1 },
     { spotify_id: 'changed-b', isrc: 'JPBBB0000002', bite_count: 2 },
-  ]);
+  ]).payload;
 
   assert.deepEqual(first, second);
   assert.deepEqual(first.map((row) => row.track_key), [
@@ -82,16 +80,16 @@ test('queue like hash payload follows ISRC then Spotify priority and stays order
 });
 
 test('ISRC and Spotify fallback tracks determine like snapshot completeness', () => {
-  assert.equal(hasCompleteLikeSnapshot([]), true);
-  assert.equal(hasCompleteLikeSnapshot([
+  assert.equal(analyzeQueueLikes([]).complete, true);
+  assert.equal(analyzeQueueLikes([
     { isrc: 'JPAAA0000001', bite_count: 1 },
     { spotify_id: 'spotify-fallback', bite_count: 2 },
     { queue_track_id: 123 },
-  ]), true);
-  assert.equal(hasCompleteLikeSnapshot([
+  ]).complete, true);
+  assert.equal(analyzeQueueLikes([
     { isrc: 'JPAAA0000001', bite_count: 1 },
     { spotify_id: 'spotify-fallback' },
-  ]), false);
+  ]).complete, false);
 });
 
 test('collector compact queues reuse canonical structural and like analyses', () => {
@@ -135,7 +133,7 @@ test('structural-only queue changes do not reconcile current likes', async () =>
       bite_count: 10,
     }],
   };
-  const likesHash = await payloadHash(queueLikesPayload(data.tracks));
+  const likesHash = await payloadHash(analyzeQueueLikes(data.tracks).payload);
   const db = new FakeD1Database([
     {
       kind: 'first',
@@ -166,7 +164,7 @@ test('unchanged queue payloads reuse hashes within the worker isolate', async ()
     tracks: [{ position: 0, spotify_id: 'abc', duration_ms: 1000, bite_count: 10 }],
   };
   const structuralHash = await payloadHash(queueStructuralPayload(data));
-  const likesHash = await payloadHash(queueLikesPayload(data.tracks));
+  const likesHash = await payloadHash(analyzeQueueLikes(data.tracks).payload);
   const db = new FakeD1Database([
     {
       kind: 'first',

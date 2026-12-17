@@ -17,7 +17,6 @@ export const APPLE_MUSIC_ARTISTS = Object.freeze([
   Object.freeze({ key: 'hinatazaka46', id: '1456116642', name: '日向坂46' }),
 ]);
 
-const PRIMARY_ARTIST_KEY = 'sakurazaka46';
 const READ_MODEL_KEY = 'apple-music/read-model/latest.json';
 const HISTORY_DAYS = 120;
 const TOP_SONG_LIMIT = 12;

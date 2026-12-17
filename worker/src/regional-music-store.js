@@ -236,3 +236,18 @@ export async function saveRegionalCollectorState(env, value) {
       value.last_success_at ?? null, value.last_error_class ?? null,
       value.last_error_message ?? null, JSON.stringify(value.entity_counts || {}), updatedAt).run();
 }
+
+export async function finishRegionalCollection(env, { service, observedAt, failures, useful, counts }) {
+  const status = failures.length === 0 ? 'ok' : useful ? 'degraded' : 'error';
+  await saveRegionalCollectorState(env, {
+    service,
+    status,
+    last_attempt_at: observedAt,
+    last_success_at: useful ? observedAt : null,
+    last_error_class: failures.length ? 'collection_error' : null,
+    last_error_message: failures.length ? JSON.stringify(failures).slice(0, 1000) : null,
+    entity_counts: { ...counts, failures: failures.length },
+    updated_at: observedAt,
+  });
+  return status;
+}

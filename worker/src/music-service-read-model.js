@@ -78,79 +78,6 @@ export function musicServiceReadModelKey(service) {
   return `${MUSIC_SERVICE_READ_MODEL_PREFIX}${serviceId}`;
 }
 
-export async function loadMusicServicesReadModel(db) {
-  if (typeof db?.prepare !== 'function') throw new Error('OTHER_DB binding is unavailable');
-
-  const [artists, tracks, releases, playlists, memberships, services, artistTrackOrders] = await Promise.all([
-    all(db, `SELECT
-        p.service,p.canonical_artist,p.service_artist_id,p.display_name,p.profile_url,
-        d.snapshot_date,d.observed_at,d.followers,d.likes,d.monthly_audience,d.total_views
-      FROM regional_music_artist_profiles AS p
-      LEFT JOIN regional_music_artist_daily AS d
-        ON d.service=p.service
-       AND d.canonical_artist=p.canonical_artist
-       AND d.snapshot_date=(
-         SELECT MAX(x.snapshot_date)
-         FROM regional_music_artist_daily AS x
-         WHERE x.service=p.service AND x.canonical_artist=p.canonical_artist
-       )
-      ORDER BY p.service,p.canonical_artist`),
-    all(db, `SELECT
-        t.service,t.service_track_id,t.service_artist_id,t.canonical_artist,t.canonical_track_id,
-        t.title,t.album_name,t.track_url,
-        d.snapshot_date,d.observed_at,d.plays,d.listeners,d.likes,d.comments,d.popularity_rank
-      FROM regional_music_tracks AS t
-      LEFT JOIN regional_music_track_daily AS d
-        ON d.service=t.service
-       AND d.service_track_id=t.service_track_id
-       AND d.snapshot_date=(
-         SELECT MAX(x.snapshot_date)
-         FROM regional_music_track_daily AS x
-         WHERE x.service=t.service AND x.service_track_id=t.service_track_id
-       )
-      ORDER BY t.service,t.canonical_artist,t.title,t.service_track_id
-      LIMIT 5000`),
-    all(db, `SELECT
-        service,service_release_id,canonical_artist,title,release_type,release_year,release_url,last_seen_at
-      FROM regional_music_releases
-      ORDER BY service,canonical_artist,release_year DESC,title,service_release_id
-      LIMIT 3000`),
-    all(db, `SELECT
-        service,service_playlist_id,playlist_name,playlist_url,playlist_type,owner_name,last_seen_at
-      FROM regional_music_playlists
-      ORDER BY service,playlist_name,service_playlist_id
-      LIMIT 2000`),
-    all(db, `SELECT
-        m.service,m.service_playlist_id,m.service_track_id,m.snapshot_date,m.observed_at,m.position
-      FROM regional_music_playlist_memberships AS m
-      INNER JOIN regional_music_playlist_snapshots AS s
-        ON s.service=m.service
-       AND s.service_playlist_id=m.service_playlist_id
-       AND s.snapshot_date=m.snapshot_date
-      WHERE s.snapshot_date=(
-        SELECT MAX(x.snapshot_date)
-        FROM regional_music_playlist_snapshots AS x
-        WHERE x.service=s.service
-          AND x.service_playlist_id=s.service_playlist_id
-      )
-      ORDER BY m.service,m.service_playlist_id,m.position,m.service_track_id
-      LIMIT 10000`),
-    all(db, `SELECT
-        service,status,last_attempt_at,last_success_at,last_error_class,last_error_message,
-        entity_counts_json,updated_at
-      FROM regional_music_collector_state
-      ORDER BY service`),
-    all(db, `SELECT o.snapshot_date,o.service,o.canonical_artist,o.service_artist_id,
-        o.service_track_id,o.observed_at,o.position,o.rank_source
-      FROM regional_music_artist_track_order AS o
-      WHERE o.observed_at=(SELECT MAX(x.observed_at) FROM regional_music_artist_track_order AS x
-        WHERE x.service=o.service AND x.canonical_artist=o.canonical_artist)
-      ORDER BY o.service,o.canonical_artist,o.position LIMIT 10000`),
-  ]);
-
-  return { artists, tracks, releases, playlists, memberships, services, artistTrackOrders };
-}
-
 export async function loadMusicServiceReadModel(db, service) {
   if (typeof db?.prepare !== 'function') throw new Error('OTHER_DB binding is unavailable');
   const serviceId = String(service || '').trim();
@@ -385,25 +312,6 @@ export function musicServiceReadModelPayload(snapshot, service, updatedAt = Date
     payload.kugou_acg_chart = qqJapanChartReadModel(snapshot?.kugouAcgChart, snapshot?.kugouAcgChartIndex);
   }
   return payload;
-}
-
-export function musicServicesReadModelPayload(snapshot, updatedAt = Date.now()) {
-  return {
-    ok: true,
-    updated_at: Number(updatedAt) || Date.now(),
-    artists: Array.isArray(snapshot?.artists) ? snapshot.artists : [],
-    tracks: Array.isArray(snapshot?.tracks) ? snapshot.tracks : [],
-    releases: Array.isArray(snapshot?.releases) ? snapshot.releases : [],
-    playlists: Array.isArray(snapshot?.playlists) ? snapshot.playlists : [],
-    playlist_memberships: Array.isArray(snapshot?.memberships) ? snapshot.memberships : [],
-    artist_track_orders: Array.isArray(snapshot?.artistTrackOrders) ? snapshot.artistTrackOrders : [],
-    qq_japan_chart: qqJapanChartReadModel(snapshot?.qqJapanChart, snapshot?.qqJapanChartIndex),
-    qq_anime_chart: qqAnimeChartReadModel(snapshot?.qqAnimeChart, snapshot?.qqAnimeChartIndex),
-    kkbox_japanese_chart: chartHistoryReadModel(snapshot?.kkboxJapaneseChart),
-    kugou_japan_chart: kugouJapanChartReadModel(snapshot?.kugouJapanChart),
-    kugou_acg_chart: qqJapanChartReadModel(snapshot?.kugouAcgChart, snapshot?.kugouAcgChartIndex),
-    services: (Array.isArray(snapshot?.services) ? snapshot.services : []).map(normalizedCollectorState),
-  };
 }
 
 async function r2Json(r2, key) {

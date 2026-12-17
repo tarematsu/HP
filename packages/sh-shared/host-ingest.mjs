@@ -1,10 +1,7 @@
 import {
-  authorized,
   bool,
-  json,
   num,
   observedAtFrom,
-  readJsonBody,
   text,
 } from './api-utils.mjs';
 import { claimWrite, minuteBucket, payloadHash, sourceIdentity } from './ingest-claim.mjs';
@@ -399,19 +396,3 @@ export async function persistHostEvent(env, body) {
   return { ok: true, type, accepted: true };
 }
 
-export async function hostIngestInternal({ request, env }) {
-  if (!authorized(request, env)) return json({ ok: false, error: 'unauthorized' }, 401);
-  if (!env?.OTHER_DB) return json({ ok: false, error: 'OTHER_DB binding missing' }, 500);
-
-  const parsed = await readJsonBody(request);
-  if (!parsed.ok) return json({ ok: false, error: 'invalid JSON' }, 400);
-
-  try {
-    const result = await persistHostEvent(env, parsed.body);
-    const { status = 200, ...payload } = result;
-    return json(payload, status);
-  } catch (error) {
-    console.error(error);
-    return json({ ok: false, error: error?.message || 'database error' }, 500);
-  }
-}

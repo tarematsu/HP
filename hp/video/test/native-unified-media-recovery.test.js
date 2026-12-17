@@ -27,20 +27,12 @@ test('shared recovery coordinator remains bounded for explicit media failures', 
 
 test('Stationhead uses one explicit silence ladder and checks auth before destructive steps', () => {
   assert.match(stationhead, /authenticationPending/);
-  assert.match(stationheadRecovery, /spotifyAuthorization_ \|\| loginRequired_/);
   assert.match(stationheadRecovery, /audioLossAuthUiDetected_/);
-  assert.match(stationheadRecovery, /StationheadAudioRecoveryStage/);
-  assert.match(stationheadRecovery, /RecoveryStage::LightRepair/);
-  assert.match(stationheadRecovery, /AttemptNativeStartClick\(nowMs\)/);
   assert.match(stationheadRecovery, /audio-loss recovery reload/);
   assert.match(stationheadRecovery, /Stationhead silence recovery WebView rebuild/);
-  assert.match(stationheadRecovery, /RecoveryStage::Fallback/);
-  assert.match(stationheadRecovery, /BeginAudioLossAuthProbe\(nowMs\)/);
   assert.match(stationheadRecovery, /SetManagedPlaybackFallback/);
-  assert.doesNotMatch(stationheadRecovery, /NextMediaRecoveryAction/);
   assert.doesNotMatch(stationheadRecovery, /MediaRecoveryEvidence::ConfirmedSilence/);
 
-  assert.match(stationheadWebView, /MediaPipelineErrorRequiresRebuild/);
   assert.match(stationheadWebView, /ScheduleRecreate\(L"ProcessFailed"/);
 });
 

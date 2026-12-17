@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { claimPrimaryRunLock, isPrimaryRunLockActive, primaryRunLockEnabled, releasePrimaryRunLock } from '../src/primary-run-lock.js';
+import { claimPrimaryRunLock, primaryRunLockEnabled, releasePrimaryRunLock } from '../src/primary-run-lock.js';
 
 function fakeDb() {
   const calls = [];
@@ -142,21 +142,3 @@ test('releasePrimaryRunLock returns false without touching D1 when absent or dis
   assert.equal(db.calls.length, 0);
 });
 
-test('isPrimaryRunLockActive is false with no DB binding, no row, or a missing table', async () => {
-  assert.equal(await isPrimaryRunLockActive({}), false);
-  assert.equal(await isPrimaryRunLockActive({ DB: fakeDb() }), false);
-  const throwingDb = { prepare() { return { bind() { return { async first() { throw new Error('no such table: sh_primary_run_lock'); } }; } }; } };
-  assert.equal(await isPrimaryRunLockActive({ DB: throwingDb }), false);
-});
-
-test('isPrimaryRunLockActive fails closed-to-false (not stuck-true) on an unexpected D1 error', async () => {
-  const throwingDb = { prepare() { return { bind() { return { async first() { throw new Error('D1 network hiccup'); } }; } }; } };
-  assert.equal(await isPrimaryRunLockActive({ DB: throwingDb }), false);
-});
-
-test('isPrimaryRunLockActive reflects a live claim and its expiry', async () => {
-  const db = fakeDb();
-  await claimPrimaryRunLock({ DB: db }, 'run-1', 1_000);
-  assert.equal(await isPrimaryRunLockActive({ DB: db }, 11_000), true, 'well inside the 70s TTL');
-  assert.equal(await isPrimaryRunLockActive({ DB: db }, 72_000), false, 'past the 70s TTL');
-});

@@ -1,8 +1,4 @@
 import { aliasObservationIsFresh, checkpointTrackStatement, TRACK_SEEN_CHECKPOINT_MS } from './minute-track-write-statements.js';
-import { queueRevisionItemStatement } from './minute-facts-normalize.js';
-import { countQueueRevisionItems, loadQueueRevisionPositions, resolveMissingQueueRevisionTracks } from './minute-queue-revision-progress.js';
-import { findReusableQueueRevision } from './minute-queue-revision-lookup.js';
-import { insertPendingQueueRevision } from './minute-queue-revision-insert.js';
 import {
   aliasKey,
   buildTrackDescriptor,
@@ -11,12 +7,6 @@ import {
   text,
   unique,
 } from './minute-facts-track-descriptor.js';
-import {
-  minuteBucket,
-  queueStructuralHash,
-  queueStructurePayload,
-  timestampMs,
-} from './minute-facts-store.js';
 
 const D1_BATCH_SIZE = 35;
 const SLOW_STAGE_MS = 250;
@@ -247,74 +237,8 @@ export async function resolveTracksBulk(db, oldDb, tracks, observedAt, context =
   return descriptors;
 }
 
-async function findReusableRevision(db, input) {
-  return findReusableQueueRevision(db, input);
-}
 export function missingRevisionPositions(tracks, existingRows = []) {
   const existing = new Set((existingRows || []).map((row) => integer(row.position)).filter((value) => value != null));
   return (tracks || []).filter((track) => !existing.has(integer(track.position)));
 }
 
-export async function createOptimizedRevision(db, oldDb, input) {
-  const { channelId, stationId, sessionId, queue, observedAt, receivedAt } = input;
-  const payload = queueStructurePayload(queue);
-  const structuralHash = await queueStructuralHash(queue, payload);
-  const queueStart = timestampMs(queue?.start_time);
-  const context = {
-    channelId,
-    minuteAt: minuteBucket(observedAt),
-    queueTracks: payload.tracks.length,
-    revisionId: null,
-  };
-
-  let revision = await timedStage('find_queue_revision', context, () => findReusableRevision(db, {
-    channelId,
-    sessionId,
-    queueStart,
-    structuralHash,
-  }));
-  const created = !revision;
-  if (revision?.status === 'complete') {
-    return { revisionId: Number(revision.id), created: false, resumed: false };
-  }
-
-  if (!revision) {
-    await timedStage('insert_queue_revision', context, () => insertPendingQueueRevision(db, {
-        sessionId, channelId, stationId, queueId: integer(queue?.queue_id),
-        queueStart, observedAt, receivedAt, structuralHash, itemCount: payload.tracks.length,
-      }));
-    revision = await db.prepare(`SELECT id,status,effective_at,item_count FROM sh_queue_revisions
-      WHERE channel_id=? AND effective_at=? AND structural_hash=?`)
-      .bind(channelId, observedAt, structuralHash)
-      .first();
-  }
-
-  const revisionId = Number(revision?.id);
-  if (!Number.isFinite(revisionId)) throw new Error('failed to create or resume queue revision');
-  context.revisionId = revisionId;
-
-  const existingResult = await timedStage('load_revision_progress', context, () => loadQueueRevisionPositions(db, revisionId));
-  const existingRows = existingResult.results || [];
-  const missing = await resolveMissingQueueRevisionTracks(payload.tracks, existingRows,
-    (tracks) => resolveTracksBulk(db, oldDb, tracks, observedAt, context));
-  const byPosition = new Map((queue?.tracks || []).map((track, index) => [integer(track?.position) ?? index, track]));
-  const statements = missing.map((track) => queueRevisionItemStatement(
-    db, revisionId, track, integer(byPosition.get(track.position)?.bite_count), { updateBite: true },
-  ));
-  if (statements.length) {
-    await timedStage('write_revision_items', context, () => batchRun(db, statements));
-  }
-
-  const count = await countQueueRevisionItems(db, revisionId);
-  if (count !== payload.tracks.length) {
-    throw new Error(`queue revision ${revisionId} incomplete: ${count}/${payload.tracks.length}`);
-  }
-  await timedStage('complete_queue_revision', context, () => db.prepare(
-    "UPDATE sh_queue_revisions SET status='complete' WHERE id=?",
-  ).bind(revisionId).run());
-  return {
-    revisionId,
-    created,
-    resumed: existingRows.length > 0,
-  };
-}

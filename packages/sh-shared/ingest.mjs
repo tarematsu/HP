@@ -1,10 +1,7 @@
 import {
-  authorized,
-  json,
   num,
   observedAtFrom,
   rawJson,
-  readJsonBody,
   text,
 } from './api-utils.mjs';
 import { saveLeanHeartbeat, saveLeanQueue, saveLeanSnapshot } from './d1-optimized-ingest.mjs';
@@ -145,10 +142,6 @@ const INGEST_HANDLERS = {
 
 const NO_OPTIMIZED_INGEST = Promise.resolve(null);
 
-export function supportsOptimizedIngestType(type) {
-  return Object.hasOwn(INGEST_HANDLERS, String(type || ''));
-}
-
 export function ingestOptimizedBody(env, body) {
   if (!env?.DB) return NO_OPTIMIZED_INGEST;
   const handler = INGEST_HANDLERS[body?.type];
@@ -156,21 +149,3 @@ export function ingestOptimizedBody(env, body) {
   return handler(env, body, observedAtFrom(body), body?.data ?? {});
 }
 
-export async function ingestInternal({ request, env }) {
-  if (!authorized(request, env)) return json({ ok: false, error: 'unauthorized' }, 401);
-  if (!env?.DB) return json({ ok: false, error: 'DB binding missing' }, 500);
-
-  const parsed = await readJsonBody(request);
-  if (!parsed.ok) return json({ ok: false, error: 'invalid JSON' }, 400);
-  const body = parsed.body;
-  if (!supportsOptimizedIngestType(body?.type)) {
-    return json({ ok: false, error: `unknown type: ${String(body?.type || '')}` }, 400);
-  }
-
-  try {
-    return json(await ingestOptimizedBody(env, body));
-  } catch (error) {
-    console.error(error);
-    return json({ ok: false, error: error?.message || 'database error' }, 500);
-  }
-}

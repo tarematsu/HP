@@ -2,11 +2,10 @@ import {
   cleanSpotifyTitle,
   finiteNumber,
   highResolutionArtwork,
-  normalizeComments,
   positiveNumber,
 } from 'sh-shared';
 
-export { cleanSpotifyTitle, finiteNumber, highResolutionArtwork, normalizeComments, positiveNumber };
+export { cleanSpotifyTitle, finiteNumber, highResolutionArtwork, positiveNumber };
 
 export const DAY_MS = 86_400_000;
 export const MINUTE_MS = 60_000;
@@ -18,7 +17,6 @@ export const PUBLIC_HEADERS = Object.freeze({
   vary: 'accept-encoding',
 });
 
-export const jsonResponse=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8'}});
 export const jsonNoStoreResponse=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 export const normalizeBearer=(value)=>String(value||'').replace(/^Bearer\s+/i,'').trim();
 

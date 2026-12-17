@@ -9,7 +9,6 @@ import {
   minuteDirectLiveDeriveMessage,
   parseDirectLiveMinuteDeriveMessage,
 } from '../src/minute-derive-trigger.js';
-import { materializedTrackHistorySql } from '../src/pages-track-history-r2-shards.js';
 
 const payload = {
   payload_version: 1,
@@ -39,12 +38,6 @@ test('materialized Pages APIs fail closed without a legacy dashboard DB path', (
   assert.match(dashboardEntry, /proxyStationheadMaterializedReadModel/);
   assert.match(dashboardEntry, /'buddies'/);
   assert.doesNotMatch(dashboardEntry, /Object\.defineProperty\(env, 'DB'|factsOnlyDashboardContext|dashboardCoreContext|MINUTE_DB|OTHER_DB|\.prepare\(/);
-});
-
-test('track history uses incrementally materialized queue starts', () => {
-  const sql = materializedTrackHistorySql();
-  assert.match(sql, /FROM sh_track_history_queue_starts/);
-  assert.doesNotMatch(sql, /SELECT DISTINCT station_id,start_time\s+FROM sh_queue_items/);
 });
 
 test('queue-start migration seeds and advances the latest complete revision', () => {
@@ -157,7 +150,6 @@ test('normal live ingest can finish inside the buddies-facts consumer', async ()
 test('deterministic inline D1 failures are quarantined without downstream read-model writes', async () => {
   let handlers;
   const objects = [];
-  const readModels = [];
   const env = {
     LIVE_DERIVE_INLINE_ENABLED: true,
     LIVE_REVISION_MATERIALIZATION_ENABLED: false,
@@ -175,7 +167,6 @@ test('deterministic inline D1 failures are quarantined without downstream read-m
     saveOptimizedMinuteFactWithinBudget: async () => {
       throw new Error('D1_ERROR: Wrong number of parameter bindings for SQL query.');
     },
-    saveMinuteFactReadModels: async (...args) => readModels.push(args),
   });
 
   const result = await handlers.enqueue(env, payload, { jobKind: 'live' });
@@ -192,7 +183,6 @@ test('deterministic inline D1 failures are quarantined without downstream read-m
     job_kind: 'live',
     job_priority: 100,
   });
-  assert.equal(readModels.length, 0);
   assert.equal(objects.length, 1);
   assert.equal(objects[0].key, 'queue-quarantine/minute-live/minute-fact:10:180000.json');
   assert.equal(objects[0].value.reason, 'deterministic-d1-binding-error');

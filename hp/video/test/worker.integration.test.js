@@ -4,20 +4,13 @@ import test from 'node:test';
 import { ensureDatabaseOnce } from '../src/db-init.js';
 import { parsePlaybackCursor } from '../src/playback-cursor.js';
 import {
-  seedShufflePivot,
-  videoShuffleKey,
-} from '../src/playback-feed.js';
-import {
   inferVideoDimensions,
   inferVideoOrientation,
   normalizeVideoOrientationFilter,
 } from '../src/video-orientation.js';
-import { runScheduledConfigs } from '../src/worker.js';
 import { normalizeCollectionCandidates } from '../src/collection-candidates.js';
 
-test('playback shuffle and cursor primitives preserve deterministic order', () => {
-  assert.equal(seedShufflePivot(1), 2_147_471_302);
-  assert.equal(videoShuffleKey(42), (42 * 1_103_515_245) % 2_147_483_647);
+test('playback cursor primitives preserve deterministic order', () => {
   assert.deepEqual(parsePlaybackCursor('1.42.7'), {
     phase: 1,
     shuffleKey: 42,
@@ -84,29 +77,4 @@ test('database initialization coalesces callers and retries after failure', asyn
   });
   assert.equal(recovered, 'recovered');
   assert.equal(attempts, 2);
-});
-
-test('shared scheduled collectors start independently and isolate failures', async () => {
-  const started = [];
-  let releaseSlow;
-  const slowGate = new Promise((resolve) => { releaseSlow = resolve; });
-  const configs = [
-    { method: 'slow', run: async () => {} },
-    { method: 'fast', run: async () => {} },
-    { method: 'broken', run: async () => {} },
-  ];
-
-  const task = runScheduledConfigs({}, configs, 'shared-cron', async (_env, config) => {
-    started.push(config.method);
-    assert.equal(config.deferFeedMaintenance, false);
-    assert.ok(config.collectionSeenKeys instanceof Set);
-    if (config.method === 'slow') await slowGate;
-    if (config.method === 'broken') throw new Error('collector failed');
-    return config.method;
-  });
-
-  await Promise.resolve();
-  assert.deepEqual(started, ['slow', 'fast', 'broken']);
-  releaseSlow();
-  assert.deepEqual(await task, ['slow', 'fast', null]);
 });

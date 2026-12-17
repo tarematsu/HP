@@ -4,12 +4,22 @@ import test from 'node:test';
 
 import { needsStatusCountRefresh } from '../src/status-report.js';
 import {
-  refreshStatusCounts,
-  STATUS_COUNTS_CLEAR_DIRTY,
-  STATUS_COUNTS_READ,
-  STATUS_EXCLUSION_COUNTS_REFRESH,
-  STATUS_VIDEO_COUNTS_REFRESH
+  refreshStatusExclusionCounts,
+  refreshStatusVideoCounts,
+  STATUS_COUNTS_READ
 } from '../src/status-counts.js';
+
+async function capturedRefreshSql(refresh) {
+  let sql = '';
+  const db = {
+    prepare(value) {
+      sql = value;
+      return { bind: () => ({ run: async () => {} }) };
+    }
+  };
+  await refresh(db, '2026-07-05T12:00:00.000Z');
+  return sql;
+}
 
 const dirtyMigration = readFileSync(
   new URL('../migrations/902_status_counts_dirty.sql', import.meta.url),
@@ -32,108 +42,19 @@ test('status requests read only the persisted singleton summary', () => {
   assert.doesNotMatch(STATUS_COUNTS_READ, /JOIN\s+videos/i);
 });
 
-test('video and exclusion counts refresh independently without clearing dirty state', () => {
-  assert.match(STATUS_VIDEO_COUNTS_REFRESH, /FROM videos/i);
-  assert.match(STATUS_VIDEO_COUNTS_REFRESH, /ranking_entries/i);
-  assert.doesNotMatch(STATUS_VIDEO_COUNTS_REFRESH, /video_blocklist/i);
-  assert.doesNotMatch(STATUS_VIDEO_COUNTS_REFRESH, /video_death_list/i);
-  assert.doesNotMatch(STATUS_VIDEO_COUNTS_REFRESH, /dirty\s*=\s*0/i);
+test('video and exclusion counts refresh independently without clearing dirty state', async () => {
+  const videoRefresh = await capturedRefreshSql(refreshStatusVideoCounts);
+  assert.match(videoRefresh, /FROM videos/i);
+  assert.match(videoRefresh, /ranking_entries/i);
+  assert.doesNotMatch(videoRefresh, /video_blocklist/i);
+  assert.doesNotMatch(videoRefresh, /video_death_list/i);
+  assert.doesNotMatch(videoRefresh, /dirty\s*=\s*0/i);
 
-  assert.match(STATUS_EXCLUSION_COUNTS_REFRESH, /video_blocklist/i);
-  assert.match(STATUS_EXCLUSION_COUNTS_REFRESH, /video_death_list/i);
-  assert.doesNotMatch(STATUS_EXCLUSION_COUNTS_REFRESH, /ranking_entries/i);
-  assert.doesNotMatch(STATUS_EXCLUSION_COUNTS_REFRESH, /dirty\s*=\s*0/i);
-});
-
-test('only a complete refresh clears and returns the persistent dirty marker', () => {
-  assert.match(STATUS_COUNTS_CLEAR_DIRTY, /SET dirty = 0/i);
-  assert.match(STATUS_COUNTS_CLEAR_DIRTY, /RETURNING[\s\S]*dirty AS countsDirty/i);
-});
-
-test('complete refresh scans and clears dirty state in one D1 batch', async () => {
-  let batchStatements = null;
-  const dirty = {
-    activeVideos: 9,
-    feedVideos: 7,
-    deathVideos: 2,
-    countsDirty: 1,
-    countsUpdatedAt: '2026-07-05T11:00:00.000Z'
-  };
-  const refreshed = {
-    activeVideos: 10,
-    feedVideos: 8,
-    deathVideos: 2,
-    countsDirty: 0,
-    countsUpdatedAt: '2026-07-05T12:00:00.000Z'
-  };
-  const db = {
-    prepare(sql) {
-      return {
-        sql: sql.replace(/\s+/g, ' ').trim(),
-        args: [],
-        bind(...args) {
-          this.args = args;
-          return this;
-        },
-        async first() {
-          assert.match(this.sql, /FROM status_counts WHERE id = 1/i);
-          return dirty;
-        },
-        async run() {
-          throw new Error('full refresh must use batch');
-        }
-      };
-    },
-    async batch(statements) {
-      batchStatements = statements;
-      return [
-        { meta: { changes: 1 } },
-        { meta: { changes: 1 } },
-        { results: [refreshed], meta: { changes: 1 } }
-      ];
-    }
-  };
-
-  const row = await refreshStatusCounts(db, '2026-07-05T12:00:00.000Z');
-  assert.equal(batchStatements.length, 3);
-  assert.match(batchStatements[0].sql, /FROM videos/i);
-  assert.match(batchStatements[1].sql, /FROM video_blocklist/i);
-  assert.match(batchStatements[2].sql, /SET dirty = 0/i);
-  assert.deepEqual(row, refreshed);
-});
-
-test('clean singleton skips all full-count scans', async () => {
-  let batchCalls = 0;
-  const clean = {
-    activeVideos: 10,
-    activeMp4Videos: 8,
-    feedVideos: 7,
-    feedMp4Videos: 6,
-    blockedVideos: 1,
-    deathVideos: 2,
-    countsDirty: 0,
-    countsUpdatedAt: '2026-07-05T12:00:00.000Z'
-  };
-  const db = {
-    prepare(sql) {
-      return {
-        sql: sql.replace(/\s+/g, ' ').trim(),
-        bind() { return this; },
-        async first() {
-          assert.match(this.sql, /FROM status_counts WHERE id = 1/i);
-          return clean;
-        }
-      };
-    },
-    async batch() {
-      batchCalls += 1;
-      throw new Error('clean counts must not run a rebuild batch');
-    }
-  };
-
-  const row = await refreshStatusCounts(db, '2026-07-05T13:00:00.000Z');
-  assert.equal(batchCalls, 0);
-  assert.deepEqual(row, clean);
+  const exclusionRefresh = await capturedRefreshSql(refreshStatusExclusionCounts);
+  assert.match(exclusionRefresh, /video_blocklist/i);
+  assert.match(exclusionRefresh, /video_death_list/i);
+  assert.doesNotMatch(exclusionRefresh, /ranking_entries/i);
+  assert.doesNotMatch(exclusionRefresh, /dirty\s*=\s*0/i);
 });
 
 test('dirty state survives until a complete fallback refresh', () => {

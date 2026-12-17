@@ -46,8 +46,13 @@ test('track metadata Worker routes committed and read-model tasks without wideni
     task: 'committed-enrichment',
     job,
   }, {
-    async runCommittedMetadataEnrichment(_env, jobs) {
+    async runCommittedSpotifyMetadataEnrichment(_env, jobs) {
       calls.push({ kind: 'committed', jobs });
+      return 0;
+    },
+    async repairCommittedPlaybackReadModels() {},
+    async enqueueCommittedIsrcStage(enqueuedJob) {
+      calls.push({ kind: 'isrc', job: enqueuedJob });
     },
   });
   const hydrated = await processTrackMetadataTask({}, {
@@ -57,15 +62,28 @@ test('track metadata Worker routes committed and read-model tasks without wideni
     job_id: 'read-model:1:2',
     read_model: { queue: { value: null } },
   }, {
-    async saveMinuteFactReadModels(_env, readModel, jobId) {
-      calls.push({ kind: 'read-model', readModel, jobId });
+    async resolveReadModelTitleArtistIdentity(_env, readModel) { return readModel; },
+    async prepareReadModelForWrite(_env, readModel) { return readModel; },
+    async enqueueReadModelStage(task, readModel, body) {
+      calls.push({ kind: 'read-model', task, readModel, jobId: body.job_id });
     },
   });
 
-  assert.deepEqual(committed, { task: 'committed-enrichment', job_id: job.jobId });
-  assert.deepEqual(hydrated, { task: 'read-model-hydration', job_id: 'read-model:1:2' });
+  assert.deepEqual(committed, {
+    task: 'committed-enrichment',
+    job_id: job.jobId,
+    pending: true,
+    next_task: 'committed-enrichment-isrc',
+  });
+  assert.deepEqual(hydrated, {
+    task: 'read-model-hydration',
+    job_id: 'read-model:1:2',
+    pending: true,
+    next_task: 'read-model-write',
+  });
   assert.equal(calls[0].jobs[0], job);
-  assert.equal(calls[1].jobId, 'read-model:1:2');
+  assert.equal(calls[1].job, job);
+  assert.equal(calls[2].jobId, 'read-model:1:2');
 });
 
 test('minute rebuild keeps gap scan and self-draining backfill in separate invocations', async () => {

@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 const handleHeader = source('app_stationhead_handles.h');
 const handles = source('app_stationhead_handles.cpp');
 const environment = source('shared_webview_environment.cpp');
-
-function section(text, start, end) {
-  const from = text.indexOf(start);
-  assert.notEqual(from, -1, `missing section: ${start}`);
-  const to = text.indexOf(end, from + start.length);
-  assert.notEqual(to, -1, `missing section terminator: ${end}`);
-  return text.slice(from, to);
-}
 
 test('Stationhead handle owns a one-way startup lifecycle', () => {
   assert.match(handleHeader, /bool startIssued_ = false;/);

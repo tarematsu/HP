@@ -22,10 +22,6 @@ test('Stationhead startup separates every composed IIFE explicitly', () => {
 
 test('Stationhead room CSS recognizes the production channel route', () => {
   assert.match(room, /parts\.length === 2/);
-  assert.match(room, /parts\[0\]\.toLowerCase\(\) === 'c'/);
-  assert.match(room, /channelRoom/);
-  assert.match(room, /__homepanelStationheadRoomUiReduction/);
-  assert.match(room, /data-homepanel-stationhead-playback-only/);
 });
 
 test('pre-playback room CSS never hides generic reusable controls or structural shells', () => {

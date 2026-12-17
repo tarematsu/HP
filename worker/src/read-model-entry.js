@@ -1,7 +1,6 @@
 import {
   readModelMetadataTask,
   readModelNeedsHydration,
-  readModelNeedsPreservation,
 } from './read-model-metadata-plan.js';
 import {
   prepareReadModelForWrite,
@@ -13,7 +12,6 @@ import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
 export {
   readModelNeedsHydration,
-  readModelNeedsPreservation,
 };
 
 function deferredEvent(task) {

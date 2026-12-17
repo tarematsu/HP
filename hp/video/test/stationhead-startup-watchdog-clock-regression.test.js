@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 const appHeader = source('app.h');
@@ -8,14 +9,6 @@ const timingHeader = source('monotonic_time.h');
 const playerHeader = source('sh.h');
 const playerSource = source('sh.cpp');
 const webviewSource = source('sh_webview.cpp');
-
-function section(text, start, end) {
-  const from = text.indexOf(start);
-  assert.notEqual(from, -1, `missing section: ${start}`);
-  const to = text.indexOf(end, from + start.length);
-  assert.notEqual(to, -1, `missing section terminator: ${end}`);
-  return text.slice(from, to);
-}
 
 test('App startup keeps only the active monotonic timestamp', () => {
   assert.match(appHeader, /MonotonicElapsedTimestamp startupAt_;/);
@@ -50,7 +43,6 @@ test('startup watchdogs force an immediate player wake', () => {
   assert.match(wake, /creating_->load/);
   assert.match(wake, /startupScriptDeadline_->Active\(\)/);
   assert.match(wake, /authControllerStartedAt_->Active\(\)/);
-  assert.match(wake, /startupWatchdogPending \? 0 : static_cast<int64_t>\(value_\)/);
 });
 
 test('resetting watchdog state releases the forced wake', () => {

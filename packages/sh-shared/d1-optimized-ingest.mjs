@@ -156,14 +156,6 @@ export function analyzeQueueLikes(tracks) {
   };
 }
 
-export function queueLikesPayload(tracks) {
-  return analyzeQueueLikes(tracks).payload;
-}
-
-export function hasCompleteLikeSnapshot(tracks) {
-  return analyzeQueueLikes(tracks).complete;
-}
-
 function analyzeQueueIdentity(tracks) {
   const trackKeys = new Set();
   const isrcs = new Set();

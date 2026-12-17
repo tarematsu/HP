@@ -5,8 +5,10 @@ import test from 'node:test';
 import readModelWorker, {
   processReadModelMessage,
   readModelNeedsHydration,
-  readModelNeedsPreservation,
 } from '../src/read-model-entry.js';
+import { queueNeedsPreservation } from '../src/read-model-metadata-plan.js';
+
+const readModelNeedsPreservation = (model) => queueNeedsPreservation(model?.queue?.value);
 
 function completeTrack(index) {
   return {

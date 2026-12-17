@@ -235,15 +235,4 @@ export async function repairCommittedPlaybackReadModels(env, saved, dependencies
   }
 }
 
-export async function runCommittedMetadataEnrichment(env, jobs, dependencies = {}) {
-  const isrcSaved = await runCommittedIsrcMetadataEnrichment(env, jobs, dependencies);
-  const spotifySaved = await runCommittedSpotifyMetadataEnrichment(env, jobs, dependencies);
-  const playbackRepair = await repairCommittedPlaybackReadModels(
-    env,
-    isrcSaved + spotifySaved,
-    dependencies,
-  );
-  return { isrcSaved, spotifySaved, playbackRepair };
-}
-
 export { spotifyEnrichmentConfig };

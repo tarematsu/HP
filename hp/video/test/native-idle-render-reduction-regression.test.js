@@ -16,7 +16,6 @@ test('hidden dashboard suspends air invalidation without a projection cache', ()
     panelState,
     /void Renderer::UpdateAirHistory[\s\S]*nativeAirHistory_ = history;[\s\S]*if \(!nativeDashboardVisible_ \|\| !EnsureNativeStaticWindows\(\)\) return;[\s\S]*PanelSection::AirGraph/,
   );
-  assert.match(lifecycle, /KillTimer\(nativeMainWindow_, kNativePanelTickTimer\)/);
   assert.doesNotMatch(panelState, /nativeAirGraph_|RebuildNativeAirGraph/);
   assert.doesNotMatch(lifecycle, /nativeAirGraph_|RebuildNativeAirGraph/);
 });

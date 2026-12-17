@@ -150,10 +150,6 @@ function rebuildTriggerBatch(batch) {
   return triggerBatchKind(batch, 'rebuild');
 }
 
-function repairTriggerBatch(batch) {
-  return triggerBatchKind(batch, 'repair');
-}
-
 function budgetedLiveRevisionBatch(batch, env) {
   if (liveRevisionMaterializationEnabled(env)) return false;
   const messages = batch?.messages || [];
@@ -257,7 +253,6 @@ export {
   budgetedLiveWriteBatch,
   rebuildTriggerBatch,
   rebuildWorkBatch,
-  repairTriggerBatch,
   repairWorkBatch,
   singleMessageBatch,
 };

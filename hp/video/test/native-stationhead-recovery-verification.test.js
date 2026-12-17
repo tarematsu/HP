@@ -76,12 +76,7 @@ test('Stationhead track-boundary recovery stays armed after an unverified native
 test('Stationhead audio-change events do not run an independent recovery loop', () => {
   assert.match(eventPolicy, /WrapStationheadAudioChangedHandler/);
   assert.match(eventPolicy, /return InvokeEventNoexcept\(inner, sender, args\)/);
-  assert.doesNotMatch(eventPolicy, /UpdateStationheadSilentPlaybackRecovery/);
-  assert.doesNotMatch(eventPolicy, /__homepanelStationheadSilentRecoveryTimer/);
   assert.doesNotMatch(eventPolicy, /nativeSetTimeout|nativeSetInterval|nativeClearInterval/);
-  assert.doesNotMatch(eventPolicy, /media\.pause\(\)|media\.play\?\.\(\)/);
-  assert.match(recovery, /RecoveryStage::LightRepair/);
-  assert.match(recovery, /AttemptNativeStartClick\(nowMs\)/);
 });
 
 test('Stationhead recovery verification does not reintroduce PCM or Core Audio peak checks', () => {

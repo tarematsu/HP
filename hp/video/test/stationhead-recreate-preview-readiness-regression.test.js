@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 const timingHeader = source('monotonic_time.h');
 const playerSource = source('sh.cpp');
 const layoutSource = source('sh_layout.cpp');
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('delayed WebView recreation keeps the App scheduler on a fast wake', () => {
   const wake = section(
@@ -22,7 +15,6 @@ test('delayed WebView recreation keeps the App scheduler on a fast wake', () => 
     '}  // namespace hp',
   );
   assert.match(wake, /recreating_->load\(std::memory_order_relaxed\)/);
-  assert.match(wake, /startupWatchdogPending \? 0 : static_cast<int64_t>\(value_\)/);
   assert.match(wake, /MonotonicProjectedDeadline value_;/);
 });
 

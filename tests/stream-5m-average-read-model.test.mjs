@@ -45,7 +45,6 @@ test('five-minute playback values use a rolling 15-minute average normalized bac
 });
 
 test('shared dashboard core derives playback counts from dashboard history without average-table reads', () => {
-  assert.match(dashboard, /FROM sh_dashboard_history_5m AS r/);
   assert.match(dashboard, /current_stream_count/);
   assert.match(dashboard, /directFiveMinuteStreamHistory/);
   assert.doesNotMatch(dashboard, /sh_stream_5m_average_read_model/);

@@ -164,7 +164,6 @@ test('large imports use unified Queue chaining while preserving D1 finalization 
   assert.match(jobs, /releaseBusyFinalization\(env\.DB, job, acquiredAt\)/);
   assert.match(jobs, /deferred: true/);
   assert.match(jobs, /AND status = 'finalizing'/);
-  assert.match(entryCore, /async queue\(batch, env\)/);
   assert.match(entryCore, /consumeManualImportBatch\(batch, env\)/);
   assert.doesNotMatch(entryCore, /scheduled-manual-import/);
   assert.match(queue, /dependencies\.runJob \|\| runManualImportJobChunk/);

@@ -5,7 +5,6 @@ export const SOURCE_TIMEOUTS_MS = Object.freeze({
 });
 
 export const DEFAULT_SOURCE_TIMEOUT_MS = 120_000;
-export const OVERALL_COLLECTION_TIMEOUT_MS = 300_000;
 
 export class CollectionTimeoutError extends Error {
   constructor(scope, timeoutMs) {
@@ -66,19 +65,4 @@ export async function runWithCollectionTimeout(task, options = {}) {
     clearTimeout(timer);
     options.parentSignal?.removeEventListener('abort', onParentAbort);
   }
-}
-
-export function createOverallCollectionGuard(timeoutMs = OVERALL_COLLECTION_TIMEOUT_MS) {
-  const durationMs = Math.max(1, Math.floor(Number(timeoutMs) || OVERALL_COLLECTION_TIMEOUT_MS));
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort(new CollectionTimeoutError('overall collection', durationMs));
-  }, durationMs);
-
-  return {
-    signal: controller.signal,
-    dispose() {
-      clearTimeout(timer);
-    }
-  };
 }

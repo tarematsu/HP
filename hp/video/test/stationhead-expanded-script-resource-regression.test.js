@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const cmakeSource = readFileSync(
   new URL('../../native/CMakeLists.txt', import.meta.url),
@@ -10,18 +11,6 @@ const policySource = readFileSync(
   new URL('../../native/src/sh_runtime_script_resource_policy_fix.h', import.meta.url),
   'utf8',
 );
-const sharedEnvironment = readFileSync(
-  new URL('../../native/src/shared_webview_environment.cpp', import.meta.url),
-  'utf8',
-);
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('expanded script policy is the final Stationhead resource layer', () => {
   assert.match(
@@ -37,7 +26,6 @@ test('expanded script policy is the final Stationhead resource layer', () => {
   const scriptAt = pch.indexOf('src/sh_runtime_script_resource_policy_fix.h');
   const boundaryMessageAt = pch.indexOf('src/sh_track_boundary_message_policy.h');
   assert.ok(filterAt >= 0 && filterAt < scriptAt && scriptAt < boundaryMessageAt);
-  assert.match(policySource, /inline void ApplyStationheadResourceBlockingScriptFixed\(/);
   assert.doesNotMatch(policySource, /#(?:define|undef) ApplyStationheadResourceBlocking/);
 });
 
@@ -159,6 +147,4 @@ test('final Stationhead callback leaves UDF-owned images and fonts unintercepted
   assert.match(policy, /Cache-Control: public, max-age=31536000, immutable/);
   assert.doesNotMatch(policy, /Cache-Control: no-store/);
   assert.doesNotMatch(policy, /MutationObserver|querySelector|createElement|display:none|ExecuteScript/);
-  assert.match(sharedEnvironment, /imagesEnabled=false,loadsImagesAutomatically=false/);
-  assert.match(sharedEnvironment, /downloadableBinaryFontsEnabled=false/);
 });

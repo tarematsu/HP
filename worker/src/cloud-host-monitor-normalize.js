@@ -1,14 +1,8 @@
-import { normalizeComments as sharedNormalizeComments } from './shared.js';
 import {
   normalizeStationheadQueue,
   stationheadQueueStructuralPayload,
 } from './stationhead-queue-normalize.js';
 import { finiteNumber as finite } from './shared-utils.js';
-
-function text(value, maximum = 2_048) {
-  const parsed = String(value ?? '').trim();
-  return parsed ? parsed.slice(0, maximum) : null;
-}
 
 export function identity(station) {
   const broadcast = station?.broadcast || {};
@@ -42,10 +36,6 @@ export function normalizeProfile(account, fallbackHandle) {
     main_url: account.main?.url ?? null,
     badges: Array.isArray(account.badges) ? account.badges : [],
   };
-}
-
-export function normalizeComments(payload, stationId) {
-  return sharedNormalizeComments(payload, stationId, { finite });
 }
 
 export function normalizeQueue(station, observedAt) {

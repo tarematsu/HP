@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(
   new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
@@ -11,14 +12,6 @@ const stationheadPopup = source('sh_webview.cpp');
 const stationheadBoundary = source('sh_track_boundary_script.h');
 const stationheadVisibility = source('sh_playback_visibility.h');
 
-
-function section(text, start, end) {
-  const startAt = text.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = text.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return text.slice(startAt, endAt);
-}
 
 test('Stationhead playback controller starts visible while auth controllers may start hidden', () => {
   const create = section(

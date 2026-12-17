@@ -1,4 +1,4 @@
-import { DAY_MS, finiteNumber as finite, boundedText as text, integerOrNull as integer } from './shared-utils.js';
+import { DAY_MS, boundedText as text, integerOrNull as integer } from './shared-utils.js';
 
 export { integer as stationheadPlaybackInteger, text as stationheadPlaybackText };
 

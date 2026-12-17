@@ -4,12 +4,9 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
-  TRACK_LIKE_REALTIME_SQL,
-  TRACK_LIKE_QUEUE_SQL,
-  compactTrackLikeRows,
-  compactTrackLikeSources,
   attachCompactTrackLikes,
-  attachTrackLikes,
+  compactTrackLikeBatchResults,
+  loadTrackLikeRows,
 } from '../packages/sh-shared/track-likes.mjs';
 
 const canonicalTrackLikeMigration = readFileSync(
@@ -65,7 +62,7 @@ function insertObservation(db, values) {
     .run(...values);
 }
 
-test('like queries prefer canonical ISRC keys and use Spotify only when ISRC is missing', () => {
+test('like queries prefer canonical ISRC keys and use Spotify only when ISRC is missing', async () => {
   const db = createDatabase();
   insertObservation(db, [1, 1000, 1, 'spotify-old', null, 'jpabc1234567', 1, 10, 'old-key', 3, 'collector']);
   insertObservation(db, [2, 2000, 1, 'spotify-new', null, 'JPABC1234567', 2, 20, 'isrc:JPABC1234567', 5, 'collector']);
@@ -79,17 +76,16 @@ test('like queries prefer canonical ISRC keys and use Spotify only when ISRC is 
   db.prepare('INSERT INTO sh_queue_items VALUES(?,?,?,?,?,?,?,?,?,?)')
     .run(2, 500, 4000, 1, 'spotify-queue-fallback', null, null, 2, 20, 13);
 
-  const realtime = db.prepare(TRACK_LIKE_REALTIME_SQL).all(0, 86400000);
-  const queue = db.prepare(TRACK_LIKE_QUEUE_SQL).all(0, 86400000);
+  const adapter = {
+    prepare: (sql) => ({
+      bind: (...args) => ({ all: async () => ({ results: db.prepare(sql).all(...args) }) }),
+    }),
+  };
+  const realtime = await loadTrackLikeRows(adapter, 0, 86400000);
 
   assert.equal(realtime.length, 2);
   assert.equal(realtime.find((row) => row.isrc)?.like_count, 5);
   assert.equal(realtime.find((row) => !row.isrc)?.like_count, 9);
-  assert.equal(queue.length, 2);
-  assert.equal(queue.find((row) => row.isrc)?.like_count, 11);
-  assert.equal(queue.find((row) => !row.isrc)?.like_count, 13);
-  assert.match(TRACK_LIKE_REALTIME_SQL, /PARTITION BY play_date,track_key/);
-  assert.doesNotMatch(TRACK_LIKE_REALTIME_SQL, /UPPER\(TRIM\(isrc\)\)/);
 });
 
 test('canonical migration deduplicates conflicting legacy keys before rewriting them', () => {
@@ -105,13 +101,13 @@ test('canonical migration deduplicates conflicting legacy keys before rewriting 
 });
 
 test('compaction keeps ISRC identities and Spotify fallbacks separately', () => {
-  const rows = compactTrackLikeSources([
-    [{ play_date: '1970-01-01', spotify_id: 'spotify-a', isrc: 'jpabc1234567', like_count: 3, observed_at: 1000 }],
-    [{ play_date: '1970-01-01', spotify_id: 'spotify-b', isrc: 'JPABC1234567', like_count: 5, observed_at: 2000 }],
-    [{ play_date: '1970-01-01', spotify_id: 'spotify-fallback', like_count: 7, observed_at: 3000 }],
-    [{ play_date: '1970-01-01', spotify_id: 'spotify-fallback', like_count: 9, observed_at: 4000 }],
-    [{ play_date: '1970-01-01', title: 'Ignored', artist: 'Artist', like_count: 99, observed_at: 5000 }],
-  ]);
+  const rows = compactTrackLikeBatchResults([{ results: [
+    { play_date: '1970-01-01', spotify_id: 'spotify-a', isrc: 'jpabc1234567', like_count: 3, observed_at: 1000 },
+    { play_date: '1970-01-01', spotify_id: 'spotify-b', isrc: 'JPABC1234567', like_count: 5, observed_at: 2000 },
+    { play_date: '1970-01-01', spotify_id: 'spotify-fallback', like_count: 7, observed_at: 3000 },
+    { play_date: '1970-01-01', spotify_id: 'spotify-fallback', like_count: 9, observed_at: 4000 },
+    { play_date: '1970-01-01', title: 'Ignored', artist: 'Artist', like_count: 99, observed_at: 5000 },
+  ] }]);
 
   assert.equal(rows.length, 2);
   assert.equal(rows.find((row) => row.isrc)?.like_count, 5);
@@ -119,10 +115,10 @@ test('compaction keeps ISRC identities and Spotify fallbacks separately', () => 
 });
 
 test('track rows receive likes by ISRC first and Spotify only without ISRC', () => {
-  const compactRows = compactTrackLikeRows([
+  const compactRows = compactTrackLikeBatchResults([{ results: [
     { play_date: '1970-01-01', spotify_id: 'wrong-for-isrc', isrc: 'jpabc1234567', like_count: 7, observed_at: 3000 },
     { play_date: '1970-01-01', spotify_id: 'spotify-fallback', like_count: 9, observed_at: 4000 },
-  ]);
+  ] }]);
   const tracks = [
     {
       play_date: '1970-01-01',
@@ -139,15 +135,13 @@ test('track rows receive likes by ISRC first and Spotify only without ISRC', () 
     },
   ];
   const directRows = attachCompactTrackLikes(tracks, compactRows);
-  const compatibilityRows = attachTrackLikes(tracks, compactRows);
 
   assert.equal(directRows[0].like_count, 7);
   assert.equal(directRows[1].like_count, 9);
-  assert.deepEqual(directRows, compatibilityRows);
 });
 
 test('Spotify cannot override a track that has a different ISRC', () => {
-  const compactRows = compactTrackLikeRows([
+  const compactRows = compactTrackLikeBatchResults([{ results: [
     {
       play_date: '2026-07-01',
       spotify_id: 'same-spotify',
@@ -161,7 +155,7 @@ test('Spotify cannot override a track that has a different ISRC', () => {
       like_count: 10,
       observed_at: 2000,
     },
-  ]);
+  ] }]);
   const rows = attachCompactTrackLikes([
     {
       play_date: '2026-07-01',
@@ -188,7 +182,7 @@ test('Spotify cannot override a track that has a different ISRC', () => {
 });
 
 test('queue and Stationhead IDs are never used as like identities', () => {
-  const compactRows = compactTrackLikeRows([
+  const compactRows = compactTrackLikeBatchResults([{ results: [
     {
       play_date: '2026-07-01',
       queue_track_id: 123,
@@ -196,7 +190,7 @@ test('queue and Stationhead IDs are never used as like identities', () => {
       like_count: 9,
       observed_at: 1000,
     },
-  ]);
+  ] }]);
   const [track] = attachCompactTrackLikes([
     {
       play_date: '2026-07-01',

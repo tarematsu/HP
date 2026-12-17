@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const workflow = readFileSync(
   new URL('../../../.github/workflows/sh-live-js-audit.yml', import.meta.url),
@@ -10,14 +11,6 @@ const loginAudit = readFileSync(
   new URL('../../../scripts/audit-stationhead-login.mjs', import.meta.url),
   'utf8',
 );
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('live Stationhead CI measures the actual Start Listening surface directly', () => {
   assert.match(workflow, /Measure Start Listening visibility/);

@@ -18,7 +18,6 @@ test('named Stationhead monitors keep auth probing active across all six windows
 });
 
 test('auth results are aggregated per Stationhead slot and active auth is rechecked quickly', () => {
-  assert.match(schedule, /kMonitorAuthActiveProbeIntervalMs = 3'000/);
   assert.match(
     schedule,
     /monitorAuthForeground_[\s\S]*\? kMonitorAuthActiveProbeIntervalMs[\s\S]*: kMonitorAuthProbeIntervalMs/,
@@ -29,12 +28,4 @@ test('auth results are aggregated per Stationhead slot and active auth is rechec
   assert.match(routing, /monitorAuthSlots_ &= ~bit/);
   assert.match(routing, /const bool detected = monitorAuthSlots_ != 0/);
   assert.match(routing, /monitorAuthForeground_ = detected;[\s\S]*ApplyStationheadMonitorPlacement\(\);[\s\S]*ArmScheduleTimer\(\)/);
-});
-
-test('named Stationhead monitor keeps only its selected playback host over the media panel', () => {
-  assert.match(routing, /SetStationheadMonitorProfile\(selectedProfile\)/);
-  assert.match(routing, /StationheadProfileNumberFromWindow\(child\) != context->selectedProfile/);
-  assert.match(routing, /const RECT monitorBounds = ComputeNativeDashboardLayout\(parentClient\)\.media;/);
-  assert.match(routing, /const RECT target = context->monitorBounds;/);
-  assert.match(routing, /const bool nativeMediaForeground = monitorMode_ != MonitorMode::Off;/);
 });

@@ -6,7 +6,8 @@ const buddies = readFileSync(new URL('../src/buddies-playback-state.js', import.
 const ohisama = readFileSync(new URL('../src/ohisama-playback.js', import.meta.url), 'utf8');
 import { stationheadPlaybackPeriodKey } from '../src/stationhead-playback-core.js';
 const playbackStore = readFileSync(new URL('../src/stationhead-playback-store.js', import.meta.url), 'utf8');
-const nogizaka = readFileSync(new URL('../src/nogizaka-raw-materializer.js', import.meta.url), 'utf8');
+const nogizaka = readFileSync(new URL('../src/solo-station-collector.js', import.meta.url), 'utf8');
+const nogizakaWrapper = readFileSync(new URL('../src/nogizaka-raw-materializer.js', import.meta.url), 'utf8');
 const hostIngest = readFileSync(new URL('../../packages/sh-shared/host-ingest.mjs', import.meta.url), 'utf8');
 const otherTables = readFileSync(new URL('../scripts/other-db-tables.mjs', import.meta.url), 'utf8');
 const migration = readFileSync(new URL(
@@ -27,7 +28,7 @@ test('Buddies and Ohisama playback events persist canonical identity through the
 });
 
 test('Nogizaka retires the duplicate per-minute queue metadata archive', () => {
-  assert.doesNotMatch(nogizaka, /sh_nogizaka46smej_track_metadata|saveTrackMetadataMinute/);
+  assert.doesNotMatch(nogizakaWrapper, /sh_nogizaka46smej_track_metadata|trackMetadataTable/);
   assert.match(migration, /DROP TABLE IF EXISTS sh_nogizaka46smej_track_metadata/);
   assert.match(otherTables, /OTHER_RETIRED_OBJECTS[\s\S]*'sh_nogizaka46smej_track_metadata'/);
   assert.doesNotMatch(otherTables, /OTHER_REQUIRED_TABLES[\s\S]*'sh_nogizaka46smej_track_metadata'[\s\S]*OTHER_RETIRED_OBJECTS/);

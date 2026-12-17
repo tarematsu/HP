@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(
   new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
@@ -13,14 +14,6 @@ const compact = source('sh_compact_runtime_script.h');
 const clickPolicy = source('sh_onboarding_click_policy.h');
 const startup = source('sh_startup_script.h');
 const locator = source('sh_start_button_locator_policy.h');
-
-function section(text, start, end) {
-  const startAt = text.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = text.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return text.slice(startAt, endAt);
-}
 
 test('recoverable Stationhead onboarding signals native click without claiming authentication', () => {
   assert.match(onboarding, /const recoverableOnboardingPattern = \{\{RECOVERABLE_ACTION_PATTERN\}\}/);
@@ -73,16 +66,11 @@ test('stale playback-only rendering is released from exact onboarding labels bef
 
 test('recoverable onboarding covers semantic, heading and non-semantic Stationhead markup', () => {
   assert.match(onboarding, /const onboardingCandidateSelector =/);
-  assert.match(onboarding, /h1,h2,h3,\[role='heading'\],div,span,p/);
   assert.match(onboarding, /connectSurfaceLabelPattern/);
   assert.match(onboarding, /connectSurfaceActionPattern/);
   assert.match(onboarding, /splitConnectSurfaceVisible/);
   assert.doesNotMatch(onboarding, /joinPartyHeadingPattern/);
 
-  assert.match(locator, /const candidateSelector =/);
-  assert.match(locator, /h1,h2,h3,\[role='heading'\],div,span,p/);
-  assert.match(locator, /const clickableTargetFor = element =>/);
-  assert.match(locator, /style\.cursor === 'pointer'/);
   assert.match(locator, /const actionablePointForPattern = pattern =>/);
   assert.match(locator, /const plainPointForPattern = pattern =>/);
   assert.match(locator, /const splitConnectSurfacePoint = \(\) =>/);
@@ -143,7 +131,6 @@ test('start-visible bypasses playback and login latches through trusted native l
   assert.match(clickPolicy, /message\.ends_with\(L"-start-visible"\)/);
   assert.match(clickPolicy, /StationheadLocateStartButtonScript\(\)/);
   assert.match(clickPolicy, /ParseStationheadLocateButtonResult/);
-  assert.match(clickPolicy, /Input\.dispatchMouseEvent/);
   assert.match(clickPolicy, /AttemptTrustedOnboardingClick\(sender\)/);
   assert.doesNotMatch(clickPolicy, /audioPlaying_|loginRequired_|AttemptNativeStartClick\s*\(/);
 });

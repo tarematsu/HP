@@ -114,7 +114,6 @@ test('native build still carries legacy base layers only as inert packaged asset
 test('native runtime never composes satellite, rain tiles, or white map locally', () => {
   assert.match(radarUi, /RepresentativeRadarFramePath/);
   assert.match(radarUi, /representative\/latest\.png/);
-  assert.match(radarUi, /DecodeImageFileToBitmap/);
   assert.doesNotMatch(radarUi, /radar-satellite\.png|radar-map\.png/);
   assert.doesNotMatch(radarUi, /AlphaBlend/);
 });

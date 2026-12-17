@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  ingestOptimizedBody,
-  supportsOptimizedIngestType,
-} from '../../packages/sh-shared/ingest.mjs';
+import { ingestOptimizedBody } from '../../packages/sh-shared/ingest.mjs';
 import { ingest } from '../src/collector-ingest.js';
 
-test('all active collector write types use the optimized direct ingest path', () => {
-  assert.equal(supportsOptimizedIngestType('snapshot'), true);
-  assert.equal(supportsOptimizedIngestType('queue'), true);
-  assert.equal(supportsOptimizedIngestType('comments'), false);
-  assert.equal(supportsOptimizedIngestType('collector_heartbeat'), true);
-  assert.equal(supportsOptimizedIngestType('track_metadata'), true);
+test('all active collector write types use the optimized direct ingest path', async () => {
+  for (const type of ['snapshot', 'queue', 'collector_heartbeat', 'track_metadata']) {
+    const result = await ingestOptimizedBody({ DB: {} }, { type, data: {} }).catch(() => 'handled');
+    assert.notEqual(result, null, type);
+  }
+  assert.equal(await ingestOptimizedBody({ DB: {} }, { type: 'comments', data: {} }), null);
 });
 
 test('optimized ingest returns handler promises directly and reuses the unavailable result', async () => {

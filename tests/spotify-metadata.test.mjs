@@ -2,9 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  fetchSpotifyMetadata,
   fetchSpotifyMetadataBatch,
-  parseSpotifyTitle,
 } from '../packages/sh-shared/spotify-metadata.mjs';
 
 function memoryCache() {
@@ -34,13 +32,6 @@ async function withGlobals(fetchImpl, callback) {
   }
 }
 
-test('Spotify title parser removes service suffix and extracts artist', () => {
-  assert.deepEqual(parseSpotifyTitle('Song - song and lyrics by Artist | Spotify'), {
-    title: 'Song',
-    artist: 'Artist',
-  });
-});
-
 test('simultaneous metadata misses stay request-local and later reads use Cache API', async () => {
   let calls = 0;
   await withGlobals(async () => {
@@ -52,15 +43,16 @@ test('simultaneous metadata misses stay request-local and later reads use Cache 
     });
   }, async () => {
     const id = 'request-local-track-20260717';
-    const [first, second] = await Promise.all([
-      fetchSpotifyMetadata(id),
-      fetchSpotifyMetadata(id),
+    const [firstBatch, secondBatch] = await Promise.all([
+      fetchSpotifyMetadataBatch([id]),
+      fetchSpotifyMetadataBatch([id]),
     ]);
+    const first = firstBatch.get(id);
     assert.equal(calls, 2);
     assert.equal(first.title, 'Track');
-    assert.deepEqual(second, first);
+    assert.deepEqual(secondBatch.get(id), first);
 
-    const cached = await fetchSpotifyMetadata(id);
+    const cached = (await fetchSpotifyMetadataBatch([id])).get(id);
     assert.equal(calls, 2);
     assert.deepEqual(cached, first);
   });

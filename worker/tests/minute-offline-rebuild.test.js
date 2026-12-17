@@ -3,7 +3,6 @@ import test from 'node:test';
 
 import {
   claimOfflineRebuildJobs,
-  OFFLINE_MINUTE_REBUILD_POLICY,
   runOfflineMinuteRebuilds,
 } from '../src/minute-offline-rebuild.js';
 
@@ -122,10 +121,3 @@ test('offline rebuild runner drains multiple passes and stops when no work remai
   assert.equal(result.budget_exhausted, false);
 });
 
-test('offline rebuild policy is one expensive repair per cycle', () => {
-  assert.equal(OFFLINE_MINUTE_REBUILD_POLICY.job_kind, 'rebuild');
-  assert.equal(OFFLINE_MINUTE_REBUILD_POLICY.max_jobs, 1);
-  assert.equal(OFFLINE_MINUTE_REBUILD_POLICY.run_budget_ms, 55_000);
-  assert.equal(OFFLINE_MINUTE_REBUILD_POLICY.max_passes, 1);
-  assert.equal(OFFLINE_MINUTE_REBUILD_POLICY.total_budget_ms, 60_000);
-});

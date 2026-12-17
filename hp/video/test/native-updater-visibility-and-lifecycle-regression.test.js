@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const readNative = relative => readFileSync(
   new URL(`../../native/src/${relative}`, import.meta.url),
@@ -12,14 +13,6 @@ const mainSource = readNative('main.cpp');
 const sensorsSource = readNative('sensors.cpp');
 const shutdownProtocol = readNative('update_shutdown_protocol.h');
 const updaterEntry = readNative('updater_entry.cpp');
-
-function section(source, start, end) {
-  const startAt = source.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = source.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return source.slice(startAt, endAt);
-}
 
 test('verified updater shutdown does not use a generic WM_CLOSE', () => {
   assert.match(shutdownProtocol, /kUpdateShutdownMessage\s*=\s*WM_APP\s*\+\s*11/);
@@ -102,8 +95,6 @@ test('native callback and worker exceptions cannot terminate the process silentl
     'void SensorHub::Stop()',
   );
   assert.match(sensorStart, /try \{\s*SerialLoop\(\)/);
-  assert.match(sensorStart, /catch \(const std::exception& error\)/);
-  assert.match(sensorStart, /catch \(\.\.\.\)/);
 
   assert.match(mainSource, /std::set_terminate\(TerminateHandler\)/);
   assert.match(mainSource, /--crash-restart/);

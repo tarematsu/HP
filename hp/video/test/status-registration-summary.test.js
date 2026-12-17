@@ -6,7 +6,7 @@ import {
   prepareRecentRegistrationsRead,
   RECENT_REGISTRATION_LIMIT
 } from '../src/recent-registrations.js';
-import { STATUS_COUNTS_READ, STATUS_VIDEO_COUNTS_REFRESH } from '../src/status-counts.js';
+import { refreshStatusVideoCounts, STATUS_COUNTS_READ } from '../src/status-counts.js';
 
 const migration = readFileSync(
   new URL('../../cloud/migrations/202608180830_video_status_registration_summary.sql', import.meta.url),
@@ -36,11 +36,18 @@ test('recent registration status query is primary-key ordered and bounded', () =
   assert.doesNotMatch(statement.sql, /COUNT\s*\(/i);
 });
 
-test('persisted status summary exposes exact total video count', () => {
+test('persisted status summary exposes exact total video count', async () => {
   assert.match(STATUS_COUNTS_READ, /total_videos AS totalVideos/i);
   assert.doesNotMatch(STATUS_COUNTS_READ, /COUNT\s*\(/i);
-  assert.match(STATUS_VIDEO_COUNTS_REFRESH, /COUNT\(\*\) AS totalVideos/i);
-  assert.match(STATUS_VIDEO_COUNTS_REFRESH, /total_videos=excluded\.total_videos/i);
+  let videoRefresh = '';
+  await refreshStatusVideoCounts({
+    prepare(sql) {
+      videoRefresh = sql;
+      return { bind: () => ({ run: async () => {} }) };
+    }
+  });
+  assert.match(videoRefresh, /COUNT\(\*\) AS totalVideos/i);
+  assert.match(videoRefresh, /total_videos=excluded\.total_videos/i);
 });
 
 test('production migration backfills and incrementally maintains total video count', () => {

@@ -47,7 +47,6 @@ test('native dashboard invalidates weather only when its source revision changes
 test('weather icons use a small dedicated native bitmap cache', () => {
   assert.match(rendererHeader, /nativeWeatherIconBitmaps_/);
   assert.match(rendererHeader, /nativeWeatherIconUseCounter_/);
-  assert.match(bitmapCache, /kWeatherIconBitmapCacheLimit = 12;/);
   assert.match(
     bitmapCache,
     /HBITMAP Renderer::NativeWeatherIconBitmap[\s\S]*CachedBitmap\(nativeWeatherIconBitmaps_, nativeWeatherIconUseCounter_,[\s\S]*kWeatherIconBitmapCacheLimit/,

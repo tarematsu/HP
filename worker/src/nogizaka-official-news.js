@@ -5,7 +5,6 @@ import {
 import { timedFetch } from './shared.js';
 import { parseNogizakaNewsArticle } from './nogizaka-news-html.js';
 
-export const NOGIZAKA_NEWS_LIST_URL = 'https://www.nogizaka46.com/s/n46/news/list';
 export const NOGIZAKA_NEWS_API_URL = 'https://www.nogizaka46.com/s/n46/api/list/news_v2?rw=400';
 export const NOGIZAKA_NEWS_ORIGIN = 'https://www.nogizaka46.com';
 export const NOGIZAKA_MONITOR_STATE_ID = 'official-news:nogizaka46smej';

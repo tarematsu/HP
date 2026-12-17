@@ -1,24 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { hostIngestInternal as hostIngestPost } from '../../packages/sh-shared/host-ingest.mjs';
-import { ingestInternal as ingestPost } from '../../packages/sh-shared/ingest.mjs';
-import { FakeD1Database, responseJson } from './helpers/fake-d1.js';
-
-function post(url, body, authorization = 'Bearer test-key') {
-  return new Request(url, {
-    method: 'POST',
-    headers: { authorization, 'content-type': 'application/json' },
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  });
-}
+import { persistHostEvent } from '../../packages/sh-shared/host-ingest.mjs';
+import { ingestOptimizedBody } from '../../packages/sh-shared/ingest.mjs';
+import { FakeD1Database } from './helpers/fake-d1.js';
 
 const env = (db) => ({ DB: db, OTHER_DB: db, INGEST_SECRET: 'test-key' });
 
 test('queue ingest claims, snapshots and writes changed tracks in one request flow', async () => {
   const db = new FakeD1Database();
-  const response = await ingestPost({
-    request: post('https://worker.internal/ingest', {
+  const body = await ingestOptimizedBody(env(db), {
       type: 'queue',
       collector_id: 'integration-collector',
       observed_at: 1_751_500_100_000,
@@ -38,12 +29,8 @@ test('queue ingest claims, snapshots and writes changed tracks in one request fl
           raw: { source: 'integration' },
         }],
       },
-    }),
-    env: env(db),
-  });
-  const body = await responseJson(response);
+    });
 
-  assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.accepted, true);
   assert.equal(body.duplicate, false);
@@ -60,8 +47,7 @@ test('queue ingest claims, snapshots and writes changed tracks in one request fl
 test('queue ingest keeps accepting checkpoint writes without forcing duplicate claims', async () => {
   const observedAt = 1_751_500_160_000;
   const db = new FakeD1Database();
-  const response = await ingestPost({
-    request: post('https://worker.internal/ingest', {
+  const body = await ingestOptimizedBody(env(db), {
       type: 'queue',
       collector_id: 'integration-collector',
       observed_at: observedAt,
@@ -80,10 +66,7 @@ test('queue ingest keeps accepting checkpoint writes without forcing duplicate c
           bite_count: 15,
         }],
       },
-    }),
-    env: env(db),
-  });
-  const body = await responseJson(response);
+    });
 
   assert.equal(body.accepted, true);
   assert.equal(body.duplicate, false);
@@ -97,8 +80,7 @@ test('queue ingest keeps accepting checkpoint writes without forcing duplicate c
 
 test('host snapshot ingest creates a claim and persists one session observation', async () => {
   const db = new FakeD1Database();
-  const response = await hostIngestPost({
-    request: post('https://worker.internal/host-ingest', {
+  const body = await persistHostEvent(env(db), {
       type: 'solo_station_snapshot',
       collector_id: 'integration-collector',
       observed_at: 1_751_500_200_000,
@@ -112,12 +94,8 @@ test('host snapshot ingest creates a claim and persists one session observation'
         total_listens: 456,
         handle: 'sakurazaka46jp',
       },
-    }),
-    env: env(db),
-  });
-  const body = await responseJson(response);
+    });
 
-  assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.accepted, true);
   assert.equal(db.callsMatching(/INSERT INTO sh_ingest_claims/, 'run').length, 1);
@@ -126,17 +104,14 @@ test('host snapshot ingest creates a claim and persists one session observation'
 
 test('solo websocket raw event ingestion is permanently retired', async () => {
   const db = new FakeD1Database();
-  const response = await hostIngestPost({
-    request: post('https://worker.internal/host-ingest', {
+  const body = await persistHostEvent(env(db), {
       type: 'solo_ws_event',
       observed_at: 1_751_500_300_000,
       data: { session_id: 9001, station_id: 3328626, event: 'listenerCount', data: { count: 321 } },
-    }),
-    env: env(db),
-  });
-  assert.equal(response.status, 410);
-  assert.deepEqual(await responseJson(response), {
+    });
+  assert.deepEqual(body, {
     ok: false,
+    status: 410,
     error: 'raw solo event ingestion retired',
   });
   assert.equal(db.callsMatching(/sh_host_raw_events/).length, 0);

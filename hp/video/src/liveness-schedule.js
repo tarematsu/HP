@@ -1,4 +1,3 @@
-export const LIVENESS_JOB_NAME = 'video_liveness';
 export const LIVENESS_INTERVAL_SECONDS = 60 * 60;
 export const LIVENESS_SCHEDULE = `homepanel-alarm:${LIVENESS_INTERVAL_SECONDS}s`;
 

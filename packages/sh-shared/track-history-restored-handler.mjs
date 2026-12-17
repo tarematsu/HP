@@ -1,29 +1,11 @@
-import { refreshMissingMetadata } from './track-history-metadata.mjs';
-import { mergeTrackRows } from './track-history-merge.mjs';
 import {
   PERIOD_BOUNDARY_TOLERANCE_MS,
-  applyTrackPeriodCompleteness,
 } from './period-completeness.mjs';
 import {
-  attachCompactTrackLikes,
   compactTrackLikeBatchResults,
   loadTrackLikeRows,
   trackLikeStatements,
 } from './track-likes.mjs';
-
-const H = {
-  'content-type': 'application/json; charset=utf-8',
-  'cache-control': 'public, max-age=300, s-maxage=900, stale-while-revalidate=3600',
-};
-const out = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: H });
-const day = () => new Date().toISOString().slice(0, 10);
-const valid = (value) => {
-  const text = String(value || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
-  const valueTs = Date.parse(`${text}T00:00:00Z`);
-  return Number.isFinite(valueTs) && new Date(valueTs).toISOString().slice(0, 10) === text;
-};
-const ts = (value) => Date.parse(`${value}T00:00:00Z`);
 
 export const TRACK_HISTORY_GRACE_MS = 5 * 60 * 1000;
 export const TRACK_HISTORY_SQL = `WITH RECURSIVE queue_starts AS (
@@ -410,83 +392,3 @@ export async function loadTrackHistoryData(db, fromTs, toTs, maxGroupedRows, inc
   return { result, likeRows };
 }
 
-export async function handleTrackHistory({ request, env, waitUntil }) {
-  const db = env.MINUTE_DB || env.DB;
-  if (!db) return out({ ok: false, error: 'MINUTE_DB binding missing' }, 500);
-  const url = new URL(request.url);
-  try {
-    if (url.searchParams.get('latest') === '1') {
-      const latest = await db.prepare(`SELECT strftime('%Y-%m-%d', MAX(observed_at) / 1000, 'unixepoch') AS play_date
-        FROM sh_queue_snapshots WHERE COALESCE(is_paused, 0) = 0`).first();
-      return out({ ok: true, latest_date: latest?.play_date || null, timezone: 'UTC' });
-    }
-
-    const fromParam = url.searchParams.get('from');
-    const toParam = url.searchParams.get('to');
-    if ((fromParam !== null && !valid(fromParam)) || (toParam !== null && !valid(toParam))) {
-      return out({ ok: false, error: 'invalid date range' }, 400);
-    }
-    const from = fromParam || '2024-05-01';
-    const to = toParam || day();
-    const fromTs = ts(from);
-    const toTs = ts(to) + 86400000;
-    const parsedLimit = Number(url.searchParams.get('limit'));
-    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0
-      ? Math.min(Math.max(Math.trunc(parsedLimit), 100), 20000)
-      : 10000;
-    const includeLikes = url.searchParams.get('likes') === '1';
-    if (!Number.isFinite(fromTs) || !Number.isFinite(toTs) || toTs <= fromTs) {
-      return out({ ok: false, error: 'invalid date range' }, 400);
-    }
-
-    const maxGroupedRows = Math.min(limit * 8, 40000);
-    const { result, likeRows } = await loadTrackHistoryData(
-      db,
-      fromTs,
-      toTs,
-      maxGroupedRows,
-      includeLikes,
-    );
-
-    const allGroupedRows = result.results || [];
-    const sourceTruncated = allGroupedRows.length > maxGroupedRows;
-    const groupedRows = sourceTruncated ? allGroupedRows.slice(0, maxGroupedRows) : allGroupedRows;
-    const mergedRows = mergeTrackRows(groupedRows);
-    const likedRows = includeLikes ? attachCompactTrackLikes(mergedRows, likeRows) : mergedRows;
-    const completed = applyTrackPeriodCompleteness(likedRows, groupedRows);
-    const rows = completed.rows;
-    const metadataRefreshScheduled = typeof waitUntil === 'function';
-    if (metadataRefreshScheduled) {
-      waitUntil(refreshMissingMetadata(groupedRows, { ...env, DB: db }).catch((error) => {
-        console.error('track metadata background refresh failed', error);
-      }));
-    }
-    const truncated = sourceTruncated || rows.length > limit;
-    return out({
-      ok: true,
-      mode: 'tracks',
-      from,
-      to,
-      timezone: 'UTC',
-      rows: rows.length > limit ? rows.slice(0, limit) : rows,
-      truncated,
-      source_truncated: sourceTruncated,
-      source_row_count: groupedRows.reduce((sum, row) => sum + (Number(row.play_count) || 0), 0),
-      grouped_row_count: groupedRows.length,
-      likes_included: includeLikes,
-      like_row_count: likeRows.length,
-      excluded_play_count_dates: completed.excludedDates,
-      excluded_play_count_date_count: completed.excludedDates.length,
-      metadata_refresh_scheduled: metadataRefreshScheduled,
-      historical_recovery: env.MINUTE_DB
-        ? 'facts_downstream_archive_with_wall_clock_pause_mapping'
-        : 'channel_snapshots_with_wall_clock_pause_mapping',
-      method: 'queue_checkpoint_terminal_active_span_revision_boundary_carryover_and_namespaced_like_reachability_utc_sql_preaggregate',
-    });
-  } catch (error) {
-    if (/no such table|no such column/i.test(String(error?.message || ''))) {
-      return out({ ok: true, mode: 'tracks', rows: [], setup_required: true, timezone: 'UTC' });
-    }
-    return out({ ok: false, error: error?.message || 'track history error' }, 500);
-  }
-}

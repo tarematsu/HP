@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { TRACK_HISTORY_SQL } from '../site/functions/lib/track-history-restored-handler.js';
 import { defaultRepairDay } from '../worker/scripts/repair-track-history-day-actions.mjs';
-import { directRevisionTrackHistorySql } from '../worker/src/track-history-direct-revision-sql.js';
+import { loadDirectRevisionTrackHistoryData } from '../worker/src/track-history-direct-revision-sql.js';
 
 const repair = readFileSync(
   new URL('../worker/scripts/repair-track-history-day-actions.mjs', import.meta.url),
@@ -38,8 +38,15 @@ test('played-tracks refresh is bounded to one UTC day and publishes only after n
   assert.doesNotMatch(repair, /INSERT INTO sh_pages_track_history_read_model|DELETE FROM sh_pages_track_history_read_model/);
 });
 
-test('played-tracks daily query keeps only the legacy prefix before exact playback events', () => {
-  const sql = directRevisionTrackHistorySql();
+test('played-tracks daily query keeps only the legacy prefix before exact playback events', async () => {
+  let sql = null;
+  const db = {
+    prepare(value) {
+      sql = value;
+      return { bind: () => ({ all: async () => ({ results: [] }) }) };
+    },
+  };
+  await loadDirectRevisionTrackHistoryData(db, 0, 86_400_000, 100, false);
   assert.match(sql, /starts\.latest_revision_id/);
   assert.match(sql, /JOIN sh_queue_revisions revisions ON revisions\.id=starts\.latest_revision_id/);
   assert.match(sql, /JOIN sh_queue_revision_items items ON items\.revision_id=revisions\.id/);

@@ -10,10 +10,8 @@ const playerSource = readFileSync(
 test('initial playback feed exhausts all active-video cursor pages', () => {
   // Each request remains capped at 100 rows, but the player continues until the
   // server reports no next cursor instead of stopping after a fixed page count.
-  assert.match(playerSource, /const FEED_PAGE_SIZE = 100;/);
   assert.match(playerSource, /scope: 'all'/);
   assert.match(playerSource, /let cursor = 'start';/);
-  assert.match(playerSource, /while \(cursor\)/);
   assert.match(playerSource, /seenCursors\.has\(cursor\)/);
   assert.match(playerSource, /cursor = typeof data\.nextCursor/);
   assert.match(playerSource, /return matches;/);

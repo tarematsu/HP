@@ -14,7 +14,7 @@ import { radarBundleResponse } from "./radar_bundle";
 import { cachedRadarBundleResponse } from "./radar_bundle_cache";
 import { radarFrameResponse } from "./radar_source";
 import { queueSchedulerWake } from "./scheduler_coordinator";
-import { buildMeta, ensureDashboard, readState, sha256Hex, updateState, WORKER_VERSION } from "./snapshot";
+import { readState, sha256Hex, updateState, WORKER_VERSION } from "./snapshot";
 import { constantTimeEqual } from "./crypto_cache";
 import { updateFileResponse, updateManifestResponse } from "./update_proxy";
 import { handleSwitchBotWebhook, webhookToken } from "./switchbot";
@@ -102,11 +102,6 @@ async function readinessResponse(request: Request, env: Env): Promise<Response> 
     checkedAt: new Date().toISOString(),
     checks,
   }, { status: ok ? 200 : 503 });
-}
-
-async function dashboardJsonResponse(request: Request, env: Env): Promise<Response> {
-  const snapshot = await ensureDashboard(env);
-  return etagResponse(request, snapshot.payload, "application/json; charset=utf-8", snapshot.content_hash!);
 }
 
 async function stateJson(request: Request, env: Env, source: string): Promise<Response> {

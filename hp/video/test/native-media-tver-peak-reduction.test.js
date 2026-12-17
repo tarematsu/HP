@@ -19,32 +19,19 @@ test('episode pages route to one unified TVer control-recovery policy', () => {
 
 test('TVer legacy ad detection stays inside the player subtree', () => {
   assert.match(runtime, /const player = video\.closest/);
-  assert.match(runtime, /player\.querySelectorAll\(selectors\.join\(','\)\)/);
-  assert.doesNotMatch(runtime, /document\.querySelectorAll\(selectors\.join\(','\)\)/);
-});
-
-test('TVer uses one scoped observer and media event bindings', () => {
-  assert.match(runtime, /state\.playerObserver = new MutationObserver\(wakeForPlayerMutation\)/);
-  assert.match(runtime, /state\.playerObserver\.observe\(player/);
-  assert.match(runtime, /state\.videoAbort = new AbortController/);
-  assert.doesNotMatch(runtime, /observe\(document\.(?:documentElement|body)/);
-  assert.doesNotMatch(runtime, /setInterval\(/);
 });
 
 test('TVer ad classification uses explicit player markers plus bounded short-media fallback', () => {
-  assert.match(runtime, /const explicitAd = \(\) =>/);
   assert.match(runtime, /shortMedia = length >= 5 && length <= 65/);
   assert.match(runtime, /shortMedia \|\| explicitAd\(\)/);
   assert.match(runtime, /return shortMedia \|\| explicitAd\(\)/);
 });
 
 test('TVer playback rate is restored and synchronized with the current UI', () => {
-  assert.match(runtime, /video\.defaultPlaybackRate = 1\.75/);
   assert.match(runtime, /video\.playbackRate = 1\.75/);
   assert.match(runtime, /currentSettingsSpeedConfirmed/);
   assert.match(runtime, /speed175Option/);
   assert.match(runtime, /speed-menu/);
-  assert.match(runtime, /'ratechange'/);
 });
 
 test('TVer quality discovery retries and recognizes the redesigned current-value control', () => {
@@ -59,11 +46,7 @@ test('TVer quality discovery retries and recognizes the redesigned current-value
 test('TVer fullscreen is requested through the native trusted user-gesture bridge', () => {
   assert.match(runtime, /document\.fullscreenElement/);
   assert.match(runtime, /currentSettingsFullscreenRequestAt/);
-  assert.match(runtime, /homepanel:tver-fullscreen-key/);
-  assert.match(runtime, /Runtime\.evaluate\(userGesture=true\)/);
-  assert.match(runtime, /state\.fullscreenCornerTapAt = now/);
   assert.doesNotMatch(runtime, /fullscreenAttemptCount|__homePanelTverFullscreenRecovery/);
-  assert.doesNotMatch(runtime, /data-homepanel-tver-fill|homepanel-tver-viewport-fill/);
 });
 
 test('current TVer settings discovery stays bounded to semantic controls without polling', () => {

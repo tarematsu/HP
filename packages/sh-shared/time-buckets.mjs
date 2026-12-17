@@ -1,38 +1,19 @@
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
-export const JST_OFFSET_MS = 9 * HOUR_MS;
 
-export function minuteBucket(timestamp) {
-  return Math.floor(Number(timestamp) / MINUTE_MS) * MINUTE_MS;
-}
-
-export function utcDayKey(timestamp) {
+function utcDayKey(timestamp) {
   return new Date(Number(timestamp)).toISOString().slice(0, 10);
-}
-
-export function jstDayKey(timestamp) {
-  return new Date(Number(timestamp) + JST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 export function utcDayStart(dayKey) {
   return Date.parse(`${dayKey}T00:00:00Z`);
 }
 
-export function jstDayStartUtc(dayKey) {
-  return utcDayStart(dayKey) - JST_OFFSET_MS;
-}
-
 export function previousUtcDay(now = Date.now()) {
   const end = utcDayStart(utcDayKey(now));
   const start = end - DAY_MS;
   return { key: utcDayKey(start), start, end };
-}
-
-export function previousJstDay(now = Date.now()) {
-  const end = jstDayStartUtc(jstDayKey(now));
-  const start = end - DAY_MS;
-  return { key: jstDayKey(start), start, end };
 }
 
 export function utcWeeklyRange(dayKey) {

@@ -11,7 +11,6 @@ import {
   minuteFactOutboxRetryDelayMs,
 } from '../src/collector-minute-fact-outbox.js';
 import {
-  COLLECTOR_OPERATIONAL_TELEMETRY,
   recordCollectorOperationalTelemetry,
 } from '../src/collector-operational-telemetry.js';
 import { collectRawChannel } from '../src/raw-collector-entry.js';
@@ -245,14 +244,14 @@ test('recovery processes every message and persists unsampled queue telemetry', 
 });
 
 test('collector telemetry reports dropped windows and drains multiple windows', async () => {
-  const duration = COLLECTOR_OPERATIONAL_TELEMETRY.default_interval_ms;
+  const duration = 5 * 60_000;
   const pending = Array.from({ length: 14 }, (_, index) => ({
     bucket_start: index * duration,
     bucket_end: (index + 1) * duration,
     source: 'sh-buddies-collector',
   }));
   const values = new Map([[
-    COLLECTOR_OPERATIONAL_TELEMETRY.state_key,
+    'collector:operational-telemetry',
     { active: null, pending, dropped_windows: 0, delivery_failures: 0 },
   ]]);
   const delivered = [];
@@ -271,7 +270,7 @@ test('collector telemetry reports dropped windows and drains multiple windows', 
     duration_ms: 1,
   });
 
-  const stored = values.get(COLLECTOR_OPERATIONAL_TELEMETRY.state_key);
+  const stored = values.get('collector:operational-telemetry');
   assert.equal(stored.dropped_windows, 2);
   assert.equal(delivered.length, 3);
   assert.equal(stored.pending.length, 9);

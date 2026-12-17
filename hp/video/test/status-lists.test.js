@@ -5,7 +5,7 @@ import test from 'node:test';
 import {
   attachListItems,
   parseStatusListLimit,
-  readBlocklistStatus,
+  readPlaybackExclusionStatus,
   STATUS_LIST_DEFAULT_LIMIT,
   STATUS_LIST_MAX_LIMIT,
   unpackStatusItems
@@ -75,7 +75,7 @@ test('status list metadata reports returned and truncated entries', () => {
 
 test('full BAD list page reads the persisted singleton to detect truncation', async () => {
   const db = createStatusDb([{ canonicalKey: 'bad-one' }], 3);
-  const report = await readBlocklistStatus(db, 1);
+  const report = await readPlaybackExclusionStatus(db, 1);
 
   assert.equal(db.statements.length, 2);
   assert.equal(db.statements[0].sql.includes('ORDER BY blocked_at'), true);
@@ -90,7 +90,7 @@ test('full BAD list page reads the persisted singleton to detect truncation', as
 
 test('dirty persisted counts are returned stale without synchronous rebuild', async () => {
   const db = createStatusDb([{ canonicalKey: 'bad-one' }], 3, 1);
-  const report = await readBlocklistStatus(db, 1);
+  const report = await readPlaybackExclusionStatus(db, 1);
 
   assert.equal(db.statements.length, 2);
   assert.equal(db.statements.some(item => item.sql.includes('COUNT(*)')), false);
@@ -102,7 +102,7 @@ test('dirty persisted counts are returned stale without synchronous rebuild', as
 
 test('short BAD list page derives the total without a count read', async () => {
   const db = createStatusDb([{ canonicalKey: 'bad-one' }], 99);
-  const report = await readBlocklistStatus(db, 5);
+  const report = await readPlaybackExclusionStatus(db, 5);
 
   assert.equal(db.statements.length, 1);
   assert.equal(db.statements[0].sql.includes('ORDER BY blocked_at'), true);

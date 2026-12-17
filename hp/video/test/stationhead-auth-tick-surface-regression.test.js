@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { section } from './helpers/section.js';
 
 const source = readFileSync(
   new URL('../../native/src/sh.cpp', import.meta.url),
   'utf8',
 );
-
-function section(sourceText, start, end) {
-  const startAt = sourceText.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = sourceText.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return sourceText.slice(startAt, endAt);
-}
 
 test('latched Stationhead login is surfaced before Tick pauses for authentication', () => {
   const tick = section(

@@ -140,11 +140,3 @@ export async function runOfflineMinuteRebuilds(env, dependencies = {}) {
   return summary;
 }
 
-export const OFFLINE_MINUTE_REBUILD_POLICY = Object.freeze({
-  job_kind: 'rebuild',
-  max_jobs: DEFAULT_MAX_JOBS,
-  lease_ms: DEFAULT_LEASE_MS,
-  run_budget_ms: DEFAULT_RUN_BUDGET_MS,
-  max_passes: DEFAULT_MAX_PASSES,
-  total_budget_ms: DEFAULT_TOTAL_BUDGET_MS,
-});

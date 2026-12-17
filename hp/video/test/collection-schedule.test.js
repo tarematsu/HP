@@ -5,9 +5,7 @@ import test from 'node:test';
 import {
   LIVENESS_CRON,
   LIVENESS_INTERVAL_SECONDS,
-  LIVENESS_JOB_NAME,
 } from '../src/liveness-schedule.js';
-import { MANUAL_IMPORT_QUEUE_NAME } from '../src/manual-import-queue.js';
 
 const cloudWrangler = JSON.parse(await readFile(
   new URL('../../cloud/wrangler.jsonc', import.meta.url),
@@ -22,13 +20,12 @@ const entryCore = await readFile(new URL('../src/entry-core.js', import.meta.url
 test('shared dispatcher owns hourly HomePanel wakeup while cloud Worker owns event queues', () => {
   assert.deepEqual(cloudWrangler.triggers, { crons: [] });
   assert.deepEqual(dispatcherWrangler.triggers?.crons, ['* * * * *']);
-  assert.equal(LIVENESS_JOB_NAME, 'video_liveness');
   assert.equal(LIVENESS_INTERVAL_SECONDS, 60 * 60);
   assert.equal(LIVENESS_CRON, '0 * * * *');
   assert.deepEqual(cloudWrangler.queues?.producers, [
     {
       binding: 'MANUAL_IMPORT_QUEUE',
-      queue: MANUAL_IMPORT_QUEUE_NAME
+      queue: 'videoscraper-manual-imports'
     },
     {
       binding: 'SPOTIFY_PLAYCOUNT_QUEUE',
@@ -39,7 +36,7 @@ test('shared dispatcher owns hourly HomePanel wakeup while cloud Worker owns eve
       queue: 'stationhead-leaderboard-refresh'
     }
   ]);
-  assert.equal(cloudWrangler.queues?.consumers?.[0]?.queue, MANUAL_IMPORT_QUEUE_NAME);
+  assert.equal(cloudWrangler.queues?.consumers?.[0]?.queue, 'videoscraper-manual-imports');
   assert.equal(cloudWrangler.queues?.consumers?.[0]?.max_batch_size, 1);
   assert.equal(cloudWrangler.queues?.consumers?.[0]?.max_concurrency, 1);
 });

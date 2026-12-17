@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { directRevisionTrackHistorySql } from '../src/track-history-direct-revision-sql.js';
+import { loadDirectRevisionTrackHistoryData } from '../src/track-history-direct-revision-sql.js';
+
+async function directRevisionTrackHistorySql() {
+  let sql = null;
+  const db = {
+    prepare(value) {
+      sql = value;
+      return { bind: () => ({ all: async () => ({ results: [] }) }) };
+    },
+  };
+  await loadDirectRevisionTrackHistoryData(db, start, end, 100, false);
+  return sql;
+}
 
 const DAY = 86400000;
 const start = Date.UTC(2026, 9, 8);
@@ -78,9 +90,9 @@ function assertCteStagesPrepare(db, sql) {
   }
 }
 
-test('compact evidence CTEs preserve pause reconstruction and coverage fields',()=>{
+test('compact evidence CTEs preserve pause reconstruction and coverage fields',async ()=>{
   const db=database();
-  const sql=directRevisionTrackHistorySql();
+  const sql=await directRevisionTrackHistorySql();
   assertCteStagesPrepare(db,sql);
   assert.match(sql,/COALESCE\(snapshot\.is_paused,0\)/);
   assert.match(sql,/p\.is_continuation=0/);
@@ -90,9 +102,9 @@ test('compact evidence CTEs preserve pause reconstruction and coverage fields',(
   db.close();
 });
 
-test('both evidence timelines seek fact indexes before sparse context joins',()=>{
+test('both evidence timelines seek fact indexes before sparse context joins',async ()=>{
   const db=database();
-  const sql=directRevisionTrackHistorySql();
+  const sql=await directRevisionTrackHistorySql();
   assert.match(sql,/INDEXED BY idx_sh_minute_facts_time/);
   assert.match(sql,/INDEXED BY idx_sh_minute_facts_observed_id/);
   assert.match(sql,/f\.minute_at>=bounds\.range_end-/);

@@ -1,6 +1,6 @@
 import { visibleHtmlText } from './regional-music-html.js';
 import { REGIONAL_MUSIC_ARTISTS } from './regional-music-service-registry.js';
-import { saveRegionalArtist, saveRegionalCollectorState, saveRegionalTrack } from './regional-music-store.js';
+import { finishRegionalCollection, saveRegionalArtist, saveRegionalTrack } from './regional-music-store.js';
 
 export const KUGOU_ARTIST_PAGES = Object.freeze({
   sakurazaka46: { id: '5317322', url: 'https://pcretry.kugou.com/yueku/v8/singer/home/5317322-0-6-r.html' },
@@ -116,16 +116,9 @@ export async function collectKugouMusic(env, observedAt = Date.now(), fetchImpl 
     }
   }
 
-  const status = failures.length === 0 ? 'ok' : tracks ? 'degraded' : 'error';
-  await saveRegionalCollectorState(env, {
-    service: 'kugou_music',
-    status,
-    last_attempt_at: observedAt,
-    last_success_at: tracks ? observedAt : null,
-    last_error_class: failures.length ? 'collection_error' : null,
-    last_error_message: failures.length ? JSON.stringify(failures).slice(0, 1000) : null,
-    entity_counts: { artists, tracks, failures: failures.length },
-    updated_at: observedAt,
+  const status = await finishRegionalCollection(env, {
+    service: 'kugou_music', observedAt, failures, useful: tracks,
+    counts: { artists, tracks },
   });
   return { service: 'kugou_music', status, artists, tracks, failures };
 }

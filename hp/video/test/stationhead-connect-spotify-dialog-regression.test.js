@@ -2,20 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { section } from './helpers/section.js';
 
 const source = name => readFileSync(
   new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 
 const onboarding = source('sh_runtime_onboarding_script.h');
 const locator = source('sh_start_button_locator_policy.h');
-
-function section(text, start, end) {
-  const startAt = text.indexOf(start);
-  assert.notEqual(startAt, -1, `missing section: ${start}`);
-  const endAt = text.indexOf(end, startAt + start.length);
-  assert.notEqual(endAt, -1, `missing section terminator: ${end}`);
-  return text.slice(startAt, endAt);
-}
 
 test('CONNECT SPOTIFY is detected across button, heading and non-semantic markup', () => {
   assert.match(onboarding, /recoverableOnboardingPattern/);

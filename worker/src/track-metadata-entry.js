@@ -94,14 +94,6 @@ export async function processTrackMetadataTask(env, body, dependencies = EMPTY_D
   if (kind === 'committed-enrichment') {
     const job = body.job;
     if (!job?.jobId || !job?.payload) throw new Error('committed metadata job is invalid');
-    if (dependencies.runCommittedMetadataEnrichment) {
-      await dependencies.runCommittedMetadataEnrichment(
-        env,
-        [job],
-        dependencies.enrichment || EMPTY_DEPENDENCIES,
-      );
-      return { task: kind, job_id: job.jobId };
-    }
     const runner = dependencies.runCommittedSpotifyMetadataEnrichment
       || runCommittedSpotifyMetadataEnrichment;
     const saved = await runner(env, [job], dependencies.enrichment || EMPTY_DEPENDENCIES);
@@ -134,10 +126,6 @@ export async function processTrackMetadataTask(env, body, dependencies = EMPTY_D
     const resolveIdentity = dependencies.resolveReadModelTitleArtistIdentity
       || resolveReadModelTitleArtistIdentity;
     const identifiedReadModel = await resolveIdentity(env, body.read_model);
-    if (dependencies.saveMinuteFactReadModels) {
-      await dependencies.saveMinuteFactReadModels(env, identifiedReadModel, body.job_id);
-      return { task: kind, job_id: body.job_id };
-    }
     if (dependencies.prepareReadModelForWrite) {
       const readModel = await dependencies.prepareReadModelForWrite(env, identifiedReadModel);
       await enqueueReadModelStage(env, body, readModel, 'read-model-write', dependencies);

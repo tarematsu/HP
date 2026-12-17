@@ -146,10 +146,3 @@ export async function recordCollectorOperationalTelemetry(state, env, sample) {
   return true;
 }
 
-export const COLLECTOR_OPERATIONAL_TELEMETRY = Object.freeze({
-  state_key: STATE_KEY,
-  default_interval_ms: DEFAULT_INTERVAL_MS,
-  max_pending_windows: MAX_PENDING_WINDOWS,
-  max_deliveries_per_sample: MAX_DELIVERIES_PER_SAMPLE,
-  numeric_metrics: NUMERIC_METRICS,
-});

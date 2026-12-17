@@ -3,7 +3,7 @@ import { cleanText, looksLikeId } from './track-history-text.mjs';
 const POSITIVE_CACHE_SECONDS = 30 * 24 * 60 * 60;
 const NEGATIVE_CACHE_SECONDS = 60 * 60;
 
-export function parseSpotifyTitle(value) {
+function parseSpotifyTitle(value) {
   const cleaned = cleanText(value)?.replace(/\s*\|\s*Spotify\s*$/i, '') || null;
   if (!cleaned) return { title: null, artist: null };
   const match = cleaned.match(/^(.*?)\s*-\s*song and lyrics by\s*(.+)$/i);
@@ -75,7 +75,7 @@ async function fetchUncached(spotifyId, timeoutMs) {
   }
 }
 
-export function fetchSpotifyMetadata(spotifyId, { timeoutMs = 5000 } = {}) {
+function fetchSpotifyMetadata(spotifyId, { timeoutMs = 5000 } = {}) {
   const id = cleanText(spotifyId);
   if (!id) return Promise.resolve(null);
   // Cache API entries are safe across requests. A module-level in-flight Promise

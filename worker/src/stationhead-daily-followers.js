@@ -2,18 +2,13 @@ import {
   pagesR2ResponseKey,
   saveMaterializedR2Response,
 } from './pages-response-r2.js';
-import { STATIONHEAD_FOLLOWER_SOURCE, stationheadFollowerMembership } from './stationhead-follower-membership.js';
+import { stationheadFollowerMembership } from './stationhead-follower-membership.js';
 
 const PROFILE_BASE = 'https://production1.stationhead.com/account/handle/';
-const AUTH_STATE_ID = 'stationhead';
 const JST_OFFSET_MS = 9 * 60 * 60_000;
 const DEFAULT_TIMEOUT_MS = 8_000;
 const FOLLOWERS_READ_MODEL_KEY = 'followers';
 const FOLLOWERS_READ_MODEL_CADENCE_SECONDS = 24 * 60 * 60;
-const FOLLOWER_SOURCE_FIXED = STATIONHEAD_FOLLOWER_SOURCE.fixed;
-const FOLLOWER_SOURCE_BUDDIES = STATIONHEAD_FOLLOWER_SOURCE.buddies;
-const FOLLOWER_SOURCE_OHISAMA = STATIONHEAD_FOLLOWER_SOURCE.ohisama;
-const FOLLOWER_SOURCE_NOGIZAKA = STATIONHEAD_FOLLOWER_SOURCE.nogizaka;
 const JSON_HEADERS = Object.freeze({
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'public, max-age=30, s-maxage=300, stale-while-revalidate=600',
@@ -220,119 +215,10 @@ function bearer(value) {
   return /^Bearer\s+/i.test(token) ? token : `Bearer ${token}`;
 }
 
-function resultRows(value) {
-  return Array.isArray(value?.results) ? value.results : [];
-}
-
-function addSource(map, handleValue, sourceMask) {
-  const handle = normalizedHandle(handleValue);
-  if (!handle) return;
-  map.set(handle, Number(map.get(handle) || 0) | sourceMask);
-}
-
-async function runStatements(db, statements) {
-  if (!statements.length) return 0;
-  if (typeof db.batch === 'function') {
-    const results = await db.batch(statements);
-    return results.reduce((sum, result) => sum + Number(result?.meta?.changes || 0), 0);
-  }
-  let changes = 0;
-  for (const statement of statements) {
-    const result = await statement.run();
-    changes += Number(result?.meta?.changes || 0);
-  }
-  return changes;
-}
-
-export async function discoverStationheadFollowerTargets(env, discoveredAt = Date.now()) {
-  if (typeof env?.OTHER_DB?.prepare !== 'function') throw new Error('OTHER_DB binding is unavailable');
-
-  const existingPromise = env.OTHER_DB.prepare(`SELECT handle,source_mask
-    FROM sh_stationhead_follower_targets ORDER BY handle`).all();
-  const discoverBuddiesHosts = async () => {
-    if (typeof env?.MINUTE_DB?.prepare !== 'function') {
-      return { result: { results: [] }, error: 'MINUTE_DB binding is unavailable', reads: 0 };
-    }
-    try {
-      const result = await env.MINUTE_DB.prepare(`SELECT DISTINCT LOWER(TRIM(h.current_handle)) AS handle
-        FROM sh_broadcast_sessions AS s
-        JOIN sh_hosts AS h ON h.id=s.host_id
-        WHERE s.host_id IS NOT NULL
-          AND h.current_handle IS NOT NULL
-          AND TRIM(h.current_handle)<>''`).all();
-      return { result, error: '', reads: 1 };
-    } catch (error) {
-      const message = String(error?.message || error).slice(0, 500);
-      console.warn(JSON.stringify({
-        event: 'stationhead_follower_target_discovery_degraded',
-        error: message,
-      }));
-      return { result: { results: [] }, error: message, reads: 1 };
-    }
-  };
-
-  const [existingResult, buddiesState] = await Promise.all([
-    existingPromise,
-    discoverBuddiesHosts(),
-  ]);
-  const buddiesResult = buddiesState.result;
-
-  const existing = new Map();
-  for (const row of resultRows(existingResult)) {
-    const handle = normalizedHandle(row?.handle);
-    if (handle) existing.set(handle, Number(row?.source_mask || 0));
-  }
-
-  const desired = new Map(existing);
-  for (const handle of STATIONHEAD_DAILY_FOLLOWER_HANDLES) addSource(desired, handle, FOLLOWER_SOURCE_FIXED);
-  for (const row of resultRows(buddiesResult)) addSource(desired, row?.handle, FOLLOWER_SOURCE_BUDDIES);
-
-  const mutations = [];
-  for (const [handle, sourceMask] of desired) {
-    const previousMask = Number(existing.get(handle) || 0);
-    if ((previousMask & sourceMask) === sourceMask) continue;
-    mutations.push(env.OTHER_DB.prepare(`INSERT INTO sh_stationhead_follower_targets(
-        handle,source_mask,first_seen_at
-      ) VALUES(?,?,?)
-      ON CONFLICT(handle) DO UPDATE SET
-        source_mask=(sh_stationhead_follower_targets.source_mask | excluded.source_mask)
-      WHERE (sh_stationhead_follower_targets.source_mask & excluded.source_mask)<>excluded.source_mask`)
-      .bind(handle, sourceMask, discoveredAt));
-  }
-
-  const targetWrites = await runStatements(env.OTHER_DB, mutations);
-  return {
-    handles: orderedHandles([...desired.keys()]),
-    source_masks: Object.fromEntries(desired),
-    target_writes: targetWrites,
-    buddies_discovered: resultRows(buddiesResult).length,
-    buddies_discovery_error: buddiesState.error || null,
-    other_d1_reads: 1,
-    buddies_d1_reads: buddiesState.reads,
-  };
-}
-
-export async function loadBuddiesFollowerSession(env) {
-  if (typeof env?.BUDDIES_DB?.prepare !== 'function') throw new Error('BUDDIES_DB binding is unavailable');
-  const row = await env.BUDDIES_DB.prepare(`SELECT auth_token,device_uid,token_expires_at
-      FROM sh_worker_collector_state WHERE id=? LIMIT 1`)
-    .bind(AUTH_STATE_ID)
-    .first();
-  if (!row?.auth_token || !row?.device_uid) throw new Error('Buddies Stationhead session is unavailable');
-  return row;
-}
-
 export function jstDateKey(timestamp) {
   const value = Number(timestamp);
   if (!Number.isFinite(value)) throw new TypeError('timestamp must be finite');
   return new Date(value + JST_OFFSET_MS).toISOString().slice(0, 10);
-}
-
-export function isJstMidnightMinute(timestamp) {
-  const value = Number(timestamp);
-  if (!Number.isFinite(value)) return false;
-  const jst = new Date(value + JST_OFFSET_MS);
-  return jst.getUTCHours() === 0 && jst.getUTCMinutes() === 0;
 }
 
 export function followerProfileFromPayload(payload, expectedHandle) {
@@ -384,89 +270,3 @@ export async function fetchStationheadFollowerProfile(handle, options = {}) {
   return followerProfileFromPayload(payload, normalized);
 }
 
-export async function collectStationheadDailyFollowers(env, scheduledAt = Date.now(), dependencies = {}) {
-  if (typeof env?.OTHER_DB?.prepare !== 'function') throw new Error('OTHER_DB binding is unavailable');
-  if (typeof env?.PAGES_RESPONSE_R2?.get !== 'function' || typeof env?.PAGES_RESPONSE_R2?.put !== 'function') {
-    throw new Error('PAGES_RESPONSE_R2 binding is unavailable');
-  }
-  const observedAt = Number(scheduledAt);
-  if (!Number.isFinite(observedAt)) throw new Error('scheduled timestamp is invalid');
-  const now = dependencies.now || Date.now;
-  const fetchFn = dependencies.fetchFn || globalThis.fetch;
-  const timeoutMs = dependencies.timeoutMs;
-  const loadSession = dependencies.loadSession || loadBuddiesFollowerSession;
-  const discoverTargets = dependencies.discoverTargets || discoverStationheadFollowerTargets;
-
-  const [session, targetState] = await Promise.all([
-    loadSession(env),
-    discoverTargets(env, observedAt),
-  ]);
-  const handles = orderedHandles(targetState?.handles || STATIONHEAD_DAILY_FOLLOWER_HANDLES);
-  const settled = await Promise.allSettled(handles.map((handle) => (
-    fetchStationheadFollowerProfile(handle, {
-      fetchFn,
-      timeoutMs,
-      session,
-      appVersion: env?.SH_APP_VERSION,
-    })
-  )));
-
-  const profiles = [];
-  const failures = [];
-  settled.forEach((result, index) => {
-    const handle = handles[index];
-    if (result.status === 'fulfilled') profiles.push(result.value);
-    else failures.push({ handle, error: String(result.reason?.message || result.reason).slice(0, 300) });
-  });
-  const criticalFailures = failures.filter(({ handle }) => STATIONHEAD_DAILY_FOLLOWER_HANDLES.includes(handle));
-  if (criticalFailures.length) {
-    throw new Error(`Stationhead fixed follower targets failed: ${criticalFailures.map(({ handle }) => handle).join(',')}`);
-  }
-
-  const followers = Object.fromEntries(profiles.map((profile) => [profile.handle, profile.followers]));
-  const date = jstDateKey(observedAt);
-  const collectedAt = Number(now()) || Date.now();
-  const historyRows = await publishFollowerReadModel(
-    env.PAGES_RESPONSE_R2,
-    date,
-    handles,
-    followers,
-    collectedAt,
-    failures,
-    targetState?.source_masks || {},
-  );
-
-  const dailyResult = await env.OTHER_DB.prepare(`INSERT INTO sh_stationhead_daily_followers_v2 (
-      observed_date_jst,scheduled_at,collected_at,followers_json,failures_json
-    ) VALUES (?,?,?,?,?)
-    ON CONFLICT(observed_date_jst) DO UPDATE SET
-      scheduled_at=excluded.scheduled_at,
-      collected_at=excluded.collected_at,
-      followers_json=excluded.followers_json,
-      failures_json=excluded.failures_json`)
-    .bind(date, observedAt, collectedAt, JSON.stringify(followers), JSON.stringify(failures))
-    .run();
-
-  const dailyWrites = Number(dailyResult?.meta?.changes || 0);
-  const targetWrites = Number(targetState?.target_writes || 0);
-  return {
-    observed_date_jst: date,
-    scheduled_at: observedAt,
-    collected_at: collectedAt,
-    handles,
-    followers,
-    failures,
-    history_rows: historyRows,
-    inserted: dailyWrites > 0,
-    buddies_auth_d1_reads: 1,
-    buddies_discovery_d1_reads: Number(targetState?.buddies_d1_reads || 0),
-    other_d1_reads: Number(targetState?.other_d1_reads || 0),
-    target_rows_written: targetWrites,
-    d1_rows_written: targetWrites + dailyWrites,
-    r2_reads: 1,
-    r2_writes: 1,
-    http_requests: handles.length,
-    http_successes: profiles.length,
-    http_failures: failures.length,
-  };
-}

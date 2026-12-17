@@ -42,19 +42,6 @@ ON CONFLICT(id) DO UPDATE SET
   death_videos=excluded.death_videos,
   updated_at=excluded.updated_at`;
 
-const STATUS_COUNTS_CLEAR_DIRTY = `UPDATE status_counts
-  SET dirty = 0, updated_at = ?
-  WHERE id = 1
-  RETURNING total_videos AS totalVideos,
-            active_videos AS activeVideos,
-            active_mp4_videos AS activeMp4Videos,
-            feed_videos AS feedVideos,
-            feed_mp4_videos AS feedMp4Videos,
-            blocked_videos AS blockedVideos,
-            death_videos AS deathVideos,
-            dirty AS countsDirty,
-            updated_at AS countsUpdatedAt`;
-
 const STATUS_COUNTS_READ = `SELECT
   total_videos AS totalVideos,
   active_videos AS activeVideos,
@@ -101,25 +88,4 @@ export async function refreshStatusExclusionCounts(db, capturedAt = new Date().t
   await prepareStatusExclusionCountsRefresh(db, capturedAt).run();
 }
 
-export async function refreshStatusCounts(db, capturedAt = new Date().toISOString()) {
-  const current = await prepareStatusCountsRead(db).first();
-  if (current?.countsUpdatedAt && Number(current.countsDirty || 0) === 0) return current;
-
-  const results = await db.batch([
-    prepareStatusVideoCountsRefresh(db, capturedAt),
-    prepareStatusExclusionCountsRefresh(db, capturedAt),
-    db.prepare(STATUS_COUNTS_CLEAR_DIRTY).bind(capturedAt)
-  ]);
-  return results?.[2]?.results?.[0] || readStatusCounts(db);
-}
-
-export async function readStatusCounts(db) {
-  return (await prepareStatusCountsRead(db).first()) || emptyStatusCounts();
-}
-
-export {
-  STATUS_COUNTS_CLEAR_DIRTY,
-  STATUS_COUNTS_READ,
-  STATUS_EXCLUSION_COUNTS_REFRESH,
-  STATUS_VIDEO_COUNTS_REFRESH
-};
+export { STATUS_COUNTS_READ };

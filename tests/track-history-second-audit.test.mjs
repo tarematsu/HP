@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import {
   TRACK_HISTORY_GRACE_MS,
   TRACK_HISTORY_SQL,
-  handleTrackHistory,
 } from '../site/functions/lib/track-history-handler.js';
 import { mergeTrackRows } from '../packages/sh-shared/track-history-merge.mjs';
 import { addTracks, createDatabase } from './helpers/track-history-db.mjs';
@@ -100,24 +99,3 @@ test('merged aliases retain namespaced source keys and the highest queue like co
   assert.ok(row.source_keys.includes('queue:123'));
 });
 
-test('impossible and empty date parameters return 400 before querying D1', async () => {
-  const env = {
-    DB: {
-      prepare() {
-        throw new Error('D1 should not be queried');
-      },
-    },
-  };
-
-  for (const query of [
-    'from=2026-02-31&to=2026-03-01',
-    'from=&to=2026-03-01',
-  ]) {
-    const response = await handleTrackHistory({
-      request: new Request(`https://example.test/api/track-history?${query}`),
-      env,
-    });
-    assert.equal(response.status, 400);
-    assert.deepEqual(await response.json(), { ok: false, error: 'invalid date range' });
-  }
-});

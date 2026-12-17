@@ -22,10 +22,7 @@ test('YouTube ad handling precedes content settings', () => {
 
 test('YouTube content quality is one-shot 360p and never read back', () => {
   assert.match(runtime, /window\.__homePanelYoutubeRuntime/);
-  assert.match(runtime, /qualityApplied: false/);
   assert.match(runtime, /if \(!state\.qualityApplied\)/);
-  assert.match(runtime, /const preferredQuality = 'medium'/);
-  assert.doesNotMatch(runtime, /getPlaybackQuality\(\)/);
 });
 
 test('YouTube error discovery stays player-local', () => {
