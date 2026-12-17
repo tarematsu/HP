@@ -278,23 +278,3 @@ export function diagnosisFromState(state = {}) {
 
   return null;
 }
-
-export function failureEmailLines(diagnosis) {
-  if (!diagnosis) {
-    return [
-      '推定原因: 記録なし',
-      '説明: 収集成功時刻は古いものの、直近の失敗理由を取得できませんでした。',
-      '確認候補: Workerログ、D1状態、Stationhead APIの応答を確認してください。',
-    ];
-  }
-
-  return [
-    `推定原因: ${diagnosis.summary}`,
-    `原因コード: ${diagnosis.code}`,
-    `失敗段階: ${diagnosis.stageLabel || stageLabel(diagnosis.stage)}`,
-    `原因記録時刻: ${diagnosis.at ? new Date(diagnosis.at).toISOString() : '不明'}`,
-    ...(diagnosis.count ? [`連続失敗: ${diagnosis.count}回`] : []),
-    `詳細: ${diagnosis.detail || '記録なし'}`,
-    `確認候補: ${diagnosis.hint || 'Workerログを確認してください。'}`,
-  ];
-}

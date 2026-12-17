@@ -9,16 +9,6 @@ export const MINUTE_FACT_POINTER_MESSAGE_TYPE = 'minute-fact-pointer';
 export const MINUTE_FACT_POINTER_MESSAGE_VERSION = 1;
 export const MINUTE_FACT_QUEUE_MAX_MESSAGE_BYTES = 120 * 1024;
 export const MINUTE_FACT_POINTER_MAX_MESSAGE_BYTES = 8 * 1024;
-export const MINUTE_FACT_OUTBOX_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_minute_fact_outbox (
-  job_id TEXT PRIMARY KEY,
-  payload_json TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',
-  attempts INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  sent_at INTEGER,
-  last_attempt_at INTEGER,
-  last_error TEXT
-)`;
 
 const serializedMessages = new WeakMap();
 const pointerSourceMessages = new WeakMap();
@@ -472,14 +462,6 @@ export async function sendMinuteFactJob(env, input = {}, options = {}) {
     job_kind: message.options.jobKind,
     job_priority: message.options.jobPriority,
   };
-}
-
-export async function ensureMinuteFactOutboxSchema(env) {
-  if (!env?.DB) throw new Error('minute fact outbox DB binding is missing');
-  // The table is owned by database/buddies-migrations/002_minute_fact_outbox.sql.
-  // Runtime DDL made the collector pay for CREATE TABLE on every fresh D1
-  // proxy, so migration state is now the single source of truth.
-  return false;
 }
 
 async function saveMinuteFactOutboxJob(env, message, now = Date.now(), serialized = null) {

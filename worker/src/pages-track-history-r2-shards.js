@@ -1,27 +1,15 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
-import {
-  trackHistoryDayObjectKey,
-  loadTrackHistoryDayReadModel,
-  TRACK_HISTORY_DAY_MODEL_VERSION as DAY_MODEL_VERSION,
-} from './pages-track-history-day-reader.js';
+import { trackHistoryDayObjectKey, loadTrackHistoryDayReadModel, TRACK_HISTORY_DAY_MODEL_VERSION as DAY_MODEL_VERSION } from './pages-track-history-day-reader.js';
 
 export { trackHistoryDayObjectKey, loadTrackHistoryDayReadModel };
-import {
-  TRACK_HISTORY_SQL,
-} from '../../packages/sh-shared/track-history-restored-handler.mjs';
+import { TRACK_HISTORY_SQL } from '../../packages/sh-shared/track-history-restored-handler.mjs';
 import { loadDirectRevisionTrackHistoryData } from './track-history-direct-revision-sql.js';
 import { mergeTrackRows } from '../../packages/sh-shared/track-history-merge.mjs';
 import { applyTrackPeriodCompleteness } from '../../packages/sh-shared/period-completeness.mjs';
 import { attachCompactTrackLikes } from '../../packages/sh-shared/track-likes.mjs';
-import {
-  trackHistoryResponsePrefix,
-  trackHistoryResponseSuffix,
-} from './pages-track-history-response.js';
+import { trackHistoryResponsePrefix, trackHistoryResponseSuffix } from './pages-track-history-response.js';
 import { saveMaterializedR2Response } from './pages-response-r2.js';
-import {
-  loadTrackHistoryDayIndex,
-  updateTrackHistoryDayIndex,
-} from './pages-track-history-day-index.js';
+import { loadTrackHistoryDayIndex, updateTrackHistoryDayIndex } from './pages-track-history-day-index.js';
 
 const DAY_MS = 86_400_000;
 const SHARD_MS = 3 * 60 * 60_000;
@@ -215,14 +203,6 @@ export async function saveTrackHistoryDayReadModel(r2, range, rows, metadata = {
   });
   await updateTrackHistoryDayIndex(r2, day, sortedRows.length > 0, updatedAt, sourceRowCount, source);
   return { key, day, rows: sortedRows.length, plays: sourceRowCount };
-}
-
-// Compatibility export only. D1 is no longer a fallback source for missing R2
-// days; deployment seeds R2 before migration 067 drops the old projection.
-export async function bootstrapTrackHistoryDayReadModel(_db, r2, day, source = 'buddies') {
-  const existing = await loadTrackHistoryDayReadModel(r2, day, source);
-  if (existing) return existing;
-  throw new Error(`track-history R2 day is missing: ${day}`);
 }
 
 export async function publishTrackHistoryResponseFromR2Days(

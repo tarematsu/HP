@@ -1,37 +1,15 @@
 import { visibleHtmlText } from './regional-music-html.js';
 import { REGIONAL_MUSIC_ARTISTS } from './regional-music-service-registry.js';
-import {
-  saveRegionalArtist,
-  saveRegionalCollectorState,
-  saveRegionalTrack,
-} from './regional-music-store.js';
+import { saveRegionalArtist, saveRegionalCollectorState, saveRegionalTrack } from './regional-music-store.js';
 
 export const KUGOU_ARTIST_PAGES = Object.freeze({
   sakurazaka46: { id: '5317322', url: 'https://pcretry.kugou.com/yueku/v8/singer/home/5317322-0-6-r.html' },
   hinatazaka46: { id: '798934', url: 'https://pcretry.kugou.com/yueku/v8/singer/home/798934-0-6-r.html' },
   nogizaka46: { id: '84243', url: 'https://pcretry.kugou.com/yueku/v8/singer/home/84243-0-6-n.html' },
 });
-const KUGOU_SEARCH_LIMIT = 30;
 
 function normalize(value) {
   return String(value || '').normalize('NFKC').toLocaleLowerCase('en-US').replace(/\s+/g, '');
-}
-
-export function kugouSearchUrl(query) {
-  const params = new URLSearchParams({
-    format: 'json',
-    plat: '0',
-    version: '9108',
-    page: '1',
-    pagesize: String(KUGOU_SEARCH_LIMIT),
-    showtype: '1',
-    keyword: query,
-  });
-  return `https://msearchcdn.kugou.com/api/v3/search/song?${params}`;
-}
-
-export function kugouSingerUrl(authorId) {
-  return `https://www.kugou.com/singer/info/${encodeURIComponent(authorId)}/`;
 }
 
 function entryArtists(entry) {
@@ -88,18 +66,6 @@ export function parseKugouSearchTracks(payload, aliases) {
     });
   }
   return output;
-}
-
-async function fetchJson(fetchImpl, url) {
-  const response = await fetchImpl(url, {
-    headers: {
-      accept: 'application/json,text/plain,*/*',
-      referer: 'https://www.kugou.com/',
-      'user-agent': 'Mozilla/5.0 compatible; skrzk-pages-collector/1.0',
-    },
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
 }
 
 export async function collectKugouMusic(env, observedAt = Date.now(), fetchImpl = fetch) {

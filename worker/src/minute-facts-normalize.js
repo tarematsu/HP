@@ -195,12 +195,6 @@ export function minuteFactCollectorCode(value) {
   return MINUTE_FACT_COLLECTOR_CODES[text(value)] ?? 0;
 }
 
-export function minuteFactCollectorName(code) {
-  const numericCode = integer(code);
-  return Object.entries(MINUTE_FACT_COLLECTOR_CODES)
-    .find(([, value]) => value === numericCode)?.[0] || null;
-}
-
 export async function ensureMinuteFactCollectorCode(db, value) {
   const collectorId = text(value) || 'cloudflare-worker';
   const knownCode = minuteFactCollectorCode(collectorId);

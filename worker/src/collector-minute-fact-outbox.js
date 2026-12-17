@@ -188,10 +188,3 @@ export async function flushResilientMinuteFactOutbox(
   return summary;
 }
 
-export const COLLECTOR_MINUTE_FACT_OUTBOX_POLICY = Object.freeze({
-  default_flush_limit: DEFAULT_FLUSH_LIMIT,
-  max_flush_limit: MAX_FLUSH_LIMIT,
-  default_max_attempts: DEFAULT_MAX_ATTEMPTS,
-  base_retry_delay_ms: BASE_RETRY_DELAY_MS,
-  max_retry_delay_ms: MAX_RETRY_DELAY_MS,
-});

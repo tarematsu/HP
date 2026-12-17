@@ -45,4 +45,3 @@ export async function runRuntimeQueue(batch, env, ctx, options = EMPTY_OPTIONS) 
   };
 }
 
-export const runConsolidatedMonitorQueue = runRuntimeQueue;

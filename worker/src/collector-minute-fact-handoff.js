@@ -1,10 +1,7 @@
 import { sanitizeFailureDetail } from './collector-failure.js';
 import { processInlineMinuteFactJob } from './collector-minute-fact-inline.js';
 import { flushResilientMinuteFactOutbox } from './collector-minute-fact-outbox.js';
-import {
-  sendMinuteFactJob,
-  stageMinuteFactOutboxJob,
-} from './minute-facts-queue.js';
+import { sendMinuteFactJob, stageMinuteFactOutboxJob } from './minute-facts-queue.js';
 
 const EMPTY_DELIVERY = Object.freeze({
   sent: 0,
@@ -224,8 +221,3 @@ export function resetMinuteFactHandoffCacheForTests(env = null) {
   const key = stateKey(env);
   if (key) outboxDeliveryStates.delete(key);
 }
-
-export const MINUTE_FACT_OUTBOX_FAST_PATH = Object.freeze({
-  default_reconcile_ms: DEFAULT_OUTBOX_RECONCILE_MS,
-  minimum_retry_ms: MIN_OUTBOX_RETRY_MS,
-});

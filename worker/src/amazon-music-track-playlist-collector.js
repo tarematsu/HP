@@ -412,8 +412,3 @@ export async function collectAmazonMusicTrackPlaylists(
   };
 }
 
-export function resetAmazonTrackPlaylistClientCache() {
-  cachedConfig = null;
-  configExpiresAt = 0;
-  primePromise = null;
-}

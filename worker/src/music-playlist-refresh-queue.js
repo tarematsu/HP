@@ -1,9 +1,6 @@
 import { canonicalizeAppleMusicPlaylistPresentation } from './apple-music-playlist-canonical-presentation.js';
 import { collectAppleMusicPlaylists } from './apple-music-playlist-collector.js';
-import {
-  AMAZON_MUSIC_TRACK_PLAYLIST_MODEL_KEY,
-  collectAmazonMusicTrackPlaylists,
-} from './amazon-music-track-playlist-collector.js';
+import { collectAmazonMusicTrackPlaylists } from './amazon-music-track-playlist-collector.js';
 import { amazonMusicTrackPlaylistFetch } from './amazon-music-track-playlist-fetch.js';
 import { publishAmazonMusicTrackPlaylistModel } from './amazon-music-track-playlist-publisher.js';
 import { MUSIC_PLAYLIST_REFRESH_CRON } from './scheduled-crons.js';
@@ -120,6 +117,3 @@ export async function runMusicPlaylistQueue(batch, env) {
   }
 }
 
-export async function amazonTrackPlaylistModel(env) {
-  return readJson(env?.PAGES_RESPONSE_R2, AMAZON_MUSIC_TRACK_PLAYLIST_MODEL_KEY);
-}

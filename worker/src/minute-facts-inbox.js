@@ -253,16 +253,6 @@ export async function completeMinuteFactJob(env, jobId, now = Date.now()) {
     .run();
 }
 
-export async function clearCompletedMinuteFactPayloads(env, options = {}) {
-  await ensureMinuteFactInboxSchema(env);
-  const now = integer(options.now) ?? Date.now();
-  const limit = positiveInteger(options.limit, 1000, 10_000);
-  const result = await env.MINUTE_DB.prepare(CLEAR_COMPLETED_MINUTE_FACT_PAYLOADS_SQL)
-    .bind(now, limit)
-    .all();
-  return { cleared: result.results?.length || 0 };
-}
-
 export async function failMinuteFactJob(env, job, error, options = {}) {
   const now = integer(options.now) ?? Date.now();
   const maxAttempts = positiveInteger(options.maxAttempts, 8, 100);
@@ -340,4 +330,3 @@ export async function minuteFactInboxStats(env) {
   };
 }
 
-export function resetMinuteFactInboxForTests() {}
