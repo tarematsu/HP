@@ -17,6 +17,7 @@ import { recordQueueMaterialization } from './queue-materialization.js';
 import { jwtExpiryMs } from './shared.js';
 import { stationheadPlaybackEnabled } from './stationhead-playback-config.js';
 import { stationheadPlaybackCapture } from './stationhead-source-runtime.js';
+import { enabled } from './shared-utils.js';
 
 const RAW_D1_STATEMENT = Symbol('prepared-collector-raw-d1-statement');
 const PREPARED_COLLECTOR_FINALIZE = Symbol('prepared-collector-finalize');
@@ -37,10 +38,6 @@ export function preparedCollectorFinalizeState(result) {
 
 export function preparedCollectorFactStage(result) {
   return result?.[PREPARED_COLLECTOR_FACT] || null;
-}
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
 }
 
 function signalFrom(value) {

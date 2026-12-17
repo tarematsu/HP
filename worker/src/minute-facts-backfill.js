@@ -1,4 +1,5 @@
 import { minuteBucket } from './minute-facts-store.js';
+import { integer, positiveInteger } from './shared-utils.js';
 
 export const REBUILD_STATE_KEY = 'snapshot-minute-facts-v1';
 
@@ -18,17 +19,6 @@ export const MINUTE_FACT_REBUILD_STATE_SQL = `CREATE TABLE IF NOT EXISTS sh_minu
   last_error TEXT,
   updated_at INTEGER NOT NULL
 )`;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function compactSnapshotRow(row = {}) {
   return {

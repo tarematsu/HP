@@ -1,7 +1,4 @@
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
-}
-
+import { enabled } from './shared-utils.js';
 function positiveInteger(value, fallback, maximum = 20) {
   const parsed = Math.trunc(Number(value));
   return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, maximum) : fallback;

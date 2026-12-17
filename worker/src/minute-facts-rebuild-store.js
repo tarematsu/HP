@@ -20,6 +20,7 @@ import {
   TRACK_DETECTION_METHOD_CODES,
   upsertMinuteFact,
 } from './minute-facts-store.js';
+import { text } from './shared-utils.js';
 
 function num(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -30,12 +31,6 @@ function num(value) {
 function integer(value) {
   const parsed = num(value);
   return parsed == null ? null : Math.trunc(parsed);
-}
-
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
 }
 
 function bool(value) {

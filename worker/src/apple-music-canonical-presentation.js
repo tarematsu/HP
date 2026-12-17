@@ -4,6 +4,7 @@ import {
   APPLE_MUSIC_PAGES_MODEL_KEY,
 } from './apple-music-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
+import { getJson } from './shared-utils.js';
 
 const READ_MODEL_KEY = 'apple-music/read-model/latest.json';
 const ARTIST_PREFIX = `apple-music/artist/${APPLE_MUSIC_ARTIST_ID}/`;
@@ -18,19 +19,6 @@ const PUBLIC_HEADERS = Object.freeze({
 function text(value) {
   const normalized = String(value ?? '').trim();
   return normalized || null;
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const object = await r2.get(key);
-  if (!object) return null;
-  try {
-    if (typeof object.json === 'function') return await object.json();
-    if (typeof object.text === 'function') return JSON.parse(await object.text());
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 async function putJson(r2, key, value, metadata = {}) {

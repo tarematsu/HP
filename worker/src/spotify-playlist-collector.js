@@ -1,6 +1,7 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
 import { SPOTIFY_MONTHLY_LISTENER_ARTISTS } from './spotify-monthly-listeners.js';
+import { getJson } from './shared-utils.js';
 
 export const SPOTIFY_PLAYLIST_PAGES_MODEL_KEY = 'spotify-playlists';
 export const SPOTIFY_PLAYLIST_STATE_KEY = 'spotify/playlists/state.json';
@@ -275,19 +276,6 @@ export function parseSpotifyPlaylistPositions(html, sourceUrl) {
   }
   return { id: playlistIdFromUrl(url), url, name: text(entity.title ?? entity.name) || playlistIdFromUrl(url),
     total: entity.trackList.length, tracks };
-}
-
-async function getJson(r2, key) {
-  if (typeof r2?.get !== 'function') return null;
-  const object = await r2.get(key);
-  if (!object) return null;
-  try {
-    if (typeof object.json === 'function') return await object.json();
-    if (typeof object.text === 'function') return JSON.parse(await object.text());
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 async function putJson(r2, key, value, metadata = {}) {

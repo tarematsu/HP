@@ -11,19 +11,7 @@ import {
   minuteFactQueueSourceMessage,
   parseMinuteFactQueueMessage,
 } from './minute-facts-queue.js';
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function objectValue(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
-}
+import { enabled, integer, objectValue } from './shared-utils.js';
 
 function preparedCollection(message) {
   if (message?.message_type !== 'stationhead-raw-channel'

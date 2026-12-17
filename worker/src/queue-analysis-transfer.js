@@ -1,12 +1,9 @@
 import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
+import { objectValue } from './shared-utils.js';
 
 const QUEUE_STRUCTURAL_PAYLOAD = Symbol.for('stationhead.queue.structural-payload');
 const QUEUE_LIKE_ANALYSIS = Symbol.for('stationhead.queue.like-analysis');
 const QUEUE_TRANSFER_ANALYSIS = Symbol.for('stationhead.queue.transfer-analysis');
-
-function objectValue(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
 
 function transferMetadata(transfer = {}) {
   return {

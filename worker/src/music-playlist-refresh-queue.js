@@ -5,6 +5,7 @@ import { amazonMusicTrackPlaylistFetch } from './amazon-music-track-playlist-fet
 import { publishAmazonMusicTrackPlaylistModel } from './amazon-music-track-playlist-publisher.js';
 import { MUSIC_PLAYLIST_REFRESH_CRON } from './scheduled-crons.js';
 import { collectSpotifyPlaylists } from './spotify-playlist-collector.js';
+import { putJson } from './shared-utils.js';
 
 export { MUSIC_PLAYLIST_REFRESH_CRON };
 
@@ -24,10 +25,6 @@ async function readJson(r2, key) {
   } catch {
     return null;
   }
-}
-
-async function putJson(r2, key, value) {
-  await r2.put(key, JSON.stringify(value), { httpMetadata: { contentType: 'application/json; charset=utf-8' } });
 }
 
 async function clearAppleDailyGate(r2) {

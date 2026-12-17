@@ -8,16 +8,13 @@ import { integer } from './minute-facts-track-descriptor.js';
 import { processMinuteIdentitySession } from './minute-enrichment-identity-stages.js';
 import { updatePlaybackState } from './minute-facts-legacy-revision.js';
 import { requestQueueExpansion } from './queue-materialization.js';
+import { enabled } from './shared-utils.js';
 
 export const PLAYBACK_PATCH_STAGE = 'playback-patch';
 
 const EMPTY_DEPENDENCIES = Object.freeze({});
 const EMPTY_TRACKS = Object.freeze([]);
 const JSON_QUEUE_OPTIONS = Object.freeze({ contentType: 'json' });
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
-}
 
 function inlinePipelineEnabled(env) {
   return enabled(env?.MINUTE_ENRICHMENT_INLINE_PIPELINE_ENABLED);

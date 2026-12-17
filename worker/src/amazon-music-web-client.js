@@ -1,3 +1,4 @@
+import { text } from './shared-utils.js';
 const AMAZON_HOST = 'music.amazon.co.jp';
 const AMAZON_ORIGIN = `https://${AMAZON_HOST}`;
 const CONFIG_URL = `${AMAZON_ORIGIN}/config.json?skipToken=false&clientApplication=skyfire`;
@@ -16,12 +17,6 @@ const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 let cachedConfig = null;
 let configExpiresAt = 0;
 let primePromise = null;
-
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
-}
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;

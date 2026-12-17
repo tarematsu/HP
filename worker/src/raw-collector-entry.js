@@ -10,6 +10,7 @@ import {
   fetchStationheadChannelResponse,
   prepareStationheadChannelPayload,
 } from './stationhead-collector-core.js';
+import { enabled } from './shared-utils.js';
 
 const STATE_ID = 'stationhead';
 const RAW_COLLECTION_QUEUE_OPTIONS = Object.freeze({ contentType: 'json' });
@@ -26,10 +27,6 @@ const COMPATIBILITY_FALLBACK_STAGES = new Set([
 function positive(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
 }
 
 function authConfig(env) {

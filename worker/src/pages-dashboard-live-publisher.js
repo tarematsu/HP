@@ -14,6 +14,7 @@ import {
   STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS,
   STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS,
 } from './stationhead-read-model-state.js';
+import { objectValue } from './shared-utils.js';
 
 const DAY_MS = 24 * 60 * 60_000;
 const HOUR_MS = 60 * 60_000;
@@ -63,10 +64,6 @@ function cycleState(now) {
     member: jstCycleStart(now, 16),
     listens: jstCycleStart(now, 9),
   };
-}
-
-function objectValue(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
 async function loadExistingState(bucket) {

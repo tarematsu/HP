@@ -9,13 +9,9 @@ import {
   sanitizeQueueTrackMetadata,
   trackNeedsHydration,
 } from './track-metadata-quality.js';
+import { integer, objectValue } from './shared-utils.js';
 
 const READ_MODEL_CHECKPOINT_MS = 20 * 60_000;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function positiveInteger(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -48,10 +44,6 @@ function queueValueFromJson(value) {
   } catch {
     return null;
   }
-}
-
-function objectValue(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
 function sameStableQueueTrack(current, previous) {

@@ -1,5 +1,6 @@
 import { sanitizeFailureDetail } from './collector-failure.js';
 import { minuteBucket } from './minute-facts-store.js';
+import { integer, positiveInteger } from './shared-utils.js';
 
 export const MINUTE_FACT_INBOX_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_minute_fact_jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,17 +129,6 @@ export const CLAIM_MINUTE_FACT_JOBS_SQL = `UPDATE sh_minute_fact_jobs SET
     LIMIT ?
   )
   RETURNING *`;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function text(value, fallback = null) {
   const parsed = String(value ?? '').trim();

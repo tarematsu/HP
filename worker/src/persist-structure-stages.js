@@ -7,6 +7,7 @@ import {
   queueStructuralPayload,
 } from '../../packages/sh-shared/d1-lean-ingest.mjs';
 import { claimWrite, payloadHash, sourceIdentity } from '../../packages/sh-shared/ingest-claim.mjs';
+import { chunks } from './shared-utils.js';
 
 const QUERY_CHUNK = 80;
 const VARIABLE_LIMIT = 90;
@@ -14,14 +15,6 @@ const STATEMENT_LIMIT = 40;
 const ITEM_BIND_COUNT = 14;
 const ITEM_WRITE_CHUNK = Math.max(1, Math.floor(VARIABLE_LIMIT / ITEM_BIND_COUNT));
 const EMPTY_TRACKS = Object.freeze([]);
-
-function chunks(values, size) {
-  const result = [];
-  for (let index = 0; index < values.length; index += size) {
-    result.push(values.slice(index, index + size));
-  }
-  return result;
-}
 
 function uniquePositions(tracks) {
   const seen = new Set();

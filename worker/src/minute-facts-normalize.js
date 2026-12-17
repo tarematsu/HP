@@ -1,3 +1,4 @@
+import { text } from './shared-utils.js';
 function num(value) {
   if (value === null || value === undefined || value === '') return null;
   const parsed = Number(value);
@@ -12,12 +13,6 @@ export function integer(value) {
 export function reportedStreamCount(value) {
   const parsed = integer(value);
   return parsed != null && parsed >= 0 ? parsed : null;
-}
-
-export function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
 }
 
 export function bool(value) {
@@ -371,3 +366,4 @@ export function minuteFactStatements(db, fact) {
     minuteFactContextDeleteStatement(db, fact),
   ];
 }
+export { text };

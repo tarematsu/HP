@@ -6,22 +6,12 @@ import {
 } from './minute-facts-backfill.js';
 import { enqueueMinuteFactJob } from './minute-facts-inbox.js';
 import { timestampMs } from './minute-facts-store.js';
+import { integer, positiveInteger } from './shared-utils.js';
 
 const DEFAULT_SOURCE_ROWS = 20;
 const DEFAULT_RECENT_GUARD_MS = 15 * 60_000;
 const DEFAULT_MAX_CARRY_MINUTES = 5;
 const MAX_PENDING_CANDIDATES = 200;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function safeJson(value, fallback) {
   try {

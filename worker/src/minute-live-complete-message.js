@@ -1,8 +1,4 @@
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
+import { integer } from './shared-utils.js';
 export function budgetedLiveCompleteMessage(body) {
   const jobId = integer(body?.job?.id);
   return body?.message_type === 'minute-fact-derive-stage'

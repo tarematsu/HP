@@ -1,4 +1,5 @@
 import { attachStationheadTrackIds } from './spotify-stationhead-identity.js';
+import { chunks } from './shared-utils.js';
 
 const QUERY_CHUNK_SIZE = 80;
 const WRITE_CHUNK_SIZE = 50;
@@ -37,14 +38,6 @@ function positiveInteger(value) {
 
 function rowsOf(result) {
   return Array.isArray(result?.results) ? result.results : [];
-}
-
-function chunks(values, size) {
-  const result = [];
-  for (let index = 0; index < values.length; index += size) {
-    result.push(values.slice(index, index + size));
-  }
-  return result;
 }
 
 async function batchWrites(db, statements) {

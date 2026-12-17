@@ -1,18 +1,8 @@
+import { integer, positiveInteger } from './shared-utils.js';
 export const MINUTE_DERIVE_MESSAGE_TYPE = 'minute-fact-derive';
 export const MINUTE_DERIVE_MESSAGE_VERSION = 1;
 export const MINUTE_DIRECT_LIVE_DERIVE_MESSAGE_TYPE = 'minute-fact-live-direct';
 export const MINUTE_DIRECT_LIVE_DERIVE_MESSAGE_VERSION = 1;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function deriveJobKind(value) {
   const parsed = String(value || '').trim().toLowerCase();

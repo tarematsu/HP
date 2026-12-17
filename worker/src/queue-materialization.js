@@ -3,17 +3,13 @@ import {
   stationheadPlaybackEnabled,
   stationheadPlaybackVisibleTracks,
 } from './stationhead-playback-config.js';
+import { integer } from './shared-utils.js';
 
 const DEFAULT_INITIAL_TRACKS = 22;
 const DEFAULT_LOW_WATER_TRACKS = 5;
 const DEFAULT_EXPAND_TRACKS = 10;
 const DEFAULT_PLAYBACK_TRACKS = 6;
 const MAX_TRACKS = 200;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function positiveInteger(value, fallback, maximum = MAX_TRACKS) {
   const parsed = integer(value);

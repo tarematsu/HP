@@ -2,6 +2,7 @@ import { sanitizeFailureDetail } from './collector-failure.js';
 import { enqueueMinuteFactJob, minuteFactJobPayload } from './minute-facts-inbox.js';
 import { loadMinuteCommentFacts } from './minute-facts-source.js';
 import { minuteBucket } from './minute-facts-store.js';
+import { enabled, integer, objectValue } from './shared-utils.js';
 
 export const MINUTE_FACT_QUEUE_MESSAGE_TYPE = 'minute-fact-job';
 export const MINUTE_FACT_QUEUE_MESSAGE_VERSION = 1;
@@ -14,15 +15,6 @@ const serializedMessages = new WeakMap();
 const pointerSourceMessages = new WeakMap();
 const messageEncoder = new TextEncoder();
 let lastOutboxCleanupMinute = null;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
-}
 
 function invalidMessage(detail) {
   const error = new Error(`invalid minute fact queue message: ${detail}`);
@@ -95,10 +87,6 @@ async function hydrateMinuteFactComments(env, payload) {
   } catch {
     return payload;
   }
-}
-
-function objectValue(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
 function compactReadModel(readModel, payload, presentationAlreadyCompact = false) {

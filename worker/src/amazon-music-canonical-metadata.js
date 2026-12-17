@@ -1,10 +1,5 @@
+import { text } from './shared-utils.js';
 const CANONICAL_METADATA_CHUNK_SIZE = 80;
-
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const parsed = String(value).trim();
-  return parsed || null;
-}
 
 export async function loadAmazonMusicCanonicalMetadata(db, trackIdByAmazonId) {
   if (!db?.prepare || !(trackIdByAmazonId instanceof Map) || !trackIdByAmazonId.size) return new Map();

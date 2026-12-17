@@ -1,3 +1,4 @@
+import { integer } from './shared-utils.js';
 export const REBUILD_SOURCE_RETENTION_MS = 30 * 24 * 60 * 60_000;
 const DEFAULT_RETENTION_MS = REBUILD_SOURCE_RETENTION_MS;
 const MIN_RETENTION_MS = REBUILD_SOURCE_RETENTION_MS;
@@ -31,11 +32,6 @@ const AUXILIARY_TABLES = [
   { name: 'sh_ingest_claims', timeColumn: 'observed_at', keyColumn: 'rowid' },
   { name: 'sh_ingest_conflicts', timeColumn: 'observed_at', keyColumn: 'id' },
 ];
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function retentionMs(env = {}) {
   const configured = Number(env.SNAPSHOT_RETENTION_MS ?? DEFAULT_RETENTION_MS);

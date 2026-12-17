@@ -1,4 +1,5 @@
 import { minuteDeriveTrigger } from './minute-derive-trigger.js';
+import { integer, positiveInteger } from './shared-utils.js';
 
 const EMPTY_DEPENDENCIES = Object.freeze({});
 const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
@@ -7,17 +8,6 @@ const DEFAULT_REBUILD_STAGE_INTERVAL_SECONDS = 15 * 60;
 let runtimeStateModulePromise;
 let gapScanModulePromise;
 let backfillModulePromise;
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function validStage(stage) {
   switch (stage) {

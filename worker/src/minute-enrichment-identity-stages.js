@@ -5,16 +5,13 @@ import {
 } from './minute-facts-store.js';
 import { integer } from './minute-facts-track-descriptor.js';
 import { writeCurrentBite } from './minute-facts-legacy-revision.js';
+import { enabled } from './shared-utils.js';
 
 export const IDENTITY_ATTACH_STAGE = 'identity-attach';
 export const IDENTITY_BITE_STAGE = 'identity-bite';
 
 const EMPTY_DEPENDENCIES = Object.freeze({});
 const JSON_QUEUE_OPTIONS = Object.freeze({ contentType: 'json' });
-
-function enabled(value) {
-  return value === true || value === 1 || /^(1|true|yes|on)$/i.test(String(value || ''));
-}
 
 function inlinePipelineEnabled(env) {
   return enabled(env?.MINUTE_ENRICHMENT_INLINE_PIPELINE_ENABLED);

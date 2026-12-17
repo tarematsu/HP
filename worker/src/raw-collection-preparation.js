@@ -19,6 +19,7 @@ import {
 import { prepareMaterializedQueue } from './queue-materialization.js';
 import { prepareSnapshotAnalysis } from './snapshot-analysis-transfer.js';
 import { logSampledSuccess } from './sampled-success-log.js';
+import { integer, objectValue } from './shared-utils.js';
 
 export const RAW_ANALYSIS_MESSAGE = 'stationhead-raw-analysis';
 export const RAW_STRUCTURAL_MESSAGE = 'stationhead-raw-structural-analysis';
@@ -28,15 +29,6 @@ export const RAW_MATERIALIZE_MESSAGE = 'stationhead-raw-materialize';
 const DEFAULT_METADATA_REFRESH_MS = 15 * 60_000;
 const MATERIALIZATION_HASH_CACHE_LIMIT = 16;
 const materializationHashCache = new Map();
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function objectValue(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
 
 function commonTask(body) {
   return {

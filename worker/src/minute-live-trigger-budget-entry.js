@@ -3,20 +3,10 @@ import {
   claimBudgetedLiveDeriveJob,
   releaseBudgetedLiveDeriveJob,
 } from './minute-live-trigger-lease.js';
+import { integer, positiveInteger } from './shared-utils.js';
 
 const RETRY_60_SECONDS = Object.freeze({ delaySeconds: 60 });
 const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
-
-function integer(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function compactJob(job) {
   return {
