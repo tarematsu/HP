@@ -189,6 +189,16 @@ jobs:
         with:
           cache-dependency-path: hp/package-lock.json
 
+      # Contract tests import Worker modules that resolve the bare
+      # 'sh-shared' package; link the workspace package instead of
+      # installing all Worker dependencies for this job.
+      - name: Link sh-shared for contract tests
+        if: needs.changes.outputs.contracts == 'true'
+        shell: bash
+        run: |
+          mkdir -p worker/node_modules
+          ln -sfn ../../packages/sh-shared worker/node_modules/sh-shared
+
       - name: Validate production contracts and observability policies
         if: needs.changes.outputs.contracts == 'true'
         shell: bash
