@@ -2,8 +2,8 @@ import {
   KNOWN_HISTORY_GAP_END,
   KNOWN_HISTORY_GAP_START,
 } from '../../packages/sh-shared/known-history-gap.mjs';
+import { DAY_MS } from './shared-utils.js';
 
-const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
 
 export const FIRST_WEEK_RELEASES = Object.freeze([

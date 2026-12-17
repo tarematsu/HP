@@ -6,14 +6,13 @@ import {
   prepareQueueStructurePersistence,
 } from './persist-structure-stages.js';
 import { restoreSnapshotAnalysis, savePreparedSnapshot } from './snapshot-analysis-transfer.js';
+import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
 const QUEUE_STAGE_PERSIST = 'persist';
 const QUEUE_STAGE_STRUCTURE_WRITE = 'structure-write';
 const QUEUE_STAGE_LIKES = 'likes';
 const QUEUE_STAGE_FINALIZE = 'finalize';
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const EMPTY_TRACKS = Object.freeze([]);
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 
 function validateTask(body) {
   if (body?.message_type !== 'stationhead-persistence-task') {

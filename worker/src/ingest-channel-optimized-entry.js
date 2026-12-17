@@ -1,6 +1,6 @@
 import { decodeRawCollectionTextMessage } from './raw-collection-text-transport.js';
+import { EMPTY_DEPENDENCIES } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
 export const PERSIST_QUEUE_NAME = 'stationhead-buddies-persist';
 const DEFER_COLLECTED_METADATA = Object.freeze({
   collectedMetadataDue: async () => false,

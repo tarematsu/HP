@@ -51,7 +51,6 @@ export const API_GROUPS = Object.freeze({
 });
 
 export const API_EDGE_TTL_SECONDS = 300;
-export const API_BROWSER_TTL_SECONDS = 30;
 export const MATERIALIZED_RESPONSE_MAX_AGE_MS = 15 * 60_000;
 
 export const MATERIALIZED_API_VARIANTS = Object.freeze([

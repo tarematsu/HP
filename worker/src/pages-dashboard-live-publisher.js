@@ -14,9 +14,8 @@ import {
   STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS,
   STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS,
 } from './stationhead-read-model-state.js';
-import { objectValue } from './shared-utils.js';
+import { DAY_MS, objectValue } from './shared-utils.js';
 
-const DAY_MS = 24 * 60 * 60_000;
 const HOUR_MS = 60 * 60_000;
 const INCREMENTAL_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS;
 const RECOVERY_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS;

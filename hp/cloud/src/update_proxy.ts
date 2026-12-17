@@ -131,10 +131,6 @@ export async function readUpdateManifestIdentity(env: Env): Promise<{ version: s
   return { version: manifest.version, manifestHash: await sha256(canonicalManifest(manifest)) };
 }
 
-export async function readUpdateManifestVersion(env: Env): Promise<string> {
-  return (await readUpdateManifestIdentity(env)).version;
-}
-
 function unavailable(kind: "manifest" | "file", error: unknown): Response {
   console.error(`update ${kind} unavailable`, error instanceof Error ? error.message : String(error));
   return json({ error: `update ${kind} unavailable` }, 503);

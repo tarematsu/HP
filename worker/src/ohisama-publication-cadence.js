@@ -1,10 +1,10 @@
 import { requireStationheadSourceProfile } from '../../packages/sh-shared/stationhead-source.mjs';
 import { loadMaterializedR2Json } from './pages-response-r2.js';
 import { publishStationheadReadModel } from './stationhead-read-model-state.js';
+import { MINUTE_MS } from './shared-utils.js';
 
 const OHISAMA_PROFILE = requireStationheadSourceProfile('ohisama');
 const OHISAMA_MODEL_KEY = OHISAMA_PROFILE.modelKey;
-const MINUTE_MS = 60_000;
 export const OHISAMA_CURRENT_CADENCE_MS = 5 * MINUTE_MS;
 export const OHISAMA_HISTORY_CADENCE_MS = 24 * 60 * MINUTE_MS;
 

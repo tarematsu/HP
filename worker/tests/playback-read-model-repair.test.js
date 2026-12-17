@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { repairPlaybackReadModels } from '../src/buddies-facts-sync.js';
+import { repairPlaybackReadModels } from '../src/playback-read-model-repair.js';
 
 function queueDb(canonicalMetadata, updates, metadataCalls = []) {
   return {

@@ -8,9 +8,8 @@ import {
   writePreparedReadModel,
 } from './read-model-stages.js';
 import { resolveReadModelTitleArtistIdentity } from './read-model-title-artist-identity.js';
+import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
-const EMPTY_DEPENDENCIES = Object.freeze({});
 
 export {
   readModelNeedsHydration,

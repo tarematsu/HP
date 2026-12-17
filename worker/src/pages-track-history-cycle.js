@@ -1,7 +1,6 @@
 import { trackHistoryRefreshRanges } from './pages-track-history-support.js';
+import { DAY_MS, MINUTE_MS } from './shared-utils.js';
 
-const DAY_MS = 86_400_000;
-const MINUTE_MS = 60_000;
 const DIRTY_DAY_LIMIT = 4;
 export const TRACK_HISTORY_CYCLE_MS = DAY_MS;
 export const TRACK_HISTORY_SHARD_MS = 3 * 60 * MINUTE_MS;

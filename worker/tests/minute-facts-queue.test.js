@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import minuteApp, { runCommittedMetadataEnrichment } from '../src/minute-entry.js';
+import { runCommittedMetadataEnrichment } from '../src/committed-metadata-enrichment.js';
+import { consumeMinuteQueue } from '../src/minute-production-entry.js';
 import { saveMinuteFactReadModels } from '../src/minute-facts-read-model.js';
 import {
   consumeMinuteFactBatch,
@@ -272,7 +273,7 @@ test('consumer retries transient D1 failures and acks poison messages', async ()
 });
 
 test('minute worker exposes the Queue consumer handler through the health wrapper', () => {
-  assert.equal(typeof minuteApp.queue, 'function');
+  assert.equal(typeof consumeMinuteQueue, 'function');
 });
 
 test('delegated metadata enrichment uses MINUTE_DB and cannot fail the Queue job', async () => {

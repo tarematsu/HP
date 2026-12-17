@@ -5,5 +5,3 @@ export const STATIONHEAD_CHANNEL_TABS = Object.freeze([
   { value: 'likes', label: 'いいね' },
   { value: 'broadcasts', label: 'リスパ' },
 ]);
-
-export const ALL_CHANNEL_SECTIONS = Object.freeze(STATIONHEAD_CHANNEL_TABS.map(({ value }) => value));

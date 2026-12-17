@@ -1,8 +1,7 @@
 import { enqueueMinuteFactJob } from './minute-facts-inbox.js';
 import { minuteBucket, timestampMs } from './minute-facts-store.js';
-import { integer } from './shared-utils.js';
+import { MINUTE_MS, integer } from './shared-utils.js';
 
-const MINUTE_MS = 60_000;
 const DEFAULT_WINDOW_MINUTES = 360;
 const DEFAULT_MAX_JOBS = 4;
 const DEFAULT_RECENT_GUARD_MS = 5 * MINUTE_MS;

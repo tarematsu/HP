@@ -8,8 +8,8 @@ import {
   responseIsStale,
   staleMaterializedResponse,
 } from './pages-response-models.js';
+import { EMPTY_DEPENDENCIES } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const INTERNAL_RESPONSE_PATH = '/_internal/pages-response';
 
 // Concurrent identical cold cache misses otherwise deserialize and assemble the

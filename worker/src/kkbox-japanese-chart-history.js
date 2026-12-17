@@ -1,8 +1,6 @@
 import { KKBOX_JAPANESE_CATEGORY, canonicalKkboxArtists, kkboxChartId } from './regional-music-kkbox.js';
 
 export const KKBOX_JAPANESE_HISTORY_VIEW_KEY = 'regional-music/kkbox/japanese-chart-history/view.json';
-export const KKBOX_JAPANESE_HISTORY_START = '2012-01-01';
-
 const KKBOX_CURRENT_ARTISTS = new Set(['sakurazaka46', 'nogizaka46', 'hinatazaka46']);
 
 function dateOnly(value) {
@@ -102,21 +100,6 @@ export function kkboxHistoryRecord(chart, result, requestedDate = null) {
     source_url: result?.source_url ?? null,
     source_rows: Number(result?.source_rows) || 0,
     entries: Array.isArray(result?.entries) ? result.entries.filter(currentGroupEntry) : [],
-  };
-}
-
-export function kkboxHistoryErrorRecord(chart, requestedDate, error) {
-  return {
-    territory: chart.territory,
-    period_type: chart.period,
-    chart_type: chart.type,
-    requested_date: dateOnly(requestedDate),
-    period: null,
-    status: 'error',
-    source_url: null,
-    source_rows: 0,
-    entries: [],
-    error: String(error?.message || error).slice(0, 1000),
   };
 }
 

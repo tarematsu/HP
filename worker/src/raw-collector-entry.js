@@ -377,11 +377,6 @@ export async function collectRawChannel(env, dependencies = {}) {
   };
 }
 
-export function resetRawCollectorSessionCacheForTests() {
-  // WeakMap cannot be cleared; tests use fresh DB identities. This export gives
-  // callers a stable seam without exposing cached credentials.
-}
-
 export default {
   scheduled(_controller, env, ctx) {
     ctx.waitUntil(collectRawChannel(env));

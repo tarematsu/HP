@@ -60,7 +60,7 @@ test('recovery Worker batches Queue delivery around one-message ingest dispatch'
   assert.match(recoveryCore, /for \(const sourceMessage of messages\)/);
   assert.match(entry, /const message = messages\[0\]/);
   assert.match(entry, /switch \(type\)/);
-  assert.match(entry, /const EMPTY_DEPENDENCIES = Object\.freeze/);
+  assert.match(entry, /EMPTY_DEPENDENCIES.*from '\.\/shared-utils\.js'/);
   assert.doesNotMatch(entry, /fetch\s*\(/);
 });
 

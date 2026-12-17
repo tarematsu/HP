@@ -79,7 +79,3 @@ export async function recordRecoveryOperationalTelemetry(env, sample) {
   });
   return true;
 }
-
-export const RECOVERY_OPERATIONAL_TELEMETRY = Object.freeze({
-  default_interval_ms: DEFAULT_INTERVAL_MS,
-});

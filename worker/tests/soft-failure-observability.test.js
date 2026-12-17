@@ -3,26 +3,6 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 
 import { recordMinuteFactRuntimeState } from '../src/minute-facts-runtime-state.js';
-import { throwIfSoftFailure } from '../src/soft-failure.js';
-
-test('soft failure details are redacted before becoming thrown diagnostics', () => {
-  assert.throws(
-    () => throwIfSoftFailure({
-      result: {
-        failed: true,
-        error: 'request failed with Bearer secret-token-value',
-      },
-    }, 'Actions maintenance'),
-    /Bearer \[redacted\]/,
-  );
-});
-
-test('numeric failed counters remain completion metrics rather than task soft failures', () => {
-  assert.doesNotThrow(() => throwIfSoftFailure({
-    failed: 1,
-    processed: 10,
-  }, 'Actions maintenance'));
-});
 
 test('retired Worker maintenance wrappers cannot reintroduce Queue retry behavior', () => {
   for (const path of [

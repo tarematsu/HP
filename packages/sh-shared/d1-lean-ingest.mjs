@@ -290,20 +290,11 @@ export function queueStructuralPayload(data) {
   };
 }
 
-export function legacyObservationTrackKey(track) {
-  return normalizedTrackIsrc(track) || normalizedTrackSpotifyId(track);
-}
-
 export function observationTrackKey(track) {
   const isrc = normalizedTrackIsrc(track);
   if (isrc) return `isrc:${isrc}`;
   const spotifyId = normalizedTrackSpotifyId(track);
   return spotifyId ? `spotify:${spotifyId}` : null;
-}
-
-export function observationTrackKeys(track) {
-  const key = observationTrackKey(track);
-  return key ? [key] : [];
 }
 
 function latestRowsByIdentity(latestRows) {

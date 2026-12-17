@@ -3,10 +3,9 @@ import {
   claimBudgetedLiveDeriveJob,
   releaseBudgetedLiveDeriveJob,
 } from './minute-live-trigger-lease.js';
-import { integer, positiveInteger } from './shared-utils.js';
+import { JSON_QUEUE_SEND_OPTIONS, integer, positiveInteger } from './shared-utils.js';
 
 const RETRY_60_SECONDS = Object.freeze({ delaySeconds: 60 });
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 
 function compactJob(job) {
   return {

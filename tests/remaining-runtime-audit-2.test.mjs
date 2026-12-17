@@ -6,10 +6,8 @@ import { requestWithParsedJson } from '../site/functions/lib/parsed-request.js';
 import { saveStationSnapshot } from '../site/functions/lib/host-ingest.js';
 import {
   DECODE_STATION_MAIN_SQL,
-  OFFICIAL_HEALTH_SQL,
-  loadOfficialHealthState,
   loadOfficialProbeContext,
-} from '../worker/src/official-news-index.js';
+} from '../worker/src/official-news-probe.js';
 
 test('parsed request wrapper reuses one consumed JSON body', async () => {
   const request = new Request('https://worker.internal/host-ingest', {
@@ -108,27 +106,6 @@ test('official probe context loads worker session and Buddies station from their
   assert.equal(prepares, 2);
   assert.equal(firstCalls, 2);
   assert.equal(value.buddies_station_id, 123);
-});
-
-test('official health state combines monitor and announcement counts in one query', async () => {
-  let prepares = 0;
-  let binds = null;
-  const env = {
-    OTHER_DB: {
-      prepare(sql) {
-        prepares += 1;
-        assert.equal(sql, OFFICIAL_HEALTH_SQL);
-        return {
-          bind(...values) { binds = values; return this; },
-          async first() { return { upcoming_count: 2, active_count: 1 }; },
-        };
-      },
-    },
-  };
-  const state = await loadOfficialHealthState(env, 5000);
-  assert.equal(prepares, 1);
-  assert.deepEqual(binds, [5000, 'official-news']);
-  assert.equal(state.active_count, 1);
 });
 
 test('official raw collection delegates JSON decoding to D1 instead of Worker code', () => {

@@ -14,14 +14,13 @@ import {
 } from '../../packages/sh-shared/d1-lean-ingest.mjs';
 import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
 import { restoreQueueAnalysis } from './queue-analysis-transfer.js';
-import { chunks } from './shared-utils.js';
+import { JSON_QUEUE_SEND_OPTIONS, chunks } from './shared-utils.js';
 
 export const QUEUE_STAGE_LIKES_WRITE = 'likes-write';
 export const LIKES_WRITE_TRACK_LIMIT = 24;
 
 const QUERY_CHUNK = 80;
 const EMPTY_TRACKS = Object.freeze([]);
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 
 function uniqueNumbers(values) {
   const seen = new Set();

@@ -3,9 +3,8 @@ import {
   loadTrackHistoryDayReadModel,
   publishTrackHistoryResponseFromR2Days,
 } from './pages-track-history-r2-shards.js';
-import { integer } from './shared-utils.js';
+import { DAY_MS, integer } from './shared-utils.js';
 
-const DAY_MS = 86_400_000;
 
 function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
   const parsed = integer(value);

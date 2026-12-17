@@ -8,6 +8,11 @@ import {
 
 export { cleanSpotifyTitle, finiteNumber, highResolutionArtwork, normalizeComments, positiveNumber };
 
+export const DAY_MS = 86_400_000;
+export const MINUTE_MS = 60_000;
+export const EMPTY_DEPENDENCIES = Object.freeze({});
+export const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
+
 export const jsonResponse=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8'}});
 export const jsonNoStoreResponse=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 export const normalizeBearer=(value)=>String(value||'').replace(/^Bearer\s+/i,'').trim();

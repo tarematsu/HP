@@ -177,4 +177,4 @@ export function buildSiteStatus(schedules, rows = [], nowMs = Date.now()) {
   };
 }
 
-export { SOURCE_DEFINITIONS, SOURCE_DEFINITIONS as SITE_DEFINITIONS };
+export { SOURCE_DEFINITIONS };

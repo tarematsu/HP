@@ -86,8 +86,3 @@ export async function failBudgetedLiveDeriveJob(env, job, error, options = {}) {
   await releaseCoordinatedLiveJobs(env, [job?.id], { now }).catch(() => {});
   return { terminal, attempts };
 }
-
-export const MINUTE_LIVE_TRIGGER_LEASE = Object.freeze({
-  preferred_store: 'durable-object',
-  fallback_store: 'd1',
-});

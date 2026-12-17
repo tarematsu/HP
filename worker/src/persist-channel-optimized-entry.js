@@ -1,8 +1,8 @@
 import { logSampledSuccess } from './sampled-success-log.js';
 import { saveQueuePlanR2 } from './queue-plan-r2.js';
+import { EMPTY_DEPENDENCIES } from './shared-utils.js';
 
 const RETRY_30_SECONDS = Object.freeze({ delaySeconds: 30 });
-const EMPTY_DEPENDENCIES = Object.freeze({});
 
 let fallbackModulePromise;
 let likesPlanModulePromise;

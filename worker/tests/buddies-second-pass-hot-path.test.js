@@ -16,8 +16,8 @@ test('ingest uses compact completion logs and one retry-delay coercion', () => {
 
 test('persistence reuses queue options and avoids validation arrays and sender closures', () => {
   const entry = source('../src/persist-channel-entry.js');
-  assert.match(entry, /const EMPTY_DEPENDENCIES = Object\.freeze/);
-  assert.match(entry, /const JSON_QUEUE_SEND_OPTIONS = Object\.freeze/);
+  assert.match(entry, /EMPTY_DEPENDENCIES.*from '\.\/shared-utils\.js'/);
+  assert.match(entry, /JSON_QUEUE_SEND_OPTIONS.*from '\.\/shared-utils\.js'/);
   assert.doesNotMatch(entry, /\['snapshot', 'queue'\]\.includes/);
   assert.doesNotMatch(entry, /\[QUEUE_STAGE_PERSIST, QUEUE_STAGE_LIKES, QUEUE_STAGE_FINALIZE\]\.includes/);
   assert.match(entry, /const tracks = new Array\(sourceTracks\.length\)/);

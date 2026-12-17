@@ -4,8 +4,8 @@ import {
 } from '../../packages/sh-shared/track-history-restored-handler.mjs';
 
 import { PERIOD_BOUNDARY_TOLERANCE_MS } from '../../packages/sh-shared/period-completeness.mjs';
+import { DAY_MS } from './shared-utils.js';
 
-const DAY_MS = 86_400_000;
 const TRACK_HISTORY_QUEUE_LOOKBACK_MS = 2 * DAY_MS;
 const RAW_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS (
       SELECT DISTINCT station_id,start_time

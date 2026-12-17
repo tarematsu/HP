@@ -11,10 +11,10 @@ import {
   officialNewsProbeDue,
   scheduledTimestamp,
 } from './sakurazaka-support.js';
+import { JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
 export const SAKURAZAKA_CRON = '* * * * *';
 export const SAKURAZAKA_CYCLE_MESSAGE = 'sakurazaka-cycle';
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 const RETRY_60_SECONDS = Object.freeze({ delaySeconds: 60 });
 
 function cycleBody(scheduledAt, newsCheckDue, stationProbeDue) {

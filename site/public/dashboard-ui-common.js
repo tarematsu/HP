@@ -239,10 +239,6 @@ export function dashboardChartHost({ id, className = '', ariaLabel = '', role = 
   return `<div id="${id}" class="${joinClasses('shared-svg-chart', className)}"${role ? ` role="${role}"` : ''}${ariaLabel ? ` aria-label="${ariaLabel}"` : ''}></div>`;
 }
 
-export function mountDashboardTab() {
-  return null;
-}
-
 export function mountDashboardView({
   id,
   className = '',

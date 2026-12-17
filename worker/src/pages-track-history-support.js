@@ -1,4 +1,5 @@
-const DAY_MS = 86_400_000;
+import { DAY_MS } from './shared-utils.js';
+
 const TRACK_HISTORY_DAYS = 35;
 const TRACK_HISTORY_HOURLY_DAYS = 1;
 const TRACK_HISTORY_BACKFILL_DAYS = 1;

@@ -229,26 +229,3 @@ export async function finalizeStationProbe(env, cfg, now) {
   }));
   return { skipped: false, active, announcements: announcements.length };
 }
-
-export async function probeAnnouncements() {
-  return { skipped: true, reason: 'split-stages-required' };
-}
-
-export async function runOfficialNewsMonitor(env, cfg, now, dependencies = {}) {
-  if (!env.OTHER_DB) return;
-  const check = dependencies.checkOfficialNews || checkOfficialNews;
-  const readState = dependencies.monitorState || monitorState;
-  const writeState = dependencies.saveMonitorState || saveMonitorState;
-  try {
-    await check(env, cfg, now);
-  } catch (error) {
-    const message = String(error?.message || error).slice(0, 1000);
-    const state = await readState(env).catch(() => null);
-    await writeState(env, {
-      lastCheckAt: finite(state?.last_check_at) ?? now,
-      lastSuccessAt: finite(state?.last_success_at),
-      lastError: message,
-    }).catch(() => {});
-    console.error(JSON.stringify({ event: 'official_news_monitor_failed', error: message }));
-  }
-}

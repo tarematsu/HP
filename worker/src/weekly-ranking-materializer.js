@@ -17,7 +17,7 @@ import {
   stationheadChannelNameForHost,
   stationheadRankingHostKey as hostKey,
 } from '../../packages/sh-shared/stationhead-ranking-hosts.mjs';
-const DAY_MS = 86_400_000;
+import { DAY_MS } from './shared-utils.js';
 export const WEEKLY_RANKING_MODEL_VERSION = 4;
 const MODEL_VERSION = WEEKLY_RANKING_MODEL_VERSION;
 const CHUNK_STORAGE = 'chunked-json-v1';

@@ -60,10 +60,6 @@ export function matchesAnyToken(supplied: string, expected: Array<string | undef
   return false;
 }
 
-export function deviceSecrets(env: Env): Array<string | undefined> {
-  return [env.HOMEPANEL_INGEST_SECRET, env.DEVICE_TOKEN];
-}
-
 export function actionSecrets(env: Env): Array<string | undefined> {
   return [env.API_TOKEN, env.HOMEPANEL_INGEST_SECRET, env.DEVICE_TOKEN];
 }

@@ -8,7 +8,7 @@ function source(path) {
 
 test('derive router caches store modules and routes stages once', () => {
   const router = source('../src/minute-derive-router.js');
-  assert.match(router, /const EMPTY_DEPENDENCIES = Object\.freeze/);
+  assert.match(router, /EMPTY_DEPENDENCIES.*from '\.\/shared-utils\.js'/);
   assert.match(router, /sparseRebuildStorePromise \|\|=/);
   assert.match(router, /rebuildStorePromise \|\|=/);
   assert.match(router, /fastStorePromise \|\|=/);

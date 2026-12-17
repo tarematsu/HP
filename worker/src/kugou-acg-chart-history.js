@@ -1,4 +1,5 @@
 import { REGIONAL_MUSIC_ARTISTS } from './regional-music-service-registry.js';
+import { DAY_MS } from './shared-utils.js';
 
 export const KUGOU_ACG_RANK_ID = 33162;
 export const KUGOU_ACG_HISTORY_PREFIX = 'regional-music/kugou_music/acg-new-chart-history';
@@ -7,7 +8,6 @@ export const KUGOU_ACG_HISTORY_VIEW_KEY = `${KUGOU_ACG_HISTORY_PREFIX}/view.json
 export const KUGOU_ACG_HISTORY_PROGRESS_KEY = `${KUGOU_ACG_HISTORY_PREFIX}/progress.json`;
 export const KUGOU_ACG_HISTORY_TARGETS = Object.freeze(Object.keys(REGIONAL_MUSIC_ARTISTS));
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const KUGOU_ACG_RELATED_TARGETS = Object.freeze({
   sakurazaka46:Object.freeze({
     titles:Object.freeze(['ピッカーン', 'whatskazoku']),

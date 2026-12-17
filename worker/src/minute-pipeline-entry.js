@@ -9,12 +9,12 @@ import {
 import { processBudgetedLiveTriggerBatch } from './minute-live-trigger-budget-entry.js';
 import { processBudgetedLiveWriteBatch } from './minute-live-write-budget-entry.js';
 import { consumeMinuteQueue } from './minute-production-entry.js';
+import { EMPTY_DEPENDENCIES } from './shared-utils.js';
 
 export const LIVE_DERIVE_QUEUE_NAME = 'stationhead-minute-live-derive';
 export const REBUILD_DERIVE_QUEUE_NAME = 'stationhead-minute-derive';
 export const MINUTE_FACTS_QUEUE_NAME = 'stationhead-buddies-facts';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const REPAIR_RETIRED_ERROR = 'retired-repair-message-after-actions-migration';
 let deriveModulePromise = null;
 

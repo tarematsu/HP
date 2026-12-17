@@ -12,11 +12,11 @@ import {
   processMinutePlaybackResolve,
 } from './minute-enrichment-playback-stages.js';
 import { processTrackMetadataTask } from './track-metadata-entry.js';
+import { EMPTY_DEPENDENCIES } from './shared-utils.js';
 
 export const TRACK_METADATA_QUEUE_NAME = 'stationhead-track-metadata';
 const TRACK_METADATA_MESSAGE_TYPE = 'stationhead-track-metadata';
 const RETRY_30_SECONDS = Object.freeze({ delaySeconds: 30 });
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const SUCCESS_LOG_SAMPLE_MODULUS = 32;
 const TRACK_METADATA_LOG_SAMPLE_MODULUS = 32;
 const activeEnrichmentEnvs = new WeakMap();

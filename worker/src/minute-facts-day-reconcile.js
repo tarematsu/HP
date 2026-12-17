@@ -1,7 +1,6 @@
 import { enqueueMinuteFactJob } from './minute-facts-inbox.js';
-import { integer, positiveInteger } from './shared-utils.js';
+import { DAY_MS, integer, positiveInteger } from './shared-utils.js';
 
-const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const DEFAULT_LOOKBACK_DAYS = 90;
 const DEFAULT_CANDIDATE_LIMIT = 4;

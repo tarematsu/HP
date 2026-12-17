@@ -1,26 +1,5 @@
 import { sanitizeFailureDetail } from './collector-failure.js';
 
-export const MINUTE_FACT_RUNTIME_STATE_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_minute_fact_runtime_state (
-  task_name TEXT PRIMARY KEY,
-  last_started_at INTEGER,
-  last_success_at INTEGER,
-  last_failure_at INTEGER,
-  last_duration_ms INTEGER,
-  last_error TEXT,
-  runs_total INTEGER NOT NULL DEFAULT 0,
-  succeeded_total INTEGER NOT NULL DEFAULT 0,
-  failed_total INTEGER NOT NULL DEFAULT 0,
-  processed_total INTEGER NOT NULL DEFAULT 0,
-  job_failures_total INTEGER NOT NULL DEFAULT 0,
-  last_processed_count INTEGER NOT NULL DEFAULT 0,
-  last_failed_count INTEGER NOT NULL DEFAULT 0,
-  pending_count INTEGER NOT NULL DEFAULT 0,
-  processing_count INTEGER NOT NULL DEFAULT 0,
-  dead_count INTEGER NOT NULL DEFAULT 0,
-  oldest_pending_minute INTEGER,
-  updated_at INTEGER NOT NULL
-)`;
-
 // Runtime state is intentionally persisted only in MINUTE_DB. This keeps
 // Actions checkpoints, Worker diagnostics, and public health on one source of truth.
 const RUNTIME_SUCCESS_CHECKPOINT_MS = 20 * 60_000;
@@ -109,16 +88,6 @@ export async function recordMinuteFactRuntimeState(env, task, outcome = {}, opti
     )
     .run();
   return { task_name: name, ok: success, at: now, ...snapshot, error };
-}
-
-export async function readMinuteFactRuntimeState(env, task = null) {
-  const normalizedTask = task == null ? null : taskName(task);
-  await ensureMinuteFactRuntimeStateSchema(env);
-  if (normalizedTask == null) {
-    const result = await env.MINUTE_DB.prepare('SELECT * FROM sh_minute_fact_runtime_state ORDER BY task_name').all();
-    return result.results || [];
-  }
-  return env.MINUTE_DB.prepare('SELECT * FROM sh_minute_fact_runtime_state WHERE task_name=?').bind(normalizedTask).first();
 }
 
 export function minuteFactRuntimeSignals(state, options = {}) {

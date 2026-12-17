@@ -70,10 +70,6 @@ export function qqJapanToplistUrl() {
   return qqToplistUrl(QQ_JAPAN_TOPLIST_ID, QQ_JAPAN_TOPLIST_LIMIT);
 }
 
-export function qqAnimeToplistUrl() {
-  return qqToplistUrl(QQ_ANIME_TOPLIST_ID, QQ_ANIME_TOPLIST_LIMIT);
-}
-
 export function qqSingerUrl(singerMid) {
   return `https://y.qq.com/n/ryqq/singer/${encodeURIComponent(singerMid)}`;
 }
@@ -84,14 +80,6 @@ export function qqSongUrl(songMid) {
 
 export function qqToplistPageUrl(topId) {
   return `https://y.qq.com/n/ryqq/toplist/${Number(topId)}`;
-}
-
-export function qqJapanToplistPageUrl() {
-  return qqToplistPageUrl(QQ_JAPAN_TOPLIST_ID);
-}
-
-export function qqAnimeToplistPageUrl() {
-  return qqToplistPageUrl(QQ_ANIME_TOPLIST_ID);
 }
 
 export function parseQqSingerId(payload, aliases) {
@@ -179,10 +167,6 @@ export function parseQqToplist(payload, fallbackTitle = 'QQ音乐榜单') {
 
 export function parseQqJapanToplist(payload) {
   return parseQqToplist(payload, '日本榜');
-}
-
-export function parseQqAnimeToplist(payload) {
-  return parseQqToplist(payload, '动漫音乐榜');
 }
 
 async function fetchJson(fetchImpl, url) {
@@ -311,22 +295,6 @@ export async function collectQqJapanToplist(env, observedAt = Date.now(), fetchI
     updated_at:observedAt,
   });
   return { service:'qq_music', status:'ok', japan_chart_entries:chart.entries.length, chart };
-}
-
-export async function collectQqAnimeToplist(env, observedAt = Date.now(), fetchImpl = fetch) {
-  const chart = await fetchQqAnimeToplist(fetchImpl);
-  await saveQqAnimeToplist(env, chart, observedAt);
-  await saveRegionalCollectorState(env, {
-    service:'qq_music',
-    status:'ok',
-    last_attempt_at:observedAt,
-    last_success_at:observedAt,
-    last_error_class:null,
-    last_error_message:null,
-    entity_counts:{ anime_chart_entries:chart.entries.length },
-    updated_at:observedAt,
-  });
-  return { service:'qq_music', status:'ok', anime_chart_entries:chart.entries.length, chart };
 }
 
 export async function collectQqMusic(env, observedAt = Date.now(), fetchImpl = fetch) {
