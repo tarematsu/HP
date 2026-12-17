@@ -188,3 +188,19 @@ test('native metadata task endpoint returns queued URLs without exposing non-que
   assert.match(captured.sql, /FROM video_metadata_probe_queue/);
   assert.equal(captured.bindings[0], 6);
 });
+
+test('probe enqueue skips the candidate scan when the queue is already full', async () => {
+  const sqls = [];
+  const db = {
+    prepare(sql) {
+      sqls.push(sql);
+      return {
+        async first() { return { count: 24 }; },
+        bind() { return { async run() { return { meta: { changes: 6 } }; } }; }
+      };
+    }
+  };
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T00:00:00.000Z'), 0);
+  assert.equal(sqls.length, 1);
+  assert.match(sqls[0], /COUNT\(\*\)/);
+});

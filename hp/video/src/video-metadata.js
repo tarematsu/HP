@@ -261,6 +261,15 @@ export async function applyPendingVideoMetadata(db, urls) {
 const NATIVE_PROBE_TASK_LIMIT = 6;
 
 export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().toISOString()) {
+  // Cheap queue-size check first: the candidate scan below walks active
+  // videos (thousands of rows read) even when the queue is already full.
+  const countStatement = db.prepare(
+    'SELECT COUNT(*) AS count FROM video_metadata_probe_queue'
+  );
+  const queued = typeof countStatement?.first === 'function'
+    ? await countStatement.first().catch(() => null)
+    : null;
+  if (Number(queued?.count || 0) >= 24) return 0;
   const result = await db.prepare(
     `INSERT OR IGNORE INTO video_metadata_probe_queue (
        video_id, media_url, queued_at, attempt_count

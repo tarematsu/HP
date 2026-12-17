@@ -9,6 +9,8 @@ import { buildWeightedPlaybackPage } from './weighted-playback.js';
 const SNAPSHOT_KEY = 'video/active-playback/v1.json';
 const SNAPSHOT_SCHEMA_VERSION = 4;
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
+// Full active-video scan costs ~42k rows read per refresh; coalesce bursts.
+const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
 const SNAPSHOT_CACHE_URL = 'https://homepanel.internal/video/active-playback/v1.json';
 const SNAPSHOT_CACHES = new WeakMap();
 
@@ -170,6 +172,18 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
 
 export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOString()) {
   if (!env?.DB) return 0;
+  const bucket = env?.DATA_BUCKET;
+  if (bucket) {
+    const existing = await bucket.head(SNAPSHOT_KEY).catch(() => null);
+    const existingAt = Date.parse(String(existing?.customMetadata?.generatedAt || ''));
+    const requestedAt = Date.parse(generatedAt);
+    if (Number.isFinite(existingAt) && Number.isFinite(requestedAt)
+        && requestedAt - existingAt >= 0
+        && requestedAt - existingAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS
+        && Number(existing?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION) {
+      return Number(existing.customMetadata.rowCount) || 0;
+    }
+  }
   const result = await env.DB.prepare(
     `WITH candidates AS (
        SELECT video.id AS videoId,
