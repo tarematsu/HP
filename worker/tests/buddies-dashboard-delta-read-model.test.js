@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  BUDDIES_DASHBOARD_HOT_STATE_KEY,
-  publishDashboardFromMinuteFact,
-} from '../src/pages-dashboard-live-publisher.js';
+import { publishDashboardFromMinuteFact } from '../src/pages-dashboard-live-publisher.js';
 import { BUDDIES_PLAYBACK_HOT_STATE_KEY } from '../src/buddies-playback-state.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
 import { FakeR2 } from './helpers/fake-r2.js';
@@ -16,7 +13,7 @@ function dayStart(timestamp) {
   return Math.floor(timestamp / DAY_MS) * DAY_MS;
 }
 
-function hotPayload(observedAt, overrides = {}) {
+function previousPayload(observedAt, overrides = {}) {
   return {
     ok: true,
     generated_at: observedAt,
@@ -61,8 +58,25 @@ function hotPayload(observedAt, overrides = {}) {
   };
 }
 
-function dashboardHotState(payload, updatedAt) {
-  return JSON.stringify({ version: 1, updated_at: updatedAt, payload });
+// The public dashboard object is the only seed (no hot-state object), so
+// seed it in its published raw-response form, _live_* fields included.
+function publicDashboardR2(payload, updatedAt, extraEntries = []) {
+  const r2 = new FakeR2(new Map([
+    [DASHBOARD_KEY, JSON.stringify(payload)],
+    ...extraEntries,
+  ]));
+  const customMetadata = {
+    version: '1',
+    format: 'raw-response-v1',
+    status: '200',
+    headers_json: JSON.stringify({ 'content-type': 'application/json; charset=utf-8' }),
+    updated_at: String(updatedAt),
+    cadence_seconds: '300',
+    model_key: 'dashboard',
+  };
+  r2.options.set(DASHBOARD_KEY, { customMetadata });
+  r2.metadata.set(DASHBOARD_KEY, customMetadata);
+  return r2;
 }
 
 function liveInput(observedAt, track = { track_id: 10, spotify_id: 'sp10' }) {
@@ -115,10 +129,7 @@ function fact(observedAt) {
 test('Buddies steady-state dashboard refresh performs zero D1 reads', async () => {
   const observedAt = Date.parse('2026-10-01T12:05:00Z');
   const previousAt = observedAt - 300_000;
-  const r2 = new FakeR2(new Map([[
-    BUDDIES_DASHBOARD_HOT_STATE_KEY,
-    dashboardHotState(hotPayload(previousAt), previousAt),
-  ]]));
+  const r2 = publicDashboardR2(previousPayload(previousAt), previousAt);
   let d1Reads = 0;
   const env = {
     PAGES_RESPONSE_R2: r2,
@@ -139,20 +150,19 @@ test('Buddies steady-state dashboard refresh performs zero D1 reads', async () =
 
   assert.equal(result.mode, 'incremental');
   assert.equal(d1Reads, 0);
-  assert.deepEqual(r2.gets, [BUDDIES_DASHBOARD_HOT_STATE_KEY]);
-  assert.deepEqual(r2.puts, [BUDDIES_DASHBOARD_HOT_STATE_KEY, DASHBOARD_KEY]);
-  const hot = JSON.parse(r2.values.get(BUDDIES_DASHBOARD_HOT_STATE_KEY));
-  assert.equal(hot.payload.history.at(-1).observed_at, observedAt);
-  assert.equal(hot.payload.latest.current_stream_count, 5030);
+  assert.deepEqual(r2.gets, [DASHBOARD_KEY]);
+  assert.deepEqual(r2.puts, [DASHBOARD_KEY]);
+  const published = JSON.parse(r2.values.get(DASHBOARD_KEY));
+  assert.equal(published.history.at(-1).observed_at, observedAt);
+  assert.equal(published.latest.current_stream_count, 5030);
+  // The public payload doubles as the next seed, so _live_* must survive.
+  assert.equal(published._live_source_minute_at, observedAt);
 });
 
 test('Buddies dashboard gap recovery selects only the missing D1 interval', async () => {
   const observedAt = Date.parse('2026-10-01T12:20:00Z');
   const previousAt = observedAt - 20 * 60_000;
-  const r2 = new FakeR2(new Map([[
-    BUDDIES_DASHBOARD_HOT_STATE_KEY,
-    dashboardHotState(hotPayload(previousAt), previousAt),
-  ]]));
+  const r2 = publicDashboardR2(previousPayload(previousAt), previousAt);
   const queries = [];
   const binds = [];
   const env = {
@@ -200,17 +210,15 @@ test('Buddies dashboard gap recovery selects only the missing D1 interval', asyn
   assert.match(queries[0], /facts\.minute_at>\? AND facts\.minute_at<\?/);
   assert.match(queries[0], /LEFT JOIN sh_minute_fact_context context ON context\.fact_id=facts\.id/);
   assert.deepEqual(binds[0], [46, previousAt, observedAt]);
-  const hot = JSON.parse(r2.values.get(BUDDIES_DASHBOARD_HOT_STATE_KEY));
-  assert.equal(hot.payload.history.at(-1).observed_at, observedAt);
-  assert.ok(hot.payload.history.some((row) => row.observed_at === previousAt + 10 * 60_000));
+  assert.deepEqual(r2.puts, [DASHBOARD_KEY]);
+  const published = JSON.parse(r2.values.get(DASHBOARD_KEY));
+  assert.equal(published.history.at(-1).observed_at, observedAt);
+  assert.ok(published.history.some((row) => row.observed_at === previousAt + 10 * 60_000));
 });
 
 test('Buddies dashboard retries in the same five-minute bucket are idempotent', async () => {
   const observedAt = Date.parse('2026-10-01T12:05:00Z');
-  const r2 = new FakeR2(new Map([[
-    BUDDIES_DASHBOARD_HOT_STATE_KEY,
-    dashboardHotState(hotPayload(observedAt), observedAt),
-  ]]));
+  const r2 = publicDashboardR2(previousPayload(observedAt), observedAt);
   const env = {
     PAGES_RESPONSE_R2: r2,
     MINUTE_DB: {
@@ -227,31 +235,26 @@ test('Buddies dashboard retries in the same five-minute bucket are idempotent', 
 
   assert.equal(result.skipped, true);
   assert.equal(result.reason, 'already-published');
+  assert.equal('state_seeded' in result, false);
   assert.equal(r2.puts.length, 0);
 });
 
 test('Buddies dashboard reuses playback hot-state canonical ids before D1 lookup', async () => {
   const observedAt = Date.parse('2026-10-01T12:05:00Z');
   const previousAt = observedAt - 300_000;
-  const r2 = new FakeR2(new Map([
-    [
-      BUDDIES_DASHBOARD_HOT_STATE_KEY,
-      dashboardHotState(hotPayload(previousAt), previousAt),
-    ],
-    [
-      BUDDIES_PLAYBACK_HOT_STATE_KEY,
-      JSON.stringify({
-        version: 2,
-        updated_at: observedAt,
-        queue: [{
-          track_id: 77,
-          spotify_id: 'shared-track',
-          title: 'Canonical Song',
-          artist: '櫻坂46',
-        }],
-      }),
-    ],
-  ]));
+  const r2 = publicDashboardR2(previousPayload(previousAt), previousAt, [[
+    BUDDIES_PLAYBACK_HOT_STATE_KEY,
+    JSON.stringify({
+      version: 2,
+      updated_at: observedAt,
+      queue: [{
+        track_id: 77,
+        spotify_id: 'shared-track',
+        title: 'Canonical Song',
+        artist: '櫻坂46',
+      }],
+    }),
+  ]]);
   let d1Reads = 0;
   const env = {
     PAGES_RESPONSE_R2: r2,
@@ -272,7 +275,8 @@ test('Buddies dashboard reuses playback hot-state canonical ids before D1 lookup
 
   assert.equal(result.mode, 'incremental');
   assert.equal(d1Reads, 0);
-  assert.deepEqual(r2.gets, [BUDDIES_DASHBOARD_HOT_STATE_KEY, BUDDIES_PLAYBACK_HOT_STATE_KEY]);
+  assert.deepEqual(r2.gets, [DASHBOARD_KEY, BUDDIES_PLAYBACK_HOT_STATE_KEY]);
+  assert.deepEqual(r2.puts, [DASHBOARD_KEY]);
   const payload = JSON.parse(r2.values.get(DASHBOARD_KEY));
   assert.equal(payload.queue[0].track_id, 77);
 });

@@ -24,6 +24,8 @@ jobs:
         with:
           api-token: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN || secrets.CLOUDFLARE_BUILDS_API_TOKEN }}
       - uses: ./.github/actions/setup-node
+        with:
+          cache-dependency-path: worker/package-lock.json
       - name: Wait for official production deployment
         working-directory: worker
         env:

@@ -13,7 +13,7 @@ test('feed snapshot refresh coalesces bursts to avoid repeated full scans', asyn
           customMetadata: {
             generatedAt: '2026-12-17T16:00:00.000Z',
             rowCount: '123',
-            schemaVersion: '4'
+            schemaVersion: '5'
           }
         };
       }

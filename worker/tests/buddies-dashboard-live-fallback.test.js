@@ -6,7 +6,6 @@ import { publishDashboardFallbackFromMinuteFact } from '../src/pages-dashboard-l
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
 import { FakeR2 } from './helpers/fake-r2.js';
 
-const HOT_STATE_KEY = 'stationhead/buddies/dashboard-hot-state.json';
 const DASHBOARD_KEY = pagesR2ResponseKey('dashboard');
 
 function stalePayload(observedAt) {
@@ -45,10 +44,23 @@ function stalePayload(observedAt) {
 test('Buddies dashboard fallback advances a stale current model without D1', async () => {
   const previousAt = Date.parse('2026-10-01T12:00:00Z');
   const observedAt = Date.parse('2026-10-01T12:25:00Z');
+  // Public-only seed: the stale published dashboard object, in raw-response
+  // form, is the base (no hot-state object is read or written).
   const r2 = new FakeR2(new Map([[
-    HOT_STATE_KEY,
-    JSON.stringify({ version: 1, updated_at: previousAt, payload: stalePayload(previousAt) }),
+    DASHBOARD_KEY,
+    JSON.stringify(stalePayload(previousAt)),
   ]]));
+  const customMetadata = {
+    version: '1',
+    format: 'raw-response-v1',
+    status: '200',
+    headers_json: JSON.stringify({ 'content-type': 'application/json; charset=utf-8' }),
+    updated_at: String(previousAt),
+    cadence_seconds: '300',
+    model_key: 'dashboard',
+  };
+  r2.options.set(DASHBOARD_KEY, { customMetadata });
+  r2.metadata.set(DASHBOARD_KEY, customMetadata);
   const env = {
     PAGES_RESPONSE_R2: r2,
     MINUTE_DB: {
@@ -103,8 +115,8 @@ test('Buddies dashboard fallback advances a stale current model without D1', asy
 
   assert.equal(result.mode, 'fallback');
   assert.equal(result.skipped, false);
-  assert.deepEqual(r2.puts, [HOT_STATE_KEY, DASHBOARD_KEY]);
-  assert.equal(r2.metadata.get(HOT_STATE_KEY).source, 'buddies');
+  assert.deepEqual(r2.gets, [DASHBOARD_KEY]);
+  assert.deepEqual(r2.puts, [DASHBOARD_KEY]);
   assert.equal(r2.metadata.get(DASHBOARD_KEY).model_key, 'dashboard');
   assert.equal(r2.metadata.get(DASHBOARD_KEY).format, 'raw-response-v1');
   assert.equal(r2.metadata.get(DASHBOARD_KEY).cadence_seconds, '300');

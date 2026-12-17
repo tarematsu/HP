@@ -32,6 +32,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-node
+        with:
+          cache-dependency-path: worker/package-lock.json
 
       - name: Install Worker dependencies
         working-directory: worker

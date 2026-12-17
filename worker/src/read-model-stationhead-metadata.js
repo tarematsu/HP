@@ -65,16 +65,48 @@ async function stationheadRows(db, stationheadTrackIds, includeTrackId = true) {
   }
 }
 
-async function latestQueueIdentityRows(db, positions, includeTrackId = true) {
+// `source` selects the physical schema, independently of includeTrackId:
+// MINUTE_DB stores queue revisions (sh_queue_items there is a VIEW that ranks
+// every complete revision before the current-queue filter can apply), while
+// BUDDIES_DB stores sh_queue_items as a plain table.
+async function latestQueueIdentityRows(db, positions, { source, includeTrackId = true } = {}) {
   if (!db?.prepare || !positions.length) return [];
-  try {
-    const statement = db.prepare(`WITH latest_queue AS (
+  if (source !== 'minute' && source !== 'buddies') {
+    throw new TypeError(`latestQueueIdentityRows: unknown source ${String(source)}`);
+  }
+  const latestQueue = `latest_queue AS (
         SELECT station_id,start_time
         FROM sh_queue_current
         WHERE station_id IS NOT NULL AND start_time IS NOT NULL
         ORDER BY observed_at DESC
         LIMIT 1
+      )`;
+  // Direct form of the MINUTE sh_queue_items VIEW (migration 066), bounded to
+  // the current station/start_time before ranking: same partition/order, rn=1
+  // is the latest complete revision per channel, observed_at=effective_at and
+  // the item columns map 1:1.
+  const sql = source === 'minute'
+    ? `WITH ${latestQueue},
+      ranked AS (
+        SELECT r.id,r.effective_at,
+          ROW_NUMBER() OVER (
+            PARTITION BY r.channel_id,COALESCE(r.station_id,-1),r.queue_start_time
+            ORDER BY r.effective_at DESC,r.id DESC
+          ) AS rn
+        FROM latest_queue l
+        JOIN sh_queue_revisions r
+          ON r.queue_start_time=l.start_time AND r.station_id=l.station_id
+          AND r.status='complete'
       )
+      SELECT ${includeTrackId ? 'i.track_id' : 'NULL'} AS track_id,
+        i.position,i.queue_track_id,i.stationhead_track_id,i.spotify_id,i.isrc,
+        NULL AS title,NULL AS artist,NULL AS album_name,NULL AS thumbnail_url,
+        r.effective_at AS fetched_at
+      FROM ranked r
+      JOIN sh_queue_revision_items i ON i.revision_id=r.id
+      WHERE r.rn=1 AND i.position IN (${placeholders(positions.length)})
+      ORDER BY r.effective_at DESC`
+    : `WITH ${latestQueue}
       SELECT ${includeTrackId ? 'q.track_id' : 'NULL'} AS track_id,
         q.position,q.queue_track_id,q.stationhead_track_id,q.spotify_id,q.isrc,
         NULL AS title,NULL AS artist,NULL AS album_name,NULL AS thumbnail_url,
@@ -83,7 +115,9 @@ async function latestQueueIdentityRows(db, positions, includeTrackId = true) {
       JOIN sh_queue_items q
         ON q.station_id=l.station_id AND q.start_time=l.start_time
       WHERE q.position IN (${placeholders(positions.length)})
-      ORDER BY q.observed_at DESC`).bind(...positions);
+      ORDER BY q.observed_at DESC`;
+  try {
+    const statement = db.prepare(sql).bind(...positions);
     if (typeof statement?.all !== 'function') return [];
     const result = await statement.all();
     return result?.results || [];
@@ -176,9 +210,13 @@ export async function loadPlaybackReadModelTrackMetadata(env, tracks, limit = 80
       && !keys.stationheadTrackIds.size && !keys.positions.size) return [];
 
   const positions = [...keys.positions];
-  const localQueueRows = await latestQueueIdentityRows(env?.MINUTE_DB, positions, true);
+  const localQueueRows = await latestQueueIdentityRows(
+    env?.MINUTE_DB, positions, { source: 'minute', includeTrackId: true },
+  );
   const sourceQueueRows = env?.BUDDIES_DB && env.BUDDIES_DB !== env.MINUTE_DB
-    ? await latestQueueIdentityRows(env.BUDDIES_DB, positions, false)
+    ? await latestQueueIdentityRows(
+      env.BUDDIES_DB, positions, { source: 'buddies', includeTrackId: false },
+    )
     : [];
   const queueIdentityRows = mergeQueueIdentityRows([...localQueueRows, ...sourceQueueRows]);
   for (const row of queueIdentityRows) {

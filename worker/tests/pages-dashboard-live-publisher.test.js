@@ -15,8 +15,11 @@ test('committed live minute facts immediately publish the current dashboard mode
   assert.match(fastStore, /await publishCurrentDashboard\(env, input, fact\)/);
   assert.match(publisher, /publishStationheadReadModel\(bucket, 'buddies'/);
   assert.match(readModelState, /saveMaterializedR2Response/);
-  assert.match(publisher, /BUDDIES_DASHBOARD_HOT_STATE_KEY/);
-  assert.match(publisher, /saveHotState\(bucket, payload, now\)/);
+  // Buddies dashboard is public-only: no hot-state put/read, and the public
+  // payload retains the _live_* seed the next incremental publish reads back.
+  assert.doesNotMatch(publisher, /BUDDIES_DASHBOARD_HOT_STATE_KEY|saveHotState|state_seeded/);
+  assert.match(publisher, /hotKey: null/);
+  assert.match(publisher, /must retain its _live_\*/);
   assert.match(publisher, /savePublicEnvelope\(bucket, payload, now\)/);
   assert.match(publisher, /directFiveMinuteStreamHistory\(history\)/);
 });
@@ -33,7 +36,7 @@ test('steady-state live publication is differential and reads D1 only for bounde
   assert.match(publisher, /mode = 'recovery'/);
   assert.match(publisher, /mode = 'bootstrap'/);
   assert.match(publisher, /loadExistingState\(bucket\)/);
-  assert.match(publisher, /saveHotState/);
+  assert.doesNotMatch(publisher, /saveStationheadReadModelHotState/);
   assert.doesNotMatch(publisher, /FROM sh_dashboard_history_5m/);
 });
 

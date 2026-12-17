@@ -9,7 +9,6 @@ import {
   loadStationheadReadModelState,
   publishStationheadReadModel,
   readStationheadJsonObject,
-  saveStationheadReadModelHotState,
   stationheadFiveMinuteBucket,
   STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS,
   STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS,
@@ -27,7 +26,6 @@ const INCREMENTAL_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS;
 const RECOVERY_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS;
 const BUDDIES_PROFILE = requireStationheadSourceProfile('buddies');
 const DASHBOARD_MODEL_KEY = BUDDIES_PROFILE.modelKey;
-export const BUDDIES_DASHBOARD_HOT_STATE_KEY = BUDDIES_PROFILE.readModelHotKey;
 const BUDDIES_PLAYBACK_HOT_STATE_KEY = BUDDIES_PROFILE.playbackHotKey;
 
 function positiveInteger(value) {
@@ -56,23 +54,17 @@ function cycleState(now) {
 }
 
 async function loadExistingState(bucket) {
+  // Public-only seed (no hot-state object): the published dashboard payload
+  // is read back as the next incremental base, so it must retain its _live_*
+  // seed fields (_live_source_minute_at, member/listens cycles, daily-summary
+  // retry, ...). Stripping them from the public envelope would lose the
+  // delta baselines and force a bootstrap on the following publish.
   return loadStationheadReadModelState(bucket, {
-    hotKey: BUDDIES_DASHBOARD_HOT_STATE_KEY,
+    hotKey: null,
     modelKey: DASHBOARD_MODEL_KEY,
     upgrade: (payload) => payload?.ok ? payload : null,
   });
 }
-
-function saveHotState(bucket, payload, now) {
-  return saveStationheadReadModelHotState(
-    bucket,
-    BUDDIES_DASHBOARD_HOT_STATE_KEY,
-    payload,
-    now,
-    { modelKey: DASHBOARD_MODEL_KEY },
-  );
-}
-
 
 function snapshotLatest(existing, snapshot, observedAt) {
   const next = { ...(existing || {}) };
@@ -305,8 +297,9 @@ async function bootstrapDashboard(env, seed, channelId, currentMinute, now) {
   };
   if (!env?.MINUTE_DB?.prepare || channelId == null || currentMinute == null) return base;
 
-  const rows = await loadGapRows(
+  const rows = await loadStationheadMinuteFactGapRows(
     env.MINUTE_DB,
+    'buddies',
     channelId,
     currentMinute - 2 * DAY_MS - 1,
     currentMinute,
@@ -499,20 +492,17 @@ export async function publishDashboardFromMinuteFact(env, input, fact, options =
   const now = Number(options.now?.() ?? Date.now());
   const currentMinute = stationheadFiveMinuteBucket(fact?.minute_at ?? fact?.observed_at);
   const channelId = integer(fact?.channel_id ?? input?.snapshot?.channel_id);
-  const existing = await loadExistingState(bucket);
-  let base = existing.payload;
+  let base = (await loadExistingState(bucket)).payload;
   let mode = 'incremental';
   let recoveryRows = 0;
 
   if (base && !needsBootstrap(base, channelId, currentMinute)) {
     const existingMinute = stationheadFiveMinuteBucket(base?._live_source_minute_at ?? base?.latest_observed_at);
     if (currentMinute != null && existingMinute != null && existingMinute >= currentMinute) {
-      if (existing.source === 'public') await saveHotState(bucket, base, now);
       return {
         skipped: true,
         reason: 'already-published',
         minute_at: currentMinute,
-        state_seeded: existing.source === 'public',
       };
     }
 
@@ -546,7 +536,6 @@ export async function publishDashboardFromMinuteFact(env, input, fact, options =
   payload = refreshDerived(payload, now);
   payload = await refreshDailySummariesIfDue(env, payload, now);
 
-  await saveHotState(bucket, payload, now);
   await savePublicEnvelope(bucket, payload, now);
   console.log(JSON.stringify({
     event: 'pages_dashboard_live_published',

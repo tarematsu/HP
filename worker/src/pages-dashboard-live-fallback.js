@@ -1,16 +1,11 @@
 import { directFiveMinuteStreamHistory } from '../../packages/sh-shared/dashboard-chart-support.mjs';
-import { requireStationheadSourceProfile } from '../../packages/sh-shared/stationhead-source.mjs';
 import {
   loadStationheadReadModelState,
   publishStationheadReadModel,
-  saveStationheadReadModelHotState,
 } from './stationhead-read-model-state.js';
 import { DAY_MS, finiteNumber as finite, integerOrNull as integer } from './shared-utils.js';
 
 const FIVE_MINUTES_MS = 5 * 60_000;
-const BUDDIES_PROFILE = requireStationheadSourceProfile('buddies');
-const DASHBOARD_MODEL_KEY = BUDDIES_PROFILE.modelKey;
-const HOT_STATE_KEY = BUDDIES_PROFILE.readModelHotKey;
 
 function bucketAt(value) {
   const parsed = finite(value);
@@ -18,8 +13,12 @@ function bucketAt(value) {
 }
 
 async function loadBase(bucket) {
+  // Public-only seed (no hot-state object), matching the primary publisher:
+  // the published payload is the next base, so it must retain its _live_*
+  // seed fields.
   const { payload } = await loadStationheadReadModelState(bucket, {
     source: 'buddies',
+    hotKey: null,
     upgrade: (value) => value?.ok ? value : null,
   });
   return payload;
@@ -151,10 +150,6 @@ async function purgeDashboardCache() {
 }
 
 async function persist(bucket, payload, now) {
-  await saveStationheadReadModelHotState(bucket, HOT_STATE_KEY, payload, now, {
-    modelKey: DASHBOARD_MODEL_KEY,
-    source: 'buddies',
-  });
   await publishStationheadReadModel(bucket, 'buddies', payload, now, {
     headers: {
       'content-type': 'application/json; charset=utf-8',

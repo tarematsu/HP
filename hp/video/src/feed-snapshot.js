@@ -7,7 +7,8 @@ import { runtimeEnvForDb } from './runtime-env.js';
 import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
 
 const SNAPSHOT_KEY = 'video/active-playback/v1.json';
-const SNAPSHOT_SCHEMA_VERSION = 4;
+const SNAPSHOT_SCHEMA_VERSION = 5;
+const SNAPSHOT_READ_VERSIONS = new Set([4, 5]);
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
 // Full active-video scan costs ~42k rows read per refresh; coalesce bursts.
 const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
@@ -26,24 +27,62 @@ function validItem(value) {
     && (value.classification == null || ['anime', 'other'].includes(String(value.classification)));
 }
 
+// v5 items are tuples [id, mediaUrl, firstSeenMs, flag] where flag is
+// 'a' (anime), 'o' (other) or '' (null); orientation is re-derived from
+// the URL. v4 object items remain readable for rollback safety.
+function decodeItem(item, version) {
+  if (version === 5) {
+    if (!Array.isArray(item) || item.length !== 4) return null;
+    const [id, mediaUrl, firstSeenMs, flag] = item;
+    if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return null;
+    if (typeof mediaUrl !== 'string' || !mediaUrl) return null;
+    if (!Number.isFinite(Number(firstSeenMs))) return null;
+    if (!['a', 'o', ''].includes(flag)) return null;
+    return {
+      id: Number(id),
+      mediaUrl,
+      firstSeenAt: new Date(Number(firstSeenMs)).toISOString(),
+      orientation: inferVideoOrientation(mediaUrl),
+      classification: flag === 'a' ? 'anime' : flag === 'o' ? 'other' : null
+    };
+  }
+  if (!validItem(item)) return null;
+  return {
+    id: Number(item.id),
+    mediaUrl: item.mediaUrl,
+    firstSeenAt: String(item.firstSeenAt || ''),
+    orientation: String(item.orientation),
+    classification: item.classification === 'anime' || item.classification === 'other' ? item.classification : null
+  };
+}
+
 function parseSnapshot(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  if (value.schemaVersion !== SNAPSHOT_SCHEMA_VERSION || !Array.isArray(value.items)) return null;
-  if (!value.items.every(validItem)) return null;
+  if (!SNAPSHOT_READ_VERSIONS.has(value.schemaVersion) || !Array.isArray(value.items)) return null;
+  const decoded = value.items.map((item) => decodeItem(item, value.schemaVersion));
+  if (decoded.some((item) => item === null)) return null;
   const generatedAt = String(value.generatedAt || '');
   const generatedMs = Date.parse(generatedAt);
   return {
-    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    schemaVersion: value.schemaVersion,
     contentHash: String(value.contentHash || ''),
     generatedAt,
-    items: prepareWeightedRows(value.items.map((item) => ({
-      id: Number(item.id),
-      mediaUrl: item.mediaUrl,
-      firstSeenAt: String(item.firstSeenAt || ''),
-      orientation: String(item.orientation),
-      classification: item.classification === 'anime' || item.classification === 'other' ? item.classification : null
-    })), Number.isFinite(generatedMs) ? generatedMs : Date.now())
+    items: prepareWeightedRows(decoded, Number.isFinite(generatedMs) ? generatedMs : Date.now())
   };
+}
+
+function encodeSnapshotBody(snapshot) {
+  return JSON.stringify({
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    contentHash: snapshot.contentHash,
+    generatedAt: snapshot.generatedAt,
+    items: snapshot.items.map((item) => [
+      item.id,
+      item.mediaUrl,
+      Date.parse(item.firstSeenAt) || 0,
+      item.classification === 'anime' ? 'a' : item.classification === 'other' ? 'o' : ''
+    ])
+  });
 }
 
 function cacheApi() {
@@ -159,7 +198,7 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
     && Number(existing?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION
     && existingDay === snapshotDay;
   if (!unchanged) {
-    await bucket.put(SNAPSHOT_KEY, JSON.stringify(snapshot), {
+    await bucket.put(SNAPSHOT_KEY, encodeSnapshotBody(snapshot), {
       httpMetadata: {
         contentType: 'application/json; charset=utf-8',
         cacheControl: 'private, max-age=300'
@@ -178,12 +217,10 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
     snapshot,
     expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS
   });
-  await cacheSnapshot({
-    schemaVersion: snapshot.schemaVersion,
-    contentHash: snapshot.contentHash,
-    generatedAt: snapshot.generatedAt,
+  await cacheSnapshot(snapshot, encodeSnapshotBody({
+    ...snapshot,
     items: snapshot.items.map(({ weightExponent, ...item }) => item)
-  });
+  }));
   return { written: !unchanged, rowCount: snapshot.items.length };
 }
 

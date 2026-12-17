@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
+        with:
+          cache-dependency-path: worker/package-lock.json
       - name: Resolve Cloudflare account context
         uses: ./.github/actions/cloudflare-context
         with:
