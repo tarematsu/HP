@@ -55,7 +55,6 @@ const DIAGNOSTIC_SECTION_LIMITS = Object.freeze({
   telemetry: 6_500,
   r2Collection: 12_000,
   homePanelLiveTail: 6_500,
-  homePanelLiveTail: 6_500,
 });
 
 export function isCurrentMainTarget(targetSha, mainSha) {
