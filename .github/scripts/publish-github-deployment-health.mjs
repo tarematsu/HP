@@ -100,6 +100,10 @@ export async function publishDeploymentHealthFromEnvironment() {
   }
   const synchronizedBody = replaceObservabilityCurrentMainSha(issue.body, releaseStatus?.main?.sha);
   const body = buildDeploymentHealthIssueBody(synchronizedBody, deploymentSummary, releaseSummary);
+  if (body === issue.body) {
+    console.log(`GitHub deployment and release health unchanged; skipping issue #${issueNumber} update`);
+    return;
+  }
   await request('PATCH', `/issues/${issueNumber}`, {
     title: issue.title,
     body,

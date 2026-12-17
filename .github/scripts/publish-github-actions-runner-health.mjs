@@ -71,6 +71,10 @@ export async function publishActionsRunnerHealthFromEnvironment() {
   }
   const synchronizedBody = replaceObservabilityCurrentMainSha(issue.body, mainSha);
   const body = buildActionsRunnerHealthIssueBody(synchronizedBody, summary);
+  if (body === issue.body) {
+    console.log(`GitHub Actions runner health unchanged; skipping issue #${issueNumber} update`);
+    return;
+  }
   await request('PATCH', `/issues/${issueNumber}`, {
     title: issue.title,
     body,

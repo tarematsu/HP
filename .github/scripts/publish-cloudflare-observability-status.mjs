@@ -46,16 +46,18 @@ const STATUS_CONTEXTS = {
   r2Collection: 'observability/r2-collection-freshness',
 };
 
+// Detailed sections are a digest; full reports stay in the run summary and
+// artifact. Limits keep the whole body near 30k chars instead of 60k.
 const DIAGNOSTIC_SECTION_LIMITS = Object.freeze({
-  publicHealth: 5_000,
+  publicHealth: 2_500,
   daily: 3_500,
-  freeTier: 6_500,
-  contract: 2_000,
-  d1Insights: 7_000,
-  observability: 6_500,
-  telemetry: 6_500,
-  r2Collection: 12_000,
-  workerLiveTail: 12_000,
+  freeTier: 4_500,
+  contract: 1_000,
+  d1Insights: 3_500,
+  observability: 3_000,
+  telemetry: 3_000,
+  r2Collection: 5_000,
+  workerLiveTail: 5_000,
 });
 
 export function isCurrentMainTarget(targetSha, mainSha) {
@@ -67,28 +69,15 @@ export function isCurrentMainTarget(targetSha, mainSha) {
 function deploymentSummary(activeDeployments) {
   const entries = Object.entries(activeDeployments || {});
   const rows = entries.length
-    ? entries.map(([worker, deployment]) => {
-      const versions = Array.isArray(deployment?.version_ids)
-        ? deployment.version_ids.join(', ')
-        : String(deployment?.version_ids || 'unknown');
-      return `| \`${worker}\` | \`${deployment?.status || 'unknown'}\` | \`${deployment?.deployment_id || 'unknown'}\` | \`${versions || 'unknown'}\` | ${deployment?.created_on || 'unknown'} |`;
-    }).join('\n')
-    : '| - | not captured | not captured | not captured | not captured |';
-  return `### Active Worker deployments\n\n| Worker | Status | Deployment | Traffic-bearing versions | Deployed at |\n|---|---|---|---|---|\n${rows}`;
+    ? entries.map(([worker, deployment]) => (
+      `| \`${worker}\` | \`${deployment?.status || 'unknown'}\` | ${deployment?.created_on || 'unknown'} |`
+    )).join('\n')
+    : '| - | not captured | not captured |';
+  return `### Active Worker deployments\n\n| Worker | Status | Deployed at |\n|---|---|---|\n${rows}`;
 }
 
-function recentMergeSummary(recentMerges) {
-  const rows = (Array.isArray(recentMerges) ? recentMerges : []).slice(0, 5).map((pull) => (
-    `- #${pull.number} ${String(pull.title || '').replace(/\s+/g, ' ').trim()} (\`${pull.merge_commit_sha || 'unknown'}\`, ${pull.merged_at || 'unknown'})`
-  ));
-  return rows.length ? `### Recent merged changes on main\n\n${rows.join('\n')}` : '';
-}
-
-function deploymentAndChangeContext(activeDeployments, recentMerges) {
-  const content = [deploymentSummary(activeDeployments), recentMergeSummary(recentMerges)]
-    .filter(Boolean)
-    .join('\n\n');
-  return `<a id="deployment-context" name="deployment-context"></a>\n## Deployment and change context\n\n<details>\n<summary>Active deployments and recent main changes</summary>\n\n${content}\n\n</details>`;
+function deploymentAndChangeContext(activeDeployments) {
+  return `<a id="deployment-context" name="deployment-context"></a>\n## Deployment and change context\n\n<details>\n<summary>Active deployments</summary>\n\n${deploymentSummary(activeDeployments)}\n\n</details>`;
 }
 
 function diagnosticSection(id, title, body, state, maximum) {
@@ -167,7 +156,6 @@ export function buildIssueBody({
   outcomes,
   summaries = {},
   activeDeployments = {},
-  recentMerges = [],
   actionsRunnerHealthBlock = '',
   deploymentHealthBlock = '',
   previousIssueBody = '',
@@ -223,7 +211,7 @@ ${renderOutcomeRows(outcomes)}
 
 </details>
 
-${deploymentAndChangeContext(activeDeployments, recentMerges)}
+${deploymentAndChangeContext(activeDeployments)}
 
 ## Detailed diagnostics
 ${diagnosticSection('diagnostic-public-health', 'Public application health endpoint snapshots', renderedSummaries.publicHealth, publicHealth.state, DIAGNOSTIC_SECTION_LIMITS.publicHealth)}
@@ -253,23 +241,6 @@ async function currentMainSha(request) {
   }
 }
 
-async function recentMergedPullRequests(request) {
-  try {
-    const pulls = await request('GET', '/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=20');
-    return (Array.isArray(pulls) ? pulls : [])
-      .filter((pull) => pull?.merged_at)
-      .slice(0, 5)
-      .map((pull) => ({
-        number: pull.number,
-        title: pull.title,
-        merge_commit_sha: pull.merge_commit_sha,
-        merged_at: pull.merged_at,
-      }));
-  } catch {
-    return [];
-  }
-}
-
 export async function publishFromEnvironment() {
   const targetSha = requiredEnv('OBSERVABILITY_TARGET_SHA');
   const runUrl = requiredEnv('OBSERVABILITY_RUN_URL');
@@ -286,7 +257,6 @@ export async function publishFromEnvironment() {
   const [
     mainSha,
     activeDeployments,
-    recentMerges,
     publicHealth,
     daily,
     freeTier,
@@ -299,7 +269,6 @@ export async function publishFromEnvironment() {
   ] = await Promise.all([
     currentMainSha(request),
     readOptionalJson('active-worker-deployments.json'),
-    recentMergedPullRequests(request),
     readOptionalText('public-health-endpoints.md'),
     readOptionalText('daily-usage/summary.md'),
     readOptionalText('free-tier-usage/summary.md'),
@@ -347,7 +316,6 @@ export async function publishFromEnvironment() {
     outcomes,
     summaries: { publicHealth, daily, freeTier, contract, d1Insights, observability, telemetry, r2Collection, workerLiveTail },
     activeDeployments,
-    recentMerges,
     actionsRunnerHealthBlock: extractActionsRunnerHealthBlock(existingIssue?.body),
     deploymentHealthBlock: extractDeploymentHealthBlock(existingIssue?.body),
     previousIssueBody: existingIssue?.body,

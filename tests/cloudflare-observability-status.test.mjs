@@ -113,14 +113,10 @@ test('unified observability issue body includes HP and Stationhead deployment co
   assert.match(body, /\| d1Insights \| success \|/);
   assert.match(body, /Workflow source commit:\*\* `abcdef123456`/);
   assert.match(body, /Current main SHA:\*\* `fedcba654321`/);
-  assert.match(body, /deployment-recovery/);
-  assert.match(body, /version-recovery/);
-  assert.match(body, /deployment-sh/);
-  assert.match(body, /deployment-hp/);
-  assert.match(body, /version-sh/);
-  assert.match(body, /version-hp/);
+  assert.match(body, /sh-buddies-recovery/);
+  assert.doesNotMatch(body, /deployment-recovery|version-recovery|deployment-sh|deployment-hp|version-sh|version-hp/);
   assert.doesNotMatch(body, /deployment-video|version-video|homepanel-video/);
-  assert.match(body, /#261 Fix observability diagnostics/);
+  assert.doesNotMatch(body, /#261 Fix observability diagnostics/);
   assert.match(body, /Top D1 queries by rows read/);
   assert.match(body, /Databases: 3/);
   assert.match(body, /Bearer \[redacted\]/);

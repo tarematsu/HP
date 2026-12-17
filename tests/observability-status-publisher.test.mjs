@@ -20,7 +20,7 @@ const read = (path) => readFileSync(new URL(path, root), 'utf8');
 
 test('shared publisher normalizes failures and sanitizes diagnostic text', () => {
   assert.equal(MAX_SECTION_CHARS, 12_000);
-  assert.equal(MAX_ISSUE_BODY_CHARS, 60_000);
+  assert.equal(MAX_ISSUE_BODY_CHARS, 34_000);
   assert.equal(normalizeOutcome(' CANCELLED '), 'cancelled');
   assert.equal(normalizeOutcome('unexpected'), 'unknown');
   assert.equal(statusState('success'), 'success');

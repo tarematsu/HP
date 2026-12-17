@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 export const MAX_SECTION_CHARS = 12_000;
-export const MAX_ISSUE_BODY_CHARS = 60_000;
+export const MAX_ISSUE_BODY_CHARS = 34_000;
 
 const VALID_OUTCOMES = new Set(['success', 'failure', 'cancelled', 'skipped']);
 
@@ -97,8 +97,11 @@ export function requiredEnv(name) {
 export function createGitHubRequest(userAgent) {
   const repository = requiredEnv('GITHUB_REPOSITORY');
   const token = requiredEnv('GITHUB_TOKEN');
-  return async function githubRequest(method, path, payload) {
-    const response = await fetch(`https://api.github.com/repos/${repository}${path}`, {
+  const githubRequest = async function githubRequest(method, path, payload) {
+    const url = path.startsWith('/search/')
+      ? `https://api.github.com${path}`
+      : `https://api.github.com/repos/${repository}${path}`;
+    const response = await fetch(url, {
       method,
       headers: {
         Accept: 'application/vnd.github+json',
@@ -123,6 +126,8 @@ export function createGitHubRequest(userAgent) {
     }
     return body;
   };
+  githubRequest.repository = repository;
+  return githubRequest;
 }
 
 export async function publishCommitStatuses({
@@ -153,12 +158,28 @@ export async function publishCommitStatuses({
 }
 
 export async function findStatusIssue({ request, title, marker }) {
-  const issues = await request('GET', '/issues?state=all&per_page=100&sort=updated&direction=desc');
-  return issues.find((issue) => (
-    !issue.pull_request
+  const matches = (issue) => (
+    issue
+    && !issue.pull_request
     && issue.title === title
     && String(issue.body || '').includes(marker)
-  )) || null;
+  );
+  // Search returns only the status issue; listing issues downloads up to 100
+  // full bodies (the status body alone is tens of KB) on every lookup.
+  if (request.repository) {
+    try {
+      const query = encodeURIComponent(
+        `repo:${request.repository} type:issue in:title "${title}"`,
+      );
+      const result = await request('GET', `/search/issues?q=${query}&per_page=5`);
+      const found = (result?.items || []).find(matches);
+      if (found) return found;
+    } catch {
+      // Fall through to the bounded list lookup below.
+    }
+  }
+  const issues = await request('GET', '/issues?state=all&per_page=30&sort=updated&direction=desc');
+  return (Array.isArray(issues) ? issues : []).find(matches) || null;
 }
 
 export async function upsertStatusIssue({ request, title, marker, body, existingIssue = null }) {

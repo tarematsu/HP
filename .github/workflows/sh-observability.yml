@@ -182,7 +182,7 @@ jobs:
         uses: ./.github/actions/cloudflare-observability-diagnostics
         with:
           live-tail-workers: ${{ env.CLOUDFLARE_WORKERS }}
-          live-tail-seconds: "90"
+          live-tail-seconds: "30"
 
       - name: Enforce current-deployment telemetry and collection integrity
         id: telemetry-policy
