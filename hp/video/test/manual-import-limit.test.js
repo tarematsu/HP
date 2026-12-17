@@ -7,8 +7,7 @@ import { runManualImport } from '../src/manual-import.js';
 function importRequest(count) {
   return new Request('https://example.com/api/admin/import', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    headers: { 'X-HomePanel-Diagnostic-Id': 'diag-test-123' },
+    headers: { 'content-type': 'application/json', 'X-HomePanel-Diagnostic-Id': 'diag-test-123' },
     body: JSON.stringify({
       sourceUrl: 'https://example.com/source',
       urls: Array.from({ length: count }, (_, index) => `https://cdn.example/${index}.mp4`)
