@@ -31,9 +31,9 @@ const VIDEO_LIVENESS_COORDINATOR_URL = 'https://homepanel.internal/video-livenes
 
 function diagnosticErrorText(error) {
   return String(error?.message || error)
-    .replace(/Bearer\\s+[^\\s,;]+/gi, 'Bearer [redacted]')
-    .replace(/((?:token|secret|password|authorization)\\s*[=:]\\s*)[^\\s,;]+/gi, '$1[redacted]')
-    .replace(/[\\r\\n\\t]+/g, ' ')
+    .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+    .replace(/((?:token|secret|password|authorization)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/[\r\n\t]+/g, ' ')
     .slice(0, 300);
 }
 
