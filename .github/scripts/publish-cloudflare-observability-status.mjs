@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { pathToFileURL } from 'node:url';
+import { readdir, readFile } from 'node:fs/promises';
 import { shouldPublishObservabilityStatus } from './observability-run-ordering.mjs';
 import {
   MAX_ISSUE_BODY_CHARS,
@@ -54,6 +55,7 @@ const DIAGNOSTIC_SECTION_LIMITS = Object.freeze({
   observability: 6_500,
   telemetry: 6_500,
   r2Collection: 12_000,
+  workerLiveTail: 12_000,
 });
 
 export function isCurrentMainTarget(targetSha, mainSha) {
@@ -93,6 +95,40 @@ function diagnosticSection(id, title, body, state, maximum) {
   if (!body) return '';
   const bounded = clipMarkdown(body, maximum);
   return `<a id="${id}" name="${id}"></a>${renderSection(diagnosticSectionTitle(title, state), bounded)}`;
+}
+
+export function extractWorkerLiveTailDiagnostics(workerLogs) {
+  const grouped = new Map();
+  for (const entry of Array.isArray(workerLogs) ? workerLogs : []) {
+    const worker = String(entry?.worker || 'unknown').replace(/[^A-Za-z0-9._-]/g, '_');
+    const matches = [];
+    for (const line of String(entry?.text || '').split(/\r?\n/)) {
+      const offset = line.indexOf('LIVE_TAIL_EVENT=');
+      if (offset < 0) continue;
+      let event;
+      try { event = JSON.parse(line.slice(offset + 'LIVE_TAIL_EVENT='.length)); } catch { continue; }
+      const workers = event?.$workers && typeof event.$workers === 'object' ? event.$workers : {};
+      const metadata = event?.$metadata && typeof event.$metadata === 'object' ? event.$metadata : {};
+      const source = event?.source && typeof event.source === 'object' ? event.source : {};
+      const outcome = String(workers.outcome || source.outcome || '').toLowerCase();
+      const level = String(metadata.level || source.level || '').toLowerCase();
+      if (['error', 'failed', 'failure', 'exception'].includes(outcome) || ['error', 'fatal'].includes(level) || metadata.error || source.error) matches.push(JSON.stringify(event));
+    }
+    if (matches.length) grouped.set(worker, [...(grouped.get(worker) || []), ...matches]);
+  }
+  const sections = [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([worker, events]) => [
+    `### ${worker} — ${events.length} error-like event(s)`, '', '```json', ...events.slice(-10), '```',
+  ].join('\n'));
+  return sections.length ? sections.join('\n\n') : 'No error-like events were captured for monitored Workers in this Live Tail window. This is a short sampling window, not persistent request history.';
+}
+
+async function readWorkerLiveTailDiagnostics() {
+  let names = [];
+  try { names = await readdir('live-tail'); } catch { return 'Live Tail log directory was not available in this workflow run.'; }
+  const logs = await Promise.all(names.filter((name) => /^[A-Za-z0-9._-]+\.log$/.test(name)).map(async (name) => ({
+    worker: name.slice(0, -4), text: await readFile(`live-tail/${name}`, 'utf8').catch(() => ''),
+  })));
+  return extractWorkerLiveTailDiagnostics(logs);
 }
 
 function pendingRunnerHealthBlock() {
@@ -186,6 +222,7 @@ ${diagnosticSection('diagnostic-d1', 'Top D1 queries by rows read', renderedSumm
 ${diagnosticSection('diagnostic-observability', 'Cloudflare metrics and live diagnostics', renderedSummaries.observability, outcomes.query, DIAGNOSTIC_SECTION_LIMITS.observability)}
 ${diagnosticSection('diagnostic-telemetry', 'Current-deployment telemetry policy', renderedSummaries.telemetry, outcomes.telemetry, DIAGNOSTIC_SECTION_LIMITS.telemetry)}
 ${diagnosticSection('diagnostic-r2-collection', 'R2 collection freshness', renderedSummaries.r2Collection || 'R2 diagnostic unavailable', outcomes.r2Collection, DIAGNOSTIC_SECTION_LIMITS.r2Collection)}
+${diagnosticSection('diagnostic-worker-live-tail', 'Worker Live Tail errors (all monitored Workers)', renderedSummaries.workerLiveTail, 'informational', DIAGNOSTIC_SECTION_LIMITS.workerLiveTail)}
 `;
   const safeBody = sanitizeText(body).trim();
   if (safeBody.length > MAX_ISSUE_BODY_CHARS) {
@@ -246,6 +283,7 @@ export async function publishFromEnvironment() {
     observability,
     telemetry,
     r2Collection,
+    workerLiveTail,
   ] = await Promise.all([
     currentMainSha(request),
     readOptionalJson('active-worker-deployments.json'),
@@ -258,6 +296,7 @@ export async function publishFromEnvironment() {
     readOptionalText('observability-summary.md'),
     readOptionalText('telemetry-summary.md'),
     readOptionalText('r2-collection-summary.md'),
+    readWorkerLiveTailDiagnostics(),
   ]);
   if (!isCurrentMainTarget(targetSha, mainSha)) {
     console.log(`::warning title=Skip stale observability issue::target_sha=${targetSha} current_main_sha=${mainSha}`);
@@ -294,7 +333,7 @@ export async function publishFromEnvironment() {
     trigger: process.env.OBSERVABILITY_TRIGGER || 'unknown',
     lookbackMinutes: process.env.LOOKBACK_MINUTES || '60',
     outcomes,
-    summaries: { publicHealth, daily, freeTier, contract, d1Insights, observability, telemetry, r2Collection },
+    summaries: { publicHealth, daily, freeTier, contract, d1Insights, observability, telemetry, r2Collection, workerLiveTail },
     activeDeployments,
     recentMerges,
     actionsRunnerHealthBlock: extractActionsRunnerHealthBlock(existingIssue?.body),
