@@ -25,10 +25,7 @@ test('scheduled collection GitHub Actions stay retired after Worker cutover', ()
   assert.doesNotMatch(leaderboard, /^\s*schedule:\s*$/m);
   assert.doesNotMatch(leaderboard, /import-stationhead-weekly-leaderboard-actions/);
 
-  const kkboxBackfill = read('.github/workflows/backfill-kkbox-japanese-history-once.yml');
-  assert.match(kkboxBackfill, /^\s*workflow_dispatch:\s*$/m);
-  assert.doesNotMatch(kkboxBackfill, /^\s*schedule:\s*$/m);
-  assert.doesNotMatch(kkboxBackfill, /^\s*push:\s*$/m);
+  assert.equal(existsSync(new URL('.github/workflows/backfill-kkbox-japanese-history-once.yml', root)), false);
 });
 
 test('shared dispatcher owns collection timing without owning collection data', () => {
