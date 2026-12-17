@@ -7,58 +7,7 @@ import {
   AMAZON_MUSIC_DEEP_SCAN_PAGES_PER_RUN,
   scanAmazonChart,
 } from '../src/amazon-music-rank-monitor.js';
-
-function jsonResponse(value, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    async json() { return value; },
-  };
-}
-
-function track(id) {
-  return {
-    primaryText: { text: `Song ${id}` },
-    secondaryText: 'Other Artist',
-    primaryTextLink: { deeplink: `/tracks/${id}/song-${id}` },
-  };
-}
-
-function chartDocument(items, next = null) {
-  return {
-    methods: [{
-      template: {
-        items,
-        onCreated: next == null ? [] : [{
-          url: `https://fe.mesk.skill.music.a2z.com/api/showChartsWidget?genreTitle=browsePanel&genreId=popularTracks&widgetId=top-songs&next=${encodeURIComponent(String(next))}`,
-        }],
-      },
-    }],
-  };
-}
-
-function amazonFetch(pages) {
-  let pageIndex = 0;
-  return async (url) => {
-    const value = String(url);
-    if (value.includes('/config.json?')) {
-      return jsonResponse({
-        accessToken: 'access',
-        deviceId: 'device',
-        sessionId: 'session',
-        version: '1.0.11376.0',
-        csrf: { token: 'csrf', ts: 123, rnd: 456 },
-      });
-    }
-    if (value.endsWith('/api/showHome')) return jsonResponse({ methods: [] });
-    if (value.includes('/api/showChartsWidget?')) {
-      const page = pages[pageIndex];
-      pageIndex += 1;
-      return jsonResponse(page);
-    }
-    throw new Error(`Unexpected request: ${value}`);
-  };
-}
+import { amazonFetch, chartDocument, track } from './helpers/amazon-music-fixtures.js';
 
 test('deep scan pacing window leaves headroom inside the 10-minute cron interval', () => {
   assert.equal(AMAZON_MUSIC_DEEP_SCAN_PACING_WINDOW_MS, 570_000);

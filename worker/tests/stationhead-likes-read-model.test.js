@@ -6,23 +6,7 @@ import {
   stationheadLikeRanking,
   stationheadLikesModelKey,
 } from '../src/stationhead-likes-read-model.js';
-
-class FakeR2 {
-  constructor() { this.values = new Map(); this.puts = []; }
-  async get(key) {
-    const entry = this.values.get(key);
-    if (!entry) return null;
-    return {
-      body: entry.body,
-      customMetadata: entry.options?.customMetadata || {},
-      writeHttpMetadata() {},
-    };
-  }
-  async put(key, body, options = {}) {
-    this.puts.push(key);
-    this.values.set(key, { body, options });
-  }
-}
+import { FakeR2 } from './helpers/fake-r2.js';
 
 test('Stationhead likes ranking is canonical and sorted by latest count', () => {
   const ranking = stationheadLikeRanking({
@@ -106,7 +90,7 @@ test('stale likes observations never replace a newer ranking, even when the cont
   assert.equal(older.published, false);
   assert.equal(older.reason, 'stale-observation');
   assert.equal(r2.puts.length, 1);
-  assert.equal(JSON.parse(r2.values.get(expectKey(stationheadLikesModelKey('ohisama'))).body)
+  assert.equal(JSON.parse(r2.values.get(expectKey(stationheadLikesModelKey('ohisama'))))
     .ranking[0].like_count, 24);
 });
 

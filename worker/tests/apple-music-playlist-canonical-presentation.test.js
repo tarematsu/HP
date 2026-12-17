@@ -4,31 +4,9 @@ import test from 'node:test';
 import { canonicalizeAppleMusicPlaylistPresentation } from '../src/apple-music-playlist-canonical-presentation.js';
 import { APPLE_MUSIC_PLAYLIST_PAGES_MODEL_KEY } from '../src/apple-music-playlist-collector.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 
 const LATEST_KEY = 'apple-music/playlists/latest.json';
-
-class FakeR2 {
-  constructor(initial = {}) {
-    this.values = new Map(Object.entries(initial).map(([key, value]) => [key, JSON.stringify(value)]));
-    this.putCount = 0;
-  }
-
-  async get(key) {
-    const value = this.values.get(key);
-    if (value == null) return null;
-    return {
-      async json() { return JSON.parse(value); },
-      async text() { return value; },
-    };
-  }
-
-  async put(key, value, options = {}) {
-    this.options ??= new Map();
-    this.options.set(key, options);
-    this.putCount += 1;
-    this.values.set(key, String(value));
-  }
-}
 
 class FakeOtherDb {
   constructor(refs = {}) {

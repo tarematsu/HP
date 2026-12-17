@@ -7,6 +7,7 @@ import {
   PLAYBACK_EVENT_HISTORY_SQL,
   trackHistoryDayShardRanges,
 } from '../src/pages-track-history-r2-shards.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 
 const DAY_START = Date.UTC(2026, 6, 23);
 
@@ -22,29 +23,6 @@ test('scheduled shard generation uses bounded direct revision history SQL by def
   assert.match(history.sql, /INDEXED BY idx_sh_minute_facts_time/);
   assert.doesNotMatch(history.sql, /FROM sh_queue_items\b/);
 });
-
-class FakeR2 {
-  constructor() {
-    this.values = new Map();
-    this.puts = 0;
-    this.gets = 0;
-  }
-
-  async put(key, value) {
-    this.puts += 1;
-    this.values.set(key, String(value));
-  }
-
-  async get(key) {
-    this.gets += 1;
-    const value = this.values.get(key);
-    if (value == null) return null;
-    return {
-      async json() { return JSON.parse(value); },
-      async text() { return value; },
-    };
-  }
-}
 
 class FakeDb {
   constructor() {
@@ -269,8 +247,8 @@ test('explicit maintenance keeps staging shards in R2 and writes a stable R2 day
   const day = await loadTrackHistoryDayReadModel(r2, '2026-07-23');
   assert.equal(day.payload.rows.length, 1);
   assert.equal(day.payload.rows[0].play_count, 8);
-  assert.equal(r2.puts, 10);
-  assert.equal(r2.gets, 10);
+  assert.equal(r2.puts.length, 10);
+  assert.equal(r2.gets.length, 10);
   assert.equal(db.batches.length, 0);
   assert.equal(db.deletes.length, 0);
   assert.equal(sourceDb.selects.length, 8);

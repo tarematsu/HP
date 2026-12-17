@@ -1,5 +1,5 @@
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
-import { getJson, text } from './shared-utils.js';
+import { decodeHtml, getJson, jstDate, nestedStrings, PUBLIC_HEADERS, putJson, text } from './shared-utils.js';
 
 export const APPLE_MUSIC_PLAYLIST_PAGES_MODEL_KEY = 'apple-music-playlists';
 
@@ -16,11 +16,6 @@ const APPLE_MODEL_KEY = 'apple-music/read-model/latest.json';
 const MAX_PLAYLISTS_PER_RUN = 5;
 const MAX_KNOWN_PLAYLISTS = 900;
 const MAX_RELATED_LINKS_PER_PAGE = 12;
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
 
 export const APPLE_MUSIC_PLAYLIST_SEEDS = Object.freeze([
   'https://music.apple.com/jp/artist/-/1541126420',
@@ -33,20 +28,6 @@ export const APPLE_MUSIC_PLAYLIST_SEEDS = Object.freeze([
   'https://music.apple.com/jp/new/top-charts/playlists',
   'https://music.apple.com/jp/genre/j-pop/27',
 ]);
-
-function jstDate(now = Date.now()) {
-  const date = new Date(Number(now) + 9 * 60 * 60_000);
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
-}
-
-function decodeHtml(value) {
-  return String(value || '')
-    .replaceAll('&amp;', '&')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>');
-}
 
 function normalizeArtistName(value) {
   return String(value || '')
@@ -246,20 +227,12 @@ function collectRecordings(node, tracks, seen, inheritedPosition = null) {
   }
 }
 
-function nestedStrings(value, depth = 0) {
-  if (depth > 4 || value === null || value === undefined) return [];
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.flatMap((item) => nestedStrings(item, depth + 1));
-  if (typeof value !== 'object') return [];
-  return Object.values(value).flatMap((item) => nestedStrings(item, depth + 1));
-}
-
 function serializedTrackArtist(item) {
   if (!item || typeof item !== 'object') return null;
   const ids = [item.artistId, item.artistID].filter(Boolean);
   const artistFields = Object.entries(item)
     .filter(([key]) => /artist/iu.test(key))
-    .flatMap(([, value]) => nestedStrings(value));
+    .flatMap(([, value]) => nestedStrings(value, 4));
   return artistFromIdentity({ ids, names: artistFields, urls: artistFields });
 }
 
@@ -390,15 +363,6 @@ export function parseAppleMusicPlaylistPage(html, sourceUrl) {
       .filter((item) => item !== url)
       .slice(0, MAX_RELATED_LINKS_PER_PAGE),
   };
-}
-
-async function putJson(r2, key, value, metadata = {}) {
-  const body = JSON.stringify(value);
-  await r2.put(key, body, {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    customMetadata: Object.fromEntries(Object.entries(metadata).map(([name, item]) => [name, String(item)])),
-  });
-  return body.length;
 }
 
 async function fetchHtml(fetchImpl, url) {

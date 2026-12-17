@@ -5,7 +5,7 @@ import {
 } from './track-title-artist-identity.js';
 import { APPLE_MUSIC_PLAYLIST_PAGES_MODEL_KEY } from './apple-music-playlist-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
-import { getJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
+import { getJson, PUBLIC_HEADERS, putJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 const LATEST_KEY = 'apple-music/playlists/latest.json';
 const PRESENTATION_VERSION = 2;
@@ -13,11 +13,6 @@ const REFRESH_INTERVAL_MS = 12 * 60 * 60_000;
 const LOOKUP_CHUNK_SIZE = 70;
 const PRIMARY_ARTIST_KEY = 'sakurazaka46';
 const PRIMARY_ARTIST_NAME = '櫻坂46';
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
 
 function normalizedTitle(value) {
   return String(value || '')
@@ -44,13 +39,6 @@ function sourceKey(track) {
 
 function placeholders(count) {
   return Array.from({ length: count }, () => '?').join(',');
-}
-
-async function putJson(r2, key, value, metadata = {}) {
-  await r2.put(key, JSON.stringify(value), {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    customMetadata: Object.fromEntries(Object.entries(metadata).map(([name, item]) => [name, String(item)])),
-  });
 }
 
 async function loadAppleTrackRefs(db, appleIds) {

@@ -8,29 +8,7 @@ import {
   extractAmazonTrackRelatedPlaylists,
   selectAmazonTrackPlaylistBatch,
 } from '../src/amazon-music-track-playlist-collector.js';
-
-class FakeR2 {
-  constructor(seed = {}) {
-    this.values = new Map(Object.entries(seed).map(([key, value]) => [key, JSON.stringify(value)]));
-  }
-
-  async get(key) {
-    if (!this.values.has(key)) return null;
-    const raw = this.values.get(key);
-    return {
-      json: async () => JSON.parse(raw),
-      text: async () => raw,
-    };
-  }
-
-  async put(key, value) {
-    this.values.set(key, String(value));
-  }
-
-  json(key) {
-    return JSON.parse(this.values.get(key));
-  }
-}
+import { FakeR2 } from './helpers/fake-r2.js';
 
 function sourceModel() {
   return {

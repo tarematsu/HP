@@ -1,13 +1,8 @@
 import { AMAZON_MUSIC_TRACK_PLAYLIST_MODEL_KEY } from './amazon-music-track-playlist-collector.js';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
+import { PUBLIC_HEADERS } from './shared-utils.js';
 
 export const AMAZON_MUSIC_TRACK_PLAYLIST_PAGES_MODEL_KEY = 'amazon-music-playlists';
-
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
 
 async function readJson(r2, key) {
   const object = await r2?.get?.(key);

@@ -4,24 +4,12 @@ import {
   APPLE_MUSIC_PAGES_MODEL_KEY,
 } from './apple-music-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
-import { getJson, text } from './shared-utils.js';
+import { getJson, PUBLIC_HEADERS, putJson, text } from './shared-utils.js';
 
 const READ_MODEL_KEY = 'apple-music/read-model/latest.json';
 const ARTIST_PREFIX = `apple-music/artist/${APPLE_MUSIC_ARTIST_ID}/`;
 const PRESENTATION_VERSION = 1;
 const REFRESH_INTERVAL_MS = 24 * 60 * 60_000;
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
-
-async function putJson(r2, key, value, metadata = {}) {
-  await r2.put(key, JSON.stringify(value), {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    customMetadata: Object.fromEntries(Object.entries(metadata).map(([name, item]) => [name, String(item)])),
-  });
-}
 
 function flattenRegions(regions) {
   const normalized = Array.isArray(regions) ? regions : [];

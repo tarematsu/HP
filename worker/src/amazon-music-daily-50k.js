@@ -12,7 +12,7 @@ import { recordAmazonTop500Check } from './amazon-music-top500-history.js';
 import { resolveAmazonMusicTracks } from './amazon-music-track-identity.js';
 import { isAmazonMusicTitleTrack } from './amazon-music-title-tracks.js';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
-import { getJson, putJson, text, safeIntegerOrNull as integer } from './shared-utils.js';
+import { getJson, jstDate, PUBLIC_HEADERS, putJson, text, safeIntegerOrNull as integer } from './shared-utils.js';
 
 export const AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK = 50_000;
 export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 20;
@@ -30,16 +30,6 @@ const GROUP_ALIASES = Object.freeze([
   ['日向坂46', ['日向坂46', 'Hinatazaka46', 'Hinatazaka 46']],
   ['乃木坂46', ['乃木坂46', 'Nogizaka46', 'Nogizaka 46']],
 ]);
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
-
-function jstDate(now) {
-  const shifted = new Date(Number(now) + 9 * 60 * 60_000);
-  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
-}
 
 function canonicalGroup(artist) {
   const value = text(artist)?.normalize('NFKC').toLowerCase() || '';

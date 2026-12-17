@@ -4,34 +4,10 @@ import test from 'node:test';
 
 import { publishDashboardFallbackFromMinuteFact } from '../src/pages-dashboard-live-fallback.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 
 const HOT_STATE_KEY = 'stationhead/buddies/dashboard-hot-state.json';
 const DASHBOARD_KEY = pagesR2ResponseKey('dashboard');
-
-class FakeR2 {
-  constructor(initial = new Map()) {
-    this.values = initial;
-    this.gets = [];
-    this.puts = [];
-    this.metadata = new Map();
-  }
-
-  async get(key) {
-    this.gets.push(key);
-    const raw = this.values.get(key);
-    if (raw == null) return null;
-    return {
-      async json() { return JSON.parse(raw); },
-      async text() { return raw; },
-    };
-  }
-
-  async put(key, value, options = {}) {
-    this.puts.push(key);
-    this.values.set(key, String(value));
-    this.metadata.set(key, options.customMetadata || {});
-  }
-}
 
 function stalePayload(observedAt) {
   return {

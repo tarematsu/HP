@@ -8,6 +8,7 @@ import {
   queuePersistenceCheckpointDue,
 } from '../src/persist-structure-budget-entry.js';
 import { QUEUE_PLAN_PREFIX } from '../src/queue-plan-r2.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 
 const MINUTE_MS = 60_000;
 const TEST_CHECKPOINT_MINUTES = 20;
@@ -42,31 +43,6 @@ function fakeEnv(overrides = {}) {
     QUEUE_STABLE_CHECKPOINT_MINUTES: TEST_CHECKPOINT_MINUTES,
     ...overrides,
   };
-}
-
-class FakeR2 {
-  constructor() {
-    this.values = new Map();
-    this.reads = 0;
-    this.puts = 0;
-    this.deletes = 0;
-  }
-
-  async get(key) {
-    this.reads += 1;
-    const value = this.values.get(key);
-    return value == null ? null : { async json() { return JSON.parse(value); } };
-  }
-
-  async put(key, value) {
-    this.puts += 1;
-    this.values.set(key, value);
-  }
-
-  async delete(key) {
-    this.deletes += 1;
-    this.values.delete(key);
-  }
 }
 
 function seedStablePlan(r2, observedAt = TEST_CHECKPOINT_MINUTES * MINUTE_MS) {
@@ -107,7 +83,7 @@ test('stable non-checkpoint invocation uses R2 without reading D1', async () => 
   );
   assert.equal(result.stable_checkpoint_skipped, true);
   assert.equal(r2.reads, 1);
-  assert.equal(r2.puts, 0);
+  assert.equal(r2.puts.length, 0);
   assert.equal(r2.deletes, 0);
 });
 
@@ -137,7 +113,7 @@ test('checkpoint refreshes the R2 plan from one D1 planning read', async () => {
   assert.equal(result.stable_checkpoint_skipped, false);
   assert.equal(planningReads, 1);
   assert.equal(r2.deletes, 1);
-  assert.equal(r2.puts, 1);
+  assert.equal(r2.puts.length, 1);
 });
 
 test('structure writes preserve the likes stage so bite counts are materialized', async () => {

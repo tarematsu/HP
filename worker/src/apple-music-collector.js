@@ -1,5 +1,5 @@
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
-import { getJson, text } from './shared-utils.js';
+import { getJson, PUBLIC_HEADERS, putJson, text } from './shared-utils.js';
 
 export const APPLE_MUSIC_ARTIST_ID = '1541126420';
 export const APPLE_MUSIC_PAGES_MODEL_KEY = 'apple-music';
@@ -25,11 +25,6 @@ const CALIBRATION_MAX_HOURLY_DAYS = 10;
 const LEARNED_RETRY_HOURS = 3;
 const DIFFUSE_PROBE_INTERVAL_HOURS = 3;
 const CHANGE_EVENT_LIMIT = 256;
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
 
 function normalizedIsrc(value) {
   const parsed = text(value)?.toUpperCase().replace(/[-\s]/gu, '') || null;
@@ -195,15 +190,6 @@ export async function fetchAppleMusicRegion(region, { token, fetchImpl = fetch }
     source: 'apple-music-web-top-songs',
     tracks: await fetchAppleMusicTopSongs(region, token, fetchImpl),
   };
-}
-
-async function putJson(r2, key, value, metadata = {}) {
-  const body = JSON.stringify(value);
-  await r2.put(key, body, {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    customMetadata: Object.fromEntries(Object.entries(metadata).map(([name, item]) => [name, String(item)])),
-  });
-  return body.length;
 }
 
 function trackIdentityKey(track) {

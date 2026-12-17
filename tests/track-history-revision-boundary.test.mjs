@@ -1,64 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 
 import {
   TRACK_HISTORY_GRACE_MS,
   TRACK_HISTORY_SQL,
 } from '../site/functions/lib/track-history-handler.js';
-
-function createDatabase() {
-  const db = new DatabaseSync(':memory:');
-  db.exec(`
-    CREATE TABLE sh_queue_snapshots (
-      id INTEGER PRIMARY KEY,
-      observed_at INTEGER NOT NULL,
-      station_id INTEGER,
-      queue_id INTEGER,
-      start_time INTEGER,
-      is_paused INTEGER,
-      raw_json TEXT NOT NULL
-    );
-    CREATE TABLE sh_queue_items (
-      id INTEGER PRIMARY KEY,
-      observed_at INTEGER NOT NULL,
-      station_id INTEGER NOT NULL,
-      queue_id INTEGER,
-      start_time INTEGER NOT NULL,
-      position INTEGER NOT NULL,
-      queue_track_id INTEGER,
-      stationhead_track_id INTEGER,
-      spotify_id TEXT,
-      apple_music_id TEXT,
-      deezer_id TEXT,
-      isrc TEXT,
-      duration_ms INTEGER,
-      preview_url TEXT,
-      bite_count INTEGER,
-      raw_json TEXT NOT NULL,
-      UNIQUE(station_id,start_time,position)
-    );
-    CREATE TABLE sh_track_metadata (
-      spotify_id TEXT PRIMARY KEY,
-      title TEXT,
-      artist TEXT,
-      display_title TEXT,
-      thumbnail_url TEXT,
-      spotify_url TEXT,
-      source TEXT,
-      fetched_at INTEGER,
-      raw_json TEXT
-    );
-    CREATE TABLE sh_channel_snapshots (
-      id INTEGER PRIMARY KEY,
-      observed_at INTEGER NOT NULL,
-      station_id INTEGER,
-      is_launched INTEGER,
-      is_broadcasting INTEGER
-    );
-  `);
-  return db;
-}
+import { createDatabase } from './helpers/track-history-db.mjs';
 
 function addQueue(db, { start, tracks, evidenceAt = start, station = 1, queueId = start }) {
   const insert = db.prepare(`INSERT INTO sh_queue_items (

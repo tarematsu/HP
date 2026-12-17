@@ -12,6 +12,11 @@ export const DAY_MS = 86_400_000;
 export const MINUTE_MS = 60_000;
 export const EMPTY_DEPENDENCIES = Object.freeze({});
 export const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
+export const PUBLIC_HEADERS = Object.freeze({
+  'content-type': 'application/json; charset=utf-8',
+  'x-content-type-options': 'nosniff',
+  vary: 'accept-encoding',
+});
 
 export const jsonResponse=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8'}});
 export const jsonNoStoreResponse=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
@@ -120,8 +125,36 @@ export async function getJson(r2, key) {
   return null;
 }
 
-export async function putJson(r2, key, value) {
-  await r2.put(key, JSON.stringify(value), {
+export function jstDate(now = Date.now()) {
+  const date = new Date(Number(now) + 9 * 60 * 60_000);
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function decodeHtml(value) {
+  return String(value || '')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>');
+}
+
+export function nestedStrings(value, maxDepth, depth = 0) {
+  if (depth > maxDepth || value === null || value === undefined) return [];
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap((item) => nestedStrings(item, maxDepth, depth + 1));
+  if (typeof value !== 'object') return [];
+  return Object.values(value).flatMap((item) => nestedStrings(item, maxDepth, depth + 1));
+}
+
+export async function putJson(r2, key, value, metadata) {
+  const body = JSON.stringify(value);
+  const entries = metadata ? Object.entries(metadata) : [];
+  await r2.put(key, body, {
     httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    ...(entries.length
+      ? { customMetadata: Object.fromEntries(entries.map(([name, item]) => [name, String(item)])) }
+      : {}),
   });
+  return body.length;
 }

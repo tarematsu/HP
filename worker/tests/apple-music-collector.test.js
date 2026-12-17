@@ -17,31 +17,7 @@ import {
   resolveAppleMusicTrackIds,
 } from '../src/apple-music-collector.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
-
-class FakeR2 {
-  constructor() {
-    this.values = new Map();
-    this.putCount = 0;
-    this.getCount = 0;
-  }
-
-  async put(key, value, options = {}) {
-    this.options ??= new Map();
-    this.options.set(key, options);
-    this.putCount += 1;
-    this.values.set(key, String(value));
-  }
-
-  async get(key) {
-    this.getCount += 1;
-    const value = this.values.get(key);
-    if (value == null) return null;
-    return {
-      async json() { return JSON.parse(value); },
-      async text() { return value; },
-    };
-  }
-}
+import { FakeR2 } from './helpers/fake-r2.js';
 
 class FakeD1 {
   constructor(rows = []) {

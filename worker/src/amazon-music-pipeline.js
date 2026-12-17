@@ -8,6 +8,8 @@ import {
 import { pagesR2ResponseKey } from './pages-response-r2.js';
 import {
   getJson,
+  jstDate,
+  PUBLIC_HEADERS,
   putJson,
   text,
   objectValue as object,
@@ -19,16 +21,6 @@ const AMAZON_MUSIC_READ_MODEL_KEY = 'amazon-music/read-model/latest.json';
 const AMAZON_MUSIC_PAGES_MODEL_KEY = 'amazon-music';
 const AMAZON_MUSIC_ARTIST_ID = 'B08P3RHP1P';
 const READ_MODEL_HISTORY_DAYS = 365;
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
-
-function jstDate(now) {
-  const shifted = new Date(Number(now) + 9 * 60 * 60_000);
-  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
-}
 
 function sakurazakaTracks(deepState) {
   return (Array.isArray(deepState?.cycle_tracks) ? deepState.cycle_tracks : [])

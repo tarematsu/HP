@@ -5,29 +5,7 @@ import {
   OHISAMA_FOLLOWER_TARGET_CACHE_KEY,
   cachedOhisamaFollowerTargetRegistrar,
 } from '../src/ohisama-follower-target-cache.js';
-
-class FakeR2 {
-  constructor() {
-    this.values = new Map();
-    this.gets = 0;
-    this.puts = 0;
-  }
-
-  async get(key) {
-    this.gets += 1;
-    const raw = this.values.get(key);
-    if (raw == null) return null;
-    return {
-      async json() { return JSON.parse(raw); },
-      async text() { return raw; },
-    };
-  }
-
-  async put(key, value) {
-    this.puts += 1;
-    this.values.set(key, String(value));
-  }
-}
+import { FakeR2 } from './helpers/fake-r2.js';
 
 test('Ohisama follower target D1 registration runs only once per cached host', async () => {
   const r2 = new FakeR2();
@@ -42,7 +20,7 @@ test('Ohisama follower target D1 registration runs only once per cached host', a
   assert.equal(await registrar(env, snapshot, 1000), true);
   assert.equal(await registrar(env, snapshot, 2000), false);
   assert.equal(registrations, 1);
-  assert.equal(r2.puts, 1);
+  assert.equal(r2.puts.length, 1);
 
   const cached = JSON.parse(r2.values.get(OHISAMA_FOLLOWER_TARGET_CACHE_KEY));
   assert.equal(cached.version, 3);
@@ -93,5 +71,5 @@ test('Ohisama follower target cache does not hide registration failures', async 
     registrar({ PAGES_RESPONSE_R2: r2 }, { host_handle: 'host-c' }, 1000),
     /D1 unavailable/,
   );
-  assert.equal(r2.puts, 0);
+  assert.equal(r2.puts.length, 0);
 });

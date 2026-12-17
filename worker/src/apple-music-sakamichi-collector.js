@@ -9,7 +9,7 @@ import {
   resolveAppleMusicTrackIds,
 } from './apple-music-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
-import { getJson, text } from './shared-utils.js';
+import { getJson, PUBLIC_HEADERS, putJson, text } from './shared-utils.js';
 
 export const APPLE_MUSIC_ARTISTS = Object.freeze([
   Object.freeze({ key: 'sakurazaka46', id: APPLE_MUSIC_ARTIST_ID, name: '櫻坂46' }),
@@ -21,11 +21,6 @@ const PRIMARY_ARTIST_KEY = 'sakurazaka46';
 const READ_MODEL_KEY = 'apple-music/read-model/latest.json';
 const HISTORY_DAYS = 120;
 const TOP_SONG_LIMIT = 12;
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
 
 function modelKey(artist) {
   return `apple-music/artist/${artist.id}/latest.json`;
@@ -33,15 +28,6 @@ function modelKey(artist) {
 
 function dailyKey(artist, snapshotDate) {
   return `apple-music/artist/${artist.id}/daily/${snapshotDate}.json`;
-}
-
-async function putJson(r2, key, value, metadata = {}) {
-  const body = JSON.stringify(value);
-  await r2.put(key, body, {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    customMetadata: Object.fromEntries(Object.entries(metadata).map(([name, item]) => [name, String(item)])),
-  });
-  return body.length;
 }
 
 function trackIdentity(track) {

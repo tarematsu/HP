@@ -7,16 +7,7 @@ import {
   AMAZON_MUSIC_TOP_CHECK_HISTORY_MAX,
   recordAmazonTop500Check,
 } from '../src/amazon-music-top500-history.js';
-
-class FakeR2 {
-  constructor() { this.values = new Map(); }
-  async get(key) {
-    const value = this.values.get(key);
-    if (value == null) return null;
-    return { async json() { return JSON.parse(value); }, async text() { return value; } };
-  }
-  async put(key, body) { this.values.set(key, String(body)); }
-}
+import { FakeR2 } from './helpers/fake-r2.js';
 
 test('records initialized, unchanged, updated, and error top-500 checks', async () => {
   const r2 = new FakeR2();

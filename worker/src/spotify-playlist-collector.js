@@ -1,7 +1,7 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
 import { SPOTIFY_MONTHLY_LISTENER_ARTISTS } from './spotify-monthly-listeners.js';
-import { getJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
+import { decodeHtml, getJson, jstDate, nestedStrings, PUBLIC_HEADERS, putJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 export const SPOTIFY_PLAYLIST_PAGES_MODEL_KEY = 'spotify-playlists';
 export const SPOTIFY_PLAYLIST_STATE_KEY = 'spotify/playlists/state.json';
@@ -12,11 +12,6 @@ const TARGET_ARTIST_ID = '0Ti7MfCiVVQAK8zLSiqlto';
 const TARGET_ARTIST_NAME = '櫻坂46';
 const MAX_KNOWN_PLAYLISTS = 600;
 const MAX_RELATED_LINKS_PER_PAGE = 20;
-const PUBLIC_HEADERS = Object.freeze({
-  'content-type': 'application/json; charset=utf-8',
-  'x-content-type-options': 'nosniff',
-  vary: 'accept-encoding',
-});
 
 export const SPOTIFY_PLAYLIST_DISCOVERY_SEEDS = Object.freeze([
   `https://open.spotify.com/artist/${TARGET_ARTIST_ID}`,
@@ -36,20 +31,6 @@ export const SPOTIFY_PLAYLIST_BOOTSTRAP_URLS = Object.freeze([
   'https://open.spotify.com/playlist/5EEzDm0Lj7iYDGwpBzzzn4',
   'https://open.spotify.com/playlist/2L6x2wyqCWLBUfKXL2sXZx',
 ]);
-
-function jstDate(now = Date.now()) {
-  const date = new Date(Number(now) + 9 * 60 * 60_000);
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
-}
-
-function decodeHtml(value) {
-  return String(value || '')
-    .replaceAll('&amp;', '&')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>');
-}
 
 function playlistIdFromUrl(value) {
   const match = String(value || '').match(/\/(?:embed\/)?playlist\/([A-Za-z0-9]{22})(?:[/?#]|$)/u);
@@ -105,14 +86,6 @@ function nextData(html) {
   }
 }
 
-function nestedStrings(value, depth = 0) {
-  if (depth > 12 || value === null || value === undefined) return [];
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.flatMap((item) => nestedStrings(item, depth + 1));
-  if (typeof value !== 'object') return [];
-  return Object.values(value).flatMap((item) => nestedStrings(item, depth + 1));
-}
-
 function findEntityWithTrackList(value, depth = 0) {
   if (depth > 14 || value === null || value === undefined) return null;
   if (Array.isArray(value)) {
@@ -132,7 +105,7 @@ function findEntityWithTrackList(value, depth = 0) {
 }
 
 function spotifyTrackId(value) {
-  for (const item of nestedStrings(value)) {
+  for (const item of nestedStrings(value, 12)) {
     const uri = String(item).match(/^spotify:track:([A-Za-z0-9]{22})$/u);
     if (uri) return uri[1];
     const url = String(item).match(/open\.spotify\.com\/track\/([A-Za-z0-9]{22})(?:[/?#]|$)/u);
@@ -149,7 +122,7 @@ function normalizedArtist(value) {
 }
 
 function targetTrack(row) {
-  const strings = nestedStrings(row);
+  const strings = nestedStrings(row, 12);
   if (strings.some((value) => String(value).includes(`spotify:artist:${TARGET_ARTIST_ID}`)
     || String(value).includes(`/artist/${TARGET_ARTIST_ID}`))) return true;
   return strings.some((value) => {
@@ -161,7 +134,7 @@ function targetTrack(row) {
 }
 
 function firstImageUrl(value) {
-  return nestedStrings(value).find((item) => /^https:\/\/[^\s]+(?:jpg|jpeg|png|webp)(?:\?|$)/iu.test(item)) || null;
+  return nestedStrings(value, 12).find((item) => /^https:\/\/[^\s]+(?:jpg|jpeg|png|webp)(?:\?|$)/iu.test(item)) || null;
 }
 
 function rowTitle(row) {
@@ -233,13 +206,13 @@ export function parseSpotifyPlaylistPositions(html, sourceUrl) {
     if (!row || typeof row !== 'object') throw new Error('Malformed Spotify playlist row');
     // Podcasts are non-track playlist entries; they still occupy a playlist
     // position, but cannot be interpreted as an unlisted music track.
-    if (nestedStrings(row).some(value => /^spotify:episode:[A-Za-z0-9]{22}$/.test(String(value)))) continue;
+    if (nestedStrings(row, 12).some(value => /^spotify:episode:[A-Za-z0-9]{22}$/.test(String(value)))) continue;
     const id = spotifyTrackId(row);
     const title = rowTitle(row);
     // Never silently interpret a truncated or anonymized embed as zero
     // matches: this would create false "not listed" rankings in the history.
     if (!id || !title) throw new Error('Incomplete Spotify playlist track identity');
-    const values = nestedStrings(row);
+    const values = nestedStrings(row, 12);
     const artistIds = new Set(values.flatMap(value => [...String(value).matchAll(/(?:spotify:artist:|\/artist\/)([A-Za-z0-9]{22})/gu)].map(match => match[1])));
     const matched = new Map();
     for (const artistId of artistIds) {
@@ -264,15 +237,6 @@ export function parseSpotifyPlaylistPositions(html, sourceUrl) {
   }
   return { id: playlistIdFromUrl(url), url, name: text(entity.title ?? entity.name) || playlistIdFromUrl(url),
     total: entity.trackList.length, tracks };
-}
-
-async function putJson(r2, key, value, metadata = {}) {
-  const body = JSON.stringify(value);
-  await r2.put(key, body, {
-    httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    customMetadata: Object.fromEntries(Object.entries(metadata).map(([name, item]) => [name, String(item)])),
-  });
-  return body.length;
 }
 
 async function fetchHtml(fetchImpl, url) {

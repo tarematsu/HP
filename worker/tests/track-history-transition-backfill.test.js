@@ -5,25 +5,7 @@ import {
   materializeTrackHistoryRangeThroughR2,
   PLAYBACK_EVENT_HISTORY_SQL,
 } from '../src/pages-track-history-r2-shards.js';
-
-class FakeR2 {
-  constructor() {
-    this.values = new Map();
-  }
-
-  async put(key, value) {
-    this.values.set(key, String(value));
-  }
-
-  async get(key) {
-    const value = this.values.get(key);
-    if (value == null) return null;
-    return {
-      async json() { return JSON.parse(value); },
-      async text() { return value; },
-    };
-  }
-}
+import { FakeR2 } from './helpers/fake-r2.js';
 
 class FakeCatalogDb {
   prepare(sql) {

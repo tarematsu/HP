@@ -11,6 +11,7 @@ import {
   parseSpotifyPlaylistEmbed,
 } from '../src/spotify-playlist-collector.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 
 const PLAYLIST_ID = '1234567890ABCDEFGHIJKL';
 const TRACK_ID = '0123456789ABCDEFGHIJKL';
@@ -47,25 +48,6 @@ function embedHtml() {
     },
   };
   return `<!doctype html><html><head><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(data)}</script></head></html>`;
-}
-
-class FakeR2 {
-  constructor(initial = {}) {
-    this.values = new Map(Object.entries(initial).map(([key, value]) => [key, JSON.stringify(value)]));
-  }
-
-  async get(key) {
-    const value = this.values.get(key);
-    if (value == null) return null;
-    return {
-      json: async () => JSON.parse(value),
-      text: async () => value,
-    };
-  }
-
-  async put(key, value) {
-    this.values.set(key, String(value));
-  }
 }
 
 class FakeD1 {

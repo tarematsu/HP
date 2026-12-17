@@ -8,30 +8,7 @@ import {
 import { mergeOhisamaPlaybackReadModelWithCadence } from '../src/ohisama-publication-cadence.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
 import { captureOhisamaPlayback } from '../src/ohisama-playback.js';
-
-class FakeR2 {
-  constructor(initial = new Map()) {
-    this.values = initial;
-    this.gets = 0;
-    this.puts = 0;
-  }
-
-  async get(key) {
-    this.gets += 1;
-    const raw = this.values.get(key);
-    if (raw == null) return null;
-    return {
-      body: true,
-      async json() { return JSON.parse(raw); },
-      async text() { return raw; },
-    };
-  }
-
-  async put(key, value) {
-    this.puts += 1;
-    this.values.set(key, String(value));
-  }
-}
+import { FakeR2 } from './helpers/fake-r2.js';
 
 function hotEnvelope(payload, updatedAt) {
   return JSON.stringify({ version: 1, updated_at: updatedAt, payload });
@@ -178,7 +155,7 @@ test('Ohisama public model can be published once from private hot payload', asyn
   );
 
   assert.equal(result.published, true);
-  assert.equal(r2.puts, 1);
+  assert.equal(r2.puts.length, 1);
   const raw = r2.values.get(pagesR2ResponseKey('hinata'));
   const body = JSON.parse(raw);
   assert.equal(body.latest.host_handle, 'host-a');
@@ -200,7 +177,7 @@ test('delayed Ohisama refresh never rewinds a newer hot read model', async () =>
   assert.equal(result.skipped, true);
   assert.equal(result.reason, 'stale-observation');
   assert.equal(result.payload.updated_at, currentAt);
-  assert.equal(r2.puts, 0);
+  assert.equal(r2.puts.length, 0);
 });
 
 test('delayed Ohisama playback does not rewrite state or record tracks', async () => {
@@ -218,7 +195,7 @@ test('delayed Ohisama playback does not rewrite state or record tracks', async (
   }, {}, { station_id: 99 }, delayedAt);
   assert.equal(result.skipped, true);
   assert.equal(result.reason, 'stale-playback-observation');
-  assert.equal(r2.puts, 0);
+  assert.equal(r2.puts.length, 0);
 });
 
 test('Ohisama public publication never overwrites newer data with delayed observations', async () => {
@@ -231,5 +208,5 @@ test('Ohisama public publication never overwrites newer data with delayed observ
   );
   assert.equal(result.published, false);
   assert.equal(result.reason, 'stale-observation');
-  assert.equal(r2.puts, 0);
+  assert.equal(r2.puts.length, 0);
 });

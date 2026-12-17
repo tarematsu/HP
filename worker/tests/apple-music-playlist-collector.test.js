@@ -11,6 +11,7 @@ import {
   parseAppleMusicPlaylistPage,
 } from '../src/apple-music-playlist-collector.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 
 const PLAYLIST_URL = 'https://music.apple.com/jp/playlist/test-list/pl.abc123';
 const PLAYLIST_HTML = `<!doctype html>
@@ -53,27 +54,6 @@ ${JSON.stringify({
 <a href="/jp/playlist/related/pl.related999?l=ja">related</a>
 </body>
 </html>`;
-
-class FakeR2 {
-  constructor(initial = {}) {
-    this.values = new Map(Object.entries(initial).map(([key, value]) => [key, JSON.stringify(value)]));
-  }
-
-  async get(key) {
-    const value = this.values.get(key);
-    if (value == null) return null;
-    return {
-      json: async () => JSON.parse(value),
-      text: async () => value,
-    };
-  }
-
-  async put(key, value, options = {}) {
-    this.options ??= new Map();
-    this.options.set(key, options);
-    this.values.set(key, String(value));
-  }
-}
 
 test('playlist target list contains the three Sakamichi groups', () => {
   assert.deepEqual(

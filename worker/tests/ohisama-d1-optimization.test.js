@@ -8,32 +8,9 @@ import {
 import { refreshOhisamaReadModel } from '../src/ohisama-read-model.js';
 import { rollupStationheadWeekly } from '../../packages/sh-shared/stationhead-read-models.mjs';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 
 const HINATA_KEY = pagesR2ResponseKey('hinata');
-
-class FakeR2 {
-  constructor(initial = new Map()) {
-    this.values = initial;
-    this.gets = 0;
-    this.puts = 0;
-  }
-
-  async get(key) {
-    this.gets += 1;
-    const raw = this.values.get(key);
-    if (raw == null) return null;
-    return {
-      body: true,
-      async json() { return JSON.parse(raw); },
-      async text() { return raw; },
-    };
-  }
-
-  async put(key, value) {
-    this.puts += 1;
-    this.values.set(key, String(value));
-  }
-}
 
 function pageEnvelope(payload, updatedAt) {
   return JSON.stringify({
@@ -143,7 +120,7 @@ test('Ohisama same-day read-model refresh stays entirely off D1', async () => {
   assert.equal(result.daily_persisted, false);
   assert.equal(result.weekly_persisted, false);
   assert.equal(result.payload.weekly[0].period_key, '2026-09-28');
-  assert.equal(r2.puts, 1);
+  assert.equal(r2.puts.length, 1);
 });
 
 test('Ohisama UTC day rollover persists completed daily and weekly summaries exactly once', async () => {
@@ -281,8 +258,8 @@ test('Ohisama collector uses R2 auth hot state and skips the per-run D1 state wr
   assert.equal(sql.length, 1);
   assert.match(sql[0], /INSERT INTO sh_minute_facts/);
   assert.doesNotMatch(sql[0], /sh_worker_collector_state/);
-  assert.equal(r2.gets, 1);
-  assert.ok(r2.puts >= 1);
+  assert.equal(r2.gets.length, 1);
+  assert.ok(r2.puts.length >= 1);
 });
 
 

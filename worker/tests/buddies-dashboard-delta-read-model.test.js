@@ -7,33 +7,10 @@ import {
 } from '../src/pages-dashboard-live-publisher.js';
 import { BUDDIES_PLAYBACK_HOT_STATE_KEY } from '../src/buddies-playback-state.js';
 import { pagesR2ResponseKey } from '../src/pages-response-r2.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 
 const DAY_MS = 24 * 60 * 60_000;
 const DASHBOARD_KEY = pagesR2ResponseKey('dashboard');
-
-class FakeR2 {
-  constructor(initial = new Map()) {
-    this.values = initial;
-    this.gets = [];
-    this.puts = [];
-  }
-
-  async get(key) {
-    this.gets.push(key);
-    const raw = this.values.get(key);
-    if (raw == null) return null;
-    return {
-      async json() { return JSON.parse(raw); },
-      async text() { return raw; },
-    };
-  }
-
-  async put(key, value) {
-    const raw = String(value);
-    this.puts.push(key);
-    this.values.set(key, raw);
-  }
-}
 
 function dayStart(timestamp) {
   return Math.floor(timestamp / DAY_MS) * DAY_MS;

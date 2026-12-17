@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 
 import {
   TRACK_HISTORY_GRACE_MS,
@@ -8,80 +7,7 @@ import {
   handleTrackHistory,
 } from '../site/functions/lib/track-history-handler.js';
 import { mergeTrackRows } from '../packages/sh-shared/track-history-merge.mjs';
-
-function createDatabase() {
-  const db = new DatabaseSync(':memory:');
-  db.exec(`
-    CREATE TABLE sh_queue_snapshots (
-      id INTEGER PRIMARY KEY,
-      observed_at INTEGER NOT NULL,
-      station_id INTEGER,
-      queue_id INTEGER,
-      start_time INTEGER,
-      is_paused INTEGER,
-      raw_json TEXT NOT NULL
-    );
-    CREATE TABLE sh_queue_items (
-      id INTEGER PRIMARY KEY,
-      observed_at INTEGER NOT NULL,
-      station_id INTEGER NOT NULL,
-      queue_id INTEGER,
-      start_time INTEGER NOT NULL,
-      position INTEGER NOT NULL,
-      queue_track_id INTEGER,
-      stationhead_track_id INTEGER,
-      spotify_id TEXT,
-      apple_music_id TEXT,
-      deezer_id TEXT,
-      isrc TEXT,
-      duration_ms INTEGER,
-      preview_url TEXT,
-      bite_count INTEGER,
-      raw_json TEXT NOT NULL,
-      UNIQUE(station_id,start_time,position)
-    );
-    CREATE TABLE sh_track_metadata (
-      spotify_id TEXT PRIMARY KEY,
-      title TEXT,
-      artist TEXT,
-      display_title TEXT,
-      thumbnail_url TEXT,
-      spotify_url TEXT,
-      source TEXT,
-      fetched_at INTEGER,
-      raw_json TEXT
-    );
-    CREATE TABLE sh_channel_snapshots (
-      id INTEGER PRIMARY KEY,
-      observed_at INTEGER NOT NULL,
-      station_id INTEGER,
-      is_launched INTEGER,
-      is_broadcasting INTEGER
-    );
-  `);
-  return db;
-}
-
-function addTracks(db, { start, count, duration, bites = () => null }) {
-  const insert = db.prepare(`INSERT INTO sh_queue_items (
-    observed_at,station_id,queue_id,start_time,position,queue_track_id,
-    spotify_id,duration_ms,bite_count,raw_json
-  ) VALUES (?,?,?,?,?,?,?,?,?,?)`);
-  for (let position = 0; position < count; position += 1) {
-    insert.run(
-      start,
-      1,
-      1,
-      start,
-      position,
-      position + 1,
-      `spotify-${position}`,
-      duration,
-      bites(position),
-      JSON.stringify({ title: `Track ${position}`, artist: 'Artist' }),
-    );
-  }
-}
+import { addTracks, createDatabase } from './helpers/track-history-db.mjs';
 
 function addQueueSnapshot(db, start, observed, paused) {
   db.prepare(`INSERT INTO sh_queue_snapshots (
@@ -114,7 +40,7 @@ function queryTracks(db, from, to) {
 test('a pause event at evidence_end receives no active grace', () => {
   const db = createDatabase();
   const start = Date.parse('2026-06-30T00:00:00Z');
-  addTracks(db, { start, count: 20, duration: 2 * 60_000 });
+  addTracks(db, { start, count: 20, duration: 2 * 60_000, spotifyId: (position) => `spotify-${position}` });
   addQueueSnapshot(db, start, start, 0);
   addQueueSnapshot(db, start, start + 10 * 60_000, 1);
 
@@ -131,6 +57,7 @@ test('queue fallback likes follow the reconstructed play date after a pause', ()
     count: 4,
     duration: 5 * 60_000,
     bites: (position) => position === 1 ? 7 : position,
+    spotifyId: (position) => `spotify-${position}`,
   });
   addQueueSnapshot(db, start, start, 0);
   addQueueSnapshot(db, start, Date.parse('2026-06-30T23:55:00Z'), 1);

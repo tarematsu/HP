@@ -1,4 +1,4 @@
-import { getJson, putJson, text, objectValue as object } from './shared-utils.js';
+import { getJson, nestedStrings, putJson, text, objectValue as object } from './shared-utils.js';
 const AMAZON_HOST = 'music.amazon.co.jp';
 const AMAZON_ORIGIN = `https://${AMAZON_HOST}`;
 const CONFIG_URL = `${AMAZON_ORIGIN}/config.json?skipToken=false&clientApplication=skyfire`;
@@ -40,14 +40,6 @@ function deepValues(value, visit, depth = 0) {
   for (const child of Object.values(entry)) deepValues(child, visit, depth + 1);
 }
 
-function nestedStrings(value, depth = 0) {
-  if (depth > 12 || value === null || value === undefined) return [];
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.flatMap((item) => nestedStrings(item, depth + 1));
-  if (typeof value !== 'object') return [];
-  return Object.values(value).flatMap((item) => nestedStrings(item, depth + 1));
-}
-
 function playlistIdFromDeeplink(value) {
   const match = String(value || '').match(/\/(?:user-)?playlists\/([A-Za-z0-9_-]+)/iu);
   return match?.[1] || null;
@@ -72,13 +64,13 @@ function imageFromNode(node) {
   if (typeof direct === 'string') return text(direct);
   const entry = object(direct);
   if (entry) return text(entry.url ?? entry.src ?? entry.uri);
-  return nestedStrings(node).find((value) => /^https:\/\/[^\s]+(?:jpg|jpeg|png|webp)(?:\?|$)/iu.test(value)) || null;
+  return nestedStrings(node, 12).find((value) => /^https:\/\/[^\s]+(?:jpg|jpeg|png|webp)(?:\?|$)/iu.test(value)) || null;
 }
 
 export function extractAmazonTrackRelatedPlaylists(document) {
   const byId = new Map();
   deepValues(document, (node) => {
-    const strings = nestedStrings(node);
+    const strings = nestedStrings(node, 12);
     const deeplink = strings.find((value) => playlistIdFromDeeplink(value));
     const publicId = playlistIdFromDeeplink(deeplink);
     if (!publicId) return;
