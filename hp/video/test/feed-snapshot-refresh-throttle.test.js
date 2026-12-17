@@ -139,3 +139,42 @@ test('refresh reuses primed fallback rows instead of repeating the full scan', a
   assert.equal(await refreshFeedSnapshot({ DB: db, DATA_BUCKET: bucket }, requestedAt), 1);
   assert.ok(puts.includes('video/active-playback/v1.json'));
 });
+
+test('dirty-version gate skips the full scan when nothing feed-relevant changed', async () => {
+  const objects = new Map();
+  const bucket = {
+    async head(key) {
+      const object = objects.get(key);
+      return object ? { customMetadata: object.customMetadata } : null;
+    },
+    async put(key, body, options) {
+      objects.set(key, { body, customMetadata: options?.customMetadata || {} });
+    },
+  };
+  let scans = 0;
+  let version = 7;
+  const makeDb = () => ({
+    prepare(sql) {
+      if (sql.includes('feed_dirty_version')) {
+        return { async first() { return { version }; } };
+      }
+      return { async all() { scans += 1; return { results: [{
+        id: 1, mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
+        firstSeenAt: '2026-12-16T00:00:00.000Z', classification: null,
+      }] }; } };
+    },
+  });
+  const refresh = (at) => refreshFeedSnapshot({ DB: makeDb(), DATA_BUCKET: bucket }, at);
+  assert.equal(await refresh('2026-12-17T16:00:00.000Z'), 1);
+  assert.equal(scans, 1);
+  // Hours later, same version and UTC day: no scan.
+  assert.equal(await refresh('2026-12-17T20:00:00.000Z'), 1);
+  assert.equal(scans, 1);
+  // A feed-relevant change bumps the version: scan again.
+  version = 8;
+  assert.equal(await refresh('2026-12-17T21:00:00.000Z'), 1);
+  assert.equal(scans, 2);
+  // Next UTC day forces the daily freshness rewrite scan.
+  assert.equal(await refresh('2026-12-18T01:00:00.000Z'), 1);
+  assert.equal(scans, 3);
+});

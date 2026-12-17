@@ -174,7 +174,7 @@ export async function readFeedSnapshotPage(db, options) {
   };
 }
 
-export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
+export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, feedVersion = null) {
   const bucket = env?.DATA_BUCKET;
   if (!bucket) return { written: false, reason: 'bucket-unavailable' };
   const seen = new Set();
@@ -213,7 +213,8 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
     customMetadata: {
       generatedAt: snapshot.generatedAt,
       rowCount: String(snapshot.items.length),
-      schemaVersion: String(SNAPSHOT_SCHEMA_VERSION)
+      schemaVersion: String(SNAPSHOT_SCHEMA_VERSION),
+      ...(feedVersion == null ? {} : { feedVersion: String(feedVersion) })
     }
   }).catch(() => {});
   const snapshotBody = encodeSnapshotBody(snapshot);
@@ -227,7 +228,8 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt) {
         contentHash: snapshot.contentHash,
         rowCount: String(snapshot.items.length),
         generatedAt: snapshot.generatedAt,
-        schemaVersion: String(SNAPSHOT_SCHEMA_VERSION)
+        schemaVersion: String(SNAPSHOT_SCHEMA_VERSION),
+        ...(feedVersion == null ? {} : { feedVersion: String(feedVersion) })
       }
     });
   }
@@ -254,6 +256,8 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
     return last.rowCount;
   }
   let existingRowCount = 0;
+  let existingFeedVersion = null;
+  let existingSnapshotDay = '';
   if (bucket) {
     const [existing, marker] = await Promise.all([
       bucket.head(SNAPSHOT_KEY).catch(() => null),
@@ -275,6 +279,12 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
         && requestedAt - existingAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
       return existingRowCount;
     }
+    if (Number(existing?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION) {
+      existingSnapshotDay = String(existing.customMetadata.generatedAt || '').slice(0, 10);
+      const markerVersion = marker?.customMetadata?.feedVersion;
+      const snapshotVersion = existing.customMetadata.feedVersion;
+      existingFeedVersion = markerVersion ?? snapshotVersion ?? null;
+    }
   }
   // A fallback read in this cycle already paid for the full scan and
   // primed its rows; publish from them instead of scanning again. The
@@ -291,6 +301,29 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
       LAST_REFRESH_BY_DB.set(env.DB, { at: primedAt, rowCount: primed.rows.length });
       return primed.rows.length;
     }
+  }
+  // Dirty-version gate: triggers bump feed_dirty_version only on
+  // feed-relevant changes. If it matches the version recorded at the
+  // last publish (same UTC day, so the daily freshness rewrite still
+  // happens), the full scan would reproduce the same snapshot.
+  let feedVersion = null;
+  if (bucket) try {
+    const statement = env.DB.prepare(
+      'SELECT feed_dirty_version AS version FROM d1_maintenance_state WHERE id = 1'
+    );
+    if (typeof statement?.first === 'function') {
+      const row = await statement.first();
+      if (row && Number.isSafeInteger(Number(row.version))) feedVersion = Number(row.version);
+    }
+  } catch { feedVersion = null; }
+  if (bucket && feedVersion != null && existingFeedVersion != null
+      && String(feedVersion) === String(existingFeedVersion)
+      && existingSnapshotDay
+      && existingSnapshotDay === String(generatedAt).slice(0, 10)) {
+    if (Number.isFinite(requestedAt)) {
+      LAST_REFRESH_BY_DB.set(env.DB, { at: requestedAt, rowCount: existingRowCount });
+    }
+    return existingRowCount;
   }
   if (bucket && Number.isFinite(requestedAt)) {
     // Claim the scan before paying for it: the marker is otherwise only
@@ -313,7 +346,7 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
   const result = await activePlaybackRowsStatement(env.DB).all();
   const rows = result?.results || [];
   const hash = await feedContentHash(rows);
-  await publishFeedSnapshot(env, rows, hash, generatedAt);
+  await publishFeedSnapshot(env, rows, hash, generatedAt, feedVersion);
   // Share this scan with the D1 fallback path so a snapshot-miss read
   // in the same cycle does not repeat the full active-video scan.
   primeActivePlaybackRows(env.DB, rows, generatedAt);
