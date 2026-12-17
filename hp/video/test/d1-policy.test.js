@@ -8,6 +8,7 @@ const entryCore = await read('../src/entry-core.js');
 const compactedFeed = await read('../src/source-feed-compacted.js');
 const playbackFeedSync = await read('../src/playback-feed-sync.js');
 const feedSnapshot = await read('../src/feed-snapshot.js');
+const activePlaybackRows = await read('../src/active-playback-rows.js');
 const worker = await read('../src/worker.js');
 
 test('authenticated status responses remain private behind the gateway boundary', () => {
@@ -30,8 +31,10 @@ test('compacted finalization refreshes an all-active R2 playback snapshot', () =
   assert.match(compactedFeed, /refreshFeedSnapshot\(env, capturedAt\)/);
   assert.doesNotMatch(compactedFeed, /publishFeedSnapshot/);
   assert.match(feedSnapshot, /video\/active-playback\/v1\.json/);
-  assert.match(feedSnapshot, /video\.status = 'active'/);
+  assert.match(feedSnapshot, /activePlaybackRowsStatement\(env\.DB\)/);
+  assert.match(activePlaybackRows, /video\.status = 'active'/);
   assert.doesNotMatch(feedSnapshot, /ranking_entries|PLAYBACK_FEED_LIMIT/);
+  assert.doesNotMatch(activePlaybackRows, /ranking_entries|PLAYBACK_FEED_LIMIT/);
 });
 
 test('playback feed rebuild uses one diff plan and supports DO-local state commits', () => {

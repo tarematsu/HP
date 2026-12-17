@@ -218,14 +218,17 @@ export async function runCommittedIsrcMetadataEnrichment(env, jobs, dependencies
   return savedTotal;
 }
 
-export async function repairCommittedPlaybackReadModels(env, saved, dependencies = {}, force = false) {
-  if (!force && !(Number(saved) > 0)) {
-    return { repaired: 0, skipped: true, reason: 'no-metadata-change' };
-  }
+export async function repairCommittedPlaybackReadModels(env, saved, dependencies = {}) {
   const repair = dependencies.repairPlaybackReadModels
     || (await import('./playback-read-model-repair.js')).repairPlaybackReadModels;
   try {
-    return await repair(env);
+    // Event-first: a metadata save is the only event that can change
+    // canonical presentation of already-complete rows, so only then does
+    // repair re-canonicalize every queue/ranking row. With no save it
+    // still scans the persisted queues/status and repairs incomplete or
+    // identity-less rows (sparse queue persisted before its metadata
+    // existed), without probing the canonical view for complete rows.
+    return await repair(env, { fullCanonicalize: Number(saved) > 0 });
   } catch (error) {
     console.warn(JSON.stringify({
       event: 'minute_playback_read_model_repair_failed',

@@ -66,7 +66,20 @@ async function publishTrackHistoryStatus(env, status) {
   }
 }
 
-async function repairTrackHistoryStatusRanking(env, db) {
+// A row that already carries its canonical identity and complete
+// presentation can only change through canonicalizeTrackRows when the
+// canonical dictionary itself changed. That change arrives as a metadata
+// save event (fullCanonicalize); without one, re-probing the canonical
+// view for every queue/ranking row on every committed-enrichment job is
+// pure D1 read waste. Rows that are incomplete or lack track_id still
+// take the full repair path below, so sparse persisted queues and
+// rankings are repaired exactly as before.
+function rowCompleteCanonical(row) {
+  const trackId = Number(row?.track_id);
+  return Number.isSafeInteger(trackId) && trackId > 0 && !trackNeedsHydration(row);
+}
+
+async function repairTrackHistoryStatusRanking(env, db, fullCanonicalize = true) {
   let row;
   try {
     const statement = db.prepare(`SELECT payload_json
@@ -81,6 +94,10 @@ async function repairTrackHistoryStatusRanking(env, db) {
   }
   const status = safeQueue(row?.payload_json);
   if (!status || !Array.isArray(status.ranking) || !status.ranking.length) return 0;
+  if (!fullCanonicalize && status.ranking.every(rowCompleteCanonical)) {
+    await publishTrackHistoryStatus(env, status);
+    return 0;
+  }
   const canonicalRanking = await canonicalizeTrackRows(db, status.ranking);
   const changed = canonicalRanking !== status.ranking;
   const nextStatus = changed ? { ...status, ranking: canonicalRanking } : status;
@@ -94,9 +111,14 @@ async function repairTrackHistoryStatusRanking(env, db) {
   return changed ? 1 : 0;
 }
 
-export async function repairPlaybackReadModels(env) {
+export async function repairPlaybackReadModels(env, options = {}) {
   const db = env?.MINUTE_DB;
   if (!db) return { repaired: 0, skipped: true, reason: 'db-binding-missing' };
+  // Direct callers keep the historical full repair. The committed-metadata
+  // pipeline passes fullCanonicalize only when its enrichment stage
+  // actually saved metadata (the event that can change canonical rows);
+  // otherwise only incomplete/identity-less rows are repaired.
+  const fullCanonicalize = options?.fullCanonicalize !== false;
   const current = await db.prepare(`SELECT channel_id,queue_json
     FROM sh_queue_read_model_current WHERE queue_json IS NOT NULL`).all();
   let repaired = 0;
@@ -104,6 +126,9 @@ export async function repairPlaybackReadModels(env) {
     const originalQueue = safeQueue(row.queue_json);
     const queue = sanitizeQueueTrackMetadata(originalQueue);
     if (!queue?.tracks?.length) continue;
+    if (!fullCanonicalize
+        && queue === originalQueue
+        && queue.tracks.every(rowCompleteCanonical)) continue;
 
     const metadataRows = await loadPlaybackReadModelTrackMetadata(env, queue.tracks);
     const hydrated = metadataRows.length
@@ -128,6 +153,6 @@ export async function repairPlaybackReadModels(env) {
       .bind(JSON.stringify(canonicalQueue), row.channel_id).run();
     repaired += 1;
   }
-  await repairTrackHistoryStatusRanking(env, db);
+  await repairTrackHistoryStatusRanking(env, db, fullCanonicalize);
   return { repaired, skipped: false };
 }

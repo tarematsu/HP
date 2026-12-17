@@ -165,3 +165,90 @@ test('playback repair scans incomplete tracks once and preserves first-seen uniq
   assert.deepEqual(result, { repaired: 0, skipped: false });
   assert.deepEqual(metadataCalls, [['JPX1', 'JPX2'], ['JPX1', 'JPX2'], ['sp1', 'sp2'], ['sp1', 'sp2']]);
 });
+
+function completeQueueDb(calls, updates) {
+  const complete = {
+    track_id: 1,
+    spotify_id: 'sp1',
+    isrc: 'JPX1',
+    title: 'Song',
+    artist: 'Artist',
+    thumbnail_url: 'https://img.example/cover.jpg',
+  };
+  return {
+    batch() {},
+    prepare(sql) {
+      calls.push(sql);
+      const statement = {
+        bindings: [],
+        bind(...bindings) { this.bindings = bindings; return this; },
+        async all() {
+          if (/FROM sh_queue_read_model_current/.test(sql)) {
+            return { results: [{ channel_id: 1, queue_json: JSON.stringify({ tracks: [complete] }) }] };
+          }
+          return { results: [] };
+        },
+        async first() {
+          if (/sh_pages_payload_read_model/.test(sql)) {
+            return { payload_json: JSON.stringify({ ranking: [{ ...complete, like_count: 3 }] }) };
+          }
+          return null;
+        },
+        async run() {
+          updates.push({ sql, bindings: this.bindings });
+          return { meta: { changes: 1 } };
+        },
+      };
+      return statement;
+    },
+  };
+}
+
+test('event-scoped repair skips canonical probes for complete queue and ranking rows', async () => {
+  const calls = [];
+  const updates = [];
+  const db = completeQueueDb(calls, updates);
+
+  const result = await repairPlaybackReadModels(
+    { MINUTE_DB: db },
+    { fullCanonicalize: false },
+  );
+
+  assert.deepEqual(result, { repaired: 0, skipped: false });
+  assert.deepEqual(updates, []);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /FROM sh_queue_read_model_current/);
+  assert.match(calls[1], /FROM sh_pages_payload_read_model/);
+});
+
+test('event-scoped repair still repairs a sparse persisted queue', async () => {
+  const updates = [];
+  const db = queueDb([{
+    track_id: 1,
+    spotify_id: 'sp1',
+    isrc: 'JPX1',
+    title: 'Song',
+    artist: 'Artist',
+    thumbnail_url: 'https://img.example/cover.jpg',
+    fetched_at: 10,
+  }], updates);
+
+  const result = await repairPlaybackReadModels(
+    { MINUTE_DB: db },
+    { fullCanonicalize: false },
+  );
+
+  assert.deepEqual(result, { repaired: 1, skipped: false });
+  assert.equal(updates.length, 1);
+});
+
+test('full repair still canonicalizes complete rows after a metadata save', async () => {
+  const calls = [];
+  const updates = [];
+  const db = completeQueueDb(calls, updates);
+
+  const result = await repairPlaybackReadModels({ MINUTE_DB: db });
+
+  assert.deepEqual(result, { repaired: 0, skipped: false });
+  assert.ok(calls.some((sql) => /sh_track_canonical_metadata/.test(sql)));
+});

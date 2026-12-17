@@ -61,6 +61,7 @@ test('complete Spotify-authoritative dictionary rows skip both external metadata
   }]]);
   let isrcCalls = 0;
   let spotifyCalls = 0;
+  let repairOptions = null;
 
   const result = await runCommittedMetadataEnrichment({ MINUTE_DB: DB }, job([{
     isrc: 'JPABC1234567',
@@ -70,12 +71,19 @@ test('complete Spotify-authoritative dictionary rows skip both external metadata
     enrichIsrcTracks: async () => { isrcCalls += 1; },
     enrichSpotifyTracks: async () => { spotifyCalls += 1; },
     ingest: async () => {},
+    repairPlaybackReadModels: async (_env, options) => {
+      repairOptions = options;
+      return { repaired: 0, skipped: false };
+    },
   });
 
   assert.equal(isrcCalls, 0);
   assert.equal(spotifyCalls, 0);
   assert.equal(DB.reads, 2);
-  assert.equal(result.playbackRepair.reason, 'no-metadata-change');
+  // No metadata save event: repair runs event-scoped, without
+  // re-canonicalizing already-complete queue/ranking rows.
+  assert.deepEqual(repairOptions, { fullCanonicalize: false });
+  assert.deepEqual(result.playbackRepair, { repaired: 0, skipped: false });
 });
 
 test('Stationhead metadata with a Spotify identity goes directly to Spotify verification', async () => {

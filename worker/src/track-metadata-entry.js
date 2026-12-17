@@ -99,7 +99,7 @@ export async function processTrackMetadataTask(env, body, dependencies = EMPTY_D
     const saved = await runner(env, [job], dependencies.enrichment || EMPTY_DEPENDENCIES);
     const repair = dependencies.repairCommittedPlaybackReadModels
       || repairCommittedPlaybackReadModels;
-    await repair(env, saved, dependencies.enrichment || EMPTY_DEPENDENCIES, true);
+    await repair(env, saved, dependencies.enrichment || EMPTY_DEPENDENCIES);
     await enqueueCommittedIsrcStage(env, body, job, dependencies);
     return {
       task: kind,
@@ -117,7 +117,7 @@ export async function processTrackMetadataTask(env, body, dependencies = EMPTY_D
     const saved = await runner(env, [job], dependencies.enrichment || EMPTY_DEPENDENCIES);
     const repair = dependencies.repairCommittedPlaybackReadModels
       || repairCommittedPlaybackReadModels;
-    await repair(env, saved, dependencies.enrichment || EMPTY_DEPENDENCIES, true);
+    await repair(env, saved, dependencies.enrichment || EMPTY_DEPENDENCIES);
     return { task: kind, job_id: job.jobId, pending: false };
   }
 

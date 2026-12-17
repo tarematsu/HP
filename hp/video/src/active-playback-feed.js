@@ -3,6 +3,11 @@ import {
   normalizeVideoOrientationFilter
 } from './video-orientation.js';
 import {
+  activePlaybackRowsStatement,
+  invalidatePrimedActivePlaybackRows,
+  readPrimedActivePlaybackRows
+} from './active-playback-rows.js';
+import {
   invalidateFeedSnapshotCache,
   readFeedSnapshotPage
 } from './feed-snapshot.js';
@@ -69,62 +74,7 @@ async function writeSharedFallbackSnapshot(snapshot) {
   })).catch(() => {});
 }
 
-export function activePlaybackRowsStatement(db) {
-  return db.prepare(
-    `WITH candidates AS (
-       SELECT video.id AS id,
-              video.media_url AS mediaUrl,
-              video.first_seen_at AS firstSeenAt,
-              metadata.classification AS classification,
-              video.status AS status,
-              COALESCE(metadata.variant_group_key, 'video:' || video.id) AS groupKey,
-              metadata.duration_ms AS durationMs,
-              metadata.width AS width,
-              metadata.height AS height,
-              metadata.bitrate_bps AS bitrateBps,
-              metadata.size_bytes AS sizeBytes,
-              FIRST_VALUE(metadata.duration_ms) OVER (
-                PARTITION BY COALESCE(metadata.variant_group_key, 'video:' || video.id)
-                ORDER BY
-                  COALESCE(metadata.width, 0) * COALESCE(metadata.height, 0) DESC,
-                  COALESCE(metadata.height, 0) DESC,
-                  COALESCE(metadata.bitrate_bps, 0) DESC,
-                  COALESCE(metadata.size_bytes, 0) DESC,
-                  video.id ASC
-              ) AS referenceDuration
-         FROM videos AS video
-         LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
-        WHERE video.status = 'active'
-     ),
-     compatible AS (
-       SELECT *,
-              CASE
-                WHEN referenceDuration IS NOT NULL AND durationMs IS NOT NULL
-                  AND ABS(durationMs - referenceDuration) > MAX(1000, referenceDuration * 0.02)
-                THEN groupKey || ':duration:' || CAST(durationMs / 1000 AS INTEGER)
-                ELSE groupKey
-              END AS playbackGroupKey
-         FROM candidates
-     ),
-     ranked AS (
-       SELECT id, mediaUrl, firstSeenAt, classification, status,
-              ROW_NUMBER() OVER (
-                PARTITION BY playbackGroupKey
-                ORDER BY
-                  COALESCE(width, 0) * COALESCE(height, 0) DESC,
-                  COALESCE(height, 0) DESC,
-                  COALESCE(bitrateBps, 0) DESC,
-                  COALESCE(sizeBytes, 0) DESC,
-                  id ASC
-              ) AS variantRank
-         FROM compatible
-     )
-     SELECT id, mediaUrl, firstSeenAt, classification
-       FROM ranked
-      WHERE variantRank = 1 AND status = 'active'
-      ORDER BY id`
-  );
-}
+export { activePlaybackRowsStatement };
 
 async function readFallbackSnapshot(db) {
   const now = Date.now();
@@ -140,27 +90,34 @@ async function readFallbackSnapshot(db) {
     return shared;
   }
 
-  const result = await activePlaybackRowsStatement(db).all();
+  // A snapshot refresh in this cycle already paid for the full scan;
+  // reuse its rows instead of scanning active videos a second time.
+  const primed = readPrimedActivePlaybackRows(db);
+  const result = primed ? null : await activePlaybackRowsStatement(db).all();
+  const generatedAt = primed ? primed.generatedAt : new Date(now).toISOString();
   const snapshot = {
-    generatedAt: new Date(now).toISOString(),
-    rows: prepareWeightedRows((result?.results || []).map((row) => ({
+    generatedAt,
+    rows: prepareWeightedRows((primed ? primed.rows : (result?.results || [])).map((row) => ({
       id: Number(row.id),
       mediaUrl: String(row.mediaUrl || ''),
       firstSeenAt: String(row.firstSeenAt || ''),
       orientation: inferVideoOrientation(String(row.mediaUrl || '')),
       classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
-    })).filter(validFallbackRow), now)
+    })).filter(validFallbackRow), Date.parse(generatedAt))
   };
   fallbackRowsCaches.set(db, {
     snapshot,
-    expiresAt: now + FALLBACK_CACHE_TTL_MS
+    // Primed rows keep their original expiry so reuse cannot extend
+    // row age beyond one cache TTL.
+    expiresAt: primed ? Math.min(now + FALLBACK_CACHE_TTL_MS, primed.expiresAt) : now + FALLBACK_CACHE_TTL_MS
   });
-  void writeSharedFallbackSnapshot(snapshot);
+  if (!primed) void writeSharedFallbackSnapshot(snapshot);
   return snapshot;
 }
 
 export function invalidateAllActivePlaybackCache(db) {
   invalidateFeedSnapshotCache(db);
+  invalidatePrimedActivePlaybackRows(db);
   if (db && (typeof db === 'object' || typeof db === 'function')) fallbackRowsCaches.delete(db);
   const cache = cacheApi();
   if (cache) void cache.delete(FALLBACK_CACHE_URL).catch(() => {});

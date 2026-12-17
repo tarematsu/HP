@@ -33,12 +33,12 @@ test('committed metadata separates Spotify and ISRC work into Queue Invocations'
       calls.push(['spotify', jobs[0].jobId]);
       return 0;
     },
-    async repairCommittedPlaybackReadModels(_env, saved, _dependencies, force) {
-      calls.push(['repair', saved, force]);
+    async repairCommittedPlaybackReadModels(_env, saved) {
+      calls.push(['repair', saved]);
     },
   });
 
-  assert.deepEqual(calls, [['spotify', body.job.jobId], ['repair', 0, true]]);
+  assert.deepEqual(calls, [['spotify', body.job.jobId], ['repair', 0]]);
   assert.equal(first.pending, true);
   assert.equal(first.next_task, 'committed-enrichment-isrc');
   assert.equal(sent.length, 1);
@@ -51,15 +51,15 @@ test('committed metadata separates Spotify and ISRC work into Queue Invocations'
       calls.push(['isrc', jobs[0].jobId]);
       return 1;
     },
-    async repairCommittedPlaybackReadModels(_env, saved, _dependencies, force) {
-      calls.push(['repair', saved, force]);
+    async repairCommittedPlaybackReadModels(_env, saved) {
+      calls.push(['repair', saved]);
     },
   });
   assert.deepEqual(calls, [
     ['spotify', body.job.jobId],
-    ['repair', 0, true],
+    ['repair', 0],
     ['isrc', body.job.jobId],
-    ['repair', 1, true],
+    ['repair', 1],
   ]);
   assert.equal(second.pending, false);
 });

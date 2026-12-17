@@ -18,6 +18,10 @@ const snapshotSource = readFileSync(
   new URL('../src/feed-snapshot.js', import.meta.url),
   'utf8'
 );
+const rowsSource = readFileSync(
+  new URL('../src/active-playback-rows.js', import.meta.url),
+  'utf8'
+);
 
 test('complete playback uses all active saved videos without a 2000-video cap', () => {
   assert.match(
@@ -31,16 +35,18 @@ test('complete playback uses all active saved videos without a 2000-video cap', 
   assert.match(playerSource, /const FEED_PAGE_SIZE = 100;/);
   assert.match(playerSource, /while \(cursor\)/);
   assert.match(activePlaybackSource, /const MAX_PAGE_SIZE = 100;/);
-  assert.match(activePlaybackSource, /FROM videos AS video/);
-  assert.match(activePlaybackSource, /video\.status = 'active'/);
-  assert.doesNotMatch(activePlaybackSource, /ranking_entries/);
-  assert.doesNotMatch(activePlaybackSource, /LIMIT \?/);
-  assert.doesNotMatch(activePlaybackSource, /OFFSET/);
-  assert.match(snapshotSource, /FROM videos AS video/);
-  assert.match(snapshotSource, /video\.status = 'active'/);
-  assert.doesNotMatch(snapshotSource, /ranking_entries/);
-  assert.doesNotMatch(snapshotSource, /PLAYBACK_FEED_LIMIT/);
-  assert.doesNotMatch(snapshotSource, /LIMIT \?/);
+  // The feed SQL lives once in active-playback-rows.js; the snapshot
+  // refresh and the D1 fallback share the statement and its scan.
+  assert.match(activePlaybackSource, /activePlaybackRowsStatement/);
+  assert.match(snapshotSource, /activePlaybackRowsStatement\(env\.DB\)/);
+  assert.doesNotMatch(activePlaybackSource, /FROM videos AS video/);
+  assert.doesNotMatch(snapshotSource, /FROM videos AS video/);
+  assert.match(rowsSource, /FROM videos AS video/);
+  assert.match(rowsSource, /video\.status = 'active'/);
+  assert.doesNotMatch(rowsSource, /ranking_entries/);
+  assert.doesNotMatch(rowsSource, /PLAYBACK_FEED_LIMIT/);
+  assert.doesNotMatch(rowsSource, /LIMIT \?/);
+  assert.doesNotMatch(rowsSource, /OFFSET/);
 });
 
 test('R2 outage fallback snapshots D1 once and reuses the full active set across cursor pages', () => {
