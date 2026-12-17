@@ -46,6 +46,9 @@ test('query and audit scripts use resolved-account Cloudflare APIs without R2', 
     'CLOUDFLARE_ACCOUNT_ID',
     '$metadata.error',
     '$metadata.level',
+    '$workers.outcome',
+    'DIAGNOSTIC_OUTCOME_FILTERS = ("exception", "exceededCpu", "exceededMemory")',
+    'DIAGNOSTIC_FILTER_BATCH_SIZE = 6',
     'WARNING_LEVELS = {"warn", "warning"}',
     'for level in ("error", "fatal", "warn", "warning")',
     'persisted_error_events=',
@@ -223,5 +226,17 @@ test('routine Workers retain full invocation telemetry while collector lanes sam
 
 
 test('persisted telemetry error classification has explicit failure signals', () => {
-  expectAll(auditScript, ['ERROR_OUTCOMES', 'def is_error_flag', 'status >= 500', 'outcome in ERROR_OUTCOMES']);
+  expectAll(auditScript, [
+    'ERROR_OUTCOMES',
+    'def is_error_flag',
+    'status >= 500',
+    'normalized_outcomes(event).intersection(ERROR_OUTCOMES)',
+    '"exceededmemory"',
+    '"internalerror"',
+  ]);
+  expectAll(queryScript, [
+    'ERROR_OUTCOMES',
+    'event_status(event)',
+    'twivideo_import',
+  ]);
 });

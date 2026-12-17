@@ -272,6 +272,8 @@ function stateLabel(state) {
     case 'running': return 'RUNNING';
     case 'contained': return 'CONTAINED';
     case 'degraded': return 'WARN';
+    case 'informational':
+    case 'info': return 'INFO';
     case 'unknown': return 'UNKNOWN';
     default: return 'FAIL';
   }

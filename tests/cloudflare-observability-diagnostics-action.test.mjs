@@ -18,7 +18,8 @@ const workerList = 'sh-sakurazaka46jp,sh-nogizaka46smej,sh-buddies-recovery,sh-b
 test('shared diagnostics action owns persisted-query, required public health, and fail-closed multi-Worker Live Tail orchestration', () => {
   assert.match(action, /python3 \.github\/scripts\/query-cloudflare-observability\.py/);
   assert.match(action, /query-cloudflare-observability\.py --self-test/);
-  assert.match(observabilityQuery, /DIAGNOSTIC_FILTER_BATCH_SIZE = 7/);
+  assert.match(observabilityQuery, /DIAGNOSTIC_FILTER_BATCH_SIZE = 6/);
+  assert.match(observabilityQuery, /\$workers\.outcome/);
   assert.match(observabilityQuery, /worker_filter_batches\(WORKERS\)/);
   assert.match(observabilityQuery, /telemetry_diagnostic_payload/);
   assert.doesNotMatch(observabilityQuery, /Telemetry filter fallback/);

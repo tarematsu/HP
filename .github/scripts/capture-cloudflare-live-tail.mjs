@@ -38,7 +38,10 @@ const probes = (process.env.LIVE_TAIL_PROBES || '')
   .map(normalizeProbePath)
   .filter(Boolean);
 const OK_OUTCOMES = new Set(['', 'ok', 'success', 'canceled', 'cancelled']);
-const ERROR_OUTCOMES = new Set(['error', 'failed', 'failure', 'exception']);
+const ERROR_OUTCOMES = new Set([
+  'error', 'failed', 'failure', 'exception', 'exceededcpu', 'exceededmemory',
+  'internalerror', 'scriptnotfound', 'responsestreamdisconnected',
+]);
 
 export function isErrorLike(value) {
   const workers = value?.$workers && typeof value.$workers === 'object' ? value.$workers : {};
@@ -48,8 +51,18 @@ export function isErrorLike(value) {
   if (workerOutcome && !OK_OUTCOMES.has(workerOutcome)) return true;
   const level = String(metadata.level || source.level || '').toLowerCase();
   if (level === 'error' || level === 'fatal') return true;
-  const sourceOutcome = String(source.outcome || '').toLowerCase();
-  return Boolean(metadata.error || source.error || ERROR_OUTCOMES.has(sourceOutcome));
+  const normalizeOutcome = (outcome) => String(outcome || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const outcomes = [source.outcome, value?.outcome].map(normalizeOutcome);
+  const response = workers.event?.response && typeof workers.event.response === 'object' ? workers.event.response : {};
+  const status = Number(metadata.statusCode ?? workers.statusCode ?? response.status);
+  return Boolean(
+    metadata.error
+    || source.error
+    || value?.exception
+    || source.exception
+    || outcomes.some((outcome) => ERROR_OUTCOMES.has(outcome))
+    || (Number.isFinite(status) && status >= 500),
+  );
 }
 
 export function normalizeWebSocketUrl(value) {
@@ -101,6 +114,9 @@ function selfTest() {
   assert.equal(isErrorLike({ source: { outcome: 'failure' } }), true);
   assert.equal(isErrorLike({ $metadata: { level: 'error' } }), true);
   assert.equal(isErrorLike({ source: { error: 'D1_ERROR' } }), true);
+  assert.equal(isErrorLike({ $workers: { outcome: 'exceededMemory' } }), true);
+  assert.equal(isErrorLike({ source: { outcome: 'error', event: 'twivideo_import' } }), true);
+  assert.equal(isErrorLike({ $metadata: { statusCode: 503 } }), true);
   assert.equal(normalizeWebSocketUrl('https://example.test/tail'), 'wss://example.test/tail');
   assert.equal(normalizeWebSocketUrl('wss://example.test/tail'), 'wss://example.test/tail');
   assert.throws(() => normalizeWebSocketUrl(''), /valid WebSocket URL/);

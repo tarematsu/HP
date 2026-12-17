@@ -69,3 +69,40 @@ test('large import reports D1 job creation failures as retryable instead of thro
     console.error = originalError;
   }
 });
+
+test('small import reports sync failures as retryable instead of throwing', async () => {
+  const request = new Request('https://example.com/api/admin/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'X-HomePanel-Diagnostic-Id': 'diag-sync-123' },
+    body: JSON.stringify({
+      sourceUrl: 'https://twivideo.net/?trending',
+      urls: ['https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/a.mp4']
+    })
+  });
+  const db = {
+    prepare() {
+      throw new Error('D1 unavailable');
+    }
+  };
+  const originalError = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  try {
+    const result = await runManualImport(request, { DB: db });
+    assert.equal(result.status, 503);
+    assert.deepEqual(result.data, {
+      ok: false,
+      error: 'Manual import could not be completed',
+      retryable: true,
+      diagnosticId: 'diag-sync-123',
+      stage: 'persist-feed',
+      detail: 'D1 unavailable'
+    });
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0][0], 'manual-import-sync-failed');
+    assert.equal(logged[0][1].event, 'twivideo_import');
+    assert.equal(logged[0][1].stage, 'persist-feed');
+  } finally {
+    console.error = originalError;
+  }
+});
