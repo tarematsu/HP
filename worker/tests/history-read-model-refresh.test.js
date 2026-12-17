@@ -61,8 +61,9 @@ test('duplicate and delayed queue messages render only the latest revision once'
 
 test('a changing source is retried without publishing a stale generation', async () => {
   const f = fixture();
-  f.deps.render = async () => { f.revisions['history:daily'] = 'changed'; return { ok: true }; };
-  await assert.rejects(refreshHistoryReadModel(f.env, message('history:daily'), 100, f.deps), /source changed/);
+  let renders = 0;
+  f.deps.render = async () => { renders++; f.revisions['history:daily'] = `changed-${renders}`; return { ok: true }; };
+  assert.equal((await refreshHistoryReadModel(f.env, message('history:daily'), 100, f.deps)).status, 'superseded');
   assert.deepEqual(f.writes, []);
 });
 

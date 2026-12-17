@@ -585,7 +585,7 @@ async function saveFallbackArtist(env, canonicalArtist, observedAt, fetchImpl) {
   return true;
 }
 
-export async function collectYouTubeMusic(env, observedAt = Date.now(), fetchImpl = fetch) {
+export async function collectYouTubeMusic(env, observedAt = Date.now(), fetchImpl = fetch, options = {}) {
   const failures = [];
   let artists = 0;
   let tracks = 0;
@@ -594,7 +594,9 @@ export async function collectYouTubeMusic(env, observedAt = Date.now(), fetchImp
   let memberships = 0;
   const visitorData = await fetchVisitorData(fetchImpl);
 
-  for (const [canonicalArtist, artist] of Object.entries(YOUTUBE_MUSIC_ARTISTS)) {
+  const selectedArtists = options.canonicalArtist ? [[options.canonicalArtist, YOUTUBE_MUSIC_ARTISTS[options.canonicalArtist]]].filter(([, artist]) => artist) : Object.entries(YOUTUBE_MUSIC_ARTISTS);
+  if (!selectedArtists.length) throw new Error(`unknown YouTube Music artist: ${options.canonicalArtist}`);
+  for (const [canonicalArtist, artist] of selectedArtists) {
     try {
       const search = await requestYtm(fetchImpl, 'search', {
         query: artist.displayName,

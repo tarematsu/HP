@@ -51,9 +51,11 @@ test('Kugou Japan volume list keeps date-based daily issues in descending order'
       { volid:100, volname:'20261112' },
       { volid:101, volname:'20261113' },
       { volid:99, volname:'not-a-date' },
+      { volid:102, volname:'251期', voltitle:'251期', voltime:'2026-11-14 10:10:00', outer_text:'2026-11-14 第251期' },
     ] }] },
   });
   assert.deepEqual(volumes.map((item) => [item.period, item.volid]), [
+    ['2026-11-14', '102'],
     ['2026-11-13', '101'],
     ['2026-11-12', '100'],
   ]);

@@ -36,18 +36,21 @@ export async function refreshHistoryReadModel(env, message, now = Date.now(), de
   }
   const key = message.key;
   const load = dependencies.loadRevisions || loadHistorySourceRevisions;
-  const before = await load(env, now, [key]);
-  const sourceRevision = before[key];
-  if (await historyPublicationIsComplete(env.PAGES_RESPONSE_R2, key, sourceRevision)) return { key, status: 'unchanged' };
-  const payload = await (dependencies.render || renderHistoryReadModel)(key, env, now);
-  if (payload?.ok !== true) throw new Error('history model generation failed');
-  if ((await load(env, now, [key]))[key] !== sourceRevision) throw new Error('history source changed during generation');
-  await publishHistoryReadModel(env.PAGES_RESPONSE_R2, key, payload, {
-    now,
-    sourceRevision,
-    rendererRevision: historyRendererRevision(env),
-  });
-  return { key, status: 'published' };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const before = await load(env, now, [key]);
+    const sourceRevision = before[key];
+    if (await historyPublicationIsComplete(env.PAGES_RESPONSE_R2, key, sourceRevision)) return { key, status: 'unchanged' };
+    const payload = await (dependencies.render || renderHistoryReadModel)(key, env, now);
+    if (payload?.ok !== true) throw new Error('history model generation failed');
+    if ((await load(env, now, [key]))[key] !== sourceRevision) continue;
+    await publishHistoryReadModel(env.PAGES_RESPONSE_R2, key, payload, {
+      now,
+      sourceRevision,
+      rendererRevision: historyRendererRevision(env),
+    });
+    return { key, status: 'published' };
+  }
+  return { key, status: 'superseded' };
 }
 
 export async function consumeHistoryRefresh(batch, env, refresh = refreshHistoryReadModel) {

@@ -41,7 +41,7 @@ export function kugouJapanVolumeList(payload) {
     for (const volume of Array.isArray(group?.vols) ? group.vols : []) {
       const volid = String(volume?.volid ?? '').trim();
       if (!volid || seen.has(volid)) continue;
-      const publishedAt = [volume?.volname, volume?.voltitle].map(dateFromVolume).find(validDate) || '';
+      const publishedAt = [volume?.voltime, volume?.outer_text, volume?.volname, volume?.voltitle].map(dateFromVolume).find(validDate) || '';
       if (!publishedAt) continue;
       seen.add(volid);
       volumes.push({
