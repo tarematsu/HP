@@ -323,7 +323,7 @@ def is_error_flag(value: Any) -> bool:
         return value != 0
     if isinstance(value, str):
         return value.strip().lower() not in {"", "0", "false", "no", "null", "none"}
-    return isinstance(value, dict) or (isinstance(value, list) and bool(value))
+    return isinstance(value, (dict, list)) and bool(value)
 
 
 def error_event(event: dict[str, Any]) -> bool:
