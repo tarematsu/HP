@@ -161,7 +161,7 @@ test('liveness enqueues only a bounded set of active TwiVideo rows missing basic
   assert.match(captured.sql, /video\.status = 'active'/);
   assert.match(captured.sql, /video\.media_url LIKE 'https:\/\/video\.twimg\.com\/%'/);
   assert.match(captured.sql, /metadata\.size_bytes IS NULL/);
-  assert.equal(captured.bindings[1], 6);
+  assert.equal(captured.bindings[1], 60);
 });
 
 test('native metadata task endpoint returns queued URLs without exposing non-queued videos', async () => {
@@ -188,7 +188,7 @@ test('native metadata task endpoint returns queued URLs without exposing non-que
     items: [{ id: 11, url: 'https://video.twimg.com/a.mp4' }]
   });
   assert.match(captured.sql, /FROM video_metadata_probe_queue/);
-  assert.equal(captured.bindings[0], 6);
+  assert.equal(captured.bindings[0], 60);
 });
 
 test('probe enqueue skips the candidate scan when the queue is already full', async () => {
@@ -197,7 +197,7 @@ test('probe enqueue skips the candidate scan when the queue is already full', as
     prepare(sql) {
       sqls.push(sql);
       return {
-        async first() { return { count: 24 }; },
+        async first() { return { count: 240 }; },
         bind() { return { async run() { return { meta: { changes: 6 } }; } }; }
       };
     }
