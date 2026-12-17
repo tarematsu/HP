@@ -1,7 +1,3 @@
-import {
-  initializeAdminTokenButton,
-  initializeAuthGate
-} from './admin-token.js';
+import { initializeAuthGate } from './admin-token.js';
 
 initializeAuthGate();
-initializeAdminTokenButton();

@@ -27,7 +27,7 @@ test('authentication pending fallback runs before module startup', () => {
   assert.ok(authIndex > pendingIndex);
   assert.ok(playerIndex > authIndex);
   assert.match(bootstrap, /initializeAuthGate\(\)/);
-  assert.match(bootstrap, /initializeAdminTokenButton\(\)/);
+  assert.doesNotMatch(html, /adminTokenButton/);
 });
 
 test('authentication pending state has a bounded fallback', () => {

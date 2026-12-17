@@ -240,40 +240,6 @@ export async function adminFetch(input, init = {}, options = {}) {
   return response;
 }
 
-export function initializeAdminTokenButton() {
-  const button = document.querySelector('#adminTokenButton');
-  if (!button || button.dataset.initialized === 'true') return;
-  button.dataset.initialized = 'true';
-
-  const update = () => {
-    const stored = Boolean(readAdminToken());
-    button.textContent = stored ? '認証済' : '認証';
-    button.dataset.tokenState = stored ? 'stored' : 'missing';
-    button.setAttribute('aria-pressed', String(stored));
-    button.setAttribute('aria-label', stored ? '保存済みADMIN_TOKENを削除' : 'ADMIN_TOKENを登録');
-  };
-
-  button.addEventListener('pointerdown', (event) => event.stopPropagation());
-  button.addEventListener('pointerup', (event) => event.stopPropagation());
-  button.addEventListener('click', async (event) => {
-    event.stopPropagation();
-    if (readAdminToken()) {
-      if (window.confirm('保存済みADMIN_TOKENを削除しますか？')) clearAdminToken();
-      update();
-      return;
-    }
-
-    await requestAdminToken({
-      force: true,
-      reason: '認証してください。'
-    });
-    update();
-  });
-
-  window.addEventListener(TOKEN_CHANGE_EVENT, update);
-  update();
-}
-
 export function initializeAuthGate() {
   if (document.body.dataset.authGateInitialized === 'true') return;
   document.body.dataset.authGateInitialized = 'true';
@@ -322,7 +288,6 @@ export function initializeAuthGate() {
 
 export async function ensureViewerAdminTokenPrompt() {
   initializeAuthGate();
-  initializeAdminTokenButton();
   const existing = readAdminToken();
   if (existing) return existing;
   applyAccessState(false);
