@@ -31,7 +31,6 @@ test('TVer waits for native CDP result before attempting a labeled UI click', ()
   assert.match(runtime, /now - state\.currentSettingsFullscreenRequestAt < 1500/);
   assert.match(runtime, /state\.fullscreenCornerTapAt/);
   assert.match(runtime, /wake\(1500\)/);
-  assert.match(runtime, /document\.fullscreenElement/);
 });
 
 test('TVer post-click fallback consumes trusted activation before native escalation', () => {

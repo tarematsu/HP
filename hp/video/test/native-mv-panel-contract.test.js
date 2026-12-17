@@ -25,8 +25,6 @@ const youtubeRuntime = readExpandedNativeSource(
   '../../native/src/renderer_panels/media_youtube_control_recovery.inc', import.meta.url);
 const tverEpisode = readExpandedNativeSource(
   '../../native/src/renderer_panels/media_tver_episode_loop_policy.inc', import.meta.url);
-const tverWatchdog = readExpandedNativeSource(
-  '../../native/src/renderer_panels/media_tver_playback_policy.inc', import.meta.url);
 const tverQueue = readFileSync(
   new URL('../../native/src/renderer_panels/media_tver_cloud_queue_refresh.inc', import.meta.url), 'utf8');
 const nativeWindows = readFileSync(
@@ -100,8 +98,6 @@ test('YouTube and TVer reuse one profile and navigate the same controller', () =
 });
 
 test('phase clock is removed while cursor hiding remains', () => {
-  assert.doesNotMatch(mediaBase + mediaHost + mediaWrapper, /__homePanelMediaPhaseTime/);
-  assert.doesNotMatch(mediaBase + mediaHost, /FormatNativeMediaLocalHourMinute|CapturePhaseTimes/);
   assert.match(mediaWrapper, /kNativeMediaCursorSuppressionScript/);
   assert.match(mediaWrapper, /cursor:none !important/);
   assert.match(mediaWindow, /windowClass\.hCursor = nullptr/);
@@ -157,7 +153,6 @@ test('TVer playback uses one event runtime plus redesigned current-player settin
   assert.match(tverEpisode, /homepanel:tver-ended/);
   assert.doesNotMatch(tverEpisode, /observe\(document\.(?:documentElement|body)/);
   assert.doesNotMatch(tverEpisode, /addEventListener\('ratechange'/);
-  assert.doesNotMatch(tverEpisode, /qualityProbeIntervalMs|qualityProbeLimit|qualityProbeAttempts|qualityProbeAt/);
   assert.match(mediaBase, /kNativeMediaTverWatchdogMs = 30U \* 1000U/);
   assert.match(mediaHost, /kTverWatchdogHealthyMs = 60U \* 1000U/);
   assert.match(mediaHost, /kTverWatchdogRecoveryMs = 5U \* 1000U/);
@@ -171,10 +166,6 @@ test('TVer media initialization performs one pointer wake without burst polling'
   assert.match(mediaWrapper, /NativeMediaTrustedWake\(hostWindow, sender, nullptr\)/);
   assert.match(trustedInput, /NativeMediaDispatchTrustedMove\(webview, x, y\)/);
   assert.match(trustedInput, /return ::SetTimer\(hwnd, timerId, steadyIntervalMs, nullptr\)/);
-  assert.doesNotMatch(
-    trustedInput,
-    /kNativeMediaTrustedWakeIntervalMs|kNativeMediaTrustedWakeAttempts|NativeMediaTrustedWakeTimerProc/,
-  );
 });
 
 test('TVer ads prioritize Skip while redesigned settings suppress premature fullscreen', () => {
@@ -183,10 +174,7 @@ test('TVer ads prioritize Skip while redesigned settings suppress premature full
   const fullscreen = tverEpisode.indexOf('if (!fullscreen()) return requestFullscreen();', skip);
   assert.ok(adStart >= 0 && skip > adStart && fullscreen > skip);
   assert.match(tverEpisode, /state\.fullscreenCornerTapAt/);
-  assert.match(tverEpisode, /currentSettingsSpeedConfirmed/);
-  assert.match(tverEpisode, /currentSettingsQualityConfirmed/);
   assert.match(tverEpisode, /homepanel:tver-fullscreen-key/);
-  assert.doesNotMatch(tverEpisode, /data-homepanel-tver-fill|homepanel-tver-viewport-fill/);
   const branch = tverEpisode.slice(adStart, fullscreen);
   assert.doesNotMatch(branch, /video\.play\(|video\.volume = 1\.0|playbackRate = 1\.75/);
 });

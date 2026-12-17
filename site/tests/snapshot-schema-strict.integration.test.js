@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { ingestInternal as ingestPost } from '../functions/lib/ingest.js';
+import { ingestInternal as ingestPost } from '../../packages/sh-shared/ingest.mjs';
 import { FakeD1Database, responseJson } from './helpers/fake-d1.js';
 
 function snapshotRequest() {

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { onRequest as rootMiddleware } from '../functions/_middleware.js';
-import { serveCached as routeCache } from '../functions/lib/cache-middleware.js';
 
 function uncachedEdge() {
   return {
@@ -54,9 +53,3 @@ test('root Pages cache keeps Sakurazaka response misses request-local', async ()
   );
 });
 
-test('route cache helper keeps Sakurazaka misses request-local', async () => {
-  await assertConcurrentMissesStayRequestLocal(
-    routeCache,
-    'https://skrzk.test/api/sakurazaka46jp?from=2026-01-01&to=2026-01-02',
-  );
-});

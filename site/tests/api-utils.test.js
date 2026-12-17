@@ -6,7 +6,7 @@ import {
   ingestAccessError,
   observedAtFrom,
   readJsonBody,
-} from '../functions/lib/api-utils.js';
+} from '../../packages/sh-shared/api-utils.mjs';
 
 function request(body, headers = {}) {
   return new Request('https://skrzk.test/api/test', {

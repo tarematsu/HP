@@ -42,7 +42,7 @@ test('normal daily maintenance selects the dominant channel before context joins
 });
 
 test('weekly and monthly boundary SQL reuses the same two numbered parameters', () => {
-  const sql = section('const SUMMARY_BOUNDARIES_SQL', 'function finite');
+  const sql = section('const SUMMARY_BOUNDARIES_SQL', 'function dailySummaryCountsValid');
   assert.equal((sql.match(/\?1/g) || []).length, 5);
   assert.equal((sql.match(/\?2/g) || []).length, 5);
   assert.doesNotMatch(sql, /\?(?![12])/);

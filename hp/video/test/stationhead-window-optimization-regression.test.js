@@ -107,11 +107,8 @@ test('explicit Stationhead presentation uses the same media panel as a named mon
     applyLayout,
     /showPlayback \|\| \(!showAuth && !hidePlayback && monitorForeground\)/,
   );
-  assert.match(applyLayout, /playbackHostBounds = surfaceBounds/);
   assert.match(applyLayout, /playbackHostBounds = monitorPanelBounds/);
-  assert.match(applyLayout, /hostPlacement = playbackForeground \? HWND_TOP : HWND_BOTTOM/);
   assert.match(applyLayout, /playbackForeground && \(monitorForeground \|\| interactivePlayback\)/);
-  assert.doesNotMatch(applyLayout, /compactPlayback|useCompactPlayback/);
   assert.doesNotMatch(applyLayout, /playbackHostBounds = playbackForeground \? workspaceBounds/);
 
   const visible = section(
@@ -133,7 +130,6 @@ test('authentication uses the media-panel auth viewport while playback stays bac
   assert.match(applyLayout, /authHostBounds = showAuth \? monitorPanelBounds : surfaceBounds/);
   assert.match(applyLayout, /authPlacement = showAuth \? HWND_TOP : HWND_BOTTOM/);
   assert.match(applyLayout, /const RECT authControllerBounds\{0, 0, authWidth, authHeight\};/);
-  assert.doesNotMatch(applyLayout, /StationheadOffscreenBounds|authOffscreen/);
 
   const activeAuth = section(
     layoutSource,

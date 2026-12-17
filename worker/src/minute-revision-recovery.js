@@ -1,12 +1,7 @@
 import { integer } from './minute-facts-track-descriptor.js';
-import { positiveInteger } from './shared-utils.js';
+import { positiveInteger, text } from './shared-utils.js';
 
 const DEFAULT_RECOVERY_SCAN_INTERVAL_MS = 60 * 60_000;
-
-function text(value) {
-  const parsed = String(value ?? '').trim();
-  return parsed || null;
-}
 
 export function sparseRevisionRecoveryScanDue(
   now = Date.now(),

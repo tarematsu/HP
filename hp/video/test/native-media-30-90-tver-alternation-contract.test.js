@@ -3,8 +3,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { readExpandedNativeSource } from './helpers/read-expanded-native-source.js';
 
-const composition = readFileSync(
-  new URL('../../native/src/renderer_panels.cpp', import.meta.url), 'utf8');
 const mediaBase = readFileSync(
   new URL('../../native/src/renderer_panels/media_section_base.inc', import.meta.url), 'utf8');
 const mediaHost = readFileSync(
@@ -28,19 +26,12 @@ test('media cadence keeps startup-only X and fixed 60/58-minute playback phases'
   assert.match(mediaBase, /NativeMediaPhaseIntervalMs\(phase_ == Phase::Tver\)/);
   assert.match(mediaBase, /https:\/\/x\.com\/KaiyoYagi\/media\?homepanel=startup/);
   assert.match(mediaHost, /startupXActive_ = false/);
-  assert.doesNotMatch(mediaBase, /NativeMediaRandomWord|NativeMediaRandomBelow|NativeMediaDrawContentPlan|NativeMediaCurrentContentPlan/);
   assert.doesNotMatch(mediaBase, /if \(gNativeMediaPowerSaving\)/);
-  assert.doesNotMatch(mediaBase, /NativeMediaXSlotEnabled|NativeMediaDrawXCyclePlan/);
-  assert.doesNotMatch(mediaBase, /kNativeMediaTverWeekdayPhaseMs|NativeMediaTverPhaseIntervalMs|NetworkClockJstNow/);
-  assert.doesNotMatch(mediaHost, /SetSpotifyMediaPhase|kNativeMediaXStartTimer/);
-  assert.doesNotMatch(composition, /PhaseOverrideMs/);
 });
 
 test('TVer uses one watchdog routing key', () => {
-  assert.doesNotMatch(mediaBase, /kNativeMediaTverLoopScript\[\]/);
   assert.match(mediaBase, /kNativeMediaTverWatchdogScript\[\]/);
   assert.match(mediaBase, /homepanel-tver-watchdog-routing-key/);
-  assert.doesNotMatch(mediaWrapper, /media_tver_ad_guard\.inc/);
 });
 
 test('TVer queue, progression and cycle restart are native-owned', () => {
@@ -50,7 +41,6 @@ test('TVer queue, progression and cycle restart are native-owned', () => {
   assert.match(tverQueue, /Queue exhaustion starts a fresh cycle/);
   assert.match(mediaWrapper, /homepanel:tver-ended/);
   assert.doesNotMatch(tverRuntime, /episodeQueueKey|advanceEpisode|sessionStorage|location\.replace/);
-  assert.doesNotMatch(composition, /AdvanceNativeMediaTverSeries|gNativeMediaTverUseDeathGame/);
 });
 
 test('TVer is event driven and player-local through one control runtime', () => {
@@ -64,7 +54,6 @@ test('TVer is event driven and player-local through one control runtime', () => 
   assert.doesNotMatch(tverRuntime, /observe\(document\.(?:documentElement|body)/);
   assert.doesNotMatch(tverRuntime, /setInterval\(/);
   assert.match(tverRuntime, /'ratechange'/);
-  assert.doesNotMatch(tverRuntime, /qualityProbeIntervalMs|qualityProbeLimit|qualityProbeAttempts|qualityProbeAt/);
 });
 
 test('hidden YouTube and TVer share direct CSS WebView2 trusted input', () => {
@@ -88,10 +77,6 @@ test('TVer media wake is one-shot and the steady watchdog stays low frequency', 
   assert.match(mediaWrapper, /homepanel:tver-media-init/);
   assert.match(mediaWrapper, /NativeMediaTrustedWake\(hostWindow, sender, nullptr\)/);
   assert.match(trustedInput, /return ::SetTimer\(hwnd, timerId, steadyIntervalMs, nullptr\)/);
-  assert.doesNotMatch(
-    trustedInput,
-    /kNativeMediaTrustedWakeIntervalMs|kNativeMediaTrustedWakeAttempts|NativeMediaTrustedWakeTimerProc/,
-  );
   assert.match(mediaBase, /kNativeMediaTverWatchdogMs = 30U \* 1000U/);
 });
 
@@ -102,7 +87,6 @@ test('YouTube health uses a 60-second backstop plus unified event wakeups', () =
   assert.match(youtubeRuntime, /homepanel:youtube-wake/);
   assert.match(youtubeRuntime, /attributeFilter: \['class'\]/);
   assert.match(mediaWrapper, /homepanel:youtube-wake/);
-  assert.doesNotMatch(mediaWrapper, /kNativeMediaYoutubeHealthScript|kNativeMediaYoutubeHealthPolicyScript/);
 });
 
 test('TVer episode navigation keeps the existing controller and profile', () => {

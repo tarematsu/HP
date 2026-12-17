@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { saveLeanQueue } from '../functions/lib/d1-optimized-ingest.js';
+import { saveLeanQueue } from '../../packages/sh-shared/d1-optimized-ingest.mjs';
 import { FakeD1Database } from './helpers/fake-d1.js';
 
 test('cloud duplicate claim still initializes queue current state', async () => {

@@ -54,7 +54,6 @@ test('TVer quality discovery retries and recognizes the redesigned current-value
   assert.match(runtime, /quality-low-v2/);
   assert.match(runtime, /quality-menu-v2/);
   assert.match(runtime, /currentSettingsQualityConfirmed/);
-  assert.doesNotMatch(runtime, /qualityProbeIntervalMs|qualityProbeLimit|setInterval\(/);
 });
 
 test('TVer fullscreen is requested through the native trusted user-gesture bridge', () => {
@@ -71,5 +70,4 @@ test('current TVer settings discovery stays bounded to semantic controls without
   assert.match(runtime, /const controlSelector = \[/);
   assert.match(runtime, /\[role="menuitemradio"\]/);
   assert.match(runtime, /document\.querySelectorAll\(controlSelector\)/);
-  assert.doesNotMatch(runtime, /setInterval\(/);
 });

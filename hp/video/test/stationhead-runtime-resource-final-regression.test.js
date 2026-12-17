@@ -77,10 +77,8 @@ test('obsolete resource callback implementations are retired while active interc
   assert.equal((active.match(/add_WebResourceRequested\(/g) || []).length, 1);
   assert.match(active,
     /context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT[\s\S]*StationheadKnownOptionalModuleStubBoundaryFixed\(lower\)/);
-  assert.match(active, /StationheadExpandedNonPlaybackScriptBoundaryFixed\(lower\)/);
   assert.match(active, /StationheadRequestIsBlockableBoundaryFixed\(lower\)/);
   assert.match(active, /StationheadCorePlaybackRequestBoundaryFixed\(lower\)/);
-  assert.doesNotMatch(finalPolicySource, /inline void ApplyStationheadResourceBlockingFinalFixed\(/);
 });
 
 test('active Stationhead resource layer leaves UDF-owned image/font suppression alone', () => {

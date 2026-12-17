@@ -15,7 +15,6 @@ test('named Stationhead monitors keep auth probing active across all six windows
   assert.match(schedule, /if \(monitorMode_ != MonitorMode::Off\) RequestMonitorAuthProbe\(\)/);
   assert.match(schedule, /if \(!stationheadEnabled_ \|\| monitorMode_ == MonitorMode::Off \|\| powerSaving_\) return/);
   assert.match(schedule, /monitorAuthSlots_ = 0;[\s\S]*monitorAuthForeground_ = false/);
-  assert.doesNotMatch(schedule, /SetSpotifyMonitorGridVisible|SetSpotifyMonitorForegroundSlot/);
 });
 
 test('auth results are aggregated per Stationhead slot and active auth is rechecked quickly', () => {
@@ -38,5 +37,4 @@ test('named Stationhead monitor keeps only its selected playback host over the m
   assert.match(routing, /const RECT monitorBounds = ComputeNativeDashboardLayout\(parentClient\)\.media;/);
   assert.match(routing, /const RECT target = context->monitorBounds;/);
   assert.match(routing, /const bool nativeMediaForeground = monitorMode_ != MonitorMode::Off;/);
-  assert.doesNotMatch(routing, /SetSpotifyMonitorGridVisible/);
 });

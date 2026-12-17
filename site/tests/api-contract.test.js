@@ -135,9 +135,3 @@ test('official Stationhead status and live listening-party endpoints bypass shar
   assert.equal(edgeCacheableApiRequest(new Request('https://skrzk.test/api/nogizaka-listening-party')), false);
 });
 
-test('cache middleware contains the canonical Sakurazaka policies', () => {
-  const source = readFileSync(new URL('../functions/lib/cache-middleware.js', import.meta.url), 'utf8');
-  assert.match(source, /\/api\/sakurazaka46jp/);
-  assert.match(source, /\/api\/first-week-comparison/);
-  assert.match(source, /ttl: 3600/);
-});

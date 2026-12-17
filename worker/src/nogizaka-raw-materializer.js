@@ -1,11 +1,11 @@
 import { persistHostEvent } from '../../packages/sh-shared/host-ingest.mjs';
 import {
-  finite,
   identity,
   normalizeProfile,
   normalizeQueue,
   queueHash,
 } from './cloud-host-monitor-normalize.js';
+import { finiteNumber as finite } from './shared-utils.js';
 import { canonicalizeStationheadQueueTracks } from './stationhead-playback-identity.js';
 
 const SOURCE_SCOPE = 'nogizaka46smej_solo';

@@ -1,7 +1,7 @@
 import { budgetedLiveCompleteMessage } from './minute-live-complete-message.js';
 import { readMinuteFactRuntimeStateList } from './minute-facts-runtime-state-read.js';
 import { runPagesResponseFetch } from './pages-response-fetch-entry.js';
-import { EMPTY_DEPENDENCIES } from './shared-utils.js';
+import { EMPTY_DEPENDENCIES, enabledUnlessDisabled as enabled } from './shared-utils.js';
 
 const LIVE_DERIVE_QUEUE_NAME = 'stationhead-minute-live-derive';
 const ENRICHMENT_QUEUE_NAMES = new Set([
@@ -17,11 +17,6 @@ let liveTriggerModulePromise;
 let liveRevisionModulePromise;
 let liveWriteModulePromise;
 let liveCompleteModulePromise;
-
-function enabled(value, fallback = true) {
-  if (value == null || value === '') return fallback;
-  return !['0', 'false', 'no', 'off'].includes(String(value).trim().toLowerCase());
-}
 
 function positiveInteger(value) {
   const parsed = Number(value);

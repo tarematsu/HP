@@ -8,6 +8,7 @@ import {
   minuteFactInboxStats,
   releaseMinuteFactJobs,
 } from './minute-facts-inbox.js';
+import { positiveInteger } from './shared-utils.js';
 
 const DEFAULT_MAX_JOBS = 8;
 const MAX_CLAIM_BATCH = 20;
@@ -18,12 +19,6 @@ const DEFAULT_RUN_BUDGET_MS = 50_000;
 const DEFAULT_STATS_INTERVAL_MS = 60 * 60_000;
 const DEADLINE_GUARD_MS = 1_000;
 const CLAIM_JOB_OVERHEAD_MS = 1_000;
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 export function deriveConfig(env = {}) {
   return {

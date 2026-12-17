@@ -9,15 +9,6 @@ const feed = readFileSync(
 const refresh = readFileSync(
   new URL('../../native/src/renderer_panels/media_tver_cloud_queue_refresh.inc', import.meta.url), 'utf8');
 
-test('legacy TVer series policies are absent from runtime composition', () => {
-  assert.doesNotMatch(wrapper, /media_tver_series_dom_policy\.inc/);
-  assert.doesNotMatch(wrapper, /media_tver_series_policy\.inc/);
-  assert.doesNotMatch(wrapper, /media_tver_native_series_resolver\.inc/);
-  assert.doesNotMatch(wrapper, /NativeMediaTverSeriesWatchdogPolicyScript/);
-  assert.doesNotMatch(wrapper, /PrepareNativeMediaTverSeriesResolution\(/);
-  assert.doesNotMatch(wrapper, /NativeMediaTverNavigationPendingFor\(/);
-});
-
 test('unexpected TVer non-episode pages fail back to native navigation', () => {
   assert.match(wrapper, /kNativeMediaTverUnexpectedPageScript/);
   assert.match(wrapper, /tver\.jp\/episodes\//);
@@ -25,7 +16,7 @@ test('unexpected TVer non-episode pages fail back to native navigation', () => {
   assert.match(wrapper, /'restart'/);
 });
 
-test('native cloud feed client is bounded and contains no series API fallback', () => {
+test('native cloud feed client is bounded with no series API fallback', () => {
   assert.match(wrapper, /#include "media_tver_cloud_feed_native\.inc"/);
   assert.match(wrapper, /#include "media_tver_cloud_queue_refresh\.inc"/);
   assert.match(feed, /kNativeMediaTverMaximumFeedBytes = 2U \* 1024U \* 1024U/);
@@ -35,7 +26,6 @@ test('native cloud feed client is bounded and contains no series API fallback', 
   assert.match(feed, /NativeMediaTverFetchCloudFeed/);
   assert.match(feed, /NativeMediaTverCloudFeedEpisodeIds/);
   assert.doesNotMatch(feed, /callSeriesSeasons|callSeasonEpisodes|platform_users\/browser\/create/);
-  assert.doesNotMatch(wrapper + refresh, /ResolveNativeMediaTverSeries|__homePanelTverSeriesPath/);
 });
 
 test('cloud refresh operates on the single native episode queue', () => {

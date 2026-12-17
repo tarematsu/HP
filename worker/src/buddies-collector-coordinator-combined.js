@@ -1,21 +1,9 @@
 import { BUDDIES_COLLECTOR_COORDINATOR_STATE, BuddiesCollectorCoordinator as BaseBuddiesCollectorCoordinator } from './buddies-collector-do-entry.js';
-import { MINUTE_MS } from './shared-utils.js';
+import { MINUTE_MS, positiveInteger, nonNegativeInteger } from './shared-utils.js';
 
 const LAST_SUCCESS_KEY = 'collector:last-success';
 const MAX_WAIT_MS = 20_000;
 const MAX_POLL_MS = 5_000;
-
-function nonNegativeInteger(value, fallback = 0, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
-  return Math.min(parsed, maximum);
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function minuteBucket(value) {
   const parsed = Number(value);

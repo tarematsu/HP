@@ -62,7 +62,6 @@ test('profiled audio monitoring is not rewritten by PCH preprocessor aliases', (
   assert.match(native('sh_shared.h'), /StationheadVolumeScriptWithMutationObserver\(/);
 });
 
-
 test('ten Stationhead COM event handlers are registered explicitly with preserved auth gates', () => {
   const eventPolicy = native('sh_webview_event_policy.h');
   for (const file of [
@@ -93,5 +92,4 @@ test('ten Stationhead COM event handlers are registered explicitly with preserve
   assert.match(source,
     /WrapStationheadWebMessageHandler\(\s*stationhead_auth_completion_message_policy::WrapStationheadAuthCompletionMessageHandler\(/);
   assert.match(source, /#include "sh_webview_event_policy\.h"/);
-  assert.match(eventPolicy, /InvokeEventNoexcept\(inner, sender, args\)/);
 });

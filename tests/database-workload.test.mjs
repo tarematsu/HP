@@ -4,8 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { BROADCAST_SUMMARY_SQL } from '../worker/src/pages-query-api-history.js';
 
-import { planLikeObservations, latestLikesSql } from '../site/functions/lib/ingest.js';
-import { listenerAggregateDelta } from '../site/functions/lib/host-ingest.js';
+import { planLikeObservations, latestLikesSql } from '../packages/sh-shared/ingest.mjs';
+import { listenerAggregateDelta } from '../packages/sh-shared/host-ingest.mjs';
 
 test('broadcast summary returns minimum listener without a second series query', () => {
   const db = new DatabaseSync(':memory:');

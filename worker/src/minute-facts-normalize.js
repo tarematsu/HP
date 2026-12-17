@@ -1,28 +1,14 @@
-import { MINUTE_MS, text } from './shared-utils.js';
-function num(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-export function integer(value) {
-  const parsed = num(value);
-  return parsed == null ? null : Math.trunc(parsed);
-}
-
+import {
+  MINUTE_MS,
+  text,
+  finiteNumber as num,
+  integerOrNull as integer,
+  booleanCode as bool,
+} from './shared-utils.js';
+export { integer, bool };
 export function reportedStreamCount(value) {
   const parsed = integer(value);
   return parsed != null && parsed >= 0 ? parsed : null;
-}
-
-export function bool(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'boolean') return value ? 1 : 0;
-  if (typeof value === 'number') return value === 0 ? 0 : 1;
-  const normalized = String(value).trim().toLowerCase();
-  if (['true', '1', 'yes', 'on'].includes(normalized)) return 1;
-  if (['false', '0', 'no', 'off', ''].includes(normalized)) return 0;
-  return null;
 }
 
 

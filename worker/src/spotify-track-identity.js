@@ -1,5 +1,5 @@
 import { attachStationheadTrackIds } from './spotify-stationhead-identity.js';
-import { chunks } from './shared-utils.js';
+import { chunks, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 const QUERY_CHUNK_SIZE = 80;
 const WRITE_CHUNK_SIZE = 50;
@@ -29,11 +29,6 @@ function normalizedArtistIds(artistsJson) {
       .map((id) => String(id || '').trim())
       .filter(Boolean),
   )].sort();
-}
-
-function positiveInteger(value) {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
 function rowsOf(result) {

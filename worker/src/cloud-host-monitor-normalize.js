@@ -3,12 +3,7 @@ import {
   normalizeStationheadQueue,
   stationheadQueueStructuralPayload,
 } from './stationhead-queue-normalize.js';
-
-export function finite(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
+import { finiteNumber as finite } from './shared-utils.js';
 
 function text(value, maximum = 2_048) {
   const parsed = String(value ?? '').trim();

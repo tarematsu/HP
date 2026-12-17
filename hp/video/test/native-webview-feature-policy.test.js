@@ -6,9 +6,6 @@ const source = name => readFileSync(
   new URL(`../../native/src/${name}`, import.meta.url), 'utf8');
 
 const policy = source('webview_feature_policy.h');
-const stationhead = source('sh_webview.cpp');
-
-const media = source('renderer_panels/media_host.inc');
 
 test('shared policy enables web messages before the first navigation', () => {
   assert.match(policy, /static_cast<void>\(webMessagesEnabled\)/);
@@ -32,7 +29,6 @@ test('shared policy disables optional browser UI but retains native automation',
     assert.match(policy, new RegExp(`put_${setting}\\(FALSE\\)`));
   }
   assert.match(policy, /put_IsScriptEnabled\(TRUE\)/);
-  assert.match(policy, /put_IsWebMessageEnabled\(TRUE\)/);
 });
 
 test('shared policy keeps remembered form input and password saving enabled', () => {

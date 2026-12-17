@@ -1,3 +1,4 @@
+import { positiveNumber as positiveMs } from './shared-utils.js';
 const OFFICIAL_NEWS_DUE_SQL = `SELECT 1 AS due FROM sh_official_news_announcements
   WHERE scheduled_at IS NOT NULL AND (
     (status='scheduled' AND scheduled_at>=? AND scheduled_at<=?) OR status='active'
@@ -10,11 +11,6 @@ const OFFICIAL_NEWS_CHECK_STATE_SQL = `SELECT last_check_at
 
 const DUE_CACHE_SLOT_MS = 60_000;
 const officialNewsDueCaches = new WeakMap();
-
-function positiveMs(value, fallback) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : fallback;
-}
 
 function nonNegativeMs(value, fallback) {
   const number = Number(value);

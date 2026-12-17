@@ -7,7 +7,7 @@ import {
   TRACK_LIKE_HISTORY_SQL,
   TRACK_LIKE_QUEUE_SQL,
   TRACK_LIKE_REALTIME_SQL,
-} from '../functions/lib/track-likes.js';
+} from '../../packages/sh-shared/track-likes.mjs';
 
 const activeSql = [
   TRACK_HISTORY_SQL,

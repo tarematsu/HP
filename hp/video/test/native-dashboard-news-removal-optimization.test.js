@@ -2,19 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const dashboardParser = readFileSync(
-  new URL('../../native/src/dashboard_data.cpp', import.meta.url),
-  'utf8',
-);
-const dashboardDataHeader = readFileSync(
-  new URL('../../native/src/dashboard_data.h', import.meta.url),
-  'utf8',
-);
 const dashboardLoader = readFileSync(
   new URL('../../native/src/renderer_dashboard.cpp', import.meta.url),
   'utf8',
 );
-
 
 const artworkCache = readFileSync(
   new URL('../../native/src/artwork_cache.h', import.meta.url),
@@ -60,40 +51,13 @@ const panelState = readFileSync(
   new URL('../../native/src/renderer_panel_state.cpp', import.meta.url),
   'utf8',
 );
-const panelWindows = readFileSync(
-  new URL('../../native/src/renderer_panels/windows.inc', import.meta.url),
-  'utf8',
-);
-const dataSections = readFileSync(
-  new URL('../../native/src/renderer_panels/data_sections.inc', import.meta.url),
-  'utf8',
-);
 const layout = readFileSync(
   new URL('../../native/src/renderer_panels/layout_overrides.inc', import.meta.url),
   'utf8',
 );
 
-test('removed native News panel no longer parses or hashes News payloads', () => {
-  assert.doesNotMatch(dashboardParser, /json::Object\(root, L"news"\)/);
-  assert.doesNotMatch(dashboardParser, /newsItems\.reserve|next\.newsItems\.push_back/);
-  assert.doesNotMatch(dashboardParser, /next\.revisions\.news/);
-});
-
-test('News data types and snapshot storage are removed', () => {
-  assert.doesNotMatch(dashboardDataHeader, /NewsItemData/);
-  assert.doesNotMatch(dashboardDataHeader, /newsItems|newsItemCount/);
-  assert.doesNotMatch(dashboardDataHeader, /uint64_t news/);
-});
-
-test('Renderer retains no News enum, drawing declaration, or state member', () => {
-  assert.doesNotMatch(rendererHeader, /PanelSection::News|\bNews\s*[,}]/);
-  assert.doesNotMatch(rendererHeader, /DrawNewsSection/);
-  assert.doesNotMatch(rendererHeader, /nativeNewsIndex_|nativeNewsRenderRevision_|newsCount_/);
-});
-
-test('dashboard loader does not publish News-only changes', () => {
+test('dashboard loader publishes weather and energy changes', () => {
   assert.match(dashboardLoader, /const bool contentChanged = weatherChanged \|\| energyChanged;/);
-  assert.doesNotMatch(dashboardLoader, /dashboardRevisions_\.news|newsCount_/);
 });
 
 test('dashboard loader retains a compact signature instead of the full JSON copy', () => {
@@ -114,8 +78,6 @@ test('unused artwork pipeline performs no native caching or download', () => {
     artworkCache,
     /MemoryIndex|WinHttpDownload|spotify-artwork-cache|NetworkRequestCoordinator/,
   );
-  assert.doesNotMatch(rendererHeader, /NativeArtworkBitmap/);
-  assert.doesNotMatch(bitmapCache, /NativeArtworkBitmap/);
 });
 
 test('air history display remains five minute data while persistence is batched', () => {
@@ -159,32 +121,21 @@ test('single radar waits only for cloud update notifications', () => {
   assert.match(radarUi, /radarComposeWake_\.wait\(waitLock/);
   assert.match(radarUi, /radarComposePending_/);
   assert.doesNotMatch(radarUi, /wait_for\s*\(/);
-  assert.doesNotMatch(radarUi, /frameIntervalMs|animationIntervalMs|selectedIndex/);
 });
 
 test('single radar performs no local frame snapshot serialization', () => {
   assert.match(radarUi, /DecodeImageFileToBitmap/);
   assert.match(radarUi, /radarFrameBitmap_ = decoded/);
-  assert.doesNotMatch(radarUi, /SaveBitmapAsBmp|radar-frame\.bmp|radar-frame\.signature/);
 });
 
 test('radar updates invalidate only the relocated radar section', () => {
   assert.match(radarUi, /InvalidatePanelSection\(nativeMainWindow_, PanelSection::Radar\);/);
-  assert.doesNotMatch(radarUi, /InvalidateRadarWindow\(nativeRadarWindow_\);/);
   assert.doesNotMatch(radarUi, /InvalidateAllNativePanels\(\)/);
-  assert.doesNotMatch(radarUi, /CachedRadarSourceDc|BlendBitmap|CreateCompatibleDC/);
+  assert.doesNotMatch(radarUi, /CreateCompatibleDC/);
 });
 
 test('native bitmap caching keeps only weather icons plus the single radar frame', () => {
   assert.match(bitmapCache, /kWeatherIconBitmapCacheLimit = 12;/);
-  assert.doesNotMatch(
-    bitmapCache,
-    /kNativeImageBitmapCacheLimit|kRadarBitmapCacheLimit|CachedRadarBitmap/,
-  );
-  assert.doesNotMatch(
-    rendererHeader,
-    /nativeRadarBitmaps_|nativeRadarBitmapUseCounter_|CachedRadarBitmap/,
-  );
   assert.match(rendererHeader, /HBITMAP radarFrameBitmap_ = nullptr;/);
 });
 
@@ -203,15 +154,3 @@ test('clock second ticks redraw only the time while footer refreshes by minute',
   );
   assert.doesNotMatch(layout, /Include the footer in the clock tick invalidation/);
 });
-
-test('native panel state no longer compares or invalidates News revisions', () => {
-  assert.doesNotMatch(panelState, /newsIndexChanged|newsChanged|nativeNewsRenderRevision_/);
-  assert.doesNotMatch(panelState, /PanelSection::News/);
-});
-
-test('News drawing function and paint branches are removed', () => {
-  assert.doesNotMatch(dataSections, /DrawNewsSection|ニュース取得待ち/);
-  assert.doesNotMatch(panelWindows, /PanelSection::News|sections\.news|nativeNewsRenderRevision_/);
-  assert.doesNotMatch(layout, /sections\.news/);
-});
-

@@ -3,6 +3,7 @@ import {
   stationheadRankingHostKey as hostKey,
 } from '../../packages/sh-shared/stationhead-ranking-hosts.mjs';
 import { fetchPagesReadModel } from './pages-query-read-model.js';
+import { finiteNumber } from './shared-utils.js';
 
 const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
@@ -16,12 +17,6 @@ const json = (data, status = 200, headers = {}) =>
 
 function safeText(value, max = 100) {
   return String(value || '').trim().slice(0, max);
-}
-
-function finiteNumber(value) {
-  if (value == null || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
 }
 
 function validDate(value) {

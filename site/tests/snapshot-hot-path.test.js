@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { resetSnapshotHashCacheForTests } from '../functions/lib/d1-lean-ingest.js';
-import { saveLeanSnapshot } from '../functions/lib/d1-optimized-ingest.js';
-import { payloadHash } from '../functions/lib/ingest-claim.js';
+import { resetSnapshotHashCacheForTests } from '../../packages/sh-shared/d1-lean-ingest.mjs';
+import { saveLeanSnapshot } from '../../packages/sh-shared/d1-optimized-ingest.mjs';
+import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
 import { FakeD1Database } from './helpers/fake-d1.js';
 
 const BASE = 1_700_000_000_000;

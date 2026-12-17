@@ -1,12 +1,6 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { loadReadModelTrackMetadata as loadCanonicalTrackMetadata } from './read-model-metadata-indexed.js';
-import { integer } from './shared-utils.js';
-
-function positiveInteger(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
+import { integer, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 function timestamp(value) {
   const numeric = integer(value);

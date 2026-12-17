@@ -1,27 +1,10 @@
 import { stationheadCheckpoint } from '../../packages/sh-shared/stationhead-operational-state.mjs';
-import { MINUTE_MS } from './shared-utils.js';
+import { MINUTE_MS, positiveInteger, enabledUnlessDisabled as enabled, nonNegativeInteger } from './shared-utils.js';
 
 const COORDINATOR_NAME = 'scheduled-v1';
 const COORDINATOR_URL = 'https://buddies-collector-coordinator.internal/status';
 const MAX_WAIT_MS = 20_000;
 const MAX_POLL_MS = 5_000;
-
-function enabled(value, fallback = true) {
-  if (value == null || value === '') return fallback;
-  return !/^(0|false|no|off)$/i.test(String(value).trim());
-}
-
-function nonNegativeInteger(value, fallback = 0, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
-  return Math.min(parsed, maximum);
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function coordinatorStub(namespace) {
   if (typeof namespace?.getByName === 'function') return namespace.getByName(COORDINATOR_NAME);

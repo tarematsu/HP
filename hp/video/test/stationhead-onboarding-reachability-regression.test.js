@@ -103,7 +103,6 @@ test('split Reconnect Music surface is resolved before plain text fallback', () 
     'plainPointForPattern(allowedOnboardingPattern)',
   );
   assert.ok(actionableAt >= 0 && splitAt > actionableAt && plainAt > splitAt);
-  assert.match(locator, /const clickableTargetFor = element =>/);
   assert.match(locator, /return null;/);
 });
 

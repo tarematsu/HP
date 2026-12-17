@@ -4,7 +4,7 @@ import test from 'node:test';
 // Runtime-neutral marker: trigger a fresh post-deploy observability window.
 import {
   analyzeQueueLikes,
-} from '../../site/functions/lib/d1-optimized-ingest.js';
+} from '../../packages/sh-shared/d1-optimized-ingest.mjs';
 import {
   queueStructuralPayload,
   saveLeanSnapshot,

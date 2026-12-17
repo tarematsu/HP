@@ -1,25 +1,11 @@
-import { text } from './shared-utils.js';
-function num(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-export function integer(value) {
-  const parsed = num(value);
-  return parsed == null ? null : Math.trunc(parsed);
-}
-
-export function bool(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'boolean') return value ? 1 : 0;
-  if (typeof value === 'number') return value === 0 ? 0 : 1;
-  const normalized = String(value).trim().toLowerCase();
-  if (['true', '1', 'yes', 'on'].includes(normalized)) return 1;
-  if (['false', '0', 'no', 'off', ''].includes(normalized)) return 0;
-  return null;
-}
-
+import {
+  text,
+  finiteNumber as num,
+  integerOrNull as integer,
+  booleanCode as bool,
+  chunks as sharedChunks,
+} from './shared-utils.js';
+export { integer, bool };
 function normalizedIsrc(value) {
   return text(value)?.toUpperCase() || null;
 }
@@ -33,11 +19,7 @@ function normalizedLegacyTrack(title, artist) {
 const LOOKUP_CHUNK_SIZE = 70;
 
 export function chunks(values, size = LOOKUP_CHUNK_SIZE) {
-  const result = [];
-  for (let index = 0; index < values.length; index += size) {
-    result.push(values.slice(index, index + size));
-  }
-  return result;
+  return sharedChunks(values, size);
 }
 
 export function unique(values) {

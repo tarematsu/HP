@@ -9,7 +9,7 @@ import {
   resolveAppleMusicTrackIds,
 } from './apple-music-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
-import { getJson } from './shared-utils.js';
+import { getJson, text } from './shared-utils.js';
 
 export const APPLE_MUSIC_ARTISTS = Object.freeze([
   Object.freeze({ key: 'sakurazaka46', id: APPLE_MUSIC_ARTIST_ID, name: '櫻坂46' }),
@@ -26,11 +26,6 @@ const PUBLIC_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   vary: 'accept-encoding',
 });
-
-function text(value) {
-  const result = String(value ?? '').trim();
-  return result || null;
-}
 
 function modelKey(artist) {
   return `apple-music/artist/${artist.id}/latest.json`;

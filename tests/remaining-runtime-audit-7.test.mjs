@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { loadQueueComparisonState } from '../site/functions/lib/ingest.js';
+import { loadQueueComparisonState } from '../packages/sh-shared/ingest.mjs';
 import {
   BROADCAST_SUMMARY_SQL,
   parseBroadcastSummaryRows,

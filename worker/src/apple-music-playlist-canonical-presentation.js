@@ -5,7 +5,7 @@ import {
 } from './track-title-artist-identity.js';
 import { APPLE_MUSIC_PLAYLIST_PAGES_MODEL_KEY } from './apple-music-playlist-collector.js';
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
-import { getJson } from './shared-utils.js';
+import { getJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 const LATEST_KEY = 'apple-music/playlists/latest.json';
 const PRESENTATION_VERSION = 2;
@@ -18,17 +18,6 @@ const PUBLIC_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   vary: 'accept-encoding',
 });
-
-function text(value) {
-  const normalized = String(value ?? '').trim();
-  return normalized || null;
-}
-
-function positiveInteger(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
 
 function normalizedTitle(value) {
   return String(value || '')

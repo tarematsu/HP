@@ -6,7 +6,6 @@ import test from 'node:test';
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 const modules = [
   'public/app-resilient.js',
-  'public/orientation-gesture-bad.js',
   'public/gesture-layout.js'
 ];
 

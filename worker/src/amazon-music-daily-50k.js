@@ -12,7 +12,7 @@ import { recordAmazonTop500Check } from './amazon-music-top500-history.js';
 import { resolveAmazonMusicTracks } from './amazon-music-track-identity.js';
 import { isAmazonMusicTitleTrack } from './amazon-music-title-tracks.js';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
-import { getJson, putJson, text } from './shared-utils.js';
+import { getJson, putJson, text, safeIntegerOrNull as integer } from './shared-utils.js';
 
 export const AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK = 50_000;
 export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 20;
@@ -35,16 +35,6 @@ const PUBLIC_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   vary: 'accept-encoding',
 });
-
-function integer(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) ? parsed : null;
-}
-
-function object(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
 
 function jstDate(now) {
   const shifted = new Date(Number(now) + 9 * 60 * 60_000);

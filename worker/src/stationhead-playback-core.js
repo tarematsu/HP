@@ -1,20 +1,4 @@
-import { DAY_MS } from './shared-utils.js';
-
-function finite(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function integer(value) {
-  const parsed = finite(value);
-  return parsed == null ? null : Math.trunc(parsed);
-}
-
-function text(value, limit = 500) {
-  const parsed = String(value ?? '').trim();
-  return parsed ? parsed.slice(0, limit) : null;
-}
+import { DAY_MS, finiteNumber as finite, boundedText as text, integerOrNull as integer } from './shared-utils.js';
 
 export { integer as stationheadPlaybackInteger, text as stationheadPlaybackText };
 

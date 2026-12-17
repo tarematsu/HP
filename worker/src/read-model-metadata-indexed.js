@@ -3,23 +3,13 @@ import {
   trackArtistValue,
   trackTitleValue,
 } from './track-metadata-quality.js';
+import { text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 const MAX_KEYS_PER_TYPE = 80;
 const CANONICAL_QUERY_UNAVAILABLE = 'canonical metadata query unavailable';
 
-function positiveInteger(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
 function normalizedIsrc(value) {
   return String(value || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-}
-
-function text(value) {
-  const normalized = String(value ?? '').trim();
-  return normalized || null;
 }
 
 function placeholders(count) {

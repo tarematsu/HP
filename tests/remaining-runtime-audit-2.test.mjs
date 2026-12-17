@@ -2,26 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { requestWithParsedJson } from '../site/functions/lib/parsed-request.js';
-import { saveStationSnapshot } from '../site/functions/lib/host-ingest.js';
+import { saveStationSnapshot } from '../packages/sh-shared/host-ingest.mjs';
 import {
   DECODE_STATION_MAIN_SQL,
   loadOfficialProbeContext,
 } from '../worker/src/official-news-probe.js';
-
-test('parsed request wrapper reuses one consumed JSON body', async () => {
-  const request = new Request('https://worker.internal/host-ingest', {
-    method: 'POST',
-    headers: { authorization: 'Bearer secret', 'content-type': 'application/json' },
-    body: JSON.stringify({ type: 'fallback', data: { value: 1 } }),
-  });
-  const body = await request.json();
-  const wrapped = requestWithParsedJson(request, body);
-  assert.deepEqual(await wrapped.json(), body);
-  assert.deepEqual(await wrapped.json(), body);
-  assert.equal(wrapped.method, 'POST');
-  assert.equal(wrapped.headers.get('authorization'), 'Bearer secret');
-});
 
 test('normal host snapshot batches snapshot and session aggregate updates', async () => {
   let runCalls = 0;

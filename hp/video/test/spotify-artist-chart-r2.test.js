@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const url = relative => new URL(relative, import.meta.url);
@@ -13,17 +13,6 @@ const hourlySchedule = read('../../native/src/hourly_collection_schedule.h');
 const cloudCapture = read('../../cloud/src/spotify_artist_chart_capture.ts');
 const chartIngest = read('../../cloud/src/spotify_artist_chart_ingest.ts');
 const deviceExchange = read('../../cloud/src/device_exchange_payload.ts');
-
-test('native app no longer collects or uploads Spotify Japan Daily Top Artist', () => {
-  assert.equal(existsSync(url('../../native/src/spotify_artist_chart_collector.h')), false);
-  assert.equal(existsSync(url('../../native/src/spotify_artist_chart_collector.inl')), false);
-  assert.equal(existsSync(url('../../native/src/spotify_artist_chart_capture_spool.h')), false);
-
-  assert.doesNotMatch(appMessages, /spotify_artist_chart|SpotifyArtistChart|spotifyArtistChart/);
-  assert.doesNotMatch(appMessages, /kSpotifyArtistChartTimer|kSpotifyArtistChartWatchTimer/);
-  assert.doesNotMatch(appMessages, /NextHourlyCollectionSlot/);
-  assert.doesNotMatch(exchange, /spotify_artist_chart|SpotifyArtistChart|spotifyArtistChart/);
-});
 
 test('Stationhead leaderboard collection and native upload remain enabled', () => {
   assert.match(hourlySchedule, /kHourlyCollectionIntervalMs = 60 \* 60'000LL/);

@@ -63,10 +63,7 @@ test('cloud radar renders a z10 640x360 three-panel image from the original logi
   assert.match(browserRadar, /const cropHeight = panel\.baseCropHeight as number/);
   assert.match(browserRadar, /drawLocationMarker\(panel, panelX\)/);
   assert.match(browserRadar, /location: request\.location/);
-  assert.doesNotMatch(browserRadar, /kawagoe-mask|KAWAGOE|city\/geojson/);
-  assert.doesNotMatch(browserRadar, /MAP_ASSET_PATH|drawBase\(map/);
   assert.match(browserRadar, /divider < payload\.panels\.length/);
-  assert.doesNotMatch(browserRadar, /const panelAspect = panelWidth \/ payload\.outputHeight/);
   assert.doesNotMatch(cloudRadar, /envNumber\(env\.RADAR_WIDTH/);
   assert.doesNotMatch(cloudRadar, /envNumber\(env\.RADAR_HEIGHT/);
   assert.doesNotMatch(cloudRadar, /env\.RADAR_ZOOM|env\.RADAR_CENTER_LAT|env\.RADAR_CENTER_LON/);
@@ -89,13 +86,9 @@ test('cloud selects latest observation and exact next 22:00/09:00 JST with lates
   assert.match(cloudRadar, /panelRequest\(env, "jma", currentEntry/);
   assert.match(cloudRadar, /panelRequest\(env, twentyTwoForecast\.product, twentyTwoEntry/);
   assert.match(cloudRadar, /panelRequest\(env, nineForecast\.product, nineEntry/);
-  assert.doesNotMatch(cloudRadar, /JMA_FORECAST_TIMES_URL|selectOneHourForecastEntry|RADAR_FORECAST_WINDOW_MS/);
   assert.doesNotMatch(cloudRadar, /title:/);
   assert.doesNotMatch(cloudRadar, /現在|1時間後|取得可能な最後/);
-  assert.doesNotMatch(cloudRadar, /RADAR_TERMINAL_WINDOW_MS/);
-  assert.doesNotMatch(cloudRadar, /rainSamples|intensityPoints|maxIntensityRank|coverageWeight/);
   assert.match(radarUi, /frames\.Size\(\) != 1/);
-  assert.doesNotMatch(radarUi, /frameIntervalMs|animationIntervalMs|selectedIndex/);
   assert.match(radarCache, /const bool precomposed = root\.GetNamedBoolean\(L"precomposed", false\);/);
   assert.match(radarCache, /width != 640 \|\| height != 360/);
   assert.match(radarCache, /frames\.Size\(\) != 1/);
@@ -123,6 +116,5 @@ test('native runtime never composes satellite, rain tiles, or white map locally'
   assert.match(radarUi, /representative\/latest\.png/);
   assert.match(radarUi, /DecodeImageFileToBitmap/);
   assert.doesNotMatch(radarUi, /radar-satellite\.png|radar-map\.png/);
-  assert.doesNotMatch(radarUi, /CachedRadarBitmap|RadarTile|BlendBitmap|AlphaBlend/);
-  assert.doesNotMatch(radarUi, /for \(const RadarTile& tile/);
+  assert.doesNotMatch(radarUi, /AlphaBlend/);
 });

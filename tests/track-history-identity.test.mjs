@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mergeTrackRows } from '../site/functions/lib/track-history-merge.js';
-import { bestText, looksLikePlaceholder } from '../site/functions/lib/track-history-text.js';
+import { mergeTrackRows } from '../packages/sh-shared/track-history-merge.mjs';
+import { bestText, looksLikePlaceholder } from '../packages/sh-shared/track-history-text.mjs';
 
 test('artist placeholders are treated as missing metadata',()=>{
   assert.equal(looksLikePlaceholder('-'),true);

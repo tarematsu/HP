@@ -1,16 +1,12 @@
 import { regionalMusicSnapshotDate } from './regional-music-store.js';
 import { regionalMusicService } from './regional-music-service-registry.js';
 import { resolveRegionalMusicCanonicalTrack } from './regional-music-track-canonical.js';
+import { safePositiveIntegerOrNull as positiveTrackId } from './shared-utils.js';
 
 export const regionalSnapshotKey = service => `regional-music/${service}/latest.json`;
 export const regionalDayKey = (service,day) => `regional-music/${service}/days/${day}.json`;
 const fields=['artists','tracks','releases','playlists','playlist_memberships','artist_track_orders'];
 const keyOf=(field,row)=> field==='artists' ? row.canonical_artist : field==='releases' ? row.service_release_id : field==='playlists' ? row.service_playlist_id : field==='artist_track_orders' ? `${row.canonical_artist}/${row.service_track_id}` : field==='playlist_memberships' ? `${row.service_playlist_id}/${row.service_track_id}` : row.service_track_id;
-
-function positiveTrackId(value) {
-  const id=Number(value);
-  return Number.isSafeInteger(id) && id>0 ? id : null;
-}
 
 function regionalTrackKey(row) {
   return `${row?.service || ''}/${row?.service_track_id || ''}`;

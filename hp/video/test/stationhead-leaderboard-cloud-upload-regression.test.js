@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const url = relative => new URL(relative, import.meta.url);
 const read = relative => readFileSync(url(relative), 'utf8');
 const playbackPolicy = read('../../native/src/sh_july19_stats_policy_fix.h');
-const messagePolicy = read('../../native/src/sh_stats_webview_message_policy_fix.h');
 const collector = read('../../native/src/stationhead_leaderboard_collector.cpp');
 const collectorHeader = read('../../native/src/stationhead_leaderboard_collector.h');
 const diagnostics = read('../../native/src/stationhead_leaderboard_diagnostics.h');
@@ -20,14 +19,7 @@ const cloudProbeStatus = read('../../cloud/src/stationhead_leaderboard_probe_sta
 const unifiedWorker = read('../../cloud/src/unified_worker.js');
 const reportWorkflow = read('../../../.github/workflows/stationhead-leaderboard-probe-report.yml');
 
-test('legacy leaderboard interception is completely absent from playback WebViews', () => {
-  assert.doesNotMatch(playbackPolicy, /StationheadJuly19LeaderboardProbeScript/);
-  assert.doesNotMatch(playbackPolicy, /__homepanelLeaderboardProbeInstalled/);
-  assert.doesNotMatch(playbackPolicy, /homepanel_probe|__hpLeaderboardProbe/);
-  assert.doesNotMatch(playbackPolicy, /stationhead-leaderboard-probe:/);
-  assert.doesNotMatch(messagePolicy, /leaderboard_probe|LeaderboardProbe/);
-  assert.equal(existsSync(url('../../native/src/sh_leaderboard_probe_message_policy.h')), false);
-  assert.equal(existsSync(url('../../native/src/stationhead_leaderboard_probe_spool.h')), false);
+test('playback WebViews keep auth capture and login settlement scripts', () => {
   assert.match(playbackPolicy, /StationheadJuly19AuthCaptureScript/);
   assert.match(playbackPolicy, /StationheadLoginSettlementScript/);
 });

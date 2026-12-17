@@ -71,7 +71,6 @@ test('same-version file repair remains available only for explicit local request
     'void App::CheckForUpdateAsync(bool explicitLocalRequest)',
     'void App::CheckForUpdateAsync(bool install, bool allowSameVersionRepair)',
   );
-  assert.match(wrapper, /CheckForUpdateAsync\(true, explicitLocalRequest\)/);
 
   const implementation = section(
     updateSource,

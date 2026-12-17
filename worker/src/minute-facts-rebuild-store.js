@@ -20,28 +20,7 @@ import {
   TRACK_DETECTION_METHOD_CODES,
   upsertMinuteFact,
 } from './minute-facts-store.js';
-import { text } from './shared-utils.js';
-
-function num(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function integer(value) {
-  const parsed = num(value);
-  return parsed == null ? null : Math.trunc(parsed);
-}
-
-function bool(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'boolean') return value ? 1 : 0;
-  if (typeof value === 'number') return value === 0 ? 0 : 1;
-  const normalized = String(value).trim().toLowerCase();
-  if (['true', '1', 'yes', 'on'].includes(normalized)) return 1;
-  if (['false', '0', 'no', 'off', ''].includes(normalized)) return 0;
-  return null;
-}
+import { text, finiteNumber as num, integerOrNull as integer, booleanCode as bool } from './shared-utils.js';
 
 async function findHistoricalSession(db, input) {
   const broadcastStart = timestampMs(input.broadcastStartTime);

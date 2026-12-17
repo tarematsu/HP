@@ -1,7 +1,7 @@
 import { requireStationheadSourceProfile } from '../../packages/sh-shared/stationhead-source.mjs';
 import { loadMaterializedR2Json } from './pages-response-r2.js';
 import { publishStationheadReadModel } from './stationhead-read-model-state.js';
-import { MINUTE_MS } from './shared-utils.js';
+import { MINUTE_MS, integer } from './shared-utils.js';
 
 const OHISAMA_PROFILE = requireStationheadSourceProfile('ohisama');
 const OHISAMA_MODEL_KEY = OHISAMA_PROFILE.modelKey;
@@ -18,11 +18,6 @@ const SECTION_CADENCE_MS = Object.freeze({
   current: OHISAMA_CURRENT_CADENCE_MS,
   history: OHISAMA_HISTORY_CADENCE_MS,
 });
-
-function integer(value) {
-  const number = Number(value);
-  return Number.isFinite(number) ? Math.trunc(number) : null;
-}
 
 export async function loadOhisamaPublicationSnapshot(r2) {
   const payload = await loadMaterializedR2Json(r2, OHISAMA_MODEL_KEY).catch(() => null);

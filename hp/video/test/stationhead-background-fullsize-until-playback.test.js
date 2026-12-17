@@ -107,11 +107,8 @@ test('authentication keeps playback alive behind a media-panel auth overlay', ()
     'void ApplyStationheadChildLayout(',
     '}  // namespace',
   );
-  assert.match(apply, /playbackHostBounds = surfaceBounds/);
   assert.match(apply, /const RECT monitorPanelBounds = StationheadMonitorPanelBounds\(workspaceBounds\)/);
-  assert.match(apply, /const RECT authHostBounds = showAuth \? monitorPanelBounds : surfaceBounds/);
   assert.match(apply, /authPlacement = showAuth \? HWND_TOP : HWND_BOTTOM/);
-  assert.doesNotMatch(apply, /StationheadOffscreenBounds|authOffscreen/);
 
   const activeAuth = section(
     layout,

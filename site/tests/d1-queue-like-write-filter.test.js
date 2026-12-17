@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { withoutQueueItemLikeMirrors } from '../functions/lib/d1-queue-like-write-filter.js';
+import { withoutQueueItemLikeMirrors } from '../../packages/sh-shared/d1-queue-like-write-filter.mjs';
 
 function fakeDb() {
   const batches = [];

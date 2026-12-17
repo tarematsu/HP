@@ -1,3 +1,7 @@
+import { enabledUnlessDisabled as enabled } from './shared-utils.js';
+
+export { enabled };
+
 export const SPOTIFY_TOP20_RANKING_DATE = '2026-09-23';
 
 export const SPOTIFY_CURRENT_TOP20_ARTISTS = Object.freeze([
@@ -48,11 +52,6 @@ export const FIRST_CHECK_HOUR_JST = 5;
 export const STUCK_ATTEMPT_MS = 50 * 60 * 1000;
 export const D1_BATCH_SIZE = 75;
 export const QUEUE_BATCH_SIZE = 100;
-
-export function enabled(value, fallback = true) {
-  if (value == null || value === '') return fallback;
-  return !['0', 'false', 'no', 'off'].includes(String(value).trim().toLowerCase());
-}
 
 export function integer(value) {
   const parsed = Number(value);

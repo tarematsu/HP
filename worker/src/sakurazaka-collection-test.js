@@ -1,3 +1,4 @@
+import { positiveInteger as positive } from './shared-utils.js';
 const DEFAULT_DURATION_MS = 5 * 60 * 1000;
 
 const CREATE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS sh_sakurazaka46jp_collection_tests (
@@ -8,12 +9,6 @@ const CREATE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS sh_sakurazaka46jp_collectio
   status TEXT NOT NULL DEFAULT 'running',
   updated_at INTEGER NOT NULL
 )`;
-
-function positive(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const number = Math.trunc(Number(value));
-  if (!Number.isFinite(number) || number <= 0) return fallback;
-  return Math.min(number, maximum);
-}
 
 export function sakurazakaCollectionTestConfig(env = {}) {
   const testId = String(env.SAKURAZAKA_COLLECTION_TEST_ID || '').trim();

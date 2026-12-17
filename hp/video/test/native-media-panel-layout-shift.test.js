@@ -7,7 +7,6 @@ const source = name => readFileSync(
 
 const stationhead = source('stationhead_monitor_probe.h');
 const routing = source('power_saving_window_routing.inc');
-const grid = source('service_monitor_grid.h');
 const windows = source('renderer_panels/windows.inc');
 const renderer = source('renderer_panels.cpp');
 
@@ -19,7 +18,6 @@ test('named Stationhead monitor promotes only its selected host over the YouTube
   assert.match(routing, /const RECT monitorBounds = ComputeNativeDashboardLayout\(parentClient\)\.media;/);
   assert.match(routing, /const RECT target = context->monitorBounds;/);
   assert.match(routing, /const bool nativeMediaForeground = monitorMode_ != MonitorMode::Off;/);
-  assert.doesNotMatch(routing, /SetSpotifyMonitorGridVisible|SetSpotifyMonitorForegroundSlot/);
 });
 
 test('lower dashboard cards shift energy to old weather, weather to old radar, and radar to old energy slots', () => {

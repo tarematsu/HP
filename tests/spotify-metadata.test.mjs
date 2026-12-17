@@ -5,7 +5,7 @@ import {
   fetchSpotifyMetadata,
   fetchSpotifyMetadataBatch,
   parseSpotifyTitle,
-} from '../site/functions/lib/spotify-metadata.js';
+} from '../packages/sh-shared/spotify-metadata.mjs';
 
 function memoryCache() {
   const values = new Map();

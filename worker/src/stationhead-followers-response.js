@@ -1,3 +1,4 @@
+import { objectValue as objectOrNull } from './shared-utils.js';
 const FOLLOWER_HANDLES = Object.freeze([
   'sakuramankai',
   'sakuramankai2',
@@ -8,10 +9,6 @@ const FOLLOWER_EXCLUDED_HANDLES = new Set(['46fm', 'buddy46']);
 
 function normalizedFollowerHandle(value) {
   return String(value || '').trim().toLowerCase();
-}
-
-function objectOrNull(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
 function emptyFollowersResponse(now) {

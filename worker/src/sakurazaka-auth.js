@@ -1,6 +1,7 @@
 import { ensureAuthControlRow, readAuthState } from './auth-state.js';
 import { STATIONHEAD_AUTH_PAGE_URL } from './collector-config.js';
 import { jwtExpiryMs, normalizeBearer } from './shared.js';
+import { positiveInteger as positive } from './shared-utils.js';
 
 const API_ORIGIN = 'https://production1.stationhead.com';
 const DEFAULT_STATE_ID = 'sakurazaka46jp';
@@ -10,12 +11,6 @@ const AUTH_REFRESH_MARGIN_MS = 5 * 60_000;
 const AUTH_LOCK_MS = 60_000;
 const AUTH_WAIT_MS = 15_000;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
-
-function positive(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const number = Math.trunc(Number(value));
-  if (!Number.isFinite(number) || number <= 0) return fallback;
-  return Math.min(number, maximum);
-}
 
 export function sakurazakaAuthStateId(env = {}) {
   return String(env.SAKURAZAKA_AUTH_STATE_ID || DEFAULT_STATE_ID).trim().toLowerCase()

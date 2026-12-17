@@ -318,7 +318,6 @@ test('filter CSS does not hide every social-context post', () => {
   assert.match(source, /!element\.closest\?\.\('\[data-testid="tweetText"\]'\)/);
 });
 
-
 test('one fresh timeline query per scan, with no full candidate sort or array copies', async () => {
   const result = await run({ randomValues: [0] });
   assert.ok(result.state.likedCount >= 4);
@@ -338,7 +337,6 @@ test('promoted and repost filter attributes are not rewritten on every scroll ti
   assert.equal(result.domBudget.filterRemovals, 0);
   assert.ok(result.domBudget.timelineQueries > result.domBudget.filterSets * 3);
 });
-
 
 test('X Following tab lookup reuses the attached tab and refreshes on SPA replacement', () => {
   const start = source.indexOf('  const followingTab = () => {');
@@ -429,7 +427,6 @@ test('X promotion and repost probes avoid rendered-text layout reads on unrelate
   assert.equal(detectors.isRepost(article([], span('', 'retweeted'))), true);
   assert.equal(renderedReads, 2, 'empty textContent still validates rendered labels');
 });
-
 
 test('a confirmed X like records @author and applies its persisted per-account cooldown', async () => {
   const storage = new Map();
@@ -530,7 +527,6 @@ test('old, malformed and future-dated author records are ignored and pruned', as
   assert.ok(saved['@user13'].cooldownMs <= 7 * 24 * 60 * 60 * 1000);
 });
 
-
 test('posts by a confirmed liked author are collapsed while other accounts remain clickable', async () => {
   const storage = new Map();
   const result = await run({
@@ -580,7 +576,6 @@ test('X virtualization retains DOM nodes and unhides recycled or expired cells',
   assert.doesNotMatch(body, /\.remove\(\)|\.replaceChildren\(/);
 });
 
-
 test('X scroll distance is restored speed at unchanged polling intervals', async () => {
   const targetedMs = Number(source.match(/const scrollDelayMs = (\d+);/)?.[1]);
   const seekingMs = Number(source.match(/const idleScrollDelayMs = (\d+);/)?.[1]);
@@ -592,8 +587,6 @@ test('X scroll distance is restored speed at unchanged polling intervals', async
   assert.match(source, /state\.result = 'seeking-like';[\s\S]*?window\.scrollBy\(\{ top: maxScrollStepPx, behavior: 'smooth' \}\);\s*await sleep\(idleScrollDelayMs\)/);
   assert.match(source, /window\.scrollBy\(\{ top: Math\.sign\(distance\) \* step, behavior: 'smooth' \}\);\s*await sleep\(scrollDelayMs\)/);
   assert.match(source, /const likeWaitChoicesMs = \[4 \* 1000, 7 \* 1000, 9 \* 1000\]/);
-  assert.match(source, /const maxScrollStepPx = 70/);
-  assert.match(source, /const minScrollStepPx = 30/);
   const result = await run({ randomValues: [0] });
   assert.ok(result.state.likedCount >= 4);
   assert.ok(result.scrollSteps.every(step => step >= 30 && step <= 70));

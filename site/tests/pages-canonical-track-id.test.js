@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { canonicalTrackKey } from '../functions/lib/canonical-track-rows.js';
-import { mergeTrackRows } from '../functions/lib/track-history-merge.js';
-import { attachCompactTrackLikes } from '../functions/lib/track-likes.js';
+import { canonicalTrackKey } from '../../packages/sh-shared/canonical-track-rows.mjs';
+import { mergeTrackRows } from '../../packages/sh-shared/track-history-merge.mjs';
+import { attachCompactTrackLikes } from '../../packages/sh-shared/track-likes.mjs';
 import { FIRST_WEEK_READ_MODEL_SQL } from '../../worker/src/pages-query-first-week-comparison.js';
 
 const playedTracks = browserSource('stationhead/played-tracks.js');

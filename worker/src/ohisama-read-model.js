@@ -20,7 +20,7 @@ import {
   STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS,
   STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS,
 } from './stationhead-read-model-state.js';
-import { DAY_MS } from './shared-utils.js';
+import { DAY_MS, finiteNumber as finite, integerOrNull as integer } from './shared-utils.js';
 
 const OHISAMA_SOURCE = 'ohisama';
 const OHISAMA_PROFILE = requireStationheadSourceProfile(OHISAMA_SOURCE);
@@ -28,17 +28,6 @@ export const OHISAMA_PAGES_MODEL_KEY = OHISAMA_PROFILE.modelKey;
 const INCREMENTAL_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS;
 const RECOVERY_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS;
 export const OHISAMA_READ_MODEL_HOT_STATE_KEY = OHISAMA_PROFILE.readModelHotKey;
-
-function finite(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-function integer(value) {
-  const number = finite(value);
-  return number == null ? null : Math.trunc(number);
-}
 
 function validPayload(payload) {
   return Boolean(payload

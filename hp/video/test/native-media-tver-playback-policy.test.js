@@ -92,5 +92,4 @@ test('TVer observation is player-scoped and event-driven', () => {
   assert.match(runtime, /state\.playerObserver\.observe\(player/);
   assert.match(runtime, /state\.videoAbort = new AbortController/);
   assert.match(runtime, /document\.addEventListener\('fullscreenchange'/);
-  assert.doesNotMatch(runtime, /setInterval\(/);
 });

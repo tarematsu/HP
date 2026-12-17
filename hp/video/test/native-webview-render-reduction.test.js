@@ -38,12 +38,6 @@ test('Stationhead startup enables lightweight CSS policies', () => {
     /src\/sh_track_boundary_message_policy\.h[\s\S]*src\/sh_startup_script\.h/,
   );
 
-  for (const retired of [
-    'src/sh_runtime_policy_fix.h',
-    'src/sh_runtime_lifecycle_policy_fix.h',
-    'src/sh_runtime_recovery_polling_policy_fix.h',
-    'src/sh_media_stall_watchdog_policy_fix.h',
-  ]) assert.doesNotMatch(nativeCmake, new RegExp(retired.replaceAll('.', '\\.')));
 });
 
 test('compact Stationhead runtime has one event-driven lifecycle and bounded recovery', () => {

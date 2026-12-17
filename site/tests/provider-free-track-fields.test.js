@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { queueStructuralPayload } from '../functions/lib/d1-lean-ingest.js';
+import { queueStructuralPayload } from '../../packages/sh-shared/d1-lean-ingest.mjs';
 import { normalizeStationheadQueueTrack } from '../../worker/src/stationhead-queue-normalize.js';
 import { trackDisplayTitleParts } from '../../worker/src/track-metadata-quality.js';
 

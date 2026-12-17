@@ -1,4 +1,4 @@
-import { DAY_MS, integer } from './shared-utils.js';
+import { DAY_MS, integer, finiteNumber as finite } from './shared-utils.js';
 const DEFAULT_LOOKBACK_DAYS = 7;
 const MAX_LOOKBACK_DAYS = 45;
 
@@ -79,12 +79,6 @@ WHERE
       THEN excluded.member_end-excluded.member_start
     ELSE sh_daily_summary.member_growth
   END`;
-
-function finite(value) {
-  if (value == null || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
 
 function dayKey(timestamp) {
   return new Date(timestamp).toISOString().slice(0, 10);

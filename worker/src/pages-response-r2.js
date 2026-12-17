@@ -1,4 +1,5 @@
 import { sanitizeFollowersPayload } from './stationhead-followers-response.js';
+import { objectValue as objectOrNull } from './shared-utils.js';
 
 const R2_RESPONSE_KEY_PREFIX = 'pages-response/v1/';
 const RAW_FORMAT = 'raw-response-v1';
@@ -6,10 +7,6 @@ const RAW_FORMAT = 'raw-response-v1';
 function normalizedModelKey(value) {
   const key = String(value || '').trim();
   return key && key.length <= 256 ? key : null;
-}
-
-function objectOrNull(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
 function freshEnough(updatedAt, now, maximumAgeMs) {

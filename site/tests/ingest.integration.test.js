@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { hostIngestInternal as hostIngestPost } from '../functions/lib/host-ingest.js';
-import { ingestInternal as ingestPost } from '../functions/lib/ingest.js';
+import { hostIngestInternal as hostIngestPost } from '../../packages/sh-shared/host-ingest.mjs';
+import { ingestInternal as ingestPost } from '../../packages/sh-shared/ingest.mjs';
 import { FakeD1Database, responseJson } from './helpers/fake-d1.js';
 
 function post(url, body, authorization = 'Bearer test-key') {

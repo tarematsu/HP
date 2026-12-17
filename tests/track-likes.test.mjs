@@ -10,7 +10,7 @@ import {
   compactTrackLikeSources,
   attachCompactTrackLikes,
   attachTrackLikes,
-} from '../site/functions/lib/track-likes.js';
+} from '../packages/sh-shared/track-likes.mjs';
 
 const canonicalTrackLikeMigration = readFileSync(
   new URL('../database/buddies-migrations/005_canonical_track_like_keys.sql', import.meta.url),

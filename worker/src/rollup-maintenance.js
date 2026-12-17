@@ -6,6 +6,7 @@ import {
   utcWeeklyRange,
 } from '../../packages/sh-shared/time-buckets.mjs';
 import { minuteFactReconcileCandidates, reconcileMinuteFactsForDay } from './minute-facts-day-reconcile.js';
+import { finiteNumber as finite } from './shared-utils.js';
 
 const STATE_ID = 'rollup-retention-v1';
 const STREAM_REPAIR_STATE_ID = 'rollup-stream-repair-2026-07-v4';
@@ -141,12 +142,6 @@ const SUMMARY_BOUNDARIES_SQL = `SELECT
     (SELECT primary_host FROM sh_daily_summary
      WHERE period_key>=?1 AND period_key<?2 AND primary_host IS NOT NULL AND primary_host<>''
      GROUP BY primary_host ORDER BY SUM(reliable_sample_count) DESC,primary_host ASC LIMIT 1) AS primary_host`;
-
-function finite(value) {
-  if (value == null || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
 
 function dailySummaryCountsValid(summary) {
   const sampleCount = Number(summary?.sample_count);

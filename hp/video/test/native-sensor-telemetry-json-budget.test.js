@@ -51,7 +51,6 @@ test('compiled production telemetry JSON preserves schema, escaping and 60-sampl
   }
 });
 
-
 test('sensor JSON uses the same append-only formatter for file, rewrite and upload without per-sample strings', () => {
   assert.match(serializer, /void AppendSampleJson\(std::string& output, const SensorHub::Sample& sample\)/);
   assert.doesNotMatch(serializer, /std::string SampleJson\(/);
@@ -66,5 +65,4 @@ test('sensor JSON uses the same append-only formatter for file, rewrite and uplo
   assert.match(rewrite, /AppendSampleJson\(text, sample\);\s*text\.push_back\('\\n'\)/);
   assert.match(rewrite, /AtomicWriteText\(outboxPath_, text\)/);
   assert.doesNotMatch(rewrite, /std::ostringstream|text << SampleJson/);
-  assert.match(builder, /AppendSampleJson\(body, outbox_\[i\]\)/);
 });

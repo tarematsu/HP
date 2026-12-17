@@ -8,7 +8,7 @@ import {
   queueItemsToWriteLean,
   queueStructuralPayload,
   resetSnapshotHashCacheForTests,
-} from '../functions/lib/d1-lean-ingest.js';
+} from '../../packages/sh-shared/d1-lean-ingest.mjs';
 import {
   D1_BATCH_VARIABLE_LIMIT,
   analyzeQueueLikes,
@@ -17,8 +17,8 @@ import {
   resetQueueHashCacheForTests,
   saveLeanQueue,
   saveLeanSnapshot,
-} from '../functions/lib/d1-optimized-ingest.js';
-import { payloadHash } from '../functions/lib/ingest-claim.js';
+} from '../../packages/sh-shared/d1-optimized-ingest.mjs';
+import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
 import { FakeD1Database } from './helpers/fake-d1.js';
 
 test('queue identity ignores bite-only and raw response changes', () => {

@@ -8,19 +8,12 @@ const wrapper = readFileSync(
 test('TVer runtime routes only episode pages to the active policies', () => {
   assert.match(wrapper, /#include "media_tver_episode_loop_policy\.inc"/);
   assert.match(wrapper, /#include "media_tver_playback_policy\.inc"/);
-  assert.doesNotMatch(wrapper, /#include "media_tver_series_dom_policy\.inc"/);
-  assert.doesNotMatch(wrapper, /#include "media_tver_series_policy\.inc"/);
-  assert.doesNotMatch(wrapper, /#include "media_tver_native_series_resolver\.inc"/);
-  assert.doesNotMatch(wrapper, /PrepareNativeMediaTverSeriesResolution\(/);
-  assert.doesNotMatch(wrapper, /NativeMediaTverNavigationPendingFor\(/);
   assert.match(wrapper, /tver\.jp\/episodes\//);
-  assert.doesNotMatch(wrapper, /kNativeMediaTverEpisodeLoopPolicyScript/);
   assert.match(wrapper, /kNativeMediaTverPlaybackWatchdogPolicyScript/);
   assert.match(wrapper, /kNativeMediaTverUnexpectedPageScript/);
 });
 
-test('unexpected TVer pages restart instead of reactivating series DOM fallback', () => {
-  assert.match(wrapper, /kNativeMediaTverUnexpectedPageScript/);
+test('unexpected TVer pages restart', () => {
   assert.match(wrapper, /\(\(\) => 'restart'\)\(\)/);
   assert.match(
     wrapper,
@@ -35,7 +28,6 @@ test('event wake bridge accepts only fixed messages and revalidates current sour
   assert.match(wrapper, /homepanel:tver-wake/);
   assert.match(wrapper, /youtube\.com\/watch/);
   assert.match(wrapper, /list=PLMWqSdpIVl30/);
-  assert.match(wrapper, /tver\.jp\/episodes\//);
   assert.match(wrapper, /PostMessageW\(hostWindow, WM_TIMER/);
 });
 
@@ -43,13 +35,10 @@ test('TVer cloud refresh uses the dedicated native cloud-feed client directly', 
   assert.match(wrapper, /#include "media_tver_cloud_feed_native\.inc"/);
   assert.match(wrapper, /#include "media_tver_cloud_queue_refresh\.inc"/);
   assert.match(wrapper, /NativeMediaTverPrepareCloudQueueRefresh\(hostWindow, alive, false\)/);
-  assert.doesNotMatch(wrapper, /PrepareNativeMediaTverCloudQueueRefresh/);
-  assert.doesNotMatch(wrapper, /NativeMediaTverSeriesWatchdogPolicyScript/);
 });
 
-test('YouTube routing keeps only the watchdog bridge special case', () => {
+test('YouTube routing keeps the watchdog bridge special case', () => {
   assert.doesNotMatch(wrapper, /script == kNativeMediaPlayAllScript/);
   assert.match(wrapper, /script == kNativeMediaYoutubeWatchdogScript/);
   assert.match(wrapper, /NativeMediaEnsureEventWakeBridge\(webview, hostWindow, alive\)/);
-  assert.doesNotMatch(wrapper, /YoutubeTrustedAction|YoutubeEventAgent/);
 });

@@ -4,6 +4,7 @@ import {
   attachTitleArtistIdentity,
   loadTitleArtistIdentityRows,
 } from './track-title-artist-identity.js';
+import { text } from './shared-utils.js';
 
 let configModulePromise;
 let ingestModulePromise;
@@ -25,11 +26,6 @@ function failureDetail(error) {
 function normalizeIsrc(value) {
   const normalized = String(value ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(normalized) ? normalized : null;
-}
-
-function text(value) {
-  const normalized = String(value ?? '').trim();
-  return normalized || null;
 }
 
 function completePresentation(row) {

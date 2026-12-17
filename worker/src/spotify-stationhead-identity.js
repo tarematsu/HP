@@ -1,4 +1,4 @@
-import { chunks } from './shared-utils.js';
+import { chunks, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 const QUERY_CHUNK_SIZE = 80;
 const CACHE_LIMIT = 2048;
 const HIT_CACHE_MS = 12 * 60 * 60 * 1000;
@@ -6,11 +6,6 @@ const MISS_CACHE_MS = 30 * 60 * 1000;
 
 let minuteDb = null;
 const stationheadTrackBySpotifyId = new Map();
-
-function positiveInteger(value) {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
-}
 
 function cached(spotifyId, now = Date.now()) {
   const entry = stationheadTrackBySpotifyId.get(spotifyId);

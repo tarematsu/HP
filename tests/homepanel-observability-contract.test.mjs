@@ -93,7 +93,7 @@ test('HomePanel observability is covered by the canonical unified workflow and i
     'def _next_cron_time(',
     'def _worker_grace_seconds(',
     'def _deployment_activity_window(',
-    'module.audit.query_events = _capture_query_events',
+    'audit.query_events = _capture_query_events',
     'CPU_COVERAGE_CRON_GRACE',
     'workersInvocationsAdaptive',
     'WORKER_ACTIVITY_WINDOWS',

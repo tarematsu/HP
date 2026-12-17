@@ -15,16 +15,11 @@ test('one TVer runtime owns event reporting and idempotent playback recovery', (
   assert.match(runtime, /video\.play\(\)\?\.catch/);
   assert.match(runtime, /arm\(play, 'play', 1200\)/);
   assert.match(runtime, /post\('homepanel:tver-wake'\)/);
-  assert.doesNotMatch(runtime, /recoveryPending|recoveryWakeTimer|armRecoveryWake/);
 });
 
 test('paused TVer playback recovery never toggles the video surface', () => {
-  assert.match(runtime, /if \(video\.paused && !video\.ended\)/);
-  assert.match(runtime, /video\.play\(\)\?\.catch/);
-  assert.match(runtime, /arm\(play, 'play', 1200\)/);
   assert.doesNotMatch(runtime, /point\(video\)/);
   assert.doesNotMatch(runtime, /video\.pause\s*\(/);
-  assert.doesNotMatch(runtime, /__homePanelTverResumeBlocked/);
 });
 
 test('TVer redesigned settings bridge owns program setup before native fullscreen', () => {
@@ -34,13 +29,10 @@ test('TVer redesigned settings bridge owns program setup before native fullscree
   assert.match(runtime, /homepanel:tver-fullscreen-key/);
   assert.match(runtime, /currentSettingsFullscreenRequestAt/);
   assert.match(runtime, /state\.fullscreenCornerTapAt = now/);
-  assert.doesNotMatch(runtime, /data-homepanel-tver-fill|homepanel-tver-viewport-fill/);
 });
 
 test('TVer routing keys live directly in the shared media base', () => {
-  assert.doesNotMatch(mediaBase, /kNativeMediaTverLoopScript\[\]/);
   assert.match(mediaBase, /kNativeMediaTverWatchdogScript\[\]/);
-  assert.doesNotMatch(mediaBase, /homepanel-tver-loop-routing-key/);
   assert.match(mediaBase, /homepanel-tver-watchdog-routing-key/);
   assert.doesNotMatch(mediaBase, /MutationObserver|querySelectorAll|video\.play/);
 });

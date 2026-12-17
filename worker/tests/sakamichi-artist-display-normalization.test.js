@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-import { ingestOptimizedBody } from '../../site/functions/lib/ingest.js';
+import { ingestOptimizedBody } from '../../packages/sh-shared/ingest.mjs';
 
 const migration = readFileSync(
   new URL('../../database/facts-migrations/073_normalize_sakamichi_artist_display.sql', import.meta.url),

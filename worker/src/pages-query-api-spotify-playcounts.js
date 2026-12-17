@@ -10,6 +10,7 @@ import {
   spotifyTrendSql,
 } from '../../packages/sh-shared/spotify-read-model.mjs';
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
+import { safeIntegerOrNull as integer } from './shared-utils.js';
 
 export {
   SPOTIFY_DETAIL_ARTISTS,
@@ -154,12 +155,6 @@ export async function loadSpotifyLatestRows(db) {
     return Array.isArray(result?.results) ? result.results : [];
   }));
   return batches.flat();
-}
-
-function integer(value) {
-  if (value == null || value === '') return null;
-  const number = Number(value);
-  return Number.isSafeInteger(number) ? number : null;
 }
 
 export async function canonicalizeSpotifyPlaycountRows(db, rows = []) {

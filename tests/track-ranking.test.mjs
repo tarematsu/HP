@@ -6,7 +6,7 @@ import test from 'node:test';
 import {
   loadTrackRanking,
   TRACK_RANKING_SQL,
-} from '../site/functions/lib/track-ranking.js';
+} from '../packages/sh-shared/track-ranking.mjs';
 
 const materializedMigration = readFileSync(
   new URL('../database/facts-migrations/032_materialized_cleanup_ranking.sql', import.meta.url),

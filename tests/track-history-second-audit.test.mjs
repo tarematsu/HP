@@ -7,7 +7,7 @@ import {
   TRACK_HISTORY_SQL,
   handleTrackHistory,
 } from '../site/functions/lib/track-history-handler.js';
-import { mergeTrackRows } from '../site/functions/lib/track-history-merge.js';
+import { mergeTrackRows } from '../packages/sh-shared/track-history-merge.mjs';
 
 function createDatabase() {
   const db = new DatabaseSync(':memory:');

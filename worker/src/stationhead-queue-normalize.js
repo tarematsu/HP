@@ -1,11 +1,7 @@
 import { trackDisplayTitleParts } from './track-metadata-quality.js';
+import { finiteNumber as stationheadQueueNumber } from './shared-utils.js';
 
-export function stationheadQueueNumber(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
+export { stationheadQueueNumber };
 export function stationheadQueueText(value, maximum = null) {
   if (value === undefined || value === null) return null;
   const parsed = String(value).trim();

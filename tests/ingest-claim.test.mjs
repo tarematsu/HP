@@ -5,7 +5,7 @@ import {
   minuteBucket,
   payloadHash,
   sourceIdentity,
-} from '../site/functions/lib/ingest-claim.js';
+} from '../packages/sh-shared/ingest-claim.mjs';
 
 test('time buckets are deterministic', () => {
   assert.equal(minuteBucket(1782133437000), 1782133380000);

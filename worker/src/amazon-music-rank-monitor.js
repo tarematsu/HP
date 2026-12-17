@@ -1,6 +1,6 @@
 import { resolveAmazonMusicTracks } from './amazon-music-track-identity.js';
 import { extractAmazonMusicTracks } from './amazon-music-web-client.js';
-import { getJson, putJson, text } from './shared-utils.js';
+import { getJson, putJson, text, objectValue as object } from './shared-utils.js';
 
 const AMAZON_HOST = 'music.amazon.co.jp';
 const AMAZON_ORIGIN = `https://${AMAZON_HOST}`;
@@ -27,10 +27,6 @@ const GROUP_ALIASES = Object.freeze([
   ['日向坂46', ['日向坂46', 'Hinatazaka46', 'Hinatazaka 46']],
   ['乃木坂46', ['乃木坂46', 'Nogizaka46', 'Nogizaka 46']],
 ]);
-
-function object(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
 
 function deepValues(value, visit, depth = 0) {
   if (depth > 20 || value === null || value === undefined) return;

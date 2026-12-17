@@ -1,4 +1,5 @@
 import { loadMaterializedR2Response, loadMaterializedR2RawFallback } from './pages-response-r2.js';
+import { objectValue as objectOrNull } from './shared-utils.js';
 
 const LEGACY_ACTIONS_RESPONSE_KEY_PREFIX = 'pages-response/actions-v2/';
 
@@ -16,10 +17,6 @@ function hexModelKey(value) {
 function legacyActionsR2ResponseKey(modelKey) {
   const key = normalizedModelKey(modelKey);
   return key ? `${LEGACY_ACTIONS_RESPONSE_KEY_PREFIX}${hexModelKey(key)}.json` : null;
-}
-
-function objectOrNull(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
 function freshEnough(updatedAt, now, maximumAgeMs) {

@@ -33,10 +33,6 @@ test('Stationhead background playback keeps a full internal surface without forc
 });
 
 test('Stationhead playback and auth leave the WebView2 memory target unmanaged in foreground', () => {
-  assert.doesNotMatch(
-    layout,
-    /SetControllerMemoryUsageTarget|put_MemoryUsageTargetLevel|COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_(?:LOW|NORMAL)/,
-  );
   assert.match(layout, /StationheadMonitorForegroundForProfile\(profileName_\)/);
   assert.match(layout, /authController->put_IsVisible\(TRUE\)/);
 });

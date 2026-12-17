@@ -28,12 +28,6 @@ function select(paths = [], args = []) {
 test('domain modules select every Worker whose bundle imports them', () => {
   assert.deepEqual(select(['worker/src/persist-channel-entry.js']).workers, [RECOVERY, COLLECTOR]);
   for (const path of [
-    'site/functions/lib/d1-lean-ingest.js',
-    'site/functions/lib/d1-optimized-ingest.js',
-  ]) {
-    assert.deepEqual(select([path]).workers, [], `Pages compatibility-only re-export: ${path}`);
-  }
-  for (const path of [
     'packages/sh-shared/d1-lean-ingest.mjs',
     'packages/sh-shared/d1-optimized-ingest.mjs',
   ]) {

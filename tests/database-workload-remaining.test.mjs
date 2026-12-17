@@ -6,7 +6,7 @@ import {
   queueItemsToWrite,
   queueInspectionDue,
   planLikeObservations,
-} from '../site/functions/lib/ingest.js';
+} from '../packages/sh-shared/ingest.mjs';
 import {
   SAKURAZAKA_EVENT_SQL,
   cachedSakurazakaSeries,

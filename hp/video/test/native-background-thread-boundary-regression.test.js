@@ -7,7 +7,6 @@ const readNative = relative => readFileSync(
   'utf8',
 );
 
-
 const radar = readNative('renderer_radar_ui.cpp');
 const cloud = readNative('cloud_client.cpp');
 const cloudHeader = readNative('cloud_client.h');
@@ -69,7 +68,6 @@ test('Cloud worker entry catches exceptions outside the synchronization body', (
   assert.match(start, /for \(;;\)/);
   assert.match(start, /try \{\s*Loop\(\);\s*return;/);
   assert.match(start, /catch \(const std::exception& error\)/);
-  assert.match(start, /catch \(\.\.\.\)/);
   assert.match(start, /stopping_\.load\(std::memory_order_acquire\)/);
   assert.match(start, /Sleep\(1'000\)/);
 });

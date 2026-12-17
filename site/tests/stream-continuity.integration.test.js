@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { reportedStreamCount } from '../functions/lib/d1-lean-ingest.js';
+import { reportedStreamCount } from '../../packages/sh-shared/d1-lean-ingest.mjs';
 
 test('uses Stationhead current_stream_count as the total stream count', () => {
   assert.equal(reportedStreamCount({ current_stream_count: 1_234_567 }), 1_234_567);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { parseAuthState } from '../worker/src/auth-state.js';
 import { collectorStateFromAuthState } from '../worker/src/collector-state.js';
-import { loadTrackLikeRows } from '../site/functions/lib/track-likes.js';
+import { loadTrackLikeRows } from '../packages/sh-shared/track-likes.mjs';
 import { HOST_SUMMARY_SQL, loadHostSummary } from '../worker/src/pages-query-api-host-history.js';
 
 test('auth state carries collector fields for same-invocation reuse', () => {

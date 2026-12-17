@@ -3,13 +3,8 @@ import {
   loadTrackHistoryDayReadModel,
   publishTrackHistoryResponseFromR2Days,
 } from './pages-track-history-r2-shards.js';
-import { DAY_MS, integer } from './shared-utils.js';
+import { DAY_MS, integer, positiveInteger } from './shared-utils.js';
 
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  return parsed != null && parsed > 0 ? Math.min(parsed, maximum) : fallback;
-}
 
 function dayTimestamp(value) {
   const timestamp = Date.parse(`${String(value || '')}T00:00:00Z`);

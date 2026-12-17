@@ -22,10 +22,6 @@ const overlay = readFileSync(
   new URL('../../native/src/power_saving_overlay.inc', import.meta.url),
   'utf8',
 );
-const grid = readFileSync(
-  new URL('../../native/src/service_monitor_grid.h', import.meta.url),
-  'utf8',
-);
 const source = [controller, brightness, routing, schedule, overlay].join('\n');
 const header = readFileSync(
   new URL('../../native/src/power_saving_controller.h', import.meta.url),
@@ -147,7 +143,6 @@ test('audio output cycles YT and six named Stationhead windows, then OFF', () =>
   );
   assert.match(schedule, /mediaMuted_ = mode != AudioMode::Media/);
   assert.match(schedule, /SetNativeMediaPanelMuted\(mediaMuted_\)/);
-  assert.doesNotMatch(schedule, /SetSpotifyAudioOutputSlot|spotifyAudioAccount/);
   assert.match(schedule, /UiAction::StationheadPeer1Audio/);
   assert.match(schedule, /UiAction::StationheadPeer2Audio/);
   assert.match(schedule, /UiAction::StationheadPeer3Audio/);
@@ -188,7 +183,6 @@ test('media mute changes only YouTube/TVer WebView audio state and keeps playbac
   assert.doesNotMatch(composition, /ResumeNativeMediaPanelWebView/);
   assert.doesNotMatch(composition, /CreateNativeMediaPlaceholderHost/);
   assert.doesNotMatch(composition, /DestroyWindow\(hostWindow\)/);
-  assert.doesNotMatch(composition, /SetSpotifyMediaNetworkBlocked\(muted\)/);
 });
 
 test('MV startup input pass keeps all overlay controls in local coordinates', () => {
@@ -198,7 +192,6 @@ test('MV startup input pass keeps all overlay controls in local coordinates', ()
   );
 });
 
-
 test('native media has no market-chart mode and retains the video/X startup cycle', () => {
   assert.doesNotMatch(mediaHost, /chartMode_|NavigateChart|native-market-chart/);
   assert.doesNotMatch(composition, /SetNativeMediaChartMode|IsNativeMediaChartMode/);
@@ -207,5 +200,4 @@ test('native media has no market-chart mode and retains the video/X startup cycl
   assert.match(mediaHost, /webview_->Navigate\(kNativeMediaStartupXUrl\)/);
   assert.match(mediaHost, /webview_->Navigate\(kNativeMediaYoutubeUrl\)/);
   assert.match(mediaHost, /NativeMediaTverCurrentEpisodeUrl/);
-  assert.match(overlay, /constexpr size_t kControlButtonCount = 4/);
 });

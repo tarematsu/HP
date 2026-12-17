@@ -1,6 +1,6 @@
 import { enqueueMinuteFactJob } from './minute-facts-inbox.js';
 import { minuteBucket, timestampMs } from './minute-facts-store.js';
-import { MINUTE_MS, integer } from './shared-utils.js';
+import { MINUTE_MS, integer, positiveInteger } from './shared-utils.js';
 
 const DEFAULT_WINDOW_MINUTES = 360;
 const DEFAULT_MAX_JOBS = 4;
@@ -33,12 +33,6 @@ export const GAP_SCAN_STATE_SQL = `CREATE TABLE IF NOT EXISTS sh_minute_fact_gap
   last_error TEXT,
   updated_at INTEGER NOT NULL
 )`;
-
-function positiveInteger(value, fallback, maximum) {
-  const parsed = integer(value);
-  if (parsed == null || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function compactSnapshot(row = {}) {
   return {

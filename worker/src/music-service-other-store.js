@@ -1,4 +1,4 @@
-import { getJson } from './shared-utils.js';
+import { getJson, text, safePositiveIntegerOrNull as integer, chunks } from './shared-utils.js';
 const REFRESH_MS = 24 * 60 * 60_000;
 const BATCH_SIZE = 40;
 const APPLE_MODEL_KEY = 'apple-music/read-model/latest.json';
@@ -8,28 +8,9 @@ const AMAZON_OTHER_TABLES = Object.freeze([
   'amazon_music_group_rank_history',
 ]);
 
-function text(value) {
-  const result = String(value ?? '').trim();
-  return result || null;
-}
-
-function integer(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
-}
-
-function chunks(values, size = BATCH_SIZE) {
-  const result = [];
-  for (let index = 0; index < values.length; index += size) {
-    result.push(values.slice(index, index + size));
-  }
-  return result;
-}
-
 async function runBatches(db, statements) {
   if (!db?.prepare || !statements.length) return;
-  for (const part of chunks(statements)) {
+  for (const part of chunks(statements, BATCH_SIZE)) {
     if (typeof db.batch === 'function') await db.batch(part);
     else for (const statement of part) await statement.run();
   }

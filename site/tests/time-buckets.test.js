@@ -12,7 +12,7 @@ import {
   utcDayKey,
   utcMonthlyRange,
   utcWeeklyRange,
-} from '../functions/lib/time-buckets.js';
+} from '../../packages/sh-shared/time-buckets.mjs';
 
 test('minuteBucket floors timestamps to the minute', () => {
   assert.equal(minuteBucket(1_751_500_300_123), 1_751_500_260_000);

@@ -1,4 +1,4 @@
-import { integer } from './shared-utils.js';
+import { integer, positiveInteger } from './shared-utils.js';
 export const TRACK_HISTORY_MODEL_KEY = 'track-history';
 export const TRACK_HISTORY_RESPONSE_CHUNK_SIZE = 192_000;
 export const TRACK_HISTORY_RESPONSE_MAX_CHUNKS = 256;
@@ -8,11 +8,6 @@ const DEFAULT_PAGE_ROWS = 100;
 const MAX_PAGE_ROWS = 500;
 const DEFAULT_PAGE_DAYS = 30;
 const MAX_PAGE_DAYS = 90;
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = integer(value);
-  return parsed != null && parsed > 0 ? Math.min(parsed, maximum) : fallback;
-}
 
 function dayText(timestamp) {
   return new Date(timestamp).toISOString().slice(0, 10);

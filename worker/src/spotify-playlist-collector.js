@@ -1,7 +1,7 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
 import { SPOTIFY_MONTHLY_LISTENER_ARTISTS } from './spotify-monthly-listeners.js';
-import { getJson } from './shared-utils.js';
+import { getJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 export const SPOTIFY_PLAYLIST_PAGES_MODEL_KEY = 'spotify-playlists';
 export const SPOTIFY_PLAYLIST_STATE_KEY = 'spotify/playlists/state.json';
@@ -36,18 +36,6 @@ export const SPOTIFY_PLAYLIST_BOOTSTRAP_URLS = Object.freeze([
   'https://open.spotify.com/playlist/5EEzDm0Lj7iYDGwpBzzzn4',
   'https://open.spotify.com/playlist/2L6x2wyqCWLBUfKXL2sXZx',
 ]);
-
-function text(value) {
-  if (value === null || value === undefined) return null;
-  const normalized = String(value).trim();
-  return normalized || null;
-}
-
-function positiveInteger(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
 
 function jstDate(now = Date.now()) {
   const date = new Date(Number(now) + 9 * 60 * 60_000);

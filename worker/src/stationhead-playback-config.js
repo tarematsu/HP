@@ -1,9 +1,4 @@
-import { enabled } from './shared-utils.js';
-function positiveInteger(value, fallback, maximum = 20) {
-  const parsed = Math.trunc(Number(value));
-  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, maximum) : fallback;
-}
-
+import { enabled, positiveInteger } from './shared-utils.js';
 export function stationheadPlaybackEnabled(env = {}) {
   return enabled(
     env.STATIONHEAD_R2_PLAYBACK_ENABLED

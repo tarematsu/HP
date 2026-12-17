@@ -5,23 +5,12 @@ import {
   publishStationheadReadModel,
   saveStationheadReadModelHotState,
 } from './stationhead-read-model-state.js';
-import { DAY_MS } from './shared-utils.js';
+import { DAY_MS, finiteNumber as finite, integerOrNull as integer } from './shared-utils.js';
 
 const FIVE_MINUTES_MS = 5 * 60_000;
 const BUDDIES_PROFILE = requireStationheadSourceProfile('buddies');
 const DASHBOARD_MODEL_KEY = BUDDIES_PROFILE.modelKey;
 const HOT_STATE_KEY = BUDDIES_PROFILE.readModelHotKey;
-
-function finite(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function integer(value) {
-  const parsed = finite(value);
-  return parsed == null ? null : Math.trunc(parsed);
-}
 
 function bucketAt(value) {
   const parsed = finite(value);

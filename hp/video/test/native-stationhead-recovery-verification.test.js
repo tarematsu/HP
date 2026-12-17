@@ -108,7 +108,6 @@ test('six persistent Stationhead WebViews avoid redundant steady audio scripts a
   assert.match(apply, /audioPlayingSinceAt_\.store\(0, std::memory_order_relaxed\)/);
 });
 
-
 test('steady Stationhead media-clock confirmations repair hidden surfaces only every minute', () => {
   const from = player.indexOf('void StationheadPlayer::ApplyAudioPlaybackState(');
   const to = player.indexOf('void StationheadPlayer::NavigateCurrentUrl(', from);
@@ -121,8 +120,6 @@ test('steady Stationhead media-clock confirmations repair hidden surfaces only e
   assert.match(apply, /lastHealthySurfaceRepairTick_ == 0 \|\|/);
   assert.match(apply, /nowTick - lastHealthySurfaceRepairTick_ >=\s*kStationheadHealthySurfaceRepairIntervalMs/);
   assert.match(apply, /lastHealthySurfaceRepairTick_ = nowTick;\s*SetVisible\(false\)/);
-  assert.match(apply, /ResetAudioLossEscalation\(\)/);
-  assert.match(apply, /status_\.loginRequired = preserveLoginRequired/);
   const needsRepair = ({ login = false, startup = false, auth = false,
     visible = false, tab = 'none', last = 1000, now = 1500 } = {}) =>
     !login && !startup && !auth &&

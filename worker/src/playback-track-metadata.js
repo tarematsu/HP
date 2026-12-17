@@ -1,6 +1,7 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { fetchTrackMetadata } from './track-metadata.js';
 import { sanitizeMetadataRow, trackNeedsHydration } from './track-metadata-quality.js';
+import { text } from './shared-utils.js';
 
 const VISIBLE_TRACK_LIMIT = 6;
 const EXTERNAL_LOOKUP_LIMIT = 2;
@@ -8,11 +9,6 @@ const FAILURE_RETRY_MS = 15 * 60_000;
 const FAILURE_CACHE_MAX = 256;
 const CANONICAL_PRESENTATION_VERSION = 1;
 const failedUntil = new Map();
-
-function text(value) {
-  const normalized = String(value ?? '').trim();
-  return normalized || null;
-}
 
 function missingPresentation(track) {
   return Boolean(text(track?.spotify_id) && (!text(track?.title) || !text(track?.artist)));

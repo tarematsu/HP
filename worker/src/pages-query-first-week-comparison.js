@@ -2,7 +2,7 @@ import {
   KNOWN_HISTORY_GAP_END,
   KNOWN_HISTORY_GAP_START,
 } from '../../packages/sh-shared/known-history-gap.mjs';
-import { DAY_MS } from './shared-utils.js';
+import { DAY_MS, finiteNumber as finite, safePositiveIntegerOrNull as canonicalTrackId } from './shared-utils.js';
 
 const WEEK_MS = 7 * DAY_MS;
 
@@ -75,17 +75,6 @@ export const FIRST_WEEK_READ_MODEL_SQL = `SELECT
   release_date_jst,track_id,point_count,points_json,updated_at
 FROM sh_first_week_comparison_read_model
 ORDER BY release_date_jst ASC`;
-
-function finite(value) {
-  if (value == null || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function canonicalTrackId(value) {
-  const parsed = finite(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
 
 function readModelPoints(row) {
   if (!row || typeof row.points_json !== 'string') return [];

@@ -1,6 +1,7 @@
 import { formatNogizakaBroadcastContent } from '../../packages/sh-shared/index.mjs';
 import { requireStationheadSourceProfile } from '../../packages/sh-shared/stationhead-source.mjs';
 import { saveMaterializedR2Response } from './pages-response-r2.js';
+import { finiteNumber as finite } from './shared-utils.js';
 
 const NOGIZAKA_PROFILE = requireStationheadSourceProfile('nogizaka');
 export const NOGIZAKA_LISTENING_PARTY_MODEL_KEY = NOGIZAKA_PROFILE.modelKey;
@@ -14,12 +15,6 @@ const JSON_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   vary: 'accept-encoding',
 });
-
-function finite(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
 
 function jstDayBounds(now = Date.now()) {
   const day = new Date(now + 9 * 3_600_000).toISOString().slice(0, 10);

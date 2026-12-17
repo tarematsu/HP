@@ -1,6 +1,6 @@
 import { sanitizeFailureDetail } from './collector-failure.js';
 import { minuteBucket } from './minute-facts-store.js';
-import { integer, positiveInteger } from './shared-utils.js';
+import { integer, positiveInteger, text } from './shared-utils.js';
 
 export const MINUTE_FACT_INBOX_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_minute_fact_jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -130,11 +130,6 @@ export const CLAIM_MINUTE_FACT_JOBS_SQL = `UPDATE sh_minute_fact_jobs SET
   )
   RETURNING *`;
 
-function text(value, fallback = null) {
-  const parsed = String(value ?? '').trim();
-  return parsed || fallback;
-}
-
 export function minuteFactJobPayload(input = {}) {
   return {
     payload_version: 1,
@@ -160,7 +155,7 @@ export async function enqueueMinuteFactJob(env, input = {}, options = {}) {
   const observedAt = integer(payload.observedAt) ?? Date.now();
   const minuteAt = minuteBucket(observedAt);
   const now = Date.now();
-  const jobKind = text(options.jobKind, payload.rebuild ? 'rebuild' : 'live');
+  const jobKind = text(options.jobKind) ?? (payload.rebuild ? 'rebuild' : 'live');
   const jobPriority = positiveInteger(options.jobPriority, payload.rebuild ? 20 : 100, 1000);
   const requeueCompleted = options.requeueCompleted === true ? 1 : 0;
   const forceRepair = options.forceRepair === true ? 1 : 0;

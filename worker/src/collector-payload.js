@@ -4,6 +4,7 @@ import {
   normalizeStationheadQueue,
   stationheadQueueStructuralPayload,
 } from './stationhead-queue-normalize.js';
+import { finiteNumber as normalizedNumber, boundedText } from './shared-utils.js';
 
 const COMPACT_QUEUE_MARKER = Symbol('compact-queue');
 const QUEUE_STRUCTURAL_PAYLOAD = Symbol.for('stationhead.queue.structural-payload');
@@ -98,17 +99,6 @@ export function minuteFactSnapshot(snapshot) {
   if (!snapshot) return snapshot;
   const { raw, presentation, ...rest } = snapshot;
   return rest;
-}
-
-function boundedText(value, maximum = 500) {
-  const parsed = String(value ?? '').trim();
-  return parsed ? parsed.slice(0, maximum) : null;
-}
-
-function normalizedNumber(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function normalizedText(value) {

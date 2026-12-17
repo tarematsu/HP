@@ -5,7 +5,7 @@ import {
   isKnownMissingPeriod,
   knownMissingPeriodKeys,
   materializeKnownMissingPeriods,
-} from '../functions/lib/known-history-gap.js';
+} from '../../packages/sh-shared/known-history-gap.mjs';
 
 const materializedSource = readFileSync(
   new URL('../../packages/sh-shared/materialized-history-summary.mjs', import.meta.url),

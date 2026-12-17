@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   ingestOptimizedBody,
   supportsOptimizedIngestType,
-} from '../../site/functions/lib/ingest.js';
+} from '../../packages/sh-shared/ingest.mjs';
 import { ingest } from '../src/collector-ingest.js';
 
 test('all active collector write types use the optimized direct ingest path', () => {

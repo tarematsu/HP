@@ -1,6 +1,7 @@
 import { loadMaterializedResponse } from './pages-response-store.js';
 import { loadMaterializedR2Json, saveMaterializedR2Response } from './pages-response-r2.js';
 import { normalizeStationheadSource } from '../../packages/sh-shared/stationhead-source.mjs';
+import { boundedText as text } from './shared-utils.js';
 
 export const STATIONHEAD_LIKES_DEFAULT_CADENCE_MS = 6 * 60 * 60_000;
 
@@ -8,11 +9,6 @@ function integer(value) {
   if (value == null || (typeof value === 'string' && !value.trim())) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function text(value, limit = 500) {
-  const parsed = String(value ?? '').trim();
-  return parsed ? parsed.slice(0, limit) : null;
 }
 
 export function stationheadLikesModelKey(sourceValue) {

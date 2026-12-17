@@ -12,7 +12,6 @@ const reuse = source('sh_auth_capture_reuse_policy.h');
 const interaction = source('sh_runtime_interaction_script.h');
 const recovery = source('sh_runtime_blank_recovery_script.h');
 const lifecycle = source('sh_runtime_lifecycle_script.h');
-const playback = source('sh_playback_resource_policy_fix.h');
 
 function section(text, start, end) {
   const startAt = text.indexOf(start);
@@ -22,8 +21,7 @@ function section(text, start, end) {
   return text.slice(startAt, endAt);
 }
 
-test('mixed Stationhead runtime policy is removed from source and PCH lists', () => {
-  assert.doesNotMatch(cmake, /sh_runtime_policy_fix\.h/);
+test('Stationhead runtime policies are listed in source and PCH lists', () => {
   assert.match(cmake, /src\/sh_start_button_locator_policy\.h/);
   assert.match(cmake, /src\/sh_auth_capture_reuse_policy\.h/);
   assert.match(cmake, /src\/sh_runtime_interaction_script\.h/);
@@ -89,7 +87,6 @@ test('split Connect surfaces support headings and prefer the actual action', () 
   assert.match(body, /surface\.querySelectorAll\(candidateSelector\)/);
   assert.match(body, /clickableTargetFor\(action\)/);
   assert.doesNotMatch(body, /join\s+the\s+party/i);
-  assert.doesNotMatch(body, /findConnectMusicHeading/);
 });
 
 test('Start Listening and equivalent playback actions prefer clickable ancestors with fallback', () => {
@@ -105,7 +102,6 @@ test('Start Listening and equivalent playback actions prefer clickable ancestors
 });
 
 test('Connect/Reconnect Music remains auto-clickable instead of becoming login-required', () => {
-  assert.doesNotMatch(interaction, /serviceConnectPattern/);
   assert.doesNotMatch(interaction, /for \(const heading of document\.querySelectorAll\("h1,h2,h3,\[role='heading'\]"\)\)/);
   assert.match(interaction, /if \(recoverableAction\) return false;/);
   assert.match(locator, /\(\?:re\)\?connect/);
@@ -140,10 +136,6 @@ test('compact runtime responsibilities do not overlap', () => {
   for (const text of [interaction, recovery, lifecycle]) {
     assert.doesNotMatch(text, /setInterval\s*\(|new\s+MutationObserver|requestAnimationFrame/);
   }
-});
-
-test('retired statistics are absent from playback and runtime policy', () => {
-  assert.doesNotMatch(playback + locator + reuse + interaction + recovery + lifecycle, /StationheadPrimaryPlayStatsScript|streakStats/);
 });
 
 test('Stationhead state changes still shorten the central idle timer', () => {

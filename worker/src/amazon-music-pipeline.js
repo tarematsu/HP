@@ -6,7 +6,13 @@ import {
   monitorAmazonTop500,
 } from './amazon-music-rank-monitor.js';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
-import { getJson, putJson, text } from './shared-utils.js';
+import {
+  getJson,
+  putJson,
+  text,
+  objectValue as object,
+  safeIntegerOrNull as integer,
+} from './shared-utils.js';
 
 export const AMAZON_MUSIC_PIPELINE_STATE_KEY = 'amazon-music/rank-monitor/pipeline.json';
 const AMAZON_MUSIC_READ_MODEL_KEY = 'amazon-music/read-model/latest.json';
@@ -18,16 +24,6 @@ const PUBLIC_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   vary: 'accept-encoding',
 });
-
-function object(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
-
-function integer(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) ? parsed : null;
-}
 
 function jstDate(now) {
   const shifted = new Date(Number(now) + 9 * 60 * 60_000);

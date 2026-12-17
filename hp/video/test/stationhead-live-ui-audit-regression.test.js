@@ -23,9 +23,6 @@ test('live Stationhead CI measures the actual Start Listening surface directly',
   assert.match(workflow, /Measure Start Listening visibility/);
   assert.match(workflow, /measure-stationhead-start-listening\.mjs/);
   assert.match(workflow, /--attempts=3/);
-  assert.doesNotMatch(workflow, /audit-stationhead-js-live\.mjs/);
-  assert.doesNotMatch(workflow, /audit-stationhead-svg-icon-reduction-live\.mjs/);
-  assert.doesNotMatch(workflow, /inspect-stationhead-module-graph\.mjs/);
 });
 
 test('credentials use audit secrets while the report stays metadata-only', () => {
@@ -55,12 +52,10 @@ test('authenticated audit observes real streakStats without storing its body', (
   assert.doesNotMatch(loginAudit, /report\.streakStats(?:Body|Payload|Response)\s*=/);
 });
 
-test('workflow gate checks reachability and startup budget instead of obsolete replacements', () => {
+test('workflow gate checks reachability and startup budget', () => {
   const gate = section(workflow, '- name: Enforce Stationhead UI audit', 'NODE\n');
   assert.match(gate, /timing\.visibleCount !== timing\.sampleCount/);
   assert.match(gate, /timing\.p95VisibleAfterMs/);
   assert.match(gate, /> 5000/);
-  assert.doesNotMatch(gate, /missedInterceptions/);
-  assert.doesNotMatch(gate, /svgIconIntercepted|premiumIconRequested|report\.passed/);
   assert.doesNotMatch(gate, /audio\.paused|playbackState|mediaSession|HTMLMediaElement/);
 });

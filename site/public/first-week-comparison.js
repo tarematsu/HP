@@ -311,4 +311,3 @@ for (const target of [view, historyView]) {
 
 if (active()) void load();
 
-export { load as loadFirstWeekComparisonView };

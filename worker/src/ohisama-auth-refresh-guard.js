@@ -1,5 +1,6 @@
 import { AUTH_CONTROL_SCHEMA_SQL } from './auth-state.js';
 import { claimStationheadAuthRefresh, finishStationheadAuthRefresh } from './stationhead-auth-control.js';
+import { positiveInteger as positive } from './shared-utils.js';
 
 const AUTH_STATE_ID = 'stationhead';
 const DEFAULT_AUTH_LOCK_MS = 60_000;
@@ -8,12 +9,6 @@ const AUTH_WAIT_ATTEMPTS = 8;
 const AUTH_WAIT_INTERVAL_MS = 250;
 
 let authControlSchemaReady = false;
-
-function positive(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
-}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

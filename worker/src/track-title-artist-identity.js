@@ -2,13 +2,9 @@ import {
   trackArtistValue,
   trackTitleValue,
 } from './track-metadata-quality.js';
+import { text } from './shared-utils.js';
 
 const QUERY_BINDING_CHUNK_SIZE = 79;
-
-function text(value) {
-  const normalized = String(value ?? '').trim();
-  return normalized || null;
-}
 
 function normalizedIsrc(value) {
   const normalized = String(value || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();

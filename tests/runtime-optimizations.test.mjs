@@ -1,24 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { requestWithParsedJson } from '../site/functions/lib/parsed-request.js';
 import { AUTH_STATE_SQL, parseAuthState, readAuthState } from '../worker/src/auth-state.js';
 import { runCollection } from '../worker/src/collector-runner.js';
-
-test('parsed internal ingest requests reuse one JSON body for fallback handling', async () => {
-  const request = new Request('https://worker.internal/ingest', {
-    method: 'POST',
-    headers: { authorization: 'Bearer secret', 'content-type': 'application/json' },
-    body: JSON.stringify({ type: 'snapshot', data: { listener_count: 10 } }),
-  });
-  const body = await request.json();
-  const wrapped = requestWithParsedJson(request, body);
-
-  assert.deepEqual(await wrapped.json(), body);
-  assert.deepEqual(await wrapped.json(), body);
-  assert.equal(wrapped.method, 'POST');
-  assert.equal(wrapped.headers.get('authorization'), 'Bearer secret');
-});
 
 test('concurrent collection triggers remain request-scoped', async () => {
   let calls = 0;

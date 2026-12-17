@@ -5,7 +5,7 @@ import test from 'node:test';
 import {
   periodBoundaryCandidates,
   savePeriodBoundaryEvidence,
-} from '../functions/lib/period-boundary-preaggregate.js';
+} from '../../packages/sh-shared/period-boundary-preaggregate.mjs';
 
 function fakeStatement(sql, calls) {
   return {

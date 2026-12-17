@@ -5,17 +5,7 @@ import {
   trackNeedsHydration,
   trackTitleValue,
 } from './track-metadata-quality.js';
-
-function text(value) {
-  const result = String(value ?? '').trim();
-  return result || null;
-}
-
-function integer(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
+import { text, integerOrNull as integer } from './shared-utils.js';
 
 function positiveInteger(value) {
   const parsed = integer(value);

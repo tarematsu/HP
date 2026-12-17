@@ -4,8 +4,8 @@ import test from 'node:test';
 import {
   queueItemsToWriteLean,
   queueStructuralPayload,
-} from '../functions/lib/d1-lean-ingest.js';
-import { payloadHash } from '../functions/lib/ingest-claim.js';
+} from '../../packages/sh-shared/d1-lean-ingest.mjs';
+import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
 
 function formattedTrack() {
   return {

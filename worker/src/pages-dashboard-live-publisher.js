@@ -14,7 +14,13 @@ import {
   STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS,
   STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS,
 } from './stationhead-read-model-state.js';
-import { DAY_MS, objectValue } from './shared-utils.js';
+import {
+  DAY_MS,
+  objectValue,
+  text as normalizedText,
+  finiteNumber as finite,
+  integerOrNull as integer,
+} from './shared-utils.js';
 
 const HOUR_MS = 60 * 60_000;
 const INCREMENTAL_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS;
@@ -24,25 +30,9 @@ const DASHBOARD_MODEL_KEY = BUDDIES_PROFILE.modelKey;
 export const BUDDIES_DASHBOARD_HOT_STATE_KEY = BUDDIES_PROFILE.readModelHotKey;
 const BUDDIES_PLAYBACK_HOT_STATE_KEY = BUDDIES_PROFILE.playbackHotKey;
 
-function finite(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-function integer(value) {
-  const number = finite(value);
-  return number == null ? null : Math.trunc(number);
-}
-
 function positiveInteger(value) {
   const number = integer(value);
   return number != null && number > 0 ? number : null;
-}
-
-function normalizedText(value) {
-  const result = String(value ?? '').trim();
-  return result || null;
 }
 
 function jstCycleStart(now, cutoffHour) {

@@ -1,4 +1,4 @@
-import { MINUTE_MS } from './shared-utils.js';
+import { MINUTE_MS, integerOrNull as finiteInteger } from './shared-utils.js';
 
 export const DEFAULT_HARD_LOW_LISTENER_MAX = 15;
 export const DEFAULT_CONTEXT_MEDIAN_MIN = 30;
@@ -6,12 +6,6 @@ export const DEFAULT_LOCAL_RADIUS_MINUTES = 5;
 export const DEFAULT_LOCAL_MIN_NEIGHBORS = 4;
 export const DEFAULT_LOCAL_DROP_RATIO = 0.25;
 export const DEFAULT_LOCAL_DROP_ABSOLUTE = 20;
-
-function finiteInteger(value) {
-  if (value == null || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
 
 function median(values) {
   const sorted = values

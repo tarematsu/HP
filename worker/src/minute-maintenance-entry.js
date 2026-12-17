@@ -3,7 +3,7 @@ import {
   markSparseRevisionRecoveryDispatched,
   pendingSparseRevisionTasks,
 } from './minute-revision-recovery.js';
-import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
+import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS, positiveInteger } from './shared-utils.js';
 
 const DERIVE_STATE_CHECKPOINT_MS = 20 * 60_000;
 const DERIVE_POLL_INTERVAL_MS = 5 * 60_000;
@@ -18,12 +18,6 @@ function defaultDeriveDispatchStateDependencies() {
     record: runtimeModule.recordMinuteFactRuntimeState,
   }));
   return deriveDispatchStateDependenciesPromise;
-}
-
-function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
-  const parsed = Math.trunc(Number(value));
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return Math.min(parsed, maximum);
 }
 
 export function deriveDispatchStateCheckpointDue(now = Date.now()) {

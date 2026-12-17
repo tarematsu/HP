@@ -1,3 +1,4 @@
+import { finiteNumber as finite } from './shared-utils.js';
 const STATE_ID = 'stationhead';
 
 const DEFINITIONS = {
@@ -75,12 +76,6 @@ const STAGE_LABELS = {
 
 function text(value) {
   return String(value ?? '').trim();
-}
-
-function finite(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
 }
 
 function occurredAfterSuccess(eventAt, lastSuccessAt) {

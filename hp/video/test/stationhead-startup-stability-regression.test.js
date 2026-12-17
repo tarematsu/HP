@@ -34,7 +34,7 @@ test('dashboard and YouTube initialize before the top-level window is exposed', 
     'renderer_->TickNativePanels(startupAt_);',
     'ShowWindow(window_, startupShowCommand_);',
   ]);
-  assert.doesNotMatch(start, /stationhead_->Start\(\)|stationheadPeers_\[i\]->Start\(\)|StartSpotify\(\)/);
+  assert.doesNotMatch(start, /stationhead_->Start\(\)|stationheadPeers_\[i\]->Start\(\)/);
 });
 
 test('Stationhead fleet workspace keeps the dashboard visible', () => {

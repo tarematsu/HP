@@ -1,12 +1,8 @@
 import { combinedAbortSignal } from './request-signal.js';
+import { text } from './shared-utils.js';
 
 const RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 const USER_AGENT = 'stationhead-monitor/1.0 (https://github.com/tarematsu/SH)';
-
-function text(value) {
-  const normalized = String(value ?? '').trim();
-  return normalized || null;
-}
 
 export function normalizeIsrc(value) {
   const normalized = String(value ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();

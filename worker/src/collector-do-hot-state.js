@@ -1,9 +1,5 @@
+import { enabledUnlessDisabled as enabled } from './shared-utils.js';
 const HOT_STATE_PREFIX = 'collector:hot:';
-
-function enabled(value, fallback = true) {
-  if (value == null || value === '') return fallback;
-  return !/^(0|false|no|off)$/i.test(String(value).trim());
-}
 
 function copyValue(value) {
   if (Array.isArray(value)) return value.map(copyValue);

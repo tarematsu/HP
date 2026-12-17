@@ -6,22 +6,7 @@ import {
   validateChannelPayload,
 } from './collector-payload.js';
 import { jwtExpiryMs, normalizeBearer } from './shared.js';
-
-function finite(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function booleanCode(value) {
-  if (value === undefined || value === null) return null;
-  if (typeof value === 'boolean') return value ? 1 : 0;
-  if (typeof value === 'number') return value === 0 ? 0 : 1;
-  const normalized = String(value).trim().toLowerCase();
-  if (['true', '1', 'yes', 'on'].includes(normalized)) return 1;
-  if (['false', '0', 'no', 'off', ''].includes(normalized)) return 0;
-  return null;
-}
+import { finiteNumber as finite, booleanCode } from './shared-utils.js';
 
 function text(value, maximum = 128) {
   const parsed = String(value ?? '').trim().toLowerCase();

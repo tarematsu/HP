@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   D1_SINGLE_STATEMENT_VARIABLE_LIMIT,
   saveLeanQueue,
-} from '../functions/lib/d1-optimized-ingest.js';
+} from '../../packages/sh-shared/d1-optimized-ingest.mjs';
 import { FakeD1Database } from './helpers/fake-d1.js';
 
 function queue(trackCount) {

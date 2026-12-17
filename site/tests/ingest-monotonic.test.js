@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { saveLeanQueue, saveLeanHeartbeat } from '../functions/lib/d1-optimized-ingest.js';
+import { saveLeanQueue, saveLeanHeartbeat } from '../../packages/sh-shared/d1-optimized-ingest.mjs';
 import {
   observationTrackKey,
   planLikeCurrentMigrations,
   planLikeObservations,
   queueStructuralPayload,
   saveLeanSnapshot,
-} from '../functions/lib/d1-lean-ingest.js';
-import { payloadHash } from '../functions/lib/ingest-claim.js';
+} from '../../packages/sh-shared/d1-lean-ingest.mjs';
+import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
 import { FakeD1Database } from './helpers/fake-d1.js';
 
 test('persisted like keys prefer ISRC and fall back to Spotify', () => {

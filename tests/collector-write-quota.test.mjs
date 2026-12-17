@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   claimWrite,
   QUEUE_DUPLICATE_WINDOW_MS,
-} from '../site/functions/lib/ingest-claim.js';
+} from '../packages/sh-shared/ingest-claim.mjs';
 
 function mockClaims({ exact = null, recent = null } = {}) {
   let writes = 0;

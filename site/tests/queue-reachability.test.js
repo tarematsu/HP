@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   QUEUE_REACHABILITY_CHECKPOINT_MS,
   saveQueueReachability,
-} from '../functions/lib/queue-reachability.js';
+} from '../../packages/sh-shared/queue-reachability.mjs';
 import { FakeD1Database } from './helpers/fake-d1.js';
 
 function sqliteD1() {

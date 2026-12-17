@@ -5,7 +5,7 @@ import {
   D1_BATCH_STATEMENT_LIMIT,
   D1_BATCH_VARIABLE_LIMIT,
   splitD1Batches,
-} from '../functions/lib/d1-optimized-ingest.js';
+} from '../../packages/sh-shared/d1-optimized-ingest.mjs';
 
 function statement(bindCount) {
   return { params: Array.from({ length: bindCount }, (_, index) => index) };

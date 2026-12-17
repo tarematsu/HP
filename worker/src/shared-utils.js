@@ -63,6 +63,50 @@ export function objectValue(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
+export function enabledUnlessDisabled(value, fallback = true) {
+  if (value == null || value === '') return fallback;
+  return !['0', 'false', 'no', 'off'].includes(String(value).trim().toLowerCase());
+}
+
+export function boundedText(value, maximum = 500) {
+  const parsed = String(value ?? '').trim();
+  return parsed ? parsed.slice(0, maximum) : null;
+}
+
+export function safePositiveIntegerOrNull(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function integerOrNull(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
+}
+
+export function safeIntegerOrNull(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function booleanCode(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (typeof value === 'number') return value === 0 ? 0 : 1;
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(normalized)) return 1;
+  if (['false', '0', 'no', 'off', ''].includes(normalized)) return 0;
+  return null;
+}
+
+export function nonNegativeInteger(value, fallback = 0, maximum = Number.MAX_SAFE_INTEGER) {
+  const parsed = Math.trunc(Number(value));
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+  return Math.min(parsed, maximum);
+}
+
 export async function getJson(r2, key) {
   if (typeof r2?.get !== 'function') return null;
   const stored = await r2.get(key);

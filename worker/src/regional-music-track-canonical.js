@@ -3,6 +3,7 @@ import {
   YOUTUBE_MUSIC_ARTISTS,
   regionalMusicService,
 } from './regional-music-service-registry.js';
+import { text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 const BACKFILL_LIMIT = 500;
 const UPDATE_BATCH_SIZE = 20;
@@ -40,16 +41,6 @@ const CJK_UNFOLD = Object.freeze(Object.entries(CJK_FOLD).reduce((result, [sourc
 const catalogCache = new WeakMap();
 const titleFallbackCache = new WeakMap();
 const backfillCache = new WeakMap();
-
-function positiveInteger(value) {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
-}
-
-function text(value) {
-  const normalized = String(value ?? '').trim();
-  return normalized || null;
-}
 
 function foldCjk(value) {
   return [...String(value || '')].map((character) => CJK_FOLD[character] || character).join('');

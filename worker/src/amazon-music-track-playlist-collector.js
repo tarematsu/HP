@@ -1,4 +1,4 @@
-import { getJson, putJson, text } from './shared-utils.js';
+import { getJson, putJson, text, objectValue as object } from './shared-utils.js';
 const AMAZON_HOST = 'music.amazon.co.jp';
 const AMAZON_ORIGIN = `https://${AMAZON_HOST}`;
 const CONFIG_URL = `${AMAZON_ORIGIN}/config.json?skipToken=false&clientApplication=skyfire`;
@@ -16,10 +16,6 @@ export const AMAZON_MUSIC_TRACK_PLAYLIST_BATCH_SIZE = 4;
 let cachedConfig = null;
 let configExpiresAt = 0;
 let primePromise = null;
-
-function object(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
 
 function integer(value) {
   const parsed = Number(value);

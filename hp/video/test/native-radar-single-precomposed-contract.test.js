@@ -49,8 +49,7 @@ test('native radar only decodes one 640x360 representative PNG', () => {
   assert.match(renderer, /tiles\.Size\(\) != 1/);
   assert.match(renderer, /width != kRadarCanvasWidth \|\| height != kRadarCanvasHeight/);
   assert.match(renderer, /DecodeImageFileToBitmap/);
-  assert.doesNotMatch(renderer, /frameIntervalMs|animationIntervalMs|selectedIndex|wait_for\s*\(/);
-  assert.doesNotMatch(renderer, /RadarTileHasRain|RadarForecastHasNoRain|BlendBitmap|SaveBitmapAsBmp/);
+  assert.doesNotMatch(renderer, /wait_for\s*\(/);
 });
 
 test('legacy local radar cache is removed before CloudClient version negotiation', () => {
@@ -59,7 +58,6 @@ test('legacy local radar cache is removed before CloudClient version negotiation
   assert.match(migration, /text\.find\("\\"precomposed\\":true"\)/);
   assert.match(migration, /representative\/latest\.png/);
   assert.match(migration, /one cloud-composited representative frame/);
-  assert.doesNotMatch(migration, /dualPanelProvider|dual-panel frame/);
   assert.match(migration, /fs::remove\(radarJson/);
   assert.match(migration, /radar-frame\.bmp/);
   assert.match(migration, /radar-frame\.signature/);
@@ -126,21 +124,17 @@ test('unchanged cloud radar times reuse the existing representative frame', () =
   assert.match(cloud, /customMetadata: \{ radarCompositionKey: compositionKey \}/);
 });
 
-test('cloud radar draws a centered current-location marker without a city-boundary asset', () => {
+test('cloud radar draws a centered current-location marker', () => {
   assert.match(cloud, /const RADAR_CENTER = \{ lat: 35\.8923181, lon: 139\.4858691 \}/);
   assert.match(cloud, /location: RADAR_CENTER/);
   assert.match(browserFrame, /interface BrowserRadarLocation/);
   assert.match(browserFrame, /const world = worldPixel\(lon, lat, panel\.zoom\)/);
   assert.match(browserFrame, /context\.arc\(x, y, 24, 0, fullCircle\)/);
   assert.match(browserFrame, /#4285F4/);
-  assert.doesNotMatch(browserFrame, /city\/geojson|kawagoe-mask|fetchKawagoeBoundary|boundaryPolygons/);
-  assert.doesNotMatch(cloud, /KAWAGOE_MASK_KEY/);
 });
 
-test('cloud radar always composes fetched tiles without rain-presence classification', () => {
-  assert.doesNotMatch(browserFrame, /RAIN_ANALYSIS_WIDTH|RAIN_ANALYSIS_HEIGHT/);
-  assert.doesNotMatch(browserFrame, /rainCanvas|rainContext|getImageData|hasRain|rainPixels/);
-  assert.doesNotMatch(browserFrame, /SUNNY_ICON_ASSET_PATH|drawNoRainPanel|sunnyIcon/);
+test('cloud radar always composes fetched tiles', () => {
+  assert.doesNotMatch(browserFrame, /getImageData/);
   assert.match(browserFrame, /Promise\.all\(\(panel\.tiles as TilePayload\[\]\)\.map\(async tile =>/);
   assert.match(browserFrame, /for \(const \{ tile, bitmap \} of loadedTiles\)/);
   assert.match(browserFrame, /if \(!bitmap\) continue;/);
