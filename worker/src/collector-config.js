@@ -1,8 +1,8 @@
 import { jwtExpiryMs, normalizeBearer, positiveNumber as numberValue } from './shared.js';
 import { sanitizeFailureDetail } from './collector-failure.js';
 import { combinedAbortSignal } from './request-signal.js';
+import { MINUTE_MS } from './shared-utils.js';
 
-const MINUTE_MS = 60_000;
 
 function snapshotPersistenceIntervalMs(env) {
   const parsed = Number(env?.SNAPSHOT_PERSIST_INTERVAL_MS);

@@ -17,15 +17,14 @@ import {
   writeRevisionR2ProgressChunk,
 } from './minute-revision-r2-progress.js';
 import { integer } from './minute-facts-track-descriptor.js';
+import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
 const SPARSE_STAGE = 'revision-materialize';
 const LIVE_WRITE_STAGE = 'live-write';
 const REBUILD_PREFERRED_STAGE = 'rebuild-preferred';
 const REBUILD_WRITE_STAGE = 'rebuild-write';
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const EMPTY_OPTIONS = Object.freeze({});
 const EMPTY_TRACKS = Object.freeze([]);
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 
 let sparseRebuildStorePromise;
 let rebuildStorePromise;

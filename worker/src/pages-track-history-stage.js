@@ -10,12 +10,12 @@ import {
   materializeTrackHistoryRangeThroughR2,
 } from './pages-track-history-r2-shards.js';
 import { loadTrackHistoryDayIndex } from './pages-track-history-day-index.js';
+import { DAY_MS } from './shared-utils.js';
 
 const TRACK_RANKING_LIMIT = 500;
 const BACKFILL_KEY = 'track-history-backfill';
 const STATUS_KEY = 'track-history-status';
 const TRACK_HISTORY_EPOCH = Date.UTC(2024, 4, 1);
-const DAY_MS = 86_400_000;
 const TRACK_HISTORY_QUEUE_LOOKBACK_MS = 2 * DAY_MS;
 const UNBOUNDED_QUEUE_STARTS_SQL = `WITH RECURSIVE queue_starts AS (
       SELECT DISTINCT station_id,start_time

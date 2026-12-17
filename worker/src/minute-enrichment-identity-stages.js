@@ -5,12 +5,11 @@ import {
 } from './minute-facts-store.js';
 import { integer } from './minute-facts-track-descriptor.js';
 import { writeCurrentBite } from './minute-facts-legacy-revision.js';
-import { enabled } from './shared-utils.js';
+import { EMPTY_DEPENDENCIES, enabled } from './shared-utils.js';
 
 export const IDENTITY_ATTACH_STAGE = 'identity-attach';
 export const IDENTITY_BITE_STAGE = 'identity-bite';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const JSON_QUEUE_OPTIONS = Object.freeze({ contentType: 'json' });
 
 function inlinePipelineEnabled(env) {

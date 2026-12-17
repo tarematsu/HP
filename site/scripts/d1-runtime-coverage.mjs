@@ -14,6 +14,7 @@ export const DATA_ONLY_MIGRATIONS = new Set([
 // migrations because 037 also adds indexes and triggers.
 export const D1_APPLY_ONLY_MIGRATIONS = new Set([
   '037_isrc_track_metadata.sql',
+  '130_add_primary_run_lock.sql',
 ]);
 // The associated Buddy playback/status runtime modules were intentionally
 // removed. The historical migrations remain valid for older databases but no
@@ -28,10 +29,6 @@ export const RUNTIME_MIGRATION_COVERAGE = {
     required_tables: ['sh_worker_auth_control'],
     allowed_statement_prefixes: ['INSERT OR IGNORE INTO sh_worker_auth_control'],
     runtime_fragments: ['INSERT OR IGNORE INTO sh_worker_auth_control'],
-  },
-  '130_add_primary_run_lock.sql': {
-    runtime_file: 'worker/src/primary-run-lock.js',
-    required_tables: ['sh_primary_run_lock'],
   },
 };
 

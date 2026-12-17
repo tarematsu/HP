@@ -1,8 +1,3 @@
-import { DASHBOARD_SOURCE_NAMES } from "./snapshot";
-
-export const SYNC_SOURCE_NAMES = [...DASHBOARD_SOURCE_NAMES, "radar", "stationhead_health"] as const;
-export const SYNC_SOURCE_PLACEHOLDERS = SYNC_SOURCE_NAMES.map(() => "?").join(",");
-
 export interface DeviceSyncVersionSummary {
   dashboard_version: number;
   radar_version: number;

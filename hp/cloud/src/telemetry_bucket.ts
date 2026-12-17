@@ -10,33 +10,7 @@ export interface TelemetrySample {
   humidityCorrected?: number;
 }
 
-export interface TelemetrySampleReceipt {
-  sequence: number;
-  bucket_applied: number;
-}
-
-export interface TelemetryStoredSampleReceipt extends TelemetrySampleReceipt {
-  observed_at: number;
-  co2: number | null;
-  temperature: number | null;
-  humidity: number | null;
-  temperature_corrected: number | null;
-  humidity_corrected: number | null;
-}
-
-export interface EnvironmentHistoryRow {
-  t: number;
-  co2: number | null;
-  temperature: number | null;
-  humidity: number | null;
-  applied_count?: number;
-}
-
 export const ENVIRONMENT_BUCKET_MS = 5 * 60 * 1000;
-
-export function telemetryBucketAt(observedAt: number): number {
-  return Math.floor(observedAt / ENVIRONMENT_BUCKET_MS) * ENVIRONMENT_BUCKET_MS;
-}
 
 export function telemetrySampleStatement(
   env: Env,

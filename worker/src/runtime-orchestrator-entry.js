@@ -1,8 +1,8 @@
 import { budgetedLiveCompleteMessage } from './minute-live-complete-message.js';
 import { readMinuteFactRuntimeStateList } from './minute-facts-runtime-state-read.js';
 import { runPagesResponseFetch } from './pages-response-fetch-entry.js';
+import { EMPTY_DEPENDENCIES } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const LIVE_DERIVE_QUEUE_NAME = 'stationhead-minute-live-derive';
 const ENRICHMENT_QUEUE_NAMES = new Set([
   'stationhead-minute-enrichment',

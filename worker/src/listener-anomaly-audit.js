@@ -1,4 +1,4 @@
-const MINUTE_MS = 60_000;
+import { MINUTE_MS } from './shared-utils.js';
 
 export const DEFAULT_HARD_LOW_LISTENER_MAX = 15;
 export const DEFAULT_CONTEXT_MEDIAN_MIN = 30;

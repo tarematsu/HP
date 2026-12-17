@@ -514,5 +514,3 @@ export async function tverFeedResponse(env) {
 }
 
 export const TVER_FEED_OBJECT_KEY = FEED_OBJECT_KEY;
-export const TVER_FEED_TALENT_URL = TVER_TALENT_URL;
-export const TVER_FEED_SAKAMICHI_DB_URL = SAKAMICHI_DB_URL;

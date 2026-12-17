@@ -7,13 +7,12 @@ import {
   loadQueuePlanR2,
   saveQueuePlanR2,
 } from './queue-plan-r2.js';
+import { JSON_QUEUE_SEND_OPTIONS, MINUTE_MS } from './shared-utils.js';
 
 const EMPTY_TRACKS = Object.freeze([]);
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 const DEFAULT_WRITE_POSITIONS = 12;
 const DEFAULT_STABLE_CHECKPOINT_MINUTES = 20;
 const MAX_STABLE_CHECKPOINT_MINUTES = 60;
-const MINUTE_MS = 60_000;
 
 function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
   const parsed = Math.trunc(Number(value));

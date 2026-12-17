@@ -13,9 +13,8 @@ import {
   writePreparedReadModel,
 } from './read-model-stages.js';
 import { resolveReadModelTitleArtistIdentity } from './read-model-title-artist-identity.js';
+import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 const READ_MODEL_HYDRATION_RETRY_DELAYS_SECONDS = Object.freeze([2, 5, 10]);
 
 function taskKind(body) {

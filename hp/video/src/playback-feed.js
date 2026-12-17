@@ -91,10 +91,6 @@ export async function readActivePlaybackFallbackPage(db, options) {
   };
 }
 
-export function invalidatePlaybackCache(db) {
-  invalidateFeedSnapshotCache(db);
-}
-
 export async function readSeededPlaybackCursorPage(db, options) {
   const snapshot = await readFeedSnapshotPage(db, { ...options, orientation: 'both' });
   if (snapshot) return snapshot;

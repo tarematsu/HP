@@ -1,8 +1,6 @@
 import { minuteDeriveTrigger } from './minute-derive-trigger.js';
-import { integer, positiveInteger } from './shared-utils.js';
+import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS, integer, positiveInteger } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 const DEFAULT_REBUILD_MAX_JOBS = 4;
 const DEFAULT_REBUILD_STAGE_INTERVAL_SECONDS = 15 * 60;
 let runtimeStateModulePromise;

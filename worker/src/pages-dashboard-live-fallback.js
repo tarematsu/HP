@@ -5,9 +5,9 @@ import {
   publishStationheadReadModel,
   saveStationheadReadModelHotState,
 } from './stationhead-read-model-state.js';
+import { DAY_MS } from './shared-utils.js';
 
 const FIVE_MINUTES_MS = 5 * 60_000;
-const DAY_MS = 24 * 60 * 60_000;
 const BUDDIES_PROFILE = requireStationheadSourceProfile('buddies');
 const DASHBOARD_MODEL_KEY = BUDDIES_PROFILE.modelKey;
 const HOT_STATE_KEY = BUDDIES_PROFILE.readModelHotKey;

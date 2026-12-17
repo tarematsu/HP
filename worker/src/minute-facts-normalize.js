@@ -1,4 +1,4 @@
-import { text } from './shared-utils.js';
+import { MINUTE_MS, text } from './shared-utils.js';
 function num(value) {
   if (value === null || value === undefined || value === '') return null;
   const parsed = Number(value);
@@ -25,7 +25,6 @@ export function bool(value) {
   return null;
 }
 
-const MINUTE_MS = 60_000;
 
 export function minuteBucket(timestamp) {
   return Math.floor(Number(timestamp) / MINUTE_MS) * MINUTE_MS;

@@ -36,10 +36,6 @@ export function collectionRunUpdateStatement(db, runId, values) {
   );
 }
 
-export async function finishCollectionRunRecord(db, runId, values) {
-  await collectionRunUpdateStatement(db, runId, values).run();
-}
-
 export async function beginCollectionRun(env, options) {
   const startedMs = Date.now();
   const dbStarted = Date.now();

@@ -3,9 +3,8 @@ import {
   markSparseRevisionRecoveryDispatched,
   pendingSparseRevisionTasks,
 } from './minute-revision-recovery.js';
+import { EMPTY_DEPENDENCIES, JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
-const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 const DERIVE_STATE_CHECKPOINT_MS = 20 * 60_000;
 const DERIVE_POLL_INTERVAL_MS = 5 * 60_000;
 let deriveDispatchStateDependenciesPromise = null;

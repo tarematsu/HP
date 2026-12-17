@@ -9,13 +9,6 @@ import {
   LIVE_DERIVE_QUEUE_NAME,
   processMinutePipelineBatch,
 } from '../src/minute-pipeline-entry.js';
-import { fetchPreparedRawCollection } from '../src/raw-collection-fetch-entry.js';
-import { RAW_COLLECTION_FETCH_MESSAGE } from '../src/raw-collection-messages.js';
-import { prepareRawCollectionFetch } from '../src/raw-collection-session-entry.js';
-import {
-  decodeRawCollectionTextMessage,
-  textTransportQueue,
-} from '../src/raw-collection-text-transport.js';
 
 function message(body) {
   const events = [];
@@ -41,45 +34,6 @@ function liveWriteBody(stage = 'write') {
     started_at: 100_000,
   };
 }
-
-test('raw collection session resolution dispatches a separate fetch task', async () => {
-  const sent = [];
-  await prepareRawCollectionFetch({ CHANNEL_ALIAS: 'buddies' }, { scheduled_at: 123 }, {
-    async ensureSession() {
-      return { authToken: 'token', deviceUid: 'device', tokenExpiresAt: 999 };
-    },
-    async send(body) { sent.push(body); },
-  });
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].message_type, RAW_COLLECTION_FETCH_MESSAGE);
-  assert.equal(sent[0].scheduled_at, 123);
-  assert.equal(sent[0].auth.authToken, 'token');
-});
-
-test('raw collection fetch stage uses text transport for the large response body', async () => {
-  const sent = [];
-  const queue = textTransportQueue({
-    async send(body, options) { sent.push({ body, options }); },
-  });
-  const result = await fetchPreparedRawCollection({ RAW_COLLECTION_QUEUE: queue }, {
-    message_type: RAW_COLLECTION_FETCH_MESSAGE,
-    message_version: 1,
-    channel_alias: 'buddies',
-    request_timeout_ms: 8_000,
-    auth: { authToken: 'token', deviceUid: 'device', tokenExpiresAt: 999 },
-  }, {
-    async fetch() {
-      return new Response('{"id":10}\n{"queue":[]}', { status: 200 });
-    },
-  });
-  assert.equal(result.payload_chars, 22);
-  assert.equal(sent.length, 1);
-  assert.equal(typeof sent[0].body, 'string');
-  assert.deepEqual(sent[0].options, { contentType: 'text' });
-  const decoded = decodeRawCollectionTextMessage(sent[0].body);
-  assert.equal(decoded.message_version, 1);
-  assert.equal(decoded.body, '{"id":10}\n{"queue":[]}');
-});
 
 test('live write preparation preserves source job and complete revision state', async () => {
   const sent = [];

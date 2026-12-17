@@ -10,8 +10,8 @@ import { attachCompactTrackLikes } from '../../packages/sh-shared/track-likes.mj
 import { trackHistoryResponsePrefix, trackHistoryResponseSuffix } from './pages-track-history-response.js';
 import { saveMaterializedR2Response } from './pages-response-r2.js';
 import { loadTrackHistoryDayIndex, updateTrackHistoryDayIndex } from './pages-track-history-day-index.js';
+import { DAY_MS } from './shared-utils.js';
 
-const DAY_MS = 86_400_000;
 const SHARD_MS = 3 * 60 * 60_000;
 const TRACK_HISTORY_LIMIT = 40_000;
 const TRACK_HISTORY_QUEUE_LOOKBACK_MS = 2 * DAY_MS;

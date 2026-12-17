@@ -161,21 +161,6 @@ export function qqJapanHistoryViewFromRows(index, history = [], updatedAt = Date
   };
 }
 
-export function qqJapanHistoryView(records = [], updatedAt = Date.now()) {
-  const weeks = {};
-  const rows = [];
-  for (const record of records) {
-    if (!record?.period) continue;
-    weeks[record.period] = qqJapanHistorySummary(record);
-    rows.push(...qqJapanHistoryRows(record));
-  }
-  const index = qqJapanHistoryIndex(weeks, updatedAt);
-  return {
-    index,
-    view:qqJapanHistoryViewFromRows(index, rows, updatedAt),
-  };
-}
-
 export async function upsertQqJapanHistoryArtifacts({ load, save, record, updatedAt = Date.now() }) {
   if (!record?.period) throw new Error('QQ Japan history record period missing');
   const existingIndex = await load(QQ_JAPAN_HISTORY_INDEX_KEY);

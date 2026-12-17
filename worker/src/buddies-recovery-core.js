@@ -3,8 +3,8 @@ import './fetch-guard.js';
 import ingestWorker from './ingest-channel-optimized-entry.js';
 import { recordRecoveryOperationalTelemetry } from './recovery-operational-telemetry.js';
 import { rawCollectorEnv } from './runtime-env.js';
+import { EMPTY_DEPENDENCIES } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const RETRY_BASE_SECONDS = 5;
 const RETRY_MAX_SECONDS = 300;
 

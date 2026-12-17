@@ -13,7 +13,7 @@ import {
   resetSakurazakaSeriesCache,
 } from '../worker/src/pages-query-api-sakurazaka46jp.js';
 import { cachedSnapshotCount, resetSnapshotCountCache } from '../site/functions/api/health.js';
-import { DECODE_STATION_MAIN_SQL } from '../worker/src/official-news-index.js';
+import { DECODE_STATION_MAIN_SQL } from '../worker/src/official-news-probe.js';
 
 test('unchanged queue items only write when their stored state changes', () => {
   const observedAt = 10_000_000;

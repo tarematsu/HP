@@ -12,13 +12,13 @@ test('idle minute health reduces D1 probes and heartbeat writes by seventy-five 
   const inbox = source('../worker/src/minute-facts-inbox.js');
   const runtimeState = source('../worker/src/minute-facts-runtime-state.js');
   const compatHealth = inbox.match(
-    /export const MINUTE_FACT_INBOX_STATS_COMPAT_SQL = `([\s\S]*?)`;/,
+    /const MINUTE_FACT_INBOX_STATS_COMPAT_SQL = `([\s\S]*?)`;/,
   )?.[1] || '';
 
   assert.match(maintenance, /DERIVE_STATE_CHECKPOINT_MS = 20 \* 60_000/);
   assert.match(maintenance, /state_checkpoint_skipped/);
   assert.match(maintenance, /minute-facts-inbox-health\.js/);
-  assert.match(health, /MINUTE_FACT_INBOX_STATS_COMPAT_SQL/);
+  assert.match(health, /minuteFactInboxStats/);
   assert.match(compatHealth, /COUNT\(\*\) FILTER \(WHERE job_kind='rebuild'\)/);
   assert.equal((compatHealth.match(/WHERE status='pending'/g) || []).length, 1);
   assert.match(runtimeState, /RUNTIME_SUCCESS_CHECKPOINT_MS = 20 \* 60_000/);

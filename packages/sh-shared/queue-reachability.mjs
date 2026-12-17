@@ -100,7 +100,3 @@ export async function saveQueueReachability(db, observedAt, data, env = {}) {
   markQueueReachability(db, observedAt, data);
   return { inserted: Number(result?.meta?.changes || 0) > 0, skipped: false };
 }
-
-export function resetQueueReachabilityCacheForTests(db) {
-  if (db && reachabilityCache.has(db)) reachabilityCache.delete(db);
-}

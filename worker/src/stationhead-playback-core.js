@@ -1,4 +1,4 @@
-const DAY_MS = 24 * 60 * 60_000;
+import { DAY_MS } from './shared-utils.js';
 
 function finite(value) {
   if (value === null || value === undefined || value === '') return null;

@@ -101,10 +101,6 @@ export function addMediaCandidates(output, value, mediaHost = mediaHostFor()) {
   return output;
 }
 
-export async function collectSourceBApi(env = {}, signal, fetchImpl = globalThis.fetch) {
-  return collectSourceBMediaUrls(env, signal, fetchImpl);
-}
-
 export async function collectSourceBMediaUrls(env = {}, signal, fetchImpl = globalThis.fetch) {
   if (typeof fetchImpl !== 'function') throw new Error('fetch is unavailable');
   throwIfBrowserSourceAborted(signal);

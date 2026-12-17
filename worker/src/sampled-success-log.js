@@ -1,4 +1,5 @@
-const MINUTE_MS = 60_000;
+import { MINUTE_MS } from './shared-utils.js';
+
 const DEFAULT_PERIOD_MINUTES = 60;
 
 function positiveInteger(value, fallback) {

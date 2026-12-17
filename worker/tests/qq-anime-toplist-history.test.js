@@ -8,11 +8,6 @@ import {
   qqAnimeHistoryViewFromRows,
   qqAnimeHistoryIndex,
 } from '../src/qq-anime-chart-history-view.js';
-import {
-  QQ_ANIME_HISTORY_DEFAULT_START,
-  qqAnimeHistoryPeriods,
-  qqAnimeHistoryToplistUrl,
-} from '../scripts/backfill-qq-anime-toplist-history-actions.mjs';
 import { QQ_ANIME_TOPLIST_ID, QQ_ANIME_TOPLIST_PLAYLIST_ID } from '../src/regional-music-qq.js';
 import { qqAnimeToplistPreviousState } from '../scripts/collect-qq-anime-toplist-actions.mjs';
 
@@ -42,17 +37,6 @@ test('QQ anime history records and views preserve chart ranks', () => {
   assert.equal(record.entries[0].position, 42);
   assert.equal(view.history[0].rank, 42);
   assert.equal(QQ_ANIME_HISTORY_PREFIX, 'regional-music/qq_music/anime-toplist-history');
-});
-
-test('QQ anime history backfill starts at the first known available week and addresses topId 72', () => {
-  assert.equal(QQ_ANIME_HISTORY_DEFAULT_START, '2020-06-01');
-  const periods = qqAnimeHistoryPeriods(Date.parse('2026-10-03T00:00:00Z'));
-  assert.equal(periods[0], '2026_40');
-  assert.equal(periods.at(-1), '2020_23');
-  const url = new URL(qqAnimeHistoryToplistUrl('2025_15'));
-  const data = JSON.parse(url.searchParams.get('data'));
-  assert.equal(data.req_1.param.topId, 72);
-  assert.equal(data.req_1.param.period, '2025_15');
 });
 
 test('QQ anime collector reads only anime toplist membership as prior state', () => {

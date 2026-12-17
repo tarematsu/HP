@@ -9,9 +9,8 @@ import { ingestRawCollection } from './ingest-channel-optimized-entry.js';
 import { claimPrimaryRunLock, releasePrimaryRunLock } from './primary-run-lock.js';
 import { collectRawChannel } from './raw-collector-entry.js';
 import { rawCollectorEnv } from './runtime-env.js';
+import { EMPTY_DEPENDENCIES, MINUTE_MS } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
-const MINUTE_MS = 60_000;
 const LIVE_RECOVERY_POLL_INTERVAL_MS = 5 * MINUTE_MS;
 
 export const BUDDIES_COLLECTOR_CRON = '*/5 * * * *';

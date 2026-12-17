@@ -57,7 +57,3 @@ export async function processInlineMinuteFactJob(env, input = {}, options = {}, 
     job_priority: body.options.jobPriority,
   };
 }
-
-export function resetCollectorMinuteFactInlineForTests() {
-  consumeMinuteQueuePromise = null;
-}

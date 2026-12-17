@@ -7,12 +7,6 @@ export function isoBefore(reference, milliseconds) {
   return new Date(timestamp - milliseconds).toISOString();
 }
 
-export function seenSessionStart(reference) {
-  const parsed = Date.parse(reference);
-  const timestamp = Number.isFinite(parsed) ? parsed : Date.now();
-  return new Date(Math.floor(timestamp / SEEN_SESSION_MS) * SEEN_SESSION_MS).toISOString();
-}
-
 export function recentFeedCutoff(capturedAt) {
   return isoBefore(capturedAt, FEED_RETENTION_MS);
 }

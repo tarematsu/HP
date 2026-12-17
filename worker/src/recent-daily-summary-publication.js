@@ -1,5 +1,4 @@
-import { integer } from './shared-utils.js';
-const DAY_MS = 86_400_000;
+import { DAY_MS, integer } from './shared-utils.js';
 const DEFAULT_LOOKBACK_DAYS = 7;
 const MAX_LOOKBACK_DAYS = 45;
 

@@ -196,10 +196,6 @@ export async function dashboardSnapshotFromRows(rows: Record<string, StateRow>):
   };
 }
 
-export async function buildDashboardPayload(env: Env): Promise<DashboardStates> {
-  return dashboardPayload(await readStates(env, DASHBOARD_SOURCE_NAMES));
-}
-
 function stablePayload(result: SourceResult): unknown {
   if (!result.payload || typeof result.payload !== "object" || Array.isArray(result.payload)) return result.payload;
   const copy = { ...(result.payload as Record<string, unknown>) };

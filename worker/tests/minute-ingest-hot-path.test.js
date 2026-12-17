@@ -8,7 +8,7 @@ const source = readFileSync(new URL('../src/minute-production-entry.js', import.
 
 test('production minute ingest uses direct warm-path functions and stable handlers', () => {
   assert.deepEqual(Object.keys(minuteIngestWorker), ['queue']);
-  assert.match(source, /const EMPTY_DEPENDENCIES = Object\.freeze\(\{\}\)/);
+  assert.match(source, /EMPTY_DEPENDENCIES.*from '\.\/shared-utils\.js'/);
   assert.match(source, /const SKIPPED_COMMENT_TASK = Object\.freeze\(\{ created: false, skipped: true \}\)/);
   assert.match(source, /const PRODUCTION_HANDLERS = Object\.freeze\(\{/);
   assert.match(source, /productionModulesPromise \|\|= Promise\.all\(\[/);

@@ -2,9 +2,8 @@ import {
   enqueueDirectLiveMinuteDerive,
   enqueueMinuteDeriveTrigger,
 } from './minute-derive-trigger.js';
-import { enabled, integer } from './shared-utils.js';
+import { EMPTY_DEPENDENCIES, enabled, integer } from './shared-utils.js';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const SKIPPED_COMMENT_TASK = Object.freeze({ created: false, skipped: true });
 const DETERMINISTIC_D1_ERROR = /wrong number of parameter bindings|incorrect number of bindings|bind or column index out of range|SQLITE_RANGE/i;
 const quarantinedInlineJobs = new Set();

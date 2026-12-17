@@ -3,9 +3,9 @@ import {
   mergeCollectorHotState,
 } from './collector-do-hot-state.js';
 import { jwtExpiryMs, normalizeBearer } from './shared.js';
+import { MINUTE_MS } from './shared-utils.js';
 
 const COLLECTOR_STATE_CHECKPOINT_MS = 20 * 60_000;
-const MINUTE_MS = 60_000;
 
 function identity(value) {
   return Number(value || 0) || null;

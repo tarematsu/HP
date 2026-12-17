@@ -20,13 +20,11 @@ import {
   STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS,
   STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS,
 } from './stationhead-read-model-state.js';
+import { DAY_MS } from './shared-utils.js';
 
 const OHISAMA_SOURCE = 'ohisama';
 const OHISAMA_PROFILE = requireStationheadSourceProfile(OHISAMA_SOURCE);
 export const OHISAMA_PAGES_MODEL_KEY = OHISAMA_PROFILE.modelKey;
-export const OHISAMA_PAGES_CADENCE_SECONDS = OHISAMA_PROFILE.publicationCadenceSeconds;
-
-const DAY_MS = 24 * 60 * 60_000;
 const INCREMENTAL_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_INCREMENTAL_GAP_MS;
 const RECOVERY_GAP_LIMIT_MS = STATIONHEAD_READ_MODEL_RECOVERY_GAP_MS;
 export const OHISAMA_READ_MODEL_HOT_STATE_KEY = OHISAMA_PROFILE.readModelHotKey;

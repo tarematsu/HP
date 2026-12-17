@@ -94,4 +94,3 @@ export function navigationForMode(mode) {
 }
 export function routeForMode(mode) { return navigationForMode(mode)?.route || ROUTES.current; }
 export function sourceById(section, sourceId) { return section?.sources.find((source) => source.id === sourceId) || section?.sources[0] || null; }
-export function functionByMode(source, mode) { return source?.functions.find((item) => item.mode === mode) || source?.functions[0] || null; }

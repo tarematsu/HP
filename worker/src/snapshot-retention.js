@@ -1,4 +1,4 @@
-import { integer } from './shared-utils.js';
+import { DAY_MS, MINUTE_MS, integer } from './shared-utils.js';
 export const REBUILD_SOURCE_RETENTION_MS = 30 * 24 * 60 * 60_000;
 const DEFAULT_RETENTION_MS = REBUILD_SOURCE_RETENTION_MS;
 const MIN_RETENTION_MS = REBUILD_SOURCE_RETENTION_MS;
@@ -8,8 +8,6 @@ const DEFAULT_BATCH_SIZE = 1000;
 const MAX_BATCH_SIZE = 5000;
 const DEFAULT_MAX_BATCHES = 5;
 const MAX_MAX_BATCHES = 100;
-const DAY_MS = 24 * 60 * 60_000;
-const MINUTE_MS = 60_000;
 const MAX_FACT_CHECK_DAYS = 4;
 const FACT_PROBE_MINUTES_PER_QUERY = 99;
 const STATE_ID = 'snapshot-retention-v1';

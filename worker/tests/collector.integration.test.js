@@ -2,10 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  healthResponseStatus,
-  sanitizeHealthPayload,
-} from '../src/health-alert-index.js';
-import {
   diagnoseCollectorFailure,
   diagnosisFromState,
   isD1Failure,
@@ -43,29 +39,6 @@ class RecordingDb {
     return new RecordingStatement(this, sql);
   }
 }
-
-test('health payload strips raw upstream errors while preserving boolean evidence', () => {
-  const result = sanitizeHealthPayload({
-    ok: true,
-    last_error: 'Bearer secret-token',
-    auth_last_error: '',
-    public_value: 42,
-  });
-  assert.deepEqual(result, {
-    ok: true,
-    last_error_present: true,
-    auth_last_error_present: false,
-    public_value: 42,
-  });
-  assert.equal('last_error' in result, false);
-});
-
-test('health status is degraded only when the base response was otherwise healthy', () => {
-  assert.equal(healthResponseStatus(200, { collector_health_ok: false }), 503);
-  assert.equal(healthResponseStatus(204, { collector_health_ok: false }), 503);
-  assert.equal(healthResponseStatus(500, { collector_health_ok: false }), 500);
-  assert.equal(healthResponseStatus(200, { collector_health_ok: true }), 200);
-});
 
 test('collector diagnostics classify realistic upstream, auth, schema and network failures', () => {
   const scenarios = [

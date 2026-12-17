@@ -9,8 +9,6 @@ import {
   releaseMinuteFactJobs,
 } from './minute-facts-inbox.js';
 
-export const MINUTE_FACT_DERIVE_CRON = '* * * * *';
-
 const DEFAULT_MAX_JOBS = 8;
 const MAX_CLAIM_BATCH = 20;
 const DEFAULT_JOB_TIMEOUT_MS = 18_000;

@@ -8,11 +8,10 @@ import { integer } from './minute-facts-track-descriptor.js';
 import { processMinuteIdentitySession } from './minute-enrichment-identity-stages.js';
 import { updatePlaybackState } from './minute-facts-legacy-revision.js';
 import { requestQueueExpansion } from './queue-materialization.js';
-import { enabled } from './shared-utils.js';
+import { EMPTY_DEPENDENCIES, enabled } from './shared-utils.js';
 
 export const PLAYBACK_PATCH_STAGE = 'playback-patch';
 
-const EMPTY_DEPENDENCIES = Object.freeze({});
 const EMPTY_TRACKS = Object.freeze([]);
 const JSON_QUEUE_OPTIONS = Object.freeze({ contentType: 'json' });
 

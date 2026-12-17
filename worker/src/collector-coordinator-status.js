@@ -1,8 +1,8 @@
 import { stationheadCheckpoint } from '../../packages/sh-shared/stationhead-operational-state.mjs';
+import { MINUTE_MS } from './shared-utils.js';
 
 const COORDINATOR_NAME = 'scheduled-v1';
 const COORDINATOR_URL = 'https://buddies-collector-coordinator.internal/status';
-const MINUTE_MS = 60_000;
 const MAX_WAIT_MS = 20_000;
 const MAX_POLL_MS = 5_000;
 

@@ -17,13 +17,6 @@ const DEFAULT_TTL_MS = 70_000;
 const MIN_TTL_MS = 30_000;
 const MAX_TTL_MS = 180_000;
 
-export const PRIMARY_RUN_LOCK_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS sh_primary_run_lock (
-  scope TEXT PRIMARY KEY,
-  holder_id TEXT NOT NULL,
-  claimed_at INTEGER NOT NULL,
-  lease_until INTEGER NOT NULL
-)`;
-
 const CLAIM_SQL = `INSERT INTO sh_primary_run_lock (scope,holder_id,claimed_at,lease_until)
   VALUES (?,?,?,?)
   ON CONFLICT(scope) DO UPDATE SET
