@@ -9,14 +9,18 @@
 // stylesheet and re-attaches the fill class to the current player whenever
 // either goes missing, instead of relying on a one-shot injection or on
 // fragile coordinate clicks on the fullscreen button.
+//
+// X is deliberately excluded: the startup X phase (anime collection and
+// Following like automation) needs the normal timeline layout and window
+// scrolling. Applying the black fill CSS there covered the timeline with a
+// fixed black player overlay and overflow:hidden stopped window.scrollBy.
 namespace {
 constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
 (() => {
   const host = location.hostname;
   const youtube = /^(www\.)?youtube\.com$/.test(host);
   const tver = host === 'tver.jp' || host.endsWith('.tver.jp');
-  const x = host === 'x.com' || host === 'www.x.com';
-  if (!youtube && !tver && !x) return false;
+  if (!youtube && !tver) return false;
   if (window.__homePanelNativeMediaViewportInstalled) return true;
   window.__homePanelNativeMediaViewportInstalled = true;
 
@@ -51,13 +55,11 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
   };
 
   const attachPlayer = () => {
-    if (!tver && !x) return true;
+    if (!tver) return true;
     const video = document.querySelector('video');
     if (!video) return false;
     const player = video.closest(
-        x
-          ? '[data-testid="videoPlayer"],[data-testid*="videoPlayer" i],[class*="videoPlayer" i],[class*="player" i]'
-          : '[data-testid*="player" i],[class*="player" i],[id*="player" i]') ||
+        '[data-testid*="player" i],[class*="player" i],[id*="player" i]') ||
         video.parentElement;
     if (!player) return false;
     if (!player.classList.contains('homepanel-native-media-player')) {
@@ -76,7 +78,6 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
         node.style.setProperty('padding', '0', 'important');
       }
     }
-    if (x) video.style.setProperty('object-fit', 'cover', 'important');
     return true;
   };
 

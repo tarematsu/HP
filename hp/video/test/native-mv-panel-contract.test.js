@@ -176,11 +176,13 @@ test('media UDF blocks images and downloadable fonts while auth UDFs keep images
   assert.match(nativeWindows, /nativeDashboardVisible_ && nativeMediaWindow_/);
 });
 
-test('native media crops video to fill the panel for YouTube, TVer and X', () => {
+test('native media crops video to fill the panel for YouTube and TVer only', () => {
   assert.ok(mediaViewport.includes("#movie_player video{object-fit:cover!important;}"));
   assert.ok(mediaViewport.includes(".homepanel-native-media-player video{display:block!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover!important;"));
-  assert.ok(mediaViewport.includes("const x = host === 'x.com' || host === 'www.x.com';"));
-  assert.match(mediaViewport, /if \(!tver && !x\) return true;/);
-  assert.match(mediaViewport, /data-testid="videoPlayer"/);
   assert.match(mediaViewport, /object-position:center center!important/);
+  // X must stay untouched: the black fill CSS covered the timeline and
+  // overflow:hidden stopped the collector/like window scrolling.
+  assert.ok(!mediaViewport.includes("x.com"));
+  assert.match(mediaViewport, /if \(!youtube && !tver\) return false;/);
+  assert.match(mediaViewport, /if \(!tver\) return true;/);
 });
