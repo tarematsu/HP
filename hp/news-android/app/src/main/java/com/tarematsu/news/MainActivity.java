@@ -958,13 +958,26 @@ public class MainActivity extends Activity {
                 }
             });
         }
-        LinearLayout root = col();
+        // No bottom tab bar inside XXX: other tabs stay hidden.
+        // Exit via this small close button or the back button
+        // (both return to the previous tab and lock XXX).
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         FrameLayout container = new FrameLayout(this);
         container.setBackgroundColor(Color.BLACK);
-        root.addView(container, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(bottomNav(), fixedRow(62));
+        root.addView(container, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView close = tv("\u00d7", 20, Color.WHITE, false);
+        close.setGravity(Gravity.CENTER);
+        close.setContentDescription("XXX\u3092\u9589\u3058\u308b");
+        close.setBackground(rounded(0x66000000, 20));
+        close.setOnClickListener(v -> selectSource(sourceBeforeXxx));
+        FrameLayout.LayoutParams closeParams =
+                new FrameLayout.LayoutParams(dp(40), dp(40));
+        closeParams.gravity = Gravity.TOP | Gravity.START;
+        closeParams.setMargins(dp(10), dp(10), 0, 0);
+        root.addView(close, closeParams);
         setContentView(root);
         xxxPlayer.attach(container);
         xxxPlayer.authenticate();
