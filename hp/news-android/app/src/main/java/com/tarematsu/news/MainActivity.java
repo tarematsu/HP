@@ -609,23 +609,7 @@ public class MainActivity extends Activity {
         date.setPadding(0, dp(8), 0, dp(12));
         body.addView(date);
 
-        // Source logo box + X / f / LINE circles.
-        LinearLayout sourceRow = row();
         String source = article.optString("source");
-        TextView sourceBox = tv(source.isEmpty() ? "Yahoo!ニュース" : source,
-                13, Color.BLACK, true);
-        sourceBox.setBackgroundColor(Color.WHITE);
-        sourceBox.setPadding(dp(10), dp(7), dp(10), dp(7));
-        sourceBox.setSingleLine(true);
-        sourceBox.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        sourceRow.addView(sourceBox, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        sourceRow.addView(socialCircle("𝕏", Color.BLACK, Color.WHITE));
-        sourceRow.addView(socialCircle("f",
-                Color.rgb(24, 119, 242), Color.WHITE));
-        sourceRow.addView(socialCircle("LINE",
-                Color.rgb(6, 199, 85), Color.WHITE));
-        body.addView(sourceRow);
 
         Bitmap bitmap = loadImage(article);
         if (bitmap != null) {
@@ -674,20 +658,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private TextView socialCircle(String label, int bg, int fg) {
-        TextView circle = tv(label, label.length() > 1 ? 8 : 15, fg, true);
-        circle.setGravity(Gravity.CENTER);
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setShape(GradientDrawable.OVAL);
-        drawable.setColor(bg);
-        circle.setBackground(drawable);
-        LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(dp(36), dp(36));
-        params.leftMargin = dp(8);
-        circle.setLayoutParams(params);
-        circle.setOnClickListener(v -> shareArticle(currentArticle));
-        return circle;
-    }
 
     private void shareArticle(JSONObject article) {
         if (article == null) return;
