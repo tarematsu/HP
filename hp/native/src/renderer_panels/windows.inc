@@ -171,10 +171,20 @@ void Renderer::InvalidateAllNativePanels() {
 void Renderer::InvalidatePanelSection(HWND window, PanelSection section) {
   // The lower cards are intentionally shifted one slot to the right:
   // energy -> old weather slot, weather -> old radar slot, radar -> old energy slot.
+  // The CO2/air panel and the credit-card panel also swap slots (and sizes):
+  // air -> old card slot (main bottom-right), card -> old air/controls slot
+  // (side column), so their invalidations cross windows too.
   if (section == PanelSection::Weather && window == nativeSideWindow_) {
     window = nativeMainWindow_;
   } else if ((section == PanelSection::Energy ||
               section == PanelSection::EnergySwitchBot) &&
+             window == nativeMainWindow_) {
+    window = nativeSideWindow_;
+  } else if ((section == PanelSection::AirStats ||
+              section == PanelSection::AirGraph) &&
+             window == nativeSideWindow_) {
+    window = nativeMainWindow_;
+  } else if (section == PanelSection::Card &&
              window == nativeMainWindow_) {
     window = nativeSideWindow_;
   }
@@ -188,12 +198,7 @@ void Renderer::InvalidatePanelSection(HWND window, PanelSection section) {
     switch (section) {
       case PanelSection::Clock: rect = sections.clock; break;
       case PanelSection::ClockTime: rect = ClockTimeRectFromCard(sections.clock); break;
-      case PanelSection::AirStats:
-        rect = RearrangedAirStatsRectFromCard(sections.controls);
-        break;
-      case PanelSection::AirGraph:
-        rect = RearrangedAirGraphRectFromCard(sections.controls);
-        break;
+      case PanelSection::Card: rect = sections.controls; break;
       case PanelSection::Energy:
         rect = sections.weather;
         break;
@@ -208,7 +213,12 @@ void Renderer::InvalidatePanelSection(HWND window, PanelSection section) {
     switch (section) {
       case PanelSection::Weather: rect = sections.radar; break;
       case PanelSection::Radar: rect = sections.energy; break;
-      case PanelSection::Card: rect = sections.card; break;
+      case PanelSection::AirStats:
+        rect = RearrangedAirStatsRectFromCard(sections.card);
+        break;
+      case PanelSection::AirGraph:
+        rect = RearrangedAirGraphRectFromCard(sections.card);
+        break;
       default: break;
     }
   }
@@ -307,7 +317,7 @@ void Renderer::PaintNativeSide(HWND hwnd) {
     }
   }
   if (IntersectRect(&overlap, &scope.dirty, &sections.controls)) {
-    DrawControlsSection(scope.dc, sections.controls);
+    DrawCardSection(scope.dc, sections.controls);
   }
   if (IntersectRect(&overlap, &scope.dirty, &sections.weather)) {
     const RECT switchBotRect = EnergySwitchBotRectFromCard(
@@ -338,7 +348,7 @@ void Renderer::PaintNativeMain(HWND hwnd) {
     DrawRadarSection(scope.dc, sections.energy);
   }
   if (IntersectRect(&overlap, &scope.dirty, &sections.card)) {
-    DrawCardSection(scope.dc, sections.card);
+    DrawAirSection(scope.dc, sections.card);
   }
 }
 

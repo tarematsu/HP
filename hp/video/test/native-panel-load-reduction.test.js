@@ -86,8 +86,8 @@ test('air sensor values and five-minute history update renderer independently', 
   );
   assert.match(environment, /GetClipBox\(dc, &clip\)/);
   assert.match(environment, /if \(!drawGraph\) return;/);
-  assert.match(panelWindows, /RearrangedAirStatsRectFromCard\(sections\.controls\)/);
-  assert.match(panelWindows, /RearrangedAirGraphRectFromCard\(sections\.controls\)/);
+  assert.match(panelWindows, /RearrangedAirStatsRectFromCard\(sections\.card\)/);
+  assert.match(panelWindows, /RearrangedAirGraphRectFromCard\(sections\.card\)/);
 });
 
 test('SwitchBot owns an independent renderer path instead of SensorHub state', () => {

@@ -27,7 +27,15 @@ test('lower dashboard cards shift energy to old weather, weather to old radar, a
   assert.match(windows, /DrawEnergySection\(scope\.dc, sections\.weather\)/);
   assert.match(windows, /DrawWeatherSection\(scope\.dc, sections\.radar\)/);
   assert.match(windows, /DrawRadarSection\(scope\.dc, sections\.energy\)/);
-  assert.match(windows, /DrawCardSection\(scope\.dc, sections\.card\)/);
+  assert.match(windows, /DrawCardSection\(scope\.dc, sections\.controls\)/);
+  assert.match(windows, /DrawAirSection\(scope\.dc, sections\.card\)/);
+  // CO2/air and credit-card panels swap slots and sizes, so their
+  // invalidations cross between the side and main windows.
+  assert.match(windows, /PanelSection::AirStats \|\|[\s\S]*?window = nativeMainWindow_/);
+  assert.match(windows, /PanelSection::Card &&[\s\S]*?window = nativeSideWindow_/);
+  assert.match(windows, /PanelSection::Card: rect = sections\.controls/);
+  assert.match(windows, /RearrangedAirStatsRectFromCard\(sections\.card\)/);
+  assert.match(windows, /RearrangedAirGraphRectFromCard\(sections\.card\)/);
 });
 
 test('weather shrinks slightly, radar takes just over half, and card panel fills the right end', () => {
