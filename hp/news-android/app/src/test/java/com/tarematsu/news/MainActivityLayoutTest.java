@@ -2,6 +2,7 @@ package com.tarematsu.news;
 
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.os.Looper;
@@ -72,6 +73,9 @@ public class MainActivityLayoutTest {
             if (job.getNetworkType()
                     == android.app.job.JobInfo.NETWORK_TYPE_UNMETERED) {
                 unmeteredJob = true;
+                assertTrue("periodic job should run every 3h",
+                        job.getIntervalMillis()
+                                == MainActivity.PERIODIC_JOB_INTERVAL_MS);
             }
         }
         assertTrue("periodic job must require unmetered network",
@@ -450,6 +454,31 @@ public class MainActivityLayoutTest {
         boolean hasStatus = findContaining(activity, "件") != null
                 || findContaining(activity, "読み込み中") != null;
         assertTrue("empty state or status must show", hasEmpty || hasStatus);
+    }
+
+    @Test
+    public void wifiAutoRefreshIsRoughButNotExcessive() {
+        long now = 1_000_000_000L;
+        long min = 60_000L;
+        // Stale (46 min) on Wi-Fi, no recent attempt: refresh.
+        assertTrue(MainActivity.shouldAutoRefresh(
+                now, now - 46 * min, 0, true, false, true));
+        // Fresh cache: no refresh.
+        assertFalse(MainActivity.shouldAutoRefresh(
+                now, now - 44 * min, 0, true, false, true));
+        // Metered (mobile) network: never auto-refresh.
+        assertFalse(MainActivity.shouldAutoRefresh(
+                now, now - 600 * min, 0, false, false, true));
+        // Attempted 10 min ago (e.g. Wi-Fi flapping): rate-limited.
+        assertFalse(MainActivity.shouldAutoRefresh(
+                now, now - 600 * min, now - 10 * min, true, false, true));
+        // Already refreshing: no overlap.
+        assertFalse(MainActivity.shouldAutoRefresh(
+                now, now - 600 * min, 0, true, true, true));
+        // Cadence stays rough: 30 min checks, 3 h background job.
+        assertTrue(MainActivity.AUTO_CHECK_INTERVAL_MS == 30 * min);
+        assertTrue(MainActivity.PERIODIC_JOB_INTERVAL_MS
+                == 3L * 60 * min);
     }
 
     private void seedCache() throws Exception {

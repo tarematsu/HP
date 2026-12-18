@@ -14,8 +14,11 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.os.Handler;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -58,7 +61,15 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity {
     private static final int JOB_ID = 4201;
-    private static final long AUTO_REFRESH_AGE_MS = 3L * 60 * 60 * 1000;
+    // Rough Wi-Fi auto-refresh: while the app is open, check every
+    // 30 min (and when an unmetered network appears) and refresh the
+    // visible category only once it is 45+ min old. Attempts are at
+    // least 30 min apart, so this never turns into excessive polling;
+    // manual pull-to-refresh is unaffected (mobile data allowed).
+    static final long AUTO_REFRESH_AGE_MS = 45L * 60 * 1000;
+    static final long AUTO_CHECK_INTERVAL_MS = 30L * 60 * 1000;
+    static final long AUTO_MIN_ATTEMPT_INTERVAL_MS = 30L * 60 * 1000;
+    static final long PERIODIC_JOB_INTERVAL_MS = 3L * 60 * 60 * 1000;
 
     // Original dark-theme palette.
     private static final int BG = Color.rgb(17, 20, 24);
@@ -88,6 +99,15 @@ public class MainActivity extends Activity {
     private boolean pullRefreshActive;
     private TextView statusView;
     private boolean refreshing;
+    private long lastAutoRefreshAttemptAt;
+    private final Handler autoHandler = new Handler(Looper.getMainLooper());
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private final Runnable autoCheck = new Runnable() {
+        @Override public void run() {
+            maybeAutoRefresh();
+            autoHandler.postDelayed(this, AUTO_CHECK_INTERVAL_MS);
+        }
+    };
     private boolean fetchingComments;
     private Screen screen = Screen.LIST;
     private JSONObject currentArticle;
@@ -123,6 +143,92 @@ public class MainActivity extends Activity {
         loadCategoryAsync(true);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        autoHandler.removeCallbacks(autoCheck);
+        autoHandler.postDelayed(autoCheck, AUTO_CHECK_INTERVAL_MS);
+        registerUnmeteredCallback();
+        maybeAutoRefresh();
+    }
+
+    @Override
+    protected void onPause() {
+        autoHandler.removeCallbacks(autoCheck);
+        unregisterUnmeteredCallback();
+        super.onPause();
+    }
+
+    /** Refresh as soon as Wi-Fi (unmetered) becomes available. */
+    private void registerUnmeteredCallback() {
+        if (networkCallback != null) return;
+        ConnectivityManager cm =
+                getSystemService(ConnectivityManager.class);
+        if (cm == null) return;
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                runOnUiThread(() -> maybeAutoRefresh());
+            }
+            @Override
+            public void onCapabilitiesChanged(Network network,
+                    NetworkCapabilities caps) {
+                if (caps.hasCapability(NetworkCapabilities
+                        .NET_CAPABILITY_NOT_METERED)) {
+                    runOnUiThread(() -> maybeAutoRefresh());
+                }
+            }
+        };
+        try {
+            cm.registerNetworkCallback(new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities
+                            .NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities
+                            .NET_CAPABILITY_NOT_METERED)
+                    .build(), networkCallback);
+        } catch (RuntimeException e) {
+            networkCallback = null;
+        }
+    }
+
+    private void unregisterUnmeteredCallback() {
+        if (networkCallback == null) return;
+        ConnectivityManager cm =
+                getSystemService(ConnectivityManager.class);
+        if (cm != null) {
+            try {
+                cm.unregisterNetworkCallback(networkCallback);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        networkCallback = null;
+    }
+
+    static boolean shouldAutoRefresh(long now, long lastFetchAt,
+            long lastAttemptAt, boolean unmetered, boolean refreshing,
+            boolean hasArticles) {
+        if (!unmetered || refreshing) return false;
+        if (now - lastAttemptAt < AUTO_MIN_ATTEMPT_INTERVAL_MS) {
+            return false;
+        }
+        // lastFetchAt == 0 with articles present means the cache load
+        // has not landed yet; that load refreshes if stale itself.
+        if (lastFetchAt == 0) return !hasArticles;
+        return now - lastFetchAt >= AUTO_REFRESH_AGE_MS;
+    }
+
+    private void maybeAutoRefresh() {
+        if (screen != Screen.LIST) return;
+        long now = System.currentTimeMillis();
+        if (!shouldAutoRefresh(now, lastFetchAt,
+                lastAutoRefreshAttemptAt, isUnmetered(this), refreshing,
+                articles.length() > 0)) {
+            return;
+        }
+        lastAutoRefreshAttemptAt = now;
+        refresh(true);
+    }
+
     private SharedPreferences prefs() {
         return getSharedPreferences("news-ui", MODE_PRIVATE);
     }
@@ -133,7 +239,8 @@ public class MainActivity extends Activity {
         if (scheduler == null) return;
         JobInfo job = new JobInfo.Builder(JOB_ID,
                 new ComponentName(context, RefreshJobService.class))
-                .setPeriodic(6L * 60 * 60 * 1000)
+                .setPeriodic(PERIODIC_JOB_INTERVAL_MS,
+                        30L * 60 * 1000)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
                 .setPersisted(true)
                 .build();
@@ -472,7 +579,9 @@ public class MainActivity extends Activity {
                         && (result.length() == 0
                         || System.currentTimeMillis() - resultFetched
                                 > AUTO_REFRESH_AGE_MS)) {
-                    refresh();
+                    lastAutoRefreshAttemptAt =
+                            System.currentTimeMillis();
+                    refresh(true);
                 }
             });
         }, "news-load").start();
@@ -1165,7 +1274,7 @@ public class MainActivity extends Activity {
                 if (trigger) {
                     pullRefreshActive = true;
                     showPullRefreshing();
-                    refresh();
+                    refresh(false);
                     if (!refreshing) resetPull(true);
                 } else {
                     resetPull(true);
@@ -1217,7 +1326,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void refresh() {
+    private void refresh(boolean silent) {
         if (refreshing) return;
         refreshing = true;
         String category = selectedCategory;
@@ -1242,8 +1351,10 @@ public class MainActivity extends Activity {
                 setArticles(loaded);
                 lastFetchAt = fetched;
                 if (screen == Screen.LIST) refreshList();
-                Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT)
-                        .show();
+                if (!silent) {
+                    Toast.makeText(this, resultMessage,
+                            Toast.LENGTH_SHORT).show();
+                }
             });
         });
     }

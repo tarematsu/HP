@@ -441,6 +441,40 @@ final class NewsStore {
     }
 
     /**
+     * Refreshes up to {@code maxCategories} categories whose cache is
+     * at least {@code minAgeMs} old, stalest first. Used by the
+     * periodic Wi-Fi job so categories rotate instead of all being
+     * refetched every run. Each refresh also re-measures recent
+     * articles' comment counts. Returns how many were refreshed.
+     */
+    static int refreshStale(Context context, long minAgeMs,
+            int maxCategories) {
+        JSONObject fetchedAt = fetchedAtByCategory(loadRoot(context));
+        long now = System.currentTimeMillis();
+        List<String[]> stale = new ArrayList<>();
+        for (String[] entry : CATEGORIES) {
+            long at = fetchedAt.optLong(entry[0], 0);
+            if (now - at >= minAgeMs) {
+                stale.add(new String[]{entry[0],
+                        String.valueOf(at)});
+            }
+        }
+        Collections.sort(stale, (a, b) -> Long.compare(
+                Long.parseLong(a[1]), Long.parseLong(b[1])));
+        int done = 0;
+        for (String[] entry : stale) {
+            if (done >= maxCategories) break;
+            try {
+                refresh(context, entry[0]);
+                done++;
+            } catch (Exception ignored) {
+                // Offline/flaky: next job run retries this category.
+            }
+        }
+        return done;
+    }
+
+    /**
      * Refreshes one category from its RSS feed and merges it into the
      * shared cache, keeping other categories (and still-fresh articles
      * of this category that left the feed) for offline viewing.
