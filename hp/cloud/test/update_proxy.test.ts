@@ -70,7 +70,34 @@ describe("update proxy", () => {
     };
     expect(payload.version).toBe("2607071200");
     expect(payload.files).toHaveLength(3);
+    // Always-latest forced update: latest release is its own floor.
+    expect((payload as { minimumVersion?: string }).minimumVersion).toBe("2607071200");
     expect(payload.files[0]?.url).toContain("/v1/update/file/HomePanel.exe?version=2607071200");
+  });
+
+  it("stored floor can only raise the always-latest floor", async () => {
+    const objects = {
+      "updates/latest/update-manifest.json": { body: text(manifest()), contentType: "application/json" },
+    };
+    const withFloor = (minimumVersion: string) => testEnv(objects, {
+      DATA_BUCKET: bucket({
+        "native-monitor/minimum-version.json": {
+          body: text(JSON.stringify({ minimumVersion })),
+          contentType: "application/json",
+        },
+      }),
+    });
+    const request = () => new Request("https://homepanel.test/v1/update/manifest");
+
+    // Older stored floor never pins installs below the latest release.
+    let payload = await (await updateManifestResponse(request(), withFloor("2601010000"))).json() as
+      { minimumVersion?: string };
+    expect(payload.minimumVersion).toBe("2607071200");
+
+    // Newer stored floor is preserved (native reports a blocked state).
+    payload = await (await updateManifestResponse(request(), withFloor("2608010000"))).json() as
+      { minimumVersion?: string };
+    expect(payload.minimumVersion).toBe("2608010000");
   });
 
   it("streams an R2 object when the signature is valid", async () => {

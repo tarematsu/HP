@@ -9,7 +9,8 @@ import type { Env } from "./sources";
 // Latest:  native-monitor/<deviceId>/latest.json
 // History: native-monitor/<deviceId>/history/<capturedAt>.json
 // Shots:   native-monitor/<deviceId>/screenshots/latest.jpg (+ <capturedAt>.jpg)
-// Forced-update floor: native-monitor/minimum-version.json
+// Optional forced-update floor override: native-monitor/minimum-version.json
+// (the effective floor is always at least the latest release; see update_proxy).
 
 const MAX_SCREENSHOT_BYTES = 1_500_000;
 const MAX_ERRORS = 20;

@@ -33,6 +33,15 @@ void Renderer::DrawAirSection(HDC dc, const RECT& card) {
       RECT valueRect{left, labelRect.bottom, left + cardWidth, body.top + statsHeight};
       SetTextColor(dc, colors[i]);
       SelectObject(dc, TierFont(FontTier::Medium));
+      // The CO2 panel now sits in the narrower bottom-right slot, where
+      // "2214 ppm" overflows its column at Medium and clips to "2214 pp".
+      // Drop to Small when the value does not fit its column.
+      SIZE valueSize{};
+      if (GetTextExtentPoint32W(dc, values[i].c_str(),
+                                static_cast<int>(values[i].size()), &valueSize) &&
+          valueSize.cx > cardWidth) {
+        SelectObject(dc, TierFont(FontTier::Small));
+      }
       DrawTextInRect(dc, values[i], valueRect, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     }
     SelectObject(dc, previousFont);

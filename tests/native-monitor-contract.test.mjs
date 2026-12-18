@@ -21,7 +21,11 @@ test('forced update floor with persisted loop prevention', () => {
   assert.match(update, /minimumVersion/);
   assert.match(update, /attempts >= 3/);
   assert.match(update, /forced-update-state\.txt/);
-  assert.match(read('hp/cloud/src/update_proxy.ts'), /manifest\.minimumVersion = minimumVersion/);
+  // Always-latest: the manifest release itself is the forced-update floor;
+  // a stored floor may only raise it, never pin below the latest release.
+  const proxy = read('hp/cloud/src/update_proxy.ts');
+  assert.match(proxy, /manifest\.minimumVersion = manifest\.version/);
+  assert.match(proxy, /minimumVersion > manifest\.minimumVersion/);
   // Rollback stays in the updater backup-restore path.
   assert.match(read('hp/native/src/updater_entry.cpp'), /RestoreBackupChecked/);
 });

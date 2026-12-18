@@ -206,7 +206,8 @@ void App::CheckForUpdateAsync(bool install, bool allowSameVersionRepair) {
           const bool replacementBuild =
               sameVersion && allowSameVersionRepair &&
               ManifestFilesDiffer(manifest, rootDir_);
-          // Forced update: cloud minimum-version floor. Below it, install
+          // Forced update: cloud minimum-version floor (always at least the
+          // latest release). Below it, install
           // the manifest release even on a silent check, with persisted
           // attempt limits so a failing release cannot loop forever.
           const bool belowMinimum = !manifest.minimumVersion.empty() &&

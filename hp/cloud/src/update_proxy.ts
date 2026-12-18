@@ -142,6 +142,13 @@ export async function updateManifestResponse(request: Request, env: Env): Promis
     if (!secret) throw new Error("signing unavailable");
     const manifest = parseManifest(await readObjectText(env, updateKey(env, "latest/update-manifest.json")));
 
+    // Always-latest forced update: the newest release is itself the floor,
+    // so any older install is forced onto it at its next hourly/startup
+    // check (native side caps attempts at 3 per 24h per target version and
+    // rolls back on install failure). An explicitly stored floor can only
+    // raise this further (e.g. to surface a blocked state); it can never
+    // pin installs below the latest release.
+    manifest.minimumVersion = manifest.version;
     try {
       const floor = env.DATA_BUCKET
         ? await env.DATA_BUCKET.get("native-monitor/minimum-version.json")
@@ -149,12 +156,14 @@ export async function updateManifestResponse(request: Request, env: Env): Promis
       if (floor) {
         const parsed = JSON.parse(await floor.text()) as { minimumVersion?: unknown };
         const minimumVersion = String(parsed.minimumVersion ?? "");
-        if (RELEASE_VERSION_PATTERN.test(minimumVersion)) {
+        // Fixed-width 10-digit versions compare correctly as strings.
+        if (RELEASE_VERSION_PATTERN.test(minimumVersion) &&
+            minimumVersion > manifest.minimumVersion) {
           manifest.minimumVersion = minimumVersion;
         }
       }
     } catch {
-      // Forced-update floor is best-effort; never block a normal update.
+      // Stored floor is best-effort; the latest-release floor above stands.
     }
     const origin = new URL(request.url).origin;
     const expires = Math.floor(Date.now() / 1000) + SIGNED_URL_LIFETIME_SECONDS;

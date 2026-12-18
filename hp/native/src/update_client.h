@@ -13,7 +13,7 @@ struct UpdateFileSpec {
 
 struct UpdateManifest {
   std::wstring version;
-  // Cloud forced-update floor; empty when unset.
+  // Cloud forced-update floor (at least the manifest version itself).
   std::wstring minimumVersion;
   bool signedBuild = false;
   std::vector<UpdateFileSpec> files;
