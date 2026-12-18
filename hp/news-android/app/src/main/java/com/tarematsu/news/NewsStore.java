@@ -64,7 +64,7 @@ final class NewsStore {
      */
     static final String[] EXTERNAL_SOURCES = {
         "はてブ", "note", "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
-        "株価", "資産",
+        "資産",
     };
 
     /**
@@ -98,9 +98,8 @@ final class NewsStore {
          {"ネタ", "ネタ"}},
         {{"人気＋注目", ""}, {"人気", "popularentriesblock"},
          {"注目", "hotentriesblock"}},
-        {{"フルタイム相場", ""}},
         {{"資産", ""}, {"使った額", "spent"},
-         {"支払い", "payments"}},
+         {"支払い", "payments"}, {"株価", "market"}},
     };
 
     /** Category labels for a bottom-tab source (Yahoo! excluded). */
@@ -1487,8 +1486,6 @@ final class NewsStore {
             items = parseNoteTrend(fetchText("trend".equals(param)
                     ? "https://note.com/trend"
                     : "https://note.com/topic/" + param));
-        } else if ("株価".equals(source)) {
-            items = fetchMarketItems();
         } else if ("資産".equals(source)) {
             items = fetchAssetItems(context,
                     param.isEmpty() ? "assets" : param);
@@ -1952,13 +1949,124 @@ final class NewsStore {
                 json = new String(readAll(in, 1024 * 1024),
                         StandardCharsets.UTF_8);
             }
-            return parseAssetSnapshot(new JSONObject(json),
+            JSONObject snapshot = new JSONObject(json);
+            if ("market".equals(view)) {
+                // 株価 category (moved from the bottom tab):
+                // futures/FX instruments plus the NAV of each
+                // 投資信託 currently held (from the MF snapshot,
+                // so fund kinds follow buys/sells automatically).
+                List<JSONObject> market = fetchMarketItems();
+                market.addAll(fetchFundNavItems(snapshot));
+                return market;
+            }
+            return parseAssetSnapshot(snapshot,
                     fetchCardUsage(token.trim()), view);
         } finally {
             conn.disconnect();
         }
     }
 
+
+
+    /** Fund name keyword -> Yahoo! Finance JP fund code. */
+    static final String[][] FUND_CODES = {
+        {"iFreeNEXT FANG+", "04311181"},
+        {"iFreeレバレッジ FANG+", "04314208"},
+        {"eMAXIS Slim 米国株式", "03311187"},
+        {"楽天日本株4.3倍ブル", "9I31115A"},
+    };
+
+    static String fundCodeForName(String name) {
+        if (name == null) return "";
+        for (String[] entry : FUND_CODES) {
+            if (name.contains(entry[0])) return entry[1];
+        }
+        return "";
+    }
+
+    /** {navYen, changeText, dateText} from a Yahoo JP fund page. */
+    static String[] parseFundNav(String html) {
+        if (html == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "CommonPriceBoard__price[^>]*>.*?"
+                        + "([0-9,]+)(?:<[^>]+>|\\s)*前日比"
+                        + "(?:<[^>]+>|\\s)*([+-]?[0-9,]+)"
+                        + "\\s*\\(\\s*([+-]?[0-9.]+)\\s*%\\s*\\)"
+                        + "\\s*([0-9]{1,2}/[0-9]{1,2})",
+                java.util.regex.Pattern.DOTALL).matcher(html);
+        if (!m.find()) return null;
+        return new String[] {m.group(1),
+                m.group(2) + " (" + m.group(3) + "%)", m.group(4)};
+    }
+
+    /**
+     * NAV rows for the 投資信託 in the current MF snapshot.
+     * Kinds follow holdings: a sold fund disappears, a newly
+     * bought one appears (NAV shown when its code is known;
+     * otherwise the holding value is shown instead).
+     */
+    private static List<JSONObject> fetchFundNavItems(
+            JSONObject snapshot) throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        JSONArray holdings = snapshot.optJSONArray("holdings");
+        if (holdings == null) return items;
+        int order = 50;
+        for (int i = 0; i < holdings.length(); i++) {
+            JSONObject holding = holdings.optJSONObject(i);
+            if (holding == null
+                    || !"投資信託".equals(
+                            holding.optString("category"))) {
+                continue;
+            }
+            String name = holding.optString("name");
+            long value = holding.optLong("valueYen", 0);
+            if (name.isEmpty() || value <= 0) continue;
+            String code = fundCodeForName(name);
+            String[] nav = null;
+            if (!code.isEmpty()) {
+                try {
+                    nav = parseFundNav(fetchText(
+                            "https://finance.yahoo.co.jp/quote/"
+                                    + code));
+                } catch (Exception ignored) {
+                }
+            }
+            String price = nav != null
+                    ? "¥" + nav[0] : formatYen(value);
+            String change = nav != null
+                    ? "基準価額 前日比 " + nav[1] + "（" + nav[2]
+                            + "）"
+                    : "保有評価額（基準価額未対応）";
+            JSONObject item = externalItem("資産",
+                    name + "　" + price,
+                    code.isEmpty()
+                            ? "https://moneyforward.com/#fund-"
+                                    + order
+                            : "https://finance.yahoo.co.jp/quote/"
+                                    + code,
+                    change, System.currentTimeMillis());
+            item.put("marketOrder", order++);
+            item.put("marketName", name);
+            item.put("marketPrice", price);
+            item.put("marketChange", change);
+            item.put("marketUp", nav == null
+                    || !nav[1].startsWith("-"));
+            item.put("marketDecimals", 0);
+            item.put("commentsDisabled", true);
+            item.put("commentsExhausted", true);
+            item.put("body", name + "\n\n"
+                    + (nav != null
+                            ? "基準価額　¥" + nav[0] + "（" + nav[2]
+                                    + "）\n前日比　" + nav[1]
+                                    + "\n"
+                            : "")
+                    + "保有評価額　" + formatYen(value)
+                    + "\n\n出典: Yahoo!ファイナンス／"
+                    + "マネーフォワード ME保有");
+            items.add(item);
+        }
+        return items;
+    }
 
     /**
      * Credit-card usage (same source as the native panel: SMBC/Olive
@@ -2699,6 +2807,34 @@ final class NewsStore {
                 totalItem.put("marketSeries", series);
                 totalItem.put("marketSeriesFrom", from);
                 totalItem.put("marketSeriesTo", to);
+                // Max / min / current with dates for the graph
+                // caption, plus a mid axis tick.
+                long maxV = Long.MIN_VALUE;
+                long minV = Long.MAX_VALUE;
+                String maxDate = "";
+                String minDate = "";
+                String midDate = "";
+                int pointIndex = 0;
+                for (int i = 0; i < history.length(); i++) {
+                    JSONObject point = history.optJSONObject(i);
+                    if (point == null) continue;
+                    long value = point.optLong("totalYen", 0);
+                    String date = point.optString("date");
+                    if (value > maxV) { maxV = value; maxDate = date; }
+                    if (value < minV) { minV = value; minDate = date; }
+                    if (pointIndex == series.length() / 2) {
+                        midDate = date;
+                    }
+                    pointIndex++;
+                }
+                totalItem.put("assetSeriesMax", maxV);
+                totalItem.put("assetSeriesMaxDate", maxDate);
+                totalItem.put("assetSeriesMin", minV);
+                totalItem.put("assetSeriesMinDate", minDate);
+                totalItem.put("assetSeriesMid", midDate);
+                totalItem.put("assetSeriesCurrent",
+                        series.optLong(series.length() - 1, 0));
+                totalItem.put("assetSeriesCurrentDate", to);
             }
         }
         totalItem.put("body", body.toString());

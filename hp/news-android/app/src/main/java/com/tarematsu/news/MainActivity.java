@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
         @Override public void run() {
             maybeAutoRefresh();
             autoHandler.postDelayed(this,
-                    "株価".equals(selectedSource)
+                    isStockCategory()
                             ? 5L * 60 * 1000 : AUTO_CHECK_INTERVAL_MS);
         }
     };
@@ -145,7 +145,7 @@ public class MainActivity extends Activity {
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String[] SOURCES = {
         "資産", YAHOO_SOURCE, "はてブ", "note", "5chまとめ", "Gigazine",
-        "Togetter", "匿名はてな", "株価",
+        "Togetter", "匿名はてな",
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
@@ -173,6 +173,12 @@ public class MainActivity extends Activity {
         String[] labels = currentLabels();
         String label = selectedSub.get(selectedSource);
         return label != null ? label : labels[0];
+    }
+
+    /** 資産 tab's 株価 category (moved from the bottom tab). */
+    private boolean isStockCategory() {
+        return "資産".equals(selectedSource)
+                && "株価".equals(currentLabel());
     }
 
     private String currentKey() {
@@ -334,7 +340,7 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         // 株価 moves fast: on Wi-Fi refresh it every ~5 min while
         // visible (still attempt-throttled, never excessive).
-        if ("株価".equals(selectedSource) && isUnmetered(this)
+        if (isStockCategory() && isUnmetered(this)
                 && !refreshing
                 && now - lastAutoRefreshAttemptAt >= 5L * 60 * 1000
                 && (lastFetchAt == 0
@@ -598,8 +604,6 @@ public class MainActivity extends Activity {
                                                 ? "Togetter"
                                         : "匿名はてな".equals(selectedSource)
                                                 ? "はてな匿名ダイアリー"
-                                        : "株価".equals(selectedSource)
-                                                ? "株価・先物"
                                         : "資産".equals(selectedSource)
                                                 ? "資産"
                                                 : "5chまとめ";
@@ -851,12 +855,13 @@ public class MainActivity extends Activity {
     }
 
     /** Bottom tabs: 資産 (far left) / Yahoo! / はてブ / note /
-     * 5chまとめ / Gigazine / Togetter / 匿名 / 株価. */
+     * 5chまとめ / Gigazine / Togetter / 匿名. 株価 lives inside
+     * the 資産 tab categories now. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "Y!", "B!", "n", "5ch", "G", "T", "匿", "¥"};
+        String[] icons = {"資", "Y!", "B!", "n", "5ch", "G", "T", "匿"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
@@ -980,8 +985,7 @@ public class MainActivity extends Activity {
                                 + (lastError.isEmpty()
                                         ? "" : "（" + lastError + "）")
                         : " ・ オフライン閲覧可";
-        if ("資産".equals(selectedSource)
-                || "株価".equals(selectedSource)) {
+        if ("資産".equals(selectedSource)) {
             // Dashboard/market tabs: counts and cache wording are
             // clutter; just freshness (and refresh state/error).
             statusView.setText("最終更新 " + when + tail);
@@ -1123,12 +1127,36 @@ public class MainActivity extends Activity {
             LinearLayout axis = row();
             TextView from = tv(article.optString("marketSeriesFrom"),
                     11, FAINT, false);
+            TextView mid = tv(article.optString("assetSeriesMid"),
+                    11, FAINT, false);
+            mid.setGravity(Gravity.CENTER);
             TextView to = tv(article.optString("marketSeriesTo"),
                     11, FAINT, false);
             to.setGravity(Gravity.END);
             axis.addView(from, weight(1f));
-            axis.addView(to, wrap());
+            axis.addView(mid, weight(1f));
+            axis.addView(to, weight(1f));
             root.addView(axis);
+            if (article.has("assetSeriesMax")) {
+                TextView stats = tv("現在 "
+                        + NewsStore.formatYen(article.optLong(
+                                "assetSeriesCurrent", 0))
+                        + "（" + article.optString(
+                                "assetSeriesCurrentDate") + "）"
+                        + "　最大 "
+                        + NewsStore.formatYen(article.optLong(
+                                "assetSeriesMax", 0))
+                        + "（" + article.optString(
+                                "assetSeriesMaxDate") + "）"
+                        + "　最小 "
+                        + NewsStore.formatYen(article.optLong(
+                                "assetSeriesMin", 0))
+                        + "（" + article.optString(
+                                "assetSeriesMinDate") + "）",
+                        12, GRAY, false);
+                stats.setPadding(0, dp(4), 0, 0);
+                root.addView(stats);
+            }
             String seriesNote = article.optString("assetSeriesNote");
             if (!seriesNote.isEmpty()) {
                 TextView note = tv(seriesNote, 11, FAINT, false);

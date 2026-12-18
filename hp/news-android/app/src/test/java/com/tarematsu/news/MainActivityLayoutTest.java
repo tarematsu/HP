@@ -753,7 +753,7 @@ public class MainActivityLayoutTest {
                         && NewsStore.isSupportedCategory("Gigazine")
                         && NewsStore.isSupportedCategory("Togetter")
                         && NewsStore.isSupportedCategory("匿名はてな")
-                        && NewsStore.isSupportedCategory("株価")
+                        && NewsStore.isSupportedCategory("資産:株価")
                         && NewsStore.isSupportedCategory("資産"));
         // GIGAZINE RSS 2.0: CDATA description, dc:date, no comments.
         String gigazine = "<rss version=\"2.0\"><channel>"
@@ -1448,7 +1448,7 @@ public class MainActivityLayoutTest {
         // Asset tab categories: 資産 / 使った額 / 支払い.
         org.json.JSONArray assetLabels = new org.json.JSONArray(
                 NewsStore.sourceCategoryLabels("資産"));
-        assertEquals("[\"資産\",\"使った額\",\"支払い\"]",
+        assertEquals("[\"資産\",\"使った額\",\"支払い\",\"株価\"]",
                 assetLabels.toString());
         assertEquals("資産",
                 NewsStore.sourceCategoryKey("資産", "資産"));
@@ -1456,6 +1456,23 @@ public class MainActivityLayoutTest {
                 NewsStore.sourceCategoryKey("資産", "使った額"));
         assertEquals("資産:支払い",
                 NewsStore.sourceCategoryKey("資産", "支払い"));
+        assertEquals("資産:株価",
+                NewsStore.sourceCategoryKey("資産", "株価"));
+        // 株価 is no longer a bottom tab.
+        assertFalse(java.util.Arrays.asList(MainActivity.SOURCES)
+                .contains("株価"));
+        // Fund NAV parsing + code mapping (kinds follow MF
+        // holdings; unknown funds fall back to holding value).
+        assertEquals("04311181", NewsStore.fundCodeForName(
+                "iFreeNEXT FANG+インデックス"));
+        assertEquals("", NewsStore.fundCodeForName("未知ファンド"));
+        String[] nav = NewsStore.parseFundNav(
+                "<div class=\"CommonPriceBoard__price_x\">"
+                + "<span>94,111</span> 前日比 +4,077 "
+                + "( +4.53 % ) 12/18</div>");
+        assertTrue(nav != null && "94,111".equals(nav[0])
+                && nav[1].contains("+4,077")
+                && "12/18".equals(nav[2]));
         // 使った額: card dashboard row only.
         java.util.List<org.json.JSONObject> spentRows =
                 NewsStore.parseAssetSnapshot(snapshot, card, "spent");
@@ -1626,6 +1643,15 @@ public class MainActivityLayoutTest {
                 .contains("段差"));
         assertTrue(negDash.optLong("assetGross") == 225862);
         assertTrue(negDash.optLong("assetDebt") == 1342674);
+        // Graph caption data: max/min/current with dates.
+        assertTrue(negDash.optLong("assetSeriesMax") == 116728);
+        assertEquals("2026-12-18",
+                negDash.optString("assetSeriesMaxDate"));
+        assertTrue(negDash.optLong("assetSeriesMin") == -1116812);
+        assertEquals("2026-12-19",
+                negDash.optString("assetSeriesMinDate"));
+        assertTrue(negDash.optLong("assetSeriesCurrent")
+                == -1116812);
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);
@@ -1638,7 +1664,7 @@ public class MainActivityLayoutTest {
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
         // Yahoo 7 + はてブ 9 + note 8 + 5ch 4 + Gigazine 5
-        // + Togetter 8 + 匿名 3 + 株価 1 + 資産 3, no duplicates, and
+        // + Togetter 8 + 匿名 3 + 資産 4 (株価含む), no duplicates, and
         // subcategories are included even if never opened.
         assertTrue("all keys covered: " + keys.size(),
                 keys.size() == 48);
@@ -1651,10 +1677,11 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("Gigazine:社会"));
         assertTrue(keys.contains("Togetter:ネタ"));
         assertTrue(keys.contains("匿名はてな:注目"));
-        assertTrue(keys.contains("株価"));
+        assertTrue(keys.contains("資産:株価"));
         assertTrue(keys.contains("資産"));
         assertTrue(keys.contains("資産:使った額"));
         assertTrue(keys.contains("資産:支払い"));
+        assertTrue(keys.contains("資産:株価"));
         // 30 min job x 12 runs per 6h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS
