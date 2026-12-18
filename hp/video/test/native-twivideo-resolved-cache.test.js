@@ -7,8 +7,8 @@ const collector = readFileSync(
   'utf8',
 );
 
-test('TwiVideo resolved URLs persist with a 7-day TTL across restarts', () => {
-  assert.match(collector, /kResolvedUrlCacheTtlMs = 7LL \* 24 \* 60 \* 60 \* 1000/);
+test('TwiVideo resolved URLs persist with a 30-day TTL across restarts', () => {
+  assert.match(collector, /kResolvedUrlCacheTtlMs = 30LL \* 24 \* 60 \* 60 \* 1000/);
   assert.match(collector, /twivideo-resolved-cache\.tsv/);
   assert.match(collector, /LoadResolvedUrlCache\(userDataFolder_, nowMs\)/);
   assert.match(collector, /SaveResolvedUrlCache\(userDataFolder_, resolvedUrlCache_, UnixMillis\(\)\)/);

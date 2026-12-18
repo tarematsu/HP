@@ -69,7 +69,7 @@ class TwivideoCollector {
   size_t pageIndex_ = 0;
   std::set<std::wstring> collectedUrls_;
   std::set<std::wstring> collectedApiUrls_;
-  // apiUrl -> final video URL, persisted across restarts (7-day TTL) so
+  // apiUrl -> final video URL, persisted across restarts (30-day TTL) so
   // known IDs skip the redirect GET; final URLs are still sent to cloud.
   std::map<std::wstring, std::wstring> resolvedUrlCache_;
   std::shared_ptr<TwivideoRedirectResolutionState> redirectResolution_;

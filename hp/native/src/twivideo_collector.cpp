@@ -155,7 +155,7 @@ HWND CreateCollectionHostWindow(HWND parent, const RECT& bounds) {
 }  // namespace
 
 
-constexpr int64_t kResolvedUrlCacheTtlMs = 7LL * 24 * 60 * 60 * 1000;
+constexpr int64_t kResolvedUrlCacheTtlMs = 30LL * 24 * 60 * 60 * 1000;
 constexpr size_t kResolvedUrlCacheMaxEntries = 1000;
 
 fs::path ResolvedUrlCachePath(const fs::path& folder) {
