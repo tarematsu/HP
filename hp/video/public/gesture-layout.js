@@ -143,12 +143,19 @@ export function seekGestureDeltaSeconds(
   return delta / span * Math.min(mediaDuration, MAX_FULL_SPAN_SEEK_SECONDS);
 }
 
-export function transitionTransform(landscape, direction, incoming) {
-  const axis = landscape ? 'X' : 'Y';
+export function transitionAxis(landscape, portraitFixedCoordinates = nativeUsesPortraitFixedTouchAxes()) {
+  // With portrait-fixed coordinates (native Android), CSS axes are rotated
+  // relative to the screen in landscape: translateY slides horizontally
+  // on screen, while translateX would slide vertically like portrait.
+  return landscape && !portraitFixedCoordinates ? 'X' : 'Y';
+}
+
+export function transitionTransform(landscape, direction, incoming, portraitFixedCoordinates) {
+  const axis = transitionAxis(landscape, portraitFixedCoordinates);
   const positive = Number(direction) < 0 ? incoming : !incoming;
   return `translate${axis}(${positive ? '110%' : '-110%'})`;
 }
 
-export function hiddenTransform(landscape) {
-  return `translate${landscape ? 'X' : 'Y'}(110%)`;
+export function hiddenTransform(landscape, portraitFixedCoordinates) {
+  return `translate${transitionAxis(landscape, portraitFixedCoordinates)}(110%)`;
 }

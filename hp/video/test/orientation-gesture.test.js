@@ -87,11 +87,17 @@ test('browser seek distance uses the axis perpendicular to video navigation', ()
 });
 
 test('transition direction changes with the display orientation', () => {
-  assert.equal(transitionTransform(false, -1, true), 'translateY(110%)');
-  assert.equal(transitionTransform(true, -1, true), 'translateX(110%)');
-  assert.equal(transitionTransform(true, -1, false), 'translateX(-110%)');
-  assert.equal(hiddenTransform(false), 'translateY(110%)');
-  assert.equal(hiddenTransform(true), 'translateX(110%)');
+  assert.equal(transitionTransform(false, -1, true, false), 'translateY(110%)');
+  assert.equal(transitionTransform(true, -1, true, false), 'translateX(110%)');
+  assert.equal(transitionTransform(true, -1, false, false), 'translateX(-110%)');
+  assert.equal(hiddenTransform(false, false), 'translateY(110%)');
+  assert.equal(hiddenTransform(true, false), 'translateX(110%)');
+  // Native portrait-fixed coordinates rotate CSS axes on screen in
+  // landscape, so translateY is the on-screen horizontal slide.
+  assert.equal(transitionTransform(true, -1, true, true), 'translateY(110%)');
+  assert.equal(transitionTransform(true, -1, false, true), 'translateY(-110%)');
+  assert.equal(hiddenTransform(true, true), 'translateY(110%)');
+  assert.equal(transitionTransform(false, -1, true, true), 'translateY(110%)');
 });
 
 test('player videos no longer loop so ended can advance playback', async () => {
