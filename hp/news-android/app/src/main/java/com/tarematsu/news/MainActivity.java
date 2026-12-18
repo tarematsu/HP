@@ -1327,12 +1327,17 @@ public class MainActivity extends Activity {
     /** Group of a payment row; rows cached by older versions
      *  have no group field, so derive it from the date. */
     private String paymentGroupOf(JSONObject payment) {
-        String group = payment.optString("group");
-        return group.isEmpty()
-                ? NewsStore.paymentGroup(
-                        payment.optString("date"),
-                        System.currentTimeMillis())
-                : group;
+        // Derive from the date so cached rows from older
+        // versions (plain 今月支払い/来月支払い, or a previous
+        // month's label) land in the current labeled groups.
+        String group = NewsStore.paymentGroup(
+                payment.optString("date"),
+                System.currentTimeMillis());
+        if (!group.isEmpty()) return group;
+        String stored = payment.optString("group");
+        String[] labels = NewsStore.paymentGroupLabels(
+                System.currentTimeMillis());
+        return stored.startsWith("来月") ? labels[1] : labels[0];
     }
 
     private View paymentListRow(JSONObject article) {
@@ -1342,8 +1347,8 @@ public class MainActivity extends Activity {
         root.addView(assetSectionTitle("支払いリスト"));
         JSONArray payments = article.optJSONArray("assetPayments");
         if (payments == null) payments = new JSONArray();
-        for (String group : new String[] {
-                "今月支払い", "来月支払い"}) {
+        for (String group : NewsStore.paymentGroupLabels(
+                System.currentTimeMillis())) {
             long groupTotal = 0;
             int groupCount = 0;
             for (int i = 0; i < payments.length(); i++) {

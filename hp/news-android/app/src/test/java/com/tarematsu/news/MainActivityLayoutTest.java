@@ -1274,10 +1274,10 @@ public class MainActivityLayoutTest {
         // 支払いリスト is exactly 今月支払い / 来月支払い groups
         // (snapshot month = 2026-12 JST): Dec 28 payments are
         // 今月, January ones 来月, February+ excluded for now.
-        assertEquals("今月支払い", rentPay.optString("group"));
-        assertEquals("今月支払い", rakutenPay.optString("group"));
+        assertEquals("今月支払い (12月)", rentPay.optString("group"));
+        assertEquals("今月支払い (12月)", rakutenPay.optString("group"));
         long dec19 = 1797634800000L; // 2026-12-19 08:00 JST
-        assertEquals("来月支払い",
+        assertEquals("来月支払い (1月)",
                 NewsStore.paymentGroup("2027-01-31", dec19));
         assertEquals("",
                 NewsStore.paymentGroup("2027-02-15", dec19));
@@ -1417,8 +1417,10 @@ public class MainActivityLayoutTest {
         }
         assertTrue("olive payment: " + cardPayments,
                 olivePay != null);
-        assertEquals("来月支払い", olivePay.optString("group"));
+        assertEquals("来月支払い (1月)", olivePay.optString("group"));
         assertEquals("三井住友銀行", olivePay.optString("bank"));
+        // Olive: 月末締め・翌月26日払い (Dec usage -> Jan 26).
+        assertEquals("2027-01-26", olivePay.optString("date"));
         assertTrue(olivePay.optLong("amount") == 21671);
         assertFalse(olivePay.optBoolean("hasBalance"));
         assertEquals("残高不明", olivePay.optString("statusText"));
@@ -1441,22 +1443,22 @@ public class MainActivityLayoutTest {
                 .contains("今月のクレカ利用額　¥21,671"));
         assertTrue(dash.optString("body")
                 .contains("あと使える額　¥8,329"));
-        // SMBC revolving (標準コース) + normal unpaid debts.
-        assertTrue(NewsStore.smbcRevolvingPayment(782000) == 80000);
-        assertTrue(NewsStore.smbcRevolvingPayment(100000) == 10000);
-        assertTrue(NewsStore.smbcRevolvingPayment(100001) == 20000);
+        // SMBC revolving (minimum / 長期コース) + normal unpaid debts.
+        assertTrue(NewsStore.smbcRevolvingPayment(782000) == 40000);
+        assertTrue(NewsStore.smbcRevolvingPayment(100000) == 5000);
+        assertTrue(NewsStore.smbcRevolvingPayment(100001) == 10000);
         long[] smbcSim =
                 NewsStore.simulateSmbcRevolving(782000, 1500);
-        assertTrue("smbc months: " + smbcSim[0], smbcSim[0] == 29);
-        assertTrue("smbc fee: " + smbcSim[1], smbcSim[1] == 91314);
+        assertTrue("smbc months: " + smbcSim[0], smbcSim[0] == 66);
+        assertTrue("smbc fee: " + smbcSim[1], smbcSim[1] == 208452);
         org.json.JSONObject snapshot2 = new org.json.JSONObject(
                 snapshot.toString());
         snapshot2.put("debts", new org.json.JSONArray(
                 "[{\"name\":\"三井住友カード リボ\","
                 + "\"kind\":\"smbc-revolving\","
                 + "\"balanceYen\":782000,"
-                + "\"monthlyPaymentYen\":80000,"
-                + "\"principalYen\":70225,\"feeYen\":9775,"
+                + "\"monthlyPaymentYen\":40000,"
+                + "\"principalYen\":30225,\"feeYen\":9775,"
                 + "\"rateBps\":1500,"
                 + "\"nextPaymentDate\":\"2027-01-10\"},"
                 + "{\"name\":\"三井住友カード 通常未払\","
@@ -1481,9 +1483,9 @@ public class MainActivityLayoutTest {
         assertEquals("ゆうちょ銀行",
                 smbcPayments.optJSONObject(0).optString("bank"));
         assertTrue(smbcPayments.optJSONObject(1)
-                .optLong("cumulativeYen") == 115330);
+                .optLong("cumulativeYen") == 114330);
         assertTrue(smbcPayments.optJSONObject(2)
-                .optLong("cumulativeYen") == 194330);
+                .optLong("cumulativeYen") == 154330);
         org.json.JSONArray smbcDetails = debtRows.get(0)
                 .optJSONArray("assetDebtDetails");
         assertTrue(smbcDetails != null
@@ -1492,10 +1494,10 @@ public class MainActivityLayoutTest {
                 smbcDetails.optJSONObject(0);
         assertEquals("-¥782,000", smbcRow.optString("marketPrice"));
         assertTrue(smbcRow.optString("marketChange")
-                .contains("今月支払 ¥80,000（元金¥70,225＋手数料¥9,775）"));
-        assertTrue(smbcRow.optString("body").contains("29回"));
+                .contains("今月支払 ¥40,000（元金¥30,225＋手数料¥9,775）"));
+        assertTrue(smbcRow.optString("body").contains("66回"));
         assertTrue(smbcRow.optString("body")
-                .contains("手数料総額　¥91,314"));
+                .contains("手数料総額　¥208,452"));
         org.json.JSONObject normalRow =
                 smbcDetails.optJSONObject(1);
         assertEquals("-¥79,000", normalRow.optString("marketPrice"));

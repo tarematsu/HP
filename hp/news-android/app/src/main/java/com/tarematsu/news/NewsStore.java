@@ -2114,16 +2114,18 @@ final class NewsStore {
     }
 
     /**
-     * SMBC revolving 標準コース monthly payment (元利定額): ¥10,000
-     * per ¥100,000 of closing balance, interest included, so the
-     * principal portion is payment minus balance x rate / 12.
+     * SMBC revolving minimum monthly payment (長期コース,
+     * 元利定額): ¥5,000 per ¥100,000 of closing balance
+     * (¥5,000 up to ¥100,000, ¥10,000 up to ¥200,000, then
+     * +¥5,000 per additional ¥100,000), interest included, so
+     * the principal portion is payment minus balance x rate / 12.
      */
     static long smbcRevolvingPayment(long balanceYen) {
         if (balanceYen <= 0) return 0;
-        return ((balanceYen + 99_999) / 100_000) * 10_000;
+        return ((balanceYen + 99_999) / 100_000) * 5_000;
     }
 
-    /** {months, totalFeeYen} on the SMBC 標準コース, no new use. */
+    /** {months, totalFeeYen} paying only the SMBC minimum, no new use. */
     static long[] simulateSmbcRevolving(long balanceYen,
             long rateBps) {
         long balance = balanceYen;
@@ -2236,6 +2238,20 @@ final class NewsStore {
         return null;
     }
 
+    /** Payment day in the month after fromMs (yyyy-MM-dd). */
+    static String nextMonthPaymentDate(long fromMs, int day) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(fromMs);
+        cal.add(java.util.Calendar.MONTH, 1);
+        cal.set(java.util.Calendar.DAY_OF_MONTH, day);
+        SimpleDateFormat format = new SimpleDateFormat(
+                "yyyy-MM-dd", Locale.JAPAN);
+        format.setTimeZone(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        return format.format(cal.getTime());
+    }
+
     /** Next occurrence of a monthly payment day (yyyy-MM-dd). */
     static String nextMonthlyPaymentDate(long fromMs, int day) {
         java.util.Calendar cal = java.util.Calendar.getInstance(
@@ -2249,15 +2265,29 @@ final class NewsStore {
                 .format(cal.getTime());
     }
 
+    /** Group headings with the actual month, e.g.
+     *  "今月支払い (12月)" / "来月支払い (1月)" (JST). */
+    static String[] paymentGroupLabels(long updatedAt) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(updatedAt);
+        int month = cal.get(java.util.Calendar.MONTH) + 1;
+        return new String[] {
+                "今月支払い (" + month + "月)",
+                "来月支払い (" + (month % 12 + 1) + "月)"};
+    }
+
     /**
      * Payment group relative to the snapshot month (JST):
-     * 今月支払い for this month (or an undated/past-due entry),
-     * 来月支払い for next month, "" beyond that (the list is
-     * exactly these two groups; e.g. a 2か月ごとの水道代 due
-     * in February enters 来月支払い once January arrives).
+     * 今月支払い (M月) for this month (or an undated/past-due
+     * entry), 来月支払い (M月) for next month, "" beyond that
+     * (the list is exactly these two groups; e.g. a 2か月ごと
+     * の水道代 due in February enters 来月支払い once January
+     * arrives).
      */
     static String paymentGroup(String date, long updatedAt) {
-        if (date == null || date.length() < 7) return "今月支払い";
+        String[] labels = paymentGroupLabels(updatedAt);
+        if (date == null || date.length() < 7) return labels[0];
         java.util.Calendar cal = java.util.Calendar.getInstance(
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));
         cal.setTimeInMillis(updatedAt);
@@ -2268,10 +2298,10 @@ final class NewsStore {
             due = Integer.parseInt(date.substring(0, 4)) * 12
                     + Integer.parseInt(date.substring(5, 7)) - 1;
         } catch (NumberFormatException e) {
-            return "今月支払い";
+            return labels[0];
         }
-        if (due <= now) return "今月支払い";
-        if (due == now + 1) return "来月支払い";
+        if (due <= now) return labels[0];
+        if (due == now + 1) return labels[1];
         return "";
     }
 
@@ -2344,12 +2374,13 @@ final class NewsStore {
                 JSONObject payment = new JSONObject();
                 payment.put("name", "Oliveカード");
                 payment.put("amount", oliveAmount);
-                // Olive: 15日締め・翌月10日支払い; the
-                // month-to-date total is drawn on the next 10th
-                // (estimation error accepted, refreshed twice
-                // daily by the aggregation jobs).
+                // Olive credit mode is fixed 月末締め・翌月26日
+                // 支払い (official; no 10日 option), so this
+                // month's usage total is drawn on the 26th of
+                // next month (estimation error accepted,
+                // refreshed twice daily by the aggregation jobs).
                 payment.put("date",
-                        nextMonthlyPaymentDate(updatedAt, 10));
+                        nextMonthPaymentDate(updatedAt, 26));
                 payment.put("bank", "三井住友銀行");
                 payments.add(payment);
             }
@@ -2825,8 +2856,8 @@ final class NewsStore {
                             .append(String.format(Locale.JAPAN,
                                     "%.2f%%", rateBps / 100.0))
                             .append(smbcRevolving
-                                    ? "（標準コース推定：毎月支払額は"
-                                            + "残高10万円ごとに1万円、"
+                                    ? "（最低返済額推定：毎月支払額は"
+                                            + "残高10万円ごとに5千円、"
                                             + "利息込み）\n"
                                     : "（残高スライド定額With-out）\n");
                 }
@@ -2834,7 +2865,7 @@ final class NewsStore {
                 debtBody.append(smbcNormal
                         ? "次回支払いで精算される分："
                         : smbcRevolving
-                                ? "新規利用なし・標準コースの場合："
+                                ? "新規利用なし・最低返済のみの場合："
                                 : "最低返済のみの場合：")
                         .append(months).append("回（")
                         .append(months / 12).append("年")
@@ -2852,7 +2883,7 @@ final class NewsStore {
                 if (smbcRevolving) {
                     debtBody.append("\n※残高は2026-12-18時点の"
                             + "申告値（総利用残高86.1万円・リボ"
-                            + "78.2万円）を基準に、毎月末の支払いで"
+                            + "78.2万円）を基準に、月末締め・翌月26日の支払いで"
                             + "元金分（支払額−利息）を引いて推定"
                             + "しています。");
                 }
