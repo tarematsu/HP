@@ -2414,6 +2414,23 @@ public class MainActivityLayoutTest {
         assertEquals(1, MainActivity.filterMail(all, "請求").length());
         assertEquals(1, MainActivity.filterMail(
                 all, "A@EXAMPLE").length());
+        // Gmail-style rows: sender name/address split, relative
+        // time, and label chips for recognizable mail.
+        assertEquals("三井住友カード", MainActivity.mailSenderName(
+                "三井住友カード <statement@vpass.ne.jp>"));
+        assertEquals("statement@vpass.ne.jp",
+                MainActivity.mailSenderEmail(
+                        "三井住友カード <statement@vpass.ne.jp>"));
+        assertEquals("a", MainActivity.mailSenderName("a@example.com"));
+        long noon = java.util.Calendar.getInstance()
+                .getTimeInMillis();
+        assertTrue("today shows H:mm",
+                MainActivity.mailTimeText(noon, noon)
+                        .matches("\\d{1,2}:\\d{2}"));
+        assertEquals("昨日", MainActivity.mailTimeText(
+                noon - 24L * 3600 * 1000, noon));
+        assertEquals("認証", MainActivity.mailLabel(inbox.get(0)));
+        assertEquals("支払い", MainActivity.mailLabel(inbox.get(1)));
         assertEquals("123456", MailNotifier.extractCode(
                 "認証コードのお知らせ", "認証番号は 123456 です"));
         assertEquals("9876", MailNotifier.extractCode(

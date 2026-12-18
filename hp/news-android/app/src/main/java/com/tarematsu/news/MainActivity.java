@@ -539,13 +539,18 @@ public class MainActivity extends Activity {
         // off-screen; do not reintroduce either.
         LinearLayout root = col();
         root.setBackgroundColor(BG);
-        root.addView(topBar(), fixedRow(56));
-        root.addView(categoryTabs(), fixedRow(54));
-        if ("メール".equals(selectedSource)) {
+        boolean mailSource = "メール".equals(selectedSource);
+        if (mailSource) {
+            // Gmail-style chrome: hamburger + pill search bar +
+            // account avatar, then inbox/unread filter chips.
+            root.addView(mailTopBar(), fixedRow(64));
+            root.addView(mailFilterRow(), fixedRow(48));
             if (!GmailImap.isConfigured(this)) {
                 root.addView(mailSetupPanel());
             }
-            root.addView(mailSearchRow(), fixedRow(48));
+        } else {
+            root.addView(topBar(), fixedRow(56));
+            root.addView(categoryTabs(), fixedRow(54));
         }
 
         statusView = tv(currentKey() + " 読み込み中…", 11, FAINT, false);
@@ -561,8 +566,12 @@ public class MainActivity extends Activity {
 
         listView = new ListView(this);
         listView.setBackgroundColor(BG);
-        listView.setDivider(new android.graphics.drawable.ColorDrawable(BORDER));
-        listView.setDividerHeight(1);
+        // Mail rows are separated cards (Gmail-style), so no
+        // hairline divider between them.
+        listView.setDivider(new android.graphics.drawable
+                .ColorDrawable(mailSource
+                        ? Color.TRANSPARENT : BORDER));
+        listView.setDividerHeight(mailSource ? dp(2) : 1);
         listView.setSelector(android.R.color.transparent);
         listView.setOnItemClickListener((parent, view, position, id) -> {
             listPosition = position;
@@ -593,7 +602,10 @@ public class MainActivity extends Activity {
         listArea.addView(listView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        emptyView = tv("記事がありません。下に引っ張って取得してください。",
+        emptyView = tv(mailSource
+                        ? "メールがありません。\n"
+                                + "下に引っ張って取得してください。"
+                        : "記事がありません。下に引っ張って取得してください。",
                 14, GRAY, false);
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
@@ -629,6 +641,25 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         pullParams.gravity = Gravity.TOP;
         listArea.addView(pullIndicator, pullParams);
+        if (mailSource) {
+            // Gmail-style compose FAB (opens the device mail app;
+            // receiving itself stays standalone IMAP read-only).
+            TextView compose = tv("✎  作成", 15, Color.WHITE, true);
+            compose.setGravity(Gravity.CENTER);
+            compose.setPadding(dp(20), dp(14), dp(20), dp(14));
+            compose.setBackground(rounded(
+                    Color.rgb(37, 84, 160), 28));
+            compose.setContentDescription("メールを作成");
+            compose.setOnClickListener(v -> composeMail("", "", ""));
+            FrameLayout.LayoutParams composeParams =
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            composeParams.gravity = Gravity.BOTTOM | Gravity.END;
+            composeParams.rightMargin = dp(16);
+            composeParams.bottomMargin = dp(16);
+            listArea.addView(compose, composeParams);
+        }
         pulling = false;
         pullOffset = 0;
         root.addView(listArea, new LinearLayout.LayoutParams(
@@ -1146,9 +1177,8 @@ public class MainActivity extends Activity {
                     unread++;
                 }
             }
-            statusView.setText(currentLabel() + " "
-                    + articles.length() + "件・未読" + unread
-                    + "件 ・ 最終同期 " + when + tail);
+            statusView.setText(articles.length() + "件・未読"
+                    + unread + "件 ・ 最終同期 " + when + tail);
             return;
         }
         if ("資産".equals(selectedSource)) {
@@ -1247,19 +1277,42 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private LinearLayout mailSearchRow() {
+
+    /**
+     * Gmail-style mail header: hamburger (settings), pill search
+     * bar with a clear button, and the account avatar.
+     */
+    private LinearLayout mailTopBar() {
         LinearLayout bar = row();
-        bar.setPadding(dp(12), dp(4), dp(12), dp(4));
+        bar.setPadding(dp(8), dp(8), dp(12), dp(8));
+        TextView menu = tv("☰", 22, INK, false);
+        menu.setGravity(Gravity.CENTER);
+        menu.setContentDescription("設定");
+        menu.setOnClickListener(v -> showSettings());
+        bar.addView(menu, new LinearLayout.LayoutParams(
+                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout pill = row();
+        pill.setBackground(rounded(BG2, 28));
+        pill.setPadding(dp(18), 0, dp(6), 0);
         EditText input = new EditText(this);
-        input.setHint("メールを検索（件名・差出人・本文）");
+        input.setHint("メールを検索");
         input.setTextColor(INK);
-        input.setHintTextColor(FAINT);
-        input.setTextSize(14);
+        input.setHintTextColor(GRAY);
+        input.setTextSize(16);
         input.setSingleLine(true);
-        input.setBackground(rounded(BG2, 8));
-        input.setPadding(dp(12), dp(6), dp(12), dp(6));
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setPadding(0, dp(10), 0, dp(10));
+        input.setImeOptions(android.view.inputmethod.EditorInfo
+                .IME_ACTION_SEARCH);
         input.setText(mailQuery);
         input.setSelection(mailQuery.length());
+        TextView clear = tv("✕", 16, GRAY, false);
+        clear.setGravity(Gravity.CENTER);
+        clear.setContentDescription("検索をクリア");
+        clear.setVisibility(mailQuery.isEmpty()
+                ? View.INVISIBLE : View.VISIBLE);
+        clear.setOnClickListener(v -> input.setText(""));
         input.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(
                     CharSequence s, int a, int b, int c) {}
@@ -1268,14 +1321,61 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(
                     android.text.Editable s) {
                 mailQuery = s.toString();
+                clear.setVisibility(mailQuery.isEmpty()
+                        ? View.INVISIBLE : View.VISIBLE);
                 articles = filterMail(mailAll, mailQuery);
                 visibleCount = CHUNK;
                 refreshList();
             }
         });
-        bar.addView(input, weight(1f));
+        pill.addView(input, weight(1f));
+        pill.addView(clear, new LinearLayout.LayoutParams(
+                dp(36), ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams pillParams = weight(1f);
+        pillParams.leftMargin = dp(4);
+        pillParams.rightMargin = dp(10);
+        bar.addView(pill, pillParams);
+
+        String account = GmailImap.email(this);
+        TextView avatar = tv(account.isEmpty() ? "✉"
+                        : account.substring(0, 1)
+                                .toUpperCase(Locale.ROOT),
+                16, Color.WHITE, true);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(rounded(BLUE, 20));
+        avatar.setContentDescription("アカウントと設定");
+        avatar.setOnClickListener(v -> showSettings());
+        bar.addView(avatar, new LinearLayout.LayoutParams(
+                dp(40), dp(40)));
         return bar;
     }
+
+    /** Inbox heading + 受信トレイ/未読 filter chips. */
+    private LinearLayout mailFilterRow() {
+        LinearLayout bar = row();
+        bar.setPadding(dp(16), dp(4), dp(12), dp(4));
+        TextView heading = tv(currentLabel(), 16, INK, false);
+        bar.addView(heading, weight(1f));
+        for (String label : currentLabels()) {
+            boolean selected = label.equals(currentLabel());
+            TextView chip = tv(label, 13,
+                    selected ? Color.WHITE : GRAY, selected);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(14), dp(7), dp(14), dp(7));
+            chip.setBackground(selected
+                    ? rounded(Color.rgb(37, 84, 160), 18)
+                    : outline(BORDER, 18));
+            LinearLayout.LayoutParams params = wrap();
+            params.leftMargin = dp(8);
+            if (!selected) {
+                chip.setOnClickListener(v -> selectCategory(label));
+            }
+            bar.addView(chip, params);
+        }
+        return bar;
+    }
+
 
 
     /**
@@ -1468,42 +1568,265 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Mail list row: sender / subject / snippet, unread bold+dot. */
-    private View mailRow(JSONObject mail) {
-        LinearLayout row = col();
-        row.setPadding(dp(14), dp(10), dp(14), dp(10));
-        row.setBackgroundColor(BG);
-        boolean unread = mail.optBoolean("unread", false);
-        LinearLayout head = row();
-        if (unread) {
-            TextView dot = tv("● ", 11, BLUE, true);
-            head.addView(dot);
+
+    /** Display name from a From header ("名前 <a@b>" -> 名前). */
+    static String mailSenderName(String from) {
+        if (from == null) return "";
+        String value = from.trim();
+        int angle = value.indexOf('<');
+        String name = angle >= 0
+                ? value.substring(0, angle).trim() : value;
+        name = name.replaceAll("^\"|\"$", "").trim();
+        if (!name.isEmpty() && !name.contains("@")) return name;
+        String email = mailSenderEmail(from);
+        int at = email.indexOf('@');
+        return at > 0 ? email.substring(0, at) : email;
+    }
+
+    /** Address from a From header ("名前 <a@b>" -> a@b). */
+    static String mailSenderEmail(String from) {
+        if (from == null) return "";
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+")
+                .matcher(from);
+        return matcher.find() ? matcher.group() : "";
+    }
+
+    /** Gmail-style relative date: today H:mm, 昨日, M/d, yyyy/M/d. */
+    static String mailTimeText(long epochMs, long nowMs) {
+        if (epochMs <= 0) return "";
+        java.util.Calendar date = java.util.Calendar.getInstance();
+        date.setTimeInMillis(epochMs);
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        now.setTimeInMillis(nowMs);
+        boolean sameDay = date.get(java.util.Calendar.YEAR)
+                        == now.get(java.util.Calendar.YEAR)
+                && date.get(java.util.Calendar.DAY_OF_YEAR)
+                        == now.get(java.util.Calendar.DAY_OF_YEAR);
+        if (sameDay) {
+            return new SimpleDateFormat("H:mm", Locale.JAPAN)
+                    .format(new Date(epochMs));
         }
-        TextView from = tv(mail.optString("source"), 14,
-                unread ? INK : GRAY, unread);
+        now.add(java.util.Calendar.DAY_OF_YEAR, -1);
+        boolean yesterday = date.get(java.util.Calendar.YEAR)
+                        == now.get(java.util.Calendar.YEAR)
+                && date.get(java.util.Calendar.DAY_OF_YEAR)
+                        == now.get(java.util.Calendar.DAY_OF_YEAR);
+        if (yesterday) return "昨日";
+        java.util.Calendar current = java.util.Calendar.getInstance();
+        current.setTimeInMillis(nowMs);
+        String pattern = date.get(java.util.Calendar.YEAR)
+                        == current.get(java.util.Calendar.YEAR)
+                ? "M/d" : "yyyy/M/d";
+        return new SimpleDateFormat(pattern, Locale.JAPAN)
+                .format(new Date(epochMs));
+    }
+
+    /** Short label chip for recognizable mail, Gmail-label style. */
+    static String mailLabel(JSONObject mail) {
+        String subject = mail.optString("title");
+        String from = mail.optString("source").toLowerCase(Locale.ROOT);
+        if (subject.contains("認証")) return "認証";
+        if (from.contains("vpass") || subject.contains("ご利用のお知らせ")) {
+            return "利用通知";
+        }
+        if (subject.contains("電気料金")) return "電気料金";
+        if (subject.contains("注文")) return "注文";
+        if (subject.contains("請求") || subject.contains("支払")) {
+            return "支払い";
+        }
+        return "";
+    }
+
+    /**
+     * Sender avatar disc: brand-ish short label for known
+     * senders (Vpass / SBI / Cloudflare / Money Forward),
+     * otherwise the first letter on a deterministic color.
+     */
+    private TextView mailAvatar(String from, int sizeDp) {
+        String name = mailSenderName(from);
+        String lower = (name + " " + mailSenderEmail(from))
+                .toLowerCase(Locale.ROOT);
+        String label;
+        int bg;
+        int fg = Color.WHITE;
+        if (lower.contains("vpass") || lower.contains("三井住友")) {
+            label = "Vpass"; bg = Color.WHITE; fg = Color.rgb(20, 30, 60);
+        } else if (lower.contains("sbi")) {
+            label = "SBI"; bg = Color.WHITE; fg = Color.rgb(0, 70, 160);
+        } else if (lower.contains("cloudflare")) {
+            label = "☁"; bg = Color.WHITE; fg = Color.rgb(245, 130, 32);
+        } else if (lower.contains("money forward")
+                || lower.contains("moneyforward")) {
+            label = "M"; bg = Color.rgb(245, 146, 0);
+        } else if (lower.contains("amazon")) {
+            label = "a"; bg = Color.rgb(35, 47, 62);
+        } else if (lower.contains("google") || lower.contains("gmail")) {
+            label = "G"; bg = Color.rgb(66, 133, 244);
+        } else {
+            label = name.isEmpty() ? "✉"
+                    : name.substring(0, 1).toUpperCase(Locale.ROOT);
+            int[] palette = {
+                Color.rgb(84, 150, 235), Color.rgb(0, 184, 169),
+                Color.rgb(245, 146, 0), Color.rgb(235, 90, 90),
+                Color.rgb(155, 109, 235), Color.rgb(90, 200, 120),
+            };
+            bg = palette[Math.abs(lower.hashCode()) % palette.length];
+        }
+        TextView avatar = tv(label, label.length() > 2 ? 11 : 17,
+                fg, true);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setSingleLine(true);
+        avatar.setBackground(rounded(bg, sizeDp / 2));
+        avatar.setContentDescription("差出人アイコン " + name);
+        return avatar;
+    }
+
+    private boolean isMailStarred(JSONObject mail) {
+        return prefs().getStringSet("mailStarred",
+                java.util.Collections.emptySet())
+                .contains(mail.optString("mailId"));
+    }
+
+    private void toggleMailStar(JSONObject mail) {
+        java.util.Set<String> starred = new java.util.HashSet<>(
+                prefs().getStringSet("mailStarred",
+                        java.util.Collections.emptySet()));
+        String id = mail.optString("mailId");
+        if (!starred.remove(id)) starred.add(id);
+        prefs().edit().putStringSet("mailStarred", starred).apply();
+    }
+
+    /** Compose / reply / forward via the device mail app. */
+    private void composeMail(String to, String subject, String body) {
+        Intent intent = new Intent(Intent.ACTION_SENDTO,
+                Uri.parse("mailto:" + Uri.encode(to)));
+        if (!subject.isEmpty()) {
+            intent.putExtra(Intent.EXTRA_SUBJECT, subject);
+        }
+        if (!body.isEmpty()) {
+            intent.putExtra(Intent.EXTRA_TEXT, body);
+        }
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "メールアプリを開けませんでした",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void replyMail(JSONObject mail) {
+        String to = mailSenderEmail(mail.optString("source"));
+        if (to.isEmpty()) {
+            Toast.makeText(this, "差出人アドレスが分かりません",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String subject = mail.optString("title");
+        if (!subject.toLowerCase(Locale.ROOT).startsWith("re:")) {
+            subject = "Re: " + subject;
+        }
+        String body = mail.optString("body");
+        if (body.length() > 2000) body = body.substring(0, 2000);
+        composeMail(to, subject, "\n\n---\n" + body);
+    }
+
+    private void forwardMail(JSONObject mail) {
+        String subject = mail.optString("title");
+        if (!subject.toLowerCase(Locale.ROOT).startsWith("fwd:")) {
+            subject = "Fwd: " + subject;
+        }
+        String body = mail.optString("body");
+        if (body.length() > 4000) body = body.substring(0, 4000);
+        composeMail("", subject,
+                "---------- 転送メール ----------\n差出人: "
+                        + mail.optString("source") + "\n件名: "
+                        + mail.optString("title") + "\n\n" + body);
+    }
+
+    /**
+     * Gmail-style mail card row: sender avatar, name + time +
+     * unread dot, subject, snippet + label chip, star.
+     */
+    private View mailRow(JSONObject mail) {
+        boolean unread = mail.optBoolean("unread", false);
+        LinearLayout outer = col();
+        outer.setPadding(dp(10), dp(4), dp(10), dp(4));
+        outer.setBackgroundColor(BG);
+        LinearLayout card = row();
+        card.setGravity(Gravity.TOP);
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setBackground(rounded(
+                unread ? Color.rgb(32, 38, 48) : BG2, 18));
+        card.addView(mailAvatar(mail.optString("source"), 44),
+                new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout middle = col();
+        LinearLayout.LayoutParams middleParams = weight(1f);
+        middleParams.leftMargin = dp(12);
+        LinearLayout head = row();
+        TextView from = tv(mailSenderName(mail.optString("source")),
+                16, unread ? INK : GRAY, unread);
         from.setSingleLine(true);
         from.setEllipsize(android.text.TextUtils.TruncateAt.END);
         head.addView(from, weight(1f));
-        TextView date = tv(dateText(mail), 12, GRAY, false);
+        TextView date = tv(mailTimeText(
+                mail.optLong("pubEpoch", 0),
+                System.currentTimeMillis()),
+                13, unread ? INK : GRAY, unread);
         date.setSingleLine(true);
         head.addView(date);
-        row.addView(head);
+        if (unread) {
+            TextView dot = tv(" ●", 10, BLUE, true);
+            dot.setContentDescription("未読");
+            head.addView(dot);
+        }
+        middle.addView(head);
         TextView subject = tv(mail.optString("title"), 15,
                 unread ? INK : GRAY, unread);
         subject.setSingleLine(true);
         subject.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        subject.setPadding(0, dp(3), 0, 0);
-        row.addView(subject);
-        String snippet = mail.optString("description");
-        if (!snippet.isEmpty()) {
-            TextView snip = tv(snippet, 13, FAINT, false);
-            snip.setSingleLine(true);
-            snip.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            snip.setPadding(0, dp(2), 0, 0);
-            row.addView(snip);
+        subject.setPadding(0, dp(2), 0, 0);
+        middle.addView(subject);
+        LinearLayout snippetRow = row();
+        String snippet = mail.optString("description")
+                .replaceAll("\\s+", " ").trim();
+        TextView snip = tv(snippet, 14, FAINT, false);
+        snip.setSingleLine(true);
+        snip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        snip.setPadding(0, dp(2), 0, 0);
+        snippetRow.addView(snip, weight(1f));
+        String label = mailLabel(mail);
+        if (!label.isEmpty()) {
+            TextView chip = tv(label, 11, Color.WHITE, false);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(8), dp(2), dp(8), dp(2));
+            chip.setBackground(rounded(
+                    Color.rgb(37, 84, 160), 6));
+            LinearLayout.LayoutParams chipParams = wrap();
+            chipParams.leftMargin = dp(8);
+            snippetRow.addView(chip, chipParams);
         }
-        return row;
+        middle.addView(snippetRow);
+        card.addView(middle, middleParams);
+
+        boolean starred = isMailStarred(mail);
+        TextView star = tv(starred ? "★" : "☆", 20,
+                starred ? Color.rgb(245, 190, 60) : GRAY, false);
+        star.setGravity(Gravity.CENTER);
+        star.setContentDescription(starred ? "スターを外す" : "スターを付ける");
+        star.setOnClickListener(v -> {
+            toggleMailStar(mail);
+            refreshList();
+        });
+        LinearLayout.LayoutParams starParams =
+                new LinearLayout.LayoutParams(dp(36), dp(44));
+        starParams.leftMargin = dp(4);
+        card.addView(star, starParams);
+        outer.addView(card);
+        return outer;
     }
+
 
 
 
@@ -2920,7 +3243,197 @@ public class MainActivity extends Activity {
 
     // ---------- Article ----------
 
+    /**
+     * Gmail-style mail detail: subject + label chips, sender
+     * card (avatar / name / time / To: 自分 with expandable
+     * address detail), body in the same card, and fixed
+     * 返信 / 転送 pill buttons at the bottom. Reply/forward
+     * compose in the device mail app (receiving is read-only
+     * IMAP, so no in-app send/archive/delete is faked).
+     */
+    private void showMailDetail(JSONObject mail, int scrollY) {
+        screen = Screen.DETAIL;
+        currentArticle = mail;
+        LinearLayout root = col();
+        root.setBackgroundColor(BG);
+
+        LinearLayout topBar = row();
+        topBar.setPadding(dp(8), dp(6), dp(12), dp(6));
+        TextView back = tv("←", 24, INK, false);
+        back.setPadding(dp(8), dp(4), dp(12), dp(4));
+        back.setContentDescription("戻る");
+        back.setOnClickListener(v -> {
+            showList();
+            refreshList();
+        });
+        topBar.addView(back);
+        topBar.addView(spacer());
+        boolean starred = isMailStarred(mail);
+        TextView star = tv(starred ? "★" : "☆", 22,
+                starred ? Color.rgb(245, 190, 60) : INK, false);
+        star.setPadding(dp(10), dp(4), dp(10), dp(4));
+        star.setContentDescription(
+                starred ? "スターを外す" : "スターを付ける");
+        star.setOnClickListener(v -> {
+            toggleMailStar(mail);
+            showMailDetail(mail, scrollY);
+        });
+        topBar.addView(star);
+        TextView font = tv("あ↕", 19, INK, true);
+        font.setPadding(dp(10), dp(4), dp(10), dp(4));
+        font.setContentDescription("文字サイズ");
+        font.setOnClickListener(v -> {
+            fontScale = fontScale >= 1.3f ? 0.9f : fontScale + 0.2f;
+            prefs().edit().putFloat("fontScale", fontScale).apply();
+            showMailDetail(mail, scrollY);
+        });
+        topBar.addView(font);
+        TextView share = tv("⤴", 22, INK, false);
+        share.setPadding(dp(10), dp(4), dp(6), dp(4));
+        share.setContentDescription("転送");
+        share.setOnClickListener(v -> forwardMail(mail));
+        topBar.addView(share);
+        root.addView(topBar, fixedRow(56));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        LinearLayout body = col();
+        body.setPadding(dp(16), dp(4), dp(16), dp(24));
+
+        LinearLayout subjectRow = row();
+        subjectRow.setGravity(Gravity.TOP);
+        TextView title = tv(mail.optString("title"),
+                22, INK, false);
+        title.setLineSpacing(0, 1.3f);
+        subjectRow.addView(title, weight(1f));
+        body.addView(subjectRow);
+        LinearLayout chips = row();
+        chips.setPadding(0, dp(10), 0, dp(14));
+        String label = mailLabel(mail);
+        if (!label.isEmpty()) {
+            TextView chip = tv(label, 12, Color.WHITE, false);
+            chip.setPadding(dp(10), dp(3), dp(10), dp(3));
+            chip.setBackground(rounded(
+                    Color.rgb(37, 84, 160), 6));
+            chips.addView(chip);
+        }
+        TextView inboxChip = tv("受信トレイ", 12, Color.WHITE, false);
+        inboxChip.setPadding(dp(10), dp(3), dp(10), dp(3));
+        inboxChip.setBackground(rounded(
+                Color.rgb(37, 84, 160), 6));
+        LinearLayout.LayoutParams inboxParams = wrap();
+        inboxParams.leftMargin = label.isEmpty() ? 0 : dp(8);
+        chips.addView(inboxChip, inboxParams);
+        if (mail.optBoolean("unread", false)) {
+            TextView unreadChip = tv("未読", 12, INK, false);
+            unreadChip.setPadding(dp(10), dp(3), dp(10), dp(3));
+            unreadChip.setBackground(outline(BORDER, 6));
+            LinearLayout.LayoutParams unreadParams = wrap();
+            unreadParams.leftMargin = dp(8);
+            chips.addView(unreadChip, unreadParams);
+        }
+        body.addView(chips);
+
+        LinearLayout card = col();
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setBackground(rounded(BG2, 18));
+        LinearLayout senderRow = row();
+        senderRow.setGravity(Gravity.TOP);
+        senderRow.addView(mailAvatar(mail.optString("source"), 44),
+                new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout senderMiddle = col();
+        LinearLayout.LayoutParams senderParams = weight(1f);
+        senderParams.leftMargin = dp(12);
+        LinearLayout nameRow = row();
+        TextView name = tv(mailSenderName(mail.optString("source")),
+                16, INK, true);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nameRow.addView(name, weight(1f));
+        TextView time = tv(mailTimeText(
+                mail.optLong("pubEpoch", 0),
+                System.currentTimeMillis()), 13, GRAY, false);
+        time.setSingleLine(true);
+        nameRow.addView(time);
+        senderMiddle.addView(nameRow);
+        TextView toLine = tv("To: 自分  ▾", 13, GRAY, false);
+        toLine.setPadding(0, dp(2), 0, 0);
+        senderMiddle.addView(toLine);
+        String email = mailSenderEmail(mail.optString("source"));
+        TextView detailLine = tv("差出人: "
+                + mail.optString("source")
+                + (email.isEmpty() ? "" : "\n" + email)
+                + "\n日時: " + dateText(mail), 12, FAINT, false);
+        detailLine.setLineSpacing(0, 1.4f);
+        detailLine.setPadding(0, dp(6), 0, 0);
+        detailLine.setVisibility(View.GONE);
+        senderMiddle.addView(detailLine);
+        toLine.setOnClickListener(v -> detailLine.setVisibility(
+                detailLine.getVisibility() == View.VISIBLE
+                        ? View.GONE : View.VISIBLE));
+        senderRow.addView(senderMiddle, senderParams);
+        TextView replyIcon = tv("↩", 22, GRAY, false);
+        replyIcon.setGravity(Gravity.CENTER);
+        replyIcon.setContentDescription("返信");
+        replyIcon.setOnClickListener(v -> replyMail(mail));
+        senderRow.addView(replyIcon, new LinearLayout.LayoutParams(
+                dp(40), dp(44)));
+        card.addView(senderRow);
+
+        View line = divider();
+        LinearLayout.LayoutParams lineParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        lineParams.topMargin = dp(14);
+        lineParams.bottomMargin = dp(14);
+        card.addView(line, lineParams);
+
+        String mailBody = mail.optString("body").trim();
+        TextView text = tv(mailBody.isEmpty()
+                        ? "本文を取得できませんでした。更新してみてください。"
+                        : mailBody,
+                15 * fontScale, INK, false);
+        text.setLineSpacing(0, 1.6f);
+        text.setTextIsSelectable(true);
+        card.addView(text);
+        body.addView(card);
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout actions = row();
+        actions.setPadding(dp(12), dp(8), dp(12), dp(12));
+        actions.setBackgroundColor(BG);
+        TextView reply = tv("↩  返信", 16, INK, true);
+        reply.setGravity(Gravity.CENTER);
+        reply.setPadding(0, dp(14), 0, dp(14));
+        reply.setBackground(rounded(
+                Color.rgb(52, 60, 72), 28));
+        reply.setOnClickListener(v -> replyMail(mail));
+        actions.addView(reply, weight(1f));
+        TextView forward = tv("↪  転送", 16, INK, true);
+        forward.setGravity(Gravity.CENTER);
+        forward.setPadding(0, dp(14), 0, dp(14));
+        forward.setBackground(rounded(
+                Color.rgb(52, 60, 72), 28));
+        forward.setOnClickListener(v -> forwardMail(mail));
+        LinearLayout.LayoutParams forwardParams = weight(1f);
+        forwardParams.leftMargin = dp(12);
+        actions.addView(forward, forwardParams);
+        root.addView(actions, fixedRow(72));
+        setContentView(root);
+        if (scrollY > 0) {
+            scroll.post(() -> scroll.scrollTo(0, scrollY));
+        }
+    }
+
+
     private void showDetail(JSONObject article, int scrollY) {
+        if (article != null
+                && !article.optString("mailId").isEmpty()) {
+            showMailDetail(article, scrollY);
+            return;
+        }
         screen = Screen.DETAIL;
         currentArticle = article;
         LinearLayout root = col();
