@@ -6,7 +6,7 @@ import {
   switchBotApi,
 } from "./switchbot_api";
 import { switchBotWebhookUrl } from "./switchbot";
-import { applyAwayControls, deriveSwitchBotState, failSafeSwitchBotState } from "./switchbot_state";
+import { applyAwayControls, applyWasherAutoOff, deriveSwitchBotState, failSafeSwitchBotState } from "./switchbot_state";
 import { PLUG_TYPES, SENSOR_TYPES } from "./switchbot_types";
 import type { ApiDevice } from "./switchbot_api";
 import type { DeviceState, SwitchBotEnv } from "./switchbot_types";
@@ -146,11 +146,14 @@ export async function fetchSwitchBotOptimized(baseEnv: Env): Promise<SwitchBotPo
     const base = previous ? { ...previous, devices: normalized, lastPowerPollAt: now } : null;
     const next = failSafeSwitchBotState(base, now, controlPlugIds, reason);
     next.devices = normalized;
+    // Presence-sensor failure must not block washer power safety.
+    await applyWasherAutoOff(env, previous, next, now);
     next.lastPowerPollAt = now;
     return pollResult(next, now, snapshot.row);
   }
 
   const next = deriveSwitchBotState(normalized, previous, now, exitConfirmSeconds, controlPlugIds);
+  await applyWasherAutoOff(env, previous, next, now);
   next.lastPowerPollAt = now;
   await applyAwayControls(env, previous, next);
   return pollResult(next, now, snapshot.row);

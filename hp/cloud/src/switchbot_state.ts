@@ -1,5 +1,5 @@
 import { sendSwitchBotCommand } from "./switchbot_api";
-import { SENSOR_TYPES } from "./switchbot_types";
+import { PLUG_TYPES, SENSOR_TYPES } from "./switchbot_types";
 import type { DeviceState, SwitchBotEnv, SwitchBotState } from "./switchbot_types";
 
 export interface PresenceEvent {
@@ -68,6 +68,8 @@ export function deriveSwitchBotState(
     lastPowerPollAt: previous?.lastPowerPollAt ?? 0,
     devices,
     controlPlugIds,
+    washerHighSince: previous?.washerHighSince ?? 0,
+    washerAutoOffAt: previous?.washerAutoOffAt ?? 0,
     serviceAvailable: true,
     degradedReason: null,
   };
@@ -94,6 +96,9 @@ export function failSafeSwitchBotState(
     lastPowerPollAt: previous?.lastPowerPollAt ?? 0,
     devices: previous?.devices ?? [],
     controlPlugIds,
+    // Power continuity is unverified while degraded; restart the timer.
+    washerHighSince: 0,
+    washerAutoOffAt: previous?.washerAutoOffAt ?? 0,
     serviceAvailable: false,
     degradedReason: reason.slice(0, 500),
   };
@@ -104,4 +109,53 @@ export async function applyAwayControls(env: SwitchBotEnv, previous: SwitchBotSt
   const byId = new Map(next.devices.map(device => [device.deviceId.toUpperCase(), device]));
   const targets = next.controlPlugIds.filter(id => byId.get(id.toUpperCase())?.power?.toLowerCase() !== "off");
   await Promise.all(targets.map(id => sendSwitchBotCommand(env, id, "turnOff")));
+}
+
+// Washer auto-off: >10W continuously for 3h turns the washer plug off.
+// Timer lives in the existing switchbot current_state payload (no extra
+// D1 writes); it is only evaluated on fresh power polls (~5min cadence).
+export const WASHER_POWER_THRESHOLD_W = 10;
+export const WASHER_AUTO_OFF_MS = 3 * 60 * 60 * 1000;
+const WASHER_MAX_POLL_GAP_MS = 15 * 60 * 1000;
+const DEFAULT_WASHER_PLUG_NAME = "洗濯機";
+
+export function washerPlug(devices: DeviceState[], env: SwitchBotEnv): DeviceState | null {
+  const plugs = devices.filter(device => PLUG_TYPES.has(device.deviceType));
+  const configuredId = env.SWITCHBOT_WASHER_PLUG_ID?.trim().toUpperCase();
+  if (configuredId) {
+    return plugs.find(device => device.deviceId.toUpperCase() === configuredId) ?? null;
+  }
+  const name = env.SWITCHBOT_WASHER_PLUG_NAME?.trim() || DEFAULT_WASHER_PLUG_NAME;
+  return plugs.find(device => device.deviceName === name) ?? null;
+}
+
+export async function applyWasherAutoOff(
+  env: SwitchBotEnv,
+  previous: SwitchBotState | null,
+  next: SwitchBotState,
+  now: number,
+): Promise<void> {
+  next.washerAutoOffAt = previous?.washerAutoOffAt ?? next.washerAutoOffAt ?? 0;
+  const washer = washerPlug(next.devices, env);
+  if (!washer || washer.error || washer.watts === null ||
+      washer.power?.toLowerCase() === "off" || washer.watts <= WASHER_POWER_THRESHOLD_W) {
+    next.washerHighSince = 0;
+    return;
+  }
+  const gapTooLong = previous !== null && previous.lastPowerPollAt > 0 &&
+    now - previous.lastPowerPollAt > WASHER_MAX_POLL_GAP_MS;
+  const since = !gapTooLong && previous?.washerHighSince ? previous.washerHighSince : now;
+  next.washerHighSince = since;
+  if (now - since < WASHER_AUTO_OFF_MS) return;
+  try {
+    await sendSwitchBotCommand(env, washer.deviceId, "turnOff");
+  } catch (error) {
+    // Keep the timer so the next poll retries.
+    console.error("Washer auto-off command failed", error instanceof Error ? error.message : String(error));
+    return;
+  }
+  washer.power = "off";
+  next.washerHighSince = 0;
+  next.washerAutoOffAt = now;
+  console.log(`Washer auto-off: ${washer.deviceName} exceeded ${WASHER_POWER_THRESHOLD_W}W for 3h (${washer.watts}W), plug turned off`);
 }

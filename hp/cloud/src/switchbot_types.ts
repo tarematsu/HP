@@ -4,6 +4,8 @@ export type SwitchBotEnv = Env & {
   SWITCHBOT_CONTROL_PLUG_IDS?: string;
   SWITCHBOT_EXIT_CONFIRM_SECONDS?: string;
   SWITCHBOT_FALLBACK_POLL_SECONDS?: string;
+  SWITCHBOT_WASHER_PLUG_ID?: string;
+  SWITCHBOT_WASHER_PLUG_NAME?: string;
 };
 
 export interface DeviceState {
@@ -40,6 +42,8 @@ export interface SwitchBotState {
   lastPowerPollAt: number;
   devices: DeviceState[];
   controlPlugIds: string[];
+  washerHighSince?: number;
+  washerAutoOffAt?: number;
   serviceAvailable?: boolean;
   degradedReason?: string | null;
 }
