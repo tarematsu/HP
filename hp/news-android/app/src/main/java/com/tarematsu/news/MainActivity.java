@@ -1369,9 +1369,11 @@ public class MainActivity extends Activity {
         JSONArray items = article.optJSONArray(
                 prev ? "cardPrevItems" : "cardItems");
         if ((items == null || items.length() == 0) && !prev) {
-            // Cache from an older version: recent items only.
             items = article.optJSONArray("cardRecent");
         }
+        // Calendar under the pie: amount spent per day, then
+        // the full item list below it.
+        addSpentCalendar(root, article, prev, items);
         TextView itemsTitle = tv("明細（"
                 + (items == null ? 0 : items.length()) + "件）",
                 13, GRAY, true);
@@ -1404,6 +1406,128 @@ public class MainActivity extends Activity {
             root.addView(line);
             if (i < items.length() - 1) root.addView(divider());
         }
+    }
+
+
+    /** Month calendar with the amount spent on each day. */
+    private void addSpentCalendar(LinearLayout root,
+            JSONObject article, boolean prev, JSONArray items) {
+        String monthText = article.optString(
+                prev ? "cardPrevMonth" : "cardMonth");
+        int year;
+        int month;
+        try {
+            year = Integer.parseInt(monthText.substring(0, 4));
+            month = Integer.parseInt(monthText.substring(5, 7));
+        } catch (Exception e) {
+            // Derive from the newest item date (YYYY-MM-DD).
+            String date = items != null && items.length() > 0
+                    ? items.optJSONObject(0).optString("date") : "";
+            if (date.length() < 7) return;
+            try {
+                year = Integer.parseInt(date.substring(0, 4));
+                month = Integer.parseInt(date.substring(5, 7));
+            } catch (Exception ignored) {
+                return;
+            }
+        }
+        long[] perDay = new long[32];
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                String date = item.optString("date");
+                int day = -1;
+                try {
+                    if (date.length() == 10) {
+                        if (Integer.parseInt(date.substring(0, 4))
+                                        != year
+                                || Integer.parseInt(
+                                        date.substring(5, 7))
+                                        != month) {
+                            continue;
+                        }
+                        day = Integer.parseInt(date.substring(8));
+                    } else if (date.length() == 5) {
+                        if (Integer.parseInt(date.substring(0, 2))
+                                != month) {
+                            continue;
+                        }
+                        day = Integer.parseInt(date.substring(3));
+                    }
+                } catch (Exception ignored) {
+                }
+                if (day >= 1 && day <= 31) {
+                    perDay[day] += item.optLong("amountYen", 0);
+                }
+            }
+        }
+        TextView title = tv("カレンダー（" + month + "月）",
+                13, GRAY, true);
+        title.setPadding(0, dp(14), 0, dp(4));
+        root.addView(title);
+        String[] weekdays = {"日", "月", "火", "水", "木", "金", "土"};
+        LinearLayout header = row();
+        for (int i = 0; i < 7; i++) {
+            TextView cell = tv(weekdays[i], 11,
+                    i == 0 ? Color.rgb(235, 90, 90)
+                            : i == 6 ? BLUE : FAINT, true);
+            cell.setGravity(Gravity.CENTER);
+            header.addView(cell, weight(1f));
+        }
+        root.addView(header);
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(year, month - 1, 1);
+        int firstDow = cal.get(java.util.Calendar.DAY_OF_WEEK) - 1;
+        int daysInMonth = cal.getActualMaximum(
+                java.util.Calendar.DAY_OF_MONTH);
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        boolean thisMonth = today.get(java.util.Calendar.YEAR) == year
+                && today.get(java.util.Calendar.MONTH) == month - 1;
+        int todayDate = today.get(java.util.Calendar.DAY_OF_MONTH);
+        int cellIndex = 0;
+        while (cellIndex < firstDow + daysInMonth) {
+            LinearLayout week = row();
+            week.setPadding(0, dp(2), 0, dp(2));
+            for (int dow = 0; dow < 7; dow++, cellIndex++) {
+                int day = cellIndex - firstDow + 1;
+                LinearLayout cell = col();
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                cell.setPadding(dp(1), dp(3), dp(1), dp(3));
+                if (day >= 1 && day <= daysInMonth) {
+                    long amount = perDay[day];
+                    if (amount > 0) {
+                        cell.setBackground(rounded(BG2, 6));
+                    }
+                    boolean isToday = thisMonth && day == todayDate;
+                    TextView dayView = tv(String.valueOf(day), 12,
+                            isToday ? BLUE : INK, isToday);
+                    dayView.setGravity(Gravity.CENTER);
+                    cell.addView(dayView);
+                    TextView amountView = tv(
+                            amount > 0
+                                    ? compactYen(amount) : " ",
+                            9, amount > 0 ? GRAY : FAINT, false);
+                    amountView.setGravity(Gravity.CENTER);
+                    amountView.setSingleLine(true);
+                    cell.addView(amountView);
+                    cell.setContentDescription(month + "月" + day
+                            + "日 " + NewsStore.formatYen(amount));
+                }
+                week.addView(cell, weight(1f));
+            }
+            root.addView(week);
+        }
+    }
+
+    /** Compact yen for calendar cells: 1,234 / 1.2万. */
+    static String compactYen(long amount) {
+        if (amount >= 10000) {
+            return String.format(java.util.Locale.JAPAN,
+                    "%.1f万", amount / 10000.0);
+        }
+        return String.format(java.util.Locale.JAPAN,
+                "%,d", amount);
     }
 
     /** " (12月)" from "2026-12", "" when unknown. */

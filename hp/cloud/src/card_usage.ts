@@ -178,13 +178,27 @@ export async function receiveCardUsage(request: Request, env: Env): Promise<Resp
   const now = Date.now();
   const payload = parseCardUsage(body, now);
   if (!payload) return json({ error: "invalid card usage payload" }, { status: 400 });
-  await updateState(env, {
-    source: "card",
-    payload,
-    observedAt: Date.parse(payload.updatedAt),
-  });
+  // Mirror to R2 first: if the D1 state write fails (daily
+  // row limit), the app still gets the fresh payload from R2
+  // and the native panel catches up on the next POST.
   await mirrorToR2(env, payload);
-  return json({ ok: true, monthTotalYen: payload.monthTotalYen, items: payload.items.length });
+  let stateUpdated = true;
+  try {
+    await updateState(env, {
+      source: "card",
+      payload,
+      observedAt: Date.parse(payload.updatedAt),
+    });
+  } catch {
+    stateUpdated = false;
+  }
+  return json({
+    ok: true,
+    monthTotalYen: payload.monthTotalYen,
+    items: payload.items.length,
+    prevItems: payload.prevItems?.length ?? 0,
+    stateUpdated,
+  });
 }
 
 async function mirrorToR2(env: Env, payload: CardUsagePayload): Promise<void> {
