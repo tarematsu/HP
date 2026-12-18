@@ -650,6 +650,7 @@ final class NewsStore {
                             c.optString("postDate"),
                             stripTags(c.optString("text")).trim(),
                             c.optInt("empathyCount", 0),
+                            c.optInt("insightCount", 0),
                             c.optInt("negativeCount", 0),
                             reply == null ? 0
                                     : reply.optInt("totalResults", 0));
@@ -676,7 +677,7 @@ final class NewsStore {
                         + "\"((?:\\\\.|[^\"\\\\]){5,2000})\"").matcher(html);
         while (fields.find() && out.size() < 100) {
             addComment(out, seen, "", "", decodeJsonString(fields.group(1)),
-                    0, 0, 0);
+                    0, 0, 0, 0);
         }
         if (!out.isEmpty()) return out;
         // 4) HTML paragraphs whose class mentions comments.
@@ -686,7 +687,7 @@ final class NewsStore {
         while (paras.find() && out.size() < 100) {
             String text = stripTags(paras.group(1)).trim();
             if (text.length() >= 5) {
-                addComment(out, seen, "", "", text, 0, 0, 0);
+                addComment(out, seen, "", "", text, 0, 0, 0, 0);
             }
         }
         return out;
@@ -748,6 +749,7 @@ final class NewsStore {
                     stripTags(text).trim(),
                     firstInt(obj, "empathyCount", "goodCount",
                             "agreeCount", "likeCount", "positiveCount"),
+                    firstInt(obj, "insightCount"),
                     firstInt(obj, "badCount", "disagreeCount",
                             "negativeCount"),
                     firstInt(obj, "replyCount", "repliesCount"));
@@ -760,7 +762,8 @@ final class NewsStore {
 
     private static void addComment(List<JSONObject> out, Set<String> seen,
                                    String name, String time, String text,
-                                   int good, int bad, int reply) {
+                                   int good, int insight, int bad,
+                                   int reply) {
         text = text == null ? "" : text.trim();
         if (text.length() < 5) return;
         if (text.contains("ヤフコメポリシー")
@@ -772,6 +775,7 @@ final class NewsStore {
             c.put("time", time == null ? "" : time);
             c.put("text", text);
             c.put("good", good);
+            c.put("insight", insight);
             c.put("bad", bad);
             c.put("reply", reply);
             out.add(c);
