@@ -1261,8 +1261,19 @@ final class NewsStore {
                             "https://query1.finance.yahoo.com"
                                     + "/v8/finance/chart/" + symbol
                                     + "?range=1d&interval=5m");
-                    JSONObject item = parseYahooChart(json, inst[0],
-                            Integer.parseInt(inst[2]), order, inst[3]);
+                    // Daily history for the 1週間比 + chart; a
+                    // failure here only drops those, not the quote.
+                    String history = null;
+                    try {
+                        history = fetchText(
+                                "https://query1.finance.yahoo.com"
+                                        + "/v8/finance/chart/" + symbol
+                                        + "?range=1mo&interval=1d");
+                    } catch (Exception ignored) {
+                    }
+                    JSONObject item = parseYahooChart(json, history,
+                            inst[0], Integer.parseInt(inst[2]), order,
+                            inst[3]);
                     if (item != null) items.add(item);
                 } catch (Exception e) {
                     error.compareAndSet(null, e);
@@ -1282,9 +1293,21 @@ final class NewsStore {
         return String.format(Locale.JAPAN, "%,." + decimals + "f", value);
     }
 
-    /** One Yahoo chart response -> cached 株価 item (null if no price). */
     static JSONObject parseYahooChart(String json, String name,
             int decimals, int order, String nikkeiCode)
+            throws Exception {
+        return parseYahooChart(json, null, name, decimals, order,
+                nikkeiCode);
+    }
+
+    /**
+     * One Yahoo chart response -> cached 株価 item (null if no price).
+     * historyJson (range=1mo&interval=1d, may be null) supplies the
+     * daily closes for the 1週間比 (vs the close closest to 7 days
+     * before the latest bar) and the sparkline/detail chart series.
+     */
+    static JSONObject parseYahooChart(String json, String historyJson,
+            String name, int decimals, int order, String nikkeiCode)
             throws Exception {
         JSONObject chart = new JSONObject(json).optJSONObject("chart");
         JSONArray result = chart == null
@@ -1307,6 +1330,65 @@ final class NewsStore {
                         + " (" + sign
                         + String.format(Locale.JAPAN, "%.2f", pct) + "%)"
                 : "";
+        // Daily closes from the history response.
+        java.util.List<Long> seriesTimes = new ArrayList<>();
+        java.util.List<Double> seriesCloses = new ArrayList<>();
+        if (historyJson != null) {
+            try {
+                JSONObject hChart = new JSONObject(historyJson)
+                        .optJSONObject("chart");
+                JSONArray hResult = hChart == null ? null
+                        : hChart.optJSONArray("result");
+                JSONObject hFirst = hResult == null
+                        || hResult.length() == 0 ? null
+                        : hResult.optJSONObject(0);
+                JSONArray stamps = hFirst == null ? null
+                        : hFirst.optJSONArray("timestamp");
+                JSONObject indicators = hFirst == null ? null
+                        : hFirst.optJSONObject("indicators");
+                JSONArray quotes = indicators == null ? null
+                        : indicators.optJSONArray("quote");
+                JSONArray closes = quotes == null || quotes.length() == 0
+                        ? null : quotes.optJSONObject(0)
+                                .optJSONArray("close");
+                if (stamps != null && closes != null) {
+                    int n = Math.min(stamps.length(), closes.length());
+                    for (int i = 0; i < n; i++) {
+                        if (closes.isNull(i)) continue;
+                        double close = closes.optDouble(i, 0);
+                        if (close > 0) {
+                            seriesTimes.add(stamps.optLong(i, 0));
+                            seriesCloses.add(close);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                seriesTimes.clear();
+                seriesCloses.clear();
+            }
+        }
+        double weekBase = 0;
+        if (seriesCloses.size() >= 2) {
+            long target = seriesTimes.get(seriesTimes.size() - 1)
+                    - 7L * 24 * 60 * 60;
+            long bestDiff = Long.MAX_VALUE;
+            for (int i = 0; i < seriesCloses.size() - 1; i++) {
+                long diff = Math.abs(seriesTimes.get(i) - target);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    weekBase = seriesCloses.get(i);
+                }
+            }
+        }
+        double weekChange = weekBase > 0 ? price - weekBase : 0;
+        double weekPct = weekBase > 0
+                ? weekChange / weekBase * 100 : 0;
+        String weekSign = weekChange > 0 ? "+" : "";
+        String weekText = weekBase > 0
+                ? weekSign + formatMarketValue(weekChange, decimals)
+                        + " (" + weekSign
+                        + String.format(Locale.JAPAN, "%.2f", weekPct)
+                        + "%)" : "";
         JSONObject item = externalItem("株価",
                 name + "　" + priceText,
                 "https://nikkei225jp.com/_ssi/if/?c=" + nikkeiCode,
@@ -1316,6 +1398,23 @@ final class NewsStore {
         item.put("marketPrice", priceText);
         item.put("marketChange", changeText);
         item.put("marketUp", change >= 0);
+        item.put("marketWeekChange", weekText);
+        item.put("marketWeekPct", weekBase > 0
+                ? weekSign + String.format(Locale.JAPAN, "%.2f",
+                        weekPct) + "%" : "");
+        item.put("marketWeekUp", weekChange >= 0);
+        item.put("marketDecimals", decimals);
+        if (seriesCloses.size() >= 2) {
+            JSONArray series = new JSONArray();
+            for (double close : seriesCloses) series.put(close);
+            item.put("marketSeries", series);
+            SimpleDateFormat day = new SimpleDateFormat("M/d",
+                    Locale.JAPAN);
+            item.put("marketSeriesFrom", day.format(new java.util.Date(
+                    seriesTimes.get(0) * 1000L)));
+            item.put("marketSeriesTo", day.format(new java.util.Date(
+                    seriesTimes.get(seriesTimes.size() - 1) * 1000L)));
+        }
         item.put("commentsDisabled", true);
         item.put("commentsExhausted", true);
         StringBuilder body = new StringBuilder();
@@ -1323,6 +1422,14 @@ final class NewsStore {
         body.append("現在値　").append(priceText).append("\n");
         if (prev > 0) {
             body.append("前日比　").append(changeText).append("\n");
+        }
+        if (weekBase > 0) {
+            body.append("1週間比　").append(weekText).append("\n");
+            body.append("1週間前終値　")
+                    .append(formatMarketValue(weekBase, decimals))
+                    .append("\n");
+        }
+        if (prev > 0) {
             body.append("前日終値　")
                     .append(formatMarketValue(prev, decimals))
                     .append("\n");

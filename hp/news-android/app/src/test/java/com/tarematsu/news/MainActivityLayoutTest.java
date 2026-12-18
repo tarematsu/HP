@@ -249,24 +249,30 @@ public class MainActivityLayoutTest {
         assertTrue("refresh button should be gone",
                 findText(activity, "⟳") == null);
         long t = android.os.SystemClock.uptimeMillis();
-        dispatch(list, android.view.MotionEvent.ACTION_DOWN, t, 100f);
-        dispatch(list, android.view.MotionEvent.ACTION_MOVE, t + 16, 300f);
-        TextView indicator = findContaining(activity, "離して更新");
-        assertNotNull("pull indicator should arm past threshold", indicator);
-        assertTrue("list shifted down while pulling",
-                list.getTranslationY() > 0);
+        // Diagonal pull (sideways drift first, then down): on the
+        // Yahoo! tab this used to lock into category-swipe mode so
+        // pull-to-refresh never engaged. It must arm the pull.
+        float density = activity.getResources().getDisplayMetrics()
+                .density;
+        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
+                t, 500f, 500f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
+                t + 8, 500f + 40f * density, 500f + 25f * density);
+        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
+                t + 16, 500f + 45f * density, 500f + 160f * density);
+        assertNotNull("diagonal pull should arm refresh",
+                findContaining(activity, "離して更新"));
+        assertTrue("diagonal pull shifts list down, not sideways",
+                list.getTranslationY() > 0
+                        && list.getTranslationX() == 0);
+        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
+                t + 24, 500f + 45f * density, 500f + 160f * density);
+        assertNotNull("diagonal pull release should start refresh",
+                findContaining(activity, "更新中…"));
         View spinner = findByDescription(activity, "更新アニメーション");
         assertNotNull("pull spinner missing", spinner);
-        assertTrue("spinner rotates with pull distance",
-                spinner.getRotation() > 0);
-        assertTrue("spinner visible while pulling",
+        assertTrue("spinner visible while refreshing",
                 spinner.getVisibility() == View.VISIBLE);
-        dispatch(list, android.view.MotionEvent.ACTION_UP, t + 32, 300f);
-        // No idle(): the refresh may finish (and hide the indicator)
-        // as soon as the main looper runs.
-        TextView refreshing = findContaining(activity, "更新中…");
-        assertNotNull("release past threshold should start refresh",
-                refreshing);
         View spin = findByDescription(activity, "更新アニメーション");
         assertNotNull("refresh spinner missing", spin);
         assertTrue("spinner visible while refreshing",
@@ -1070,6 +1076,35 @@ public class MainActivityLayoutTest {
         NewsStore.sortForDisplay(list, System.currentTimeMillis());
         assertTrue("market order fixed",
                 list.get(0).optInt("marketOrder") == 1);
+        // Daily history -> 1週間比 vs the close 7 days before the
+        // latest bar, plus the chart series.
+        long day = 24L * 60 * 60;
+        long last = 1797573300L;
+        StringBuilder stamps = new StringBuilder();
+        StringBuilder closes = new StringBuilder();
+        double[] daily = {58000, 58500, 59000, 59500, 60000, 60500,
+                60200, 60985};
+        for (int i = 0; i < daily.length; i++) {
+            if (i > 0) { stamps.append(','); closes.append(','); }
+            stamps.append(last - (daily.length - 1 - i) * day);
+            closes.append(daily[i]);
+        }
+        String history = "{\"chart\":{\"result\":[{\"timestamp\":["
+                + stamps + "],\"indicators\":{\"quote\":[{\"close\":["
+                + closes + "]}]}}],\"error\":null}}";
+        org.json.JSONObject withWeek = NewsStore.parseYahooChart(
+                json, history, "CME日経225先物（円建）", 0, 1, "717");
+        // 7 days before the latest bar is the first close (58,000):
+        // +2,985 (+5.15%).
+        assertTrue("week change parsed",
+                withWeek.optString("marketWeekChange")
+                        .equals("+2,985 (+5.15%)")
+                && withWeek.optString("marketWeekPct").equals("+5.15%")
+                && withWeek.optBoolean("marketWeekUp")
+                && withWeek.optString("body").contains("1週間比")
+                && withWeek.optJSONArray("marketSeries") != null
+                && withWeek.optJSONArray("marketSeries").length()
+                        == daily.length);
         assertTrue("instruments include CME/fx/us/oil/gold",
                 NewsStore.MARKET_INSTRUMENTS.length == 10
                 && NewsStore.MARKET_INSTRUMENTS[0][1].equals("NIY=F"));

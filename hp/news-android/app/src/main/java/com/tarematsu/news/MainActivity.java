@@ -778,6 +778,13 @@ public class MainActivity extends Activity {
         left.addView(name);
         TextView date = tv(dateText(article), 12, GRAY, false);
         left.addView(date);
+        View spark = marketChart(article, false);
+        if (spark != null) {
+            LinearLayout.LayoutParams sparkParams =
+                    new LinearLayout.LayoutParams(dp(120), dp(30));
+            sparkParams.topMargin = dp(6);
+            left.addView(spark, sparkParams);
+        }
         row.addView(left, weight(1f));
         LinearLayout right = col();
         right.setGravity(Gravity.END);
@@ -787,12 +794,106 @@ public class MainActivity extends Activity {
                 20, INK, true);
         price.setGravity(Gravity.END);
         right.addView(price);
+        LinearLayout changes = row();
+        changes.setGravity(Gravity.END);
         TextView change = tv(article.optString("marketChange"),
-                13, color, true);
-        change.setGravity(Gravity.END);
-        right.addView(change);
+                12, color, true);
+        change.setSingleLine(true);
+        changes.addView(change);
+        String weekPct = article.optString("marketWeekPct");
+        if (!weekPct.isEmpty()) {
+            int weekColor = article.optBoolean("marketWeekUp", true)
+                    ? Color.rgb(235, 90, 90) : BLUE;
+            TextView week = tv("週 " + weekPct, 12, weekColor, true);
+            week.setSingleLine(true);
+            LinearLayout.LayoutParams weekParams = wrap();
+            weekParams.leftMargin = dp(8);
+            changes.addView(week, weekParams);
+        }
+        right.addView(changes);
         row.addView(right, wrap());
         return row;
+    }
+
+
+    /**
+     * Daily-close line chart for a 株価 item (1か月, from the cached
+     * marketSeries). detail=true adds min/max labels; the list
+     * sparkline is just the line + soft fill. Null when no series
+     * (older cache / history fetch failed).
+     */
+    private View marketChart(JSONObject article, boolean detail) {
+        JSONArray series = article == null ? null
+                : article.optJSONArray("marketSeries");
+        if (series == null || series.length() < 2) return null;
+        final double[] values = new double[series.length()];
+        double min = Double.MAX_VALUE;
+        double max = -Double.MAX_VALUE;
+        for (int i = 0; i < series.length(); i++) {
+            values[i] = series.optDouble(i, 0);
+            min = Math.min(min, values[i]);
+            max = Math.max(max, values[i]);
+        }
+        if (max <= min) max = min + 1;
+        final double lo = min;
+        final double hi = max;
+        final int decimals = article.optInt("marketDecimals", 0);
+        final int lineColor = values[values.length - 1] >= values[0]
+                ? Color.rgb(235, 90, 90) : BLUE;
+        View chart = new View(this) {
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                float w = getWidth();
+                float h = getHeight();
+                float padX = dp(2);
+                float padTop = detail ? dp(16) : dp(3);
+                float padBottom = detail ? dp(16) : dp(3);
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                if (detail) {
+                    paint.setColor(BORDER);
+                    paint.setStrokeWidth(1f);
+                    for (int i = 0; i <= 2; i++) {
+                        float y = padTop + (h - padTop - padBottom)
+                                * i / 2f;
+                        canvas.drawLine(padX, y, w - padX, y, paint);
+                    }
+                }
+                Path line = new Path();
+                for (int i = 0; i < values.length; i++) {
+                    float x = padX + (w - padX * 2) * i
+                            / (values.length - 1);
+                    float y = padTop + (float) ((hi - values[i])
+                            / (hi - lo)) * (h - padTop - padBottom);
+                    if (i == 0) line.moveTo(x, y);
+                    else line.lineTo(x, y);
+                }
+                Path fill = new Path(line);
+                fill.lineTo(w - padX, h - padBottom);
+                fill.lineTo(padX, h - padBottom);
+                fill.close();
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Color.argb(40, Color.red(lineColor),
+                        Color.green(lineColor), Color.blue(lineColor)));
+                canvas.drawPath(fill, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2));
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setColor(lineColor);
+                canvas.drawPath(line, paint);
+                if (detail) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(GRAY);
+                    paint.setTextSize(dp(11));
+                    canvas.drawText(NewsStore.formatMarketValue(hi,
+                            decimals), padX, dp(12), paint);
+                    canvas.drawText(NewsStore.formatMarketValue(lo,
+                            decimals), padX, h - dp(3), paint);
+                }
+            }
+        };
+        chart.setContentDescription(detail
+                ? "株価チャート" : "株価スパークライン");
+        return chart;
     }
 
     /** Hero card: large image, title + meta overlaid at the bottom. */
@@ -1072,6 +1173,25 @@ public class MainActivity extends Activity {
                 TextView caption = tv(source, 12, BLUE, false);
                 caption.setPadding(0, dp(6), 0, 0);
                 body.addView(caption);
+            }
+        }
+
+        if (article.optInt("marketOrder", 0) > 0) {
+            View chart = marketChart(article, true);
+            if (chart != null) {
+                TextView chartTitle = tv("1か月チャート（日足）",
+                        13, GRAY, true);
+                chartTitle.setPadding(0, dp(14), 0, dp(4));
+                body.addView(chartTitle);
+                body.addView(chart, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
+                LinearLayout span = row();
+                span.addView(tv(article.optString("marketSeriesFrom"),
+                        11, FAINT, false));
+                span.addView(spacer());
+                span.addView(tv(article.optString("marketSeriesTo"),
+                        11, FAINT, false));
+                body.addView(span);
             }
         }
 
@@ -1594,8 +1714,11 @@ public class MainActivity extends Activity {
     /** True once a move is decisively horizontal, not a scroll. */
     static boolean isHorizontalSwipe(float dx, float dy, float slopPx) {
         return Math.abs(dx) > slopPx
-                && Math.abs(dx) > Math.abs(dy) * 1.2f;
+                && Math.abs(dx) > Math.abs(dy) * 1.6f;
     }
+
+    /** Pull distance (offset px in dp) that arms pull-to-refresh. */
+    static final int PULL_ARM_DP = 52;
 
     /**
      * List touches: pull-to-refresh (drag down at the top) and
@@ -1624,10 +1747,20 @@ public class MainActivity extends Activity {
                 float dx = event.getX() - touchStartX;
                 float dy = event.getY() - pullStartY;
                 if (gestureDirection == GESTURE_UNDECIDED) {
-                    // Category swipe only inside the Yahoo! tab;
-                    // other sources switch from the bottom tab bar.
-                    if (SOURCES[0].equals(selectedSource)
-                            && isHorizontalSwipe(dx, dy, dp(12))) {
+                    // A downward drag at the list top is a pull,
+                    // even when the finger drifts sideways at the
+                    // start. This check must win over the category
+                    // swipe below: on the Yahoo! tab (the only tab
+                    // with horizontal swipe) a diagonal pull used
+                    // to lock horizontal first, so pull-to-refresh
+                    // never engaged there.
+                    if (dy > dp(10) && dy >= Math.abs(dx) * 0.6f
+                            && listAtTop()) {
+                        gestureDirection = GESTURE_VERTICAL;
+                    } else if (SOURCES[0].equals(selectedSource)
+                            && isHorizontalSwipe(dx, dy, dp(18))) {
+                        // Category swipe only inside the Yahoo! tab;
+                        // other sources switch from the bottom tab bar.
                         gestureDirection = GESTURE_HORIZONTAL;
                         if (pulling) resetPull(false);
                         if (listView != null) {
@@ -1658,13 +1791,17 @@ public class MainActivity extends Activity {
                     }
                     return true;
                 }
-                if (refreshing || !listAtTop()) {
+                // While a refresh is already running (e.g. the
+                // Wi-Fi auto-refresh, which takes a while on the
+                // Yahoo! tab) still show the pull animation with
+                // 更新中… instead of ignoring the gesture.
+                if (!listAtTop()) {
                     if (pulling) resetPull(false);
                     return false;
                 }
                 if (dy <= dp(8)) return pulling;
                 pulling = true;
-                pullOffset = Math.min(dp(96), dy * 0.5f);
+                pullOffset = Math.min(dp(96), dy * 0.6f);
                 if (listView != null) {
                     listView.animate().cancel();
                     listView.setTranslationY(pullOffset);
@@ -1673,10 +1810,11 @@ public class MainActivity extends Activity {
                     pullIndicator.animate().cancel();
                     pullIndicator.setVisibility(View.VISIBLE);
                     pullIndicator.setTranslationY(pullOffset - dp(48));
-                    boolean armed = pullOffset >= dp(64);
-                    pullLabel.setText(armed
-                            ? "離して更新" : "引っ張って更新");
-                    float progress = Math.min(1f, pullOffset / dp(64));
+                    boolean armed = pullOffset >= dp(PULL_ARM_DP);
+                    pullLabel.setText(refreshing ? "更新中…"
+                            : armed ? "離して更新" : "引っ張って更新");
+                    float progress = Math.min(1f,
+                            pullOffset / dp(PULL_ARM_DP));
                     stopPullSpin();
                     pullSpinner.setRotation(progress * 270f);
                     float scale = 0.7f + 0.45f * progress;
@@ -1707,12 +1845,15 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 if (!pulling) return false;
-                boolean trigger = up && pullOffset >= dp(64);
+                boolean trigger = up
+                        && pullOffset >= dp(PULL_ARM_DP);
                 pulling = false;
                 if (trigger) {
                     pullRefreshActive = true;
                     showPullRefreshing();
-                    refresh(false);
+                    // Already refreshing: keep the spinner up; the
+                    // running refresh resets it when it completes.
+                    if (!refreshing) refresh(false);
                     if (!refreshing) resetPull(true);
                 } else {
                     resetPull(true);
@@ -1806,6 +1947,10 @@ public class MainActivity extends Activity {
         if (screen == Screen.LIST) refreshList();
         executor.execute(() -> {
             String message;
+            JSONArray loaded = new JSONArray();
+            long fetched = 0;
+            long errorAt = 0;
+            String error = "";
             try {
                 int count = NewsStore.refresh(this, category);
                 message = category + " " + count + "件を取得しました";
@@ -1814,14 +1959,22 @@ public class MainActivity extends Activity {
                         + NewsStore.shortError(e)
                         + "・オフライン表示中）";
             }
+            try {
+                JSONObject meta = NewsStore.loadCategory(this, category);
+                JSONArray parsed = meta.optJSONArray("articles");
+                if (parsed != null) loaded = parsed;
+                fetched = meta.optLong("fetchedAt", 0);
+                errorAt = meta.optLong("errorAt", 0);
+                error = meta.optString("error");
+            } catch (Exception ignored) {
+                // Never leave refreshing stuck true: pull-to-refresh
+                // would silently stop working for the session.
+            }
             String resultMessage = message;
-            JSONObject meta = NewsStore.loadCategory(this, category);
-            JSONArray parsed = meta.optJSONArray("articles");
-            final JSONArray loaded = parsed == null
-                    ? new JSONArray() : parsed;
-            long fetched = meta.optLong("fetchedAt", 0);
-            long errorAt = meta.optLong("errorAt", 0);
-            String error = meta.optString("error");
+            final JSONArray loadedArticles = loaded;
+            final long loadedFetched = fetched;
+            final long loadedErrorAt = errorAt;
+            final String loadedError = error;
             runOnUiThread(() -> {
                 refreshing = false;
                 if (pullRefreshActive) resetPull(true);
@@ -1832,10 +1985,10 @@ public class MainActivity extends Activity {
                     if (screen == Screen.LIST) loadCategoryAsync(true);
                     return;
                 }
-                setArticles(loaded);
-                lastFetchAt = fetched;
-                lastErrorAt = errorAt;
-                lastError = error;
+                setArticles(loadedArticles);
+                lastFetchAt = loadedFetched;
+                lastErrorAt = loadedErrorAt;
+                lastError = loadedError;
                 if (screen == Screen.LIST) refreshList();
                 if (!silent) {
                     Toast.makeText(this, resultMessage,
