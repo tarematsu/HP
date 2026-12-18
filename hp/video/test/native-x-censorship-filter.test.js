@@ -34,6 +34,25 @@ test('default vocabulary covers general abuse and Japanese idol-fandom attacks',
   assert.ok(defaults.length >= 90, 'default list should be broad enough to be useful');
 });
 
+test('default vocabulary covers Hinatazaka46 and Nogizaka46 terms and members', () => {
+  for (const word of ['日向坂46', 'ひなた坂', 'けやき坂46', '乃木坂46', '乃木坂工事中',
+    '小坂菜緒', '金村美玖', '正源司陽子', '齊藤京子', '佐々木久美',
+    '賀喜遥香', '井上和', '菅原咲月', '白石麻衣', '齋藤飛鳥', '久保史緒里']) {
+    assert.ok(defaults.includes(word), 'missing default term: ' + word);
+  }
+  assert.equal(new Set(defaults).size, defaults.length, 'no duplicate defaults');
+  assert.equal(helpers.matchesCensorshipWords('日向坂46の新曲'), true);
+  assert.equal(helpers.matchesCensorshipWords('乃木坂46時間TV'), true);
+  assert.equal(helpers.matchesCensorshipWords('今日の坂道は急だ'), false);
+});
+
+test('saved vocabulary merges new defaults once per defaults version', () => {
+  assert.match(source, /homepanel:x-censorship-defaults-version/);
+  assert.match(source, /censorshipDefaultsVersion = 2/);
+  assert.match(source,
+    /for \(const word of defaultCensorshipWords\) censorshipWords\.add\(word\)/);
+});
+
 test('censorship matching normalizes Japanese width, Latin case, and whitespace', () => {
   assert.equal(helpers.matchesCensorshipWords('このメンバー、ﾌﾞｽだな'), true);
   assert.equal(helpers.matchesCensorshipWords('THIS IS FUCKING STUPID'), true);
@@ -46,7 +65,7 @@ test('censorship settings persist as editable localStorage vocabulary', () => {
   assert.match(source, /検閲設定/);
   assert.match(source, /保存・再判定/);
   assert.match(source, /初期設定に戻す/);
-  assert.match(source, /slice\(0, 300\)/);
+  assert.match(source, /slice\(0, 500\)/);
 });
 
 test('censored posts are hidden and independently blocked at the final like guard', () => {

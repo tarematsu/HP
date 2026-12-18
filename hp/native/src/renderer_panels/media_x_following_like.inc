@@ -50,6 +50,38 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
     '失言', 'やらかし', 'スキャンダル', '流出', '裏垢', '彼氏バレ', '枕営業',
     '運営無能', '運営クソ', '運営の犬', '運営贔屓', '運営終わってる',
     'オワコン', '解散しろ', '終わりだ', '民度低い', '民度終わってる',
+    // Hinatazaka46 / Nogizaka46: group terms and member full names
+    // (current members plus major graduates). Full names only, to avoid
+    // false positives from common given names or nicknames.
+    '日向坂46', '日向坂', 'ひなた坂46', 'ひなた坂', 'けやき坂46', 'けやき坂',
+    'hinatazaka46', 'hinatazaka', 'ひな誕祭', 'ひなくり', '日向坂で会いましょう', 'ひなあい',
+    '乃木坂46', '乃木坂', 'nogizaka46', 'nogizaka', '乃木坂工事中', '乃木坂配信中',
+    // Hinatazaka46 current members.
+    '金村美玖', '小坂菜緒', '上村ひなの', '髙橋未来虹', '森本茉莉',
+    '石塚瑶季', '小西夏菜実', '清水理央', '正源司陽子', '竹内希来里', '平尾帆夏',
+    '平岡海月', '藤嶌果歩', '宮地すみれ', '山下葉留花', '渡辺莉奈',
+    '大田美月', '大野愛実', '片山紗希', '蔵盛妃那乃', '坂井新奈',
+    '佐藤優羽', '下田衣珠季', '高井俐香', '鶴崎仁香', '松尾桜',
+    // Hinatazaka46 graduates.
+    '長濱ねる', '柿崎芽実', '井口眞緒', '渡邉美穂', '宮田愛萌', '影山優佳',
+    '岸帆夏', '潮紗理菜', '齊藤京子', '高本彩花', '濱岸ひより', '加藤史帆',
+    '東村芽依', '丹生明里', '佐々木美玲', '佐々木久美', '高瀬愛奈', '富田鈴花',
+    '河田陽菜', '松田好花', '山口陽世',
+    // Nogizaka46 current members.
+    '伊藤理々杏', '岩本蓮加',
+    '遠藤さくら', '賀喜遥香', '金川紗耶', '柴田柚菜', '田村真佑', '筒井あやめ',
+    '林瑠奈', '弓木奈於', '黒見明香',
+    '池田瑛紗', '一ノ瀬美空', '井上和', '岡本姫奈', '小川彩', '奥田いろは',
+    '川﨑桜', '菅原咲月', '冨里奈央', '中西アルノ', '五百城茉央',
+    '愛宕心響', '大越ひなの', '小津玲奈', '海邉朱莉', '川端晃菜', '鈴木佑捺',
+    '瀬戸口心月', '長嶋凛桜', '増田三莉音', '森平麗心', '矢田萌華',
+    // Nogizaka46 major graduates.
+    '白石麻衣', '西野七瀬', '橋本奈々未', '生田絵梨花', '齋藤飛鳥', '山下美月',
+    '与田祐希', '久保史緒里', '梅澤美波', '吉田綾乃クリスティー', '星野みなみ',
+    '松村沙友理', '高山一実', '桜井玲香', '若月佑美', '深川麻衣', '生駒里奈',
+    '秋元真夏', '堀未央奈', '北野日奈子', '樋口日奈', '和田まあや', '佐藤楓',
+    '向井葉月', '阪口珠美', '早川聖来', '鈴木絢音', '山崎怜奈', '伊藤万理華',
+    '中元日芽香', '衛藤美彩', '新内眞衣', '大園桃子',
   ];
   const censorshipWords = new Set(defaultCensorshipWords);
   const normalizeCensorshipText = value => String(value ?? '')
@@ -63,6 +95,10 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
     }
     return false;
   };
+  // Bump when defaultCensorshipWords gains entries: saved vocabularies
+  // merge the new defaults once, then user edits/deletions win again.
+  const censorshipDefaultsVersionKey = 'homepanel:x-censorship-defaults-version';
+  const censorshipDefaultsVersion = 2;
   try {
     const savedWords = JSON.parse(localStorage.getItem(censorshipStorageKey) || 'null');
     if (Array.isArray(savedWords)) {
@@ -70,8 +106,18 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
       for (const word of savedWords) {
         if (typeof word === 'string' && word.trim()) censorshipWords.add(word.trim().slice(0, 80));
       }
+      if (Number(localStorage.getItem(censorshipDefaultsVersionKey)) <
+          censorshipDefaultsVersion) {
+        for (const word of defaultCensorshipWords) censorshipWords.add(word);
+        localStorage.setItem(censorshipStorageKey,
+            JSON.stringify([...censorshipWords].slice(0, 500)));
+        localStorage.setItem(censorshipDefaultsVersionKey,
+            String(censorshipDefaultsVersion));
+      }
     } else {
       localStorage.setItem(censorshipStorageKey, JSON.stringify([...censorshipWords]));
+      localStorage.setItem(censorshipDefaultsVersionKey,
+          String(censorshipDefaultsVersion));
     }
   } catch (_) {}
 
@@ -212,7 +258,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(    likedAutho
           refreshArea();
         } else if (action === 'save') {
           const words = [...new Set(String(area.value || '').split(/\r?\n/)
-              .map(word => word.trim().slice(0, 80)).filter(Boolean))].slice(0, 300);
+              .map(word => word.trim().slice(0, 80)).filter(Boolean))].slice(0, 500);
           censorshipWords.clear();
           for (const word of words) censorshipWords.add(word);
         }
