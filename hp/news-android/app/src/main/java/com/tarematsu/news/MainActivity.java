@@ -641,25 +641,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         pullParams.gravity = Gravity.TOP;
         listArea.addView(pullIndicator, pullParams);
-        if (mailSource) {
-            // Gmail-style compose FAB (opens the device mail app;
-            // receiving itself stays standalone IMAP read-only).
-            TextView compose = tv("✎  作成", 15, Color.WHITE, true);
-            compose.setGravity(Gravity.CENTER);
-            compose.setPadding(dp(20), dp(14), dp(20), dp(14));
-            compose.setBackground(rounded(
-                    Color.rgb(37, 84, 160), 28));
-            compose.setContentDescription("メールを作成");
-            compose.setOnClickListener(v -> composeMail("", "", ""));
-            FrameLayout.LayoutParams composeParams =
-                    new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            composeParams.gravity = Gravity.BOTTOM | Gravity.END;
-            composeParams.rightMargin = dp(16);
-            composeParams.bottomMargin = dp(16);
-            listArea.addView(compose, composeParams);
-        }
         pulling = false;
         pullOffset = 0;
         root.addView(listArea, new LinearLayout.LayoutParams(
@@ -1279,19 +1260,11 @@ public class MainActivity extends Activity {
 
 
     /**
-     * Gmail-style mail header: hamburger (settings), pill search
-     * bar with a clear button, and the account avatar.
+     * Gmail-style mail header: pill search bar with a clear button.
      */
     private LinearLayout mailTopBar() {
         LinearLayout bar = row();
-        bar.setPadding(dp(8), dp(8), dp(12), dp(8));
-        TextView menu = tv("☰", 22, INK, false);
-        menu.setGravity(Gravity.CENTER);
-        menu.setContentDescription("設定");
-        menu.setOnClickListener(v -> showSettings());
-        bar.addView(menu, new LinearLayout.LayoutParams(
-                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
-
+        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
         LinearLayout pill = row();
         pill.setBackground(rounded(BG2, 28));
         pill.setPadding(dp(18), 0, dp(6), 0);
@@ -1332,21 +1305,9 @@ public class MainActivity extends Activity {
         pill.addView(clear, new LinearLayout.LayoutParams(
                 dp(36), ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams pillParams = weight(1f);
-        pillParams.leftMargin = dp(4);
-        pillParams.rightMargin = dp(10);
+        
         bar.addView(pill, pillParams);
 
-        String account = GmailImap.email(this);
-        TextView avatar = tv(account.isEmpty() ? "✉"
-                        : account.substring(0, 1)
-                                .toUpperCase(Locale.ROOT),
-                16, Color.WHITE, true);
-        avatar.setGravity(Gravity.CENTER);
-        avatar.setBackground(rounded(BLUE, 20));
-        avatar.setContentDescription("アカウントと設定");
-        avatar.setOnClickListener(v -> showSettings());
-        bar.addView(avatar, new LinearLayout.LayoutParams(
-                dp(40), dp(40)));
         return bar;
     }
 
