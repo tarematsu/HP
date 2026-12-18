@@ -660,7 +660,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {
         }
-        TextView versionView = tv("現在のバージョン " + version,
+        TextView versionView = tv("くらし　現在のバージョン " + version,
                 14, GRAY, false);
         versionView.setPadding(0, dp(8), 0, dp(12));
         body.addView(versionView);

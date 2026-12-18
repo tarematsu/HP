@@ -1,4 +1,4 @@
-# ニュース (offline Yahoo!ニュース viewer)
+# くらし (offline Yahoo!ニュース viewer + 資産)
 
 Separate Android app that prefetches Yahoo!ニュース categories
 （主要/国内/国際/経済/エンタメ/IT/科学 RSS feeds,
