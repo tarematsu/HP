@@ -4284,20 +4284,35 @@ public class MainActivity extends Activity {
         LinearLayout right = col();
         LinearLayout.LayoutParams rightParams = weight(1f);
         rightParams.leftMargin = dp(10);
+        // X-style header, left-aligned as one run:
+        // "名前 @handle · 7時間". The name must NOT take the
+        // remaining width (weight), or @handle/time get pushed
+        // to the right edge. Long names ellipsize instead so
+        // the handle and time stay visible right after it.
         LinearLayout head = row();
         String name = post.optString("name");
         TextView nameView = tv(name.isEmpty()
                 ? post.optString("handle") : name, 15, INK, true);
         nameView.setSingleLine(true);
         nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        head.addView(nameView, weight(1f));
         String meta = "@" + post.optString("handle");
         String when = relativeTime(post.optLong("timeEpoch", 0));
         if (!when.isEmpty()) meta += " · " + when;
         TextView metaView = tv(meta, 13, GRAY, false);
         metaView.setSingleLine(true);
         metaView.setPadding(dp(6), 0, 0, 0);
-        head.addView(metaView);
+        int metaWidth = (int) Math.ceil(
+                metaView.getPaint().measureText(meta)) + dp(6);
+        int available = getResources().getDisplayMetrics().widthPixels
+                - dp(32 + 40 + 10);
+        nameView.setMaxWidth(Math.max(dp(80),
+                available - metaWidth));
+        head.addView(nameView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        head.addView(metaView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         right.addView(head);
 
         TextView text = tv(post.optString("text"),

@@ -246,6 +246,48 @@ public class MainActivityLayoutTest {
 
 
     @Test
+    public void togetterPostHeaderIsLeftAligned() throws Exception {
+        seedTogetterCache();
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        TextView tab = null;
+        for (int i = 0; i < 100 && tab == null; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            tab = findText(activity, "Togetter");
+            if (tab == null) Thread.sleep(50);
+        }
+        assertNotNull("Togetter tab missing", tab);
+        ((View) tab.getParent()).performClick();
+        android.widget.ListView list = null;
+        for (int i = 0; i < 100; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            list = findView(activity, android.widget.ListView.class);
+            if (list != null && list.getChildCount() > 0
+                    && findText(activity, "まとめ見出し") != null) break;
+            Thread.sleep(50);
+        }
+        assertNotNull("togetter list missing", list);
+        assertTrue("togetter row missing", list.getChildCount() > 0);
+        list.performItemClick(list.getChildAt(0), 0,
+                list.getAdapter().getItemId(0));
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        TextView name = findText(activity, "具志堅 用高");
+        TextView meta = findContaining(activity, "@Real_Gushiken");
+        assertNotNull("post name missing", name);
+        assertNotNull("post handle/time missing", meta);
+        // X layout: @handle · time immediately right of the
+        // name (left-aligned run), not pushed to the right edge.
+        int gap = meta.getLeft() - (name.getLeft() + name.getWidth());
+        assertTrue("handle should sit right after name, gap=" + gap,
+                gap >= 0 && gap <= 40);
+        assertTrue("handle should not be at the right edge",
+                meta.getLeft() + meta.getWidth() < W - 40);
+    }
+
+    @Test
     public void pullDownAtTopTriggersRefresh() throws Exception {
         seedCache();
         MainActivity activity =
@@ -1988,6 +2030,32 @@ public class MainActivityLayoutTest {
                 RuntimeEnvironment.getApplication(), "主要");
         assertTrue(meta.optLong("errorAt", 0) > 0);
         assertTrue("HTTP 503".equals(meta.optString("error")));
+    }
+
+    private void seedTogetterCache() throws Exception {
+        File dir = new File(RuntimeEnvironment.getApplication()
+                .getFilesDir(), "news");
+        dir.mkdirs();
+        long now = System.currentTimeMillis();
+        String json = "{\"schemaVersion\":2,\"fetchedAt\":" + now
+                + ",\"fetchedAtByCategory\":{\"Togetter\":" + now + "}"
+                + ",\"articles\":[{"
+                + "\"title\":\"まとめ見出し\",\"category\":\"Togetter\","
+                + "\"url\":\"https://togetter.com/li/1\","
+                + "\"body\":\"@Real_Gushiken\\nポスト本文です。\","
+                + "\"source\":\"Togetter\",\"image\":\"\","
+                + "\"commentCount\":1,\"comments\":[],"
+                + "\"posts\":[{\"name\":\"具志堅 用高\","
+                + "\"handle\":\"Real_Gushiken\","
+                + "\"text\":\"ポスト本文です。\","
+                + "\"timeEpoch\":" + (now - 7 * 3600000) + "}],"
+                + "\"fetchedAt\":" + now
+                + ",\"pubEpoch\":" + (now - 3600000)
+                + "}]}";
+        try (FileOutputStream os = new FileOutputStream(
+                new File(dir, "articles.json"))) {
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     private void seedCache() throws Exception {
