@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
-    // メール tab local search over the synced inbox snapshot.
+    // メール tab local search over the IMAP inbox snapshot.
     private String mailQuery = "";
     private JSONArray mailAll = new JSONArray();
     // Selected subcategory label per external source (remembered
@@ -421,9 +421,8 @@ public class MainActivity extends Activity {
                 .setPersisted(true)
                 .build();
         scheduler.schedule(job);
-        // New-mail notifications: 15-min poll of the cloud mail
-        // snapshot meta (any network; small payload). The Gmail
-        // sync itself runs in the Muse mail-sync cron.
+        // New-mail notifications: 15-min direct IMAP poll of
+        // Gmail (any network), standalone in the app.
         JobInfo mailJob = new JobInfo.Builder(4202,
                 new ComponentName(context, RefreshJobService.class))
                 .setPeriodic(15L * 60 * 1000, 5L * 60 * 1000)
@@ -541,6 +540,9 @@ public class MainActivity extends Activity {
         root.addView(topBar(), fixedRow(56));
         root.addView(categoryTabs(), fixedRow(54));
         if ("メール".equals(selectedSource)) {
+            if (!GmailImap.isConfigured(this)) {
+                root.addView(mailSetupPanel());
+            }
             root.addView(mailSearchRow(), fixedRow(48));
         }
 
@@ -741,12 +743,26 @@ public class MainActivity extends Activity {
         assetsTitle.setPadding(0, dp(20), 0, 0);
         body.addView(assetsTitle);
         TextView assetsNote = tv(
-                "マネーフォワード MEの資産を毎朝8時に取得して表示します。"
-                        + "設定は不要です。",
+                "マネーフォワード MEの資産を毎朝8時・夜8時に取得して"
+                        + "表示します。設定は不要です。"
+                        + "\n※マネーフォワードには個人向けAPIがないため、"
+                        + "資産だけはアプリ単体化できず、Muse経由の"
+                        + "集計を使っています。ニュース・メール・"
+                        + "クレカ利用額・株価はアプリ単体で取得します。"
+                        + "XXXは自宅サーバーの動画フィードです。",
                 14, GRAY, false);
         assetsNote.setPadding(0, dp(8), 0, dp(12));
         assetsNote.setLineSpacing(0, 1.35f);
         body.addView(assetsNote);
+
+        TextView mailTitle = tv("メール（Gmail単体受信）", 16,
+                INK, true);
+        mailTitle.setPadding(0, dp(20), 0, 0);
+        body.addView(mailTitle);
+        LinearLayout mailPanel = mailSetupPanel();
+        mailPanel.setPadding(0, dp(8), 0, 0);
+        mailPanel.setBackgroundColor(BG);
+        body.addView(mailPanel);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -1255,6 +1271,153 @@ public class MainActivity extends Activity {
         });
         bar.addView(input, weight(1f));
         return bar;
+    }
+
+
+    /**
+     * Gmail setup (standalone IMAP): enter the address and a
+     * Google app password once; the device then talks directly
+     * to imap.gmail.com. Shown in the メール tab until configured
+     * and in settings for changing / removing the account.
+     */
+    private LinearLayout mailSetupPanel() {
+        LinearLayout panel = col();
+        panel.setPadding(dp(16), dp(12), dp(16), dp(12));
+        panel.setBackgroundColor(BG2);
+        boolean configured = GmailImap.isConfigured(this);
+        TextView note = tv(configured
+                ? "Gmail（単体受信）: " + GmailImap.email(this)
+                        + "\n変更する場合は新しいアプリパスワードを"
+                        + "入力してください。"
+                : "Gmailをこのアプリ単体で受信します。"
+                        + "\n1. 下のボタンでGoogleのアプリパスワードを"
+                        + "発行（2段階認証が必要です）"
+                        + "\n2. Gmailアドレスと16桁のアプリパスワードを"
+                        + "貼り付けて保存",
+                13, GRAY, false);
+        note.setLineSpacing(0, 1.35f);
+        panel.addView(note);
+        TextView openButton = tv("アプリパスワードを発行する", 14,
+                BLUE, true);
+        openButton.setGravity(Gravity.CENTER);
+        openButton.setPadding(dp(16), dp(10), dp(16), dp(10));
+        openButton.setBackground(outline(BLUE, 24));
+        openButton.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://myaccount.google.com"
+                                + "/apppasswords")));
+            } catch (Exception ignored) {
+            }
+        });
+        LinearLayout.LayoutParams openParams = wrap();
+        openParams.topMargin = dp(10);
+        panel.addView(openButton, openParams);
+
+        EditText emailInput = new EditText(this);
+        emailInput.setHint("Gmailアドレス");
+        emailInput.setTextColor(INK);
+        emailInput.setHintTextColor(FAINT);
+        emailInput.setTextSize(14);
+        emailInput.setSingleLine(true);
+        emailInput.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType
+                                .TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        emailInput.setBackground(rounded(BG, 8));
+        emailInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        if (configured) emailInput.setText(GmailImap.email(this));
+        LinearLayout.LayoutParams emailParams = new LinearLayout
+                .LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        emailParams.topMargin = dp(10);
+        panel.addView(emailInput, emailParams);
+
+        EditText passwordInput = new EditText(this);
+        passwordInput.setHint("アプリパスワード（16桁）");
+        passwordInput.setTextColor(INK);
+        passwordInput.setHintTextColor(FAINT);
+        passwordInput.setTextSize(14);
+        passwordInput.setSingleLine(true);
+        passwordInput.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType
+                                .TYPE_TEXT_VARIATION_PASSWORD);
+        passwordInput.setBackground(rounded(BG, 8));
+        passwordInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams passwordParams = new LinearLayout
+                .LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        passwordParams.topMargin = dp(8);
+        panel.addView(passwordInput, passwordParams);
+
+        LinearLayout buttons = row();
+        buttons.setPadding(0, dp(10), 0, 0);
+        TextView saveButton = tv("保存して接続確認", 14, BLUE, true);
+        saveButton.setGravity(Gravity.CENTER);
+        saveButton.setPadding(dp(16), dp(10), dp(16), dp(10));
+        saveButton.setBackground(outline(BLUE, 24));
+        saveButton.setOnClickListener(v -> {
+            String email = emailInput.getText().toString().trim();
+            String password =
+                    passwordInput.getText().toString().trim();
+            if (!email.contains("@")
+                    || password.replaceAll("\\s+", "")
+                            .length() < 16) {
+                Toast.makeText(this,
+                        "アドレスと16桁のアプリパスワードを"
+                                + "入力してください",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            saveButton.setText("接続確認中…");
+            new Thread(() -> {
+                String result;
+                boolean ok = false;
+                try {
+                    GmailImap.saveCredentials(this, email, password);
+                    int count = GmailImap.testConnection(this);
+                    result = "Gmail接続OK（受信トレイ " + count
+                            + "件）。単体受信を開始します";
+                    ok = true;
+                } catch (Exception e) {
+                    result = "接続失敗: " + e.getMessage();
+                }
+                String message = result;
+                boolean success = ok;
+                runOnUiThread(() -> {
+                    Toast.makeText(this, message,
+                            Toast.LENGTH_LONG).show();
+                    if (success) {
+                        selectedSource = "メール";
+                        showList();
+                        refresh(false);
+                    } else {
+                        saveButton.setText("保存して接続確認");
+                    }
+                });
+            }, "gmail-setup").start();
+        });
+        buttons.addView(saveButton);
+        if (configured) {
+            TextView deleteButton = tv("アカウント削除", 14,
+                    Color.rgb(235, 90, 90), true);
+            deleteButton.setGravity(Gravity.CENTER);
+            deleteButton.setPadding(dp(16), dp(10), dp(16), dp(10));
+            deleteButton.setBackground(
+                    outline(Color.rgb(235, 90, 90), 24));
+            deleteButton.setOnClickListener(v -> {
+                GmailImap.clearCredentials(this);
+                Toast.makeText(this, "Gmailアカウントを削除しました",
+                        Toast.LENGTH_SHORT).show();
+                showSettings();
+            });
+            LinearLayout.LayoutParams deleteParams = wrap();
+            deleteParams.leftMargin = dp(10);
+            buttons.addView(deleteButton, deleteParams);
+        }
+        panel.addView(buttons);
+        return panel;
     }
 
     private void requestMailNotificationPermission() {

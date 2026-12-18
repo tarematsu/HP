@@ -2382,7 +2382,7 @@ public class MainActivityLayoutTest {
                 NewsStore.parseAnondPopular(anond,
                         "hotentriesblock").get(0).optString("title")
                         .equals("注目タイトル"));
-        // メール tab: inbox/unread categories, snapshot parsing,
+        // メール tab: inbox/unread categories, IMAP snapshot parsing,
         // local search, verification-code extraction.
         assertEquals("メール", MainActivity.SOURCES[2]);
         assertEquals("受信トレイ",
@@ -2419,5 +2419,96 @@ public class MainActivityLayoutTest {
         assertTrue("no code in plain mail",
                 MailNotifier.extractCode("請求書", "金額は 123456 円")
                         == null);
+
+        // Standalone Gmail (IMAP): MIME parsing, encoded-word
+        // headers, multipart text preference, attachments.
+        String raw = "From: =?UTF-8?B?44OG44K544OI?="
+                + " <test@example.com>\r\n"
+                + "Subject: =?ISO-2022-JP?B?"
+                + "GyRCJDMkcyRLJEEkTxsoQg==?=\r\n"
+                + "Content-Type: multipart/mixed;"
+                + " boundary=\"BB\"\r\n\r\n"
+                + "--BB\r\n"
+                + "Content-Type: text/plain; charset=UTF-8\r\n"
+                + "Content-Transfer-Encoding: base64\r\n\r\n"
+                + "44GT44KT44Gr44Gh44Gv5pys5paH44Gn44GZ"
+                + "\r\n--BB\r\n"
+                + "Content-Type: application/pdf;"
+                + " name=\"a.pdf\"\r\n"
+                + "Content-Disposition: attachment;"
+                + " filename=\"a.pdf\"\r\n"
+                + "Content-Transfer-Encoding: base64\r\n\r\n"
+                + "aGVsbG8=\r\n--BB--\r\n";
+        GmailImap.Message parsed = GmailImap.parseMessage(
+                raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("テスト <test@example.com>", parsed.from);
+        assertEquals("こんにちは", parsed.subject);
+        assertEquals("こんにちは本文です", parsed.body.trim());
+        assertEquals(1, parsed.attachments.size());
+        assertEquals("a.pdf", parsed.attachments.get(0)[0]);
+
+        // Card aggregation on-device: usage notices, a paired
+        // cancellation, Octopus bill, Amazon detail annotation.
+        java.util.List<GmailImap.Message> notices =
+                new java.util.ArrayList<>();
+        notices.add(mailMessage("ご利用のお知らせ",
+                "ご利用日時：2026/12/02 12:00 DRUG ACE（買物）"
+                        + " 700円"));
+        notices.add(mailMessage("ご利用のお知らせ",
+                "ご利用日時：2026/12/03 12:00 AMAZON.CO.JP（買物）"
+                        + " 2,350円"));
+        notices.add(mailMessage("ご利用のお知らせ",
+                "ご利用日時：2026/12/04 12:00 SHOP（買物）"
+                        + " 1,000円"));
+        notices.add(mailMessage("ご利用のお知らせ",
+                "ご利用日時：2026/12/05 12:00 SHOP（取消）"
+                        + " 1000.00 JPY"));
+        notices.add(mailMessage("ご利用のお知らせ",
+                "ご利用日時：2026/11/10 12:00 STORE（買物）"
+                        + " 500円"));
+        java.util.List<GmailImap.Message> bills =
+                new java.util.ArrayList<>();
+        GmailImap.Message bill = mailMessage("電気料金のお知らせ",
+                "今回のご請求金額合計 7,632円");
+        bill.dateMs = epoch(2026, 12, 2);
+        bills.add(bill);
+        java.util.List<GmailImap.Message> orders =
+                new java.util.ArrayList<>();
+        GmailImap.Message order = mailMessage("ご注文の確認",
+                "ワイヤレスイヤホン Bluetooth\n数量: 1\n"
+                        + "注文合計： ￥ 2,350");
+        order.dateMs = epoch(2026, 12, 2);
+        orders.add(order);
+        org.json.JSONObject card = GmailImap.aggregateCardUsage(
+                notices, bills, orders, 2026, 12);
+        assertEquals(700 + 2350 + 7632,
+                card.optLong("monthTotalYen"));
+        assertEquals(500, card.optLong("prevMonthTotalYen"));
+        assertEquals("2026-12", card.optString("month"));
+        boolean detailFound = false;
+        org.json.JSONArray cardItems = card.optJSONArray("items");
+        for (int i = 0; i < cardItems.length(); i++) {
+            if (cardItems.optJSONObject(i).optString("detail")
+                    .contains("イヤホン")) {
+                detailFound = true;
+            }
+        }
+        assertTrue("amazon detail annotated", detailFound);
+    }
+
+    private static GmailImap.Message mailMessage(String subject,
+            String body) {
+        GmailImap.Message message = new GmailImap.Message();
+        message.subject = subject;
+        message.body = body;
+        return message;
+    }
+
+    private static long epoch(int year, int month, int day) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.set(year, month - 1, day, 12, 0, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
     }
 }

@@ -1482,7 +1482,7 @@ final class NewsStore {
             items = fetchAssetItems(context,
                     param.isEmpty() ? "assets" : param);
         } else if ("メール".equals(source)) {
-            items = fetchMailItems(param);
+            items = fetchMailItems(context, param);
         } else if ("Gigazine".equals(source)) {
             items = parseGigazineRss(fetchText(
                     "https://gigazine.net/news/rss_2.0/"));
@@ -1957,7 +1957,7 @@ final class NewsStore {
                 return market;
             }
             return parseAssetSnapshot(snapshot,
-                    fetchCardUsage(token.trim()), view);
+                    fetchCardUsage(context, token.trim()), view);
         } finally {
             conn.disconnect();
         }
@@ -1965,53 +1965,18 @@ final class NewsStore {
 
 
 
-    // ---- メール (Gmail inbox via homepanel-cloud) ----
-    // The Muse mail-sync job reads Gmail through the connector and
-    // POSTs an inbox snapshot to the cloud (R2); this app only reads
-    // it back with the same embedded assets token. Rows reuse the
-    // article shape: title = subject, source = sender,
-    // description = snippet, body = full text. Read-only: marking
-    // read / archive / send stay in Gmail (see cron job notes).
-    static final String MAIL_URL =
-            "https://homepanel-cloud.tarematsu.workers.dev/v1/mail";
-
-    private static List<JSONObject> fetchMailItems(String param)
-            throws Exception {
-        String token = AssetsSecret.token();
-        if (token == null || token.trim().isEmpty()) {
-            throw new java.io.IOException(
-                    "メールを取得できません（アプリ更新を確認）");
-        }
-        HttpURLConnection conn = (HttpURLConnection)
-                new URL(MAIL_URL).openConnection();
-        conn.setRequestProperty("User-Agent", UA);
-        conn.setRequestProperty("Authorization",
-                "Bearer " + token.trim());
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(20000);
-        try {
-            int status = conn.getResponseCode();
-            if (status == 401 || status == 403) {
-                throw new java.io.IOException(
-                        "メールの認証に失敗しました（アプリ更新を確認）");
-            }
-            if (status == 404) {
-                throw new java.io.IOException(
-                        "メール未同期（次回同期で表示）");
-            }
-            if (status < 200 || status >= 300) {
-                throw new java.io.IOException("HTTP " + status);
-            }
-            String json;
-            try (InputStream in = conn.getInputStream()) {
-                json = new String(readAll(in, 8 * 1024 * 1024),
-                        StandardCharsets.UTF_8);
-            }
-            return parseMailSnapshot(new JSONObject(json),
-                    "unread".equals(param));
-        } finally {
-            conn.disconnect();
-        }
+    // ---- メール (Gmail inbox, standalone via IMAP) ----
+    // The device connects directly to imap.gmail.com with a
+    // Google app password entered once in the app (GmailImap);
+    // no Muse / cloud intermediary. Rows reuse the article
+    // shape: title = subject, source = sender, description =
+    // snippet, body = full text. Read-only: BODY.PEEK never
+    // marks mail as read; send / archive stay in Gmail.
+    private static List<JSONObject> fetchMailItems(Context context,
+            String param) throws Exception {
+        return parseMailSnapshot(
+                GmailImap.fetchInboxSnapshot(context),
+                "unread".equals(param));
     }
 
     static List<JSONObject> parseMailSnapshot(JSONObject snapshot,
@@ -2276,12 +2241,23 @@ final class NewsStore {
     }
 
     /**
-     * Credit-card usage (same source as the native panel: SMBC/Olive
-     * notification mail aggregated daily into the cloud). Read with
-     * the same embedded assets token; any failure returns null so
-     * the 資産 tab still shows without the card section.
+     * Credit-card usage aggregated on-device from Gmail (IMAP)
+     * once the mail account is set up. Until then, fall back to
+     * the cloud snapshot the Muse job maintains for the native
+     * panel, so 使った額 keeps working before setup. Any failure
+     * returns null so the 資産 tab still shows without the card
+     * section.
      */
-    private static JSONObject fetchCardUsage(String token) {
+    private static JSONObject fetchCardUsage(Context context,
+            String token) {
+        if (GmailImap.isConfigured(context)) {
+            try {
+                return GmailImap.fetchCardUsage(context);
+            } catch (Exception e) {
+                Log.w(TAG, "card usage via IMAP failed: "
+                        + shortError(e));
+            }
+        }
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection)
