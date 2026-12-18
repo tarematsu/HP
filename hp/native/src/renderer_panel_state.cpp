@@ -67,6 +67,13 @@ void Renderer::TickNativePanels(int64_t, bool timerDriven) {
   const int64_t previousClockSecondKey = nativeClockSecondKey_;
   const bool clockSecondChanged = clockSecondKey != previousClockSecondKey;
   const bool clockReadyChanged = clockReady != previousClockReady;
+  // Fixed-size copy: an 8-glyph std::wstring copy can heap-allocate on
+  // every one-second tick.
+  std::array<wchar_t, 8> previousClockTimeText{};
+  const size_t previousClockTimeSize =
+      std::min(nativeClockTimeText_.size(), previousClockTimeText.size());
+  std::copy_n(nativeClockTimeText_.data(), previousClockTimeSize,
+              previousClockTimeText.data());
 
   if (clockReady) {
     nativeClockNow_ = localTime;
@@ -86,11 +93,47 @@ void Renderer::TickNativePanels(int64_t, bool timerDriven) {
 
   if (nativeSideWindow_ && IsWindow(nativeSideWindow_) &&
       IsWindowVisible(nativeSideWindow_) && (clockSecondChanged || clockReadyChanged)) {
-    InvalidatePanelSection(
-        nativeSideWindow_,
-        clockDayChanged || clockReadyChanged
-            ? PanelSection::Clock
-            : PanelSection::ClockTime);
+    // Changed-cell invalidation: most seconds change only the final digit,
+    // so repainting the whole time rectangle (fill + eight glyphs) every
+    // second is wasteful. Fall back to the full time rectangle whenever the
+    // captured cells cannot be trusted for this transition.
+    bool invalidatedCells = false;
+    if (!clockDayChanged && !clockReadyChanged && nativeClockCellsValid_ &&
+        previousClockTimeSize == 8 &&
+        nativeClockTimeText_.size() == 8) {
+      RECT client{};
+      GetClientRect(nativeSideWindow_, &client);
+      RECT changed{};
+      bool haveChanged = false;
+      bool cellsPlausible = true;
+      for (size_t i = 0; i < nativeClockCellRects_.size(); ++i) {
+        const RECT& cell = nativeClockCellRects_[i];
+        if (cell.right <= cell.left || cell.bottom <= cell.top ||
+            cell.left < client.left || cell.top < client.top ||
+            cell.right > client.right || cell.bottom > client.bottom) {
+          cellsPlausible = false;
+          break;
+        }
+        if (previousClockTimeText[i] == nativeClockTimeText_[i]) continue;
+        if (!haveChanged) {
+          changed = cell;
+          haveChanged = true;
+        } else {
+          UnionRect(&changed, &changed, &cell);
+        }
+      }
+      if (cellsPlausible && haveChanged) {
+        InvalidateRect(nativeSideWindow_, &changed, FALSE);
+        invalidatedCells = true;
+      }
+    }
+    if (!invalidatedCells) {
+      InvalidatePanelSection(
+          nativeSideWindow_,
+          clockDayChanged || clockReadyChanged
+              ? PanelSection::Clock
+              : PanelSection::ClockTime);
+    }
   }
 
   if (clockDayChanged && nativeMainWindow_ && IsWindow(nativeMainWindow_) &&

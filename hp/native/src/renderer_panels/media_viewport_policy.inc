@@ -99,12 +99,40 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
     scheduled = true;
     setTimeout(() => { scheduled = false; apply(); }, 250);
   };
+  // YouTube/TVer mutate their DOM constantly (chat, progress, recommendations).
+  // Scheduling apply() for every mutation batch meant up to four style/DOM
+  // checks per second for the whole session. Only mutations that can actually
+  // break the policy matter: removal of our stylesheet, or (TVer) a new
+  // video element that needs the player class. YouTube player replacement is
+  // handled by the CSS selectors themselves, and SPA navigation/resize still
+  // re-apply explicitly below.
+  const mutationMatters = records => {
+    for (const record of records) {
+      for (const node of record.removedNodes || []) {
+        if (node instanceof Element &&
+            (node.id === id || node.querySelector?.('#' + id))) return true;
+      }
+      if (tver) {
+        for (const node of record.addedNodes || []) {
+          if (node instanceof Element &&
+              (node.tagName === 'VIDEO' || node.querySelector?.('video'))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
   const startObserver = () => {
     if (!document.documentElement) return;
-    new MutationObserver(schedule).observe(document.documentElement, {
+    new MutationObserver(records => {
+      if (mutationMatters(records)) schedule();
+    }).observe(document.documentElement, {
       childList: true, subtree: true
     });
   };
+  document.addEventListener('yt-navigate-finish', schedule);
+  window.addEventListener('popstate', schedule);
   startObserver();
   if (!document.documentElement) {
     document.addEventListener('DOMContentLoaded', startObserver, { once: true });

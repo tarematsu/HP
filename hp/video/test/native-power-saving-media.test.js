@@ -59,6 +59,7 @@ public:
   void StopYoutubeMonitors() {}
   void StopTverPlaybackMonitor() {}
   void StopNavigationRetry() {}
+  void RemoveStartupXScripts() {}
   void ProbeYoutubeWatchdog() {}
   void ProbeTverWatchdog() {}
   void NavigateCurrentPhase() { ++navigations; }

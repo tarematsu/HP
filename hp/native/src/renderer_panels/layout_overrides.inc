@@ -92,7 +92,9 @@ RECT EnergySwitchBotRectFromCard(const RECT& card, size_t deviceCount) {
 }
 
 void DrawFixedWidthClockTime(HDC dc, const std::wstring& text,
-                             const RECT& rect) {
+                             const RECT& rect,
+                             std::array<RECT, 8>* cellsOut = nullptr,
+                             const RECT* dirty = nullptr) {
   if (text.empty() || rect.right <= rect.left || rect.bottom <= rect.top) return;
 
   // CachedUiFont retains GDI font handles for the lifetime of the process.
@@ -125,6 +127,7 @@ void DrawFixedWidthClockTime(HDC dc, const std::wstring& text,
   const int availableWidth =
       std::max(1, static_cast<int>(rect.right - rect.left));
   LONG left = rect.left + std::max(0, (availableWidth - totalWidth) / 2);
+  size_t cellIndex = 0;
   for (const wchar_t character : text) {
     const int cellWidth = character >= L'0' && character <= L'9'
         ? digitCellWidth
@@ -132,9 +135,18 @@ void DrawFixedWidthClockTime(HDC dc, const std::wstring& text,
     RECT cell{left, rect.top,
               std::min<LONG>(rect.right, left + cellWidth), rect.bottom};
     if (cell.right <= cell.left) break;
-    const wchar_t glyph[2]{character, L'\0'};
-    DrawTextInRect(dc, glyph, cell,
-                   DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    if (cellsOut && cellIndex < cellsOut->size()) {
+      (*cellsOut)[cellIndex] = cell;
+    }
+    ++cellIndex;
+    // A changed-cell repaint only needs the glyphs intersecting the dirty
+    // region; unchanged digits keep their existing pixels.
+    RECT overlap{};
+    if (!dirty || IntersectRect(&overlap, &cell, dirty)) {
+      const wchar_t glyph[2]{character, L'\0'};
+      DrawTextInRect(dc, glyph, cell,
+                     DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    }
     left += cellWidth;
     if (left >= rect.right) break;
   }
@@ -144,20 +156,25 @@ void DrawFixedWidthClockTime(HDC dc, const std::wstring& text,
 // schedule, or footer. Keep the same font, text bounds and card background
 // as the complete clock paint path so no pixels change.
 void DrawClockTimeOnly(HDC dc, const RECT& card,
-                       const std::wstring& timeText) {
+                       const std::wstring& timeText,
+                       std::array<RECT, 8>* cellsOut = nullptr,
+                       const RECT* dirty = nullptr) {
   const RECT content = CardContentRect(card);
   const RECT timeRect{content.left, content.top + SpanY(content, 170),
                       content.right, content.top + SpanY(content, 650)};
-  // The dirty region is the time rect inside the card, so the card fill and
-  // outline cannot change pixels here. A flat surface fill is identical.
-  FillRect(dc, &timeRect, CachedSolidBrush(kWidgetSurface));
+  // The dirty region is inside the time rect, so the card fill and outline
+  // cannot change pixels here. A flat surface fill is identical; fill only
+  // the dirty intersection on changed-cell repaints.
+  RECT fillRect = timeRect;
+  if (dirty && !IntersectRect(&fillRect, &timeRect, dirty)) return;
+  FillRect(dc, &fillRect, CachedSolidBrush(kWidgetSurface));
   const int height = std::max(1L, timeRect.bottom - timeRect.top);
   const int width = std::max(1L, timeRect.right - timeRect.left);
   const int fontHeight = std::clamp(
       std::min(height * 72 / 100, width * 18 / 100), 32, 88);
   HGDIOBJ previous = SelectObject(dc, CachedUiFont(fontHeight, FW_SEMIBOLD));
   SetTextColor(dc, kWidgetText);
-  DrawFixedWidthClockTime(dc, timeText, timeRect);
+  DrawFixedWidthClockTime(dc, timeText, timeRect, cellsOut, dirty);
   SelectObject(dc, previous);
 }
 
@@ -176,7 +193,7 @@ void DrawClockTimeOnly(HDC dc, const RECT& card,
   const int hpTimeFontHeight = std::clamp(std::min(hpTimeHeight * 72 / 100, hpTimeWidth * 18 / 100), 32, 88); \
   SelectObject((dc), CachedUiFont(hpTimeFontHeight, FW_SEMIBOLD)); \
   SetTextColor((dc), kWidgetText); \
-  DrawFixedWidthClockTime((dc), nativeClockTimeText_, hpTimeRect); \
+  DrawFixedWidthClockTime((dc), nativeClockTimeText_, hpTimeRect, &nativeClockCellRects_); nativeClockCellsValid_ = nativeClockTimeText_.size() == 8; \
   SYSTEMTIME hpWasteNow{}; \
   if (nativeClockReady_) hpWasteNow = nativeClockNow_; \
   DrawCourse36ClockWasteNotices((dc), hpWasteNow, hpWasteRect); \

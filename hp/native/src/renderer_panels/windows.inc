@@ -236,6 +236,7 @@ void Renderer::DestroyNativeStaticWindows() {
   nativeClockTimeText_ = L"--:--:--";
   nativeClockDayKey_ = 0;
   nativeClockSecondKey_ = -1;
+  nativeClockCellsValid_ = false;
   for (const NativePanelSlot& slot : NativePanelSlots()) {
     const HWND hwnd = this->*slot.window;
     if (hwnd && IsWindow(hwnd)) DestroyWindow(hwnd);
@@ -311,7 +312,9 @@ void Renderer::PaintNativeSide(HWND hwnd) {
         scope.dirty.right <= timeRegion.right &&
         scope.dirty.bottom <= timeRegion.bottom;
     if (timeOnly) {
-      DrawClockTimeOnly(scope.dc, sections.clock, nativeClockTimeText_);
+      DrawClockTimeOnly(scope.dc, sections.clock, nativeClockTimeText_,
+                          &nativeClockCellRects_, &scope.dirty);
+      nativeClockCellsValid_ = nativeClockTimeText_.size() == 8;
     } else {
       DrawClockSection(scope.dc, sections.clock);
     }

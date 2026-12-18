@@ -43,6 +43,7 @@ inline std::wstring_view StationheadRuntimeInteractionFragment() noexcept {
   // Share the last full-room scan between authentication events and the
   // media watchdog. Stable audio should not rescan the room per event.
   let lastOnboardingScanAt = 0;
+  let lastHealthyAuthScanAt = 0;
 
   const postText = suffix => {
     try { webview?.postMessage?.('{{PREFIX}}-' + suffix); } catch (_) {}
@@ -63,15 +64,20 @@ inline std::wstring_view StationheadRuntimeInteractionFragment() noexcept {
     return style.display !== 'none' && style.visibility !== 'hidden' &&
       Number(style.opacity || 1) > 0 && style.pointerEvents !== 'none';
   };
-  const labelOf = element => normalize([
-    element?.getAttribute?.('aria-label'),
-    element?.getAttribute?.('data-testid'),
-    element?.getAttribute?.('title'),
-    element?.getAttribute?.('alt'),
-    element?.getAttribute?.('value'),
-    element?.innerText,
-    element?.textContent,
-  ].filter(Boolean).join(' '));
+  const labelOf = element => {
+    // innerText forces a synchronous layout flush. Every control on the page
+    // passes through here during an auth scan, so only read it when no cheap
+    // attribute/textContent label exists.
+    const cheap = normalize([
+      element?.getAttribute?.('aria-label'),
+      element?.getAttribute?.('data-testid'),
+      element?.getAttribute?.('title'),
+      element?.getAttribute?.('alt'),
+      element?.getAttribute?.('value'),
+      element?.textContent,
+    ].filter(Boolean).join(' '));
+    return cheap || normalize(element?.innerText);
+  };
   const playing = () => {
     // The shared native audio flag is written by the WebView event bridge.
     // Read it once rather than twice on every audio/auth probe.
@@ -143,6 +149,16 @@ inline std::wstring_view StationheadRuntimeInteractionFragment() noexcept {
     // Confirmed playback shares a sixteen-second scanning budget with the
     // watchdog; account/login guards below still run on every auth event.
     const now = Date.now();
+    // Healthy playback with auth already confirmed: media/click/focus events
+    // can fire in bursts, and each one used to rescan every control on the
+    // page. A login prompt appearing mid-playback is still caught within
+    // five seconds (and immediately by the next non-healthy event).
+    if (knownAudio === true && lastBlocking === false &&
+        lastHealthyAuthScanAt && now >= lastHealthyAuthScanAt &&
+        now - lastHealthyAuthScanAt < 5000) return;
+    if (knownAudio === true && lastBlocking === false) {
+      lastHealthyAuthScanAt = now;
+    }
     if (knownAudio !== true || !lastOnboardingScanAt ||
         now < lastOnboardingScanAt || now - lastOnboardingScanAt >= 16000) {
       if (publishRecoverableOnboarding()) return;

@@ -128,6 +128,7 @@ class NativeMediaPanelHost final {
       }
       if (startupXActive_) {
         startupXActive_ = false;
+        RemoveStartupXScripts();
         StopNavigationRetry();
         NavigateCurrentPhase();
         ArmPhaseTimer();
@@ -342,6 +343,18 @@ class NativeMediaPanelHost final {
     }
   }
 
+  void RemoveStartupXScripts() noexcept {
+    if (!webview_) return;
+    if (!xLikeScriptId_.empty()) {
+      webview_->RemoveScriptToExecuteOnDocumentCreated(xLikeScriptId_.c_str());
+      xLikeScriptId_.clear();
+    }
+    if (!xAnimeScriptId_.empty()) {
+      webview_->RemoveScriptToExecuteOnDocumentCreated(xAnimeScriptId_.c_str());
+      xAnimeScriptId_.clear();
+    }
+  }
+
   void Configure() noexcept {
     try {
       SetMuted(muted_);
@@ -390,10 +403,27 @@ class NativeMediaPanelHost final {
           kNativeMediaViewportPolicyScript, nullptr);
       webview_->AddScriptToExecuteOnDocumentCreated(
           kNativeMediaYoutubeCleanPlayerScript, nullptr);
+      // The X scripts (about 46KB combined) are only needed for the startup
+      // X phase. Capture their registration ids so they can be removed when
+      // that phase ends instead of being parsed on every later YouTube/TVer
+      // document for the rest of the session.
+      const auto captureXScriptId = [this, alive](std::wstring* slot) {
+        return Callback<
+            ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
+            [this, alive, slot](HRESULT result, LPCWSTR scriptId) -> HRESULT {
+              if (!alive->load(std::memory_order_acquire) ||
+                  FAILED(result) || !scriptId) return S_OK;
+              *slot = scriptId;
+              if (!startupXActive_) RemoveStartupXScripts();
+              return S_OK;
+            });
+      };
       webview_->AddScriptToExecuteOnDocumentCreated(
-          kNativeMediaXFollowingLikeScript.c_str(), nullptr);
+          kNativeMediaXFollowingLikeScript.c_str(),
+          captureXScriptId(&xLikeScriptId_).Get());
       webview_->AddScriptToExecuteOnDocumentCreated(
-          kNativeMediaXAnimeCollectorScript, nullptr);
+          kNativeMediaXAnimeCollectorScript,
+          captureXScriptId(&xAnimeScriptId_).Get());
       // Install the full YouTube runtime once per document. The native
       // watchdog then uses only a compact cached-function invocation.
       webview_->AddScriptToExecuteOnDocumentCreated(
@@ -1094,6 +1124,8 @@ class NativeMediaPanelHost final {
   ULONGLONG phaseStartedAt_ = 0;
   bool phaseStarted_ = false;
   bool startupXActive_ = true;
+  std::wstring xLikeScriptId_;
+  std::wstring xAnimeScriptId_;
   bool onwardPaused_ = false;
   RecoveryState recoveryState_ = RecoveryState::Healthy;
   uint64_t controllerGeneration_ = 0;

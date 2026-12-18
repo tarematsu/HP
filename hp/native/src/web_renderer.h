@@ -217,6 +217,11 @@ class Renderer {
   std::wstring nativeClockWasteText_;
   int nativeClockDayKey_ = 0;
   int64_t nativeClockSecondKey_ = -1;
+  // Cell rectangles captured by the last clock paint. The one-second tick
+  // invalidates only the cells whose glyph changed (usually one digit)
+  // instead of the whole time rectangle.
+  std::array<RECT, 8> nativeClockCellRects_{};
+  bool nativeClockCellsValid_ = false;
   fs::path rootDir_;
   fs::path dataDir_;
   std::atomic<bool> shuttingDown_{false};

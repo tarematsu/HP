@@ -15,7 +15,12 @@ const section = (text, start, end) => {
   return text.slice(a, b);
 };
 
-test('one-second clock ticks invalidate only the time rectangle', () => {
+test('one-second clock ticks invalidate only changed digit cells', () => {
+  assert.match(state, /nativeClockCellsValid_/);
+  assert.match(state, /previousClockTimeText\[i\] == nativeClockTimeText_\[i\]/);
+  assert.match(state, /UnionRect\(&changed, &changed, &cell\)/);
+  assert.match(state, /InvalidateRect\(nativeSideWindow_, &changed, FALSE\)/);
+  // Fallback remains the full time rectangle when cells are untrusted.
   assert.match(state, /clockDayChanged \|\| clockReadyChanged\s*\? PanelSection::Clock\s*: PanelSection::ClockTime/);
   assert.match(panels, /case PanelSection::ClockTime: rect = ClockTimeRectFromCard\(sections.clock\)/);
 });
@@ -30,7 +35,7 @@ test('partial time repaint bypasses date, waste and footer drawing', () => {
   for (const side of ['left', 'top', 'right', 'bottom']) {
     assert.match(clock, new RegExp('scope\\.dirty\\.' + side + '\\s*(?:>=|<=)\\s*timeRegion\\.' + side));
   }
-  assert.match(clock, /if \(timeOnly\) \{\s*DrawClockTimeOnly\(scope\.dc, sections\.clock, nativeClockTimeText_\)/);
+  assert.match(clock, /if \(timeOnly\) \{\s*DrawClockTimeOnly\(scope\.dc, sections\.clock, nativeClockTimeText_,/);
   assert.match(clock, /else \{\s*DrawClockSection\(scope\.dc, sections\.clock\)/);
   const contained = (dirty, time) => dirty.left >= time.left &&
     dirty.top >= time.top && dirty.right <= time.right &&
@@ -46,7 +51,7 @@ test('time-only painter preserves full-clock font sizing and bounds', () => {
     'void DrawClockTimeOnly(', '#define HP_DRAW_CLOCK_WITH_STATUS(');
   const full = section(layout,
     '#define HP_DRAW_CLOCK_WITH_STATUS(', '} while (false)');
-  assert.match(fast, /FillRect\(dc, &timeRect, CachedSolidBrush\(kWidgetSurface\)\)/);
+  assert.match(fast, /FillRect\(dc, &fillRect, CachedSolidBrush\(kWidgetSurface\)\)/);
   assert.match(fast, /content\.top \+ SpanY\(content, 170\)/);
   assert.match(fast, /content\.top \+ SpanY\(content, 650\)/);
   assert.match(full, /SpanY\(hpClockContent, 170\)/);
@@ -54,7 +59,7 @@ test('time-only painter preserves full-clock font sizing and bounds', () => {
   assert.match(fast, /std::min\(height \* 72 \/ 100, width \* 18 \/ 100\), 32, 88/);
   assert.match(full, /std::min\(hpTimeHeight \* 72 \/ 100, hpTimeWidth \* 18 \/ 100\), 32, 88/);
   assert.match(fast, /CachedUiFont\(fontHeight, FW_SEMIBOLD\)/);
-  assert.match(fast, /DrawFixedWidthClockTime\(dc, timeText, timeRect\)/);
+  assert.match(fast, /DrawFixedWidthClockTime\(dc, timeText, timeRect, cellsOut, dirty\)/);
   assert.doesNotMatch(fast, /DrawCourse36ClockWasteNotices|hpVersionText|nativeClockDateText_/);
 });
 
