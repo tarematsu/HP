@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -15,6 +17,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -26,27 +29,53 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Offline Yahoo!ニュース viewer: cached list + detail, manual/periodic refresh. */
+/**
+ * Offline Yahoo!ニュース viewer with an original-like look: white list,
+ * red accent, category tabs, comment counts, and a comment section with
+ * on-demand extra fetching. No "original article" button by design.
+ */
 public class MainActivity extends Activity {
     private static final int JOB_ID = 4201;
     private static final long AUTO_REFRESH_AGE_MS = 3L * 60 * 60 * 1000;
+
+    // Yahoo!ニュース-like palette.
+    private static final int RED = Color.rgb(255, 0, 51);
+    private static final int INK = Color.rgb(26, 26, 26);
+    private static final int GRAY = Color.rgb(102, 102, 102);
+    private static final int FAINT = Color.rgb(153, 153, 153);
+    private static final int BORDER = Color.rgb(229, 229, 229);
+    private static final int BG_GRAY = Color.rgb(245, 245, 245);
+    private static final int BLUE = Color.rgb(0, 102, 204);
+    private static final String[] CATEGORIES = {
+        "主要", "国内", "国際", "経済", "エンタメ", "スポーツ",
+        "IT", "科学", "ライフ", "地域",
+    };
+    private static final int[] AVATAR_COLORS = {
+        Color.rgb(255, 193, 7), Color.rgb(33, 150, 243),
+        Color.rgb(76, 175, 80), Color.rgb(244, 67, 54),
+        Color.rgb(255, 152, 0), Color.rgb(156, 39, 176),
+        Color.rgb(0, 188, 212), Color.rgb(121, 85, 72),
+    };
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
     private ListView listView;
     private TextView statusView;
-    private LinearLayout root;
     private boolean refreshing;
+    private boolean inDetail;
+    private boolean fetchingComments;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(Color.WHITE);
         schedulePeriodicRefresh();
         showList();
         articles = NewsStore.load(this);
@@ -74,42 +103,103 @@ public class MainActivity extends Activity {
         schedulePeriodicRefresh(this);
     }
 
-    private void showList() {
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(18, 18, 20));
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(24, 16, 24, 16);
-        TextView title = new TextView(this);
-        title.setText("ニュース");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(20);
-        header.addView(title, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button refreshButton = new Button(this);
-        refreshButton.setText("更新");
-        refreshButton.setOnClickListener(v -> refresh());
-        header.addView(refreshButton);
-        root.addView(header);
+    // ---------- List ----------
+
+    private void showList() {
+        inDetail = false;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
+        root.addView(header(true));
+        root.addView(categoryTabs());
 
         statusView = new TextView(this);
-        statusView.setTextColor(Color.rgb(170, 170, 175));
-        statusView.setTextSize(12);
-        statusView.setPadding(24, 0, 24, 12);
+        statusView.setTextColor(GRAY);
+        statusView.setTextSize(11);
+        statusView.setBackgroundColor(BG_GRAY);
+        statusView.setPadding(dp(16), dp(6), dp(16), dp(6));
         root.addView(statusView);
 
         listView = new ListView(this);
+        listView.setDivider(new android.graphics.drawable.ColorDrawable(BORDER));
         listView.setDividerHeight(1);
+        listView.setSelector(android.R.color.transparent);
         listView.setOnItemClickListener((parent, view, position, id) -> {
             JSONObject article = articles.optJSONObject(position);
-            if (article != null) showDetail(article);
+            if (article != null) showDetail(article, 0);
         });
         root.addView(listView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
+    }
+
+    /** White header: red "Yahoo!" + black "ニュース", refresh on the right. */
+    private LinearLayout header(boolean withRefresh) {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(10), dp(8), dp(10));
+
+        TextView logo = new TextView(this);
+        android.text.SpannableString text =
+                new android.text.SpannableString("Yahoo!ニュース");
+        text.setSpan(new android.text.style.ForegroundColorSpan(RED),
+                0, 6, 0);
+        text.setSpan(new android.text.style.ForegroundColorSpan(INK),
+                6, text.length(), 0);
+        logo.setText(text);
+        logo.setTextSize(21);
+        logo.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(logo, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (withRefresh) {
+            TextView refresh = new TextView(this);
+            refresh.setText("⟳ 更新");
+            refresh.setTextColor(BLUE);
+            refresh.setTextSize(14);
+            refresh.setPadding(dp(12), dp(8), dp(12), dp(8));
+            refresh.setOnClickListener(v -> refresh());
+            header.addView(refresh);
+        }
+        return header;
+    }
+
+    /** Category tab row; 主要 is selected (top-picks feed). */
+    private HorizontalScrollView categoryTabs() {
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        for (String category : CATEGORIES) {
+            boolean selected = "主要".equals(category);
+            LinearLayout tab = new LinearLayout(this);
+            tab.setOrientation(LinearLayout.VERTICAL);
+            tab.setGravity(Gravity.CENTER_HORIZONTAL);
+            TextView label = new TextView(this);
+            label.setText(category);
+            label.setTextSize(14);
+            label.setTextColor(selected ? RED : INK);
+            if (selected) label.setTypeface(Typeface.DEFAULT_BOLD);
+            label.setPadding(dp(14), dp(8), dp(14), dp(6));
+            tab.addView(label);
+            View underline = new View(this);
+            underline.setBackgroundColor(selected ? RED : BORDER);
+            tab.addView(underline, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(selected ? 3 : 1)));
+            if (!selected) {
+                tab.setOnClickListener(v -> Toast.makeText(this,
+                        "主要トピックスのみ取得しています",
+                        Toast.LENGTH_SHORT).show());
+            }
+            tabs.addView(tab);
+        }
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(tabs);
+        return scroll;
     }
 
     private void refreshList() {
@@ -117,7 +207,8 @@ public class MainActivity extends Activity {
         String when = fetched == 0 ? "未取得"
                 : new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
                         .format(new Date(fetched));
-        statusView.setText(articles.length() + "件 ・ 最終更新 " + when
+        statusView.setText("主要トピックス " + articles.length()
+                + "件 ・ 最終更新 " + when
                 + (refreshing ? " ・ 更新中…" : " ・ オフライン閲覧可"));
         listView.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return articles.length(); }
@@ -125,26 +216,113 @@ public class MainActivity extends Activity {
                 return articles.optJSONObject(i);
             }
             @Override public long getItemId(int i) { return i; }
-            @Override public View getView(int i, View convert, ViewGroup parent) {
-                JSONObject article = articles.optJSONObject(i);
-                LinearLayout row = new LinearLayout(MainActivity.this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setPadding(24, 16, 24, 16);
-                ImageView thumb = new ImageView(MainActivity.this);
-                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                Bitmap bitmap = loadImage(article);
-                if (bitmap != null) thumb.setImageBitmap(bitmap);
-                row.addView(thumb, new LinearLayout.LayoutParams(220, 150));
-                TextView text = new TextView(MainActivity.this);
-                text.setText(article == null ? "" : article.optString("title"));
-                text.setTextColor(Color.WHITE);
-                text.setTextSize(15);
-                text.setPadding(20, 0, 0, 0);
-                row.addView(text, new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                return row;
+            @Override public View getView(int i, View convert,
+                                          ViewGroup parent) {
+                return articleRow(articles.optJSONObject(i));
             }
         });
+    }
+
+    private View articleRow(JSONObject article) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        row.setBackgroundColor(Color.WHITE);
+        if (article == null) return row;
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText(article.optString("title"));
+        title.setTextColor(INK);
+        title.setTextSize(16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLineSpacing(0, 1.25f);
+        texts.addView(title);
+
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.HORIZONTAL);
+        meta.setGravity(Gravity.CENTER_VERTICAL);
+        meta.setPadding(0, dp(6), 0, 0);
+        if (isNew(article)) {
+            TextView newLabel = new TextView(this);
+            newLabel.setText("NEW");
+            newLabel.setTextColor(Color.WHITE);
+            newLabel.setTextSize(10);
+            newLabel.setTypeface(Typeface.DEFAULT_BOLD);
+            newLabel.setBackground(rounded(RED, dp(3)));
+            newLabel.setPadding(dp(4), dp(1), dp(4), dp(1));
+            meta.addView(newLabel);
+            meta.addView(spacer(dp(6)));
+        }
+        TextView source = new TextView(this);
+        source.setText(metaText(article));
+        source.setTextColor(GRAY);
+        source.setTextSize(12);
+        meta.addView(source);
+        meta.addView(spacer(dp(10)));
+        meta.addView(commentCountView(article, 12));
+        texts.addView(meta);
+
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Bitmap bitmap = loadImage(article);
+        if (bitmap != null) {
+            ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setImageBitmap(bitmap);
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(dp(104), dp(78));
+            params.leftMargin = dp(12);
+            row.addView(thumb, params);
+        }
+        return row;
+    }
+
+    private boolean isNew(JSONObject article) {
+        long pub = article.optLong("pubEpoch", 0);
+        return pub > 0
+                && System.currentTimeMillis() - pub < 3L * 60 * 60 * 1000;
+    }
+
+    private String metaText(JSONObject article) {
+        StringBuilder sb = new StringBuilder();
+        String source = article.optString("source");
+        if (!source.isEmpty()) sb.append(source).append(" ");
+        long pub = article.optLong("pubEpoch", 0);
+        if (pub > 0) {
+            sb.append(new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
+                    .format(new Date(pub)));
+        }
+        return sb.toString().trim();
+    }
+
+    /** Original-style comment count: speech bubble + number. */
+    private TextView commentCountView(JSONObject article, float sizeSp) {
+        TextView view = new TextView(this);
+        int count = article.optInt("commentCount", 0);
+        JSONArray comments = article.optJSONArray("comments");
+        if (count == 0 && comments != null) count = comments.length();
+        view.setText("💬 " + NumberFormat.getInstance(Locale.JAPAN)
+                .format(count));
+        view.setTextColor(count > 0 ? GRAY : FAINT);
+        view.setTextSize(sizeSp);
+        return view;
+    }
+
+    private View spacer(int width) {
+        View view = new View(this);
+        view.setLayoutParams(new LinearLayout.LayoutParams(width, 1));
+        return view;
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        return drawable;
     }
 
     private Bitmap loadImage(JSONObject article) {
@@ -158,78 +336,338 @@ public class MainActivity extends Activity {
         return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
     }
 
-    private void showDetail(JSONObject article) {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.rgb(18, 18, 20));
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(32, 24, 32, 48);
+    // ---------- Detail ----------
 
-        Button back = new Button(this);
-        back.setText("← 一覧へ");
+    private void showDetail(JSONObject article, int scrollY) {
+        inDetail = true;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(8), dp(6), dp(16), dp(6));
+        TextView back = new TextView(this);
+        back.setText("＜ 一覧");
+        back.setTextColor(BLUE);
+        back.setTextSize(15);
+        back.setPadding(dp(8), dp(8), dp(8), dp(8));
         back.setOnClickListener(v -> {
             showList();
             refreshList();
         });
-        body.addView(back);
+        topBar.addView(back);
+        TextView logo = new TextView(this);
+        android.text.SpannableString logoText =
+                new android.text.SpannableString("Yahoo!ニュース");
+        logoText.setSpan(new android.text.style.ForegroundColorSpan(RED),
+                0, 6, 0);
+        logoText.setSpan(new android.text.style.ForegroundColorSpan(INK),
+                6, logoText.length(), 0);
+        logo.setText(logoText);
+        logo.setTextSize(17);
+        logo.setTypeface(Typeface.DEFAULT_BOLD);
+        topBar.addView(logo);
+        root.addView(topBar);
+        root.addView(divider(1, BORDER));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.WHITE);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(14), dp(16), dp(40));
 
         TextView title = new TextView(this);
         title.setText(article.optString("title"));
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(20);
-        title.setPadding(0, 24, 0, 16);
+        title.setTextColor(INK);
+        title.setTextSize(22);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLineSpacing(0, 1.3f);
         body.addView(title);
+
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.HORIZONTAL);
+        meta.setGravity(Gravity.CENTER_VERTICAL);
+        meta.setPadding(0, dp(10), 0, dp(12));
+        TextView source = new TextView(this);
+        String metaLine = metaText(article);
+        source.setText(metaLine.isEmpty() ? "" : metaLine + "配信");
+        source.setTextColor(GRAY);
+        source.setTextSize(12);
+        meta.addView(source, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView pill = commentCountView(article, 13);
+        pill.setBackground(rounded(BG_GRAY, dp(12)));
+        pill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        meta.addView(pill);
+        body.addView(meta);
 
         Bitmap bitmap = loadImage(article);
         if (bitmap != null) {
             ImageView image = new ImageView(this);
             image.setImageBitmap(bitmap);
             image.setAdjustViewBounds(true);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             body.addView(image);
         }
 
         TextView text = new TextView(this);
         String articleBody = article.optString("body");
         text.setText(articleBody.isEmpty()
-                ? "本文を取得できませんでした。更新するか、元記事を開いてください。"
+                ? "本文を取得できませんでした。更新してみてください。"
                 : articleBody);
-        text.setTextColor(Color.rgb(230, 230, 235));
+        text.setTextColor(INK);
         text.setTextSize(16);
-        text.setLineSpacing(0, 1.4f);
-        text.setPadding(0, 24, 0, 24);
+        text.setLineSpacing(0, 1.6f);
+        text.setPadding(0, dp(16), 0, dp(8));
         body.addView(text);
-
-        JSONArray comments = article.optJSONArray("comments");
-        if (comments != null && comments.length() > 0) {
-            TextView heading = new TextView(this);
-            heading.setText("コメント（取得分）");
-            heading.setTextColor(Color.WHITE);
-            heading.setTextSize(17);
-            body.addView(heading);
-            for (int i = 0; i < comments.length(); i++) {
-                TextView comment = new TextView(this);
-                comment.setText("・" + comments.optString(i));
-                comment.setTextColor(Color.rgb(200, 200, 205));
-                comment.setTextSize(14);
-                comment.setPadding(0, 12, 0, 0);
-                body.addView(comment);
-            }
-        }
 
         String videoUrl = article.optString("videoUrl");
         if (!videoUrl.isEmpty()) {
             Button video = new Button(this);
-            video.setText("動画を開く（オンライン）");
+            video.setText("▶ 動画を開く（オンライン）");
             video.setOnClickListener(v -> openUrl(videoUrl));
             body.addView(video);
         }
-        Button original = new Button(this);
-        original.setText("元記事・コメントを開く（オンライン）");
-        original.setOnClickListener(v -> openUrl(article.optString("url")));
-        body.addView(original);
 
+        body.addView(commentSection(article, scroll));
         scroll.addView(body);
-        setContentView(scroll);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+        if (scrollY > 0) {
+            scroll.post(() -> scroll.scrollTo(0, scrollY));
+        }
+    }
+
+    private View divider(int heightDp, int color) {
+        View view = new View(this);
+        view.setBackgroundColor(color);
+        view.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)));
+        return view;
+    }
+
+    /** Comment section at the article bottom, original-style. */
+    private LinearLayout commentSection(JSONObject article, ScrollView scroll) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setPadding(0, dp(20), 0, 0);
+
+        View thick = divider(8, BG_GRAY);
+        LinearLayout.LayoutParams thickParams =
+                (LinearLayout.LayoutParams) thick.getLayoutParams();
+        thickParams.leftMargin = -dp(16);
+        thickParams.rightMargin = -dp(16);
+        section.addView(thick);
+
+        JSONArray comments = article.optJSONArray("comments");
+        int have = comments == null ? 0 : comments.length();
+        int total = article.optInt("commentCount", 0);
+        if (total < have) total = have;
+
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.HORIZONTAL);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setPadding(0, dp(14), 0, dp(4));
+        TextView headingText = new TextView(this);
+        headingText.setText("コメント");
+        headingText.setTextColor(INK);
+        headingText.setTextSize(18);
+        headingText.setTypeface(Typeface.DEFAULT_BOLD);
+        heading.addView(headingText);
+        TextView countText = new TextView(this);
+        countText.setText("  " + NumberFormat.getInstance(Locale.JAPAN)
+                .format(total) + "件");
+        countText.setTextColor(RED);
+        countText.setTextSize(15);
+        countText.setTypeface(Typeface.DEFAULT_BOLD);
+        heading.addView(countText);
+        section.addView(heading);
+
+        LinearLayout orderTabs = new LinearLayout(this);
+        orderTabs.setOrientation(LinearLayout.HORIZONTAL);
+        orderTabs.setPadding(0, dp(6), 0, dp(6));
+        orderTabs.addView(orderTab("おすすめ順", true));
+        orderTabs.addView(orderTab("新着順", false));
+        section.addView(orderTabs);
+        section.addView(divider(1, BORDER));
+
+        if (have == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("取得済みのコメントはありません。"
+                    + "下のボタンで取得できます（オンライン）。");
+            empty.setTextColor(GRAY);
+            empty.setTextSize(14);
+            empty.setPadding(0, dp(16), 0, dp(16));
+            section.addView(empty);
+        } else {
+            for (int i = 0; i < have; i++) {
+                Object value = comments.opt(i);
+                JSONObject comment = value instanceof JSONObject
+                        ? (JSONObject) value : null;
+                String text = comment != null
+                        ? comment.optString("text") : String.valueOf(value);
+                section.addView(commentRow(comment, text));
+                section.addView(divider(1, BORDER));
+            }
+        }
+
+        TextView fetched = new TextView(this);
+        fetched.setText("取得済み " + have + "件"
+                + (total > have ? " / 全" + NumberFormat
+                        .getInstance(Locale.JAPAN).format(total) + "件" : ""));
+        fetched.setTextColor(FAINT);
+        fetched.setTextSize(12);
+        fetched.setGravity(Gravity.CENTER);
+        fetched.setPadding(0, dp(14), 0, dp(8));
+        section.addView(fetched);
+
+        boolean exhausted = have > 0
+                && (article.optBoolean("commentsExhausted", false)
+                    || (total > 0 && have >= total));
+        Button more = new Button(this);
+        more.setText(fetchingComments ? "取得中…"
+                : exhausted ? "コメントはすべて取得済みです"
+                : "コメント追加取得");
+        more.setTextColor(exhausted ? FAINT : BLUE);
+        more.setTextSize(15);
+        GradientDrawable border = new GradientDrawable();
+        border.setColor(Color.WHITE);
+        border.setStroke(dp(1), exhausted ? BORDER : BLUE);
+        border.setCornerRadius(dp(24));
+        more.setBackground(border);
+        more.setEnabled(!exhausted && !fetchingComments);
+        more.setOnClickListener(v -> fetchMore(article, scroll));
+        section.addView(more, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        return section;
+    }
+
+    private LinearLayout orderTab(String label, boolean selected) {
+        LinearLayout tab = new LinearLayout(this);
+        tab.setOrientation(LinearLayout.VERTICAL);
+        tab.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextSize(14);
+        text.setTextColor(selected ? RED : GRAY);
+        if (selected) text.setTypeface(Typeface.DEFAULT_BOLD);
+        text.setPadding(dp(12), dp(4), dp(12), dp(4));
+        tab.addView(text);
+        View underline = new View(this);
+        underline.setBackgroundColor(selected ? RED : Color.TRANSPARENT);
+        tab.addView(underline, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+        return tab;
+    }
+
+    private View commentRow(JSONObject comment, String text) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(12), 0, dp(12));
+
+        String name = comment == null ? "" : comment.optString("name");
+        TextView avatar = new TextView(this);
+        avatar.setText(name.isEmpty() ? "?" : name.substring(0, 1));
+        avatar.setTextColor(Color.WHITE);
+        avatar.setTextSize(14);
+        avatar.setTypeface(Typeface.DEFAULT_BOLD);
+        avatar.setGravity(Gravity.CENTER);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(AVATAR_COLORS[
+                Math.abs(name.hashCode()) % AVATAR_COLORS.length]);
+        avatar.setBackground(circle);
+        row.addView(avatar, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(10), 0, 0, 0);
+
+        LinearLayout nameLine = new LinearLayout(this);
+        nameLine.setOrientation(LinearLayout.HORIZONTAL);
+        TextView nameView = new TextView(this);
+        nameView.setText(name.isEmpty() ? "ユーザー" : name);
+        nameView.setTextColor(INK);
+        nameView.setTextSize(13);
+        nameView.setTypeface(Typeface.DEFAULT_BOLD);
+        nameLine.addView(nameView);
+        String time = comment == null ? "" : comment.optString("time");
+        if (!time.isEmpty()) {
+            TextView timeView = new TextView(this);
+            timeView.setText("  " + time);
+            timeView.setTextColor(FAINT);
+            timeView.setTextSize(11);
+            nameLine.addView(timeView);
+        }
+        texts.addView(nameLine);
+
+        TextView body = new TextView(this);
+        body.setText(text);
+        body.setTextColor(INK);
+        body.setTextSize(14);
+        body.setLineSpacing(0, 1.45f);
+        body.setPadding(0, dp(4), 0, 0);
+        texts.addView(body);
+
+        if (comment != null) {
+            int good = comment.optInt("good", 0);
+            int bad = comment.optInt("bad", 0);
+            int reply = comment.optInt("reply", 0);
+            if (good > 0 || bad > 0 || reply > 0) {
+                TextView reactions = new TextView(this);
+                StringBuilder sb = new StringBuilder();
+                if (good > 0) sb.append("👍 ").append(good).append("   ");
+                if (bad > 0) sb.append("👎 ").append(bad).append("   ");
+                if (reply > 0) sb.append("返信 ").append(reply);
+                reactions.setText(sb.toString().trim());
+                reactions.setTextColor(GRAY);
+                reactions.setTextSize(12);
+                reactions.setPadding(0, dp(6), 0, 0);
+                texts.addView(reactions);
+            }
+        }
+
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    private void fetchMore(JSONObject article, ScrollView scroll) {
+        if (fetchingComments) return;
+        fetchingComments = true;
+        int scrollY = scroll.getScrollY();
+        showDetail(article, scrollY);
+        executor.execute(() -> {
+            String message;
+            try {
+                int added = NewsStore.fetchMoreComments(this, article);
+                message = added > 0
+                        ? "コメントを" + added + "件追加取得しました"
+                        : "追加のコメントはありませんでした";
+            } catch (Exception e) {
+                message = "取得に失敗しました（オンラインで再試行してください）";
+            }
+            String resultMessage = message;
+            runOnUiThread(() -> {
+                fetchingComments = false;
+                articles = NewsStore.load(this);
+                JSONObject updated = article;
+                for (int i = 0; i < articles.length(); i++) {
+                    JSONObject o = articles.optJSONObject(i);
+                    if (o != null && article.optString("url")
+                            .equals(o.optString("url"))) {
+                        updated = o;
+                        break;
+                    }
+                }
+                if (inDetail) showDetail(updated, scrollY);
+                Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT)
+                        .show();
+            });
+        });
     }
 
     private void openUrl(String url) {
@@ -243,7 +681,7 @@ public class MainActivity extends Activity {
     private void refresh() {
         if (refreshing) return;
         refreshing = true;
-        refreshList();
+        if (!inDetail) refreshList();
         executor.execute(() -> {
             String message;
             try {
@@ -256,17 +694,16 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 refreshing = false;
                 articles = NewsStore.load(this);
-                if (listView != null && listView.getParent() != null) {
-                    refreshList();
-                }
-                Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT).show();
+                if (!inDetail) refreshList();
+                Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT)
+                        .show();
             });
         });
     }
 
     @Override
     public void onBackPressed() {
-        if (listView == null || listView.getParent() == null) {
+        if (inDetail) {
             showList();
             refreshList();
         } else {

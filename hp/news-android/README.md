@@ -9,7 +9,15 @@ and caches them locally for offline viewing.
 - Cache: `files/news/articles.json` + `files/news/img/`; articles older
   than 30 days / beyond 300 items and unreferenced images are deleted.
 - Video files are not downloaded; the video URL + thumbnail are stored
-  and opened online. Comments are best-effort extraction from the
-  comments page and may be empty depending on page structure.
+  and opened online.
+- UI mimics the Yahoo!ニュース original (white list, red accent,
+  category tabs, comment counts on list/detail). No "original article"
+  button.
+- Comments: the top 50 recommended-order comments per article are
+  prefetched at refresh (10 per page, up to 5 pages) with the total
+  comment count when exposed; the article-bottom "コメント追加取得"
+  button fetches 50 more at a time online and caches them. Extraction
+  is best-effort (embedded JSON / HTML) and may be empty depending on
+  page structure.
 - No official Yahoo API is used; RSS + article HTML parsing, so page
   structure changes may require parser updates.
