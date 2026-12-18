@@ -2418,6 +2418,15 @@ public class MainActivityLayoutTest {
                 "認証コードのお知らせ", "認証番号は 123456 です"));
         assertEquals("9876", MailNotifier.extractCode(
                 "ワンタイムパスワード", "コード: ９８７６"));
+        // Realtime IMAP IDLE: pushed-change line classification.
+        assertTrue(GmailImap.isIdleChangeLine("* 123 EXISTS"));
+        assertTrue(GmailImap.isIdleChangeLine("* 1 RECENT"));
+        assertTrue(GmailImap.isIdleChangeLine(
+                "* 5 FETCH (FLAGS (\\Seen))"));
+        assertTrue(!GmailImap.isIdleChangeLine("* OK Still here"));
+        assertTrue(!GmailImap.isIdleChangeLine("+ idling"));
+        assertTrue(!GmailImap.isIdleChangeLine(null));
+
         assertTrue("no code in plain mail",
                 MailNotifier.extractCode("請求書", "金額は 123456 円")
                         == null);

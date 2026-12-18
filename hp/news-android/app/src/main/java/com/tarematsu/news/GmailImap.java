@@ -12,6 +12,7 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
@@ -211,6 +212,56 @@ final class GmailImap {
                 uids = uids.subList(uids.size() - 20, uids.size());
             }
             return client.fetch(uids);
+        }
+    }
+
+
+    // ---------- realtime IDLE ----------
+
+    private static volatile Client activeIdleClient;
+
+    /** Untagged IDLE line that means the mailbox changed. */
+    static boolean isIdleChangeLine(String line) {
+        if (line == null || !line.startsWith("* ")) return false;
+        return line.matches("\\* \\d+ (EXISTS|RECENT|EXPUNGE).*")
+                || line.contains(" FETCH (");
+    }
+
+    /** Close the running IDLE connection (service shutdown). */
+    static void closeIdle() {
+        Client client = activeIdleClient;
+        if (client != null) client.closeSocketOnly();
+    }
+
+    /**
+     * Hold one IMAP IDLE connection to INBOX and invoke
+     * {@code onChanged} immediately when the server pushes a
+     * mailbox change (new mail). This is the realtime path:
+     * no polling, the socket sits idle and only wakes on push,
+     * so battery cost is one re-IDLE every 25 minutes (Gmail
+     * drops IDLE at ~29 min) plus a packet per new mail.
+     * Returns when {@code keepRunning} goes false; throws on
+     * connection failure so the caller can back off/reconnect.
+     */
+    static void runIdle(Context context,
+            java.util.function.BooleanSupplier keepRunning,
+            Runnable onChanged) throws Exception {
+        try (Client client = connect(context)) {
+            activeIdleClient = client;
+            try {
+                client.select("INBOX");
+                client.socket.setKeepAlive(true);
+                while (keepRunning.getAsBoolean()) {
+                    boolean changed = client.idleOnce(
+                            25L * 60 * 1000);
+                    if (!keepRunning.getAsBoolean()) break;
+                    if (changed) onChanged.run();
+                }
+            } finally {
+                if (activeIdleClient == client) {
+                    activeIdleClient = null;
+                }
+            }
         }
     }
 
@@ -937,6 +988,60 @@ final class GmailImap {
             messages.sort((a, b) ->
                     Long.compare(b.dateMs, a.dateMs));
             return messages;
+        }
+
+
+        /**
+         * One IDLE round: wait up to timeoutMs for a pushed
+         * change, then DONE and drain the tagged reply.
+         * Returns true when the mailbox changed.
+         */
+        boolean idleOnce(long timeoutMs) throws Exception {
+            String tag = "a" + (++tagSequence);
+            out.write((tag + " IDLE\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            socket.setSoTimeout(30000);
+            String continuation = readRawLine();
+            if (!continuation.startsWith("+")) {
+                throw new IOException("IDLEを開始できません: "
+                        + continuation);
+            }
+            boolean changed = false;
+            socket.setSoTimeout((int) timeoutMs);
+            try {
+                while (true) {
+                    String line = readRawLine();
+                    if (isIdleChangeLine(line)) {
+                        changed = true;
+                        break;
+                    }
+                    // "* OK Still here" etc.: keep waiting.
+                }
+            } catch (SocketTimeoutException e) {
+                // Quiet period elapsed: re-IDLE before Gmail's
+                // ~29-minute IDLE limit drops the connection.
+            }
+            socket.setSoTimeout(30000);
+            out.write("DONE\r\n".getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            while (true) {
+                String line = readRawLine();
+                if (line.startsWith(tag + " ")) {
+                    if (!line.startsWith(tag + " OK")) {
+                        throw new IOException("IDLE終了エラー: "
+                                + line);
+                    }
+                    return changed;
+                }
+            }
+        }
+
+        void closeSocketOnly() {
+            try {
+                if (socket != null) socket.close();
+            } catch (Exception ignored) {
+            }
         }
 
         private static long parseInternalDate(String value) {

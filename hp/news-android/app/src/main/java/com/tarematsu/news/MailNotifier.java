@@ -16,9 +16,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * New-mail notifications. A 15-minute periodic job (any network,
- * unlike the Wi-Fi-only news refresh) polls Gmail directly over
- * IMAP (standalone, GmailImap) and notifies for unread mail
+ * New-mail notifications. Realtime via IMAP IDLE
+ * (MailIdleService) with a 15-minute periodic poll as
+ * fallback; both check Gmail directly over IMAP (standalone,
+ * GmailImap) and notify for unread mail
  * newer than the UID watermark. When a verification code is
  * present in the subject/snippet it is shown in the notification
  * (user request).

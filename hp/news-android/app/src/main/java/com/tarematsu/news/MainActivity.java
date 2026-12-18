@@ -234,6 +234,7 @@ public class MainActivity extends Activity {
         fontScale = prefs().getFloat("fontScale", 1f);
         schedulePeriodicRefresh();
         MailNotifier.ensureChannel(this);
+        MailIdleService.start(this);
         AppUpdater.checkOnLaunch(this);
         if (getIntent() != null
                 && getIntent().getBooleanExtra("openMail", false)) {
@@ -421,8 +422,9 @@ public class MainActivity extends Activity {
                 .setPersisted(true)
                 .build();
         scheduler.schedule(job);
-        // New-mail notifications: 15-min direct IMAP poll of
-        // Gmail (any network), standalone in the app.
+        // New-mail notifications: realtime IMAP IDLE foreground
+        // service is primary; this 15-min direct IMAP poll is
+        // the fallback for when it is not running.
         JobInfo mailJob = new JobInfo.Builder(4202,
                 new ComponentName(context, RefreshJobService.class))
                 .setPeriodic(15L * 60 * 1000, 5L * 60 * 1000)
@@ -1288,7 +1290,9 @@ public class MainActivity extends Activity {
         panel.setBackgroundColor(BG2);
         boolean configured = GmailImap.isConfigured(this);
         TextView note = tv(configured
-                ? "Gmail（単体受信）: " + GmailImap.email(this)
+                ? "Gmail（単体受信・リアルタイム通知）: "
+                        + GmailImap.email(this)
+                        + "\n新着・認証番号はIMAP IDLEで即時通知します。"
                         + "\n変更する場合は新しいアプリパスワードを"
                         + "入力してください。"
                 : "Gmailをこのアプリ単体で受信します。"
@@ -1391,6 +1395,7 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, message,
                             Toast.LENGTH_LONG).show();
                     if (success) {
+                        MailIdleService.start(this);
                         selectedSource = "メール";
                         showList();
                         refresh(false);
@@ -1410,6 +1415,7 @@ public class MainActivity extends Activity {
                     outline(Color.rgb(235, 90, 90), 24));
             deleteButton.setOnClickListener(v -> {
                 GmailImap.clearCredentials(this);
+                MailIdleService.stop(this);
                 Toast.makeText(this, "Gmailアカウントを削除しました",
                         Toast.LENGTH_SHORT).show();
                 showSettings();
@@ -1419,6 +1425,35 @@ public class MainActivity extends Activity {
             buttons.addView(deleteButton, deleteParams);
         }
         panel.addView(buttons);
+        if (configured) {
+            android.os.PowerManager power = getSystemService(
+                    android.os.PowerManager.class);
+            boolean exempt = power != null && power
+                    .isIgnoringBatteryOptimizations(
+                            getPackageName());
+            if (!exempt) {
+                TextView batteryButton = tv(
+                        "電池最適化を外してリアルタイム受信を安定させる",
+                        13, BLUE, true);
+                batteryButton.setGravity(Gravity.CENTER);
+                batteryButton.setPadding(dp(16), dp(10), dp(16),
+                        dp(10));
+                batteryButton.setBackground(outline(BLUE, 24));
+                batteryButton.setOnClickListener(v -> {
+                    try {
+                        startActivity(new Intent(
+                                android.provider.Settings
+                                        .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:"
+                                        + getPackageName())));
+                    } catch (Exception ignored) {
+                    }
+                });
+                LinearLayout.LayoutParams batteryParams = wrap();
+                batteryParams.topMargin = dp(10);
+                panel.addView(batteryButton, batteryParams);
+            }
+        }
         return panel;
     }
 
