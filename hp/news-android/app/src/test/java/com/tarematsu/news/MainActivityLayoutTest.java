@@ -644,6 +644,58 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void genericBodyExtractionStripsChrome() {
+        // 読売-style page: nav paragraph, article, coupon/campaign
+        // promos and related links around the body.
+        String html = "<html><body>"
+                + "<header><p>朝刊記事 紙面ビューアー 社説 English"
+                + " さがす ヘルプ ログインはこちらからどうぞ</p></header>"
+                + "<nav><p>政治 経済 国際 社会 地域 スポーツ"
+                + " エンタメ ライフ サイエンス 教育</p></nav>"
+                + "<article class=\"article-content\">"
+                + "<p>長野県松本市の山中で私的な訓練に参加した隊員が"
+                + "死亡した事件で、県警は関係者五人を傷害容疑で"
+                + "逮捕したと発表した。捜査は続いている。</p>"
+                + "<p>発表によると、五人は共謀して多数回にわたり"
+                + "背中などを殴打し、重傷を負わせたとされる。"
+                + "県警は認否を明らかにしていない。</p>"
+                + "<p>読売新聞を検索でお気に入りに"
+                + "（詳しくはこちら）</p>"
+                + "</article>"
+                + "<aside><p>【お年玉キャンペーン】高性能空気清浄機を"
+                + "2人にプレゼント。新着クーポンも配布中です。</p>"
+                + "<p><a href=\"/a\">関連記事タイトルその一はこちら</a>"
+                + "<a href=\"/b\">関連記事タイトルその二はこちら</a>"
+                + "<a href=\"/c\">関連記事タイトルその三はこちら</a></p>"
+                + "</aside>"
+                + "<footer><p>Copyright THE YOMIURI SHIMBUN. "
+                + "All Rights Reserved. 会社案内 サイトマップ</p>"
+                + "</footer></body></html>";
+        String body = NewsStore.extractBody(html);
+        assertTrue("article body kept",
+                body.contains("傷害容疑で逮捕したと発表した")
+                        && body.contains("認否を明らかにしていない"));
+        for (String noise : new String[] {
+                "朝刊記事", "紙面ビューアー", "さがす", "ヘルプ",
+                "お年玉キャンペーン", "新着クーポン", "関連記事",
+                "Copyright", "詳しくはこちら"}) {
+            assertFalse("chrome stripped: " + noise,
+                    body.contains(noise));
+        }
+        // Cached chrome glued into one paragraph is cleaned on load.
+        String cached = NewsStore.cleanBody(
+                "朝刊記事\n紙面ビューアー\n社説\nEnglish\nさがす\n"
+                        + "ヘルプ\n\n本文の段落がここにあります。"
+                        + "十分な長さの文章です。\n\n"
+                        + "【お年玉キャンペーン】空気清浄機を2人に"
+                        + "プレゼントします。応募はこちらから。");
+        assertTrue("cached body cleaned",
+                cached.contains("本文の段落")
+                        && !cached.contains("朝刊記事")
+                        && !cached.contains("キャンペーン"));
+    }
+
+    @Test
     public void emptyCacheStillRendersChromeAndEmptyState()
             throws Exception {
         MainActivity activity =

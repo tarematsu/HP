@@ -1125,15 +1125,6 @@ public class MainActivity extends Activity {
         nameParams.leftMargin = dp(10);
         head.addView(nameCol, nameParams);
 
-        TextView follow = tv("👤⁺ フォロー", 12, INK, false);
-        follow.setBackground(outline(BORDER, 16));
-        follow.setPadding(dp(10), dp(5), dp(10), dp(5));
-        follow.setOnClickListener(v -> follow.setText(
-                follow.getText().toString().contains("中")
-                        ? "👤⁺ フォロー" : "フォロー中"));
-        LinearLayout.LayoutParams followParams = wrap();
-        followParams.leftMargin = dp(8);
-        head.addView(follow, followParams);
         TextView dots = tv("…", 18, GRAY, true);
         dots.setPadding(dp(8), 0, 0, 0);
         head.addView(dots);
@@ -1163,9 +1154,7 @@ public class MainActivity extends Activity {
         int reply = comment.optInt("reply", 0);
         JSONArray replies = comment.optJSONArray("replies");
         int haveReplies = replies == null ? 0 : replies.length();
-        TextView faces = tv("☺☺☺", 13, ORANGE, false);
-        reactions.addView(faces);
-        TextView replyView = tv(" 返信" + reply + "件"
+        TextView replyView = tv("返信" + reply + "件"
                 + (haveReplies > 0 ? " ▼" : ""), 13, BLUE, false);
         replyView.setPadding(dp(4), dp(6), dp(8), dp(6));
         reactions.addView(replyView);
@@ -1199,11 +1188,10 @@ public class MainActivity extends Activity {
                 boolean show = replyBox.getVisibility() != View.VISIBLE;
                 replyBox.setVisibility(
                         show ? View.VISIBLE : View.GONE);
-                replyView.setText(" 返信" + reply + "件"
+                replyView.setText("返信" + reply + "件"
                         + (show ? " ▲" : " ▼"));
             };
             replyView.setOnClickListener(toggle);
-            faces.setOnClickListener(toggle);
         } else if (reply > 0) {
             replyView.setOnClickListener(v -> Toast.makeText(this,
                     "返信は未取得です。更新すると取得します",

@@ -2306,24 +2306,234 @@ final class NewsStore {
         return suffix.find() ? suffix.group(1) : "";
     }
 
-    private static String extractBody(String html) {
-        // Drop <noscript> blocks first: that is where the
-        // "JavaScriptの設定を有効にしてください" boilerplate lives.
-        String cleaned = html.replaceAll(
-                "(?is)<noscript[^>]*>.*?</noscript>", " ");
-        // Article body paragraphs; fall back to all long paragraphs.
+    /**
+     * Generic article-body extraction (Yahoo, はてブ link targets,
+     * note). Publisher pages wrap the body in nav/ads/related-link
+     * chrome whose text also sits in long <p> blocks (読売: a nav
+     * paragraph with 朝刊記事/紙面ビューアー/社説…, coupon and
+     * campaign promos after the body), so plain "all long
+     * paragraphs" pulls that in. Instead: drop structural chrome
+     * (header/footer/nav/aside/form… and noise-class blocks), pick
+     * the best article region (<article>/<main>/article-body-like
+     * container scored by usable paragraph text), then keep
+     * paragraphs that pass link-density and boilerplate filters.
+     */
+    static String extractBody(String html) {
+        if (html == null || html.isEmpty()) return "";
+        String cleaned = html
+                .replaceAll("(?is)<(script|style|noscript|iframe|svg|"
+                        + "form|button|select|textarea)[^>]*>.*?</\\1>",
+                        " ");
+        for (String tag : new String[] {
+                "header", "footer", "nav", "aside"}) {
+            cleaned = removeBlocks(cleaned, tag, null);
+        }
+        cleaned = removeBlocks(cleaned, null, NOISE_CLASS);
+        String region = bestArticleRegion(cleaned);
+        String scope = region.isEmpty() ? cleaned : region;
+        List<String> paragraphs = usableParagraphs(scope);
+        int chars = 0;
+        for (String p : paragraphs) chars += p.length();
+        if (chars < 150 && !region.isEmpty()) {
+            // Body not in <p> (some blogs): text lines of the
+            // article region only, never the whole page.
+            List<String> lines = usableLines(region);
+            int lineChars = 0;
+            for (String line : lines) lineChars += line.length();
+            if (lineChars > chars) paragraphs = lines;
+        }
         StringBuilder sb = new StringBuilder();
-        Matcher m = Pattern.compile("<p[^>]*>(.*?)</p>", Pattern.DOTALL)
-                .matcher(cleaned);
-        while (m.find() && sb.length() < 20000) {
-            String text = stripTags(m.group(1)).trim();
-            if (text.length() >= 30 && !isBoilerplate(text)) {
-                if (sb.length() > 0) sb.append("\n\n");
-                sb.append(text);
-            }
+        for (String p : paragraphs) {
+            if (sb.length() >= 20000) break;
+            if (sb.length() > 0) sb.append("\n\n");
+            sb.append(p);
         }
         return cleanBody(sb.toString());
     }
+
+    /** class/id fragments marking chrome, not article text. */
+    private static final Pattern NOISE_CLASS = Pattern.compile(
+            "(?i)(^|[-_ ])(nav|header|footer|sidebar|side-bar|related|"
+                    + "ranking|recommend|coupon|campaign|advert|promo|"
+                    + "banner|breadcrumb|global-menu|utility|sns-share|"
+                    + "share-button|follow-button|newsletter|"
+                    + "subscription|paywall|cookie)([-_ ]|$)");
+
+    /** class/id fragments marking the article body container. */
+    private static final Pattern ARTICLE_CLASS = Pattern.compile(
+            "(?i)(article|entry|post|story)[-_ ]?(body|content|text)"
+                    + "|(body|main)[-_ ]?(text|content)"
+                    + "|^article$|^entry$|^post$");
+
+    /**
+     * Removes balanced blocks of the given tag (any of
+     * div/section/ul when tag is null) whose opening tag's class/id
+     * matches classPattern (all blocks when null).
+     */
+    private static String removeBlocks(String html, String tag,
+            Pattern classPattern) {
+        String tags = tag != null ? tag : "div|section|ul";
+        Matcher open = Pattern.compile(
+                "<(" + tags + ")\\b[^>]*>", Pattern.CASE_INSENSITIVE)
+                .matcher(html);
+        StringBuilder out = new StringBuilder();
+        int copied = 0;
+        while (open.find()) {
+            if (open.start() < copied) continue; // inside removed block
+            if (classPattern != null
+                    && !classPattern.matcher(open.group()).find()) {
+                continue;
+            }
+            int end = blockEnd(html, open.group(1), open.end());
+            if (end < 0) continue;
+            out.append(html, copied, open.start()).append(' ');
+            copied = end;
+        }
+        out.append(html, copied, html.length());
+        return out.toString();
+    }
+
+    /** End index (exclusive) of the block opened before from, or -1. */
+    private static int blockEnd(String html, String tag, int from) {
+        Matcher m = Pattern.compile(
+                "</?" + tag + "\\b[^>]*>", Pattern.CASE_INSENSITIVE)
+                .matcher(html);
+        m.region(from, html.length());
+        int depth = 1;
+        while (m.find()) {
+            if (m.group().startsWith("</")) {
+                if (--depth == 0) return m.end();
+            } else if (!m.group().endsWith("/>")) {
+                depth++;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Best article region: <article>/<main> blocks and containers
+     * with an article-body-like class/id, scored by usable
+     * paragraph characters. Empty when nothing scores 150+ chars
+     * (caller then scans the whole cleaned page).
+     */
+    private static String bestArticleRegion(String html) {
+        String best = "";
+        int bestScore = 149;
+        Matcher open = Pattern.compile(
+                "<(article|main|div|section)\\b[^>]*>",
+                Pattern.CASE_INSENSITIVE).matcher(html);
+        while (open.find()) {
+            String name = open.group(1).toLowerCase(Locale.ROOT);
+            boolean semantic = name.equals("article")
+                    || name.equals("main");
+            if (!semantic && !ARTICLE_CLASS.matcher(open.group())
+                    .find()) {
+                continue;
+            }
+            int end = blockEnd(html, name, open.end());
+            if (end < 0) continue;
+            String region = html.substring(open.end(), end);
+            int score = 0;
+            for (String p : usableParagraphs(region)) {
+                score += p.length();
+            }
+            // Semantic containers win ties over class guesses.
+            if (semantic) score += 50;
+            if (score > bestScore) {
+                bestScore = score;
+                best = region;
+            }
+        }
+        return best;
+    }
+
+    /** Paragraphs passing length, link-density and noise filters. */
+    private static List<String> usableParagraphs(String html) {
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile("<p\\b[^>]*>(.*?)</p>",
+                Pattern.DOTALL | Pattern.CASE_INSENSITIVE).matcher(html);
+        while (m.find()) {
+            String inner = m.group(1);
+            String text = cleanParagraph(stripTags(inner));
+            if (text.length() < 30 || isBoilerplate(text)) continue;
+            // Related-link / ranking blocks are mostly anchor text.
+            int linkChars = 0;
+            Matcher links = Pattern.compile("<a\\b[^>]*>(.*?)</a>",
+                    Pattern.DOTALL | Pattern.CASE_INSENSITIVE)
+                    .matcher(inner);
+            while (links.find()) {
+                linkChars += stripTags(links.group(1)).trim().length();
+            }
+            double density = (double) linkChars / text.length();
+            if (density > 0.5
+                    || (density > 0.35 && text.length() < 200)) {
+                continue;
+            }
+            if (seen.add(text)) out.add(text);
+        }
+        return out;
+    }
+
+    /** Fallback text lines for bodies not marked up with <p>. */
+    private static List<String> usableLines(String region) {
+        String text = stripTags(region
+                .replaceAll("(?i)</(div|li|td|h[1-6]|blockquote)>", "\n")
+                .replaceAll("(?i)<br[^>]*>", "\n"));
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String line : text.split("\n")) {
+            String p = line.trim();
+            if (p.length() >= 30 && !isBoilerplate(p)
+                    && seen.add(p)) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    /** Drops boilerplate lines inside one paragraph, normalizes ws. */
+    private static String cleanParagraph(String text) {
+        StringBuilder sb = new StringBuilder();
+        for (String line : text.split("\n")) {
+            String p = line.trim().replaceAll("[ \\t\\u3000]{2,}", " ");
+            if (p.isEmpty() || isBoilerplateLine(p)) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(p);
+        }
+        return sb.toString().trim();
+    }
+
+    /** Whole-line nav/promo labels (exact or near-exact matches). */
+    private static boolean isBoilerplateLine(String line) {
+        if (line.length() <= 24 && BOILERPLATE_LINES.contains(line)) {
+            return true;
+        }
+        return line.length() < 80 && BOILERPLATE_LINE_PATTERNS
+                .matcher(line).find();
+    }
+
+    private static final Set<String> BOILERPLATE_LINES = new HashSet<>(
+            java.util.Arrays.asList(
+                    "朝刊記事", "紙面ビューアー", "社説", "English",
+                    "さがす", "ヘルプ", "ログイン", "会員登録",
+                    "マイページ", "トップ", "速報", "ランキング",
+                    "関連記事", "おすすめ記事", "あわせて読みたい",
+                    "新着クーポン", "クーポン", "広告", "PR",
+                    "サイトマップ", "会社案内", "お問い合わせ",
+                    "プライバシーポリシー", "利用規約", "利用規約等",
+                    "English简体中文繁體中文"));
+
+    private static final Pattern BOILERPLATE_LINE_PATTERNS =
+            Pattern.compile("【[^】]*キャンペーン】|新着クーポン"
+                    + "|クーポン一覧|お得なクーポン"
+                    + "|^(関連記事|おすすめ|人気記事|注目記事|"
+                    + "あわせて読みたい|こちらもおすすめ)"
+                    + "|Copyright|All Rights Reserved"
+                    + "|プライバシーポリシー|個人情報の取り扱い"
+                    + "|この記事をシェア|SNSでシェア|フォローする$"
+                    + "|^(ログイン|会員登録|無料会員|有料会員)"
+                    + "|続きを読むには|会員限定記事");
 
     /**
      * Removes Yahoo page boilerplate (noscript/JavaScript notices) and
@@ -2339,7 +2549,9 @@ final class NewsStore {
                 .replaceAll("JavaScriptの設定を有効にしてください。?", "");
         StringBuilder sb = new StringBuilder();
         for (String paragraph : text.split("\n{2,}")) {
-            String p = paragraph.trim();
+            // Also strip nav/promo lines glued into a cached
+            // paragraph (older extractor kept whole chrome blocks).
+            String p = cleanParagraph(paragraph);
             if (p.isEmpty() || isBoilerplate(p)) continue;
             if (sb.length() > 0) sb.append("\n\n");
             sb.append(p);
@@ -2357,11 +2569,30 @@ final class NewsStore {
         }
         // Author line, e.g. "西山守桜美林大学准教授/コンサルタント"
         // + "フォロー12/18(金) 8:17（写真:…）".
-        return text.length() < 150
+        if (text.length() < 150
                 && text.contains("フォロー")
                 && Pattern.compile("\\d{1,2}/\\d{1,2}\\([日月火水木金土]\\)")
-                        .matcher(text).find();
+                        .matcher(text).find()) {
+            return true;
+        }
+        // Short promo/subscription paragraphs publishers append
+        // around the body (coupons, campaigns, tie-ups, sign-ups).
+        // Length-capped so real articles about campaigns survive.
+        return text.length() < 200 && PROMO_PATTERNS.matcher(text).find();
     }
+
+    private static final Pattern PROMO_PATTERNS = Pattern.compile(
+            "クーポン|タイアップ|お年玉キャンペーン"
+                    + "|キャンペーン[^。]{0,30}(プレゼント|当たる|応募|"
+                    + "を[0-9０-９]+人に|開催中)"
+                    + "|月額[^。]{0,20}読み放題|読み放題プラン"
+                    + "|有料会員(登録|限定)|会員登録(はこちら|すると)"
+                    + "|Google検索で[^。]{0,30}優先的に表示"
+                    + "|検索でお気に入り|詳しくはこちら[）)]?$"
+                    + "|国内外約[0-9０-９]+の拠点"
+                    + "|最新の情報を是非ご覧ください"
+                    + "|会社案内サイト|グループ会社概要"
+                    + "|Copyright|All Rights Reserved");
 
     /**
      * Total comment count as shown on the original pages (parent +
