@@ -1,3 +1,4 @@
+// Amazon Music playlist collector (slice-parse source model; see f0d2922d).
 import { getJson, putJson, text, objectValue as object } from './shared-utils.js';
 const AMAZON_HOST = 'music.amazon.co.jp';
 const AMAZON_ORIGIN = `https://${AMAZON_HOST}`;
