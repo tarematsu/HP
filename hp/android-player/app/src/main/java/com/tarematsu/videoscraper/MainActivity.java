@@ -124,8 +124,6 @@ public final class MainActivity extends Activity {
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(webView, true);
-        // Drop any manga cookies a previous process may have left behind.
-        clearMangaCookies();
         WebView.setWebContentsDebuggingEnabled(false);
         webView.addJavascriptInterface(new NativeBridge(), "VideoPlayerNative");
         webView.setWebViewClient(new Client());
@@ -153,11 +151,12 @@ public final class MainActivity extends Activity {
         view.setBackgroundColor(0xff111111);
         WebSettings s = view.getSettings();
         s.setJavaScriptEnabled(true);
-        // Incognito-like: no DOM storage / database / form data, no cache.
-        s.setDomStorageEnabled(false);
-        s.setDatabaseEnabled(false);
+        // Cache and cookies may persist; only browsing history is wiped
+        // (on close/pause, in destroyMangaView).
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
         s.setSaveFormData(false);
-        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(true);
@@ -167,7 +166,7 @@ public final class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSafeBrowsingEnabled(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
@@ -204,11 +203,10 @@ public final class MainActivity extends Activity {
 
     private void showManga() {
         if (!authenticated || isFinishing() || isDestroyed()) return;
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         if (mangaView == null) {
             // Fresh WebView per session; the previous one was destroyed on
-            // close, so no history/cache from earlier browsing can remain.
-            clearMangaCookies();
+            // close with its history cleared. Cache/cookies persist.
             mangaView = createMangaView();
             rootLayout.addView(mangaView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -226,9 +224,8 @@ public final class MainActivity extends Activity {
         if (webView != null) webView.requestFocus();
     }
 
-    // Wipe everything the manga session may have stored and destroy its
-    // WebView. CookieManager is shared with the player, so only nhentai
-    // cookies are expired (by name); the player's session is untouched.
+    // Clear the manga browsing history and destroy its WebView. Cache and
+    // cookies are intentionally kept.
     private void destroyMangaView() {
         if (mangaView == null) return;
         WebView view = mangaView;
@@ -236,29 +233,10 @@ public final class MainActivity extends Activity {
         view.stopLoading();
         view.loadUrl("about:blank");
         view.clearHistory();
-        view.clearFormData();
-        view.clearCache(true);
-        clearMangaCookies();
         if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
         view.destroy();
     }
 
-    private static void clearMangaCookies() {
-        CookieManager cm = CookieManager.getInstance();
-        for (String url : new String[] {"https://nhentai.net/", "https://www.nhentai.net/"}) {
-            String cookies = cm.getCookie(url);
-            if (cookies == null) continue;
-            for (String pair : cookies.split(";")) {
-                String name = pair.split("=", 2)[0].trim();
-                if (name.isEmpty()) continue;
-                for (String domain : new String[] {"nhentai.net", ".nhentai.net"}) {
-                    cm.setCookie(url, name + "=; Domain=" + domain
-                            + "; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
-                }
-            }
-        }
-        cm.flush();
-    }
 
     private void setPrivacyOverlayVisible(boolean visible) {
         if (privacyOverlay == null) return;
@@ -523,9 +501,9 @@ public final class MainActivity extends Activity {
         public void lockOrientation(String orientation) {
             int requested = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
             if ("landscape".equals(orientation)) {
-                requested = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+                requested = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
             } else if ("portrait".equals(orientation)) {
-                requested = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT;
+                requested = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
             }
             int target = requested;
             runOnUiThread(() -> {

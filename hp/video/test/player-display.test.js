@@ -88,6 +88,6 @@ test('tab selection applies category lock via web and native bridges', async () 
     new URL('../../android-player/app/src/main/java/com/tarematsu/videoscraper/MainActivity.java', import.meta.url),
     'utf8'
   );
-  assert.match(activity, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
-  assert.match(activity, /SCREEN_ORIENTATION_SENSOR_PORTRAIT/);
+  assert.match(activity, /SCREEN_ORIENTATION_LANDSCAPE/);
+  assert.match(activity, /SCREEN_ORIENTATION_PORTRAIT/);
 });
