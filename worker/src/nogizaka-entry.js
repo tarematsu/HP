@@ -137,6 +137,7 @@ export async function runNogizakaQueue(batch, env, dependencies = {}) {
         stage: message?.body?.stage || null,
         attempts: Math.max(1, Math.trunc(Number(message?.attempts)) || 1),
         permanent: failure.permanent,
+        d1_daily_limit: failure.d1DailyLimit,
         retry_delay_seconds: failure.retryDelaySeconds,
         error: String(error?.message || error).slice(0, 800),
       }));
