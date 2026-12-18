@@ -76,7 +76,7 @@ public class MainActivityLayoutTest {
             if (job.getNetworkType()
                     == android.app.job.JobInfo.NETWORK_TYPE_UNMETERED) {
                 unmeteredJob = true;
-                assertTrue("periodic job should run every 3h",
+                assertTrue("periodic job should run every 30 min",
                         job.getIntervalMillis()
                                 == MainActivity.PERIODIC_JOB_INTERVAL_MS);
             }
@@ -1143,10 +1143,69 @@ public class MainActivityLayoutTest {
         // Already refreshing: no overlap.
         assertFalse(MainActivity.shouldAutoRefresh(
                 now, now - 600 * min, 0, true, true, true));
-        // Cadence stays rough: 30 min checks, 3 h background job.
+        // Cadence stays rough: 30 min checks, 30 min background job
+        // staggering every category through a 6 h cycle.
         assertTrue(MainActivity.AUTO_CHECK_INTERVAL_MS == 30 * min);
         assertTrue(MainActivity.PERIODIC_JOB_INTERVAL_MS
-                == 3L * 60 * min);
+                == 30 * min);
+        assertTrue(NewsStore.AUTO_REFRESH_CYCLE_MS
+                == 6L * 60 * min);
+    }
+
+    @Test
+    public void allCategoriesAutoRefreshWithinSixHours() {
+        long hour = 60L * 60 * 1000;
+        java.util.List<String> keys =
+                NewsStore.allAutoRefreshKeys();
+        // Yahoo 7 + はてブ 9 + note 8 + 5ch 4 + Gigazine 5
+        // + Togetter 8 + 匿名 3 + 株価 1, no duplicates, and
+        // subcategories are included even if never opened.
+        assertTrue("all keys covered: " + keys.size(),
+                keys.size() == 45);
+        assertTrue(new java.util.HashSet<>(keys).size()
+                == keys.size());
+        assertTrue(keys.contains("主要"));
+        assertTrue(keys.contains("はてブ:ゲーム"));
+        assertTrue(keys.contains("note:経済・投資"));
+        assertTrue(keys.contains("5chまとめ:痛いニュース"));
+        assertTrue(keys.contains("Gigazine:社会"));
+        assertTrue(keys.contains("Togetter:ネタ"));
+        assertTrue(keys.contains("匿名はてな:注目"));
+        assertTrue(keys.contains("株価"));
+        // 30 min job x 12 runs per 6h cycle must cover all keys.
+        int batch = NewsStore.backgroundBatchSize();
+        long runs = NewsStore.AUTO_REFRESH_CYCLE_MS
+                / NewsStore.BACKGROUND_JOB_INTERVAL_MS;
+        assertTrue("batch covers cycle: " + batch,
+                batch * runs >= keys.size());
+        assertTrue("batch stays small: " + batch, batch <= 4);
+        // Due selection: never-fetched first, then stalest; fresh
+        // categories wait, recent failures back off for an hour
+        // without blocking the rest.
+        long now = 1_000_000_000_000L;
+        java.util.Map<String, Long> fetched =
+                new java.util.HashMap<>();
+        java.util.Map<String, Long> errors =
+                new java.util.HashMap<>();
+        for (String key : keys) fetched.put(key, now - hour);
+        fetched.put("主要", 0L);            // never opened
+        fetched.put("国内", now - 6 * hour); // stalest fetched
+        fetched.put("経済", now - 6 * hour);
+        errors.put("経済", now - 10 * 60 * 1000); // in backoff
+        fetched.put("国際", now - 6 * hour);
+        errors.put("国際", now - 2 * hour); // backoff expired
+        java.util.List<String> due = NewsStore.dueAutoRefreshKeys(
+                now, fetched, errors,
+                NewsStore.BACKGROUND_MIN_AGE_MS);
+        assertTrue("due keys: " + due, due.size() == 3);
+        assertTrue("never-fetched first",
+                "主要".equals(due.get(0)));
+        assertTrue("failing category backed off",
+                !due.contains("経済"));
+        assertTrue("expired backoff due again",
+                due.contains("国際"));
+        assertTrue("fresh categories not due",
+                !due.contains("はてブ:ゲーム"));
     }
 
     @Test

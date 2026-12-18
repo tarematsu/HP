@@ -3,9 +3,11 @@ package com.tarematsu.news;
 import android.app.job.JobParameters;
 import android.app.job.JobService;
 
-/** Periodic (3h, unmetered/Wi-Fi only) background refresh.
- * Each run refreshes at most the 3 stalest categories (2.5h+ old),
- * rotating through all of them without excessive requests. */
+/** Periodic (30 min, unmetered/Wi-Fi only) background refresh.
+ * Each run refreshes the stalest few categories (5.5h+ old, never
+ * opened ones included), staggered so every category of every
+ * source is covered within the 6h auto-refresh cycle without a
+ * burst. See NewsStore.backgroundBatchSize. */
 public class RefreshJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
@@ -13,10 +15,12 @@ public class RefreshJobService extends JobService {
             boolean reschedule = false;
             try {
                 int done = NewsStore.refreshStale(this,
-                        150L * 60 * 1000, 3);
-                // Stale categories existed but every refresh
-                // failed: ask JobScheduler to retry with backoff
-                // instead of waiting for the next 3h period.
+                        NewsStore.BACKGROUND_MIN_AGE_MS,
+                        NewsStore.backgroundBatchSize());
+                // Due categories existed but every attempt failed:
+                // ask JobScheduler to retry with backoff instead of
+                // waiting for the next 30 min period. (Nothing due
+                // returns -1 and does not reschedule.)
                 reschedule = done == 0;
             } catch (Exception ignored) {
                 reschedule = true;

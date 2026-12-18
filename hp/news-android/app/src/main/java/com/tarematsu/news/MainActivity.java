@@ -76,7 +76,11 @@ public class MainActivity extends Activity {
     static final long AUTO_REFRESH_AGE_MS = 45L * 60 * 1000;
     static final long AUTO_CHECK_INTERVAL_MS = 30L * 60 * 1000;
     static final long AUTO_MIN_ATTEMPT_INTERVAL_MS = 30L * 60 * 1000;
-    static final long PERIODIC_JOB_INTERVAL_MS = 3L * 60 * 60 * 1000;
+    // Background job cadence: every 30 min it refreshes the stalest
+    // few categories, covering every category of every source
+    // within the 6h cycle (see NewsStore.backgroundBatchSize).
+    static final long PERIODIC_JOB_INTERVAL_MS =
+            NewsStore.BACKGROUND_JOB_INTERVAL_MS;
 
     // Original dark-theme palette.
     private static final int BG = Color.rgb(17, 20, 24);
@@ -348,7 +352,7 @@ public class MainActivity extends Activity {
         JobInfo job = new JobInfo.Builder(JOB_ID,
                 new ComponentName(context, RefreshJobService.class))
                 .setPeriodic(PERIODIC_JOB_INTERVAL_MS,
-                        30L * 60 * 1000)
+                        10L * 60 * 1000)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
                 .setPersisted(true)
                 .build();

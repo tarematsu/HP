@@ -786,52 +786,122 @@ final class NewsStore {
         return refresh(context, DEFAULT_CATEGORY);
     }
 
+    // Every category of every source auto-refreshes on a 6h cycle
+    // (Wi-Fi/unmetered only; manual pull-to-refresh is unaffected).
+    // The background job runs every 30 min and refreshes only the
+    // stalest few, so all categories are covered within the cycle
+    // without a 45-category burst: 12 runs x 4 = 48 slots for the
+    // current 45 keys. A category becomes due one job interval
+    // before the cycle ends, so in steady state it is refreshed
+    // roughly every 5.5-6h. Never-opened subcategories are included
+    // (fetchedAt 0 = stalest), so their cache is ready offline.
+    static final long AUTO_REFRESH_CYCLE_MS = 6L * 60 * 60 * 1000;
+    static final long BACKGROUND_JOB_INTERVAL_MS = 30L * 60 * 1000;
+    static final long BACKGROUND_MIN_AGE_MS =
+            AUTO_REFRESH_CYCLE_MS - BACKGROUND_JOB_INTERVAL_MS;
+    // A failing category is retried at most hourly and does not
+    // block the rotation behind it.
+    static final long BACKGROUND_FAILURE_BACKOFF_MS = 60L * 60 * 1000;
+
+    /** Every store key covered by the 6h auto-refresh cycle. */
+    static List<String> allAutoRefreshKeys() {
+        List<String> keys = new ArrayList<>();
+        for (String[] entry : CATEGORIES) keys.add(entry[0]);
+        for (String source : EXTERNAL_SOURCES) {
+            for (String label : sourceCategoryLabels(source)) {
+                keys.add(sourceCategoryKey(source, label));
+            }
+        }
+        return keys;
+    }
+
+    /** Categories per background run, sized to cover all keys
+     *  within one cycle at the job interval (ceil division). */
+    static int backgroundBatchSize() {
+        long runsPerCycle = AUTO_REFRESH_CYCLE_MS
+                / BACKGROUND_JOB_INTERVAL_MS;
+        int keys = allAutoRefreshKeys().size();
+        return (int) Math.max(1,
+                (keys + runsPerCycle - 1) / runsPerCycle);
+    }
+
     /**
-     * Refreshes up to {@code maxCategories} categories whose cache is
-     * at least {@code minAgeMs} old, stalest first. Used by the
-     * periodic Wi-Fi job so categories rotate instead of all being
-     * refetched every run. Each refresh also re-measures recent
-     * articles' comment counts. Returns how many were refreshed,
-     * or -1 when nothing was stale.
+     * Due keys, stalest first: cache at least {@code minAgeMs} old
+     * (never fetched counts as stalest) and not in failure backoff
+     * (last error newer than the cache and under
+     * {@link #BACKGROUND_FAILURE_BACKOFF_MS} old).
+     */
+    static List<String> dueAutoRefreshKeys(long now,
+            java.util.Map<String, Long> fetchedAt,
+            java.util.Map<String, Long> errorAt, long minAgeMs) {
+        List<String[]> due = new ArrayList<>();
+        for (String key : allAutoRefreshKeys()) {
+            long at = fetchedAt.getOrDefault(key, 0L);
+            if (now - at < minAgeMs) continue;
+            long failedAt = errorAt.getOrDefault(key, 0L);
+            if (failedAt > at
+                    && now - failedAt
+                            < BACKGROUND_FAILURE_BACKOFF_MS) {
+                continue;
+            }
+            due.add(new String[]{key, String.valueOf(at)});
+        }
+        Collections.sort(due, (a, b) -> Long.compare(
+                Long.parseLong(a[1]), Long.parseLong(b[1])));
+        List<String> keys = new ArrayList<>();
+        for (String[] entry : due) keys.add(entry[0]);
+        return keys;
+    }
+
+    /**
+     * Refreshes up to {@code maxCategories} due categories, stalest
+     * first. Used by the periodic Wi-Fi job so all categories
+     * rotate through the 6h cycle instead of all being refetched
+     * every run. Each refresh also re-measures recent articles'
+     * comment counts. Attempts are capped at twice the batch so a
+     * run full of failures still ends quickly; failed categories
+     * back off for an hour (see dueAutoRefreshKeys) and the next
+     * run moves on to the rest. Returns how many were refreshed,
+     * 0 when attempts were made but all failed, or -1 when nothing
+     * was due.
      */
     static int refreshStale(Context context, long minAgeMs,
             int maxCategories) {
-        JSONObject fetchedAt = fetchedAtByCategory(loadRoot(context));
-        long now = System.currentTimeMillis();
-        List<String[]> stale = new ArrayList<>();
-        for (String[] entry : CATEGORIES) {
-            long at = fetchedAt.optLong(entry[0], 0);
-            if (now - at >= minAgeMs) {
-                stale.add(new String[]{entry[0],
-                        String.valueOf(at)});
+        JSONObject fetchedJson =
+                fetchedAtByCategory(loadRoot(context));
+        JSONObject errorsJson = refreshErrors(context);
+        java.util.Map<String, Long> fetchedAt =
+                new java.util.HashMap<>();
+        java.util.Map<String, Long> errorAt =
+                new java.util.HashMap<>();
+        for (String key : allAutoRefreshKeys()) {
+            fetchedAt.put(key, fetchedJson.optLong(key, 0));
+            JSONObject error = errorsJson.optJSONObject(key);
+            if (error != null) {
+                errorAt.put(key, error.optLong("at", 0));
             }
         }
-        for (String source : EXTERNAL_SOURCES) {
-            for (String label : sourceCategoryLabels(source)) {
-                String key = sourceCategoryKey(source, label);
-                long at = fetchedAt.optLong(key, 0);
-                // Subcategories join the rotation only once opened
-                // (fetchedAt stamped); defaults always rotate.
-                if (at == 0 && !key.equals(source)) continue;
-                if (now - at >= minAgeMs) {
-                    stale.add(new String[]{key, String.valueOf(at)});
-                }
-            }
-        }
-        Collections.sort(stale, (a, b) -> Long.compare(
-                Long.parseLong(a[1]), Long.parseLong(b[1])));
+        List<String> due = dueAutoRefreshKeys(
+                System.currentTimeMillis(), fetchedAt, errorAt,
+                minAgeMs);
+        if (due.isEmpty()) return -1;
         int done = 0;
-        for (String[] entry : stale) {
-            if (done >= maxCategories) break;
+        int attempts = 0;
+        for (String key : due) {
+            if (done >= maxCategories
+                    || attempts >= maxCategories * 2) {
+                break;
+            }
+            attempts++;
             try {
-                refresh(context, entry[0]);
+                refresh(context, key);
                 done++;
             } catch (Exception e) {
-                Log.w(TAG, "refreshStale " + entry[0]
+                Log.w(TAG, "refreshStale " + key
                         + " failed: " + shortError(e));
             }
         }
-        return stale.isEmpty() ? -1 : done;
+        return done;
     }
 
     /**
