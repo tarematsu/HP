@@ -34,10 +34,23 @@ import java.util.regex.Pattern;
  * can be fetched on demand via {@link #fetchMoreComments}.
  */
 final class NewsStore {
-    private static final String RSS_URL =
-            "https://news.yahoo.co.jp/rss/topics/top-picks.xml";
-    private static final int MAX_ARTICLES = 300;
+    /** Category name -> RSS path under https://news.yahoo.co.jp/rss/. */
+    static final String[][] CATEGORIES = {
+        {"主要", "topics/top-picks.xml"},
+        {"国内", "categories/domestic.xml"},
+        {"国際", "categories/world.xml"},
+        {"経済", "categories/business.xml"},
+        {"エンタメ", "categories/entertainment.xml"},
+        {"スポーツ", "categories/sports.xml"},
+        {"IT", "categories/it.xml"},
+        {"科学", "categories/science.xml"},
+        {"ライフ", "categories/life.xml"},
+        {"地域", "categories/local.xml"},
+    };
+    static final String DEFAULT_CATEGORY = "主要";
+    private static final int MAX_ARTICLES_PER_CATEGORY = 300;
     private static final int FETCH_ARTICLES = 30;
+    private static final int FETCH_CATEGORY_ARTICLES = 20;
     private static final long MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000;
     /** Comments prefetched per article at refresh time (popular first). */
     static final int PREFETCH_COMMENTS = 50;
@@ -61,9 +74,21 @@ final class NewsStore {
     }
 
     static synchronized JSONArray load(Context context) {
+        return load(context, DEFAULT_CATEGORY);
+    }
+
+    /** Cached articles for one category (legacy entries count as 主要). */
+    static synchronized JSONArray load(Context context, String category) {
         JSONObject root = loadRoot(context);
-        JSONArray articles = root.optJSONArray("articles");
-        if (articles == null) return new JSONArray();
+        JSONArray all = root.optJSONArray("articles");
+        if (all == null) return new JSONArray();
+        JSONArray articles = new JSONArray();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject article = all.optJSONObject(i);
+            if (article != null && category.equals(categoryOf(article))) {
+                articles.put(article);
+            }
+        }
         // Clean boilerplate out of articles cached by older versions and
         // persist the cleaned copy so it stays gone offline.
         boolean changed = false;
@@ -82,15 +107,34 @@ final class NewsStore {
         }
         if (changed) {
             try {
-                writeStore(context, articles, root.optLong("fetchedAt", 0));
+                writeStore(context, all, fetchedAtByCategory(root));
             } catch (Exception ignored) {
             }
         }
         return articles;
     }
 
+    private static String categoryOf(JSONObject article) {
+        String category = article.optString("category");
+        return category.isEmpty() ? DEFAULT_CATEGORY : category;
+    }
+
     static synchronized long lastFetch(Context context) {
-        return loadRoot(context).optLong("fetchedAt", 0);
+        return lastFetch(context, DEFAULT_CATEGORY);
+    }
+
+    static synchronized long lastFetch(Context context, String category) {
+        JSONObject root = loadRoot(context);
+        long at = fetchedAtByCategory(root).optLong(category, 0);
+        if (at == 0 && DEFAULT_CATEGORY.equals(category)) {
+            at = root.optLong("fetchedAt", 0); // legacy store
+        }
+        return at;
+    }
+
+    private static JSONObject fetchedAtByCategory(JSONObject root) {
+        JSONObject map = root.optJSONObject("fetchedAtByCategory");
+        return map == null ? new JSONObject() : map;
     }
 
     private static JSONObject loadRoot(Context context) {
@@ -106,9 +150,12 @@ final class NewsStore {
     }
 
     private static void writeStore(Context context, JSONArray articles,
-                                   long fetchedAt) throws Exception {
+                                   JSONObject fetchedAtByCategory)
+            throws Exception {
         JSONObject root = new JSONObject();
-        root.put("fetchedAt", fetchedAt);
+        root.put("fetchedAt",
+                fetchedAtByCategory.optLong(DEFAULT_CATEGORY, 0));
+        root.put("fetchedAtByCategory", fetchedAtByCategory);
         root.put("articles", articles);
         File file = new File(dir(context), "articles.json");
         try (FileOutputStream os = new FileOutputStream(file)) {
@@ -118,26 +165,52 @@ final class NewsStore {
 
     /** Fetches RSS + article bodies/images/comments. Returns article count. */
     static synchronized int refresh(Context context) throws Exception {
-        String rss = fetchText(RSS_URL);
-        List<JSONObject> items = parseRss(rss);
-        JSONArray previous = load(context);
+        return refresh(context, DEFAULT_CATEGORY);
+    }
+
+    /**
+     * Refreshes one category from its RSS feed and merges it into the
+     * shared cache, keeping other categories (and still-fresh articles
+     * of this category that left the feed) for offline viewing.
+     * Returns this category's cached article count.
+     */
+    static synchronized int refresh(Context context, String category)
+            throws Exception {
+        String rssPath = null;
+        for (String[] entry : CATEGORIES) {
+            if (entry[0].equals(category)) rssPath = entry[1];
+        }
+        if (rssPath == null) throw new IllegalArgumentException(category);
+        String rss = fetchText("https://news.yahoo.co.jp/rss/" + rssPath);
+        List<JSONObject> items = parseRss(rss, category);
+        JSONObject root = loadRoot(context);
+        JSONArray previous = root.optJSONArray("articles");
+        if (previous == null) previous = new JSONArray();
         JSONArray out = new JSONArray();
         long now = System.currentTimeMillis();
+        int limit = DEFAULT_CATEGORY.equals(category)
+                ? FETCH_ARTICLES : FETCH_CATEGORY_ARTICLES;
         int fetched = 0;
         for (JSONObject item : items) {
-            if (fetched >= FETCH_ARTICLES) break;
+            if (fetched >= limit) break;
             String url = item.optString("url");
             JSONObject cached = findByUrl(previous, url);
             if (cached != null && cached.optString("body").length() > 0) {
-                // Top up comments for articles cached before comment
-                // prefetching existed (or not yet at the prefetch target).
-                if (needsCommentPrefetch(cached)) {
+                // Reuse the enriched copy (possibly cached under another
+                // category); copy so categories stay independent.
+                JSONObject copy = new JSONObject(cached.toString());
+                copy.put("category", category);
+                copy.put("title", item.optString("title"));
+                if (copy.optString("source").isEmpty()) {
+                    copy.put("source", item.optString("source"));
+                }
+                if (needsCommentPrefetch(copy)) {
                     try {
-                        fetchComments(cached, PREFETCH_COMMENTS);
+                        fetchComments(copy, PREFETCH_COMMENTS);
                     } catch (Exception ignored) {
                     }
                 }
-                out.put(cached);
+                out.put(copy);
                 fetched++;
                 continue;
             }
@@ -150,22 +223,47 @@ final class NewsStore {
             out.put(item);
             fetched++;
         }
-        // Keep still-fresh previous articles not in the current RSS.
-        for (int i = 0; i < previous.length() && out.length() < MAX_ARTICLES; i++) {
+        int categoryCount = out.length();
+        // Keep still-fresh previous articles: this category up to its
+        // cap, other categories untouched. Drop anything over 30 days.
+        for (int i = 0; i < previous.length(); i++) {
             JSONObject old = previous.optJSONObject(i);
             if (old == null) continue;
             if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) continue;
-            if (findByUrl(out, old.optString("url")) == null) out.put(old);
+            boolean sameCategory = category.equals(categoryOf(old));
+            if (sameCategory) {
+                if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) continue;
+                if (findByUrlInCategory(out, old.optString("url"),
+                        category) != null) continue;
+                categoryCount++;
+            }
+            out.put(old);
         }
-        writeStore(context, out, now);
+        JSONObject fetchedAt = fetchedAtByCategory(root);
+        fetchedAt.put(category, now);
+        writeStore(context, out, fetchedAt);
         pruneImages(context, out);
-        return out.length();
+        return categoryCount;
+    }
+
+    private static JSONObject findByUrlInCategory(JSONArray array, String url,
+                                                  String category) {
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject o = array.optJSONObject(i);
+            if (o != null && url.equals(o.optString("url"))
+                    && category.equals(categoryOf(o))) return o;
+        }
+        return null;
     }
 
     private static boolean needsCommentPrefetch(JSONObject article) {
-        if (article.optBoolean("commentsExhausted", false)) return false;
+        if (article.optBoolean("commentsDisabled", false)) return false;
         JSONArray comments = article.optJSONArray("comments");
         int have = comments == null ? 0 : comments.length();
+        // Zero extracted comments may be a parser failure cached by an
+        // older version (marked exhausted); always retry those.
+        if (have == 0) return true;
+        if (article.optBoolean("commentsExhausted", false)) return false;
         // Legacy cache entries have no commentPages field at all.
         return have < PREFETCH_COMMENTS
                 && article.optInt("commentPages", 0)
@@ -195,15 +293,18 @@ final class NewsStore {
         JSONObject root = loadRoot(context);
         JSONArray stored = root.optJSONArray("articles");
         if (stored != null) {
-            JSONObject match = findByUrl(stored, article.optString("url"));
-            if (match != null && match != article) {
+            for (int i = 0; i < stored.length(); i++) {
+                JSONObject match = stored.optJSONObject(i);
+                if (match == null || match == article) continue;
+                if (!article.optString("url")
+                        .equals(match.optString("url"))) continue;
                 match.put("comments", article.optJSONArray("comments"));
                 match.put("commentCount", article.optInt("commentCount", 0));
                 match.put("commentPages", article.optInt("commentPages", 0));
                 match.put("commentsExhausted",
                         article.optBoolean("commentsExhausted", false));
             }
-            writeStore(context, stored, root.optLong("fetchedAt", 0));
+            writeStore(context, stored, fetchedAtByCategory(root));
         }
         return added;
     }
@@ -217,9 +318,10 @@ final class NewsStore {
             throws Exception {
         String commentsUrl = item.optString("commentsUrl");
         if (commentsUrl.isEmpty()) {
+            if (item.optBoolean("commentsDisabled", false)) return;
             String url = item.optString("url");
             if (url.isEmpty()) return;
-            commentsUrl = url + "/comments";
+            commentsUrl = url.split("\\?")[0] + "/comments";
             item.put("commentsUrl", commentsUrl);
         }
         JSONArray comments = item.optJSONArray("comments");
@@ -233,6 +335,12 @@ final class NewsStore {
         }
         int page = item.optInt("commentPages", 0);
         boolean exhausted = item.optBoolean("commentsExhausted", false);
+        if (comments.length() == 0) {
+            // Nothing extracted yet: start over (an older parser may
+            // have marked this exhausted without finding anything).
+            page = 0;
+            exhausted = false;
+        }
         while (!exhausted && comments.length() < targetTotal) {
             page++;
             String pageUrl = commentsUrl
@@ -240,9 +348,7 @@ final class NewsStore {
                     + "order=recommended&page=" + page;
             String html = fetchText(pageUrl);
             int count = extractCommentCount(html);
-            if (count > item.optInt("commentCount", 0)) {
-                item.put("commentCount", count);
-            }
+            if (count > 0) item.put("commentCount", count);
             List<JSONObject> found = extractComments(html);
             int added = 0;
             for (JSONObject c : found) {
@@ -296,7 +402,8 @@ final class NewsStore {
         return null;
     }
 
-    private static List<JSONObject> parseRss(String rss) throws Exception {
+    private static List<JSONObject> parseRss(String rss, String category)
+            throws Exception {
         List<JSONObject> items = new ArrayList<>();
         Matcher itemMatcher = Pattern.compile(
                 "<item>(.*?)</item>", Pattern.DOTALL).matcher(rss);
@@ -309,14 +416,25 @@ final class NewsStore {
             if (title.isEmpty()) continue;
             String url = comments.endsWith("/comments")
                     ? comments.substring(0, comments.length() - "/comments".length())
-                    : link;
+                    : link.split("\\?")[0];
             JSONObject item = new JSONObject();
-            item.put("title", unescape(title));
+            String cleanTitle = unescape(title);
+            String source = "";
+            // Category feeds append the publisher, e.g. "見出し(共同通信)".
+            Matcher suffix = Pattern.compile(
+                    "[（(]([^）)]{1,30})[）)]\\s*$").matcher(cleanTitle);
+            if (suffix.find()) {
+                source = suffix.group(1);
+                cleanTitle = cleanTitle.substring(0, suffix.start()).trim();
+            }
+            item.put("title", cleanTitle);
+            item.put("category", category);
             item.put("url", url);
             item.put("commentsUrl", comments);
             item.put("pubDate", pubDate);
             item.put("pubEpoch", parsePubDate(pubDate));
-            item.put("source", "");
+            item.put("source", source);
+            item.put("rssImage", unescape(tag(block, "image")));
             item.put("body", "");
             item.put("image", "");
             item.put("videoUrl", "");
@@ -324,6 +442,8 @@ final class NewsStore {
             item.put("commentCount", 0);
             item.put("commentPages", 0);
             item.put("commentsExhausted", false);
+            // No <comments> in the feed = comments disabled (404 page).
+            item.put("commentsDisabled", comments.isEmpty());
             items.add(item);
         }
         return items;
@@ -341,6 +461,7 @@ final class NewsStore {
     private static void enrich(Context context, JSONObject item) throws Exception {
         String html = fetchText(item.optString("url"));
         String image = meta(html, "og:image");
+        if (image.isEmpty()) image = item.optString("rssImage");
         String video = meta(html, "og:video");
         if (video.isEmpty()) video = meta(html, "og:video:url");
         item.put("body", extractBody(html));
@@ -441,28 +562,30 @@ final class NewsStore {
                         .matcher(text).find();
     }
 
-    /** Total comment count as shown on the original pages, or 0. */
+    /**
+     * Total comment count as shown on the original pages (parent +
+     * reply comments), or 0. Patterns are tried in priority order and
+     * the first hit wins: a bare "commentCount" elsewhere on the page
+     * usually belongs to a related article, not this one.
+     */
     static int extractCommentCount(String html) {
-        int best = 0;
         String[] patterns = {
-            "\"(?:commentCount|commentsCount|totalCommentCount"
-                    + "|commentTotalCount)\"\\s*:\\s*(\\d+)",
-            "コメント\\s*[（(]?\\s*([0-9,]+)\\s*件",
+            "\"parentAndReplyCommentTotalCount\"\\s*:\\s*(\\d+)",
+            "コメント(?:<!-- -->)?\\s*([0-9,]+)\\s*(?:<!-- -->)?件",
             "([0-9,]+)\\s*件のコメント",
             "ヤフコメ\\s*[（(]?\\s*([0-9,]+)\\s*件",
+            "コメント\\s*[（(]\\s*([0-9,]+)\\s*[）)]",
         };
         for (String pattern : patterns) {
             Matcher m = Pattern.compile(pattern).matcher(html);
-            while (m.find()) {
+            if (m.find()) {
                 try {
-                    int value = Integer.parseInt(
-                            m.group(1).replace(",", ""));
-                    if (value > best) best = value;
+                    return Integer.parseInt(m.group(1).replace(",", ""));
                 } catch (NumberFormatException ignored) {
                 }
             }
         }
-        return best;
+        return 0;
     }
 
     /**
@@ -473,9 +596,33 @@ final class NewsStore {
     static List<JSONObject> extractComments(String html) {
         List<JSONObject> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        // 1) Embedded JSON state.
+        // 1) window.__PRELOADED_STATE__ -> commentFull.userCommentList
+        //    (the actual comment page structure; verified live).
+        JSONObject state = preloadedState(html);
+        if (state != null) {
+            JSONObject full = state.optJSONObject("commentFull");
+            JSONArray list = full == null
+                    ? null : full.optJSONArray("userCommentList");
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject c = list.optJSONObject(i);
+                    if (c == null) continue;
+                    JSONObject reply = c.optJSONObject("reply");
+                    addComment(out, seen, c.optString("name"),
+                            c.optString("postDate"),
+                            stripTags(c.optString("text")).trim(),
+                            c.optInt("empathyCount", 0),
+                            c.optInt("negativeCount", 0),
+                            reply == null ? 0
+                                    : reply.optInt("totalResults", 0));
+                }
+            }
+            if (!out.isEmpty()) return out;
+        }
+        // 2) Other embedded JSON state.
         Matcher scripts = Pattern.compile(
-                "<script[^>]*>(\\{.*?\\})</script>", Pattern.DOTALL)
+                "<script[^>]*>(?:window\\.__PRELOADED_STATE__\\s*=\\s*)?"
+                        + "(\\{.*\\})\\s*;?\\s*</script>", Pattern.DOTALL)
                 .matcher(html);
         while (scripts.find() && out.size() < 100) {
             try {
@@ -485,7 +632,7 @@ final class NewsStore {
             }
         }
         if (!out.isEmpty()) return out;
-        // 2) JSON string fields anywhere in the page.
+        // 3) JSON string fields anywhere in the page.
         Matcher fields = Pattern.compile(
                 "\"(?:comment|commentBody|commentText)\"\\s*:\\s*"
                         + "\"((?:\\\\.|[^\"\\\\]){5,2000})\"").matcher(html);
@@ -494,7 +641,7 @@ final class NewsStore {
                     0, 0, 0);
         }
         if (!out.isEmpty()) return out;
-        // 3) HTML paragraphs whose class mentions comments.
+        // 4) HTML paragraphs whose class mentions comments.
         Matcher paras = Pattern.compile(
                 "<p[^>]*class=\"[^\"]*[Cc]omment[^\"]*\"[^>]*>(.*?)</p>",
                 Pattern.DOTALL).matcher(html);
@@ -505,6 +652,22 @@ final class NewsStore {
             }
         }
         return out;
+    }
+
+    /** Parses window.__PRELOADED_STATE__ = {...}; from a page, or null. */
+    private static JSONObject preloadedState(String html) {
+        int marker = html.indexOf("__PRELOADED_STATE__");
+        if (marker < 0) return null;
+        int start = html.indexOf('{', marker);
+        int end = html.indexOf("</script>", start);
+        if (start < 0 || end < 0) return null;
+        String json = html.substring(start, end).trim();
+        if (json.endsWith(";")) json = json.substring(0, json.length() - 1);
+        try {
+            return new JSONObject(json);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** Recursively collects comment-like objects from embedded JSON. */
@@ -526,8 +689,10 @@ final class NewsStore {
                 && (hasAny(obj, "userName", "nickname", "authorName",
                         "displayName", "user", "author")
                     || hasAny(obj, "goodCount", "agreeCount", "likeCount",
-                        "positiveCount", "replyCount", "reactions")
-                    || hasAny(obj, "postedAt", "createdAt", "commentedAt"));
+                        "positiveCount", "replyCount", "reactions",
+                        "empathyCount")
+                    || hasAny(obj, "postedAt", "createdAt", "commentedAt",
+                        "postDate"));
         if (commentLike) {
             String name = firstString(obj, "userName", "nickname",
                     "authorName", "displayName", "name");
@@ -539,12 +704,12 @@ final class NewsStore {
                             "displayName", "userName");
                 }
             }
-            String time = firstString(obj, "postedAt", "createdAt",
-                    "commentedAt", "time", "date");
+            String time = firstString(obj, "postDate", "postedAt",
+                    "createdAt", "commentedAt", "time", "date");
             addComment(out, seen, name, formatTime(time),
                     stripTags(text).trim(),
-                    firstInt(obj, "goodCount", "agreeCount", "likeCount",
-                            "positiveCount"),
+                    firstInt(obj, "empathyCount", "goodCount",
+                            "agreeCount", "likeCount", "positiveCount"),
                     firstInt(obj, "badCount", "disagreeCount",
                             "negativeCount"),
                     firstInt(obj, "replyCount", "repliesCount"));

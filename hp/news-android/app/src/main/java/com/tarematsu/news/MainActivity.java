@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private boolean refreshing;
     private boolean inDetail;
     private boolean fetchingComments;
+    private String selectedCategory = NewsStore.DEFAULT_CATEGORY;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -79,9 +80,10 @@ public class MainActivity extends Activity {
         schedulePeriodicRefresh();
         AppUpdater.checkOnLaunch(this);
         showList();
-        articles = NewsStore.load(this);
+        articles = NewsStore.load(this, selectedCategory);
         refreshList();
-        if (System.currentTimeMillis() - NewsStore.lastFetch(this)
+        if (System.currentTimeMillis()
+                - NewsStore.lastFetch(this, selectedCategory)
                 > AUTO_REFRESH_AGE_MS) {
             refresh();
         }
@@ -123,6 +125,8 @@ public class MainActivity extends Activity {
         statusView.setTextSize(11);
         statusView.setBackgroundColor(BG_GRAY);
         statusView.setPadding(dp(16), dp(6), dp(16), dp(6));
+        statusView.setSingleLine(true);
+        statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         root.addView(statusView);
 
         listView = new ListView(this);
@@ -170,12 +174,12 @@ public class MainActivity extends Activity {
         return header;
     }
 
-    /** Category tab row; 主要 is selected (top-picks feed). */
+    /** Category tab row; tapping fetches/caches that category. */
     private HorizontalScrollView categoryTabs() {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         for (String category : CATEGORIES) {
-            boolean selected = "主要".equals(category);
+            boolean selected = category.equals(selectedCategory);
             LinearLayout tab = new LinearLayout(this);
             tab.setOrientation(LinearLayout.VERTICAL);
             tab.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -191,9 +195,7 @@ public class MainActivity extends Activity {
             tab.addView(underline, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(selected ? 3 : 1)));
             if (!selected) {
-                tab.setOnClickListener(v -> Toast.makeText(this,
-                        "主要トピックスのみ取得しています",
-                        Toast.LENGTH_SHORT).show());
+                tab.setOnClickListener(v -> selectCategory(category));
             }
             tabs.addView(tab);
         }
@@ -203,12 +205,25 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
+    private void selectCategory(String category) {
+        selectedCategory = category;
+        articles = NewsStore.load(this, category);
+        showList();
+        refreshList();
+        if (articles.length() == 0
+                || System.currentTimeMillis()
+                        - NewsStore.lastFetch(this, category)
+                        > AUTO_REFRESH_AGE_MS) {
+            refresh();
+        }
+    }
+
     private void refreshList() {
-        long fetched = NewsStore.lastFetch(this);
+        long fetched = NewsStore.lastFetch(this, selectedCategory);
         String when = fetched == 0 ? "未取得"
                 : new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
                         .format(new Date(fetched));
-        statusView.setText("主要トピックス " + articles.length()
+        statusView.setText(selectedCategory + " " + articles.length()
                 + "件 ・ 最終更新 " + when
                 + (refreshing ? " ・ 更新中…" : " ・ オフライン閲覧可"));
         listView.setAdapter(new BaseAdapter() {
@@ -261,9 +276,15 @@ public class MainActivity extends Activity {
         source.setText(metaText(article));
         source.setTextColor(GRAY);
         source.setTextSize(12);
-        meta.addView(source);
+        source.setSingleLine(true);
+        source.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        meta.addView(source, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         meta.addView(spacer(dp(10)));
-        meta.addView(commentCountView(article, 12));
+        meta.addView(commentCountView(article, 12),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
         texts.addView(meta);
 
         row.addView(texts, new LinearLayout.LayoutParams(
@@ -310,6 +331,9 @@ public class MainActivity extends Activity {
                 .format(count));
         view.setTextColor(count > 0 ? GRAY : FAINT);
         view.setTextSize(sizeSp);
+        // Never wrap digit-by-digit when the row gets tight.
+        view.setSingleLine(true);
+        view.setEllipsize(null);
         return view;
     }
 
@@ -525,11 +549,13 @@ public class MainActivity extends Activity {
         fetched.setPadding(0, dp(14), 0, dp(8));
         section.addView(fetched);
 
-        boolean exhausted = have > 0
+        boolean disabled = article.optBoolean("commentsDisabled", false);
+        boolean exhausted = disabled || (have > 0
                 && (article.optBoolean("commentsExhausted", false)
-                    || (total > 0 && have >= total));
+                    || (total > 0 && have >= total)));
         Button more = new Button(this);
         more.setText(fetchingComments ? "取得中…"
+                : disabled ? "この記事はコメントを受け付けていません"
                 : exhausted ? "コメントはすべて取得済みです"
                 : "コメント追加取得");
         more.setTextColor(exhausted ? FAINT : BLUE);
@@ -654,7 +680,7 @@ public class MainActivity extends Activity {
             String resultMessage = message;
             runOnUiThread(() -> {
                 fetchingComments = false;
-                articles = NewsStore.load(this);
+                articles = NewsStore.load(this, selectedCategory);
                 JSONObject updated = article;
                 for (int i = 0; i < articles.length(); i++) {
                     JSONObject o = articles.optJSONObject(i);
@@ -682,19 +708,20 @@ public class MainActivity extends Activity {
     private void refresh() {
         if (refreshing) return;
         refreshing = true;
+        String category = selectedCategory;
         if (!inDetail) refreshList();
         executor.execute(() -> {
             String message;
             try {
-                int count = NewsStore.refresh(this);
-                message = count + "件を取得しました";
+                int count = NewsStore.refresh(this, category);
+                message = category + " " + count + "件を取得しました";
             } catch (Exception e) {
                 message = "取得に失敗しました（オフライン表示中）";
             }
             String resultMessage = message;
             runOnUiThread(() -> {
                 refreshing = false;
-                articles = NewsStore.load(this);
+                articles = NewsStore.load(this, selectedCategory);
                 if (!inDetail) refreshList();
                 Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT)
                         .show();
