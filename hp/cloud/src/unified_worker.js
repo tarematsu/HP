@@ -459,6 +459,26 @@ export default {
       return homePanelCloudHealthResponse(env);
     }
 
+    if (pathname === '/api/admin/verify') {
+      // Auth check only; no D1 (and no video runtime load) so the XXX /
+      // video-player login works during D1 daily-limit exhaustion.
+      if (request.method !== 'GET') {
+        return new Response(null, {
+          status: 405,
+          headers: { Allow: 'GET', 'Cache-Control': 'no-store' }
+        });
+      }
+      if (!videoApiAuthorized(request, env)) {
+        return unauthorizedVideoResponse();
+      }
+      return Response.json({ ok: true }, {
+        headers: {
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
+    }
+
     if (pathname.startsWith('/api/') && !videoApiAuthorized(request, env)) {
       return unauthorizedVideoResponse();
     }

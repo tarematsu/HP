@@ -324,6 +324,12 @@ export default {
     const method = request.method;
     const pathname = url.pathname;
 
+    if (method === 'GET' && pathname === '/api/admin/verify') {
+      // Auth check only; deliberately no D1 access so login still works
+      // while the D1 daily row-read limit is exceeded.
+      if (!authorized(request, env)) return unauthorized();
+      return json({ ok: true });
+    }
     if (method === 'GET' && pathname === '/api/videos') {
       if (!authorized(request, env)) return unauthorized();
       return playbackResponse(url, env);

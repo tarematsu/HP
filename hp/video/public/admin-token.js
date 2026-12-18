@@ -157,7 +157,10 @@ export async function verifyAdminToken(token) {
   const value = String(token || '').trim();
   if (!value) return false;
 
-  const response = await fetch('/api/admin/status/exclusions?limit=1', {
+  // Token verification must not touch D1: the previous exclusions-status
+  // endpoint reads D1, so a correct token was rejected whenever the D1
+  // daily row-read limit was exceeded.
+  const response = await fetch('/api/admin/verify', {
     cache: 'no-store',
     credentials: 'same-origin',
     headers: {
