@@ -52,6 +52,10 @@ final class NewsStore {
         {"経済", "categories/business.xml", "business"},
         {"IT", "categories/it.xml", "it-science"},
         {"科学", "categories/science.xml", "it-science"},
+        // Yahoo has no chemistry feed (categories/chemistry.xml is
+        // 404, verified 2026-12-18): 化学 reuses the science feed +
+        // it-science ranking, filtered to chemistry headlines.
+        {"化学", "categories/science.xml", "it-science"},
         {"エンタメ", "categories/entertainment.xml", "entertainment"},
     };
     static final String DEFAULT_CATEGORY = "主要";
@@ -385,28 +389,48 @@ final class NewsStore {
         return null;
     }
 
+    static int commentTotal(JSONObject article) {
+        int count = article.optInt("commentCount", 0);
+        JSONArray comments = article.optJSONArray("comments");
+        if (comments != null) count = Math.max(count, comments.length());
+        return count;
+    }
+
     /**
-     * Display order: articles from the last 48h by ranking position
-     * then topicality score (hero first), then the cached tail
-     * newest-first continuing below for the infinite scroll.
+     * Display order for every category and source: articles from
+     * the last 24h as a comment-count ranking (most comments
+     * first, newest breaks ties; hero = #1), then the older
+     * cached tail newest-first for the infinite scroll.
      */
-    private static void sortForDisplay(List<JSONObject> list, long now) {
+    static void sortForDisplay(List<JSONObject> list, long now) {
         Collections.sort(list, (a, b) -> {
-            boolean aRecent = now - a.optLong("pubEpoch", 0)
-                    < 48L * 60 * 60 * 1000;
-            boolean bRecent = now - b.optLong("pubEpoch", 0)
-                    < 48L * 60 * 60 * 1000;
-            if (aRecent != bRecent) return aRecent ? -1 : 1;
-            if (aRecent) {
-                int byRank = compareByRankThenScore(a, b, now);
-                if (byRank != 0) return byRank;
-            }
             long pa = a.optLong("pubEpoch", 0);
             long pb = b.optLong("pubEpoch", 0);
+            boolean aRecent = pa > 0
+                    && now - pa < 24L * 60 * 60 * 1000;
+            boolean bRecent = pb > 0
+                    && now - pb < 24L * 60 * 60 * 1000;
+            if (aRecent != bRecent) return aRecent ? -1 : 1;
+            if (aRecent) {
+                int byCount = Integer.compare(
+                        commentTotal(b), commentTotal(a));
+                if (byCount != 0) return byCount;
+            }
             if (pa != pb) return Long.compare(pb, pa);
             return Long.compare(b.optLong("fetchedAt", 0),
                     a.optLong("fetchedAt", 0));
         });
+    }
+
+    private static final Pattern CHEMISTRY_TITLE = Pattern.compile(
+            "化学|分子|化合物|触媒|高分子|ポリマー|有機合成|無機"
+                    + "|元素|周期表|酸化|還元|電解|リチウム|全固体電池"
+                    + "|水素|アンモニア|プラスチック|樹脂|素材開発"
+                    + "|新素材|半導体材料|電池材料|炭素|窒素|酸素分子");
+
+    /** 化学 tab: chemistry headlines filtered from the science feed. */
+    static boolean isChemistryTitle(String title) {
+        return title != null && CHEMISTRY_TITLE.matcher(title).find();
     }
 
     private static String categoryOf(JSONObject article) {
@@ -731,7 +755,8 @@ final class NewsStore {
             Log.w(TAG, "ranking " + category + " failed: "
                     + shortError(e));
         }
-        if (items.isEmpty() && rankedItems.isEmpty()) {
+        if (items.isEmpty() && rankedItems.isEmpty()
+                && !"化学".equals(category)) {
             throw sourceError != null ? sourceError
                     : new java.io.IOException("取得0件");
         }
@@ -745,6 +770,13 @@ final class NewsStore {
                 if (seen.add(item.optString("url"))) merged.add(item);
             }
             items = merged;
+        }
+        if ("化学".equals(category)) {
+            // No dedicated feed: keep chemistry headlines only.
+            // Zero matches is a normal day, not a failure; the
+            // cached tail below is kept and stamped as refreshed.
+            items.removeIf(item ->
+                    !isChemistryTitle(item.optString("title")));
         }
         // Ordering uses the OVERALL ranking position, not the
         // category one: within 国内 the overall ranks scatter
@@ -929,8 +961,7 @@ final class NewsStore {
         // Already-enriched articles are always kept; unselected new
         // ones become count-only stubs for the next ranking.
         List<JSONObject> ranked = new ArrayList<>(candidates);
-        Collections.sort(ranked,
-                (a, b) -> compareByRankThenScore(a, b, now));
+        sortForDisplay(ranked, now);
         Set<String> selected = new HashSet<>();
         for (JSONObject article : ranked) {
             if (selected.size() >= limit) break;

@@ -103,7 +103,7 @@ public class MainActivityLayoutTest {
 
         assertNotNull("cached article row missing", title);
         assertOnScreen("article row", title);
-        // Composite score (freshness x comments): the 1h-old
+        // Last-24h comment-count ranking: the 1h-old
         // 12-comment article is the hero, above the newer
         // 1-comment article (not plain newest-first).
         TextView newer = findText(activity, "新着低コメント見出し");
@@ -252,8 +252,10 @@ public class MainActivityLayoutTest {
                 MainActivity.categoryAfterSwipe("主要", 1)));
         assertTrue("エンタメ".equals(
                 MainActivity.categoryAfterSwipe("エンタメ", 1)));
-        assertTrue("科学".equals(
+        assertTrue("化学".equals(
                 MainActivity.categoryAfterSwipe("エンタメ", -1)));
+        assertTrue("化学".equals(
+                MainActivity.categoryAfterSwipe("科学", 1)));
         // Direction lock: decisive horizontal only.
         assertTrue(MainActivity.isHorizontalSwipe(-100, 10, 12));
         assertFalse(MainActivity.isHorizontalSwipe(-100, 100, 12));
@@ -521,6 +523,30 @@ public class MainActivityLayoutTest {
         assertTrue("rank 1 first", list.get(0) == rank1);
         assertTrue("rank 2 second", list.get(1) == rank2);
         assertTrue("unranked after ranked", list.get(2) == hot);
+    }
+
+    @Test
+    public void last24hCommentRankingAndChemistryFilter()
+            throws Exception {
+        long now = System.currentTimeMillis();
+        org.json.JSONObject few = rankedArticle(0, 10, now);
+        org.json.JSONObject many = rankedArticle(0, 900, now);
+        many.put("pubEpoch", now - 23L * 3600000);
+        org.json.JSONObject oldViral = rankedArticle(0, 5000, now);
+        oldViral.put("pubEpoch", now - 25L * 3600000);
+        org.json.JSONObject older = rankedArticle(0, 0, now);
+        older.put("pubEpoch", now - 72L * 3600000);
+        java.util.List<org.json.JSONObject> list =
+                new java.util.ArrayList<>(java.util.Arrays.asList(
+                        older, few, oldViral, many));
+        NewsStore.sortForDisplay(list, now);
+        assertTrue("24h most comments first", list.get(0) == many);
+        assertTrue("24h fewer comments second", list.get(1) == few);
+        assertTrue("older tail newest first", list.get(2) == oldViral);
+        assertTrue("oldest last", list.get(3) == older);
+        assertTrue(NewsStore.isChemistryTitle("新触媒で水素製造"));
+        assertTrue(NewsStore.isChemistryTitle("全固体電池の材料開発"));
+        assertFalse(NewsStore.isChemistryTitle("南極大陸の氷が減少"));
     }
 
     private org.json.JSONObject rankedArticle(int rank, int comments,
