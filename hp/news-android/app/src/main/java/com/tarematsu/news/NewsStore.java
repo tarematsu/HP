@@ -63,7 +63,7 @@ final class NewsStore {
      * inside the Yahoo! tab.
      */
     static final String[] EXTERNAL_SOURCES = {
-        "はてブ", "note", "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
+        "はてブ", "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
         "資産",
     };
 
@@ -71,7 +71,7 @@ final class NewsStore {
      * Subcategories per external source: {label, fetch parameter}.
      * The first entry keeps the legacy bare-source store key
      * (existing cache carries over); the rest are stored under
-     * "source:label" keys. はてブ/note/Togetter/匿名 use each
+     * "source:label" keys. はてブ/Togetter/匿名 use each
      * site's own category/popular pages; 5chまとめ splits by site;
      * Gigazine has no category feed, so its genres are keyword
      * filters over the new-items RSS.
@@ -81,10 +81,6 @@ final class NewsStore {
          {"生活", "life"}, {"学び", "knowledge"},
          {"テクノロジー", "it"}, {"おもしろ", "fun"},
          {"エンタメ", "entertainment"}, {"ゲーム", "game"}},
-        {{"人気", "trend"}, {"テクノロジー", "tech"},
-         {"ビジネス", "business"}, {"芸能", "entertainment"},
-         {"ライフスタイル", "lifestyle"}, {"マンガ", "manga"},
-         {"ゲーム", "game"}, {"経済・投資", "economy"}},
         {{"総合", ""}, {"オレ的ゲーム速報", "jin115"},
          {"ハムスター速報", "hamusoku"}, {"痛いニュース", "itainews"}},
         {{"新着", ""},
@@ -1329,7 +1325,7 @@ final class NewsStore {
         return categoryCount;
     }
 
-    // ---- External sources (はてブ / note / 5chまとめ / Gigazine / Togetter) ----
+    // ---- External sources (はてブ / 5chまとめ / Gigazine / Togetter) ----
 
     private static final int EXTERNAL_FETCH_ARTICLES = 30;
 
@@ -1482,10 +1478,6 @@ final class NewsStore {
             items = parseAnondPopular(fetchText(
                     "https://anond.hatelabo.jp/"),
                     param.isEmpty() ? null : param);
-        } else if ("note".equals(source)) {
-            items = parseNoteTrend(fetchText("trend".equals(param)
-                    ? "https://note.com/trend"
-                    : "https://note.com/topic/" + param));
         } else if ("資産".equals(source)) {
             items = fetchAssetItems(context,
                     param.isEmpty() ? "assets" : param);
@@ -4432,69 +4424,10 @@ final class NewsStore {
         return 0;
     }
 
-    /**
-     * note 人気記事 from the /trend page's embedded JSON (topic
-     * sections of popular notes). Deduplicated by note key and
-     * ordered by like count; paid notes are skipped since their
-     * bodies cannot be prefetched.
-     */
-    static List<JSONObject> parseNoteTrend(String html) throws Exception {
-        String json = html.replace("\\\"", "\"")
-                .replace("\\u0026", "&");
-        Matcher m = Pattern.compile(
-                "\"key\":\"(n[0-9a-f]+)\",\"type\":\"TextNote\","
-                        + "\"name\":\"((?:[^\"\\\\]|\\\\.)*)\","
-                        + "\"publishAt\":\"([^\"]+)\","
-                        + "\"eyecatchUrl\":\"([^\"]*)\""
-                        + ".*?\"nickname\":\"((?:[^\"\\\\]|\\\\.)*)\","
-                        + "\"urlname\":\"([^\"]+)\""
-                        + ".*?\"likeCount\":(\\d+),"
-                        + "\"recommendSource\":\"[^\"]*\","
-                        + "\"price\":(\\d+)",
-                Pattern.DOTALL).matcher(json);
-        List<JSONObject> items = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        while (m.find()) {
-            String key = m.group(1);
-            if (!seen.add(key)) continue;
-            if (Integer.parseInt(m.group(8)) > 0) continue;
-            String urlname = m.group(6);
-            JSONObject item = externalItem("note",
-                    decodeJsonString(m.group(2)),
-                    "https://note.com/" + urlname + "/n/" + key,
-                    decodeJsonString(m.group(5)),
-                    parseIsoDate(m.group(3)));
-            item.put("noteKey", key);
-            item.put("rssImage", m.group(4));
-            item.put("likeCount", Integer.parseInt(m.group(7)));
-            items.add(item);
-        }
-        Collections.sort(items, (a, b) -> Integer.compare(
-                b.optInt("likeCount", 0), a.optInt("likeCount", 0)));
-        return items;
-    }
-
     /** Prefetches body/image/comments for one external article. */
     private static void enrichExternal(Context context, String category,
             JSONObject item) throws Exception {
-        if ("note".equals(sourceOfKey(category))) {
-            String key = item.optString("noteKey");
-            if (key.isEmpty()) {
-                Matcher km = Pattern.compile("/n/(n[0-9a-f]+)")
-                        .matcher(item.optString("url"));
-                if (km.find()) key = km.group(1);
-            }
-            if (item.optString("body").isEmpty() && !key.isEmpty()) {
-                JSONObject data = new JSONObject(fetchText(
-                        "https://note.com/api/v3/notes/" + key))
-                        .optJSONObject("data");
-                if (data != null) {
-                    item.put("body",
-                            extractBody(data.optString("body")));
-                }
-            }
-            fetchNoteComments(item, key);
-        } else if ("はてブ".equals(sourceOfKey(category))
+        if ("はてブ".equals(sourceOfKey(category))
                 || "Gigazine".equals(sourceOfKey(category))
                 || "Togetter".equals(sourceOfKey(category))
                 || "5chまとめ".equals(sourceOfKey(category))
@@ -4766,45 +4699,6 @@ final class NewsStore {
                 item.optInt("commentCount", 0), bookmarks.length()));
         item.put("commentPages", 1);
         item.put("commentsExhausted", true);
-    }
-
-    private static void fetchNoteComments(JSONObject item, String key)
-            throws Exception {
-        if (key == null || key.isEmpty()) return;
-        JSONObject result = new JSONObject(fetchText(
-                "https://note.com/api/v3/notes/" + key + "/comments"));
-        JSONArray data = result.optJSONArray("data");
-        JSONArray comments = new JSONArray();
-        if (data != null) {
-            for (int i = 0; i < data.length()
-                    && comments.length() < PREFETCH_COMMENTS; i++) {
-                JSONObject c = data.optJSONObject(i);
-                if (c == null) continue;
-                String text = firstString(c, "body", "text", "comment");
-                text = stripTags(text).trim();
-                if (text.isEmpty()) continue;
-                JSONObject user = c.optJSONObject("user");
-                JSONObject comment = new JSONObject();
-                comment.put("name", user == null ? ""
-                        : firstString(user, "nickname", "name"));
-                comment.put("time", firstString(
-                        c, "created_at", "publish_at", "createdAt"));
-                comment.put("text", text);
-                comment.put("good", 0);
-                comment.put("insight", 0);
-                comment.put("bad", 0);
-                comment.put("reply", 0);
-                comments.put(comment);
-            }
-        }
-        item.put("comments", comments);
-        item.put("commentCount",
-                Math.max(result.optInt("total_count", 0),
-                        comments.length()));
-        item.put("commentPages", 1);
-        item.put("commentsExhausted",
-                result.isNull("next_page") || data == null
-                        || data.length() == 0);
     }
 
     /** Runs network tasks on the fetch pool and waits for all. */

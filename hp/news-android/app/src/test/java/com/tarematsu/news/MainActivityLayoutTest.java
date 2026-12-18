@@ -104,12 +104,18 @@ public class MainActivityLayoutTest {
         assertOnScreen("bottom nav", home);
         assertTrue("bottom nav should be at the bottom",
                 bottomOf(home) > H * 3 / 4);
-        for (String source : new String[]{"はてブ", "note", "5chまとめ"}) {
+        for (String source : new String[]{"はてブ", "5chまとめ"}) {
             TextView sourceTab = findText(activity, source);
             assertNotNull("bottom nav " + source + " missing", sourceTab);
             assertOnScreen("bottom nav " + source, sourceTab);
         }
 
+        assertTrue("note tab removed", findText(activity, "note") == null);
+        // Gigazine is the rightmost bottom tab, はてブ just left.
+        assertEquals("Gigazine",
+                MainActivity.SOURCES[MainActivity.SOURCES.length - 1]);
+        assertEquals("はてブ",
+                MainActivity.SOURCES[MainActivity.SOURCES.length - 2]);
         assertNotNull("cached article row missing", title);
         assertOnScreen("article row", title);
         // Last-24h comment-count ranking: the 1h-old
@@ -716,39 +722,8 @@ public class MainActivityLayoutTest {
         assertTrue("matome comments disabled",
                 items.get(0).optBoolean("commentsDisabled", false));
 
-        // note trend embedded JSON: free notes only, like order.
-        String trend = "x{\\\"key\\\":\\\"n111111111111\\\","
-                + "\\\"type\\\":\\\"TextNote\\\","
-                + "\\\"name\\\":\\\"人気記事A\\\","
-                + "\\\"publishAt\\\":\\\"2026-12-18T08:00:00.000+09:00\\\","
-                + "\\\"eyecatchUrl\\\":\\\"https://example.com/a.jpg\\\","
-                + "\\\"user\\\":{\\\"nickname\\\":\\\"作者A\\\","
-                + "\\\"urlname\\\":\\\"author_a\\\"},"
-                + "\\\"likeCount\\\":120,"
-                + "\\\"recommendSource\\\":\\\"query_x\\\","
-                + "\\\"price\\\":0}"
-                + "{\\\"key\\\":\\\"n222222222222\\\","
-                + "\\\"type\\\":\\\"TextNote\\\","
-                + "\\\"name\\\":\\\"有料記事\\\","
-                + "\\\"publishAt\\\":\\\"2026-12-18T09:00:00.000+09:00\\\","
-                + "\\\"eyecatchUrl\\\":\\\"\\\","
-                + "\\\"user\\\":{\\\"nickname\\\":\\\"作者B\\\","
-                + "\\\"urlname\\\":\\\"author_b\\\"},"
-                + "\\\"likeCount\\\":999,"
-                + "\\\"recommendSource\\\":\\\"query_x\\\","
-                + "\\\"price\\\":500}";
-        java.util.List<org.json.JSONObject> notes =
-                NewsStore.parseNoteTrend(trend);
-        assertTrue("note free popular only", notes.size() == 1);
-        assertTrue("note title/url/author",
-                notes.get(0).optString("title").equals("人気記事A")
-                        && notes.get(0).optString("url").equals(
-                                "https://note.com/author_a/n/n111111111111")
-                        && notes.get(0).optString("source")
-                                .equals("作者A"));
         assertTrue("external sources supported",
                 NewsStore.isSupportedCategory("はてブ")
-                        && NewsStore.isSupportedCategory("note")
                         && NewsStore.isSupportedCategory("5chまとめ")
                         && NewsStore.isSupportedCategory("Gigazine")
                         && NewsStore.isSupportedCategory("Togetter")
@@ -1845,16 +1820,16 @@ public class MainActivityLayoutTest {
         long hour = 60L * 60 * 1000;
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
-        // Yahoo 7 + はてブ 9 + note 8 + 5ch 4 + Gigazine 5
+        // Yahoo 7 + はてブ 9 + 5ch 4 + Gigazine 5
         // + Togetter 8 + 匿名 3 + 資産 4 (株価含む), no duplicates, and
         // subcategories are included even if never opened.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 48);
+                keys.size() == 40);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
         assertTrue(keys.contains("はてブ:ゲーム"));
-        assertTrue(keys.contains("note:経済・投資"));
+        assertFalse(keys.contains("note"));
         assertTrue(keys.contains("5chまとめ:痛いニュース"));
         assertTrue(keys.contains("Gigazine:社会"));
         assertTrue(keys.contains("Togetter:ネタ"));
@@ -2299,7 +2274,7 @@ public class MainActivityLayoutTest {
     public void externalSourceCategories() throws Exception {
         // Every external source (except 株価) has subcategories;
         // first label keeps the legacy bare-source store key.
-        for (String source : new String[]{"はてブ", "note",
+        for (String source : new String[]{"はてブ",
                 "5chまとめ", "Gigazine", "Togetter", "匿名はてな"}) {
             String[] labels = NewsStore.sourceCategoryLabels(source);
             assertTrue(source + " has categories", labels.length >= 3);

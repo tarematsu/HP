@@ -144,8 +144,8 @@ public class MainActivity extends Activity {
     // at the far left, but startup still defaults to Yahoo! news.
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String[] SOURCES = {
-        "資産", YAHOO_SOURCE, "はてブ", "note", "5chまとめ", "Gigazine",
-        "Togetter", "匿名はてな",
+        "資産", YAHOO_SOURCE, "5chまとめ", "Togetter",
+        "匿名はてな", "はてブ", "Gigazine",
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
@@ -596,8 +596,6 @@ public class MainActivity extends Activity {
                 ? "YAHOO!ニュース"
                 : "はてブ".equals(selectedSource)
                         ? "はてなブックマーク"
-                        : "note".equals(selectedSource)
-                                ? "note 人気記事"
                                 : "Gigazine".equals(selectedSource)
                                         ? "GIGAZINE"
                                         : "Togetter".equals(selectedSource)
@@ -854,14 +852,14 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs: 資産 (far left) / Yahoo! / はてブ / note /
-     * 5chまとめ / Gigazine / Togetter / 匿名. 株価 lives inside
+    /** Bottom tabs: 資産 (far left) / Yahoo! / 5chまとめ /
+     * Togetter / 匿名 / はてブ / Gigazine (far right). 株価 lives inside
      * the 資産 tab categories now. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "Y!", "B!", "n", "5ch", "G", "T", "匿"};
+        String[] icons = {"資", "Y!", "5ch", "T", "匿", "B!", "G"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
