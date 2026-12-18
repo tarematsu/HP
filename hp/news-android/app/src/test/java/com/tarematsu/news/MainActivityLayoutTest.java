@@ -164,6 +164,20 @@ public class MainActivityLayoutTest {
 
         TextView comment = findContaining(activity, "テストコメント本文");
         assertNotNull("comment missing after tap", comment);
+        // Monochrome drawn icons instead of emoji: person avatar,
+        // smile/bulb/frown reactions, speech-bubble comment count.
+        assertTrue("avatar icon missing",
+                countByDescription(activity, "ユーザーアイコン") >= 1);
+        for (String label : new String[]{"共感した", "なるほど", "うーん"}) {
+            assertTrue(label + " icon missing",
+                    countByDescription(activity, label + "アイコン") >= 1);
+        }
+        assertTrue("comment count icon missing",
+                countByDescription(activity, "コメント数") >= 1);
+        for (String emoji : new String[]{"☺", "◎", "☹", "💬"}) {
+            assertTrue("emoji " + emoji + " should be gone",
+                    findContaining(activity, emoji) == null);
+        }
         android.widget.ScrollView scroll =
                 findView(activity, android.widget.ScrollView.class);
         assertNotNull("detail scroll missing", scroll);

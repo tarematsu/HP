@@ -12,6 +12,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -86,7 +87,6 @@ public class MainActivity extends Activity {
     private static final int BORDER = Color.rgb(44, 50, 59);
     private static final int BLUE = Color.rgb(84, 150, 235);
     private static final int ORANGE = Color.rgb(245, 146, 0);
-    private static final int GREEN = Color.rgb(168, 230, 170);
     // Original tab order.
     private static final String[] CATEGORIES = {
         "主要", "国内", "経済", "国際", "IT", "科学", "エンタメ",
@@ -792,11 +792,7 @@ public class MainActivity extends Activity {
         meta.setPadding(0, dp(6), 0, 0);
         int count = commentTotal(article);
         if (count > 0) {
-            TextView countView = tv("💬" + NumberFormat
-                    .getInstance(Locale.JAPAN).format(count),
-                    13, Color.WHITE, false);
-            countView.setSingleLine(true);
-            meta.addView(countView);
+            meta.addView(commentCountView(count, 13, Color.WHITE));
             meta.addView(tv("   ", 13, GRAY, false));
         }
         TextView date = tv(dateText(article), 13,
@@ -818,7 +814,7 @@ public class MainActivity extends Activity {
         return frame;
     }
 
-    /** Thumbnail LEFT, bold title, 💬count + date + orange NEW below. */
+    /** Thumbnail LEFT, bold title, comment count + date + NEW below. */
     private View articleRow(JSONObject article) {
         LinearLayout row = row();
         row.setGravity(Gravity.TOP);
@@ -851,10 +847,7 @@ public class MainActivity extends Activity {
         meta.setPadding(0, dp(5), 0, 0);
         int count = commentTotal(article);
         if (count > 0) {
-            TextView countView = tv("💬" + NumberFormat
-                    .getInstance(Locale.JAPAN).format(count), 12, BLUE, false);
-            countView.setSingleLine(true);
-            meta.addView(countView);
+            meta.addView(commentCountView(count, 12, BLUE));
             meta.addView(tv("   ", 12, GRAY, false));
         }
         TextView date = tv(dateText(article), 12, GRAY, false);
@@ -1073,15 +1066,148 @@ public class MainActivity extends Activity {
         }
     }
 
-    private TextView avatar() {
-        TextView avatar = tv("☺", 20, Color.rgb(46, 125, 50), false);
-        avatar.setGravity(Gravity.CENTER);
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(GREEN);
-        avatar.setBackground(circle);
+    // Monochrome comment icons (drawn, no emoji): person avatar,
+    // smile / light-bulb / frown reactions, speech bubble. White and
+    // gray line work on the dark theme, black silhouette on light gray
+    // for the avatar disc.
+    private static final int ICON_SMILE = 0;
+    private static final int ICON_BULB = 1;
+    private static final int ICON_FROWN = 2;
+    private static final int ICON_BUBBLE = 3;
+    private static Bitmap avatarBitmap;
+    private static final Bitmap[] iconBitmaps = new Bitmap[4];
+
+    private ImageView avatar() {
+        ImageView avatar = new ImageView(this);
+        avatar.setImageBitmap(avatarBitmap());
+        avatar.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        avatar.setContentDescription("ユーザーアイコン");
         avatar.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
         return avatar;
+    }
+
+    private ImageView monoIcon(int kind, int sizeDp, String description) {
+        ImageView icon = new ImageView(this);
+        icon.setImageBitmap(iconBitmap(kind));
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setContentDescription(description);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(sizeDp), dp(sizeDp)));
+        return icon;
+    }
+
+    /** Speech-bubble icon + count, replacing the speech-balloon emoji. */
+    private LinearLayout commentCountView(int count, float sizeSp,
+                                          int color) {
+        LinearLayout view = row();
+        view.addView(monoIcon(ICON_BUBBLE, Math.round(sizeSp) + 4,
+                "コメント数"));
+        TextView text = tv(NumberFormat.getInstance(Locale.JAPAN)
+                .format(count), sizeSp, color, false);
+        text.setSingleLine(true);
+        text.setPadding(dp(3), 0, 0, 0);
+        view.addView(text);
+        return view;
+    }
+
+    private static Paint iconPaint(int color, float width) {
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(color);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(width);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        return paint;
+    }
+
+    private static Bitmap avatarBitmap() {
+        if (avatarBitmap != null) return avatarBitmap;
+        int size = 144;
+        Bitmap bitmap = Bitmap.createBitmap(size, size,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // Light-gray disc with a gray rim.
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(226, 230, 236));
+        canvas.drawCircle(72, 72, 68, paint);
+        // Black person silhouette, clipped to the disc.
+        canvas.save();
+        Path disc = new Path();
+        disc.addCircle(72, 72, 68, Path.Direction.CW);
+        canvas.clipPath(disc);
+        paint.setColor(Color.rgb(24, 27, 32));
+        canvas.drawCircle(72, 56, 25, paint);
+        canvas.drawOval(new RectF(28, 94, 116, 162), paint);
+        canvas.restore();
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(4);
+        paint.setColor(Color.rgb(140, 148, 158));
+        canvas.drawCircle(72, 72, 67, paint);
+        avatarBitmap = bitmap;
+        return bitmap;
+    }
+
+    private static Bitmap iconBitmap(int kind) {
+        if (iconBitmaps[kind] != null) return iconBitmaps[kind];
+        int size = 144;
+        Bitmap bitmap = Bitmap.createBitmap(size, size,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint line = iconPaint(Color.rgb(226, 231, 238), 8);
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(Color.rgb(226, 231, 238));
+        if (kind == ICON_BUBBLE) {
+            // Rounded speech bubble with a small tail and two dots.
+            Path bubble = new Path();
+            bubble.moveTo(34, 30);
+            bubble.lineTo(110, 30);
+            bubble.quadTo(124, 30, 124, 44);
+            bubble.lineTo(124, 88);
+            bubble.quadTo(124, 102, 110, 102);
+            bubble.lineTo(62, 102);
+            bubble.lineTo(38, 124);
+            bubble.lineTo(40, 102);
+            bubble.lineTo(34, 102);
+            bubble.quadTo(20, 102, 20, 88);
+            bubble.lineTo(20, 44);
+            bubble.quadTo(20, 30, 34, 30);
+            bubble.close();
+            canvas.drawPath(bubble, line);
+            canvas.drawCircle(50, 66, 6, fill);
+            canvas.drawCircle(72, 66, 6, fill);
+            canvas.drawCircle(94, 66, 6, fill);
+        } else if (kind == ICON_BULB) {
+            // なるほど: light bulb with short rays and a screw base.
+            canvas.drawCircle(72, 62, 36, line);
+            canvas.drawLine(58, 104, 86, 104, line);
+            canvas.drawLine(60, 118, 84, 118, line);
+            canvas.drawLine(66, 132, 78, 132, line);
+            Paint ray = iconPaint(Color.rgb(154, 163, 175), 7);
+            canvas.drawLine(72, 8, 72, 18, ray);
+            canvas.drawLine(28, 24, 35, 32, ray);
+            canvas.drawLine(116, 24, 109, 32, ray);
+            canvas.drawLine(16, 62, 27, 62, ray);
+            canvas.drawLine(128, 62, 117, 62, ray);
+        } else {
+            // 共感した (smile) / うーん (frown) face in a circle.
+            canvas.drawCircle(72, 72, 54, line);
+            canvas.drawCircle(52, 62, 6, fill);
+            canvas.drawCircle(92, 62, 6, fill);
+            if (kind == ICON_SMILE) {
+                canvas.drawArc(new RectF(46, 68, 98, 108),
+                        25, 130, false, line);
+            } else {
+                // Slanted brows + frown arc.
+                canvas.drawLine(40, 44, 62, 52, line);
+                canvas.drawLine(104, 44, 82, 52, line);
+                canvas.drawArc(new RectF(46, 88, 98, 126),
+                        205, 130, false, line);
+            }
+        }
+        iconBitmaps[kind] = bitmap;
+        return bitmap;
     }
 
 
@@ -1104,8 +1230,10 @@ public class MainActivity extends Activity {
         countRow.addView(tv("はてブ".equals(
                 article.optString("category"))
                 ? "ブックマーク" : "コメント", 18, INK, true));
-        countRow.addView(tv("  💬" + NumberFormat.getInstance(Locale.JAPAN)
-                .format(total), 15, BLUE, true));
+        LinearLayout totalView = commentCountView(total, 15, BLUE);
+        LinearLayout.LayoutParams totalParams = wrap();
+        totalParams.leftMargin = dp(8);
+        countRow.addView(totalView, totalParams);
         countRow.addView(spacer());
         TextView order = tv((commentsNewest ? "新着順" : "おすすめ順")
                 + "  ▼", 14, INK, false);
@@ -1249,11 +1377,11 @@ public class MainActivity extends Activity {
         replyView.setPadding(dp(4), dp(6), dp(8), dp(6));
         reactions.addView(replyView);
         reactions.addView(spacer());
-        reactions.addView(reactionGroup("☺", "共感した",
+        reactions.addView(reactionGroup(ICON_SMILE, "共感した",
                 comment.optInt("good", 0)));
-        reactions.addView(reactionGroup("◎", "なるほど",
+        reactions.addView(reactionGroup(ICON_BULB, "なるほど",
                 comment.optInt("insight", 0)));
-        reactions.addView(reactionGroup("☹", "うーん",
+        reactions.addView(reactionGroup(ICON_FROWN, "うーん",
                 comment.optInt("bad", 0)));
         row.addView(reactions);
 
@@ -1307,21 +1435,34 @@ public class MainActivity extends Activity {
         body.setLineSpacing(0, 1.5f);
         body.setPadding(0, dp(4), 0, 0);
         row.addView(body);
-        TextView counts = tv("☺ 共感した " + reply.optInt("good", 0)
-                + "　◎ なるほど " + reply.optInt("insight", 0)
-                + "　☹ うーん " + reply.optInt("bad", 0),
-                11, GRAY, false);
+        LinearLayout counts = row();
         counts.setPadding(0, dp(6), 0, 0);
+        counts.addView(miniReaction(ICON_SMILE, "共感した",
+                reply.optInt("good", 0)));
+        counts.addView(miniReaction(ICON_BULB, "なるほど",
+                reply.optInt("insight", 0)));
+        counts.addView(miniReaction(ICON_FROWN, "うーん",
+                reply.optInt("bad", 0)));
         row.addView(counts);
         return row;
     }
 
-    private LinearLayout reactionGroup(String icon, String label, int count) {
+    private LinearLayout miniReaction(int icon, String label, int count) {
         LinearLayout group = row();
-        TextView iconView = tv(icon, 18, GRAY, false);
-        iconView.setGravity(Gravity.CENTER);
+        group.setPadding(0, 0, dp(12), 0);
+        group.addView(monoIcon(icon, 15, label + "アイコン"));
+        TextView text = tv(label + " " + count, 11, GRAY, false);
+        text.setPadding(dp(3), 0, 0, 0);
+        group.addView(text);
+        return group;
+    }
+
+    private LinearLayout reactionGroup(int icon, String label, int count) {
+        LinearLayout group = row();
+        ImageView iconView = monoIcon(icon, 32, label + "アイコン");
+        iconView.setPadding(dp(5), dp(5), dp(5), dp(5));
         iconView.setBackground(outline(BORDER, 16));
-        group.addView(iconView, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        group.addView(iconView);
         LinearLayout texts = col();
         texts.setPadding(dp(5), 0, dp(10), 0);
         texts.addView(tv(label, 10, GRAY, false));
