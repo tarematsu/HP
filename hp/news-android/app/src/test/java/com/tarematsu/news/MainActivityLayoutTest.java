@@ -57,6 +57,11 @@ public class MainActivityLayoutTest {
         assertOnScreen("category tab", tab);
         assertTrue("category tab should be near the top",
                 topOf(tab) < H / 4);
+        // Carousel: the selected tab sits at the screen center,
+        // even the first one (主要).
+        assertEquals(40, MainActivity.centeredTabScrollX(540, 80, 1080));
+        assertEquals(0, MainActivity.centeredTabScrollX(10, 80, 1080));
+        assertTabCentered(activity, "主要");
 
         // スポーツ/ライフ/地域 categories were removed.
         assertTrue("スポーツ tab should be gone",
@@ -329,6 +334,11 @@ public class MainActivityLayoutTest {
         layout(activity);
         assertNotNull("swipe left should select 国内",
                 findContaining(activity, "国内 最新＋キャッシュ"));
+        // Carousel: after the swipe the new selected tab has
+        // shifted into the same screen center.
+        shadowOf(Looper.getMainLooper()).idleFor(400,
+                java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTabCentered(activity, "国内");
         assertTrue("swipe must not open the article",
                 findContaining(activity, "十分な長さの本文です") == null);
         // Swipe right on the new list: 国内 -> 主要.
@@ -1394,6 +1404,46 @@ public class MainActivityLayoutTest {
 
     private int bottomOf(View view) {
         return topOf(view) + view.getHeight();
+    }
+
+    private void forceLayout(View view) {
+        view.requestLayout();
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                forceLayout(group.getChildAt(i));
+            }
+        }
+    }
+
+    /** Selected category tab center == screen center (carousel). */
+    private void assertTabCentered(MainActivity activity, String label) {
+        for (int i = 0; i < 3; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            // Manual layout() with unchanged bounds short-circuits;
+            // force the traversal the tab row's padding change
+            // requested (on device requestLayout does this).
+            ViewGroup content =
+                    activity.findViewById(android.R.id.content);
+            forceLayout(content.getChildAt(0));
+            layout(activity);
+        }
+        TextView tab = findText(activity, label);
+        assertNotNull("category tab " + label + " missing", tab);
+        android.widget.HorizontalScrollView scroll = findView(activity,
+                android.widget.HorizontalScrollView.class);
+        assertNotNull("category tab row missing", scroll);
+        int center = tab.getLeft() - scroll.getScrollX()
+                + tab.getWidth() / 2;
+        assertTrue(label + " tab centered: center=" + center
+                        + " expected=" + (W / 2)
+                        + " tabLeft=" + tab.getLeft()
+                        + " tabWidth=" + tab.getWidth()
+                        + " scrollX=" + scroll.getScrollX()
+                        + " scrollWidth=" + scroll.getWidth()
+                        + " rowPadding=" + ((ViewGroup) tab.getParent())
+                                .getPaddingLeft(),
+                Math.abs(center - W / 2) <= 2);
     }
 
     private void assertOnScreen(String name, View view) {

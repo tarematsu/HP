@@ -149,6 +149,13 @@ public class MainActivity extends Activity {
     // while switching bottom tabs).
     private final java.util.Map<String, String> selectedSub =
             new java.util.HashMap<>();
+    // Category tab carousel: the selected tab always sits at the
+    // horizontal center of the screen. Remember the centered scroll
+    // position per source so a category switch (swipe or tap) can
+    // animate the tab row sideways from the previous center instead
+    // of jumping; the center itself never moves, the names shift.
+    private String tabCarouselSource;
+    private int tabCarouselScrollX = -1;
 
     /** Category labels of the current bottom-tab source. */
     private String[] currentLabels() {
@@ -728,13 +735,25 @@ public class MainActivity extends Activity {
         return String.format(Locale.JAPAN, "%.2f GB", mb / 1024.0);
     }
 
+    /** Scroll offset that puts a tab's center at the viewport center. */
+    static int centeredTabScrollX(int tabLeft, int tabWidth,
+                                  int viewportWidth) {
+        return Math.max(0, tabLeft + tabWidth / 2 - viewportWidth / 2);
+    }
+
     /**
      * Boxed category tabs for every source (Yahoo categories and
      * each external source's subcategories); selected is blue.
+     * Carousel layout: half-viewport padding on both ends lets even
+     * the first/last tab reach the screen center, and the selected
+     * tab is always centered there. Switching category animates the
+     * row sideways so the names shift past the fixed center.
      */
     private HorizontalScrollView categoryTabs() {
         LinearLayout tabs = row();
-        tabs.setPadding(dp(6), dp(4), dp(6), dp(6));
+        int sidePadding = Math.max(dp(6),
+                getResources().getDisplayMetrics().widthPixels / 2);
+        tabs.setPadding(sidePadding, dp(4), sidePadding, dp(6));
         TextView selectedTab = null;
         for (String label : currentLabels()) {
             boolean selected = label.equals(currentLabel());
@@ -758,12 +777,58 @@ public class MainActivity extends Activity {
         scroll.addView(tabs, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        // Keep the selected tab visible after a swipe switch (the
-        // rightmost categories start off-screen).
         if (selectedTab != null) {
             TextView tab = selectedTab;
-            scroll.post(() -> scroll.scrollTo(
-                    Math.max(0, tab.getLeft() - dp(6)), 0));
+            String source = selectedSource;
+            // Animate only within the same source's tab row; a
+            // source switch replaces the labels, so jump centered.
+            int animateFrom = source.equals(tabCarouselSource)
+                    ? tabCarouselScrollX : -1;
+            int[] positionedViewport = {0};
+            tabs.addOnLayoutChangeListener(
+                    (v, left, top, right, bottom,
+                     oldLeft, oldTop, oldRight, oldBottom) -> {
+                        int viewport = scroll.getWidth();
+                        if (viewport <= 0
+                                || viewport == positionedViewport[0]) {
+                            return;
+                        }
+                        if (tabs.getPaddingLeft() != viewport / 2) {
+                            // Actual viewport differs from the display
+                            // width guess (split screen, rotation):
+                            // fix the end padding, relayout, and this
+                            // listener runs again to center.
+                            tabs.setPadding(viewport / 2, dp(4),
+                                    viewport / 2, dp(6));
+                            return;
+                        }
+                        boolean firstPosition =
+                                positionedViewport[0] == 0;
+                        positionedViewport[0] = viewport;
+                        int target = centeredTabScrollX(
+                                tab.getLeft(), tab.getWidth(), viewport);
+                        tabCarouselSource = source;
+                        tabCarouselScrollX = target;
+                        if (firstPosition && animateFrom >= 0
+                                && animateFrom != target) {
+                            // Start where the previous selected tab
+                            // was centered, then slide the row so
+                            // the new one takes the same center.
+                            scroll.scrollTo(animateFrom, 0);
+                            android.animation.ValueAnimator animator =
+                                    android.animation.ValueAnimator
+                                            .ofInt(animateFrom, target);
+                            animator.setDuration(250);
+                            animator.addUpdateListener(a ->
+                                    scroll.scrollTo(
+                                            (Integer) a
+                                                    .getAnimatedValue(),
+                                            0));
+                            animator.start();
+                        } else {
+                            scroll.scrollTo(target, 0);
+                        }
+                    });
         }
         return scroll;
     }
