@@ -2241,23 +2241,23 @@ final class NewsStore {
     }
 
     /**
-     * Credit-card usage aggregated on-device from Gmail (IMAP)
-     * once the mail account is set up. Until then, fall back to
-     * the cloud snapshot the Muse job maintains for the native
-     * panel, so 使った額 keeps working before setup. Any failure
-     * returns null so the 資産 tab still shows without the card
-     * section.
+     * Credit-card usage （使った額）: the Muse aggregation served
+     * from the cloud snapshot is the primary source. On-device
+     * IMAP aggregation is only a buffer for when the cloud value
+     * is unavailable, and it runs at most once per day (JST);
+     * the buffered result is cached in SharedPreferences.
+     * Mail reception itself stays standalone via IMAP. Any
+     * failure returns null so the 資産 tab still shows without
+     * the card section.
      */
     private static JSONObject fetchCardUsage(Context context,
             String token) {
-        if (GmailImap.isConfigured(context)) {
-            try {
-                return GmailImap.fetchCardUsage(context);
-            } catch (Exception e) {
-                Log.w(TAG, "card usage via IMAP failed: "
-                        + shortError(e));
-            }
-        }
+        JSONObject cloud = fetchCardUsageCloud(token);
+        if (cloud != null) return cloud;
+        return fetchCardUsageBuffer(context);
+    }
+
+    private static JSONObject fetchCardUsageCloud(String token) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection)
@@ -2280,6 +2280,51 @@ final class NewsStore {
             return null;
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    /** True when the on-device buffer may run again today. */
+    static boolean shouldRefreshCardBuffer(String lastAttemptDate,
+            String today) {
+        return lastAttemptDate == null
+                || !lastAttemptDate.equals(today);
+    }
+
+    private static JSONObject fetchCardUsageBuffer(Context context) {
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences(
+                        "card-usage-buffer", Context.MODE_PRIVATE);
+        SimpleDateFormat dayFormat = new SimpleDateFormat(
+                "yyyy-MM-dd", Locale.JAPAN);
+        dayFormat.setTimeZone(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        String today = dayFormat.format(new java.util.Date());
+        String cachedJson = prefs.getString("json", null);
+        JSONObject cached = null;
+        if (cachedJson != null) {
+            try {
+                JSONObject parsed = new JSONObject(cachedJson);
+                if (parsed.has("monthTotalYen")) cached = parsed;
+            } catch (Exception ignored) {
+            }
+        }
+        if (!shouldRefreshCardBuffer(
+                prefs.getString("attemptDate", null), today)) {
+            return cached;
+        }
+        if (!GmailImap.isConfigured(context)) return cached;
+        // Record the attempt first so the buffer runs at most
+        // once per day even when IMAP fails.
+        prefs.edit().putString("attemptDate", today).apply();
+        try {
+            JSONObject fresh = GmailImap.fetchCardUsage(context);
+            prefs.edit().putString("json", fresh.toString())
+                    .apply();
+            return fresh;
+        } catch (Exception e) {
+            Log.w(TAG, "card usage buffer via IMAP failed: "
+                    + shortError(e));
+            return cached;
         }
     }
 

@@ -149,7 +149,7 @@ public class MainActivity extends Activity {
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String XXX_SOURCE = "XXX";
     static final String[] SOURCES = {
-        "資産", YAHOO_SOURCE, "メール", "5chまとめ", "Togetter",
+        "資産", "メール", YAHOO_SOURCE, "5chまとめ", "Togetter",
         "匿名はてな", "Gigazine", XXX_SOURCE,
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
@@ -746,9 +746,11 @@ public class MainActivity extends Activity {
                 "マネーフォワード MEの資産を毎朝8時・夜8時に取得して"
                         + "表示します。設定は不要です。"
                         + "\n※マネーフォワードには個人向けAPIがないため、"
-                        + "資産だけはアプリ単体化できず、Muse経由の"
-                        + "集計を使っています。ニュース・メール・"
-                        + "クレカ利用額・株価はアプリ単体で取得します。"
+                        + "資産はアプリ単体化できず、Muse経由の"
+                        + "集計を使っています。クレカ利用額も"
+                        + "Muse経由集計が基本で、端末集計は"
+                        + "1日1回のバッファです。ニュース・"
+                        + "メール・株価はアプリ単体で取得します。"
                         + "XXXは自宅サーバーの動画フィードです。",
                 14, GRAY, false);
         assetsNote.setPadding(0, dp(8), 0, dp(12));
@@ -932,14 +934,14 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs: 資産 (far left) / Yahoo! / メール / 5chまとめ /
+    /** Bottom tabs: 資産 (far left) / メール / Yahoo! / 5chまとめ /
      * Togetter / 匿名 / Gigazine / XXX (far right). 株価 lives inside
      * the 資産 tab categories now. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "Y!", "✉", "5ch", "T", "匿", "G", "X"};
+        String[] icons = {"資", "✉", "Y!", "5ch", "T", "匿", "G", "X"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();

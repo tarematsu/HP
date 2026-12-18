@@ -1405,9 +1405,11 @@ public class MainActivityLayoutTest {
                 dash.optJSONArray("cardRecent").optJSONObject(0)));
         assertTrue(dash.optString("body")
                 .contains("AMAZON (イヤホン)"));
-        // 資産 tab far left; startup default stays Yahoo!.
+        // 資産 tab far left, メール left of Yahoo!;
+        // startup default stays Yahoo!.
         assertEquals("資産", MainActivity.SOURCES[0]);
-        assertEquals("Yahoo!", MainActivity.SOURCES[1]);
+        assertEquals("メール", MainActivity.SOURCES[1]);
+        assertEquals("Yahoo!", MainActivity.SOURCES[2]);
         assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
         // Olive normal unpaid appears in 口座別一覧 as a negative
         // estimate from the mail aggregation (electricity incl.),
@@ -2384,7 +2386,7 @@ public class MainActivityLayoutTest {
                         .equals("注目タイトル"));
         // メール tab: inbox/unread categories, IMAP snapshot parsing,
         // local search, verification-code extraction.
-        assertEquals("メール", MainActivity.SOURCES[2]);
+        assertEquals("メール", MainActivity.SOURCES[1]);
         assertEquals("受信トレイ",
                 NewsStore.sourceCategoryLabels("メール")[0]);
         assertEquals("メール:未読",
@@ -2494,6 +2496,14 @@ public class MainActivityLayoutTest {
             }
         }
         assertTrue("amazon detail annotated", detailFound);
+        // On-device card aggregation is a once-per-day buffer;
+        // the Muse cloud aggregation is primary.
+        assertTrue(NewsStore.shouldRefreshCardBuffer(
+                null, "2026-12-19"));
+        assertTrue(NewsStore.shouldRefreshCardBuffer(
+                "2026-12-18", "2026-12-19"));
+        assertFalse(NewsStore.shouldRefreshCardBuffer(
+                "2026-12-19", "2026-12-19"));
     }
 
     private static GmailImap.Message mailMessage(String subject,
