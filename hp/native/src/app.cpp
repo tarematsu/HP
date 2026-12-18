@@ -21,10 +21,11 @@ struct RestartWindow {
   int startMinute;
 };
 
-constexpr std::array<RestartWindow, 3> kRestartWindows{{
+constexpr std::array<RestartWindow, 4> kRestartWindows{{
     {6, 0},
     {12, 0},
-    {20, 0},
+    {18, 0},
+    {22, 0},
 }};
 constexpr int64_t kRestartWindowDurationMs = 60LL * 60LL * 1000LL;
 constexpr int64_t kDayMs = 24LL * 60LL * 60LL * 1000LL;
