@@ -17,7 +17,7 @@ const onTimerForScheduleTest = (() => {
   return start >= 0 && end >= 0 ? source.slice(0, start) + source.slice(end) : source;
 })();
 
-test('startup-only X runs twenty minutes, then YouTube 60 and TVer 58 even in power saving', () => {
+test('startup-only X runs three minutes, then YouTube 60 and TVer 58 even in power saving', () => {
   const dir = mkdtempSync(join(tmpdir(), 'native-media-power-'));
   try {
     const code = `
@@ -28,6 +28,8 @@ using UINT = unsigned int;
 using UINT_PTR = unsigned long long;
 using ULONGLONG = unsigned long long;
 using HWND = int;
+constexpr int FALSE = 0;
+constexpr int TRUE = 1;
 using int64_t = long;
 std::map<UINT_PTR, UINT> timers;
 ULONGLONG tick = 100;
@@ -46,7 +48,11 @@ public:
   HWND hostWindow_ = 1;
   Phase phase_ = Phase::YouTube;
   ULONGLONG phaseStartedAt_ = 0;
-  bool phaseStarted_ = false, startupXActive_ = true, chartMode_ = false;
+  bool phaseStarted_ = false, startupXActive_ = true, chartMode_ = false, onwardPaused_ = false;
+  struct StubWebView { void Navigate(const wchar_t*) {} };
+  struct StubController { void put_IsVisible(int) {} };
+  StubWebView* webview_ = nullptr;
+  StubController* controller_ = nullptr;
   int navigations = 0, switches = 0;
   UINT_PTR ArmTimer(UINT_PTR id, UINT delay) { timers[id] = delay; return id; }
   void Fail() { assert(false); }
@@ -68,11 +74,11 @@ int main() {
   Host h;
   gNativeMediaPowerSaving = true; // 12:00-20:00 must still allow the startup X.
   h.ArmPhaseTimer();
-  assert(timers[kNativeMediaPhaseTimer] == 21 * minute);
+  assert(timers[kNativeMediaPhaseTimer] == 3 * minute);
   h.OnTimer(kNativeMediaPhaseTimer); // Queued early timer must not skip X.
   assert(h.startupXActive_ && h.navigations == 0);
 
-  tick += 21 * minute;
+  tick += 3 * minute;
   h.OnTimer(kNativeMediaPhaseTimer);
   assert(!h.startupXActive_ && h.navigations == 1);
   assert(h.phase_ == Host::Phase::YouTube);

@@ -119,6 +119,7 @@ public final class MainActivity extends Activity {
         s.setAllowUniversalAccessFromFileURLs(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSafeBrowsingEnabled(true);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -269,8 +270,7 @@ public final class MainActivity extends Activity {
         cancellationSignal = new CancellationSignal();
         Executor executor = getMainExecutor();
         BiometricPrompt.Builder b = new BiometricPrompt.Builder(this)
-                .setTitle("VideoPlayer")
-                .setSubtitle("Cloudflare");
+                .setTitle("認証");
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             b.setDeviceCredentialAllowed(true);
         } else {

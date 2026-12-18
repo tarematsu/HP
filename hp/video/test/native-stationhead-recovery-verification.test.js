@@ -27,7 +27,7 @@ test('Stationhead does not promote a native-audio pulse to healthy playback', ()
   assert.match(webview, /ApplyAudioPlaybackState\(playing != FALSE, L"WebView2 initial"\)/);
   assert.match(
     recovery,
-    /ApplyAudioPlaybackState\([\s\S]*nativePlaying != FALSE, L"1-minute native audio health check"\)/,
+    /ApplyAudioPlaybackState\([\s\S]*nativePlaying != FALSE, L"periodic native audio health check"\)/,
   );
   assert.match(player, /L"post-navigation native confirmation"/);
 });
