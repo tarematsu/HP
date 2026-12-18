@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AbsListView;
@@ -78,6 +79,11 @@ public class MainActivity extends Activity {
     private JSONArray articles = new JSONArray();
     private ListView listView;
     private TextView emptyView;
+    private TextView pullIndicator;
+    private float pullStartY;
+    private float pullOffset;
+    private boolean pulling;
+    private boolean pullRefreshActive;
     private TextView statusView;
     private boolean refreshing;
     private boolean fetchingComments;
@@ -263,12 +269,13 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        listView.setOnTouchListener(this::onListTouch);
         FrameLayout listArea = new FrameLayout(this);
         listArea.setBackgroundColor(BG);
         listArea.addView(listView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        emptyView = tv("記事がありません。⟳で取得してください。",
+        emptyView = tv("記事がありません。下に引っ張って取得してください。",
                 14, GRAY, false);
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
@@ -278,6 +285,20 @@ public class MainActivity extends Activity {
         listArea.addView(emptyView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        // Pull-to-refresh indicator, revealed above the list as the
+        // user drags down from the top (no AndroidX SwipeRefreshLayout
+        // in the manual build pipeline, so this is hand-rolled).
+        pullIndicator = tv("↓ 引っ張って更新", 13, BLUE, true);
+        pullIndicator.setGravity(Gravity.CENTER);
+        pullIndicator.setBackgroundColor(BG2);
+        pullIndicator.setVisibility(View.GONE);
+        pullIndicator.setTranslationY(-dp(48));
+        FrameLayout.LayoutParams pullParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        pullParams.gravity = Gravity.TOP;
+        listArea.addView(pullIndicator, pullParams);
+        pulling = false;
+        pullOffset = 0;
         root.addView(listArea, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(bottomNav(), fixedRow(62));
@@ -319,10 +340,7 @@ public class MainActivity extends Activity {
                 "検索は未対応です（オフラインキャッシュ閲覧用）",
                 Toast.LENGTH_SHORT).show());
         bar.addView(search);
-        TextView refresh = tv("⟳", 24, INK, false);
-        refresh.setPadding(dp(6), dp(2), dp(6), dp(2));
-        refresh.setOnClickListener(v -> refresh());
-        bar.addView(refresh);
+        // No refresh button: pull down at the list top to refresh.
         return bar;
     }
 
@@ -1052,6 +1070,111 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean listAtTop() {
+        if (listView == null || listView.getFirstVisiblePosition() != 0) {
+            return false;
+        }
+        View first = listView.getChildAt(0);
+        return first == null || first.getTop() >= listView.getPaddingTop();
+    }
+
+    /**
+     * Pull-to-refresh: dragging down while the list is at the top
+     * reveals the indicator and shifts the list; releasing past the
+     * threshold refreshes the current category immediately. Touches
+     * that are not a downward pull at the top fall through to the
+     * ListView untouched (item clicks, infinite scroll).
+     */
+    private boolean onListTouch(View view, MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                pullStartY = event.getY();
+                pulling = false;
+                pullOffset = 0;
+                return false;
+            case MotionEvent.ACTION_MOVE: {
+                if (refreshing || !listAtTop()) {
+                    if (pulling) resetPull(false);
+                    return false;
+                }
+                float dy = event.getY() - pullStartY;
+                if (dy <= dp(8)) return pulling;
+                pulling = true;
+                pullOffset = Math.min(dp(96), dy * 0.5f);
+                if (listView != null) {
+                    listView.animate().cancel();
+                    listView.setTranslationY(pullOffset);
+                }
+                if (pullIndicator != null) {
+                    pullIndicator.animate().cancel();
+                    pullIndicator.setVisibility(View.VISIBLE);
+                    pullIndicator.setTranslationY(pullOffset - dp(48));
+                    pullIndicator.setText(pullOffset >= dp(64)
+                            ? "↑ 離して更新" : "↓ 引っ張って更新");
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (!pulling) return false;
+                boolean trigger = event.getActionMasked()
+                        == MotionEvent.ACTION_UP && pullOffset >= dp(64);
+                pulling = false;
+                if (trigger) {
+                    pullRefreshActive = true;
+                    showPullRefreshing();
+                    refresh();
+                    if (!refreshing) resetPull(true);
+                } else {
+                    resetPull(true);
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private void showPullRefreshing() {
+        if (pullIndicator != null) {
+            pullIndicator.setVisibility(View.VISIBLE);
+            pullIndicator.setText("更新中…");
+            pullIndicator.animate().translationY(0).setDuration(180).start();
+        }
+        if (listView != null) {
+            listView.animate().translationY(dp(48)).setDuration(180).start();
+        }
+    }
+
+    private void resetPull(boolean animate) {
+        pulling = false;
+        pullOffset = 0;
+        pullRefreshActive = false;
+        if (listView != null) {
+            if (animate) {
+                listView.animate().translationY(0).setDuration(180).start();
+            } else {
+                listView.animate().cancel();
+                listView.setTranslationY(0);
+            }
+        }
+        if (pullIndicator != null) {
+            if (animate) {
+                pullIndicator.animate().translationY(-dp(48))
+                        .setDuration(180)
+                        .withEndAction(() -> {
+                            if (!pullRefreshActive) {
+                                pullIndicator.setVisibility(View.GONE);
+                            }
+                        }).start();
+            } else {
+                pullIndicator.animate().cancel();
+                pullIndicator.setTranslationY(-dp(48));
+                pullIndicator.setVisibility(View.GONE);
+            }
+        }
+    }
+
     private void refresh() {
         if (refreshing) return;
         refreshing = true;
@@ -1073,6 +1196,7 @@ public class MainActivity extends Activity {
             long fetched = meta.optLong("fetchedAt", 0);
             runOnUiThread(() -> {
                 refreshing = false;
+                if (pullRefreshActive) resetPull(true);
                 setArticles(loaded);
                 lastFetchAt = fetched;
                 if (screen == Screen.LIST) refreshList();

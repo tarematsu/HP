@@ -142,6 +142,49 @@ public class MainActivityLayoutTest {
                 replyBox.getVisibility() == View.GONE);
     }
 
+
+    @Test
+    public void pullDownAtTopTriggersRefresh() throws Exception {
+        seedCache();
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        android.widget.ListView list = null;
+        for (int i = 0; i < 100; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            list = findView(activity, android.widget.ListView.class);
+            if (list != null && list.getChildCount() > 0
+                    && findText(activity, "テスト見出し") != null) break;
+            Thread.sleep(50);
+        }
+        assertNotNull("list missing", list);
+        layout(activity);
+        // No refresh button in the top bar anymore.
+        assertTrue("refresh button should be gone",
+                findText(activity, "⟳") == null);
+        long t = android.os.SystemClock.uptimeMillis();
+        dispatch(list, android.view.MotionEvent.ACTION_DOWN, t, 100f);
+        dispatch(list, android.view.MotionEvent.ACTION_MOVE, t + 16, 300f);
+        TextView indicator = findContaining(activity, "離して更新");
+        assertNotNull("pull indicator should arm past threshold", indicator);
+        assertTrue("list shifted down while pulling",
+                list.getTranslationY() > 0);
+        dispatch(list, android.view.MotionEvent.ACTION_UP, t + 32, 300f);
+        // No idle(): the refresh may finish (and hide the indicator)
+        // as soon as the main looper runs.
+        TextView refreshing = findContaining(activity, "更新中…");
+        assertNotNull("release past threshold should start refresh",
+                refreshing);
+    }
+
+    private void dispatch(android.widget.ListView list, int action,
+                          long time, float y) {
+        android.view.MotionEvent event = android.view.MotionEvent.obtain(
+                time, time, action, 100f, y, 0);
+        list.dispatchTouchEvent(event);
+        event.recycle();
+    }
+
     private <T extends View> T findView(MainActivity activity,
                                         Class<T> type) {
         ViewGroup content = activity.findViewById(android.R.id.content);
