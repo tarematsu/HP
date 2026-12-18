@@ -74,3 +74,35 @@ test('NG registration accepts an active video outside ranking_entries', async ()
   assert.match(db.batchStatements[1].sql, /UPDATE videos/);
   assert.match(db.batchStatements[2].sql, /DELETE FROM ranking_entries/);
 });
+
+test('NG registration returns retryable 503 instead of throwing on D1 failure', async () => {
+  const mediaUrl = 'https://video.twimg.com/ext_tw_video/123/pu/vid/720x1280/example.mp4?tag=12';
+  const db = {
+    prepare() {
+      return {
+        bind() { return this; },
+        async first() {
+          throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit.");
+        }
+      };
+    }
+  };
+  const request = new Request('https://app.example/api/videos/block', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer test-token',
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({ mediaUrl })
+  });
+
+  const result = await blockPlaybackMedia({
+    ADMIN_TOKEN: 'test-token',
+    MEDIA_HOST: 'video.twimg.com',
+    DB: db
+  }, request);
+
+  assert.equal(result.status, 503);
+  assert.equal(result.data.ok, false);
+  assert.equal(result.data.retryable, true);
+});

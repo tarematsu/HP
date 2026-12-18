@@ -70,7 +70,11 @@ export async function blockPlaybackMedia(env, request, options = {}) {
     return { status: 400, data: { ok: false, error: String(error?.message || error) } };
   }
 
-  const state = await env.DB.prepare(
+  let state;
+  let results;
+  let blockedAt;
+  try {
+  state = await env.DB.prepare(
     `WITH active_video AS (
        SELECT video.id, video.media_url AS mediaUrl, video.canonical_key AS canonicalKey
          FROM videos AS video
@@ -99,8 +103,8 @@ export async function blockPlaybackMedia(env, request, options = {}) {
     return { status: 404, data: { ok: false, error: 'Video is not active' } };
   }
 
-  const blockedAt = new Date().toISOString();
-  const results = await env.DB.batch([
+  blockedAt = new Date().toISOString();
+  results = await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO video_blocklist (canonical_key, media_url, video_id, blocked_at, reason)
        VALUES (?, ?, ?, ?, 'playback-block')
@@ -121,6 +125,18 @@ export async function blockPlaybackMedia(env, request, options = {}) {
     return {
       status: 200,
       data: { ok: true, alreadyBlocked: true, canonicalKey: state.canonicalKey }
+    };
+  }
+
+  } catch (error) {
+    // D1 daily-limit / transient DB failures must not surface as a bare
+    // 503 throw: the client queues the NG locally and retries later.
+    console.error('blocked-video-db-failed', {
+      error: String(error?.message || error)
+    });
+    return {
+      status: 503,
+      data: { ok: false, error: 'NG registration temporarily unavailable', retryable: true }
     };
   }
 

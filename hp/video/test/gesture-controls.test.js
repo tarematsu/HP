@@ -46,3 +46,30 @@ test('session key includes origin, path, and query', () => {
     'https://media.example.test/path/720x1280/a.mp4?tag=12'
   );
 });
+
+test('NG retry classification queues transient failures only', async () => {
+  const { isRetryableBlockError, queuePendingBlock, pendingBlocks } =
+    await import('../public/playback-gestures.js');
+  assert.equal(isRetryableBlockError({ status: 503, retryable: true }), true);
+  assert.equal(isRetryableBlockError({ status: 500 }), true);
+  assert.equal(isRetryableBlockError(new Error('network')), true);
+  assert.equal(isRetryableBlockError({ status: 401 }), false);
+  assert.equal(isRetryableBlockError({ status: 404 }), false);
+
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value)
+  };
+  try {
+    queuePendingBlock('https://video.twimg.com/a.mp4');
+    queuePendingBlock('https://video.twimg.com/a.mp4');
+    queuePendingBlock('https://video.twimg.com/b.mp4');
+    assert.deepEqual(pendingBlocks(), [
+      'https://video.twimg.com/a.mp4',
+      'https://video.twimg.com/b.mp4'
+    ]);
+  } finally {
+    delete globalThis.localStorage;
+  }
+});

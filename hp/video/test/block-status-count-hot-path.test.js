@@ -7,7 +7,7 @@ const source = await readFile(new URL('../src/video-blocklist.js', import.meta.u
 test('successful block avoids full recount while preserving standalone status updates', () => {
   assert.doesNotMatch(source, /refreshStatusCounts/);
   assert.doesNotMatch(source, /playback-exclusion-status-refresh-failed/);
-  assert.match(source, /const results = await env\.DB\.batch\(\[/);
+  assert.match(source, /results = await env\.DB\.batch\(\[/);
   assert.match(source, /INSERT INTO video_blocklist/);
   assert.match(source, /UPDATE videos/);
   assert.match(source, /DELETE FROM ranking_entries/);

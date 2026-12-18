@@ -11,6 +11,56 @@ const SEEK_THRESHOLD_PX = 12;
 const NEXT_EVENT_NAME = 'videoscraper:next';
 const BLOCK_ACTION_HEADER = 'x-videoscraper-action';
 const BLOCK_BUTTON_TEXT = 'NG';
+const PENDING_BLOCKS_KEY = 'video-scraper-pending-blocks-v1';
+const BLOCKED_KEYS_KEY = 'video-scraper-blocked-keys-v1';
+const MAX_PENDING_BLOCKS = 100;
+const MAX_BLOCKED_KEYS = 500;
+
+function readStoredList(key, max) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(parsed)
+      ? parsed.filter((value) => typeof value === 'string' && value).slice(-max)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredList(key, values, max) {
+  try {
+    localStorage.setItem(key, JSON.stringify(values.slice(-max)));
+  } catch {}
+}
+
+// NG registrations that the server could not persist yet (e.g. D1
+// daily-limit 503) are queued locally and retried until they land, so
+// the button never just shows ERR and loses the registration.
+export function queuePendingBlock(mediaUrl) {
+  const pending = readStoredList(PENDING_BLOCKS_KEY, MAX_PENDING_BLOCKS);
+  if (!pending.includes(mediaUrl)) pending.push(mediaUrl);
+  writeStoredList(PENDING_BLOCKS_KEY, pending, MAX_PENDING_BLOCKS);
+  return pending;
+}
+
+export function pendingBlocks() {
+  return readStoredList(PENDING_BLOCKS_KEY, MAX_PENDING_BLOCKS);
+}
+
+function removePendingBlock(mediaUrl) {
+  writeStoredList(
+    PENDING_BLOCKS_KEY,
+    pendingBlocks().filter((value) => value !== mediaUrl),
+    MAX_PENDING_BLOCKS
+  );
+}
+
+export function isRetryableBlockError(error) {
+  if (error?.retryable) return true;
+  const status = Number(error?.status || 0);
+  // Network failures carry no status; 5xx are transient server states.
+  return status === 0 || status >= 500;
+}
 
 export function videoSessionKey(value) {
   try {
@@ -57,7 +107,10 @@ async function blockMediaUrl(mediaUrl) {
   }
 
   if (!response.ok || !result.ok || result.localOnly) {
-    throw new Error(result.error || `HTTP ${response.status}`);
+    const error = new Error(result.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    error.retryable = Boolean(result.retryable);
+    throw error;
   }
 
   return result;
@@ -69,7 +122,33 @@ function initialize() {
   const videos = [...document.querySelectorAll('#player > video')];
   if (!player || !blockButton || !videos.length) return;
 
-  const locallyBlocked = new Set();
+  const locallyBlocked = new Set(readStoredList(BLOCKED_KEYS_KEY, MAX_BLOCKED_KEYS));
+  const rememberBlocked = (key) => {
+    locallyBlocked.add(key);
+    writeStoredList(BLOCKED_KEYS_KEY, [...locallyBlocked], MAX_BLOCKED_KEYS);
+  };
+  let flushingPending = false;
+  const flushPendingBlocks = async () => {
+    if (flushingPending) return;
+    flushingPending = true;
+    try {
+      for (const mediaUrl of pendingBlocks()) {
+        try {
+          await blockMediaUrl(mediaUrl);
+          removePendingBlock(mediaUrl);
+        } catch (error) {
+          // 400/404 mean the video is gone/invalid: drop, do not retry.
+          if (error?.status === 400 || error?.status === 404) {
+            removePendingBlock(mediaUrl);
+            continue;
+          }
+          break;
+        }
+      }
+    } finally {
+      flushingPending = false;
+    }
+  };
   let pointerId = null;
   let startX = 0;
   let startY = 0;
@@ -162,7 +241,8 @@ function initialize() {
 
     try {
       await blockMediaUrl(mediaUrl);
-      locallyBlocked.add(key);
+      removePendingBlock(mediaUrl);
+      rememberBlocked(key);
       blockButton.textContent = BLOCK_BUTTON_TEXT;
       setTimeout(() => {
         blockButton.textContent = BLOCK_BUTTON_TEXT;
@@ -171,6 +251,16 @@ function initialize() {
       advanceVideo();
     } catch (error) {
       const message = String(error?.message || error);
+      if (isRetryableBlockError(error) && !/auth|token|unauthorized/i.test(message)) {
+        // Server could not persist it now (e.g. D1 daily limit):
+        // queue locally, skip the video, and retry in the background.
+        queuePendingBlock(mediaUrl);
+        rememberBlocked(key);
+        blockButton.textContent = BLOCK_BUTTON_TEXT;
+        blockButton.disabled = false;
+        advanceVideo();
+        return;
+      }
       blockButton.textContent = /auth|token|unauthorized/i.test(message) ? 'AUTH' : 'ERR';
       setTimeout(() => {
         blockButton.textContent = BLOCK_BUTTON_TEXT;
@@ -187,6 +277,9 @@ function initialize() {
   }
 
   void ensureViewerAdminTokenPrompt().catch(() => {});
+  void flushPendingBlocks();
+  window.addEventListener('online', () => { void flushPendingBlocks(); });
+  setInterval(() => { void flushPendingBlocks(); }, 5 * 60_000);
 }
 
 if (typeof document !== 'undefined') initialize();

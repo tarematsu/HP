@@ -286,7 +286,15 @@ async function runOneAdminCollector(pathname, env, ctx) {
 async function blockPlaybackVideo(request, env) {
   if (!authorized(request, env)) return unauthorized();
   const result = await blockPlaybackMedia(env, request);
-  if (result.data?.blocked) await invalidateCaches(env);
+  if (result.data?.blocked) {
+    // The NG is already persisted; a cache/snapshot refresh failure
+    // (e.g. D1 daily limit) must not turn it into a client error.
+    await invalidateCaches(env).catch((error) => {
+      console.error('blocked-video-cache-invalidate-failed', {
+        error: String(error?.message || error)
+      });
+    });
+  }
   return json(result.data, { status: result.status });
 }
 
