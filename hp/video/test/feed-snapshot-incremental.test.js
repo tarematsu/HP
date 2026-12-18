@@ -504,18 +504,18 @@ sqliteTest('dirty-row threshold bounds incremental recompute', async () => {
     }
   };
   h.sqlite.exec(`UPDATE videos SET status = 'dead' WHERE id = 5`);
-  insertFakeDirty(1999);
+  insertFakeDirty(11999);
   const boundary = await h.refresh();
   assert.equal(boundary.mode, 'incremental');
-  assert.equal(boundary.dirtyRows, 2000);
+  assert.equal(boundary.dirtyRows, 12000);
   h.assertOracle('threshold boundary');
   assert.deepEqual(h.dirty(), []);
 
   h.sqlite.exec(`UPDATE videos SET status = 'active' WHERE id = 5`);
-  insertFakeDirty(2000);
+  insertFakeDirty(12000);
   const over = await h.refresh();
   assert.equal(over.mode, 'full');
-  assert.equal(over.dirtyRows, 2001);
+  assert.equal(over.dirtyRows, 12001);
   h.assertOracle('over threshold');
   assert.deepEqual(h.dirty(), []);
 });

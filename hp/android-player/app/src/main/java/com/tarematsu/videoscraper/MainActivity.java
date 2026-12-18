@@ -286,12 +286,8 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (customView != null) {
             hideCustomView();
-        } else if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else if (authenticated) {
-            showUrlDialog();
         } else {
-            super.onBackPressed();
+            finish();
         }
     }
 

@@ -23,9 +23,13 @@ const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
 // Full active-video scan costs ~42k rows read per refresh; coalesce bursts.
 const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
 // Above this many dirty-group rows the scoped recompute stops being
-// clearly cheaper than the full scan (and the merge base is suspect),
-// so refresh falls back to the full scan.
-const SNAPSHOT_INCREMENTAL_MAX_DIRTY_ROWS = 2000;
+// clearly cheaper than the full scan, so refresh falls back to it.
+// The scoped query index-seeks each dirty group (a few rows read per
+// group), while the full scan reads ~42k rows; break-even is well
+// past 10k dirty rows. The old 2,000 cap made burst imports (e.g. a
+// 352-video anime backfill plus metadata probes) fall back to the
+// full scan on every 5-minute throttle window.
+const SNAPSHOT_INCREMENTAL_MAX_DIRTY_ROWS = 12000;
 const SNAPSHOT_CACHE_URL = 'https://homepanel.internal/video/active-playback/v1.json';
 const SNAPSHOT_CACHES = new WeakMap();
 const LAST_REFRESH_BY_DB = new WeakMap();

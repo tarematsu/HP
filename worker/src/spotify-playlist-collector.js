@@ -372,8 +372,8 @@ export async function collectSpotifyPlaylists(
     throw new Error('PAGES_RESPONSE_R2 binding is required');
   }
   const observedAt = Number(now) || Date.now();
-  const entries = stateEntries(await getJson(r2, SPOTIFY_PLAYLIST_STATE_KEY));
   const previousState = await getJson(r2, SPOTIFY_PLAYLIST_STATE_KEY);
+  const entries = stateEntries(previousState);
   let seedResults = Array.isArray(previousState?.seeds) ? previousState.seeds : [];
 
   if (discover) {

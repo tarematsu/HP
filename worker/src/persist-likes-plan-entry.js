@@ -6,49 +6,21 @@ import {
   D1_BATCH_STATEMENT_LIMIT,
   D1_BATCH_VARIABLE_LIMIT,
 } from '../../packages/sh-shared/d1-optimized-ingest.mjs';
-import {
-  normalizedTrackIsrc,
-  normalizedTrackSpotifyId,
-  observationTrackKey,
-  planLikeChanges,
-} from '../../packages/sh-shared/d1-lean-ingest.mjs';
+import { planLikeChanges } from '../../packages/sh-shared/d1-lean-ingest.mjs';
 import { payloadHash } from '../../packages/sh-shared/ingest-claim.mjs';
 import { restoreQueueAnalysis } from './queue-analysis-transfer.js';
 import { saveQueuePlanR2 } from './queue-plan-r2.js';
-import { JSON_QUEUE_SEND_OPTIONS, enabledUnlessDisabled as enabled } from './shared-utils.js';
+import { enabledUnlessDisabled as enabled } from './shared-utils.js';
+import {
+  analyzeQueueIdentity,
+  compactMaterializationData,
+  sendContinuation,
+  uniqueNumbers,
+} from './persist-likes-shared.js';
 
 const EMPTY_TRACKS = Object.freeze([]);
 
-function uniqueNumbers(values) {
-  const seen = new Set();
-  const result = [];
-  for (const value of values || []) {
-    const number = num(value);
-    if (number == null || seen.has(number)) continue;
-    seen.add(number);
-    result.push(number);
-  }
-  return result;
-}
 
-function analyzeQueueIdentity(tracks) {
-  const trackKeys = new Set();
-  const isrcs = new Set();
-  const spotifyIds = new Set();
-  for (const track of Array.isArray(tracks) ? tracks : EMPTY_TRACKS) {
-    const isrc = normalizedTrackIsrc(track);
-    if (isrc) isrcs.add(isrc);
-    const spotifyId = normalizedTrackSpotifyId(track);
-    if (!isrc && spotifyId) spotifyIds.add(spotifyId);
-    const trackKey = observationTrackKey(track);
-    if (trackKey) trackKeys.add(trackKey);
-  }
-  return {
-    trackKeys: [...trackKeys],
-    isrcs: [...isrcs],
-    spotifyIds: [...spotifyIds],
-  };
-}
 
 
 async function loadLikesComparisonState(db, stationId, startTime, analysis, includeLatest, includeRepair) {
@@ -159,28 +131,7 @@ export async function prepareQueueLikesPersistenceWithinBudget(env, body, observ
   };
 }
 
-function compactMaterializationData(data, analysis) {
-  const tracks = Array.isArray(data?.tracks) ? data.tracks : EMPTY_TRACKS;
-  return {
-    station_id: data?.station_id ?? null,
-    queue_id: data?.queue_id ?? null,
-    start_time: data?.start_time ?? null,
-    source_structural_hash: data?.source_structural_hash ?? analysis?.source_structural_hash ?? null,
-    source_likes_hash: data?.source_likes_hash ?? analysis?.source_likes_hash ?? null,
-    total_track_count: Number(data?.total_track_count || tracks.length || 0),
-    materialized_track_count: Number(data?.materialized_track_count || tracks.length || 0),
-  };
-}
 
-async function sendContinuation(env, message, dependencies) {
-  if (dependencies?.sendPersistenceContinuation) {
-    await dependencies.sendPersistenceContinuation(message);
-    return true;
-  }
-  if (!env?.PERSIST_QUEUE?.send) return false;
-  await env.PERSIST_QUEUE.send(message, JSON_QUEUE_SEND_OPTIONS);
-  return true;
-}
 
 export async function processOptimizedQueueLikesPlanTask(env, body, dependencies = {}) {
   if (!env?.DB?.prepare) throw new Error('DB binding is missing');
