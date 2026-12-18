@@ -22,6 +22,15 @@ describe("asset snapshot payload", () => {
         account: "特定口座",
         value_yen: 234567,
       }],
+      debts: [{
+        name: "楽天カード リボ",
+        balance_yen: 481674,
+        monthly_payment_yen: 16080,
+        principal_yen: 9000,
+        fee_yen: 7080,
+        rate_bps: 1764,
+        next_payment_date: "2026-12-28",
+      }],
       history: [
         { date: "2026-12-18", total_yen: 1243468 },
         { date: "2026-12-19", total_yen: 1234567 },
@@ -34,6 +43,15 @@ describe("asset snapshot payload", () => {
         name: "株式",
         amountYen: 1000000,
         accounts: [{ name: "SBI証券", amountYen: 1000000 }],
+      }],
+      debts: [{
+        name: "楽天カード リボ",
+        balanceYen: 481674,
+        monthlyPaymentYen: 16080,
+        principalYen: 9000,
+        feeYen: 7080,
+        rateBps: 1764,
+        nextPaymentDate: "2026-12-28",
       }],
       holdings: [{
         name: "eMAXIS Slim 全世界株式",

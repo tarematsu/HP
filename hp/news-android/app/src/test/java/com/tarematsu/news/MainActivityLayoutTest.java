@@ -1229,15 +1229,20 @@ public class MainActivityLayoutTest {
                 + "\"category\":\"普通預金\",\"institution\":"
                 + "\"ゆうちょ銀行\",\"account\":\"\","
                 + "\"valueYen\":116728}],"
+                + "\"debts\":[{\"name\":\"楽天カード リボ\","
+                + "\"balanceYen\":481674,\"monthlyPaymentYen\":16080,"
+                + "\"principalYen\":9000,\"feeYen\":7080,"
+                + "\"rateBps\":1764,\"nextPaymentDate\":"
+                + "\"2026-12-28\"}],"
                 + "\"history\":[{\"date\":\"2026-12-18\","
                 + "\"totalYen\":1243468},{\"date\":\"2026-12-19\","
                 + "\"totalYen\":1234567}],"
                 + "\"updatedAt\":\"2026-12-18T23:00:00.000Z\"}");
         java.util.List<org.json.JSONObject> rows =
                 NewsStore.parseAssetSnapshot(snapshot);
-        // 総資産 + 内訳1 + 保有2 (value-descending).
-        assertTrue("asset rows: " + rows.size(), rows.size() == 4);
-        assertEquals("総資産", rows.get(0).optString("marketName"));
+        // 純資産 + 内訳1 + 保有2 (value-descending) + 借金1.
+        assertTrue("asset rows: " + rows.size(), rows.size() == 5);
+        assertEquals("純資産", rows.get(0).optString("marketName"));
         assertEquals("¥1,234,567",
                 rows.get(0).optString("marketPrice"));
         assertTrue(rows.get(0).optString("marketChange")
@@ -1249,6 +1254,20 @@ public class MainActivityLayoutTest {
         assertEquals("普通預金", rows.get(3).optString("marketName"));
         assertTrue(rows.get(0).optInt("marketOrder")
                 < rows.get(1).optInt("marketOrder"));
+        org.json.JSONObject debtRow = rows.get(4);
+        assertEquals("借金：楽天カード リボ",
+                debtRow.optString("marketName"));
+        assertEquals("-¥481,674", debtRow.optString("marketPrice"));
+        assertTrue(debtRow.optString("marketChange")
+                .contains("今月支払 ¥16,080"));
+        assertTrue(debtRow.optString("body")
+                .contains("114回（9年6か月）"));
+        assertTrue(debtRow.optString("body")
+                .contains("手数料総額　¥323,390"));
+        // Sliding minimum principal table.
+        assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
+        assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);
+        assertTrue(NewsStore.revolvingPrincipal(481674) == 9000);
     }
 
     @Test

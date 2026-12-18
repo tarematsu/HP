@@ -1955,6 +1955,35 @@ final class NewsStore {
         return (yen > 0 ? "+" : "") + formatYen(yen);
     }
 
+    /**
+     * Rakuten revolving minimum principal (残高スライド定額
+     * With-out): ¥3,000 up to ¥200,000 balance, then ¥4,000 plus
+     * ¥1,000 per additional ¥50,000. Fee is added on top
+     * (実質年率17.64% for standard cards, monthly = balance x
+     * rate / 12). Verified against the actual bill: balance
+     * ¥481,674 -> principal ¥9,000, fee ¥7,080.
+     */
+    static long revolvingPrincipal(long balanceYen) {
+        if (balanceYen <= 200_000) return 3_000;
+        return 4_000 + 1_000 * ((balanceYen - 200_001) / 50_000);
+    }
+
+    /** {months, totalFeeYen} paying only the sliding minimum. */
+    static long[] simulateRevolving(long balanceYen, long rateBps) {
+        long balance = balanceYen;
+        long totalFee = 0;
+        long months = 0;
+        while (balance > 0 && months < 1200) {
+            long fee = balance * rateBps / 10_000 / 12;
+            long principal = Math.min(
+                    revolvingPrincipal(balance), balance);
+            totalFee += fee;
+            balance -= principal;
+            months++;
+        }
+        return new long[] {months, totalFee};
+    }
+
     /** Cloud asset snapshot -> market-shaped rows. */
     static List<JSONObject> parseAssetSnapshot(JSONObject snapshot)
             throws Exception {
@@ -1981,7 +2010,7 @@ final class NewsStore {
         JSONArray history = snapshot.optJSONArray("history");
 
         StringBuilder body = new StringBuilder();
-        body.append("総資産　").append(formatYen(total)).append("\n");
+        body.append("純資産　").append(formatYen(total)).append("\n");
         if (!changeText.isEmpty()) body.append(changeText).append("\n");
         if (categories != null && categories.length() > 0) {
             body.append("\n【内訳】\n");
@@ -2009,12 +2038,25 @@ final class NewsStore {
                 }
             }
         }
-        body.append("\n出典: マネーフォワード ME（毎朝8時更新）");
+        JSONArray debts = snapshot.optJSONArray("debts");
+        if (debts != null && debts.length() > 0) {
+            body.append("\n【借金】\n");
+            for (int i = 0; i < debts.length(); i++) {
+                JSONObject debt = debts.optJSONObject(i);
+                if (debt == null) continue;
+                body.append(debt.optString("name")).append("　")
+                        .append(formatYen(
+                                -debt.optLong("balanceYen", 0)))
+                        .append("\n");
+            }
+        }
+        body.append("\n出典: マネーフォワード ME＋楽天カード請求メール"
+                + "（毎朝8時更新）");
         JSONObject totalItem = externalItem("資産",
-                "総資産　" + formatYen(total),
+                "純資産　" + formatYen(total),
                 "https://moneyforward.com/", changeText, updatedAt);
         totalItem.put("marketOrder", 1);
-        totalItem.put("marketName", "総資産");
+        totalItem.put("marketName", "純資産");
         totalItem.put("marketPrice", formatYen(total));
         totalItem.put("marketChange", changeText);
         totalItem.put("marketUp", dayChange >= 0);
@@ -2134,6 +2176,74 @@ final class NewsStore {
                 item.put("marketChange", meta);
                 item.put("marketUp", value >= 0);
                 item.put("body", holdingBody.toString());
+                item.put("commentsDisabled", true);
+                item.put("commentsExhausted", true);
+                items.add(item);
+            }
+        }
+
+        if (debts != null) {
+            for (int i = 0; i < debts.length(); i++) {
+                JSONObject debt = debts.optJSONObject(i);
+                if (debt == null) continue;
+                long balance = debt.optLong("balanceYen", 0);
+                long payment = debt.optLong("monthlyPaymentYen", 0);
+                long principal = debt.optLong("principalYen", 0);
+                long fee = debt.optLong("feeYen", 0);
+                long rateBps = debt.optLong("rateBps", 1764);
+                long[] simulation = simulateRevolving(balance, rateBps);
+                long months = simulation[0];
+                long totalFee = simulation[1];
+                java.util.Calendar payoff =
+                        java.util.Calendar.getInstance();
+                payoff.setTimeInMillis(updatedAt);
+                payoff.add(java.util.Calendar.MONTH,
+                        (int) Math.max(0, months - 1));
+                String payoffText = new SimpleDateFormat(
+                        "yyyy年M月", Locale.JAPAN)
+                        .format(payoff.getTime());
+                String change = "今月支払 " + formatYen(payment)
+                        + "（元金" + formatYen(principal)
+                        + "＋手数料" + formatYen(fee) + "）";
+                StringBuilder debtBody = new StringBuilder();
+                debtBody.append(debt.optString("name"))
+                        .append("\n\n残高　")
+                        .append(formatYen(balance)).append("\n");
+                debtBody.append(change).append("\n");
+                String nextDate = debt.optString("nextPaymentDate");
+                if (!nextDate.isEmpty()) {
+                    debtBody.append("次回支払日　").append(nextDate)
+                            .append("\n");
+                }
+                debtBody.append("手数料率　実質年率")
+                        .append(String.format(Locale.JAPAN, "%.2f%%",
+                                rateBps / 100.0))
+                        .append("（残高スライド定額With-out）\n");
+                debtBody.append("\n【返済シミュレーション】\n");
+                debtBody.append("最低返済のみの場合：")
+                        .append(months).append("回（")
+                        .append(months / 12).append("年")
+                        .append(months % 12).append("か月）、")
+                        .append(payoffText).append("頃完済\n");
+                debtBody.append("手数料総額　")
+                        .append(formatYen(totalFee)).append("\n");
+                debtBody.append("支払総額　")
+                        .append(formatYen(balance + totalFee))
+                        .append("\n");
+                debtBody.append("\n※残高が減ると最低支払元金も"
+                        + "下がるため、完済まで長くかかります。");
+                JSONObject item = externalItem("資産",
+                        debt.optString("name") + "　"
+                                + formatYen(-balance),
+                        "https://moneyforward.com/#debt-" + i,
+                        change, updatedAt);
+                item.put("marketOrder", 1000 + i);
+                item.put("marketName",
+                        "借金：" + debt.optString("name"));
+                item.put("marketPrice", formatYen(-balance));
+                item.put("marketChange", change);
+                item.put("marketUp", false);
+                item.put("body", debtBody.toString());
                 item.put("commentsDisabled", true);
                 item.put("commentsExhausted", true);
                 items.add(item);

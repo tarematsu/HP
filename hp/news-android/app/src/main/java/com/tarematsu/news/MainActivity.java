@@ -1694,7 +1694,7 @@ public class MainActivity extends Activity {
                 TextView chartTitle = tv(
                         "資産".equals(NewsStore.sourceOfKey(
                                 article.optString("category")))
-                                ? "総資産の推移" : "24時間チャート",
+                                ? "純資産の推移" : "24時間チャート",
                         13, GRAY, true);
                 chartTitle.setPadding(0, dp(14), 0, dp(4));
                 body.addView(chartTitle);

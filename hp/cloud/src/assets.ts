@@ -39,11 +39,21 @@ export interface AssetHolding {
   valueYen: number;
 }
 export interface AssetHistoryPoint { date: string; totalYen: number }
+export interface AssetDebt {
+  name: string;
+  balanceYen: number;
+  monthlyPaymentYen: number;
+  principalYen: number;
+  feeYen: number;
+  rateBps: number;
+  nextPaymentDate: string;
+}
 export interface AssetSnapshot {
   totalYen: number;
   dayChangeYen: number | null;
   categories: AssetCategory[];
   holdings: AssetHolding[];
+  debts: AssetDebt[];
   history: AssetHistoryPoint[];
   updatedAt: string;
 }
@@ -130,6 +140,39 @@ export function parseAssetSnapshot(
     });
   }
 
+  const debts: AssetDebt[] = [];
+  if (input.debts !== undefined && !Array.isArray(input.debts)) {
+    return null;
+  }
+  for (const value of (input.debts ?? []).slice(0, MAX_CATEGORIES)) {
+    const entry = record(value);
+    if (!entry) return null;
+    const debtName = name(entry.name);
+    const balanceYen = yen(entry.balance_yen);
+    const monthlyPaymentYen = yen(entry.monthly_payment_yen);
+    const principalYen = yen(entry.principal_yen);
+    const feeYen = yen(entry.fee_yen);
+    const rateBps = yen(entry.rate_bps);
+    const nextPaymentDate = entry.next_payment_date == null
+      ? ""
+      : validDate(entry.next_payment_date);
+    if (!debtName || balanceYen === null || balanceYen < 0
+        || monthlyPaymentYen === null || monthlyPaymentYen < 0
+        || principalYen === null || principalYen < 0
+        || feeYen === null || feeYen < 0
+        || rateBps === null || rateBps < 0 || rateBps > 10000
+        || nextPaymentDate === null) return null;
+    debts.push({
+      name: debtName,
+      balanceYen,
+      monthlyPaymentYen,
+      principalYen,
+      feeYen,
+      rateBps,
+      nextPaymentDate,
+    });
+  }
+
   const history: AssetHistoryPoint[] = [];
   if (input.history !== undefined && !Array.isArray(input.history)) {
     return null;
@@ -157,6 +200,7 @@ export function parseAssetSnapshot(
     dayChangeYen,
     categories,
     holdings,
+    debts,
     history,
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
