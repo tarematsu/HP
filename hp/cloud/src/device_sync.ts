@@ -3,10 +3,8 @@ import {
   claimPendingDeviceCommands,
   COMMAND_REDELIVERY_MS,
 } from "./device_command_delivery";
-import { readR2EnvironmentState } from "./environment_r2";
 import { json } from "./http";
 import {
-  DASHBOARD_SOURCE_NAMES,
   dashboardPayload,
   WORKER_VERSION,
   type StateRow,
@@ -24,11 +22,13 @@ import type { Env } from "./sources";
 import { stationheadHealthPayload } from "./stationhead_health";
 import { resolveSpotifyTrackDurations } from "./spotify_track_durations";
 
-type SyncSourceName = typeof DASHBOARD_SOURCE_NAMES[number] | "radar" | "stationhead_health";
+type SyncSourceName = "weather" | "octopus" | "switchbot" | "stationhead" | "radar" | "stationhead_health";
 type JsonRecord = Record<string, unknown>;
 
 export interface DeviceSyncManifestRow {
   dashboard_version: number;
+  weather_version: number;
+  octopus_version: number;
   environment_version: number;
   environment_fetched_at: number;
   radar_version: number;
@@ -323,6 +323,8 @@ export function migrateManagedSpotifyRotation(
 export async function readDeviceSyncManifest(env: Env): Promise<DeviceSyncManifestRow> {
   const row = await env.DB.prepare(
     `SELECT manifest.dashboard_version,
+            manifest.weather_version,
+            manifest.octopus_version,
             manifest.environment_version,
             manifest.environment_fetched_at,
             manifest.radar_version,
@@ -334,6 +336,8 @@ export async function readDeviceSyncManifest(env: Env): Promise<DeviceSyncManife
   ).first<DeviceSyncManifestRow>();
   return row ?? {
     dashboard_version: 0,
+    weather_version: 0,
+    octopus_version: 0,
     environment_version: 0,
     environment_fetched_at: 0,
     radar_version: 0,
@@ -462,15 +466,6 @@ async function refreshManagedSpotifyConfig(
   };
 }
 
-function preferredEnvironmentState(
-  manifest: DeviceSyncManifestRow,
-  r2: StateRow | null,
-): StateRow | null {
-  if (!r2) return null;
-  const d1FetchedAt = Number(manifest.environment_fetched_at ?? 0);
-  return r2.fetched_at >= d1FetchedAt ? r2 : null;
-}
-
 export async function buildDeviceSyncPayloadForDevice(
   env: Env,
   deviceId: string,
@@ -487,22 +482,18 @@ export async function buildDeviceSyncPayloadForDevice(
     config: requestedVersion(clientVersions.config),
   };
   const now = Date.now();
-  const [manifest, initialSnapshot, r2Environment] = await Promise.all([
+  const [manifest, initialSnapshot] = await Promise.all([
     manifestOverride ? Promise.resolve(manifestOverride) : readDeviceSyncManifest(env),
     deviceSpecificSnapshot(env, deviceId, now),
-    readR2EnvironmentState(env),
   ]);
   const snapshot = await refreshManagedSpotifyConfig(
     env, deviceId, initialSnapshot, now,
   );
   const versions = normalizeDeviceSyncVersions(manifest);
-  const environmentState = preferredEnvironmentState(manifest, r2Environment);
-  const d1EnvironmentVersion = Number(manifest.environment_version ?? 0);
-  const environmentVersion = environmentState?.version ?? d1EnvironmentVersion;
-  const currentDashboardVersion = Math.max(
-    0,
-    versions.dashboard_version - d1EnvironmentVersion + environmentVersion,
-  );
+  // Native dashboard.json carries only weather + Octopus; news/Stationhead/
+  // environment/SwitchBot changes must not retransmit it. The manifest
+  // dashboard_version is maintained as weather_version + octopus_version.
+  const currentDashboardVersion = versions.dashboard_version;
   const radarVersion = versions.radar_version;
   const switchbotVersion = versions.switchbot_version;
   const stationheadVersion = versions.stationhead_version;
@@ -527,7 +518,10 @@ export async function buildDeviceSyncPayloadForDevice(
 
   const dashboardChanged = currentDashboardVersion !== requested.dashboard;
   const payloadSources = new Set<SyncSourceName>();
-  if (dashboardChanged) for (const source of DASHBOARD_SOURCE_NAMES) payloadSources.add(source);
+  if (dashboardChanged) {
+    payloadSources.add("weather");
+    payloadSources.add("octopus");
+  }
   if (radarVersion !== requested.radar) payloadSources.add("radar");
   if (switchbotVersion !== requested.switchbot) payloadSources.add("switchbot");
   if (requested.stationhead !== null &&
@@ -548,7 +542,6 @@ export async function buildDeviceSyncPayloadForDevice(
          FROM current_state WHERE source IN (${placeholders})`,
     ).bind(...names).all<StateRow>();
     for (const state of stateResult.results ?? []) states[state.source] = state;
-    if (dashboardChanged && environmentState) states.environment = environmentState;
   }
 
   if (dashboardChanged) response.dashboard = JSON.stringify(dashboardPayload(states));

@@ -1,5 +1,6 @@
 #pragma once
 #include "cloud_client.h"
+#include <map>
 #include <set>
 #include <mutex>
 #include <functional>
@@ -11,6 +12,7 @@ struct TwivideoRedirectResolutionState {
   std::atomic<bool> done{false};
   std::atomic<bool> cancelled{false};
   std::vector<std::wstring> urls;
+  std::vector<std::pair<std::wstring, std::wstring>> resolvedPairs;
   std::atomic<size_t> attempted{0};
   std::atomic<size_t> resolved{0};
   std::atomic<size_t> failed{0};
@@ -67,6 +69,9 @@ class TwivideoCollector {
   size_t pageIndex_ = 0;
   std::set<std::wstring> collectedUrls_;
   std::set<std::wstring> collectedApiUrls_;
+  // apiUrl -> final video URL, persisted across restarts (7-day TTL) so
+  // known IDs skip the redirect GET; final URLs are still sent to cloud.
+  std::map<std::wstring, std::wstring> resolvedUrlCache_;
   std::shared_ptr<TwivideoRedirectResolutionState> redirectResolution_;
   RECT bounds_{0, 0, 1, 1};
   uint64_t generation_ = 0;

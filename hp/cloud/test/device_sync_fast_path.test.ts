@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { getDeviceSync } from "../src/device_sync";
+import { buildDeviceSyncPayloadForDevice, getDeviceSync } from "../src/device_sync";
 import { requestCoordinatedDeviceSync } from "../src/device_sync_coordinator_client";
 import type { Env } from "../src/sources";
 
@@ -8,6 +8,8 @@ describe("device sync unchanged fast path", () => {
     const statements: string[] = [];
     const manifestFirst = vi.fn().mockResolvedValue({
       dashboard_version: 27,
+      weather_version: 20,
+      octopus_version: 7,
       environment_version: 0,
       environment_fetched_at: 0,
       radar_version: 8,
@@ -73,6 +75,76 @@ describe("device sync unchanged fast path", () => {
     expect(statements[1]).toContain("device_configs");
     expect(statements[1]).toContain("device_commands");
     expect(statements.some(sql => sql.includes("SELECT source,version,payload"))).toBe(false);
+  });
+
+
+  it("sends only weather and Octopus in the native dashboard payload", async () => {
+    const stateQueries: string[][] = [];
+    const prepare = vi.fn((sql: string) => {
+      if (sql.includes("FROM current_state WHERE source IN")) {
+        return {
+          bind: vi.fn((...names: string[]) => {
+            stateQueries.push(names);
+            return {
+              all: vi.fn().mockResolvedValue({
+                results: names.map(source => ({
+                  source,
+                  version: source === "weather" ? 20 : 7,
+                  payload: JSON.stringify({ marker: source }),
+                  observed_at: 1,
+                  fetched_at: 1,
+                  last_success_at: 1,
+                  status: "ok",
+                  error: null,
+                  content_hash: source,
+                })),
+              }),
+            };
+          }),
+        };
+      }
+      return {
+        bind: vi.fn(() => ({
+          first: vi.fn().mockResolvedValue({
+            config_version: 9,
+            config_updated_at: 123,
+            config_payload: JSON.stringify({
+              spotify: {
+                rotation: [{
+                  mode: "fixed",
+                  tracks: [{
+                    title: "custom",
+                    trackId: "6Vy6hCA2CZwZalGqaX6Sew",
+                    url: "https://open.spotify.com/track/6Vy6hCA2CZwZalGqaX6Sew",
+                  }],
+                }],
+              },
+            }),
+            pending: 0,
+          }),
+        })),
+      };
+    });
+    const env = { DB: { prepare } as unknown as D1Database } as Env;
+    const payload = await buildDeviceSyncPayloadForDevice(
+      env,
+      "homepanel-device",
+      { dashboard: 26, radar: 8, switchbot: 5, config: 9 },
+      {
+        dashboard_version: 27,
+        weather_version: 20,
+        octopus_version: 7,
+        environment_version: 99,
+        environment_fetched_at: 1,
+        radar_version: 8,
+        switchbot_version: 5,
+        stationhead_version: 6,
+        stationhead_health_version: 10,
+      },
+    );
+    expect(stateQueries).toEqual([["weather", "octopus"]]);
+    expect(Object.keys(JSON.parse(String(payload.dashboard))).sort())
+      .toEqual(["octopus", "weather"]);
   });
 
   it("returns null so callers can use D1 when the coordinator is unavailable", async () => {

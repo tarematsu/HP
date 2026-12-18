@@ -14,6 +14,8 @@ function deferred<T>() {
 function manifest(version: number): DeviceSyncManifestRow {
   return {
     dashboard_version: version,
+    weather_version: version,
+    octopus_version: 0,
     environment_version: 0,
     environment_fetched_at: 0,
     radar_version: version,
@@ -66,6 +68,6 @@ describe("DeviceSyncCoordinator manifest invalidation", () => {
 
     await expect(pendingManifest).resolves.toEqual(manifest(2));
     expect(reads).toBe(2);
-    expect(values.get("device-sync-manifest-v1")).toEqual(manifest(2));
+    expect(values.get("device-sync-manifest-v2")).toEqual(manifest(2));
   });
 });

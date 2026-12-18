@@ -93,7 +93,7 @@ describe("device exchange", () => {
     expect(heartbeat?.count).toBe(0);
   });
 
-  it("returns the newly merged environment and compact telemetry receipt in one binary response", async () => {
+  it("stores merged environment without retransmitting it in the native dashboard", async () => {
     await env.DB.prepare(
       "INSERT INTO device_configs(device_id,version,payload,updated_at) VALUES(?1,?2,?3,?4)",
     ).bind(
@@ -116,19 +116,15 @@ describe("device exchange", () => {
     expect(response.headers.get("content-type")).toContain("application/vnd.homepanel.device-exchange");
     const decoded = decodeExchange(new Uint8Array(await response.arrayBuffer()));
     expect(decoded.radar).toHaveLength(0);
-    expect(decoded.payload.versions).toMatchObject({ ...versions, dashboard: 1 });
+    expect(decoded.payload.versions).toMatchObject(versions);
     expect(decoded.payload.telemetry).toEqual({
       accepted: 1,
       acknowledgedSequences: [1],
       nextSequence: 2,
     });
-    expect(JSON.parse(String(decoded.payload.dashboard))).toMatchObject({
-      environment: {
-        deviceId: "homepanel-device",
-        bucketMinutes: 15,
-        history: [{ t: observedAt, co2: 640 }],
-      },
-    });
+    // Native dashboard.json carries only weather + Octopus; environment
+    // telemetry is stored in R2 (asserted below) but never echoed back.
+    expect(decoded.payload.dashboard).toBeUndefined();
 
     const retiredTables = await env.DB.prepare(
       `SELECT name FROM sqlite_schema

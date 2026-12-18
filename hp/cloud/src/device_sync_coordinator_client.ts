@@ -1,7 +1,7 @@
 import type { Env } from "./sources";
 
 const COORDINATOR_NAME = "global";
-export const DEVICE_SYNC_MANIFEST_KEY = "device-sync-manifest-v1";
+export const DEVICE_SYNC_MANIFEST_KEY = "device-sync-manifest-v2";
 
 interface DeviceSyncEnv extends Env {
   DEVICE_SYNC_COORDINATOR?: DurableObjectNamespace;

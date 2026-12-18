@@ -5,6 +5,17 @@ bool EnsureNativeMvPanel(HWND parentWindow, const fs::path& dataDir,
 UINT NativePanelTickDelayToNextSecond() noexcept {
   return NetworkClockDelayToNextSecond();
 }
+
+// The one-second clock tick is the most frequent native wakeup. Arm it as a
+// coalescable timer so Windows can batch it with other timers; the delay is
+// recomputed to the next second boundary on every tick, so tolerance only
+// shifts the paint by at most 100 ms and never accumulates drift.
+bool ArmNativePanelTickTimer(HWND hwnd) noexcept {
+  const UINT delay = NativePanelTickDelayToNextSecond();
+  return SetCoalescableTimer(hwnd, kNativePanelTickTimer, delay, nullptr,
+                             100) != 0 ||
+      SetTimer(hwnd, kNativePanelTickTimer, delay, nullptr) != 0;
+}
 }
 
 const std::array<Renderer::NativePanelSlot, 3>& Renderer::NativePanelSlots() {
@@ -122,9 +133,7 @@ bool Renderer::EnsureNativeStaticWindows() {
   if (createdAny) {
     ApplyNativeStaticBounds();
     if (nativeDashboardVisible_ && nativeMainWindow_ && IsWindow(nativeMainWindow_)) {
-      nativePanelTimerActive_ =
-          SetTimer(nativeMainWindow_, kNativePanelTickTimer,
-                   NativePanelTickDelayToNextSecond(), nullptr) != 0;
+      nativePanelTimerActive_ = ArmNativePanelTickTimer(nativeMainWindow_);
     } else {
       nativePanelTimerActive_ = false;
     }
@@ -244,9 +253,7 @@ LRESULT Renderer::HandleNativeStaticMessage(HWND hwnd, UINT message, WPARAM wpar
       case WM_TIMER:
         if (wparam == kNativePanelTickTimer && hwnd == nativeMainWindow_) {
           TickNativePanels(UnixMillis(), true);
-          nativePanelTimerActive_ =
-              SetTimer(hwnd, kNativePanelTickTimer,
-                       NativePanelTickDelayToNextSecond(), nullptr) != 0;
+          nativePanelTimerActive_ = ArmNativePanelTickTimer(hwnd);
           return 0;
         }
         break;

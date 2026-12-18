@@ -154,6 +154,58 @@ HWND CreateCollectionHostWindow(HWND parent, const RECT& bounds) {
 
 }  // namespace
 
+
+constexpr int64_t kResolvedUrlCacheTtlMs = 7LL * 24 * 60 * 60 * 1000;
+constexpr size_t kResolvedUrlCacheMaxEntries = 1000;
+
+fs::path ResolvedUrlCachePath(const fs::path& folder) {
+  return folder / L"twivideo-resolved-cache.tsv";
+}
+
+// TSV rows: expiryUnixMs \t apiUrl \t finalUrl. URLs contain no tabs.
+std::map<std::wstring, std::wstring> LoadResolvedUrlCache(
+    const fs::path& folder, int64_t nowMs) {
+  std::map<std::wstring, std::wstring> cache;
+  std::ifstream input(ResolvedUrlCachePath(folder), std::ios::binary);
+  std::string line;
+  while (std::getline(input, line)) {
+    const size_t first = line.find('\t');
+    const size_t second = first == std::string::npos
+        ? std::string::npos : line.find('\t', first + 1);
+    if (second == std::string::npos) continue;
+    int64_t expiry = 0;
+    try { expiry = std::stoll(line.substr(0, first)); } catch (...) { continue; }
+    if (expiry <= nowMs) continue;
+    const std::wstring apiUrl =
+        Utf8ToWide(line.substr(first + 1, second - first - 1));
+    const std::wstring finalUrl = Utf8ToWide(line.substr(second + 1));
+    std::wstring host, path;
+    if (!ParseAllowedHttpsUrl(finalUrl, &host, &path) ||
+        host != L"video.twimg.com") continue;
+    cache[apiUrl] = finalUrl;
+    if (cache.size() >= kResolvedUrlCacheMaxEntries) break;
+  }
+  return cache;
+}
+
+void SaveResolvedUrlCache(
+    const fs::path& folder,
+    const std::map<std::wstring, std::wstring>& cache, int64_t nowMs) {
+  std::string text;
+  size_t written = 0;
+  for (const auto& [apiUrl, finalUrl] : cache) {
+    if (written >= kResolvedUrlCacheMaxEntries) break;
+    text += std::to_string(nowMs + kResolvedUrlCacheTtlMs);
+    text.push_back('\t');
+    text += WideToUtf8(apiUrl);
+    text.push_back('\t');
+    text += WideToUtf8(finalUrl);
+    text.push_back('\n');
+    ++written;
+  }
+  AtomicWriteText(ResolvedUrlCachePath(folder), text);
+}
+
 namespace {
 void RecordTwivideo(const fs::path& folder, std::wstring_view message) noexcept {
   AppendTwivideoDiagnostic(folder / L"twivideo-collector.log", message);
@@ -864,8 +916,26 @@ void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
   redirectResolution_ = state;
   resolving_ = true;
   timeoutAt_ = nowMs + kTimeoutMs;
-  const std::vector<std::wstring> apiUrls(collectedApiUrls_.begin(), collectedApiUrls_.end());
-  state->total = apiUrls.size();
+  resolvedUrlCache_ = LoadResolvedUrlCache(userDataFolder_, nowMs);
+  std::vector<std::wstring> apiUrls;
+  std::vector<std::wstring> cachedUrls;
+  for (const auto& apiUrl : collectedApiUrls_) {
+    const auto cached = resolvedUrlCache_.find(apiUrl);
+    if (cached != resolvedUrlCache_.end()) cachedUrls.push_back(cached->second);
+    else apiUrls.push_back(apiUrl);
+  }
+  state->total = collectedApiUrls_.size();
+  state->resolved.store(cachedUrls.size(), std::memory_order_relaxed);
+  {
+    std::lock_guard lock(state->mutex);
+    state->urls = cachedUrls;
+  }
+  if (apiUrls.empty()) {
+    state->done.store(true, std::memory_order_release);
+    RecordTwivideo(userDataFolder_,
+        L"all API URLs served from resolved-url cache; no redirect GETs");
+    return;
+  }
   SetStatus(L"3ページの収集完了\nAPI URL " + std::to_wstring(apiUrls.size()) +
       L"件を動画URLへ変換中");
   RecordTwivideo(userDataFolder_, L"all three pages collected; starting native GET redirect resolution for " +
@@ -875,6 +945,7 @@ void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
       std::atomic<size_t> next{0};
       std::mutex resultsMutex;
       std::vector<std::wstring> resolvedUrls;
+      std::vector<std::pair<std::wstring, std::wstring>> resolvedPairs;
       const auto resolveNext = [&] {
         for (;;) {
           if (state->cancelled.load(std::memory_order_acquire)) return;
@@ -885,6 +956,7 @@ void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
           if (ResolveTwivideoApiRedirect(apiUrls[index], &finalUrl)) {
             {
               std::lock_guard lock(resultsMutex);
+              resolvedPairs.emplace_back(apiUrls[index], finalUrl);
               resolvedUrls.push_back(std::move(finalUrl));
             }
             state->resolved.fetch_add(1, std::memory_order_relaxed);
@@ -904,7 +976,10 @@ void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
       for (auto& worker : workers) if (worker.joinable()) worker.join();
       {
         std::lock_guard lock(state->mutex);
-        state->urls = std::move(resolvedUrls);
+        state->urls.insert(state->urls.end(),
+                           std::make_move_iterator(resolvedUrls.begin()),
+                           std::make_move_iterator(resolvedUrls.end()));
+        state->resolvedPairs = std::move(resolvedPairs);
         // Progress counters are updated atomically by the workers.
       }
       state->done.store(true, std::memory_order_release);
@@ -926,7 +1001,11 @@ void TwivideoCollector::FinishApiRedirectResolution() {
     resolvedUrls = redirectResolution_->urls;
     attempted = redirectResolution_->attempted;
     failed = redirectResolution_->failed;
+    for (const auto& [apiUrl, finalUrl] : redirectResolution_->resolvedPairs) {
+      resolvedUrlCache_[apiUrl] = finalUrl;
+    }
   }
+  SaveResolvedUrlCache(userDataFolder_, resolvedUrlCache_, UnixMillis());
   std::set<std::wstring> finalUrls;
   for (const auto& url : resolvedUrls) {
     if (finalUrls.size() >= kMaxImportedVideoUrls) break;

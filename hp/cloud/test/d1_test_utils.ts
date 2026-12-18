@@ -21,6 +21,8 @@ export async function resetD1TestDatabase(
   await db.prepare(
     `UPDATE sync_manifest SET
        dashboard_version=0,
+       weather_version=0,
+       octopus_version=0,
        environment_version=0,
        environment_fetched_at=0,
        radar_version=0,

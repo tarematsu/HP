@@ -29,13 +29,16 @@ test('native dashboard clock uses network time instead of Windows wall clock', (
     /UINT NativePanelTickDelayToNextSecond\(\) noexcept[\s\S]*NetworkClockDelayToNextSecond\(\)/,
   );
   assert.doesNotMatch(windows, /GetLocalTime/);
+  // The 1s clock tick arms coalescable (100ms tolerance) so Windows can
+  // batch the wakeup; delay is recomputed to the next second each tick.
   assert.match(
     windows,
-    /SetTimer\(nativeMainWindow_, kNativePanelTickTimer,\s*NativePanelTickDelayToNextSecond\(\), nullptr\)/,
+    /bool ArmNativePanelTickTimer\(HWND hwnd\) noexcept \{[\s\S]*SetCoalescableTimer\(hwnd, kNativePanelTickTimer, delay, nullptr,\s*100\)/,
   );
+  assert.match(windows, /ArmNativePanelTickTimer\(nativeMainWindow_\)/);
   assert.match(
     windows,
-    /TickNativePanels\(UnixMillis\(\), true\);[\s\S]*SetTimer\(hwnd, kNativePanelTickTimer,\s*NativePanelTickDelayToNextSecond\(\), nullptr\)/,
+    /TickNativePanels\(UnixMillis\(\), true\);[\s\S]*ArmNativePanelTickTimer\(hwnd\)/,
   );
 
   assert.doesNotMatch(layout, /NetworkClockJstNow\(&hpNow\)/);
