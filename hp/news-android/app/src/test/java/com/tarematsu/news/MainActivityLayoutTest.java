@@ -233,6 +233,82 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void horizontalSwipeSwitchesCategory()
+            throws Exception {
+        // Tab order + clamping (no wrap at either end).
+        assertTrue("主要".equals(
+                MainActivity.categoryAfterSwipe("主要", -1)));
+        assertTrue("国内".equals(
+                MainActivity.categoryAfterSwipe("主要", 1)));
+        assertTrue("エンタメ".equals(
+                MainActivity.categoryAfterSwipe("エンタメ", 1)));
+        assertTrue("科学".equals(
+                MainActivity.categoryAfterSwipe("エンタメ", -1)));
+        // Direction lock: decisive horizontal only.
+        assertTrue(MainActivity.isHorizontalSwipe(-100, 10, 12));
+        assertFalse(MainActivity.isHorizontalSwipe(-100, 100, 12));
+        assertFalse(MainActivity.isHorizontalSwipe(-5, 0, 12));
+
+        seedCache();
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        android.widget.ListView list = null;
+        for (int i = 0; i < 100; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            list = findView(activity, android.widget.ListView.class);
+            if (list != null && list.getChildCount() > 0
+                    && findText(activity, "テスト見出し") != null) break;
+            Thread.sleep(50);
+        }
+        assertNotNull("list missing", list);
+        layout(activity);
+        long t = android.os.SystemClock.uptimeMillis();
+        // Swipe left: 主要 -> 国内 (status line names the category;
+        // the article row must not open).
+        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
+                t, 500f, 500f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
+                t + 16, 200f, 510f);
+        assertTrue("list follows horizontal swipe",
+                list.getTranslationX() < 0);
+        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
+                t + 32, 200f, 510f);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("swipe left should select 国内",
+                findContaining(activity, "国内 最新＋キャッシュ"));
+        assertTrue("swipe must not open the article",
+                findContaining(activity, "十分な長さの本文です") == null);
+        // Swipe right on the new list: 国内 -> 主要.
+        list = findView(activity, android.widget.ListView.class);
+        assertNotNull("list missing after swipe", list);
+        layout(activity);
+        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
+                t + 100, 200f, 500f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
+                t + 116, 500f, 490f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
+                t + 132, 500f, 490f);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("swipe right should select 主要",
+                findContaining(activity, "主要 最新＋キャッシュ"));
+        // Short horizontal wiggle: no switch (tap/scroll unaffected).
+        list = findView(activity, android.widget.ListView.class);
+        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
+                t + 200, 500f, 500f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
+                t + 216, 470f, 505f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
+                t + 232, 470f, 505f);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("short swipe must not switch category",
+                findContaining(activity, "主要 最新＋キャッシュ"));
+    }
+
+    @Test
     public void commentCountChangeUpdatesRateAndScore()
             throws Exception {
         long now = System.currentTimeMillis();
@@ -411,8 +487,13 @@ public class MainActivityLayoutTest {
 
     private void dispatch(android.widget.ListView list, int action,
                           long time, float y) {
+        dispatchXY(list, action, time, 100f, y);
+    }
+
+    private void dispatchXY(android.widget.ListView list, int action,
+                            long time, float x, float y) {
         android.view.MotionEvent event = android.view.MotionEvent.obtain(
-                time, time, action, 100f, y, 0);
+                time, time, action, x, y, 0);
         list.dispatchTouchEvent(event);
         event.recycle();
     }

@@ -97,6 +97,15 @@ public class MainActivity extends Activity {
     private float pullOffset;
     private boolean pulling;
     private boolean pullRefreshActive;
+    // Horizontal swipe on the list switches category (left = next,
+    // right = previous, clamped at both ends). Direction locks on
+    // the first decisive move so vertical scroll / pull-to-refresh
+    // and horizontal swipe never fight within one gesture.
+    private static final int GESTURE_UNDECIDED = 0;
+    private static final int GESTURE_VERTICAL = 1;
+    private static final int GESTURE_HORIZONTAL = 2;
+    private float touchStartX;
+    private int gestureDirection = GESTURE_UNDECIDED;
     private TextView statusView;
     private boolean refreshing;
     private long lastAutoRefreshAttemptAt;
@@ -406,6 +415,9 @@ public class MainActivity extends Activity {
                 14, GRAY, false);
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
+        // Empty state overlays the list; route its touches through
+        // the same handler so pull/swipe still work with no articles.
+        emptyView.setOnTouchListener(this::onListTouch);
         // Visibility is managed in refreshList() directly; relying on
         // ListView.setEmptyView left the area blank when no adapter
         // had been set yet (cache still loading / load failed).
@@ -475,9 +487,11 @@ public class MainActivity extends Activity {
     private HorizontalScrollView categoryTabs() {
         LinearLayout tabs = row();
         tabs.setPadding(dp(6), dp(4), dp(6), dp(6));
+        TextView selectedTab = null;
         for (String category : CATEGORIES) {
             boolean selected = category.equals(selectedCategory);
             TextView tab = tv(category, 14, selected ? BLUE : INK, selected);
+            if (selected) selectedTab = tab;
             tab.setGravity(Gravity.CENTER);
             tab.setSingleLine(true);
             tab.setPadding(dp(14), dp(9), dp(14), dp(9));
@@ -496,6 +510,13 @@ public class MainActivity extends Activity {
         scroll.addView(tabs, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Keep the selected tab visible after a swipe switch (the
+        // rightmost categories start off-screen).
+        if (selectedTab != null) {
+            TextView tab = selectedTab;
+            scroll.post(() -> scroll.scrollTo(
+                    Math.max(0, tab.getLeft() - dp(6)), 0));
+        }
         return scroll;
     }
 
@@ -1248,25 +1269,88 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Pull-to-refresh: dragging down while the list is at the top
-     * reveals the indicator and shifts the list; releasing past the
-     * threshold refreshes the current category immediately. Touches
-     * that are not a downward pull at the top fall through to the
-     * ListView untouched (item clicks, infinite scroll).
+     * Category after a horizontal swipe: direction +1 (swipe left)
+     * moves to the next tab, -1 (swipe right) to the previous one,
+     * clamped at both ends (no wrap from エンタメ back to 主要).
+     */
+    static String categoryAfterSwipe(String current, int direction) {
+        int index = 0;
+        for (int i = 0; i < CATEGORIES.length; i++) {
+            if (CATEGORIES[i].equals(current)) index = i;
+        }
+        int next = Math.max(0, Math.min(CATEGORIES.length - 1,
+                index + direction));
+        return CATEGORIES[next];
+    }
+
+    /** True once a move is decisively horizontal, not a scroll. */
+    static boolean isHorizontalSwipe(float dx, float dy, float slopPx) {
+        return Math.abs(dx) > slopPx
+                && Math.abs(dx) > Math.abs(dy) * 1.2f;
+    }
+
+    /**
+     * List touches: pull-to-refresh (drag down at the top) and
+     * horizontal swipe to switch category. The gesture direction
+     * locks on the first decisive move: horizontal locks out
+     * scrolling/pull for that gesture, vertical locks out swipe,
+     * and small movements fall through untouched so article taps
+     * and infinite scroll behave as before.
      */
     private boolean onListTouch(View view, MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                touchStartX = event.getX();
                 pullStartY = event.getY();
+                gestureDirection = GESTURE_UNDECIDED;
                 pulling = false;
                 pullOffset = 0;
                 return false;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                // Second finger: abandon pull/swipe, let the list be.
+                gestureDirection = GESTURE_VERTICAL;
+                if (pulling) resetPull(true);
+                resetSwipe(true);
+                return false;
             case MotionEvent.ACTION_MOVE: {
+                float dx = event.getX() - touchStartX;
+                float dy = event.getY() - pullStartY;
+                if (gestureDirection == GESTURE_UNDECIDED) {
+                    if (isHorizontalSwipe(dx, dy, dp(12))) {
+                        gestureDirection = GESTURE_HORIZONTAL;
+                        if (pulling) resetPull(false);
+                        if (listView != null) {
+                            listView.setPressed(false);
+                            for (int i = 0;
+                                    i < listView.getChildCount(); i++) {
+                                listView.getChildAt(i).setPressed(false);
+                            }
+                        }
+                    } else if (Math.abs(dy) > dp(12)
+                            && Math.abs(dy) >= Math.abs(dx)) {
+                        gestureDirection = GESTURE_VERTICAL;
+                    } else {
+                        return false;
+                    }
+                }
+                if (gestureDirection == GESTURE_HORIZONTAL) {
+                    // Follow the finger with damping; extra damping
+                    // at the clamped ends signals no further tab.
+                    boolean atEdge = categoryAfterSwipe(selectedCategory,
+                            dx < 0 ? 1 : -1).equals(selectedCategory);
+                    float damped = dx * (atEdge ? 0.15f : 0.35f);
+                    float shift = Math.max(-dp(96),
+                            Math.min(dp(96), damped));
+                    if (listView != null) {
+                        listView.animate().cancel();
+                        listView.setTranslationX(shift);
+                    }
+                    return true;
+                }
                 if (refreshing || !listAtTop()) {
                     if (pulling) resetPull(false);
                     return false;
                 }
-                float dy = event.getY() - pullStartY;
                 if (dy <= dp(8)) return pulling;
                 pulling = true;
                 pullOffset = Math.min(dp(96), dy * 0.5f);
@@ -1285,9 +1369,26 @@ public class MainActivity extends Activity {
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                boolean up = event.getActionMasked()
+                        == MotionEvent.ACTION_UP;
+                if (gestureDirection == GESTURE_HORIZONTAL) {
+                    float dx = event.getX() - touchStartX;
+                    gestureDirection = GESTURE_UNDECIDED;
+                    String next = up && Math.abs(dx) >= dp(72)
+                            ? categoryAfterSwipe(selectedCategory,
+                                    dx < 0 ? 1 : -1)
+                            : selectedCategory;
+                    if (!next.equals(selectedCategory)) {
+                        // selectCategory rebuilds the list, so the
+                        // swipe translation goes away with it.
+                        selectCategory(next);
+                    } else {
+                        resetSwipe(true);
+                    }
+                    return true;
+                }
                 if (!pulling) return false;
-                boolean trigger = event.getActionMasked()
-                        == MotionEvent.ACTION_UP && pullOffset >= dp(64);
+                boolean trigger = up && pullOffset >= dp(64);
                 pulling = false;
                 if (trigger) {
                     pullRefreshActive = true;
@@ -1301,6 +1402,16 @@ public class MainActivity extends Activity {
             }
             default:
                 return false;
+        }
+    }
+
+    private void resetSwipe(boolean animate) {
+        if (listView == null) return;
+        if (animate) {
+            listView.animate().translationX(0).setDuration(180).start();
+        } else {
+            listView.animate().cancel();
+            listView.setTranslationX(0);
         }
     }
 
@@ -1360,7 +1471,7 @@ public class MainActivity extends Activity {
                         + "・オフライン表示中）";
             }
             String resultMessage = message;
-            JSONObject meta = NewsStore.loadCategory(this, selectedCategory);
+            JSONObject meta = NewsStore.loadCategory(this, category);
             JSONArray parsed = meta.optJSONArray("articles");
             final JSONArray loaded = parsed == null
                     ? new JSONArray() : parsed;
@@ -1370,6 +1481,13 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 refreshing = false;
                 if (pullRefreshActive) resetPull(true);
+                if (!category.equals(selectedCategory)) {
+                    // Swiped to another category mid-refresh: do not
+                    // overwrite its list; load (and refresh if stale)
+                    // the visible category instead.
+                    if (screen == Screen.LIST) loadCategoryAsync(true);
+                    return;
+                }
                 setArticles(loaded);
                 lastFetchAt = fetched;
                 lastErrorAt = errorAt;
