@@ -35,7 +35,39 @@ public final class MainActivity extends Activity {
     private static final String KEY_BASE_URL = "base_url";
     private static final String DEFAULT_URL = "https://example.workers.dev";
 
+    private static final String MANGA_URL =
+            "https://nhentai.net/language/japanese/?sort=popular-week";
+    // Injected into nhentai pages (APK only; cross-origin blocks this on web):
+    // hide ads/header/footer, 2-column large-thumbnail grid, fit-width reader,
+    // tap left/right edges for prev/next page.
+    private static final String MANGA_INJECT_JS =
+            "(function(){if(window.__hpManga)return;window.__hpManga=1;"
+            + "var css='nav,footer,.advertisement,iframe,[class*=\"ad-\"],#sidebar{display:none!important}"
+            + "body{background:#111!important;margin:0!important}"
+            + ".container{width:100%!important;max-width:none!important;padding:4px!important;box-sizing:border-box}"
+            + ".index-container{display:grid!important;grid-template-columns:1fr 1fr;gap:8px}"
+            + ".gallery{width:auto!important;margin:0!important}"
+            + ".gallery .cover img{width:100%!important;height:auto!important}"
+            + ".gallery .caption{font-size:13px!important;line-height:1.3!important}"
+            + ".thumb-container{width:32%!important;margin:0.5%!important}"
+            + ".thumb-container img{width:100%!important;height:auto!important}"
+            + "#image-container{padding:0!important;margin:0!important}"
+            + "#image-container img{width:100vw!important;max-width:none!important;height:auto!important;display:block}"
+            + "#content{padding:0!important}';"
+            + "function apply(){if(!document.getElementById('hp-manga-style')){"
+            + "var st=document.createElement('style');st.id='hp-manga-style';st.textContent=css;"
+            + "(document.head||document.documentElement).appendChild(st);}}"
+            + "apply();new MutationObserver(apply).observe(document.documentElement,{childList:true,subtree:true});"
+            + "document.addEventListener('click',function(e){"
+            + "var m=location.pathname.match(/^\\/g\\/(\\d+)\\/(\\d+)\\/?$/);if(!m)return;"
+            + "var x=e.clientX/innerWidth;if(x>0.35&&x<0.65)return;"
+            + "e.preventDefault();e.stopPropagation();"
+            + "var page=parseInt(m[2],10)+(x<=0.35?-1:1);if(page<1)return;"
+            + "location.href='/g/'+m[1]+'/'+page+'/';},true);})()";
+
     private WebView webView;
+    private WebView mangaView;
+    private boolean mangaHistoryCleared;
     private View privacyOverlay;
     private AlertDialog urlDialog;
     private View customView;
@@ -99,6 +131,10 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(0xff000000);
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mangaView = createMangaView();
+        mangaView.setVisibility(View.GONE);
+        root.addView(mangaView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // Black lock overlay: shown until authentication succeeds and again
         // immediately on pause, so returning from another app never reveals
         // the previous video behind/before the biometric prompt.
@@ -110,6 +146,74 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         webView.requestFocus();
+    }
+
+    private WebView createMangaView() {
+        WebView view = new WebView(this);
+        view.setBackgroundColor(0xff111111);
+        WebSettings s = view.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setSupportZoom(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setSafeBrowsingEnabled(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
+        view.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                return !isMangaNavigation(request.getUrl().toString());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                return !isMangaNavigation(url);
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                v.evaluateJavascript(MANGA_INJECT_JS, null);
+                if (!mangaHistoryCleared) {
+                    v.clearHistory();
+                    mangaHistoryCleared = true;
+                }
+            }
+        });
+        return view;
+    }
+
+    private static boolean isMangaNavigation(String value) {
+        if ("about:blank".equalsIgnoreCase(value)) return true;
+        if (!validHttps(value)) return false;
+        String host = Uri.parse(value).getHost();
+        if (host == null) return false;
+        host = host.toLowerCase(Locale.ROOT);
+        return host.equals("nhentai.net") || host.endsWith(".nhentai.net");
+    }
+
+    private void openManga() {
+        if (!authenticated || mangaView == null || isFinishing() || isDestroyed()) return;
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        if (mangaView.getUrl() == null) {
+            mangaHistoryCleared = false;
+            mangaView.loadUrl(MANGA_URL);
+        }
+        mangaView.setVisibility(View.VISIBLE);
+        mangaView.bringToFront();
+        setPrivacyOverlayVisible(false);
+        mangaView.requestFocus();
+    }
+
+    private void closeManga() {
+        if (mangaView == null) return;
+        mangaView.setVisibility(View.GONE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        if (webView != null) webView.requestFocus();
     }
 
     private void setPrivacyOverlayVisible(boolean visible) {
@@ -284,6 +388,7 @@ public final class MainActivity extends Activity {
             webView.resumeTimers();
             webView.onResume();
         }
+        if (mangaView != null) mangaView.onResume();
         hideSystemUi();
         showAuthenticationPrompt();
     }
@@ -306,6 +411,7 @@ public final class MainActivity extends Activity {
             webView.onPause();
             webView.pauseTimers();
         }
+        if (mangaView != null) mangaView.onPause();
         super.onPause();
     }
 
@@ -313,6 +419,9 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (customView != null) {
             hideCustomView();
+        } else if (mangaView != null && mangaView.getVisibility() == View.VISIBLE) {
+            if (mangaView.canGoBack()) mangaView.goBack();
+            else closeManga();
         } else {
             finish();
         }
@@ -342,6 +451,13 @@ public final class MainActivity extends Activity {
             webView.destroy();
             webView = null;
         }
+        if (mangaView != null) {
+            mangaView.stopLoading();
+            mangaView.loadUrl("about:blank");
+            if (mangaView.getParent() instanceof ViewGroup) ((ViewGroup) mangaView.getParent()).removeView(mangaView);
+            mangaView.destroy();
+            mangaView = null;
+        }
         super.onDestroy();
     }
 
@@ -359,6 +475,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public boolean usesPortraitFixedTouchAxes() {
             return true;
+        }
+
+        @JavascriptInterface
+        public void openManga() {
+            runOnUiThread(() -> openManga());
         }
 
         @JavascriptInterface

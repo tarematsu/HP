@@ -509,6 +509,14 @@ orientationFilter.addEventListener('pointerdown', (event) => event.stopPropagati
 orientationFilter.addEventListener('pointerup', (event) => event.stopPropagation());
 orientationFilter.addEventListener('click', (event) => {
   event.stopPropagation();
+  if (event.target.closest('#mangaButton')) {
+    // APK: native bridge opens manga in an injected WebView (layout CSS/JS).
+    // Plain web: cross-origin rules block injection, so just open the site.
+    const bridge = globalThis.VideoPlayerNative;
+    if (typeof bridge?.openManga === 'function') bridge.openManga();
+    else window.open('https://nhentai.net/language/japanese/?sort=popular-week', '_blank', 'noopener');
+    return;
+  }
   const button = event.target.closest('[data-orientation]');
   if (button) selectOrientation(button.dataset.orientation);
 });
