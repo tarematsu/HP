@@ -7,6 +7,8 @@ import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -30,9 +32,11 @@ import android.view.MotionEvent;
 import android.view.animation.LinearInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -96,7 +100,7 @@ public class MainActivity extends Activity {
         "主要", "国内", "経済", "国際", "IT", "科学", "エンタメ",
     };
 
-    private enum Screen { LIST, DETAIL, SETTINGS }
+    private enum Screen { LIST, DETAIL, SETTINGS, XXX }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -143,9 +147,10 @@ public class MainActivity extends Activity {
     // the other sources are their own store category keys. 資産 sits
     // at the far left, but startup still defaults to Yahoo! news.
     static final String YAHOO_SOURCE = "Yahoo!";
+    static final String XXX_SOURCE = "XXX";
     static final String[] SOURCES = {
         "資産", YAHOO_SOURCE, "5chまとめ", "Togetter",
-        "匿名はてな", "はてブ", "Gigazine",
+        "匿名はてな", "Gigazine", XXX_SOURCE,
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
@@ -159,6 +164,9 @@ public class MainActivity extends Activity {
     // animate the tab row sideways from the previous center instead
     // of jumping; the center itself never moves, the names shift.
     private String tabCarouselSource;
+    // XXX tab (former video-player APK): auth on entry, lock on exit.
+    private XxxPlayer xxxPlayer;
+    private String sourceBeforeXxx = DEFAULT_SOURCE;
     private int tabCarouselScrollX = -1;
 
     /** Category labels of the current bottom-tab source. */
@@ -171,6 +179,7 @@ public class MainActivity extends Activity {
     private String currentLabel() {
         if (YAHOO_SOURCE.equals(selectedSource)) return selectedCategory;
         String[] labels = currentLabels();
+        if (labels.length == 0) return selectedSource;
         String label = selectedSub.get(selectedSource);
         return label != null ? label : labels[0];
     }
@@ -229,6 +238,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (screen == Screen.XXX && xxxPlayer != null) {
+            xxxPlayer.onResume();
+        }
         autoHandler.removeCallbacks(autoCheck);
         autoHandler.postDelayed(autoCheck, AUTO_CHECK_INTERVAL_MS);
         registerUnmeteredCallback();
@@ -237,6 +249,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (screen == Screen.XXX && xxxPlayer != null) {
+            xxxPlayer.onPause();
+        }
         autoHandler.removeCallbacks(autoCheck);
         unregisterUnmeteredCallback();
         // Shed half the thumbnail cache when leaving the foreground so
@@ -248,6 +263,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        if (xxxPlayer != null) xxxPlayer.onStop();
         // Fully backgrounded: drop all decoded bitmaps. Articles stay
         // in the on-disk store; nothing here needs to survive.
         thumbCache.evictAll();
@@ -257,6 +273,9 @@ public class MainActivity extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
+        if (xxxPlayer != null && level >= TRIM_MEMORY_RUNNING_LOW) {
+            xxxPlayer.onTrimMemory(screen == Screen.XXX);
+        }
         if (level >= TRIM_MEMORY_BACKGROUND
                 || level >= TRIM_MEMORY_UI_HIDDEN) {
             thumbCache.evictAll();
@@ -270,11 +289,20 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (xxxPlayer != null) xxxPlayer.destroy();
         autoHandler.removeCallbacksAndMessages(null);
         if (pullSpinAnimator != null) pullSpinAnimator.cancel();
         thumbCache.evictAll();
         executor.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (screen == Screen.XXX && xxxPlayer != null) {
+            xxxPlayer.onConfigurationChanged();
+        }
     }
 
     /** Refresh as soon as Wi-Fi (unmetered) becomes available. */
@@ -594,14 +622,12 @@ public class MainActivity extends Activity {
         logo.setGravity(Gravity.CENTER_HORIZONTAL);
         String logoText = YAHOO_SOURCE.equals(selectedSource)
                 ? "YAHOO!ニュース"
-                : "はてブ".equals(selectedSource)
-                        ? "はてなブックマーク"
-                                : "Gigazine".equals(selectedSource)
-                                        ? "GIGAZINE"
-                                        : "Togetter".equals(selectedSource)
-                                                ? "Togetter"
-                                        : "匿名はてな".equals(selectedSource)
-                                                ? "はてな匿名ダイアリー"
+                : "Gigazine".equals(selectedSource)
+                        ? "GIGAZINE"
+                        : "Togetter".equals(selectedSource)
+                                ? "Togetter"
+                                : "匿名はてな".equals(selectedSource)
+                                        ? "はてな匿名ダイアリー"
                                         : "資産".equals(selectedSource)
                                                 ? "資産"
                                                 : "5chまとめ";
@@ -688,6 +714,38 @@ public class MainActivity extends Activity {
         assetsNote.setLineSpacing(0, 1.35f);
         body.addView(assetsNote);
 
+        TextView xxxTitle = tv("XXX", 16, INK, true);
+        xxxTitle.setPadding(0, dp(20), 0, 0);
+        body.addView(xxxTitle);
+        TextView xxxNote = tv(
+                "動画プレイヤーのURL（通常は変更不要）",
+                14, GRAY, false);
+        xxxNote.setPadding(0, dp(8), 0, dp(8));
+        body.addView(xxxNote);
+        EditText xxxUrl = new EditText(this);
+        xxxUrl.setSingleLine(true);
+        xxxUrl.setTextColor(INK);
+        xxxUrl.setText(prefs().getString(XxxPlayer.PREF_KEY_URL,
+                XxxPlayer.DEFAULT_URL));
+        body.addView(xxxUrl);
+        TextView xxxSave = tv("XXX URLを保存", 15, BLUE, true);
+        xxxSave.setGravity(Gravity.CENTER);
+        xxxSave.setPadding(dp(16), dp(12), dp(16), dp(12));
+        xxxSave.setBackground(outline(BLUE, 24));
+        xxxSave.setOnClickListener(v -> {
+            String value = xxxUrl.getText().toString().trim();
+            if (!XxxPlayer.validHttps(value)) {
+                Toast.makeText(this, "HTTPS URL",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            prefs().edit().putString(XxxPlayer.PREF_KEY_URL, value)
+                    .apply();
+            Toast.makeText(this, "保存しました",
+                    Toast.LENGTH_SHORT).show();
+        });
+        body.addView(xxxSave, wrap());
+
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
         scroll.addView(body);
@@ -770,7 +828,11 @@ public class MainActivity extends Activity {
      */
     private HorizontalScrollView categoryTabs() {
         LinearLayout tabs = row();
-        int sidePadding = Math.max(dp(6),
+        // 資産 categories (4 tabs) stay fixed and centered;
+        // no carousel sliding for them.
+        boolean fixedCentered = "資産".equals(selectedSource);
+        if (fixedCentered) tabs.setGravity(Gravity.CENTER);
+        int sidePadding = fixedCentered ? dp(6) : Math.max(dp(6),
                 getResources().getDisplayMetrics().widthPixels / 2);
         tabs.setPadding(sidePadding, dp(4), sidePadding, dp(6));
         TextView selectedTab = null;
@@ -792,11 +854,11 @@ public class MainActivity extends Activity {
         }
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setFillViewport(false);
+        scroll.setFillViewport(fixedCentered);
         scroll.addView(tabs, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        if (selectedTab != null) {
+        if (selectedTab != null && !fixedCentered) {
             TextView tab = selectedTab;
             String source = selectedSource;
             // Animate only within the same source's tab row; a
@@ -853,13 +915,13 @@ public class MainActivity extends Activity {
     }
 
     /** Bottom tabs: 資産 (far left) / Yahoo! / 5chまとめ /
-     * Togetter / 匿名 / はてブ / Gigazine (far right). 株価 lives inside
+     * Togetter / 匿名 / Gigazine / XXX (far right). 株価 lives inside
      * the 資産 tab categories now. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "Y!", "5ch", "T", "匿", "B!", "G"};
+        String[] icons = {"資", "Y!", "5ch", "T", "匿", "G", "X"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
@@ -884,6 +946,11 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
+        if (XXX_SOURCE.equals(source)) {
+            enterXxx();
+            return;
+        }
+        if (screen == Screen.XXX) exitXxx();
         selectedSource = source;
         // Opening the 資産 tab defaults to 使った額.
         if ("資産".equals(source)) {
@@ -896,6 +963,54 @@ public class MainActivity extends Activity {
         showList();
         refreshList();
         loadCategoryAsync(true);
+    }
+
+    /** XXX entry: FLAG_SECURE on, black overlay, then auth gate. */
+    private void enterXxx() {
+        if (screen == Screen.XXX) return;
+        sourceBeforeXxx = selectedSource;
+        selectedSource = XXX_SOURCE;
+        screen = Screen.XXX;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (xxxPlayer == null) {
+            xxxPlayer = new XxxPlayer(this, new XxxPlayer.Host() {
+                @Override
+                public void setXxxOrientation(int orientation) {
+                    setRequestedOrientation(orientation);
+                }
+
+                @Override
+                public void onXxxAuthCancelled() {
+                    // Auth refused/failed or renderer died: leave
+                    // XXX locked and return to the previous tab.
+                    if (screen == Screen.XXX) {
+                        selectSource(sourceBeforeXxx);
+                    }
+                }
+            });
+        }
+        LinearLayout root = col();
+        root.setBackgroundColor(Color.BLACK);
+        FrameLayout container = new FrameLayout(this);
+        container.setBackgroundColor(Color.BLACK);
+        root.addView(container, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(bottomNav(), fixedRow(62));
+        setContentView(root);
+        xxxPlayer.attach(container);
+        xxxPlayer.authenticate();
+    }
+
+    /** XXX exit: lock the player and drop the secure flag. */
+    private void exitXxx() {
+        if (xxxPlayer != null) xxxPlayer.lock();
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().clearFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setRequestedOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
     }
 
     private void selectCategory(String label) {
@@ -2593,8 +2708,8 @@ public class MainActivity extends Activity {
         // One-screen scroll: full body, then the comment list directly
         // below it (no tap-to-expand, no separate comments screen).
         // Togetter posts are the content; no comment section.
-        boolean noComments = article.optInt("marketOrder", 0) > 0
-                && article.optBoolean("commentsDisabled", false);
+        boolean noComments =
+                article.optBoolean("commentsDisabled", false);
         if (!xPosts && !noComments) {
             body.addView(inlineComments(article, scroll));
         }
@@ -2633,6 +2748,9 @@ public class MainActivity extends Activity {
     /** One X post: avatar, name/@handle/time, text, photo, actions. */
     private View xPostRow(JSONObject post) {
         LinearLayout row = row();
+        // Avatar at the very top, beside the name/handle line,
+        // not vertically centered against the whole post.
+        row.setGravity(Gravity.TOP);
         row.setPadding(0, dp(12), 0, dp(10));
         row.setContentDescription("Xポスト @"
                 + post.optString("handle"));
@@ -3045,7 +3163,7 @@ public class MainActivity extends Activity {
         int total = commentTotal(article);
         LinearLayout countRow = row();
         countRow.setPadding(0, dp(16), 0, dp(10));
-        countRow.addView(tv("はてブ".equals(NewsStore.sourceOfKey(
+        countRow.addView(tv("匿名はてな".equals(NewsStore.sourceOfKey(
                 article.optString("category")))
                 ? "ブックマーク" : "コメント", 18, INK, true));
         LinearLayout totalView = commentCountView(total, 15, BLUE);
@@ -3665,7 +3783,12 @@ public class MainActivity extends Activity {
     /** Back: comments -> article -> list; on the top screen, exit. */
     @Override
     public void onBackPressed() {
-        if (screen == Screen.DETAIL || screen == Screen.SETTINGS) {
+        if (screen == Screen.XXX) {
+            if (xxxPlayer == null || !xxxPlayer.onBackPressed()) {
+                selectSource(sourceBeforeXxx);
+            }
+        } else if (screen == Screen.DETAIL
+                || screen == Screen.SETTINGS) {
             showList();
             refreshList();
         } else {

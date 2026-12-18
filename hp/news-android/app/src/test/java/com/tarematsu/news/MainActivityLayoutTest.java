@@ -104,18 +104,21 @@ public class MainActivityLayoutTest {
         assertOnScreen("bottom nav", home);
         assertTrue("bottom nav should be at the bottom",
                 bottomOf(home) > H * 3 / 4);
-        for (String source : new String[]{"はてブ", "5chまとめ"}) {
+        for (String source : new String[]{"5chまとめ", "Gigazine"}) {
             TextView sourceTab = findText(activity, source);
             assertNotNull("bottom nav " + source + " missing", sourceTab);
             assertOnScreen("bottom nav " + source, sourceTab);
         }
 
         assertTrue("note tab removed", findText(activity, "note") == null);
-        // Gigazine is the rightmost bottom tab, はてブ just left.
-        assertEquals("Gigazine",
+        assertTrue("はてブ tab removed",
+                findText(activity, "はてブ") == null);
+        // XXX is the rightmost bottom tab, Gigazine just left.
+        assertEquals("XXX",
                 MainActivity.SOURCES[MainActivity.SOURCES.length - 1]);
-        assertEquals("はてブ",
+        assertEquals("Gigazine",
                 MainActivity.SOURCES[MainActivity.SOURCES.length - 2]);
+        assertNotNull("bottom nav XXX missing", findText(activity, "XXX"));
         assertNotNull("cached article row missing", title);
         assertOnScreen("article row", title);
         // Last-24h comment-count ranking: the 1h-old
@@ -674,7 +677,7 @@ public class MainActivityLayoutTest {
 
     @Test
     public void externalSourcesParse() throws Exception {
-        // はてブ RDF: numeric character references, bookmark count,
+        // RDF: numeric character references, bookmark count,
         // image URL; title must not carry feed noise.
         String rdf = "<rdf:RDF><item rdf:about=\"https://example.com/a\">"
                 + "<title>&#x65E5;&#x9280;&#x5229;&#x4E0A;&#x3052;</title>"
@@ -685,18 +688,18 @@ public class MainActivityLayoutTest {
                 + "</hatena:imageurl>"
                 + "<hatena:bookmarkcount>181</hatena:bookmarkcount>"
                 + "</item></rdf:RDF>";
-        java.util.List<org.json.JSONObject> hatebu =
-                NewsStore.parseRdf(rdf, "はてブ", "");
-        assertTrue("hatena item parsed", hatebu.size() == 1);
-        assertTrue("hatena title decoded",
-                hatebu.get(0).optString("title").equals("日銀利上げ"));
-        assertTrue("hatena bookmark count",
-                hatebu.get(0).optInt("commentCount", 0) == 181);
-        assertTrue("hatena image",
-                hatebu.get(0).optString("rssImage")
+        java.util.List<org.json.JSONObject> rdfItems =
+                NewsStore.parseRdf(rdf, "匿名はてな", "");
+        assertTrue("rdf item parsed", rdfItems.size() == 1);
+        assertTrue("rdf title decoded",
+                rdfItems.get(0).optString("title").equals("日銀利上げ"));
+        assertTrue("rdf bookmark count",
+                rdfItems.get(0).optInt("commentCount", 0) == 181);
+        assertTrue("rdf image",
+                rdfItems.get(0).optString("rssImage")
                         .equals("https://example.com/i.jpg"));
-        assertTrue("hatena pubEpoch parsed",
-                hatebu.get(0).optLong("pubEpoch", 0) > 0);
+        assertTrue("rdf pubEpoch parsed",
+                rdfItems.get(0).optLong("pubEpoch", 0) > 0);
 
         // 5chまとめ RDF: the feed carries only a teaser (image +
         // 続きを読む), so body stays empty for the article-page
@@ -722,9 +725,10 @@ public class MainActivityLayoutTest {
         assertTrue("matome comments disabled",
                 items.get(0).optBoolean("commentsDisabled", false));
 
+        assertFalse("はてブ removed",
+                NewsStore.isSupportedCategory("はてブ"));
         assertTrue("external sources supported",
-                NewsStore.isSupportedCategory("はてブ")
-                        && NewsStore.isSupportedCategory("5chまとめ")
+                NewsStore.isSupportedCategory("5chまとめ")
                         && NewsStore.isSupportedCategory("Gigazine")
                         && NewsStore.isSupportedCategory("Togetter")
                         && NewsStore.isSupportedCategory("匿名はてな")
@@ -1008,7 +1012,8 @@ public class MainActivityLayoutTest {
                 + "<a href=\"https://jin115.com/archives/1.html\">"
                 + "<b>関連記事の見出しはこちら</b></a><br>"
                 + "<blockquote class=\"twitter-tweet\">"
-                + "<p>炎上したポスト本文です</p></blockquote>"
+                + "<p>炎上したポスト本文です &mdash; 続き "
+                + "https://t.co/abc123</p></blockquote>"
                 + "1: 名無し 2026/12/18(金) 21:00:00 ID:abc<br>"
                 + "これはひどい<br>"
                 + "2: 名無し 2026/12/18(金) 21:01:00 ID:def<br>"
@@ -1024,6 +1029,13 @@ public class MainActivityLayoutTest {
                 body.contains("炎上したポスト本文です")
                         && body.contains("これはひどい")
                         && body.contains("草"));
+        // X post as quote block, entities decoded, t.co dropped,
+        // blank line before each response header.
+        assertTrue("matome quote/entities/t.co",
+                body.contains("│ 炎上したポスト本文です — 続き")
+                        && !body.contains("&mdash;")
+                        && !body.contains("t.co")
+                        && body.contains("\n\n1: 名無し"));
         assertTrue("jin chrome stripped",
                 !body.contains("関連記事の見出し")
                         && !body.contains("Amazon")
@@ -1067,6 +1079,15 @@ public class MainActivityLayoutTest {
         // Cached teaser artifacts are cleaned on load.
         assertTrue("cached artifacts cleaned",
                 NewsStore.cleanBody("続きを読む\n]]>").isEmpty());
+        // GIGAZINE donation appeal removed, article text kept.
+        String gigazineBody = NewsStore.cleanBody(
+                "記事本文です。\n\n親愛なる読者の皆様へ。"
+                        + "GIGAZINEの存続のためご支援・寄付の"
+                        + "お願いをしております。");
+        assertTrue("gigazine donation removed",
+                gigazineBody.contains("記事本文です")
+                        && !gigazineBody.contains("親愛なる読者")
+                        && !gigazineBody.contains("寄付"));
         // EUC-JP pages (jin115/itainews) decode by declaration.
         byte[] euc = ("<meta charset=\"euc-jp\">"
                 + "まとめ本文です").getBytes(
@@ -1820,15 +1841,15 @@ public class MainActivityLayoutTest {
         long hour = 60L * 60 * 1000;
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
-        // Yahoo 7 + はてブ 9 + 5ch 4 + Gigazine 5
+        // Yahoo 7 + 5ch 4 + Gigazine 5
         // + Togetter 8 + 匿名 3 + 資産 4 (株価含む), no duplicates, and
         // subcategories are included even if never opened.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 40);
+                keys.size() == 31);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
-        assertTrue(keys.contains("はてブ:ゲーム"));
+        assertFalse(keys.contains("はてブ:ゲーム"));
         assertFalse(keys.contains("note"));
         assertTrue(keys.contains("5chまとめ:痛いニュース"));
         assertTrue(keys.contains("Gigazine:社会"));
@@ -1872,7 +1893,7 @@ public class MainActivityLayoutTest {
         assertTrue("expired backoff due again",
                 due.contains("国際"));
         assertTrue("fresh categories not due",
-                !due.contains("はてブ:ゲーム"));
+                !due.contains("Togetter:ネタ"));
     }
 
     @Test
@@ -2274,7 +2295,7 @@ public class MainActivityLayoutTest {
     public void externalSourceCategories() throws Exception {
         // Every external source (except 株価) has subcategories;
         // first label keeps the legacy bare-source store key.
-        for (String source : new String[]{"はてブ",
+        for (String source : new String[]{
                 "5chまとめ", "Gigazine", "Togetter", "匿名はてな"}) {
             String[] labels = NewsStore.sourceCategoryLabels(source);
             assertTrue(source + " has categories", labels.length >= 3);
@@ -2290,9 +2311,9 @@ public class MainActivityLayoutTest {
                                     source, labels[1])));
         }
         assertFalse("unknown subcategory unsupported",
-                NewsStore.isSupportedCategory("はてブ:存在しない"));
+                NewsStore.isSupportedCategory("5chまとめ:存在しない"));
         // Swipe moves within the source's labels, clamped.
-        String[] labels = NewsStore.sourceCategoryLabels("はてブ");
+        String[] labels = NewsStore.sourceCategoryLabels("5chまとめ");
         assertEquals(labels[1],
                 MainActivity.labelAfterSwipe(labels, labels[0], 1));
         assertEquals(labels[0],

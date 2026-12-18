@@ -1,0 +1,828 @@
+
+package com.tarematsu.news;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.pm.ActivityInfo;
+import android.hardware.biometrics.BiometricPrompt;
+import android.net.Uri;
+import android.os.Build;
+import android.os.CancellationSignal;
+import android.view.Gravity;
+import android.view.Surface;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.Locale;
+import java.util.concurrent.Executor;
+
+/**
+ * XXX tab: the former standalone video-player APK (web player with
+ * 縦/横/アニメ/NG filter menu and swipe gestures, plus 漫画1-3)
+ * embedded in くらし. Authentication is required only when entering
+ * the tab; leaving it (or backgrounding the app while inside) locks
+ * it again: playback pauses, sound mutes, manga closes, and a black
+ * overlay covers the player. The host adds FLAG_SECURE while the
+ * tab is selected.
+ */
+@SuppressWarnings("deprecation")
+final class XxxPlayer {
+    interface Host {
+        void setXxxOrientation(int orientation);
+        void onXxxAuthCancelled();
+    }
+
+    static final String DEFAULT_URL =
+            "https://homepanel-cloud.tarematsu.workers.dev/";
+    static final String PREF_KEY_URL = "xxx_url";
+
+    // Manga tabs: 1=nhentai, 2=mangalear, 3=log-lio. Only one manga
+    // WebView exists at a time; opening a tab destroys the previous one.
+    private static final String[] MANGA_URLS = {
+            "https://nhentai.net/language/japanese/?sort=popular-week",
+            "https://www.mangalear.blog/",
+            "https://log-lio.com/rannkinngu/"
+    };
+    private static final String[] MANGA_HOSTS = {
+            "nhentai.net", "mangalear.blog", "log-lio.com"
+    };
+    // Injected into manga2 (mangalear): scrolling after load triggers an
+    // unwanted ad redirect. Neutralise popups/meta-refresh and remove
+    // full-screen click overlays; navigation interception in the client
+    // blocks any remaining off-site main-frame navigation.
+    private static final String MANGA2_GUARD_JS =
+            "(function(){if(window.__hpGuard)return;window.__hpGuard=1;"
+            + "window.open=function(){return null};"
+            + "document.querySelectorAll('meta[http-equiv=\"refresh\" i]').forEach(m=>m.remove());"
+            + "function sweep(){document.querySelectorAll('a,div,iframe').forEach(el=>{"
+            + "var st=getComputedStyle(el);var r=el.getBoundingClientRect();"
+            + "if((st.position==='fixed'||st.position==='absolute')"
+            + "&&r.width>=innerWidth*0.9&&r.height>=innerHeight*0.9"
+            + "&&!el.querySelector('img,video'))el.remove();});}"
+            + "sweep();new MutationObserver(sweep).observe(document.documentElement,{childList:true,subtree:true});"
+            + "document.addEventListener('submit',function(e){"
+            + "try{if(new URL(e.target.action,location.href).host!==location.host)e.preventDefault();}catch(_){}},true);})()";
+    // Injected into nhentai pages (APK only; cross-origin blocks this on web):
+    // hide ads/header/footer, 2-column large-thumbnail grid, fit-width reader,
+    // tap left/right edges for prev/next page.
+    private static final String MANGA_INJECT_JS =
+            "(function(){if(window.__hpManga)return;window.__hpManga=1;"
+            + "var css='nav,footer,.advertisement,iframe,[class*=\"ad-\"],#sidebar{display:none!important}"
+            + "body{background:#111!important;margin:0!important}"
+            + ".container{width:100%!important;max-width:none!important;padding:4px!important;box-sizing:border-box}"
+            + ".index-container{display:grid!important;grid-template-columns:1fr 1fr;gap:8px}"
+            + ".gallery{width:auto!important;margin:0!important}"
+            + ".gallery .cover img{width:100%!important;height:auto!important}"
+            + ".gallery .caption{font-size:13px!important;line-height:1.3!important}"
+            + ".thumb-container{width:32%!important;margin:0.5%!important}"
+            + ".thumb-container img{width:100%!important;height:auto!important}"
+            + "#image-container{padding:0!important;margin:0!important}"
+            + "#image-container img{width:100vw!important;max-width:none!important;height:auto!important;display:block}"
+            + "#content{padding:0!important}';"
+            + "function apply(){if(!document.getElementById('hp-manga-style')){"
+            + "var st=document.createElement('style');st.id='hp-manga-style';st.textContent=css;"
+            + "(document.head||document.documentElement).appendChild(st);}}"
+            + "apply();new MutationObserver(apply).observe(document.documentElement,{childList:true,subtree:true});"
+            + "document.addEventListener('click',function(e){"
+            + "var m=location.pathname.match(/^\\/g\\/(\\d+)\\/(\\d+)\\/?$/);if(!m)return;"
+            + "var x=e.clientX/innerWidth;if(x>0.35&&x<0.65)return;"
+            + "e.preventDefault();e.stopPropagation();"
+            + "var page=parseInt(m[2],10)+(x<=0.35?-1:1);if(page<1)return;"
+            + "location.href='/g/'+m[1]+'/'+page+'/';},true);})()";
+
+    private final Activity activity;
+    private final Host host;
+    private FrameLayout root;
+    private WebView webView;
+    private WebView mangaView;
+    private LinearLayout mangaTabBar;
+    private TextView mangaTabHandle;
+    private final Runnable hideMangaTabBar = this::hideMangaTabBarNow;
+    private int mangaPage;
+    private boolean mangaGuardArmed;
+    private View privacyOverlay;
+    private View customView;
+    private WebChromeClient.CustomViewCallback customViewCallback;
+    private CancellationSignal cancellationSignal;
+    private boolean authenticated;
+    private boolean authPromptActive;
+    private boolean foreground = true;
+    private boolean clearHistoryAfterLoad;
+    private boolean playerLoaded;
+    private long mangaRendererGoneAt;
+    private volatile int playerOrientation =
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+    private volatile boolean landscape;
+    private volatile int displayRotationDegrees;
+
+    XxxPlayer(Activity activity, Host host) {
+        this.activity = activity;
+        this.host = host;
+    }
+
+    boolean isAuthenticated() {
+        return authenticated;
+    }
+
+    /** Attaches (or re-attaches) the player into the tab container. */
+    void attach(FrameLayout container) {
+        if (root == null) build();
+        if (root.getParent() instanceof ViewGroup) {
+            ((ViewGroup) root.getParent()).removeView(root);
+        }
+        container.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        refreshNativeOrientation();
+    }
+
+    private void build() {
+        webView = new WebView(activity);
+        webView.setBackgroundColor(0xff000000);
+        webView.setFilterTouchesWhenObscured(true);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setSaveFormData(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setSafeBrowsingEnabled(true);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(webView, true);
+        WebView.setWebContentsDebuggingEnabled(false);
+        webView.addJavascriptInterface(new NativeBridge(),
+                "VideoPlayerNative");
+        webView.setWebViewClient(new Client());
+        webView.setWebChromeClient(new Chrome());
+        root = new FrameLayout(activity);
+        root.setBackgroundColor(0xff000000);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        privacyOverlay = new View(activity);
+        privacyOverlay.setBackgroundColor(0xff000000);
+        privacyOverlay.setClickable(true);
+        privacyOverlay.setFocusable(true);
+        root.addView(privacyOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private String playerUrl() {
+        String url = activity.getSharedPreferences("news-ui",
+                Context.MODE_PRIVATE).getString(PREF_KEY_URL, DEFAULT_URL);
+        url = url == null ? "" : url.trim();
+        return validHttps(url) ? url : DEFAULT_URL;
+    }
+
+    static boolean validHttps(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        Uri u = Uri.parse(value.trim());
+        return "https".equalsIgnoreCase(u.getScheme())
+                && u.getHost() != null && !u.getHost().trim().isEmpty();
+    }
+
+    /** Entry gate: biometric / device credential, title only. */
+    void authenticate() {
+        if (!foreground || authenticated || authPromptActive
+                || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        setPrivacyOverlayVisible(true);
+        authPromptActive = true;
+        cancellationSignal = new CancellationSignal();
+        Executor executor = activity.getMainExecutor();
+        BiometricPrompt.Builder b = new BiometricPrompt.Builder(activity)
+                .setTitle("認証");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            b.setDeviceCredentialAllowed(true);
+        } else {
+            b.setNegativeButton(activity.getString(
+                    android.R.string.cancel), executor,
+                    (d, w) -> host.onXxxAuthCancelled());
+        }
+        try {
+            b.build().authenticate(cancellationSignal, executor,
+                    new AuthCallback());
+        } catch (RuntimeException e) {
+            authPromptActive = false;
+            host.onXxxAuthCancelled();
+        }
+    }
+
+    private final class AuthCallback
+            extends BiometricPrompt.AuthenticationCallback {
+        @Override
+        public void onAuthenticationSucceeded(
+                BiometricPrompt.AuthenticationResult result) {
+            authPromptActive = false;
+            cancellationSignal = null;
+            authenticated = true;
+            if (!foreground || activity.isFinishing()
+                    || activity.isDestroyed()) return;
+            host.setXxxOrientation(mangaPage >= 1
+                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : playerOrientation);
+            if (mangaPage >= 1) {
+                restoreMangaAfterAuth();
+            } else {
+                setPrivacyOverlayVisible(false);
+                if (!playerLoaded) {
+                    clearHistoryAfterLoad = true;
+                    playerLoaded = true;
+                    webView.loadUrl(playerUrl());
+                } else {
+                    // Volume defaults OFF on every entry.
+                    muteAndPause();
+                }
+                webView.requestFocus();
+            }
+        }
+
+        @Override
+        public void onAuthenticationFailed() {
+        }
+
+        @Override
+        public void onAuthenticationError(int code, CharSequence msg) {
+            authPromptActive = false;
+            cancellationSignal = null;
+            if (!authenticated && foreground
+                    && !activity.isFinishing()) {
+                host.onXxxAuthCancelled();
+            }
+        }
+    }
+
+    private void muteAndPause() {
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "document.querySelectorAll('video,audio')"
+                            + ".forEach(v=>{v.muted=true;v.pause()})",
+                    null);
+        }
+    }
+
+    /** Leaving the tab: lock everything behind the black overlay. */
+    void lock() {
+        authenticated = false;
+        authPromptActive = false;
+        if (cancellationSignal != null) {
+            cancellationSignal.cancel();
+            cancellationSignal = null;
+        }
+        hideCustomView();
+        muteAndPause();
+        mangaPage = 0;
+        destroyMangaView();
+        setPrivacyOverlayVisible(true);
+        host.setXxxOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+    }
+
+    void onPause() {
+        // Cover before anything else; return requires re-auth.
+        setPrivacyOverlayVisible(true);
+        hideCustomView();
+        foreground = false;
+        authenticated = false;
+        authPromptActive = false;
+        if (cancellationSignal != null) {
+            cancellationSignal.cancel();
+            cancellationSignal = null;
+        }
+        if (webView != null) {
+            muteAndPause();
+            webView.onPause();
+            webView.pauseTimers();
+        }
+        if (mangaView != null) {
+            mangaView.clearHistory();
+            mangaView.onPause();
+        }
+    }
+
+    void onResume() {
+        foreground = true;
+        refreshNativeOrientation();
+        if (webView != null) {
+            webView.resumeTimers();
+            webView.onResume();
+        }
+        if (mangaView != null) mangaView.onResume();
+        if (!authenticated) authenticate();
+    }
+
+    void onStop() {
+        if (webView != null) webView.clearCache(false);
+    }
+
+    void onTrimMemory(boolean foregroundNow) {
+        if (!foregroundNow) destroyMangaView();
+        if (webView != null) webView.clearCache(false);
+        if (mangaView != null) mangaView.clearCache(false);
+    }
+
+    /** @return true when the back press was consumed inside XXX. */
+    boolean onBackPressed() {
+        if (customView != null) {
+            hideCustomView();
+            return true;
+        }
+        if (mangaView != null
+                && mangaView.getVisibility() == View.VISIBLE) {
+            if (mangaView.canGoBack()) mangaView.goBack();
+            else closeManga();
+            return true;
+        }
+        return false;
+    }
+
+    void onConfigurationChanged() {
+        refreshNativeOrientation();
+        if (webView != null) {
+            webView.post(() -> {
+                if (webView == null) return;
+                webView.requestLayout();
+                webView.invalidate();
+                webView.evaluateJavascript(
+                        "window.dispatchEvent(new Event('resize'))", null);
+            });
+        }
+    }
+
+    void destroy() {
+        if (cancellationSignal != null) cancellationSignal.cancel();
+        hideCustomView();
+        if (webView != null) {
+            webView.stopLoading();
+            webView.loadUrl("about:blank");
+            webView.clearHistory();
+            if (webView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) webView.getParent()).removeView(webView);
+            }
+            webView.destroy();
+            webView = null;
+        }
+        destroyMangaView();
+    }
+
+    // ---- Manga (漫画1-3), one WebView at a time ----
+
+    private WebView createMangaView(int page) {
+        WebView view = new WebView(activity);
+        view.setBackgroundColor(0xff111111);
+        WebSettings s = view.getSettings();
+        s.setJavaScriptEnabled(true);
+        // Cache/cookies may persist; only history is wiped.
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(false);
+        s.setSaveFormData(false);
+        s.setSupportMultipleWindows(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setSupportZoom(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setSafeBrowsingEnabled(true);
+        CookieManager.getInstance()
+                .setAcceptThirdPartyCookies(view, true);
+        view.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v,
+                    WebResourceRequest request) {
+                if (!request.isForMainFrame()) return false;
+                return !isMangaNavigation(page,
+                        request.getUrl().toString());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v,
+                    String url) {
+                return !isMangaNavigation(page, url);
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                if (v == mangaView) bringMangaTabBarToFront();
+                if (page == 1) {
+                    v.evaluateJavascript(MANGA_INJECT_JS, null);
+                }
+                if (page == 2) {
+                    mangaGuardArmed = true;
+                    v.evaluateJavascript(MANGA2_GUARD_JS, null);
+                }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v,
+                    RenderProcessGoneDetail detail) {
+                if (v == mangaView) {
+                    long now = System.currentTimeMillis();
+                    int target = mangaPage;
+                    destroyMangaView();
+                    if (target >= 1
+                            && now - mangaRendererGoneAt > 10000) {
+                        mangaRendererGoneAt = now;
+                        v.post(() -> showManga(target));
+                    } else {
+                        mangaPage = 0;
+                    }
+                }
+                return true;
+            }
+        });
+        return view;
+    }
+
+    private static boolean isMangaNavigation(int page, String value) {
+        if ("about:blank".equalsIgnoreCase(value)) return true;
+        if (!validHttps(value)) return false;
+        String host = Uri.parse(value).getHost();
+        if (host == null || page < 1 || page > MANGA_HOSTS.length) {
+            return false;
+        }
+        host = host.toLowerCase(Locale.ROOT);
+        String allowed = MANGA_HOSTS[page - 1];
+        return host.equals(allowed) || host.endsWith("." + allowed);
+    }
+
+    private void showManga(int page) {
+        if (!authenticated || activity.isFinishing()
+                || activity.isDestroyed()) return;
+        muteAndPause();
+        host.setXxxOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        destroyMangaView();
+        mangaPage = page;
+        mangaGuardArmed = false;
+        mangaView = createMangaView(page);
+        root.addView(mangaView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        mangaView.loadUrl(MANGA_URLS[page - 1]);
+        mangaView.setVisibility(View.VISIBLE);
+        mangaView.bringToFront();
+        showMangaTabBar(page);
+        setPrivacyOverlayVisible(false);
+        mangaView.requestFocus();
+    }
+
+    private void showMangaTabBar(int currentPage) {
+        removeMangaTabBar();
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(0x66111111);
+        int pad = dp(2);
+        bar.setPadding(pad, pad, pad, pad);
+        // Mirrors the player filter menu without NG (hidden on manga).
+        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3"};
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            TextView tab = new TextView(activity);
+            tab.setText(labels[i]);
+            tab.setTextSize(11);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(6), dp(3), dp(6), dp(3));
+            boolean current = index >= 3 && index - 2 == currentPage;
+            tab.setTextColor(current ? 0xddffffff : 0xaacccccc);
+            tab.setBackgroundColor(current ? 0x992563eb : 0x00000000);
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            tab.setOnClickListener(v -> {
+                scheduleMangaTabBarHide();
+                onMangaTabSelected(index);
+            });
+            bar.addView(tab, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.setMargins(dp(6), dp(6), dp(6), dp(10));
+        mangaTabBar = bar;
+        root.addView(bar, lp);
+        bar.bringToFront();
+        TextView handle = new TextView(activity);
+        handle.setText("≡");
+        handle.setTextSize(14);
+        handle.setGravity(Gravity.CENTER);
+        handle.setTextColor(0xccffffff);
+        handle.setBackgroundColor(0x88111111);
+        handle.setPadding(dp(10), dp(6), dp(10), dp(6));
+        handle.setClickable(true);
+        handle.setFocusable(true);
+        handle.setVisibility(View.GONE);
+        handle.setOnClickListener(v -> revealMangaTabBar());
+        FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.gravity = Gravity.BOTTOM | Gravity.END;
+        hp.setMargins(dp(6), dp(6), dp(6), dp(10));
+        mangaTabHandle = handle;
+        root.addView(handle, hp);
+        scheduleMangaTabBarHide();
+    }
+
+    private void scheduleMangaTabBarHide() {
+        if (mangaTabBar == null) return;
+        mangaTabBar.removeCallbacks(hideMangaTabBar);
+        mangaTabBar.postDelayed(hideMangaTabBar, 3500);
+    }
+
+    private void hideMangaTabBarNow() {
+        LinearLayout bar = mangaTabBar;
+        if (bar == null || bar.getVisibility() != View.VISIBLE) return;
+        bar.animate().alpha(0f).setDuration(250).withEndAction(() -> {
+            if (mangaTabBar != bar) return;
+            bar.setVisibility(View.GONE);
+            bar.setAlpha(1f);
+            if (mangaTabHandle != null) {
+                mangaTabHandle.setVisibility(View.VISIBLE);
+                mangaTabHandle.bringToFront();
+            }
+        }).start();
+    }
+
+    private void revealMangaTabBar() {
+        if (mangaTabBar == null) return;
+        if (mangaTabHandle != null) {
+            mangaTabHandle.setVisibility(View.GONE);
+        }
+        mangaTabBar.animate().cancel();
+        mangaTabBar.setAlpha(1f);
+        mangaTabBar.setVisibility(View.VISIBLE);
+        mangaTabBar.bringToFront();
+        scheduleMangaTabBarHide();
+    }
+
+    private void bringMangaTabBarToFront() {
+        if (mangaTabBar != null
+                && mangaTabBar.getVisibility() == View.VISIBLE) {
+            mangaTabBar.bringToFront();
+        } else if (mangaTabHandle != null
+                && mangaTabHandle.getVisibility() == View.VISIBLE) {
+            mangaTabHandle.bringToFront();
+        }
+    }
+
+    private void restoreMangaAfterAuth() {
+        if (mangaPage < 1) return;
+        if (mangaView == null) {
+            showManga(mangaPage);
+            return;
+        }
+        host.setXxxOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        mangaView.setVisibility(View.VISIBLE);
+        mangaView.bringToFront();
+        if (mangaTabBar == null) showMangaTabBar(mangaPage);
+        else revealMangaTabBar();
+        setPrivacyOverlayVisible(false);
+        mangaView.requestFocus();
+    }
+
+    private void removeMangaTabBar() {
+        if (mangaTabBar != null) {
+            mangaTabBar.removeCallbacks(hideMangaTabBar);
+            mangaTabBar.animate().cancel();
+            if (mangaTabBar.getParent() instanceof ViewGroup) {
+                ((ViewGroup) mangaTabBar.getParent())
+                        .removeView(mangaTabBar);
+            }
+            mangaTabBar = null;
+        }
+        if (mangaTabHandle != null) {
+            if (mangaTabHandle.getParent() instanceof ViewGroup) {
+                ((ViewGroup) mangaTabHandle.getParent())
+                        .removeView(mangaTabHandle);
+            }
+            mangaTabHandle = null;
+        }
+    }
+
+    private int dp(int value) {
+        return Math.round(value
+                * activity.getResources().getDisplayMetrics().density);
+    }
+
+    private void onMangaTabSelected(int index) {
+        if (index >= 3) {
+            if (index - 2 != mangaPage) showManga(index - 2);
+            return;
+        }
+        playerOrientation = index == 0
+                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+        closeManga();
+        if (webView == null) return;
+        String orientation = index == 0 ? "vertical"
+                : index == 1 ? "horizontal" : "anime";
+        host.setXxxOrientation(playerOrientation);
+        webView.evaluateJavascript(
+                "document.querySelector('[data-orientation=\""
+                        + orientation + "\"]')?.click()", null);
+    }
+
+    private void closeManga() {
+        mangaPage = 0;
+        destroyMangaView();
+        host.setXxxOrientation(playerOrientation);
+        if (webView != null) webView.requestFocus();
+    }
+
+    private void destroyMangaView() {
+        removeMangaTabBar();
+        if (mangaView == null) return;
+        WebView view = mangaView;
+        mangaView = null;
+        view.stopLoading();
+        view.loadUrl("about:blank");
+        view.clearHistory();
+        if (view.getParent() instanceof ViewGroup) {
+            ((ViewGroup) view.getParent()).removeView(view);
+        }
+        view.destroy();
+    }
+
+    private void setPrivacyOverlayVisible(boolean visible) {
+        if (privacyOverlay == null) return;
+        privacyOverlay.setVisibility(
+                visible ? View.VISIBLE : View.GONE);
+        if (visible) privacyOverlay.bringToFront();
+    }
+
+    private boolean isAllowedNavigation(String value) {
+        if ("about:blank".equalsIgnoreCase(value)) return true;
+        if (!validHttps(value)) return false;
+        Uri target = Uri.parse(value);
+        Uri base = Uri.parse(playerUrl());
+        String th = target.getHost();
+        String bh = base.getHost();
+        if (th == null || bh == null || !th.toLowerCase(Locale.ROOT)
+                .equals(bh.toLowerCase(Locale.ROOT))) return false;
+        int tp = target.getPort() < 0 ? 443 : target.getPort();
+        int bp = base.getPort() < 0 ? 443 : base.getPort();
+        return tp == bp;
+    }
+
+    private void showCustomView(View view,
+            WebChromeClient.CustomViewCallback callback) {
+        if (customView != null) {
+            callback.onCustomViewHidden();
+            return;
+        }
+        customView = view;
+        customViewCallback = callback;
+        view.setBackgroundColor(0xff000000);
+        root.addView(view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        webView.setVisibility(View.INVISIBLE);
+    }
+
+    private void hideCustomView() {
+        if (customView == null) return;
+        if (customView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) customView.getParent()).removeView(customView);
+        }
+        customView = null;
+        if (webView != null) webView.setVisibility(View.VISIBLE);
+        if (customViewCallback != null) {
+            customViewCallback.onCustomViewHidden();
+            customViewCallback = null;
+        }
+    }
+
+    private void refreshNativeOrientation() {
+        int rotation = activity.getWindowManager()
+                .getDefaultDisplay().getRotation();
+        displayRotationDegrees = rotation == Surface.ROTATION_90 ? 90
+                : rotation == Surface.ROTATION_180 ? 180
+                : rotation == Surface.ROTATION_270 ? 270 : 0;
+        landscape = displayRotationDegrees == 90
+                || displayRotationDegrees == 270;
+    }
+
+    private final class NativeBridge {
+        @JavascriptInterface
+        public boolean isLandscape() {
+            return landscape;
+        }
+
+        @JavascriptInterface
+        public int getDisplayRotationDegrees() {
+            return displayRotationDegrees;
+        }
+
+        @JavascriptInterface
+        public boolean usesPortraitFixedTouchAxes() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void openManga() {
+            activity.runOnUiThread(() -> showManga(1));
+        }
+
+        @JavascriptInterface
+        public void openMangaPage(int page) {
+            int target = page < 1 || page > MANGA_URLS.length ? 1 : page;
+            activity.runOnUiThread(() -> showManga(target));
+        }
+
+        @JavascriptInterface
+        public void lockOrientation(String orientation) {
+            int requested = "landscape".equals(orientation)
+                    ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            playerOrientation = requested;
+            activity.runOnUiThread(() -> {
+                if (!activity.isFinishing() && !activity.isDestroyed()
+                        && mangaView == null) {
+                    host.setXxxOrientation(requested);
+                }
+            });
+        }
+    }
+
+    private final class Client extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view,
+                WebResourceRequest request) {
+            return !isAllowedNavigation(request.getUrl().toString());
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view,
+                String url) {
+            return !isAllowedNavigation(url);
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (clearHistoryAfterLoad) {
+                view.clearHistory();
+                clearHistoryAfterLoad = false;
+            }
+            onConfigurationChanged();
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view,
+                RenderProcessGoneDetail detail) {
+            if (view != null) view.destroy();
+            webView = null;
+            playerLoaded = false;
+            root = null;
+            // Rebuild on next entry; leave the tab now.
+            host.onXxxAuthCancelled();
+            return true;
+        }
+    }
+
+    private final class Chrome extends WebChromeClient {
+        @Override
+        public void onShowCustomView(View view,
+                CustomViewCallback callback) {
+            showCustomView(view, callback);
+        }
+
+        @Override
+        public void onHideCustomView() {
+            hideCustomView();
+        }
+    }
+}

@@ -63,7 +63,7 @@ final class NewsStore {
      * inside the Yahoo! tab.
      */
     static final String[] EXTERNAL_SOURCES = {
-        "はてブ", "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
+        "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
         "資産",
     };
 
@@ -71,16 +71,12 @@ final class NewsStore {
      * Subcategories per external source: {label, fetch parameter}.
      * The first entry keeps the legacy bare-source store key
      * (existing cache carries over); the rest are stored under
-     * "source:label" keys. はてブ/Togetter/匿名 use each
+     * "source:label" keys. Togetter/匿名 use each
      * site's own category/popular pages; 5chまとめ splits by site;
      * Gigazine has no category feed, so its genres are keyword
      * filters over the new-items RSS.
      */
     static final String[][][] SOURCE_CATEGORIES = {
-        {{"総合", ""}, {"社会", "social"}, {"経済", "economics"},
-         {"生活", "life"}, {"学び", "knowledge"},
-         {"テクノロジー", "it"}, {"おもしろ", "fun"},
-         {"エンタメ", "entertainment"}, {"ゲーム", "game"}},
         {{"総合", ""}, {"オレ的ゲーム速報", "jin115"},
          {"ハムスター速報", "hamusoku"}, {"痛いニュース", "itainews"}},
         {{"新着", ""},
@@ -264,6 +260,9 @@ final class NewsStore {
             dropMismatchedComments(article);
             String body = article.optString("body");
             String cleaned = cleanBody(body);
+            if ("5chまとめ".equals(sourceOfKey(category))) {
+                cleaned = cleanMatomeText(cleaned);
+            }
             if ("Togetter".equals(sourceOfKey(category))) {
                 // Cached Togetter posts/body from before pic /
                 // status link stripping: hide the URL text now;
@@ -1325,7 +1324,7 @@ final class NewsStore {
         return categoryCount;
     }
 
-    // ---- External sources (はてブ / 5chまとめ / Gigazine / Togetter) ----
+    // ---- External sources (5chまとめ / Gigazine / Togetter / 匿名) ----
 
     private static final int EXTERNAL_FETCH_ARTICLES = 30;
 
@@ -1470,11 +1469,7 @@ final class NewsStore {
         String source = sourceOfKey(category);
         String param = sourceCategoryParam(category);
         List<JSONObject> items;
-        if ("はてブ".equals(source)) {
-            items = parseRdf(fetchText("https://b.hatena.ne.jp/hotentry"
-                    + (param.isEmpty() ? "" : "/" + param) + ".rss"),
-                    category, "");
-        } else if ("匿名はてな".equals(source)) {
+        if ("匿名はてな".equals(source)) {
             items = parseAnondPopular(fetchText(
                     "https://anond.hatelabo.jp/"),
                     param.isEmpty() ? null : param);
@@ -3755,8 +3750,8 @@ final class NewsStore {
     }
 
     /**
-     * RSS 1.0 (RDF) items: はてブ人気エントリー and livedoor-blog
-     * matome feeds share the shape (title/link/description/dc:date,
+     * RSS 1.0 (RDF) items: livedoor-blog matome feeds
+     * (title/link/description/dc:date,
      * optional content:encoded body and hatena:bookmarkcount).
      */
     static List<JSONObject> parseRdf(String rdf, String category,
@@ -4377,8 +4372,12 @@ final class NewsStore {
                                     ? " " : tables.group()));
         }
         tables.appendTail(noAffiliate);
-        String text = stripTags(noAffiliate.toString()
-                .replaceAll("(?i)</(p|div|li|blockquote|h[1-6]|"
+        String quoted = noAffiliate.toString()
+                .replaceAll("(?is)<blockquote\\b[^>]*class=\"[^\"]*"
+                        + "twitter-tweet[^\"]*\"[^>]*>", "\nXより<br>")
+                .replaceAll("(?i)</blockquote>", "\n");
+        String text = stripTags(quoted
+                .replaceAll("(?i)</(p|div|li|h[1-6]|"
                         + "tr|table)>", "\n"));
         StringBuilder sb = new StringBuilder();
         for (String raw : text.split("\n")) {
@@ -4387,15 +4386,50 @@ final class NewsStore {
             if (line.isEmpty() || isBoilerplateLine(line)) continue;
             if (MATOME_TAIL.matcher(line).find()) break;
             if (line.equals("■関連記事")
-                    || line.equals("関連記事")
-                    || line.equals("Xより")) {
+                    || line.equals("関連記事")) {
                 continue;
             }
             if (sb.length() >= 20000) break;
             if (sb.length() > 0) sb.append('\n');
             sb.append(line);
         }
-        return cleanBody(sb.toString());
+        return cleanBody(cleanMatomeText(sb.toString()));
+    }
+
+    /**
+     * 5chまとめ readability: decode leftover HTML entities, drop
+     * t.co / pic.twitter.com / status URLs, render embedded X
+     * posts as a quote block (│ prefix), and put a blank line
+     * before each response header so res blocks separate.
+     * Idempotent; also applied to cached bodies on load.
+     */
+    static String cleanMatomeText(String body) {
+        if (body == null || body.isEmpty()) return "";
+        String text = unescape(body)
+                .replaceAll("https?://t\\.co/\\S+", "")
+                .replaceAll("(?i)pic\\.twitter\\.com/\\S+", "")
+                .replaceAll("https?://(?:twitter|x)\\.com/\\S+/status/\\S+", "")
+                .replaceAll("&[a-zA-Z][a-zA-Z0-9]+;", "");
+        StringBuilder sb = new StringBuilder();
+        boolean inQuote = false;
+        for (String raw : text.split("\n")) {
+            String line = raw.trim()
+                    .replaceAll("[ \\t\\u3000]{2,}", " ");
+            if (line.isEmpty()) continue;
+            if (line.equals("Xより")) {
+                inQuote = true;
+                continue;
+            }
+            boolean resHeader = line.matches(
+                    "^\\d+[:：].*|\\d+\\s+名前[:：].*");
+            if (resHeader) inQuote = false;
+            if (sb.length() > 0) {
+                sb.append(resHeader ? "\n\n" : "\n");
+            }
+            if (inQuote && !line.startsWith("│")) sb.append("│ ");
+            sb.append(line);
+        }
+        return sb.toString().trim();
     }
 
     /** Lines where the thread ends and blog chrome begins. */
@@ -4427,8 +4461,7 @@ final class NewsStore {
     /** Prefetches body/image/comments for one external article. */
     private static void enrichExternal(Context context, String category,
             JSONObject item) throws Exception {
-        if ("はてブ".equals(sourceOfKey(category))
-                || "Gigazine".equals(sourceOfKey(category))
+        if ("Gigazine".equals(sourceOfKey(category))
                 || "Togetter".equals(sourceOfKey(category))
                 || "5chまとめ".equals(sourceOfKey(category))
                 || "匿名はてな".equals(sourceOfKey(category))) {
@@ -4502,8 +4535,7 @@ final class NewsStore {
                     if (item.optString("body").isEmpty()) throw e;
                 }
             }
-            if ("はてブ".equals(sourceOfKey(category))
-                    || "匿名はてな".equals(sourceOfKey(category))) {
+            if ("匿名はてな".equals(sourceOfKey(category))) {
                 fetchHatenaComments(item);
             }
         }
@@ -4668,7 +4700,7 @@ final class NewsStore {
         return name;
     }
 
-    /** はてブ bookmark comments via the entry JSON endpoint. */
+    /** Bookmark comments via the はてな entry JSON endpoint. */
     private static void fetchHatenaComments(JSONObject item)
             throws Exception {
         String url = item.optString("url");
@@ -4751,7 +4783,7 @@ final class NewsStore {
                                               JSONObject article)
             throws Exception {
         if (isExternalSource(categoryOf(article))) {
-            // External comments come in one batch (はてブ jsonlite /
+            // External comments come in one batch (はてな jsonlite /
             // note comments API); re-fetch and persist the latest.
             JSONArray beforeArr = article.optJSONArray("comments");
             int beforeCount = beforeArr == null ? 0 : beforeArr.length();
@@ -5525,7 +5557,7 @@ final class NewsStore {
     }
 
     /**
-     * Generic article-body extraction (Yahoo, はてブ link targets,
+     * Generic article-body extraction (Yahoo, external link targets,
      * note). Publisher pages wrap the body in nav/ads/related-link
      * chrome whose text also sits in long <p> blocks (読売: a nav
      * paragraph with 朝刊記事/紙面ビューアー/社説…, coupon and
@@ -5785,6 +5817,17 @@ final class NewsStore {
     }
 
     private static boolean isBoilerplate(String text) {
+        // GIGAZINE donation appeal appended to articles
+        // (親愛なる読者…ご支援・寄付のお願い…).
+        if (text.length() < 800
+                && (text.contains("親愛なる読者")
+                        || text.contains("寄付のお願い")
+                        || text.contains("ご支援のお願い")
+                        || (text.contains("GIGAZINE")
+                                && (text.contains("寄付")
+                                        || text.contains("支援を"))))) {
+            return true;
+        }
         if (text.contains("JavaScriptの設定")
                 || text.contains("JavaScriptを有効")
                 || text.contains("すべての機能を利用するためには")
@@ -6162,8 +6205,27 @@ final class NewsStore {
     private static String unescape(String text) {
         String out = text.replace("&amp;", "&").replace("&lt;", "<")
                 .replace("&gt;", ">").replace("&quot;", "\"")
-                .replace("&#39;", "'").replace("&nbsp;", " ");
-        // RDF feeds (はてブ / まとめ) encode Japanese as numeric
+                .replace("&#39;", "'").replace("&apos;", "'")
+                .replace("&nbsp;", " ")
+                .replace("&mdash;", "—").replace("&ndash;", "–")
+                .replace("&hellip;", "…").replace("&middot;", "·")
+                .replace("&bull;", "•").replace("&laquo;", "«")
+                .replace("&raquo;", "»").replace("&copy;", "©")
+                .replace("&reg;", "®").replace("&trade;", "™")
+                .replace("&deg;", "°").replace("&plusmn;", "±")
+                .replace("&times;", "×").replace("&divide;", "÷")
+                .replace("&minus;", "−").replace("&infin;", "∞")
+                .replace("&ne;", "≠").replace("&le;", "≤")
+                .replace("&ge;", "≥").replace("&yen;", "¥")
+                .replace("&euro;", "€").replace("&pound;", "£")
+                .replace("&cent;", "¢").replace("&sect;", "§")
+                .replace("&para;", "¶").replace("&dagger;", "†")
+                .replace("&permil;", "‰").replace("&prime;", "′")
+                .replace("&Prime;", "″").replace("&lsaquo;", "‹")
+                .replace("&rsaquo;", "›").replace("&ldquo;", "“")
+                .replace("&rdquo;", "”").replace("&lsquo;", "‘")
+                .replace("&rsquo;", "’");
+        // RDF feeds (まとめ) encode Japanese as numeric
         // character references (&#x65E5; / &#26085;).
         Matcher hex = Pattern.compile("&#x([0-9a-fA-F]+);").matcher(out);
         StringBuffer sb = new StringBuffer();
