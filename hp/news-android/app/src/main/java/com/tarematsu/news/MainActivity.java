@@ -1682,22 +1682,7 @@ public class MainActivity extends Activity {
         return avatar;
     }
 
-    private boolean isMailStarred(JSONObject mail) {
-        return prefs().getStringSet("mailStarred",
-                java.util.Collections.emptySet())
-                .contains(mail.optString("mailId"));
-    }
-
-    private void toggleMailStar(JSONObject mail) {
-        java.util.Set<String> starred = new java.util.HashSet<>(
-                prefs().getStringSet("mailStarred",
-                        java.util.Collections.emptySet()));
-        String id = mail.optString("mailId");
-        if (!starred.remove(id)) starred.add(id);
-        prefs().edit().putStringSet("mailStarred", starred).apply();
-    }
-
-    /** Compose / reply / forward via the device mail app. */
+    /** Compose / reply via the device mail app. */
     private void composeMail(String to, String subject, String body) {
         Intent intent = new Intent(Intent.ACTION_SENDTO,
                 Uri.parse("mailto:" + Uri.encode(to)));
@@ -1731,22 +1716,9 @@ public class MainActivity extends Activity {
         composeMail(to, subject, "\n\n---\n" + body);
     }
 
-    private void forwardMail(JSONObject mail) {
-        String subject = mail.optString("title");
-        if (!subject.toLowerCase(Locale.ROOT).startsWith("fwd:")) {
-            subject = "Fwd: " + subject;
-        }
-        String body = mail.optString("body");
-        if (body.length() > 4000) body = body.substring(0, 4000);
-        composeMail("", subject,
-                "---------- 転送メール ----------\n差出人: "
-                        + mail.optString("source") + "\n件名: "
-                        + mail.optString("title") + "\n\n" + body);
-    }
-
     /**
      * Gmail-style mail card row: sender avatar, name + time +
-     * unread dot, subject, snippet + label chip, star.
+     * unread dot, subject, snippet + label chip.
      */
     private View mailRow(JSONObject mail) {
         boolean unread = mail.optBoolean("unread", false);
@@ -1810,19 +1782,6 @@ public class MainActivity extends Activity {
         middle.addView(snippetRow);
         card.addView(middle, middleParams);
 
-        boolean starred = isMailStarred(mail);
-        TextView star = tv(starred ? "★" : "☆", 20,
-                starred ? Color.rgb(245, 190, 60) : GRAY, false);
-        star.setGravity(Gravity.CENTER);
-        star.setContentDescription(starred ? "スターを外す" : "スターを付ける");
-        star.setOnClickListener(v -> {
-            toggleMailStar(mail);
-            refreshList();
-        });
-        LinearLayout.LayoutParams starParams =
-                new LinearLayout.LayoutParams(dp(36), dp(44));
-        starParams.leftMargin = dp(4);
-        card.addView(star, starParams);
         outer.addView(card);
         return outer;
     }
@@ -3247,7 +3206,7 @@ public class MainActivity extends Activity {
      * Gmail-style mail detail: subject + label chips, sender
      * card (avatar / name / time / To: 自分 with expandable
      * address detail), body in the same card, and fixed
-     * 返信 / 転送 pill buttons at the bottom. Reply/forward
+     * 返信 pill button at the bottom. Reply
      * compose in the device mail app (receiving is read-only
      * IMAP, so no in-app send/archive/delete is faked).
      */
@@ -3268,17 +3227,6 @@ public class MainActivity extends Activity {
         });
         topBar.addView(back);
         topBar.addView(spacer());
-        boolean starred = isMailStarred(mail);
-        TextView star = tv(starred ? "★" : "☆", 22,
-                starred ? Color.rgb(245, 190, 60) : INK, false);
-        star.setPadding(dp(10), dp(4), dp(10), dp(4));
-        star.setContentDescription(
-                starred ? "スターを外す" : "スターを付ける");
-        star.setOnClickListener(v -> {
-            toggleMailStar(mail);
-            showMailDetail(mail, scrollY);
-        });
-        topBar.addView(star);
         TextView font = tv("あ↕", 19, INK, true);
         font.setPadding(dp(10), dp(4), dp(10), dp(4));
         font.setContentDescription("文字サイズ");
@@ -3288,11 +3236,6 @@ public class MainActivity extends Activity {
             showMailDetail(mail, scrollY);
         });
         topBar.addView(font);
-        TextView share = tv("⤴", 22, INK, false);
-        share.setPadding(dp(10), dp(4), dp(6), dp(4));
-        share.setContentDescription("転送");
-        share.setOnClickListener(v -> forwardMail(mail));
-        topBar.addView(share);
         root.addView(topBar, fixedRow(56));
 
         ScrollView scroll = new ScrollView(this);
@@ -3411,15 +3354,6 @@ public class MainActivity extends Activity {
                 Color.rgb(52, 60, 72), 28));
         reply.setOnClickListener(v -> replyMail(mail));
         actions.addView(reply, weight(1f));
-        TextView forward = tv("↪  転送", 16, INK, true);
-        forward.setGravity(Gravity.CENTER);
-        forward.setPadding(0, dp(14), 0, dp(14));
-        forward.setBackground(rounded(
-                Color.rgb(52, 60, 72), 28));
-        forward.setOnClickListener(v -> forwardMail(mail));
-        LinearLayout.LayoutParams forwardParams = weight(1f);
-        forwardParams.leftMargin = dp(12);
-        actions.addView(forward, forwardParams);
         root.addView(actions, fixedRow(72));
         setContentView(root);
         if (scrollY > 0) {
