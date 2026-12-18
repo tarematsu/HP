@@ -236,26 +236,26 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
   };
   const run = async () => {
     const startedAt = Date.now();
-    // Scroll for up to 20 minutes, but stop earlier once scrolling stops
-    // producing updates (see idleChecks below). The native startup phase
-    // is 21 minutes, leaving margin for the final batch send.
-    const deadline = startedAt + 1200000;
+    // Collect for 10 seconds only, stopping earlier once scrolling stops
+    // producing updates (see idleChecks below), then hand the startup X
+    // session over to the Following like automation.
+    const deadline = startedAt + 10000;
     let stableBottom = 0, previousHeight = 0, steps = 0, emptyScreens = 0;
     let idleChecks = 0;
     let result = 'deadline';
     try {
-      await sleep(1800);
+      await sleep(600);
       window.scrollTo(0, 0);
-      await sleep(800);
+      await sleep(300);
       while (Date.now() < deadline) {
         const newlyDiscovered = scan();
-        if (discovered.size === 0 && Date.now() - startedAt >= 60000) {
+        if (discovered.size === 0 && Date.now() - startedAt >= 8000) {
           result = 'no-content';
           break;
         }
         if (wasBackfillComplete && previousLastDiscovered > 0) {
           emptyScreens = newlyDiscovered === 0 ? emptyScreens + 1 : 0;
-          if (emptyScreens >= 20) {
+          if (emptyScreens >= 6) {
             result = 'complete-known';
             break;
           }
@@ -268,12 +268,12 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
         const atBottom = window.scrollY + innerHeight >= after - 80;
         // Idle termination: no newly discovered items, the page height did
         // not grow, and the scroll position no longer advances. Twelve
-        // consecutive idle checks (~10s) mean the timeline stopped
+        // consecutive idle checks (~5s) mean the timeline stopped
         // updating, so end instead of scrolling until the deadline.
         idleChecks = discovered.size > 0 && newlyDiscovered === 0 &&
             after === before && window.scrollY === scrollBefore
           ? idleChecks + 1 : 0;
-        if (idleChecks >= 12) {
+        if (idleChecks >= 6) {
           if (atBottom) saved.backfillComplete = true;
           result = 'idle-complete';
           break;
@@ -303,6 +303,9 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
       persist();
       report('error');
     }
+    // Resume the previous X like automation for the rest of the startup
+    // session: it runs on the home timeline, not this media grid.
+    try { location.assign('https://x.com/home?homepanel=startup-like'); } catch (_) {}
   };
   setTimeout(() => { void run(); }, 1200);
   return true;

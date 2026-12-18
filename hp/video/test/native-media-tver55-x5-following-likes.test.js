@@ -12,13 +12,17 @@ const host = readFileSync(
 const xRuntime = readFileSync(
   new URL('../../native/src/renderer_panels/media_x_following_like.inc', import.meta.url), 'utf8');
 
-test('normal startups run X for ten minutes; error recovery does not', () => {
+test('normal startups run X briefly (anime 10s, then likes); error recovery does not', () => {
   assert.match(host, /bool startupXActive_ = true/);
   assert.match(host, /startupXActive_ = !IsErrorDialogRestartLaunch\(\);[\s\S]*CreateControllerForCurrentPhase\(\)/);
   assert.match(host, /const UINT duration = startupXActive_ \? kNativeMediaStartupXPhaseMs : kNativeMediaPhaseMs/);
   assert.match(host, /if \(startupXActive_\) \{\s*startupXActive_ = false;[\s\S]*NavigateCurrentPhase\(\);\s*ArmPhaseTimer\(\)/);
   assert.match(host, /if \(startupXActive_\) \{\s*if \(FAILED\(webview_->Navigate\(kNativeMediaStartupXUrl\)\)\)/);
   assert.match(xRuntime, /homepanel:startup-x-until:v3/);
+  // Likes pause only on the anime media grid and resume on handover.
+  assert.match(xRuntime, /animeCollectionPage/);
+  assert.match(xRuntime, /homepanel=startup\(\?:-like\)\?/);
+  assert.match(xRuntime, /if \(animeCollectionPage && startupRequested\)/);
   assert.match(xRuntime, /location\.assign\(youtubeStart\)/);
   assert.doesNotMatch(mediaBase, /NativeMediaXSlotEnabled|NativeMediaXCyclePlan|NativeMediaXQuietStartSecond/);
   assert.doesNotMatch(host, /kNativeMediaXStartTimer|xPhaseActive_/);

@@ -69,7 +69,8 @@ async function runCollector({ articles = [], videos = [], saved = {}, scrollHeig
       hostname: 'x.com',
       pathname: '/KaiyoYagi/media',
       search: '?homepanel=startup',
-      href: 'https://x.com/KaiyoYagi/media?homepanel=startup'
+      href: 'https://x.com/KaiyoYagi/media?homepanel=startup',
+      assign: url => { events.push(`assign:${url}`); }
     },
     localStorage: {
       getItem: key => storage.get(key) ?? null,
@@ -144,7 +145,7 @@ test('collector stops with no-content instead of completing an empty page', asyn
   assert.equal(status.discovered, 0);
   assert.equal(status.sentCount, 0);
   assert.notEqual(result.saved.backfillComplete, true);
-  assert.ok(result.elapsed >= 60000 && result.elapsed < 70000);
+  assert.ok(result.elapsed >= 8000 && result.elapsed < 20000);
 });
 
 test('collector exits early with complete-known when screens show only known items', async () => {
@@ -160,8 +161,8 @@ test('collector exits early with complete-known when screens show only known ite
   assert.equal(status.sentCount, 0);
   assert.equal(result.saved.backfillComplete, true);
   assert.equal(result.saved.lastDiscovered, 5);
-  // 20 empty screens at ~850ms each, well before the 20-minute deadline.
-  assert.ok(result.elapsed < 60000);
+  // 6 empty screens at ~850ms each, inside the 10-second deadline.
+  assert.ok(result.elapsed < 20000);
 });
 
 test('collector stops idle-complete when scrolling stops producing updates', async () => {
@@ -176,13 +177,15 @@ test('collector stops idle-complete when scrolling stops producing updates', asy
   assert.equal(status.sentCount, 1);
   // Stuck mid-page is not a completed backfill.
   assert.notEqual(result.saved.backfillComplete, true);
-  // 12 idle checks at ~850ms each, far before the 20-minute deadline.
-  assert.ok(result.elapsed < 60000);
+  // 6 idle checks at ~850ms each, inside the 10-second deadline.
+  assert.ok(result.elapsed < 20000);
 });
 
 test('collector keeps a deadline margin inside the native phase', () => {
-  assert.match(source, /1200000/);
-  assert.doesNotMatch(source, /540000/);
+  assert.match(source, /startedAt \+ 10000/);
+  assert.doesNotMatch(source, /1200000|540000/);
+  // After 10 seconds it hands over to the Following like automation.
+  assert.match(source, /x\.com\/home\?homepanel=startup-like/);
   assert.match(source, /querySelectorAll\('video'\)/);
   assert.match(source, /homepanel-x-anime-status/);
 });

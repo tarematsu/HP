@@ -253,8 +253,13 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(    likedAutho
   };
 
   const startupRequested =
-      /(?:^|[?&])homepanel=startup(?:&|$)/.test(String(location.search || ''));
-  if (startupRequested) {
+      /(?:^|[?&])homepanel=startup(?:-like)?(?:&|$)/.test(String(location.search || ''));
+  // The startup session first spends 10 seconds on the KaiyoYagi media
+  // grid collecting anime URLs; likes stay paused there and resume once
+  // the collector hands over to the home timeline (homepanel=startup-like).
+  const animeCollectionPage =
+      location.pathname.toLowerCase() === '/kaiyoyagi/media';
+  if (startupRequested && !animeCollectionPage) {
 )JS";
 constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const startupKey = 'homepanel:startup-x-until:v3';
     const youtubeStart =
@@ -263,7 +268,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const star
     try { startupUntil = Number(sessionStorage.getItem(startupKey) || 0); }
     catch (_) {}
     if (!Number.isFinite(startupUntil) || startupUntil <= Date.now()) {
-      startupUntil = Date.now() + 10 * 60 * 1000;
+      startupUntil = Date.now() + 2 * 60 * 1000;
       try { sessionStorage.setItem(startupKey, String(startupUntil)); }
       catch (_) {}
     }
@@ -578,14 +583,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    if (typeof
     }
   };
 
-  const startupCollectionActive = startupRequested || (() => {
-    try {
-      return Number(sessionStorage.getItem('homepanel:startup-x-until:v3') || 0) > Date.now();
-    } catch (_) {
-      return false;
-    }
-  })();
-  if (startupCollectionActive) {
+  if (animeCollectionPage && startupRequested) {
     state.completed = true;
     state.result = 'anime-media-collection';
     return true;
