@@ -9,9 +9,9 @@ Reconstructed source project for `VideoPlayer-personal-v1.6.0.apk` so future APK
 - version name: `1.6.0`
 - min SDK: `28`
 - target SDK: `34`
-- launcher label: `VideoPlayer`
+- launcher label: `動画プレイヤー`
 - orientation: `fullSensor`
-- original 512x512 launcher icon
+- 512x512 launcher icon (blue background, white play triangle)
 
 The original APK reports compile SDK 33 while targeting API 34. This normal Gradle reconstruction compiles against SDK 35 and keeps target SDK 34.
 

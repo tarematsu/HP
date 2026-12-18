@@ -10,7 +10,7 @@
         android:enableOnBackInvokedCallback="false"
         android:hardwareAccelerated="true"
         android:icon="@drawable/icon"
-        android:label="VideoPlayer"
+        android:label="動画プレイヤー"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false">
