@@ -681,20 +681,27 @@ public class MainActivityLayoutTest {
         assertTrue("hatena pubEpoch parsed",
                 hatebu.get(0).optLong("pubEpoch", 0) > 0);
 
-        // 5chまとめ RDF: body from content:encoded, comments off
-        // (the thread in the body is the comments).
+        // 5chまとめ RDF: the feed carries only a teaser (image +
+        // 続きを読む), so body stays empty for the article-page
+        // prefetch and the teaser is kept cleaned as fallback.
         String matome = "<rdf:RDF><item rdf:about=\"https://jin115.com/x\">"
                 + "<title>まとめ見出し</title>"
                 + "<link>https://jin115.com/x</link>"
                 + "<dc:date>2026-12-18T12:00:00+09:00</dc:date>"
-                + "<content:encoded>&lt;p&gt;1: 名無し&lt;/p&gt;"
-                + "&lt;p&gt;本文レスです&lt;/p&gt;</content:encoded>"
+                + "<content:encoded><![CDATA["
+                + "<div class=\"center\"><img src=\"https://example.com/i.jpg\" /></div><br>\n"
+                + "<a href=\"https://jin115.com/x\">続きを読む</a>\n]]>"
+                + "</content:encoded>"
                 + "</item></rdf:RDF>";
         java.util.List<org.json.JSONObject> items =
                 NewsStore.parseRdf(matome, "5chまとめ", "オレ的ゲーム速報＠刃");
         assertTrue("matome item parsed", items.size() == 1);
-        assertTrue("matome body from feed",
-                items.get(0).optString("body").contains("本文レスです"));
+        assertTrue("matome teaser not stored as body",
+                items.get(0).optString("body").isEmpty()
+                        && !items.get(0).optString("description")
+                                .contains("続きを読む")
+                        && !items.get(0).optString("description")
+                                .contains("]]>"));
         assertTrue("matome comments disabled",
                 items.get(0).optBoolean("commentsDisabled", false));
 
@@ -947,6 +954,86 @@ public class MainActivityLayoutTest {
                 body.contains("本文の一段落目です。")
                         && body.contains("二段落目\n続き。")
                         && !body.contains("フッターの文"));
+    }
+
+    @Test
+    public void matomeThreadBodyExtractedFromArticlePage()
+            throws Exception {
+        // jin115 shape: empty article_body (image only) +
+        // article_bodymore with the thread, related-article
+        // self-links and an Amazon affiliate table at the tail.
+        String jin = "<div class=\"article_body\">"
+                + "<div class=\"center\"><img src=\"/i.jpg\"></div></div>"
+                + "<div class=\"article_bodymore\">Xより<br>"
+                + "■関連記事<br>"
+                + "<a href=\"https://jin115.com/archives/1.html\">"
+                + "<b>関連記事の見出しはこちら</b></a><br>"
+                + "<blockquote class=\"twitter-tweet\">"
+                + "<p>炎上したポスト本文です</p></blockquote>"
+                + "1: 名無し 2026/12/18(金) 21:00:00 ID:abc<br>"
+                + "これはひどい<br>"
+                + "2: 名無し 2026/12/18(金) 21:01:00 ID:def<br>"
+                + "草<br>"
+                + "<table><tr><td><a href=\"https://www.amazon.co.jp/"
+                + "exec/obidos/ASIN/X\">商品名</a><br>"
+                + "Amazon.co.jp で詳細を見る</td></tr></table>"
+                + "</div>"
+                + "<div class=\"related-articles\">"
+                + "<h3>「炎上」カテゴリの最新記事</h3></div>";
+        String body = NewsStore.extractMatomeBody(jin);
+        assertTrue("jin thread kept incl. short res lines",
+                body.contains("炎上したポスト本文です")
+                        && body.contains("これはひどい")
+                        && body.contains("草"));
+        assertTrue("jin chrome stripped",
+                !body.contains("関連記事の見出し")
+                        && !body.contains("Amazon")
+                        && !body.contains("カテゴリの最新記事")
+                        && !body.contains("続きを読む"));
+        // hamusoku shape: article-body wraps -inner/-more copies;
+        // the thread must appear once, tags/popular tail cut.
+        String hamu = "<div class=\"article-body entry-content\">"
+                + "<div class=\"article-body-inner\">"
+                + "<div class=\"article-body-more\">"
+                + "1: 名無し 2026/12/18(金) 20:42:00 ID:xyz<br>"
+                + "スレ本文のレスです<br>"
+                + "</div></div>"
+                + "<div class=\"related-articles\">"
+                + "<h3>「ニュース」カテゴリの最新記事</h3></div>"
+                + "タグ ： #AI<br>今週の人気記事一覧</div>";
+        String hamuBody = NewsStore.extractMatomeBody(hamu);
+        assertTrue("hamu thread once, tail cut",
+                hamuBody.indexOf("スレ本文のレスです")
+                        == hamuBody.lastIndexOf("スレ本文のレスです")
+                        && !hamuBody.contains("人気記事")
+                        && !hamuBody.contains("タグ"));
+        // itainews shape: main + mainmore siblings both count.
+        String itai = "<div class=\"main entry-content\">"
+                + "1 名前：名無し：2026/12/18(金) 08:02:50 ID:aaa<br>"
+                + "最初のレス本文<br></div>"
+                + "<div class=\"mainmore\">"
+                + "3: 名無しどんぶらこ 2026/12/18(金) 08:03:49 ID:bbb<br>"
+                + "お口に合わんだろ<br>"
+                + "元スレ：https://ai.2ch.sc/test/read.cgi/x/</div>";
+        String itaiBody = NewsStore.extractMatomeBody(itai);
+        assertTrue("itai head+more kept, source link cut",
+                itaiBody.contains("最初のレス本文")
+                        && itaiBody.contains("お口に合わんだろ")
+                        && !itaiBody.contains("元スレ"));
+        // Teaser caches are stale; a real thread is not.
+        assertTrue("teaser cache stale",
+                NewsStore.matomeBodyStale("続きを読む\n]]>")
+                        && NewsStore.matomeBodyStale("")
+                        && !NewsStore.matomeBodyStale(body));
+        // Cached teaser artifacts are cleaned on load.
+        assertTrue("cached artifacts cleaned",
+                NewsStore.cleanBody("続きを読む\n]]>").isEmpty());
+        // EUC-JP pages (jin115/itainews) decode by declaration.
+        byte[] euc = ("<meta charset=\"euc-jp\">"
+                + "まとめ本文です").getBytes(
+                        java.nio.charset.Charset.forName("EUC-JP"));
+        assertTrue("euc-jp decoded",
+                NewsStore.decodeText(euc).contains("まとめ本文です"));
     }
 
     @Test

@@ -1120,8 +1120,15 @@ final class NewsStore {
                         && !togetterPostsStale(cachedPosts)) {
                     item.put("posts", cachedPosts);
                 }
-                if (!"Togetter".equals(category)
-                        || item.optJSONArray("posts") != null) {
+                // 5chまとめ caches from when the feed teaser
+                // (image + 続きを読む) was stored as the body:
+                // leave it empty so enrichExternal fetches the
+                // article page and extracts the thread.
+                boolean matomeStale = "5chまとめ".equals(category)
+                        && matomeBodyStale(cached.optString("body"));
+                if (!matomeStale
+                        && (!"Togetter".equals(category)
+                                || item.optJSONArray("posts") != null)) {
                     item.put("body", cached.optString("body"));
                 }
                 item.put("image", cached.optString("image"));
@@ -1648,7 +1655,13 @@ final class NewsStore {
                 }
             }
             if ("5chまとめ".equals(category)) {
-                item.put("body", body);
+                // The matome feeds carry only a teaser (jin115 /
+                // hamusoku: image + 続きを読む link; itainews: a
+                // truncated thread), never the full body. Keep
+                // it as the fallback description and leave body
+                // empty so enrichExternal fetches the article
+                // page and extracts the whole thread.
+                item.put("description", cleanBody(body));
                 item.put("commentsDisabled", true);
                 item.put("commentsExhausted", true);
             } else {
@@ -2045,6 +2058,96 @@ final class NewsStore {
         return sb.toString();
     }
 
+    /**
+     * A cached 5chまとめ body that is only the feed teaser
+     * (続きを読む link, CDATA markers) or too short to be a
+     * thread: refetch the article page on the next refresh.
+     */
+    static boolean matomeBodyStale(String body) {
+        if (body == null) return true;
+        return body.contains("続きを読む")
+                || cleanBody(body).length() < 80;
+    }
+
+    /**
+     * 5chまとめ thread body from the article page. The feeds
+     * carry only a teaser, so the thread (res lines, mostly
+     * short and <br>-separated, which the generic extractor's
+     * 30-char paragraph floor would drop) is read from the
+     * livedoor-blog body containers: article_body +
+     * article_bodymore (jin115), article-body (hamusoku, the
+     * -inner/-more copies nested inside), main + mainmore
+     * (itainews). Outermost containers only, so nested copies
+     * are not duplicated; sibling head/more parts both count.
+     */
+    static String extractMatomeBody(String html) {
+        if (html == null || html.isEmpty()) return "";
+        String cleaned = html.replaceAll(
+                "(?is)<(script|style|noscript|iframe|svg|form|"
+                        + "button|select|textarea)[^>]*>.*?</\\1>", " ")
+                .replaceAll("(?s)<!--.*?-->", " ");
+        StringBuilder regions = new StringBuilder();
+        Matcher open = Pattern.compile(
+                "<div\\b[^>]*class=\"[^\"]*\\b(article_body|"
+                        + "article_bodymore|article-body|mainmore|"
+                        + "main entry-content)\\b[^\"]*\"[^>]*>",
+                Pattern.CASE_INSENSITIVE).matcher(cleaned);
+        int coveredUntil = -1;
+        while (open.find()) {
+            if (open.start() < coveredUntil) continue;
+            int end = blockEnd(cleaned, "div", open.end());
+            if (end < 0) continue;
+            coveredUntil = end;
+            regions.append(cleaned, open.end(), end).append('\n');
+        }
+        if (regions.length() == 0) return "";
+        String scope = removeBlocks(regions.toString(), null,
+                NOISE_CLASS);
+        // Self-link related-article anchors and Amazon affiliate
+        // tables are chrome, not thread text.
+        scope = scope.replaceAll(
+                "(?is)<a\\b[^>]*href=\"https?://(?:jin115\\.com|"
+                        + "hamusoku\\.com|itainews\\.com)/archives/"
+                        + "[^\"]*\"[^>]*>.*?</a>", " ");
+        Matcher tables = Pattern.compile(
+                "(?is)<table\\b[^>]*>.*?</table>").matcher(scope);
+        StringBuilder noAffiliate = new StringBuilder();
+        while (tables.find()) {
+            tables.appendReplacement(noAffiliate,
+                    Matcher.quoteReplacement(
+                            tables.group().contains("amazon.co.jp")
+                                    ? " " : tables.group()));
+        }
+        tables.appendTail(noAffiliate);
+        String text = stripTags(noAffiliate.toString()
+                .replaceAll("(?i)</(p|div|li|blockquote|h[1-6]|"
+                        + "tr|table)>", "\n"));
+        StringBuilder sb = new StringBuilder();
+        for (String raw : text.split("\n")) {
+            String line = raw.trim()
+                    .replaceAll("[ \\t\\u3000]{2,}", " ");
+            if (line.isEmpty() || isBoilerplateLine(line)) continue;
+            if (MATOME_TAIL.matcher(line).find()) break;
+            if (line.equals("■関連記事")
+                    || line.equals("関連記事")
+                    || line.equals("Xより")) {
+                continue;
+            }
+            if (sb.length() >= 20000) break;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(line);
+        }
+        return cleanBody(sb.toString());
+    }
+
+    /** Lines where the thread ends and blog chrome begins. */
+    private static final Pattern MATOME_TAIL = Pattern.compile(
+            "カテゴリの最新記事|今週の人気記事|人気記事一覧"
+                    + "|^タグ\\s*[：:]|この記事へのコメント"
+                    + "|コメント一覧|トラックバック"
+                    + "|Amazon\\.co\\.jp で詳細を見る"
+                    + "|^元スレ[：:]");
+
     private static long parseIsoDate(String text) {
         if (text == null || text.trim().isEmpty()) return 0;
         String value = text.trim();
@@ -2128,6 +2231,7 @@ final class NewsStore {
         } else if ("はてブ".equals(category)
                 || "Gigazine".equals(category)
                 || "Togetter".equals(category)
+                || "5chまとめ".equals(category)
                 || "匿名はてな".equals(category)) {
             boolean togetterPostsMissing = "Togetter".equals(category)
                     && (item.optJSONArray("posts") == null
@@ -2148,7 +2252,10 @@ final class NewsStore {
                     String body = "Togetter".equals(category)
                             ? extractTogetterBody(html)
                             : "匿名はてな".equals(category)
-                                    ? extractAnondBody(html) : "";
+                                    ? extractAnondBody(html)
+                                    : "5chまとめ".equals(category)
+                                            ? extractMatomeBody(html)
+                                            : "";
                     if (body.isEmpty()) body = extractBody(html);
                     if (body.isEmpty()) {
                         body = item.optString("description");
@@ -2201,8 +2308,8 @@ final class NewsStore {
                 fetchHatenaComments(item);
             }
         }
-        // 5chまとめ bodies arrive in the feed; only the image is
-        // still missing. The thread itself is the comments.
+        // The thread itself is the comments; only the image may
+        // still be missing after the body prefetch above.
         String image = item.optString("rssImage");
         if (!image.isEmpty() && item.optString("image").isEmpty()) {
             try {
@@ -3481,7 +3588,11 @@ final class NewsStore {
                     + "|プライバシーポリシー|個人情報の取り扱い"
                     + "|この記事をシェア|SNSでシェア|フォローする$"
                     + "|^(ログイン|会員登録|無料会員|有料会員)"
-                    + "|続きを読むには|会員限定記事");
+                    + "|続きを読むには|会員限定記事"
+                    // Feed teaser artifacts (5chまとめ / Gigazine):
+                    // a lone 続きを読む link line and CDATA markers
+                    // that leaked into cached bodies.
+                    + "|^続きを読む(\\.\\.\\.|…)?$|^]]>$|^<!\\[CDATA\\[$");
 
     /**
      * Removes Yahoo page boilerplate (noscript/JavaScript notices) and
@@ -3927,8 +4038,35 @@ final class NewsStore {
     }
 
     private static String fetchText(String url) throws Exception {
-        return new String(fetchBytes(url, 4 * 1024 * 1024),
-                StandardCharsets.UTF_8);
+        return decodeText(fetchBytes(url, 4 * 1024 * 1024));
+    }
+
+    /**
+     * Decodes a fetched page/feed honoring its declared charset.
+     * livedoor-blog matome pages (jin115, itainews) are EUC-JP;
+     * decoding them as UTF-8 garbled the whole thread body.
+     * The declaration (XML encoding= / meta charset=) is ASCII
+     * in every supported encoding, so sniff the head as ASCII.
+     */
+    static String decodeText(byte[] bytes) {
+        if (bytes == null) return "";
+        int head = Math.min(bytes.length, 2048);
+        String ascii = new String(bytes, 0, head,
+                StandardCharsets.US_ASCII).toLowerCase(Locale.ROOT);
+        Matcher m = Pattern.compile(
+                "(?:charset|encoding)\\s*=\\s*[\"']?([a-z0-9._-]+)")
+                .matcher(ascii);
+        String charset = m.find() ? m.group(1) : "utf-8";
+        if (charset.equals("x-sjis") || charset.equals("sjis")
+                || charset.equals("shift-jis")) {
+            charset = "Shift_JIS";
+        }
+        try {
+            return new String(bytes,
+                    java.nio.charset.Charset.forName(charset));
+        } catch (Exception e) {
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
     }
 
     static boolean isRetryableStatus(int status) {
