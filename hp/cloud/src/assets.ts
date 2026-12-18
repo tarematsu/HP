@@ -1,0 +1,222 @@
+import { json } from "./http";
+import type { Env } from "./sources";
+
+// Asset snapshot pushed once a day by the Muse job that reads Money
+// Forward ME (balances + holdings). Stored only in R2
+// (assets/latest.json); D1 is never touched. History points are
+// merged by date across pushes so the app can draw a total-assets
+// graph that accumulates over time; the job may also backfill past
+// dates from Money Forward balances in one push.
+//
+// Contract: POST /v1/assets and GET /v1/assets, both with the
+// dedicated ASSETS_TOKEN bearer only (see auth.ts). The よみもの app
+// holds the same token (entered once in its settings) to read.
+// Body: { total_yen, day_change_yen?, categories: [{ name,
+// amount_yen, accounts: [{ name, amount_yen }] }], holdings:
+// [{ name, category, institution, account, value_yen }], history:
+// [{ date: "YYYY-MM-DD", total_yen }], updated_at }
+// Amounts may be negative (liabilities).
+
+const KEY = "assets/latest.json";
+const MAX_CATEGORIES = 32;
+const MAX_ACCOUNTS = 64;
+const MAX_HOLDINGS = 500;
+const MAX_HISTORY = 400;
+const MAX_NAME_CHARS = 128;
+const MAX_YEN = 1_000_000_000_000;
+
+export interface AssetAccount { name: string; amountYen: number }
+export interface AssetCategory {
+  name: string;
+  amountYen: number;
+  accounts: AssetAccount[];
+}
+export interface AssetHolding {
+  name: string;
+  category: string;
+  institution: string;
+  account: string;
+  valueYen: number;
+}
+export interface AssetHistoryPoint { date: string; totalYen: number }
+export interface AssetSnapshot {
+  totalYen: number;
+  dayChangeYen: number | null;
+  categories: AssetCategory[];
+  holdings: AssetHolding[];
+  history: AssetHistoryPoint[];
+  updatedAt: string;
+}
+
+function yen(value: unknown): number | null {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && Math.abs(parsed) <= MAX_YEN
+    ? parsed
+    : null;
+}
+
+function name(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text && text.length <= MAX_NAME_CHARS ? text : null;
+}
+
+function validDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31
+    ? value.trim()
+    : null;
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+export function parseAssetSnapshot(
+  body: unknown,
+  now: number,
+): AssetSnapshot | null {
+  const input = record(body);
+  if (!input) return null;
+  const totalYen = yen(input.total_yen);
+  if (totalYen === null) return null;
+  const dayChangeYen = input.day_change_yen === undefined
+      || input.day_change_yen === null
+    ? null
+    : yen(input.day_change_yen);
+  if (input.day_change_yen != null && dayChangeYen === null) return null;
+
+  const categories: AssetCategory[] = [];
+  if (!Array.isArray(input.categories)) return null;
+  for (const value of input.categories.slice(0, MAX_CATEGORIES)) {
+    const entry = record(value);
+    if (!entry) return null;
+    const categoryName = name(entry.name);
+    const amountYen = yen(entry.amount_yen);
+    if (!categoryName || amountYen === null
+        || !Array.isArray(entry.accounts)) return null;
+    const accounts: AssetAccount[] = [];
+    for (const accountValue of entry.accounts.slice(0, MAX_ACCOUNTS)) {
+      const account = record(accountValue);
+      if (!account) return null;
+      const accountName = name(account.name);
+      const accountAmount = yen(account.amount_yen);
+      if (!accountName || accountAmount === null) return null;
+      accounts.push({ name: accountName, amountYen: accountAmount });
+    }
+    categories.push({ name: categoryName, amountYen, accounts });
+  }
+
+  const holdings: AssetHolding[] = [];
+  if (!Array.isArray(input.holdings)) return null;
+  for (const value of input.holdings.slice(0, MAX_HOLDINGS)) {
+    const entry = record(value);
+    if (!entry) return null;
+    const holdingName = name(entry.name);
+    const valueYen = yen(entry.value_yen);
+    if (!holdingName || valueYen === null) return null;
+    holdings.push({
+      name: holdingName,
+      category: name(entry.category) ?? "",
+      institution: name(entry.institution) ?? "",
+      account: name(entry.account) ?? "",
+      valueYen,
+    });
+  }
+
+  const history: AssetHistoryPoint[] = [];
+  if (input.history !== undefined && !Array.isArray(input.history)) {
+    return null;
+  }
+  for (const value of (input.history ?? []).slice(0, MAX_HISTORY)) {
+    const entry = record(value);
+    if (!entry) return null;
+    const date = validDate(entry.date);
+    const pointTotal = yen(entry.total_yen);
+    if (!date || pointTotal === null) return null;
+    history.push({ date, totalYen: pointTotal });
+  }
+
+  let updatedAtMs = now;
+  if (input.updated_at !== undefined && input.updated_at !== null) {
+    const parsed = typeof input.updated_at === "number"
+      ? input.updated_at
+      : Date.parse(String(input.updated_at));
+    if (!Number.isFinite(parsed) || parsed <= 0
+        || parsed > now + 86_400_000) return null;
+    updatedAtMs = parsed;
+  }
+  return {
+    totalYen,
+    dayChangeYen,
+    categories,
+    holdings,
+    history,
+    updatedAt: new Date(updatedAtMs).toISOString(),
+  };
+}
+
+/** Merge history points by date (incoming wins), newest last. */
+export function mergeHistory(
+  previous: AssetHistoryPoint[],
+  incoming: AssetHistoryPoint[],
+): AssetHistoryPoint[] {
+  const byDate = new Map<string, number>();
+  for (const point of previous) byDate.set(point.date, point.totalYen);
+  for (const point of incoming) byDate.set(point.date, point.totalYen);
+  return [...byDate.entries()]
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .slice(-MAX_HISTORY)
+    .map(([date, totalYen]) => ({ date, totalYen }));
+}
+
+async function readSnapshot(env: Env): Promise<AssetSnapshot | null> {
+  if (!env.DATA_BUCKET) return null;
+  try {
+    const object = await env.DATA_BUCKET.get(KEY);
+    if (!object) return null;
+    return JSON.parse(await object.text()) as AssetSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export async function receiveAssets(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  if (!env.DATA_BUCKET) {
+    return json({ error: "asset storage unavailable" }, { status: 503 });
+  }
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "invalid json" }, { status: 400 });
+  }
+  const snapshot = parseAssetSnapshot(body, Date.now());
+  if (!snapshot) return json({ error: "invalid asset payload" }, { status: 400 });
+  const previous = await readSnapshot(env);
+  snapshot.history = mergeHistory(previous?.history ?? [], snapshot.history);
+  await env.DATA_BUCKET.put(KEY, JSON.stringify(snapshot), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  return json({
+    ok: true,
+    totalYen: snapshot.totalYen,
+    holdings: snapshot.holdings.length,
+    history: snapshot.history.length,
+  });
+}
+
+export async function readAssets(env: Env): Promise<Response> {
+  const snapshot = await readSnapshot(env);
+  if (!snapshot) return json({ error: "no asset snapshot" }, { status: 404 });
+  return json(snapshot);
+}

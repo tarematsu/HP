@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import { authorizedAssets } from "../src/auth";
+import { mergeHistory, parseAssetSnapshot } from "../src/assets";
+import type { Env } from "../src/sources";
+
+const NOW = Date.parse("2026-12-19T08:00:00+09:00");
+
+describe("asset snapshot payload", () => {
+  it("normalizes a Money Forward snapshot", () => {
+    expect(parseAssetSnapshot({
+      total_yen: 1234567,
+      day_change_yen: -8901,
+      categories: [{
+        name: "株式",
+        amount_yen: 1000000,
+        accounts: [{ name: "SBI証券", amount_yen: 1000000 }],
+      }],
+      holdings: [{
+        name: "eMAXIS Slim 全世界株式",
+        category: "投資信託",
+        institution: "SBI証券",
+        account: "特定口座",
+        value_yen: 234567,
+      }],
+      history: [
+        { date: "2026-12-18", total_yen: 1243468 },
+        { date: "2026-12-19", total_yen: 1234567 },
+      ],
+      updated_at: "2026-12-19T08:00:00+09:00",
+    }, NOW)).toEqual({
+      totalYen: 1234567,
+      dayChangeYen: -8901,
+      categories: [{
+        name: "株式",
+        amountYen: 1000000,
+        accounts: [{ name: "SBI証券", amountYen: 1000000 }],
+      }],
+      holdings: [{
+        name: "eMAXIS Slim 全世界株式",
+        category: "投資信託",
+        institution: "SBI証券",
+        account: "特定口座",
+        valueYen: 234567,
+      }],
+      history: [
+        { date: "2026-12-18", totalYen: 1243468 },
+        { date: "2026-12-19", totalYen: 1234567 },
+      ],
+      updatedAt: "2026-12-18T23:00:00.000Z",
+    });
+  });
+
+  it("allows negative liability amounts and omitted day change", () => {
+    const parsed = parseAssetSnapshot({
+      total_yen: 100,
+      categories: [{ name: "負債", amount_yen: -50, accounts: [] }],
+      holdings: [],
+    }, NOW);
+    expect(parsed?.dayChangeYen).toBeNull();
+    expect(parsed?.categories[0]?.amountYen).toBe(-50);
+    expect(parsed?.history).toEqual([]);
+  });
+
+  it("rejects invalid totals, names and dates", () => {
+    const base = { total_yen: 100, categories: [], holdings: [] };
+    expect(parseAssetSnapshot({ ...base, total_yen: 1.5 }, NOW)).toBeNull();
+    expect(parseAssetSnapshot({
+      ...base,
+      categories: [{ name: " ", amount_yen: 1, accounts: [] }],
+    }, NOW)).toBeNull();
+    expect(parseAssetSnapshot({
+      ...base,
+      holdings: [{ name: "x", value_yen: "many" }],
+    }, NOW)).toBeNull();
+    expect(parseAssetSnapshot({
+      ...base,
+      history: [{ date: "2026-13-01", total_yen: 1 }],
+    }, NOW)).toBeNull();
+    expect(parseAssetSnapshot({ total_yen: 100 }, NOW)).toBeNull();
+  });
+});
+
+describe("asset history merge", () => {
+  it("merges by date with incoming winning, sorted ascending", () => {
+    expect(mergeHistory(
+      [
+        { date: "2026-12-17", totalYen: 100 },
+        { date: "2026-12-18", totalYen: 110 },
+      ],
+      [
+        { date: "2026-12-18", totalYen: 111 },
+        { date: "2026-12-19", totalYen: 120 },
+      ],
+    )).toEqual([
+      { date: "2026-12-17", totalYen: 100 },
+      { date: "2026-12-18", totalYen: 111 },
+      { date: "2026-12-19", totalYen: 120 },
+    ]);
+  });
+});
+
+describe("assets auth", () => {
+  const env = {
+    ASSETS_TOKEN: "assets-only",
+    API_TOKEN: "api",
+    CARD_USAGE_TOKEN: "card",
+    DEVICE_TOKEN: "device",
+  } as Env;
+  const request = (token?: string) => new Request(
+    "https://example.test/v1/assets",
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+  );
+
+  it("accepts only the dedicated ASSETS_TOKEN", () => {
+    expect(authorizedAssets(request("assets-only"), env)).toBe(true);
+    expect(authorizedAssets(request("api"), env)).toBe(false);
+    expect(authorizedAssets(request("card"), env)).toBe(false);
+    expect(authorizedAssets(request("device"), env)).toBe(false);
+    expect(authorizedAssets(request(), env)).toBe(false);
+  });
+
+  it("rejects everything when ASSETS_TOKEN is unset", () => {
+    const unset = { API_TOKEN: "api" } as Env;
+    expect(authorizedAssets(request("api"), unset)).toBe(false);
+    expect(authorizedAssets(request("assets-only"), unset)).toBe(false);
+  });
+});

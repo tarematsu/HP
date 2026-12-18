@@ -102,6 +102,14 @@ export function authorizedCardUsage(request: Request, env: Env): boolean {
   return matchesExpectedToken(bearerToken(request), env.CARD_USAGE_TOKEN);
 }
 
+// Asset snapshot ingest/read accepts only its dedicated token: the
+// daily Money Forward job pushes with it and the よみもの app reads
+// with it (entered once in the app settings), so neither side needs
+// a broader action/device secret.
+export function authorizedAssets(request: Request, env: Env): boolean {
+  return matchesExpectedToken(bearerToken(request), env.ASSETS_TOKEN);
+}
+
 export function authorizedReadiness(request: Request, env: Env): boolean {
   return matchesAnyToken(bearerToken(request), readinessSecrets(env));
 }

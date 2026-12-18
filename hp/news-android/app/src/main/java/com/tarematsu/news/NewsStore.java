@@ -64,7 +64,7 @@ final class NewsStore {
      */
     static final String[] EXTERNAL_SOURCES = {
         "はてブ", "note", "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
-        "株価",
+        "株価", "資産",
     };
 
     /**
@@ -99,6 +99,7 @@ final class NewsStore {
         {{"人気＋注目", ""}, {"人気", "popularentriesblock"},
          {"注目", "hotentriesblock"}},
         {{"フルタイム相場", ""}},
+        {{"保有資産", ""}},
     };
 
     /** Category labels for a bottom-tab source (Yahoo! excluded). */
@@ -1334,11 +1335,15 @@ final class NewsStore {
      */
     private static int refreshExternalCategory(Context context,
             String category) throws Exception {
-        List<JSONObject> items = fetchExternalItems(category);
+        List<JSONObject> items = fetchExternalItems(context, category);
         if (items.isEmpty()) {
             throw new java.io.IOException(category + " 取得0件");
         }
-        if (items.size() > EXTERNAL_FETCH_ARTICLES) {
+        // 資産 is a snapshot (total + breakdown + holdings), not a
+        // feed: keep every row and drop the previous snapshot
+        // wholesale below so sold holdings do not linger.
+        boolean assetSnapshot = "資産".equals(sourceOfKey(category));
+        if (!assetSnapshot && items.size() > EXTERNAL_FETCH_ARTICLES) {
             items = new ArrayList<>(
                     items.subList(0, EXTERNAL_FETCH_ARTICLES));
         }
@@ -1354,7 +1359,9 @@ final class NewsStore {
             item.put("probedAt", now);
             JSONObject cached = findByUrlInCategory(
                     previous, item.optString("url"), category);
-            if (!"株価".equals(sourceOfKey(category)) && cached != null
+            if (!"株価".equals(sourceOfKey(category))
+                    && !"資産".equals(sourceOfKey(category))
+                    && cached != null
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
                 // counts so ranking and display stay current.
@@ -1416,6 +1423,7 @@ final class NewsStore {
             if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) continue;
             if (old.optBoolean("stub", false)) continue;
             if (category.equals(categoryOf(old))) {
+                if (assetSnapshot) continue;
                 if (freshUrls.contains(old.optString("url"))) continue;
                 if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
                     continue;
@@ -1453,7 +1461,8 @@ final class NewsStore {
         return categoryCount;
     }
 
-    private static List<JSONObject> fetchExternalItems(String category)
+    private static List<JSONObject> fetchExternalItems(Context context,
+            String category)
             throws Exception {
         String source = sourceOfKey(category);
         String param = sourceCategoryParam(category);
@@ -1472,6 +1481,8 @@ final class NewsStore {
                     : "https://note.com/topic/" + param));
         } else if ("株価".equals(source)) {
             items = fetchMarketItems();
+        } else if ("資産".equals(source)) {
+            items = fetchAssetItems(context);
         } else if ("Gigazine".equals(source)) {
             items = parseGigazineRss(fetchText(
                     "https://gigazine.net/news/rss_2.0/"));
@@ -1881,6 +1892,254 @@ final class NewsStore {
                 + "参考: nikkei225jp.com");
         item.put("body", body.toString());
         return item;
+    }
+
+    // ---- 資産 (Money Forward ME via homepanel-cloud) ----
+    // The daily Muse job reads Money Forward balances/holdings and
+    // POSTs a snapshot to the cloud (R2); this app only reads it
+    // back with the dedicated token entered once in settings
+    // (prefs "assetsToken"). Rows reuse the 株価 market-row shape:
+    // 総資産 (with history series for the graph), 内訳 categories,
+    // then holdings by value. Offline display / pull refresh /
+    // Wi-Fi auto-refresh work unchanged.
+    static final String ASSETS_URL =
+            "https://homepanel-cloud.tarematsu.workers.dev/v1/assets";
+    static final String ASSETS_TOKEN_PREF = "assetsToken";
+
+    private static List<JSONObject> fetchAssetItems(Context context)
+            throws Exception {
+        String token = context
+                .getSharedPreferences("news-ui", Context.MODE_PRIVATE)
+                .getString(ASSETS_TOKEN_PREF, "");
+        if (token == null || token.trim().isEmpty()) {
+            throw new java.io.IOException(
+                    "設定で資産トークンを入力してください");
+        }
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(ASSETS_URL).openConnection();
+        conn.setRequestProperty("User-Agent", UA);
+        conn.setRequestProperty("Authorization",
+                "Bearer " + token.trim());
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        try {
+            int status = conn.getResponseCode();
+            if (status == 401 || status == 403) {
+                throw new java.io.IOException(
+                        "資産トークンが違います（設定を確認）");
+            }
+            if (status == 404) {
+                throw new java.io.IOException(
+                        "資産データ未取得（毎朝8時に更新）");
+            }
+            if (status < 200 || status >= 300) {
+                throw new java.io.IOException("HTTP " + status);
+            }
+            String json;
+            try (InputStream in = conn.getInputStream()) {
+                json = new String(readAll(in, 1024 * 1024),
+                        StandardCharsets.UTF_8);
+            }
+            return parseAssetSnapshot(new JSONObject(json));
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    static String formatYen(long yen) {
+        return (yen < 0 ? "-¥" : "¥")
+                + String.format(Locale.JAPAN, "%,d", Math.abs(yen));
+    }
+
+    static String formatSignedYen(long yen) {
+        return (yen > 0 ? "+" : "") + formatYen(yen);
+    }
+
+    /** Cloud asset snapshot -> market-shaped rows. */
+    static List<JSONObject> parseAssetSnapshot(JSONObject snapshot)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        long total = snapshot.optLong("totalYen", 0);
+        long updatedAt = parseIsoDate(snapshot.optString("updatedAt"));
+        if (updatedAt <= 0) updatedAt = System.currentTimeMillis();
+        boolean hasChange = !snapshot.isNull("dayChangeYen");
+        long dayChange = snapshot.optLong("dayChangeYen", 0);
+        String changeText = "";
+        if (hasChange) {
+            long base = total - dayChange;
+            changeText = "前日比 " + formatSignedYen(dayChange)
+                    + (base != 0
+                            ? " (" + (dayChange > 0 ? "+" : "")
+                                    + String.format(Locale.JAPAN,
+                                            "%.2f",
+                                            dayChange * 100.0 / base)
+                                    + "%)"
+                            : "");
+        }
+        JSONArray categories = snapshot.optJSONArray("categories");
+        JSONArray holdings = snapshot.optJSONArray("holdings");
+        JSONArray history = snapshot.optJSONArray("history");
+
+        StringBuilder body = new StringBuilder();
+        body.append("総資産　").append(formatYen(total)).append("\n");
+        if (!changeText.isEmpty()) body.append(changeText).append("\n");
+        if (categories != null && categories.length() > 0) {
+            body.append("\n【内訳】\n");
+            for (int i = 0; i < categories.length(); i++) {
+                JSONObject category = categories.optJSONObject(i);
+                if (category == null) continue;
+                body.append(category.optString("name")).append("　")
+                        .append(formatYen(
+                                category.optLong("amountYen", 0)))
+                        .append("\n");
+                JSONArray accounts =
+                        category.optJSONArray("accounts");
+                if (accounts != null) {
+                    for (int j = 0; j < accounts.length(); j++) {
+                        JSONObject account =
+                                accounts.optJSONObject(j);
+                        if (account == null) continue;
+                        body.append("　")
+                                .append(account.optString("name"))
+                                .append("　").append(formatYen(
+                                        account.optLong(
+                                                "amountYen", 0)))
+                                .append("\n");
+                    }
+                }
+            }
+        }
+        body.append("\n出典: マネーフォワード ME（毎朝8時更新）");
+        JSONObject totalItem = externalItem("資産",
+                "総資産　" + formatYen(total),
+                "https://moneyforward.com/", changeText, updatedAt);
+        totalItem.put("marketOrder", 1);
+        totalItem.put("marketName", "総資産");
+        totalItem.put("marketPrice", formatYen(total));
+        totalItem.put("marketChange", changeText);
+        totalItem.put("marketUp", dayChange >= 0);
+        totalItem.put("marketDecimals", 0);
+        if (history != null && history.length() >= 2) {
+            JSONArray series = new JSONArray();
+            String from = "";
+            String to = "";
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject point = history.optJSONObject(i);
+                if (point == null) continue;
+                series.put(point.optLong("totalYen", 0));
+                String date = point.optString("date");
+                if (from.isEmpty()) from = date;
+                to = date;
+            }
+            if (series.length() >= 2) {
+                totalItem.put("marketSeries", series);
+                totalItem.put("marketSeriesFrom", from);
+                totalItem.put("marketSeriesTo", to);
+            }
+        }
+        totalItem.put("body", body.toString());
+        totalItem.put("commentsDisabled", true);
+        totalItem.put("commentsExhausted", true);
+        items.add(totalItem);
+
+        if (categories != null) {
+            for (int i = 0; i < categories.length(); i++) {
+                JSONObject category = categories.optJSONObject(i);
+                if (category == null) continue;
+                long amount = category.optLong("amountYen", 0);
+                String share = total != 0
+                        ? String.format(Locale.JAPAN, "%.1f%%",
+                                amount * 100.0 / total)
+                        : "";
+                StringBuilder catBody = new StringBuilder();
+                catBody.append(category.optString("name"))
+                        .append("　").append(formatYen(amount));
+                if (!share.isEmpty()) {
+                    catBody.append("（総資産の").append(share)
+                            .append("）");
+                }
+                catBody.append("\n");
+                JSONArray accounts =
+                        category.optJSONArray("accounts");
+                if (accounts != null) {
+                    for (int j = 0; j < accounts.length(); j++) {
+                        JSONObject account =
+                                accounts.optJSONObject(j);
+                        if (account == null) continue;
+                        catBody.append("\n")
+                                .append(account.optString("name"))
+                                .append("　").append(formatYen(
+                                        account.optLong(
+                                                "amountYen", 0)));
+                    }
+                }
+                JSONObject item = externalItem("資産",
+                        category.optString("name") + "　"
+                                + formatYen(amount),
+                        "https://moneyforward.com/#category-" + i,
+                        share, updatedAt);
+                item.put("marketOrder", 10 + i);
+                item.put("marketName",
+                        "内訳：" + category.optString("name"));
+                item.put("marketPrice", formatYen(amount));
+                item.put("marketChange", share);
+                item.put("marketUp", amount >= 0);
+                item.put("body", catBody.toString());
+                item.put("commentsDisabled", true);
+                item.put("commentsExhausted", true);
+                items.add(item);
+            }
+        }
+
+        if (holdings != null) {
+            List<JSONObject> sorted = new ArrayList<>();
+            for (int i = 0; i < holdings.length(); i++) {
+                JSONObject holding = holdings.optJSONObject(i);
+                if (holding != null) sorted.add(holding);
+            }
+            Collections.sort(sorted, (a, b) -> Long.compare(
+                    Math.abs(b.optLong("valueYen", 0)),
+                    Math.abs(a.optLong("valueYen", 0))));
+            for (int i = 0; i < sorted.size(); i++) {
+                JSONObject holding = sorted.get(i);
+                long value = holding.optLong("valueYen", 0);
+                String meta = holding.optString("category");
+                String institution =
+                        holding.optString("institution");
+                if (!institution.isEmpty()) {
+                    meta = meta.isEmpty() ? institution
+                            : meta + "・" + institution;
+                }
+                StringBuilder holdingBody = new StringBuilder();
+                holdingBody.append(holding.optString("name"))
+                        .append("\n\n評価額　")
+                        .append(formatYen(value)).append("\n");
+                if (!meta.isEmpty()) {
+                    holdingBody.append("区分　").append(meta)
+                            .append("\n");
+                }
+                String account = holding.optString("account");
+                if (!account.isEmpty()) {
+                    holdingBody.append("口座　").append(account)
+                            .append("\n");
+                }
+                JSONObject item = externalItem("資産",
+                        holding.optString("name") + "　"
+                                + formatYen(value),
+                        "https://moneyforward.com/#holding-" + i,
+                        meta, updatedAt);
+                item.put("marketOrder", 100 + i);
+                item.put("marketName", holding.optString("name"));
+                item.put("marketPrice", formatYen(value));
+                item.put("marketChange", meta);
+                item.put("marketUp", value >= 0);
+                item.put("body", holdingBody.toString());
+                item.put("commentsDisabled", true);
+                item.put("commentsExhausted", true);
+                items.add(item);
+            }
+        }
+        return items;
     }
 
     private static JSONObject externalItem(String category, String title,

@@ -753,7 +753,8 @@ public class MainActivityLayoutTest {
                         && NewsStore.isSupportedCategory("Gigazine")
                         && NewsStore.isSupportedCategory("Togetter")
                         && NewsStore.isSupportedCategory("匿名はてな")
-                        && NewsStore.isSupportedCategory("株価"));
+                        && NewsStore.isSupportedCategory("株価")
+                        && NewsStore.isSupportedCategory("資産"));
         // GIGAZINE RSS 2.0: CDATA description, dc:date, no comments.
         String gigazine = "<rss version=\"2.0\"><channel>"
                 + "<item><title>新ガジェット登場</title>"
@@ -1215,15 +1216,51 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void assetSnapshotRows() throws Exception {
+        org.json.JSONObject snapshot = new org.json.JSONObject(
+                "{\"totalYen\":1234567,\"dayChangeYen\":-8901,"
+                + "\"categories\":[{\"name\":\"株式\","
+                + "\"amountYen\":1000000,\"accounts\":[{\"name\":"
+                + "\"SBI証券\",\"amountYen\":1000000}]}],"
+                + "\"holdings\":[{\"name\":\"ファンドA\","
+                + "\"category\":\"投資信託\",\"institution\":"
+                + "\"SBI証券\",\"account\":\"特定\","
+                + "\"valueYen\":234567},{\"name\":\"普通預金\","
+                + "\"category\":\"普通預金\",\"institution\":"
+                + "\"ゆうちょ銀行\",\"account\":\"\","
+                + "\"valueYen\":116728}],"
+                + "\"history\":[{\"date\":\"2026-12-18\","
+                + "\"totalYen\":1243468},{\"date\":\"2026-12-19\","
+                + "\"totalYen\":1234567}],"
+                + "\"updatedAt\":\"2026-12-18T23:00:00.000Z\"}");
+        java.util.List<org.json.JSONObject> rows =
+                NewsStore.parseAssetSnapshot(snapshot);
+        // 総資産 + 内訳1 + 保有2 (value-descending).
+        assertTrue("asset rows: " + rows.size(), rows.size() == 4);
+        assertEquals("総資産", rows.get(0).optString("marketName"));
+        assertEquals("¥1,234,567",
+                rows.get(0).optString("marketPrice"));
+        assertTrue(rows.get(0).optString("marketChange")
+                .startsWith("前日比 -¥8,901"));
+        assertTrue(rows.get(0).optJSONArray("marketSeries")
+                .length() == 2);
+        assertEquals("内訳：株式", rows.get(1).optString("marketName"));
+        assertEquals("ファンドA", rows.get(2).optString("marketName"));
+        assertEquals("普通預金", rows.get(3).optString("marketName"));
+        assertTrue(rows.get(0).optInt("marketOrder")
+                < rows.get(1).optInt("marketOrder"));
+    }
+
+    @Test
     public void allCategoriesAutoRefreshWithinSixHours() {
         long hour = 60L * 60 * 1000;
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
         // Yahoo 7 + はてブ 9 + note 8 + 5ch 4 + Gigazine 5
-        // + Togetter 8 + 匿名 3 + 株価 1, no duplicates, and
+        // + Togetter 8 + 匿名 3 + 株価 1 + 資産 1, no duplicates, and
         // subcategories are included even if never opened.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 45);
+                keys.size() == 46);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -1234,6 +1271,7 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("Togetter:ネタ"));
         assertTrue(keys.contains("匿名はてな:注目"));
         assertTrue(keys.contains("株価"));
+        assertTrue(keys.contains("資産"));
         // 30 min job x 12 runs per 6h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS

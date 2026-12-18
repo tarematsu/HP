@@ -33,6 +33,7 @@ import android.view.ViewGroup;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -142,7 +143,7 @@ public class MainActivity extends Activity {
     // the other sources are their own store category keys.
     private static final String[] SOURCES = {
         "Yahoo!", "はてブ", "note", "5chまとめ", "Gigazine", "Togetter",
-        "匿名はてな", "株価",
+        "匿名はてな", "株価", "資産",
     };
     private String selectedSource = SOURCES[0];
     // Selected subcategory label per external source (remembered
@@ -596,6 +597,8 @@ public class MainActivity extends Activity {
                                                 ? "はてな匿名ダイアリー"
                                         : "株価".equals(selectedSource)
                                                 ? "株価・先物"
+                                        : "資産".equals(selectedSource)
+                                                ? "資産"
                                                 : "5chまとめ";
         TextView logoMain = tv(logoText, 19, INK, true);
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
@@ -668,6 +671,43 @@ public class MainActivity extends Activity {
         updateButton.setBackground(outline(BLUE, 24));
         updateButton.setOnClickListener(v -> AppUpdater.checkNow(this));
         body.addView(updateButton, wrap());
+
+        TextView assetsTitle = tv("資産タブ", 16, INK, true);
+        assetsTitle.setPadding(0, dp(20), 0, 0);
+        body.addView(assetsTitle);
+        TextView assetsNote = tv(
+                "マネーフォワード MEの資産を毎朝8時に取得して表示します。"
+                        + "資産トークンを一度だけ入力してください。",
+                14, GRAY, false);
+        assetsNote.setPadding(0, dp(8), 0, dp(12));
+        assetsNote.setLineSpacing(0, 1.35f);
+        body.addView(assetsNote);
+        EditText assetsToken = new EditText(this);
+        assetsToken.setHint("資産トークン");
+        assetsToken.setTextColor(INK);
+        assetsToken.setHintTextColor(FAINT);
+        assetsToken.setTextSize(14);
+        assetsToken.setSingleLine(true);
+        assetsToken.setBackground(outline(BORDER, 12));
+        assetsToken.setPadding(dp(14), dp(12), dp(14), dp(12));
+        assetsToken.setText(prefs().getString(
+                NewsStore.ASSETS_TOKEN_PREF, ""));
+        body.addView(assetsToken, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView assetsSave = tv("資産トークンを保存", 15, BLUE, true);
+        assetsSave.setGravity(Gravity.CENTER);
+        assetsSave.setPadding(dp(16), dp(12), dp(16), dp(12));
+        LinearLayout.LayoutParams saveParams = wrap();
+        saveParams.topMargin = dp(12);
+        assetsSave.setBackground(outline(BLUE, 24));
+        assetsSave.setOnClickListener(v -> {
+            prefs().edit().putString(NewsStore.ASSETS_TOKEN_PREF,
+                    assetsToken.getText().toString().trim()).apply();
+            Toast.makeText(this, "保存しました",
+                    Toast.LENGTH_SHORT).show();
+        });
+        body.addView(assetsSave, saveParams);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -839,7 +879,7 @@ public class MainActivity extends Activity {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"Y!", "B!", "n", "5ch", "G", "T", "匿", "¥"};
+        String[] icons = {"Y!", "B!", "n", "5ch", "G", "T", "匿", "¥", "資"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
@@ -1651,7 +1691,10 @@ public class MainActivity extends Activity {
         if (article.optInt("marketOrder", 0) > 0) {
             View chart = marketChart(article, true);
             if (chart != null) {
-                TextView chartTitle = tv("24時間チャート",
+                TextView chartTitle = tv(
+                        "資産".equals(NewsStore.sourceOfKey(
+                                article.optString("category")))
+                                ? "総資産の推移" : "24時間チャート",
                         13, GRAY, true);
                 chartTitle.setPadding(0, dp(14), 0, dp(4));
                 body.addView(chartTitle);
