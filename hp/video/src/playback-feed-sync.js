@@ -9,7 +9,6 @@ import {
 import { PLAYBACK_FEED_LIMIT } from './feed-limits.js';
 import {
   deleteRankingEntriesByVideoIdsStatement,
-  parkRankingEntriesByVideoIdsStatement,
   rankingEntryPayloads,
   upsertRankingEntriesByVideoIdsStatement
 } from './ranking-entry-statements.js';
@@ -186,9 +185,10 @@ async function syncPlaybackFeed(db, capturedAt, options = {}) {
   for (const payload of rankingEntryPayloads(plan.stale)) {
     statements.push(deleteRankingEntriesByVideoIdsStatement(db, payload));
   }
-  for (const payload of rankingEntryPayloads(plan.moved)) {
-    statements.push(parkRankingEntriesByVideoIdsStatement(db, payload));
-  }
+  // No park pass: idx_ranking_period_rank is non-unique (migration
+  // 202612180700), so rank swaps upsert directly without first rewriting
+  // every moved row to a negative rank. The planner already dedupes the
+  // desired set and readers tie-break on video_id.
   for (const payload of rankingEntryPayloads(plan.upserts)) {
     statements.push(upsertRankingEntriesByVideoIdsStatement(db, payload, capturedAt));
   }

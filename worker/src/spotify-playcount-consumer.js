@@ -308,6 +308,12 @@ export function spotifyPreviousTargetPlaycountsStatement(db, previousDate, targe
 // summary would include. options.dailySetKnownEmpty skips only that last
 // re-read; the caller may set it solely when no earlier finalize can have
 // written this date's daily rows (see finalizeAttempt).
+// options.confirmCompare instead reads the existing daily/artist rows
+// (the same scan the extras count would pay) and reports `unchanged`
+// when the adjusted/computed rows already match them exactly, ignoring
+// collected_at/actual_collected_at/updated_at. The caller may then skip
+// the daily upsert, alias cleanup and artist upsert entirely; extras
+// outside the candidate set still return null for the exact SQL path.
 export async function loadComputedFinalize(db, message, candidates, previous, options = {}) {
   const candidateIds = candidates.map((row) => String(row.track_id));
   if (new Set(candidateIds).size !== candidateIds.length) return null;
@@ -332,7 +338,20 @@ export async function loadComputedFinalize(db, message, candidates, previous, op
   }
   if (artistKeysByTrack.size !== candidates.length) return null;
 
-  if (!options.dailySetKnownEmpty) {
+  let existingDaily = null;
+  let existingArtistDaily = null;
+  if (options.confirmCompare) {
+    existingDaily = resultsOf(await db.prepare(`SELECT track_id,playcount,delta,
+        is_carried_forward
+      FROM sh_spotify_playcount_daily WHERE snapshot_date=?`)
+      .bind(message.snapshot_date).all());
+    const candidateIdSet = new Set(candidateIds);
+    if (existingDaily.some((row) => !candidateIdSet.has(String(row.track_id)))) return null;
+    existingArtistDaily = resultsOf(await db.prepare(`SELECT artist_key,total_delta,
+        track_count,top10_delta,top10_year_delta,actual_track_count
+      FROM sh_spotify_artist_daily WHERE snapshot_date=?`)
+      .bind(message.snapshot_date).all());
+  } else if (!options.dailySetKnownEmpty) {
     const extras = await db.prepare(`SELECT COUNT(*) AS extra_count
       FROM sh_spotify_playcount_daily
       WHERE snapshot_date=?
@@ -406,7 +425,34 @@ export async function loadComputedFinalize(db, message, candidates, previous, op
   const computed = computeSpotifyArtistDailyRows(
     adjusted, artistKeysByTrack, canonicalReleaseDateByTrack, message.snapshot_date,
   );
-  return computed.length ? { adjusted, computed } : null;
+  if (!computed.length) return null;
+  let unchanged = false;
+  if (existingDaily) {
+    const nullableNumber = (value) => (value == null ? null : Number(value));
+    const dailyByTrack = new Map(existingDaily.map((row) => [String(row.track_id), row]));
+    const artistByKey = new Map(
+      existingArtistDaily.map((row) => [String(row.artist_key), row]),
+    );
+    unchanged = dailyByTrack.size === adjusted.length
+      && artistByKey.size === computed.length
+      && adjusted.every((row) => {
+        const existing = dailyByTrack.get(row.track_id);
+        return existing
+          && Number(existing.playcount) === row.playcount
+          && nullableNumber(existing.delta) === row.delta
+          && Number(existing.is_carried_forward || 0) === row.is_carried_forward;
+      })
+      && computed.every((row) => {
+        const existing = artistByKey.get(row.artist_key);
+        return existing
+          && nullableNumber(existing.total_delta) === row.total_delta
+          && Number(existing.track_count) === row.track_count
+          && nullableNumber(existing.top10_delta) === row.top10_delta
+          && nullableNumber(existing.top10_year_delta) === row.top10_year_delta
+          && nullableNumber(existing.actual_track_count) === row.actual_track_count;
+      });
+  }
+  return { adjusted, computed, unchanged };
 }
 
 async function finalizeAttempt(env, message) {
@@ -506,8 +552,10 @@ async function finalizeAttempt(env, message) {
   // rows). Its daily set is therefore still empty, so the extras re-read
   // cannot find anything. Confirmation runs keep the exact check, since
   // the first pass's daily rows may sit outside the new candidate set.
+  const confirmationPass = String(message.run_token || '').endsWith(':confirm');
   const computedFinalize = await loadComputedFinalize(db, message, candidates, previous, {
-    dailySetKnownEmpty: !String(message.run_token || '').endsWith(':confirm'),
+    dailySetKnownEmpty: !confirmationPass,
+    confirmCompare: confirmationPass,
   })
     .catch((error) => {
       logEvent('spotify_finalize_computed_fallback', {
@@ -515,14 +563,20 @@ async function finalizeAttempt(env, message) {
       });
       return null;
     });
+  // An unchanged confirmation pass skips the daily/artist writes and the
+  // alias cleanup scan (exact compare in loadComputedFinalize proved the
+  // stored rows already match and no alias-source row can be present).
+  // The run complete update below must still run: its revision change is
+  // what triggers monthly listeners and the read-model publish.
+  const unchangedConfirm = computedFinalize?.unchanged === true;
   await db.batch([
-    ...(computedFinalize
+    ...(unchangedConfirm ? [] : computedFinalize
       ? [spotifyDailyAdjustedStatement(db, message.snapshot_date, computedFinalize.adjusted)]
       : [r2Mode
         ? spotifyDailyFinalizeR2Statement(db, message, previousDate, candidates)
         : spotifyDailyFinalizeStatement(db, message, previousDate)]),
-    spotifyDailyAliasCleanupStatement(db, message.snapshot_date),
-    ...(computedFinalize
+    ...(unchangedConfirm ? [] : [spotifyDailyAliasCleanupStatement(db, message.snapshot_date)]),
+    ...(unchangedConfirm ? [] : computedFinalize
       ? spotifyArtistDailyComputedStatements(db, message.snapshot_date, computedFinalize.computed, now)
       : spotifyArtistDailyRefreshStatements(db, message.snapshot_date, now)),
     // The canonical daily table is the sole latest-value source. The former

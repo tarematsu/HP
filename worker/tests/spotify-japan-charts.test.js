@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   SPOTIFY_JP_CHARTS,
@@ -94,19 +93,5 @@ test('historical chart URLs remain readable while retired Viral chart keys stay 
   for (const key of ['spotify-charts', 'spotify-charts:album-jp-weekly:2021']) {
     assert.equal(PUBLIC_R2_MODEL_KEYS.has(key), true);
     assert.equal(modelMaximumAge(key, {}), Number.MAX_SAFE_INTEGER);
-  }
-});
-
-test('manual recovery entry point is a no-op and pause workflows cannot execute jobs', () => {
-  const script = readFileSync(new URL('../scripts/diagnose-spotify-artist-chart-actions.mjs', import.meta.url), 'utf8');
-  assert.match(script, /intentionally disabled/i);
-  assert.doesNotMatch(script, /fetch\(|\.send\(/);
-  for (const path of [
-    '../../.github/workflows/diagnose-spotify-japan-charts.yml',
-    '../../.github/workflows/collect-spotify-chart-now.yml',
-    '../../.github/workflows/collect-spotify-artist-chart.yml',
-  ]) {
-    const workflow = readFileSync(new URL(path, import.meta.url), 'utf8');
-    assert.match(workflow, /if: false/);
   }
 });

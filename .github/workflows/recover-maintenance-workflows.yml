@@ -3,11 +3,12 @@ name: Recover maintenance workflows
 on:
   schedule:
     - cron: '7,37 * * * *'
+  # High-frequency completions (runtime maintenance 48/day, publish
+  # health) do not fan in here: the 30-minute cron bounds stale/missing
+  # detection latency and dispatches before the stale thresholds.
   workflow_run:
     workflows:
-      - "Publish GitHub health"
       - "Unified Cloudflare Observability"
-      - "Run runtime offline maintenance"
       - "Run data integrity repair"
       - "Repair track metadata"
     types: [completed]

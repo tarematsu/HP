@@ -11,7 +11,12 @@ export function spotifyArtistDailyRefreshStatements(db, snapshotDate, updatedAt 
           WHERE daily.snapshot_date=?
         )`)
       .bind(snapshotDate, snapshotDate),
-    db.prepare(`WITH daily_base AS (
+    // MATERIALIZED: daily_base feeds totals, both rankings and both
+    // release-candidate branches; without it SQLite inlines the daily
+    // scan + target seeks once per reference (five times). The CROSS
+    // JOINs below pin the join order so materialization does not flip
+    // the alias/canonical-release branches into full scans.
+    db.prepare(`WITH daily_base AS MATERIALIZED (
         SELECT
           d.snapshot_date,
           target.artist_key,
@@ -39,7 +44,7 @@ export function spotifyArtistDailyRefreshStatements(db, snapshotDate, updatedAt 
           base.track_id AS canonical_track_id,
           release.release_date
         FROM daily_base base
-        INNER JOIN sh_spotify_track_aliases alias ON alias.canonical_track_id=base.track_id
+        CROSS JOIN sh_spotify_track_aliases alias ON alias.canonical_track_id=base.track_id
         INNER JOIN sh_spotify_tracks source_track ON source_track.track_id=alias.source_track_id
         INNER JOIN sh_spotify_releases release ON release.album_id=source_track.album_id
         WHERE trim(release.release_date)<>''
@@ -100,7 +105,7 @@ export function spotifyArtistDailyRefreshStatements(db, snapshotDate, updatedAt 
               base.track_id ASC
           ) AS delta_rank
         FROM daily_base base
-        INNER JOIN canonical_release release ON release.canonical_track_id=base.track_id
+        CROSS JOIN canonical_release release ON release.canonical_track_id=base.track_id
         WHERE substr(release.release_date,1,4)=substr(base.snapshot_date,1,4)
       ),
       top10_year AS (

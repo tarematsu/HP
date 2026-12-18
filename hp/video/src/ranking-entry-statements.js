@@ -16,18 +16,6 @@ export function deleteRankingEntriesByVideoIdsStatement(db, payload) {
   ).bind(PERIOD, payload);
 }
 
-export function parkRankingEntriesByVideoIdsStatement(db, payload) {
-  return db.prepare(
-    `UPDATE ranking_entries
-        SET rank = -video_id
-      WHERE period = ?
-        AND video_id IN (
-          SELECT CAST(json_extract(value, '$.videoId') AS INTEGER)
-            FROM json_each(?)
-        )`
-  ).bind(PERIOD, payload);
-}
-
 export function upsertRankingEntriesByVideoIdsStatement(db, payload, capturedAt) {
   return db.prepare(
     `INSERT INTO ranking_entries (period, video_id, rank, captured_at)

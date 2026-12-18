@@ -254,6 +254,46 @@ test('known-empty daily set skips the extras re-read and release dates are selec
   assert.equal(byTrack.get('zeroed').delta, 0);
 });
 
+test('confirm compare reports unchanged only on an exact stored match', async () => {
+  const db = createDatabase();
+  const candidates = seed(db);
+  const d1 = sqliteD1(db, { batch: 'transaction' });
+  const previous = await previousRows(d1);
+  const first = await loadComputedFinalize(d1, MESSAGE, candidates, previous, {
+    dailySetKnownEmpty: true,
+  });
+  await d1.batch([
+    spotifyDailyAdjustedStatement(d1, SNAPSHOT_DATE, first.adjusted),
+    spotifyDailyAliasCleanupStatement(d1, SNAPSHOT_DATE),
+    ...spotifyArtistDailyComputedStatements(d1, SNAPSHOT_DATE, first.computed, 9000),
+  ]);
+
+  // Identical playcounts with a later collected_at: exact compare ignores
+  // evidence timestamps, so the caller may skip every daily/artist write.
+  const confirmCandidates = candidates.map((row) => ({ ...row, collected_at: 99000 }));
+  const unchanged = await loadComputedFinalize(
+    d1, MESSAGE, confirmCandidates, previous, { confirmCompare: true },
+  );
+  assert.equal(unchanged.unchanged, true);
+
+  // Any playcount movement, or a stored row outside the candidate set,
+  // must not take the skip path (extras fall back to the SQL finalize).
+  const moved = confirmCandidates.map((row) => (
+    row.track_id === 'shared' ? { ...row, playcount: row.playcount + 1 } : row
+  ));
+  const changed = await loadComputedFinalize(
+    d1, MESSAGE, moved, previous, { confirmCompare: true },
+  );
+  assert.equal(changed.unchanged, false);
+
+  db.prepare(`INSERT INTO sh_spotify_playcount_daily VALUES (?,?,?,NULL,1,0)`)
+    .run(SNAPSHOT_DATE, 'not-a-candidate', 42);
+  assert.equal(
+    await loadComputedFinalize(d1, MESSAGE, confirmCandidates, previous, { confirmCompare: true }),
+    null,
+  );
+});
+
 test('canonical release fetch stops once the year top 10 is confirmed', () => {
   const adjusted = Array.from({ length: 100 }, (_, index) => ({
     track_id: `t${index}`, playcount: 10000 - index, delta: 1000 - index,
