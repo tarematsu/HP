@@ -64,6 +64,15 @@ export interface AssetRecurringPayment {
   // month's occurrence into 来月支払い. 0 = use nextPaymentDate.
   dayOfMonth: number;
 }
+export interface AssetIncome {
+  name: string;
+  amountYen: number;
+  bank: string;
+  date: string;
+  // true: Money Forward actual after payday; false: previous
+  // year's actual as a reference value before payday.
+  actual: boolean;
+}
 export interface AssetSnapshot {
   totalYen: number;
   dayChangeYen: number | null;
@@ -71,6 +80,7 @@ export interface AssetSnapshot {
   holdings: AssetHolding[];
   debts: AssetDebt[];
   recurringPayments: AssetRecurringPayment[];
+  incomes: AssetIncome[];
   history: AssetHistoryPoint[];
   updatedAt: string;
 }
@@ -229,6 +239,29 @@ export function parseAssetSnapshot(
     });
   }
 
+  const incomes: AssetIncome[] = [];
+  if (input.incomes !== undefined && !Array.isArray(input.incomes)) {
+    return null;
+  }
+  for (const value of (input.incomes ?? []).slice(0, MAX_CATEGORIES)) {
+    const entry = record(value);
+    if (!entry) return null;
+    const incomeName = name(entry.name) ?? "給料";
+    const amountYen = yen(entry.amount_yen);
+    const bank = name(entry.bank) ?? "";
+    const date = validDate(entry.date);
+    if (amountYen === null || amountYen <= 0 || date === null) {
+      return null;
+    }
+    incomes.push({
+      name: incomeName,
+      amountYen,
+      bank,
+      date,
+      actual: entry.actual === true,
+    });
+  }
+
   const history: AssetHistoryPoint[] = [];
   if (input.history !== undefined && !Array.isArray(input.history)) {
     return null;
@@ -258,6 +291,7 @@ export function parseAssetSnapshot(
     holdings,
     debts,
     recurringPayments,
+    incomes,
     history,
     updatedAt: new Date(updatedAtMs).toISOString(),
   };

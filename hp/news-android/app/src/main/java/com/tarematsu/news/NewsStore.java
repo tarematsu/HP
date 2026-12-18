@@ -2479,6 +2479,115 @@ final class NewsStore {
                 + String.format(Locale.JAPAN, "%,d", total);
     }
 
+    /** Japanese national holiday (祝日) check, incl. Happy
+     *  Monday, equinoxes, 振替休日 and 国民の休日. */
+    static boolean isJapaneseHoliday(int year, int month, int day) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.set(year, month - 1, day);
+        return isJapaneseHoliday(cal);
+    }
+
+    private static boolean isJapaneseHoliday(
+            java.util.Calendar cal) {
+        if (isBaseHoliday(cal)) return true;
+        int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+        // 振替休日: a holiday on Sunday moves to the next
+        // weekday that is not itself a holiday.
+        java.util.Calendar prev = (java.util.Calendar) cal.clone();
+        for (int i = 0; i < 3; i++) {
+            prev.add(java.util.Calendar.DAY_OF_MONTH, -1);
+            if (prev.get(java.util.Calendar.DAY_OF_WEEK)
+                    == java.util.Calendar.SUNDAY) {
+                if (isBaseHoliday(prev)) return true;
+                break;
+            }
+            if (!isBaseHoliday(prev)) break;
+        }
+        // 国民の休日: weekday sandwiched between two holidays.
+        if (dow != java.util.Calendar.SUNDAY
+                && dow != java.util.Calendar.SATURDAY) {
+            java.util.Calendar before =
+                    (java.util.Calendar) cal.clone();
+            before.add(java.util.Calendar.DAY_OF_MONTH, -1);
+            java.util.Calendar after =
+                    (java.util.Calendar) cal.clone();
+            after.add(java.util.Calendar.DAY_OF_MONTH, 1);
+            if (isBaseHoliday(before) && isBaseHoliday(after)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBaseHoliday(java.util.Calendar cal) {
+        int year = cal.get(java.util.Calendar.YEAR);
+        int month = cal.get(java.util.Calendar.MONTH) + 1;
+        int day = cal.get(java.util.Calendar.DAY_OF_MONTH);
+        int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+        int nthMonday = (day - 1) / 7 + 1;
+        switch (month) {
+            case 1:
+                return day == 1
+                        || (dow == java.util.Calendar.MONDAY
+                                && nthMonday == 2); // 成人の日
+            case 2:
+                return day == 11 || day == 23;
+            case 3:
+                return day == (int) Math.floor(
+                        20.8431 + 0.242194 * (year - 1980)
+                                - (year - 1980) / 4);
+            case 4:
+                return day == 29;
+            case 5:
+                return day == 3 || day == 4 || day == 5;
+            case 7:
+                return dow == java.util.Calendar.MONDAY
+                        && nthMonday == 3; // 海の日
+            case 8:
+                return day == 11;
+            case 9:
+                return (dow == java.util.Calendar.MONDAY
+                                && nthMonday == 3) // 敬老の日
+                        || day == (int) Math.floor(
+                                23.2488 + 0.242194 * (year - 1980)
+                                        - (year - 1980) / 4);
+            case 10:
+                return dow == java.util.Calendar.MONDAY
+                        && nthMonday == 2; // スポーツの日
+            case 11:
+                return day == 3 || day == 23;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Salary payday (yyyy-MM-dd): the 10th, moved earlier
+     * (前倒し) over Sat/Sun/祝日 to the previous business day.
+     * E.g. 2027-01-10 is Sunday and 01-11 is 成人の日, so
+     * payday is 2027-01-08 (Friday).
+     */
+    static String salaryPaymentDate(int year, int month) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.set(year, month - 1, 10);
+        while (true) {
+            int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+            if (dow != java.util.Calendar.SATURDAY
+                    && dow != java.util.Calendar.SUNDAY
+                    && !isJapaneseHoliday(cal)) {
+                break;
+            }
+            cal.add(java.util.Calendar.DAY_OF_MONTH, -1);
+        }
+        SimpleDateFormat format = new SimpleDateFormat(
+                "yyyy-MM-dd", Locale.JAPAN);
+        format.setTimeZone(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        return format.format(cal.getTime());
+    }
+
     /** Group headings with the actual month, e.g.
      *  "今月支払い (12月)" / "来月支払い (1月)" (JST). */
     static String[] paymentGroupLabels(long updatedAt) {
@@ -2545,6 +2654,16 @@ final class NewsStore {
             JSONObject card,
             java.util.Map<String, Long> accountTotals,
             long updatedAt) throws Exception {
+        return buildAssetPayments(debts, recurring, card,
+                accountTotals, updatedAt, null);
+    }
+
+    static JSONArray buildAssetPayments(JSONArray debts,
+            JSONArray recurring,
+            JSONObject card,
+            java.util.Map<String, Long> accountTotals,
+            long updatedAt,
+            JSONArray incomes) throws Exception {
         List<JSONObject> payments = new ArrayList<>();
         if (debts != null) {
             // 三井住友カード通常分とリボ払いは同じ引き落としなので
@@ -2729,6 +2848,43 @@ final class NewsStore {
                 payments.add(payment);
             }
         }
+        // Salary income (給料, 10th 前倒し): before payday the
+        // amount is the previous year's actual as a reference
+        // (参考値); after payday the aggregation job replaces
+        // it with the Money Forward actual (実額). Future
+        // income counts toward the surplus / bank sufficiency;
+        // income already paid is inside the cash balance, so
+        // it is shown but not added again.
+        if (incomes != null) {
+            SimpleDateFormat dayFormat = new SimpleDateFormat(
+                    "yyyy-MM-dd", Locale.JAPAN);
+            dayFormat.setTimeZone(
+                    java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+            String today = dayFormat.format(
+                    new java.util.Date(updatedAt));
+            for (int i = 0; i < incomes.length(); i++) {
+                JSONObject entry = incomes.optJSONObject(i);
+                if (entry == null) continue;
+                long amount = entry.optLong("amountYen", 0);
+                String date = entry.optString("date");
+                if (amount <= 0 || date.isEmpty()) continue;
+                boolean actual = entry.optBoolean("actual");
+                JSONObject payment = new JSONObject();
+                payment.put("name", entry.optString(
+                        "name", "給料"));
+                payment.put("amount", amount);
+                payment.put("income", true);
+                payment.put("actual", actual);
+                payment.put("futureIncome",
+                        date.compareTo(today) > 0);
+                payment.put("detail", actual
+                        ? "収入（実額）" : "収入（前年実績の参考値）");
+                payment.put("date", date);
+                payment.put("bank", entry.optString(
+                        "bank", "ゆうちょ銀行"));
+                payments.add(payment);
+            }
+        }
         Collections.sort(payments, (a, b) -> {
             String da = a.optString("date");
             String db = b.optString("date");
@@ -2750,11 +2906,22 @@ final class NewsStore {
             payment.put("group", group);
             String bank = payment.optString("bank");
             long amount = payment.optLong("amount", 0);
-            long drawn = cumulative.getOrDefault(bank, 0L) + amount;
+            boolean income = payment.optBoolean("income");
+            long drawn = cumulative.getOrDefault(bank, 0L)
+                    + (income
+                            ? (payment.optBoolean("futureIncome")
+                                    ? -amount : 0)
+                            : amount);
             cumulative.put(bank, drawn);
             Long balance = bankBalanceYen(accountTotals, bank);
             payment.put("cumulativeYen", drawn);
-            if (balance == null) {
+            if (income) {
+                payment.put("hasBalance", balance != null);
+                payment.put("sufficient", true);
+                payment.put("statusText",
+                        payment.optBoolean("actual")
+                                ? "入金済み" : "入金予定");
+            } else if (balance == null) {
                 payment.put("hasBalance", false);
                 payment.put("sufficient", false);
                 payment.put("statusText", "残高不明");
@@ -3328,7 +3495,8 @@ final class NewsStore {
         // payment with its date, debit bank and balance check.
         JSONArray payments = buildAssetPayments(
                 debts, snapshot.optJSONArray("recurringPayments"),
-                card, accountTotals, updatedAt);
+                card, accountTotals, updatedAt,
+                snapshot.optJSONArray("incomes"));
         // 現金 for the 今月支払い surplus: deposit-like
         // categories only (普通預金・預り金・MRF・現金), not
         // investments or points.
@@ -3358,22 +3526,57 @@ final class NewsStore {
                 if (!group.equals(lastGroup)) {
                     lastGroup = group;
                     long monthTotal = 0;
+                    long futureIncome = 0;
+                    long priorPayments = 0;
+                    long priorFutureIncome = 0;
+                    String[] labels =
+                            paymentGroupLabels(updatedAt);
                     for (int j = 0; j < payments.length(); j++) {
                         JSONObject other =
                                 payments.optJSONObject(j);
-                        if (other != null && group.equals(
+                        if (other == null) continue;
+                        boolean otherIncome =
+                                other.optBoolean("income");
+                        boolean otherFuture = otherIncome
+                                && other.optBoolean(
+                                        "futureIncome");
+                        if (group.equals(
                                 other.optString("group"))) {
-                            monthTotal += other.optLong(
-                                    "amount", 0);
+                            if (otherIncome) {
+                                if (otherFuture) {
+                                    futureIncome += other
+                                            .optLong("amount", 0);
+                                }
+                            } else {
+                                monthTotal += other.optLong(
+                                        "amount", 0);
+                            }
+                        } else if (group.equals(labels[1])
+                                && labels[0].equals(other
+                                        .optString("group"))) {
+                            if (otherIncome) {
+                                if (otherFuture) {
+                                    priorFutureIncome += other
+                                            .optLong("amount", 0);
+                                }
+                            } else {
+                                priorPayments += other.optLong(
+                                        "amount", 0);
+                            }
                         }
                     }
                     paymentBody.append(paymentGroupHeading(
                             group, monthTotal));
-                    if (group.equals(paymentGroupLabels(
-                                    updatedAt)[0]) && hasCash) {
+                    if (hasCash) {
+                        // Month-end surplus projection: cash
+                        // + future salary income - payments
+                        // (cumulative through this group).
                         paymentBody.append("　")
                                 .append(cashSurplusText(
-                                        cashYen, monthTotal));
+                                        cashYen + priorFutureIncome
+                                                + futureIncome
+                                                - priorPayments,
+                                        monthTotal));
                     }
                     paymentBody.append("\n");
                 }

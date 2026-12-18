@@ -1699,6 +1699,68 @@ public class MainActivityLayoutTest {
                 negDash.optString("assetSeriesMinDate"));
         assertTrue(negDash.optLong("assetSeriesCurrent")
                 == -1116812);
+        // Salary payday: 10th, 前倒し over Sat/Sun/祝日.
+        // 2027-01-10 Sun + 01-11 成人の日 -> Fri 01-08.
+        assertEquals("2027-01-08",
+                NewsStore.salaryPaymentDate(2027, 1));
+        assertEquals("2026-12-10",
+                NewsStore.salaryPaymentDate(2026, 12));
+        // 2026-05-10 Sun -> Fri 05-08; 2026-10-10 Sat -> 10-09.
+        assertEquals("2026-05-08",
+                NewsStore.salaryPaymentDate(2026, 5));
+        assertEquals("2026-10-09",
+                NewsStore.salaryPaymentDate(2026, 10));
+        assertTrue(NewsStore.isJapaneseHoliday(2027, 1, 11));
+        assertFalse(NewsStore.isJapaneseHoliday(2027, 1, 8));
+        // Salary income rows: Dec actual (already in cash, not
+        // added again) + Jan reference (future, counts toward
+        // cumulative sufficiency).
+        org.json.JSONArray salaryPayments =
+                NewsStore.buildAssetPayments(
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"家賃\","
+                                + "\"amountYen\":35330,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"nextPaymentDate\":"
+                                + "\"2026-12-28\","
+                                + "\"intervalMonths\":1,"
+                                + "\"dayOfMonth\":27}]"),
+                        null,
+                        java.util.Collections.singletonMap(
+                                "ゆうちょ銀行", 100000L),
+                        dec19,
+                        new org.json.JSONArray(
+                                "[{\"name\":\"給料\","
+                                + "\"amountYen\":263390,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"date\":\"2026-12-10\","
+                                + "\"actual\":true},"
+                                + "{\"name\":\"給料\","
+                                + "\"amountYen\":263390,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"date\":\"2027-01-08\","
+                                + "\"actual\":false}]"));
+        assertTrue(salaryPayments.length() == 4);
+        org.json.JSONObject decSalary =
+                salaryPayments.optJSONObject(0);
+        assertEquals("2026-12-10", decSalary.optString("date"));
+        assertTrue(decSalary.optBoolean("income"));
+        assertFalse(decSalary.optBoolean("futureIncome"));
+        assertEquals("入金済み", decSalary.optString("statusText"));
+        org.json.JSONObject janSalary =
+                salaryPayments.optJSONObject(2);
+        assertEquals("2027-01-08", janSalary.optString("date"));
+        assertTrue(janSalary.optBoolean("futureIncome"));
+        assertTrue(janSalary.optString("detail")
+                .contains("前年実績の参考値"));
+        // Jan rent cumulative: Dec rent 35,330 - Jan salary
+        // 263,390 + Jan rent 35,330 = -192,730 (covered).
+        org.json.JSONObject janRent =
+                salaryPayments.optJSONObject(3);
+        assertEquals("2027-01-27", janRent.optString("date"));
+        assertTrue(janRent.optLong("cumulativeYen") == -192730);
+        assertTrue(janRent.optBoolean("sufficient"));
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);

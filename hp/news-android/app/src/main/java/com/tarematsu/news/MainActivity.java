@@ -887,6 +887,10 @@ public class MainActivity extends Activity {
 
     private void selectSource(String source) {
         selectedSource = source;
+        // Opening the 資産 tab defaults to 使った額.
+        if ("資産".equals(source)) {
+            selectedSub.put(source, "使った額");
+        }
         visibleCount = CHUNK;
         listPosition = 0;
         articles = new JSONArray();
@@ -1586,13 +1590,38 @@ public class MainActivity extends Activity {
                 root.addView(spacer);
             }
             long groupTotal = 0;
+            long groupFutureIncome = 0;
+            long priorPayments = 0;
+            long priorFutureIncome = 0;
             int groupCount = 0;
             for (int i = 0; i < payments.length(); i++) {
                 JSONObject payment = payments.optJSONObject(i);
-                if (payment != null && group.equals(
-                        paymentGroupOf(payment))) {
-                    groupTotal += payment.optLong("amount", 0);
+                if (payment == null) continue;
+                boolean income = payment.optBoolean("income");
+                boolean futureIncome = income
+                        && payment.optBoolean("futureIncome");
+                if (group.equals(paymentGroupOf(payment))) {
+                    if (income) {
+                        if (futureIncome) {
+                            groupFutureIncome += payment
+                                    .optLong("amount", 0);
+                        }
+                    } else {
+                        groupTotal += payment.optLong(
+                                "amount", 0);
+                    }
                     groupCount++;
+                } else if (groupIndex == 1 && paymentGroups[0]
+                        .equals(paymentGroupOf(payment))) {
+                    if (income) {
+                        if (futureIncome) {
+                            priorFutureIncome += payment
+                                    .optLong("amount", 0);
+                        }
+                    } else {
+                        priorPayments += payment.optLong(
+                                "amount", 0);
+                    }
                 }
             }
             LinearLayout header = row();
@@ -1605,17 +1634,19 @@ public class MainActivity extends Activity {
                             group, groupTotal),
                     14, INK, true);
             titleCol.addView(groupTitle);
-            // 今月支払い heading also shows 現金 − 支払額 as
-            // 余剰 / 不足 (cash = deposit-like categories).
-            if (group.equals(NewsStore.paymentGroupLabels(
-                            System.currentTimeMillis())[0])
-                    && article.has("assetCashYen")) {
-                long surplus = article.optLong("assetCashYen", 0)
-                        - groupTotal;
+            // Heading also shows the month-end 余剰 / 不足:
+            // 現金 + future salary income − payments
+            // (cumulative through this group; salary already
+            // paid is inside 現金 and not added again).
+            if (article.has("assetCashYen")) {
+                long surplusBase = article.optLong(
+                        "assetCashYen", 0)
+                        + priorFutureIncome + groupFutureIncome
+                        - priorPayments;
+                long surplus = surplusBase - groupTotal;
                 TextView surplusView = tv(
                         NewsStore.cashSurplusText(
-                                article.optLong("assetCashYen", 0),
-                                groupTotal),
+                                surplusBase, groupTotal),
                         12, surplus >= 0 ? MF_TEAL
                                 : Color.rgb(235, 90, 90), true);
                 surplusView.setPadding(0, dp(1), 0, 0);
@@ -1644,9 +1675,12 @@ public class MainActivity extends Activity {
             name.setEllipsize(
                     android.text.TextUtils.TruncateAt.END);
             top.addView(name, weight(1f));
-            TextView value = tv(NewsStore.formatYen(
-                    payment.optLong("amount", 0)), 15,
-                    Color.rgb(235, 90, 90), true);
+            boolean income = payment.optBoolean("income");
+            TextView value = tv((income ? "+" : "")
+                    + NewsStore.formatYen(
+                            payment.optLong("amount", 0)), 15,
+                    income ? MF_TEAL
+                            : Color.rgb(235, 90, 90), true);
             value.setGravity(Gravity.END);
             value.setSingleLine(true);
             top.addView(value, wrap());
