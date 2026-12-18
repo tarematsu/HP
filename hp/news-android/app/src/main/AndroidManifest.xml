@@ -21,6 +21,10 @@
     <!-- Optional, user-tapped: keep IDLE alive through Doze. -->
     <uses-permission
         android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 天気 tab: device location for forecast/radar
+         (falls back to a fixed default point). -->
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- XXX tab entry authentication only. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 

@@ -149,8 +149,8 @@ public class MainActivity extends Activity {
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String XXX_SOURCE = "XXX";
     static final String[] SOURCES = {
-        "資産", "メール", YAHOO_SOURCE, "5chまとめ", "Togetter",
-        "匿名はてな", "Gigazine", XXX_SOURCE,
+        "資産", "メール", "天気", YAHOO_SOURCE, "5chまとめ",
+        "Togetter", "匿名はてな", "Gigazine", XXX_SOURCE,
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
@@ -548,6 +548,9 @@ public class MainActivity extends Activity {
             if (!GmailImap.isConfigured(this)) {
                 root.addView(mailSetupPanel());
             }
+        } else if ("天気".equals(selectedSource)) {
+            // Single Yahoo!天気-style panel; no category tabs.
+            root.addView(topBar(), fixedRow(56));
         } else {
             root.addView(topBar(), fixedRow(56));
             root.addView(categoryTabs(), fixedRow(54));
@@ -576,7 +579,11 @@ public class MainActivity extends Activity {
         listView.setOnItemClickListener((parent, view, position, id) -> {
             listPosition = position;
             JSONObject article = articles.optJSONObject(position);
-            if (article != null) showDetail(article, 0);
+            if (article != null
+                    && !article.optBoolean("weatherPanel")
+                    && !article.optBoolean("weatherRadar")) {
+                showDetail(article, 0);
+            }
         });
         listView.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override
@@ -605,7 +612,10 @@ public class MainActivity extends Activity {
         emptyView = tv(mailSource
                         ? "メールがありません。\n"
                                 + "下に引っ張って取得してください。"
-                        : "記事がありません。下に引っ張って取得してください。",
+                        : "天気".equals(selectedSource)
+                                ? "天気データがありません。\n"
+                                        + "下に引っ張って取得してください。"
+                                : "記事がありません。下に引っ張って取得してください。",
                 14, GRAY, false);
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
@@ -680,7 +690,9 @@ public class MainActivity extends Activity {
                                                 ? "資産"
                                                 : "メール".equals(selectedSource)
                                                         ? "メール"
-                                                        : "5chまとめ";
+                                                        : "天気".equals(selectedSource)
+                                                                ? "天気"
+                                                                : "5chまとめ";
         TextView logoMain = tv(logoText, 19, INK, true);
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         logoMain.setGravity(Gravity.CENTER);
@@ -949,20 +961,20 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs: 資産 (far left) / メール / Yahoo! / 5chまとめ /
-     * Togetter / 匿名 / Gigazine / XXX (far right). 株価 lives inside
-     * the 資産 tab categories now. */
+    /** Bottom tabs: 資産 (far left) / メール / 天気 / Yahoo! /
+     * 5chまとめ / Togetter / 匿名 / Gigazine / XXX (far right).
+     * 株価 lives inside the 資産 tab categories now. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "M", "Y!", "5ch", "T", "匿", "G", "X"};
+        String[] icons = {"資", "M", "天", "Y!", "5ch", "T", "匿", "G", "X"};
         // Optical sizes, not uniform sp: kanji fill the em box and
         // look oversized at the same sp as Latin capitals (cap height
         // is ~0.7em), while multi-char icons (Y! / 5ch) were shrunk
         // too far by glyph count. These sizes equalize the visible
         // glyph height/weight across tabs.
-        float[] iconSizes = {18f, 22f, 20f, 17f, 22f, 18f, 22f, 22f};
+        float[] iconSizes = {18f, 22f, 18f, 20f, 17f, 22f, 18f, 22f, 22f};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
@@ -997,6 +1009,16 @@ public class MainActivity extends Activity {
         if (screen == Screen.XXX) exitXxx();
         selectedSource = source;
         if ("メール".equals(source)) requestMailNotificationPermission();
+        if ("天気".equals(source)
+                && checkSelfPermission(
+                        "android.permission.ACCESS_COARSE_LOCATION")
+                        != android.content.pm.PackageManager
+                                .PERMISSION_GRANTED) {
+            // Optional: forecast/radar use the device fix when
+            // granted, a fixed default point otherwise.
+            requestPermissions(new String[]{
+                    "android.permission.ACCESS_COARSE_LOCATION"}, 4204);
+        }
         // Opening the 資産 tab defaults to 使った額.
         if ("資産".equals(source)) {
             selectedSub.put(source, "使った額");
@@ -1213,6 +1235,14 @@ public class MainActivity extends Activity {
                             && article.optJSONArray("assetPayments")
                                     != null) {
                         return paymentListRow(article);
+                    }
+                    if (article != null
+                            && article.optBoolean("weatherPanel")) {
+                        return weatherPanelRow(article);
+                    }
+                    if (article != null
+                            && article.optBoolean("weatherRadar")) {
+                        return weatherRadarRow(article);
                     }
                     if (article != null
                             && article.optInt("marketOrder", 0) > 0) {
@@ -2562,6 +2592,214 @@ public class MainActivity extends Activity {
     /** 株価/資産 row: name + price on top, meta below full width
      *  so long debt names and payment text never truncate each
      *  other (the old two-column layout clipped 借金 names). */
+    // ---------- 天気 (Yahoo!天気-style panel + rain radar) ----------
+
+    private static String weatherTempText(double temp) {
+        return Double.isNaN(temp) ? "—"
+                : String.format(Locale.JAPAN, "%.0f°", temp);
+    }
+
+    /**
+     * Yahoo!天気-style panel: blue header with place / current
+     * condition / temperature / humidity / wind / today's high-low,
+     * then a horizontally sliding 1-hour strip (hour, pictogram,
+     * temperature, precipitation probability with a small bar).
+     */
+    private View weatherPanelRow(JSONObject article) {
+        LinearLayout card = col();
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+        LinearLayout header = col();
+        header.setPadding(dp(16), dp(14), dp(16), dp(14));
+        header.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.rgb(0, 120, 215),
+                        Color.rgb(0, 84, 166)}) {{
+            setCornerRadius(dp(12));
+        }});
+        int code = article.optInt("weatherCode", 3);
+        TextView place = tv(article.optString("weatherPlace", "天気")
+                + "　" + NewsStore.weatherCodeLabel(code),
+                15, Color.WHITE, true);
+        header.addView(place);
+        LinearLayout nowRow = row();
+        TextView glyph = tv(NewsStore.weatherCodeGlyph(code), 44,
+                Color.WHITE, false);
+        glyph.setGravity(Gravity.CENTER);
+        nowRow.addView(glyph, new LinearLayout.LayoutParams(
+                dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView temp = tv(weatherTempText(
+                article.optDouble("weatherTemp", Double.NaN))
+                + "C", 40, Color.WHITE, true);
+        nowRow.addView(temp);
+        LinearLayout side = col();
+        side.setPadding(dp(16), 0, 0, 0);
+        double max = article.optDouble("weatherMax", Double.NaN);
+        double min = article.optDouble("weatherMin", Double.NaN);
+        TextView highLow = tv("最高 " + weatherTempText(max)
+                + " / 最低 " + weatherTempText(min),
+                13, Color.WHITE, false);
+        side.addView(highLow);
+        int humidity = article.optInt("weatherHumidity", -1);
+        double wind = article.optDouble("weatherWind", Double.NaN);
+        TextView sub = tv("湿度 " + (humidity < 0 ? "—" : humidity + "%")
+                + "　風 " + (Double.isNaN(wind) ? "—"
+                        : String.format(Locale.JAPAN, "%.0f km/h", wind)),
+                13, Color.WHITE, false);
+        side.addView(sub);
+        int popMax = article.optInt("weatherPopMax", -1);
+        if (popMax >= 0) {
+            side.addView(tv("降水確率（今日最大） " + popMax + "%",
+                    13, Color.WHITE, false));
+        }
+        nowRow.addView(side);
+        header.addView(nowRow);
+        card.addView(header);
+
+        TextView stripTitle = tv("1時間ごとの天気", 14, INK, true);
+        stripTitle.setPadding(dp(4), dp(14), 0, dp(6));
+        card.addView(stripTitle);
+
+        LinearLayout strip = row();
+        strip.setGravity(Gravity.TOP);
+        JSONArray hourly = article.optJSONArray("weatherHourly");
+        String lastDay = "";
+        if (hourly != null) {
+            for (int i = 0; i < hourly.length(); i++) {
+                JSONObject entry = hourly.optJSONObject(i);
+                if (entry == null) continue;
+                LinearLayout column = col();
+                column.setGravity(Gravity.CENTER_HORIZONTAL);
+                column.setPadding(dp(6), dp(8), dp(6), dp(8));
+                if (i == 0) {
+                    column.setBackground(rounded(BG2, 8));
+                }
+                String day = entry.optString("day");
+                TextView dayView = tv(day.equals(lastDay) ? "" : day,
+                        10, FAINT, false);
+                dayView.setGravity(Gravity.CENTER);
+                column.addView(dayView);
+                lastDay = day;
+                TextView hour = tv(i == 0 ? "現在"
+                        : entry.optInt("hour") + "時",
+                        12, i == 0 ? BLUE : GRAY, i == 0);
+                hour.setGravity(Gravity.CENTER);
+                column.addView(hour);
+                int entryCode = entry.optInt("code", 3);
+                TextView icon = tv(
+                        NewsStore.weatherCodeGlyph(entryCode), 24,
+                        entryCode == 0 || entryCode == 1
+                                ? ORANGE : BLUE, false);
+                icon.setGravity(Gravity.CENTER);
+                icon.setContentDescription(
+                        NewsStore.weatherCodeLabel(entryCode));
+                column.addView(icon);
+                TextView entryTemp = tv(weatherTempText(
+                        entry.optDouble("temp", Double.NaN)),
+                        15, INK, true);
+                entryTemp.setGravity(Gravity.CENTER);
+                column.addView(entryTemp);
+                int pop = entry.optInt("pop", -1);
+                // Precipitation-probability bar (Yahoo!天気 shows
+                // the % under each hour; the bar makes wet hours
+                // scannable while sliding).
+                FrameLayout barArea = new FrameLayout(this);
+                View track = new View(this);
+                track.setBackgroundColor(BORDER);
+                barArea.addView(track, new FrameLayout.LayoutParams(
+                        dp(28), dp(4), Gravity.BOTTOM));
+                if (pop > 0) {
+                    View fill = new View(this);
+                    fill.setBackgroundColor(BLUE);
+                    barArea.addView(fill,
+                            new FrameLayout.LayoutParams(
+                                    Math.max(dp(2),
+                                            dp(28) * pop / 100),
+                                    dp(4), Gravity.BOTTOM));
+                }
+                column.addView(barArea, new LinearLayout.LayoutParams(
+                        dp(28), dp(10)));
+                TextView popView = tv(pop < 0 ? "—" : pop + "%",
+                        11, BLUE, false);
+                popView.setGravity(Gravity.CENTER);
+                column.addView(popView);
+                strip.addView(column, new LinearLayout.LayoutParams(
+                        dp(52), ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(strip);
+        card.addView(scroll);
+        TextView credit = tv("データ: Open-Meteo", 10, FAINT, false);
+        credit.setPadding(dp(4), dp(6), 0, 0);
+        card.addView(credit);
+        return card;
+    }
+
+    /** Rain radar below the hourly strip (JMA nowcast over GSI). */
+    private View weatherRadarRow(JSONObject article) {
+        LinearLayout card = col();
+        card.setPadding(dp(12), dp(4), dp(12), dp(16));
+        LinearLayout titleRow = row();
+        TextView title = tv("雨雲レーダー", 15, INK, true);
+        titleRow.addView(title, weight(1f));
+        TextView time = tv(article.optString("weatherRadarTime")
+                + " 時点", 12, GRAY, false);
+        titleRow.addView(time);
+        card.addView(titleRow);
+        Bitmap bitmap = loadImage(article, 1080);
+        if (bitmap != null) {
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(bitmap);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setAdjustViewBounds(true);
+            image.setContentDescription("雨雲レーダー");
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.topMargin = dp(8);
+            card.addView(image, params);
+        } else {
+            TextView missing = tv("レーダー画像を取得できませんでした",
+                    13, GRAY, false);
+            missing.setPadding(0, dp(12), 0, dp(12));
+            card.addView(missing);
+        }
+        // Intensity legend (mm/h), JMA nowcast color scale.
+        LinearLayout legend = row();
+        legend.setPadding(0, dp(8), 0, 0);
+        int[] colors = {
+            Color.rgb(160, 210, 255), Color.rgb(80, 160, 255),
+            Color.rgb(40, 200, 120), Color.rgb(250, 220, 60),
+            Color.rgb(250, 140, 40), Color.rgb(240, 60, 60),
+            Color.rgb(180, 40, 160),
+        };
+        String[] labels = {"1", "5", "10", "20", "30", "50", "80+"};
+        for (int i = 0; i < colors.length; i++) {
+            LinearLayout cell = col();
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            View swatch = new View(this);
+            swatch.setBackgroundColor(colors[i]);
+            cell.addView(swatch, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+            TextView label = tv(labels[i], 10, GRAY, false);
+            label.setGravity(Gravity.CENTER);
+            cell.addView(label);
+            legend.addView(cell, weight(1f));
+        }
+        card.addView(legend);
+        TextView unit = tv("降水の強さ（mm/h）　赤丸: "
+                + "現在地／既定地点", 10, FAINT, false);
+        unit.setPadding(0, dp(4), 0, 0);
+        card.addView(unit);
+        TextView credit = tv("データ: 気象庁（降水ナウキャスト）"
+                + "／地図: 国土地理院", 10, FAINT, false);
+        card.addView(credit);
+        return card;
+    }
+
     private View marketRow(JSONObject article) {
         LinearLayout row = col();
         row.setPadding(dp(16), dp(12), dp(16), dp(12));

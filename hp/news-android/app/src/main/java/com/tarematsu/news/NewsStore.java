@@ -1,6 +1,14 @@
 package com.tarematsu.news;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.location.Location;
+import android.location.LocationManager;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -64,7 +72,7 @@ final class NewsStore {
      */
     static final String[] EXTERNAL_SOURCES = {
         "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
-        "資産", "メール",
+        "資産", "メール", "天気",
     };
 
     /**
@@ -93,6 +101,7 @@ final class NewsStore {
         {{"資産", ""}, {"使った額", "spent"},
          {"支払い管理", "payments"}, {"株価", "market"}},
         {{"受信トレイ", ""}, {"未読", "unread"}},
+        {{"天気", ""}},
     };
 
     /** Category labels for a bottom-tab source (Yahoo! excluded). */
@@ -1348,7 +1357,8 @@ final class NewsStore {
         // feed: keep every row and drop the previous snapshot
         // wholesale below so sold holdings do not linger.
         boolean assetSnapshot = "資産".equals(sourceOfKey(category))
-                || "メール".equals(sourceOfKey(category));
+                || "メール".equals(sourceOfKey(category))
+                || "天気".equals(sourceOfKey(category));
         if (!assetSnapshot && items.size() > EXTERNAL_FETCH_ARTICLES) {
             items = new ArrayList<>(
                     items.subList(0, EXTERNAL_FETCH_ARTICLES));
@@ -1368,6 +1378,7 @@ final class NewsStore {
             if (!"株価".equals(sourceOfKey(category))
                     && !"資産".equals(sourceOfKey(category))
                     && !"メール".equals(sourceOfKey(category))
+                    && !"天気".equals(sourceOfKey(category))
                     && cached != null
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
@@ -1483,6 +1494,8 @@ final class NewsStore {
                     param.isEmpty() ? "assets" : param);
         } else if ("メール".equals(source)) {
             items = fetchMailItems(context, param);
+        } else if ("天気".equals(source)) {
+            items = fetchWeatherItems(context);
         } else if ("Gigazine".equals(source)) {
             items = parseGigazineRss(fetchText(
                     "https://gigazine.net/news/rss_2.0/"));
@@ -1592,6 +1605,331 @@ final class NewsStore {
         return items;
     }
 
+
+    // ---- 天気 (Yahoo!天気-style hourly strip + rain radar) ----
+    // Standalone on-device fetch, like news/mail/株価: hourly
+    // forecast from Open-Meteo (no API key), rain radar tiles
+    // from JMA (気象庁 nowcast hrpns) over GSI pale base tiles
+    // (国土地理院), composited into one PNG at fetch time so the
+    // cached panel renders offline. Location is the device's
+    // last known fix when permission is granted, otherwise a
+    // fixed default point. Two snapshot items: the hourly panel
+    // (marketOrder 1) and the radar image (marketOrder 2).
+    static final double WEATHER_DEFAULT_LAT = 35.89;
+    static final double WEATHER_DEFAULT_LON = 139.49;
+
+    /** WMO weather code -> Japanese label (Open-Meteo codes). */
+    static String weatherCodeLabel(int code) {
+        switch (code) {
+            case 0: return "快晴";
+            case 1: return "晴れ";
+            case 2: return "晴れ時々曇り";
+            case 3: return "曇り";
+            case 45: case 48: return "霧";
+            case 51: case 53: case 55: return "霧雨";
+            case 56: case 57: return "着氷性の霧雨";
+            case 61: return "小雨";
+            case 63: return "雨";
+            case 65: return "大雨";
+            case 66: case 67: return "着氷性の雨";
+            case 71: return "小雪";
+            case 73: return "雪";
+            case 75: return "大雪";
+            case 77: return "霧雪";
+            case 80: return "にわか雨";
+            case 81: return "にわか雨";
+            case 82: return "激しいにわか雨";
+            case 85: case 86: return "にわか雪";
+            case 95: return "雷雨";
+            case 96: case 99: return "雹を伴う雷雨";
+            default: return "—";
+        }
+    }
+
+    /** WMO weather code -> pictogram glyph for the hourly strip. */
+    static String weatherCodeGlyph(int code) {
+        if (code == 0 || code == 1) return "☀";
+        if (code == 2) return "⛅";
+        if (code == 3 || code == 45 || code == 48) return "☁";
+        if (code >= 71 && code <= 77 || code == 85 || code == 86) {
+            return "❄";
+        }
+        if (code >= 95) return "⛈";
+        return "☂";
+    }
+
+    private static double[] weatherLocation(Context context) {
+        try {
+            if (context.checkSelfPermission(
+                    "android.permission.ACCESS_COARSE_LOCATION")
+                    == PackageManager.PERMISSION_GRANTED) {
+                LocationManager manager = (LocationManager) context
+                        .getSystemService(Context.LOCATION_SERVICE);
+                if (manager != null) {
+                    String[] providers = {
+                        LocationManager.NETWORK_PROVIDER,
+                        LocationManager.GPS_PROVIDER,
+                        LocationManager.PASSIVE_PROVIDER,
+                    };
+                    for (String provider : providers) {
+                        Location fix = manager
+                                .getLastKnownLocation(provider);
+                        if (fix != null) {
+                            return new double[]{fix.getLatitude(),
+                                    fix.getLongitude(), 1};
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return new double[]{WEATHER_DEFAULT_LAT,
+                WEATHER_DEFAULT_LON, 0};
+    }
+
+    private static List<JSONObject> fetchWeatherItems(Context context)
+            throws Exception {
+        double[] location = weatherLocation(context);
+        double lat = location[0];
+        double lon = location[1];
+        boolean deviceFix = location[2] > 0;
+        String url = "https://api.open-meteo.com/v1/forecast"
+                + "?latitude=" + lat + "&longitude=" + lon
+                + "&current=temperature_2m,relative_humidity_2m,"
+                + "weather_code,wind_speed_10m"
+                + "&hourly=temperature_2m,precipitation_probability,"
+                + "weather_code"
+                + "&daily=temperature_2m_max,temperature_2m_min,"
+                + "precipitation_probability_max"
+                + "&timezone=Asia%2FTokyo&forecast_days=2";
+        JSONObject root = new JSONObject(fetchText(url));
+        JSONObject current = root.optJSONObject("current");
+        JSONObject hourly = root.optJSONObject("hourly");
+        if (current == null || hourly == null) {
+            throw new java.io.IOException("天気データがありません");
+        }
+        JSONArray times = hourly.optJSONArray("time");
+        JSONArray temps = hourly.optJSONArray("temperature_2m");
+        JSONArray pops = hourly.optJSONArray(
+                "precipitation_probability");
+        JSONArray codes = hourly.optJSONArray("weather_code");
+        if (times == null || temps == null || codes == null) {
+            throw new java.io.IOException("時間別予報がありません");
+        }
+        // Start the strip at the current JST hour, 24 hours wide
+        // (Yahoo!天気 shows a horizontally sliding hourly strip).
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        String hourPrefix = String.format(Locale.JAPAN,
+                "%04d-%02d-%02dT%02d",
+                cal.get(java.util.Calendar.YEAR),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.DAY_OF_MONTH),
+                cal.get(java.util.Calendar.HOUR_OF_DAY));
+        int start = 0;
+        for (int i = 0; i < times.length(); i++) {
+            if (times.optString(i).startsWith(hourPrefix)) {
+                start = i;
+                break;
+            }
+        }
+        JSONArray strip = new JSONArray();
+        for (int i = start; i < Math.min(times.length(), start + 24);
+                i++) {
+            String time = times.optString(i);
+            JSONObject entry = new JSONObject();
+            entry.put("time", time);
+            entry.put("hour", time.length() >= 13
+                    ? Integer.parseInt(time.substring(11, 13)) : 0);
+            entry.put("day", time.length() >= 10
+                    ? time.substring(5, 10).replace('-', '/') : "");
+            entry.put("temp", temps.optDouble(i, Double.NaN));
+            entry.put("pop", pops == null ? -1 : pops.optInt(i, -1));
+            entry.put("code", codes.optInt(i, 3));
+            strip.put(entry);
+        }
+        JSONObject daily = root.optJSONObject("daily");
+        int code = current.optInt("weather_code", 3);
+        String place = deviceFix ? "現在地" : "既定地点";
+        JSONObject panel = externalItem("天気",
+                "天気 " + weatherCodeLabel(code),
+                "weather://hourly", "Open-Meteo",
+                System.currentTimeMillis());
+        panel.put("weatherPanel", true);
+        panel.put("marketOrder", 1);
+        panel.put("commentsDisabled", true);
+        panel.put("weatherPlace", place);
+        panel.put("weatherCode", code);
+        panel.put("weatherTemp",
+                current.optDouble("temperature_2m", Double.NaN));
+        panel.put("weatherHumidity",
+                current.optInt("relative_humidity_2m", -1));
+        panel.put("weatherWind",
+                current.optDouble("wind_speed_10m", Double.NaN));
+        if (daily != null) {
+            JSONArray max = daily.optJSONArray("temperature_2m_max");
+            JSONArray min = daily.optJSONArray("temperature_2m_min");
+            JSONArray popMax = daily.optJSONArray(
+                    "precipitation_probability_max");
+            if (max != null && max.length() > 0) {
+                panel.put("weatherMax", max.optDouble(0, Double.NaN));
+            }
+            if (min != null && min.length() > 0) {
+                panel.put("weatherMin", min.optDouble(0, Double.NaN));
+            }
+            if (popMax != null && popMax.length() > 0) {
+                panel.put("weatherPopMax", popMax.optInt(0, -1));
+            }
+        }
+        panel.put("weatherHourly", strip);
+        panel.put("body", place + " " + weatherCodeLabel(code)
+                + "\nデータ: Open-Meteo（時間別予報）");
+        List<JSONObject> items = new ArrayList<>();
+        items.add(panel);
+        // Rain radar is best-effort: the hourly panel still shows
+        // if JMA/GSI tiles fail.
+        try {
+            JSONObject radar = fetchRainRadarItem(context, lat, lon);
+            if (radar != null) items.add(radar);
+        } catch (Exception e) {
+            Log.w(TAG, "rain radar failed: " + shortError(e));
+        }
+        return items;
+    }
+
+    /**
+     * Latest JMA nowcast (hrpns) rain tiles over GSI pale base
+     * tiles, composited at zoom 10 into a 768x512 PNG centered on
+     * the location, with a center marker. Returns null when no
+     * observed frame is published.
+     */
+    private static JSONObject fetchRainRadarItem(Context context,
+            double lat, double lon) throws Exception {
+        JSONArray entries = new JSONArray(fetchText(
+                "https://www.jma.go.jp/bosai/jmatile/data/nowc/"
+                        + "targetTimes_N1.json"));
+        String baseTime = "";
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry == null) continue;
+            String base = entry.optString("basetime");
+            if (!base.equals(entry.optString("validtime"))) continue;
+            JSONArray elements = entry.optJSONArray("elements");
+            boolean hrpns = false;
+            if (elements != null) {
+                for (int j = 0; j < elements.length(); j++) {
+                    if ("hrpns".equals(elements.optString(j))) {
+                        hrpns = true;
+                    }
+                }
+            }
+            if (hrpns && base.compareTo(baseTime) > 0) baseTime = base;
+        }
+        if (baseTime.isEmpty()) return null;
+        int zoom = 10;
+        int width = 768;
+        int height = 512;
+        double scale = Math.pow(2, zoom) * 256;
+        double worldX = (lon + 180) / 360 * scale;
+        double latRad = Math.max(-85.05112878,
+                Math.min(85.05112878, lat)) * Math.PI / 180;
+        double worldY = (1 - Math.log(Math.tan(latRad)
+                + 1 / Math.cos(latRad)) / Math.PI) / 2 * scale;
+        int left = (int) Math.round(worldX - width / 2.0);
+        int top = (int) Math.round(worldY - height / 2.0);
+        Bitmap bitmap = Bitmap.createBitmap(width, height,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(Color.rgb(238, 240, 242));
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        int minTileX = Math.floorDiv(left, 256);
+        int maxTileX = Math.floorDiv(left + width - 1, 256);
+        int minTileY = Math.floorDiv(top, 256);
+        int maxTileY = Math.floorDiv(top + height - 1, 256);
+        // Base map first, rain overlay second (semi-transparent).
+        for (int pass = 0; pass < 2; pass++) {
+            paint.setAlpha(pass == 0 ? 255 : 200);
+            for (int ty = minTileY; ty <= maxTileY; ty++) {
+                for (int tx = minTileX; tx <= maxTileX; tx++) {
+                    String tileUrl = pass == 0
+                            ? "https://cyberjapandata.gsi.go.jp/xyz/"
+                                    + "pale/" + zoom + "/" + tx + "/"
+                                    + ty + ".png"
+                            : "https://www.jma.go.jp/bosai/jmatile/"
+                                    + "data/nowc/" + baseTime
+                                    + "/none/" + baseTime
+                                    + "/surf/hrpns/" + zoom + "/" + tx
+                                    + "/" + ty + ".png";
+                    try {
+                        byte[] bytes = fetchBytes(tileUrl,
+                                1024 * 1024);
+                        Bitmap tile = BitmapFactory.decodeByteArray(
+                                bytes, 0, bytes.length);
+                        if (tile != null) {
+                            canvas.drawBitmap(tile,
+                                    tx * 256 - left, ty * 256 - top,
+                                    paint);
+                            tile.recycle();
+                        }
+                    } catch (Exception ignored) {
+                        // Missing tile = no rain / off-map; the
+                        // base color shows through.
+                    }
+                }
+            }
+        }
+        // Center marker (current/default location).
+        Paint marker = new Paint(Paint.ANTI_ALIAS_FLAG);
+        marker.setColor(Color.rgb(220, 40, 40));
+        canvas.drawCircle(width / 2f, height / 2f, 7, marker);
+        marker.setStyle(Paint.Style.STROKE);
+        marker.setStrokeWidth(3);
+        marker.setColor(Color.WHITE);
+        canvas.drawCircle(width / 2f, height / 2f, 7, marker);
+        String name = sha1("weather-radar-" + baseTime + "-"
+                + Math.round(lat * 100) + "-" + Math.round(lon * 100))
+                + ".img";
+        File file = imageFile(context, name);
+        file.getParentFile().mkdirs();
+        File tmp = new File(file.getParentFile(), name + ".tmp");
+        try (FileOutputStream os = new FileOutputStream(tmp)) {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, os);
+        }
+        bitmap.recycle();
+        if (!tmp.renameTo(file)) {
+            tmp.delete();
+            throw new java.io.IOException("radar image write failed");
+        }
+        // basetime is UTC (yyyyMMddHHmmss); label in JST.
+        String label = baseTime;
+        try {
+            java.util.Calendar utc = java.util.Calendar.getInstance(
+                    java.util.TimeZone.getTimeZone("UTC"));
+            utc.set(Integer.parseInt(baseTime.substring(0, 4)),
+                    Integer.parseInt(baseTime.substring(4, 6)) - 1,
+                    Integer.parseInt(baseTime.substring(6, 8)),
+                    Integer.parseInt(baseTime.substring(8, 10)),
+                    Integer.parseInt(baseTime.substring(10, 12)), 0);
+            SimpleDateFormat format = new SimpleDateFormat(
+                    "M/d H:mm", Locale.JAPAN);
+            format.setTimeZone(
+                    java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+            label = format.format(utc.getTime());
+        } catch (Exception ignored) {
+        }
+        JSONObject radar = externalItem("天気", "雨雲レーダー",
+                "weather://radar", "気象庁",
+                System.currentTimeMillis());
+        radar.put("weatherRadar", true);
+        radar.put("marketOrder", 2);
+        radar.put("commentsDisabled", true);
+        radar.put("image", name);
+        radar.put("weatherRadarTime", label);
+        radar.put("body", "雨雲レーダー " + label
+                + " 時点\nデータ: 気象庁（降水ナウキャスト）"
+                + "／地図: 国土地理院");
+        return radar;
+    }
 
     // ---- 株価 (full-time futures / FX, cf. nikkei225jp.com/cme) ----
     // Mostly instruments that trade around the clock (CME futures,
@@ -4702,6 +5040,9 @@ final class NewsStore {
     /** Prefetches body/image/comments for one external article. */
     private static void enrichExternal(Context context, String category,
             JSONObject item) throws Exception {
+        // 天気 items are complete at fetch time (hourly panel +
+        // composited radar image); nothing to enrich.
+        if ("天気".equals(sourceOfKey(category))) return;
         if ("Gigazine".equals(sourceOfKey(category))
                 || "Togetter".equals(sourceOfKey(category))
                 || "5chまとめ".equals(sourceOfKey(category))

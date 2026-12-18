@@ -1405,11 +1405,12 @@ public class MainActivityLayoutTest {
                 dash.optJSONArray("cardRecent").optJSONObject(0)));
         assertTrue(dash.optString("body")
                 .contains("AMAZON (イヤホン)"));
-        // 資産 tab far left, メール left of Yahoo!;
+        // 資産 tab far left, メール then 天気 left of Yahoo!;
         // startup default stays Yahoo!.
         assertEquals("資産", MainActivity.SOURCES[0]);
         assertEquals("メール", MainActivity.SOURCES[1]);
-        assertEquals("Yahoo!", MainActivity.SOURCES[2]);
+        assertEquals("天気", MainActivity.SOURCES[2]);
+        assertEquals("Yahoo!", MainActivity.SOURCES[3]);
         assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
         // Olive normal unpaid appears in 口座別一覧 as a negative
         // estimate from the mail aggregation (electricity incl.),
@@ -1881,11 +1882,12 @@ public class MainActivityLayoutTest {
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
         // Yahoo 7 + 5ch 4 + Gigazine 5
-        // + Togetter 8 + 匿名 3 + 資産 4 (株価含む) + メール 2,
+        // + Togetter 8 + 匿名 3 + 資産 4 (株価含む) + メール 2
+        // + 天気 1,
         // no duplicates, and
         // subcategories are included even if never opened.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 33);
+                keys.size() == 34);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -1902,6 +1904,15 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("資産:株価"));
         assertTrue(keys.contains("メール"));
         assertTrue(keys.contains("メール:未読"));
+        assertTrue(keys.contains("天気"));
+        // 天気: WMO code labels/glyphs for the hourly strip.
+        assertEquals("快晴", NewsStore.weatherCodeLabel(0));
+        assertEquals("大雨", NewsStore.weatherCodeLabel(65));
+        assertEquals("雷雨", NewsStore.weatherCodeLabel(95));
+        assertEquals("☀", NewsStore.weatherCodeGlyph(1));
+        assertEquals("☂", NewsStore.weatherCodeGlyph(63));
+        assertEquals("❄", NewsStore.weatherCodeGlyph(73));
+        assertTrue(NewsStore.isSupportedCategory("天気"));
         // 30 min job x 12 runs per 6h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS
