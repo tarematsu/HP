@@ -14,12 +14,17 @@ import type { Env } from "./sources";
 // payload for the よみもの 資産 tab. Reads come from an R2 mirror written
 // on each POST, so app reads cost zero D1 rows; a one-time fallback to
 // the D1 state row backfills the mirror for data pushed before it existed.
-// Body: { month_total_yen, items: [{ date, place, amount_yen }], updated_at }
+// Body: { month_total_yen, items: [{ date, place, amount_yen, detail? }],
+// updated_at }. detail is an optional short annotation for the recent-items
+// list (e.g. the abbreviated product name matched from an Amazon order
+// confirmation mail); place stays the merchant name so pie aggregation by
+// place is unaffected.
 // date is "YYYY-MM-DD" (preferred) or "MM/DD"; updated_at is ISO 8601 or
 // epoch milliseconds. Items are most-recent first; at most 31 are kept.
 
 const MAX_ITEMS = 31;
 const MAX_PLACE_CHARS = 64;
+const MAX_DETAIL_CHARS = 64;
 const MAX_AMOUNT_YEN = 10_000_000;
 const MAX_TOTAL_YEN = 100_000_000;
 const R2_KEY = "card-usage/latest.json";
@@ -28,6 +33,7 @@ export interface CardUsageItem {
   date: string;
   place: string;
   amountYen: number;
+  detail?: string;
 }
 
 export interface CardUsagePayload {
@@ -79,7 +85,10 @@ export function parseCardUsage(body: unknown, now: number): CardUsagePayload | n
     if (!date || amountYen === null || !place || place.length > MAX_PLACE_CHARS) {
       return null;
     }
-    items.push({ date, place, amountYen });
+    const detail = typeof item.detail === "string" ? item.detail.trim() : "";
+    if (detail.length > MAX_DETAIL_CHARS) return null;
+    items.push(detail ? { date, place, amountYen, detail }
+      : { date, place, amountYen });
   }
 
   let updatedAtMs = now;
@@ -145,7 +154,10 @@ function validStoredPayload(value: unknown): CardUsagePayload | null {
     if (!date || amountYen === null || !place || place.length > MAX_PLACE_CHARS) {
       return null;
     }
-    items.push({ date, place, amountYen });
+    const detail = typeof item.detail === "string" ? item.detail.trim() : "";
+    if (detail.length > MAX_DETAIL_CHARS) return null;
+    items.push(detail ? { date, place, amountYen, detail }
+      : { date, place, amountYen });
   }
   const updatedAt = typeof record.updatedAt === "string"
       && Number.isFinite(Date.parse(record.updatedAt))

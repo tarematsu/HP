@@ -153,7 +153,8 @@ bool ParseDashboardSnapshot(const std::string& text, DashboardSnapshot& output,
         const double amount = NumberOrNaN(item, L"amountYen");
         if (date.empty() || place.empty() || !std::isfinite(amount)) continue;
         next.cardItems.push_back(
-            {date, place, static_cast<int64_t>(std::llround(amount))});
+            {date, place, static_cast<int64_t>(std::llround(amount)),
+             json::Text(item, L"detail")});
       }
     }
 

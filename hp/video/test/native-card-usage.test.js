@@ -55,3 +55,12 @@ test('card pie chart scales against a 30,000 yen cap', () => {
   assert.match(sections,
     /slices\.size\(\) == 1 && chartTotal >= chartDenominator/);
 });
+
+test('recent items show the optional detail annotation', () => {
+  // Amazon product abbreviation matched in the morning aggregation;
+  // pie aggregation stays by place.
+  assert.match(header, /std::wstring detail/);
+  assert.match(parser, /json::Text\(item, L"detail"\)/);
+  assert.match(sections, /item\.detail\.empty\(\)/);
+  assert.match(sections, /L" \(" \+ item\.detail \+ L"\)"/);
+});

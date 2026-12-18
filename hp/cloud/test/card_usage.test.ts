@@ -11,14 +11,14 @@ describe("card usage ingest payload", () => {
       month_total_yen: 12345,
       items: [
         { date: "2026-12-18", place: "ファミリーマート", amount_yen: 129 },
-        { date: "12/17", place: "AMAZON CO JP", amount_yen: 2350 },
+        { date: "12/17", place: "AMAZON CO JP", amount_yen: 2350, detail: "ワイヤレスイヤホン" },
       ],
       updated_at: "2026-12-18T08:00:00+09:00",
     }, NOW)).toEqual({
       monthTotalYen: 12345,
       items: [
         { date: "2026-12-18", place: "ファミリーマート", amountYen: 129 },
-        { date: "12/17", place: "AMAZON CO JP", amountYen: 2350 },
+        { date: "12/17", place: "AMAZON CO JP", amountYen: 2350, detail: "ワイヤレスイヤホン" },
       ],
       updatedAt: "2026-12-17T23:00:00.000Z",
     });
@@ -41,6 +41,11 @@ describe("card usage ingest payload", () => {
       items: [{ date: "2026-12-18", place: "x", amount_yen: -5 }],
     }, NOW)).toBeNull();
     expect(parseCardUsage({ ...base, updated_at: "not-a-date" }, NOW)).toBeNull();
+    expect(parseCardUsage({
+      ...base,
+      items: [{ date: "2026-12-18", place: "AMAZON", amount_yen: 1,
+        detail: "x".repeat(65) }],
+    }, NOW)).toBeNull();
   });
 
   it("caps items at 31", () => {

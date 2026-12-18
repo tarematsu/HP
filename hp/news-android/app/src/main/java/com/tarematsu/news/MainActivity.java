@@ -140,12 +140,15 @@ public class MainActivity extends Activity {
     private JSONObject currentArticle;
     private String selectedCategory = NewsStore.DEFAULT_CATEGORY;
     // Bottom tab sources; Yahoo categories live inside the Yahoo tab,
-    // the other sources are their own store category keys.
-    private static final String[] SOURCES = {
-        "Yahoo!", "はてブ", "note", "5chまとめ", "Gigazine", "Togetter",
-        "匿名はてな", "株価", "資産",
+    // the other sources are their own store category keys. 資産 sits
+    // at the far left, but startup still defaults to Yahoo! news.
+    static final String YAHOO_SOURCE = "Yahoo!";
+    static final String[] SOURCES = {
+        "資産", YAHOO_SOURCE, "はてブ", "note", "5chまとめ", "Gigazine",
+        "Togetter", "匿名はてな", "株価",
     };
-    private String selectedSource = SOURCES[0];
+    static final String DEFAULT_SOURCE = YAHOO_SOURCE;
+    private String selectedSource = DEFAULT_SOURCE;
     // Selected subcategory label per external source (remembered
     // while switching bottom tabs).
     private final java.util.Map<String, String> selectedSub =
@@ -160,20 +163,20 @@ public class MainActivity extends Activity {
 
     /** Category labels of the current bottom-tab source. */
     private String[] currentLabels() {
-        return SOURCES[0].equals(selectedSource)
+        return YAHOO_SOURCE.equals(selectedSource)
                 ? CATEGORIES
                 : NewsStore.sourceCategoryLabels(selectedSource);
     }
 
     private String currentLabel() {
-        if (SOURCES[0].equals(selectedSource)) return selectedCategory;
+        if (YAHOO_SOURCE.equals(selectedSource)) return selectedCategory;
         String[] labels = currentLabels();
         String label = selectedSub.get(selectedSource);
         return label != null ? label : labels[0];
     }
 
     private String currentKey() {
-        return SOURCES[0].equals(selectedSource)
+        return YAHOO_SOURCE.equals(selectedSource)
                 ? selectedCategory
                 : NewsStore.sourceCategoryKey(
                         selectedSource, currentLabel());
@@ -583,7 +586,7 @@ public class MainActivity extends Activity {
 
         LinearLayout logo = col();
         logo.setGravity(Gravity.CENTER_HORIZONTAL);
-        String logoText = SOURCES[0].equals(selectedSource)
+        String logoText = YAHOO_SOURCE.equals(selectedSource)
                 ? "YAHOO!ニュース"
                 : "はてブ".equals(selectedSource)
                         ? "はてなブックマーク"
@@ -604,7 +607,7 @@ public class MainActivity extends Activity {
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         logoMain.setGravity(Gravity.CENTER);
         logo.addView(logoMain);
-        TextView logoSub = tv(SOURCES[0].equals(selectedSource)
+        TextView logoSub = tv(YAHOO_SOURCE.equals(selectedSource)
                 ? "J A P A N" : "オフライン閲覧可", 8, INK, false);
         logoSub.setGravity(Gravity.CENTER);
         logo.addView(logoSub);
@@ -847,13 +850,13 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs: Yahoo! / はてブ / note / 5chまとめ / Gigazine /
-     * Togetter / 株価. */
+    /** Bottom tabs: 資産 (far left) / Yahoo! / はてブ / note /
+     * 5chまとめ / Gigazine / Togetter / 匿名 / 株価. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"Y!", "B!", "n", "5ch", "G", "T", "匿", "¥", "資"};
+        String[] icons = {"資", "Y!", "B!", "n", "5ch", "G", "T", "匿", "¥"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
@@ -889,7 +892,7 @@ public class MainActivity extends Activity {
     }
 
     private void selectCategory(String label) {
-        if (SOURCES[0].equals(selectedSource)) {
+        if (YAHOO_SOURCE.equals(selectedSource)) {
             selectedCategory = label;
         } else {
             selectedSub.put(selectedSource, label);
@@ -984,7 +987,7 @@ public class MainActivity extends Activity {
             statusView.setText("最終更新 " + when + tail);
             return;
         }
-        String where = SOURCES[0].equals(selectedSource)
+        String where = YAHOO_SOURCE.equals(selectedSource)
                 ? selectedCategory
                 : selectedSource + " " + currentLabel();
         statusView.setText(where + " 最新＋キャッシュ "
@@ -1263,7 +1266,8 @@ public class MainActivity extends Activity {
                     LinearLayout line = row();
                     line.setPadding(0, dp(6), 0, dp(6));
                     TextView label = tv(item.optString("date") + " "
-                            + item.optString("place"), 14, INK, false);
+                            + NewsStore.cardPlaceLabel(item),
+                            14, INK, false);
                     label.setSingleLine(true);
                     line.addView(label, weight(1f));
                     TextView value = tv(NewsStore.formatYen(

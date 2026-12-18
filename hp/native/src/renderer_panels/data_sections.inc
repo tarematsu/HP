@@ -324,7 +324,12 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
     RECT amountRect{body.right - amountWidth, top, body.right,
                     top + lineHeight};
     SetTextColor(dc, kWidgetMuted);
-    DrawTextInRect(dc, item.date + L" " + item.place, labelRect,
+    DrawTextInRect(dc,
+                   item.date + L" " + item.place +
+                       (item.detail.empty()
+                            ? std::wstring()
+                            : L" (" + item.detail + L")"),
+                   labelRect,
                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     SetTextColor(dc, kWidgetText);
     DrawTextInRect(dc, yenText(item.amountYen), amountRect,

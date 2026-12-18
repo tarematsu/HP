@@ -22,6 +22,10 @@ struct CardUsageItemData {
   std::wstring date;   // display form "12/18"
   std::wstring place;
   int64_t amountYen = 0;
+  // Optional short annotation (e.g. abbreviated Amazon product name
+  // matched from the order-confirmation mail); shown after place in
+  // the recent list only, pie aggregation stays by place.
+  std::wstring detail;
 };
 
 struct DashboardSectionRevisions {

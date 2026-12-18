@@ -1982,6 +1982,18 @@ final class NewsStore {
         }
     }
 
+    /**
+     * Recent-item label: merchant plus the optional detail
+     * annotation (abbreviated Amazon product name matched from
+     * the order-confirmation mail), e.g. "AMAZON CO JP (イヤホン)".
+     * Pie aggregation stays by place.
+     */
+    static String cardPlaceLabel(JSONObject item) {
+        String place = item.optString("place").trim();
+        String detail = item.optString("detail").trim();
+        return detail.isEmpty() ? place : place + " (" + detail + ")";
+    }
+
     /** Remaining budget; negative means over. */
     static long cardRemainingYen(long monthTotalYen) {
         return CARD_BUDGET_YEN - monthTotalYen;
@@ -2386,7 +2398,7 @@ final class NewsStore {
                     if (recent.length() < 3) recent.put(item);
                     cardBody.append(item.optString("date"))
                             .append("　")
-                            .append(item.optString("place"))
+                            .append(cardPlaceLabel(item))
                             .append("　")
                             .append(formatYen(
                                     item.optLong("amountYen", 0)))

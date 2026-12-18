@@ -1278,7 +1278,7 @@ public class MainActivityLayoutTest {
         org.json.JSONObject card = new org.json.JSONObject(
                 "{\"monthTotalYen\":21671,\"items\":["
                 + "{\"date\":\"2026-12-18\",\"place\":\"AMAZON\","
-                + "\"amountYen\":10000},"
+                + "\"amountYen\":10000,\"detail\":\"イヤホン\"},"
                 + "{\"date\":\"2026-12-17\",\"place\":\"AMAZON\","
                 + "\"amountYen\":2000},"
                 + "{\"date\":\"2026-12-16\",\"place\":\"電気\","
@@ -1309,6 +1309,14 @@ public class MainActivityLayoutTest {
         assertTrue(places.optJSONObject(4).optLong("amount")
                 == 259);
         assertTrue(dash.optJSONArray("cardRecent").length() == 3);
+        assertEquals("AMAZON (イヤホン)", NewsStore.cardPlaceLabel(
+                dash.optJSONArray("cardRecent").optJSONObject(0)));
+        assertTrue(dash.optString("body")
+                .contains("AMAZON (イヤホン)"));
+        // 資産 tab far left; startup default stays Yahoo!.
+        assertEquals("資産", MainActivity.SOURCES[0]);
+        assertEquals("Yahoo!", MainActivity.SOURCES[1]);
+        assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
         // Olive normal unpaid appears in 口座別一覧 as a negative
         // estimate from the mail aggregation (electricity incl.),
         // and is reflected in debt/net.
