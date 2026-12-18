@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
         "主要", "国内", "経済", "国際", "IT", "科学", "エンタメ",
     };
 
-    private enum Screen { LIST, DETAIL }
+    private enum Screen { LIST, DETAIL, SETTINGS }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -538,10 +538,16 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp));
     }
 
-    /** Centered source logo only (no corner icons). */
+    /** Settings button top-left, centered source logo. */
     private LinearLayout topBar() {
         LinearLayout bar = row();
         bar.setPadding(dp(10), dp(8), dp(10), dp(8));
+        TextView settings = tv("⚙", 22, GRAY, false);
+        settings.setGravity(Gravity.CENTER);
+        settings.setContentDescription("設定");
+        settings.setOnClickListener(v -> showSettings());
+        bar.addView(settings, new LinearLayout.LayoutParams(
+                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout logo = col();
         logo.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -569,9 +575,133 @@ public class MainActivity extends Activity {
         logoSub.setGravity(Gravity.CENTER);
         logo.addView(logoSub);
         bar.addView(logo, weight(1f));
-        // No corner icons or refresh button: pull down at the
-        // list top to refresh.
+        // Balance the settings button so the logo stays centered.
+        // No refresh button: pull down at the list top to refresh.
+        View balance = new View(this);
+        bar.addView(balance, new LinearLayout.LayoutParams(
+                dp(44), dp(1)));
         return bar;
+    }
+
+    /**
+     * Settings screen (top-left ⚙): current data usage (cache
+     * storage, cached article/comment counts, this app's network
+     * traffic since boot) and a manual app-update check button.
+     * Stats are computed off the UI thread (whole-store parse).
+     */
+    private void showSettings() {
+        screen = Screen.SETTINGS;
+        LinearLayout root = col();
+        root.setBackgroundColor(BG);
+        LinearLayout bar = row();
+        bar.setPadding(dp(8), dp(6), dp(12), dp(6));
+        TextView back = tv("←", 24, INK, false);
+        back.setGravity(Gravity.CENTER);
+        back.setContentDescription("戻る");
+        back.setOnClickListener(v -> {
+            showList();
+            refreshList();
+        });
+        bar.addView(back, new LinearLayout.LayoutParams(
+                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView title = tv("設定", 19, INK, true);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(title, weight(1f));
+        root.addView(bar, fixedRow(56));
+        root.addView(divider());
+
+        LinearLayout body = col();
+        body.setPadding(dp(16), dp(12), dp(16), dp(16));
+        TextView usageTitle = tv("データ使用量", 16, INK, true);
+        body.addView(usageTitle);
+        TextView usage = tv("集計中…", 14, GRAY, false);
+        usage.setPadding(0, dp(8), 0, dp(16));
+        usage.setLineSpacing(0, 1.35f);
+        body.addView(usage);
+
+        TextView updateTitle = tv("アプリ更新", 16, INK, true);
+        body.addView(updateTitle);
+        String version = "";
+        try {
+            version = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        TextView versionView = tv("現在のバージョン " + version,
+                14, GRAY, false);
+        versionView.setPadding(0, dp(8), 0, dp(12));
+        body.addView(versionView);
+        TextView updateButton = tv("アップデートを確認", 15, BLUE, true);
+        updateButton.setGravity(Gravity.CENTER);
+        updateButton.setPadding(dp(16), dp(12), dp(16), dp(12));
+        updateButton.setBackground(outline(BLUE, 24));
+        updateButton.setOnClickListener(v -> AppUpdater.checkNow(this));
+        body.addView(updateButton, wrap());
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+
+        new Thread(() -> {
+            String text;
+            try {
+                text = formatUsage(NewsStore.usageStats(this));
+            } catch (Throwable e) {
+                text = "集計に失敗しました";
+            }
+            String result = text;
+            runOnUiThread(() -> {
+                if (screen == Screen.SETTINGS) usage.setText(result);
+            });
+        }, "news-usage").start();
+    }
+
+    private String formatUsage(JSONObject stats) {
+        long store = stats.optLong("storeBytes")
+                + stats.optLong("backupBytes");
+        long images = stats.optLong("imageBytes");
+        long cache = stats.optLong("cacheDirBytes");
+        StringBuilder sb = new StringBuilder();
+        sb.append("キャッシュ合計 ").append(formatBytes(store + images + cache));
+        sb.append("\n記事データ ").append(formatBytes(store));
+        sb.append("\n画像 ").append(formatBytes(images))
+                .append("（").append(stats.optInt("imageCount"))
+                .append("件）");
+        sb.append("\nその他キャッシュ ").append(formatBytes(cache));
+        sb.append("\nキャッシュ記事 ")
+                .append(stats.optInt("articleTotal")).append("件");
+        JSONObject counts = stats.optJSONObject("articleCounts");
+        if (counts != null) {
+            java.util.Iterator<String> keys = counts.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                sb.append("\n　").append(key).append(" ")
+                        .append(counts.optInt(key)).append("件");
+            }
+        }
+        sb.append("\nキャッシュコメント ")
+                .append(stats.optInt("commentTotal")).append("件");
+        int uid = android.os.Process.myUid();
+        long rx = android.net.TrafficStats.getUidRxBytes(uid);
+        long tx = android.net.TrafficStats.getUidTxBytes(uid);
+        if (rx >= 0 && tx >= 0) {
+            sb.append("\n通信量（起動後・このアプリ） 受信 ")
+                    .append(formatBytes(rx)).append(" / 送信 ")
+                    .append(formatBytes(tx));
+        }
+        return sb.toString();
+    }
+
+    static String formatBytes(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return String.format(Locale.JAPAN, "%.1f KB", kb);
+        double mb = kb / 1024.0;
+        if (mb < 1024) return String.format(Locale.JAPAN, "%.1f MB", mb);
+        return String.format(Locale.JAPAN, "%.2f GB", mb / 1024.0);
     }
 
     /** Boxed category tabs; selected is blue text, as in the original. */
@@ -2550,7 +2680,7 @@ public class MainActivity extends Activity {
     /** Back: comments -> article -> list; on the top screen, exit. */
     @Override
     public void onBackPressed() {
-        if (screen == Screen.DETAIL) {
+        if (screen == Screen.DETAIL || screen == Screen.SETTINGS) {
             showList();
             refreshList();
         } else {

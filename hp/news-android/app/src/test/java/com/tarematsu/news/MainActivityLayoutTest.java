@@ -88,9 +88,10 @@ public class MainActivityLayoutTest {
         assertNotNull("status line missing", status);
         assertOnScreen("status", status);
 
-        // Bottom tab bar switches sources; no corner icons in header.
-        assertTrue("gear icon should be gone",
-                findText(activity, "⚙") == null);
+        // Bottom tab bar switches sources; settings gear top-left,
+        // no search icon in header.
+        assertNotNull("settings gear missing",
+                findByDescription(activity, "設定"));
         assertTrue("search icon should be gone",
                 findText(activity, "🔍") == null);
         TextView home = findText(activity, "Yahoo!");
@@ -1455,5 +1456,51 @@ public class MainActivityLayoutTest {
         // Already small: no sampling.
         assertEquals(1, MainActivity.sampleSizeFor(320, 240, 720));
         assertEquals(1, MainActivity.sampleSizeFor(0, 0, 204));
+    }
+
+    @Test
+    public void settingsShowsUsageAndUpdateButton()
+            throws Exception {
+        // Byte formatting for the usage lines.
+        assertEquals("512 B", MainActivity.formatBytes(512));
+        assertEquals("1.5 KB", MainActivity.formatBytes(1536));
+        assertEquals("2.0 MB",
+                MainActivity.formatBytes(2L * 1024 * 1024));
+        seedCache();
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        View gear = null;
+        for (int i = 0; i < 100 && gear == null; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            gear = findByDescription(activity, "設定");
+            if (gear == null) Thread.sleep(50);
+        }
+        assertNotNull("settings gear missing", gear);
+        layout(activity);
+        assertTrue("gear at top-left",
+                gear.getLeft() < W / 4 && topOf(gear) < H / 4);
+        gear.performClick();
+        TextView usage = null;
+        for (int i = 0; i < 100; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            usage = findContaining(activity, "キャッシュ合計");
+            if (usage != null) break;
+            Thread.sleep(50);
+        }
+        assertNotNull("usage stats missing", usage);
+        assertTrue("article counts shown",
+                findContaining(activity, "キャッシュ記事") != null);
+        assertNotNull("update button missing",
+                findText(activity, "アップデートを確認"));
+        assertNotNull("current version shown",
+                findContaining(activity, "現在のバージョン"));
+        // Back returns to the list.
+        activity.onBackPressed();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("back to list",
+                findContaining(activity, "最新＋キャッシュ"));
     }
 }

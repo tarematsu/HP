@@ -41,10 +41,17 @@ final class AppUpdater {
     static synchronized void checkOnLaunch(Activity activity) {
         if (checked) return;
         checked = true;
-        new Thread(() -> check(activity), "app-update").start();
+        new Thread(() -> check(activity, false), "app-update").start();
     }
 
-    private static void check(Activity activity) {
+    /** Manual check from the settings screen: always runs and
+     *  reports the outcome (up to date / failure) by toast. */
+    static void checkNow(Activity activity) {
+        toast(activity, "アップデートを確認中…");
+        new Thread(() -> check(activity, true), "app-update").start();
+    }
+
+    private static void check(Activity activity, boolean manual) {
         try {
             JSONObject manifest = new JSONObject(new String(
                     fetch(MANIFEST_URL + "?t=" + System.currentTimeMillis()),
@@ -56,7 +63,12 @@ final class AppUpdater {
             long current = activity.getPackageManager()
                     .getPackageInfo(activity.getPackageName(), 0)
                     .getLongVersionCode();
-            if (latest <= current) return;
+            if (latest <= current) {
+                if (manual) {
+                    toast(activity, "最新版です（" + versionName + "）");
+                }
+                return;
+            }
 
             toast(activity, "アップデート " + versionName
                     + " をダウンロード中…");
@@ -73,7 +85,11 @@ final class AppUpdater {
             }
             activity.runOnUiThread(() -> promptInstall(activity, file));
         } catch (Exception e) {
-            // Offline or manifest unavailable: stay silent, retry next launch.
+            // Offline or manifest unavailable: silent on launch
+            // (retry next launch), reported on a manual check.
+            if (manual) {
+                toast(activity, "アップデート確認に失敗しました");
+            }
         }
     }
 

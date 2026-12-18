@@ -474,6 +474,65 @@ final class NewsStore {
         pruneImages(context, kept);
     }
 
+    /**
+     * Storage usage for the settings screen: store/image bytes and
+     * cached article counts per category. Read-only; safe unlocked
+     * (atomic store replace), but parses the whole store, so call
+     * it off the UI thread.
+     */
+    static JSONObject usageStats(Context context) throws Exception {
+        JSONObject stats = new JSONObject();
+        File newsDir = dir(context);
+        File store = new File(newsDir, "articles.json");
+        stats.put("storeBytes", store.length());
+        File bak = new File(newsDir, "articles.json.bak");
+        stats.put("backupBytes", bak.length());
+        long imageBytes = 0;
+        int imageCount = 0;
+        File[] images = new File(newsDir, "img").listFiles();
+        if (images != null) {
+            for (File image : images) {
+                if (image.isFile()) {
+                    imageBytes += image.length();
+                    imageCount++;
+                }
+            }
+        }
+        stats.put("imageBytes", imageBytes);
+        stats.put("imageCount", imageCount);
+        stats.put("cacheDirBytes", dirBytes(context.getCacheDir()));
+        JSONObject counts = new JSONObject();
+        int total = 0;
+        int comments = 0;
+        JSONArray all = loadRoot(context).optJSONArray("articles");
+        if (all != null) {
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject article = all.optJSONObject(i);
+                if (article == null) continue;
+                String category = categoryOf(article);
+                counts.put(category, counts.optInt(category, 0) + 1);
+                total++;
+                JSONArray cached = article.optJSONArray("comments");
+                if (cached != null) comments += cached.length();
+            }
+        }
+        stats.put("articleCounts", counts);
+        stats.put("articleTotal", total);
+        stats.put("commentTotal", comments);
+        return stats;
+    }
+
+    private static long dirBytes(File dir) {
+        if (dir == null || !dir.exists()) return 0;
+        if (dir.isFile()) return dir.length();
+        long total = 0;
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) total += dirBytes(child);
+        }
+        return total;
+    }
+
     static long lastFetch(Context context) {
         return lastFetch(context, DEFAULT_CATEGORY);
     }
