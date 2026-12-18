@@ -20,15 +20,15 @@ import java.util.regex.Pattern;
 
 /**
  * Yahoo!ニュース top-picks RSS + article pages, cached to local storage
- * for offline viewing. Articles older than 3 days (or beyond 60 items)
+ * for offline viewing. Articles older than 30 days (or beyond 300 items)
  * and their images are deleted on refresh.
  */
 final class NewsStore {
     private static final String RSS_URL =
             "https://news.yahoo.co.jp/rss/topics/top-picks.xml";
-    private static final int MAX_ARTICLES = 60;
+    private static final int MAX_ARTICLES = 300;
     private static final int FETCH_ARTICLES = 30;
-    private static final long MAX_AGE_MS = 3L * 24 * 60 * 60 * 1000;
+    private static final long MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000;
     private static final String UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
