@@ -363,6 +363,21 @@ const migrationFiles = readdirSync(migrationsDir)
 const availableMigrationFiles = migrationFiles.filter((name) => !retiredMigrationFiles.has(name));
 const activeMigrationFiles = selectedDeploymentMigrations(availableMigrationFiles, !databaseExisted);
 for (const migrationFile of activeMigrationFiles) applyMigration(migrationFile);
+// Changed-only selection loses a migration forever if the deploy that
+// introduced it fails before provisioning (2026-12-18: migration 080 was
+// skipped that way and the Spotify writers errored on the missing
+// actual_* columns). The writers require these columns, so re-apply the
+// replay-safe migration whenever they are absent, selected or not.
+if (databaseExisted
+  && !activeMigrationFiles.includes(SPOTIFY_ARTIST_DAILY_ACTUAL_MIGRATION)
+  && availableMigrationFiles.includes(SPOTIFY_ARTIST_DAILY_ACTUAL_MIGRATION)) {
+  const columns = tableColumns(SPOTIFY_ARTIST_DAILY_TABLE);
+  if (!columns.has('actual_track_count') || !columns.has('actual_collected_at')) {
+    console.warn('Spotify artist-daily actual-evidence columns are missing; applying migration 080 outside the changed-only selection.');
+    applyMigration(SPOTIFY_ARTIST_DAILY_ACTUAL_MIGRATION);
+    activeMigrationFiles.push(SPOTIFY_ARTIST_DAILY_ACTUAL_MIGRATION);
+  }
+}
 removeAppleMusicCompatibilityColumn();
 consolidateLegacyTrackMetadata();
 removeObsoleteCollectionTables();

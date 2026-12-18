@@ -22,6 +22,14 @@ test('OTHER_DB provisioning makes ADD COLUMN migrations retry-safe', () => {
   assert.match(migration('080_spotify_artist_daily_actual_evidence.sql'), /ADD COLUMN actual_collected_at INTEGER/);
 });
 
+test('OTHER_DB provisioning re-applies migration 080 when its columns are missing', () => {
+  // Changed-only selection must not permanently skip migration 080 after a
+  // failed introducing deploy: missing actual_* columns re-trigger it.
+  assert.match(provisioner, /!activeMigrationFiles\.includes\(SPOTIFY_ARTIST_DAILY_ACTUAL_MIGRATION\)/);
+  assert.match(provisioner, /!columns\.has\('actual_track_count'\) \|\| !columns\.has\('actual_collected_at'\)/);
+  assert.match(provisioner, /applyMigration\(SPOTIFY_ARTIST_DAILY_ACTUAL_MIGRATION\)/);
+});
+
 test('Spotify Top 10 summary migration is safe to replay during full provisioning', () => {
   assert.match(migration('047_spotify_artist_daily_summary.sql'), /top10_delta INTEGER/);
   assert.doesNotMatch(migration('050_spotify_artist_top10_daily.sql'), /ALTER TABLE sh_spotify_artist_daily ADD COLUMN/);
