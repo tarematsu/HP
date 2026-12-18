@@ -3,17 +3,8 @@ import test from 'node:test';
 
 import {
   blocksLegacyPointerUp,
-  blocksLegacyTap,
-  normalizedStoredVolume
+  blocksLegacyTap
 } from '../public/player-state-bridge.js';
-
-test('missing stored volume defaults to full volume', () => {
-  assert.equal(normalizedStoredVolume(null), 1);
-  assert.equal(normalizedStoredVolume(''), 1);
-  assert.equal(normalizedStoredVolume('0.35'), 0.35);
-  assert.equal(normalizedStoredVolume('2'), 1);
-  assert.equal(normalizedStoredVolume('-1'), 0);
-});
 
 test('medium drags do not leak into legacy tap handling', () => {
   assert.equal(blocksLegacyTap(27, 0), false);

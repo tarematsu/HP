@@ -552,6 +552,24 @@ window.addEventListener(ADMIN_TOKEN_CHANGE_EVENT, (event) => {
   if (!state.items.length && !state.moving) showFirst().catch(() => {});
 });
 
+// Sound defaults off on load and on every return to the app; the mute
+// button (player-display) toggles it during the session and volumechange
+// keeps state.muted in sync so the next video inherits the session choice.
+function resetSoundOff() {
+  state.muted = true;
+  for (const item of videos) item.muted = true;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') resetSoundOff();
+});
+window.addEventListener('pageshow', resetSoundOff);
+window.addEventListener('focus', resetSoundOff);
+for (const video of videos) {
+  video.addEventListener('volumechange', () => {
+    state.muted = Boolean(videos[state.activeSlot]?.muted);
+  });
+}
+
 window.addEventListener('resize', refreshInactiveTransforms);
 screen.orientation?.addEventListener?.('change', refreshInactiveTransforms);
 

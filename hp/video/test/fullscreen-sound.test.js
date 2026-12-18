@@ -6,12 +6,15 @@ import test from 'node:test';
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 
-test('player markup includes familiar playback, sound, seek, and fullscreen controls', async () => {
+test('player markup keeps only mute, seek, and fullscreen controls', async () => {
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  for (const id of ['centerPlayButton', 'playPauseButton', 'seekBar', 'muteButton', 'volumeBar', 'fullscreenButton']) {
+  for (const id of ['centerPlayButton', 'seekBar', 'muteButton', 'fullscreenButton']) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
-  assert.match(html, /persistent-sound\.js/);
+  for (const id of ['playPauseButton', 'volumeBar']) {
+    assert.doesNotMatch(html, new RegExp(`id="${id}"`));
+  }
+  assert.doesNotMatch(html, /skipButton|data-skip-seconds|persistent-sound/);
   assert.ok(html.indexOf('player-display.js') < html.indexOf('app-resilient.js'));
 });
 
@@ -25,17 +28,19 @@ test('player display implements double tap seeking, automatic hiding, and keyboa
   assert.match(source, /key === 'f'/);
 });
 
-test('sound preference persists volume and mute state', async () => {
+test('sound defaults off and resets off on return to the app', async () => {
   const playerSource = await readFile(new URL('../public/player-display.js', import.meta.url), 'utf8');
-  const soundSource = await readFile(new URL('../public/persistent-sound.js', import.meta.url), 'utf8');
-  assert.match(playerSource, /video-scraper-sound-enabled/);
-  assert.match(playerSource, /video-scraper-volume/);
-  assert.match(soundSource, /video-scraper-sound-enabled/);
-  assert.match(soundSource, /video-scraper-volume/);
+  const appSource = await readFile(new URL('../public/app-resilient.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(playerSource, /video-scraper-sound-enabled|video-scraper-volume/);
+  assert.match(playerSource, /function resetSoundOff/);
+  assert.match(playerSource, /visibilitychange/);
+  assert.match(playerSource, /pageshow/);
+  assert.match(appSource, /function resetSoundOff/);
+  assert.match(appSource, /visibilitychange/);
 });
 
 test('new player modules pass syntax checks', () => {
-  for (const modulePath of ['public/player-display.js', 'public/persistent-sound.js', 'public/playback-gestures.js']) {
+  for (const modulePath of ['public/player-display.js', 'public/playback-gestures.js']) {
     assert.doesNotThrow(() => {
       execFileSync(process.execPath, ['--check', modulePath], {
         cwd: repositoryRoot,

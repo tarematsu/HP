@@ -1,9 +1,6 @@
 import { currentLandscapeLayout } from './gesture-layout.js';
-import { normalizedStoredVolume } from './player-state-bridge.js';
 import { inferVideoDimensions, orientationLockForCategory } from './video-orientation.js';
 
-const SOUND_ENABLED_KEY = 'video-scraper-sound-enabled';
-const SOUND_VOLUME_KEY = 'video-scraper-volume';
 const TAP_THRESHOLD_PX = 28;
 const DOUBLE_TAP_DELAY_MS = 380;
 const CONTROL_HIDE_DELAY_MS = 2600;
@@ -80,29 +77,6 @@ function isInstalledDisplayMode() {
   });
 }
 
-function readStoredVolume() {
-  try {
-    return normalizedStoredVolume(localStorage.getItem(SOUND_VOLUME_KEY));
-  } catch {
-    return 1;
-  }
-}
-
-function readStoredSoundEnabled() {
-  try {
-    return localStorage.getItem(SOUND_ENABLED_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function writeStoredSoundState(enabled, volume) {
-  try {
-    localStorage.setItem(SOUND_ENABLED_KEY, String(Boolean(enabled)));
-    localStorage.setItem(SOUND_VOLUME_KEY, String(Math.min(1, Math.max(0, Number(volume) || 0))));
-  } catch {}
-}
-
 function initialize() {
   const player = document.querySelector('#player');
   const videos = [...document.querySelectorAll('#player > video')];
@@ -110,13 +84,10 @@ function initialize() {
   const seekBar = document.querySelector('#seekBar');
   const currentLabel = document.querySelector('#currentTime');
   const durationLabel = document.querySelector('#durationTime');
-  const playPauseButton = document.querySelector('#playPauseButton');
   const centerPlayButton = document.querySelector('#centerPlayButton');
   const muteButton = document.querySelector('#muteButton');
-  const volumeBar = document.querySelector('#volumeBar');
   const fullscreenButton = document.querySelector('#fullscreenButton');
   const tapFeedback = document.querySelector('#tapFeedback');
-  const skipButtons = [...document.querySelectorAll('[data-skip-seconds]')];
 
   if (
     !player
@@ -125,10 +96,8 @@ function initialize() {
     || !seekBar
     || !currentLabel
     || !durationLabel
-    || !playPauseButton
     || !centerPlayButton
     || !muteButton
-    || !volumeBar
     || !fullscreenButton
     || !tapFeedback
   ) return;
@@ -187,8 +156,6 @@ function initialize() {
     const video = activeVideo();
     const paused = !video || video.paused || video.ended;
     player.classList.toggle('is-paused', paused);
-    playPauseButton.setAttribute('aria-label', paused ? '再生' : '一時停止');
-    playPauseButton.querySelector('span').textContent = paused ? '▶' : '❚❚';
     centerPlayButton.setAttribute('aria-label', paused ? '再生' : '一時停止');
     centerPlayButton.querySelector('span').textContent = paused ? '▶' : '❚❚';
     if (paused) {
@@ -226,23 +193,26 @@ function initialize() {
 
   function updateVolumeUI() {
     const video = activeVideo() || videos[0];
-    const volume = Math.min(1, Math.max(0, Number(video?.volume) || 0));
-    const muted = Boolean(video?.muted) || volume === 0;
-    volumeBar.value = String(Math.round(volume * 100));
+    const muted = Boolean(video?.muted);
     muteButton.setAttribute('aria-label', muted ? 'ミュート解除' : 'ミュート');
-    muteButton.querySelector('span').textContent = muted ? '🔇' : volume < 0.5 ? '🔉' : '🔊';
+    muteButton.querySelector('span').textContent = muted ? '🔇' : '🔊';
   }
 
-  function applySoundState(volume, muted) {
-    const normalized = Math.min(1, Math.max(0, Number(volume) || 0));
+  function setMuted(muted) {
     syncingVolume = true;
     for (const video of videos) {
-      video.volume = normalized;
-      video.muted = Boolean(muted) || normalized === 0;
+      video.volume = 1;
+      video.muted = Boolean(muted);
     }
     syncingVolume = false;
-    writeStoredSoundState(!muted && normalized > 0, normalized);
     updateVolumeUI();
+  }
+
+  // Sound is off by default: initial load and every return to the app
+  // (tab/app switch back, bfcache restore, window refocus) reset to muted.
+  // The user can turn it on with the mute button during the session.
+  function resetSoundOff() {
+    setMuted(true);
   }
 
   function selectedCategory() {
@@ -390,23 +360,10 @@ function initialize() {
     showControls();
   }
 
-  function restorePreferredSound() {
-    if (!readStoredSoundEnabled()) return;
-    const volume = readStoredVolume();
-    syncingVolume = true;
-    for (const video of videos) {
-      video.volume = volume;
-      video.muted = volume === 0;
-    }
-    syncingVolume = false;
-    updateVolumeUI();
-  }
-
   function toggleMute() {
     const video = activeVideo() || videos[0];
     if (!video) return;
-    const volume = video.volume > 0 ? video.volume : readStoredVolume() || 1;
-    applySoundState(volume, !video.muted);
+    setMuted(!video.muted);
     showControls();
   }
 
@@ -461,7 +418,6 @@ function initialize() {
     if (key === ' ' || key === 'k') {
       event.preventDefault();
       event.stopImmediatePropagation();
-      restorePreferredSound();
       void togglePlayback();
     } else if (key === 'm') {
       event.preventDefault();
@@ -499,7 +455,6 @@ function initialize() {
   controls.addEventListener('pointerup', (event) => event.stopPropagation());
   controls.addEventListener('click', (event) => event.stopPropagation());
 
-  playPauseButton.addEventListener('click', () => void togglePlayback());
   centerPlayButton.addEventListener('pointerdown', (event) => event.stopPropagation());
   centerPlayButton.addEventListener('pointerup', (event) => event.stopPropagation());
   centerPlayButton.addEventListener('click', (event) => {
@@ -531,15 +486,6 @@ function initialize() {
     scheduleControlsHide();
   });
 
-  volumeBar.addEventListener('input', () => {
-    const volume = Math.min(1, Math.max(0, Number(volumeBar.value) / 100));
-    applySoundState(volume, volume === 0);
-  });
-  volumeBar.addEventListener('change', showControls);
-
-  for (const button of skipButtons) {
-    button.addEventListener('click', () => skip(Number(button.dataset.skipSeconds)));
-  }
 
   player.addEventListener('pointerdown', (event) => {
     if (isInteractive(event.target)) return;
@@ -628,15 +574,13 @@ function initialize() {
 
   window.addEventListener('keydown', handleKeyboard);
   window.addEventListener('blur', clearHideTimer);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resetSoundOff();
+  });
+  window.addEventListener('pageshow', resetSoundOff);
+  window.addEventListener('focus', resetSoundOff);
 
-  const storedVolume = readStoredVolume();
-  const restoreSound = readStoredSoundEnabled() && Boolean(navigator.userActivation?.hasBeenActive);
-  syncingVolume = true;
-  for (const video of videos) {
-    video.volume = storedVolume;
-    video.muted = !restoreSound || storedVolume === 0;
-  }
-  syncingVolume = false;
+  resetSoundOff();
 
   setControlsVisible(true);
   void lockToActiveVideo();
