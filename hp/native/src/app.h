@@ -50,7 +50,6 @@ class App {
   void PerformPostRestartClick();
   void Draw();
   void ShowToast(std::wstring message, int64_t durationMs, bool invalidate = true);
-  void UpdateTwivideoStatus(const std::wstring& text, bool visible);
   void ScheduleNextTick(uint32_t milliseconds);
   void InvalidateAll();
   void LoadAirHistory();
@@ -85,7 +84,6 @@ class App {
   std::array<AppStationheadHandle, kStationheadPeerCount> stationheadPeers_;
   std::unique_ptr<StationheadLeaderboardCollector> stationheadLeaderboardCollector_;
   std::unique_ptr<TwivideoCollector> twivideoCollector_;
-  HWND twivideoStatusWindow_{};
   std::vector<AirHistorySample> airHistory_;
   std::wstring toastText_;
   std::atomic<bool> telemetryBusy_{false};

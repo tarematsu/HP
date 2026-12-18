@@ -104,8 +104,9 @@ test('native TwiVideo collector retains the tested userscript extraction surface
   assert.match(nativeSource, /SetStatus\(L"収集完了/);
   assert.match(nativeSource, /10LL \* 60LL \* 1000LL/);
   assert.match(nativeSource, /type:'progress'/);
-  assert.match(appSource, /RegisterTwivideoStatusWindowClass/);
-  assert.match(appSource, /UpdateTwivideoStatus/);
+  // The top-right TwiVideo status overlay is permanently hidden: no
+  // status window is registered, created, or updated.
+  assert.doesNotMatch(appSource, /TwivideoStatusWindow|UpdateTwivideoStatus/);
   assert.match(collectionScript, /async function scrollPageToBottom/);
   assert.match(collectionScript, /await scrollPageToBottom\(\)/);
   assert.match(collectionScript, /mutationCount > before\.mutationCount/);

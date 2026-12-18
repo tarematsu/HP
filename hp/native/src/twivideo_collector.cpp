@@ -213,10 +213,9 @@ void RecordTwivideo(const fs::path& folder, std::wstring_view message) noexcept 
 }  // namespace
 
 TwivideoCollector::TwivideoCollector(HWND window, fs::path userDataFolder,
-                                     CloudClient& cloud, Logger& log,
-                                     StatusCallback statusCallback)
+                                     CloudClient& cloud, Logger& log)
     : window_(window), userDataFolder_(std::move(userDataFolder)),
-      cloud_(cloud), log_(log), statusCallback_(std::move(statusCallback)) {
+      cloud_(cloud), log_(log) {
   collectionHostWindow_ = CreateCollectionHostWindow(window_, RECT{0, 0, 1, 1});
 }
 
@@ -224,7 +223,6 @@ void TwivideoCollector::SetStatus(std::wstring text, bool completed) {
   if (statusText_ == text && (!completed || hideStatusAt_ > 0)) return;
   statusText_ = std::move(text);
   hideStatusAt_ = completed ? UnixMillis() + 10LL * 60LL * 1000LL : 0;
-  if (statusCallback_) statusCallback_(statusText_, !statusText_.empty());
 }
 
 int64_t TwivideoCollector::NextWakeAt() const noexcept {

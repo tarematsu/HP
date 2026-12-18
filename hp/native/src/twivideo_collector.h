@@ -3,7 +3,6 @@
 #include <map>
 #include <set>
 #include <mutex>
-#include <functional>
 
 namespace hp {
 
@@ -21,9 +20,8 @@ struct TwivideoRedirectResolutionState {
 
 class TwivideoCollector {
  public:
-  using StatusCallback = std::function<void(const std::wstring&, bool)>;
   TwivideoCollector(HWND window, fs::path userDataFolder, CloudClient& cloud,
-                    Logger& log, StatusCallback statusCallback = {});
+                    Logger& log);
   ~TwivideoCollector();
   void Start(int64_t nowMs);
   void Stop();
@@ -51,7 +49,6 @@ class TwivideoCollector {
   fs::path userDataFolder_;
   CloudClient& cloud_;
   Logger& log_;
-  StatusCallback statusCallback_;
   std::wstring statusText_;
   ComPtr<ICoreWebView2Environment> environment_;
   ComPtr<ICoreWebView2Controller> controller_;
