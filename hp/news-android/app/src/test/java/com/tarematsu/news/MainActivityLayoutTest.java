@@ -112,6 +112,10 @@ public class MainActivityLayoutTest {
         assertNotNull("newer article row missing", newer);
         assertTrue("hero above newer low-comment article",
                 topOf(title) < topOf(newer));
+        // Image-less articles (seed image="") get the monochrome
+        // newspaper placeholder in both hero and row thumbnails.
+        assertTrue("placeholder icons for image-less articles",
+                countByDescription(activity, "画像なし") >= 2);
         // エンタメ is the rightmost category tab.
         TextView entame = findText(activity, "エンタメ");
         TextView science = findText(activity, "科学");
@@ -237,12 +241,22 @@ public class MainActivityLayoutTest {
         assertNotNull("pull indicator should arm past threshold", indicator);
         assertTrue("list shifted down while pulling",
                 list.getTranslationY() > 0);
+        View spinner = findByDescription(activity, "更新アニメーション");
+        assertNotNull("pull spinner missing", spinner);
+        assertTrue("spinner rotates with pull distance",
+                spinner.getRotation() > 0);
+        assertTrue("spinner visible while pulling",
+                spinner.getVisibility() == View.VISIBLE);
         dispatch(list, android.view.MotionEvent.ACTION_UP, t + 32, 300f);
         // No idle(): the refresh may finish (and hide the indicator)
         // as soon as the main looper runs.
         TextView refreshing = findContaining(activity, "更新中…");
         assertNotNull("release past threshold should start refresh",
                 refreshing);
+        View spin = findByDescription(activity, "更新アニメーション");
+        assertNotNull("refresh spinner missing", spin);
+        assertTrue("spinner visible while refreshing",
+                spin.getVisibility() == View.VISIBLE);
     }
 
     @Test
@@ -308,6 +322,36 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("swipe right should select 主要",
+                findContaining(activity, "主要 最新＋キャッシュ"));
+        // Medium swipe (40dp: above the halved 36dp threshold,
+        // below the old 72dp) switches 主要 -> 国内 and back.
+        assertTrue("swipe threshold halved to 36dp",
+                MainActivity.SWIPE_SWITCH_THRESHOLD_DP == 36);
+        float medium = 40f * activity.getResources()
+                .getDisplayMetrics().density;
+        list = findView(activity, android.widget.ListView.class);
+        layout(activity);
+        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
+                t + 150, 500f, 500f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
+                t + 166, 500f - medium, 505f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
+                t + 182, 500f - medium, 505f);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("40dp swipe should select 国内",
+                findContaining(activity, "国内 最新＋キャッシュ"));
+        list = findView(activity, android.widget.ListView.class);
+        layout(activity);
+        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
+                t + 190, 200f, 500f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
+                t + 196, 200f + medium, 495f);
+        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
+                t + 198, 200f + medium, 495f);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("40dp swipe back should select 主要",
                 findContaining(activity, "主要 最新＋キャッシュ"));
         // Short horizontal wiggle: no switch (tap/scroll unaffected).
         list = findView(activity, android.widget.ListView.class);
@@ -915,6 +959,46 @@ public class MainActivityLayoutTest {
                     && tv.getVisibility() == View.VISIBLE) return tv;
         }
         return null;
+    }
+
+    private View findByDescription(MainActivity activity,
+                                   String description) {
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        return findByDescription(content, description);
+    }
+
+    private View findByDescription(View view, String description) {
+        if (description.equals(String.valueOf(
+                view.getContentDescription()))) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findByDescription(
+                        group.getChildAt(i), description);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private int countByDescription(MainActivity activity,
+                                   String description) {
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        return countByDescription(content, description);
+    }
+
+    private int countByDescription(View view, String description) {
+        int count = description.equals(String.valueOf(
+                view.getContentDescription()))
+                && view.getVisibility() == View.VISIBLE ? 1 : 0;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                count += countByDescription(
+                        group.getChildAt(i), description);
+            }
+        }
+        return count;
     }
 
     private int topOf(View view) {

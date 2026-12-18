@@ -1,5 +1,7 @@
 package com.tarematsu.news;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
@@ -8,6 +10,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -21,6 +26,7 @@ import android.os.Bundle;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.animation.LinearInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AbsListView;
@@ -92,7 +98,10 @@ public class MainActivity extends Activity {
     private JSONArray articles = new JSONArray();
     private ListView listView;
     private TextView emptyView;
-    private TextView pullIndicator;
+    private LinearLayout pullIndicator;
+    private TextView pullLabel;
+    private TextView pullSpinner;
+    private ObjectAnimator pullSpinAnimator;
     private float pullStartY;
     private float pullOffset;
     private boolean pulling;
@@ -101,6 +110,8 @@ public class MainActivity extends Activity {
     // right = previous, clamped at both ends). Direction locks on
     // the first decisive move so vertical scroll / pull-to-refresh
     // and horizontal swipe never fight within one gesture.
+    // Category swipe switches at half the former travel (72dp).
+    static final int SWIPE_SWITCH_THRESHOLD_DP = 36;
     private static final int GESTURE_UNDECIDED = 0;
     private static final int GESTURE_VERTICAL = 1;
     private static final int GESTURE_HORIZONTAL = 2;
@@ -438,9 +449,20 @@ public class MainActivity extends Activity {
         // Pull-to-refresh indicator, revealed above the list as the
         // user drags down from the top (no AndroidX SwipeRefreshLayout
         // in the manual build pipeline, so this is hand-rolled).
-        pullIndicator = tv("↓ 引っ張って更新", 13, BLUE, true);
+        pullIndicator = row();
         pullIndicator.setGravity(Gravity.CENTER);
         pullIndicator.setBackgroundColor(BG2);
+        // ↻ glyph doubles as the pull/refresh animation: it rotates
+        // with the drag distance while pulling, then spins freely
+        // while the refresh runs.
+        pullSpinner = tv("↻", 20, BLUE, true);
+        pullSpinner.setGravity(Gravity.CENTER);
+        pullSpinner.setContentDescription("更新アニメーション");
+        pullIndicator.addView(pullSpinner,
+                new LinearLayout.LayoutParams(dp(28), dp(28)));
+        pullLabel = tv("引っ張って更新", 13, BLUE, true);
+        pullLabel.setGravity(Gravity.CENTER);
+        pullIndicator.addView(pullLabel);
         pullIndicator.setVisibility(View.GONE);
         pullIndicator.setTranslationY(-dp(48));
         FrameLayout.LayoutParams pullParams = new FrameLayout.LayoutParams(
@@ -736,6 +758,13 @@ public class MainActivity extends Activity {
             frame.addView(image, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            ImageView placeholder = placeholderImage();
+            FrameLayout.LayoutParams params =
+                    new FrameLayout.LayoutParams(dp(132), dp(99),
+                            Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+            params.topMargin = dp(24);
+            frame.addView(placeholder, params);
         }
         // Bottom gradient so the overlaid title stays readable.
         View shade = new View(this);
@@ -798,10 +827,14 @@ public class MainActivity extends Activity {
         if (article == null) return row;
 
         Bitmap bitmap = loadImage(article);
-        ImageView thumb = new ImageView(this);
-        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ImageView thumb = bitmap != null
+                ? new ImageView(this) : placeholderImage();
+        thumb.setScaleType(bitmap != null
+                ? ImageView.ScaleType.CENTER_CROP
+                : ImageView.ScaleType.FIT_CENTER);
         thumb.setBackgroundColor(BG2);
         if (bitmap != null) thumb.setImageBitmap(bitmap);
+        else thumb.setPadding(dp(7), dp(7), dp(7), dp(7));
         LinearLayout.LayoutParams thumbParams =
                 new LinearLayout.LayoutParams(dp(68), dp(68));
         thumbParams.rightMargin = dp(12);
@@ -875,6 +908,59 @@ public class MainActivity extends Activity {
         Bitmap bitmap = BitmapFactory.decodeFile(
                 file.getAbsolutePath(), options);
         if (bitmap != null) thumbCache.put(name, bitmap);
+        return bitmap;
+    }
+
+    private static Bitmap placeholderBitmap;
+
+    /** Monochrome newspaper placeholder for image-less articles. */
+    private ImageView placeholderImage() {
+        ImageView image = new ImageView(this);
+        image.setImageBitmap(placeholderBitmap());
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription("画像なし");
+        return image;
+    }
+
+    private static Bitmap placeholderBitmap() {
+        if (placeholderBitmap != null) return placeholderBitmap;
+        int w = 240, h = 180;
+        Bitmap bitmap = Bitmap.createBitmap(w, h,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // Paper sheet (white) with a folded right edge (light gray).
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.WHITE);
+        canvas.drawRoundRect(new RectF(28, 18, 196, 162), 8, 8, paint);
+        paint.setColor(Color.rgb(205, 209, 214));
+        canvas.drawRect(196, 30, 214, 162, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(5);
+        paint.setColor(Color.BLACK);
+        canvas.drawRoundRect(new RectF(28, 18, 196, 162), 8, 8, paint);
+        canvas.drawLine(196, 30, 214, 30, paint);
+        canvas.drawLine(214, 30, 214, 162, paint);
+        canvas.drawLine(196, 162, 214, 162, paint);
+        // Headline bar, photo box, and text lines (black/gray only).
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawRect(44, 34, 180, 50, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(4);
+        canvas.drawRect(44, 62, 104, 112, paint);
+        canvas.drawCircle(62, 80, 7, paint);
+        canvas.drawLine(48, 108, 72, 88, paint);
+        canvas.drawLine(72, 88, 88, 100, paint);
+        canvas.drawLine(88, 100, 100, 108, paint);
+        paint.setColor(Color.rgb(120, 126, 134));
+        paint.setStrokeWidth(6);
+        for (int i = 0; i < 4; i++) {
+            canvas.drawLine(116, 68 + i * 14, 180, 68 + i * 14, paint);
+        }
+        for (int i = 0; i < 2; i++) {
+            canvas.drawLine(44, 128 + i * 14, 180, 128 + i * 14, paint);
+        }
+        placeholderBitmap = bitmap;
         return bitmap;
     }
 
@@ -1393,8 +1479,16 @@ public class MainActivity extends Activity {
                     pullIndicator.animate().cancel();
                     pullIndicator.setVisibility(View.VISIBLE);
                     pullIndicator.setTranslationY(pullOffset - dp(48));
-                    pullIndicator.setText(pullOffset >= dp(64)
-                            ? "↑ 離して更新" : "↓ 引っ張って更新");
+                    boolean armed = pullOffset >= dp(64);
+                    pullLabel.setText(armed
+                            ? "離して更新" : "引っ張って更新");
+                    float progress = Math.min(1f, pullOffset / dp(64));
+                    stopPullSpin();
+                    pullSpinner.setRotation(progress * 270f);
+                    float scale = 0.7f + 0.45f * progress;
+                    pullSpinner.setScaleX(scale);
+                    pullSpinner.setScaleY(scale);
+                    pullSpinner.setAlpha(0.45f + 0.55f * progress);
                 }
                 return true;
             }
@@ -1405,7 +1499,7 @@ public class MainActivity extends Activity {
                 if (gestureDirection == GESTURE_HORIZONTAL) {
                     float dx = event.getX() - touchStartX;
                     gestureDirection = GESTURE_UNDECIDED;
-                    String next = up && Math.abs(dx) >= dp(72)
+                    String next = up && Math.abs(dx) >= dp(SWIPE_SWITCH_THRESHOLD_DP)
                             ? categoryAfterSwipe(selectedCategory,
                                     dx < 0 ? 1 : -1)
                             : selectedCategory;
@@ -1449,11 +1543,29 @@ public class MainActivity extends Activity {
     private void showPullRefreshing() {
         if (pullIndicator != null) {
             pullIndicator.setVisibility(View.VISIBLE);
-            pullIndicator.setText("更新中…");
+            pullLabel.setText("更新中…");
             pullIndicator.animate().translationY(0).setDuration(180).start();
+            stopPullSpin();
+            pullSpinner.setAlpha(1f);
+            pullSpinner.setScaleX(1.15f);
+            pullSpinner.setScaleY(1.15f);
+            float from = pullSpinner.getRotation();
+            pullSpinAnimator = ObjectAnimator.ofFloat(
+                    pullSpinner, "rotation", from, from + 360f);
+            pullSpinAnimator.setDuration(750);
+            pullSpinAnimator.setInterpolator(new LinearInterpolator());
+            pullSpinAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            pullSpinAnimator.start();
         }
         if (listView != null) {
             listView.animate().translationY(dp(48)).setDuration(180).start();
+        }
+    }
+
+    private void stopPullSpin() {
+        if (pullSpinAnimator != null) {
+            pullSpinAnimator.cancel();
+            pullSpinAnimator = null;
         }
     }
 
@@ -1461,6 +1573,13 @@ public class MainActivity extends Activity {
         pulling = false;
         pullOffset = 0;
         pullRefreshActive = false;
+        stopPullSpin();
+        if (pullSpinner != null) {
+            pullSpinner.setRotation(0f);
+            pullSpinner.setScaleX(1f);
+            pullSpinner.setScaleY(1f);
+            pullSpinner.setAlpha(1f);
+        }
         if (listView != null) {
             if (animate) {
                 listView.animate().translationY(0).setDuration(180).start();
