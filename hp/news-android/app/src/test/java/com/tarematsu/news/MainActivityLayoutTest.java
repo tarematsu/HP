@@ -1,0 +1,182 @@
+package com.tarematsu.news;
+
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * JVM layout regression test (Robolectric): actually measure/layout
+ * the list screen at a phone size and assert the chrome (category
+ * tabs, status, bottom nav) and a cached article row are on-screen.
+ * Guards against the blank-list / nav-off-screen bug seen on device.
+ * Run before publishing: gradle :app:testDebugUnitTest
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class MainActivityLayoutTest {
+    private static final int W = 1080;
+    private static final int H = 2200;
+
+    @Test
+    public void listScreenRendersChromeAndArticleRow() throws Exception {
+        seedCache();
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        // Cache load runs on a background thread; wait for the row.
+        TextView title = null;
+        for (int i = 0; i < 100 && title == null; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            title = findText(activity, "テスト見出し");
+            if (title == null) Thread.sleep(50);
+        }
+        layout(activity);
+
+        TextView tab = findText(activity, "主要");
+        assertNotNull("category tab 主要 missing", tab);
+        assertOnScreen("category tab", tab);
+        assertTrue("category tab should be near the top",
+                topOf(tab) < H / 4);
+
+        TextView status = findContaining(activity, "件");
+        assertNotNull("status line missing", status);
+        assertOnScreen("status", status);
+
+        TextView home = findText(activity, "ホーム");
+        assertNotNull("bottom nav ホーム missing", home);
+        assertOnScreen("bottom nav", home);
+        assertTrue("bottom nav should be at the bottom",
+                bottomOf(home) > H * 3 / 4);
+
+        assertNotNull("cached article row missing", title);
+        assertOnScreen("article row", title);
+    }
+
+    @Test
+    public void emptyCacheStillRendersChromeAndEmptyState()
+            throws Exception {
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        for (int i = 0; i < 40; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            Thread.sleep(25);
+        }
+        layout(activity);
+        assertNotNull("bottom nav missing on empty cache",
+                findText(activity, "ホーム"));
+        assertOnScreen("bottom nav", findText(activity, "ホーム"));
+        // Either the empty-state text or (if a refresh landed) a status
+        // line must be visible; the screen must never be blank.
+        boolean hasEmpty = findContaining(activity, "記事がありません") != null;
+        boolean hasStatus = findContaining(activity, "件") != null
+                || findContaining(activity, "読み込み中") != null;
+        assertTrue("empty state or status must show", hasEmpty || hasStatus);
+    }
+
+    private void seedCache() throws Exception {
+        File dir = new File(RuntimeEnvironment.getApplication()
+                .getFilesDir(), "news");
+        dir.mkdirs();
+        long now = System.currentTimeMillis();
+        String json = "{\"schemaVersion\":2,\"fetchedAt\":" + now
+                + ",\"fetchedAtByCategory\":{\"主要\":" + now + "}"
+                + ",\"articles\":[{"
+                + "\"title\":\"テスト見出し\",\"category\":\"主要\","
+                + "\"url\":\"https://news.yahoo.co.jp/articles/test\","
+                + "\"body\":\"本文です。十分な長さの本文です。\","
+                + "\"source\":\"共同通信\",\"image\":\"\","
+                + "\"commentCount\":12,\"comments\":[],"
+                + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 60000)
+                + "}]}";
+        try (FileOutputStream os = new FileOutputStream(
+                new File(dir, "articles.json"))) {
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private void layout(MainActivity activity) {
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        View root = content.getChildAt(0);
+        assertNotNull("content root missing", root);
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(W, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(H, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, W, H);
+    }
+
+    private List<TextView> textViews(View view) {
+        List<TextView> out = new ArrayList<>();
+        if (view instanceof TextView) out.add((TextView) view);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                out.addAll(textViews(group.getChildAt(i)));
+            }
+        }
+        return out;
+    }
+
+    private List<TextView> allText(MainActivity activity) {
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        return textViews(content);
+    }
+
+    private TextView findText(MainActivity activity, String text) {
+        for (TextView tv : allText(activity)) {
+            if (text.equals(String.valueOf(tv.getText()))
+                    && tv.getVisibility() == View.VISIBLE) return tv;
+        }
+        return null;
+    }
+
+    private TextView findContaining(MainActivity activity, String part) {
+        for (TextView tv : allText(activity)) {
+            if (String.valueOf(tv.getText()).contains(part)
+                    && tv.getVisibility() == View.VISIBLE) return tv;
+        }
+        return null;
+    }
+
+    private int topOf(View view) {
+        int top = 0;
+        View v = view;
+        while (v != null && !(v.getParent() instanceof ViewGroup
+                && ((ViewGroup) v.getParent()).getId()
+                        == android.R.id.content)) {
+            top += v.getTop();
+            if (!(v.getParent() instanceof View)) break;
+            v = (View) v.getParent();
+        }
+        return top;
+    }
+
+    private int bottomOf(View view) {
+        return topOf(view) + view.getHeight();
+    }
+
+    private void assertOnScreen(String name, View view) {
+        assertTrue(name + " height must be > 0", view.getHeight() > 0);
+        assertTrue(name + " top on-screen: " + topOf(view),
+                topOf(view) >= 0 && topOf(view) < H);
+        assertTrue(name + " bottom on-screen: " + bottomOf(view),
+                bottomOf(view) > 0 && bottomOf(view) <= H);
+    }
+}

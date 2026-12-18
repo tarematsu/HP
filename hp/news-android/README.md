@@ -33,3 +33,10 @@ and caches them locally for offline viewing.
   `./publish-update.sh` (rebuilds `dist/News.apk` + manifest), push main.
 - Back button: article detail -> back to list; on the top list screen it
   exits the app.
+- Layout regression test (Robolectric, JVM): `app/src/test/.../
+  MainActivityLayoutTest` measure/layouts the list screen at 1080x2200
+  and asserts category tabs, status line, bottom nav and a cached
+  article row are on-screen (also with an empty cache). Run
+  `./run-layout-test.sh` before publishing (manual aapt2/javac/JUnit
+  pipeline because the Gradle daemon OOMs on the VM; the same test
+  also runs via Gradle `:app:testDebugUnitTest` where Gradle works).

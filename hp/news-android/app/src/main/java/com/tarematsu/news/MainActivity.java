@@ -48,7 +48,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Offline Yahoo!ニュース viewer matching the original app's dark layout:
- * dark list with boxed category tabs and weather row, dark article page
+ * dark list with boxed category tabs, dark article page
  * with a bottom comment preview bar, and a dedicated comments page.
  * Articles/comments are prefetched and cached for offline reading.
  */
@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
     private ListView listView;
+    private TextView emptyView;
     private TextView statusView;
     private boolean refreshing;
     private boolean fetchingComments;
@@ -112,7 +113,6 @@ public class MainActivity extends Activity {
         AppUpdater.checkOnLaunch(this);
         showList();
         loadCategoryAsync(true);
-        fetchWeatherIfStale();
     }
 
     private SharedPreferences prefs() {
@@ -202,23 +202,26 @@ public class MainActivity extends Activity {
 
     private void showList() {
         screen = Screen.LIST;
+        // Fixed heights for every chrome row and a fresh LayoutParams
+        // per child. The previous wrap-content rows (with one shared
+        // LayoutParams instance reused for six children) rendered on
+        // device with a huge blank gap and the bottom nav pushed
+        // off-screen; do not reintroduce either.
         LinearLayout root = col();
         root.setBackgroundColor(BG);
-        // Explicit params for every child: relying on generated defaults
-        // let the tab strip / weather row take ambiguous heights.
-        LinearLayout.LayoutParams fullWrap = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        root.addView(topBar(), fullWrap);
-        root.addView(categoryTabs(), fullWrap);
-        root.addView(weatherRow(), fullWrap);
+        root.addView(topBar(), fixedRow(56));
+        root.addView(categoryTabs(), fixedRow(54));
 
-        statusView = tv("", 10, FAINT, false);
-        statusView.setPadding(dp(14), dp(3), dp(14), dp(3));
+        statusView = tv(selectedCategory + " 読み込み中…", 11, FAINT, false);
+        statusView.setPadding(dp(14), 0, dp(14), 0);
+        statusView.setGravity(Gravity.CENTER_VERTICAL);
         statusView.setSingleLine(true);
         statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        root.addView(statusView, fullWrap);
-        root.addView(divider(), fullWrap);
+        root.addView(statusView, fixedRow(24));
+        View line = new View(this);
+        line.setBackgroundColor(BORDER);
+        root.addView(line, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
         listView = new ListView(this);
         listView.setBackgroundColor(BG);
@@ -249,21 +252,30 @@ public class MainActivity extends Activity {
             }
         });
         FrameLayout listArea = new FrameLayout(this);
+        listArea.setBackgroundColor(BG);
         listArea.addView(listView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView empty = tv("記事がありません。⟳で取得してください。",
+        emptyView = tv("記事がありません。⟳で取得してください。",
                 14, GRAY, false);
-        empty.setGravity(Gravity.CENTER);
-        empty.setVisibility(View.GONE);
-        listArea.addView(empty, new FrameLayout.LayoutParams(
+        emptyView.setGravity(Gravity.CENTER);
+        emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
+        // Visibility is managed in refreshList() directly; relying on
+        // ListView.setEmptyView left the area blank when no adapter
+        // had been set yet (cache still loading / load failed).
+        listArea.addView(emptyView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        listView.setEmptyView(empty);
         root.addView(listArea, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(bottomNav(), fullWrap);
+        root.addView(bottomNav(), fixedRow(62));
         setContentView(root);
+        refreshList();
+    }
+
+    private LinearLayout.LayoutParams fixedRow(int heightDp) {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp));
     }
 
     /** Gear | YAHOO!ニュース JAPAN | search + refresh, as in the original. */
@@ -330,86 +342,6 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Weather row (川越市) + 朝刊, fetched from Open-Meteo and cached. */
-    private LinearLayout weatherRow() {
-        LinearLayout bar = row();
-        bar.setPadding(dp(14), dp(4), dp(14), dp(6));
-        SharedPreferences p = prefs();
-        String icon = p.getString("weatherIcon", "☀");
-        int hi = p.getInt("weatherHi", Integer.MIN_VALUE);
-        int lo = p.getInt("weatherLo", Integer.MIN_VALUE);
-
-        bar.addView(tv("川越市", 13, GRAY, false));
-        TextView iconView = tv("  " + icon + "  ", 18, ORANGE, false);
-        bar.addView(iconView);
-        if (hi != Integer.MIN_VALUE) {
-            bar.addView(tv(hi + "℃", 17, Color.rgb(240, 110, 110), false));
-            bar.addView(tv(" / ", 13, GRAY, false));
-            bar.addView(tv(lo + "℃", 17, BLUE, false));
-        } else {
-            bar.addView(tv("--℃ / --℃", 15, GRAY, false));
-        }
-        bar.addView(new View(this), weight(1f));
-        View sep = new View(this);
-        sep.setBackgroundColor(BORDER);
-        bar.addView(sep, new LinearLayout.LayoutParams(1, dp(22)));
-        TextView morning = tv("  🌅 朝刊  ›", 14, GRAY, false);
-        morning.setOnClickListener(v -> selectCategory("主要"));
-        bar.addView(morning);
-        return bar;
-    }
-
-    private void fetchWeatherIfStale() {
-        if (System.currentTimeMillis() - prefs().getLong("weatherAt", 0)
-                < AUTO_REFRESH_AGE_MS) return;
-        executor.execute(() -> {
-            try {
-                // Kawagoe, Saitama. Open-Meteo needs no API key.
-                String url = "https://api.open-meteo.com/v1/forecast"
-                        + "?latitude=35.9251&longitude=139.4858"
-                        + "&daily=weather_code,temperature_2m_max,"
-                        + "temperature_2m_min&timezone=Asia%2FTokyo"
-                        + "&forecast_days=1";
-                HttpURLConnection conn =
-                        (HttpURLConnection) new URL(url).openConnection();
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream(),
-                                StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) sb.append(line);
-                }
-                JSONObject daily = new JSONObject(sb.toString())
-                        .getJSONObject("daily");
-                int code = daily.getJSONArray("weather_code").getInt(0);
-                int hi = (int) Math.round(daily
-                        .getJSONArray("temperature_2m_max").getDouble(0));
-                int lo = (int) Math.round(daily
-                        .getJSONArray("temperature_2m_min").getDouble(0));
-                String icon = code == 0 ? "☀"
-                        : code <= 3 ? "⛅"
-                        : code >= 71 && code <= 77 ? "❄"
-                        : code >= 51 ? "🌧" : "☁";
-                prefs().edit()
-                        .putString("weatherIcon", icon)
-                        .putInt("weatherHi", hi)
-                        .putInt("weatherLo", lo)
-                        .putLong("weatherAt", System.currentTimeMillis())
-                        .apply();
-                runOnUiThread(() -> {
-                    if (screen == Screen.LIST) {
-                        showList();
-                        refreshList();
-                    }
-                });
-            } catch (Exception ignored) {
-                // Keep the cached weather (or placeholder) offline.
-            }
-        });
-    }
-
     /** Bottom nav ホーム/スレッド/ライブ/マイページ (non-home placeholder). */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
@@ -459,16 +391,28 @@ public class MainActivity extends Activity {
         final String category = selectedCategory;
         final int generation = ++loadGeneration;
         new Thread(() -> {
-            JSONArray loaded = NewsStore.load(this, category);
-            long fetched = NewsStore.lastFetch(this, category);
+            JSONArray loaded = new JSONArray();
+            long fetched = 0;
+            try {
+                JSONObject meta = NewsStore.loadCategory(this, category);
+                loaded = meta.optJSONArray("articles");
+                if (loaded == null) loaded = new JSONArray();
+                fetched = meta.optLong("fetchedAt", 0);
+            } catch (Throwable ignored) {
+                // Corrupt/oversized cache: NewsStore quarantines it;
+                // fall through with an empty list + refresh below so
+                // the screen never stays blank.
+            }
+            final JSONArray result = loaded;
+            final long resultFetched = fetched;
             runOnUiThread(() -> {
                 if (generation != loadGeneration
                         || !category.equals(selectedCategory)) return;
-                articles = loaded;
-                lastFetchAt = fetched;
+                articles = result;
+                lastFetchAt = resultFetched;
                 if (screen == Screen.LIST) refreshList();
-                if (refreshIfStale && (loaded.length() == 0
-                        || System.currentTimeMillis() - fetched
+                if (refreshIfStale && (result.length() == 0
+                        || System.currentTimeMillis() - resultFetched
                                 > AUTO_REFRESH_AGE_MS)) {
                     refresh();
                 }
@@ -491,6 +435,11 @@ public class MainActivity extends Activity {
 
     private void refreshList() {
         updateStatus();
+        if (listView == null) return;
+        if (emptyView != null) {
+            emptyView.setVisibility(articles.length() == 0
+                    ? View.VISIBLE : View.GONE);
+        }
         if (listAdapter == null) {
             listAdapter = new BaseAdapter() {
                 @Override public int getCount() {
@@ -982,7 +931,6 @@ public class MainActivity extends Activity {
         refreshing = true;
         String category = selectedCategory;
         if (screen == Screen.LIST) refreshList();
-        fetchWeatherIfStale();
         executor.execute(() -> {
             String message;
             try {
@@ -992,8 +940,11 @@ public class MainActivity extends Activity {
                 message = "取得に失敗しました（オフライン表示中）";
             }
             String resultMessage = message;
-            JSONArray loaded = NewsStore.load(this, selectedCategory);
-            long fetched = NewsStore.lastFetch(this, selectedCategory);
+            JSONObject meta = NewsStore.loadCategory(this, selectedCategory);
+            JSONArray parsed = meta.optJSONArray("articles");
+            final JSONArray loaded = parsed == null
+                    ? new JSONArray() : parsed;
+            long fetched = meta.optLong("fetchedAt", 0);
             runOnUiThread(() -> {
                 refreshing = false;
                 articles = loaded;

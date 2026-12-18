@@ -50,6 +50,12 @@ final class NewsStore {
     };
     static final String DEFAULT_CATEGORY = "主要";
     private static final int MAX_ARTICLES_PER_CATEGORY = 300;
+    // Total across categories: 10 categories x 300 articles with bodies
+    // and 50 comments each makes a store file too large to parse
+    // reliably on device, which left the list blank. Keep the newest.
+    private static final int MAX_ARTICLES_TOTAL = 1200;
+    private static final int SCHEMA_VERSION = 2;
+    private static final long MAX_STORE_BYTES = 40L * 1024 * 1024;
     private static final int FETCH_ARTICLES = 30;
     private static final int FETCH_CATEGORY_ARTICLES = 20;
     private static final long MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000;
@@ -85,7 +91,10 @@ final class NewsStore {
 
     /** Cached articles for one category (legacy entries count as 主要). */
     static JSONArray load(Context context, String category) {
-        JSONObject root = loadRoot(context);
+        return loadFromRoot(loadRoot(context), category);
+    }
+
+    private static JSONArray loadFromRoot(JSONObject root, String category) {
         JSONArray all = root.optJSONArray("articles");
         if (all == null) return new JSONArray();
         // Latest first, then the cached tail continuing below:
@@ -125,6 +134,26 @@ final class NewsStore {
         return articles;
     }
 
+    /**
+     * Articles + last-fetch time for one category from a single store
+     * parse. load() + lastFetch() used to parse the whole (potentially
+     * tens-of-MB) file twice per category tap.
+     */
+    static JSONObject loadCategory(Context context, String category) {
+        JSONObject root = loadRoot(context);
+        JSONObject out = new JSONObject();
+        try {
+            out.put("articles", loadFromRoot(root, category));
+            long at = fetchedAtByCategory(root).optLong(category, 0);
+            if (at == 0 && DEFAULT_CATEGORY.equals(category)) {
+                at = root.optLong("fetchedAt", 0); // legacy store
+            }
+            out.put("fetchedAt", at);
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
     /** Newest first: publication time, then fetch time as tiebreak. */
     private static void sortNewestFirst(List<JSONObject> list) {
         Collections.sort(list, (a, b) -> {
@@ -160,14 +189,38 @@ final class NewsStore {
     }
 
     private static JSONObject loadRoot(Context context) {
+        File file = new File(dir(context), "articles.json");
         try {
-            File file = new File(dir(context), "articles.json");
             if (!file.exists()) return new JSONObject();
+            if (file.length() > MAX_STORE_BYTES) {
+                // Oversized store from before the total cap: parsing
+                // it can OOM/stall the load thread and leave a blank
+                // list. Quarantine and start fresh; refresh refills.
+                quarantine(file);
+                return new JSONObject();
+            }
             String text = new String(readAll(new FileInputStream(file)),
                     StandardCharsets.UTF_8);
-            return new JSONObject(text);
-        } catch (Exception e) {
+            JSONObject root = new JSONObject(text);
+            if (!(root.optJSONArray("articles") instanceof JSONArray)
+                    && root.has("articles")) {
+                quarantine(file); // incompatible schema
+                return new JSONObject();
+            }
+            return root;
+        } catch (Throwable e) {
+            quarantine(file);
             return new JSONObject();
+        }
+    }
+
+    private static void quarantine(File file) {
+        try {
+            File bak = new File(file.getParentFile(),
+                    "articles.json.bak");
+            if (bak.exists()) bak.delete();
+            if (!file.renameTo(bak)) file.delete();
+        } catch (Exception ignored) {
         }
     }
 
@@ -175,6 +228,7 @@ final class NewsStore {
                                    JSONObject fetchedAtByCategory)
             throws Exception {
         JSONObject root = new JSONObject();
+        root.put("schemaVersion", SCHEMA_VERSION);
         root.put("fetchedAt",
                 fetchedAtByCategory.optLong(DEFAULT_CATEGORY, 0));
         root.put("fetchedAtByCategory", fetchedAtByCategory);
@@ -283,7 +337,10 @@ final class NewsStore {
         }
         sortNewestFirst(sorted);
         out = new JSONArray();
-        for (JSONObject o : sorted) out.put(o);
+        for (JSONObject o : sorted) {
+            if (out.length() >= MAX_ARTICLES_TOTAL) break;
+            out.put(o);
+        }
         JSONObject fetchedAt = fetchedAtByCategory(root);
         fetchedAt.put(category, now);
         writeStore(context, out, fetchedAt);
