@@ -34,6 +34,19 @@ inline void WakeCloud() noexcept {
   }
 }
 
+// Stage transitions during an hourly capture would otherwise each trigger a
+// cloud exchange. Debounce progress wakes to one per minute; the snapshot
+// still rides the next regular exchange, and failures wake immediately.
+inline void WakeCloudDebounced() noexcept {
+  static std::atomic<int64_t> lastWakeAt{0};
+  const int64_t now = UnixMillis();
+  int64_t previous = lastWakeAt.load(std::memory_order_relaxed);
+  if (now - previous < 60'000) return;
+  if (!lastWakeAt.compare_exchange_strong(previous, now,
+                                          std::memory_order_relaxed)) return;
+  WakeCloud();
+}
+
 inline void Mark(std::string_view stage, bool started = false,
                  bool ticked = false) {
   bool changed = false;
@@ -52,7 +65,7 @@ inline void Mark(std::string_view stage, bool started = false,
       changed = true;
     }
   }
-  if (changed) WakeCloud();
+  if (changed) WakeCloudDebounced();
 }
 
 inline void MarkTick() {
@@ -70,7 +83,7 @@ inline void MarkTick() {
       changed = true;
     }
   }
-  if (changed) WakeCloud();
+  if (changed) WakeCloudDebounced();
 }
 
 inline void MarkFailure(std::string_view error) {

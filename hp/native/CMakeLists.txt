@@ -15,17 +15,8 @@ option(HOMEPANEL_CI_STATIC_ANALYSIS "Run MSVC native code analysis" OFF)
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
-# Radar base layers are composed server-side (cloud radar frame); the native
-# app only displays the precomposed frame, so the satellite/map PNGs are not
-# embedded in the binary or extracted at startup.
-set(HOMEPANEL_WASTE_BOTTLES_CANS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ui/waste-icons/bottles-cans.png")
-set(HOMEPANEL_WASTE_NONBURNABLE_HAZARDOUS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ui/waste-icons/nonburnable-hazardous.png")
-set(HOMEPANEL_WASTE_PAPER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ui/waste-icons/paper.png")
-if(NOT EXISTS "${HOMEPANEL_WASTE_BOTTLES_CANS_SOURCE}" OR
-   NOT EXISTS "${HOMEPANEL_WASTE_NONBURNABLE_HAZARDOUS_SOURCE}" OR
-   NOT EXISTS "${HOMEPANEL_WASTE_PAPER_SOURCE}")
-  message(FATAL_ERROR "Bundled waste icons are missing from scripts/ui/waste-icons")
-endif()
+# Radar base layers are composed server-side and waste notices are text;
+# no dashboard images are embedded except weather icons.
 
 file(GLOB HOMEPANEL_WEATHER_ICON_FILES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ui/weather-icons/*.png")
@@ -64,9 +55,6 @@ add_custom_target(homepanel_version_files ALL
           -DOUTPUT_HOME_RC=${HOMEPANEL_GENERATED_HOME_RC}
           -DOUTPUT_UPDATER_RC=${HOMEPANEL_GENERATED_UPDATER_RC}
           -DOUTPUT_VERSION_H=${HOMEPANEL_GENERATED_VERSION_H}
-          -DHOMEPANEL_WASTE_BOTTLES_CANS=${HOMEPANEL_WASTE_BOTTLES_CANS_SOURCE}
-          -DHOMEPANEL_WASTE_NONBURNABLE_HAZARDOUS=${HOMEPANEL_WASTE_NONBURNABLE_HAZARDOUS_SOURCE}
-          -DHOMEPANEL_WASTE_PAPER=${HOMEPANEL_WASTE_PAPER_SOURCE}
           -DHOMEPANEL_WEATHER_ICON_RC_INCLUDE=${HOMEPANEL_WEATHER_ICON_RC_INCLUDE}
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/write_version_files.cmake"
   BYPRODUCTS
@@ -173,7 +161,7 @@ set(HOMEPANEL_RESOURCE_SOURCES
   "${HOMEPANEL_GENERATED_HOME_RC}"
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/HomePanel.manifest")
 set_source_files_properties("${HOMEPANEL_GENERATED_HOME_RC}" PROPERTIES
-  OBJECT_DEPENDS "${HOMEPANEL_WASTE_BOTTLES_CANS_SOURCE};${HOMEPANEL_WASTE_NONBURNABLE_HAZARDOUS_SOURCE};${HOMEPANEL_WASTE_PAPER_SOURCE};${HOMEPANEL_WEATHER_ICON_FILES}")
+  OBJECT_DEPENDS "${HOMEPANEL_WEATHER_ICON_FILES}")
 
 add_executable(HomePanel WIN32
   ${HOMEPANEL_CORE_SOURCES}

@@ -58,12 +58,6 @@ struct RuntimeAsset {
 
 #include "weather_icon_assets.h"
 
-constexpr RuntimeAsset kRuntimeAssets[] = {
-    {120, L"waste-icons/bottles-cans.png"},
-    {121, L"waste-icons/nonburnable-hazardous.png"},
-    {122, L"waste-icons/paper.png"},
-};
-
 void AppendAssetStamp(std::string& stamp, const RuntimeAsset& asset) {
   const ResourceView content = ReadResource(asset.id);
   stamp.push_back('|');
@@ -79,22 +73,18 @@ std::string ExecutableStamp(const fs::path& executable) {
   const auto size = fs::file_size(executable, error);
   std::string stamp = WideToUtf8(kVersion);
   stamp.reserve(stamp.size() + 64 +
-                (std::size(kRuntimeAssets) + std::size(kWeatherIconAssets)) * 40);
+                std::size(kWeatherIconAssets) * 40);
   stamp += "|native-assets-v5";
   if (!error) {
     stamp.push_back('|');
     AppendUnsigned(stamp, size);
   }
-  for (const RuntimeAsset& asset : kRuntimeAssets) AppendAssetStamp(stamp, asset);
   for (const RuntimeAsset& asset : kWeatherIconAssets) AppendAssetStamp(stamp, asset);
   return stamp;
 }
 
 bool RuntimeAssetsReady(const fs::path& folder, const std::string& stamp) {
   if (!file::MatchesText(folder / L"native-assets.signature", stamp)) return false;
-  for (const RuntimeAsset& asset : kRuntimeAssets) {
-    if (!file::NonEmpty(folder / asset.name)) return false;
-  }
   for (const RuntimeAsset& asset : kWeatherIconAssets) {
     if (!file::NonEmpty(folder / asset.name)) return false;
   }
@@ -133,6 +123,9 @@ void RemoveObsoleteDashboardFiles(const fs::path& folder) {
       L"radar-base.png",
       L"radar-satellite.png",
       L"radar-map.png",
+      L"waste-icons/bottles-cans.png",
+      L"waste-icons/nonburnable-hazardous.png",
+      L"waste-icons/paper.png",
       L"performance.css",
       L"ui-overrides.css",
       L"canvas-transparency.js",
@@ -161,22 +154,16 @@ bool InstallRuntimeAssets() noexcept {
     const std::string signature = ExecutableStamp(executable);
     if (!RuntimeAssetsReady(folder, signature)) {
       bool installed = true;
-      for (const RuntimeAsset& asset : kRuntimeAssets) {
-        fs::create_directories((folder / asset.name).parent_path(), error);
-        if (error) {
-          installed = false;
-          error.clear();
-        }
-        installed = WriteContent(folder / asset.name, ReadResource(asset.id)) && installed;
-      }
       fs::create_directories(folder / L"weather-icons", error);
       if (error) installed = false;
       for (const RuntimeAsset& asset : kWeatherIconAssets) {
         installed = WriteContent(folder / asset.name, ReadResource(asset.id)) && installed;
       }
       if (!installed || !WriteContent(folder / L"native-assets.signature", signature)) return false;
+      // Obsolete-file cleanup only needs to run when assets changed; doing
+      // it on every startup costs ~36 filesystem operations for nothing.
+      RemoveObsoleteDashboardFiles(folder);
     }
-    RemoveObsoleteDashboardFiles(folder);
     return true;
   } catch (...) {
     return false;

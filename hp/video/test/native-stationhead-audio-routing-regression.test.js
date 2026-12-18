@@ -32,9 +32,8 @@ test('single Stationhead mute path uses only the native WebView2 mute API', () =
 });
 
 test('dashboard runtime installs only native image assets; radar layers stay server-side', () => {
-  const runtimeAssets = section(assets, 'constexpr RuntimeAsset kRuntimeAssets[]', 'void AppendAssetStamp(');
-  assert.doesNotMatch(runtimeAssets, /radar-satellite\.png|radar-map\.png/);
-  assert.doesNotMatch(runtimeAssets, /radar-base\.png|\.js/);
+  assert.doesNotMatch(assets, /kRuntimeAssets/);
+  assert.match(assets, /kWeatherIconAssets/);
 
   const obsolete = section(assets, 'void RemoveObsoleteDashboardFiles(', '}  // namespace');
   assert.match(obsolete, /L"app\.js"/);
