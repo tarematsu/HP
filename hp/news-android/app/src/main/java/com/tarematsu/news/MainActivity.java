@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
         "IT", "科学", "ライフ", "地域",
     };
 
-    private enum Screen { LIST, DETAIL, COMMENTS }
+    private enum Screen { LIST, DETAIL }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -660,10 +660,12 @@ public class MainActivity extends Activity {
             video.setOnClickListener(v -> openUrl(videoUrl));
             body.addView(video);
         }
+        // One-screen scroll: full body, then the comment list directly
+        // below it (no tap-to-expand, no separate comments screen).
+        body.addView(inlineComments(article, scroll));
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(commentPreviewBar(article));
         setContentView(root);
         if (scrollY > 0) {
             scroll.post(() -> scroll.scrollTo(0, scrollY));
@@ -699,43 +701,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Bottom comment preview bar; tap opens the comments page. */
-    private LinearLayout commentPreviewBar(JSONObject article) {
-        LinearLayout bar = col();
-        bar.setBackgroundColor(BG2);
-        bar.setPadding(dp(14), dp(8), dp(14), dp(10));
-        int total = commentTotal(article);
-        TextView count = tv("💬" + NumberFormat.getInstance(Locale.JAPAN)
-                .format(total), 14, BLUE, true);
-        bar.addView(count);
-        JSONArray comments = article.optJSONArray("comments");
-        if (comments != null && comments.length() > 0) {
-            JSONObject first = comments.optJSONObject(0);
-            if (first != null) {
-                LinearLayout preview = row();
-                preview.setGravity(Gravity.TOP);
-                preview.setPadding(0, dp(6), 0, 0);
-                preview.addView(avatar());
-                TextView text = tv(first.optString("text"), 13, INK, false);
-                text.setMaxLines(3);
-                text.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                text.setLineSpacing(0, 1.4f);
-                LinearLayout.LayoutParams params = weight(1f);
-                params.leftMargin = dp(10);
-                preview.addView(text, params);
-                bar.addView(preview);
-            }
-        } else {
-            TextView none = tv(article.optBoolean("commentsDisabled", false)
-                    ? "この記事はコメントを受け付けていません"
-                    : "コメントを見る", 13, GRAY, false);
-            none.setPadding(0, dp(4), 0, 0);
-            bar.addView(none);
-        }
-        bar.setOnClickListener(v -> showComments(article));
-        return bar;
-    }
-
     private TextView avatar() {
         TextView avatar = tv("☺", 20, Color.rgb(46, 125, 50), false);
         avatar.setGravity(Gravity.CENTER);
@@ -747,57 +712,25 @@ public class MainActivity extends Activity {
         return avatar;
     }
 
-    // ---------- Comments page ----------
 
-    private void showComments(JSONObject article) {
-        screen = Screen.COMMENTS;
-        currentArticle = article;
-        LinearLayout root = col();
-        root.setBackgroundColor(BG);
-
-        LinearLayout topBar = row();
-        topBar.setPadding(dp(8), dp(8), dp(12), dp(8));
-        TextView back = tv("←", 24, INK, false);
-        back.setPadding(dp(8), dp(4), dp(12), dp(4));
-        back.setOnClickListener(v -> showDetail(article, 0));
-        topBar.addView(back);
-        TextView heading = tv("コメント一覧", 19, INK, true);
-        heading.setGravity(Gravity.CENTER);
-        topBar.addView(heading, weight(1f));
-        TextView refresh = tv("⟳", 24, INK, false);
-        refresh.setPadding(dp(8), dp(2), dp(6), dp(2));
-        refresh.setOnClickListener(v -> fetchMore(article));
-        topBar.addView(refresh);
-        root.addView(topBar);
-        root.addView(divider());
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
-        LinearLayout body = col();
-        body.setPadding(dp(16), dp(14), dp(16), dp(24));
-
-        TextView title = tv(article.optString("title"), 16, INK, true);
-        title.setLineSpacing(0, 1.35f);
-        body.addView(title);
-        String source = article.optString("source");
-        TextView meta = tv((source.isEmpty() ? "" : source + "  ")
-                + dateText(article) + "配信", 12, GRAY, false);
-        meta.setPadding(0, dp(6), 0, dp(12));
-        body.addView(meta);
-
-        Button backToArticle = new Button(this);
-        backToArticle.setText("記事に戻る");
-        backToArticle.setTextColor(BLUE);
-        backToArticle.setTextSize(15);
-        backToArticle.setBackground(outline(BLUE, 6));
-        backToArticle.setOnClickListener(v -> showDetail(article, 0));
-        body.addView(backToArticle, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+    /** Comment list shown directly under the article body. */
+    private LinearLayout inlineComments(JSONObject article,
+                                        ScrollView scroll) {
+        LinearLayout section = col();
+        section.setPadding(0, dp(24), 0, 0);
+        View thick = new View(this);
+        thick.setBackgroundColor(BG2);
+        LinearLayout.LayoutParams thickParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
+        thickParams.leftMargin = -dp(16);
+        thickParams.rightMargin = -dp(16);
+        section.addView(thick, thickParams);
 
         int total = commentTotal(article);
         LinearLayout countRow = row();
-        countRow.setPadding(0, dp(14), 0, dp(10));
-        countRow.addView(tv("💬" + NumberFormat.getInstance(Locale.JAPAN)
+        countRow.setPadding(0, dp(16), 0, dp(10));
+        countRow.addView(tv("コメント", 18, INK, true));
+        countRow.addView(tv("  💬" + NumberFormat.getInstance(Locale.JAPAN)
                 .format(total), 15, BLUE, true));
         countRow.addView(new View(this), weight(1f));
         TextView order = tv((commentsNewest ? "新着順" : "おすすめ順")
@@ -805,23 +738,25 @@ public class MainActivity extends Activity {
         order.setPadding(dp(8), dp(4), dp(4), dp(4));
         order.setOnClickListener(v -> {
             commentsNewest = !commentsNewest;
-            showComments(article);
+            showDetail(article, scroll.getScrollY());
         });
         countRow.addView(order);
-        body.addView(countRow);
-        body.addView(divider());
+        section.addView(countRow);
+        section.addView(divider());
 
         List<JSONObject> comments = sortedComments(article);
         if (comments.isEmpty()) {
-            TextView empty = tv("取得済みのコメントはありません。"
-                    + "下のボタンで取得できます（オンライン）。",
+            TextView empty = tv(article.optBoolean("commentsDisabled", false)
+                    ? "この記事はコメントを受け付けていません"
+                    : "取得済みのコメントはありません。"
+                            + "下のボタンで取得できます（オンライン）。",
                     14, GRAY, false);
             empty.setPadding(0, dp(18), 0, dp(18));
-            body.addView(empty);
+            section.addView(empty);
         } else {
             for (JSONObject comment : comments) {
-                body.addView(commentRow(comment));
-                body.addView(divider());
+                section.addView(commentRow(comment));
+                section.addView(divider());
             }
         }
 
@@ -832,7 +767,7 @@ public class MainActivity extends Activity {
                 12, FAINT, false);
         fetched.setGravity(Gravity.CENTER);
         fetched.setPadding(0, dp(14), 0, dp(8));
-        body.addView(fetched);
+        section.addView(fetched);
 
         boolean disabled = article.optBoolean("commentsDisabled", false);
         boolean exhausted = disabled || (have > 0
@@ -847,15 +782,10 @@ public class MainActivity extends Activity {
         more.setTextSize(15);
         more.setBackground(outline(exhausted ? BORDER : BLUE, 24));
         more.setEnabled(!exhausted && !fetchingComments);
-        more.setOnClickListener(v -> fetchMore(article));
-        body.addView(more, new LinearLayout.LayoutParams(
+        more.setOnClickListener(v -> fetchMore(article, scroll.getScrollY()));
+        section.addView(more, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-
-        scroll.addView(body);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(commentInputBar());
-        setContentView(root);
+        return section;
     }
 
     private List<JSONObject> sortedComments(JSONObject article) {
@@ -963,28 +893,10 @@ public class MainActivity extends Activity {
         return group;
     }
 
-    /** Bottom comment input (posting unsupported: offline viewer). */
-    private LinearLayout commentInputBar() {
-        LinearLayout bar = row();
-        bar.setBackgroundColor(BG2);
-        bar.setPadding(dp(12), dp(8), dp(12), dp(10));
-        bar.addView(avatar());
-        TextView input = tv("コメントを入力", 14, FAINT, false);
-        input.setBackground(rounded(BG, 22));
-        input.setPadding(dp(16), dp(11), dp(16), dp(11));
-        LinearLayout.LayoutParams params = weight(1f);
-        params.leftMargin = dp(10);
-        bar.addView(input, params);
-        bar.setOnClickListener(v -> Toast.makeText(this,
-                "投稿は未対応です（閲覧・オフライン保存用）",
-                Toast.LENGTH_SHORT).show());
-        return bar;
-    }
-
-    private void fetchMore(JSONObject article) {
+    private void fetchMore(JSONObject article, int scrollY) {
         if (fetchingComments) return;
         fetchingComments = true;
-        showComments(article);
+        if (screen == Screen.DETAIL) showDetail(article, scrollY);
         executor.execute(() -> {
             String message;
             try {
@@ -1008,7 +920,7 @@ public class MainActivity extends Activity {
                         break;
                     }
                 }
-                if (screen == Screen.COMMENTS) showComments(updated);
+                if (screen == Screen.DETAIL) showDetail(updated, scrollY);
                 Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT)
                         .show();
             });
@@ -1051,9 +963,7 @@ public class MainActivity extends Activity {
     /** Back: comments -> article -> list; on the top screen, exit. */
     @Override
     public void onBackPressed() {
-        if (screen == Screen.COMMENTS && currentArticle != null) {
-            showDetail(currentArticle, 0);
-        } else if (screen == Screen.DETAIL) {
+        if (screen == Screen.DETAIL) {
             showList();
             refreshList();
         } else {
