@@ -111,6 +111,7 @@ set(HOMEPANEL_CORE_SOURCES
   src/app_update.cpp
   src/app_messages.cpp
   src/app_commands.cpp
+  src/native_monitor.cpp
   src/config.cpp
   src/cloud_config.cpp
   src/logger.cpp

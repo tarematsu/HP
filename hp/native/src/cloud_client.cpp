@@ -407,6 +407,24 @@ std::string CloudClient::FetchUpdateManifest() {
   return std::string(response.body.begin(), response.body.end());
 }
 
+bool CloudClient::UploadNativeMonitor(const std::string& jsonBody) {
+  try {
+    const auto response =
+        Request(L"POST", L"/v1/native-monitor", deviceToken_, {}, jsonBody);
+    if (response.status != 200) {
+      log_.Warn(L"Native monitor returned HTTP " + std::to_wstring(response.status));
+      return false;
+    }
+    return true;
+  } catch (const std::exception& error) {
+    log_.Warn(L"Native monitor upload failed: " + Utf8ToWide(error.what()));
+    return false;
+  } catch (...) {
+    log_.Warn(L"Native monitor upload failed with an unknown exception");
+    return false;
+  }
+}
+
 TelemetryReceipt CloudClient::SendTelemetry(const std::string& jsonBody) {
   try {
     const auto response = Request(L"POST", L"/v1/telemetry", deviceToken_, {}, jsonBody);

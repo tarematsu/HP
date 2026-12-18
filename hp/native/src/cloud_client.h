@@ -28,6 +28,7 @@ class CloudClient {
   bool RequestRemoteRefresh();
   std::string FetchUpdateManifest();
   TelemetryReceipt SendTelemetry(const std::string& json);
+  bool UploadNativeMonitor(const std::string& json);
   bool ImportTwivideoUrls(const std::vector<std::wstring>& urls);
   bool ImportXAnimeUrls(const std::vector<std::wstring>& urls);
   void QueueTelemetry(std::string json, TelemetryCallback callback);

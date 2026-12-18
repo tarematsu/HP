@@ -11,7 +11,7 @@ const UTF8_ENCODER = new TextEncoder();
 const HEX_DIGITS = "0123456789abcdef";
 
 interface UpdateFile { name: string; sha256: string; size: number; requireAuthenticode?: boolean; url?: string }
-interface UpdateManifest { version: string; signed?: boolean; files: UpdateFile[] }
+interface UpdateManifest { version: string; signed?: boolean; minimumVersion?: string; files: UpdateFile[] }
 
 function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
@@ -142,6 +142,20 @@ export async function updateManifestResponse(request: Request, env: Env): Promis
     if (!secret) throw new Error("signing unavailable");
     const manifest = parseManifest(await readObjectText(env, updateKey(env, "latest/update-manifest.json")));
 
+    try {
+      const floor = env.DATA_BUCKET
+        ? await env.DATA_BUCKET.get("native-monitor/minimum-version.json")
+        : null;
+      if (floor) {
+        const parsed = JSON.parse(await floor.text()) as { minimumVersion?: unknown };
+        const minimumVersion = String(parsed.minimumVersion ?? "");
+        if (RELEASE_VERSION_PATTERN.test(minimumVersion)) {
+          manifest.minimumVersion = minimumVersion;
+        }
+      }
+    } catch {
+      // Forced-update floor is best-effort; never block a normal update.
+    }
     const origin = new URL(request.url).origin;
     const expires = Math.floor(Date.now() / 1000) + SIGNED_URL_LIFETIME_SECONDS;
     for (const file of manifest.files) {

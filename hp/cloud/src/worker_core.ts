@@ -32,6 +32,12 @@ import type { Env } from "./sources";
 import { fetchStationhead } from "./spotify_source";
 import { stationheadHealthPayload } from "./stationhead_health";
 import { receiveCompactTelemetry } from "./telemetry_compact";
+import {
+  nativeMonitorLatest,
+  nativeMonitorMinimumVersion,
+  nativeMonitorScreenshot,
+  receiveNativeMonitor,
+} from "./native_monitor";
 import { queueUpdateCheckPing } from "./update_check";
 import {
   spotifyAccessToken,
@@ -283,6 +289,23 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (path === "/v1/telemetry/compact") {
     if (request.method !== "POST") return methodNotAllowed(["POST"]);
     return receiveCompactTelemetry(request, env, ctx);
+  }
+
+  if (path === "/v1/native-monitor") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    return receiveNativeMonitor(request, env);
+  }
+  if (path === "/v1/native-monitor/latest") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    return nativeMonitorLatest(request, env);
+  }
+  if (path === "/v1/native-monitor/screenshot") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    return nativeMonitorScreenshot(request, env);
+  }
+  if (path === "/v1/native-monitor/minimum-version") {
+    if (!["GET", "POST"].includes(request.method)) return methodNotAllowed(["GET", "POST"]);
+    return nativeMonitorMinimumVersion(request, env);
   }
 
   if (path === "/v1/card-usage") {

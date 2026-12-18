@@ -78,6 +78,11 @@ UpdateManifest ParseUpdateManifest(const std::string& json) {
   UpdateManifest manifest;
   manifest.version = root.GetNamedString(L"version", L"").c_str();
   manifest.signedBuild = root.GetNamedBoolean(L"signed", false);
+  manifest.minimumVersion = root.GetNamedString(L"minimumVersion", L"").c_str();
+  if (!manifest.minimumVersion.empty() &&
+      !ParseVersionParts(manifest.minimumVersion)) {
+    manifest.minimumVersion.clear();
+  }
   if (!ParseVersionParts(manifest.version)) throw std::runtime_error("invalid update version");
 
   std::map<std::wstring, bool> seen;

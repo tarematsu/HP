@@ -1,5 +1,7 @@
 #include "app.h"
 #include "version.h"
+#include "native_monitor.h"
+#include "onward_pause.h"
 #include <charconv>
 #include <limits>
 #include <winrt/Windows.Data.Json.h>
@@ -140,6 +142,45 @@ void App::SendTelemetryAsync() {
     if (logger_) logger_->Warn(L"Telemetry queue failed: " + Utf8ToWide(error.what()));
   } catch (...) {
     if (logger_) logger_->Warn(L"Telemetry queue failed with an unknown exception");
+  }
+}
+
+void App::SendNativeMonitorAsync(const char* reason) {
+  if (!cloudStarted_ || !cloud_ || OnwardPaused()) return;
+  if (monitorBusy_.exchange(true)) return;
+  if (monitorThread_.joinable()) monitorThread_.join();
+  NativeMonitorInput input;
+  input.window = window_;
+  input.deviceId = config_.deviceId;
+  input.appVersion = kVersion;
+  input.reason = reason;
+  input.screenState = selectedTab_ == WorkspaceTab::Main
+      ? "main"
+      : selectedTab_ == WorkspaceTab::Stationhead ? "stationhead" : "auth";
+  input.cloudFailures = cloud_->ConsecutiveFailures();
+  input.uptimeSec = std::max<int64_t>(0, (UnixMillis() - startupAt_) / 1000);
+  // Privacy: screenshot only of the dashboard (main tab), never other tabs.
+  input.includeScreenshot = selectedTab_ == WorkspaceTab::Main;
+  if (!lastErrorDialogTitle_.empty()) input.errors.push_back(lastErrorDialogTitle_);
+  {
+    std::lock_guard<std::mutex> lock(forcedUpdateMutex_);
+    input.forcedUpdate = forcedUpdateState_;
+  }
+  try {
+    monitorThread_ = std::thread([this, input] {
+      struct Guard {
+        std::atomic<bool>& busy;
+        ~Guard() { busy.store(false, std::memory_order_release); }
+      } guard{monitorBusy_};
+      try {
+        const std::string payload = BuildNativeMonitorPayload(input);
+        if (!payload.empty()) cloud_->UploadNativeMonitor(payload);
+      } catch (...) {
+        if (logger_) logger_->Warn(L"Native monitor snapshot failed");
+      }
+    });
+  } catch (...) {
+    monitorBusy_.store(false, std::memory_order_release);
   }
 }
 

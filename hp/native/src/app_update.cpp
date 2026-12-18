@@ -126,6 +126,46 @@ bool ManifestFilesDiffer(const UpdateManifest& manifest,
   return false;
 }
 
+
+// Forced-update loop prevention: at most 3 install attempts per target
+// version per 24 hours, persisted across restarts. The updater itself
+// restores its backup when an install fails (rollback), so a bad release
+// cannot brick the panel; this guard only stops repeated forced retries.
+struct ForcedUpdateState {
+  std::wstring target;
+  int attempts = 0;
+  int64_t lastAttemptMs = 0;
+};
+
+fs::path ForcedUpdateStatePath(const fs::path& dataDir) {
+  return dataDir / L"forced-update-state.txt";
+}
+
+ForcedUpdateState LoadForcedUpdateState(const fs::path& dataDir) {
+  ForcedUpdateState state;
+  std::wifstream input(ForcedUpdateStatePath(dataDir));
+  std::wstring target;
+  long long attempts = 0;
+  long long lastAttemptMs = 0;
+  if (input >> target >> attempts >> lastAttemptMs) {
+    state.target = target;
+    state.attempts = static_cast<int>(std::clamp<long long>(attempts, 0, 100));
+    state.lastAttemptMs = lastAttemptMs;
+  }
+  return state;
+}
+
+void SaveForcedUpdateState(const fs::path& dataDir, const ForcedUpdateState& state) {
+  const std::string text = WideToUtf8(state.target) + " " +
+      std::to_string(state.attempts) + " " + std::to_string(state.lastAttemptMs) + "\n";
+  AtomicWriteText(ForcedUpdateStatePath(dataDir), text);
+}
+
+void ClearForcedUpdateState(const fs::path& dataDir) {
+  std::error_code ignored;
+  fs::remove(ForcedUpdateStatePath(dataDir), ignored);
+}
+
 }  // namespace
 
 void App::CheckForUpdateAsync(bool explicitLocalRequest) {
@@ -166,14 +206,54 @@ void App::CheckForUpdateAsync(bool install, bool allowSameVersionRepair) {
           const bool replacementBuild =
               sameVersion && allowSameVersionRepair &&
               ManifestFilesDiffer(manifest, rootDir_);
-          if (!newerVersion && !replacementBuild) {
+          // Forced update: cloud minimum-version floor. Below it, install
+          // the manifest release even on a silent check, with persisted
+          // attempt limits so a failing release cannot loop forever.
+          const bool belowMinimum = !manifest.minimumVersion.empty() &&
+              IsVersionNewer(manifest.minimumVersion, currentVersion);
+          bool forcedInstall = false;
+          std::wstring forcedBlock;
+          if (!belowMinimum) {
+            ClearForcedUpdateState(dataDir_);
+            std::lock_guard<std::mutex> lock(forcedUpdateMutex_);
+            forcedUpdateState_.clear();
+          } else if (!newerVersion) {
+            forcedBlock = L"blocked: manifest " + manifest.version +
+                L" is below minimum " + manifest.minimumVersion;
+          } else {
+            ForcedUpdateState state = LoadForcedUpdateState(dataDir_);
+            const int64_t nowMs = UnixMillis();
+            if (state.target != manifest.version ||
+                nowMs - state.lastAttemptMs > 24LL * 60 * 60 * 1000) {
+              state = ForcedUpdateState{manifest.version, 0, 0};
+            }
+            if (state.attempts >= 3) {
+              forcedBlock = L"blocked: forced update to " + manifest.version +
+                  L" already attempted 3 times in 24h (loop prevention)";
+            } else {
+              state.attempts += 1;
+              state.lastAttemptMs = nowMs;
+              SaveForcedUpdateState(dataDir_, state);
+              forcedInstall = true;
+              std::lock_guard<std::mutex> lock(forcedUpdateMutex_);
+              forcedUpdateState_ = L"installing " + manifest.version +
+                  L" (minimum " + manifest.minimumVersion + L", attempt " +
+                  std::to_wstring(state.attempts) + L"/3)";
+            }
+          }
+          if (!forcedBlock.empty()) {
+            std::lock_guard<std::mutex> lock(forcedUpdateMutex_);
+            forcedUpdateState_ = forcedBlock;
+            if (logger_) logger_->Warn(L"Forced update " + forcedBlock);
+            message = L"強制更新を保留中: " + forcedBlock;
+          } else if (!newerVersion && !replacementBuild) {
             if (notify) {
               message.reserve(currentVersion.size() + 20);
               message.append(L"すでに最新バージョンです (v");
               message.append(currentVersion);
               message.push_back(L')');
             }
-          } else if (!install) {
+          } else if (!install && !forcedInstall) {
             message.reserve(manifest.version.size() + 24);
             message.append(L"HomePanel ");
             message.append(manifest.version);

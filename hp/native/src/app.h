@@ -64,6 +64,7 @@ class App {
   }
   void ProcessRemoteCommands();
   void SendTelemetryAsync();
+  void SendNativeMonitorAsync(const char* reason);
   void ClearDisplayCache();
   void CheckForUpdateAsync(bool explicitLocalRequest);
   void CheckForUpdateAsync(bool install, bool allowSameVersionRepair);
@@ -87,6 +88,12 @@ class App {
   std::vector<AirHistorySample> airHistory_;
   std::wstring toastText_;
   std::atomic<bool> telemetryBusy_{false};
+  std::atomic<bool> monitorBusy_{false};
+  std::thread monitorThread_;
+  int64_t lastMonitorAt_ = 0;
+  int64_t lastUpdateCheckAt_ = 0;
+  std::mutex forcedUpdateMutex_;
+  std::wstring forcedUpdateState_;
   std::atomic<bool> updateBusy_{false};
   std::thread telemetryThread_;
   std::thread updateThread_;

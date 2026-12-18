@@ -387,6 +387,7 @@ void App::StopServices() {
   if (cloud_) cloud_->Stop();
   if (sensors_) sensors_->Stop();
   if (telemetryThread_.joinable()) telemetryThread_.join();
+  if (monitorThread_.joinable()) monitorThread_.join();
   if (updateThread_.joinable()) updateThread_.join();
   cloud_.reset();
   sensors_.reset();
@@ -426,6 +427,7 @@ void App::Tick() {
       } else {
         lastErrorDialogTitle_ = dialog;
         errorDialogConfirmations_ = 1;
+        SendNativeMonitorAsync("error");
       }
       if (errorDialogConfirmations_ >= 2) {
         logger_->Error(L"Native error dialog detected; restarting without X: " +
@@ -507,6 +509,20 @@ void App::Tick() {
     lastTelemetryAt_ = now;
     SendTelemetryAsync();
   }
+  // Hourly auto-monitoring snapshot (startup snapshot after 2 minutes) and
+  // an hourly update check so a cloud minimum-version floor is enforced
+  // without waiting for the next restart.
+  if (cloudStarted_ && now - startupAt_ >= 120'000 &&
+      (lastMonitorAt_ == 0 || now - lastMonitorAt_ >= 3'600'000)) {
+    const bool first = lastMonitorAt_ == 0;
+    lastMonitorAt_ = now;
+    SendNativeMonitorAsync(first ? "startup" : "hourly");
+  }
+  if (cloudStarted_ && startupUpdateScheduled_ &&
+      now - lastUpdateCheckAt_ >= 3'600'000) {
+    lastUpdateCheckAt_ = now;
+    CheckForUpdateAsync(false);
+  }
   if (toastUntil_ && now >= toastUntil_) {
     toastUntil_ = 0;
     toastText_.clear();
@@ -552,6 +568,13 @@ void App::Tick() {
         nextTickMs,
         NextDelayFromDeadline(
             now, lastTelemetryAt_ + telemetryIntervalMs, kMaxAppTimerMs));
+    nextTickMs = std::min(
+        nextTickMs,
+        NextDelayFromDeadline(
+            now,
+            lastMonitorAt_ == 0 ? startupAt_ + 120'000
+                                : lastMonitorAt_ + 3'600'000,
+            kMaxAppTimerMs));
   }
   if (stationheadStarted_ && stationhead_) {
     // Until Stationhead has established audio, keep the App scheduler alive at
