@@ -1929,8 +1929,13 @@ public class MainActivity extends Activity {
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         top.addView(name, weight(1f));
+        // 株価 category lives under 資産 but its rows are market
+        // rows (funds + instruments): they keep the sparkline and
+        // red-up/blue-down coloring, unlike asset/liability rows.
         boolean assetRow = "資産".equals(NewsStore.sourceOfKey(
                         article.optString("category")))
+                && !"資産:株価".equals(
+                        article.optString("category"))
                 && !article.optBoolean("marketFund");
         boolean liability = assetRow
                 && article.optString("marketPrice").startsWith("-");
@@ -2655,9 +2660,17 @@ public class MainActivity extends Activity {
             View chart = marketChart(article, true);
             if (chart != null) {
                 TextView chartTitle = tv(
-                        "資産".equals(NewsStore.sourceOfKey(
-                                article.optString("category")))
-                                ? "純資産の推移" : "24時間チャート",
+                        article.optBoolean("marketFund")
+                                ? "基準価額の推移"
+                                : "資産:株価".equals(article
+                                        .optString("category"))
+                                        ? "24時間チャート"
+                                        : "資産".equals(NewsStore
+                                                .sourceOfKey(article
+                                                        .optString(
+                                                                "category")))
+                                                ? "純資産の推移"
+                                                : "24時間チャート",
                         13, GRAY, true);
                 chartTitle.setPadding(0, dp(14), 0, dp(4));
                 body.addView(chartTitle);

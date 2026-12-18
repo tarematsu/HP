@@ -1703,7 +1703,8 @@ final class NewsStore {
         String priceText = formatMarketValue(price, decimals);
         String sign = change > 0 ? "+" : "";
         String changeText = prev > 0
-                ? sign + formatMarketValue(change, decimals)
+                ? "前日比 " + sign
+                        + formatMarketValue(change, decimals)
                         + " (" + sign
                         + String.format(Locale.JAPAN, "%.2f", pct) + "%)"
                 : "";
@@ -1850,7 +1851,7 @@ final class NewsStore {
         body.append(name).append("\n\n");
         body.append("現在値　").append(priceText).append("\n");
         if (prev > 0) {
-            body.append("前日比　").append(changeText).append("\n");
+            body.append(changeText).append("\n");
         }
         if (weekBase > 0) {
             body.append("1週間比　").append(weekText).append("\n");
@@ -1960,15 +1961,38 @@ final class NewsStore {
     /** Fund name keyword -> Yahoo! Finance JP fund code. */
     static final String[][] FUND_CODES = {
         {"iFreeNEXT FANG+", "04311181"},
-        {"iFreeレバレッジ FANG+", "04314208"},
+        {"iFreeレバレッジFANG+", "04314208"},
         {"eMAXIS Slim 米国株式", "03311187"},
+        {"eMAXIS Slim S&P500", "03311187"},
         {"楽天日本株4.3倍ブル", "9I31115A"},
     };
 
-    static String fundCodeForName(String name) {
+    /** MF holding names vary in spacing / full-width digits. */
+    static String normalizeFundName(String name) {
         if (name == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (char c : name.toCharArray()) {
+            if (c == ' ' || c == '\u3000') continue;
+            if (c >= '\uff10' && c <= '\uff19') {
+                c = (char) ('0' + c - '\uff10');
+            } else if (c == '\uff0e') {
+                c = '.';
+            } else if (c == '\uff0b') {
+                c = '+';
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    static String fundCodeForName(String name) {
+        String normalized = normalizeFundName(name);
+        if (normalized.isEmpty()) return "";
         for (String[] entry : FUND_CODES) {
-            if (name.contains(entry[0])) return entry[1];
+            if (normalized.contains(
+                    normalizeFundName(entry[0]))) {
+                return entry[1];
+            }
         }
         return "";
     }
@@ -1976,16 +2000,45 @@ final class NewsStore {
     /** {navYen, changeText, dateText} from a Yahoo JP fund page. */
     static String[] parseFundNav(String html) {
         if (html == null) return null;
+        int anchor = html.indexOf("CommonPriceBoard__price");
+        String segment = anchor >= 0
+                ? html.substring(anchor,
+                        Math.min(html.length(), anchor + 4000))
+                : html;
+        String text = segment.replaceAll("<[^>]+>", " ")
+                .replaceAll("\\s+", " ");
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-                "CommonPriceBoard__price[^>]*>.*?"
-                        + "([0-9,]+)(?:<[^>]+>|\\s)*前日比"
-                        + "(?:<[^>]+>|\\s)*([+-]?[0-9,]+)"
+                "([0-9,]+)\\s*前日比\\s*([+-]?[0-9,]+)"
                         + "\\s*\\(\\s*([+-]?[0-9.]+)\\s*%\\s*\\)"
-                        + "\\s*([0-9]{1,2}/[0-9]{1,2})",
-                java.util.regex.Pattern.DOTALL).matcher(html);
+                        + "\\s*([0-9]{1,2}/[0-9]{1,2})")
+                .matcher(text);
         if (!m.find()) return null;
         return new String[] {m.group(1),
                 m.group(2) + " (" + m.group(3) + "%)", m.group(4)};
+    }
+
+    /**
+     * NAV history rows {date, navYen, changeYen} (newest first)
+     * from a Yahoo JP fund /history page. This is the graph
+     * series for held funds; the quote page alone has no series.
+     */
+    static java.util.List<String[]> parseFundHistory(String html) {
+        java.util.List<String[]> rows = new ArrayList<>();
+        if (html == null) return rows;
+        String text = html.replaceAll("<[^>]+>", " ")
+                .replaceAll("\\s+", " ");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "(20[0-9]{2}/[0-9]{1,2}/[0-9]{1,2})\\s+"
+                        + "([0-9,]+)\\s+([+-][0-9,]+)")
+                .matcher(text);
+        java.util.Set<String> seen = new HashSet<>();
+        while (m.find() && rows.size() < 60) {
+            if (seen.add(m.group(1))) {
+                rows.add(new String[] {
+                        m.group(1), m.group(2), m.group(3)});
+            }
+        }
+        return rows;
     }
 
     /** "+123 (+0.45%)" style, matching futures change text. */
@@ -2021,21 +2074,44 @@ final class NewsStore {
             long value = holding.optLong("valueYen", 0);
             if (name.isEmpty() || value <= 0) continue;
             String code = fundCodeForName(name);
-            String[] nav = null;
+            // NAV + graph series from the Yahoo JP history page
+            // (one fetch; the quote page has no series and its
+            // markup broke the old parser, which silently fell
+            // back to showing the holding value).
+            java.util.List<String[]> history =
+                    new ArrayList<>();
             if (!code.isEmpty()) {
                 try {
-                    nav = parseFundNav(fetchText(
+                    history = parseFundHistory(fetchText(
                             "https://finance.yahoo.co.jp/quote/"
-                                    + code));
+                                    + code + "/history"));
                 } catch (Exception ignored) {
                 }
             }
-            // Same format as the futures rows: plain NAV
-            // number (no ¥ / 評価額) + signed change (pct).
-            String price = nav != null ? nav[0] : formatYen(value);
-            String change = nav != null
-                    ? signedFundChange(nav[1])
-                    : "保有評価額（基準価額未対応）";
+            String[] latest = history.isEmpty()
+                    ? null : history.get(0);
+            long navYen = latest == null ? 0 : parseYenAmount(
+                    latest[1]);
+            long changeYen = latest == null ? 0
+                    : parseYenAmount(latest[2]);
+            boolean hasNav = navYen > 0;
+            String price = hasNav
+                    ? formatMarketValue(navYen, 0)
+                    : formatYen(value);
+            String change;
+            if (hasNav) {
+                long prev = navYen - changeYen;
+                double pct = prev > 0
+                        ? changeYen * 100.0 / prev : 0;
+                String sign = changeYen > 0 ? "+" : "";
+                change = "前日比 " + sign
+                        + formatMarketValue(changeYen, 0)
+                        + " (" + sign + String.format(
+                                Locale.JAPAN, "%.2f", pct)
+                        + "%)";
+            } else {
+                change = "保有評価額（基準価額未対応）";
+            }
             JSONObject item = externalItem("資産",
                     name + "　" + price,
                     code.isEmpty()
@@ -2048,17 +2124,30 @@ final class NewsStore {
             item.put("marketName", name);
             item.put("marketPrice", price);
             item.put("marketChange", change);
-            item.put("marketUp", nav == null
-                    || !nav[1].startsWith("-"));
+            item.put("marketUp", !hasNav || changeYen >= 0);
             item.put("marketDecimals", 0);
             item.put("marketFund", true);
+            if (history.size() >= 2) {
+                // Ascending NAV series for sparkline/detail chart.
+                JSONArray series = new JSONArray();
+                for (int j = history.size() - 1; j >= 0; j--) {
+                    series.put((double) parseYenAmount(
+                            history.get(j)[1]));
+                }
+                item.put("marketSeries", series);
+                item.put("marketSeriesFrom",
+                        history.get(history.size() - 1)[0]
+                                .substring(5));
+                item.put("marketSeriesTo",
+                        latest[0].substring(5));
+            }
             item.put("commentsDisabled", true);
             item.put("commentsExhausted", true);
             item.put("body", name + "\n\n"
-                    + (nav != null
-                            ? "基準価額　¥" + nav[0] + "（" + nav[2]
-                                    + "）\n前日比　" + nav[1]
-                                    + "\n"
+                    + (hasNav
+                            ? "基準価額　¥" + price + "（"
+                                    + latest[0].substring(5)
+                                    + "）\n" + change + "\n"
                             : "")
                     + "保有評価額　" + formatYen(value)
                     + "\n\n出典: Yahoo!ファイナンス／"
@@ -2066,6 +2155,17 @@ final class NewsStore {
             items.add(item);
         }
         return items;
+    }
+
+    /** "94,111" / "+4,077" / "-695" -> yen amount (0 on junk). */
+    static long parseYenAmount(String text) {
+        if (text == null) return 0;
+        try {
+            return Long.parseLong(text.replace(",", "")
+                    .replace("+", "").trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /**

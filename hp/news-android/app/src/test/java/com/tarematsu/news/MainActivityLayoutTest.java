@@ -1494,6 +1494,43 @@ public class MainActivityLayoutTest {
         assertEquals("04311181", NewsStore.fundCodeForName(
                 "iFreeNEXT FANG+インデックス"));
         assertEquals("", NewsStore.fundCodeForName("未知ファンド"));
+        // MF name variants: spacing / S&P500 naming / full-width.
+        assertEquals("04314208", NewsStore.fundCodeForName(
+                "iFreeレバレッジFANG+"));
+        assertEquals("04314208", NewsStore.fundCodeForName(
+                "iFreeレバレッジ FANG+"));
+        assertEquals("03311187", NewsStore.fundCodeForName(
+                "eMAXIS Slim 米国株式（S&P500）"));
+        assertEquals("03311187", NewsStore.fundCodeForName(
+                "eMAXIS Slim S&P500"));
+        assertEquals("9I31115A", NewsStore.fundCodeForName(
+                "楽天日本株４．３倍ブル"));
+        // Current Yahoo markup nests spans between every token.
+        String[] navNested = NewsStore.parseFundNav(
+                "<span class=\"_CommonPriceBoard__price_x\">"
+                + "<span><span>94,111</span></span></span>"
+                + "<dl><dt>前日比</dt><dd><span><span>+4,077</span>"
+                + "</span><span><span>(</span><span>+4.53</span>"
+                + "<span>%</span><span>)</span></span></dd></dl>"
+                + "<ul><li><time>12/18</time></li></ul>");
+        assertTrue(navNested != null
+                && "94,111".equals(navNested[0])
+                && navNested[1].contains("+4,077")
+                && "12/18".equals(navNested[2]));
+        // NAV history page -> graph series (newest first).
+        java.util.List<String[]> fundHistory =
+                NewsStore.parseFundHistory(
+                        "<table><tr><td>2026/12/18</td>"
+                        + "<td>94,111</td><td>+4,077</td></tr>"
+                        + "<tr><td>2026/12/17</td>"
+                        + "<td>90,034</td><td>+2,031</td></tr>"
+                        + "<tr><td>2026/12/16</td>"
+                        + "<td>88,003</td><td>-695</td></tr>"
+                        + "</table>");
+        assertTrue(fundHistory.size() == 3
+                && "94,111".equals(fundHistory.get(0)[1])
+                && NewsStore.parseYenAmount(
+                        fundHistory.get(2)[2]) == -695);
         String[] nav = NewsStore.parseFundNav(
                 "<div class=\"CommonPriceBoard__price_x\">"
                 + "<span>94,111</span> 前日比 +4,077 "
@@ -2144,7 +2181,7 @@ public class MainActivityLayoutTest {
         assertTrue("market item parsed", item != null
                 && item.optString("marketPrice").equals("60,985")
                 && item.optString("marketChange")
-                        .equals("-130 (-0.21%)")
+                        .equals("前日比 -130 (-0.21%)")
                 && !item.optBoolean("marketUp")
                 && item.optString("body").contains("前日終値　61,115")
                 && item.optBoolean("commentsDisabled"));
@@ -2228,7 +2265,7 @@ public class MainActivityLayoutTest {
                 // previousClose wins over chartPreviousClose
                 // (5d range), so 前日比 stays vs prior session.
                 && dayItem.optString("marketChange")
-                        .equals("-130 (-0.21%)"));
+                        .equals("前日比 -130 (-0.21%)"));
         assertTrue("instruments: 日経225先物（ラージ）/fx/us/oil/gold",
                 NewsStore.MARKET_INSTRUMENTS.length == 9
                 && NewsStore.MARKET_INSTRUMENTS[0][1].equals("NIY=F"));
