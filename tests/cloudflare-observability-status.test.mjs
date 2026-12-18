@@ -177,3 +177,42 @@ test('unified workflow publishes one retrievable account-wide status', async () 
     /publish-homepanel-observability-status|HomePanel Observability Status|homepanel-observability-status/,
   );
 });
+
+test('oversized diagnostics and preserved health blocks shrink instead of failing the publish', () => {
+  // Regression: on 2026-12-18 the preserved deployment block (7.4k) plus
+  // full diagnostics exceeded the 34k cap, buildIssueBody threw, and the
+  // Cloudflare section of issue #259 stayed stale for >16h even though
+  // collections kept running.
+  const big = (lines) => Array.from(
+    { length: lines },
+    (_, index) => `diagnostic line ${index} ${'y'.repeat(60)}`,
+  ).join('\n');
+  const body = buildIssueBody({
+    generatedAt: '2026-12-18T11:20:00.000Z',
+    targetSha: 'abcdef123456',
+    mainSha: 'abcdef123456',
+    runUrl: 'https://github.com/tarematsu/HP/actions/runs/999',
+    trigger: 'workflow_run',
+    outcomes: {
+      daily: 'failure', freeTier: 'success', contract: 'success',
+      d1Insights: 'failure', query: 'failure', telemetry: 'failure',
+      r2Collection: 'success',
+    },
+    summaries: {
+      publicHealth: big(80), daily: big(120), freeTier: big(160),
+      contract: big(40), d1Insights: big(160), observability: big(120),
+      telemetry: big(120), r2Collection: big(160), workerLiveTail: big(160),
+    },
+    actionsRunnerHealthBlock: `<!-- github-actions-runner-health:start -->\n### GitHub Actions runner health\n${big(30)}\n<!-- github-actions-runner-health:end -->`,
+    deploymentHealthBlock: `<!-- github-deployment-health:start -->\n### GitHub deployment health\n${big(110)}\n<!-- github-deployment-health:end -->`,
+  });
+  assert.ok(body.length <= 34_000, `body length ${body.length} exceeds the issue cap`);
+  assert.match(body, /\*\*Generated:\*\* 2026-12-18T11:20:00\.000Z/);
+  assert.match(body, /actions\/runs\/999/);
+  // Preserved-block markers survive clipping so their owning publishers can
+  // still replace the whole block on the next run.
+  assert.match(body, /github-actions-runner-health:start/);
+  assert.match(body, /github-actions-runner-health:end/);
+  assert.match(body, /github-deployment-health:start/);
+  assert.match(body, /github-deployment-health:end/);
+});

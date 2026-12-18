@@ -15,6 +15,7 @@ test('workflow conclusion follows semantic current-main observability outcome', 
   assert.match(workflow, /steps\.resolve-outcome\.outputs\.overall == 'failure'/);
   assert.match(workflow, /steps\.publish-status\.outcome == 'failure'/);
   assert.match(workflow, /steps\.publish-overall\.outcome == 'failure'/);
+  assert.match(workflow, /always\(\) && !cancelled\(\) &&\s+\(steps\.publish-status\.outcome == 'failure'/);
 
   const finalDecision = workflow.slice(workflow.indexOf('- name: Fail when current-main observability remains unhealthy'));
   assert.doesNotMatch(finalDecision, /steps\.(?:daily-budget|free-tier-budget|budget-contract|d1-insights|telemetry-policy)\.outcome/);

@@ -253,3 +253,32 @@ test('MINUTE_DB uses its schema job rather than skipped reusable workflow childr
   jobs[2].conclusion = 'skipped';
   assert.equal(summarize().components[0].result, 'skipped');
 });
+
+test('stale failed attempt is annotated when a newer deploy run succeeded', () => {
+  const summaries = [
+    {
+      run: run(12, 'success'),
+      components: [
+        { workflow: 'Deploy production', target: 'sh-sakurazaka46jp', result: 'success', error: '', run: run(12, 'success') },
+      ],
+    },
+    {
+      run: run(11, 'failure'),
+      components: [
+        { workflow: 'Deploy production', target: 'MINUTE_DB migrations', result: 'failure', error: 'query-failed code 7500', run: run(11, 'failure') },
+        { workflow: 'Deploy production', target: 'sh-regional-music-collector', result: 'skipped', error: 'Blocked by an upstream deployment failure', run: run(11, 'failure') },
+      ],
+    },
+  ];
+  const merged = mergeDeploymentHistory(summaries, ['sh-sakurazaka46jp', 'sh-regional-music-collector']);
+  const minuteDb = merged.components.find((component) => component.target === 'MINUTE_DB migrations');
+  // Result is not hidden: the target still has not been re-verified.
+  assert.equal(minuteDb.result, 'failure');
+  assert.match(minuteDb.error, /query-failed code 7500/);
+  assert.match(minuteDb.error, /Not re-attempted since; newer Deploy production #12 succeeded/);
+  assert.match(minuteDb.error, /re-dispatch Deploy production \(target=all\)/);
+  const regional = merged.components.find((component) => component.target === 'sh-regional-music-collector');
+  assert.equal(regional.result, 'skipped');
+  assert.match(regional.error, /Not re-attempted since/);
+  assert.equal(merged.overall, 'failure');
+});

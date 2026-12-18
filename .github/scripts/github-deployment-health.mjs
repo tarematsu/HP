@@ -294,14 +294,33 @@ export function mergeDeploymentHistory(summaries, expectedTargets = STATIONHEAD_
   const newestWorkflowFailure = (ordered[0]?.components || [])
     .find((component) => component.target === 'deployment workflow') || null;
   let latestMinuteDb = null;
-  for (const summary of ordered) {
+  // A target whose latest targeted attempt failed/was skipped (e.g. blocked
+  // by the 2026-12-17 D1 daily-read-limit outage) stays flagged until it is
+  // re-attempted, even after the pipeline recovers. Keep the result, but
+  // annotate when a newer Deploy production run has since succeeded so the
+  // signal reads as "not re-attempted since recovery" rather than a fresh
+  // failure, with the re-dispatch needed to clear it.
+  const annotateStaleAttempt = (component, summaryIndex) => {
+    if (!component || component.result === 'success') return component;
+    const newerSuccess = ordered
+      .slice(0, summaryIndex)
+      .find((summary) => normalizedResult(summary?.run?.conclusion || summary?.run?.status) === 'success');
+    if (!newerSuccess?.run) return component;
+    const runLabel = Number.isFinite(Number(newerSuccess.run.run_number))
+      ? `#${newerSuccess.run.run_number}` : `run ${newerSuccess.run.id || 'unknown'}`;
+    const note = `Not re-attempted since; newer Deploy production ${runLabel} succeeded at ${completedAt(newerSuccess.run)} — re-dispatch Deploy production (target=all) to re-verify/redeploy this target.`;
+    return { ...component, error: component.error ? `${component.error} ${note}` : note };
+  };
+  for (const [summaryIndex, summary] of ordered.entries()) {
     for (const component of summary?.components || []) {
       if (component.target === 'deployment workflow') continue;
       if (component.target === 'MINUTE_DB migrations') {
-        if (!latestMinuteDb) latestMinuteDb = component;
+        if (!latestMinuteDb) latestMinuteDb = annotateStaleAttempt(component, summaryIndex);
         continue;
       }
-      if (!latest.has(component.target)) latest.set(component.target, component);
+      if (!latest.has(component.target)) {
+        latest.set(component.target, annotateStaleAttempt(component, summaryIndex));
+      }
     }
   }
   const components = [];

@@ -187,7 +187,14 @@ export function buildIssueBody({
     previousIssueBody,
     generatedAt,
   });
-  const body = `${STATUS_MARKER}
+  // The preserved runner/deployment blocks are owned by publishers with a
+  // larger (65k) body budget, so their growth plus full diagnostics can
+  // exceed this publisher's cap. Never fail the publish for size (that left
+  // issue #259's Cloudflare section stale for >16h on 2026-12-18 while
+  // collections kept succeeding): shrink the lowest-priority diagnostic
+  // sections first, then the preserved blocks/triage, until it fits.
+  // Full reports remain in the run summary and artifact.
+  const render = (limits, caps) => `${STATUS_MARKER}
 # Cloudflare Observability Status
 
 This issue is maintained automatically by the unified HP and Stationhead Cloudflare Observability workflow.
@@ -196,11 +203,11 @@ This issue is maintained automatically by the unified HP and Stationhead Cloudfl
 - **Scope:** HP + Stationhead monorepo, account-wide included usage
 - **Workflow run:** ${runUrl} · **Workflow source commit:** \`${targetSha}\` · **Current main SHA:** \`${mainSha}\`
 
-${runnerHealth}
+${clipMarkedBlock(runnerHealth, caps.runnerHealth)}
 
-${deploymentHealth}
+${clipMarkedBlock(deploymentHealth, caps.deploymentHealth)}
 
-${triage}
+${clipMarkdown(triage, caps.triage)}
 
 <details>
 <summary>Raw gate outcomes</summary>
@@ -214,21 +221,62 @@ ${renderOutcomeRows(outcomes)}
 ${deploymentAndChangeContext(activeDeployments)}
 
 ## Detailed diagnostics
-${diagnosticSection('diagnostic-public-health', 'Public application health endpoint snapshots', renderedSummaries.publicHealth, publicHealth.state, DIAGNOSTIC_SECTION_LIMITS.publicHealth)}
-${diagnosticSection('diagnostic-daily', 'Account-wide projected UTC daily Worker, D1, and Queue budgets', renderedSummaries.daily, outcomes.daily, DIAGNOSTIC_SECTION_LIMITS.daily)}
-${diagnosticSection('diagnostic-free-tier', 'Account-wide DO, Queues, R2, and KV budgets', renderedSummaries.freeTier, outcomes.freeTier, DIAGNOSTIC_SECTION_LIMITS.freeTier)}
-${diagnosticSection('diagnostic-contract', 'Budget contract', renderedSummaries.contract, outcomes.contract, DIAGNOSTIC_SECTION_LIMITS.contract)}
-${diagnosticSection('diagnostic-d1', 'Top D1 queries by rows read', renderedSummaries.d1Insights, outcomes.d1Insights, DIAGNOSTIC_SECTION_LIMITS.d1Insights)}
-${diagnosticSection('diagnostic-observability', 'Cloudflare metrics and live diagnostics', renderedSummaries.observability, outcomes.query, DIAGNOSTIC_SECTION_LIMITS.observability)}
-${diagnosticSection('diagnostic-telemetry', 'Current-deployment telemetry policy', renderedSummaries.telemetry, outcomes.telemetry, DIAGNOSTIC_SECTION_LIMITS.telemetry)}
-${diagnosticSection('diagnostic-r2-collection', 'R2 collection freshness', renderedSummaries.r2Collection || 'R2 diagnostic unavailable', outcomes.r2Collection, DIAGNOSTIC_SECTION_LIMITS.r2Collection)}
-${diagnosticSection('diagnostic-worker-live-tail', 'Worker Live Tail errors (all monitored Workers)', renderedSummaries.workerLiveTail, 'informational', DIAGNOSTIC_SECTION_LIMITS.workerLiveTail)}
+${diagnosticSection('diagnostic-public-health', 'Public application health endpoint snapshots', renderedSummaries.publicHealth, publicHealth.state, limits.publicHealth)}
+${diagnosticSection('diagnostic-daily', 'Account-wide projected UTC daily Worker, D1, and Queue budgets', renderedSummaries.daily, outcomes.daily, limits.daily)}
+${diagnosticSection('diagnostic-free-tier', 'Account-wide DO, Queues, R2, and KV budgets', renderedSummaries.freeTier, outcomes.freeTier, limits.freeTier)}
+${diagnosticSection('diagnostic-contract', 'Budget contract', renderedSummaries.contract, outcomes.contract, limits.contract)}
+${diagnosticSection('diagnostic-d1', 'Top D1 queries by rows read', renderedSummaries.d1Insights, outcomes.d1Insights, limits.d1Insights)}
+${diagnosticSection('diagnostic-observability', 'Cloudflare metrics and live diagnostics', renderedSummaries.observability, outcomes.query, limits.observability)}
+${diagnosticSection('diagnostic-telemetry', 'Current-deployment telemetry policy', renderedSummaries.telemetry, outcomes.telemetry, limits.telemetry)}
+${diagnosticSection('diagnostic-r2-collection', 'R2 collection freshness', renderedSummaries.r2Collection || 'R2 diagnostic unavailable', outcomes.r2Collection, limits.r2Collection)}
+${diagnosticSection('diagnostic-worker-live-tail', 'Worker Live Tail errors (all monitored Workers)', renderedSummaries.workerLiveTail, 'informational', limits.workerLiveTail)}
 `;
-  const safeBody = sanitizeText(body).trim();
+  const limits = { ...DIAGNOSTIC_SECTION_LIMITS };
+  const caps = { runnerHealth: Infinity, deploymentHealth: Infinity, triage: Infinity };
+  let safeBody = sanitizeText(render(limits, caps)).trim();
+  const shrinkOrder = [
+    'workerLiveTail', 'r2Collection', 'freeTier', 'd1Insights',
+    'daily', 'observability', 'telemetry', 'publicHealth', 'contract',
+  ];
+  while (safeBody.length > MAX_ISSUE_BODY_CHARS) {
+    const key = shrinkOrder.find((entry) => limits[entry] > 400);
+    if (key) {
+      limits[key] = Math.max(400, Math.floor(limits[key] / 2));
+    } else if (caps.deploymentHealth > 1_500) {
+      caps.deploymentHealth = caps.deploymentHealth === Infinity
+        ? 3_000 : Math.max(1_500, Math.floor(caps.deploymentHealth / 2));
+    } else if (caps.runnerHealth > 1_000) {
+      caps.runnerHealth = caps.runnerHealth === Infinity
+        ? 1_500 : Math.max(1_000, Math.floor(caps.runnerHealth / 2));
+    } else if (caps.triage > 1_000) {
+      caps.triage = caps.triage === Infinity
+        ? 2_000 : Math.max(1_000, Math.floor(caps.triage / 2));
+    } else if (shrinkOrder.some((entry) => limits[entry] > 0)) {
+      for (const entry of shrinkOrder) limits[entry] = 0;
+    } else {
+      break;
+    }
+    safeBody = sanitizeText(render(limits, caps)).trim();
+  }
   if (safeBody.length > MAX_ISSUE_BODY_CHARS) {
     throw new Error(`Observability issue body exceeds ${MAX_ISSUE_BODY_CHARS} characters after bounded rendering`);
   }
   return safeBody;
+}
+
+// Clip a preserved health block to `maximum` chars while keeping its
+// start/end marker lines intact so the owning publisher can still find and
+// replace the whole block on its next run.
+export function clipMarkedBlock(block, maximum) {
+  const text = String(block || '');
+  if (!Number.isFinite(maximum) || text.length <= maximum) return text;
+  const firstNewline = text.indexOf('\n');
+  const lastNewline = text.lastIndexOf('\n');
+  if (firstNewline < 0 || lastNewline <= firstNewline) return clipMarkdown(text, maximum);
+  const head = text.slice(0, firstNewline + 1);
+  const tail = text.slice(lastNewline);
+  const innerBudget = Math.max(0, maximum - head.length - tail.length);
+  return `${head}${clipMarkdown(text.slice(firstNewline + 1, lastNewline), innerBudget)}${tail}`;
 }
 
 async function currentMainSha(request) {
