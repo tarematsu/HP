@@ -168,7 +168,14 @@ export async function readCardUsage(env: Env): Promise<Response> {
       // Fall through to the D1 state row.
     }
   }
-  const row = await readState(env, "card");
+  let row;
+  try {
+    row = await readState(env, "card");
+  } catch {
+    // D1 daily limit etc.: the app hides the card section on 503
+    // and the next POST repopulates the R2 mirror.
+    return json({ error: "card usage unavailable" }, { status: 503 });
+  }
   if (!row) return json({ error: "no card usage" }, { status: 404 });
   let payload: CardUsagePayload | null = null;
   try {

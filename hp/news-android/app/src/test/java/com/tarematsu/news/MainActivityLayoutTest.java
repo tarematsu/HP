@@ -1311,6 +1311,46 @@ public class MainActivityLayoutTest {
                 .contains("今月のクレカ利用額　¥21,671"));
         assertTrue(dash.optString("body")
                 .contains("あと使える額　¥8,329"));
+        // SMBC revolving (標準コース) + normal unpaid debts.
+        assertTrue(NewsStore.smbcRevolvingPayment(782000) == 80000);
+        assertTrue(NewsStore.smbcRevolvingPayment(100000) == 10000);
+        assertTrue(NewsStore.smbcRevolvingPayment(100001) == 20000);
+        long[] smbcSim =
+                NewsStore.simulateSmbcRevolving(782000, 1500);
+        assertTrue("smbc months: " + smbcSim[0], smbcSim[0] == 29);
+        assertTrue("smbc fee: " + smbcSim[1], smbcSim[1] == 91314);
+        org.json.JSONObject snapshot2 = new org.json.JSONObject(
+                snapshot.toString());
+        snapshot2.put("debts", new org.json.JSONArray(
+                "[{\"name\":\"三井住友カード リボ\","
+                + "\"kind\":\"smbc-revolving\","
+                + "\"balanceYen\":782000,"
+                + "\"monthlyPaymentYen\":80000,"
+                + "\"principalYen\":70225,\"feeYen\":9775,"
+                + "\"rateBps\":1500,"
+                + "\"nextPaymentDate\":\"2027-01-10\"},"
+                + "{\"name\":\"三井住友カード 通常未払\","
+                + "\"kind\":\"smbc-normal\","
+                + "\"balanceYen\":79000,"
+                + "\"monthlyPaymentYen\":79000,"
+                + "\"principalYen\":79000,\"feeYen\":0,"
+                + "\"rateBps\":0,"
+                + "\"nextPaymentDate\":\"2027-01-10\"}]"));
+        java.util.List<org.json.JSONObject> debtRows =
+                NewsStore.parseAssetSnapshot(snapshot2);
+        org.json.JSONObject smbcRow =
+                debtRows.get(debtRows.size() - 2);
+        assertEquals("-¥782,000", smbcRow.optString("marketPrice"));
+        assertTrue(smbcRow.optString("marketChange")
+                .contains("今月支払 ¥80,000（元金¥70,225＋手数料¥9,775）"));
+        assertTrue(smbcRow.optString("body").contains("29回"));
+        assertTrue(smbcRow.optString("body")
+                .contains("手数料総額　¥91,314"));
+        org.json.JSONObject normalRow =
+                debtRows.get(debtRows.size() - 1);
+        assertEquals("-¥79,000", normalRow.optString("marketPrice"));
+        assertTrue(normalRow.optString("body")
+                .contains("通常未払分"));
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);

@@ -41,6 +41,8 @@ export interface AssetHolding {
 export interface AssetHistoryPoint { date: string; totalYen: number }
 export interface AssetDebt {
   name: string;
+  // rakuten-sliding | smbc-revolving | smbc-normal (app simulation)
+  kind: string;
   balanceYen: number;
   monthlyPaymentYen: number;
   principalYen: number;
@@ -162,8 +164,13 @@ export function parseAssetSnapshot(
         || feeYen === null || feeYen < 0
         || rateBps === null || rateBps < 0 || rateBps > 10000
         || nextPaymentDate === null) return null;
+    const kind = typeof entry.kind === "string"
+        && /^[a-z-]{1,32}$/.test(entry.kind)
+      ? entry.kind
+      : "rakuten-sliding";
     debts.push({
       name: debtName,
+      kind,
       balanceYen,
       monthlyPaymentYen,
       principalYen,

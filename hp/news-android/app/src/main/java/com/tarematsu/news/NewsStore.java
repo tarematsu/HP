@@ -2067,6 +2067,34 @@ final class NewsStore {
         return new long[] {months, totalFee};
     }
 
+    /**
+     * SMBC revolving 標準コース monthly payment (元利定額): ¥10,000
+     * per ¥100,000 of closing balance, interest included, so the
+     * principal portion is payment minus balance x rate / 12.
+     */
+    static long smbcRevolvingPayment(long balanceYen) {
+        if (balanceYen <= 0) return 0;
+        return ((balanceYen + 99_999) / 100_000) * 10_000;
+    }
+
+    /** {months, totalFeeYen} on the SMBC 標準コース, no new use. */
+    static long[] simulateSmbcRevolving(long balanceYen,
+            long rateBps) {
+        long balance = balanceYen;
+        long totalFee = 0;
+        long months = 0;
+        while (balance > 0 && months < 1200) {
+            long fee = balance * rateBps / 10_000 / 12;
+            long payment = smbcRevolvingPayment(balance);
+            long principal = Math.min(
+                    Math.max(1, payment - fee), balance);
+            totalFee += fee;
+            balance -= principal;
+            months++;
+        }
+        return new long[] {months, totalFee};
+    }
+
     /** Cloud asset snapshot -> market-shaped rows. */
     static List<JSONObject> parseAssetSnapshot(JSONObject snapshot)
             throws Exception {
@@ -2374,7 +2402,18 @@ final class NewsStore {
                 long principal = debt.optLong("principalYen", 0);
                 long fee = debt.optLong("feeYen", 0);
                 long rateBps = debt.optLong("rateBps", 1764);
-                long[] simulation = simulateRevolving(balance, rateBps);
+                String kind = debt.optString("kind",
+                        "rakuten-sliding");
+                boolean smbcRevolving =
+                        "smbc-revolving".equals(kind);
+                boolean smbcNormal = "smbc-normal".equals(kind);
+                long[] simulation = smbcNormal
+                        ? new long[] {1, 0}
+                        : smbcRevolving
+                                ? simulateSmbcRevolving(
+                                        balance, rateBps)
+                                : simulateRevolving(
+                                        balance, rateBps);
                 long months = simulation[0];
                 long totalFee = simulation[1];
                 java.util.Calendar payoff =
@@ -2385,9 +2424,11 @@ final class NewsStore {
                 String payoffText = new SimpleDateFormat(
                         "yyyy年M月", Locale.JAPAN)
                         .format(payoff.getTime());
-                String change = "今月支払 " + formatYen(payment)
-                        + "（元金" + formatYen(principal)
-                        + "＋手数料" + formatYen(fee) + "）";
+                String change = smbcNormal
+                        ? "通常未払分（使用履歴からの推定）"
+                        : "今月支払 " + formatYen(payment)
+                                + "（元金" + formatYen(principal)
+                                + "＋手数料" + formatYen(fee) + "）";
                 StringBuilder debtBody = new StringBuilder();
                 debtBody.append(debt.optString("name"))
                         .append("\n\n残高　")
@@ -2398,12 +2439,26 @@ final class NewsStore {
                     debtBody.append("次回支払日　").append(nextDate)
                             .append("\n");
                 }
-                debtBody.append("手数料率　実質年率")
-                        .append(String.format(Locale.JAPAN, "%.2f%%",
-                                rateBps / 100.0))
-                        .append("（残高スライド定額With-out）\n");
+                if (smbcNormal) {
+                    debtBody.append("1回払い等の通常未払分です。"
+                            + "総利用残高からリボ残高を引いた額を"
+                            + "基準に、使用履歴から推定しています。\n");
+                } else {
+                    debtBody.append("手数料率　実質年率")
+                            .append(String.format(Locale.JAPAN,
+                                    "%.2f%%", rateBps / 100.0))
+                            .append(smbcRevolving
+                                    ? "（標準コース推定：毎月支払額は"
+                                            + "残高10万円ごとに1万円、"
+                                            + "利息込み）\n"
+                                    : "（残高スライド定額With-out）\n");
+                }
                 debtBody.append("\n【返済シミュレーション】\n");
-                debtBody.append("最低返済のみの場合：")
+                debtBody.append(smbcNormal
+                        ? "次回支払いで精算される分："
+                        : smbcRevolving
+                                ? "新規利用なし・標準コースの場合："
+                                : "最低返済のみの場合：")
                         .append(months).append("回（")
                         .append(months / 12).append("年")
                         .append(months % 12).append("か月）、")
@@ -2413,8 +2468,17 @@ final class NewsStore {
                 debtBody.append("支払総額　")
                         .append(formatYen(balance + totalFee))
                         .append("\n");
-                debtBody.append("\n※残高が減ると最低支払元金も"
-                        + "下がるため、完済まで長くかかります。");
+                if (!smbcNormal && !smbcRevolving) {
+                    debtBody.append("\n※残高が減ると最低支払元金も"
+                            + "下がるため、完済まで長くかかります。");
+                }
+                if (smbcRevolving) {
+                    debtBody.append("\n※残高は2026-12-18時点の"
+                            + "申告値（総利用残高86.1万円・リボ"
+                            + "78.2万円）を基準に、毎月10日の支払いで"
+                            + "元金分（支払額−利息）を引いて推定"
+                            + "しています。");
+                }
                 JSONObject item = externalItem("資産",
                         debt.optString("name") + "　"
                                 + formatYen(-balance),

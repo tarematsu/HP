@@ -46,6 +46,7 @@ describe("asset snapshot payload", () => {
       }],
       debts: [{
         name: "楽天カード リボ",
+        kind: "rakuten-sliding",
         balanceYen: 481674,
         monthlyPaymentYen: 16080,
         principalYen: 9000,
