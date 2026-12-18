@@ -2,6 +2,13 @@
 // The WebView2 controller already fills the HWND; this policy makes the page
 // viewport use that same rectangle and prevents document chrome from adding
 // margins or scrollbars around the player.
+//
+// Robustness: SPA navigations (YouTube/TVer) replace the player element and
+// can drop injected styles, which left white letterbox bars around a small
+// centered video. A persistent, throttled observer therefore re-mounts the
+// stylesheet and re-attaches the fill class to the current player whenever
+// either goes missing, instead of relying on a one-shot injection or on
+// fragile coordinate clicks on the fullscreen button.
 namespace {
 constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
 (() => {
@@ -10,8 +17,26 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
   const tver = host === 'tver.jp' || host.endsWith('.tver.jp');
   const x = host === 'x.com' || host === 'www.x.com';
   if (!youtube && !tver && !x) return false;
+  if (window.__homePanelNativeMediaViewportInstalled) return true;
+  window.__homePanelNativeMediaViewportInstalled = true;
 
   const id = '__homePanelNativeMediaViewport';
+  const baseCss = [
+    'html,body{box-sizing:border-box!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;scrollbar-width:none!important;}',
+    'html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;}'
+  ].join('');
+  const youtubeCss = [
+    'ytd-app,#content,#page-manager,ytd-watch-flexy,#columns,#primary,#player,#player-container-outer,#player-container-inner,#movie_player{box-sizing:border-box!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;}',
+    '#movie_player{position:fixed!important;inset:0!important;z-index:2147483000!important;background:#000!important;}',
+    '#movie_player .html5-video-container,#movie_player video{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;background:#000!important;}',
+    '#movie_player video{object-fit:cover!important;}'
+  ].join('');
+  const playerCss = [
+    '.homepanel-native-media-player{position:fixed!important;inset:0!important;z-index:2147483000!important;box-sizing:border-box!important;width:100vw!important;height:100vh!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;background:#000!important;}',
+    '.homepanel-native-media-player video{display:block!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover!important;object-position:center center!important;background:#000!important;}'
+  ].join('');
+  const cssText = baseCss + (youtube ? youtubeCss : '') + playerCss;
+
   const mount = () => {
     const root = document.head || document.documentElement;
     if (!root) return false;
@@ -21,47 +46,59 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
       style.id = id;
       root.appendChild(style);
     }
-    const baseCss = [
-      'html,body{box-sizing:border-box!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;scrollbar-width:none!important;}',
-      'html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;}'
-    ].join('');
-    const youtubeCss = [
-      'ytd-app,#content,#page-manager,ytd-watch-flexy,#columns,#primary,#player,#player-container-outer,#player-container-inner,#movie_player{box-sizing:border-box!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;}',
-      '#movie_player{position:fixed!important;inset:0!important;z-index:2147483000!important;background:#000!important;}',
-      '#movie_player .html5-video-container,#movie_player video{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;background:#000!important;}',
-      '#movie_player video{object-fit:cover!important;}'
-    ].join('');
-    const playerCss = [
-      '.homepanel-native-media-player{position:fixed!important;inset:0!important;z-index:2147483000!important;box-sizing:border-box!important;width:100vw!important;height:100vh!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;background:#000!important;}',
-      '.homepanel-native-media-player video{display:block!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover!important;object-position:center center!important;background:#000!important;}'
-    ].join('');
-    style.textContent = baseCss + (youtube ? youtubeCss : '') + playerCss;
+    if (style.textContent !== cssText) style.textContent = cssText;
     return true;
   };
 
-  mount();
-  if (tver || x) {
-    const attachPlayer = () => {
-      const video = document.querySelector('video');
-      if (!video) return false;
-      const player = video.closest(
-          x
-            ? '[data-testid="videoPlayer"],[data-testid*="videoPlayer" i],[class*="videoPlayer" i],[class*="player" i]'
-            : '[data-testid*="player" i],[class*="player" i],[id*="player" i]') ||
-          video.parentElement;
-      if (!player) return false;
+  const attachPlayer = () => {
+    if (!tver && !x) return true;
+    const video = document.querySelector('video');
+    if (!video) return false;
+    const player = video.closest(
+        x
+          ? '[data-testid="videoPlayer"],[data-testid*="videoPlayer" i],[class*="videoPlayer" i],[class*="player" i]'
+          : '[data-testid*="player" i],[class*="player" i],[id*="player" i]') ||
+        video.parentElement;
+    if (!player) return false;
+    if (!player.classList.contains('homepanel-native-media-player')) {
       player.classList.add('homepanel-native-media-player');
-      if (x) video.style.setProperty('object-fit', 'cover', 'important');
-      return true;
-    };
-    if (!attachPlayer() && document.documentElement) {
-      const observer = new MutationObserver(() => {
-        if (attachPlayer()) observer.disconnect();
-      });
-      observer.observe(document.documentElement, { childList:true, subtree:true });
-      window.addEventListener('pagehide', () => observer.disconnect(), { once:true });
     }
+    // Kill white letterbox from page ancestors around the fixed player.
+    for (let node = player.parentElement; node && node !== document.body;
+         node = node.parentElement) {
+      node.style.setProperty('background', '#000', 'important');
+      node.style.setProperty('margin', '0', 'important');
+      node.style.setProperty('padding', '0', 'important');
+    }
+    if (x) video.style.setProperty('object-fit', 'cover', 'important');
+    return true;
+  };
+
+  const apply = () => { mount(); attachPlayer(); };
+  apply();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', apply, { once: true });
   }
+  // Persistent watchdog: SPA player/style replacement re-triggers apply().
+  // Throttled so busy timelines do not cause layout thrash; the checks are
+  // two cheap DOM lookups when everything is already in place.
+  let scheduled = false;
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => { scheduled = false; apply(); }, 250);
+  };
+  const startObserver = () => {
+    if (!document.documentElement) return;
+    new MutationObserver(schedule).observe(document.documentElement, {
+      childList: true, subtree: true
+    });
+  };
+  startObserver();
+  if (!document.documentElement) {
+    document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+  }
+  window.addEventListener('resize', schedule);
   return true;
 })()
 )JS";
