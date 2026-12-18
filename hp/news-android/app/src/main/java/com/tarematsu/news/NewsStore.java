@@ -2109,19 +2109,33 @@ final class NewsStore {
         if (updatedAt <= 0) updatedAt = System.currentTimeMillis();
         boolean hasChange = !snapshot.isNull("dayChangeYen");
         long dayChange = snapshot.optLong("dayChangeYen", 0);
+        JSONArray categories = snapshot.optJSONArray("categories");
+        // Gross (positive categories) vs debt, needed up front:
+        // dayChange is the gross-asset change shown under 総資産,
+        // so its percent base is yesterday's gross. Using net
+        // (negative once debts are counted) produced "+-8.90%".
+        long grossAssets = 0;
+        long debtAssets = 0;
+        if (categories != null) {
+            for (int i = 0; i < categories.length(); i++) {
+                JSONObject category = categories.optJSONObject(i);
+                if (category == null) continue;
+                long amount = category.optLong("amountYen", 0);
+                if (amount >= 0) grossAssets += amount;
+                else debtAssets += -amount;
+            }
+        }
         String changeText = "";
         if (hasChange) {
-            long base = total - dayChange;
+            long base = grossAssets - dayChange;
             changeText = "前日比 " + formatSignedYen(dayChange)
-                    + (base != 0
-                            ? " (" + (dayChange > 0 ? "+" : "")
-                                    + String.format(Locale.JAPAN,
-                                            "%.2f",
+                    + (base > 0
+                            ? " (" + String.format(Locale.JAPAN,
+                                            "%+.2f%%",
                                             dayChange * 100.0 / base)
-                                    + "%)"
+                                    + ")"
                             : "");
         }
-        JSONArray categories = snapshot.optJSONArray("categories");
         JSONArray holdings = snapshot.optJSONArray("holdings");
         JSONArray history = snapshot.optJSONArray("history");
 
@@ -2190,6 +2204,19 @@ final class NewsStore {
                 to = date;
             }
             if (series.length() >= 2) {
+                // Debt inclusion changed the history basis (gross
+                // -> net) at some point, leaving a cliff; label it
+                // instead of looking like a one-day crash.
+                for (int i = 1; i < series.length(); i++) {
+                    long drop = series.optLong(i - 1, 0)
+                            - series.optLong(i, 0);
+                    if (drop > Math.max(100_000L, grossAssets)) {
+                        totalItem.put("assetSeriesNote",
+                                "※負債の計上範囲が変わったため"
+                                        + "段差があります");
+                        break;
+                    }
+                }
                 totalItem.put("marketSeries", series);
                 totalItem.put("marketSeriesFrom", from);
                 totalItem.put("marketSeriesTo", to);
@@ -2201,8 +2228,8 @@ final class NewsStore {
         // Money Forward-style dashboard data for the list header:
         // gross assets, debt, category breakdown (pie) and
         // per-account totals aggregated across categories.
-        long gross = 0;
-        long debtTotal = 0;
+        long gross = grossAssets;
+        long debtTotal = debtAssets;
         JSONArray dashCategories = new JSONArray();
         java.util.Map<String, Long> accountTotals =
                 new java.util.LinkedHashMap<>();
@@ -2211,8 +2238,6 @@ final class NewsStore {
                 JSONObject category = categories.optJSONObject(i);
                 if (category == null) continue;
                 long amount = category.optLong("amountYen", 0);
-                if (amount >= 0) gross += amount;
-                else debtTotal += -amount;
                 JSONObject entry = new JSONObject();
                 entry.put("name", category.optString("name"));
                 entry.put("amount", amount);
@@ -2295,54 +2320,10 @@ final class NewsStore {
         }
         items.add(totalItem);
 
-        if (categories != null) {
-            for (int i = 0; i < categories.length(); i++) {
-                JSONObject category = categories.optJSONObject(i);
-                if (category == null) continue;
-                long amount = category.optLong("amountYen", 0);
-                String share = total != 0
-                        ? String.format(Locale.JAPAN, "%.1f%%",
-                                amount * 100.0 / total)
-                        : "";
-                StringBuilder catBody = new StringBuilder();
-                catBody.append(category.optString("name"))
-                        .append("　").append(formatYen(amount));
-                if (!share.isEmpty()) {
-                    catBody.append("（総資産の").append(share)
-                            .append("）");
-                }
-                catBody.append("\n");
-                JSONArray accounts =
-                        category.optJSONArray("accounts");
-                if (accounts != null) {
-                    for (int j = 0; j < accounts.length(); j++) {
-                        JSONObject account =
-                                accounts.optJSONObject(j);
-                        if (account == null) continue;
-                        catBody.append("\n")
-                                .append(account.optString("name"))
-                                .append("　").append(formatYen(
-                                        account.optLong(
-                                                "amountYen", 0)));
-                    }
-                }
-                JSONObject item = externalItem("資産",
-                        category.optString("name") + "　"
-                                + formatYen(amount),
-                        "https://moneyforward.com/#category-" + i,
-                        share, updatedAt);
-                item.put("marketOrder", 10 + i);
-                item.put("marketName",
-                        "内訳：" + category.optString("name"));
-                item.put("marketPrice", formatYen(amount));
-                item.put("marketChange", share);
-                item.put("marketUp", amount >= 0);
-                item.put("body", catBody.toString());
-                item.put("commentsDisabled", true);
-                item.put("commentsExhausted", true);
-                items.add(item);
-            }
-        }
+        // Category rows are not listed separately: the dashboard
+        // header already shows 内訳 (donut) and 口座別一覧, and
+        // duplicate rows only added clutter (and a share percent
+        // against negative net assets).
 
         if (holdings != null) {
             List<JSONObject> sorted = new ArrayList<>();

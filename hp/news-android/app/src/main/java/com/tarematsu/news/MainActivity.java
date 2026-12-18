@@ -123,6 +123,7 @@ public class MainActivity extends Activity {
     private int gestureDirection = GESTURE_UNDECIDED;
     private TextView statusView;
     private boolean refreshing;
+    private int refreshGeneration;
     private long lastAutoRefreshAttemptAt;
     private final Handler autoHandler = new Handler(Looper.getMainLooper());
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -976,6 +977,13 @@ public class MainActivity extends Activity {
                                 + (lastError.isEmpty()
                                         ? "" : "（" + lastError + "）")
                         : " ・ オフライン閲覧可";
+        if ("資産".equals(selectedSource)
+                || "株価".equals(selectedSource)) {
+            // Dashboard/market tabs: counts and cache wording are
+            // clutter; just freshness (and refresh state/error).
+            statusView.setText("最終更新 " + when + tail);
+            return;
+        }
         String where = SOURCES[0].equals(selectedSource)
                 ? selectedCategory
                 : selectedSource + " " + currentLabel();
@@ -1091,7 +1099,7 @@ public class MainActivity extends Activity {
 
         View chart = marketChart(article, false);
         if (chart != null) {
-            root.addView(assetSectionTitle("資産推移"));
+            root.addView(assetSectionTitle("純資産の推移"));
             root.addView(chart, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
             LinearLayout axis = row();
@@ -1103,6 +1111,12 @@ public class MainActivity extends Activity {
             axis.addView(from, weight(1f));
             axis.addView(to, wrap());
             root.addView(axis);
+            String seriesNote = article.optString("assetSeriesNote");
+            if (!seriesNote.isEmpty()) {
+                TextView note = tv(seriesNote, 11, FAINT, false);
+                note.setPadding(0, dp(2), 0, 0);
+                root.addView(note);
+            }
         }
 
         JSONArray categories = article.optJSONArray("assetCategories");
@@ -1121,31 +1135,43 @@ public class MainActivity extends Activity {
                 JSONObject category = categories.optJSONObject(i);
                 if (category == null) continue;
                 long amount = category.optLong("amount", 0);
+                // Liability is not a donut slice; it is shown as
+                // its own line under the chart (a red legend dot
+                // duplicated ポイント's color and implied a slice).
+                if (amount < 0) continue;
                 LinearLayout line = row();
                 line.setPadding(dp(12), dp(3), 0, dp(3));
                 View dot = new View(this);
-                int color = amount < 0
-                        ? Color.rgb(235, 90, 90)
-                        : MF_PIE_COLORS[colorIndex++
-                                % MF_PIE_COLORS.length];
+                int color = MF_PIE_COLORS[colorIndex++
+                        % MF_PIE_COLORS.length];
                 dot.setBackground(rounded(color, 4));
                 line.addView(dot, new LinearLayout.LayoutParams(
                         dp(10), dp(10)));
                 TextView label = tv(category.optString("name")
                         + " " + NewsStore.formatYen(amount)
-                        + (amount >= 0
-                                ? " (" + String.format(Locale.JAPAN,
-                                        "%.1f%%",
-                                        amount * 100.0 / grossTotal)
-                                        + ")"
-                                : ""),
+                        + " (" + String.format(Locale.JAPAN,
+                                "%.1f%%",
+                                amount * 100.0 / grossTotal)
+                                + ")",
                         13, INK, false);
                 label.setPadding(dp(8), 0, 0, 0);
-                line.addView(label);
+                label.setMaxLines(2);
+                label.setEllipsize(
+                        android.text.TextUtils.TruncateAt.END);
+                line.addView(label, weight(1f));
                 legend.addView(line);
             }
             pieRow.addView(legend, weight(1f));
             root.addView(pieRow);
+            if (debt > 0) {
+                TextView liability = tv("負債 "
+                        + NewsStore.formatYen(-debt)
+                        + "（総資産比 " + String.format(Locale.JAPAN,
+                                "%.1f%%", debt * 100.0 / grossTotal)
+                        + "）", 13, Color.rgb(235, 90, 90), false);
+                liability.setPadding(0, dp(8), 0, 0);
+                root.addView(liability);
+            }
         }
 
         JSONArray accounts = article.optJSONArray("assetAccounts");
@@ -1243,6 +1269,7 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        root.addView(assetSectionTitle("保有・借金"));
         return root;
     }
 
@@ -1329,46 +1356,45 @@ public class MainActivity extends Activity {
         return pie;
     }
 
-    /** 株価 row: name + time left, price + change right (red up/blue down). */
+    /** 株価/資産 row: name + price on top, meta below full width
+     *  so long debt names and payment text never truncate each
+     *  other (the old two-column layout clipped 借金 names). */
     private View marketRow(JSONObject article) {
-        LinearLayout row = row();
+        LinearLayout row = col();
         row.setPadding(dp(16), dp(12), dp(16), dp(12));
         row.setBackgroundColor(BG);
-        LinearLayout left = col();
+        LinearLayout top = row();
         TextView name = tv(article.optString("marketName",
                 article.optString("title")), 16, INK, true);
-        name.setSingleLine(true);
-        left.addView(name);
-        TextView date = tv(dateText(article), 12, GRAY, false);
-        left.addView(date);
-        View spark = marketChart(article, false);
-        if (spark != null) {
-            LinearLayout.LayoutParams sparkParams =
-                    new LinearLayout.LayoutParams(dp(120), dp(30));
-            sparkParams.topMargin = dp(6);
-            left.addView(spark, sparkParams);
-            String ended = marketEndedText(article);
-            if (!ended.isEmpty()) {
-                TextView endedView = tv(ended, 10, FAINT, false);
-                endedView.setSingleLine(true);
-                left.addView(endedView);
-            }
-        }
-        row.addView(left, weight(1f));
-        LinearLayout right = col();
-        right.setGravity(Gravity.END);
-        boolean up = article.optBoolean("marketUp", true);
-        int color = up ? Color.rgb(235, 90, 90) : BLUE;
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        top.addView(name, weight(1f));
         TextView price = tv(article.optString("marketPrice"),
                 20, INK, true);
         price.setGravity(Gravity.END);
-        right.addView(price);
-        LinearLayout changes = row();
-        changes.setGravity(Gravity.END);
+        price.setSingleLine(true);
+        LinearLayout.LayoutParams priceParams = wrap();
+        priceParams.leftMargin = dp(12);
+        top.addView(price, priceParams);
+        row.addView(top);
+        LinearLayout meta = row();
+        meta.setPadding(0, dp(2), 0, 0);
+        TextView date = tv(dateText(article), 12, GRAY, false);
+        date.setSingleLine(true);
+        meta.addView(date, wrap());
+        meta.addView(spacer());
+        boolean up = article.optBoolean("marketUp", true);
+        int color = up ? Color.rgb(235, 90, 90) : BLUE;
+        // Asset meta (区分・今月支払) is information, not a price
+        // move: keep it blue/gray instead of red-up coloring.
+        boolean asset = "資産".equals(NewsStore.sourceOfKey(
+                article.optString("category")));
         TextView change = tv(article.optString("marketChange"),
-                12, color, true);
-        change.setSingleLine(true);
-        changes.addView(change);
+                12, asset ? BLUE : color, true);
+        change.setMaxLines(2);
+        change.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        change.setGravity(Gravity.END);
+        meta.addView(change, weight(1f));
         String weekPct = article.optString("marketWeekPct");
         if (!weekPct.isEmpty()) {
             int weekColor = article.optBoolean("marketWeekUp", true)
@@ -1377,10 +1403,22 @@ public class MainActivity extends Activity {
             week.setSingleLine(true);
             LinearLayout.LayoutParams weekParams = wrap();
             weekParams.leftMargin = dp(8);
-            changes.addView(week, weekParams);
+            meta.addView(week, weekParams);
         }
-        right.addView(changes);
-        row.addView(right, wrap());
+        row.addView(meta);
+        View spark = marketChart(article, false);
+        if (spark != null && !asset) {
+            LinearLayout.LayoutParams sparkParams =
+                    new LinearLayout.LayoutParams(dp(120), dp(30));
+            sparkParams.topMargin = dp(6);
+            row.addView(spark, sparkParams);
+            String ended = marketEndedText(article);
+            if (!ended.isEmpty()) {
+                TextView endedView = tv(ended, 10, FAINT, false);
+                endedView.setSingleLine(true);
+                row.addView(endedView);
+            }
+        }
         return row;
     }
 
@@ -2015,7 +2053,11 @@ public class MainActivity extends Activity {
         // One-screen scroll: full body, then the comment list directly
         // below it (no tap-to-expand, no separate comments screen).
         // Togetter posts are the content; no comment section.
-        if (!xPosts) body.addView(inlineComments(article, scroll));
+        boolean noComments = article.optInt("marketOrder", 0) > 0
+                && article.optBoolean("commentsDisabled", false);
+        if (!xPosts && !noComments) {
+            body.addView(inlineComments(article, scroll));
+        }
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -3013,6 +3055,16 @@ public class MainActivity extends Activity {
     private void refresh(boolean silent) {
         if (refreshing) return;
         refreshing = true;
+        final int generation = ++refreshGeneration;
+        // Watchdog: never leave 更新中 stuck (a hung fetch used to
+        // keep the spinner and block pull-to-refresh all session).
+        autoHandler.postDelayed(() -> {
+            if (refreshing && generation == refreshGeneration) {
+                refreshing = false;
+                if (pullRefreshActive) resetPull(true);
+                if (screen == Screen.LIST) refreshList();
+            }
+        }, 60_000);
         String category = currentKey();
         if (screen == Screen.LIST) refreshList();
         executor.execute(() -> {
@@ -3046,7 +3098,9 @@ public class MainActivity extends Activity {
             final long loadedErrorAt = errorAt;
             final String loadedError = error;
             runOnUiThread(() -> {
-                refreshing = false;
+                if (generation == refreshGeneration) {
+                    refreshing = false;
+                }
                 if (pullRefreshActive) resetPull(true);
                 if (!category.equals(currentKey())) {
                     // Swiped to another category mid-refresh: do not

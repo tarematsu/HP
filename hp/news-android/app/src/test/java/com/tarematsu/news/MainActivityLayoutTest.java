@@ -1240,8 +1240,9 @@ public class MainActivityLayoutTest {
                 + "\"updatedAt\":\"2026-12-18T23:00:00.000Z\"}");
         java.util.List<org.json.JSONObject> rows =
                 NewsStore.parseAssetSnapshot(snapshot);
-        // 純資産 + 内訳1 + 保有2 (value-descending) + 借金1.
-        assertTrue("asset rows: " + rows.size(), rows.size() == 5);
+        // Dashboard + 保有2 (value-descending) + 借金1. Category
+        // rows are not duplicated below the dashboard.
+        assertTrue("asset rows: " + rows.size(), rows.size() == 4);
         assertEquals("純資産", rows.get(0).optString("marketName"));
         assertEquals("¥1,234,567",
                 rows.get(0).optString("marketPrice"));
@@ -1257,12 +1258,11 @@ public class MainActivityLayoutTest {
         assertEquals("SBI証券", rows.get(0)
                 .optJSONArray("assetAccounts").optJSONObject(0)
                 .optString("name"));
-        assertEquals("内訳：株式", rows.get(1).optString("marketName"));
-        assertEquals("ファンドA", rows.get(2).optString("marketName"));
-        assertEquals("普通預金", rows.get(3).optString("marketName"));
+        assertEquals("ファンドA", rows.get(1).optString("marketName"));
+        assertEquals("普通預金", rows.get(2).optString("marketName"));
         assertTrue(rows.get(0).optInt("marketOrder")
                 < rows.get(1).optInt("marketOrder"));
-        org.json.JSONObject debtRow = rows.get(4);
+        org.json.JSONObject debtRow = rows.get(3);
         assertEquals("借金：楽天カード リボ",
                 debtRow.optString("marketName"));
         assertEquals("-¥481,674", debtRow.optString("marketPrice"));
@@ -1351,6 +1351,28 @@ public class MainActivityLayoutTest {
         assertEquals("-¥79,000", normalRow.optString("marketPrice"));
         assertTrue(normalRow.optString("body")
                 .contains("通常未払分"));
+        // Negative net assets: percent base is yesterday's gross,
+        // never "+-8.90%", and a debt-inclusion cliff is labeled.
+        org.json.JSONObject neg = new org.json.JSONObject(
+                "{\"totalYen\":-1116812,\"dayChangeYen\":109134,"
+                + "\"categories\":[{\"name\":\"普通預金\","
+                + "\"amountYen\":116728,\"accounts\":[]},"
+                + "{\"name\":\"投資信託\",\"amountYen\":109134,"
+                + "\"accounts\":[]},{\"name\":\"負債\","
+                + "\"amountYen\":-1342674,\"accounts\":[]}],"
+                + "\"holdings\":[],\"debts\":[],"
+                + "\"history\":[{\"date\":\"2026-12-18\","
+                + "\"totalYen\":116728},{\"date\":\"2026-12-19\","
+                + "\"totalYen\":-1116812}],"
+                + "\"updatedAt\":\"2026-12-18T23:00:00.000Z\"}");
+        org.json.JSONObject negDash =
+                NewsStore.parseAssetSnapshot(neg).get(0);
+        assertEquals("前日比 +¥109,134 (+93.49%)",
+                negDash.optString("marketChange"));
+        assertTrue(negDash.optString("assetSeriesNote")
+                .contains("段差"));
+        assertTrue(negDash.optLong("assetGross") == 225862);
+        assertTrue(negDash.optLong("assetDebt") == 1342674);
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);
