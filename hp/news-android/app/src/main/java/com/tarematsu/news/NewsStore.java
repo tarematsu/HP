@@ -1974,9 +1974,22 @@ final class NewsStore {
     // marks mail as read; send / archive stay in Gmail.
     private static List<JSONObject> fetchMailItems(Context context,
             String param) throws Exception {
-        return parseMailSnapshot(
-                GmailImap.fetchInboxSnapshot(context),
-                "unread".equals(param));
+        JSONObject snapshot = GmailImap.fetchInboxSnapshot(context);
+        // Apply on-device read state (server stays BODY.PEEK).
+        java.util.Set<String> read = context.getSharedPreferences(
+                "news-ui", Context.MODE_PRIVATE).getStringSet(
+                "mailReadIds", java.util.Collections.emptySet());
+        JSONArray messages = snapshot.optJSONArray("messages");
+        if (messages != null && !read.isEmpty()) {
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject mail = messages.optJSONObject(i);
+                if (mail != null && read.contains(
+                        mail.optString("id"))) {
+                    mail.put("unread", false);
+                }
+            }
+        }
+        return parseMailSnapshot(snapshot, "unread".equals(param));
     }
 
     static List<JSONObject> parseMailSnapshot(JSONObject snapshot,

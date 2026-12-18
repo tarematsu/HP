@@ -960,10 +960,17 @@ public class MainActivity extends Activity {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            TextView icon = tv(icons[i], 18,
+            // Uniform icon box across all tabs (資産〜XXX):
+            // same height, font scaled by glyph count so
+            // multi-char icons (Y! / 5ch) match single-char ones.
+            int iconSize = icons[i].length() >= 3 ? 13
+                    : icons[i].length() == 2 ? 16 : 20;
+            TextView icon = tv(icons[i], iconSize,
                     selected ? BLUE : GRAY, true);
             icon.setGravity(Gravity.CENTER);
-            item.addView(icon);
+            icon.setSingleLine(true);
+            item.addView(icon, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
             TextView label = tv("匿名はてな".equals(SOURCES[i])
                     ? "匿名" : SOURCES[i], 10,
                     selected ? BLUE : GRAY, selected);
@@ -1235,10 +1242,67 @@ public class MainActivity extends Activity {
     private void setArticles(JSONArray loaded) {
         JSONArray all = loaded == null ? new JSONArray() : loaded;
         if ("メール".equals(selectedSource)) {
+            applyMailReadIds(all);
             mailAll = all;
             articles = filterMail(all, mailQuery);
         } else {
             articles = all;
+        }
+    }
+
+    /** Locally-read mail ids (IMAP stays BODY.PEEK read-only, so
+     *  the server \Seen flag never changes; display state is
+     *  tracked on-device and persisted). */
+    private java.util.Set<String> mailReadIds() {
+        return new java.util.HashSet<>(prefs().getStringSet(
+                "mailReadIds", java.util.Collections.emptySet()));
+    }
+
+    private void applyMailReadIds(JSONArray all) {
+        java.util.Set<String> read = mailReadIds();
+        if (read.isEmpty()) return;
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject mail = all.optJSONObject(i);
+            if (mail != null && read.contains(
+                    mail.optString("mailId"))) {
+                try { mail.put("unread", false); }
+                catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void markMailRead(JSONObject article) {
+        String id = article.optString("mailId");
+        if (id.isEmpty()) return;
+        try { article.put("unread", false); }
+        catch (Exception ignored) {}
+        if (mailAll != null) applyMailReadIds(mailAll);
+        java.util.Set<String> read = mailReadIds();
+        if (read.add(id)) {
+            // Keep the set bounded; oldest ids fall out of the
+            // 100-message inbox window anyway.
+            if (read.size() > 500) {
+                java.util.Iterator<String> it = read.iterator();
+                while (read.size() > 400 && it.hasNext()) {
+                    it.next(); it.remove();
+                }
+            }
+            prefs().edit().putStringSet("mailReadIds", read).apply();
+        }
+        if (mailAll != null) {
+            applyMailReadIds(mailAll);
+            articles = filterMail(mailAll, mailQuery);
+            if ("未読".equals(currentLabel())) {
+                JSONArray unreadOnly = new JSONArray();
+                for (int i = 0; i < articles.length(); i++) {
+                    JSONObject mail = articles.optJSONObject(i);
+                    if (mail != null
+                            && mail.optBoolean("unread", false)) {
+                        unreadOnly.put(mail);
+                    }
+                }
+                articles = unreadOnly;
+            }
         }
     }
 
@@ -3326,6 +3390,7 @@ public class MainActivity extends Activity {
     private void showDetail(JSONObject article, int scrollY) {
         if (article != null
                 && !article.optString("mailId").isEmpty()) {
+            markMailRead(article);
             showMailDetail(article, scrollY);
             return;
         }
