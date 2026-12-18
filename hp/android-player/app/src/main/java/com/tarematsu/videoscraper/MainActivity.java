@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,6 +25,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.Locale;
@@ -91,6 +94,7 @@ public final class MainActivity extends Activity {
 
     private WebView webView;
     private WebView mangaView;
+    private LinearLayout mangaTabBar;
     private int mangaPage;
     private boolean mangaGuardArmed;
     private FrameLayout rootLayout;
@@ -259,8 +263,85 @@ public final class MainActivity extends Activity {
         mangaView.loadUrl(MANGA_URLS[page - 1]);
         mangaView.setVisibility(View.VISIBLE);
         mangaView.bringToFront();
+        showMangaTabBar(page);
         setPrivacyOverlayVisible(false);
         mangaView.requestFocus();
+    }
+
+    // Bottom-right tab switcher overlaid on every manga page, mirroring
+    // the player filter menu (縦/横/アニメ/漫画1/漫画2/漫画3/NG) so the
+    // user can jump straight back to a player tab or another manga page.
+    // The current manga tab is highlighted.
+    private void showMangaTabBar(int currentPage) {
+        removeMangaTabBar();
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(0xcc111111);
+        int pad = dp(4);
+        bar.setPadding(pad, pad, pad, pad);
+        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "NG"};
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            TextView tab = new TextView(this);
+            tab.setText(labels[i]);
+            tab.setTextSize(13);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(8), dp(6), dp(8), dp(6));
+            boolean current = index >= 3 && index <= 5 && index - 2 == currentPage;
+            tab.setTextColor(current ? 0xffffffff : 0xffcccccc);
+            tab.setBackgroundColor(current ? 0xff2563eb : 0x00000000);
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            tab.setOnClickListener(v -> onMangaTabSelected(index));
+            bar.addView(tab, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.setMargins(dp(8), dp(8), dp(8), dp(16));
+        mangaTabBar = bar;
+        rootLayout.addView(bar, lp);
+        bar.bringToFront();
+    }
+
+    private void removeMangaTabBar() {
+        if (mangaTabBar == null) return;
+        if (mangaTabBar.getParent() instanceof ViewGroup) {
+            ((ViewGroup) mangaTabBar.getParent()).removeView(mangaTabBar);
+        }
+        mangaTabBar = null;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void onMangaTabSelected(int index) {
+        if (index >= 3 && index <= 5) {
+            // Another manga page; showManga destroys the previous
+            // manga WebView first (memory care).
+            if (index - 2 != mangaPage) showManga(index - 2);
+            return;
+        }
+        // Player tabs and NG: close manga (destroying its WebView and
+        // this tab bar), then drive the web filter menu.
+        closeManga();
+        if (webView == null) return;
+        String script;
+        if (index == 6) {
+            script = "document.querySelector('#blockButton')?.click()";
+        } else {
+            String orientation = index == 0 ? "vertical" : index == 1 ? "horizontal" : "anime";
+            // Orientation rules per tab, applied natively as well in
+            // case the web side is already on that tab (its click
+            // handler then skips re-locking).
+            setRequestedOrientation(index == 0
+                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            script = "document.querySelector('[data-orientation=\"" + orientation + "\"]')?.click()";
+        }
+        webView.evaluateJavascript(script, null);
     }
 
     private void closeManga() {
@@ -272,6 +353,7 @@ public final class MainActivity extends Activity {
     // Clear the manga browsing history and destroy its WebView. Cache and
     // cookies are intentionally kept.
     private void destroyMangaView() {
+        removeMangaTabBar();
         if (mangaView == null) return;
         WebView view = mangaView;
         mangaView = null;

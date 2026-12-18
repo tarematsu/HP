@@ -93,3 +93,16 @@ test('filter menu fits narrow portrait so all manga tabs show', () => {
   assert.match(styles, /@media \(max-width: 560px\) \{[\s\S]*?#timeDisplay \{ display: none; \}/);
   assert.match(html, /styles\.css\?v=/);
 });
+
+test('manga pages show bottom-right tab switcher overlay', () => {
+  assert.match(activity, /showMangaTabBar\(page\)/);
+  assert.match(activity, /"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "NG"/);
+  assert.match(activity, /Gravity\.BOTTOM \| Gravity\.END/);
+  assert.match(activity, /index - 2 == currentPage/);
+  // Switching manga destroys previous WebView; player tabs close manga
+  // and drive the web filter menu; NG clicks the block button.
+  assert.match(activity, /showManga\(index - 2\)/);
+  assert.match(activity, /data-orientation=/);
+  assert.match(activity, /#blockButton/);
+  assert.match(activity, /removeMangaTabBar\(\);\s*if \(mangaView == null\) return;/);
+});
