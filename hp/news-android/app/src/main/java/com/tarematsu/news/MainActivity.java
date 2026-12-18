@@ -1373,19 +1373,83 @@ public class MainActivity extends Activity {
         text.setPadding(0, dp(2), 0, 0);
         right.addView(text);
 
-        Bitmap photo = loadImageByName(post.optString("image"), 720);
-        if (photo != null) {
+        // Attached photos: one full-width (height-capped so a
+        // tall screenshot does not dominate the scroll), 2-4 as
+        // an X-style 2-column grid. Link-card thumbnail when
+        // the post has no photo of its own.
+        java.util.List<Bitmap> photos = new java.util.ArrayList<>();
+        JSONArray imageFiles = post.optJSONArray("images");
+        if (imageFiles != null) {
+            for (int k = 0; k < imageFiles.length(); k++) {
+                Bitmap bmp = loadImageByName(
+                        imageFiles.optString(k), 1080);
+                if (bmp != null) photos.add(bmp);
+            }
+        }
+        if (photos.isEmpty()) {
+            Bitmap single = loadImageByName(
+                    post.optString("image"), 1080);
+            if (single != null) photos.add(single);
+        }
+        boolean card = false;
+        if (photos.isEmpty()) {
+            Bitmap cardBmp = loadImageByName(
+                    post.optString("cardImage"), 1080);
+            if (cardBmp != null) {
+                photos.add(cardBmp);
+                card = true;
+            }
+        }
+        if (photos.size() == 1) {
             ImageView image = new ImageView(this);
-            image.setImageBitmap(photo);
+            image.setImageBitmap(photos.get(0));
             image.setAdjustViewBounds(true);
+            image.setMaxHeight(dp(520));
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setContentDescription("添付画像");
+            image.setContentDescription(card ? "リンク画像"
+                    : post.optBoolean("video") ? "動画サムネイル"
+                            : "添付画像");
             LinearLayout.LayoutParams params =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT);
             params.topMargin = dp(10);
             right.addView(image, params);
+        } else if (photos.size() > 1) {
+            LinearLayout grid = col();
+            grid.setPadding(0, dp(10), 0, 0);
+            for (int k = 0; k < photos.size(); k += 2) {
+                LinearLayout gridRow = row();
+                for (int j = k; j < Math.min(k + 2,
+                        photos.size()); j++) {
+                    ImageView image = new ImageView(this);
+                    image.setImageBitmap(photos.get(j));
+                    image.setScaleType(
+                            ImageView.ScaleType.CENTER_CROP);
+                    image.setContentDescription("添付画像");
+                    LinearLayout.LayoutParams cell =
+                            new LinearLayout.LayoutParams(0,
+                                    dp(180), 1f);
+                    if (j > k) cell.leftMargin = dp(4);
+                    gridRow.addView(image, cell);
+                }
+                if (k + 2 < photos.size()) {
+                    gridRow.setPadding(0, 0, 0, dp(4));
+                }
+                grid.addView(gridRow);
+            }
+            right.addView(grid);
+        }
+        if (post.optBoolean("video") && !photos.isEmpty()) {
+            TextView videoLabel = tv("▶ 動画", 12, GRAY, false);
+            videoLabel.setPadding(0, dp(4), 0, 0);
+            right.addView(videoLabel);
+        }
+        if (card && !post.optString("cardTitle").isEmpty()) {
+            TextView cardTitle = tv(post.optString("cardTitle"),
+                    13, GRAY, false);
+            cardTitle.setPadding(0, dp(4), 0, 0);
+            right.addView(cardTitle);
         }
 
         // Muted action row, X order: reply / repost / like /

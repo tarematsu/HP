@@ -1110,9 +1110,14 @@ final class NewsStore {
                 // counts so ranking and display stay current.
                 // Togetter caches from before the X-style post
                 // layout have no posts: leave the body empty so
-                // enrichExternal refetches and parses them.
+                // enrichExternal refetches and parses them. The
+                // same applies to posts parsed before multi-photo
+                // imageUrls (only the first :thumb photo was
+                // kept): refetch once so all photos at :medium
+                // resolution land in the cache.
                 JSONArray cachedPosts = cached.optJSONArray("posts");
-                if (cachedPosts != null && cachedPosts.length() > 0) {
+                if (cachedPosts != null && cachedPosts.length() > 0
+                        && !togetterPostsStale(cachedPosts)) {
                     item.put("posts", cachedPosts);
                 }
                 if (!"Togetter".equals(category)
@@ -1731,7 +1736,7 @@ final class NewsStore {
             handles.add(blocks.group(1));
             headings.add(blocks.group(2));
         }
-        for (int i = 0; i < spans.size() && posts.length() < 80; i++) {
+        for (int i = 0; i < spans.size() && posts.length() < 160; i++) {
             if (headings.get(i) != null) {
                 String heading = stripTags(headings.get(i)
                         .replaceAll("(?s)<button.*?</button>", ""))
@@ -1772,22 +1777,64 @@ final class NewsStore {
             }
             post.put("text", body);
             // First lazy img is the avatar; photo-box imgs are
-            // the attached media (keep the first, X-style).
-            Matcher imgs = Pattern.compile(
-                    "<img class=\"lzpk[^\"]*\" data-s=\"(\\d+)\"")
-                    .matcher(segment);
+            // the attached media (keep up to 4, X-style grid).
+            // Photo imgs come in three shapes: lzpk pack index,
+            // lazy data-s=<url> (video thumbnails), and plain
+            // src=<url> on old matome. A type_url link card in
+            // the segment contributes its thumbnail when the
+            // post has no attached photo.
+            JSONArray imageUrls = new JSONArray();
             int photoAt = segment.indexOf("list_photo_box");
+            int textAt = segment.indexOf("<p class='tweet");
+            Matcher imgs = Pattern.compile(
+                    "<img[^>]*?(?:data-s=\"(\\d+|https?://[^\"]+)\""
+                            + "|src=\"(https?://[^\"]+)\")")
+                    .matcher(segment);
             while (imgs.find()) {
-                String url = resolveUsedImage(usedImages,
-                        Integer.parseInt(imgs.group(1)));
-                if (url.isEmpty()) continue;
-                if (photoAt >= 0 && imgs.start() > photoAt) {
-                    if (post.optString("imageUrl").isEmpty()) {
-                        post.put("imageUrl", url);
-                    }
-                } else if (post.optString("avatarUrl").isEmpty()) {
-                    post.put("avatarUrl", url);
+                String ref = imgs.group(1) != null
+                        ? imgs.group(1) : imgs.group(2);
+                String url = ref.matches("\\d+")
+                        ? resolveUsedImage(usedImages,
+                                Integer.parseInt(ref))
+                        : upgradeTogetterImageUrl(ref);
+                if (url.isEmpty() || url.contains("p.gif")
+                        || url.contains("noimage")
+                        || url.contains("noicon")
+                        || url.contains("placeholder")) {
+                    continue;
                 }
+                if (photoAt >= 0 && imgs.start() > photoAt) {
+                    boolean dup = false;
+                    for (int k = 0; k < imageUrls.length(); k++) {
+                        if (url.equals(imageUrls.optString(k))) {
+                            dup = true;
+                        }
+                    }
+                    if (!dup && imageUrls.length() < 4) {
+                        imageUrls.put(url);
+                    }
+                } else if (post.optString("avatarUrl").isEmpty()
+                        && (textAt < 0 || imgs.start() < textAt)) {
+                    post.put("avatarUrl", url);
+                } else if (post.optString("cardImageUrl").isEmpty()
+                        && segment.substring(0, imgs.start())
+                                .contains("type_url")) {
+                    post.put("cardImageUrl", url);
+                    Matcher card = Pattern.compile(
+                            "class=\"title\"[^>]*>(.*?)</a>",
+                            Pattern.DOTALL).matcher(segment);
+                    if (card.find()) {
+                        post.put("cardTitle", stripTags(
+                                card.group(1)).trim());
+                    }
+                }
+            }
+            if (segment.contains("video_wrap")) {
+                post.put("video", true);
+            }
+            post.put("imageUrls", imageUrls);
+            if (imageUrls.length() > 0) {
+                post.put("imageUrl", imageUrls.optString(0));
             }
             posts.put(post);
         }
@@ -1803,14 +1850,39 @@ final class NewsStore {
             return "";
         }
         if (entry.startsWith("p")) {
-            return "https://pbs.twimg.com/profile_images/"
-                    + entry.substring(1);
+            return upgradeTogetterImageUrl(
+                    "https://pbs.twimg.com/profile_images/"
+                            + entry.substring(1));
         }
         if (entry.startsWith("m")) {
-            return "https://pbs.twimg.com/media/"
-                    + entry.substring(1);
+            return upgradeTogetterImageUrl(
+                    "https://pbs.twimg.com/media/"
+                            + entry.substring(1));
         }
-        return entry.startsWith("http") ? entry : "";
+        return entry.startsWith("http")
+                ? upgradeTogetterImageUrl(entry) : "";
+    }
+
+    /**
+     * Togetter's usedImages pack points at tiny variants:
+     * media ":thumb" is 150x150 (blurry stretched full-width)
+     * and avatars "_normal" are 48x48. X serves larger sizes
+     * from the same URL by swapping the suffix: media
+     * ":medium" (~900-1200px) and avatar "_bigger" (73px).
+     */
+    static String upgradeTogetterImageUrl(String url) {
+        if (url == null) return "";
+        if (url.contains("pbs.twimg.com/media/")) {
+            return url.replaceFirst(
+                    "\\.(jpg|jpeg|png|gif):(thumb|small)$",
+                    ".$1:medium");
+        }
+        if (url.contains("pbs.twimg.com/profile_images/")) {
+            return url.replaceFirst(
+                    "_normal\\.(jpg|jpeg|png|gif)$",
+                    "_bigger.$1");
+        }
+        return url;
     }
 
     private static long parseTogetterTime(String text) {
@@ -1995,6 +2067,15 @@ final class NewsStore {
             boolean togetterPostsMissing = "Togetter".equals(category)
                     && (item.optJSONArray("posts") == null
                             || item.optJSONArray("posts").length() == 0);
+            if ("Togetter".equals(category)
+                    && !togetterPostsMissing
+                    && !item.optString("body").isEmpty()) {
+                // Cached posts: self-heal image downloads that
+                // failed (or were pruned) on an earlier refresh
+                // instead of showing no photo forever.
+                downloadPostImages(context,
+                        item.optJSONArray("posts"));
+            }
             if (item.optString("body").isEmpty()
                     || togetterPostsMissing) {
                 try {
@@ -2010,6 +2091,35 @@ final class NewsStore {
                     item.put("body", body);
                     if ("Togetter".equals(category)) {
                         JSONArray posts = parseTogetterPosts(html);
+                        // Matome paginate (~20 posts/page); page 1
+                        // alone dropped later posts and their
+                        // photos. Follow up to 4 pages total.
+                        int pages = togetterPageCount(html);
+                        for (int page = 2; page <= Math.min(pages, 4)
+                                && posts.length() < 160; page++) {
+                            try {
+                                String sep = item.optString("url")
+                                        .contains("?") ? "&" : "?";
+                                String more = fetchText(
+                                        item.optString("url")
+                                                + sep + "page=" + page);
+                                JSONArray extra =
+                                        parseTogetterPosts(more);
+                                for (int i = 0; i < extra.length()
+                                        && posts.length() < 160; i++) {
+                                    posts.put(extra.optJSONObject(i));
+                                }
+                                String extraBody =
+                                        extractTogetterBody(more);
+                                if (!extraBody.isEmpty()
+                                        && body.length() < 40000) {
+                                    body = body + "\n\n" + extraBody;
+                                    item.put("body", body);
+                                }
+                            } catch (Exception ignored) {
+                                break;
+                            }
+                        }
                         downloadPostImages(context, posts);
                         item.put("posts", posts);
                     }
@@ -2047,43 +2157,138 @@ final class NewsStore {
             String image) throws Exception {
         String name = sha1(image) + ".img";
         File file = imageFile(context, name);
-        if (!file.exists()) {
+        if (!file.exists() || file.length() == 0) {
             file.getParentFile().mkdirs();
             byte[] bytes = fetchBytes(image, 4 * 1024 * 1024);
-            try (FileOutputStream os = new FileOutputStream(file)) {
+            if (!looksLikeImage(bytes)) {
+                // Error pages / hotlink placeholders must not be
+                // cached as a photo that never decodes.
+                throw new java.io.IOException(
+                        "not an image: " + image);
+            }
+            File tmp = new File(file.getParentFile(),
+                    name + ".tmp");
+            try (FileOutputStream os = new FileOutputStream(tmp)) {
                 os.write(bytes);
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.delete();
+                throw new java.io.IOException(
+                        "image cache write failed: " + image);
             }
         }
         return name;
+    }
+
+    static boolean looksLikeImage(byte[] b) {
+        if (b == null || b.length < 12) return false;
+        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8) {
+            return true; // JPEG
+        }
+        if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N'
+                && b[3] == 'G') {
+            return true; // PNG
+        }
+        if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F') {
+            return true; // GIF
+        }
+        return b[0] == 'R' && b[1] == 'I' && b[2] == 'F'
+                && b[3] == 'F' && b[8] == 'W' && b[9] == 'E'
+                && b[10] == 'B' && b[11] == 'P'; // WebP
+    }
+
+    /** Total matome pages from the pager label ("1/3"). */
+    static int togetterPageCount(String html) {
+        if (html == null) return 1;
+        Matcher m = Pattern.compile(
+                "class=\"label\">\\d+/(\\d+)<").matcher(html);
+        return m.find() ? Integer.parseInt(m.group(1)) : 1;
+    }
+
+    /**
+     * Posts cached before multi-photo parsing have no imageUrls
+     * array; they are refetched once on the next refresh.
+     */
+    static boolean togetterPostsStale(JSONArray posts) {
+        if (posts == null) return true;
+        for (int i = 0; i < posts.length(); i++) {
+            JSONObject post = posts.optJSONObject(i);
+            if (post == null
+                    || !post.optString("heading").isEmpty()) {
+                continue;
+            }
+            if (post.optJSONArray("imageUrls") == null) return true;
+        }
+        return false;
     }
 
     /**
      * Prefetches Togetter post avatars/photos for offline X-style
      * rendering. Deduped by URL (repeat authors share one file);
      * failures just leave the placeholder avatar / no photo.
+     * Also repairs cached posts: tiny-variant URLs are upgraded
+     * and missing files are retried.
      */
     private static void downloadPostImages(Context context,
             JSONArray posts) {
+        if (posts == null) return;
         java.util.Map<String, String> byUrl =
                 new java.util.HashMap<>();
         for (int i = 0; i < posts.length(); i++) {
             JSONObject post = posts.optJSONObject(i);
             if (post == null) continue;
-            for (String[] pair : new String[][] {
-                    {"avatarUrl", "avatar"}, {"imageUrl", "image"}}) {
-                String url = post.optString(pair[0]);
-                if (url.isEmpty()) continue;
-                try {
-                    String name = byUrl.get(url);
-                    if (name == null) {
-                        name = downloadImageFile(context, url);
-                        byUrl.put(url, name);
-                    }
-                    post.put(pair[1], name);
-                } catch (Exception ignored) {
+            try {
+                String avatarUrl = upgradeTogetterImageUrl(
+                        post.optString("avatarUrl"));
+                if (!avatarUrl.isEmpty()) {
+                    post.put("avatarUrl", avatarUrl);
+                    post.put("avatar", downloadCachedImage(
+                            context, byUrl, avatarUrl));
                 }
+                JSONArray urls = post.optJSONArray("imageUrls");
+                if (urls == null) {
+                    urls = new JSONArray();
+                    if (!post.optString("imageUrl").isEmpty()) {
+                        urls.put(post.optString("imageUrl"));
+                    }
+                    post.put("imageUrls", urls);
+                }
+                JSONArray files = new JSONArray();
+                for (int k = 0; k < urls.length(); k++) {
+                    String url = upgradeTogetterImageUrl(
+                            urls.optString(k));
+                    urls.put(k, url);
+                    try {
+                        files.put(downloadCachedImage(
+                                context, byUrl, url));
+                    } catch (Exception ignored) {
+                        files.put("");
+                    }
+                }
+                post.put("images", files);
+                if (urls.length() > 0) {
+                    post.put("imageUrl", urls.optString(0));
+                    post.put("image", files.optString(0));
+                }
+                String cardUrl = post.optString("cardImageUrl");
+                if (!cardUrl.isEmpty()) {
+                    post.put("cardImage", downloadCachedImage(
+                            context, byUrl, cardUrl));
+                }
+            } catch (Exception ignored) {
             }
         }
+    }
+
+    private static String downloadCachedImage(Context context,
+            java.util.Map<String, String> byUrl, String url)
+            throws Exception {
+        String name = byUrl.get(url);
+        if (name == null) {
+            name = downloadImageFile(context, url);
+            byUrl.put(url, name);
+        }
+        return name;
     }
 
     /** はてブ bookmark comments via the entry JSON endpoint. */
@@ -3546,6 +3751,17 @@ final class NewsStore {
                 }
                 if (!post.optString("image").isEmpty()) {
                     keep.add(post.optString("image"));
+                }
+                if (!post.optString("cardImage").isEmpty()) {
+                    keep.add(post.optString("cardImage"));
+                }
+                JSONArray images = post.optJSONArray("images");
+                if (images != null) {
+                    for (int k = 0; k < images.length(); k++) {
+                        if (!images.optString(k).isEmpty()) {
+                            keep.add(images.optString(k));
+                        }
+                    }
                 }
             }
         }

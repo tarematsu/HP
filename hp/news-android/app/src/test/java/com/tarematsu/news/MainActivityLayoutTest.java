@@ -825,14 +825,92 @@ public class MainActivityLayoutTest {
                 && posts.getJSONObject(0).optLong("timeEpoch") > 0
                 && posts.getJSONObject(0).optString("avatarUrl")
                         .equals("https://pbs.twimg.com/profile_images/"
-                                + "111/aaa_normal.jpg")
+                                + "111/aaa_bigger.jpg")
                 && posts.getJSONObject(0).optString("imageUrl")
                         .equals("https://pbs.twimg.com/media/"
                                 + "XYZ123.jpg:medium")
+                && posts.getJSONObject(0)
+                        .optJSONArray("imageUrls").length() == 1
                 && posts.getJSONObject(1).optString("heading")
                         .equals("見出しです")
                 && posts.getJSONObject(2).optString("text")
                         .equals("二つ目"));
+        // Tiny variants upgrade: :thumb (150px) -> :medium,
+        // avatar _normal (48px) -> _bigger.
+        assertTrue("togetter image urls upgraded",
+                NewsStore.upgradeTogetterImageUrl(
+                        "https://pbs.twimg.com/media/ABC.jpg:thumb")
+                        .equals("https://pbs.twimg.com/media/"
+                                + "ABC.jpg:medium")
+                && NewsStore.upgradeTogetterImageUrl(
+                        "https://pbs.twimg.com/media/ABC.png:small")
+                        .equals("https://pbs.twimg.com/media/"
+                                + "ABC.png:medium")
+                && NewsStore.upgradeTogetterImageUrl(
+                        "https://pbs.twimg.com/profile_images/"
+                                + "1/x_normal.jpg")
+                        .equals("https://pbs.twimg.com/profile_images/"
+                                + "1/x_bigger.jpg"));
+        // Multi-photo post, video thumbnail (lazy data-s=url),
+        // link-card thumbnail, pager count, stale-cache check.
+        String page2 = "<div class=\"pager\"><span class=\"label\">"
+                + "1/3</span></div>"
+                + "<script>var usedImages = ["
+                + "\"mAAA.jpg:thumb\",\"mBBB.jpg:medium\","
+                + "\"https:\\/\\/s.tgstc.com\\/static\\/web\\/img"
+                + "\\/noimage200.png\","
+                + "\"https:\\/\\/example.com\\/card.jpg\"];</script>"
+                + "<div class='list_box type_tweet ' data-index='0'"
+                + " data-id='1' data-user='alice'>"
+                + "<p class='tweet'><span>写真2枚</span></p>"
+                + "<div class=\"list_photo_box\">"
+                + "<figure><img class=\"lzpk \" data-s=\"0\" /></figure>"
+                + "<figure><img class=\"lzpk \" data-s=\"1\" /></figure>"
+                + "</div></div>"
+                + "<div class='list_box type_tweet ' data-index='1'"
+                + " data-id='2' data-user='bob'>"
+                + "<p class='tweet'><span>動画</span></p>"
+                + "<div class=\"list_photo_box\">"
+                + "<a class=\"video_wrap\" data-src=\"https://x/v.mp4\">"
+                + "<img class=\"lazy \" data-s=\"https://pbs.twimg.com"
+                + "/ext_tw_video_thumb/9/pu/img/t.jpg\" />"
+                + "</a></div></div>"
+                + "<div class='list_box type_tweet ' data-index='2'"
+                + " data-id='3' data-user='carol'>"
+                + "<p class='tweet'><span>リンク</span></p></div>"
+                + "<figure class='list_box type_url clearfix'>"
+                + "<a class=\"thumb\"><img class=\"lzpk \""
+                + " data-s=\"3\" /></a>"
+                + "<a class=\"title\">記事タイトル</a></figure>";
+        org.json.JSONArray posts2 =
+                NewsStore.parseTogetterPosts(page2);
+        assertTrue("togetter multi-photo/video/card parsed",
+                posts2.length() == 3
+                && posts2.getJSONObject(0)
+                        .optJSONArray("imageUrls").length() == 2
+                && posts2.getJSONObject(0)
+                        .optJSONArray("imageUrls").optString(0)
+                        .endsWith("AAA.jpg:medium")
+                && posts2.getJSONObject(1).optBoolean("video")
+                && posts2.getJSONObject(1)
+                        .optJSONArray("imageUrls").optString(0)
+                        .contains("ext_tw_video_thumb")
+                && posts2.getJSONObject(2)
+                        .optString("cardImageUrl")
+                        .equals("https://example.com/card.jpg")
+                && posts2.getJSONObject(2)
+                        .optString("cardTitle").equals("記事タイトル")
+                && NewsStore.togetterPageCount(page2) == 3
+                && !NewsStore.togetterPostsStale(posts2)
+                && NewsStore.togetterPostsStale(
+                        new org.json.JSONArray(
+                                "[{\"text\":\"old\"}]")));
+        assertTrue("image magic checked",
+                NewsStore.looksLikeImage(new byte[] {
+                        (byte) 0xFF, (byte) 0xD8, 0, 0, 0, 0, 0, 0,
+                        0, 0, 0, 0})
+                && !NewsStore.looksLikeImage(
+                        "<html>error</html>".getBytes("UTF-8")));
     }
 
     @Test
