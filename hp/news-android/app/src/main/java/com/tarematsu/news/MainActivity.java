@@ -192,6 +192,18 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, w);
     }
 
+    /**
+     * Horizontal spacer. Height must be explicit: a plain View with
+     * WRAP_CONTENT height measures at the full AT_MOST spec size, so
+     * in the detail top bar it grew to screen height and pushed the
+     * article ScrollView (body + comments) entirely off-screen.
+     */
+    private View spacer() {
+        View view = new View(this);
+        view.setLayoutParams(new LinearLayout.LayoutParams(0, dp(1), 1f));
+        return view;
+    }
+
     private LinearLayout.LayoutParams wrap() {
         return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -569,7 +581,7 @@ public class MainActivity extends Activity {
             refreshList();
         });
         topBar.addView(back);
-        topBar.addView(new View(this), weight(1f));
+        topBar.addView(spacer());
         TextView font = tv("あ↕", 19, INK, true);
         font.setPadding(dp(10), dp(4), dp(10), dp(4));
         font.setOnClickListener(v -> {
@@ -582,7 +594,7 @@ public class MainActivity extends Activity {
         share.setPadding(dp(10), dp(4), dp(6), dp(4));
         share.setOnClickListener(v -> shareArticle(article));
         topBar.addView(share);
-        root.addView(topBar);
+        root.addView(topBar, fixedRow(56));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -722,7 +734,7 @@ public class MainActivity extends Activity {
         countRow.addView(tv("コメント", 18, INK, true));
         countRow.addView(tv("  💬" + NumberFormat.getInstance(Locale.JAPAN)
                 .format(total), 15, BLUE, true));
-        countRow.addView(new View(this), weight(1f));
+        countRow.addView(spacer());
         TextView order = tv((commentsNewest ? "新着順" : "おすすめ順")
                 + "  ▼", 14, INK, false);
         order.setPadding(dp(8), dp(4), dp(4), dp(4));
@@ -857,7 +869,7 @@ public class MainActivity extends Activity {
         reactions.addView(faces);
         TextView replyView = tv(" 返信" + reply + "件", 13, BLUE, false);
         reactions.addView(replyView);
-        reactions.addView(new View(this), weight(1f));
+        reactions.addView(spacer());
         reactions.addView(reactionGroup("☺", "共感した",
                 comment.optInt("good", 0)));
         reactions.addView(reactionGroup("◎", "なるほど",

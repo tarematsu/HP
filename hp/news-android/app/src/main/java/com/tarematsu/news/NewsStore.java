@@ -58,6 +58,12 @@ final class NewsStore {
     private static final long MAX_STORE_BYTES = 40L * 1024 * 1024;
     private static final int FETCH_ARTICLES = 30;
     private static final int FETCH_CATEGORY_ARTICLES = 20;
+    // Candidates probed per refresh before ranking by comment count.
+    // Category feeds carry ~50 items; only the top FETCH_* by comment
+    // count get body+image+50 comments prefetched, the rest are kept
+    // as count-only stubs (hidden from the list) so the next refresh
+    // can rank them without re-probing.
+    private static final int CANDIDATE_ARTICLES = 50;
     private static final long MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000;
     /** Comments prefetched per article at refresh time (popular first). */
     static final int PREFETCH_COMMENTS = 50;
@@ -107,6 +113,7 @@ final class NewsStore {
             if (article == null || !category.equals(categoryOf(article))) {
                 continue;
             }
+            if (article.optBoolean("stub", false)) continue;
             long fetchedAt = article.optLong("fetchedAt", 0);
             if (fetchedAt > 0 && now - fetchedAt > MAX_AGE_MS) continue;
             String url = article.optString("url");
@@ -274,9 +281,13 @@ final class NewsStore {
         long now = System.currentTimeMillis();
         int limit = DEFAULT_CATEGORY.equals(category)
                 ? FETCH_ARTICLES : FETCH_CATEGORY_ARTICLES;
-        int fetched = 0;
+        // Phase 1: prepare up to CANDIDATE_ARTICLES candidates and
+        // learn each one's comment count. Cached articles already
+        // know theirs; new ones are probed with a single comments
+        // page (the article page itself exposes no count).
+        List<JSONObject> candidates = new ArrayList<>();
         for (JSONObject item : items) {
-            if (fetched >= limit) break;
+            if (candidates.size() >= CANDIDATE_ARTICLES) break;
             String url = item.optString("url");
             JSONObject cached = findByUrl(previous, url);
             if (cached != null && cached.optString("body").length() > 0) {
@@ -286,41 +297,104 @@ final class NewsStore {
                 copy.put("body", cleanBody(copy.optString("body")));
                 copy.put("category", category);
                 copy.put("title", item.optString("title"));
+                copy.remove("stub");
                 if (copy.optString("source").isEmpty()) {
                     copy.put("source", item.optString("source"));
                 }
-                if (needsCommentPrefetch(copy)) {
-                    try {
-                        fetchComments(copy, PREFETCH_COMMENTS);
-                    } catch (Exception ignored) {
-                    }
-                }
-                out.put(copy);
-                fetched++;
+                candidates.add(copy);
                 continue;
             }
-            try {
-                enrich(context, item);
-            } catch (Exception ignored) {
-                // Keep headline-only entry; body may load next refresh.
+            if (cached != null && cached.optBoolean("stub", false)) {
+                JSONObject copy = new JSONObject(cached.toString());
+                copy.put("category", category);
+                copy.put("title", item.optString("title"));
+                copy.put("fetchedAt", now);
+                if (now - copy.optLong("probedAt", 0)
+                        > 3L * 60 * 60 * 1000) {
+                    copy.put("comments", new JSONArray());
+                    copy.put("commentPages", 0);
+                    copy.put("commentsExhausted", false);
+                    probeCommentCount(copy);
+                    copy.put("probedAt", now);
+                    Thread.sleep(100);
+                }
+                candidates.add(copy);
+                continue;
             }
+            probeCommentCount(item);
+            item.put("probedAt", now);
             item.put("fetchedAt", now);
-            out.put(item);
-            fetched++;
+            candidates.add(item);
+            Thread.sleep(100); // rate limit between probes
         }
-        int categoryCount = out.length();
+        // Phase 2: rank by comment count (newest breaks ties) and
+        // fully prefetch body+image+top comments for the top `limit`.
+        // Already-enriched articles are always kept; unselected new
+        // ones become count-only stubs for the next ranking.
+        List<JSONObject> ranked = new ArrayList<>(candidates);
+        Collections.sort(ranked, (a, b) -> {
+            int ca = a.optInt("commentCount", 0);
+            int cb = b.optInt("commentCount", 0);
+            if (ca != cb) return Integer.compare(cb, ca);
+            return Long.compare(b.optLong("pubEpoch", 0),
+                    a.optLong("pubEpoch", 0));
+        });
+        Set<String> selected = new HashSet<>();
+        for (JSONObject article : ranked) {
+            if (selected.size() >= limit) break;
+            selected.add(article.optString("url"));
+        }
+        for (JSONObject article : candidates) {
+            boolean hasBody = article.optString("body").length() > 0;
+            if (!selected.contains(article.optString("url"))) {
+                if (hasBody) {
+                    out.put(article);
+                } else {
+                    out.put(stubOf(article));
+                }
+                continue;
+            }
+            if (!hasBody) {
+                try {
+                    enrich(context, article);
+                } catch (Exception ignored) {
+                    // Keep headline-only entry; body may load next
+                    // refresh. It still displays (with a notice).
+                }
+                Thread.sleep(100);
+            } else if (needsCommentPrefetch(article)) {
+                try {
+                    fetchComments(article, PREFETCH_COMMENTS);
+                } catch (Exception ignored) {
+                }
+            }
+            article.remove("stub");
+            out.put(article);
+        }
+        int categoryCount = 0;
+        for (int i = 0; i < out.length(); i++) {
+            JSONObject o = out.optJSONObject(i);
+            if (o != null && !o.optBoolean("stub", false)) categoryCount++;
+        }
         // Keep still-fresh previous articles: this category up to its
         // cap, other categories untouched. Drop anything over 30 days.
         for (int i = 0; i < previous.length(); i++) {
             JSONObject old = previous.optJSONObject(i);
             if (old == null) continue;
             if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) continue;
+            if (old.optBoolean("stub", false)
+                    && now - old.optLong("fetchedAt", 0)
+                            > 2L * 24 * 60 * 60 * 1000) continue;
             boolean sameCategory = category.equals(categoryOf(old));
             if (sameCategory) {
-                if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) continue;
                 if (findByUrlInCategory(out, old.optString("url"),
                         category) != null) continue;
-                categoryCount++;
+                if (!old.optBoolean("stub", false)) {
+                    if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
+                        continue;
+                    }
+                    categoryCount++;
+                }
             }
             out.put(old);
         }
@@ -337,9 +411,13 @@ final class NewsStore {
         }
         sortNewestFirst(sorted);
         out = new JSONArray();
-        for (JSONObject o : sorted) {
-            if (out.length() >= MAX_ARTICLES_TOTAL) break;
-            out.put(o);
+        for (int pass = 0; pass < 2; pass++) {
+            for (JSONObject o : sorted) {
+                if (out.length() >= MAX_ARTICLES_TOTAL) break;
+                boolean stub = o.optBoolean("stub", false);
+                if ((pass == 0) == stub) continue;
+                out.put(o);
+            }
         }
         JSONObject fetchedAt = fetchedAtByCategory(root);
         fetchedAt.put(category, now);
@@ -400,6 +478,7 @@ final class NewsStore {
                 if (match == null || match == article) continue;
                 if (!article.optString("url")
                         .equals(match.optString("url"))) continue;
+                if (match.optBoolean("stub", false)) continue;
                 match.put("comments", article.optJSONArray("comments"));
                 match.put("commentCount", article.optInt("commentCount", 0));
                 match.put("commentPages", article.optInt("commentPages", 0));
@@ -497,11 +576,42 @@ final class NewsStore {
     }
 
     private static JSONObject findByUrl(JSONArray array, String url) {
+        JSONObject fallback = null;
         for (int i = 0; i < array.length(); i++) {
             JSONObject o = array.optJSONObject(i);
-            if (o != null && url.equals(o.optString("url"))) return o;
+            if (o == null || !url.equals(o.optString("url"))) continue;
+            if (o.optString("body").length() > 0) return o;
+            if (fallback == null) fallback = o;
         }
-        return null;
+        return fallback;
+    }
+
+    /**
+     * Learns an article's total comment count from its first comments
+     * page (also keeping those first comments for later prefetch).
+     * Best-effort: failures leave the count at 0.
+     */
+    private static void probeCommentCount(JSONObject item) {
+        if (item.optBoolean("commentsDisabled", false)) return;
+        try {
+            fetchComments(item, COMMENTS_PER_PAGE);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Count-only placeholder for unselected candidates (hidden). */
+    private static JSONObject stubOf(JSONObject article) throws Exception {
+        JSONObject stub = new JSONObject(article.toString());
+        stub.put("stub", true);
+        stub.put("body", "");
+        stub.put("image", "");
+        stub.put("comments", new JSONArray());
+        stub.put("commentPages", 0);
+        stub.put("commentsExhausted", false);
+        if (stub.optLong("probedAt", 0) == 0) {
+            stub.put("probedAt", stub.optLong("fetchedAt", 0));
+        }
+        return stub;
     }
 
     private static List<JSONObject> parseRss(String rss, String category)

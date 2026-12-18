@@ -71,6 +71,69 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void tappingArticleShowsBodyAndComments() throws Exception {
+        seedCache();
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        android.widget.ListView list = null;
+        for (int i = 0; i < 100; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            list = findView(activity, android.widget.ListView.class);
+            if (list != null && list.getChildCount() > 0
+                    && findText(activity, "テスト見出し") != null) break;
+            Thread.sleep(50);
+        }
+        assertNotNull("list missing", list);
+        assertTrue("list row missing", list.getChildCount() > 0);
+        boolean clicked = list.performItemClick(
+                list.getChildAt(0), 0, list.getAdapter().getItemId(0));
+        assertTrue("item click not handled", clicked);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+
+        // Regression: a plain-View spacer with WRAP_CONTENT height in
+        // the detail top bar measured at full screen height, pushing
+        // the ScrollView (body + comments) entirely off-screen.
+        TextView body = findContaining(activity, "十分な長さの本文です");
+        assertNotNull("article body missing after tap", body);
+        assertOnScreen("article body", body);
+
+        TextView comment = findContaining(activity, "テストコメント本文");
+        assertNotNull("comment missing after tap", comment);
+        android.widget.ScrollView scroll =
+                findView(activity, android.widget.ScrollView.class);
+        assertNotNull("detail scroll missing", scroll);
+        assertTrue("detail scroll must have height",
+                scroll.getHeight() > H / 2);
+        scroll.scrollTo(0, Math.max(0, topOf(comment) - H / 2));
+        layout(activity);
+        int[] loc = new int[2];
+        comment.getLocationInWindow(loc);
+        assertTrue("comment height > 0", comment.getHeight() > 0);
+        assertTrue("comment in viewport y=" + loc[1],
+                loc[1] >= 0 && loc[1] < H);
+    }
+
+    private <T extends View> T findView(MainActivity activity,
+                                        Class<T> type) {
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        return findView(content, type);
+    }
+
+    private <T extends View> T findView(View view, Class<T> type) {
+        if (type.isInstance(view)) return type.cast(view);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                T found = findView(group.getChildAt(i), type);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    @Test
     public void emptyCacheStillRendersChromeAndEmptyState()
             throws Exception {
         MainActivity activity =
@@ -103,7 +166,10 @@ public class MainActivityLayoutTest {
                 + "\"url\":\"https://news.yahoo.co.jp/articles/test\","
                 + "\"body\":\"本文です。十分な長さの本文です。\","
                 + "\"source\":\"共同通信\",\"image\":\"\","
-                + "\"commentCount\":12,\"comments\":[],"
+                + "\"commentCount\":12,\"comments\":[{"
+                + "\"name\":\"テストユーザー\",\"time\":\"1時間前\","
+                + "\"text\":\"テストコメント本文です。十分な長さがあります。\","
+                + "\"good\":10,\"insight\":2,\"bad\":1,\"reply\":3}],"
                 + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 60000)
                 + "}]}";
         try (FileOutputStream os = new FileOutputStream(
