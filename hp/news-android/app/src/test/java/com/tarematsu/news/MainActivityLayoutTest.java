@@ -96,6 +96,13 @@ public class MainActivityLayoutTest {
         assertNotNull("newer article row missing", newer);
         assertTrue("hero above newer low-comment article",
                 topOf(title) < topOf(newer));
+        // エンタメ is the rightmost category tab.
+        TextView entame = findText(activity, "エンタメ");
+        TextView science = findText(activity, "科学");
+        assertNotNull("エンタメ tab missing", entame);
+        assertNotNull("科学 tab missing", science);
+        assertTrue("エンタメ tab rightmost",
+                entame.getLeft() > science.getLeft());
         // Removed-category cache is pruned on launch.
         File store = new File(RuntimeEnvironment.getApplication()
                 .getFilesDir(), "news/articles.json");
@@ -248,6 +255,76 @@ public class MainActivityLayoutTest {
         // score() estimates from count/age.
         NewsStore.updateCommentRate(article, 230, 230, now, now, 0);
         assertTrue("stale rate cleared", !article.has("commentRate"));
+    }
+
+    @Test
+    public void rankingNumberStrippedAndRankOrdersFirst()
+            throws Exception {
+        // Ranking anchor HTML: rank, title, publisher, date, velocity
+        // in separate elements (no whitespace text nodes between).
+        String html = "<a href=\"/articles/0123456789abcdef0123\">"
+                + "<span>10</span><span>“私的訓練”死亡事件</span>"
+                + "<span>AERA DIGITAL</span><span>12/18(金) 11:30</span>"
+                + "<span>159 件/時</span></a>"
+                + "<a href=\"/articles/0123456789abcdef4567\">"
+                + "<span>13</span><span>1:00 【速報】東関道で衝突事故</span>"
+                + "<span>日テレNEWS NNN</span><span>12/18(金) 9:42</span>"
+                + "<span>125 件/時</span></a>";
+        java.util.List<org.json.JSONObject> items =
+                NewsStore.parseCommentRanking(html, "国内");
+        assertTrue("two ranking items", items.size() == 2);
+        assertTrue("rank kept as data",
+                items.get(0).optInt("commentRank", 0) == 10);
+        assertTrue("rank stripped from title: "
+                        + items.get(0).optString("title"),
+                items.get(0).optString("title")
+                        .startsWith("“私的訓練”"));
+        assertTrue("duration kept in title: "
+                        + items.get(1).optString("title"),
+                items.get(1).optString("title")
+                        .startsWith("1:00 【速報】"));
+
+        // Legacy cache titles with glued rank numbers are cleaned
+        // and the rank recovered; number-led headlines without a
+        // ranking marker stay untouched.
+        org.json.JSONObject legacy = new org.json.JSONObject();
+        legacy.put("title", "131:00【速報】東関道 乗用車とバスが衝突");
+        legacy.put("commentRate", 125);
+        NewsStore.cleanCachedTitle(legacy);
+        assertTrue("legacy rank recovered",
+                legacy.optInt("commentRank", 0) == 13);
+        assertTrue("legacy title cleaned: " + legacy.optString("title"),
+                legacy.optString("title").startsWith("1:00【速報】"));
+        org.json.JSONObject plain = new org.json.JSONObject();
+        plain.put("title", "3等陸曹、母親に手紙");
+        NewsStore.cleanCachedTitle(plain);
+        assertTrue("plain number-led title untouched",
+                plain.optString("title").startsWith("3等陸曹"));
+
+        // Ordering: ranked articles by rank first, then the rest by
+        // composite score even if an unranked one scores higher.
+        long now = System.currentTimeMillis();
+        org.json.JSONObject rank2 = rankedArticle(2, 10, now);
+        org.json.JSONObject rank1 = rankedArticle(1, 5, now);
+        org.json.JSONObject hot = rankedArticle(0, 5000, now);
+        java.util.List<org.json.JSONObject> list =
+                new java.util.ArrayList<>(
+                        java.util.Arrays.asList(hot, rank2, rank1));
+        java.util.Collections.sort(list, (a, b) ->
+                NewsStore.compareByRankThenScore(a, b, now));
+        assertTrue("rank 1 first", list.get(0) == rank1);
+        assertTrue("rank 2 second", list.get(1) == rank2);
+        assertTrue("unranked after ranked", list.get(2) == hot);
+    }
+
+    private org.json.JSONObject rankedArticle(int rank, int comments,
+                                             long now) throws Exception {
+        org.json.JSONObject a = new org.json.JSONObject();
+        if (rank > 0) a.put("commentRank", rank);
+        a.put("commentCount", comments);
+        a.put("comments", new org.json.JSONArray());
+        a.put("pubEpoch", now - 3600000);
+        return a;
     }
 
     private void dispatch(android.widget.ListView list, int action,

@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
     private static final int GREEN = Color.rgb(168, 230, 170);
     // Original tab order.
     private static final String[] CATEGORIES = {
-        "主要", "エンタメ", "国内", "経済", "国際", "IT", "科学",
+        "主要", "国内", "経済", "国際", "IT", "科学", "エンタメ",
     };
 
     private enum Screen { LIST, DETAIL }

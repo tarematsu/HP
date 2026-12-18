@@ -49,9 +49,9 @@ final class NewsStore {
         {"国内", "categories/domestic.xml", "domestic"},
         {"国際", "categories/world.xml", "world"},
         {"経済", "categories/business.xml", "business"},
-        {"エンタメ", "categories/entertainment.xml", "entertainment"},
         {"IT", "categories/it.xml", "it-science"},
         {"科学", "categories/science.xml", "it-science"},
+        {"エンタメ", "categories/entertainment.xml", "entertainment"},
     };
     static final String DEFAULT_CATEGORY = "主要";
     private static final int MAX_ARTICLES_PER_CATEGORY = 300;
@@ -131,6 +131,7 @@ final class NewsStore {
             if (fetchedAt > 0 && now - fetchedAt > MAX_AGE_MS) continue;
             String url = article.optString("url");
             if (!url.isEmpty() && !seenUrls.add(url)) continue;
+            cleanCachedTitle(article);
             merged.add(article);
         }
         sortForDisplay(merged, now);
@@ -207,9 +208,65 @@ final class NewsStore {
     }
 
     /**
-     * Display order: articles from the last 48h by topicality score
-     * (hero first), then the cached tail newest-first continuing
-     * below for the infinite scroll.
+     * Ordering within the recent window: ヤフコメランキング articles
+     * first, by their rank (1位 first — the rank number is internal
+     * data, never part of the displayed title), then everything else
+     * by the 新着×コメント数 composite score.
+     */
+    static int compareByRankThenScore(JSONObject a, JSONObject b,
+                                      long now) {
+        int rankA = a.optInt("commentRank", 0);
+        int rankB = b.optInt("commentRank", 0);
+        if ((rankA > 0) != (rankB > 0)) return rankA > 0 ? -1 : 1;
+        if (rankA > 0 && rankA != rankB) {
+            return Integer.compare(rankA, rankB);
+        }
+        int byScore = Double.compare(score(b, now), score(a, now));
+        if (byScore != 0) return byScore;
+        return Long.compare(b.optLong("pubEpoch", 0),
+                a.optLong("pubEpoch", 0));
+    }
+
+    /**
+     * Older versions glued the ranking number onto the title
+     * ("10“私的訓練”...", "131:00【速報】..." = 13位 + "1:00...").
+     * Strip it back off (recovering the rank as internal data) for
+     * articles known to come from the ranking (commentRate/rank
+     * present), so legitimate number-led headlines stay untouched.
+     */
+    static void cleanCachedTitle(JSONObject article) {
+        if (article.optDouble("commentRate", 0) <= 0
+                && article.optInt("commentRank", 0) <= 0) return;
+        String title = article.optString("title");
+        Matcher m = Pattern.compile(
+                "^(\\d{1,2})(\\d{1,2}:\\d{2}.*)$",
+                Pattern.DOTALL).matcher(title);
+        if (!m.matches()) {
+            m = Pattern.compile(
+                    "^(\\d{1,2})(?=[“〈「『【《])").matcher(title);
+            if (!m.find()) {
+                m = Pattern.compile(
+                        "^([1-9]\\d?)(?=[^\\d\\s等人年月日時分秒%円台件歳回位])")
+                        .matcher(title);
+                if (!m.find()) return;
+            }
+        }
+        try {
+            if (article.optInt("commentRank", 0) <= 0) {
+                article.put("commentRank",
+                        Integer.parseInt(m.group(1)));
+            }
+            String rest = m.groupCount() >= 2 && m.group(2) != null
+                    ? m.group(2) : title.substring(m.end(1));
+            if (!rest.trim().isEmpty()) article.put("title", rest.trim());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Display order: articles from the last 48h by ranking position
+     * then topicality score (hero first), then the cached tail
+     * newest-first continuing below for the infinite scroll.
      */
     private static void sortForDisplay(List<JSONObject> list, long now) {
         Collections.sort(list, (a, b) -> {
@@ -219,8 +276,8 @@ final class NewsStore {
                     < 48L * 60 * 60 * 1000;
             if (aRecent != bRecent) return aRecent ? -1 : 1;
             if (aRecent) {
-                int byScore = Double.compare(score(b, now), score(a, now));
-                if (byScore != 0) return byScore;
+                int byRank = compareByRankThenScore(a, b, now);
+                if (byRank != 0) return byRank;
             }
             long pa = a.optLong("pubEpoch", 0);
             long pb = b.optLong("pubEpoch", 0);
@@ -407,7 +464,10 @@ final class NewsStore {
         // and refetched below for selected articles.
         for (int i = 0; i < previous.length(); i++) {
             JSONObject old = previous.optJSONObject(i);
-            if (old != null) sanitizeComments(old);
+            if (old != null) {
+                sanitizeComments(old);
+                cleanCachedTitle(old);
+            }
         }
         JSONArray out = new JSONArray();
         long now = System.currentTimeMillis();
@@ -428,7 +488,14 @@ final class NewsStore {
                 JSONObject copy = new JSONObject(cached.toString());
                 copy.put("body", cleanBody(copy.optString("body")));
                 copy.put("category", category);
-                copy.put("title", item.optString("title"));
+                // Keep the enriched (og:title) headline; the ranking
+                // item title carries publisher noise. Only fill a
+                // missing title from the feed item.
+                cleanCachedTitle(copy);
+                if (copy.optString("title").isEmpty()) {
+                    copy.put("title", item.optString("title"));
+                }
+                syncRank(copy, item);
                 if (item.optDouble("commentRate", 0) > 0) {
                     copy.put("commentRate",
                             item.optDouble("commentRate", 0));
@@ -451,6 +518,7 @@ final class NewsStore {
                 JSONObject copy = new JSONObject(cached.toString());
                 copy.put("category", category);
                 copy.put("title", item.optString("title"));
+                syncRank(copy, item);
                 if (item.optDouble("commentRate", 0) > 0) {
                     copy.put("commentRate",
                             item.optDouble("commentRate", 0));
@@ -508,12 +576,8 @@ final class NewsStore {
         // Already-enriched articles are always kept; unselected new
         // ones become count-only stubs for the next ranking.
         List<JSONObject> ranked = new ArrayList<>(candidates);
-        Collections.sort(ranked, (a, b) -> {
-            int byScore = Double.compare(score(b, now), score(a, now));
-            if (byScore != 0) return byScore;
-            return Long.compare(b.optLong("pubEpoch", 0),
-                    a.optLong("pubEpoch", 0));
-        });
+        Collections.sort(ranked,
+                (a, b) -> compareByRankThenScore(a, b, now));
         Set<String> selected = new HashSet<>();
         for (JSONObject article : ranked) {
             if (selected.size() >= limit) break;
@@ -576,6 +640,8 @@ final class NewsStore {
             if (sameCategory) {
                 if (findByUrlInCategory(out, old.optString("url"),
                         category) != null) continue;
+                // No longer in the feed/ranking: its rank is stale.
+                old.remove("commentRank");
                 if (!old.optBoolean("stub", false)) {
                     if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
                         continue;
@@ -1107,7 +1173,15 @@ final class NewsStore {
      * Title/publisher separation is imperfect here; enrich() rewrites
      * the title from og:title for selected articles.
      */
-    private static List<JSONObject> parseCommentRanking(String html,
+    /** Copies/clears the internal ranking position from a feed item. */
+    private static void syncRank(JSONObject copy, JSONObject item)
+            throws Exception {
+        int rank = item.optInt("commentRank", 0);
+        if (rank > 0) copy.put("commentRank", rank);
+        else copy.remove("commentRank");
+    }
+
+    static List<JSONObject> parseCommentRanking(String html,
                                                         String category)
             throws Exception {
         List<JSONObject> items = new ArrayList<>();
@@ -1121,7 +1195,10 @@ final class NewsStore {
         while (m.find() && items.size() < 40) {
             String url = "https://news.yahoo.co.jp/articles/" + m.group(2);
             if (!seen.add(url)) continue;
-            String text = stripTags(m.group(3)).trim()
+            // Tags become spaces: without them the rank number glues
+            // onto the headline ("10“私的訓練”...").
+            String text = stripTags(
+                    m.group(3).replaceAll("<[^>]+>", " ")).trim()
                     .replaceAll("\\s+", " ");
             Matcher rate = Pattern.compile("([0-9,]+)\\s*件/時")
                     .matcher(text);
@@ -1153,9 +1230,16 @@ final class NewsStore {
                     pubEpoch = cal.getTimeInMillis();
                 }
             }
-            // Leading rank number and trailing publisher noise are
-            // cleaned by enrich(); drop a bare leading rank here.
-            title = title.replaceFirst("^\\d{1,2}\\s+", "").trim();
+            // Leading number is the ranking position: keep it as
+            // internal data for ordering, strip it from the title.
+            // (Trailing publisher noise is cleaned by enrich().)
+            int commentRank = 0;
+            Matcher rank = Pattern.compile("^(\\d{1,2})\\s+(.*)$",
+                    Pattern.DOTALL).matcher(title);
+            if (rank.matches()) {
+                commentRank = Integer.parseInt(rank.group(1));
+                title = rank.group(2).trim();
+            }
             if (title.isEmpty()) continue;
             JSONObject item = new JSONObject();
             item.put("title", title);
@@ -1173,6 +1257,7 @@ final class NewsStore {
             item.put("comments", new JSONArray());
             item.put("commentCount", 0);
             item.put("commentRate", commentRate);
+            if (commentRank > 0) item.put("commentRank", commentRank);
             item.put("commentPages", 0);
             item.put("commentsExhausted", false);
             item.put("commentsDisabled", false);
