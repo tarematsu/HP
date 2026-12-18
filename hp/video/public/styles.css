@@ -397,20 +397,22 @@ video.is-moving { transition: transform 180ms ease-out; }
   }
 }
 @media (max-width: 560px) {
-  #timeDisplay { display: none; }
-  .controlSpacer { flex: 0 0 2px; }
+  #timeDisplay { font-size: 11px; }
+  .controlSpacer { flex: 1 1 2px; min-width: 2px; }
+  #orientationFilter { margin-left: auto; }
 }
 @media (max-width: 430px) {
+  #timeDisplay { font-size: 10px; margin-left: 0; }
   #orientationFilter { gap: 0; padding: 2px; }
   #orientationFilter button {
     min-width: 0;
-    padding: 7px 5px;
+    padding: 7px 4px;
     font-size: 10px;
   }
   .controlIcon {
-    flex-basis: 32px;
-    width: 32px;
-    height: 32px;
+    flex-basis: 30px;
+    width: 30px;
+    height: 30px;
   }
   #blockButton { min-width: 0; }
   #centerPlayButton {

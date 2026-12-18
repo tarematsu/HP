@@ -90,7 +90,10 @@ test('opening manga pauses playback and mutes sound', () => {
 
 test('filter menu fits narrow portrait so all manga tabs show', () => {
   assert.match(styles, /#orientationFilter \{[\s\S]*?overflow-x: auto/);
-  assert.match(styles, /@media \(max-width: 560px\) \{[\s\S]*?#timeDisplay \{ display: none; \}/);
+  // Portrait keeps the time display and pushes tabs to the right.
+  assert.doesNotMatch(styles, /#timeDisplay \{ display: none; \}/);
+  assert.match(styles, /@media \(max-width: 560px\) \{[\s\S]*?\.controlSpacer \{ flex: 1 1 2px; min-width: 2px; \}/);
+  assert.match(styles, /#orientationFilter \{ margin-left: auto; \}/);
   assert.match(html, /styles\.css\?v=/);
 });
 
