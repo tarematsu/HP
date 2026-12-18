@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 
 import { pathToFileURL } from 'node:url';
-import { readdir, readFile } from 'node:fs/promises';
-import { shouldPublishObservabilityStatus } from './observability-run-ordering.mjs';
+import { appendFile, readdir, readFile } from 'node:fs/promises';
+import {
+  isObservabilityIssueStale,
+  shouldPublishObservabilityStatus,
+} from './observability-run-ordering.mjs';
 import {
   MAX_ISSUE_BODY_CHARS,
   clipMarkdown,
@@ -289,6 +292,12 @@ async function currentMainSha(request) {
   }
 }
 
+async function writePublishedOutput(published) {
+  const outputPath = String(process.env.GITHUB_OUTPUT || '').trim();
+  if (!outputPath) return;
+  await appendFile(outputPath, `published=${published}\n`, 'utf8');
+}
+
 export async function publishFromEnvironment() {
   const targetSha = requiredEnv('OBSERVABILITY_TARGET_SHA');
   const runUrl = requiredEnv('OBSERVABILITY_RUN_URL');
@@ -327,13 +336,21 @@ export async function publishFromEnvironment() {
     readOptionalText('r2-collection-summary.md'),
     readWorkerLiveTailDiagnostics(),
   ]);
-  if (!isCurrentMainTarget(targetSha, mainSha)) {
-    console.log(`::warning title=Skip stale observability issue::target_sha=${targetSha} current_main_sha=${mainSha}`);
-    return;
-  }
-
   const currentRunId = requiredEnv('GITHUB_RUN_ID');
   const existingIssue = await findStatusIssue({ request, title: STATUS_ISSUE_TITLE, marker: STATUS_MARKER });
+  if (!isCurrentMainTarget(targetSha, mainSha)) {
+    // Diagnostics are account-wide live data, not commit-specific. When the
+    // issue's Cloudflare section is already stale, a commit landing during
+    // collection must not discard this report; ordering guards below still
+    // prevent regressing a newer published run. When the section is fresh,
+    // keep deferring to the newest main's own collection.
+    if (!isObservabilityIssueStale(existingIssue?.body)) {
+      console.log(`::warning title=Skip stale observability issue::target_sha=${targetSha} current_main_sha=${mainSha}`);
+      await writePublishedOutput(false);
+      return;
+    }
+    console.log(`::warning title=Publish stale-target observability issue::target_sha=${targetSha} current_main_sha=${mainSha} issue_cloudflare_section_stale=true`);
+  }
   const workflowRunsResponse = await request('GET', '/actions/runs?branch=main&per_page=100');
   if (!shouldPublishObservabilityStatus({
     currentRunId,
@@ -342,6 +359,7 @@ export async function publishFromEnvironment() {
     workflowRuns: workflowRunsResponse?.workflow_runs || [],
   })) {
     console.log(`::notice title=Skip superseded observability report::run_id=${currentRunId} target_sha=${targetSha}`);
+    await writePublishedOutput(false);
     return;
   }
 
@@ -377,6 +395,7 @@ export async function publishFromEnvironment() {
     workflowRuns: latestRunsResponse?.workflow_runs || [],
   })) {
     console.log(`::notice title=Skip superseded observability issue write::run_id=${currentRunId} target_sha=${targetSha}`);
+    await writePublishedOutput(false);
     return;
   }
   const issue = await upsertStatusIssue({
@@ -386,6 +405,7 @@ export async function publishFromEnvironment() {
     body,
     existingIssue: latestIssue,
   });
+  await writePublishedOutput(true);
   console.log(`Published unified observability status to issue #${issue.number}`);
 }
 

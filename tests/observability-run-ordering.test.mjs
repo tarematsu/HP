@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   extractObservabilityRunMetadata,
+  isObservabilityIssueStale,
   shouldPublishObservabilityStatus,
 } from '../.github/scripts/observability-run-ordering.mjs';
 
@@ -21,7 +22,7 @@ test('older report yields to a newer same-main observability run in progress', (
 
 test('older report yields to a newer report already stored on the same main SHA', () => {
   const issueBody = '- **Workflow run:** https://github.com/tarematsu/HP/actions/runs/101 · **Current main SHA:** `main-sha`';
-  assert.deepEqual(extractObservabilityRunMetadata(issueBody), { runId: 101, mainSha: 'main-sha' });
+  assert.deepEqual(extractObservabilityRunMetadata(issueBody), { runId: 101, mainSha: 'main-sha', generatedAt: '' });
   assert.equal(shouldPublishObservabilityStatus({
     currentRunId: 100,
     targetSha: 'main-sha',
@@ -41,4 +42,25 @@ test('different SHA, unrelated workflow, older run, and invalid run do not block
     targetSha: 'main-sha',
     workflowRuns: runs,
   }), true);
+});
+
+test('newer published run blocks an older report even for a different SHA', () => {
+  // The header Current main SHA is rewritten by runner/deployment
+  // publishers, so ordering must key on the published run id alone.
+  const issueBody = '- **Workflow run:** https://github.com/tarematsu/HP/actions/runs/101 · **Current main SHA:** `newer-main`';
+  assert.equal(shouldPublishObservabilityStatus({
+    currentRunId: 100,
+    targetSha: 'older-main',
+    existingIssueBody: issueBody,
+  }), false);
+});
+
+test('Cloudflare section staleness is read from the Generated timestamp', () => {
+  const now = Date.parse('2026-12-18T11:20:00.000Z');
+  const fresh = '- **Cloudflare status:** failure · **Generated:** 2026-12-18T11:05:00.000Z · **Lookback:** 60 minutes';
+  const stale = '- **Cloudflare status:** failure · **Generated:** 2026-12-17T19:12:15.334Z · **Lookback:** 60 minutes';
+  assert.equal(isObservabilityIssueStale(fresh, { now }), false);
+  assert.equal(isObservabilityIssueStale(stale, { now }), true);
+  assert.equal(isObservabilityIssueStale('', { now }), true);
+  assert.equal(isObservabilityIssueStale('- **Cloudflare status:** failure', { now }), true);
 });

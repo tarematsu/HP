@@ -21,11 +21,18 @@ test('stale deploy head skips observability collection entirely', () => {
   assert.match(workflow, /Skipping observability for stale deploy head/);
 });
 
-test('stale observability runs cannot overwrite the current-main issue', () => {
+test('stale observability runs cannot overwrite a fresh current-main issue', () => {
   assert.match(workflow, /^\s+actions: read$/m);
   assert.match(publisher, /shouldPublishObservabilityStatus/);
   assert.match(publisher, /if \(!isCurrentMainTarget\(targetSha, mainSha\)\)/);
   assert.match(publisher, /Skip stale observability issue/);
+  // But when the Cloudflare section is already stale, a commit landing
+  // during collection must not discard the report (parallel pushes made
+  // the exact-SHA gate discard nearly every collection on 2026-12-18).
+  assert.match(publisher, /isObservabilityIssueStale\(existingIssue\?\.body\)/);
+  assert.match(publisher, /Publish stale-target observability issue/);
+  assert.match(publisher, /writePublishedOutput\(true\)/);
+  assert.match(workflow, /steps\.publish-status\.outputs\.published == 'true'/);
 });
 
 test('collection integrity audit still runs when telemetry audit fails', () => {

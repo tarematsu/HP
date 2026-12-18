@@ -202,15 +202,17 @@ export async function publishOverallFromEnvironment() {
   const runUrl = requiredEnv('OBSERVABILITY_RUN_URL');
   const request = createGitHubRequest('cloudflare-observability-semantic-status');
   const mainSha = await currentMainSha(request);
-  if (!isCurrentMainTarget(targetSha, mainSha)) {
-    console.log(`::warning title=Skip stale semantic status::target_sha=${targetSha} current_main_sha=${mainSha}`);
-    return false;
-  }
-
   const issue = await findStatusIssue({ request, title: STATUS_ISSUE_TITLE, marker: STATUS_MARKER });
   if (!issueBodyMatchesPublishedRun(issue?.body, { targetSha, runUrl })) {
+    if (!isCurrentMainTarget(targetSha, mainSha)) {
+      console.log(`::warning title=Skip stale semantic status::target_sha=${targetSha} current_main_sha=${mainSha}`);
+      return false;
+    }
     throw new Error('Persistent observability Issue was not updated by this workflow run');
   }
+  // This run published the issue (possibly for a target superseded during
+  // collection while the Cloudflare section was stale): publish the semantic
+  // status for that target commit so the failure still surfaces.
 
   await publishSemanticOverallStatus({
     request,
