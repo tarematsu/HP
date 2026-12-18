@@ -14,8 +14,13 @@ import type { Env } from "./sources";
 // payload for the よみもの 資産 tab. Reads come from an R2 mirror written
 // on each POST, so app reads cost zero D1 rows; a one-time fallback to
 // the D1 state row backfills the mirror for data pushed before it existed.
-// Body: { month_total_yen, items: [{ date, place, amount_yen, detail? }],
-// updated_at }. detail is an optional short annotation for the recent-items
+// Body: { month_total_yen, prev_month_total_yen?, prev_month?, items:
+// [{ date, place, amount_yen, detail? }], updated_at }. prev_month_total_yen
+// is last month's Olive usage (notices + that month's Octopus bill),
+// drawn on the 26th of this month (月末締め・翌月26日払い); the app
+// shows it as this month's Olive payment and month_total_yen as next
+// month's provisional payment, without double-counting electricity:
+// a bill received in month M belongs to month M usage (paid M+1/26). detail is an optional short annotation for the recent-items
 // list (e.g. the abbreviated product name matched from an Amazon order
 // confirmation mail); place stays the merchant name so pie aggregation by
 // place is unaffected.
@@ -38,6 +43,8 @@ export interface CardUsageItem {
 
 export interface CardUsagePayload {
   monthTotalYen: number;
+  prevMonthTotalYen?: number;
+  prevMonth?: string;
   items: CardUsageItem[];
   updatedAt: string;
 }
@@ -74,6 +81,21 @@ export function parseCardUsage(body: unknown, now: number): CardUsagePayload | n
   const record = body as Record<string, unknown>;
   const monthTotalYen = yenAmount(record.month_total_yen, MAX_TOTAL_YEN);
   if (monthTotalYen === null || !Array.isArray(record.items)) return null;
+  let prevMonthTotalYen: number | undefined;
+  if (record.prev_month_total_yen !== undefined
+      && record.prev_month_total_yen !== null) {
+    const parsed = yenAmount(record.prev_month_total_yen, MAX_TOTAL_YEN);
+    if (parsed === null) return null;
+    prevMonthTotalYen = parsed;
+  }
+  let prevMonth: string | undefined;
+  if (record.prev_month !== undefined && record.prev_month !== null) {
+    if (typeof record.prev_month !== "string"
+        || !/^\d{4}-(0[1-9]|1[0-2])$/.test(record.prev_month.trim())) {
+      return null;
+    }
+    prevMonth = record.prev_month.trim();
+  }
 
   const items: CardUsageItem[] = [];
   for (const value of record.items.slice(0, MAX_ITEMS)) {
@@ -103,6 +125,8 @@ export function parseCardUsage(body: unknown, now: number): CardUsagePayload | n
   }
   return {
     monthTotalYen,
+    ...(prevMonthTotalYen !== undefined ? { prevMonthTotalYen } : {}),
+    ...(prevMonth !== undefined ? { prevMonth } : {}),
     items,
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
@@ -159,11 +183,22 @@ function validStoredPayload(value: unknown): CardUsagePayload | null {
     items.push(detail ? { date, place, amountYen, detail }
       : { date, place, amountYen });
   }
+  const prevMonthTotalYen = yenAmount(
+    record.prevMonthTotalYen, MAX_TOTAL_YEN);
+  const prevMonth = typeof record.prevMonth === "string"
+      && /^\d{4}-(0[1-9]|1[0-2])$/.test(record.prevMonth)
+    ? record.prevMonth : undefined;
   const updatedAt = typeof record.updatedAt === "string"
       && Number.isFinite(Date.parse(record.updatedAt))
     ? record.updatedAt
     : new Date(0).toISOString();
-  return { monthTotalYen, items, updatedAt };
+  return {
+    monthTotalYen,
+    ...(prevMonthTotalYen !== null ? { prevMonthTotalYen } : {}),
+    ...(prevMonth !== undefined ? { prevMonth } : {}),
+    items,
+    updatedAt,
+  };
 }
 
 export async function readCardUsage(env: Env): Promise<Response> {

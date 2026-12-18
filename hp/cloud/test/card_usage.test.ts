@@ -9,6 +9,8 @@ describe("card usage ingest payload", () => {
   it("normalizes a daily summary", () => {
     expect(parseCardUsage({
       month_total_yen: 12345,
+      prev_month_total_yen: 12815,
+      prev_month: "2026-11",
       items: [
         { date: "2026-12-18", place: "ファミリーマート", amount_yen: 129 },
         { date: "12/17", place: "AMAZON CO JP", amount_yen: 2350, detail: "ワイヤレスイヤホン" },
@@ -16,6 +18,8 @@ describe("card usage ingest payload", () => {
       updated_at: "2026-12-18T08:00:00+09:00",
     }, NOW)).toEqual({
       monthTotalYen: 12345,
+      prevMonthTotalYen: 12815,
+      prevMonth: "2026-11",
       items: [
         { date: "2026-12-18", place: "ファミリーマート", amountYen: 129 },
         { date: "12/17", place: "AMAZON CO JP", amountYen: 2350, detail: "ワイヤレスイヤホン" },
@@ -27,6 +31,8 @@ describe("card usage ingest payload", () => {
   it("rejects invalid amounts, dates and places", () => {
     const base = { month_total_yen: 100, items: [] as unknown[] };
     expect(parseCardUsage({ ...base, month_total_yen: -1 }, NOW)).toBeNull();
+    expect(parseCardUsage({ ...base, prev_month_total_yen: -1 }, NOW)).toBeNull();
+    expect(parseCardUsage({ ...base, prev_month: "2026-13" }, NOW)).toBeNull();
     expect(parseCardUsage({ ...base, month_total_yen: 1.5 }, NOW)).toBeNull();
     expect(parseCardUsage({
       ...base,

@@ -2017,8 +2017,46 @@ final class NewsStore {
      * than double-counted.
      */
     static long oliveNormalUnpaidYen(JSONObject card) {
+        return oliveNormalUnpaidYen(card, System.currentTimeMillis());
+    }
+
+    /**
+     * Olive unpaid balance: this month's usage so far (drawn on
+     * the 26th of next month) plus, until this month's 26th
+     * debit, last month's usage total (prevMonthTotalYen from
+     * last month's notification mail + that month's Octopus
+     * bill; 月末締め・翌月26日払い). After the 26th the
+     * previous month is settled and drops out.
+     */
+    static long oliveNormalUnpaidYen(JSONObject card, long updatedAt) {
         if (card == null) return 0;
-        return -Math.max(0, card.optLong("monthTotalYen", 0));
+        long total = Math.max(0, card.optLong("monthTotalYen", 0));
+        if (olivePrevMonthStillUnpaid(updatedAt)) {
+            total += Math.max(0,
+                    card.optLong("prevMonthTotalYen", 0));
+        }
+        return -total;
+    }
+
+    /** True while this month's 26th Olive debit is still ahead. */
+    static boolean olivePrevMonthStillUnpaid(long updatedAt) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(updatedAt);
+        return cal.get(java.util.Calendar.DAY_OF_MONTH) <= 26;
+    }
+
+    /** This month's payment day (yyyy-MM-dd). */
+    static String thisMonthPaymentDate(long fromMs, int day) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(fromMs);
+        cal.set(java.util.Calendar.DAY_OF_MONTH, day);
+        SimpleDateFormat format = new SimpleDateFormat(
+                "yyyy-MM-dd", Locale.JAPAN);
+        format.setTimeZone(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        return format.format(cal.getTime());
     }
 
     /**
@@ -2127,7 +2165,7 @@ final class NewsStore {
 
     /**
      * {months, totalFeeYen} paying a fixed monthly amount
-     * (the user's current 設定額, reported as maybe ¥15,000),
+     * (the user's current 設定額, ¥20,000 since 2026-12-19),
      * no new use. Note this is below the official 長期コース
      * minimum for the current balance (¥40,000 at ¥782,000);
      * the detail text flags that difference.
@@ -2382,17 +2420,32 @@ final class NewsStore {
             }
         }
         if (card != null) {
+            // Olive credit mode is fixed 月末締め・翌月26日支払い
+            // (official; no 10日 option). Last month's usage
+            // total (prevMonthTotalYen, from last month's
+            // notification mail + that month's Octopus bill) is
+            // drawn on the 26th of this month; this month's
+            // usage so far is next month's provisional payment.
+            // Electricity belongs to the month its bill arrives
+            // in, so each bill is counted exactly once.
+            long prevAmount = Math.max(0,
+                    card.optLong("prevMonthTotalYen", 0));
+            if (prevAmount > 0
+                    && olivePrevMonthStillUnpaid(updatedAt)) {
+                JSONObject payment = new JSONObject();
+                payment.put("name", "Oliveカード");
+                payment.put("amount", prevAmount);
+                payment.put("date",
+                        thisMonthPaymentDate(updatedAt, 26));
+                payment.put("bank", "三井住友銀行");
+                payments.add(payment);
+            }
             long oliveAmount =
                     Math.max(0, card.optLong("monthTotalYen", 0));
             if (oliveAmount > 0) {
                 JSONObject payment = new JSONObject();
                 payment.put("name", "Oliveカード");
                 payment.put("amount", oliveAmount);
-                // Olive credit mode is fixed 月末締め・翌月26日
-                // 支払い (official; no 10日 option), so this
-                // month's usage total is drawn on the 26th of
-                // next month (estimation error accepted,
-                // refreshed twice daily by the aggregation jobs).
                 payment.put("date",
                         nextMonthPaymentDate(updatedAt, 26));
                 payment.put("bank", "三井住友銀行");
@@ -2636,7 +2689,7 @@ final class NewsStore {
                 }
             }
         }
-        long oliveUnpaid = oliveNormalUnpaidYen(card);
+        long oliveUnpaid = oliveNormalUnpaidYen(card, updatedAt);
         if (card != null) {
             accountTotals.merge("Oliveカード",
                     oliveUnpaid, Long::sum);
@@ -2838,7 +2891,7 @@ final class NewsStore {
                                         balance, rateBps,
                                         debt.optLong(
                                                 "monthlyPaymentYen",
-                                                15000))
+                                                20000))
                                 : simulateRevolving(
                                         balance, rateBps);
                 long months = simulation[0];
@@ -2876,7 +2929,7 @@ final class NewsStore {
                                     ? "（現在の返済額"
                                             + formatYen(debt.optLong(
                                                     "monthlyPaymentYen",
-                                                    15000))
+                                                    20000))
                                             + "前提。公式最低額"
                                             + "（長期コース、残高"
                                             + "10万円ごとに5千円・"
