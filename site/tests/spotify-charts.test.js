@@ -60,15 +60,15 @@ test('Spotify Charts shell excludes discontinued Viral panels', async () => {
   assert.doesNotMatch(runtime, /'viral'/);
 });
 
-test('all 18 Spotify editorial playlists live in a separate navigation route', async () => {
+test('all 16 Spotify editorial playlists live in a separate navigation route', async () => {
   const { SPOTIFY_JP_CHARTS, SPOTIFY_CHART_SOURCES, SPOTIFY_EDITORIAL_PLAYLISTS, spotifyChartModelKey } =
     await import('../../packages/sh-shared/spotify-charts.mjs');
   const { SPOTIFY_PLAYLIST_TABS } = await import('../public/spotify-playlists-catalog.js');
   assert.equal(SPOTIFY_JP_CHARTS.length, 5);
-  assert.equal(SPOTIFY_EDITORIAL_PLAYLISTS.length, 18);
-  assert.equal(SPOTIFY_CHART_SOURCES.length, 23);
+  assert.equal(SPOTIFY_EDITORIAL_PLAYLISTS.length, 16);
+  assert.equal(SPOTIFY_CHART_SOURCES.length, 21);
   assert.deepEqual(SPOTIFY_PLAYLIST_TABS.map(tab => tab.chartId), SPOTIFY_EDITORIAL_PLAYLISTS.map(spec => spec.id));
-  assert.equal(new Set(SPOTIFY_EDITORIAL_PLAYLISTS.map(spec => spec.playlistId)).size, 18);
+  assert.equal(new Set(SPOTIFY_EDITORIAL_PLAYLISTS.map(spec => spec.playlistId)).size, 16);
   assert.equal(spotifyChartModelKey('viral-hits-jp-daily', '2026'), 'spotify-charts:viral-hits-jp-daily:2026');
   assert.equal(spotifyChartModelKey('viral-jp-weekly', '2026'), null);
   const sources = NAVIGATION.find(section => section.id === 'subscriptions').sources;

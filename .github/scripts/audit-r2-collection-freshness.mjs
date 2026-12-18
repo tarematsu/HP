@@ -85,7 +85,7 @@ export async function auditR2(r2, now = Date.now()) {
 export function renderR2Audit(rows) {
   const cell = value => String(value).replace(/[|\r\n<>]/g, ' ');
   return '## Persisted collection diagnostics\n\n' +
-    'Scope: all 4 active regional canonical snapshots; 18 active Spotify editorial playlists, intentionally paused 5 official Japan chart series, playcount collection runs and each configured monthly-listener artist. Retired regional services are excluded. Regional chart/catalog sub-lanes and unrelated collectors are not certified by a service-level snapshot. Missing evidence fails the gate.\n\n' +
+    'Scope: all 4 active regional canonical snapshots; 16 active Spotify editorial playlists, intentionally paused 5 official Japan chart series, playcount collection runs and each configured monthly-listener artist. Retired regional services are excluded. Regional chart/catalog sub-lanes and unrelated collectors are not certified by a service-level snapshot. Missing evidence fails the gate.\n\n' +
     'Spotify editorial playlist freshness is checked from persisted source snapshots; the five official Japan chart series are intentionally paused. Missing source evidence for active collections fails the gate. All timestamps are UTC.\n\n' +
     '| Service | State | Evidence |\n|---|---|---|\n' +
     rows.map(row => `| ${cell(row.service)} | ${cell(row.status)} | ${cell(row.detail)} |`).join('\n') + '\n';

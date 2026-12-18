@@ -53,9 +53,9 @@ test('scheduled Japan chart collection enqueues only the sixteen public editoria
     SPOTIFY_PLAYCOUNT_QUEUE: { async send(body) { messages.push(body); } },
   }, 1792108800000);
   assert.deepEqual(messages.map(item => item.chart_id), SPOTIFY_EDITORIAL_PLAYLISTS.map(item => item.id));
-  assert.equal(messages.length, 18);
+  assert.equal(messages.length, 16);
   assert.equal(messages.some(item => SPOTIFY_JP_CHARTS.some(spec => spec.id === item.chart_id)), false);
-  assert.equal(SPOTIFY_CHART_SOURCES.length, 23);
+  assert.equal(SPOTIFY_CHART_SOURCES.length, 21);
 });
 
 test('the former chart Cron now schedules only editorial playlists; stale dispatches are acknowledged', async () => {
@@ -68,7 +68,7 @@ test('the former chart Cron now schedules only editorial playlists; stale dispat
   const response = await enqueueSpotifyScheduledDispatch(request, env);
   assert.equal(response.status, 200);
   assert.deepEqual(messages.map(item => item.chart_id), SPOTIFY_EDITORIAL_PLAYLISTS.map(item => item.id));
-  assert.equal(messages.length, 18);
+  assert.equal(messages.length, 16);
   assert.equal(messages.some(item => item.message_type === 'spotify-scheduled-dispatch'), false);
 
   let acked = 0;

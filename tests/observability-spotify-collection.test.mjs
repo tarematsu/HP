@@ -19,16 +19,16 @@ function r2(mutate = () => {}) {
 }
 test('all configured charts and playlists require source state and saved capture; no matches is valid', async () => {
   const rows = await auditSpotifyCharts(r2(), now);
-  assert.equal(rows.length, 23);
+  assert.equal(rows.length, 21);
   assert.equal(rows.filter(row => row.status === 'PAUSED').length, 5);
-  assert.equal(rows.filter(row => row.status === 'OK').length, 18);
+  assert.equal(rows.filter(row => row.status === 'OK').length, 16);
   assert(rows.filter(row => row.status === 'PAUSED').every(row => row.detail.includes('intentionally paused')));
   assert(rows.filter(row => row.status === 'OK').every(row => row.detail.includes('history=in progress')));
 });
 test('history writes/check timestamps cannot freshen old source observations', async () => {
   const rows = await auditSpotifyCharts(r2(value => value.observed_at ? { ...value, observed_at: now - 49 * 3600000, updated_at: now, checked_at: now } : value), now);
   assert.equal(rows.filter(row => row.status === 'PAUSED').length, 5);
-  assert.equal(rows.filter(row => row.status === 'STALE').length, 18);
+  assert.equal(rows.filter(row => row.status === 'STALE').length, 16);
 });
 test('failed latest, failed history, invalid identity, stale chart and absent capture fail closed', async () => {
   for (const change of [
@@ -44,7 +44,7 @@ test('failed latest, failed history, invalid identity, stale chart and absent ca
   }
   const rows = await auditSpotifyCharts({ get: async () => { throw Error('Bearer SECRET'); } }, now);
   assert.equal(rows.filter(row => row.status === 'PAUSED').length, 5);
-  assert.equal(rows.filter(row => row.status === 'UNKNOWN').length, 18);
+  assert.equal(rows.filter(row => row.status === 'UNKNOWN').length, 16);
   assert(!JSON.stringify(rows).includes('SECRET'));
 });
 function db({ missing = false, failed = false } = {}) {
