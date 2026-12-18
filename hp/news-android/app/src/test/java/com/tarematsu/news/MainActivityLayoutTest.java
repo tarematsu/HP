@@ -85,11 +85,21 @@ public class MainActivityLayoutTest {
         assertNotNull("status line missing", status);
         assertOnScreen("status", status);
 
-        TextView home = findText(activity, "ホーム");
-        assertNotNull("bottom nav ホーム missing", home);
+        // Bottom tab bar switches sources; no corner icons in header.
+        assertTrue("gear icon should be gone",
+                findText(activity, "⚙") == null);
+        assertTrue("search icon should be gone",
+                findText(activity, "🔍") == null);
+        TextView home = findText(activity, "Yahoo!");
+        assertNotNull("bottom nav Yahoo! missing", home);
         assertOnScreen("bottom nav", home);
         assertTrue("bottom nav should be at the bottom",
                 bottomOf(home) > H * 3 / 4);
+        for (String source : new String[]{"はてブ", "note", "5chまとめ"}) {
+            TextView sourceTab = findText(activity, source);
+            assertNotNull("bottom nav " + source + " missing", sourceTab);
+            assertOnScreen("bottom nav " + source, sourceTab);
+        }
 
         assertNotNull("cached article row missing", title);
         assertOnScreen("article row", title);
@@ -362,7 +372,12 @@ public class MainActivityLayoutTest {
         assertTrue("rank stripped from title: "
                         + items.get(0).optString("title"),
                 items.get(0).optString("title")
-                        .startsWith("“私的訓練”"));
+                        .equals("“私的訓練”死亡事件"));
+        assertTrue("publisher is source, not title noise",
+                items.get(0).optString("source")
+                        .equals("AERA DIGITAL")
+                        && items.get(2).optString("source")
+                                .equals("共同通信"));
         assertTrue("duration kept in title: "
                         + items.get(1).optString("title"),
                 items.get(1).optString("title")
@@ -432,6 +447,39 @@ public class MainActivityLayoutTest {
             assertTrue("glued rank stripped: " + c[0]
                             + " -> " + a.optString("title"),
                     a.optString("title").equals(c[1]));
+        }
+
+        // Legacy glued rank + publisher + date (screenshot cases):
+        // "2日銀、...37年ぶり共同通信12/18(金) 11:59" cleans fully,
+        // while a number-led headline with no ranking noise stays.
+        String[][] dirty = {
+                {"2日銀、利上げ1.5%に 今年3回目、37年ぶり共同通信"
+                        + "12/18(金) 11:59",
+                        "日銀、利上げ1.5%に 今年3回目、37年ぶり"},
+                {"1小泉防衛大臣 3回の報告はメール"
+                        + "FNNプライムオンライン（フジテレビ系）"
+                        + "12/18(金) 11:32",
+                        "小泉防衛大臣 3回の報告はメール"},
+                {"22中国車禁止法案、米議会通過 販売を15年間禁止"
+                        + "共同通信12/18(金) 6:18",
+                        "中国車禁止法案、米議会通過 販売を15年間禁止"},
+                {"4横浜・織田翔希が巨人入り表明 スポニチアネックス "
+                        + "12/18(金) 11:08",
+                        "横浜・織田翔希が巨人入り表明"},
+        };
+        String[] dirtySources = {
+                "共同通信", "FNNプライムオンライン（フジテレビ系）",
+                "共同通信", "スポニチアネックス",
+        };
+        for (int i = 0; i < dirty.length; i++) {
+            org.json.JSONObject a = new org.json.JSONObject();
+            a.put("title", dirty[i][0]);
+            a.put("commentRate", 100);
+            a.put("source", dirtySources[i]);
+            NewsStore.cleanCachedTitle(a);
+            assertTrue("dirty title cleaned: " + dirty[i][0]
+                            + " -> " + a.optString("title"),
+                    a.optString("title").equals(dirty[i][1]));
         }
 
         // Overall ranks scatter within a category: stamp by URL,
@@ -517,6 +565,85 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void externalSourcesParse() throws Exception {
+        // はてブ RDF: numeric character references, bookmark count,
+        // image URL; title must not carry feed noise.
+        String rdf = "<rdf:RDF><item rdf:about=\"https://example.com/a\">"
+                + "<title>&#x65E5;&#x9280;&#x5229;&#x4E0A;&#x3052;</title>"
+                + "<link>https://example.com/a</link>"
+                + "<description>desc</description>"
+                + "<dc:date>2026-12-18T11:53:00+09:00</dc:date>"
+                + "<hatena:imageurl>https://example.com/i.jpg"
+                + "</hatena:imageurl>"
+                + "<hatena:bookmarkcount>181</hatena:bookmarkcount>"
+                + "</item></rdf:RDF>";
+        java.util.List<org.json.JSONObject> hatebu =
+                NewsStore.parseRdf(rdf, "はてブ", "");
+        assertTrue("hatena item parsed", hatebu.size() == 1);
+        assertTrue("hatena title decoded",
+                hatebu.get(0).optString("title").equals("日銀利上げ"));
+        assertTrue("hatena bookmark count",
+                hatebu.get(0).optInt("commentCount", 0) == 181);
+        assertTrue("hatena image",
+                hatebu.get(0).optString("rssImage")
+                        .equals("https://example.com/i.jpg"));
+        assertTrue("hatena pubEpoch parsed",
+                hatebu.get(0).optLong("pubEpoch", 0) > 0);
+
+        // 5chまとめ RDF: body from content:encoded, comments off
+        // (the thread in the body is the comments).
+        String matome = "<rdf:RDF><item rdf:about=\"https://jin115.com/x\">"
+                + "<title>まとめ見出し</title>"
+                + "<link>https://jin115.com/x</link>"
+                + "<dc:date>2026-12-18T12:00:00+09:00</dc:date>"
+                + "<content:encoded>&lt;p&gt;1: 名無し&lt;/p&gt;"
+                + "&lt;p&gt;本文レスです&lt;/p&gt;</content:encoded>"
+                + "</item></rdf:RDF>";
+        java.util.List<org.json.JSONObject> items =
+                NewsStore.parseRdf(matome, "5chまとめ", "オレ的ゲーム速報＠刃");
+        assertTrue("matome item parsed", items.size() == 1);
+        assertTrue("matome body from feed",
+                items.get(0).optString("body").contains("本文レスです"));
+        assertTrue("matome comments disabled",
+                items.get(0).optBoolean("commentsDisabled", false));
+
+        // note trend embedded JSON: free notes only, like order.
+        String trend = "x{\\\"key\\\":\\\"n111111111111\\\","
+                + "\\\"type\\\":\\\"TextNote\\\","
+                + "\\\"name\\\":\\\"人気記事A\\\","
+                + "\\\"publishAt\\\":\\\"2026-12-18T08:00:00.000+09:00\\\","
+                + "\\\"eyecatchUrl\\\":\\\"https://example.com/a.jpg\\\","
+                + "\\\"user\\\":{\\\"nickname\\\":\\\"作者A\\\","
+                + "\\\"urlname\\\":\\\"author_a\\\"},"
+                + "\\\"likeCount\\\":120,"
+                + "\\\"recommendSource\\\":\\\"query_x\\\","
+                + "\\\"price\\\":0}"
+                + "{\\\"key\\\":\\\"n222222222222\\\","
+                + "\\\"type\\\":\\\"TextNote\\\","
+                + "\\\"name\\\":\\\"有料記事\\\","
+                + "\\\"publishAt\\\":\\\"2026-12-18T09:00:00.000+09:00\\\","
+                + "\\\"eyecatchUrl\\\":\\\"\\\","
+                + "\\\"user\\\":{\\\"nickname\\\":\\\"作者B\\\","
+                + "\\\"urlname\\\":\\\"author_b\\\"},"
+                + "\\\"likeCount\\\":999,"
+                + "\\\"recommendSource\\\":\\\"query_x\\\","
+                + "\\\"price\\\":500}";
+        java.util.List<org.json.JSONObject> notes =
+                NewsStore.parseNoteTrend(trend);
+        assertTrue("note free popular only", notes.size() == 1);
+        assertTrue("note title/url/author",
+                notes.get(0).optString("title").equals("人気記事A")
+                        && notes.get(0).optString("url").equals(
+                                "https://note.com/author_a/n/n111111111111")
+                        && notes.get(0).optString("source")
+                                .equals("作者A"));
+        assertTrue("external sources supported",
+                NewsStore.isSupportedCategory("はてブ")
+                        && NewsStore.isSupportedCategory("note")
+                        && NewsStore.isSupportedCategory("5chまとめ"));
+    }
+
+    @Test
     public void emptyCacheStillRendersChromeAndEmptyState()
             throws Exception {
         MainActivity activity =
@@ -527,8 +654,8 @@ public class MainActivityLayoutTest {
         }
         layout(activity);
         assertNotNull("bottom nav missing on empty cache",
-                findText(activity, "ホーム"));
-        assertOnScreen("bottom nav", findText(activity, "ホーム"));
+                findText(activity, "Yahoo!"));
+        assertOnScreen("bottom nav", findText(activity, "Yahoo!"));
         // Either the empty-state text or (if a refresh landed) a status
         // line must be visible; the screen must never be blank.
         boolean hasEmpty = findContaining(activity, "記事がありません") != null;

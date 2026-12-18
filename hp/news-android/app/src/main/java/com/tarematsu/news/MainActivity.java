@@ -121,6 +121,17 @@ public class MainActivity extends Activity {
     private Screen screen = Screen.LIST;
     private JSONObject currentArticle;
     private String selectedCategory = NewsStore.DEFAULT_CATEGORY;
+    // Bottom tab sources; Yahoo categories live inside the Yahoo tab,
+    // the other sources are their own store category keys.
+    private static final String[] SOURCES = {
+        "Yahoo!", "はてブ", "note", "5chまとめ",
+    };
+    private String selectedSource = SOURCES[0];
+
+    private String currentKey() {
+        return SOURCES[0].equals(selectedSource)
+                ? selectedCategory : selectedSource;
+    }
     // Cached so updateStatus() never parses the whole store on the UI
     // thread (it runs on scroll); refreshed by the async loaders below.
     private long lastFetchAt;
@@ -366,7 +377,7 @@ public class MainActivity extends Activity {
         root.addView(topBar(), fixedRow(56));
         root.addView(categoryTabs(), fixedRow(54));
 
-        statusView = tv(selectedCategory + " 読み込み中…", 11, FAINT, false);
+        statusView = tv(currentKey() + " 読み込み中…", 11, FAINT, false);
         statusView.setPadding(dp(14), 0, dp(14), 0);
         statusView.setGravity(Gravity.CENTER_VERTICAL);
         statusView.setSingleLine(true);
@@ -450,36 +461,30 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp));
     }
 
-    /** Gear | YAHOO!ニュース JAPAN | search + refresh, as in the original. */
+    /** Centered source logo only (no corner icons). */
     private LinearLayout topBar() {
         LinearLayout bar = row();
         bar.setPadding(dp(10), dp(8), dp(10), dp(8));
 
-        TextView gear = tv("⚙", 22, INK, false);
-        gear.setPadding(dp(6), dp(4), dp(6), dp(4));
-        gear.setOnClickListener(v -> Toast.makeText(this,
-                "キャッシュ30日・カテゴリごと300件まで保持",
-                Toast.LENGTH_SHORT).show());
-        bar.addView(gear);
-
         LinearLayout logo = col();
         logo.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView logoMain = tv("YAHOO!ニュース", 19, INK, true);
+        String logoText = SOURCES[0].equals(selectedSource)
+                ? "YAHOO!ニュース"
+                : "はてブ".equals(selectedSource)
+                        ? "はてなブックマーク"
+                        : "note".equals(selectedSource)
+                                ? "note 人気記事" : "5chまとめ";
+        TextView logoMain = tv(logoText, 19, INK, true);
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         logoMain.setGravity(Gravity.CENTER);
         logo.addView(logoMain);
-        TextView logoSub = tv("J A P A N", 8, INK, false);
+        TextView logoSub = tv(SOURCES[0].equals(selectedSource)
+                ? "J A P A N" : "オフライン閲覧可", 8, INK, false);
         logoSub.setGravity(Gravity.CENTER);
         logo.addView(logoSub);
         bar.addView(logo, weight(1f));
-
-        TextView search = tv("🔍", 19, INK, false);
-        search.setPadding(dp(8), dp(4), dp(4), dp(4));
-        search.setOnClickListener(v -> Toast.makeText(this,
-                "検索は未対応です（オフラインキャッシュ閲覧用）",
-                Toast.LENGTH_SHORT).show());
-        bar.addView(search);
-        // No refresh button: pull down at the list top to refresh.
+        // No corner icons or refresh button: pull down at the
+        // list top to refresh.
         return bar;
     }
 
@@ -488,6 +493,25 @@ public class MainActivity extends Activity {
         LinearLayout tabs = row();
         tabs.setPadding(dp(6), dp(4), dp(6), dp(6));
         TextView selectedTab = null;
+        if (!SOURCES[0].equals(selectedSource)) {
+            String chip = "はてブ".equals(selectedSource)
+                    ? "人気エントリー"
+                    : "note".equals(selectedSource)
+                            ? "人気記事" : "まとめ新着";
+            TextView tab = tv(chip, 14, BLUE, true);
+            tab.setGravity(Gravity.CENTER);
+            tab.setSingleLine(true);
+            tab.setPadding(dp(14), dp(9), dp(14), dp(9));
+            tab.setBackground(rounded(BG2, 6));
+            tabs.addView(tab, wrap());
+            HorizontalScrollView scroll = new HorizontalScrollView(this);
+            scroll.setHorizontalScrollBarEnabled(false);
+            scroll.setFillViewport(false);
+            scroll.addView(tabs, new HorizontalScrollView.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            return scroll;
+        }
         for (String category : CATEGORIES) {
             boolean selected = category.equals(selectedCategory);
             TextView tab = tv(category, 14, selected ? BLUE : INK, selected);
@@ -520,33 +544,43 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom nav ホーム/スレッド/ライブ/マイページ (non-home placeholder). */
+    /** Bottom tab bar: Yahoo!ニュース / はてブ / note / 5chまとめ. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[][] items = {
-            {"🏠", "ホーム"}, {"💬", "スレッド"},
-            {"⚡", "ライブ"}, {"☺", "マイページ"},
-        };
-        for (int i = 0; i < items.length; i++) {
-            boolean home = i == 0;
+        String[] icons = {"Y!", "B!", "n", "5ch"};
+        for (int i = 0; i < SOURCES.length; i++) {
+            boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            TextView icon = tv(items[i][0], 20, home ? BLUE : GRAY, false);
+            TextView icon = tv(icons[i], 20,
+                    selected ? BLUE : GRAY, true);
             icon.setGravity(Gravity.CENTER);
             item.addView(icon);
-            TextView label = tv(items[i][1], 11, home ? BLUE : GRAY, home);
+            TextView label = tv(SOURCES[i], 11,
+                    selected ? BLUE : GRAY, selected);
             label.setGravity(Gravity.CENTER);
+            label.setSingleLine(true);
             item.addView(label);
-            if (!home) {
-                String name = items[i][1];
-                item.setOnClickListener(v -> Toast.makeText(this,
-                        name + "は未対応です", Toast.LENGTH_SHORT).show());
+            if (!selected) {
+                String source = SOURCES[i];
+                item.setOnClickListener(v -> selectSource(source));
             }
             nav.addView(item, weight(1f));
         }
         return nav;
+    }
+
+    private void selectSource(String source) {
+        selectedSource = source;
+        visibleCount = CHUNK;
+        listPosition = 0;
+        articles = new JSONArray();
+        lastFetchAt = 0;
+        showList();
+        refreshList();
+        loadCategoryAsync(true);
     }
 
     private void selectCategory(String category) {
@@ -566,7 +600,7 @@ public class MainActivity extends Activity {
      * and it used to also block behind a running refresh's lock.
      */
     private void loadCategoryAsync(boolean refreshIfStale) {
-        final String category = selectedCategory;
+        final String category = currentKey();
         final int generation = ++loadGeneration;
         new Thread(() -> {
             if (!prefs().getBoolean("prunedRemovedCategories", false)) {
@@ -600,7 +634,7 @@ public class MainActivity extends Activity {
             final String resultError = error;
             runOnUiThread(() -> {
                 if (generation != loadGeneration
-                        || !category.equals(selectedCategory)) return;
+                        || !category.equals(currentKey())) return;
                 setArticles(result);
                 lastFetchAt = resultFetched;
                 lastErrorAt = resultErrorAt;
@@ -634,7 +668,7 @@ public class MainActivity extends Activity {
                                 + (lastError.isEmpty()
                                         ? "" : "（" + lastError + "）")
                         : " ・ オフライン閲覧可";
-        statusView.setText(selectedCategory + " 最新＋キャッシュ "
+        statusView.setText(currentKey() + " 最新＋キャッシュ "
                 + articles.length() + "件（" + shown + "件表示中）"
                 + " ・ 最終更新 " + when + tail);
     }
@@ -977,7 +1011,9 @@ public class MainActivity extends Activity {
         int total = commentTotal(article);
         LinearLayout countRow = row();
         countRow.setPadding(0, dp(16), 0, dp(10));
-        countRow.addView(tv("コメント", 18, INK, true));
+        countRow.addView(tv("はてブ".equals(
+                article.optString("category"))
+                ? "ブックマーク" : "コメント", 18, INK, true));
         countRow.addView(tv("  💬" + NumberFormat.getInstance(Locale.JAPAN)
                 .format(total), 15, BLUE, true));
         countRow.addView(spacer());
@@ -1232,7 +1268,7 @@ public class MainActivity extends Activity {
                 message = "取得に失敗しました（オンラインで再試行してください）";
             }
             String resultMessage = message;
-            JSONArray loaded = NewsStore.load(this, selectedCategory);
+            JSONArray loaded = NewsStore.load(this, currentKey());
             runOnUiThread(() -> {
                 fetchingComments = false;
                 setArticles(loaded);
@@ -1316,7 +1352,10 @@ public class MainActivity extends Activity {
                 float dx = event.getX() - touchStartX;
                 float dy = event.getY() - pullStartY;
                 if (gestureDirection == GESTURE_UNDECIDED) {
-                    if (isHorizontalSwipe(dx, dy, dp(12))) {
+                    // Category swipe only inside the Yahoo! tab;
+                    // other sources switch from the bottom tab bar.
+                    if (SOURCES[0].equals(selectedSource)
+                            && isHorizontalSwipe(dx, dy, dp(12))) {
                         gestureDirection = GESTURE_HORIZONTAL;
                         if (pulling) resetPull(false);
                         if (listView != null) {
@@ -1458,7 +1497,7 @@ public class MainActivity extends Activity {
     private void refresh(boolean silent) {
         if (refreshing) return;
         refreshing = true;
-        String category = selectedCategory;
+        String category = currentKey();
         if (screen == Screen.LIST) refreshList();
         executor.execute(() -> {
             String message;
@@ -1481,7 +1520,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 refreshing = false;
                 if (pullRefreshActive) resetPull(true);
-                if (!category.equals(selectedCategory)) {
+                if (!category.equals(currentKey())) {
                     // Swiped to another category mid-refresh: do not
                     // overwrite its list; load (and refresh if stale)
                     // the visible category instead.

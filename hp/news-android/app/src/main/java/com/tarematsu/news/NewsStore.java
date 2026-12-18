@@ -55,6 +55,23 @@ final class NewsStore {
         {"エンタメ", "categories/entertainment.xml", "entertainment"},
     };
     static final String DEFAULT_CATEGORY = "主要";
+    /**
+     * Non-Yahoo sources, switched from the bottom tab bar. Each is
+     * stored under its own category key so the existing cache,
+     * offline list, pull-to-refresh and Wi-Fi auto-refresh
+     * machinery applies unchanged. Yahoo categories above stay
+     * inside the Yahoo! tab.
+     */
+    static final String[] EXTERNAL_SOURCES = {
+        "はてブ", "note", "5chまとめ",
+    };
+
+    static boolean isExternalSource(String category) {
+        for (String source : EXTERNAL_SOURCES) {
+            if (source.equals(category)) return true;
+        }
+        return false;
+    }
     private static final int MAX_ARTICLES_PER_CATEGORY = 300;
     // Total across categories: 7 categories x 300 articles with bodies
     // and 50 comments each makes a store file too large to parse
@@ -245,34 +262,98 @@ final class NewsStore {
     }
 
     /**
-     * Older versions glued the ranking number onto the title
-     * ("10“私的訓練”...", "131:00【速報】..." = 13位 + "1:00...").
-     * Strip it back off for articles known to come from a ranking
-     * page (commentRate present) — but only where the glued rank
-     * is unambiguous, because this also runs on enriched copies
+     * Older versions glued ranking-row noise onto the title:
+     * the rank at the front ("2日銀、利上げ...",
+     * "10“私的訓練”...", "131:00【速報】..." = 13位 + "1:00...")
+     * and the publisher + date at the back
+     * ("...37年ぶり共同通信12/18(金) 11:59",
+     * "...15年間禁止 共同通信 12/18(金) 6:18"). Strip it back
+     * off for articles known to come from a ranking page
+     * (commentRate present) — but only where the noise is
+     * unambiguous, because this also runs on enriched copies
      * whose title is the legitimate og:title. A headline that
      * itself starts with a time ("13:00【速報】...", "1:00...") or
      * a number ("3等陸曹...", "5G...", "3.11...") must survive:
      * a glued rank + time has 3-4 digits before the colon, a
-     * plain time at most 2. The glued number was the category
-     * rank, not the overall rank, so it is not kept as ordering
-     * data; overallRank is (re)assigned on refresh.
+     * plain time at most 2; a rank glued onto Japanese text is
+     * only stripped when the trailing publisher/date noise (or
+     * a matching overallRank) proves the title came from a
+     * ranking row. The glued number was the category rank, not
+     * the overall rank, so it is not kept as ordering data;
+     * overallRank is (re)assigned on refresh.
      */
     static void cleanCachedTitle(JSONObject article) {
         article.remove("commentRank"); // legacy category-rank field
         if (article.optDouble("commentRate", 0) <= 0) return;
-        String title = article.optString("title");
-        String rest = stripGluedRankTime(title);
-        if (rest == null) {
-            Matcher m = Pattern.compile(
-                    "^([1-9]\\d?)(?=[“〈「『【《])").matcher(title);
-            if (m.find() && Integer.parseInt(m.group(1)) <= 40) {
-                rest = title.substring(m.end(1));
+        String title = article.optString("title").trim();
+        if (title.isEmpty()) return;
+        String cleaned = title;
+
+        // Trailing publisher + date noise. A M/d(E) H:mm suffix
+        // never ends a legitimate headline, so its presence also
+        // proves a glued leading rank.
+        boolean rankingNoise = false;
+        Matcher date = Pattern.compile(
+                "\\s*\\d{1,2}/\\d{1,2}\\([日月火水木金土]\\)"
+                        + "\\s*\\d{1,2}:\\d{2}\\s*$").matcher(cleaned);
+        if (date.find()) {
+            cleaned = cleaned.substring(0, date.start()).trim();
+            rankingNoise = true;
+            // Publisher glued (or spaced) before the date: drop
+            // the known source, else the final space-separated
+            // token (multi-word publishers keep their tail, but
+            // the date at least is gone).
+            String source = article.optString("source").trim();
+            if (!source.isEmpty() && cleaned.endsWith(source)
+                    && cleaned.length() > source.length()) {
+                cleaned = cleaned.substring(
+                        0, cleaned.length() - source.length()).trim();
+            } else {
+                int space = cleaned.lastIndexOf(' ');
+                if (space > 0 && cleaned.length() - space <= 31) {
+                    cleaned = cleaned.substring(0, space).trim();
+                }
+            }
+        } else {
+            // Date already stripped by an intermediate version,
+            // publisher still glued on: only the known source
+            // suffix is safe to remove, and only when a leading
+            // rank is also present (see below) — handled there.
+            String source = article.optString("source").trim();
+            Matcher lead = Pattern.compile(
+                    "^([1-9]\\d?)(?=[^\\d\\s:.%％])").matcher(cleaned);
+            if (!source.isEmpty() && cleaned.endsWith(source)
+                    && cleaned.length() > source.length() + 4
+                    && lead.find()
+                    && Integer.parseInt(lead.group(1)) <= 40) {
+                cleaned = cleaned.substring(
+                        0, cleaned.length() - source.length()).trim();
+                rankingNoise = true;
             }
         }
-        if (rest != null && !rest.trim().isEmpty()) {
+
+        String rest = stripGluedRankTime(cleaned);
+        if (rest != null) {
+            cleaned = rest;
+        } else {
+            Matcher m = Pattern.compile(
+                    "^([1-9]\\d?)(\\s*)(?=[^\\d\\s:.%％])")
+                    .matcher(cleaned);
+            if (m.find()) {
+                int rank = Integer.parseInt(m.group(1));
+                boolean quoteLed = "“〈「『【《".indexOf(
+                        cleaned.charAt(m.end())) >= 0;
+                boolean rankMatches = rank > 0 && rank <= 40
+                        && rank == article.optInt("overallRank", 0);
+                if (rank <= 40 && (quoteLed || rankingNoise
+                        || rankMatches)) {
+                    cleaned = cleaned.substring(m.end()).trim();
+                }
+            }
+        }
+        if (!cleaned.isEmpty() && !cleaned.equals(title)) {
             try {
-                article.put("title", rest.trim());
+                article.put("title", cleaned);
             } catch (Exception ignored) {
             }
         }
@@ -337,7 +418,7 @@ final class NewsStore {
         for (String[] entry : CATEGORIES) {
             if (entry[0].equals(category)) return true;
         }
-        return false;
+        return isExternalSource(category);
     }
 
     /**
@@ -553,6 +634,12 @@ final class NewsStore {
                         String.valueOf(at)});
             }
         }
+        for (String source : EXTERNAL_SOURCES) {
+            long at = fetchedAt.optLong(source, 0);
+            if (now - at >= minAgeMs) {
+                stale.add(new String[]{source, String.valueOf(at)});
+            }
+        }
         Collections.sort(stale, (a, b) -> Long.compare(
                 Long.parseLong(a[1]), Long.parseLong(b[1])));
         int done = 0;
@@ -579,7 +666,9 @@ final class NewsStore {
             throws Exception {
         long startedAt = System.currentTimeMillis();
         try {
-            int count = refreshCategory(context, category);
+            int count = isExternalSource(category)
+                    ? refreshExternalCategory(context, category)
+                    : refreshCategory(context, category);
             Log.i(TAG, "refresh " + category + " ok: " + count
                     + " articles in "
                     + (System.currentTimeMillis() - startedAt) + "ms");
@@ -717,6 +806,17 @@ final class NewsStore {
                 // missing title from the feed item.
                 cleanCachedTitle(copy);
                 if (copy.optString("title").isEmpty()) {
+                    copy.put("title", item.optString("title"));
+                } else if (!item.optString("title").isEmpty()
+                        && item.optString("title").length() >= 8
+                        && copy.optString("title")
+                                .contains(item.optString("title"))
+                        && !copy.optString("title")
+                                .equals(item.optString("title"))) {
+                    // Cached headline still carries ranking noise
+                    // around the clean feed headline (glued rank /
+                    // publisher / date that cleanCachedTitle could
+                    // not unambiguously split): take the feed one.
                     copy.put("title", item.optString("title"));
                 }
                 syncRank(copy, item);
@@ -952,6 +1052,437 @@ final class NewsStore {
         return categoryCount;
     }
 
+    // ---------- External sources (はてブ / note / 5chまとめ) ----------
+
+    private static final int EXTERNAL_FETCH_ARTICLES = 30;
+
+    /**
+     * Refreshes one external source into the shared cache with the
+     * same merge rules as Yahoo categories: fresh items replace
+     * their cached copies, older cached articles keep accumulating
+     * below (30 days / per-category cap), other categories and
+     * sources are untouched, and the store write is atomic.
+     */
+    private static int refreshExternalCategory(Context context,
+            String category) throws Exception {
+        List<JSONObject> items = fetchExternalItems(category);
+        if (items.isEmpty()) {
+            throw new java.io.IOException(category + " 取得0件");
+        }
+        if (items.size() > EXTERNAL_FETCH_ARTICLES) {
+            items = new ArrayList<>(
+                    items.subList(0, EXTERNAL_FETCH_ARTICLES));
+        }
+        JSONObject root = loadRoot(context);
+        JSONArray previous = root.optJSONArray("articles");
+        if (previous == null) previous = new JSONArray();
+        long now = System.currentTimeMillis();
+        java.util.concurrent.atomic.AtomicInteger failures =
+                new java.util.concurrent.atomic.AtomicInteger();
+        List<Runnable> tasks = new ArrayList<>();
+        for (JSONObject item : items) {
+            item.put("fetchedAt", now);
+            item.put("probedAt", now);
+            JSONObject cached = findByUrlInCategory(
+                    previous, item.optString("url"), category);
+            if (cached != null
+                    && cached.optString("body").length() > 0) {
+                // Keep the prefetched body/comments; refresh the
+                // counts so ranking and display stay current.
+                item.put("body", cached.optString("body"));
+                item.put("image", cached.optString("image"));
+                item.put("comments",
+                        cached.optJSONArray("comments") == null
+                                ? new JSONArray()
+                                : cached.optJSONArray("comments"));
+                if (item.optInt("commentCount", 0) == 0) {
+                    item.put("commentCount",
+                            cached.optInt("commentCount", 0));
+                }
+            }
+            tasks.add(() -> {
+                try {
+                    enrichExternal(context, category, item);
+                } catch (Exception e) {
+                    failures.incrementAndGet();
+                    Log.w(TAG, "enrich " + category + " failed: "
+                            + shortError(e));
+                }
+            });
+        }
+        runParallel(tasks);
+        JSONArray out = new JSONArray();
+        Set<String> freshUrls = new HashSet<>();
+        for (JSONObject item : items) {
+            freshUrls.add(item.optString("url"));
+            out.put(item);
+        }
+        int categoryCount = items.size();
+        for (int i = 0; i < previous.length(); i++) {
+            JSONObject old = previous.optJSONObject(i);
+            if (old == null) continue;
+            if (!isSupportedCategory(categoryOf(old))) continue;
+            if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) continue;
+            if (old.optBoolean("stub", false)) continue;
+            if (category.equals(categoryOf(old))) {
+                if (freshUrls.contains(old.optString("url"))) continue;
+                if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
+                    continue;
+                }
+                categoryCount++;
+            }
+            out.put(old);
+        }
+        List<JSONObject> sorted = new ArrayList<>();
+        Set<String> seenKeys = new HashSet<>();
+        for (int i = 0; i < out.length(); i++) {
+            JSONObject o = out.optJSONObject(i);
+            if (o == null) continue;
+            String key = categoryOf(o) + "\n" + o.optString("url");
+            if (!o.optString("url").isEmpty()
+                    && !seenKeys.add(key)) continue;
+            sorted.add(o);
+        }
+        sortNewestFirst(sorted);
+        JSONArray capped = new JSONArray();
+        for (JSONObject o : sorted) {
+            if (capped.length() >= MAX_ARTICLES_TOTAL) break;
+            capped.put(o);
+        }
+        JSONObject fetchedAt = fetchedAtByCategory(root);
+        fetchedAt.put(category, now);
+        writeStore(context, capped, fetchedAt);
+        pruneImages(context, capped);
+        if (failures.get() > 0) {
+            recordRefreshError(context, category,
+                    "一部取得失敗 " + failures.get() + "件");
+        } else {
+            recordRefreshError(context, category, null);
+        }
+        return categoryCount;
+    }
+
+    private static List<JSONObject> fetchExternalItems(String category)
+            throws Exception {
+        if ("はてブ".equals(category)) {
+            return parseRdf(fetchText(
+                    "https://b.hatena.ne.jp/hotentry.rss"),
+                    category, "");
+        }
+        if ("note".equals(category)) {
+            return parseNoteTrend(fetchText("https://note.com/trend"));
+        }
+        // 5chまとめ: new posts from several matome sites' RDF feeds.
+        String[][] feeds = {
+            {"オレ的ゲーム速報＠刃", "https://jin115.com/index.rdf"},
+            {"ハムスター速報", "https://hamusoku.com/index.rdf"},
+            {"痛いニュース", "https://itainews.com/index.rdf"},
+        };
+        List<JSONObject> items = new ArrayList<>();
+        Exception error = null;
+        for (String[] feed : feeds) {
+            try {
+                items.addAll(parseRdf(
+                        fetchText(feed[1]), category, feed[0]));
+            } catch (Exception e) {
+                error = e;
+                Log.w(TAG, "matome " + feed[0] + " failed: "
+                        + shortError(e));
+            }
+        }
+        if (items.isEmpty() && error != null) throw error;
+        sortNewestFirst(items);
+        return items;
+    }
+
+    private static JSONObject externalItem(String category, String title,
+            String url, String source, long pubEpoch) throws Exception {
+        JSONObject item = new JSONObject();
+        item.put("title", title);
+        item.put("category", category);
+        item.put("url", url);
+        item.put("articleId", "");
+        item.put("commentsUrl", "");
+        item.put("pubDate", "");
+        item.put("pubEpoch", pubEpoch);
+        item.put("source", source);
+        item.put("rssImage", "");
+        item.put("body", "");
+        item.put("image", "");
+        item.put("videoUrl", "");
+        item.put("comments", new JSONArray());
+        item.put("commentCount", 0);
+        item.put("commentPages", 0);
+        item.put("commentsExhausted", false);
+        item.put("commentsDisabled", false);
+        return item;
+    }
+
+    /**
+     * RSS 1.0 (RDF) items: はてブ人気エントリー and livedoor-blog
+     * matome feeds share the shape (title/link/description/dc:date,
+     * optional content:encoded body and hatena:bookmarkcount).
+     */
+    static List<JSONObject> parseRdf(String rdf, String category,
+            String defaultSource) throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile(
+                "<item\\s+rdf:about=\"[^\"]*\">(.*?)</item>",
+                Pattern.DOTALL).matcher(rdf);
+        while (m.find()) {
+            String block = m.group(1);
+            String title = unescape(tag(block, "title")).trim();
+            String url = unescape(tag(block, "link")).trim();
+            if (title.isEmpty() || url.isEmpty()
+                    || !seen.add(url)) continue;
+            long pubEpoch = parseIsoDate(tag(block, "dc:date"));
+            String source = defaultSource;
+            if (source.isEmpty()) {
+                try {
+                    source = new URL(url).getHost();
+                } catch (Exception ignored) {
+                }
+            }
+            JSONObject item = externalItem(
+                    category, title, url, source, pubEpoch);
+            String image = unescape(tag(block, "hatena:imageurl"));
+            if (image.isEmpty()) {
+                Matcher img = Pattern.compile(
+                        "<img[^>]+src=[\"']([^\"']+)[\"']")
+                        .matcher(unescape(tag(block, "content:encoded")));
+                if (img.find()) image = img.group(1);
+            }
+            item.put("rssImage", image);
+            String bookmarks = tag(block, "hatena:bookmarkcount");
+            if (!bookmarks.isEmpty()) {
+                try {
+                    item.put("commentCount",
+                            Integer.parseInt(bookmarks.trim()));
+                } catch (Exception ignored) {
+                }
+            }
+            String encoded = tag(block, "content:encoded");
+            String body = encoded.isEmpty() ? ""
+                    : stripTags(unescape(encoded)
+                            .replaceAll("(?i)<br[^>]*>", "\n")
+                            .replaceAll("(?i)</(p|div|li)>", "\n"))
+                            .replaceAll("\n{3,}", "\n\n").trim();
+            if (body.length() < 80) {
+                String description = stripTags(
+                        unescape(tag(block, "description"))).trim();
+                if (description.length() > body.length()) {
+                    body = description;
+                }
+            }
+            if ("5chまとめ".equals(category)) {
+                item.put("body", body);
+                item.put("commentsDisabled", true);
+                item.put("commentsExhausted", true);
+            } else {
+                item.put("description", body);
+            }
+            items.add(item);
+        }
+        return items;
+    }
+
+    private static long parseIsoDate(String text) {
+        if (text == null || text.trim().isEmpty()) return 0;
+        String value = text.trim();
+        String[] patterns = {
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ss",
+        };
+        for (String pattern : patterns) {
+            try {
+                return new SimpleDateFormat(pattern, Locale.JAPAN)
+                        .parse(value).getTime();
+            } catch (Exception ignored) {
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * note 人気記事 from the /trend page's embedded JSON (topic
+     * sections of popular notes). Deduplicated by note key and
+     * ordered by like count; paid notes are skipped since their
+     * bodies cannot be prefetched.
+     */
+    static List<JSONObject> parseNoteTrend(String html) throws Exception {
+        String json = html.replace("\\\"", "\"")
+                .replace("\\u0026", "&");
+        Matcher m = Pattern.compile(
+                "\"key\":\"(n[0-9a-f]+)\",\"type\":\"TextNote\","
+                        + "\"name\":\"((?:[^\"\\\\]|\\\\.)*)\","
+                        + "\"publishAt\":\"([^\"]+)\","
+                        + "\"eyecatchUrl\":\"([^\"]*)\""
+                        + ".*?\"nickname\":\"((?:[^\"\\\\]|\\\\.)*)\","
+                        + "\"urlname\":\"([^\"]+)\""
+                        + ".*?\"likeCount\":(\\d+),"
+                        + "\"recommendSource\":\"[^\"]*\","
+                        + "\"price\":(\\d+)",
+                Pattern.DOTALL).matcher(json);
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        while (m.find()) {
+            String key = m.group(1);
+            if (!seen.add(key)) continue;
+            if (Integer.parseInt(m.group(8)) > 0) continue;
+            String urlname = m.group(6);
+            JSONObject item = externalItem("note",
+                    decodeJsonString(m.group(2)),
+                    "https://note.com/" + urlname + "/n/" + key,
+                    decodeJsonString(m.group(5)),
+                    parseIsoDate(m.group(3)));
+            item.put("noteKey", key);
+            item.put("rssImage", m.group(4));
+            item.put("likeCount", Integer.parseInt(m.group(7)));
+            items.add(item);
+        }
+        Collections.sort(items, (a, b) -> Integer.compare(
+                b.optInt("likeCount", 0), a.optInt("likeCount", 0)));
+        return items;
+    }
+
+    /** Prefetches body/image/comments for one external article. */
+    private static void enrichExternal(Context context, String category,
+            JSONObject item) throws Exception {
+        if ("note".equals(category)) {
+            String key = item.optString("noteKey");
+            if (key.isEmpty()) {
+                Matcher km = Pattern.compile("/n/(n[0-9a-f]+)")
+                        .matcher(item.optString("url"));
+                if (km.find()) key = km.group(1);
+            }
+            if (item.optString("body").isEmpty() && !key.isEmpty()) {
+                JSONObject data = new JSONObject(fetchText(
+                        "https://note.com/api/v3/notes/" + key))
+                        .optJSONObject("data");
+                if (data != null) {
+                    item.put("body",
+                            extractBody(data.optString("body")));
+                }
+            }
+            fetchNoteComments(item, key);
+        } else if ("はてブ".equals(category)) {
+            if (item.optString("body").isEmpty()) {
+                try {
+                    String html = fetchText(item.optString("url"));
+                    String body = extractBody(html);
+                    if (body.isEmpty()) {
+                        body = item.optString("description");
+                    }
+                    item.put("body", body);
+                    if (item.optString("rssImage").isEmpty()) {
+                        item.put("rssImage", meta(html, "og:image"));
+                    }
+                } catch (Exception e) {
+                    item.put("body", item.optString("description"));
+                    if (item.optString("body").isEmpty()) throw e;
+                }
+            }
+            fetchHatenaComments(item);
+        }
+        // 5chまとめ bodies arrive in the feed; only the image is
+        // still missing. The thread itself is the comments.
+        String image = item.optString("rssImage");
+        if (!image.isEmpty() && item.optString("image").isEmpty()) {
+            try {
+                downloadImage(context, item, image);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static void downloadImage(Context context, JSONObject item,
+            String image) throws Exception {
+        String name = sha1(image) + ".img";
+        File file = imageFile(context, name);
+        if (!file.exists()) {
+            file.getParentFile().mkdirs();
+            byte[] bytes = fetchBytes(image, 4 * 1024 * 1024);
+            try (FileOutputStream os = new FileOutputStream(file)) {
+                os.write(bytes);
+            }
+        }
+        item.put("image", name);
+    }
+
+    /** はてブ bookmark comments via the entry JSON endpoint. */
+    private static void fetchHatenaComments(JSONObject item)
+            throws Exception {
+        String url = item.optString("url");
+        JSONObject entry = new JSONObject(fetchText(
+                "https://b.hatena.ne.jp/entry/jsonlite/?url="
+                        + java.net.URLEncoder.encode(url, "UTF-8")));
+        JSONArray bookmarks = entry.optJSONArray("bookmarks");
+        if (bookmarks == null) return;
+        JSONArray comments = new JSONArray();
+        for (int i = 0; i < bookmarks.length()
+                && comments.length() < PREFETCH_COMMENTS; i++) {
+            JSONObject b = bookmarks.optJSONObject(i);
+            if (b == null) continue;
+            String text = b.optString("comment").trim();
+            if (text.isEmpty()) continue;
+            JSONObject comment = new JSONObject();
+            comment.put("name", b.optString("user"));
+            comment.put("time", b.optString("timestamp"));
+            comment.put("text", text);
+            comment.put("good", 0);
+            comment.put("insight", 0);
+            comment.put("bad", 0);
+            comment.put("reply", 0);
+            comments.put(comment);
+        }
+        item.put("comments", comments);
+        item.put("commentCount", Math.max(
+                item.optInt("commentCount", 0), bookmarks.length()));
+        item.put("commentPages", 1);
+        item.put("commentsExhausted", true);
+    }
+
+    private static void fetchNoteComments(JSONObject item, String key)
+            throws Exception {
+        if (key == null || key.isEmpty()) return;
+        JSONObject result = new JSONObject(fetchText(
+                "https://note.com/api/v3/notes/" + key + "/comments"));
+        JSONArray data = result.optJSONArray("data");
+        JSONArray comments = new JSONArray();
+        if (data != null) {
+            for (int i = 0; i < data.length()
+                    && comments.length() < PREFETCH_COMMENTS; i++) {
+                JSONObject c = data.optJSONObject(i);
+                if (c == null) continue;
+                String text = firstString(c, "body", "text", "comment");
+                text = stripTags(text).trim();
+                if (text.isEmpty()) continue;
+                JSONObject user = c.optJSONObject("user");
+                JSONObject comment = new JSONObject();
+                comment.put("name", user == null ? ""
+                        : firstString(user, "nickname", "name"));
+                comment.put("time", firstString(
+                        c, "created_at", "publish_at", "createdAt"));
+                comment.put("text", text);
+                comment.put("good", 0);
+                comment.put("insight", 0);
+                comment.put("bad", 0);
+                comment.put("reply", 0);
+                comments.put(comment);
+            }
+        }
+        item.put("comments", comments);
+        item.put("commentCount",
+                Math.max(result.optInt("total_count", 0),
+                        comments.length()));
+        item.put("commentPages", 1);
+        item.put("commentsExhausted",
+                result.isNull("next_page") || data == null
+                        || data.length() == 0);
+    }
+
     /** Runs network tasks on the fetch pool and waits for all. */
     private static void runParallel(List<Runnable> tasks)
             throws Exception {
@@ -1001,6 +1532,37 @@ final class NewsStore {
     static synchronized int fetchMoreComments(Context context,
                                               JSONObject article)
             throws Exception {
+        if (isExternalSource(categoryOf(article))) {
+            // External comments come in one batch (はてブ jsonlite /
+            // note comments API); re-fetch and persist the latest.
+            JSONArray beforeArr = article.optJSONArray("comments");
+            int beforeCount = beforeArr == null ? 0 : beforeArr.length();
+            enrichExternal(context, categoryOf(article), article);
+            JSONObject root = loadRoot(context);
+            JSONArray stored = root.optJSONArray("articles");
+            if (stored != null) {
+                for (int i = 0; i < stored.length(); i++) {
+                    JSONObject match = stored.optJSONObject(i);
+                    if (match == null || match == article) continue;
+                    if (!article.optString("url")
+                            .equals(match.optString("url"))) continue;
+                    if (!categoryOf(article)
+                            .equals(categoryOf(match))) continue;
+                    match.put("comments",
+                            article.optJSONArray("comments"));
+                    match.put("commentCount",
+                            article.optInt("commentCount", 0));
+                    match.put("commentsExhausted",
+                            article.optBoolean("commentsExhausted",
+                                    false));
+                }
+                writeStore(context, stored,
+                        fetchedAtByCategory(root));
+            }
+            JSONArray afterArr = article.optJSONArray("comments");
+            return Math.max(0, (afterArr == null ? 0
+                    : afterArr.length()) - beforeCount);
+        }
         sanitizeComments(article);
         JSONArray comments = article.optJSONArray("comments");
         int before = comments == null ? 0 : comments.length();
@@ -1509,24 +2071,47 @@ final class NewsStore {
         while (m.find() && items.size() < 40) {
             String url = "https://news.yahoo.co.jp/articles/" + m.group(2);
             if (!seen.add(url)) continue;
-            // Tags become spaces: without them the rank number glues
-            // onto the headline ("10“私的訓練”...").
-            String text = stripTags(
-                    m.group(3).replaceAll("<[^>]+>", " ")).trim()
-                    .replaceAll("\\s+", " ");
-            Matcher rate = Pattern.compile("([0-9,]+)\\s*件/時")
-                    .matcher(text);
-            if (!rate.find()) continue; // ranking rows only
-            double commentRate = Double.parseDouble(
-                    rate.group(1).replace(",", ""));
-            String head = text.substring(0, rate.start()).trim();
+            // Ranking rows are separate elements (rank / [video
+            // duration] / title / publisher / date / velocity).
+            // Parse the text segments so the rank, publisher and
+            // date never glue onto the headline — flattening the
+            // anchor to one string produced titles like
+            // "2日銀、利上げ...37年ぶり共同通信12/18(金) 11:59".
+            List<String> segments = new ArrayList<>();
+            for (String part : m.group(3).split("<[^>]+>")) {
+                String segment = unescape(part).trim()
+                        .replaceAll("\\s+", " ");
+                if (!segment.isEmpty()) segments.add(segment);
+            }
+            double commentRate = 0;
+            int dateIndex = -1;
+            Matcher date = null;
+            for (int i = 0; i < segments.size(); i++) {
+                Matcher rate = Pattern.compile("([0-9,]+)\\s*件/時")
+                        .matcher(segments.get(i));
+                if (rate.find()) {
+                    commentRate = Double.parseDouble(
+                            rate.group(1).replace(",", ""));
+                } else if (segments.get(i).equals("件/時") && i > 0) {
+                    // Velocity count and unit are separate elements.
+                    try {
+                        commentRate = Double.parseDouble(
+                                segments.get(i - 1).replace(",", ""));
+                    } catch (Exception ignored) {
+                    }
+                }
+                Matcher d = Pattern.compile(
+                        "^(\\d{1,2})/(\\d{1,2})\\([^)]\\)\\s*"
+                                + "(\\d{1,2}):(\\d{2})$")
+                        .matcher(segments.get(i));
+                if (d.matches()) {
+                    dateIndex = i;
+                    date = d;
+                }
+            }
+            if (commentRate <= 0) continue; // ranking rows only
             long pubEpoch = 0;
-            Matcher date = Pattern.compile(
-                    "(\\d{1,2})/(\\d{1,2})\\([^)]\\)\\s*"
-                            + "(\\d{1,2}):(\\d{2})").matcher(head);
-            String title = head;
-            if (date.find()) {
-                title = head.substring(0, date.start()).trim();
+            if (date != null) {
                 java.util.Calendar cal = java.util.Calendar.getInstance(
                         Locale.JAPAN);
                 cal.set(java.util.Calendar.MONTH,
@@ -1544,15 +2129,25 @@ final class NewsStore {
                     pubEpoch = cal.getTimeInMillis();
                 }
             }
-            // Leading number is the ranking position: keep it as
-            // internal data for ordering, strip it from the title.
-            // (Trailing publisher noise is cleaned by enrich().)
+            // Publisher is the segment right before the date; the
+            // headline is the longest segment before that, skipping
+            // the rank number and any video-duration overlay.
+            int headEnd = dateIndex >= 0 ? dateIndex : segments.size();
+            String source = "";
+            if (dateIndex >= 2) {
+                source = segments.get(dateIndex - 1);
+                headEnd = dateIndex - 1;
+            }
             int commentRank = 0;
-            Matcher rank = Pattern.compile("^(\\d{1,2})\\s+(.*)$",
-                    Pattern.DOTALL).matcher(title);
-            if (rank.matches()) {
-                commentRank = Integer.parseInt(rank.group(1));
-                title = rank.group(2).trim();
+            String title = "";
+            for (int i = 0; i < headEnd; i++) {
+                String segment = segments.get(i);
+                if (i == 0 && segment.matches("\\d{1,2}")) {
+                    commentRank = Integer.parseInt(segment);
+                    continue;
+                }
+                if (segment.matches("\\d+:\\d{2}")) continue;
+                if (segment.length() > title.length()) title = segment;
             }
             if (title.isEmpty()) continue;
             JSONObject item = new JSONObject();
@@ -1563,7 +2158,7 @@ final class NewsStore {
             item.put("commentsUrl", url + "/comments");
             item.put("pubDate", "");
             item.put("pubEpoch", pubEpoch);
-            item.put("source", "");
+            item.put("source", source);
             item.put("rssImage", "");
             item.put("body", "");
             item.put("image", "");
@@ -2065,9 +2660,28 @@ final class NewsStore {
     }
 
     private static String unescape(String text) {
-        return text.replace("&amp;", "&").replace("&lt;", "<")
+        String out = text.replace("&amp;", "&").replace("&lt;", "<")
                 .replace("&gt;", ">").replace("&quot;", "\"")
                 .replace("&#39;", "'").replace("&nbsp;", " ");
+        // RDF feeds (はてブ / まとめ) encode Japanese as numeric
+        // character references (&#x65E5; / &#26085;).
+        Matcher hex = Pattern.compile("&#x([0-9a-fA-F]+);").matcher(out);
+        StringBuffer sb = new StringBuffer();
+        while (hex.find()) {
+            hex.appendReplacement(sb, Matcher.quoteReplacement(
+                    String.valueOf((char) Integer.parseInt(
+                            hex.group(1), 16))));
+        }
+        hex.appendTail(sb);
+        Matcher dec = Pattern.compile("&#(\\d+);").matcher(sb.toString());
+        StringBuffer sb2 = new StringBuffer();
+        while (dec.find()) {
+            dec.appendReplacement(sb2, Matcher.quoteReplacement(
+                    String.valueOf((char) Integer.parseInt(
+                            dec.group(1)))));
+        }
+        dec.appendTail(sb2);
+        return sb2.toString();
     }
 
     /** Decodes a JSON string body (escapes included) via the JSON parser. */
