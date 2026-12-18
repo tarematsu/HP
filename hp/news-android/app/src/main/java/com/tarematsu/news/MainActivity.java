@@ -1361,8 +1361,26 @@ public class MainActivity extends Activity {
             }
             LinearLayout header = row();
             header.setPadding(0, dp(12), 0, dp(2));
+            LinearLayout titleCol = col();
             TextView groupTitle = tv(group, 14, INK, true);
-            header.addView(groupTitle, weight(1f));
+            titleCol.addView(groupTitle);
+            // 今月支払い heading also shows 現金 − 支払額 as
+            // 余剰 / 不足 (cash = deposit-like categories).
+            if (group.equals(NewsStore.paymentGroupLabels(
+                            System.currentTimeMillis())[0])
+                    && article.has("assetCashYen")) {
+                long surplus = article.optLong("assetCashYen", 0)
+                        - groupTotal;
+                TextView surplusView = tv(
+                        NewsStore.cashSurplusText(
+                                article.optLong("assetCashYen", 0),
+                                groupTotal),
+                        12, surplus >= 0 ? MF_TEAL
+                                : Color.rgb(235, 90, 90), true);
+                surplusView.setPadding(0, dp(1), 0, 0);
+                titleCol.addView(surplusView);
+            }
+            header.addView(titleCol, weight(1f));
             TextView groupSum = tv(NewsStore.formatYen(groupTotal),
                     14, Color.rgb(235, 90, 90), true);
             groupSum.setGravity(Gravity.END);

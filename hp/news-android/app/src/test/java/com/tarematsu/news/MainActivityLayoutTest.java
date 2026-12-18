@@ -1447,18 +1447,25 @@ public class MainActivityLayoutTest {
         assertTrue(NewsStore.smbcRevolvingPayment(782000) == 40000);
         assertTrue(NewsStore.smbcRevolvingPayment(100000) == 5000);
         assertTrue(NewsStore.smbcRevolvingPayment(100001) == 10000);
-        long[] smbcSim =
-                NewsStore.simulateSmbcRevolving(782000, 1500);
-        assertTrue("smbc months: " + smbcSim[0], smbcSim[0] == 66);
-        assertTrue("smbc fee: " + smbcSim[1], smbcSim[1] == 208452);
+        // Current 設定額 maybe ¥15,000 (below the ¥40,000
+        // official minimum): fixed-payment simulation.
+        long[] smbcSim = NewsStore.simulateSmbcRevolving(
+                782000, 1500, 15000);
+        assertTrue("smbc months: " + smbcSim[0], smbcSim[0] == 85);
+        assertTrue("smbc fee: " + smbcSim[1], smbcSim[1] == 491340);
+        // 現金 − 今月支払額 heading: 余剰 / 不足.
+        assertEquals("余剰 ¥65,320",
+                NewsStore.cashSurplusText(122618, 57298));
+        assertEquals("不足 ¥10,000",
+                NewsStore.cashSurplusText(40000, 50000));
         org.json.JSONObject snapshot2 = new org.json.JSONObject(
                 snapshot.toString());
         snapshot2.put("debts", new org.json.JSONArray(
                 "[{\"name\":\"三井住友カード リボ\","
                 + "\"kind\":\"smbc-revolving\","
                 + "\"balanceYen\":782000,"
-                + "\"monthlyPaymentYen\":40000,"
-                + "\"principalYen\":30225,\"feeYen\":9775,"
+                + "\"monthlyPaymentYen\":15000,"
+                + "\"principalYen\":5225,\"feeYen\":9775,"
                 + "\"rateBps\":1500,"
                 + "\"nextPaymentDate\":\"2027-01-10\"},"
                 + "{\"name\":\"三井住友カード 通常未払\","
@@ -1485,7 +1492,7 @@ public class MainActivityLayoutTest {
         assertTrue(smbcPayments.optJSONObject(1)
                 .optLong("cumulativeYen") == 114330);
         assertTrue(smbcPayments.optJSONObject(2)
-                .optLong("cumulativeYen") == 154330);
+                .optLong("cumulativeYen") == 129330);
         org.json.JSONArray smbcDetails = debtRows.get(0)
                 .optJSONArray("assetDebtDetails");
         assertTrue(smbcDetails != null
@@ -1494,10 +1501,14 @@ public class MainActivityLayoutTest {
                 smbcDetails.optJSONObject(0);
         assertEquals("-¥782,000", smbcRow.optString("marketPrice"));
         assertTrue(smbcRow.optString("marketChange")
-                .contains("今月支払 ¥40,000（元金¥30,225＋手数料¥9,775）"));
-        assertTrue(smbcRow.optString("body").contains("66回"));
+                .contains("今月支払 ¥15,000（元金¥5,225＋手数料¥9,775）"));
+        assertTrue(smbcRow.optString("body").contains("85回"));
         assertTrue(smbcRow.optString("body")
-                .contains("手数料総額　¥208,452"));
+                .contains("手数料総額　¥491,340"));
+        assertTrue(smbcRow.optString("body")
+                .contains("公式最低額"));
+        assertTrue(smbcRow.optString("body")
+                .contains("¥40,000"));
         org.json.JSONObject normalRow =
                 smbcDetails.optJSONObject(1);
         assertEquals("-¥79,000", normalRow.optString("marketPrice"));

@@ -2125,15 +2125,21 @@ final class NewsStore {
         return ((balanceYen + 99_999) / 100_000) * 5_000;
     }
 
-    /** {months, totalFeeYen} paying only the SMBC minimum, no new use. */
+    /**
+     * {months, totalFeeYen} paying a fixed monthly amount
+     * (the user's current 設定額, reported as maybe ¥15,000),
+     * no new use. Note this is below the official 長期コース
+     * minimum for the current balance (¥40,000 at ¥782,000);
+     * the detail text flags that difference.
+     */
     static long[] simulateSmbcRevolving(long balanceYen,
-            long rateBps) {
+            long rateBps, long monthlyPaymentYen) {
         long balance = balanceYen;
         long totalFee = 0;
         long months = 0;
+        long payment = Math.max(1, monthlyPaymentYen);
         while (balance > 0 && months < 1200) {
             long fee = balance * rateBps / 10_000 / 12;
-            long payment = smbcRevolvingPayment(balance);
             long principal = Math.min(
                     Math.max(1, payment - fee), balance);
             totalFee += fee;
@@ -2303,6 +2309,14 @@ final class NewsStore {
         if (due <= now) return labels[0];
         if (due == now + 1) return labels[1];
         return "";
+    }
+
+    /** 現金 − 今月支払額 as 余剰 / 不足 for the group heading. */
+    static String cashSurplusText(long cashYen, long monthTotal) {
+        long surplus = cashYen - monthTotal;
+        return surplus >= 0
+                ? "余剰 " + formatYen(surplus)
+                : "不足 " + formatYen(-surplus);
     }
 
     /**
@@ -2821,7 +2835,10 @@ final class NewsStore {
                         ? new long[] {1, 0}
                         : smbcRevolving
                                 ? simulateSmbcRevolving(
-                                        balance, rateBps)
+                                        balance, rateBps,
+                                        debt.optLong(
+                                                "monthlyPaymentYen",
+                                                15000))
                                 : simulateRevolving(
                                         balance, rateBps);
                 long months = simulation[0];
@@ -2856,16 +2873,26 @@ final class NewsStore {
                             .append(String.format(Locale.JAPAN,
                                     "%.2f%%", rateBps / 100.0))
                             .append(smbcRevolving
-                                    ? "（最低返済額推定：毎月支払額は"
-                                            + "残高10万円ごとに5千円、"
-                                            + "利息込み）\n"
+                                    ? "（現在の返済額"
+                                            + formatYen(debt.optLong(
+                                                    "monthlyPaymentYen",
+                                                    15000))
+                                            + "前提。公式最低額"
+                                            + "（長期コース、残高"
+                                            + "10万円ごとに5千円・"
+                                            + "利息込み）は"
+                                            + formatYen(
+                                                    smbcRevolvingPayment(
+                                                            balance))
+                                            + "で差異があります）\n"
                                     : "（残高スライド定額With-out）\n");
                 }
                 debtBody.append("\n【返済シミュレーション】\n");
                 debtBody.append(smbcNormal
                         ? "次回支払いで精算される分："
                         : smbcRevolving
-                                ? "新規利用なし・最低返済のみの場合："
+                                ? "新規利用なし・現在の返済額"
+                                        + "のままの場合："
                                 : "最低返済のみの場合：")
                         .append(months).append("回（")
                         .append(months / 12).append("年")
@@ -2914,6 +2941,25 @@ final class NewsStore {
         JSONArray payments = buildAssetPayments(
                 debts, snapshot.optJSONArray("recurringPayments"),
                 card, accountTotals, updatedAt);
+        // 現金 for the 今月支払い surplus: deposit-like
+        // categories only (普通預金・預り金・MRF・現金), not
+        // investments or points.
+        long cashYen = 0;
+        boolean hasCash = false;
+        if (categories != null) {
+            for (int i = 0; i < categories.length(); i++) {
+                JSONObject category = categories.optJSONObject(i);
+                if (category == null) continue;
+                String name = category.optString("name");
+                if (name.contains("普通預金")
+                        || name.contains("預り金")
+                        || name.contains("MRF")
+                        || name.contains("現金")) {
+                    cashYen += category.optLong("amountYen", 0);
+                    hasCash = true;
+                }
+            }
+        }
         if (payments.length() > 0) {
             StringBuilder paymentBody = new StringBuilder();
             String lastGroup = "";
@@ -2923,7 +2969,24 @@ final class NewsStore {
                 String group = payment.optString("group");
                 if (!group.equals(lastGroup)) {
                     lastGroup = group;
-                    paymentBody.append(group).append("\n");
+                    paymentBody.append(group);
+                    if (group.equals(paymentGroupLabels(
+                                    updatedAt)[0]) && hasCash) {
+                        long monthTotal = 0;
+                        for (int j = 0; j < payments.length(); j++) {
+                            JSONObject other =
+                                    payments.optJSONObject(j);
+                            if (other != null && group.equals(
+                                    other.optString("group"))) {
+                                monthTotal += other.optLong(
+                                        "amount", 0);
+                            }
+                        }
+                        paymentBody.append("　")
+                                .append(cashSurplusText(
+                                        cashYen, monthTotal));
+                    }
+                    paymentBody.append("\n");
                 }
                 paymentBody.append(payment.optString("date"))
                         .append("　")
@@ -2944,6 +3007,9 @@ final class NewsStore {
             paymentItem.put("marketOrder", 900);
             paymentItem.put("marketName", "支払いリスト");
             paymentItem.put("assetPayments", payments);
+            if (hasCash) {
+                paymentItem.put("assetCashYen", cashYen);
+            }
             paymentItem.put("body", paymentBody.toString());
             paymentItem.put("commentsDisabled", true);
             paymentItem.put("commentsExhausted", true);
