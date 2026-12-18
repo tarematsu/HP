@@ -208,15 +208,17 @@ final class NewsStore {
     }
 
     /**
-     * Ordering within the recent window: ヤフコメランキング articles
-     * first, by their rank (1位 first — the rank number is internal
-     * data, never part of the displayed title), then everything else
-     * by the 新着×コメント数 composite score.
+     * Ordering within the recent window: articles in the overall
+     * ヤフコメランキング (総合ランキング, not the category ranking)
+     * first, by their overall rank (1位 first — the rank number is
+     * internal data, never part of the displayed title), so within
+     * 国内 they appear as e.g. 5, 6, 12, 14位. Everything outside
+     * the overall ranking follows by 新着×コメント数 composite.
      */
     static int compareByRankThenScore(JSONObject a, JSONObject b,
                                       long now) {
-        int rankA = a.optInt("commentRank", 0);
-        int rankB = b.optInt("commentRank", 0);
+        int rankA = a.optInt("overallRank", 0);
+        int rankB = b.optInt("overallRank", 0);
         if ((rankA > 0) != (rankB > 0)) return rankA > 0 ? -1 : 1;
         if (rankA > 0 && rankA != rankB) {
             return Integer.compare(rankA, rankB);
@@ -230,13 +232,15 @@ final class NewsStore {
     /**
      * Older versions glued the ranking number onto the title
      * ("10“私的訓練”...", "131:00【速報】..." = 13位 + "1:00...").
-     * Strip it back off (recovering the rank as internal data) for
-     * articles known to come from the ranking (commentRate/rank
-     * present), so legitimate number-led headlines stay untouched.
+     * Strip it back off for articles known to come from a ranking
+     * page (commentRate present), so legitimate number-led
+     * headlines stay untouched. The glued number was the category
+     * rank, not the overall rank, so it is not kept as ordering
+     * data; overallRank is (re)assigned on refresh.
      */
     static void cleanCachedTitle(JSONObject article) {
-        if (article.optDouble("commentRate", 0) <= 0
-                && article.optInt("commentRank", 0) <= 0) return;
+        article.remove("commentRank"); // legacy category-rank field
+        if (article.optDouble("commentRate", 0) <= 0) return;
         String title = article.optString("title");
         Matcher m = Pattern.compile(
                 "^(\\d{1,2})(\\d{1,2}:\\d{2}.*)$",
@@ -252,10 +256,6 @@ final class NewsStore {
             }
         }
         try {
-            if (article.optInt("commentRank", 0) <= 0) {
-                article.put("commentRank",
-                        Integer.parseInt(m.group(1)));
-            }
             String rest = m.groupCount() >= 2 && m.group(2) != null
                     ? m.group(2) : title.substring(m.end(1));
             if (!rest.trim().isEmpty()) article.put("title", rest.trim());
@@ -453,7 +453,28 @@ final class NewsStore {
                 if (seen.add(item.optString("url"))) merged.add(item);
             }
             items = merged;
+            // Ordering uses the OVERALL ranking position, not the
+            // category one: within 国内 the overall ranks scatter
+            // (5, 6, 12, 14...). 主要's ranking already is overall;
+            // other categories fetch it just for the rank lookup
+            // (its articles are not added to this category).
+            try {
+                List<JSONObject> overallRanked =
+                        rankingSlug.isEmpty() ? rankedItems
+                        : parseCommentRanking(fetchText(
+                                "https://news.yahoo.co.jp"
+                                        + "/ranking/comment"), category);
+                applyOverallRanks(items, overallRanked);
+            } catch (Exception ignored) {
+            }
         } catch (Exception ignored) {
+            // Category ranking failed; still stamp overall ranks.
+            try {
+                applyOverallRanks(items, parseCommentRanking(
+                        fetchText("https://news.yahoo.co.jp"
+                                + "/ranking/comment"), category));
+            } catch (Exception ignored2) {
+            }
         }
         JSONObject root = loadRoot(context);
         JSONArray previous = root.optJSONArray("articles");
@@ -641,6 +662,7 @@ final class NewsStore {
                 if (findByUrlInCategory(out, old.optString("url"),
                         category) != null) continue;
                 // No longer in the feed/ranking: its rank is stale.
+                old.remove("overallRank");
                 old.remove("commentRank");
                 if (!old.optBoolean("stub", false)) {
                     if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
@@ -1173,12 +1195,34 @@ final class NewsStore {
      * Title/publisher separation is imperfect here; enrich() rewrites
      * the title from og:title for selected articles.
      */
-    /** Copies/clears the internal ranking position from a feed item. */
+    /** Copies/clears the overall ranking position from a feed item. */
     private static void syncRank(JSONObject copy, JSONObject item)
             throws Exception {
-        int rank = item.optInt("commentRank", 0);
-        if (rank > 0) copy.put("commentRank", rank);
-        else copy.remove("commentRank");
+        int rank = item.optInt("overallRank", 0);
+        if (rank > 0) copy.put("overallRank", rank);
+        else copy.remove("overallRank");
+        copy.remove("commentRank");
+    }
+
+    /**
+     * Stamps each item with its overall ヤフコメランキング position
+     * (matched by URL), clearing it for items outside the overall
+     * top 40. Category-ranking positions are not ordering data.
+     */
+    static void applyOverallRanks(List<JSONObject> items,
+                                  List<JSONObject> overallRanked)
+            throws Exception {
+        java.util.Map<String, Integer> rankByUrl =
+                new java.util.HashMap<>();
+        for (JSONObject ranked : overallRanked) {
+            int rank = ranked.optInt("commentRank", 0);
+            if (rank > 0) rankByUrl.put(ranked.optString("url"), rank);
+        }
+        for (JSONObject item : items) {
+            Integer rank = rankByUrl.get(item.optString("url"));
+            if (rank != null) item.put("overallRank", rank);
+            else item.remove("overallRank");
+        }
     }
 
     static List<JSONObject> parseCommentRanking(String html,

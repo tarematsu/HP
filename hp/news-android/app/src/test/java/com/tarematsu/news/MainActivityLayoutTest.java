@@ -291,8 +291,9 @@ public class MainActivityLayoutTest {
         legacy.put("title", "131:00【速報】東関道 乗用車とバスが衝突");
         legacy.put("commentRate", 125);
         NewsStore.cleanCachedTitle(legacy);
-        assertTrue("legacy rank recovered",
-                legacy.optInt("commentRank", 0) == 13);
+        assertTrue("category rank not kept as ordering data",
+                legacy.optInt("overallRank", 0) == 0
+                        && !legacy.has("commentRank"));
         assertTrue("legacy title cleaned: " + legacy.optString("title"),
                 legacy.optString("title").startsWith("1:00【速報】"));
         org.json.JSONObject plain = new org.json.JSONObject();
@@ -301,9 +302,34 @@ public class MainActivityLayoutTest {
         assertTrue("plain number-led title untouched",
                 plain.optString("title").startsWith("3等陸曹"));
 
+        // Overall ranks scatter within a category: stamp by URL,
+        // clear for articles outside the overall top 40.
+        long now = System.currentTimeMillis();
+        org.json.JSONObject domestic5 = rankedArticle(0, 100, now);
+        domestic5.put("url", "https://news.yahoo.co.jp/articles/a5");
+        org.json.JSONObject domestic12 = rankedArticle(0, 100, now);
+        domestic12.put("url", "https://news.yahoo.co.jp/articles/a12");
+        org.json.JSONObject unranked = rankedArticle(0, 100, now);
+        unranked.put("url", "https://news.yahoo.co.jp/articles/zzz");
+        unranked.put("overallRank", 3); // stale, must clear
+        org.json.JSONObject overall5 = new org.json.JSONObject();
+        overall5.put("url", domestic5.optString("url"));
+        overall5.put("commentRank", 5);
+        org.json.JSONObject overall12 = new org.json.JSONObject();
+        overall12.put("url", domestic12.optString("url"));
+        overall12.put("commentRank", 12);
+        NewsStore.applyOverallRanks(
+                java.util.Arrays.asList(domestic12, unranked, domestic5),
+                java.util.Arrays.asList(overall5, overall12));
+        assertTrue("overall rank 5 stamped",
+                domestic5.optInt("overallRank", 0) == 5);
+        assertTrue("overall rank 12 stamped",
+                domestic12.optInt("overallRank", 0) == 12);
+        assertTrue("stale overall rank cleared",
+                unranked.optInt("overallRank", 0) == 0);
+
         // Ordering: ranked articles by rank first, then the rest by
         // composite score even if an unranked one scores higher.
-        long now = System.currentTimeMillis();
         org.json.JSONObject rank2 = rankedArticle(2, 10, now);
         org.json.JSONObject rank1 = rankedArticle(1, 5, now);
         org.json.JSONObject hot = rankedArticle(0, 5000, now);
@@ -320,7 +346,7 @@ public class MainActivityLayoutTest {
     private org.json.JSONObject rankedArticle(int rank, int comments,
                                              long now) throws Exception {
         org.json.JSONObject a = new org.json.JSONObject();
-        if (rank > 0) a.put("commentRank", rank);
+        if (rank > 0) a.put("overallRank", rank);
         a.put("commentCount", comments);
         a.put("comments", new org.json.JSONArray());
         a.put("pubEpoch", now - 3600000);
