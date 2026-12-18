@@ -109,6 +109,8 @@ public final class MainActivity extends Activity {
     private boolean authPromptActive;
     private boolean foreground;
     private boolean clearHistoryAfterLoad;
+    private boolean playerLoaded;
+    private long mangaRendererGoneAt;
     // Player-tab orientation; portrait at startup, landscape only after
     // the user selects the horizontal/anime tab.
     private volatile int playerOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
@@ -222,6 +224,7 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView v, String url) {
+                if (v == mangaView) bringMangaTabBarToFront();
                 if (page == 1) v.evaluateJavascript(MANGA_INJECT_JS, null);
                 if (page == 2) {
                     mangaGuardArmed = true;
@@ -231,7 +234,21 @@ public final class MainActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
-                if (v == mangaView) destroyMangaView();
+                if (v == mangaView) {
+                    // Renderer death must not silently drop the user back
+                    // to the video tab: reopen the same manga page once.
+                    // A second death within 10s closes manga instead of
+                    // looping.
+                    long now = System.currentTimeMillis();
+                    int target = mangaPage;
+                    destroyMangaView();
+                    if (target >= 1 && now - mangaRendererGoneAt > 10000) {
+                        mangaRendererGoneAt = now;
+                        v.post(() -> showManga(target));
+                    } else {
+                        mangaPage = 0;
+                    }
+                }
                 return true;
             }
         });
@@ -275,7 +292,7 @@ public final class MainActivity extends Activity {
     }
 
     // Bottom-right tab switcher overlaid on every manga page, mirroring
-    // the player filter menu (縦/横/アニメ/漫画1/漫画2/漫画3/NG) so the
+    // the player filter menu without NG (縦/横/アニメ/漫画1/漫画2/漫画3) so the
     // user can jump straight back to a player tab or another manga page.
     // The current manga tab is highlighted. Kept unobtrusive: small,
     // semi-transparent, and auto-hides after a few seconds, leaving only
@@ -287,7 +304,7 @@ public final class MainActivity extends Activity {
         bar.setBackgroundColor(0x66111111);
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
-        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "NG"};
+        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView tab = new TextView(this);
@@ -317,11 +334,11 @@ public final class MainActivity extends Activity {
         // Faint edge handle shown only while the bar is auto-hidden.
         TextView handle = new TextView(this);
         handle.setText("≡");
-        handle.setTextSize(12);
+        handle.setTextSize(14);
         handle.setGravity(Gravity.CENTER);
-        handle.setTextColor(0x99ffffff);
-        handle.setBackgroundColor(0x44111111);
-        handle.setPadding(dp(8), dp(4), dp(8), dp(4));
+        handle.setTextColor(0xccffffff);
+        handle.setBackgroundColor(0x88111111);
+        handle.setPadding(dp(10), dp(6), dp(10), dp(6));
         handle.setClickable(true);
         handle.setFocusable(true);
         handle.setVisibility(View.GONE);
@@ -365,6 +382,32 @@ public final class MainActivity extends Activity {
         scheduleMangaTabBarHide();
     }
 
+    private void bringMangaTabBarToFront() {
+        if (mangaTabBar != null && mangaTabBar.getVisibility() == View.VISIBLE) {
+            mangaTabBar.bringToFront();
+        } else if (mangaTabHandle != null
+                && mangaTabHandle.getVisibility() == View.VISIBLE) {
+            mangaTabHandle.bringToFront();
+        }
+    }
+
+    // After returning from background/auth, stay on the manga page the
+    // user was reading instead of falling back to the video tab.
+    private void restoreMangaAfterAuth() {
+        if (mangaPage < 1) return;
+        if (mangaView == null) {
+            showManga(mangaPage);
+            return;
+        }
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        mangaView.setVisibility(View.VISIBLE);
+        mangaView.bringToFront();
+        if (mangaTabBar == null) showMangaTabBar(mangaPage);
+        else revealMangaTabBar();
+        setPrivacyOverlayVisible(false);
+        mangaView.requestFocus();
+    }
+
     private void removeMangaTabBar() {
         if (mangaTabBar != null) {
             mangaTabBar.removeCallbacks(hideMangaTabBar);
@@ -393,32 +436,24 @@ public final class MainActivity extends Activity {
             if (index - 2 != mangaPage) showManga(index - 2);
             return;
         }
-        // Player tabs and NG: close manga (destroying its WebView and
-        // this tab bar), then drive the web filter menu.
-        if (index <= 2) {
-            playerOrientation = index == 0
-                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
-        }
+        // Player tabs: close manga (destroying its WebView and this tab
+        // bar), then drive the web filter menu. NG is not shown here.
+        playerOrientation = index == 0
+                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
         closeManga();
         if (webView == null) return;
-        String script;
-        if (index == 6) {
-            script = "document.querySelector('#blockButton')?.click()";
-        } else {
-            String orientation = index == 0 ? "vertical" : index == 1 ? "horizontal" : "anime";
-            // Orientation rules per tab, applied natively as well in
-            // case the web side is already on that tab (its click
-            // handler then skips re-locking).
-            setRequestedOrientation(index == 0
-                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-            script = "document.querySelector('[data-orientation=\"" + orientation + "\"]')?.click()";
-        }
+        String orientation = index == 0 ? "vertical" : index == 1 ? "horizontal" : "anime";
+        // Orientation rules per tab, applied natively as well in case
+        // the web side is already on that tab (its click handler then
+        // skips re-locking).
+        setRequestedOrientation(playerOrientation);
+        String script = "document.querySelector('[data-orientation=\"" + orientation + "\"]')?.click()";
         webView.evaluateJavascript(script, null);
     }
 
     private void closeManga() {
+        mangaPage = 0;
         destroyMangaView();
         // Back to the player tab's orientation (portrait by default,
         // landscape only if horizontal/anime was selected).
@@ -475,6 +510,7 @@ public final class MainActivity extends Activity {
             return;
         }
         clearHistoryAfterLoad = true;
+        playerLoaded = true;
         webView.loadUrl(url);
     }
 
@@ -635,7 +671,13 @@ public final class MainActivity extends Activity {
             webView.onPause();
             webView.pauseTimers();
         }
-        destroyMangaView();
+        // Keep the manga WebView across pause (the privacy overlay
+        // covers it); destroying it here bounced the user back to the
+        // video tab on every return. History is still wiped.
+        if (mangaView != null) {
+            mangaView.clearHistory();
+            mangaView.onPause();
+        }
         super.onPause();
     }
 
@@ -653,10 +695,14 @@ public final class MainActivity extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            // Shed the manga WebView first (largest optional holder),
-            // then in-memory web caches. The player itself stays.
-            destroyMangaView();
+            // Shed in-memory web caches. The manga WebView is only
+            // destroyed while backgrounded: destroying it in use
+            // (low-spec devices trim often) dropped the user back to
+            // the video tab and removed the tab menu. mangaPage is
+            // kept either way so auth return reopens the same page.
+            if (!foreground) destroyMangaView();
             if (webView != null) webView.clearCache(false);
+            if (mangaView != null) mangaView.clearCache(false);
         }
     }
 
@@ -753,8 +799,15 @@ public final class MainActivity extends Activity {
             authPromptActive = false;
             cancellationSignal = null;
             authenticated = true;
-            setPrivacyOverlayVisible(false);
-            if (foreground && !isFinishing() && !isDestroyed()) loadConfiguredUrl();
+            if (!foreground || isFinishing() || isDestroyed()) return;
+            if (mangaPage >= 1) {
+                restoreMangaAfterAuth();
+            } else {
+                setPrivacyOverlayVisible(false);
+                // Reloading on every return reset the player tab; only
+                // the first authentication loads the configured URL.
+                if (!playerLoaded) loadConfiguredUrl();
+            }
         }
 
         @Override

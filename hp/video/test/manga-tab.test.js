@@ -99,14 +99,15 @@ test('filter menu fits narrow portrait so all manga tabs show', () => {
 
 test('manga pages show bottom-right tab switcher overlay', () => {
   assert.match(activity, /showMangaTabBar\(page\)/);
-  assert.match(activity, /"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "NG"/);
+  // NG is hidden while on manga tabs.
+  assert.match(activity, /"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3"/);
+  assert.doesNotMatch(activity, /"漫画3", "NG"/);
   assert.match(activity, /Gravity\.BOTTOM \| Gravity\.END/);
   assert.match(activity, /index - 2 == currentPage/);
   // Switching manga destroys previous WebView; player tabs close manga
-  // and drive the web filter menu; NG clicks the block button.
+  // and drive the web filter menu.
   assert.match(activity, /showManga\(index - 2\)/);
   assert.match(activity, /data-orientation=/);
-  assert.match(activity, /#blockButton/);
   assert.match(activity, /removeMangaTabBar\(\);\s*if \(mangaView == null\) return;/);
 });
 
@@ -119,4 +120,20 @@ test('manga tab overlay is small, semi-transparent, and auto-hides', () => {
   assert.match(activity, /handle\.setOnClickListener\(v -> revealMangaTabBar\(\)\)/);
   assert.match(activity, /mangaTabBar\.removeCallbacks\(hideMangaTabBar\)/);
   assert.match(activity, /mangaTabHandle = null;/);
+});
+
+test('manga tab survives pause/trim/auth instead of bouncing to video', () => {
+  // onPause keeps the manga WebView (privacy overlay covers it).
+  assert.doesNotMatch(activity, /destroyMangaView\(\);\s*super\.onPause/);
+  assert.match(activity, /mangaView\.clearHistory\(\);\s*mangaView\.onPause\(\);/);
+  // Trim only destroys manga while backgrounded.
+  assert.match(activity, /if \(!foreground\) destroyMangaView\(\);/);
+  // Auth return restores the manga page; player URL loads only once.
+  assert.match(activity, /if \(mangaPage >= 1\) \{\s*restoreMangaAfterAuth\(\);/);
+  assert.match(activity, /if \(!playerLoaded\) loadConfiguredUrl\(\);/);
+  // Renderer death reopens the same manga page; tab bar stays on top.
+  assert.match(activity, /v\.post\(\(\) -> showManga\(target\)\)/);
+  assert.match(activity, /bringMangaTabBarToFront\(\);/);
+  // Explicit close clears the remembered manga page.
+  assert.match(activity, /private void closeManga\(\) \{\s*mangaPage = 0;/);
 });
