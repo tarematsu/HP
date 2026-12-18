@@ -26,3 +26,14 @@ test('dedicated card panel shows month total and recent items', () => {
   // The energy card no longer embeds the card strip.
   assert.doesNotMatch(sections, /hasCard/);
 });
+
+test('card panel adds a merchant pie chart under the recent three items', () => {
+  // Parser keeps all 31 received items so the chart can aggregate them.
+  assert.match(parser, /cardItems\.size\(\) < 31/);
+  // Recent list is three rows; the rest feeds the pie aggregation.
+  assert.match(sections, /std::min<size_t>\(3, nativeDashboard_\.cardItems\.size\(\)\)/);
+  assert.match(sections, /byPlace\[item\.place\] \+= item\.amountYen/);
+  assert.match(sections, /slices\.emplace_back\(L"その他", otherYen\)/);
+  assert.match(sections, /monthTotal - itemsSum/);
+  assert.match(sections, /Pie\(dc, pieRect\.left/);
+});

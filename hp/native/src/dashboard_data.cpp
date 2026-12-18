@@ -137,9 +137,9 @@ bool ParseDashboardSnapshot(const std::string& text, DashboardSnapshot& output,
       next.cardMonthTotalYen = NumberOrNaN(card, L"monthTotalYen");
       next.cardItems.clear();
       const JsonArray items = json::Array(card, L"items");
-      next.cardItems.reserve(8);
+      next.cardItems.reserve(31);
       for (uint32_t index = 0;
-           index < items.Size() && next.cardItems.size() < 8; ++index) {
+           index < items.Size() && next.cardItems.size() < 31; ++index) {
         const auto value = items.GetAt(index);
         if (value.ValueType() != JsonValueType::Object) continue;
         const JsonObject item = value.GetObject();

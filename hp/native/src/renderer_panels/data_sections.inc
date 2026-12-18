@@ -281,23 +281,20 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
     return;
   }
 
+  const int64_t monthTotal = static_cast<int64_t>(
+      std::llround(nativeDashboard_.cardMonthTotalYen));
   const int bodyHeight = std::max(1L, body.bottom - body.top);
   const int titleHeight = std::clamp(bodyHeight * 16 / 100, 20, 44);
   RECT titleRect{body.left, body.top, body.right, body.top + titleHeight};
   SelectObject(dc, TierFont(FontTier::Medium));
   SetTextColor(dc, kWidgetText);
-  DrawTextInRect(
-      dc,
-      L"今月の利用額 " + yenText(static_cast<int64_t>(
-          std::llround(nativeDashboard_.cardMonthTotalYen))),
-      titleRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+  DrawTextInRect(dc, L"今月の利用額 " + yenText(monthTotal), titleRect,
+                 DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
-  const int listTop = titleRect.bottom + SpanY(body, 30);
-  const int availableHeight = std::max(0L, body.bottom - listTop);
-  const int lineHeight = std::clamp(SpanY(body, 95), 14, 30);
-  const size_t rows = std::min<size_t>(
-      {8, nativeDashboard_.cardItems.size(),
-       static_cast<size_t>(availableHeight / std::max(1, lineHeight))});
+  // Recent three items.
+  const int listTop = titleRect.bottom + SpanY(body, 20);
+  const int lineHeight = std::clamp(SpanY(body, 80), 13, 26);
+  const size_t rows = std::min<size_t>(3, nativeDashboard_.cardItems.size());
   SelectObject(dc, TierFont(FontTier::Small));
   const int amountWidth = std::max(64, SpanX(body, 260));
   for (size_t index = 0; index < rows; ++index) {
@@ -312,6 +309,99 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
     SetTextColor(dc, kWidgetText);
     DrawTextInRect(dc, yenText(item.amountYen), amountRect,
                    DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+  }
+
+  // Merchant pie chart aggregated from the received items (up to 31).
+  // Anything beyond the received items (month total above their sum) and
+  // merchants past the top four fold into その他.
+  std::map<std::wstring, int64_t> byPlace;
+  int64_t itemsSum = 0;
+  for (const auto& item : nativeDashboard_.cardItems) {
+    if (item.amountYen <= 0) continue;
+    byPlace[item.place] += item.amountYen;
+    itemsSum += item.amountYen;
+  }
+  std::vector<std::pair<std::wstring, int64_t>> slices(
+      byPlace.begin(), byPlace.end());
+  std::sort(slices.begin(), slices.end(),
+            [](const auto& a, const auto& b) { return a.second > b.second; });
+  int64_t otherYen = std::max<int64_t>(0, monthTotal - itemsSum);
+  if (slices.size() > 4) {
+    for (size_t index = 4; index < slices.size(); ++index) {
+      otherYen += slices[index].second;
+    }
+    slices.resize(4);
+  }
+  if (otherYen > 0) slices.emplace_back(L"その他", otherYen);
+  const int64_t chartTotal = std::max<int64_t>(monthTotal, itemsSum);
+
+  const int chartTop = listTop + static_cast<int>(rows) * lineHeight +
+                       SpanY(body, 30);
+  const int chartHeight = static_cast<int>(body.bottom - chartTop);
+  if (!slices.empty() && chartTotal > 0 && chartHeight >= 48) {
+    static constexpr COLORREF kSliceColors[] = {
+        kWidgetCyan, kWidgetOrange, kWidgetGreen, kWidgetBlueMuted,
+        kWidgetSubtle};
+    const int diameter = std::min(chartHeight, SpanX(body, 420));
+    RECT pieRect{body.left, chartTop, body.left + diameter,
+                 chartTop + diameter};
+    const double centerX = (pieRect.left + pieRect.right) / 2.0;
+    const double centerY = (pieRect.top + pieRect.bottom) / 2.0;
+    const double radius = diameter / 2.0;
+    constexpr double kPi = 3.14159265358979323846;
+    HGDIOBJ previousPen =
+        SelectObject(dc, CachedPen(PS_SOLID, 1, kWidgetSurface));
+    double angle = -kPi / 2.0;  // start at twelve o'clock
+    for (size_t index = 0; index < slices.size(); ++index) {
+      const double sweep =
+          2.0 * kPi * static_cast<double>(slices[index].second) /
+          static_cast<double>(chartTotal);
+      SelectObject(dc, CachedSolidBrush(
+          kSliceColors[index % std::size(kSliceColors)]));
+      if (slices.size() == 1) {
+        Ellipse(dc, pieRect.left, pieRect.top, pieRect.right, pieRect.bottom);
+      } else {
+        // GDI Pie draws counter-clockwise from the first radial to the
+        // second, so pass end then start to sweep clockwise on screen.
+        const int x1 = static_cast<int>(
+            centerX + radius * std::cos(angle + sweep));
+        const int y1 = static_cast<int>(
+            centerY + radius * std::sin(angle + sweep));
+        const int x2 =
+            static_cast<int>(centerX + radius * std::cos(angle));
+        const int y2 =
+            static_cast<int>(centerY + radius * std::sin(angle));
+        Pie(dc, pieRect.left, pieRect.top, pieRect.right, pieRect.bottom,
+            x1, y1, x2, y2);
+      }
+      angle += sweep;
+    }
+    SelectObject(dc, previousPen);
+
+    // Legend with amounts, right of the pie.
+    const int legendLeft = pieRect.right + SpanX(body, 60);
+    const int legendLineHeight =
+        std::clamp(chartHeight / static_cast<int>(slices.size()), 13, 26);
+    const int swatch = std::clamp(legendLineHeight * 55 / 100, 7, 14);
+    for (size_t index = 0; index < slices.size(); ++index) {
+      const int top = chartTop + static_cast<int>(index) * legendLineHeight;
+      RECT swatchRect{legendLeft, top + (legendLineHeight - swatch) / 2,
+                      legendLeft + swatch,
+                      top + (legendLineHeight + swatch) / 2};
+      FillRect(dc, &swatchRect,
+               CachedSolidBrush(
+                   kSliceColors[index % std::size(kSliceColors)]));
+      RECT labelRect{swatchRect.right + SpanX(body, 30), top,
+                     body.right - amountWidth, top + legendLineHeight};
+      RECT amountRect{body.right - amountWidth, top, body.right,
+                      top + legendLineHeight};
+      SetTextColor(dc, kWidgetMuted);
+      DrawTextInRect(dc, slices[index].first, labelRect,
+                     DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+      SetTextColor(dc, kWidgetText);
+      DrawTextInRect(dc, yenText(slices[index].second), amountRect,
+                     DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+    }
   }
   SelectObject(dc, previousFont);
 }
