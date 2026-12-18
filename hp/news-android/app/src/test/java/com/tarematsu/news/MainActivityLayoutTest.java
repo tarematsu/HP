@@ -1249,6 +1249,14 @@ public class MainActivityLayoutTest {
                 .startsWith("前日比 -¥8,901"));
         assertTrue(rows.get(0).optJSONArray("marketSeries")
                 .length() == 2);
+        // MF-style dashboard header data.
+        assertTrue(rows.get(0).optBoolean("assetDashboard"));
+        assertTrue(rows.get(0).optLong("assetGross") == 1000000);
+        assertTrue(rows.get(0).optJSONArray("assetCategories")
+                .length() == 1);
+        assertEquals("SBI証券", rows.get(0)
+                .optJSONArray("assetAccounts").optJSONObject(0)
+                .optString("name"));
         assertEquals("内訳：株式", rows.get(1).optString("marketName"));
         assertEquals("ファンドA", rows.get(2).optString("marketName"));
         assertEquals("普通預金", rows.get(3).optString("marketName"));

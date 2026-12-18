@@ -33,7 +33,6 @@ import android.view.ViewGroup;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -677,37 +676,11 @@ public class MainActivity extends Activity {
         body.addView(assetsTitle);
         TextView assetsNote = tv(
                 "マネーフォワード MEの資産を毎朝8時に取得して表示します。"
-                        + "資産トークンを一度だけ入力してください。",
+                        + "設定は不要です。",
                 14, GRAY, false);
         assetsNote.setPadding(0, dp(8), 0, dp(12));
         assetsNote.setLineSpacing(0, 1.35f);
         body.addView(assetsNote);
-        EditText assetsToken = new EditText(this);
-        assetsToken.setHint("資産トークン");
-        assetsToken.setTextColor(INK);
-        assetsToken.setHintTextColor(FAINT);
-        assetsToken.setTextSize(14);
-        assetsToken.setSingleLine(true);
-        assetsToken.setBackground(outline(BORDER, 12));
-        assetsToken.setPadding(dp(14), dp(12), dp(14), dp(12));
-        assetsToken.setText(prefs().getString(
-                NewsStore.ASSETS_TOKEN_PREF, ""));
-        body.addView(assetsToken, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView assetsSave = tv("資産トークンを保存", 15, BLUE, true);
-        assetsSave.setGravity(Gravity.CENTER);
-        assetsSave.setPadding(dp(16), dp(12), dp(16), dp(12));
-        LinearLayout.LayoutParams saveParams = wrap();
-        saveParams.topMargin = dp(12);
-        assetsSave.setBackground(outline(BLUE, 24));
-        assetsSave.setOnClickListener(v -> {
-            prefs().edit().putString(NewsStore.ASSETS_TOKEN_PREF,
-                    assetsToken.getText().toString().trim()).apply();
-            Toast.makeText(this, "保存しました",
-                    Toast.LENGTH_SHORT).show();
-        });
-        body.addView(assetsSave, saveParams);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -1031,6 +1004,10 @@ public class MainActivity extends Activity {
                                               ViewGroup parent) {
                     JSONObject article = articles.optJSONObject(i);
                     if (article != null
+                            && article.optBoolean("assetDashboard")) {
+                        return assetDashboardRow(article);
+                    }
+                    if (article != null
                             && article.optInt("marketOrder", 0) > 0) {
                         return marketRow(article);
                     }
@@ -1058,6 +1035,182 @@ public class MainActivity extends Activity {
         articles = loaded == null ? new JSONArray() : loaded;
     }
 
+
+
+    // Money Forward-style palette for the 資産 dashboard.
+    private static final int MF_TEAL = Color.rgb(0, 184, 169);
+    private static final int[] MF_PIE_COLORS = {
+        Color.rgb(0, 184, 169), Color.rgb(84, 150, 235),
+        Color.rgb(245, 146, 0), Color.rgb(235, 90, 90),
+        Color.rgb(155, 109, 235), Color.rgb(90, 200, 120),
+        Color.rgb(235, 200, 80), Color.rgb(120, 130, 145),
+    };
+
+    private TextView assetSectionTitle(String text) {
+        TextView title = tv(text, 15, MF_TEAL, true);
+        title.setPadding(0, dp(18), 0, dp(8));
+        return title;
+    }
+
+    /**
+     * 資産 dashboard header in Money Forward style: 総資産 with
+     * 前日比, 純資産, 資産推移 graph, 内訳 pie chart with legend,
+     * and 口座別一覧. Holdings/debts follow as ordinary rows.
+     */
+    private View assetDashboardRow(JSONObject article) {
+        LinearLayout root = col();
+        root.setPadding(dp(16), dp(16), dp(16), dp(8));
+        root.setBackgroundColor(BG);
+
+        LinearLayout card = col();
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setBackground(rounded(BG2, 12));
+        card.addView(tv("総資産", 13, GRAY, false));
+        TextView gross = tv(NewsStore.formatYen(
+                article.optLong("assetGross", 0)), 32, INK, true);
+        gross.setPadding(0, dp(2), 0, 0);
+        card.addView(gross);
+        String change = article.optString("marketChange");
+        if (!change.isEmpty()) {
+            boolean up = article.optBoolean("marketUp", true);
+            TextView changeView = tv(change, 14,
+                    up ? Color.rgb(235, 90, 90) : BLUE, true);
+            changeView.setPadding(0, dp(2), 0, 0);
+            card.addView(changeView);
+        }
+        long debt = article.optLong("assetDebt", 0);
+        TextView net = tv("純資産 "
+                + NewsStore.formatYen(article.optLong("assetNet", 0))
+                + (debt > 0
+                        ? "（負債 " + NewsStore.formatYen(debt) + "）"
+                        : ""),
+                14, GRAY, false);
+        net.setPadding(0, dp(6), 0, 0);
+        card.addView(net);
+        root.addView(card);
+
+        View chart = marketChart(article, false);
+        if (chart != null) {
+            root.addView(assetSectionTitle("資産推移"));
+            root.addView(chart, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
+            LinearLayout axis = row();
+            TextView from = tv(article.optString("marketSeriesFrom"),
+                    11, FAINT, false);
+            TextView to = tv(article.optString("marketSeriesTo"),
+                    11, FAINT, false);
+            to.setGravity(Gravity.END);
+            axis.addView(from, weight(1f));
+            axis.addView(to, wrap());
+            root.addView(axis);
+        }
+
+        JSONArray categories = article.optJSONArray("assetCategories");
+        if (categories != null && categories.length() > 0) {
+            root.addView(assetSectionTitle("資産内訳"));
+            LinearLayout pieRow = row();
+            pieRow.setGravity(Gravity.CENTER_VERTICAL);
+            View pie = assetPieChart(categories);
+            pieRow.addView(pie, new LinearLayout.LayoutParams(
+                    dp(140), dp(140)));
+            LinearLayout legend = col();
+            long grossTotal = Math.max(1,
+                    article.optLong("assetGross", 0));
+            int colorIndex = 0;
+            for (int i = 0; i < categories.length(); i++) {
+                JSONObject category = categories.optJSONObject(i);
+                if (category == null) continue;
+                long amount = category.optLong("amount", 0);
+                LinearLayout line = row();
+                line.setPadding(dp(12), dp(3), 0, dp(3));
+                View dot = new View(this);
+                int color = amount < 0
+                        ? Color.rgb(235, 90, 90)
+                        : MF_PIE_COLORS[colorIndex++
+                                % MF_PIE_COLORS.length];
+                dot.setBackground(rounded(color, 4));
+                line.addView(dot, new LinearLayout.LayoutParams(
+                        dp(10), dp(10)));
+                TextView label = tv(category.optString("name")
+                        + " " + NewsStore.formatYen(amount)
+                        + (amount >= 0
+                                ? " (" + String.format(Locale.JAPAN,
+                                        "%.1f%%",
+                                        amount * 100.0 / grossTotal)
+                                        + ")"
+                                : ""),
+                        13, INK, false);
+                label.setPadding(dp(8), 0, 0, 0);
+                line.addView(label);
+                legend.addView(line);
+            }
+            pieRow.addView(legend, weight(1f));
+            root.addView(pieRow);
+        }
+
+        JSONArray accounts = article.optJSONArray("assetAccounts");
+        if (accounts != null && accounts.length() > 0) {
+            root.addView(assetSectionTitle("口座別一覧"));
+            for (int i = 0; i < accounts.length(); i++) {
+                JSONObject account = accounts.optJSONObject(i);
+                if (account == null) continue;
+                long amount = account.optLong("amount", 0);
+                LinearLayout line = row();
+                line.setPadding(0, dp(8), 0, dp(8));
+                TextView name = tv(account.optString("name"),
+                        15, INK, false);
+                name.setSingleLine(true);
+                line.addView(name, weight(1f));
+                TextView value = tv(NewsStore.formatYen(amount), 15,
+                        amount < 0 ? Color.rgb(235, 90, 90) : INK,
+                        true);
+                value.setGravity(Gravity.END);
+                line.addView(value, wrap());
+                root.addView(line);
+                if (i < accounts.length() - 1) root.addView(divider());
+            }
+        }
+        return root;
+    }
+
+    /** Donut pie of positive category amounts (MF 資産内訳). */
+    private View assetPieChart(JSONArray categories) {
+        final long[] amounts = new long[categories.length()];
+        long sum = 0;
+        for (int i = 0; i < categories.length(); i++) {
+            JSONObject category = categories.optJSONObject(i);
+            long amount = category == null
+                    ? 0 : Math.max(0, category.optLong("amount", 0));
+            amounts[i] = amount;
+            sum += amount;
+        }
+        final long total = Math.max(1, sum);
+        View pie = new View(this) {
+            @Override
+            protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setStyle(Paint.Style.STROKE);
+                float stroke = Math.min(getWidth(), getHeight()) * 0.22f;
+                paint.setStrokeWidth(stroke);
+                float inset = stroke / 2 + dp(2);
+                RectF rect = new RectF(inset, inset,
+                        getWidth() - inset, getHeight() - inset);
+                float start = -90f;
+                int colorIndex = 0;
+                for (long amount : amounts) {
+                    if (amount <= 0) continue;
+                    float sweep = amount * 360f / total;
+                    paint.setColor(MF_PIE_COLORS[
+                            colorIndex++ % MF_PIE_COLORS.length]);
+                    canvas.drawArc(rect, start, sweep, false, paint);
+                    start += sweep;
+                }
+            }
+        };
+        pie.setContentDescription("資産内訳円グラフ");
+        return pie;
+    }
 
     /** 株価 row: name + time left, price + change right (red up/blue down). */
     private View marketRow(JSONObject article) {

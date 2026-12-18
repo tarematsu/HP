@@ -44,3 +44,6 @@ worker/.wrangler-*/
 
 # Wrangler dry-run bundle output (check:worker-bundle)
 worker/dist-*-dry-run/
+
+# Generated at build time from ~/.assets-token; never commit
+hp/news-android/**/AssetsSecret.java

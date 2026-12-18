@@ -121,6 +121,9 @@ mkdir -p "$WORK/classes" "$WORK/gen"
   --java "$WORK/gen" \
   --min-sdk-version 28 --target-sdk-version 35 \
   "$WORK/res.zip"
+# Empty AssetsSecret stub for tests (real token only in publish).
+ASSETS_TOKEN_FILE=/nonexistent python3 generate-assets-secret.py \
+  "$WORK/gen/com/tarematsu/news/AssetsSecret.java" --allow-empty
 find app/src/main/java app/src/test/java "$WORK/gen" -name '*.java' \
   > "$WORK/sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 \

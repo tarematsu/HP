@@ -10,8 +10,8 @@ android {
         applicationId 'com.tarematsu.news'
         minSdk 28
         targetSdk 35
-        versionCode 48
-        versionName '1.8.23'
+        versionCode 50
+        versionName '1.8.25'
     }
 
     compileOptions {
@@ -34,3 +34,46 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
+
+// AssetsSecret is generated at build time from ~/.assets-token
+// (or $ASSETS_TOKEN_FILE) and never committed to the repo.
+// publish-update.sh does the same for the manual pipeline.
+def assetsSecretDir = layout.buildDirectory.dir('generated/assetsSecret')
+tasks.register('generateAssetsSecret') {
+    outputs.dir(assetsSecretDir)
+    doLast {
+        def tokenFile = System.getenv('ASSETS_TOKEN_FILE')
+                ?: "${System.getProperty('user.home')}/.assets-token"
+        def token = new File(tokenFile).exists()
+                ? new File(tokenFile).text.trim() : ''
+        def key = 'yomimono-assets-v1'.bytes
+        def encoded = token.bytes.withIndex().collect { b, i ->
+            (b ^ key[i % key.length]) & 0xff
+        }
+        def out = assetsSecretDir.get().file(
+                'com/tarematsu/news/AssetsSecret.java').asFile
+        out.parentFile.mkdirs()
+        out.text = """package com.tarematsu.news;
+
+// Generated at build time; do not commit.
+final class AssetsSecret {
+    private static final int[] DATA = {${encoded.join(',')}};
+    private static final String KEY = "yomimono-assets-v1";
+
+    private AssetsSecret() {
+    }
+
+    static String token() {
+        byte[] key = KEY.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] raw = new byte[DATA.length];
+        for (int i = 0; i < DATA.length; i++) {
+            raw[i] = (byte) (DATA[i] ^ key[i % key.length]);
+        }
+        return new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+    }
+}
+"""
+    }
+}
+android.sourceSets.main.java.srcDir(assetsSecretDir)
+tasks.named('preBuild') { dependsOn('generateAssetsSecret') }

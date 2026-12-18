@@ -1897,23 +1897,21 @@ final class NewsStore {
     // ---- 資産 (Money Forward ME via homepanel-cloud) ----
     // The daily Muse job reads Money Forward balances/holdings and
     // POSTs a snapshot to the cloud (R2); this app only reads it
-    // back with the dedicated token entered once in settings
-    // (prefs "assetsToken"). Rows reuse the 株価 market-row shape:
+    // back with the dedicated token embedded at build time by
+    // publish-update.sh (generated AssetsSecret, never committed).
+    // Rows reuse the 株価 market-row shape:
     // 総資産 (with history series for the graph), 内訳 categories,
     // then holdings by value. Offline display / pull refresh /
     // Wi-Fi auto-refresh work unchanged.
     static final String ASSETS_URL =
             "https://homepanel-cloud.tarematsu.workers.dev/v1/assets";
-    static final String ASSETS_TOKEN_PREF = "assetsToken";
 
     private static List<JSONObject> fetchAssetItems(Context context)
             throws Exception {
-        String token = context
-                .getSharedPreferences("news-ui", Context.MODE_PRIVATE)
-                .getString(ASSETS_TOKEN_PREF, "");
+        String token = AssetsSecret.token();
         if (token == null || token.trim().isEmpty()) {
             throw new java.io.IOException(
-                    "設定で資産トークンを入力してください");
+                    "資産データを取得できません（アプリ更新を確認）");
         }
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(ASSETS_URL).openConnection();
@@ -1926,7 +1924,7 @@ final class NewsStore {
             int status = conn.getResponseCode();
             if (status == 401 || status == 403) {
                 throw new java.io.IOException(
-                        "資産トークンが違います（設定を確認）");
+                        "資産データの認証に失敗しました（アプリ更新を確認）");
             }
             if (status == 404) {
                 throw new java.io.IOException(
@@ -2082,6 +2080,58 @@ final class NewsStore {
         totalItem.put("body", body.toString());
         totalItem.put("commentsDisabled", true);
         totalItem.put("commentsExhausted", true);
+        // Money Forward-style dashboard data for the list header:
+        // gross assets, debt, category breakdown (pie) and
+        // per-account totals aggregated across categories.
+        long gross = 0;
+        long debtTotal = 0;
+        JSONArray dashCategories = new JSONArray();
+        java.util.Map<String, Long> accountTotals =
+                new java.util.LinkedHashMap<>();
+        if (categories != null) {
+            for (int i = 0; i < categories.length(); i++) {
+                JSONObject category = categories.optJSONObject(i);
+                if (category == null) continue;
+                long amount = category.optLong("amountYen", 0);
+                if (amount >= 0) gross += amount;
+                else debtTotal += -amount;
+                JSONObject entry = new JSONObject();
+                entry.put("name", category.optString("name"));
+                entry.put("amount", amount);
+                dashCategories.put(entry);
+                JSONArray accounts =
+                        category.optJSONArray("accounts");
+                if (accounts != null) {
+                    for (int j = 0; j < accounts.length(); j++) {
+                        JSONObject account =
+                                accounts.optJSONObject(j);
+                        if (account == null) continue;
+                        String accountName =
+                                account.optString("name");
+                        accountTotals.merge(accountName,
+                                account.optLong("amountYen", 0),
+                                Long::sum);
+                    }
+                }
+            }
+        }
+        List<java.util.Map.Entry<String, Long>> accountList =
+                new ArrayList<>(accountTotals.entrySet());
+        Collections.sort(accountList, (a, b) -> Long.compare(
+                Math.abs(b.getValue()), Math.abs(a.getValue())));
+        JSONArray dashAccounts = new JSONArray();
+        for (java.util.Map.Entry<String, Long> entry : accountList) {
+            JSONObject account = new JSONObject();
+            account.put("name", entry.getKey());
+            account.put("amount", entry.getValue().longValue());
+            dashAccounts.put(account);
+        }
+        totalItem.put("assetDashboard", true);
+        totalItem.put("assetGross", gross);
+        totalItem.put("assetDebt", debtTotal);
+        totalItem.put("assetNet", total);
+        totalItem.put("assetCategories", dashCategories);
+        totalItem.put("assetAccounts", dashAccounts);
         items.add(totalItem);
 
         if (categories != null) {
