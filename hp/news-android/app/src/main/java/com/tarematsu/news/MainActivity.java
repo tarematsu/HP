@@ -1019,6 +1019,11 @@ public class MainActivity extends Activity {
                         return assetDashboardRow(article);
                     }
                     if (article != null
+                            && article.optJSONArray("assetPayments")
+                                    != null) {
+                        return paymentListRow(article);
+                    }
+                    if (article != null
                             && article.optInt("marketOrder", 0) > 0) {
                         return marketRow(article);
                     }
@@ -1197,14 +1202,9 @@ public class MainActivity extends Activity {
                 name.setEllipsize(
                         android.text.TextUtils.TruncateAt.END);
                 nameCol.addView(name);
-                String note = account.optString("note");
-                if (!note.isEmpty()) {
-                    TextView noteView = tv(note, 11, FAINT, false);
-                    noteView.setMaxLines(2);
-                    noteView.setEllipsize(
-                            android.text.TextUtils.TruncateAt.END);
-                    nameCol.addView(noteView);
-                }
+                // No auxiliary notes in 口座別一覧 (all removed
+                // by user request); payments are listed below
+                // 保有資産 instead.
                 line.addView(nameCol, weight(1f));
                 TextView value = tv(NewsStore.formatYen(amount), 15,
                         amount < 0 ? Color.rgb(235, 90, 90) : INK,
@@ -1312,6 +1312,63 @@ public class MainActivity extends Activity {
             }
         }
         root.addView(assetSectionTitle("保有資産"));
+        return root;
+    }
+
+
+    /**
+     * 支払いリスト below 保有資産: each upcoming payment with
+     * date, amount, debit bank （三井住友カード・楽天はゆうちょ、
+     * Oliveは三井住友銀行） and whether that bank's balance
+     * covers the cumulative payments drawn on it.
+     */
+    private View paymentListRow(JSONObject article) {
+        LinearLayout root = col();
+        root.setPadding(dp(16), dp(8), dp(16), dp(16));
+        root.setBackgroundColor(BG);
+        root.addView(assetSectionTitle("支払いリスト"));
+        JSONArray payments = article.optJSONArray("assetPayments");
+        if (payments == null) return root;
+        for (int i = 0; i < payments.length(); i++) {
+            JSONObject payment = payments.optJSONObject(i);
+            if (payment == null) continue;
+            LinearLayout line = col();
+            line.setPadding(0, dp(8), 0, dp(8));
+            LinearLayout top = row();
+            TextView name = tv(payment.optString("name"),
+                    15, INK, false);
+            name.setMaxLines(2);
+            name.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            top.addView(name, weight(1f));
+            TextView value = tv(NewsStore.formatYen(
+                    payment.optLong("amount", 0)), 15,
+                    Color.rgb(235, 90, 90), true);
+            value.setGravity(Gravity.END);
+            value.setSingleLine(true);
+            top.addView(value, wrap());
+            line.addView(top);
+            String date = payment.optString("date");
+            String dateText = date.length() >= 10
+                    ? Integer.parseInt(date.substring(5, 7)) + "/"
+                            + Integer.parseInt(date.substring(8, 10))
+                    : date;
+            boolean hasBalance = payment.optBoolean("hasBalance");
+            boolean sufficient = payment.optBoolean("sufficient");
+            TextView meta = tv((dateText.isEmpty()
+                            ? "" : dateText + "　")
+                    + payment.optString("bank") + "　"
+                    + payment.optString("statusText"),
+                    12, !hasBalance ? GRAY
+                            : sufficient ? MF_TEAL
+                                    : Color.rgb(235, 90, 90),
+                    false);
+            meta.setMaxLines(2);
+            meta.setPadding(0, dp(2), 0, 0);
+            line.addView(meta);
+            root.addView(line);
+            if (i < payments.length() - 1) root.addView(divider());
+        }
         return root;
     }
 

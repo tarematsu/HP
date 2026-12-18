@@ -2203,6 +2203,140 @@ final class NewsStore {
         return -1;
     }
 
+
+    /** Payment bank for a debt: 三井住友カード and 楽天カード
+     *  debit ゆうちょ銀行; Olive debits 三井住友銀行. */
+    static String paymentBankForDebt(JSONObject debt) {
+        String kind = debt.optString("kind");
+        String name = debt.optString("name");
+        if (kind.startsWith("smbc") || name.contains("三井住友")
+                || name.contains("楽天")) {
+            return "ゆうちょ銀行";
+        }
+        if (name.contains("Olive")) return "三井住友銀行";
+        return "";
+    }
+
+    /** Balance of a payment bank from account totals, or null
+     *  when that bank is not in the snapshot (e.g. 三井住友銀行
+     *  not yet linked in Money Forward). */
+    static Long bankBalanceYen(
+            java.util.Map<String, Long> accountTotals, String bank) {
+        if (bank == null || bank.isEmpty()) return null;
+        Long exact = accountTotals.get(bank);
+        if (exact != null) return exact;
+        String core = bank.replace("銀行", "");
+        for (java.util.Map.Entry<String, Long> entry
+                : accountTotals.entrySet()) {
+            if (entry.getKey().contains(core)
+                    && entry.getValue() > 0) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    /** Next occurrence of a monthly payment day (yyyy-MM-dd). */
+    static String nextMonthlyPaymentDate(long fromMs, int day) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(fromMs);
+        if (cal.get(java.util.Calendar.DAY_OF_MONTH) > day) {
+            cal.add(java.util.Calendar.MONTH, 1);
+        }
+        cal.set(java.util.Calendar.DAY_OF_MONTH, day);
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.JAPAN)
+                .format(cal.getTime());
+    }
+
+    /**
+     * Upcoming payments (支払いリスト below 保有資産): each debt's
+     * monthly payment plus Olive's month-to-date card total,
+     * with payment date, debit bank, and whether that bank's
+     * balance covers the cumulative payments drawn on it
+     * (in date order). Unknown bank balance (not linked) is
+     * reported as 残高不明 rather than guessed.
+     */
+    static JSONArray buildAssetPayments(JSONArray debts,
+            JSONObject card,
+            java.util.Map<String, Long> accountTotals,
+            long updatedAt) throws Exception {
+        List<JSONObject> payments = new ArrayList<>();
+        if (debts != null) {
+            for (int i = 0; i < debts.length(); i++) {
+                JSONObject debt = debts.optJSONObject(i);
+                if (debt == null) continue;
+                long amount = debt.optLong("monthlyPaymentYen", 0);
+                if (amount <= 0) continue;
+                JSONObject payment = new JSONObject();
+                payment.put("name",
+                        displayDebtName(debt.optString("name")));
+                payment.put("amount", amount);
+                payment.put("date",
+                        debt.optString("nextPaymentDate"));
+                payment.put("bank", paymentBankForDebt(debt));
+                payments.add(payment);
+            }
+        }
+        if (card != null) {
+            long oliveAmount =
+                    Math.max(0, card.optLong("monthTotalYen", 0));
+            if (oliveAmount > 0) {
+                JSONObject payment = new JSONObject();
+                payment.put("name", "Oliveカード");
+                payment.put("amount", oliveAmount);
+                // Olive: 15日締め・翌月10日支払い; the
+                // month-to-date total is drawn on the next 10th
+                // (estimation error accepted, refreshed twice
+                // daily by the aggregation jobs).
+                payment.put("date",
+                        nextMonthlyPaymentDate(updatedAt, 10));
+                payment.put("bank", "三井住友銀行");
+                payments.add(payment);
+            }
+        }
+        Collections.sort(payments, (a, b) -> {
+            String da = a.optString("date");
+            String db = b.optString("date");
+            if (da.isEmpty() != db.isEmpty()) {
+                return da.isEmpty() ? 1 : -1;
+            }
+            int byDate = da.compareTo(db);
+            if (byDate != 0) return byDate;
+            return Long.compare(b.optLong("amount", 0),
+                    a.optLong("amount", 0));
+        });
+        java.util.Map<String, Long> cumulative =
+                new java.util.HashMap<>();
+        JSONArray out = new JSONArray();
+        for (JSONObject payment : payments) {
+            String bank = payment.optString("bank");
+            long amount = payment.optLong("amount", 0);
+            long drawn = cumulative.getOrDefault(bank, 0L) + amount;
+            cumulative.put(bank, drawn);
+            Long balance = bankBalanceYen(accountTotals, bank);
+            payment.put("cumulativeYen", drawn);
+            if (balance == null) {
+                payment.put("hasBalance", false);
+                payment.put("sufficient", false);
+                payment.put("statusText", "残高不明");
+            } else {
+                payment.put("hasBalance", true);
+                payment.put("balanceYen", balance.longValue());
+                boolean sufficient = drawn <= balance;
+                payment.put("sufficient", sufficient);
+                payment.put("statusText", sufficient
+                        ? "足りています（支払後 残り "
+                                + formatYen(balance - drawn) + "）"
+                        : "不足 " + formatYen(drawn - balance)
+                                + "（残高 " + formatYen(balance)
+                                + "）");
+            }
+            out.put(payment);
+        }
+        return out;
+    }
+
     /** Cloud asset snapshot -> market-shaped rows. */
     static List<JSONObject> parseAssetSnapshot(JSONObject snapshot)
             throws Exception {
@@ -2455,9 +2589,10 @@ final class NewsStore {
             int debtIndex = debtIndexForAccount(
                     sortedDebtList, entry.getKey());
             if (debtIndex >= 0 && entry.getValue() < 0) {
+                // No auxiliary note in 口座別一覧 (user request);
+                // payment details live in 支払いリスト below
+                // 保有資産 and in the repayment detail.
                 account.put("debtDetailIndex", debtIndex);
-                account.put("note", debtChangeText(
-                        sortedDebtList.get(debtIndex)));
             }
             dashAccounts.put(account);
         }
@@ -2677,6 +2812,41 @@ final class NewsStore {
                 debtDetails.put(item);
             }
             totalItem.put("assetDebtDetails", debtDetails);
+        }
+
+        // 支払いリスト below 保有資産: a trailing row (after the
+        // holdings, marketOrder 900) listing each upcoming
+        // payment with its date, debit bank and balance check.
+        JSONArray payments = buildAssetPayments(
+                debts, card, accountTotals, updatedAt);
+        if (payments.length() > 0) {
+            StringBuilder paymentBody = new StringBuilder();
+            for (int i = 0; i < payments.length(); i++) {
+                JSONObject payment = payments.optJSONObject(i);
+                if (payment == null) continue;
+                paymentBody.append(payment.optString("date"))
+                        .append("　")
+                        .append(payment.optString("name"))
+                        .append("　")
+                        .append(formatYen(
+                                payment.optLong("amount", 0)))
+                        .append("\n　")
+                        .append(payment.optString("bank"))
+                        .append("　")
+                        .append(payment.optString("statusText"))
+                        .append("\n");
+            }
+            JSONObject paymentItem = externalItem("資産",
+                    "支払いリスト",
+                    "https://moneyforward.com/#payments",
+                    "", updatedAt);
+            paymentItem.put("marketOrder", 900);
+            paymentItem.put("marketName", "支払いリスト");
+            paymentItem.put("assetPayments", payments);
+            paymentItem.put("body", paymentBody.toString());
+            paymentItem.put("commentsDisabled", true);
+            paymentItem.put("commentsExhausted", true);
+            items.add(paymentItem);
         }
         return items;
     }

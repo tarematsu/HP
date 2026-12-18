@@ -1242,10 +1242,28 @@ public class MainActivityLayoutTest {
                 + "\"updatedAt\":\"2026-12-18T23:00:00.000Z\"}");
         java.util.List<org.json.JSONObject> rows =
                 NewsStore.parseAssetSnapshot(snapshot);
-        // Dashboard + 保有2 (value-descending) only: debts are
-        // not listed below the dashboard (they live in
-        // 口座別一覧). Category rows are not duplicated either.
-        assertTrue("asset rows: " + rows.size(), rows.size() == 3);
+        // Dashboard + 保有2 (value-descending) + 支払いリスト:
+        // debts are not listed below the dashboard (they live
+        // in 口座別一覧). Category rows are not duplicated.
+        assertTrue("asset rows: " + rows.size(), rows.size() == 4);
+        // 支払いリスト is the trailing row, below 保有資産.
+        org.json.JSONObject paymentRow = rows.get(3);
+        assertEquals("支払いリスト",
+                paymentRow.optString("marketName"));
+        org.json.JSONArray payments =
+                paymentRow.optJSONArray("assetPayments");
+        assertTrue(payments != null && payments.length() == 1);
+        org.json.JSONObject rakutenPay = payments.optJSONObject(0);
+        assertEquals("楽天カード リボ",
+                rakutenPay.optString("name"));
+        assertTrue(rakutenPay.optLong("amount") == 16080);
+        assertEquals("2026-12-28", rakutenPay.optString("date"));
+        assertEquals("ゆうちょ銀行", rakutenPay.optString("bank"));
+        // ゆうちょ残高 ¥100 in this fixture cannot cover ¥16,080.
+        assertTrue(rakutenPay.optBoolean("hasBalance"));
+        assertFalse(rakutenPay.optBoolean("sufficient"));
+        assertTrue(rakutenPay.optString("statusText")
+                .contains("不足 ¥15,980"));
         assertEquals("純資産", rows.get(0).optString("marketName"));
         assertEquals("¥1,234,567",
                 rows.get(0).optString("marketPrice"));
@@ -1287,8 +1305,9 @@ public class MainActivityLayoutTest {
                 debtAccount.optString("name"));
         assertTrue(debtAccount.optLong("amount") == -481674);
         assertTrue(debtAccount.optInt("debtDetailIndex", -1) == 0);
-        assertTrue(debtAccount.optString("note")
-                .contains("今月支払 ¥16,080"));
+        // No auxiliary notes anywhere in 口座別一覧.
+        assertTrue("account note removed: " + debtAccount,
+                debtAccount.optString("note").isEmpty());
         assertEquals("借金：楽天カード リボ",
                 debtRow.optString("marketName"));
         assertEquals("-¥481,674", debtRow.optString("marketPrice"));
@@ -1362,6 +1381,26 @@ public class MainActivityLayoutTest {
         assertTrue(dash.optLong("assetNet") == 1234567 - 21671);
         assertTrue(dash.optString("body")
                 .contains("Oliveカード　-¥21,671"));
+        // Olive payment joins 支払いリスト, debiting 三井住友銀行
+        // (balance unknown until that bank is linked).
+        org.json.JSONArray cardPayments = cardRows.get(
+                cardRows.size() - 1).optJSONArray("assetPayments");
+        assertTrue(cardPayments != null
+                && cardPayments.length() == 2);
+        org.json.JSONObject olivePay = null;
+        for (int i = 0; i < cardPayments.length(); i++) {
+            org.json.JSONObject payment =
+                    cardPayments.optJSONObject(i);
+            if ("Oliveカード".equals(payment.optString("name"))) {
+                olivePay = payment;
+            }
+        }
+        assertTrue("olive payment: " + cardPayments,
+                olivePay != null);
+        assertEquals("三井住友銀行", olivePay.optString("bank"));
+        assertTrue(olivePay.optLong("amount") == 21671);
+        assertFalse(olivePay.optBoolean("hasBalance"));
+        assertEquals("残高不明", olivePay.optString("statusText"));
         // Assets above, liabilities below, even when the liability
         // is larger than a small asset account.
         assertEquals("SBI証券",
@@ -1408,9 +1447,22 @@ public class MainActivityLayoutTest {
                 + "\"nextPaymentDate\":\"2027-01-10\"}]"));
         java.util.List<org.json.JSONObject> debtRows =
                 NewsStore.parseAssetSnapshot(snapshot2);
-        // Bottom list stays holdings-only even with two debts.
+        // Bottom list stays holdings-only even with two debts
+        // (plus the trailing 支払いリスト row).
         assertTrue("debt rows listed: " + debtRows.size(),
-                debtRows.size() == 3);
+                debtRows.size() == 4);
+        org.json.JSONArray smbcPayments = debtRows.get(3)
+                .optJSONArray("assetPayments");
+        assertTrue(smbcPayments != null
+                && smbcPayments.length() == 2);
+        // 三井住友カード debits ゆうちょ銀行; cumulative check in
+        // date order (same date: larger payment first).
+        assertEquals("ゆうちょ銀行",
+                smbcPayments.optJSONObject(0).optString("bank"));
+        assertTrue(smbcPayments.optJSONObject(0)
+                .optLong("cumulativeYen") == 80000);
+        assertTrue(smbcPayments.optJSONObject(1)
+                .optLong("cumulativeYen") == 159000);
         org.json.JSONArray smbcDetails = debtRows.get(0)
                 .optJSONArray("assetDebtDetails");
         assertTrue(smbcDetails != null
@@ -1456,8 +1508,9 @@ public class MainActivityLayoutTest {
                 smbcNormalAccount.optString("note").isEmpty());
         assertTrue("smbc revolving account: " + smbcAccounts,
                 smbcRevolvingAccount != null);
-        assertTrue(smbcRevolvingAccount.optString("note")
-                .contains("今月支払 ¥80,000"));
+        assertTrue("revolving note removed: "
+                + smbcRevolvingAccount,
+                smbcRevolvingAccount.optString("note").isEmpty());
         // Negative net assets: percent base is yesterday's gross,
         // never "+-8.90%", and a debt-inclusion cliff is labeled.
         org.json.JSONObject neg = new org.json.JSONObject(
