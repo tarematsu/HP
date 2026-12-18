@@ -910,6 +910,11 @@ void TwivideoCollector::Finish(uint64_t generation, HRESULT result, LPCWSTR json
 
 void TwivideoCollector::StartApiRedirectResolution(int64_t nowMs) {
   if (!started_ || completed_ || resolving_) return;
+  // All pages are collected and redirect resolution is native HTTP, so the
+  // hidden collection WebView (renderer process, page timers, network) can
+  // be released now instead of staying resident until the next restart.
+  CloseController();
+  environment_.Reset();
   auto state = std::make_shared<TwivideoRedirectResolutionState>();
   redirectResolution_ = state;
   resolving_ = true;
@@ -1047,6 +1052,8 @@ void TwivideoCollector::ImportCollectedUrls() {
       std::to_wstring(urls.size()) + L"; sending one batch to cloud");
   completed_ = true;
   timeoutAt_ = 0;
+  CloseController();
+  environment_.Reset();
   SetStatus(L"収集完了\n動画URL " + std::to_wstring(urls.size()) +
       L"件をクラウド送信キューへ登録\n10分後に自動非表示", true);
   RecordTwivideo(userDataFolder_, L"background collection completed; cloud import queued");

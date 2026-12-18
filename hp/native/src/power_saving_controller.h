@@ -48,7 +48,9 @@ class PowerSavingController {
   static constexpr UINT_PTR kMvStartupPassTimer = 2;
   static constexpr UINT_PTR kParentSubclassId = 0x48505053;
   static constexpr UINT_PTR kChildSubclassId = 0x48504353;
-  static constexpr UINT kRaiseOverlayMessage = WM_APP + 1;
+  // Distinct from WM_HP_CLOUD_UPDATED (WM_APP + 1) so a cloud update can never
+  // be interpreted as an overlay raise if routing changes.
+  static constexpr UINT kRaiseOverlayMessage = WM_APP + 33;
 
   static LRESULT CALLBACK ParentSubclassProc(
       HWND window, UINT message, WPARAM wParam, LPARAM lParam,

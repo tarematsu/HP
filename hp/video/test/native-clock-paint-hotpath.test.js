@@ -16,7 +16,7 @@ const section = (text, start, end) => {
 };
 
 test('one-second clock ticks invalidate only the time rectangle', () => {
-  assert.match(state, /clockDayChanged \|\| clockMinuteChanged \|\| clockReadyChanged\s*\? PanelSection::Clock\s*: PanelSection::ClockTime/);
+  assert.match(state, /clockDayChanged \|\| clockReadyChanged\s*\? PanelSection::Clock\s*: PanelSection::ClockTime/);
   assert.match(panels, /case PanelSection::ClockTime: rect = ClockTimeRectFromCard\(sections.clock\)/);
 });
 
@@ -46,7 +46,7 @@ test('time-only painter preserves full-clock font sizing and bounds', () => {
     'void DrawClockTimeOnly(', '#define HP_DRAW_CLOCK_WITH_STATUS(');
   const full = section(layout,
     '#define HP_DRAW_CLOCK_WITH_STATUS(', '} while (false)');
-  assert.match(fast, /DrawSectionCard\(dc, card\)/);
+  assert.match(fast, /FillRect\(dc, &timeRect, CachedSolidBrush\(kWidgetSurface\)\)/);
   assert.match(fast, /content\.top \+ SpanY\(content, 170\)/);
   assert.match(fast, /content\.top \+ SpanY\(content, 650\)/);
   assert.match(full, /SpanY\(hpClockContent, 170\)/);

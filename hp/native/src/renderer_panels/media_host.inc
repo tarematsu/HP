@@ -884,6 +884,64 @@ class NativeMediaPanelHost final {
     }
   }
 
+  HRESULT HandleTverWatchdogResult(
+      HRESULT result, LPCWSTR json,
+      const ComPtr<ICoreWebView2>& requestView,
+      uint64_t requestGeneration) noexcept {
+    if (!alive_->load(std::memory_order_acquire) ||
+        requestGeneration != tverWatchdogRequestGeneration_ ||
+        webview_.Get() != requestView.Get()) return S_OK;
+    if (SUCCEEDED(result) && json &&
+        std::wstring_view(json) == L"\"bootstrap\"") {
+      // The resident probe is not installed in this document yet (first wake
+      // or SPA navigation). Send the full policy source once; it installs
+      // window.__homePanelTverProbe and returns the probe result directly.
+      const auto alive = alive_;
+      const HRESULT bootstrap = ExecutePolicyScript(
+          requestView.Get(), kNativeMediaTverPlaybackWatchdogPolicyScript,
+          Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+              [this, alive, requestView, requestGeneration](
+                  HRESULT nextResult, LPCWSTR nextJson) -> HRESULT {
+                if (!alive->load(std::memory_order_acquire)) return S_OK;
+                return HandleTverWatchdogResult(
+                    nextResult, nextJson, requestView, requestGeneration);
+              }).Get());
+      if (SUCCEEDED(bootstrap)) return S_OK;
+      result = bootstrap;
+    }
+    tverWatchdogInFlight_ = false;
+    tverWatchdogStartedTick_ = 0;
+    if (phase_ != Phase::Tver || !IsTverPage()) return S_OK;
+    if (SUCCEEDED(result) && json &&
+        std::wstring_view(json) == L"\"restart\"") {
+      SetRecoveryState(RecoveryState::Reloading);
+      NavigateCurrentPhase();
+      return S_OK;
+    }
+    double cssX = 0.0;
+    double cssY = 0.0;
+    if (SUCCEEDED(result) && ParseCssPoint(json, &cssX, &cssY)) {
+      SetRecoveryState(RecoveryState::Recovering, kTverWatchdogRecoveryMs);
+      DispatchMediaCssPoint(requestView.Get(), cssX, cssY, true);
+      if (hostWindow_ && IsWindow(hostWindow_)) {
+        ArmTimer(kNativeMediaTverWatchdogTimer, kTverWatchdogRecoveryMs);
+      }
+      return S_OK;
+    }
+    if (SUCCEEDED(result)) {
+      SetRecoveryState(RecoveryState::Healthy);
+      if (hostWindow_ && IsWindow(hostWindow_)) {
+        ArmTimer(kNativeMediaTverWatchdogTimer, kTverWatchdogHealthyMs);
+      }
+    } else {
+      SetRecoveryState(RecoveryState::Suspect);
+      if (hostWindow_ && IsWindow(hostWindow_)) {
+        ArmTimer(kNativeMediaTverWatchdogTimer, kTverWatchdogRecoveryMs);
+      }
+    }
+    return S_OK;
+  }
+
   void ProbeTverWatchdog() noexcept {
     if (phase_ != Phase::Tver || !webview_) return;
 
@@ -940,47 +998,9 @@ class NativeMediaPanelHost final {
         Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
             [this, alive, requestView, requestGeneration](
                 HRESULT result, LPCWSTR json) -> HRESULT {
-              if (!alive->load(std::memory_order_acquire) ||
-                  requestGeneration != tverWatchdogRequestGeneration_ ||
-                  webview_.Get() != requestView.Get()) {
-                return S_OK;
-              }
-              tverWatchdogInFlight_ = false;
-              tverWatchdogStartedTick_ = 0;
-              if (phase_ != Phase::Tver || !IsTverPage()) return S_OK;
-              if (SUCCEEDED(result) && json &&
-                  std::wstring_view(json) == L"\"restart\"") {
-                SetRecoveryState(RecoveryState::Reloading);
-                NavigateCurrentPhase();
-                return S_OK;
-              }
-              double cssX = 0.0;
-              double cssY = 0.0;
-              if (SUCCEEDED(result) &&
-                  ParseCssPoint(json, &cssX, &cssY)) {
-                SetRecoveryState(
-                    RecoveryState::Recovering, kTverWatchdogRecoveryMs);
-                DispatchMediaCssPoint(requestView.Get(), cssX, cssY, true);
-                if (hostWindow_ && IsWindow(hostWindow_)) {
-                  ArmTimer(kNativeMediaTverWatchdogTimer,
-                           kTverWatchdogRecoveryMs);
-                }
-                return S_OK;
-              }
-              if (SUCCEEDED(result)) {
-                SetRecoveryState(RecoveryState::Healthy);
-                if (hostWindow_ && IsWindow(hostWindow_)) {
-                  ArmTimer(kNativeMediaTverWatchdogTimer,
-                           kTverWatchdogHealthyMs);
-                }
-              } else {
-                SetRecoveryState(RecoveryState::Suspect);
-                if (hostWindow_ && IsWindow(hostWindow_)) {
-                  ArmTimer(kNativeMediaTverWatchdogTimer,
-                           kTverWatchdogRecoveryMs);
-                }
-              }
-              return S_OK;
+              if (!alive->load(std::memory_order_acquire)) return S_OK;
+              return HandleTverWatchdogResult(
+                  result, json, requestView, requestGeneration);
             }).Get());
     if (FAILED(started) &&
         requestGeneration == tverWatchdogRequestGeneration_ &&

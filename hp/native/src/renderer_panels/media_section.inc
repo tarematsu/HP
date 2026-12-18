@@ -533,7 +533,7 @@ const wchar_t* ResolveNativeMediaPolicyScript(
     NativeMediaEnsureEventWakeBridge(webview, hostWindow, alive);
     if (NativeMediaWebViewSourceContains(webview, L"tver.jp/episodes/")) {
       NativeMediaTverPrepareCloudQueueRefresh(hostWindow, alive, false);
-      return kNativeMediaTverPlaybackWatchdogPolicyScript;
+      return kNativeMediaTverCachedProbeScript;
     }
     return NativeMediaWebViewSourceContains(webview, L"tver.jp/")
         ? kNativeMediaTverUnexpectedPageScript : kNativeMediaNoopScript;

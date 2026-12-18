@@ -122,9 +122,9 @@ test('native panels share one retained backing bitmap', () => {
   assert.doesNotMatch(bitmapCache, /nativeBackBuffers_\[/);
 });
 
-test('clock second ticks redraw only the time while footer refreshes by minute', () => {
-  assert.match(panelState, /const bool clockMinuteChanged = previousClockSecondKey < 0 \|\|/);
-  assert.match(panelState, /clockDayChanged \|\| clockMinuteChanged[\s\S]*PanelSection::Clock[\s\S]*PanelSection::ClockTime/s);
+test('clock second ticks redraw only the time; full clock only on day/sync change', () => {
+  assert.doesNotMatch(panelState, /clockMinuteChanged/);
+  assert.match(panelState, /clockDayChanged \|\| clockReadyChanged[\s\S]*PanelSection::Clock[\s\S]*PanelSection::ClockTime/s);
   assert.match(
     layout,
     /RECT timeRect\{content\.left, content\.top \+ SpanY\(content, 170\),\s*content\.right, content\.top \+ SpanY\(content, 650\)\}/s,

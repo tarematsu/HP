@@ -172,9 +172,9 @@ void DrawWidgetCard(HDC dc, const RECT& rect, COLORREF color = kWidgetSurface,
 }
 
 std::wstring Fixed(double value, int digits) {
-  std::wostringstream output;
-  output << std::fixed << std::setprecision(digits) << value;
-  return output.str();
+  wchar_t text[64]{};
+  swprintf_s(text, L"%.*f", digits, value);
+  return text;
 }
 
 std::wstring NumberOrDash(double value, int digits = 0) {

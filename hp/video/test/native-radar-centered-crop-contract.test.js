@@ -30,10 +30,6 @@ const browserRadar = readFileSync(
   new URL('../../cloud/src/radar_browser_frame.ts', import.meta.url),
   'utf8',
 );
-const buildRadarBase = readFileSync(
-  new URL('../../native/scripts/build-radar-base.ps1', import.meta.url),
-  'utf8',
-);
 
 test('cloud radar renders a z10 640x360 three-panel image from the original logical map extent', () => {
   assert.match(cloudRadar, /const RADAR_BASE_ZOOM = 10;/);
@@ -95,20 +91,13 @@ test('cloud selects latest observation and exact next 22:00/09:00 JST with lates
   assert.match(radarCache, /tiles\.Size\(\) != 1/);
 });
 
-test('native build still carries legacy base layers only as inert packaged assets', () => {
-  assert.match(buildRadarBase, /\$satelliteImage\.Width \* 0\.4/);
-  assert.match(buildRadarBase, /\$satelliteImage\.Height \* 0\.4/);
-  assert.match(buildRadarBase, /\$cropLeft = \[int\]\[Math\]::Floor/);
-  assert.match(buildRadarBase, /\$cropTop = \[int\]\[Math\]::Floor/);
-  assert.match(buildRadarBase, /Write-CroppedLayer -Image \$satelliteImage/);
-  assert.match(buildRadarBase, /Write-CroppedLayer -Image \$mapImage/);
-
-  assert.match(cmake, /generated\/radar-satellite\.png/);
-  assert.match(cmake, /generated\/radar-map\.png/);
-  assert.match(resource, /110 RCDATA "@HOMEPANEL_RADAR_SATELLITE@"/);
-  assert.match(resource, /112 RCDATA "@HOMEPANEL_RADAR_MAP@"/);
-  assert.match(embeddedUi, /\{110, L"radar-satellite\.png"\}/);
-  assert.match(embeddedUi, /\{112, L"radar-map\.png"\}/);
+test('native build does not embed legacy radar base layers', () => {
+  assert.doesNotMatch(cmake, /generated\/radar-satellite\.png/);
+  assert.doesNotMatch(cmake, /generated\/radar-map\.png/);
+  assert.doesNotMatch(cmake, /build-radar-base/);
+  assert.doesNotMatch(resource, /HOMEPANEL_RADAR/);
+  assert.doesNotMatch(embeddedUi, /\{110, L"radar-satellite\.png"\}/);
+  assert.doesNotMatch(embeddedUi, /\{112, L"radar-map\.png"\}/);
 });
 
 test('native runtime never composes satellite, rain tiles, or white map locally', () => {

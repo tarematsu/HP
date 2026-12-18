@@ -78,8 +78,8 @@ test('URL search uses COM-owned buffer as a view and always frees it', () => {
 
 test('YouTube and TVer watchdog decisions retain page classification and recovery', () => {
   const youtube = between('  HRESULT HandleYoutubeWatchdogResult(',
-                          '  void ProbeTverWatchdog() noexcept {');
-  const tver = between('  void ProbeTverWatchdog() noexcept {',
+                          '  HRESULT HandleTverWatchdogResult(');
+  const tver = between('  HRESULT HandleTverWatchdogResult(',
                        '  void Fail() noexcept {');
   assert.match(youtube, /phase_ != Phase::YouTube \|\| !webview_ \|\| !IsYoutubeWatchPage\(\)/);
   assert.match(youtube, /phase_ != Phase::YouTube \|\| !IsYoutubeWatchPage\(\)/);

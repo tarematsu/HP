@@ -65,7 +65,7 @@ test('YouTube watchdog uses the shared CSS path without native coordinate conver
   const youtube = section(
     host,
     'HRESULT HandleYoutubeWatchdogResult(',
-    'void ProbeTverWatchdog()',
+    'HRESULT HandleTverWatchdogResult(',
   );
   assert.match(youtube, /ParseCssPoint\(json, &cssX, &cssY\)/);
   assert.match(
@@ -81,7 +81,7 @@ test('YouTube watchdog uses the shared CSS path without native coordinate conver
 test('TVer watchdog uses the same shared CSS path', () => {
   const tver = section(
     host,
-    'void ProbeTverWatchdog()',
+    'HRESULT HandleTverWatchdogResult(',
     'static LONG AbsoluteMouseCoordinate',
   );
   assert.match(tver, /ParseCssPoint\(json, &cssX, &cssY\)/);

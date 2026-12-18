@@ -59,8 +59,6 @@ struct RuntimeAsset {
 #include "weather_icon_assets.h"
 
 constexpr RuntimeAsset kRuntimeAssets[] = {
-    {110, L"radar-satellite.png"},
-    {112, L"radar-map.png"},
     {120, L"waste-icons/bottles-cans.png"},
     {121, L"waste-icons/nonburnable-hazardous.png"},
     {122, L"waste-icons/paper.png"},
@@ -133,6 +131,8 @@ void RemoveObsoleteDashboardFiles(const fs::path& folder) {
       L"radar-direct.js",
       L"radar-base-old.png",
       L"radar-base.png",
+      L"radar-satellite.png",
+      L"radar-map.png",
       L"performance.css",
       L"ui-overrides.css",
       L"canvas-transparency.js",

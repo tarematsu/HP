@@ -3,7 +3,10 @@
 
 namespace hp {
 
-inline constexpr UINT kStationheadMonitorProbeResultMessage = WM_APP + 31;
+// Must not collide with the leaderboard wake channel (WM_APP + 31): both are
+// posted to the main window, and sharing the id made every monitor probe
+// result trigger a cloud RefreshNow (and vice versa).
+inline constexpr UINT kStationheadMonitorProbeResultMessage = WM_APP + 32;
 
 // Requests one lightweight DOM probe from the active Stationhead player. The
 // request is consumed on the player's next native tick; this keeps WebView2

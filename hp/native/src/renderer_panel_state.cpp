@@ -66,8 +66,6 @@ void Renderer::TickNativePanels(int64_t, bool timerDriven) {
       : -1;
   const int64_t previousClockSecondKey = nativeClockSecondKey_;
   const bool clockSecondChanged = clockSecondKey != previousClockSecondKey;
-  const bool clockMinuteChanged = previousClockSecondKey < 0 ||
-      (clockReady && clockSecondKey / 60 != previousClockSecondKey / 60);
   const bool clockReadyChanged = clockReady != previousClockReady;
 
   if (clockReady) {
@@ -90,7 +88,7 @@ void Renderer::TickNativePanels(int64_t, bool timerDriven) {
       IsWindowVisible(nativeSideWindow_) && (clockSecondChanged || clockReadyChanged)) {
     InvalidatePanelSection(
         nativeSideWindow_,
-        clockDayChanged || clockMinuteChanged || clockReadyChanged
+        clockDayChanged || clockReadyChanged
             ? PanelSection::Clock
             : PanelSection::ClockTime);
   }

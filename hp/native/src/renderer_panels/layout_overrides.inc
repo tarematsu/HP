@@ -145,10 +145,12 @@ void DrawFixedWidthClockTime(HDC dc, const std::wstring& text,
 // as the complete clock paint path so no pixels change.
 void DrawClockTimeOnly(HDC dc, const RECT& card,
                        const std::wstring& timeText) {
-  DrawSectionCard(dc, card);
   const RECT content = CardContentRect(card);
   const RECT timeRect{content.left, content.top + SpanY(content, 170),
                       content.right, content.top + SpanY(content, 650)};
+  // The dirty region is the time rect inside the card, so the card fill and
+  // outline cannot change pixels here. A flat surface fill is identical.
+  FillRect(dc, &timeRect, CachedSolidBrush(kWidgetSurface));
   const int height = std::max(1L, timeRect.bottom - timeRect.top);
   const int width = std::max(1L, timeRect.right - timeRect.left);
   const int fontHeight = std::clamp(
