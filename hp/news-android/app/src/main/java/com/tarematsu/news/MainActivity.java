@@ -420,7 +420,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (generation != loadGeneration
                         || !category.equals(selectedCategory)) return;
-                articles = result;
+                setArticles(result);
                 lastFetchAt = resultFetched;
                 if (screen == Screen.LIST) refreshList();
                 if (refreshIfStale && (result.length() == 0
@@ -463,7 +463,9 @@ public class MainActivity extends Activity {
                 @Override public long getItemId(int i) { return i; }
                 @Override public View getView(int i, View convert,
                                               ViewGroup parent) {
-                    return articleRow(articles.optJSONObject(i));
+                    JSONObject article = articles.optJSONObject(i);
+                    return i == 0 ? heroRow(article)
+                            : articleRow(article);
                 }
             };
         }
@@ -473,6 +475,86 @@ public class MainActivity extends Activity {
         } else {
             listAdapter.notifyDataSetChanged();
         }
+    }
+
+
+    /**
+     * NewsStore already orders by topicality (comment volume +
+     * velocity + freshness) for recent articles, so position 0 is
+     * the hero and the rest follow in score order, then the cached
+     * tail newest-first.
+     */
+    private void setArticles(JSONArray loaded) {
+        articles = loaded == null ? new JSONArray() : loaded;
+    }
+
+    /** Hero card: large image, title + meta overlaid at the bottom. */
+    private View heroRow(JSONObject article) {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(BG2);
+        frame.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(216)));
+        if (article == null) return frame;
+
+        Bitmap bitmap = loadImage(article);
+        if (bitmap != null) {
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(bitmap);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            frame.addView(image, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        // Bottom gradient so the overlaid title stays readable.
+        View shade = new View(this);
+        GradientDrawable gradient = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.TRANSPARENT,
+                        Color.argb(140, 0, 0, 0),
+                        Color.argb(215, 0, 0, 0)});
+        shade.setBackground(gradient);
+        FrameLayout.LayoutParams shadeParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(150),
+                Gravity.BOTTOM);
+        frame.addView(shade, shadeParams);
+
+        LinearLayout texts = col();
+        texts.setPadding(dp(14), dp(10), dp(14), dp(12));
+        TextView title = tv(article.optString("title"), 20, Color.WHITE,
+                true);
+        title.setLineSpacing(0, 1.25f);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(title);
+
+        LinearLayout meta = row();
+        meta.setPadding(0, dp(6), 0, 0);
+        int count = commentTotal(article);
+        if (count > 0) {
+            TextView countView = tv("💬" + NumberFormat
+                    .getInstance(Locale.JAPAN).format(count),
+                    13, Color.WHITE, false);
+            countView.setSingleLine(true);
+            meta.addView(countView);
+            meta.addView(tv("   ", 13, GRAY, false));
+        }
+        TextView date = tv(dateText(article), 13,
+                Color.rgb(220, 225, 232), false);
+        date.setSingleLine(true);
+        meta.addView(date);
+        if (isNew(article)) {
+            TextView newLabel = tv("NEW", 10, Color.WHITE, true);
+            newLabel.setBackground(rounded(ORANGE, 8));
+            newLabel.setPadding(dp(6), dp(1), dp(6), dp(1));
+            LinearLayout.LayoutParams params = wrap();
+            params.leftMargin = dp(8);
+            meta.addView(newLabel, params);
+        }
+        texts.addView(meta);
+        frame.addView(texts, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        return frame;
     }
 
     /** Thumbnail LEFT, bold title, 💬count + date + orange NEW below. */
@@ -945,7 +1027,7 @@ public class MainActivity extends Activity {
             JSONArray loaded = NewsStore.load(this, selectedCategory);
             runOnUiThread(() -> {
                 fetchingComments = false;
-                articles = loaded;
+                setArticles(loaded);
                 JSONObject updated = article;
                 for (int i = 0; i < articles.length(); i++) {
                     JSONObject o = articles.optJSONObject(i);
@@ -991,7 +1073,7 @@ public class MainActivity extends Activity {
             long fetched = meta.optLong("fetchedAt", 0);
             runOnUiThread(() -> {
                 refreshing = false;
-                articles = loaded;
+                setArticles(loaded);
                 lastFetchAt = fetched;
                 if (screen == Screen.LIST) refreshList();
                 Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT)

@@ -68,6 +68,13 @@ public class MainActivityLayoutTest {
 
         assertNotNull("cached article row missing", title);
         assertOnScreen("article row", title);
+        // Composite score (freshness x comments): the 1h-old
+        // 12-comment article is the hero, above the newer
+        // 1-comment article (not plain newest-first).
+        TextView newer = findText(activity, "新着低コメント見出し");
+        assertNotNull("newer article row missing", newer);
+        assertTrue("hero above newer low-comment article",
+                topOf(title) < topOf(newer));
     }
 
     @Test
@@ -194,6 +201,12 @@ public class MainActivityLayoutTest {
                 + "\"name\":\"返信ユーザー\",\"time\":\"30分前\","
                 + "\"text\":\"テスト返信本文です。\","
                 + "\"good\":5,\"insight\":1,\"bad\":0}]}],"
+                + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 3600000)
+                + "},{"
+                + "\"title\":\"新着低コメント見出し\",\"category\":\"主要\","
+                + "\"url\":\"https://news.yahoo.co.jp/articles/test2\","
+                + "\"body\":\"新着本文です。\",\"source\":\"共同通信\","
+                + "\"image\":\"\",\"commentCount\":1,\"comments\":[],"
                 + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 60000)
                 + "}]}";
         try (FileOutputStream os = new FileOutputStream(

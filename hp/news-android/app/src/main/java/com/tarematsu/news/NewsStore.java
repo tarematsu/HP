@@ -35,18 +35,26 @@ import java.util.regex.Pattern;
  * can be fetched on demand via {@link #fetchMoreComments}.
  */
 final class NewsStore {
-    /** Category name -> RSS path under https://news.yahoo.co.jp/rss/. */
+    /**
+     * Category name -> RSS path under https://news.yahoo.co.jp/rss/,
+     * plus the ヤフコメランキング slug under /ranking/comment/.
+     * The category RSS alone is newest-first wire copy, so the
+     * high-comment topical articles the original app surfaces were
+     * often missing; the comment ranking (件/時 velocity) is merged
+     * into the candidate pool for every category. 主要 uses the
+     * overall ranking (top-picks RSS carries only ~8 items).
+     */
     static final String[][] CATEGORIES = {
-        {"主要", "topics/top-picks.xml"},
-        {"国内", "categories/domestic.xml"},
-        {"国際", "categories/world.xml"},
-        {"経済", "categories/business.xml"},
-        {"エンタメ", "categories/entertainment.xml"},
-        {"スポーツ", "categories/sports.xml"},
-        {"IT", "categories/it.xml"},
-        {"科学", "categories/science.xml"},
-        {"ライフ", "categories/life.xml"},
-        {"地域", "categories/local.xml"},
+        {"主要", "topics/top-picks.xml", ""},
+        {"国内", "categories/domestic.xml", "domestic"},
+        {"国際", "categories/world.xml", "world"},
+        {"経済", "categories/business.xml", "business"},
+        {"エンタメ", "categories/entertainment.xml", "entertainment"},
+        {"スポーツ", "categories/sports.xml", "sports"},
+        {"IT", "categories/it.xml", "it-science"},
+        {"科学", "categories/science.xml", "it-science"},
+        {"ライフ", "categories/life.xml", "life"},
+        {"地域", "categories/local.xml", "local"},
     };
     static final String DEFAULT_CATEGORY = "主要";
     private static final int MAX_ARTICLES_PER_CATEGORY = 300;
@@ -56,14 +64,14 @@ final class NewsStore {
     private static final int MAX_ARTICLES_TOTAL = 1200;
     private static final int SCHEMA_VERSION = 2;
     private static final long MAX_STORE_BYTES = 40L * 1024 * 1024;
-    private static final int FETCH_ARTICLES = 30;
-    private static final int FETCH_CATEGORY_ARTICLES = 20;
+    private static final int FETCH_ARTICLES = 35;
+    private static final int FETCH_CATEGORY_ARTICLES = 25;
     // Candidates probed per refresh before ranking by comment count.
     // Category feeds carry ~50 items; only the top FETCH_* by comment
     // count get body+image+50 comments prefetched, the rest are kept
     // as count-only stubs (hidden from the list) so the next refresh
     // can rank them without re-probing.
-    private static final int CANDIDATE_ARTICLES = 50;
+    private static final int CANDIDATE_ARTICLES = 90;
     private static final long MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000;
     /** Comments prefetched per article at refresh time (popular first). */
     static final int PREFETCH_COMMENTS = 50;
@@ -128,7 +136,7 @@ final class NewsStore {
             if (!url.isEmpty() && !seenUrls.add(url)) continue;
             merged.add(article);
         }
-        sortNewestFirst(merged);
+        sortForDisplay(merged, now);
         JSONArray articles = new JSONArray();
         for (JSONObject article : merged) articles.put(article);
         // Clean boilerplate out of articles cached by older versions.
@@ -173,6 +181,50 @@ final class NewsStore {
     /** Newest first: publication time, then fetch time as tiebreak. */
     private static void sortNewestFirst(List<JSONObject> list) {
         Collections.sort(list, (a, b) -> {
+            long pa = a.optLong("pubEpoch", 0);
+            long pb = b.optLong("pubEpoch", 0);
+            if (pa != pb) return Long.compare(pb, pa);
+            return Long.compare(b.optLong("fetchedAt", 0),
+                    a.optLong("fetchedAt", 0));
+        });
+    }
+
+    /**
+     * Topicality score balancing comment volume, comment velocity
+     * (件/時 from the ranking, else count/age) and freshness, so a
+     * fresh article gathering comments fast outranks an older viral
+     * one, which still outranks fresh low-comment wire copy.
+     */
+    static double score(JSONObject article, long now) {
+        int count = article.optInt("commentCount", 0);
+        JSONArray comments = article.optJSONArray("comments");
+        if (comments != null) count = Math.max(count, comments.length());
+        long pub = article.optLong("pubEpoch", 0);
+        double ageHours = pub > 0
+                ? Math.max(0, (now - pub) / 3600000.0) : 24;
+        double rate = article.optDouble("commentRate", 0);
+        double velocity = rate > 0 ? rate : count / (ageHours + 2);
+        return Math.log1p(count) * 10
+                + Math.min(velocity, 500) / 10
+                - Math.min(ageHours, 72) * 0.5;
+    }
+
+    /**
+     * Display order: articles from the last 48h by topicality score
+     * (hero first), then the cached tail newest-first continuing
+     * below for the infinite scroll.
+     */
+    private static void sortForDisplay(List<JSONObject> list, long now) {
+        Collections.sort(list, (a, b) -> {
+            boolean aRecent = now - a.optLong("pubEpoch", 0)
+                    < 48L * 60 * 60 * 1000;
+            boolean bRecent = now - b.optLong("pubEpoch", 0)
+                    < 48L * 60 * 60 * 1000;
+            if (aRecent != bRecent) return aRecent ? -1 : 1;
+            if (aRecent) {
+                int byScore = Double.compare(score(b, now), score(a, now));
+                if (byScore != 0) return byScore;
+            }
             long pa = a.optLong("pubEpoch", 0);
             long pb = b.optLong("pubEpoch", 0);
             if (pa != pb) return Long.compare(pb, pa);
@@ -277,12 +329,38 @@ final class NewsStore {
     static synchronized int refresh(Context context, String category)
             throws Exception {
         String rssPath = null;
+        String rankingSlug = null;
         for (String[] entry : CATEGORIES) {
-            if (entry[0].equals(category)) rssPath = entry[1];
+            if (entry[0].equals(category)) {
+                rssPath = entry[1];
+                rankingSlug = entry[2];
+            }
         }
         if (rssPath == null) throw new IllegalArgumentException(category);
         String rss = fetchText("https://news.yahoo.co.jp/rss/" + rssPath);
         List<JSONObject> items = parseRss(rss, category);
+        // Merge the category's ヤフコメランキング (top 40 by comment
+        // velocity) into the candidate pool, ranking first: these are
+        // the topical high-comment articles the original app leads
+        // with and the newest-first RSS often lacks. Best-effort: a
+        // ranking fetch/parse failure keeps the RSS-only pool.
+        try {
+            String ranking = fetchText("https://news.yahoo.co.jp"
+                    + "/ranking/comment"
+                    + (rankingSlug.isEmpty() ? "" : "/" + rankingSlug));
+            List<JSONObject> rankedItems =
+                    parseCommentRanking(ranking, category);
+            Set<String> seen = new HashSet<>();
+            List<JSONObject> merged = new ArrayList<>();
+            for (JSONObject item : rankedItems) {
+                if (seen.add(item.optString("url"))) merged.add(item);
+            }
+            for (JSONObject item : items) {
+                if (seen.add(item.optString("url"))) merged.add(item);
+            }
+            items = merged;
+        } catch (Exception ignored) {
+        }
         JSONObject root = loadRoot(context);
         JSONArray previous = root.optJSONArray("articles");
         if (previous == null) previous = new JSONArray();
@@ -314,6 +392,10 @@ final class NewsStore {
                 copy.put("body", cleanBody(copy.optString("body")));
                 copy.put("category", category);
                 copy.put("title", item.optString("title"));
+                if (item.optDouble("commentRate", 0) > 0) {
+                    copy.put("commentRate",
+                            item.optDouble("commentRate", 0));
+                }
                 copy.remove("stub");
                 if (copy.optString("source").isEmpty()) {
                     copy.put("source", item.optString("source"));
@@ -325,6 +407,10 @@ final class NewsStore {
                 JSONObject copy = new JSONObject(cached.toString());
                 copy.put("category", category);
                 copy.put("title", item.optString("title"));
+                if (item.optDouble("commentRate", 0) > 0) {
+                    copy.put("commentRate",
+                            item.optDouble("commentRate", 0));
+                }
                 copy.put("fetchedAt", now);
                 if (now - copy.optLong("probedAt", 0)
                         > 3L * 60 * 60 * 1000) {
@@ -338,7 +424,12 @@ final class NewsStore {
                 candidates.add(copy);
                 continue;
             }
-            probeCommentCount(item);
+            // Ranking items already carry comment velocity; probing
+            // each would double the refresh requests for little gain
+            // (enrich reads the real total for selected articles).
+            if (item.optDouble("commentRate", 0) <= 0) {
+                probeCommentCount(item);
+            }
             item.put("probedAt", now);
             item.put("fetchedAt", now);
             candidates.add(item);
@@ -350,9 +441,8 @@ final class NewsStore {
         // ones become count-only stubs for the next ranking.
         List<JSONObject> ranked = new ArrayList<>(candidates);
         Collections.sort(ranked, (a, b) -> {
-            int ca = a.optInt("commentCount", 0);
-            int cb = b.optInt("commentCount", 0);
-            if (ca != cb) return Integer.compare(cb, ca);
+            int byScore = Double.compare(score(b, now), score(a, now));
+            if (byScore != 0) return byScore;
             return Long.compare(b.optLong("pubEpoch", 0),
                     a.optLong("pubEpoch", 0));
         });
@@ -860,6 +950,87 @@ final class NewsStore {
         return stub;
     }
 
+
+    /**
+     * Parses a ヤフコメランキング page: article anchors carrying
+     * title + publisher + M/d(E) H:mm + N件/時 comment velocity.
+     * Title/publisher separation is imperfect here; enrich() rewrites
+     * the title from og:title for selected articles.
+     */
+    private static List<JSONObject> parseCommentRanking(String html,
+                                                        String category)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile(
+                "href=\"(?:https://news\\.yahoo\\.co\\.jp)?"
+                        + "(/articles/([0-9a-f]{16,})[^\"]*)\"[^>]*>"
+                        + "(.*?)</a>",
+                Pattern.DOTALL).matcher(html);
+        long now = System.currentTimeMillis();
+        while (m.find() && items.size() < 40) {
+            String url = "https://news.yahoo.co.jp/articles/" + m.group(2);
+            if (!seen.add(url)) continue;
+            String text = stripTags(m.group(3)).trim()
+                    .replaceAll("\\s+", " ");
+            Matcher rate = Pattern.compile("([0-9,]+)\\s*件/時")
+                    .matcher(text);
+            if (!rate.find()) continue; // ranking rows only
+            double commentRate = Double.parseDouble(
+                    rate.group(1).replace(",", ""));
+            String head = text.substring(0, rate.start()).trim();
+            long pubEpoch = 0;
+            Matcher date = Pattern.compile(
+                    "(\\d{1,2})/(\\d{1,2})\\([^)]\\)\\s*"
+                            + "(\\d{1,2}):(\\d{2})").matcher(head);
+            String title = head;
+            if (date.find()) {
+                title = head.substring(0, date.start()).trim();
+                java.util.Calendar cal = java.util.Calendar.getInstance(
+                        Locale.JAPAN);
+                cal.set(java.util.Calendar.MONTH,
+                        Integer.parseInt(date.group(1)) - 1);
+                cal.set(java.util.Calendar.DAY_OF_MONTH,
+                        Integer.parseInt(date.group(2)));
+                cal.set(java.util.Calendar.HOUR_OF_DAY,
+                        Integer.parseInt(date.group(3)));
+                cal.set(java.util.Calendar.MINUTE,
+                        Integer.parseInt(date.group(4)));
+                cal.set(java.util.Calendar.SECOND, 0);
+                pubEpoch = cal.getTimeInMillis();
+                if (pubEpoch > now + 24L * 60 * 60 * 1000) {
+                    cal.add(java.util.Calendar.YEAR, -1);
+                    pubEpoch = cal.getTimeInMillis();
+                }
+            }
+            // Leading rank number and trailing publisher noise are
+            // cleaned by enrich(); drop a bare leading rank here.
+            title = title.replaceFirst("^\\d{1,2}\\s+", "").trim();
+            if (title.isEmpty()) continue;
+            JSONObject item = new JSONObject();
+            item.put("title", title);
+            item.put("category", category);
+            item.put("url", url);
+            item.put("articleId", m.group(2));
+            item.put("commentsUrl", url + "/comments");
+            item.put("pubDate", "");
+            item.put("pubEpoch", pubEpoch);
+            item.put("source", "");
+            item.put("rssImage", "");
+            item.put("body", "");
+            item.put("image", "");
+            item.put("videoUrl", "");
+            item.put("comments", new JSONArray());
+            item.put("commentCount", 0);
+            item.put("commentRate", commentRate);
+            item.put("commentPages", 0);
+            item.put("commentsExhausted", false);
+            item.put("commentsDisabled", false);
+            items.add(item);
+        }
+        return items;
+    }
+
     private static List<JSONObject> parseRss(String rss, String category)
             throws Exception {
         List<JSONObject> items = new ArrayList<>();
@@ -928,6 +1099,22 @@ final class NewsStore {
 
     private static void enrich(Context context, JSONObject item) throws Exception {
         String html = fetchText(item.optString("url"));
+        String ogTitle = meta(html, "og:title");
+        if (!ogTitle.isEmpty()) {
+            String title = unescape(ogTitle)
+                    .replaceAll("\\s*-\\s*Yahoo!ニュース\\s*$", "")
+                    .trim();
+            // og:title may append the publisher in parentheses.
+            Matcher suffix = Pattern.compile(
+                    "[（(]([^）)]{1,30})[）)]\\s*$").matcher(title);
+            if (suffix.find() && item.optString("source").isEmpty()) {
+                item.put("source", suffix.group(1));
+            }
+            if (suffix.find(0)) {
+                title = title.substring(0, suffix.start()).trim();
+            }
+            if (!title.isEmpty()) item.put("title", title);
+        }
         String image = meta(html, "og:image");
         if (image.isEmpty()) image = item.optString("rssImage");
         String video = meta(html, "og:video");
