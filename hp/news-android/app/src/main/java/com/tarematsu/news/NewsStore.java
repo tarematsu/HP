@@ -74,12 +74,17 @@ final class NewsStore {
         return new File(new File(dir(context), "img"), name);
     }
 
-    static synchronized JSONArray load(Context context) {
+    // load/lastFetch are deliberately NOT synchronized: refresh() holds
+    // the class lock for its whole network fetch (minutes), and the UI
+    // thread reads the cache on every category tap. Blocking there froze
+    // the list mid-layout and swallowed taps. Reads are safe unlocked
+    // because writeStore replaces the file atomically.
+    static JSONArray load(Context context) {
         return load(context, DEFAULT_CATEGORY);
     }
 
     /** Cached articles for one category (legacy entries count as 主要). */
-    static synchronized JSONArray load(Context context, String category) {
+    static JSONArray load(Context context, String category) {
         JSONObject root = loadRoot(context);
         JSONArray all = root.optJSONArray("articles");
         if (all == null) return new JSONArray();
@@ -102,9 +107,9 @@ final class NewsStore {
         sortNewestFirst(merged);
         JSONArray articles = new JSONArray();
         for (JSONObject article : merged) articles.put(article);
-        // Clean boilerplate out of articles cached by older versions and
-        // persist the cleaned copy so it stays gone offline.
-        boolean changed = false;
+        // Clean boilerplate out of articles cached by older versions.
+        // In memory only: this read path is unlocked (see above), so it
+        // must not write; refresh() persists the cleaned copy.
         for (int i = 0; i < articles.length(); i++) {
             JSONObject article = articles.optJSONObject(i);
             if (article == null) continue;
@@ -113,15 +118,8 @@ final class NewsStore {
             if (!cleaned.equals(body)) {
                 try {
                     article.put("body", cleaned);
-                    changed = true;
                 } catch (Exception ignored) {
                 }
-            }
-        }
-        if (changed) {
-            try {
-                writeStore(context, all, fetchedAtByCategory(root));
-            } catch (Exception ignored) {
             }
         }
         return articles;
@@ -143,11 +141,11 @@ final class NewsStore {
         return category.isEmpty() ? DEFAULT_CATEGORY : category;
     }
 
-    static synchronized long lastFetch(Context context) {
+    static long lastFetch(Context context) {
         return lastFetch(context, DEFAULT_CATEGORY);
     }
 
-    static synchronized long lastFetch(Context context, String category) {
+    static long lastFetch(Context context, String category) {
         JSONObject root = loadRoot(context);
         long at = fetchedAtByCategory(root).optLong(category, 0);
         if (at == 0 && DEFAULT_CATEGORY.equals(category)) {
@@ -182,8 +180,16 @@ final class NewsStore {
         root.put("fetchedAtByCategory", fetchedAtByCategory);
         root.put("articles", articles);
         File file = new File(dir(context), "articles.json");
-        try (FileOutputStream os = new FileOutputStream(file)) {
+        File tmp = new File(dir(context), "articles.json.tmp");
+        try (FileOutputStream os = new FileOutputStream(tmp)) {
             os.write(root.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        // Atomic replace so unlocked UI reads never see a partial file.
+        if (!tmp.renameTo(file)) {
+            try (FileOutputStream os = new FileOutputStream(file)) {
+                os.write(root.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            tmp.delete();
         }
     }
 
@@ -223,6 +229,7 @@ final class NewsStore {
                 // Reuse the enriched copy (possibly cached under another
                 // category); copy so categories stay independent.
                 JSONObject copy = new JSONObject(cached.toString());
+                copy.put("body", cleanBody(copy.optString("body")));
                 copy.put("category", category);
                 copy.put("title", item.optString("title"));
                 if (copy.optString("source").isEmpty()) {

@@ -28,6 +28,7 @@ trap 'rm -rf "$WORK"' EXIT
   --manifest app/src/main/AndroidManifest.xml \
   --java "$WORK/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+  --min-sdk-version 28 --target-sdk-version 35 \
   "$WORK/res.zip"
 
 mkdir -p "$WORK/classes"

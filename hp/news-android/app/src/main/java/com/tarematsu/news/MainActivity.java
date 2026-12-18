@@ -19,6 +19,7 @@ import android.view.ViewGroup;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -82,6 +83,10 @@ public class MainActivity extends Activity {
     private Screen screen = Screen.LIST;
     private JSONObject currentArticle;
     private String selectedCategory = NewsStore.DEFAULT_CATEGORY;
+    // Cached so updateStatus() never parses the whole store on the UI
+    // thread (it runs on scroll); refreshed by the async loaders below.
+    private long lastFetchAt;
+    private int loadGeneration;
     private boolean commentsNewest;
     private float fontScale = 1f;
     // Infinite scroll: render the merged latest+cached list in chunks.
@@ -106,14 +111,8 @@ public class MainActivity extends Activity {
         schedulePeriodicRefresh();
         AppUpdater.checkOnLaunch(this);
         showList();
-        articles = NewsStore.load(this, selectedCategory);
-        refreshList();
+        loadCategoryAsync(true);
         fetchWeatherIfStale();
-        if (System.currentTimeMillis()
-                - NewsStore.lastFetch(this, selectedCategory)
-                > AUTO_REFRESH_AGE_MS) {
-            refresh();
-        }
     }
 
     private SharedPreferences prefs() {
@@ -205,16 +204,21 @@ public class MainActivity extends Activity {
         screen = Screen.LIST;
         LinearLayout root = col();
         root.setBackgroundColor(BG);
-        root.addView(topBar());
-        root.addView(categoryTabs());
-        root.addView(weatherRow());
+        // Explicit params for every child: relying on generated defaults
+        // let the tab strip / weather row take ambiguous heights.
+        LinearLayout.LayoutParams fullWrap = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        root.addView(topBar(), fullWrap);
+        root.addView(categoryTabs(), fullWrap);
+        root.addView(weatherRow(), fullWrap);
 
         statusView = tv("", 10, FAINT, false);
         statusView.setPadding(dp(14), dp(3), dp(14), dp(3));
         statusView.setSingleLine(true);
         statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        root.addView(statusView);
-        root.addView(divider());
+        root.addView(statusView, fullWrap);
+        root.addView(divider(), fullWrap);
 
         listView = new ListView(this);
         listView.setBackgroundColor(BG);
@@ -244,9 +248,21 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        root.addView(listView, new LinearLayout.LayoutParams(
+        FrameLayout listArea = new FrameLayout(this);
+        listArea.addView(listView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView empty = tv("記事がありません。⟳で取得してください。",
+                14, GRAY, false);
+        empty.setGravity(Gravity.CENTER);
+        empty.setVisibility(View.GONE);
+        listArea.addView(empty, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        listView.setEmptyView(empty);
+        root.addView(listArea, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(bottomNav());
+        root.addView(bottomNav(), fullWrap);
         setContentView(root);
     }
 
@@ -307,7 +323,10 @@ public class MainActivity extends Activity {
         }
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
-        scroll.addView(tabs);
+        scroll.setFillViewport(false);
+        scroll.addView(tabs, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         return scroll;
     }
 
@@ -424,20 +443,42 @@ public class MainActivity extends Activity {
         selectedCategory = category;
         visibleCount = CHUNK;
         listPosition = 0;
-        articles = NewsStore.load(this, category);
+        articles = new JSONArray();
+        lastFetchAt = 0;
         showList();
         refreshList();
-        if (articles.length() == 0
-                || System.currentTimeMillis()
-                        - NewsStore.lastFetch(this, category)
-                        > AUTO_REFRESH_AGE_MS) {
-            refresh();
-        }
+        loadCategoryAsync(true);
+    }
+
+    /**
+     * Loads the cached category off the UI thread. Parsing the store
+     * (hundreds of articles with comments) on the UI thread froze taps,
+     * and it used to also block behind a running refresh's lock.
+     */
+    private void loadCategoryAsync(boolean refreshIfStale) {
+        final String category = selectedCategory;
+        final int generation = ++loadGeneration;
+        new Thread(() -> {
+            JSONArray loaded = NewsStore.load(this, category);
+            long fetched = NewsStore.lastFetch(this, category);
+            runOnUiThread(() -> {
+                if (generation != loadGeneration
+                        || !category.equals(selectedCategory)) return;
+                articles = loaded;
+                lastFetchAt = fetched;
+                if (screen == Screen.LIST) refreshList();
+                if (refreshIfStale && (loaded.length() == 0
+                        || System.currentTimeMillis() - fetched
+                                > AUTO_REFRESH_AGE_MS)) {
+                    refresh();
+                }
+            });
+        }, "news-load").start();
     }
 
     private void updateStatus() {
         if (statusView == null) return;
-        long fetched = NewsStore.lastFetch(this, selectedCategory);
+        long fetched = lastFetchAt;
         String when = fetched == 0 ? "未取得"
                 : new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
                         .format(new Date(fetched));
@@ -908,9 +949,10 @@ public class MainActivity extends Activity {
                 message = "取得に失敗しました（オンラインで再試行してください）";
             }
             String resultMessage = message;
+            JSONArray loaded = NewsStore.load(this, selectedCategory);
             runOnUiThread(() -> {
                 fetchingComments = false;
-                articles = NewsStore.load(this, selectedCategory);
+                articles = loaded;
                 JSONObject updated = article;
                 for (int i = 0; i < articles.length(); i++) {
                     JSONObject o = articles.optJSONObject(i);
@@ -950,9 +992,12 @@ public class MainActivity extends Activity {
                 message = "取得に失敗しました（オフライン表示中）";
             }
             String resultMessage = message;
+            JSONArray loaded = NewsStore.load(this, selectedCategory);
+            long fetched = NewsStore.lastFetch(this, selectedCategory);
             runOnUiThread(() -> {
                 refreshing = false;
-                articles = NewsStore.load(this, selectedCategory);
+                articles = loaded;
+                lastFetchAt = fetched;
                 if (screen == Screen.LIST) refreshList();
                 Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT)
                         .show();
