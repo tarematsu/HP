@@ -226,6 +226,19 @@ export async function applyNativeLeaderboardProbeStatus(
     },
   };
 
+  // Idle exchanges repeat the same status every 30 minutes; only the
+  // exchange timestamp moves. Skip the R2 write when nothing else changed
+  // and the stored status is under six hours old (heartbeat freshness).
+  const unchanged = previous !== null &&
+    previous.stage === status.stage &&
+    JSON.stringify({ ...previous.native, exchange_at: null }) ===
+      JSON.stringify({ ...status.native, exchange_at: null }) &&
+    JSON.stringify(previous.cloud) === JSON.stringify(status.cloud) &&
+    JSON.stringify(previous.history) === JSON.stringify(status.history) &&
+    Date.now() - Date.parse(previous.updated_at) < 6 * 60 * 60 * 1000;
+  if (unchanged) {
+    return { status: 200, body: { stored: true, stage: status.stage, unchanged: true } };
+  }
   await env.DATA_BUCKET.put(STATUS_KEY, JSON.stringify(status), {
     httpMetadata: { contentType: "application/json; charset=utf-8" },
   });

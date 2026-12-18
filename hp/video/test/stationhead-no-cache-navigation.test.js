@@ -42,7 +42,7 @@ test('Stationhead keeps the HTTP cache and uses shared UDF image/font suppressio
 
 test('long-lived Stationhead room has no preventive navigation clock', () => {
   assert.match(recoveryPolicy, /StationheadAudioHealthCheckIntervalMs/);
-  assert.match(recoveryPolicy, /return 1 \* 60'000/);
+  assert.match(recoveryPolicy, /return 6 \* 60'000/);
   assert.doesNotMatch(recoveryPolicy, /53-minute|54-minute|56-minute/);
   assert.doesNotMatch(recoveryPolicy, /StationheadClockSwitch|even-minute|odd-minute/);
 

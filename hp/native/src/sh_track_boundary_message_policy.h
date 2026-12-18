@@ -13,7 +13,10 @@ inline constexpr bool StationheadPlaybackNavigationActive(
 }
 
 inline constexpr int64_t StationheadAudioHealthCheckIntervalMs() noexcept {
-  return 1 * 60'000;
+  // One scan per profile per six-minute slot cycle; expressing the deadline
+  // with the full cycle keeps NextWakeAt on the profile's own slot instead
+  // of waking every minute to fail the slot claim.
+  return 6 * 60'000;
 }
 
 inline constexpr int64_t StationheadAudioRecoverySettleMs() noexcept {
@@ -33,7 +36,7 @@ static_assert(StationheadPlaybackNavigationActive(true, true, true));
 static_assert(StationheadPlaybackNavigationActive(false, true, false));
 static_assert(!StationheadPlaybackNavigationActive(false, true, true));
 static_assert(!StationheadPlaybackNavigationActive(false, false, false));
-static_assert(StationheadAudioHealthCheckIntervalMs() == 60'000);
+static_assert(StationheadAudioHealthCheckIntervalMs() == 360'000);
 static_assert(StationheadAudioRecoverySettleMs() == 15'000);
 
 }  // namespace hp
@@ -282,7 +285,7 @@ static_assert(StationheadAudioRecoverySettleMs() == 15'000);
                                                                                 \
     scheduleAfter(::hp::StationheadProfileAudioHealthScanDelayMs(scanTick, profileName_));                 \
     ApplyAudioPlaybackState(                                                  \
-        nativePlaying != FALSE, L"1-minute native audio health check");      \
+        nativePlaying != FALSE, L"periodic native audio health check");      \
   }                                                                           \
   ::hp::StationheadAudioRecoveryStage audioLossRecoveryStage_ =              \
       ::hp::StationheadAudioRecoveryStage::Idle;                              \

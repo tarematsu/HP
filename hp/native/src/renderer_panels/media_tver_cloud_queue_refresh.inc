@@ -1,9 +1,10 @@
 // Native-owned TVer episode queue and cloud refresh.
 namespace {
 constexpr ULONGLONG kNativeMediaTverCloudQueueRefreshMs =
-    30ULL * 60ULL * 1000ULL;
+    55ULL * 60ULL * 1000ULL;
 // Retry an unavailable cloud feed without spawning a network thread on every
-// player navigation. Successful refreshes retain the normal 30-minute cadence.
+// player navigation. The cloud feed regenerates hourly, so successful
+// refreshes retain a 55-minute cadence aligned to that cycle.
 constexpr ULONGLONG NativeMediaTverCloudRetryDelayMs(unsigned failures) noexcept {
   return failures <= 1 ? 30'000ULL
       : failures == 2 ? 60'000ULL

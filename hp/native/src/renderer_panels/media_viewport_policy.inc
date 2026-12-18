@@ -66,9 +66,15 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
     // Kill white letterbox from page ancestors around the fixed player.
     for (let node = player.parentElement; node && node !== document.body;
          node = node.parentElement) {
-      node.style.setProperty('background', '#000', 'important');
-      node.style.setProperty('margin', '0', 'important');
-      node.style.setProperty('padding', '0', 'important');
+      if (node.style.getPropertyValue('background') !== 'rgb(0, 0, 0)') {
+        node.style.setProperty('background', '#000', 'important');
+      }
+      if (node.style.getPropertyValue('margin') !== '0px') {
+        node.style.setProperty('margin', '0', 'important');
+      }
+      if (node.style.getPropertyValue('padding') !== '0px') {
+        node.style.setProperty('padding', '0', 'important');
+      }
     }
     if (x) video.style.setProperty('object-fit', 'cover', 'important');
     return true;

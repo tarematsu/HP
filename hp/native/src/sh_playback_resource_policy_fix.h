@@ -31,8 +31,7 @@ inline ULONGLONG StationheadProfileAudioHealthRetryMs(
   if (AudioHealthScanSlotDue(now, slot)) {
     return kAudioHealthScanRetryMs;
   }
-  return std::min<ULONGLONG>(
-      AudioHealthScanDelayMs(now, slot), kAudioHealthScanSlotSpacingMs);
+  return AudioHealthScanDelayMs(now, slot);
 }
 
 static_assert(StationheadPeriodicProfileSlot(L"spotify-v2-1") == 0);

@@ -49,8 +49,12 @@ inline std::wstring_view StationheadRuntimeOnboardingFragment() noexcept {
         matches(element?.getAttribute?.('data-testid')) ||
         matches(element?.getAttribute?.('title')) ||
         matches(element?.getAttribute?.('alt')) ||
-        matches(element?.getAttribute?.('value')) ||
-        matches(element?.textContent)) return true;
+        matches(element?.getAttribute?.('value'))) return true;
+    const textContent = element?.textContent;
+    if (matches(textContent)) return true;
+    // Action labels are short; a long subtree text cannot become one via
+    // innerText or pseudo-elements, so skip those layout/style reads.
+    if (textContent && normalize(textContent).length > 48) return false;
     if (matches(element?.innerText)) return true;
     for (const pseudo of ['::before', '::after']) {
       if (matches(onboardingPseudoLabel(element, pseudo))) return true;
