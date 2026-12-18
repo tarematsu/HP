@@ -14,7 +14,8 @@ import type { Env } from "./sources";
 // payload for the よみもの 資産 tab. Reads come from an R2 mirror written
 // on each POST, so app reads cost zero D1 rows; a one-time fallback to
 // the D1 state row backfills the mirror for data pushed before it existed.
-// Body: { month_total_yen, prev_month_total_yen?, prev_month?, items:
+// Body: { month?, month_total_yen, prev_month_total_yen?, prev_month?,
+// prev_items?, items:
 // [{ date, place, amount_yen, detail? }], updated_at }. prev_month_total_yen
 // is last month's Olive usage (notices + that month's Octopus bill),
 // drawn on the 26th of this month (月末締め・翌月26日払い); the app
@@ -25,9 +26,12 @@ import type { Env } from "./sources";
 // confirmation mail); place stays the merchant name so pie aggregation by
 // place is unaffected.
 // date is "YYYY-MM-DD" (preferred) or "MM/DD"; updated_at is ISO 8601 or
-// epoch milliseconds. Items are most-recent first; at most 31 are kept.
+// epoch milliseconds. Items are most-recent first and carry ALL of
+// the month (prev_items: all of last month) for the app 使った額 tab
+// 前月/当月 toggle; at most 200 each are kept. The native panel still
+// shows only the most recent few.
 
-const MAX_ITEMS = 31;
+const MAX_ITEMS = 200;
 const MAX_PLACE_CHARS = 64;
 const MAX_DETAIL_CHARS = 64;
 const MAX_AMOUNT_YEN = 10_000_000;
@@ -42,10 +46,12 @@ export interface CardUsageItem {
 }
 
 export interface CardUsagePayload {
+  month?: string;
   monthTotalYen: number;
   prevMonthTotalYen?: number;
   prevMonth?: string;
   items: CardUsageItem[];
+  prevItems?: CardUsageItem[];
   updatedAt: string;
 }
 
@@ -76,6 +82,37 @@ function validDate(value: unknown): string | null {
   return null;
 }
 
+function validMonth(value: unknown): string | null {
+  return typeof value === "string"
+      && /^\d{4}-(0[1-9]|1[0-2])$/.test(value.trim())
+    ? value.trim() : null;
+}
+
+function parseItems(
+  value: unknown, amountKey: string,
+): CardUsageItem[] | null {
+  if (!Array.isArray(value)) return null;
+  const items: CardUsageItem[] = [];
+  for (const entry of value.slice(0, MAX_ITEMS)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return null;
+    }
+    const item = entry as Record<string, unknown>;
+    const date = validDate(item.date);
+    const amountYen = yenAmount(item[amountKey], MAX_AMOUNT_YEN);
+    const place = typeof item.place === "string" ? item.place.trim() : "";
+    if (!date || amountYen === null || !place
+        || place.length > MAX_PLACE_CHARS) {
+      return null;
+    }
+    const detail = typeof item.detail === "string" ? item.detail.trim() : "";
+    if (detail.length > MAX_DETAIL_CHARS) return null;
+    items.push(detail ? { date, place, amountYen, detail }
+      : { date, place, amountYen });
+  }
+  return items;
+}
+
 export function parseCardUsage(body: unknown, now: number): CardUsagePayload | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const record = body as Record<string, unknown>;
@@ -88,29 +125,26 @@ export function parseCardUsage(body: unknown, now: number): CardUsagePayload | n
     if (parsed === null) return null;
     prevMonthTotalYen = parsed;
   }
+  let month: string | undefined;
+  if (record.month !== undefined && record.month !== null) {
+    const parsed = validMonth(record.month);
+    if (!parsed) return null;
+    month = parsed;
+  }
   let prevMonth: string | undefined;
   if (record.prev_month !== undefined && record.prev_month !== null) {
-    if (typeof record.prev_month !== "string"
-        || !/^\d{4}-(0[1-9]|1[0-2])$/.test(record.prev_month.trim())) {
-      return null;
-    }
-    prevMonth = record.prev_month.trim();
+    const parsed = validMonth(record.prev_month);
+    if (!parsed) return null;
+    prevMonth = parsed;
   }
 
-  const items: CardUsageItem[] = [];
-  for (const value of record.items.slice(0, MAX_ITEMS)) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    const item = value as Record<string, unknown>;
-    const date = validDate(item.date);
-    const amountYen = yenAmount(item.amount_yen, MAX_AMOUNT_YEN);
-    const place = typeof item.place === "string" ? item.place.trim() : "";
-    if (!date || amountYen === null || !place || place.length > MAX_PLACE_CHARS) {
-      return null;
-    }
-    const detail = typeof item.detail === "string" ? item.detail.trim() : "";
-    if (detail.length > MAX_DETAIL_CHARS) return null;
-    items.push(detail ? { date, place, amountYen, detail }
-      : { date, place, amountYen });
+  const items = parseItems(record.items, "amount_yen");
+  if (!items) return null;
+  let prevItems: CardUsageItem[] | undefined;
+  if (record.prev_items !== undefined && record.prev_items !== null) {
+    const parsed = parseItems(record.prev_items, "amount_yen");
+    if (!parsed) return null;
+    prevItems = parsed;
   }
 
   let updatedAtMs = now;
@@ -124,10 +158,12 @@ export function parseCardUsage(body: unknown, now: number): CardUsagePayload | n
     updatedAtMs = parsed;
   }
   return {
+    ...(month !== undefined ? { month } : {}),
     monthTotalYen,
     ...(prevMonthTotalYen !== undefined ? { prevMonthTotalYen } : {}),
     ...(prevMonth !== undefined ? { prevMonth } : {}),
     items,
+    ...(prevItems !== undefined ? { prevItems } : {}),
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
 }
@@ -168,35 +204,25 @@ function validStoredPayload(value: unknown): CardUsagePayload | null {
   const record = value as Record<string, unknown>;
   const monthTotalYen = yenAmount(record.monthTotalYen, MAX_TOTAL_YEN);
   if (monthTotalYen === null || !Array.isArray(record.items)) return null;
-  const items: CardUsageItem[] = [];
-  for (const entry of record.items.slice(0, MAX_ITEMS)) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
-    const item = entry as Record<string, unknown>;
-    const date = validDate(item.date);
-    const amountYen = yenAmount(item.amountYen, MAX_AMOUNT_YEN);
-    const place = typeof item.place === "string" ? item.place.trim() : "";
-    if (!date || amountYen === null || !place || place.length > MAX_PLACE_CHARS) {
-      return null;
-    }
-    const detail = typeof item.detail === "string" ? item.detail.trim() : "";
-    if (detail.length > MAX_DETAIL_CHARS) return null;
-    items.push(detail ? { date, place, amountYen, detail }
-      : { date, place, amountYen });
-  }
+  const items = parseItems(record.items, "amountYen");
+  if (!items) return null;
+  const prevItems = parseItems(record.prevItems ?? [], "amountYen");
+  if (!prevItems) return null;
   const prevMonthTotalYen = yenAmount(
     record.prevMonthTotalYen, MAX_TOTAL_YEN);
-  const prevMonth = typeof record.prevMonth === "string"
-      && /^\d{4}-(0[1-9]|1[0-2])$/.test(record.prevMonth)
-    ? record.prevMonth : undefined;
+  const month = validMonth(record.month) ?? undefined;
+  const prevMonth = validMonth(record.prevMonth) ?? undefined;
   const updatedAt = typeof record.updatedAt === "string"
       && Number.isFinite(Date.parse(record.updatedAt))
     ? record.updatedAt
     : new Date(0).toISOString();
   return {
+    ...(month !== undefined ? { month } : {}),
     monthTotalYen,
     ...(prevMonthTotalYen !== null ? { prevMonthTotalYen } : {}),
     ...(prevMonth !== undefined ? { prevMonth } : {}),
     items,
+    ...(prevItems.length > 0 ? { prevItems } : {}),
     updatedAt,
   };
 }

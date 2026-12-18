@@ -115,19 +115,20 @@ describe("asset snapshot payload", () => {
 
 describe("asset history merge", () => {
   it("merges by date with incoming winning, sorted ascending", () => {
+    // History starts 2026-12-19: older points are truncated.
     expect(mergeHistory(
       [
         { date: "2026-12-17", totalYen: 100 },
-        { date: "2026-12-18", totalYen: 110 },
+        { date: "2026-12-19", totalYen: 110 },
       ],
       [
         { date: "2026-12-18", totalYen: 111 },
         { date: "2026-12-19", totalYen: 120 },
+        { date: "2026-12-20", totalYen: 130 },
       ],
     )).toEqual([
-      { date: "2026-12-17", totalYen: 100 },
-      { date: "2026-12-18", totalYen: 111 },
       { date: "2026-12-19", totalYen: 120 },
+      { date: "2026-12-20", totalYen: 130 },
     ]);
   });
 });

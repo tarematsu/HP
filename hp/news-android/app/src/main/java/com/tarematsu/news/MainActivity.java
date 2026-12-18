@@ -1123,7 +1123,7 @@ public class MainActivity extends Activity {
         if (chart != null) {
             root.addView(assetSectionTitle("純資産の推移"));
             root.addView(chart, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
             LinearLayout axis = row();
             TextView from = tv(article.optString("marketSeriesFrom"),
                     11, FAINT, false);
@@ -1138,21 +1138,14 @@ public class MainActivity extends Activity {
             axis.addView(to, weight(1f));
             root.addView(axis);
             if (article.has("assetSeriesMax")) {
+                // Max/min are labeled on the line itself, next
+                // to their points; only the current value stays
+                // as a caption under the chart.
                 TextView stats = tv("現在 "
                         + NewsStore.formatYen(article.optLong(
                                 "assetSeriesCurrent", 0))
                         + "（" + article.optString(
-                                "assetSeriesCurrentDate") + "）"
-                        + "　最大 "
-                        + NewsStore.formatYen(article.optLong(
-                                "assetSeriesMax", 0))
-                        + "（" + article.optString(
-                                "assetSeriesMaxDate") + "）"
-                        + "　最小 "
-                        + NewsStore.formatYen(article.optLong(
-                                "assetSeriesMin", 0))
-                        + "（" + article.optString(
-                                "assetSeriesMinDate") + "）",
+                                "assetSeriesCurrentDate") + "）",
                         12, GRAY, false);
                 stats.setPadding(0, dp(4), 0, 0);
                 root.addView(stats);
@@ -1277,76 +1270,9 @@ public class MainActivity extends Activity {
         }
         if (showCard && article.optBoolean("cardUsage")) {
             root.addView(assetSectionTitle("使った額"));
-            long cardTotal = article.optLong("cardTotal", 0);
-            long remaining = article.optLong("cardRemaining", 0);
-            TextView total = tv("今月のクレカ利用額 "
-                    + NewsStore.formatYen(cardTotal), 20, INK, true);
-            root.addView(total);
-            TextView remain = tv("あと使える額 "
-                    + NewsStore.formatYen(Math.max(0, remaining))
-                    + (remaining < 0
-                            ? "（超過 " + NewsStore.formatYen(-remaining)
-                                    + "）"
-                            : ""),
-                    15, remaining < 0
-                            ? Color.rgb(245, 146, 0) : GRAY, false);
-            remain.setPadding(0, dp(2), 0, 0);
-            root.addView(remain);
-            JSONArray places = article.optJSONArray("cardPlaces");
-            if (places != null && places.length() > 0) {
-                LinearLayout pieRow = row();
-                pieRow.setGravity(Gravity.CENTER_VERTICAL);
-                pieRow.setPadding(0, dp(10), 0, 0);
-                pieRow.addView(cardPieChart(places, cardTotal),
-                        new LinearLayout.LayoutParams(dp(140), dp(140)));
-                LinearLayout legend = col();
-                for (int i = 0; i < places.length(); i++) {
-                    JSONObject place = places.optJSONObject(i);
-                    if (place == null) continue;
-                    LinearLayout line = row();
-                    line.setPadding(dp(12), dp(3), 0, dp(3));
-                    View dot = new View(this);
-                    dot.setBackground(rounded(
-                            MF_PIE_COLORS[i % MF_PIE_COLORS.length], 4));
-                    line.addView(dot, new LinearLayout.LayoutParams(
-                            dp(10), dp(10)));
-                    TextView label = tv(place.optString("name")
-                            + " " + NewsStore.formatYen(
-                                    place.optLong("amount", 0)),
-                            13, INK, false);
-                    label.setSingleLine(true);
-                    label.setPadding(dp(8), 0, 0, 0);
-                    line.addView(label);
-                    legend.addView(line);
-                }
-                pieRow.addView(legend, weight(1f));
-                root.addView(pieRow);
-            }
-            JSONArray recent = article.optJSONArray("cardRecent");
-            if (recent != null && recent.length() > 0) {
-                TextView recentTitle = tv("直近明細", 13, GRAY, true);
-                recentTitle.setPadding(0, dp(12), 0, dp(2));
-                root.addView(recentTitle);
-                for (int i = 0; i < recent.length(); i++) {
-                    JSONObject item = recent.optJSONObject(i);
-                    if (item == null) continue;
-                    LinearLayout line = row();
-                    line.setPadding(0, dp(6), 0, dp(6));
-                    TextView label = tv(item.optString("date") + " "
-                            + NewsStore.cardPlaceLabel(item),
-                            14, INK, false);
-                    label.setSingleLine(true);
-                    line.addView(label, weight(1f));
-                    TextView value = tv(NewsStore.formatYen(
-                            item.optLong("amountYen", 0)), 14, INK, true);
-                    value.setGravity(Gravity.END);
-                    line.addView(value, wrap());
-                    root.addView(line);
-                    if (i < recent.length() - 1) {
-                        root.addView(divider());
-                    }
-                }
-            }
+            LinearLayout spentBox = col();
+            root.addView(spentBox);
+            renderSpentSection(spentBox, article, false);
         }
         if (showAssets) {
             root.addView(assetSectionTitle("保有資産"));
@@ -1354,6 +1280,142 @@ public class MainActivity extends Activity {
         return root;
     }
 
+
+
+    /** 使った額 section: 当月/先月 toggle, total, pie, ALL items. */
+    private void renderSpentSection(LinearLayout root,
+            JSONObject article, boolean prev) {
+        // Toggle buttons: 当月 (12月) / 先月 (11月).
+        LinearLayout toggle = row();
+        toggle.setPadding(0, dp(4), 0, dp(8));
+        String[] labels = {
+            "当月" + cardMonthSuffix(
+                    article.optString("cardMonth")),
+            "先月" + cardMonthSuffix(
+                    article.optString("cardPrevMonth"))};
+        for (int i = 0; i < 2; i++) {
+            final boolean targetPrev = i == 1;
+            boolean selected = prev == targetPrev;
+            TextView button = tv(labels[i], 14,
+                    selected ? Color.WHITE : GRAY, true);
+            button.setGravity(Gravity.CENTER);
+            button.setPadding(dp(16), dp(7), dp(16), dp(7));
+            button.setBackground(rounded(
+                    selected ? BLUE : BG2, 16));
+            button.setClickable(true);
+            button.setFocusable(true);
+            button.setContentDescription(labels[i] + "の明細");
+            button.setOnClickListener(v -> {
+                root.removeAllViews();
+                renderSpentSection(root, article, targetPrev);
+            });
+            LinearLayout.LayoutParams params = wrap();
+            if (i > 0) params.leftMargin = dp(8);
+            toggle.addView(button, params);
+        }
+        root.addView(toggle);
+        long cardTotal = prev
+                ? article.optLong("cardPrevTotal", 0)
+                : article.optLong("cardTotal", 0);
+        TextView total = tv((prev ? "先月" : "今月")
+                + "のクレカ利用額 "
+                + NewsStore.formatYen(cardTotal), 20, INK, true);
+        root.addView(total);
+        if (!prev) {
+            long remaining = article.optLong("cardRemaining", 0);
+            TextView remain = tv("あと使える額 "
+                    + NewsStore.formatYen(Math.max(0, remaining))
+                    + (remaining < 0
+                            ? "（超過 "
+                                    + NewsStore.formatYen(-remaining)
+                                    + "）"
+                            : ""),
+                    15, remaining < 0
+                            ? Color.rgb(245, 146, 0) : GRAY, false);
+            remain.setPadding(0, dp(2), 0, 0);
+            root.addView(remain);
+        }
+        JSONArray places = article.optJSONArray(
+                prev ? "cardPrevPlaces" : "cardPlaces");
+        if (places != null && places.length() > 0) {
+            LinearLayout pieRow = row();
+            pieRow.setGravity(Gravity.CENTER_VERTICAL);
+            pieRow.setPadding(0, dp(10), 0, 0);
+            pieRow.addView(cardPieChart(places, cardTotal),
+                    new LinearLayout.LayoutParams(dp(140), dp(140)));
+            LinearLayout legend = col();
+            for (int i = 0; i < places.length(); i++) {
+                JSONObject place = places.optJSONObject(i);
+                if (place == null) continue;
+                LinearLayout line = row();
+                line.setPadding(dp(12), dp(3), 0, dp(3));
+                View dot = new View(this);
+                dot.setBackground(rounded(
+                        MF_PIE_COLORS[i % MF_PIE_COLORS.length], 4));
+                line.addView(dot, new LinearLayout.LayoutParams(
+                        dp(10), dp(10)));
+                TextView label = tv(place.optString("name")
+                        + " " + NewsStore.formatYen(
+                                place.optLong("amount", 0)),
+                        13, INK, false);
+                label.setSingleLine(true);
+                label.setPadding(dp(8), 0, 0, 0);
+                line.addView(label);
+                legend.addView(line);
+            }
+            pieRow.addView(legend, weight(1f));
+            root.addView(pieRow);
+        }
+        JSONArray items = article.optJSONArray(
+                prev ? "cardPrevItems" : "cardItems");
+        if ((items == null || items.length() == 0) && !prev) {
+            // Cache from an older version: recent items only.
+            items = article.optJSONArray("cardRecent");
+        }
+        TextView itemsTitle = tv("明細（"
+                + (items == null ? 0 : items.length()) + "件）",
+                13, GRAY, true);
+        itemsTitle.setPadding(0, dp(12), 0, dp(2));
+        root.addView(itemsTitle);
+        if (items == null || items.length() == 0) {
+            TextView empty = tv(prev
+                    ? "先月の明細は次回集計から表示されます"
+                    : "明細はありません", 13, FAINT, false);
+            empty.setPadding(0, dp(6), 0, dp(6));
+            root.addView(empty);
+            return;
+        }
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            LinearLayout line = row();
+            line.setPadding(0, dp(6), 0, dp(6));
+            TextView label = tv(item.optString("date") + " "
+                    + NewsStore.cardPlaceLabel(item),
+                    14, INK, false);
+            label.setSingleLine(true);
+            label.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            line.addView(label, weight(1f));
+            TextView value = tv(NewsStore.formatYen(
+                    item.optLong("amountYen", 0)), 14, INK, true);
+            value.setGravity(Gravity.END);
+            line.addView(value, wrap());
+            root.addView(line);
+            if (i < items.length() - 1) root.addView(divider());
+        }
+    }
+
+    /** " (12月)" from "2026-12", "" when unknown. */
+    private String cardMonthSuffix(String month) {
+        if (month == null || month.length() != 7) return "";
+        try {
+            return " (" + Integer.parseInt(month.substring(5))
+                    + "月)";
+        } catch (NumberFormatException e) {
+            return "";
+        }
+    }
 
     /**
      * 支払いリスト below 保有資産, in exactly two groups
@@ -1590,7 +1652,8 @@ public class MainActivity extends Activity {
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         top.addView(name, weight(1f));
         boolean assetRow = "資産".equals(NewsStore.sourceOfKey(
-                article.optString("category")));
+                        article.optString("category")))
+                && !article.optBoolean("marketFund");
         boolean liability = assetRow
                 && article.optString("marketPrice").startsWith("-");
         TextView price = tv(article.optString("marketPrice"),
@@ -1860,7 +1923,11 @@ public class MainActivity extends Activity {
             boolean detail) {
         JSONArray series = article == null ? null
                 : article.optJSONArray("marketSeries");
-        if (series == null || series.length() < 2) return null;
+        if (series == null || series.length() < 1
+                || (series.length() < 2
+                        && !article.has("assetSeriesMax"))) {
+            return null;
+        }
         final double[] values = new double[series.length()];
         double min = Double.MAX_VALUE;
         double max = -Double.MAX_VALUE;
@@ -1875,19 +1942,45 @@ public class MainActivity extends Activity {
         final int decimals = article.optInt("marketDecimals", 0);
         final int lineColor = values[values.length - 1] >= values[0]
                 ? Color.rgb(235, 90, 90) : BLUE;
+        // Net-asset history: label max/min on the line, next to
+        // the actual points (value + date), not just in a caption.
+        final boolean assetLabels = article.has("assetSeriesMax");
+        int maxIdx = 0;
+        int minIdx = 0;
+        for (int i = 1; i < values.length; i++) {
+            if (values[i] > values[maxIdx]) maxIdx = i;
+            if (values[i] < values[minIdx]) minIdx = i;
+        }
+        final int maxIndex = maxIdx;
+        final int minIndex = minIdx;
+        final String maxLabel = assetLabels
+                ? "最大 " + NewsStore.formatYen(article.optLong(
+                        "assetSeriesMax", 0)) : "";
+        final String maxDate = assetLabels
+                ? article.optString("assetSeriesMaxDate") : "";
+        final String minLabel = assetLabels
+                ? "最小 " + NewsStore.formatYen(article.optLong(
+                        "assetSeriesMin", 0)) : "";
+        final String minDate = assetLabels
+                ? article.optString("assetSeriesMinDate") : "";
         View chart = new View(this) {
             @Override protected void onDraw(Canvas canvas) {
                 super.onDraw(canvas);
                 float w = getWidth();
                 float h = getHeight();
                 float padX = dp(2);
-                float padTop = detail ? dp(16) : dp(3);
-                float padBottom = detail ? dp(16) : dp(3);
+                // Room above/below the line for the max/min
+                // labels that sit next to their points.
+                float padTop = assetLabels ? dp(34)
+                        : detail ? dp(16) : dp(3);
+                float padBottom = assetLabels ? dp(34)
+                        : detail ? dp(16) : dp(3);
                 Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 Path line = new Path();
                 for (int i = 0; i < values.length; i++) {
-                    float x = padX + (w - padX * 2) * i
-                            / (values.length - 1);
+                    float x = values.length < 2 ? w / 2
+                            : padX + (w - padX * 2) * i
+                                    / (values.length - 1);
                     float y = padTop + (float) ((hi - values[i])
                             / (hi - lo)) * (h - padTop - padBottom);
                     if (i == 0) line.moveTo(x, y);
@@ -1898,7 +1991,20 @@ public class MainActivity extends Activity {
                 paint.setStrokeJoin(Paint.Join.ROUND);
                 paint.setColor(lineColor);
                 canvas.drawPath(line, paint);
-                if (detail) {
+                if (assetLabels) {
+                    drawSeriesPointLabel(canvas, paint, w, padX,
+                            padTop, padBottom, h, values, lo, hi,
+                            maxIndex, maxLabel, maxDate, true,
+                            lineColor);
+                    if (minIndex != maxIndex) {
+                        drawSeriesPointLabel(canvas, paint, w,
+                                padX, padTop, padBottom, h,
+                                values, lo, hi, minIndex,
+                                minLabel, minDate, false,
+                                lineColor);
+                    }
+                }
+                if (detail && !assetLabels) {
                     paint.setStyle(Paint.Style.FILL);
                     paint.setColor(GRAY);
                     paint.setTextSize(dp(11));
@@ -1909,9 +2015,54 @@ public class MainActivity extends Activity {
                 }
             }
         };
-        chart.setContentDescription(detail
-                ? "株価チャート" : "株価スパークライン");
+        chart.setContentDescription(assetLabels
+                ? "純資産の推移 " + maxLabel + "（" + maxDate
+                        + "） " + minLabel + "（" + minDate + "）"
+                : detail ? "株価チャート" : "株価スパークライン");
         return chart;
+    }
+
+    /**
+     * Marker + two-line label (value, date) next to one point of
+     * the series line: above the point for the maximum, below
+     * it for the minimum, clamped inside the chart width.
+     */
+    private void drawSeriesPointLabel(Canvas canvas, Paint paint,
+            float w, float padX, float padTop, float padBottom,
+            float h, double[] values, double lo, double hi,
+            int index, String label, String date, boolean above,
+            int lineColor) {
+        float plotH = h - padTop - padBottom;
+        float x = values.length < 2 ? w / 2
+                : padX + (w - padX * 2) * index
+                        / (values.length - 1);
+        float y = padTop + (float) ((hi - values[index])
+                / (hi - lo)) * plotH;
+        // Point marker on the line.
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.WHITE);
+        canvas.drawCircle(x, y, dp(4), paint);
+        paint.setColor(lineColor);
+        canvas.drawCircle(x, y, dp(2.5f), paint);
+        // Label box centered on the point, clamped to the chart.
+        paint.setTextSize(dp(11));
+        float textW = Math.max(paint.measureText(label),
+                paint.measureText(date));
+        float boxW = textW + dp(10);
+        float boxH = dp(30);
+        float left = Math.max(padX,
+                Math.min(x - boxW / 2, w - padX - boxW));
+        float top = above ? y - dp(7) - boxH : y + dp(7);
+        top = Math.max(dp(1), Math.min(top, h - boxH - dp(1)));
+        paint.setColor(Color.argb(215, 28, 32, 40));
+        canvas.drawRoundRect(left, top, left + boxW, top + boxH,
+                dp(6), dp(6), paint);
+        paint.setColor(INK);
+        paint.setFakeBoldText(true);
+        canvas.drawText(label, left + dp(5), top + dp(13), paint);
+        paint.setFakeBoldText(false);
+        paint.setColor(GRAY);
+        canvas.drawText(date, left + dp(5), top + dp(26), paint);
     }
 
     /** Hero card: large image, title + meta overlaid at the bottom. */

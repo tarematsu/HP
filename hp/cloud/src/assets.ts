@@ -22,6 +22,9 @@ const MAX_CATEGORIES = 32;
 const MAX_ACCOUNTS = 64;
 const MAX_HOLDINGS = 500;
 const MAX_HISTORY = 400;
+// Net-asset history starts 2026-12-19 (user request): older
+// points are truncated on merge and never displayed.
+export const HISTORY_START_DATE = "2026-12-19";
 const MAX_NAME_CHARS = 128;
 const MAX_YEN = 1_000_000_000_000;
 
@@ -256,8 +259,16 @@ export function mergeHistory(
   incoming: AssetHistoryPoint[],
 ): AssetHistoryPoint[] {
   const byDate = new Map<string, number>();
-  for (const point of previous) byDate.set(point.date, point.totalYen);
-  for (const point of incoming) byDate.set(point.date, point.totalYen);
+  for (const point of previous) {
+    if (point.date >= HISTORY_START_DATE) {
+      byDate.set(point.date, point.totalYen);
+    }
+  }
+  for (const point of incoming) {
+    if (point.date >= HISTORY_START_DATE) {
+      byDate.set(point.date, point.totalYen);
+    }
+  }
   return [...byDate.entries()]
     .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
     .slice(-MAX_HISTORY)
@@ -306,5 +317,6 @@ export async function receiveAssets(
 export async function readAssets(env: Env): Promise<Response> {
   const snapshot = await readSnapshot(env);
   if (!snapshot) return json({ error: "no asset snapshot" }, { status: 404 });
+  snapshot.history = mergeHistory(snapshot.history ?? [], []);
   return json(snapshot);
 }

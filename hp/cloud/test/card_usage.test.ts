@@ -8,6 +8,7 @@ const NOW = Date.parse("2026-12-18T08:00:00+09:00");
 describe("card usage ingest payload", () => {
   it("normalizes a daily summary", () => {
     expect(parseCardUsage({
+      month: "2026-12",
       month_total_yen: 12345,
       prev_month_total_yen: 12815,
       prev_month: "2026-11",
@@ -15,14 +16,21 @@ describe("card usage ingest payload", () => {
         { date: "2026-12-18", place: "ファミリーマート", amount_yen: 129 },
         { date: "12/17", place: "AMAZON CO JP", amount_yen: 2350, detail: "ワイヤレスイヤホン" },
       ],
+      prev_items: [
+        { date: "2026-11-30", place: "ドラッグエース", amount_yen: 673 },
+      ],
       updated_at: "2026-12-18T08:00:00+09:00",
     }, NOW)).toEqual({
+      month: "2026-12",
       monthTotalYen: 12345,
       prevMonthTotalYen: 12815,
       prevMonth: "2026-11",
       items: [
         { date: "2026-12-18", place: "ファミリーマート", amountYen: 129 },
         { date: "12/17", place: "AMAZON CO JP", amountYen: 2350, detail: "ワイヤレスイヤホン" },
+      ],
+      prevItems: [
+        { date: "2026-11-30", place: "ドラッグエース", amountYen: 673 },
       ],
       updatedAt: "2026-12-17T23:00:00.000Z",
     });
@@ -33,6 +41,10 @@ describe("card usage ingest payload", () => {
     expect(parseCardUsage({ ...base, month_total_yen: -1 }, NOW)).toBeNull();
     expect(parseCardUsage({ ...base, prev_month_total_yen: -1 }, NOW)).toBeNull();
     expect(parseCardUsage({ ...base, prev_month: "2026-13" }, NOW)).toBeNull();
+    expect(parseCardUsage({ ...base, month: "2026-13" }, NOW)).toBeNull();
+    expect(parseCardUsage({
+      ...base, prev_items: [{ date: "x", place: "x", amount_yen: 1 }],
+    }, NOW)).toBeNull();
     expect(parseCardUsage({ ...base, month_total_yen: 1.5 }, NOW)).toBeNull();
     expect(parseCardUsage({
       ...base,
@@ -54,14 +66,14 @@ describe("card usage ingest payload", () => {
     }, NOW)).toBeNull();
   });
 
-  it("caps items at 31", () => {
-    const items = Array.from({ length: 40 }, (_, index) => ({
+  it("caps items at 200 (all of the month)", () => {
+    const items = Array.from({ length: 240 }, (_, index) => ({
       date: "2026-12-18",
       place: `store-${index}`,
       amount_yen: 100,
     }));
     expect(parseCardUsage({ month_total_yen: 4000, items }, NOW)?.items)
-      .toHaveLength(31);
+      .toHaveLength(200);
   });
 });
 

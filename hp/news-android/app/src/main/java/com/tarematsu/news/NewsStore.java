@@ -1610,8 +1610,7 @@ final class NewsStore {
     // per instrument means a refresh replaces the previous quote.
     // {display name, Yahoo symbol, decimals, nikkei225jp code}
     static final String[][] MARKET_INSTRUMENTS = {
-        {"CME日経225先物（円建）", "NIY=F", "0", "717"},
-        {"CME日経225先物（ドル建）", "NKD=F", "0", "716"},
+        {"日経225先物（ラージ）", "NIY=F", "0", "717"},
         {"日経平均", "^N225", "0", "111"},
         {"ドル円", "JPY=X", "2", "511"},
         {"NYダウ先物", "YM=F", "0", "721"},
@@ -1629,7 +1628,7 @@ final class NewsStore {
         java.util.concurrent.atomic.AtomicReference<Exception> error =
                 new java.util.concurrent.atomic.AtomicReference<>();
         for (int i = 0; i < MARKET_INSTRUMENTS.length; i++) {
-            final int order = i + 1;
+            final int order = i + 11; // held funds first
             final String[] inst = MARKET_INSTRUMENTS[i];
             tasks.add(() -> {
                 try {
@@ -1955,8 +1954,11 @@ final class NewsStore {
                 // futures/FX instruments plus the NAV of each
                 // 投資信託 currently held (from the MF snapshot,
                 // so fund kinds follow buys/sells automatically).
-                List<JSONObject> market = fetchMarketItems();
-                market.addAll(fetchFundNavItems(snapshot));
+                // Own assets (held funds) at the very top,
+                // then futures/FX instruments.
+                List<JSONObject> market =
+                        fetchFundNavItems(snapshot);
+                market.addAll(fetchMarketItems());
                 return market;
             }
             return parseAssetSnapshot(snapshot,
@@ -1999,6 +2001,16 @@ final class NewsStore {
                 m.group(2) + " (" + m.group(3) + "%)", m.group(4)};
     }
 
+    /** "+123 (+0.45%)" style, matching futures change text. */
+    static String signedFundChange(String change) {
+        if (change == null || change.isEmpty()
+                || change.startsWith("-")
+                || change.startsWith("+")) {
+            return change == null ? "" : change;
+        }
+        return "+" + change.replace("(", "(+");
+    }
+
     /**
      * NAV rows for the 投資信託 in the current MF snapshot.
      * Kinds follow holdings: a sold fund disappears, a newly
@@ -2010,7 +2022,7 @@ final class NewsStore {
         List<JSONObject> items = new ArrayList<>();
         JSONArray holdings = snapshot.optJSONArray("holdings");
         if (holdings == null) return items;
-        int order = 50;
+        int order = 1;
         for (int i = 0; i < holdings.length(); i++) {
             JSONObject holding = holdings.optJSONObject(i);
             if (holding == null
@@ -2031,11 +2043,11 @@ final class NewsStore {
                 } catch (Exception ignored) {
                 }
             }
-            String price = nav != null
-                    ? "¥" + nav[0] : formatYen(value);
+            // Same format as the futures rows: plain NAV
+            // number (no ¥ / 評価額) + signed change (pct).
+            String price = nav != null ? nav[0] : formatYen(value);
             String change = nav != null
-                    ? "基準価額 前日比 " + nav[1] + "（" + nav[2]
-                            + "）"
+                    ? signedFundChange(nav[1])
                     : "保有評価額（基準価額未対応）";
             JSONObject item = externalItem("資産",
                     name + "　" + price,
@@ -2052,6 +2064,7 @@ final class NewsStore {
             item.put("marketUp", nav == null
                     || !nav[1].startsWith("-"));
             item.put("marketDecimals", 0);
+            item.put("marketFund", true);
             item.put("commentsDisabled", true);
             item.put("commentsExhausted", true);
             item.put("body", name + "\n\n"
@@ -2778,19 +2791,22 @@ final class NewsStore {
         totalItem.put("marketChange", changeText);
         totalItem.put("marketUp", dayChange >= 0);
         totalItem.put("marketDecimals", 0);
-        if (history != null && history.length() >= 2) {
+        if (history != null && history.length() >= 1) {
             JSONArray series = new JSONArray();
             String from = "";
             String to = "";
             for (int i = 0; i < history.length(); i++) {
                 JSONObject point = history.optJSONObject(i);
                 if (point == null) continue;
-                series.put(point.optLong("totalYen", 0));
                 String date = point.optString("date");
+                // History starts 2026-12-19; older points are
+                // truncated and never displayed.
+                if (date.compareTo("2026-12-19") < 0) continue;
+                series.put(point.optLong("totalYen", 0));
                 if (from.isEmpty()) from = date;
                 to = date;
             }
-            if (series.length() >= 2) {
+            if (series.length() >= 1) {
                 // Debt inclusion changed the history basis (gross
                 // -> net) at some point, leaving a cliff; label it
                 // instead of looking like a one-day crash.
@@ -2820,6 +2836,7 @@ final class NewsStore {
                     if (point == null) continue;
                     long value = point.optLong("totalYen", 0);
                     String date = point.optString("date");
+                    if (date.compareTo("2026-12-19") < 0) continue;
                     if (value > maxV) { maxV = value; maxDate = date; }
                     if (value < minV) { minV = value; minDate = date; }
                     if (pointIndex == series.length() / 2) {
@@ -2971,6 +2988,20 @@ final class NewsStore {
                     cardRemainingYen(cardTotal));
             totalItem.put("cardPlaces",
                     cardPlaceTotals(cardItems, cardTotal));
+            // 使った額: ALL items of this month + last month,
+            // with a 前月/当月 toggle in the UI.
+            totalItem.put("cardItems",
+                    cardItems == null ? new JSONArray() : cardItems);
+            JSONArray prevItems = card.optJSONArray("prevItems");
+            long prevTotal = card.optLong("prevMonthTotalYen", 0);
+            totalItem.put("cardPrevItems",
+                    prevItems == null ? new JSONArray() : prevItems);
+            totalItem.put("cardPrevTotal", prevTotal);
+            totalItem.put("cardPrevPlaces",
+                    cardPlaceTotals(prevItems, prevTotal));
+            totalItem.put("cardMonth", card.optString("month"));
+            totalItem.put("cardPrevMonth",
+                    card.optString("prevMonth"));
             JSONArray recent = new JSONArray();
             StringBuilder cardBody = new StringBuilder();
             cardBody.append("\n【クレカ】\nOliveカード　")

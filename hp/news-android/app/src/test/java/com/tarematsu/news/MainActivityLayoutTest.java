@@ -1289,8 +1289,9 @@ public class MainActivityLayoutTest {
                 rows.get(0).optString("marketPrice"));
         assertTrue(rows.get(0).optString("marketChange")
                 .startsWith("前日比 -¥8,901"));
+        // History truncated to start 2026-12-19 (12-18 dropped).
         assertTrue(rows.get(0).optJSONArray("marketSeries")
-                .length() == 2);
+                .length() == 1);
         // MF-style dashboard header data.
         assertTrue(rows.get(0).optBoolean("assetDashboard"));
         assertTrue(rows.get(0).optLong("assetGross") == 1000000);
@@ -1340,7 +1341,9 @@ public class MainActivityLayoutTest {
         // Credit-card usage section (native parity).
         org.json.JSONObject card = new org.json.JSONObject(
                 "{\"monthTotalYen\":21671,\"prevMonthTotalYen\":12815,"
-                + "\"prevMonth\":\"2026-11\",\"items\":["
+                + "\"month\":\"2026-12\",\"prevMonth\":\"2026-11\","
+                + "\"prevItems\":[{\"date\":\"2026-11-30\","
+                + "\"place\":\"店P\",\"amountYen\":4648}],\"items\":["
                 + "{\"date\":\"2026-12-18\",\"place\":\"AMAZON\","
                 + "\"amountYen\":10000,\"detail\":\"イヤホン\"},"
                 + "{\"date\":\"2026-12-17\",\"place\":\"AMAZON\","
@@ -1373,6 +1376,12 @@ public class MainActivityLayoutTest {
         assertTrue(places.optJSONObject(4).optLong("amount")
                 == 259);
         assertTrue(dash.optJSONArray("cardRecent").length() == 3);
+        // 使った額: all items this month + last month toggle data.
+        assertTrue(dash.optJSONArray("cardItems").length() == 6);
+        assertTrue(dash.optJSONArray("cardPrevItems").length() == 1);
+        assertTrue(dash.optLong("cardPrevTotal") == 12815);
+        assertEquals("2026-12", dash.optString("cardMonth"));
+        assertEquals("2026-11", dash.optString("cardPrevMonth"));
         assertEquals("AMAZON (イヤホン)", NewsStore.cardPlaceLabel(
                 dash.optJSONArray("cardRecent").optJSONObject(0)));
         assertTrue(dash.optString("body")
@@ -1470,6 +1479,17 @@ public class MainActivityLayoutTest {
                 "<div class=\"CommonPriceBoard__price_x\">"
                 + "<span>94,111</span> 前日比 +4,077 "
                 + "( +4.53 % ) 12/18</div>");
+        assertEquals("+4,077 (+4.53%)",
+                NewsStore.signedFundChange("4,077 (4.53%)"));
+        assertEquals("-123 (-0.10%)",
+                NewsStore.signedFundChange("-123 (-0.10%)"));
+        // 日経225先物（ラージ）only; no CME / ドル建て row.
+        assertEquals("日経225先物（ラージ）",
+                NewsStore.MARKET_INSTRUMENTS[0][0]);
+        for (String[] inst : NewsStore.MARKET_INSTRUMENTS) {
+            assertFalse(inst[0].contains("CME"));
+            assertFalse(inst[0].contains("ドル建"));
+        }
         assertTrue(nav != null && "94,111".equals(nav[0])
                 && nav[1].contains("+4,077")
                 && "12/18".equals(nav[2]));
@@ -1639,13 +1659,16 @@ public class MainActivityLayoutTest {
                 NewsStore.parseAssetSnapshot(neg).get(0);
         assertEquals("前日比 +¥109,134 (+93.49%)",
                 negDash.optString("marketChange"));
-        assertTrue(negDash.optString("assetSeriesNote")
-                .contains("段差"));
+        // History starts 2026-12-19: the 12-18 point (and its
+        // cliff) is truncated, leaving a single point.
+        assertTrue(negDash.optString("assetSeriesNote").isEmpty());
+        assertTrue(negDash.optJSONArray("marketSeries").length()
+                == 1);
         assertTrue(negDash.optLong("assetGross") == 225862);
         assertTrue(negDash.optLong("assetDebt") == 1342674);
         // Graph caption data: max/min/current with dates.
-        assertTrue(negDash.optLong("assetSeriesMax") == 116728);
-        assertEquals("2026-12-18",
+        assertTrue(negDash.optLong("assetSeriesMax") == -1116812);
+        assertEquals("2026-12-19",
                 negDash.optString("assetSeriesMaxDate"));
         assertTrue(negDash.optLong("assetSeriesMin") == -1116812);
         assertEquals("2026-12-19",
@@ -2051,8 +2074,8 @@ public class MainActivityLayoutTest {
                 // (5d range), so 前日比 stays vs prior session.
                 && dayItem.optString("marketChange")
                         .equals("-130 (-0.21%)"));
-        assertTrue("instruments include CME/fx/us/oil/gold",
-                NewsStore.MARKET_INSTRUMENTS.length == 10
+        assertTrue("instruments: 日経225先物（ラージ）/fx/us/oil/gold",
+                NewsStore.MARKET_INSTRUMENTS.length == 9
                 && NewsStore.MARKET_INSTRUMENTS[0][1].equals("NIY=F"));
     }
 
