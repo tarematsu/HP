@@ -9,6 +9,14 @@ on:
       - ".github/scripts/resolve-cloudflare-account.mjs"
       - ".github/scripts/resolve-cloudflare-config.mjs"
       - ".github/workflows/native-windows-build.yml"
+      # Inputs of the publish step: Wrangler install (lockfile/workspace
+      # manifests) and the bucket resolution (wrangler.jsonc + jsonc parser).
+      # A fix to any of these must be able to re-trigger a stalled release.
+      - "hp/package.json"
+      - "hp/package-lock.json"
+      - "hp/cloud/package.json"
+      - "hp/cloud/wrangler.jsonc"
+      - "hp/cloud/scripts/jsonc.mjs"
   push:
     branches:
       - main
@@ -19,6 +27,14 @@ on:
       - ".github/scripts/resolve-cloudflare-account.mjs"
       - ".github/scripts/resolve-cloudflare-config.mjs"
       - ".github/workflows/native-windows-build.yml"
+      # Inputs of the publish step: Wrangler install (lockfile/workspace
+      # manifests) and the bucket resolution (wrangler.jsonc + jsonc parser).
+      # A fix to any of these must be able to re-trigger a stalled release.
+      - "hp/package.json"
+      - "hp/package-lock.json"
+      - "hp/cloud/package.json"
+      - "hp/cloud/wrangler.jsonc"
+      - "hp/cloud/scripts/jsonc.mjs"
   workflow_dispatch:
 
 concurrency:
@@ -29,7 +45,63 @@ concurrency:
   queue: max
 
 jobs:
+  # Skip main builds that a newer native-affecting commit has already
+  # superseded: the newer push queued its own run behind this one in the
+  # FIFO group, so building the stale commit only delays the current
+  # release. The native-release-watchdog re-dispatches if the newer run
+  # somehow never publishes.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+    steps:
+      - name: Check out repository
+        if: github.event_name == 'push'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          show-progress: false
+
+      - name: Check whether a newer native commit supersedes this run
+        id: check
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Only push runs can be superseded. Pull requests validate their
+          # head, and workflow_dispatch is an explicit request (manual
+          # verification or watchdog recovery) that must always build.
+          if [[ "$EVENT_NAME" != "push" ]]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --quiet origin main
+          if [[ "$RUN_SHA" == "$(git rev-parse origin/main)" ]]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          superseding="$(git log --oneline "$RUN_SHA..origin/main" -- \
+            hp/native THIRD_PARTY_NOTICES.md \
+            .github/actions/cloudflare-context/action.yml \
+            .github/scripts/resolve-cloudflare-account.mjs \
+            .github/scripts/resolve-cloudflare-config.mjs \
+            .github/workflows/native-windows-build.yml \
+            hp/package.json hp/package-lock.json hp/cloud/package.json \
+            hp/cloud/wrangler.jsonc hp/cloud/scripts/jsonc.mjs)"
+          if [[ -n "$superseding" ]]; then
+            echo "Superseded by newer native-affecting commit(s); the queued newer run will publish:"
+            echo "$superseding"
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
     runs-on: windows-2022
     timeout-minutes: 45
 
@@ -64,8 +136,14 @@ jobs:
           }
 
           New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
-          nuget install Microsoft.Web.WebView2 -Version 1.0.4022.49 -OutputDirectory $packageRoot -NonInteractive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Transient feed/network failures must not stall the release.
+          foreach ($attempt in 1..3) {
+            nuget install Microsoft.Web.WebView2 -Version 1.0.4022.49 -OutputDirectory $packageRoot -NonInteractive
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { exit $LASTEXITCODE }
+            Write-Warning "NuGet install failed (attempt $attempt/3); retrying."
+            Start-Sleep -Seconds (10 * $attempt)
+          }
 
       - name: Configure native project
         shell: pwsh
@@ -223,6 +301,10 @@ jobs:
 
           [ordered]@{
             version = $env:HOMEPANEL_BUILD_VERSION
+            # Source commit lets the release watchdog prove the manifest
+            # covers the latest native-affecting commit on main. Parsers
+            # (Worker update proxy, native updater) ignore unknown fields.
+            commit = $env:GITHUB_SHA
             signed = $false
             files = @(
               [ordered]@{ name = "HomePanel.exe"; sha256 = $homePanelHash; size = (Get-Item HomePanel.exe).Length; requireAuthenticode = $false },
@@ -241,7 +323,13 @@ jobs:
         if: github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
-          npm ci --prefix hp --workspace cloud --no-audit --no-fund
+          foreach ($attempt in 1..3) {
+            npm ci --prefix hp --workspace cloud --no-audit --no-fund
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { exit $LASTEXITCODE }
+            Write-Warning "npm ci failed (attempt $attempt/3); retrying."
+            Start-Sleep -Seconds (10 * $attempt)
+          }
 
       - name: Resolve Cloudflare account context
         if: github.ref == 'refs/heads/main'
@@ -272,19 +360,76 @@ jobs:
           $bucket = $env:HOMEPANEL_UPDATE_BUCKET
           $version = $env:HOMEPANEL_BUILD_VERSION
 
+          function Invoke-R2Put([string]$Key, [string]$ResolvedFile, [string]$Type) {
+            $resolved = $ResolvedFile
+            foreach ($attempt in 1..3) {
+              npm exec --prefix hp --workspace cloud -- wrangler r2 object put "$bucket/$Key" --remote --file $resolved --content-type $Type
+              if ($LASTEXITCODE -eq 0) { return }
+              if ($attempt -eq 3) { throw "R2 upload failed after 3 attempts: $Key" }
+              Write-Warning "R2 upload of $Key failed (attempt $attempt/3); retrying."
+              Start-Sleep -Seconds (5 * $attempt)
+            }
+          }
+
+          function Get-R2Object([string]$Key, [string]$OutFile) {
+            $encoded = ($Key -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+            $uri = "https://api.cloudflare.com/client/v4/accounts/$env:CLOUDFLARE_ACCOUNT_ID/r2/buckets/$bucket/objects/$encoded"
+            foreach ($attempt in 1..3) {
+              try {
+                Invoke-WebRequest -Uri $uri -Headers @{ Authorization = "Bearer $env:CLOUDFLARE_API_TOKEN" } -OutFile $OutFile | Out-Null
+                return
+              } catch {
+                if ($attempt -eq 3) { throw }
+                Write-Warning "R2 read-back of $Key failed (attempt $attempt/3); retrying."
+                Start-Sleep -Seconds (5 * $attempt)
+              }
+            }
+          }
+
+          # Publish immutable release objects first. The latest manifest is
+          # switched only after every binary has been read back from R2 and
+          # its SHA-256 verified against the manifest, so devices can never
+          # be pointed at a partial or corrupted upload.
           $uploads = @(
             @{ key = "updates/releases/$version/HomePanel.exe"; file = "HomePanel.exe"; type = "application/octet-stream" },
             @{ key = "updates/releases/$version/HomePanelUpdater.exe"; file = "HomePanelUpdater.exe"; type = "application/octet-stream" },
             @{ key = "updates/releases/$version/WebView2Loader.dll"; file = "WebView2Loader.dll"; type = "application/octet-stream" },
-            @{ key = "updates/releases/$version/update-manifest.json"; file = "update-manifest.json"; type = "application/json; charset=utf-8" },
-            @{ key = "updates/latest/update-manifest.json"; file = "update-manifest.json"; type = "application/json; charset=utf-8" }
+            @{ key = "updates/releases/$version/update-manifest.json"; file = "update-manifest.json"; type = "application/json; charset=utf-8" }
           )
-
           foreach ($upload in $uploads) {
-            $file = (Resolve-Path -LiteralPath $upload.file).Path
-            npm exec --prefix hp --workspace cloud -- wrangler r2 object put "$bucket/$($upload.key)" --remote --file $file --content-type $upload.type
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Invoke-R2Put $upload.key (Resolve-Path -LiteralPath $upload.file).Path $upload.type
           }
+
+          $manifest = Get-Content -LiteralPath update-manifest.json -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $version -or $manifest.commit -ne $env:GITHUB_SHA) {
+            throw "Local manifest identity mismatch: version=$($manifest.version) commit=$($manifest.commit)"
+          }
+          $verifyDir = Join-Path $env:RUNNER_TEMP "r2-verify-$version"
+          New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
+          foreach ($entry in $manifest.files) {
+            $downloaded = Join-Path $verifyDir $entry.name
+            Get-R2Object "updates/releases/$version/$($entry.name)" $downloaded
+            $actualHash = (Get-FileHash -Algorithm SHA256 $downloaded).Hash.ToLowerInvariant()
+            if ($actualHash -ne $entry.sha256 -or (Get-Item $downloaded).Length -ne $entry.size) {
+              throw "R2 read-back verification failed for $($entry.name): hash $actualHash, expected $($entry.sha256)"
+            }
+          }
+          $downloadedManifest = Join-Path $verifyDir "update-manifest.json"
+          Get-R2Object "updates/releases/$version/update-manifest.json" $downloadedManifest
+          $remoteManifest = Get-Content -LiteralPath $downloadedManifest -Raw | ConvertFrom-Json
+          if ($remoteManifest.version -ne $version -or $remoteManifest.commit -ne $env:GITHUB_SHA) {
+            throw "R2 release manifest identity mismatch: version=$($remoteManifest.version) commit=$($remoteManifest.commit)"
+          }
+          Write-Host "Verified release $version binaries in R2; switching latest manifest."
+
+          Invoke-R2Put "updates/latest/update-manifest.json" (Resolve-Path -LiteralPath update-manifest.json).Path "application/json; charset=utf-8"
+          $latestManifestFile = Join-Path $verifyDir "latest-update-manifest.json"
+          Get-R2Object "updates/latest/update-manifest.json" $latestManifestFile
+          $latestManifest = Get-Content -LiteralPath $latestManifestFile -Raw | ConvertFrom-Json
+          if ($latestManifest.version -ne $version -or $latestManifest.commit -ne $env:GITHUB_SHA) {
+            throw "Latest manifest switch did not take effect: version=$($latestManifest.version) commit=$($latestManifest.commit)"
+          }
+          Write-Host "Latest manifest now points at release $version ($env:GITHUB_SHA)."
 
       - name: Trigger immediate update rollout
         if: github.ref == 'refs/heads/main'

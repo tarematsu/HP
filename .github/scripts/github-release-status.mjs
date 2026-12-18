@@ -10,6 +10,11 @@ const NATIVE_RELEASE_EXACT_PATHS = new Set([
   '.github/scripts/resolve-cloudflare-account.mjs',
   '.github/scripts/resolve-cloudflare-config.mjs',
   '.github/workflows/native-windows-build.yml',
+  'hp/package.json',
+  'hp/package-lock.json',
+  'hp/cloud/package.json',
+  'hp/cloud/wrangler.jsonc',
+  'hp/cloud/scripts/jsonc.mjs',
 ]);
 
 const FAILURE_CONCLUSIONS = new Set([

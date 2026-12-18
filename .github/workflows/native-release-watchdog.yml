@@ -1,0 +1,62 @@
+name: Native release watchdog
+
+# Self-recovery for the native HomePanel release: if the R2 update manifest
+# stops covering the latest native-affecting commit on main (transient build
+# failure, cancelled/missing run, unreadable manifest), dispatch a fresh
+# build automatically instead of waiting for a human to notice. Persistent
+# deterministic failures open one alert issue. See
+# .github/scripts/native-release-watchdog.mjs for the decision rules.
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_run:
+    workflows:
+      - Native Windows Build
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+  issues: write
+
+concurrency:
+  group: native-release-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    # Successful builds need no check; the schedule still verifies the
+    # manifest twice an hour. Failures/cancellations check immediately so
+    # transient failures retry without waiting for the next cron tick.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main with history
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          show-progress: false
+
+      - name: Resolve Cloudflare account context
+        uses: ./.github/actions/cloudflare-context
+        with:
+          api-token: ${{ secrets.CLOUDFLARE_BUILDS_API_TOKEN }}
+
+      - name: Resolve Cloudflare settings
+        id: resolve
+        env:
+          HOMEPANEL_UPDATE_BUCKET: ${{ vars.HOMEPANEL_UPDATE_BUCKET }}
+        run: node .github/scripts/resolve-cloudflare-config.mjs
+
+      - name: Check manifest freshness and recover if stale
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HOMEPANEL_UPDATE_BUCKET: ${{ steps.resolve.outputs.update_bucket }}
+        run: node .github/scripts/native-release-watchdog.mjs
