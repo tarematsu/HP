@@ -10,6 +10,7 @@ describe("device sync unchanged fast path", () => {
       dashboard_version: 27,
       weather_version: 20,
       octopus_version: 7,
+      card_version: 0,
       environment_version: 0,
       environment_fetched_at: 0,
       radar_version: 8,
@@ -78,7 +79,7 @@ describe("device sync unchanged fast path", () => {
   });
 
 
-  it("sends only weather and Octopus in the native dashboard payload", async () => {
+  it("sends only weather, Octopus and card in the native dashboard payload", async () => {
     const stateQueries: string[][] = [];
     const prepare = vi.fn((sql: string) => {
       if (sql.includes("FROM current_state WHERE source IN")) {
@@ -134,6 +135,7 @@ describe("device sync unchanged fast path", () => {
         dashboard_version: 27,
         weather_version: 20,
         octopus_version: 7,
+        card_version: 0,
         environment_version: 99,
         environment_fetched_at: 1,
         radar_version: 8,
@@ -142,9 +144,9 @@ describe("device sync unchanged fast path", () => {
         stationhead_health_version: 10,
       },
     );
-    expect(stateQueries).toEqual([["weather", "octopus"]]);
+    expect(stateQueries).toEqual([["weather", "octopus", "card"]]);
     expect(Object.keys(JSON.parse(String(payload.dashboard))).sort())
-      .toEqual(["octopus", "weather"]);
+      .toEqual(["card", "octopus", "weather"]);
   });
 
   it("returns null so callers can use D1 when the coordinator is unavailable", async () => {

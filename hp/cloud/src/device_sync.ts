@@ -22,13 +22,14 @@ import type { Env } from "./sources";
 import { stationheadHealthPayload } from "./stationhead_health";
 import { resolveSpotifyTrackDurations } from "./spotify_track_durations";
 
-type SyncSourceName = "weather" | "octopus" | "switchbot" | "stationhead" | "radar" | "stationhead_health";
+type SyncSourceName = "weather" | "octopus" | "card" | "switchbot" | "stationhead" | "radar" | "stationhead_health";
 type JsonRecord = Record<string, unknown>;
 
 export interface DeviceSyncManifestRow {
   dashboard_version: number;
   weather_version: number;
   octopus_version: number;
+  card_version: number;
   environment_version: number;
   environment_fetched_at: number;
   radar_version: number;
@@ -325,6 +326,7 @@ export async function readDeviceSyncManifest(env: Env): Promise<DeviceSyncManife
     `SELECT manifest.dashboard_version,
             manifest.weather_version,
             manifest.octopus_version,
+            manifest.card_version,
             manifest.environment_version,
             manifest.environment_fetched_at,
             manifest.radar_version,
@@ -338,6 +340,7 @@ export async function readDeviceSyncManifest(env: Env): Promise<DeviceSyncManife
     dashboard_version: 0,
     weather_version: 0,
     octopus_version: 0,
+    card_version: 0,
     environment_version: 0,
     environment_fetched_at: 0,
     radar_version: 0,
@@ -490,9 +493,10 @@ export async function buildDeviceSyncPayloadForDevice(
     env, deviceId, initialSnapshot, now,
   );
   const versions = normalizeDeviceSyncVersions(manifest);
-  // Native dashboard.json carries only weather + Octopus; news/Stationhead/
-  // environment/SwitchBot changes must not retransmit it. The manifest
-  // dashboard_version is maintained as weather_version + octopus_version.
+  // Native dashboard.json carries weather + Octopus + card usage;
+  // news/Stationhead/environment/SwitchBot changes must not retransmit it.
+  // The manifest dashboard_version is maintained as
+  // weather_version + octopus_version + card_version.
   const currentDashboardVersion = versions.dashboard_version;
   const radarVersion = versions.radar_version;
   const switchbotVersion = versions.switchbot_version;
@@ -521,6 +525,7 @@ export async function buildDeviceSyncPayloadForDevice(
   if (dashboardChanged) {
     payloadSources.add("weather");
     payloadSources.add("octopus");
+    payloadSources.add("card");
   }
   if (radarVersion !== requested.radar) payloadSources.add("radar");
   if (switchbotVersion !== requested.switchbot) payloadSources.add("switchbot");

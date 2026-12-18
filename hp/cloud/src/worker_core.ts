@@ -26,6 +26,7 @@ import {
   putDeviceConfig,
 } from "./device_control";
 import { getDeviceSync } from "./device_sync";
+import { receiveCardUsage } from "./card_usage";
 import { proxyRadarTile } from "./radar_tile";
 import type { Env } from "./sources";
 import { fetchStationhead } from "./spotify_source";
@@ -282,6 +283,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (path === "/v1/telemetry/compact") {
     if (request.method !== "POST") return methodNotAllowed(["POST"]);
     return receiveCompactTelemetry(request, env, ctx);
+  }
+
+  if (path === "/v1/card-usage") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    if (!authorizedAction(request, env)) return unauthorized();
+    return receiveCardUsage(request, env);
   }
 
   if (path === "/v1/refresh") {

@@ -1,0 +1,113 @@
+import { json } from "./http";
+import { updateState } from "./snapshot";
+import type { Env } from "./sources";
+
+// Credit-card usage summary pushed once a day by the Muse job that reads the
+// SMBC/Olive usage-notification mail in Gmail. Stored as the "card"
+// current_state source so it rides the existing dashboard manifest/version
+// gating: one conditional D1 row write per day, and only when content
+// changed (updateState skips unchanged hashes outside the 6h heartbeat).
+//
+// Contract: POST /v1/card-usage with an action bearer token
+// (API_TOKEN / HOMEPANEL_INGEST_SECRET / DEVICE_TOKEN, see auth.ts).
+// Body: { month_total_yen, items: [{ date, place, amount_yen }], updated_at }
+// date is "YYYY-MM-DD" (preferred) or "MM/DD"; updated_at is ISO 8601 or
+// epoch milliseconds. Items are most-recent first; at most 31 are kept.
+
+const MAX_ITEMS = 31;
+const MAX_PLACE_CHARS = 64;
+const MAX_AMOUNT_YEN = 10_000_000;
+const MAX_TOTAL_YEN = 100_000_000;
+
+export interface CardUsageItem {
+  date: string;
+  place: string;
+  amountYen: number;
+}
+
+export interface CardUsagePayload {
+  monthTotalYen: number;
+  items: CardUsageItem[];
+  updatedAt: string;
+}
+
+function yenAmount(value: unknown, max: number): number | null {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= max
+    ? parsed
+    : null;
+}
+
+function validDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  const full = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (full) {
+    const month = Number(full[2]);
+    const day = Number(full[3]);
+    return month >= 1 && month <= 12 && day >= 1 && day <= 31 ? text : null;
+  }
+  const short = text.match(/^(\d{1,2})\/(\d{1,2})$/);
+  if (short) {
+    const month = Number(short[1]);
+    const day = Number(short[2]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${String(month).padStart(2, "0")}/${String(day).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+export function parseCardUsage(body: unknown, now: number): CardUsagePayload | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  const monthTotalYen = yenAmount(record.month_total_yen, MAX_TOTAL_YEN);
+  if (monthTotalYen === null || !Array.isArray(record.items)) return null;
+
+  const items: CardUsageItem[] = [];
+  for (const value of record.items.slice(0, MAX_ITEMS)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const item = value as Record<string, unknown>;
+    const date = validDate(item.date);
+    const amountYen = yenAmount(item.amount_yen, MAX_AMOUNT_YEN);
+    const place = typeof item.place === "string" ? item.place.trim() : "";
+    if (!date || amountYen === null || !place || place.length > MAX_PLACE_CHARS) {
+      return null;
+    }
+    items.push({ date, place, amountYen });
+  }
+
+  let updatedAtMs = now;
+  if (record.updated_at !== undefined && record.updated_at !== null) {
+    const parsed = typeof record.updated_at === "number"
+      ? record.updated_at
+      : Date.parse(String(record.updated_at));
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > now + 86_400_000) {
+      return null;
+    }
+    updatedAtMs = parsed;
+  }
+  return {
+    monthTotalYen,
+    items,
+    updatedAt: new Date(updatedAtMs).toISOString(),
+  };
+}
+
+export async function receiveCardUsage(request: Request, env: Env): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "invalid json" }, { status: 400 });
+  }
+  const now = Date.now();
+  const payload = parseCardUsage(body, now);
+  if (!payload) return json({ error: "invalid card usage payload" }, { status: 400 });
+  await updateState(env, {
+    source: "card",
+    payload,
+    observedAt: Date.parse(payload.updatedAt),
+  });
+  return json({ ok: true, monthTotalYen: payload.monthTotalYen, items: payload.items.length });
+}

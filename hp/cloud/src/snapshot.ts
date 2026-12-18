@@ -28,6 +28,7 @@ export interface DashboardStates {
   switchbot?: unknown;
   stationhead?: unknown;
   environment?: unknown;
+  card?: unknown;
 }
 
 export const DASHBOARD_SOURCE_NAMES = [
@@ -37,6 +38,7 @@ export const DASHBOARD_SOURCE_NAMES = [
   "switchbot",
   "stationhead",
   "environment",
+  "card",
 ] as const;
 const META_SOURCE_NAMES = [...DASHBOARD_SOURCE_NAMES, "radar"] as const;
 const STATE_HEARTBEAT_MS = 6 * 60 * 60_000;
@@ -323,7 +325,7 @@ export async function buildMeta(env: Env): Promise<MetaPayload> {
   for (const source of DASHBOARD_SOURCE_NAMES) {
     const row = rows[source];
     if (!row) {
-      missingDashboardSource = true;
+      if (source !== "card") missingDashboardSource = true;
       continue;
     }
     version += Number(row.version ?? 0);

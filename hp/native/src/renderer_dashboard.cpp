@@ -56,7 +56,9 @@ bool Renderer::LoadDashboard(const fs::path& jsonPath, bool* changed) {
         snapshot.revisions.weather != nativeDashboard_.revisions.weather;
     const bool octopusChanged = firstSnapshot ||
         snapshot.revisions.octopus != nativeDashboard_.revisions.octopus;
-    const bool energyChanged = octopusChanged;
+    const bool cardChanged = firstSnapshot ||
+        snapshot.revisions.card != nativeDashboard_.revisions.card;
+    const bool energyChanged = octopusChanged || cardChanged;
     const bool contentChanged = weatherChanged || energyChanged;
 
     nativeDashboard_ = std::move(snapshot);
@@ -71,7 +73,7 @@ bool Renderer::LoadDashboard(const fs::path& jsonPath, bool* changed) {
       if (weatherChanged) {
         InvalidatePanelSection(nativeSideWindow_, PanelSection::Weather);
       }
-      if (octopusChanged) {
+      if (octopusChanged || cardChanged) {
         InvalidatePanelSection(nativeMainWindow_, PanelSection::Energy);
       }
     }

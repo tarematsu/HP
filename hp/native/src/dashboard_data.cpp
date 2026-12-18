@@ -131,6 +131,32 @@ bool ParseDashboardSnapshot(const std::string& text, DashboardSnapshot& output,
       }
     }
 
+    const JsonObject card = json::Object(root, L"card");
+    next.revisions.card = SourceRevision(card);
+    if (!previous || previous->revisions.card != next.revisions.card) {
+      next.cardMonthTotalYen = NumberOrNaN(card, L"monthTotalYen");
+      next.cardItems.clear();
+      const JsonArray items = json::Array(card, L"items");
+      next.cardItems.reserve(8);
+      for (uint32_t index = 0;
+           index < items.Size() && next.cardItems.size() < 8; ++index) {
+        const auto value = items.GetAt(index);
+        if (value.ValueType() != JsonValueType::Object) continue;
+        const JsonObject item = value.GetObject();
+        std::wstring date = json::Text(item, L"date");
+        // "2026-12-18" -> "12/18"; "12/17" stays as-is.
+        if (date.size() == 10 && date[4] == L'-' && date[7] == L'-') {
+          date = std::to_wstring(std::stoi(date.substr(5, 2))) + L"/" +
+              std::to_wstring(std::stoi(date.substr(8, 2)));
+        }
+        const std::wstring place = json::Text(item, L"place");
+        const double amount = NumberOrNaN(item, L"amountYen");
+        if (date.empty() || place.empty() || !std::isfinite(amount)) continue;
+        next.cardItems.push_back(
+            {date, place, static_cast<int64_t>(std::llround(amount))});
+      }
+    }
+
     output = std::move(next);
     return true;
   } catch (...) {

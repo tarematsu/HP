@@ -18,9 +18,16 @@ struct OctopusProfileData {
   double previousTotal = std::numeric_limits<double>::quiet_NaN();
 };
 
+struct CardUsageItemData {
+  std::wstring date;   // display form "12/18"
+  std::wstring place;
+  int64_t amountYen = 0;
+};
+
 struct DashboardSectionRevisions {
   uint64_t weather = 0;
   uint64_t octopus = 0;
+  uint64_t card = 0;
 };
 
 struct DashboardSnapshot {
@@ -36,6 +43,11 @@ struct DashboardSnapshot {
   std::wstring previousEnergyLabel = L"先週";
   std::vector<OctopusProfileData> octopusProfile;
   std::vector<std::wstring> switchBotDevices;
+
+  // Credit-card usage summary (SMBC/Olive, pushed daily via cloud).
+  // NaN until the first summary arrives; the card strip stays hidden then.
+  double cardMonthTotalYen = std::numeric_limits<double>::quiet_NaN();
+  std::vector<CardUsageItemData> cardItems;
 
   // Source-version-backed revisions let unchanged native sections reuse their
   // already-materialized data without stringifying or hashing whole JSON objects.

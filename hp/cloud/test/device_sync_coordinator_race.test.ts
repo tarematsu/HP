@@ -16,6 +16,7 @@ function manifest(version: number): DeviceSyncManifestRow {
     dashboard_version: version,
     weather_version: version,
     octopus_version: 0,
+    card_version: 0,
     environment_version: 0,
     environment_fetched_at: 0,
     radar_version: version,

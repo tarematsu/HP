@@ -97,7 +97,7 @@ test('SwitchBot owns an independent renderer path instead of SensorHub state', (
   );
   assert.match(
     dashboardLoader,
-    /if \(octopusChanged\) \{\s*InvalidatePanelSection\(nativeMainWindow_, PanelSection::Energy\);/s,
+    /if \(octopusChanged \|\| cardChanged\) \{\s*InvalidatePanelSection\(nativeMainWindow_, PanelSection::Energy\);/s,
   );
   assert.match(dashboardLoader, /bool Renderer::LoadSwitchBot/);
   assert.match(dashboardLoader, /ParseSwitchBotDevices\(text, devices\)/);
