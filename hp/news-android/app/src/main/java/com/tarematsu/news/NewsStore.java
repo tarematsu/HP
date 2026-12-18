@@ -3409,6 +3409,9 @@ final class NewsStore {
                     + "|クーポン一覧|お得なクーポン"
                     + "|^(関連記事|おすすめ|人気記事|注目記事|"
                     + "あわせて読みたい|こちらもおすすめ)"
+                    + "|^[【\\[]\\s*(投稿あり|関連記事|関連|"
+                    + "こちらも|あわせて読みたい|おすすめ記事|"
+                    + "動画あり|写真あり|画像あり|PR|広告)\\s*[】\\]]"
                     + "|Copyright|All Rights Reserved"
                     + "|プライバシーポリシー|個人情報の取り扱い"
                     + "|この記事をシェア|SNSでシェア|フォローする$"
@@ -3455,11 +3458,30 @@ final class NewsStore {
                         .matcher(text).find()) {
             return true;
         }
+        // Embedded related-article link paragraphs publishers insert
+        // mid-body, e.g. 【投稿あり】「…」…氏の… (女性自身 via
+        // Yahoo), 【関連記事】…, ▶あわせて読みたい：…. The marker
+        // label plus a headline, never article prose; length-capped
+        // so a real paragraph merely mentioning the label survives.
+        if (text.length() < 200
+                && RELATED_LINK_PATTERNS.matcher(text).find()) {
+            return true;
+        }
         // Short promo/subscription paragraphs publishers append
         // around the body (coupons, campaigns, tie-ups, sign-ups).
         // Length-capped so real articles about campaigns survive.
         return text.length() < 200 && PROMO_PATTERNS.matcher(text).find();
     }
+
+    private static final Pattern RELATED_LINK_PATTERNS = Pattern.compile(
+            "^\\s*(?:[【\\[＜<]\\s*(?:投稿あり|関連記事|関連|"
+                    + "こちらも(?:おすすめ|読みたい)?|あわせて読みたい|"
+                    + "おすすめ記事|おすすめ|人気記事|注目記事|"
+                    + "動画あり|写真あり|画像あり|PR|広告)\\s*[】\\]＞>]"
+                    + "|[▶►※]\\s*(?:関連記事|こちらもおすすめ|"
+                    + "あわせて読みたい|おすすめ記事|人気記事)"
+                    + "|(?:関連記事|こちらもおすすめ|あわせて読みたい|"
+                    + "おすすめ記事|人気記事|注目記事)\\s*[：:])");
 
     private static final Pattern PROMO_PATTERNS = Pattern.compile(
             "クーポン|タイアップ|お年玉キャンペーン"

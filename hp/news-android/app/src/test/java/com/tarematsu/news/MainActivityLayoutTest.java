@@ -967,6 +967,14 @@ public class MainActivityLayoutTest {
                 + "県警は認否を明らかにしていない。</p>"
                 + "<p>読売新聞を検索でお気に入りに"
                 + "（詳しくはこちら）</p>"
+                + "<p>【投稿あり】<a href=\"/x\">「本心のない"
+                + "ファッション保守なのか」高市氏の騒動を"
+                + "痛烈批判した橋下氏</a></p>"
+                + "<p>【関連記事】別の外部ニュースの見出しが"
+                + "ここに入ります。リンク行です。</p>"
+                + "<p>【速報】県警は新たな発表を行い、捜査の"
+                + "進展を明らかにした。関係者への取材も"
+                + "続けているという。</p>"
                 + "</article>"
                 + "<aside><p>【お年玉キャンペーン】高性能空気清浄機を"
                 + "2人にプレゼント。新着クーポンも配布中です。</p>"
@@ -980,10 +988,13 @@ public class MainActivityLayoutTest {
         String body = NewsStore.extractBody(html);
         assertTrue("article body kept",
                 body.contains("傷害容疑で逮捕したと発表した")
-                        && body.contains("認否を明らかにしていない"));
+                        && body.contains("認否を明らかにしていない")
+                        // 【速報】 prose is not a related-link marker.
+                        && body.contains("【速報】県警は新たな発表"));
         for (String noise : new String[] {
                 "朝刊記事", "紙面ビューアー", "さがす", "ヘルプ",
                 "お年玉キャンペーン", "新着クーポン", "関連記事",
+                "投稿あり", "ファッション保守",
                 "Copyright", "詳しくはこちら"}) {
             assertFalse("chrome stripped: " + noise,
                     body.contains(noise));
@@ -994,10 +1005,13 @@ public class MainActivityLayoutTest {
                         + "ヘルプ\n\n本文の段落がここにあります。"
                         + "十分な長さの文章です。\n\n"
                         + "【お年玉キャンペーン】空気清浄機を2人に"
-                        + "プレゼントします。応募はこちらから。");
+                        + "プレゼントします。応募はこちらから。\n\n"
+                        + "【投稿あり】「外部ニュースの見出し」"
+                        + "関連記事へのリンク行がここに入ります");
         assertTrue("cached body cleaned",
                 cached.contains("本文の段落")
                         && !cached.contains("朝刊記事")
+                        && !cached.contains("投稿あり")
                         && !cached.contains("キャンペーン"));
     }
 
