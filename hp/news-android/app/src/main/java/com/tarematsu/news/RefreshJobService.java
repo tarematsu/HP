@@ -10,12 +10,18 @@ public class RefreshJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         new Thread(() -> {
+            boolean reschedule = false;
             try {
-                NewsStore.refreshStale(this,
+                int done = NewsStore.refreshStale(this,
                         150L * 60 * 1000, 3);
+                // Stale categories existed but every refresh
+                // failed: ask JobScheduler to retry with backoff
+                // instead of waiting for the next 3h period.
+                reschedule = done == 0;
             } catch (Exception ignored) {
+                reschedule = true;
             }
-            jobFinished(params, false);
+            jobFinished(params, reschedule);
         }).start();
         return true;
     }

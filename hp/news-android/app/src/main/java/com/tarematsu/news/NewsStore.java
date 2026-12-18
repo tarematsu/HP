@@ -1,6 +1,7 @@
 package com.tarematsu.news;
 
 import android.content.Context;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -87,6 +88,14 @@ final class NewsStore {
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
 
+    private static final String TAG = "NewsStore";
+    // Yahoo answers in ~1-2s per request; a sequential refresh
+    // (probes + enrich + 5 comment pages + reply pages per article)
+    // took many minutes and often died mid-way with nothing saved.
+    // A small pool keeps total time bounded without hammering.
+    private static final int FETCH_THREADS = 3;
+    private static final int FETCH_ATTEMPTS = 3;
+
     private NewsStore() {}
 
     static File dir(Context context) {
@@ -171,6 +180,12 @@ final class NewsStore {
                 at = root.optLong("fetchedAt", 0); // legacy store
             }
             out.put("fetchedAt", at);
+            JSONObject error = refreshErrors(context)
+                    .optJSONObject(category);
+            if (error != null) {
+                out.put("errorAt", error.optLong("at", 0));
+                out.put("error", error.optString("message"));
+            }
         } catch (Exception ignored) {
         }
         return out;
@@ -378,28 +393,93 @@ final class NewsStore {
 
     private static JSONObject loadRoot(Context context) {
         File file = new File(dir(context), "articles.json");
+        JSONObject root = parseStore(file);
+        if (root != null) return root;
+        // Main store unreadable (partial write, oversized, corrupt):
+        // fall back to the previous good copy instead of blanking
+        // the whole cache, and restore it as the main store.
+        File bak = new File(dir(context), "articles.json.bak");
+        JSONObject backup = parseStore(bak);
+        if (backup != null) {
+            Log.w(TAG, "store unreadable; restored backup");
+            try {
+                java.nio.file.Files.copy(bak.toPath(), file.toPath(),
+                        java.nio.file.StandardCopyOption
+                                .REPLACE_EXISTING);
+            } catch (Exception ignored) {
+            }
+            return backup;
+        }
+        if (file.exists()) quarantine(file);
+        return new JSONObject();
+    }
+
+    /** Parsed store root, or null if missing/oversized/corrupt. */
+    private static JSONObject parseStore(File file) {
         try {
-            if (!file.exists()) return new JSONObject();
-            if (file.length() > MAX_STORE_BYTES) {
-                // Oversized store from before the total cap: parsing
-                // it can OOM/stall the load thread and leave a blank
-                // list. Quarantine and start fresh; refresh refills.
-                quarantine(file);
-                return new JSONObject();
+            if (!file.exists() || file.length() > MAX_STORE_BYTES) {
+                return null;
             }
             String text = new String(readAll(new FileInputStream(file)),
                     StandardCharsets.UTF_8);
             JSONObject root = new JSONObject(text);
-            if (!(root.optJSONArray("articles") instanceof JSONArray)
-                    && root.has("articles")) {
-                quarantine(file); // incompatible schema
-                return new JSONObject();
+            if (root.has("articles")
+                    && !(root.optJSONArray("articles")
+                            instanceof JSONArray)) {
+                return null; // incompatible schema
             }
             return root;
         } catch (Throwable e) {
-            quarantine(file);
+            return null;
+        }
+    }
+
+    // Last refresh failure per category, kept in a tiny side file so
+    // the status line can show it even though the (old) cache is
+    // still displayed. Cleared on the next successful refresh.
+    private static JSONObject refreshErrors(Context context) {
+        try {
+            File file = new File(dir(context), "refresh-errors.json");
+            if (!file.exists()) return new JSONObject();
+            return new JSONObject(new String(
+                    readAll(new FileInputStream(file)),
+                    StandardCharsets.UTF_8));
+        } catch (Exception e) {
             return new JSONObject();
         }
+    }
+
+    private static void recordRefreshError(Context context,
+            String category, String message) {
+        try {
+            JSONObject errors = refreshErrors(context);
+            if (message == null) {
+                errors.remove(category);
+            } else {
+                JSONObject error = new JSONObject();
+                error.put("at", System.currentTimeMillis());
+                error.put("message", message);
+                errors.put(category, error);
+            }
+            File tmp = new File(dir(context), "refresh-errors.json.tmp");
+            try (FileOutputStream os = new FileOutputStream(tmp)) {
+                os.write(errors.toString()
+                        .getBytes(StandardCharsets.UTF_8));
+                os.getFD().sync();
+            }
+            File file = new File(dir(context), "refresh-errors.json");
+            if (!tmp.renameTo(file)) tmp.delete();
+        } catch (Exception ignored) {
+        }
+    }
+
+    static String shortError(Exception e) {
+        String message = e.getMessage();
+        if (message == null || message.isEmpty()) {
+            message = e.getClass().getSimpleName();
+        }
+        return message.length() > 80
+                ? message.substring(0, 80) : message;
     }
 
     private static void quarantine(File file) {
@@ -425,13 +505,26 @@ final class NewsStore {
         File tmp = new File(dir(context), "articles.json.tmp");
         try (FileOutputStream os = new FileOutputStream(tmp)) {
             os.write(root.toString().getBytes(StandardCharsets.UTF_8));
+            os.getFD().sync();
         }
-        // Atomic replace so unlocked UI reads never see a partial file.
-        if (!tmp.renameTo(file)) {
-            try (FileOutputStream os = new FileOutputStream(file)) {
-                os.write(root.toString().getBytes(StandardCharsets.UTF_8));
+        // Keep the previous good store as backup before replacing,
+        // so a torn write never blanks the cache (loadRoot restores).
+        if (file.exists() && file.length() <= MAX_STORE_BYTES) {
+            try {
+                java.nio.file.Files.copy(file.toPath(),
+                        new File(dir(context), "articles.json.bak")
+                                .toPath(),
+                        java.nio.file.StandardCopyOption
+                                .REPLACE_EXISTING);
+            } catch (Exception ignored) {
             }
+        }
+        // Atomic replace so unlocked UI reads never see a partial
+        // file. If the rename fails, keep the old store untouched
+        // (the previous direct-overwrite fallback could corrupt it).
+        if (!tmp.renameTo(file)) {
             tmp.delete();
+            throw new java.io.IOException("store rename failed");
         }
     }
 
@@ -445,7 +538,8 @@ final class NewsStore {
      * at least {@code minAgeMs} old, stalest first. Used by the
      * periodic Wi-Fi job so categories rotate instead of all being
      * refetched every run. Each refresh also re-measures recent
-     * articles' comment counts. Returns how many were refreshed.
+     * articles' comment counts. Returns how many were refreshed,
+     * or -1 when nothing was stale.
      */
     static int refreshStale(Context context, long minAgeMs,
             int maxCategories) {
@@ -467,11 +561,12 @@ final class NewsStore {
             try {
                 refresh(context, entry[0]);
                 done++;
-            } catch (Exception ignored) {
-                // Offline/flaky: next job run retries this category.
+            } catch (Exception e) {
+                Log.w(TAG, "refreshStale " + entry[0]
+                        + " failed: " + shortError(e));
             }
         }
-        return done;
+        return stale.isEmpty() ? -1 : done;
     }
 
     /**
@@ -482,6 +577,27 @@ final class NewsStore {
      */
     static synchronized int refresh(Context context, String category)
             throws Exception {
+        long startedAt = System.currentTimeMillis();
+        try {
+            int count = refreshCategory(context, category);
+            Log.i(TAG, "refresh " + category + " ok: " + count
+                    + " articles in "
+                    + (System.currentTimeMillis() - startedAt) + "ms");
+            return count;
+        } catch (Exception e) {
+            // Old cache stays untouched (writeStore is last and
+            // atomic); record the failure for the status line and
+            // leave fetchedAt unstamped so auto-refresh retries.
+            Log.w(TAG, "refresh " + category + " failed after "
+                    + (System.currentTimeMillis() - startedAt)
+                    + "ms: " + shortError(e));
+            recordRefreshError(context, category, shortError(e));
+            throw e;
+        }
+    }
+
+    private static int refreshCategory(Context context, String category)
+            throws Exception {
         String rssPath = null;
         String rankingSlug = null;
         for (String[] entry : CATEGORIES) {
@@ -491,19 +607,46 @@ final class NewsStore {
             }
         }
         if (rssPath == null) throw new IllegalArgumentException(category);
-        String rss = fetchText("https://news.yahoo.co.jp/rss/" + rssPath);
-        List<JSONObject> items = parseRss(rss, category);
+        // RSS and ranking are independent sources: either one alone
+        // can carry the refresh. Previously an RSS failure (or an
+        // empty/error page parsed as 0 items) killed or silently
+        // "succeeded" the whole update and stamped it fresh.
+        List<JSONObject> items = new ArrayList<>();
+        Exception sourceError = null;
+        try {
+            items = parseRss(fetchText(
+                    "https://news.yahoo.co.jp/rss/" + rssPath), category);
+            if (items.isEmpty()) {
+                throw new java.io.IOException("RSS 0件");
+            }
+        } catch (Exception e) {
+            sourceError = e;
+            Log.w(TAG, "RSS " + category + " failed: "
+                    + shortError(e));
+        }
         // Merge the category's ヤフコメランキング (top 40 by comment
         // velocity) into the candidate pool, ranking first: these are
         // the topical high-comment articles the original app leads
-        // with and the newest-first RSS often lacks. Best-effort: a
-        // ranking fetch/parse failure keeps the RSS-only pool.
+        // with and the newest-first RSS often lacks.
+        List<JSONObject> rankedItems = new ArrayList<>();
         try {
-            String ranking = fetchText("https://news.yahoo.co.jp"
-                    + "/ranking/comment"
-                    + (rankingSlug.isEmpty() ? "" : "/" + rankingSlug));
-            List<JSONObject> rankedItems =
-                    parseCommentRanking(ranking, category);
+            rankedItems = parseCommentRanking(fetchText(
+                    "https://news.yahoo.co.jp/ranking/comment"
+                            + (rankingSlug.isEmpty()
+                                    ? "" : "/" + rankingSlug)), category);
+            if (rankedItems.isEmpty()) {
+                throw new java.io.IOException("ランキング0件");
+            }
+        } catch (Exception e) {
+            if (sourceError == null) sourceError = e;
+            Log.w(TAG, "ranking " + category + " failed: "
+                    + shortError(e));
+        }
+        if (items.isEmpty() && rankedItems.isEmpty()) {
+            throw sourceError != null ? sourceError
+                    : new java.io.IOException("取得0件");
+        }
+        {
             Set<String> seen = new HashSet<>();
             List<JSONObject> merged = new ArrayList<>();
             for (JSONObject item : rankedItems) {
@@ -513,28 +656,23 @@ final class NewsStore {
                 if (seen.add(item.optString("url"))) merged.add(item);
             }
             items = merged;
-            // Ordering uses the OVERALL ranking position, not the
-            // category one: within 国内 the overall ranks scatter
-            // (5, 6, 12, 14...). 主要's ranking already is overall;
-            // other categories fetch it just for the rank lookup
-            // (its articles are not added to this category).
-            try {
-                List<JSONObject> overallRanked =
-                        rankingSlug.isEmpty() ? rankedItems
-                        : parseCommentRanking(fetchText(
-                                "https://news.yahoo.co.jp"
-                                        + "/ranking/comment"), category);
+        }
+        // Ordering uses the OVERALL ranking position, not the
+        // category one: within 国内 the overall ranks scatter
+        // (5, 6, 12, 14...). 主要's ranking already is overall;
+        // other categories fetch it just for the rank lookup
+        // (its articles are not added to this category).
+        try {
+            List<JSONObject> overallRanked = rankingSlug.isEmpty()
+                    ? rankedItems
+                    : parseCommentRanking(fetchText(
+                            "https://news.yahoo.co.jp"
+                                    + "/ranking/comment"), category);
+            if (!overallRanked.isEmpty()) {
                 applyOverallRanks(items, overallRanked);
-            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
-            // Category ranking failed; still stamp overall ranks.
-            try {
-                applyOverallRanks(items, parseCommentRanking(
-                        fetchText("https://news.yahoo.co.jp"
-                                + "/ranking/comment"), category));
-            } catch (Exception ignored2) {
-            }
+        } catch (Exception e) {
+            Log.w(TAG, "overall ranking failed: " + shortError(e));
         }
         JSONObject root = loadRoot(context);
         JSONArray previous = root.optJSONArray("articles");
@@ -559,6 +697,11 @@ final class NewsStore {
         // know theirs; new ones are probed with a single comments
         // page (the article page itself exposes no count).
         List<JSONObject> candidates = new ArrayList<>();
+        // Network work runs on a small pool (see FETCH_THREADS);
+        // each task touches only its own article object.
+        List<Runnable> probeTasks = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger failures =
+                new java.util.concurrent.atomic.AtomicInteger();
         for (JSONObject item : items) {
             if (candidates.size() >= CANDIDATE_ARTICLES) break;
             String url = item.optString("url");
@@ -585,12 +728,19 @@ final class NewsStore {
                 if (copy.optString("source").isEmpty()) {
                     copy.put("source", item.optString("source"));
                 }
-                if (isRecent(copy, now)) {
+                if (isRecent(copy, now)
+                        && now - copy.optLong("probedAt", 0)
+                                > 30L * 60 * 1000) {
                     // Comment counts move; re-measure so the score
                     // ranking and displayed count stay current.
-                    refreshCommentCount(copy,
-                            item.optDouble("commentRate", 0));
-                    Thread.sleep(100);
+                    // Skip if probed recently (auto-refresh cadence
+                    // already bounds this; manual pulls stay fast).
+                    double rate = item.optDouble("commentRate", 0);
+                    probeTasks.add(() -> {
+                        if (!refreshCommentCount(copy, rate)) {
+                            failures.incrementAndGet();
+                        }
+                    });
                 }
                 candidates.add(copy);
                 continue;
@@ -609,9 +759,12 @@ final class NewsStore {
                         || now - copy.optLong("probedAt", 0)
                                 > 3L * 60 * 60 * 1000) {
                     copy.put("commentsExhausted", false);
-                    refreshCommentCount(copy,
-                            item.optDouble("commentRate", 0));
-                    Thread.sleep(100);
+                    double rate = item.optDouble("commentRate", 0);
+                    probeTasks.add(() -> {
+                        if (!refreshCommentCount(copy, rate)) {
+                            failures.incrementAndGet();
+                        }
+                    });
                 }
                 candidates.add(copy);
                 continue;
@@ -620,13 +773,26 @@ final class NewsStore {
             // each would double the refresh requests for little gain
             // (enrich reads the real total for selected articles).
             if (item.optDouble("commentRate", 0) <= 0) {
-                probeCommentCount(item);
+                probeTasks.add(() -> {
+                    // Only stamp probedAt on success, so a failed
+                    // probe is retried next refresh instead of
+                    // ranking with count 0 for hours.
+                    if (probeCommentCount(item)) {
+                        try {
+                            item.put("probedAt", now);
+                        } catch (Exception ignored) {
+                        }
+                    } else {
+                        failures.incrementAndGet();
+                    }
+                });
+            } else {
+                item.put("probedAt", now);
             }
-            item.put("probedAt", now);
             item.put("fetchedAt", now);
             candidates.add(item);
-            Thread.sleep(100); // rate limit between probes
         }
+        runParallel(probeTasks);
         // Recent cached articles that already left the feed/ranking
         // still show in the list; re-measure their comment counts too
         // (bounded, newest first) so their score/display stay current.
@@ -645,12 +811,18 @@ final class NewsStore {
                 if (isRecent(old, now)) tail.add(old);
             }
             sortNewestFirst(tail);
-            int remeasured = 0;
+            List<Runnable> tailTasks = new ArrayList<>();
             for (JSONObject old : tail) {
-                if (remeasured++ >= 30) break;
-                refreshCommentCount(old, 0);
-                Thread.sleep(100);
+                if (tailTasks.size() >= 15) break;
+                if (now - old.optLong("probedAt", 0)
+                        <= 30L * 60 * 1000) continue;
+                tailTasks.add(() -> {
+                    if (!refreshCommentCount(old, 0)) {
+                        failures.incrementAndGet();
+                    }
+                });
             }
+            runParallel(tailTasks);
         }
         // Phase 2: rank by comment count (newest breaks ties) and
         // fully prefetch body+image+top comments for the top `limit`.
@@ -664,44 +836,51 @@ final class NewsStore {
             if (selected.size() >= limit) break;
             selected.add(article.optString("url"));
         }
+        List<Runnable> enrichTasks = new ArrayList<>();
         for (JSONObject article : candidates) {
             boolean hasBody = article.optString("body").length() > 0;
             if (!selected.contains(article.optString("url"))) {
-                if (hasBody) {
-                    out.put(article);
-                } else {
-                    out.put(stubOf(article));
-                }
+                out.put(hasBody ? article : stubOf(article));
                 continue;
             }
             if (!hasBody) {
-                try {
-                    enrich(context, article);
-                } catch (Exception ignored) {
-                    // Keep headline-only entry; body may load next
-                    // refresh. It still displays (with a notice).
-                }
-                Thread.sleep(100);
+                enrichTasks.add(() -> {
+                    try {
+                        enrich(context, article);
+                    } catch (Exception e) {
+                        // Headline-only entry; body retried next
+                        // refresh. Counted for the status line.
+                        failures.incrementAndGet();
+                        Log.w(TAG, "enrich failed: "
+                                + shortError(e));
+                    }
+                });
             } else if (needsCommentPrefetch(article)
                     || needsReplyPrefetch(article)) {
-                try {
-                    if (needsCommentPrefetch(article)) {
-                        fetchComments(article, PREFETCH_COMMENTS);
-                    } else if (missingPermalinks(article)) {
-                        // Legacy cache: re-read the fetched pages just
-                        // to learn comment permalinks for reply fetch.
-                        fetchComments(article, PREFETCH_COMMENTS,
-                                Math.min(article.optInt("commentPages", 0),
-                                        PREFETCH_COMMENTS
-                                                / COMMENTS_PER_PAGE));
+                enrichTasks.add(() -> {
+                    try {
+                        if (needsCommentPrefetch(article)) {
+                            fetchComments(article, PREFETCH_COMMENTS);
+                        } else if (missingPermalinks(article)) {
+                            // Legacy cache: re-read fetched pages
+                            // to learn comment permalinks.
+                            fetchComments(article, PREFETCH_COMMENTS,
+                                    Math.min(article.optInt(
+                                                    "commentPages", 0),
+                                            PREFETCH_COMMENTS
+                                                    / COMMENTS_PER_PAGE));
+                        }
+                        fetchReplies(article,
+                                PREFETCH_REPLY_COMMENTS);
+                    } catch (Exception e) {
+                        failures.incrementAndGet();
                     }
-                    fetchReplies(article, PREFETCH_REPLY_COMMENTS);
-                } catch (Exception ignored) {
-                }
+                });
             }
             article.remove("stub");
             out.put(article);
         }
+        runParallel(enrichTasks);
         int categoryCount = 0;
         for (int i = 0; i < out.length(); i++) {
             JSONObject o = out.optJSONObject(i);
@@ -762,7 +941,32 @@ final class NewsStore {
         fetchedAt.put(category, now);
         writeStore(context, out, fetchedAt);
         pruneImages(context, out);
+        if (failures.get() > 0) {
+            Log.w(TAG, "refresh " + category + " partial: "
+                    + failures.get() + " fetch failures");
+            recordRefreshError(context, category,
+                    "一部取得失敗 " + failures.get() + "件");
+        } else {
+            recordRefreshError(context, category, null);
+        }
         return categoryCount;
+    }
+
+    /** Runs network tasks on the fetch pool and waits for all. */
+    private static void runParallel(List<Runnable> tasks)
+            throws Exception {
+        if (tasks.isEmpty()) return;
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors
+                        .newFixedThreadPool(FETCH_THREADS);
+        try {
+            List<java.util.concurrent.Future<?>> futures =
+                    new ArrayList<>();
+            for (Runnable task : tasks) futures.add(pool.submit(task));
+            for (java.util.concurrent.Future<?> f : futures) f.get();
+        } finally {
+            pool.shutdown();
+        }
     }
 
     private static JSONObject findByUrlInCategory(JSONArray array, String url,
@@ -1170,11 +1374,13 @@ final class NewsStore {
      * page (also keeping those first comments for later prefetch).
      * Best-effort: failures leave the count at 0.
      */
-    private static void probeCommentCount(JSONObject item) {
-        if (item.optBoolean("commentsDisabled", false)) return;
+    private static boolean probeCommentCount(JSONObject item) {
+        if (item.optBoolean("commentsDisabled", false)) return true;
         try {
             fetchComments(item, COMMENTS_PER_PAGE);
-        } catch (Exception ignored) {
+            return true;
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -1187,9 +1393,9 @@ final class NewsStore {
      * count delta since the last probe, or cleared so score()
      * estimates it from count/age instead of using a stale rate.
      */
-    private static void refreshCommentCount(JSONObject item,
+    private static boolean refreshCommentCount(JSONObject item,
                                             double rankingRate) {
-        if (item.optBoolean("commentsDisabled", false)) return;
+        if (item.optBoolean("commentsDisabled", false)) return true;
         int before = item.optInt("commentCount", 0);
         long probedAt = item.optLong("probedAt", 0);
         long now = System.currentTimeMillis();
@@ -1197,7 +1403,10 @@ final class NewsStore {
             JSONArray comments = item.optJSONArray("comments");
             int have = comments == null ? 0 : comments.length();
             fetchComments(item, Math.max(have, COMMENTS_PER_PAGE), 1);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            // Keep the old count/rate/probedAt: stamping a failed
+            // probe as fresh hid count changes for hours.
+            return false;
         }
         int after = item.optInt("commentCount", 0);
         try {
@@ -1212,6 +1421,7 @@ final class NewsStore {
             item.put("probedAt", now);
         } catch (Exception ignored) {
         }
+        return true;
     }
 
     static void updateCommentRate(JSONObject item, int before, int after,
@@ -1469,7 +1679,7 @@ final class NewsStore {
             File file = imageFile(context, name);
             if (!file.exists()) {
                 file.getParentFile().mkdirs();
-                byte[] bytes = fetchBytes(image, 2 * 1024 * 1024);
+                byte[] bytes = fetchBytes(image, 4 * 1024 * 1024);
                 try (FileOutputStream os = new FileOutputStream(file)) {
                     os.write(bytes);
                 }
@@ -1884,18 +2094,64 @@ final class NewsStore {
                 StandardCharsets.UTF_8);
     }
 
-    private static byte[] fetchBytes(String url, int maxBytes) throws Exception {
-        HttpURLConnection conn =
-                (HttpURLConnection) new URL(url).openConnection();
-        conn.setRequestProperty("User-Agent", UA);
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(15000);
-        conn.setInstanceFollowRedirects(true);
-        try (InputStream in = conn.getInputStream()) {
-            return readAll(in, maxBytes);
-        } finally {
-            conn.disconnect();
+    static boolean isRetryableStatus(int status) {
+        return status == 408 || status == 429 || status >= 500;
+    }
+
+    static long retryBackoffMs(int attempt) {
+        return 800L << attempt; // 800ms, 1.6s between 3 attempts
+    }
+
+    /**
+     * GET with retries: transient Yahoo/network failures (timeout,
+     * 429, 5xx, truncated body) used to fail the whole refresh or
+     * silently parse a cut-off page. Non-retryable 4xx fail fast.
+     */
+    private static byte[] fetchBytes(String url, int maxBytes)
+            throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < FETCH_ATTEMPTS; attempt++) {
+            if (attempt > 0) Thread.sleep(retryBackoffMs(attempt - 1));
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(url).openConnection();
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setInstanceFollowRedirects(true);
+            try {
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    java.io.IOException e = new java.io.IOException(
+                            "HTTP " + status + " " + url);
+                    if (!isRetryableStatus(status)) throw e;
+                    last = e;
+                    continue;
+                }
+                long expected = conn.getContentLengthLong();
+                byte[] bytes;
+                try (InputStream in = conn.getInputStream()) {
+                    bytes = readAll(in, maxBytes);
+                }
+                if (expected > 0 && bytes.length < expected) {
+                    last = new java.io.IOException("truncated "
+                            + bytes.length + "/" + expected);
+                    continue;
+                }
+                return bytes;
+            } catch (java.io.IOException e) {
+                if (e.getMessage() != null
+                        && e.getMessage().startsWith("HTTP ")
+                        && !isRetryableStatus(Integer.parseInt(
+                                e.getMessage().substring(5, 8)))) {
+                    throw e;
+                }
+                last = e;
+            } finally {
+                conn.disconnect();
+            }
         }
+        throw last != null ? last
+                : new java.io.IOException("fetch failed " + url);
     }
 
     private static byte[] readAll(InputStream in) throws Exception {
@@ -1908,7 +2164,12 @@ final class NewsStore {
         int read;
         while ((read = in.read(buffer)) != -1) {
             out.write(buffer, 0, read);
-            if (out.size() > maxBytes) break;
+            if (out.size() > maxBytes) {
+                // Never hand back a silently truncated page: the
+                // parsers would treat it as empty/garbled data.
+                throw new java.io.IOException(
+                        "response over " + maxBytes + " bytes");
+            }
         }
         return out.toByteArray();
     }

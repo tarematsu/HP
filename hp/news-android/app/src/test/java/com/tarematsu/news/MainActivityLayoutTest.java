@@ -481,6 +481,48 @@ public class MainActivityLayoutTest {
                 == 3L * 60 * min);
     }
 
+    @Test
+    public void refreshResilienceRetryAndBackupRestore()
+            throws Exception {
+        // Retry policy: transient statuses retry with backoff,
+        // permanent 4xx fail fast.
+        assertTrue(NewsStore.isRetryableStatus(429));
+        assertTrue(NewsStore.isRetryableStatus(503));
+        assertTrue(NewsStore.isRetryableStatus(408));
+        assertFalse(NewsStore.isRetryableStatus(404));
+        assertFalse(NewsStore.isRetryableStatus(403));
+        assertTrue(NewsStore.retryBackoffMs(1)
+                > NewsStore.retryBackoffMs(0));
+        // Corrupt main store restores the previous good backup
+        // instead of blanking the cache.
+        seedCache();
+        File dir = new File(RuntimeEnvironment.getApplication()
+                .getFilesDir(), "news");
+        java.nio.file.Files.copy(
+                new File(dir, "articles.json").toPath(),
+                new File(dir, "articles.json.bak").toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        try (FileOutputStream os = new FileOutputStream(
+                new File(dir, "articles.json"))) {
+            os.write("{corrupt".getBytes(StandardCharsets.UTF_8));
+        }
+        org.json.JSONArray loaded = NewsStore.load(
+                RuntimeEnvironment.getApplication(), "主要");
+        assertTrue("backup articles restored", loaded.length() >= 2);
+        // Refresh error record surfaces via loadCategory.
+        try (FileOutputStream os = new FileOutputStream(
+                new File(dir, "refresh-errors.json"))) {
+            os.write(("{" + "\"主要\":{\"at\":"
+                    + System.currentTimeMillis()
+                    + ",\"message\":\"HTTP 503\"}}")
+                    .getBytes(StandardCharsets.UTF_8));
+        }
+        org.json.JSONObject meta = NewsStore.loadCategory(
+                RuntimeEnvironment.getApplication(), "主要");
+        assertTrue(meta.optLong("errorAt", 0) > 0);
+        assertTrue("HTTP 503".equals(meta.optString("error")));
+    }
+
     private void seedCache() throws Exception {
         File dir = new File(RuntimeEnvironment.getApplication()
                 .getFilesDir(), "news");

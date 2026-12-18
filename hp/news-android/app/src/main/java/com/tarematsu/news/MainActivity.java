@@ -115,6 +115,8 @@ public class MainActivity extends Activity {
     // Cached so updateStatus() never parses the whole store on the UI
     // thread (it runs on scroll); refreshed by the async loaders below.
     private long lastFetchAt;
+    private long lastErrorAt;
+    private String lastError = "";
     private int loadGeneration;
     private boolean commentsNewest;
     private float fontScale = 1f;
@@ -557,11 +559,15 @@ public class MainActivity extends Activity {
             }
             JSONArray loaded = new JSONArray();
             long fetched = 0;
+            long errorAt = 0;
+            String error = "";
             try {
                 JSONObject meta = NewsStore.loadCategory(this, category);
                 loaded = meta.optJSONArray("articles");
                 if (loaded == null) loaded = new JSONArray();
                 fetched = meta.optLong("fetchedAt", 0);
+                errorAt = meta.optLong("errorAt", 0);
+                error = meta.optString("error");
             } catch (Throwable ignored) {
                 // Corrupt/oversized cache: NewsStore quarantines it;
                 // fall through with an empty list + refresh below so
@@ -569,11 +575,15 @@ public class MainActivity extends Activity {
             }
             final JSONArray result = loaded;
             final long resultFetched = fetched;
+            final long resultErrorAt = errorAt;
+            final String resultError = error;
             runOnUiThread(() -> {
                 if (generation != loadGeneration
                         || !category.equals(selectedCategory)) return;
                 setArticles(result);
                 lastFetchAt = resultFetched;
+                lastErrorAt = resultErrorAt;
+                lastError = resultError;
                 if (screen == Screen.LIST) refreshList();
                 if (refreshIfStale && isUnmetered(this)
                         && (result.length() == 0
@@ -594,10 +604,18 @@ public class MainActivity extends Activity {
                 : new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
                         .format(new Date(fetched));
         int shown = Math.min(visibleCount, articles.length());
+        String tail = refreshing ? " ・ 更新中…"
+                : lastErrorAt >= fetched && lastErrorAt > 0
+                        ? " ・ 更新失敗 "
+                                + new SimpleDateFormat("M/d HH:mm",
+                                        Locale.JAPAN)
+                                        .format(new Date(lastErrorAt))
+                                + (lastError.isEmpty()
+                                        ? "" : "（" + lastError + "）")
+                        : " ・ オフライン閲覧可";
         statusView.setText(selectedCategory + " 最新＋キャッシュ "
                 + articles.length() + "件（" + shown + "件表示中）"
-                + " ・ 最終更新 " + when
-                + (refreshing ? " ・ 更新中…" : " ・ オフライン閲覧可"));
+                + " ・ 最終更新 " + when + tail);
     }
 
     private void refreshList() {
@@ -1337,7 +1355,9 @@ public class MainActivity extends Activity {
                 int count = NewsStore.refresh(this, category);
                 message = category + " " + count + "件を取得しました";
             } catch (Exception e) {
-                message = "取得に失敗しました（オフライン表示中）";
+                message = "取得に失敗しました（"
+                        + NewsStore.shortError(e)
+                        + "・オフライン表示中）";
             }
             String resultMessage = message;
             JSONObject meta = NewsStore.loadCategory(this, selectedCategory);
@@ -1345,11 +1365,15 @@ public class MainActivity extends Activity {
             final JSONArray loaded = parsed == null
                     ? new JSONArray() : parsed;
             long fetched = meta.optLong("fetchedAt", 0);
+            long errorAt = meta.optLong("errorAt", 0);
+            String error = meta.optString("error");
             runOnUiThread(() -> {
                 refreshing = false;
                 if (pullRefreshActive) resetPull(true);
                 setArticles(loaded);
                 lastFetchAt = fetched;
+                lastErrorAt = errorAt;
+                lastError = error;
                 if (screen == Screen.LIST) refreshList();
                 if (!silent) {
                     Toast.makeText(this, resultMessage,
