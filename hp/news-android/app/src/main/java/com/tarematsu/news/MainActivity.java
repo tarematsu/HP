@@ -138,7 +138,7 @@ public class MainActivity extends Activity {
     // the other sources are their own store category keys.
     private static final String[] SOURCES = {
         "Yahoo!", "はてブ", "note", "5chまとめ", "Gigazine", "Togetter",
-        "株価",
+        "匿名はてな", "株価",
     };
     private String selectedSource = SOURCES[0];
 
@@ -514,6 +514,8 @@ public class MainActivity extends Activity {
                                         ? "GIGAZINE"
                                         : "Togetter".equals(selectedSource)
                                                 ? "Togetter"
+                                        : "匿名はてな".equals(selectedSource)
+                                                ? "はてな匿名ダイアリー"
                                         : "株価".equals(selectedSource)
                                                 ? "株価・先物"
                                                 : "5chまとめ";
@@ -545,6 +547,8 @@ public class MainActivity extends Activity {
                                     ? "新着"
                                     : "Togetter".equals(selectedSource)
                                             ? "注目のまとめ"
+                                    : "匿名はてな".equals(selectedSource)
+                                            ? "人気エントリ"
                                     : "株価".equals(selectedSource)
                                             ? "フルタイム相場"
                                             : "まとめ新着";
@@ -600,16 +604,17 @@ public class MainActivity extends Activity {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"Y!", "B!", "n", "5ch", "G", "T", "¥"};
+        String[] icons = {"Y!", "B!", "n", "5ch", "G", "T", "匿", "¥"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            TextView icon = tv(icons[i], 20,
+            TextView icon = tv(icons[i], 18,
                     selected ? BLUE : GRAY, true);
             icon.setGravity(Gravity.CENTER);
             item.addView(icon);
-            TextView label = tv(SOURCES[i], 10,
+            TextView label = tv("匿名はてな".equals(SOURCES[i])
+                    ? "匿名" : SOURCES[i], 10,
                     selected ? BLUE : GRAY, selected);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);

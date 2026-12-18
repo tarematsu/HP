@@ -733,6 +733,7 @@ public class MainActivityLayoutTest {
                         && NewsStore.isSupportedCategory("5chまとめ")
                         && NewsStore.isSupportedCategory("Gigazine")
                         && NewsStore.isSupportedCategory("Togetter")
+                        && NewsStore.isSupportedCategory("匿名はてな")
                         && NewsStore.isSupportedCategory("株価"));
         // GIGAZINE RSS 2.0: CDATA description, dc:date, no comments.
         String gigazine = "<rss version=\"2.0\"><channel>"
@@ -790,6 +791,42 @@ public class MainActivityLayoutTest {
                 body.contains("@alice\n最初のポスト本文です。")
                         && body.contains("@bob\n二つ目のポスト\n続き")
                         && !body.contains("広告商品リンク"));
+    }
+
+    @Test
+    public void anondPopularAndBodyParsed() throws Exception {
+        String html = "<div id=\"popularentriesblock\"><ul>"
+                + "<li><a href=\"/20261217203138\">人気の増田タイトル</a>"
+                + "<span class=\"note\"><a href=\"/20261217203138#tb\""
+                + " class=\"trackback\"><img src=\"x\">28</a></span></li>"
+                + "<li><a href=\"/20261216140426\">二つ目のタイトル..</a>"
+                + "</li></ul></div>"
+                + "<div id=\"hotentriesblock\"><ul>"
+                + "<li><a href=\"/20261217203138\">人気の増田タイトル</a>"
+                + "</li>"
+                + "<li><a href=\"/20261217161334\">注目のタイトル</a>"
+                + "<span class=\"note\"><a href=\"/20261217161334#tb\""
+                + " class=\"trackback\"><img src=\"x\">5</a></span></li>"
+                + "</ul></div>";
+        java.util.List<org.json.JSONObject> items =
+                NewsStore.parseAnondPopular(html);
+        assertTrue("anond popular+hot deduped", items.size() == 3
+                && items.get(0).optString("url").equals(
+                        "https://anond.hatelabo.jp/20261217203138")
+                && items.get(0).optInt("commentCount") == 28
+                && items.get(0).optLong("pubEpoch") > 0
+                && items.get(1).optString("title")
+                        .equals("二つ目のタイトル"));
+        String entry = "<div class=\"section\">"
+                + "<h3><a href=\"/20261217203138\">題</a></h3>"
+                + "<p>本文の一段落目です。</p><p>二段落目<br>続き。</p>"
+                + "</div><div class=\"sectionfooter\">"
+                + "<p>フッターの文</p></div>";
+        String body = NewsStore.extractAnondBody(entry);
+        assertTrue("anond body extracted",
+                body.contains("本文の一段落目です。")
+                        && body.contains("二段落目\n続き。")
+                        && !body.contains("フッターの文"));
     }
 
     @Test

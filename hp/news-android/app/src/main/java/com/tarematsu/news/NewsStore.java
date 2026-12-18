@@ -63,7 +63,8 @@ final class NewsStore {
      * inside the Yahoo! tab.
      */
     static final String[] EXTERNAL_SOURCES = {
-        "はてブ", "note", "5chまとめ", "Gigazine", "Togetter", "株価",
+        "はてブ", "note", "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
+        "株価",
     };
 
     static boolean isExternalSource(String category) {
@@ -1187,6 +1188,10 @@ final class NewsStore {
                     "https://b.hatena.ne.jp/hotentry.rss"),
                     category, "");
         }
+        if ("匿名はてな".equals(category)) {
+            return parseAnondPopular(fetchText(
+                    "https://anond.hatelabo.jp/"));
+        }
         if ("note".equals(category)) {
             return parseNoteTrend(fetchText("https://note.com/trend"));
         }
@@ -1676,6 +1681,89 @@ final class NewsStore {
         return sb.toString();
     }
 
+    /**
+     * はてな匿名ダイアリー top page: 人気エントリ + 注目エントリ
+     * blocks (~10 each, deduped). The all-time bookmark ranking
+     * (b.hatena site sort=count) is stale for a 24h list, and the
+     * site RSS is just newest posts, so the top page is the
+     * popular source. Publish time comes from the entry URL
+     * timestamp; the trackback count seeds commentCount until
+     * enrichExternal replaces it with the bookmark count.
+     */
+    static List<JSONObject> parseAnondPopular(String html)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String blockId : new String[] {
+                "popularentriesblock", "hotentriesblock"}) {
+            int start = html.indexOf(blockId);
+            if (start < 0) continue;
+            int end = html.indexOf("</ul>", start);
+            String block = end > start
+                    ? html.substring(start, end) : html.substring(start);
+            Matcher m = Pattern.compile(
+                    "<a href=\"/(\\d{14})\">([^<]+)</a>"
+                            + "(?:.*?<a href=\"/\\1#tb\""
+                            + " class=\"trackback\">.*?</a>)?",
+                    Pattern.DOTALL).matcher(block);
+            while (m.find()) {
+                String id = m.group(1);
+                String url = "https://anond.hatelabo.jp/" + id;
+                if (!seen.add(url)) continue;
+                String title = unescape(m.group(2)).trim()
+                        .replaceAll("\\.\\.$", "");
+                if (title.isEmpty()) continue;
+                JSONObject item = externalItem("匿名はてな", title,
+                        url, "はてな匿名ダイアリー",
+                        parseAnondDate(id));
+                Matcher tb = Pattern.compile(
+                        "class=\"trackback\">.*?(\\d+)\\s*</a>",
+                        Pattern.DOTALL).matcher(m.group());
+                if (tb.find()) {
+                    item.put("commentCount",
+                            Integer.parseInt(tb.group(1)));
+                }
+                items.add(item);
+            }
+        }
+        return items;
+    }
+
+    private static long parseAnondDate(String id) {
+        try {
+            SimpleDateFormat format = new SimpleDateFormat(
+                    "yyyyMMddHHmmss", Locale.JAPAN);
+            format.setTimeZone(java.util.TimeZone.getTimeZone(
+                    "Asia/Tokyo"));
+            return format.parse(id).getTime();
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    /** Entry body: paragraphs inside <div class="section">. */
+    static String extractAnondBody(String html) {
+        if (html == null || html.isEmpty()) return "";
+        Matcher section = Pattern.compile(
+                "<div class=\"section\">(.*?)"
+                        + "<div class=\"sectionfooter\">",
+                Pattern.DOTALL).matcher(html);
+        if (!section.find()) return "";
+        StringBuilder sb = new StringBuilder();
+        Matcher m = Pattern.compile("<p[^>]*>(.*?)</p>",
+                Pattern.DOTALL).matcher(section.group(1));
+        while (m.find()) {
+            String text = stripTags(m.group(1)
+                    .replaceAll("(?i)<br[^>]*>", "\n"))
+                    .replaceAll("\n{3,}", "\n\n").trim();
+            if (text.isEmpty()) continue;
+            if (sb.length() >= 20000) break;
+            if (sb.length() > 0) sb.append("\n\n");
+            sb.append(text);
+        }
+        return sb.toString();
+    }
+
     private static long parseIsoDate(String text) {
         if (text == null || text.trim().isEmpty()) return 0;
         String value = text.trim();
@@ -1758,12 +1846,15 @@ final class NewsStore {
             fetchNoteComments(item, key);
         } else if ("はてブ".equals(category)
                 || "Gigazine".equals(category)
-                || "Togetter".equals(category)) {
+                || "Togetter".equals(category)
+                || "匿名はてな".equals(category)) {
             if (item.optString("body").isEmpty()) {
                 try {
                     String html = fetchText(item.optString("url"));
                     String body = "Togetter".equals(category)
-                            ? extractTogetterBody(html) : "";
+                            ? extractTogetterBody(html)
+                            : "匿名はてな".equals(category)
+                                    ? extractAnondBody(html) : "";
                     if (body.isEmpty()) body = extractBody(html);
                     if (body.isEmpty()) {
                         body = item.optString("description");
@@ -1777,7 +1868,8 @@ final class NewsStore {
                     if (item.optString("body").isEmpty()) throw e;
                 }
             }
-            if ("はてブ".equals(category)) {
+            if ("はてブ".equals(category)
+                    || "匿名はてな".equals(category)) {
                 fetchHatenaComments(item);
             }
         }
