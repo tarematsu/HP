@@ -23,6 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.AbsListView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -72,6 +73,19 @@ public class MainActivity extends Activity {
     private boolean inDetail;
     private boolean fetchingComments;
     private String selectedCategory = NewsStore.DEFAULT_CATEGORY;
+    // Infinite scroll: render the merged latest+cached list in chunks.
+    private static final int CHUNK = 30;
+    private int visibleCount = CHUNK;
+    private BaseAdapter listAdapter;
+    private int listPosition;
+    private final java.util.Map<String, Bitmap> thumbCache =
+            new java.util.LinkedHashMap<String, Bitmap>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        java.util.Map.Entry<String, Bitmap> eldest) {
+                    return size() > 60;
+                }
+            };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -134,8 +148,29 @@ public class MainActivity extends Activity {
         listView.setDividerHeight(1);
         listView.setSelector(android.R.color.transparent);
         listView.setOnItemClickListener((parent, view, position, id) -> {
+            listPosition = position;
             JSONObject article = articles.optJSONObject(position);
             if (article != null) showDetail(article, 0);
+        });
+        listView.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int state) {}
+            @Override
+            public void onScroll(AbsListView view, int firstVisible,
+                                 int visible, int total) {
+                listPosition = firstVisible;
+                // Near the bottom: reveal the next chunk of cached
+                // articles below, endlessly until the 30-day cache ends.
+                if (total > 0 && firstVisible + visible >= total - 5
+                        && visibleCount < articles.length()) {
+                    visibleCount = Math.min(articles.length(),
+                            visibleCount + CHUNK);
+                    if (listAdapter != null) {
+                        listAdapter.notifyDataSetChanged();
+                    }
+                    updateStatus();
+                }
+            }
         });
         root.addView(listView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -207,6 +242,8 @@ public class MainActivity extends Activity {
 
     private void selectCategory(String category) {
         selectedCategory = category;
+        visibleCount = CHUNK;
+        listPosition = 0;
         articles = NewsStore.load(this, category);
         showList();
         refreshList();
@@ -218,25 +255,42 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void refreshList() {
+    private void updateStatus() {
+        if (statusView == null) return;
         long fetched = NewsStore.lastFetch(this, selectedCategory);
         String when = fetched == 0 ? "未取得"
                 : new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
                         .format(new Date(fetched));
-        statusView.setText(selectedCategory + " " + articles.length()
-                + "件 ・ 最終更新 " + when
+        int shown = Math.min(visibleCount, articles.length());
+        statusView.setText(selectedCategory + " 最新＋キャッシュ "
+                + articles.length() + "件（" + shown + "件表示中）"
+                + " ・ 最終更新 " + when
                 + (refreshing ? " ・ 更新中…" : " ・ オフライン閲覧可"));
-        listView.setAdapter(new BaseAdapter() {
-            @Override public int getCount() { return articles.length(); }
-            @Override public Object getItem(int i) {
-                return articles.optJSONObject(i);
-            }
-            @Override public long getItemId(int i) { return i; }
-            @Override public View getView(int i, View convert,
-                                          ViewGroup parent) {
-                return articleRow(articles.optJSONObject(i));
-            }
-        });
+    }
+
+    private void refreshList() {
+        updateStatus();
+        if (listAdapter == null) {
+            listAdapter = new BaseAdapter() {
+                @Override public int getCount() {
+                    return Math.min(visibleCount, articles.length());
+                }
+                @Override public Object getItem(int i) {
+                    return articles.optJSONObject(i);
+                }
+                @Override public long getItemId(int i) { return i; }
+                @Override public View getView(int i, View convert,
+                                              ViewGroup parent) {
+                    return articleRow(articles.optJSONObject(i));
+                }
+            };
+        }
+        if (listView.getAdapter() != listAdapter) {
+            listView.setAdapter(listAdapter);
+            if (listPosition > 0) listView.setSelection(listPosition);
+        } else {
+            listAdapter.notifyDataSetChanged();
+        }
     }
 
     private View articleRow(JSONObject article) {
@@ -354,11 +408,16 @@ public class MainActivity extends Activity {
         if (article == null) return null;
         String name = article.optString("image");
         if (name.isEmpty()) return null;
+        Bitmap cached = thumbCache.get(name);
+        if (cached != null) return cached;
         File file = NewsStore.imageFile(this, name);
         if (!file.exists()) return null;
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = 2;
-        return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+        Bitmap bitmap = BitmapFactory.decodeFile(
+                file.getAbsolutePath(), options);
+        if (bitmap != null) thumbCache.put(name, bitmap);
+        return bitmap;
     }
 
     // ---------- Detail ----------

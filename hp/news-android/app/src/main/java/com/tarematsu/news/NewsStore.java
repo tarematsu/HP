@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -82,13 +83,25 @@ final class NewsStore {
         JSONObject root = loadRoot(context);
         JSONArray all = root.optJSONArray("articles");
         if (all == null) return new JSONArray();
-        JSONArray articles = new JSONArray();
+        // Latest first, then the cached tail continuing below:
+        // dedupe by URL and sort newest-first regardless of store order.
+        List<JSONObject> merged = new ArrayList<>();
+        Set<String> seenUrls = new HashSet<>();
+        long now = System.currentTimeMillis();
         for (int i = 0; i < all.length(); i++) {
             JSONObject article = all.optJSONObject(i);
-            if (article != null && category.equals(categoryOf(article))) {
-                articles.put(article);
+            if (article == null || !category.equals(categoryOf(article))) {
+                continue;
             }
+            long fetchedAt = article.optLong("fetchedAt", 0);
+            if (fetchedAt > 0 && now - fetchedAt > MAX_AGE_MS) continue;
+            String url = article.optString("url");
+            if (!url.isEmpty() && !seenUrls.add(url)) continue;
+            merged.add(article);
         }
+        sortNewestFirst(merged);
+        JSONArray articles = new JSONArray();
+        for (JSONObject article : merged) articles.put(article);
         // Clean boilerplate out of articles cached by older versions and
         // persist the cleaned copy so it stays gone offline.
         boolean changed = false;
@@ -112,6 +125,17 @@ final class NewsStore {
             }
         }
         return articles;
+    }
+
+    /** Newest first: publication time, then fetch time as tiebreak. */
+    private static void sortNewestFirst(List<JSONObject> list) {
+        Collections.sort(list, (a, b) -> {
+            long pa = a.optLong("pubEpoch", 0);
+            long pb = b.optLong("pubEpoch", 0);
+            if (pa != pb) return Long.compare(pb, pa);
+            return Long.compare(b.optLong("fetchedAt", 0),
+                    a.optLong("fetchedAt", 0));
+        });
     }
 
     private static String categoryOf(JSONObject article) {
@@ -239,6 +263,20 @@ final class NewsStore {
             }
             out.put(old);
         }
+        // Store newest-first so the per-category cap keeps the newest
+        // and the list is latest-on-top with the cache tail below.
+        List<JSONObject> sorted = new ArrayList<>();
+        Set<String> seenKeys = new HashSet<>();
+        for (int i = 0; i < out.length(); i++) {
+            JSONObject o = out.optJSONObject(i);
+            if (o == null) continue;
+            String key = categoryOf(o) + "\n" + o.optString("url");
+            if (!o.optString("url").isEmpty() && !seenKeys.add(key)) continue;
+            sorted.add(o);
+        }
+        sortNewestFirst(sorted);
+        out = new JSONArray();
+        for (JSONObject o : sorted) out.put(o);
         JSONObject fetchedAt = fetchedAtByCategory(root);
         fetchedAt.put(category, now);
         writeStore(context, out, fetchedAt);
