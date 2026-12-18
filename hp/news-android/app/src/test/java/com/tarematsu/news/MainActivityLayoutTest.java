@@ -140,6 +140,22 @@ public class MainActivityLayoutTest {
         layout(activity);
         assertTrue("reply hidden after second tap",
                 replyBox.getVisibility() == View.GONE);
+
+        // Sort toggle must refill only the comment list in place:
+        // same body view instance, scroll position preserved (a full
+        // setContentView rebuild flashed the article top).
+        int scrollBefore = scroll.getScrollY();
+        TextView order = findContaining(activity, "おすすめ順");
+        assertNotNull("sort toggle missing", order);
+        order.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("newest label missing",
+                findContaining(activity, "新着順"));
+        assertTrue("body view must not be rebuilt on sort toggle",
+                findContaining(activity, "十分な長さの本文です") == body);
+        assertTrue("scroll preserved on sort toggle",
+                scroll.getScrollY() == scrollBefore);
     }
 
 

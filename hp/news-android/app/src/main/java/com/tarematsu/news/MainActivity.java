@@ -808,29 +808,24 @@ public class MainActivity extends Activity {
         TextView order = tv((commentsNewest ? "新着順" : "おすすめ順")
                 + "  ▼", 14, INK, false);
         order.setPadding(dp(8), dp(4), dp(4), dp(4));
-        order.setOnClickListener(v -> {
-            commentsNewest = !commentsNewest;
-            showDetail(article, scroll.getScrollY());
-        });
         countRow.addView(order);
         section.addView(countRow);
         section.addView(divider());
 
+        // Sort toggle refills only this container in place; rebuilding
+        // the whole detail screen (setContentView + scroll restore)
+        // flashed the article top for a frame.
+        LinearLayout commentList = col();
+        fillCommentList(commentList, article);
+        section.addView(commentList);
+        order.setOnClickListener(v -> {
+            commentsNewest = !commentsNewest;
+            order.setText((commentsNewest ? "新着順" : "おすすめ順")
+                    + "  ▼");
+            fillCommentList(commentList, article);
+        });
+
         List<JSONObject> comments = sortedComments(article);
-        if (comments.isEmpty()) {
-            TextView empty = tv(article.optBoolean("commentsDisabled", false)
-                    ? "この記事はコメントを受け付けていません"
-                    : "取得済みのコメントはありません。"
-                            + "下のボタンで取得できます（オンライン）。",
-                    14, GRAY, false);
-            empty.setPadding(0, dp(18), 0, dp(18));
-            section.addView(empty);
-        } else {
-            for (JSONObject comment : comments) {
-                section.addView(commentRow(comment));
-                section.addView(divider());
-            }
-        }
 
         int have = comments.size();
         TextView fetched = tv("取得済み " + have + "件"
@@ -858,6 +853,25 @@ public class MainActivity extends Activity {
         section.addView(more, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
         return section;
+    }
+
+    private void fillCommentList(LinearLayout list, JSONObject article) {
+        list.removeAllViews();
+        List<JSONObject> comments = sortedComments(article);
+        if (comments.isEmpty()) {
+            TextView empty = tv(article.optBoolean("commentsDisabled", false)
+                    ? "この記事はコメントを受け付けていません"
+                    : "取得済みのコメントはありません。"
+                            + "下のボタンで取得できます（オンライン）。",
+                    14, GRAY, false);
+            empty.setPadding(0, dp(18), 0, dp(18));
+            list.addView(empty);
+            return;
+        }
+        for (JSONObject comment : comments) {
+            list.addView(commentRow(comment));
+            list.addView(divider());
+        }
     }
 
     private List<JSONObject> sortedComments(JSONObject article) {
