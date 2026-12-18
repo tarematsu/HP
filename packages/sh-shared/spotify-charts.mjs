@@ -8,8 +8,12 @@ export const SPOTIFY_JP_CHARTS = Object.freeze([
 })));
 
 // Spotify editorial playlist IDs are stable even when their display titles change.
-// Ordering follows the previously reviewed 16-playlist collection shortlist.
+// The two official Japan chart playlists (daily Top 50 / weekly Top Songs)
+// come first: they are the public, OAuth-free stand-in for the paused
+// regional chart series. Ordering then follows the reviewed playlist shortlist.
 const EDITORIAL_PLAYLISTS = [
+  ['top-50-japan', '37i9dQZEVXbKXQ4mDTEBXq', 'Top 50 - Japan（日次チャート）'],
+  ['top-songs-japan', '37i9dQZEVXbKqiTGXuCOsB', 'Top Songs - Japan（週次チャート）'],
   ['spotify-japan-rising', '37i9dQZF1DX9vYRBO9gjDe', 'Spotify Japan 急上昇チャート'],
   ['idol-pop-japan', '37i9dQZF1DX8PLev4Ol7Ml', 'アイドルポップ：ジャパン'],
   ['viral-hits', '37i9dQZF1DWZZbpkxU5t9L', 'Viral Hits Japan'],

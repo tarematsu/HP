@@ -108,10 +108,10 @@ test('fetch or parser failure preserves the last good playlist ranking snapshot'
   assert.equal(model.periods.length, 1);
 });
 
-test('all sixteen editorial playlists are scheduled and their positions stay separate by playlist ID', async (t) => {
+test('all eighteen editorial playlists are scheduled and their positions stay separate by playlist ID', async (t) => {
   const h = harness(t);
   await enqueueJapanCharts(h.env);
-  assert.equal(SPOTIFY_EDITORIAL_PLAYLISTS.length, 16);
+  assert.equal(SPOTIFY_EDITORIAL_PLAYLISTS.length, 18);
   assert.deepEqual(
     h.messages.filter(item => SPOTIFY_EDITORIAL_PLAYLISTS.some(source => source.id === item.body.chart_id))
       .map(item => item.body.chart_id),

@@ -147,19 +147,23 @@ The streaming navigation has **Spotify 再生数**, **Spotify チャート**, an
 **Spotify プレイリスト** as separate sources. The chart source retains monthly
 listeners and the five Japan rankings (Top Artists and Top Songs: daily/weekly,
 Top Albums: weekly). Editorial playlists use an independent source tab with
-16 selectable official playlist IDs, shared graph/history/table/filter layout,
+18 selectable official playlist IDs, shared graph/history/table/filter layout,
 and their **original 1-based 掲載位置** rather than an official chart rank.
 
-The 16 playlist IDs and names are registered in the `SPOTIFY_EDITORIAL_PLAYLISTS`
+The 18 playlist IDs and names are registered in the `SPOTIFY_EDITORIAL_PLAYLISTS`
 manifest in `packages/sh-shared/spotify-charts.mjs`; labels in
 `site/public/spotify-playlists-catalog.js` must stay in the same order.
-The list includes Spotify Japan 急上昇チャート, アイドルポップ：ジャパン,
+The list starts with the two official Japan chart playlists, Top 50 - Japan
+(daily) and Top Songs - Japan (weekly), collected through the public embed
+without OAuth as the stand-in for the paused regional chart series; they
+carry positions only (top 50, no stream counts), and history starts at first
+capture. It also includes Spotify Japan 急上昇チャート, アイドルポップ：ジャパン,
 Viral Hits Japan, Tokyo Super Hits!, J-Pop Hits, Teen Culture,
 Buzz Tracker #バズトラ, Hot Hits Japan, New Music Wednesday,
 New Music Friday Japan, EQUAL Japan, RADAR: Early Noise,
 Fresh Finds Japan, キラキラポップ：ジャパン, J-Rock ON!!, and K-Pop ON! (온).
 
-`spotify-japan-charts.js` schedules five chart series and 16 playlist sources
+`spotify-japan-charts.js` schedules five chart series and 18 playlist sources
 into the existing Spotify Worker Queue each day. The normal chart history cursor
 runs independently, one date per Queue message with a 30-second delay.
 Playlist sources have no historical Spotify snapshot API; instead, they
@@ -174,7 +178,7 @@ All series use the existing R2 year-partitioned responses
 `spotify-charts:<source-id>:<year>` and the common index
 `spotify-charts`. Pages only reads materialized Worker snapshots, with no
 upstream fetching or D1 history assembly. The playlist tab lazily reads the
-selected playlist's year shards and displays all 16 individual sources.
+selected playlist's year shards and displays all 18 individual sources.
 The preexisting Viral Hits snapshots keep the compatible
 `viral-hits-jp-daily` ID; the retired Viral 50 daily/weekly chart IDs
 remain disabled. Previously queued work for retired IDs is acknowledged

@@ -1,6 +1,8 @@
 // Presentation labels only. Canonical Spotify IDs and collection configuration
 // remain in packages/sh-shared/spotify-charts.mjs.
 export const SPOTIFY_PLAYLIST_TABS = Object.freeze([
+  ['top-50-japan', 'Top 50 - Japan（日次チャート）'],
+  ['top-songs-japan', 'Top Songs - Japan（週次チャート）'],
   ['spotify-japan-rising', 'Spotify Japan 急上昇チャート'],
   ['idol-pop-japan', 'アイドルポップ：ジャパン'],
   ['viral-hits', 'Viral Hits Japan'],
