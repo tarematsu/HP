@@ -1503,4 +1503,57 @@ public class MainActivityLayoutTest {
         assertNotNull("back to list",
                 findContaining(activity, "最新＋キャッシュ"));
     }
+
+    @Test
+    public void externalSourceCategories() throws Exception {
+        // Every external source (except 株価) has subcategories;
+        // first label keeps the legacy bare-source store key.
+        for (String source : new String[]{"はてブ", "note",
+                "5chまとめ", "Gigazine", "Togetter", "匿名はてな"}) {
+            String[] labels = NewsStore.sourceCategoryLabels(source);
+            assertTrue(source + " has categories", labels.length >= 3);
+            assertEquals(source,
+                    NewsStore.sourceCategoryKey(source, labels[0]));
+            assertEquals(source + ":" + labels[1],
+                    NewsStore.sourceCategoryKey(source, labels[1]));
+            assertEquals(source, NewsStore.sourceOfKey(
+                    NewsStore.sourceCategoryKey(source, labels[1])));
+            assertTrue("subcategory supported",
+                    NewsStore.isSupportedCategory(
+                            NewsStore.sourceCategoryKey(
+                                    source, labels[1])));
+        }
+        assertFalse("unknown subcategory unsupported",
+                NewsStore.isSupportedCategory("はてブ:存在しない"));
+        // Swipe moves within the source's labels, clamped.
+        String[] labels = NewsStore.sourceCategoryLabels("はてブ");
+        assertEquals(labels[1],
+                MainActivity.labelAfterSwipe(labels, labels[0], 1));
+        assertEquals(labels[0],
+                MainActivity.labelAfterSwipe(labels, labels[0], -1));
+        // Togetter tag page parsing.
+        String tag = "<a href=\"/li/123\">話題のまとめタイトルです</a>"
+                + "<a href=\"https://togetter.com/li/124\">"
+                + "<span>二つ目のまとめ</span></a>"
+                + "<a href=\"/li/123\">重複タイトルです</a>";
+        java.util.List<org.json.JSONObject> items =
+                NewsStore.parseTogetterTagPage(tag);
+        assertTrue("togetter tag items", items.size() == 2
+                && items.get(0).optString("url")
+                        .equals("https://togetter.com/li/123"));
+        // 匿名 block filter.
+        String anond = "<div id=\"popularentriesblock\"><ul>"
+                + "<li><a href=\"/20261217203138\">人気タイトル</a>"
+                + "</li></ul></div>"
+                + "<div id=\"hotentriesblock\"><ul>"
+                + "<li><a href=\"/20261217161334\">注目タイトル</a>"
+                + "</li></ul></div>";
+        assertTrue("anond popular only",
+                NewsStore.parseAnondPopular(anond,
+                        "popularentriesblock").size() == 1);
+        assertTrue("anond hot only",
+                NewsStore.parseAnondPopular(anond,
+                        "hotentriesblock").get(0).optString("title")
+                        .equals("注目タイトル"));
+    }
 }

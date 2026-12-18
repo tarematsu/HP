@@ -141,10 +141,30 @@ public class MainActivity extends Activity {
         "匿名はてな", "株価",
     };
     private String selectedSource = SOURCES[0];
+    // Selected subcategory label per external source (remembered
+    // while switching bottom tabs).
+    private final java.util.Map<String, String> selectedSub =
+            new java.util.HashMap<>();
+
+    /** Category labels of the current bottom-tab source. */
+    private String[] currentLabels() {
+        return SOURCES[0].equals(selectedSource)
+                ? CATEGORIES
+                : NewsStore.sourceCategoryLabels(selectedSource);
+    }
+
+    private String currentLabel() {
+        if (SOURCES[0].equals(selectedSource)) return selectedCategory;
+        String[] labels = currentLabels();
+        String label = selectedSub.get(selectedSource);
+        return label != null ? label : labels[0];
+    }
 
     private String currentKey() {
         return SOURCES[0].equals(selectedSource)
-                ? selectedCategory : selectedSource;
+                ? selectedCategory
+                : NewsStore.sourceCategoryKey(
+                        selectedSource, currentLabel());
     }
     // Cached so updateStatus() never parses the whole store on the UI
     // thread (it runs on scroll); refreshed by the async loaders below.
@@ -704,42 +724,17 @@ public class MainActivity extends Activity {
         return String.format(Locale.JAPAN, "%.2f GB", mb / 1024.0);
     }
 
-    /** Boxed category tabs; selected is blue text, as in the original. */
+    /**
+     * Boxed category tabs for every source (Yahoo categories and
+     * each external source's subcategories); selected is blue.
+     */
     private HorizontalScrollView categoryTabs() {
         LinearLayout tabs = row();
         tabs.setPadding(dp(6), dp(4), dp(6), dp(6));
         TextView selectedTab = null;
-        if (!SOURCES[0].equals(selectedSource)) {
-            String chip = "はてブ".equals(selectedSource)
-                    ? "人気エントリー"
-                    : "note".equals(selectedSource)
-                            ? "人気記事"
-                            : "Gigazine".equals(selectedSource)
-                                    ? "新着"
-                                    : "Togetter".equals(selectedSource)
-                                            ? "注目のまとめ"
-                                    : "匿名はてな".equals(selectedSource)
-                                            ? "人気エントリ"
-                                    : "株価".equals(selectedSource)
-                                            ? "フルタイム相場"
-                                            : "まとめ新着";
-            TextView tab = tv(chip, 14, BLUE, true);
-            tab.setGravity(Gravity.CENTER);
-            tab.setSingleLine(true);
-            tab.setPadding(dp(14), dp(9), dp(14), dp(9));
-            tab.setBackground(rounded(BG2, 6));
-            tabs.addView(tab, wrap());
-            HorizontalScrollView scroll = new HorizontalScrollView(this);
-            scroll.setHorizontalScrollBarEnabled(false);
-            scroll.setFillViewport(false);
-            scroll.addView(tabs, new HorizontalScrollView.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            return scroll;
-        }
-        for (String category : CATEGORIES) {
-            boolean selected = category.equals(selectedCategory);
-            TextView tab = tv(category, 14, selected ? BLUE : INK, selected);
+        for (String label : currentLabels()) {
+            boolean selected = label.equals(currentLabel());
+            TextView tab = tv(label, 14, selected ? BLUE : INK, selected);
             if (selected) selectedTab = tab;
             tab.setGravity(Gravity.CENTER);
             tab.setSingleLine(true);
@@ -749,7 +744,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams params = wrap();
             params.rightMargin = dp(4);
             if (!selected) {
-                tab.setOnClickListener(v -> selectCategory(category));
+                tab.setOnClickListener(v -> selectCategory(label));
             }
             tabs.addView(tab, params);
         }
@@ -810,8 +805,12 @@ public class MainActivity extends Activity {
         loadCategoryAsync(true);
     }
 
-    private void selectCategory(String category) {
-        selectedCategory = category;
+    private void selectCategory(String label) {
+        if (SOURCES[0].equals(selectedSource)) {
+            selectedCategory = label;
+        } else {
+            selectedSub.put(selectedSource, label);
+        }
         visibleCount = CHUNK;
         listPosition = 0;
         articles = new JSONArray();
@@ -895,7 +894,10 @@ public class MainActivity extends Activity {
                                 + (lastError.isEmpty()
                                         ? "" : "（" + lastError + "）")
                         : " ・ オフライン閲覧可";
-        statusView.setText(currentKey() + " 最新＋キャッシュ "
+        String where = SOURCES[0].equals(selectedSource)
+                ? selectedCategory
+                : selectedSource + " " + currentLabel();
+        statusView.setText(where + " 最新＋キャッシュ "
                 + articles.length() + "件（" + shown + "件表示中）"
                 + " ・ 最終更新 " + when + tail);
     }
@@ -1555,8 +1557,8 @@ public class MainActivity extends Activity {
         // Togetter renders as an X timeline of its posts instead
         // of a plain text body (no hero image, no comment section).
         JSONArray posts = article.optJSONArray("posts");
-        boolean xPosts = "Togetter".equals(
-                article.optString("category"))
+        boolean xPosts = "Togetter".equals(NewsStore.sourceOfKey(
+                article.optString("category")))
                 && posts != null && posts.length() > 0;
 
         Bitmap bitmap = xPosts ? null : loadImage(article, 1080);
@@ -2079,8 +2081,8 @@ public class MainActivity extends Activity {
         int total = commentTotal(article);
         LinearLayout countRow = row();
         countRow.setPadding(0, dp(16), 0, dp(10));
-        countRow.addView(tv("はてブ".equals(
-                article.optString("category"))
+        countRow.addView(tv("はてブ".equals(NewsStore.sourceOfKey(
+                article.optString("category")))
                 ? "ブックマーク" : "コメント", 18, INK, true));
         LinearLayout totalView = commentCountView(total, 15, BLUE);
         LinearLayout.LayoutParams totalParams = wrap();
@@ -2381,13 +2383,18 @@ public class MainActivity extends Activity {
      * clamped at both ends (no wrap from エンタメ back to 主要).
      */
     static String categoryAfterSwipe(String current, int direction) {
+        return labelAfterSwipe(CATEGORIES, current, direction);
+    }
+
+    static String labelAfterSwipe(String[] labels, String current,
+            int direction) {
         int index = 0;
-        for (int i = 0; i < CATEGORIES.length; i++) {
-            if (CATEGORIES[i].equals(current)) index = i;
+        for (int i = 0; i < labels.length; i++) {
+            if (labels[i].equals(current)) index = i;
         }
-        int next = Math.max(0, Math.min(CATEGORIES.length - 1,
+        int next = Math.max(0, Math.min(labels.length - 1,
                 index + direction));
-        return CATEGORIES[next];
+        return labels[next];
     }
 
     /** True once a move is decisively horizontal, not a scroll. */
@@ -2436,10 +2443,10 @@ public class MainActivity extends Activity {
                     if (dy > dp(10) && dy >= Math.abs(dx) * 0.6f
                             && listAtTop()) {
                         gestureDirection = GESTURE_VERTICAL;
-                    } else if (SOURCES[0].equals(selectedSource)
+                    } else if (currentLabels().length > 1
                             && isHorizontalSwipe(dx, dy, dp(18))) {
-                        // Category swipe only inside the Yahoo! tab;
-                        // other sources switch from the bottom tab bar.
+                        // Category swipe inside every source tab
+                        // that has subcategories.
                         gestureDirection = GESTURE_HORIZONTAL;
                         if (pulling) resetPull(false);
                         if (listView != null) {
@@ -2459,8 +2466,9 @@ public class MainActivity extends Activity {
                 if (gestureDirection == GESTURE_HORIZONTAL) {
                     // Follow the finger with damping; extra damping
                     // at the clamped ends signals no further tab.
-                    boolean atEdge = categoryAfterSwipe(selectedCategory,
-                            dx < 0 ? 1 : -1).equals(selectedCategory);
+                    boolean atEdge = labelAfterSwipe(currentLabels(),
+                            currentLabel(),
+                            dx < 0 ? 1 : -1).equals(currentLabel());
                     float damped = dx * (atEdge ? 0.15f : 0.35f);
                     float shift = Math.max(-dp(96),
                             Math.min(dp(96), damped));
@@ -2511,10 +2519,11 @@ public class MainActivity extends Activity {
                     float dx = event.getX() - touchStartX;
                     gestureDirection = GESTURE_UNDECIDED;
                     String next = up && Math.abs(dx) >= dp(SWIPE_SWITCH_THRESHOLD_DP)
-                            ? categoryAfterSwipe(selectedCategory,
+                            ? labelAfterSwipe(currentLabels(),
+                                    currentLabel(),
                                     dx < 0 ? 1 : -1)
-                            : selectedCategory;
-                    if (!next.equals(selectedCategory)) {
+                            : currentLabel();
+                    if (!next.equals(currentLabel())) {
                         // selectCategory rebuilds the list, so the
                         // swipe translation goes away with it.
                         selectCategory(next);

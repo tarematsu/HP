@@ -67,9 +67,96 @@ final class NewsStore {
         "株価",
     };
 
-    static boolean isExternalSource(String category) {
+    /**
+     * Subcategories per external source: {label, fetch parameter}.
+     * The first entry keeps the legacy bare-source store key
+     * (existing cache carries over); the rest are stored under
+     * "source:label" keys. はてブ/note/Togetter/匿名 use each
+     * site's own category/popular pages; 5chまとめ splits by site;
+     * Gigazine has no category feed, so its genres are keyword
+     * filters over the new-items RSS.
+     */
+    static final String[][][] SOURCE_CATEGORIES = {
+        {{"総合", ""}, {"社会", "social"}, {"経済", "economics"},
+         {"生活", "life"}, {"学び", "knowledge"},
+         {"テクノロジー", "it"}, {"おもしろ", "fun"},
+         {"エンタメ", "entertainment"}, {"ゲーム", "game"}},
+        {{"人気", "trend"}, {"テクノロジー", "tech"},
+         {"ビジネス", "business"}, {"芸能", "entertainment"},
+         {"ライフスタイル", "lifestyle"}, {"マンガ", "manga"},
+         {"ゲーム", "game"}, {"経済・投資", "economy"}},
+        {{"総合", ""}, {"オレ的ゲーム速報", "jin115"},
+         {"ハムスター速報", "hamusoku"}, {"痛いニュース", "itainews"}},
+        {{"新着", ""},
+         {"テクノロジー", "AI|スマホ|iPhone|Android|Google|Apple|Microsoft|アプリ|PC|CPU|半導体|ロボット|宇宙|科学|研究"},
+         {"エンタメ", "映画|アニメ|マンガ|ゲーム|音楽|ドラマ|声優|Netflix|YouTube"},
+         {"グルメ", "グルメ|食べ|飲み|バーガー|ラーメン|スイーツ|コーヒー|ビール|新商品|発売"},
+         {"社会", "事件|事故|裁判|政府|選挙|警察|災害|地震|天気"}},
+        {{"注目", "hot"}, {"人気", "popular"}, {"ニュース", "news"},
+         {"アニメ", "アニメ"}, {"ゲーム", "ゲーム"},
+         {"テクノロジー", "テクノロジー"}, {"社会", "社会"},
+         {"ネタ", "ネタ"}},
+        {{"人気＋注目", ""}, {"人気", "popularentriesblock"},
+         {"注目", "hotentriesblock"}},
+        {{"フルタイム相場", ""}},
+    };
+
+    /** Category labels for a bottom-tab source (Yahoo! excluded). */
+    static String[] sourceCategoryLabels(String source) {
+        for (int i = 0; i < EXTERNAL_SOURCES.length; i++) {
+            if (EXTERNAL_SOURCES[i].equals(source)) {
+                String[] labels =
+                        new String[SOURCE_CATEGORIES[i].length];
+                for (int j = 0; j < labels.length; j++) {
+                    labels[j] = SOURCE_CATEGORIES[i][j][0];
+                }
+                return labels;
+            }
+        }
+        return new String[0];
+    }
+
+    /** Store key for a source subcategory (first = legacy key). */
+    static String sourceCategoryKey(String source, String label) {
+        String[] labels = sourceCategoryLabels(source);
+        if (labels.length == 0 || labels[0].equals(label)) {
+            return source;
+        }
+        return source + ":" + label;
+    }
+
+    /** Bottom-tab source owning a store key. */
+    static String sourceOfKey(String key) {
+        int colon = key.indexOf(':');
+        String head = colon > 0 ? key.substring(0, colon) : key;
         for (String source : EXTERNAL_SOURCES) {
-            if (source.equals(category)) return true;
+            if (source.equals(head)) return source;
+        }
+        return key;
+    }
+
+    private static String sourceCategoryParam(String key) {
+        String source = sourceOfKey(key);
+        for (int i = 0; i < EXTERNAL_SOURCES.length; i++) {
+            if (!EXTERNAL_SOURCES[i].equals(source)) continue;
+            for (String[] entry : SOURCE_CATEGORIES[i]) {
+                if (sourceCategoryKey(source, entry[0]).equals(key)) {
+                    return entry[1];
+                }
+            }
+        }
+        return "";
+    }
+
+    static boolean isExternalSource(String category) {
+        String source = sourceOfKey(category);
+        for (String external : EXTERNAL_SOURCES) {
+            if (external.equals(source)) {
+                // Bare source or a defined subcategory key only.
+                return category.equals(source)
+                        || !sourceCategoryParam(category).isEmpty()
+                        || category.contains(":");
+            }
         }
         return false;
     }
@@ -438,7 +525,13 @@ final class NewsStore {
         for (String[] entry : CATEGORIES) {
             if (entry[0].equals(category)) return true;
         }
-        return isExternalSource(category);
+        String source = sourceOfKey(category);
+        for (String label : sourceCategoryLabels(source)) {
+            if (sourceCategoryKey(source, label).equals(category)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -714,9 +807,15 @@ final class NewsStore {
             }
         }
         for (String source : EXTERNAL_SOURCES) {
-            long at = fetchedAt.optLong(source, 0);
-            if (now - at >= minAgeMs) {
-                stale.add(new String[]{source, String.valueOf(at)});
+            for (String label : sourceCategoryLabels(source)) {
+                String key = sourceCategoryKey(source, label);
+                long at = fetchedAt.optLong(key, 0);
+                // Subcategories join the rotation only once opened
+                // (fetchedAt stamped); defaults always rotate.
+                if (at == 0 && !key.equals(source)) continue;
+                if (now - at >= minAgeMs) {
+                    stale.add(new String[]{key, String.valueOf(at)});
+                }
             }
         }
         Collections.sort(stale, (a, b) -> Long.compare(
@@ -1163,7 +1262,7 @@ final class NewsStore {
             item.put("probedAt", now);
             JSONObject cached = findByUrlInCategory(
                     previous, item.optString("url"), category);
-            if (!"株価".equals(category) && cached != null
+            if (!"株価".equals(sourceOfKey(category)) && cached != null
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
                 // counts so ranking and display stay current.
@@ -1183,10 +1282,10 @@ final class NewsStore {
                 // (image + 続きを読む) was stored as the body:
                 // leave it empty so enrichExternal fetches the
                 // article page and extracts the thread.
-                boolean matomeStale = "5chまとめ".equals(category)
+                boolean matomeStale = "5chまとめ".equals(sourceOfKey(category))
                         && matomeBodyStale(cached.optString("body"));
                 if (!matomeStale
-                        && (!"Togetter".equals(category)
+                        && (!"Togetter".equals(sourceOfKey(category))
                                 || item.optJSONArray("posts") != null)) {
                     item.put("body", cached.optString("body"));
                 }
@@ -1264,33 +1363,88 @@ final class NewsStore {
 
     private static List<JSONObject> fetchExternalItems(String category)
             throws Exception {
-        if ("はてブ".equals(category)) {
-            return parseRdf(fetchText(
-                    "https://b.hatena.ne.jp/hotentry.rss"),
+        String source = sourceOfKey(category);
+        String param = sourceCategoryParam(category);
+        List<JSONObject> items;
+        if ("はてブ".equals(source)) {
+            items = parseRdf(fetchText("https://b.hatena.ne.jp/hotentry"
+                    + (param.isEmpty() ? "" : "/" + param) + ".rss"),
                     category, "");
-        }
-        if ("匿名はてな".equals(category)) {
-            return parseAnondPopular(fetchText(
-                    "https://anond.hatelabo.jp/"));
-        }
-        if ("note".equals(category)) {
-            return parseNoteTrend(fetchText("https://note.com/trend"));
-        }
-        if ("株価".equals(category)) {
-            return fetchMarketItems();
-        }
-        if ("Gigazine".equals(category)) {
-            return parseGigazineRss(fetchText(
+        } else if ("匿名はてな".equals(source)) {
+            items = parseAnondPopular(fetchText(
+                    "https://anond.hatelabo.jp/"),
+                    param.isEmpty() ? null : param);
+        } else if ("note".equals(source)) {
+            items = parseNoteTrend(fetchText("trend".equals(param)
+                    ? "https://note.com/trend"
+                    : "https://note.com/topic/" + param));
+        } else if ("株価".equals(source)) {
+            items = fetchMarketItems();
+        } else if ("Gigazine".equals(source)) {
+            items = parseGigazineRss(fetchText(
                     "https://gigazine.net/news/rss_2.0/"));
+            if (!param.isEmpty()) {
+                // No category feed: genre = keyword filter over
+                // the new-items RSS (title + description).
+                Pattern genre = Pattern.compile(param);
+                List<JSONObject> filtered = new ArrayList<>();
+                for (JSONObject item : items) {
+                    if (genre.matcher(item.optString("title") + " "
+                            + item.optString("description")).find()) {
+                        filtered.add(item);
+                    }
+                }
+                items = filtered;
+            }
+        } else if ("Togetter".equals(source)) {
+            items = fetchTogetterItems(param);
+        } else {
+            // 5chまとめ: 総合 merges the sites, subcategories are
+            // one site each.
+            String[][] feeds = {
+                {"オレ的ゲーム速報＠刃", "https://jin115.com/index.rdf",
+                 "jin115"},
+                {"ハムスター速報", "https://hamusoku.com/index.rdf",
+                 "hamusoku"},
+                {"痛いニュース", "https://itainews.com/index.rdf",
+                 "itainews"},
+            };
+            items = new ArrayList<>();
+            Exception error = null;
+            for (String[] feed : feeds) {
+                if (!param.isEmpty() && !param.equals(feed[2])) {
+                    continue;
+                }
+                try {
+                    items.addAll(parseRdf(
+                            fetchText(feed[1]), category, feed[0]));
+                } catch (Exception e) {
+                    error = e;
+                    Log.w(TAG, "matome " + feed[0] + " failed: "
+                            + shortError(e));
+                }
+            }
+            if (items.isEmpty() && error != null) throw error;
+            sortNewestFirst(items);
         }
-        if ("Togetter".equals(category)) {
-            // 注目のまとめ + 人気のまとめ (10 items each), deduped.
+        for (JSONObject item : items) item.put("category", category);
+        return items;
+    }
+
+    private static List<JSONObject> fetchTogetterItems(String param)
+            throws Exception {
+        if ("hot".equals(param) || "popular".equals(param)
+                || "news".equals(param)) {
+            // 注目 is the legacy merged view (hot + popular);
+            // 人気/ニュース are single feeds.
+            String[] feeds = "hot".equals(param)
+                    ? new String[] {"https://togetter.com/rss/hot",
+                            "https://togetter.com/rss/popular"}
+                    : new String[] {"https://togetter.com/rss/" + param};
             List<JSONObject> items = new ArrayList<>();
             Set<String> seen = new HashSet<>();
             Exception error = null;
-            for (String feed : new String[] {
-                    "https://togetter.com/rss/hot",
-                    "https://togetter.com/rss/popular"}) {
+            for (String feed : feeds) {
                 try {
                     for (JSONObject item : parseTogetterRss(
                             fetchText(feed))) {
@@ -1308,26 +1462,30 @@ final class NewsStore {
             sortNewestFirst(items);
             return items;
         }
-        // 5chまとめ: new posts from several matome sites' RDF feeds.
-        String[][] feeds = {
-            {"オレ的ゲーム速報＠刃", "https://jin115.com/index.rdf"},
-            {"ハムスター速報", "https://hamusoku.com/index.rdf"},
-            {"痛いニュース", "https://itainews.com/index.rdf"},
-        };
+        // Tag pages have no RSS; parse the matome list links.
+        String html = fetchText("https://togetter.com/t/"
+                + java.net.URLEncoder.encode(param, "UTF-8"));
+        return parseTogetterTagPage(html);
+    }
+
+    /** Togetter tag page: /li/<id> links with their titles. */
+    static List<JSONObject> parseTogetterTagPage(String html)
+            throws Exception {
         List<JSONObject> items = new ArrayList<>();
-        Exception error = null;
-        for (String[] feed : feeds) {
-            try {
-                items.addAll(parseRdf(
-                        fetchText(feed[1]), category, feed[0]));
-            } catch (Exception e) {
-                error = e;
-                Log.w(TAG, "matome " + feed[0] + " failed: "
-                        + shortError(e));
-            }
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile(
+                "href=\"(?:https://togetter\\.com)?(/li/(\\d+))\""
+                        + "[^>]*>(?:<[^>]+>)*([^<]{4,120})<",
+                Pattern.DOTALL).matcher(html);
+        while (m.find() && items.size() < 30) {
+            String url = "https://togetter.com" + m.group(1);
+            String title = unescape(m.group(3)).trim();
+            if (title.isEmpty() || !seen.add(url)) continue;
+            JSONObject item = externalItem("Togetter", title, url,
+                    "Togetter", 0);
+            item.put("commentsDisabled", true);
+            items.add(item);
         }
-        if (items.isEmpty() && error != null) throw error;
-        sortNewestFirst(items);
         return items;
     }
 
@@ -1713,7 +1871,7 @@ final class NewsStore {
                     body = description;
                 }
             }
-            if ("5chまとめ".equals(category)) {
+            if ("5chまとめ".equals(sourceOfKey(category))) {
                 // The matome feeds carry only a teaser (jin115 /
                 // hamusoku: image + 続きを読む link; itainews: a
                 // truncated thread), never the full body. Keep
@@ -2045,10 +2203,18 @@ final class NewsStore {
      */
     static List<JSONObject> parseAnondPopular(String html)
             throws Exception {
+        return parseAnondPopular(html, null);
+    }
+
+    static List<JSONObject> parseAnondPopular(String html,
+            String onlyBlock) throws Exception {
         List<JSONObject> items = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (String blockId : new String[] {
                 "popularentriesblock", "hotentriesblock"}) {
+            if (onlyBlock != null && !onlyBlock.equals(blockId)) {
+                continue;
+            }
             int start = html.indexOf(blockId);
             if (start < 0) continue;
             int end = html.indexOf("</ul>", start);
@@ -2270,7 +2436,7 @@ final class NewsStore {
     /** Prefetches body/image/comments for one external article. */
     private static void enrichExternal(Context context, String category,
             JSONObject item) throws Exception {
-        if ("note".equals(category)) {
+        if ("note".equals(sourceOfKey(category))) {
             String key = item.optString("noteKey");
             if (key.isEmpty()) {
                 Matcher km = Pattern.compile("/n/(n[0-9a-f]+)")
@@ -2287,15 +2453,15 @@ final class NewsStore {
                 }
             }
             fetchNoteComments(item, key);
-        } else if ("はてブ".equals(category)
-                || "Gigazine".equals(category)
-                || "Togetter".equals(category)
-                || "5chまとめ".equals(category)
-                || "匿名はてな".equals(category)) {
-            boolean togetterPostsMissing = "Togetter".equals(category)
+        } else if ("はてブ".equals(sourceOfKey(category))
+                || "Gigazine".equals(sourceOfKey(category))
+                || "Togetter".equals(sourceOfKey(category))
+                || "5chまとめ".equals(sourceOfKey(category))
+                || "匿名はてな".equals(sourceOfKey(category))) {
+            boolean togetterPostsMissing = "Togetter".equals(sourceOfKey(category))
                     && (item.optJSONArray("posts") == null
                             || item.optJSONArray("posts").length() == 0);
-            if ("Togetter".equals(category)
+            if ("Togetter".equals(sourceOfKey(category))
                     && !togetterPostsMissing
                     && !item.optString("body").isEmpty()) {
                 // Cached posts: self-heal image downloads that
@@ -2308,11 +2474,11 @@ final class NewsStore {
                     || togetterPostsMissing) {
                 try {
                     String html = fetchText(item.optString("url"));
-                    String body = "Togetter".equals(category)
+                    String body = "Togetter".equals(sourceOfKey(category))
                             ? extractTogetterBody(html)
-                            : "匿名はてな".equals(category)
+                            : "匿名はてな".equals(sourceOfKey(category))
                                     ? extractAnondBody(html)
-                                    : "5chまとめ".equals(category)
+                                    : "5chまとめ".equals(sourceOfKey(category))
                                             ? extractMatomeBody(html)
                                             : "";
                     if (body.isEmpty()) body = extractBody(html);
@@ -2320,7 +2486,7 @@ final class NewsStore {
                         body = item.optString("description");
                     }
                     item.put("body", body);
-                    if ("Togetter".equals(category)) {
+                    if ("Togetter".equals(sourceOfKey(category))) {
                         JSONArray posts = parseTogetterPosts(html);
                         // Matome paginate (~20 posts/page); page 1
                         // alone dropped later posts and their
@@ -2362,8 +2528,8 @@ final class NewsStore {
                     if (item.optString("body").isEmpty()) throw e;
                 }
             }
-            if ("はてブ".equals(category)
-                    || "匿名はてな".equals(category)) {
+            if ("はてブ".equals(sourceOfKey(category))
+                    || "匿名はてな".equals(sourceOfKey(category))) {
                 fetchHatenaComments(item);
             }
         }
