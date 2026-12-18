@@ -110,6 +110,7 @@ export function normalizeDevice(device: ApiDevice, status: Record<string, unknow
     voltage: numberValue(status.voltage) ?? previous?.voltage ?? null,
     electricCurrent: numberValue(status.electricCurrent) ?? previous?.electricCurrent ?? null,
     onlineStatus: stringValue(status.onlineStatus) ?? previous?.onlineStatus ?? null,
+    workingStatus: stringValue(status.workingStatus) ?? previous?.workingStatus ?? null,
     observedAt: Date.now(),
     error: null,
   };

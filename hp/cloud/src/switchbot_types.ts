@@ -24,6 +24,7 @@ export interface DeviceState {
   voltage: number | null;
   electricCurrent: number | null;
   onlineStatus: string | null;
+  workingStatus?: string | null;
   observedAt: number;
   error: string | null;
 }
@@ -50,3 +51,8 @@ export interface SwitchBotState {
 
 export const SENSOR_TYPES = new Set(["Motion Sensor", "Contact Sensor", "Presence Sensor"]);
 export const PLUG_TYPES = new Set(["Plug", "Plug Mini (US)", "Plug Mini (JP)", "Plug Mini (EU)"]);
+// Robot vacuums report workingStatus/battery/onlineStatus via the status API.
+// Model naming varies (S1, K10+, S10, K11+, ...), so match by pattern.
+export function isVacuumType(deviceType: string): boolean {
+  return /vacuum|cleaning robot/i.test(deviceType) || /^K(10|11|20)\+/.test(deviceType);
+}

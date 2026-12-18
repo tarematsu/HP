@@ -7,7 +7,7 @@ import {
 } from "./switchbot_api";
 import { switchBotWebhookUrl } from "./switchbot";
 import { applyAwayControls, applyWasherAutoOff, deriveSwitchBotState, failSafeSwitchBotState } from "./switchbot_state";
-import { PLUG_TYPES, SENSOR_TYPES } from "./switchbot_types";
+import { isVacuumType, PLUG_TYPES, SENSOR_TYPES } from "./switchbot_types";
 import type { ApiDevice } from "./switchbot_api";
 import type { DeviceState, SwitchBotEnv } from "./switchbot_types";
 import type { StateRow } from "./snapshot";
@@ -105,7 +105,7 @@ export async function fetchSwitchBotOptimized(baseEnv: Env): Promise<SwitchBotPo
   const devices: ApiDevice[] = [];
   for (const device of response.deviceList ?? []) {
     const type = device.deviceType ?? "";
-    if (SENSOR_TYPES.has(type) || PLUG_TYPES.has(type)) devices.push(device);
+    if (SENSOR_TYPES.has(type) || PLUG_TYPES.has(type) || isVacuumType(type)) devices.push(device);
   }
 
   const previousById = new Map<string, DeviceState>();
