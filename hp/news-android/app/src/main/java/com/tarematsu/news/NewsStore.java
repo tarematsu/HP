@@ -1988,6 +1988,21 @@ final class NewsStore {
     }
 
     /**
+     * Oliveカード 通常未払 estimate: the mail-notification month
+     * total (Olive usage notices plus the Octopus electricity
+     * bill, aggregated every morning by the card-usage job) as a
+     * negative account balance. The user accepts estimation
+     * error; the morning aggregation keeps it current. This is
+     * separate from the SMBC-card revolving/normal debts in the
+     * asset snapshot, so it is added to debt/net here rather
+     * than double-counted.
+     */
+    static long oliveNormalUnpaidYen(JSONObject card) {
+        if (card == null) return 0;
+        return -Math.max(0, card.optLong("monthTotalYen", 0));
+    }
+
+    /**
      * Merchant totals for the card pie: top 4 places plus その他
      * (which also absorbs items truncated from the 31-item list,
      * so the slices always sum to the month total).
@@ -2027,6 +2042,18 @@ final class NewsStore {
             places.put(entry);
         }
         return places;
+    }
+
+    /**
+     * Asset/liability ordering used everywhere (口座別一覧・内訳・
+     * 保有・借金): assets (non-negative) first, liabilities below,
+     * each group by absolute amount descending.
+     */
+    static int compareAssetAmounts(long a, long b) {
+        boolean aDebt = a < 0;
+        boolean bDebt = b < 0;
+        if (aDebt != bDebt) return aDebt ? 1 : -1;
+        return Long.compare(Math.abs(b), Math.abs(a));
     }
 
     static String formatYen(long yen) {
@@ -2144,8 +2171,15 @@ final class NewsStore {
         if (!changeText.isEmpty()) body.append(changeText).append("\n");
         if (categories != null && categories.length() > 0) {
             body.append("\n【内訳】\n");
+            List<JSONObject> sortedCategories = new ArrayList<>();
             for (int i = 0; i < categories.length(); i++) {
                 JSONObject category = categories.optJSONObject(i);
+                if (category != null) sortedCategories.add(category);
+            }
+            Collections.sort(sortedCategories, (a, b) ->
+                    compareAssetAmounts(a.optLong("amountYen", 0),
+                            b.optLong("amountYen", 0)));
+            for (JSONObject category : sortedCategories) {
                 if (category == null) continue;
                 body.append(category.optString("name")).append("　")
                         .append(formatYen(
@@ -2154,10 +2188,20 @@ final class NewsStore {
                 JSONArray accounts =
                         category.optJSONArray("accounts");
                 if (accounts != null) {
+                    List<JSONObject> sortedAccounts =
+                            new ArrayList<>();
                     for (int j = 0; j < accounts.length(); j++) {
                         JSONObject account =
                                 accounts.optJSONObject(j);
-                        if (account == null) continue;
+                        if (account != null) {
+                            sortedAccounts.add(account);
+                        }
+                    }
+                    Collections.sort(sortedAccounts, (a, b) ->
+                            compareAssetAmounts(
+                                    a.optLong("amountYen", 0),
+                                    b.optLong("amountYen", 0)));
+                    for (JSONObject account : sortedAccounts) {
                         body.append("　")
                                 .append(account.optString("name"))
                                 .append("　").append(formatYen(
@@ -2245,10 +2289,20 @@ final class NewsStore {
                 JSONArray accounts =
                         category.optJSONArray("accounts");
                 if (accounts != null) {
+                    List<JSONObject> sortedAccounts =
+                            new ArrayList<>();
                     for (int j = 0; j < accounts.length(); j++) {
                         JSONObject account =
                                 accounts.optJSONObject(j);
-                        if (account == null) continue;
+                        if (account != null) {
+                            sortedAccounts.add(account);
+                        }
+                    }
+                    Collections.sort(sortedAccounts, (a, b) ->
+                            compareAssetAmounts(
+                                    a.optLong("amountYen", 0),
+                                    b.optLong("amountYen", 0)));
+                    for (JSONObject account : sortedAccounts) {
                         String accountName =
                                 account.optString("name");
                         accountTotals.merge(accountName,
@@ -2258,21 +2312,43 @@ final class NewsStore {
                 }
             }
         }
+        long oliveUnpaid = oliveNormalUnpaidYen(card);
+        if (card != null) {
+            accountTotals.merge("Oliveカード 通常未払",
+                    oliveUnpaid, Long::sum);
+        }
+        // 内訳: assets above, liabilities below.
+        List<JSONObject> dashCategoryList = new ArrayList<>();
+        for (int i = 0; i < dashCategories.length(); i++) {
+            JSONObject entry = dashCategories.optJSONObject(i);
+            if (entry != null) dashCategoryList.add(entry);
+        }
+        Collections.sort(dashCategoryList, (a, b) ->
+                compareAssetAmounts(a.optLong("amount", 0),
+                        b.optLong("amount", 0)));
+        dashCategories = new JSONArray();
+        for (JSONObject entry : dashCategoryList) {
+            dashCategories.put(entry);
+        }
         List<java.util.Map.Entry<String, Long>> accountList =
                 new ArrayList<>(accountTotals.entrySet());
-        Collections.sort(accountList, (a, b) -> Long.compare(
-                Math.abs(b.getValue()), Math.abs(a.getValue())));
+        Collections.sort(accountList, (a, b) ->
+                compareAssetAmounts(a.getValue(), b.getValue()));
         JSONArray dashAccounts = new JSONArray();
         for (java.util.Map.Entry<String, Long> entry : accountList) {
             JSONObject account = new JSONObject();
             account.put("name", entry.getKey());
             account.put("amount", entry.getValue().longValue());
+            if ("Oliveカード 通常未払".equals(entry.getKey())) {
+                account.put("note",
+                        "メール通知集計による推定（電気代含む）");
+            }
             dashAccounts.put(account);
         }
         totalItem.put("assetDashboard", true);
         totalItem.put("assetGross", gross);
-        totalItem.put("assetDebt", debtTotal);
-        totalItem.put("assetNet", total);
+        totalItem.put("assetDebt", debtTotal - oliveUnpaid);
+        totalItem.put("assetNet", total + oliveUnpaid);
         totalItem.put("assetCategories", dashCategories);
         totalItem.put("assetAccounts", dashAccounts);
 
@@ -2290,7 +2366,10 @@ final class NewsStore {
                     cardPlaceTotals(cardItems, cardTotal));
             JSONArray recent = new JSONArray();
             StringBuilder cardBody = new StringBuilder();
-            cardBody.append("\n【クレカ】\n今月のクレカ利用額　")
+            cardBody.append("\n【クレカ】\nOliveカード 通常未払　")
+                    .append(formatYen(oliveUnpaid))
+                    .append("（メール通知集計による推定、電気代含む）\n");
+            cardBody.append("今月のクレカ利用額　")
                     .append(formatYen(cardTotal)).append("\n");
             long remaining = cardRemainingYen(cardTotal);
             cardBody.append("あと使える額　")
@@ -2331,9 +2410,9 @@ final class NewsStore {
                 JSONObject holding = holdings.optJSONObject(i);
                 if (holding != null) sorted.add(holding);
             }
-            Collections.sort(sorted, (a, b) -> Long.compare(
-                    Math.abs(b.optLong("valueYen", 0)),
-                    Math.abs(a.optLong("valueYen", 0))));
+            Collections.sort(sorted, (a, b) ->
+                    compareAssetAmounts(a.optLong("valueYen", 0),
+                            b.optLong("valueYen", 0)));
             for (int i = 0; i < sorted.size(); i++) {
                 JSONObject holding = sorted.get(i);
                 long value = holding.optLong("valueYen", 0);
@@ -2375,9 +2454,16 @@ final class NewsStore {
         }
 
         if (debts != null) {
+            List<JSONObject> sortedDebts = new ArrayList<>();
             for (int i = 0; i < debts.length(); i++) {
                 JSONObject debt = debts.optJSONObject(i);
-                if (debt == null) continue;
+                if (debt != null) sortedDebts.add(debt);
+            }
+            Collections.sort(sortedDebts, (a, b) ->
+                    compareAssetAmounts(-a.optLong("balanceYen", 0),
+                            -b.optLong("balanceYen", 0)));
+            for (int i = 0; i < sortedDebts.size(); i++) {
+                JSONObject debt = sortedDebts.get(i);
                 long balance = debt.optLong("balanceYen", 0);
                 long payment = debt.optLong("monthlyPaymentYen", 0);
                 long principal = debt.optLong("principalYen", 0);

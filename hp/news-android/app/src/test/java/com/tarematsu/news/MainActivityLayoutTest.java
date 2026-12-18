@@ -1221,7 +1221,9 @@ public class MainActivityLayoutTest {
                 "{\"totalYen\":1234567,\"dayChangeYen\":-8901,"
                 + "\"categories\":[{\"name\":\"株式\","
                 + "\"amountYen\":1000000,\"accounts\":[{\"name\":"
-                + "\"SBI証券\",\"amountYen\":1000000}]}],"
+                + "\"SBI証券\",\"amountYen\":1000000},"
+                + "{\"name\":\"ゆうちょ銀行\","
+                + "\"amountYen\":100}]}],"
                 + "\"holdings\":[{\"name\":\"ファンドA\","
                 + "\"category\":\"投資信託\",\"institution\":"
                 + "\"SBI証券\",\"account\":\"特定\","
@@ -1307,6 +1309,37 @@ public class MainActivityLayoutTest {
         assertTrue(places.optJSONObject(4).optLong("amount")
                 == 259);
         assertTrue(dash.optJSONArray("cardRecent").length() == 3);
+        // Olive normal unpaid appears in 口座別一覧 as a negative
+        // estimate from the mail aggregation (electricity incl.),
+        // and is reflected in debt/net.
+        assertTrue(NewsStore.oliveNormalUnpaidYen(card) == -21671);
+        org.json.JSONArray accounts =
+                dash.optJSONArray("assetAccounts");
+        org.json.JSONObject olive = null;
+        for (int i = 0; i < accounts.length(); i++) {
+            org.json.JSONObject account = accounts.optJSONObject(i);
+            if ("Oliveカード 通常未払".equals(
+                    account.optString("name"))) {
+                olive = account;
+            }
+        }
+        assertTrue("olive account: " + accounts, olive != null);
+        assertTrue(olive.optLong("amount") == -21671);
+        assertTrue(olive.optString("note").contains("推定"));
+        assertTrue(dash.optLong("assetNet") == 1234567 - 21671);
+        assertTrue(dash.optString("body")
+                .contains("Oliveカード 通常未払　-¥21,671"));
+        // Assets above, liabilities below, even when the liability
+        // is larger than a small asset account.
+        assertEquals("SBI証券",
+                accounts.optJSONObject(0).optString("name"));
+        assertEquals("ゆうちょ銀行",
+                accounts.optJSONObject(1).optString("name"));
+        assertEquals("Oliveカード 通常未払",
+                accounts.optJSONObject(2).optString("name"));
+        assertTrue(NewsStore.compareAssetAmounts(100, -999999) < 0);
+        assertTrue(NewsStore.compareAssetAmounts(-100, -999999) > 0);
+        assertTrue(NewsStore.compareAssetAmounts(100, 999999) > 0);
         assertTrue(dash.optString("body")
                 .contains("今月のクレカ利用額　¥21,671"));
         assertTrue(dash.optString("body")

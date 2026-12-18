@@ -1183,10 +1183,18 @@ public class MainActivity extends Activity {
                 long amount = account.optLong("amount", 0);
                 LinearLayout line = row();
                 line.setPadding(0, dp(8), 0, dp(8));
+                LinearLayout nameCol = col();
                 TextView name = tv(account.optString("name"),
                         15, INK, false);
                 name.setSingleLine(true);
-                line.addView(name, weight(1f));
+                nameCol.addView(name);
+                String note = account.optString("note");
+                if (!note.isEmpty()) {
+                    TextView noteView = tv(note, 11, FAINT, false);
+                    noteView.setSingleLine(true);
+                    nameCol.addView(noteView);
+                }
+                line.addView(nameCol, weight(1f));
                 TextView value = tv(NewsStore.formatYen(amount), 15,
                         amount < 0 ? Color.rgb(235, 90, 90) : INK,
                         true);
@@ -1369,8 +1377,12 @@ public class MainActivity extends Activity {
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         top.addView(name, weight(1f));
+        boolean assetRow = "資産".equals(NewsStore.sourceOfKey(
+                article.optString("category")));
+        boolean liability = assetRow
+                && article.optString("marketPrice").startsWith("-");
         TextView price = tv(article.optString("marketPrice"),
-                20, INK, true);
+                20, liability ? Color.rgb(235, 90, 90) : INK, true);
         price.setGravity(Gravity.END);
         price.setSingleLine(true);
         LinearLayout.LayoutParams priceParams = wrap();
@@ -1386,11 +1398,13 @@ public class MainActivity extends Activity {
         boolean up = article.optBoolean("marketUp", true);
         int color = up ? Color.rgb(235, 90, 90) : BLUE;
         // Asset meta (区分・今月支払) is information, not a price
-        // move: keep it blue/gray instead of red-up coloring.
-        boolean asset = "資産".equals(NewsStore.sourceOfKey(
-                article.optString("category")));
+        // move: assets blue, liabilities red, instead of the
+        // red-up/blue-down market coloring.
         TextView change = tv(article.optString("marketChange"),
-                12, asset ? BLUE : color, true);
+                12, assetRow
+                        ? (liability
+                                ? Color.rgb(235, 90, 90) : BLUE)
+                        : color, true);
         change.setMaxLines(2);
         change.setEllipsize(android.text.TextUtils.TruncateAt.END);
         change.setGravity(Gravity.END);
@@ -1407,7 +1421,7 @@ public class MainActivity extends Activity {
         }
         row.addView(meta);
         View spark = marketChart(article, false);
-        if (spark != null && !asset) {
+        if (spark != null && !assetRow) {
             LinearLayout.LayoutParams sparkParams =
                     new LinearLayout.LayoutParams(dp(120), dp(30));
             sparkParams.topMargin = dp(6);
