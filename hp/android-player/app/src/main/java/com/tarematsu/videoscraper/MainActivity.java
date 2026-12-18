@@ -36,6 +36,7 @@ public final class MainActivity extends Activity {
     private static final String DEFAULT_URL = "https://example.workers.dev";
 
     private WebView webView;
+    private View privacyOverlay;
     private AlertDialog urlDialog;
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
@@ -51,6 +52,8 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         refreshNativeOrientation();
+        // Black recents/app-switcher thumbnail (also blocks screenshots).
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         WindowManager.LayoutParams p = getWindow().getAttributes();
         p.screenBrightness = 1.0f;
@@ -92,8 +95,27 @@ public final class MainActivity extends Activity {
         webView.addJavascriptInterface(new NativeBridge(), "VideoPlayerNative");
         webView.setWebViewClient(new Client());
         webView.setWebChromeClient(new Chrome());
-        setContentView(webView);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xff000000);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Black lock overlay: shown until authentication succeeds and again
+        // immediately on pause, so returning from another app never reveals
+        // the previous video behind/before the biometric prompt.
+        privacyOverlay = new View(this);
+        privacyOverlay.setBackgroundColor(0xff000000);
+        privacyOverlay.setClickable(true);
+        privacyOverlay.setFocusable(true);
+        root.addView(privacyOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
         webView.requestFocus();
+    }
+
+    private void setPrivacyOverlayVisible(boolean visible) {
+        if (privacyOverlay == null) return;
+        privacyOverlay.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible) privacyOverlay.bringToFront();
     }
 
     private void showAuthenticationPrompt() {
@@ -256,6 +278,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         foreground = true;
+        if (!authenticated) setPrivacyOverlayVisible(true);
         refreshNativeOrientation();
         if (webView != null) {
             webView.resumeTimers();
@@ -267,6 +290,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        // Cover the video before anything else so the recents thumbnail and
+        // the pre-authentication return screen are black.
+        setPrivacyOverlayVisible(true);
+        hideCustomView();
         foreground = false;
         authenticated = false;
         authPromptActive = false;
@@ -355,6 +382,7 @@ public final class MainActivity extends Activity {
             authPromptActive = false;
             cancellationSignal = null;
             authenticated = true;
+            setPrivacyOverlayVisible(false);
             if (foreground && !isFinishing() && !isDestroyed()) loadConfiguredUrl();
         }
 
