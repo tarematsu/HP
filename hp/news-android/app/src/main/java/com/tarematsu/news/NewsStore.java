@@ -63,7 +63,30 @@ final class NewsStore {
     static synchronized JSONArray load(Context context) {
         JSONObject root = loadRoot(context);
         JSONArray articles = root.optJSONArray("articles");
-        return articles == null ? new JSONArray() : articles;
+        if (articles == null) return new JSONArray();
+        // Clean boilerplate out of articles cached by older versions and
+        // persist the cleaned copy so it stays gone offline.
+        boolean changed = false;
+        for (int i = 0; i < articles.length(); i++) {
+            JSONObject article = articles.optJSONObject(i);
+            if (article == null) continue;
+            String body = article.optString("body");
+            String cleaned = cleanBody(body);
+            if (!cleaned.equals(body)) {
+                try {
+                    article.put("body", cleaned);
+                    changed = true;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (changed) {
+            try {
+                writeStore(context, articles, root.optLong("fetchedAt", 0));
+            } catch (Exception ignored) {
+            }
+        }
+        return articles;
     }
 
     static synchronized long lastFetch(Context context) {
@@ -362,18 +385,60 @@ final class NewsStore {
     }
 
     private static String extractBody(String html) {
+        // Drop <noscript> blocks first: that is where the
+        // "JavaScriptの設定を有効にしてください" boilerplate lives.
+        String cleaned = html.replaceAll(
+                "(?is)<noscript[^>]*>.*?</noscript>", " ");
         // Article body paragraphs; fall back to all long paragraphs.
         StringBuilder sb = new StringBuilder();
         Matcher m = Pattern.compile("<p[^>]*>(.*?)</p>", Pattern.DOTALL)
-                .matcher(html);
+                .matcher(cleaned);
         while (m.find() && sb.length() < 20000) {
             String text = stripTags(m.group(1)).trim();
-            if (text.length() >= 30) {
+            if (text.length() >= 30 && !isBoilerplate(text)) {
                 if (sb.length() > 0) sb.append("\n\n");
                 sb.append(text);
             }
         }
-        return sb.toString();
+        return cleanBody(sb.toString());
+    }
+
+    /**
+     * Removes Yahoo page boilerplate (noscript/JavaScript notices) and
+     * author-line noise from an article body. Applied at parse time and
+     * to already-cached articles on load.
+     */
+    static String cleanBody(String body) {
+        if (body == null || body.isEmpty()) return "";
+        String text = body
+                .replaceAll("Yahoo!ニュースのすべての機能を利用するためには、?"
+                        + "\\s*JavaScriptの設定を有効にしてください。?", "")
+                .replaceAll("JavaScriptの設定を変更する方法はこちら。?", "")
+                .replaceAll("JavaScriptの設定を有効にしてください。?", "");
+        StringBuilder sb = new StringBuilder();
+        for (String paragraph : text.split("\n{2,}")) {
+            String p = paragraph.trim();
+            if (p.isEmpty() || isBoilerplate(p)) continue;
+            if (sb.length() > 0) sb.append("\n\n");
+            sb.append(p);
+        }
+        return sb.toString().trim();
+    }
+
+    private static boolean isBoilerplate(String text) {
+        if (text.contains("JavaScriptの設定")
+                || text.contains("JavaScriptを有効")
+                || text.contains("すべての機能を利用するためには")
+                || text.contains("Cookieの設定を有効")
+                || text.contains("ブラウザの設定でJavaScript")) {
+            return true;
+        }
+        // Author line, e.g. "西山守桜美林大学准教授/コンサルタント"
+        // + "フォロー12/18(金) 8:17（写真:…）".
+        return text.length() < 150
+                && text.contains("フォロー")
+                && Pattern.compile("\\d{1,2}/\\d{1,2}\\([日月火水木金土]\\)")
+                        .matcher(text).find();
     }
 
     /** Total comment count as shown on the original pages, or 0. */

@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "versionName": "1.2.0",
+  "versionCode": 5,
+  "versionName": "1.2.1",
   "apkUrl": "https://raw.githubusercontent.com/tarematsu/HP/main/hp/news-android/dist/News.apk",
-  "sha256": "c238fd916d184a628f00a120ab7f2d4dd9b221f44840a34117c2e03cf661ec6d"
+  "sha256": "55ce547c8bd9fca6abe50aaedf45b1a9be161df61596c67accdecaf3f6532313"
 }
