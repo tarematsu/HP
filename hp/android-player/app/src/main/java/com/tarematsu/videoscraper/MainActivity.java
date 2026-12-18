@@ -135,10 +135,6 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(0xff000000);
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        mangaView = createMangaView();
-        mangaView.setVisibility(View.GONE);
-        root.addView(mangaView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // Black lock overlay: shown until authentication succeeds and again
         // immediately on pause, so returning from another app never reveals
         // the previous video behind/before the biometric prompt.
@@ -187,6 +183,12 @@ public final class MainActivity extends Activity {
             public void onPageFinished(WebView v, String url) {
                 v.evaluateJavascript(MANGA_INJECT_JS, null);
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                if (v == mangaView) destroyMangaView();
+                return true;
+            }
         });
         return view;
     }
@@ -200,7 +202,7 @@ public final class MainActivity extends Activity {
         return host.equals("nhentai.net") || host.endsWith(".nhentai.net");
     }
 
-    private void openManga() {
+    private void showManga() {
         if (!authenticated || isFinishing() || isDestroyed()) return;
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
         if (mangaView == null) {
@@ -514,7 +516,7 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void openManga() {
-            runOnUiThread(() -> openManga());
+            runOnUiThread(() -> MainActivity.this.showManga());
         }
 
         @JavascriptInterface

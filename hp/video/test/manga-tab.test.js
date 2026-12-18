@@ -44,3 +44,12 @@ test('manga browsing leaves no history, cache, or cookies', () => {
   // Player cookies are shared via CookieManager and must not be wiped.
   assert.doesNotMatch(activity, /removeAllCookies/);
 });
+
+test('bridge openManga does not recurse into itself', () => {
+  // Regression: runOnUiThread(() -> openManga()) inside NativeBridge
+  // re-invoked the bridge method forever, flooding the main thread.
+  assert.match(activity, /MainActivity\.this\.showManga\(\)/);
+  assert.doesNotMatch(activity, /runOnUiThread\(\(\) -> openManga\(\)\)/);
+  // Manga WebView is created lazily on open (and loaded), not eagerly.
+  assert.doesNotMatch(activity, /mangaView = createMangaView\(\);\s*mangaView\.setVisibility/);
+});
