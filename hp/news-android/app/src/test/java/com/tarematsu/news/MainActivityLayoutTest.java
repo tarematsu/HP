@@ -269,10 +269,14 @@ public class MainActivityLayoutTest {
                 + "<a href=\"/articles/0123456789abcdef4567\">"
                 + "<span>13</span><span>1:00 【速報】東関道で衝突事故</span>"
                 + "<span>日テレNEWS NNN</span><span>12/18(金) 9:42</span>"
-                + "<span>125 件/時</span></a>";
+                + "<span>125 件/時</span></a>"
+                + "<a href=\"/articles/0123456789abcdef89ab\">"
+                + "<span>5</span><span>13:00 【速報】日銀が利上げ決定</span>"
+                + "<span>共同通信</span><span>12/18(金) 12:05</span>"
+                + "<span>300 件/時</span></a>";
         java.util.List<org.json.JSONObject> items =
                 NewsStore.parseCommentRanking(html, "国内");
-        assertTrue("two ranking items", items.size() == 2);
+        assertTrue("three ranking items", items.size() == 3);
         assertTrue("rank kept as data",
                 items.get(0).optInt("commentRank", 0) == 10);
         assertTrue("rank stripped from title: "
@@ -283,6 +287,14 @@ public class MainActivityLayoutTest {
                         + items.get(1).optString("title"),
                 items.get(1).optString("title")
                         .startsWith("1:00 【速報】"));
+        // A headline starting with a two-digit time is not a rank:
+        // rank 5 is separate data, "13:00" stays in the title.
+        assertTrue("time-led headline rank is data",
+                items.get(2).optInt("commentRank", 0) == 5);
+        assertTrue("time kept in title: "
+                        + items.get(2).optString("title"),
+                items.get(2).optString("title")
+                        .startsWith("13:00 【速報】"));
 
         // Legacy cache titles with glued rank numbers are cleaned
         // and the rank recovered; number-led headlines without a
@@ -301,6 +313,46 @@ public class MainActivityLayoutTest {
         NewsStore.cleanCachedTitle(plain);
         assertTrue("plain number-led title untouched",
                 plain.optString("title").startsWith("3等陸曹"));
+
+        // Legitimate time/number-led headlines on ranking articles
+        // (commentRate present, title from og:title) must not be
+        // mistaken for a glued rank and mangled.
+        String[][] legit = {
+                {"13:00【速報】日銀が利上げ決定", "13:00【速報】"},
+                {"1:00【速報】東関道で衝突事故", "1:00【速報】"},
+                {"3等陸曹、母親に手紙", "3等陸曹"},
+                {"5G対応エリアを拡大", "5G対応"},
+                {"3.11から15年", "3.11から"},
+                {"2.5倍に増加", "2.5倍"},
+                {"25:00深夜の放送", "25:00"},
+        };
+        for (String[] c : legit) {
+            org.json.JSONObject a = new org.json.JSONObject();
+            a.put("title", c[0]);
+            a.put("commentRate", 100);
+            NewsStore.cleanCachedTitle(a);
+            assertTrue("legit title untouched: " + c[0]
+                            + " -> " + a.optString("title"),
+                    a.optString("title").equals(c[0]));
+        }
+        // Glued rank + time (3-4 digits before the colon) splits
+        // back into the headline time; ambiguous splits prefer
+        // the 1-digit rank + two-digit hour.
+        String[][] glued = {
+                {"131:00【速報】東関道で衝突", "1:00【速報】東関道で衝突"},
+                {"113:00【速報】日銀が利上げ", "13:00【速報】日銀が利上げ"},
+                {"101:00【速報】深夜の事故", "1:00【速報】深夜の事故"},
+                {"240:00【速報】未明の地震", "0:00【速報】未明の地震"},
+        };
+        for (String[] c : glued) {
+            org.json.JSONObject a = new org.json.JSONObject();
+            a.put("title", c[0]);
+            a.put("commentRate", 100);
+            NewsStore.cleanCachedTitle(a);
+            assertTrue("glued rank stripped: " + c[0]
+                            + " -> " + a.optString("title"),
+                    a.optString("title").equals(c[1]));
+        }
 
         // Overall ranks scatter within a category: stamp by URL,
         // clear for articles outside the overall top 40.

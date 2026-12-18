@@ -233,8 +233,13 @@ final class NewsStore {
      * Older versions glued the ranking number onto the title
      * ("10“私的訓練”...", "131:00【速報】..." = 13位 + "1:00...").
      * Strip it back off for articles known to come from a ranking
-     * page (commentRate present), so legitimate number-led
-     * headlines stay untouched. The glued number was the category
+     * page (commentRate present) — but only where the glued rank
+     * is unambiguous, because this also runs on enriched copies
+     * whose title is the legitimate og:title. A headline that
+     * itself starts with a time ("13:00【速報】...", "1:00...") or
+     * a number ("3等陸曹...", "5G...", "3.11...") must survive:
+     * a glued rank + time has 3-4 digits before the colon, a
+     * plain time at most 2. The glued number was the category
      * rank, not the overall rank, so it is not kept as ordering
      * data; overallRank is (re)assigned on refresh.
      */
@@ -242,25 +247,46 @@ final class NewsStore {
         article.remove("commentRank"); // legacy category-rank field
         if (article.optDouble("commentRate", 0) <= 0) return;
         String title = article.optString("title");
-        Matcher m = Pattern.compile(
-                "^(\\d{1,2})(\\d{1,2}:\\d{2}.*)$",
-                Pattern.DOTALL).matcher(title);
-        if (!m.matches()) {
-            m = Pattern.compile(
-                    "^(\\d{1,2})(?=[“〈「『【《])").matcher(title);
-            if (!m.find()) {
-                m = Pattern.compile(
-                        "^([1-9]\\d?)(?=[^\\d\\s等人年月日時分秒%円台件歳回位])")
-                        .matcher(title);
-                if (!m.find()) return;
+        String rest = stripGluedRankTime(title);
+        if (rest == null) {
+            Matcher m = Pattern.compile(
+                    "^([1-9]\\d?)(?=[“〈「『【《])").matcher(title);
+            if (m.find() && Integer.parseInt(m.group(1)) <= 40) {
+                rest = title.substring(m.end(1));
             }
         }
-        try {
-            String rest = m.groupCount() >= 2 && m.group(2) != null
-                    ? m.group(2) : title.substring(m.end(1));
-            if (!rest.trim().isEmpty()) article.put("title", rest.trim());
-        } catch (Exception ignored) {
+        if (rest != null && !rest.trim().isEmpty()) {
+            try {
+                article.put("title", rest.trim());
+            } catch (Exception ignored) {
+            }
         }
+    }
+
+    /**
+     * "131:00【速報】..." (13位 + "1:00...") -> "1:00【速報】...".
+     * Returns null unless 3-4 digits precede the colon and they
+     * split into a rank (1-40) plus a valid time (hour 0-23 with
+     * no leading zero, minute 00-59), so plain times like
+     * "13:00..." / "1:00..." are never touched. Ambiguous splits
+     * ("113:00" = 1位+"13:00" or 11位+"3:00") prefer the
+     * 1-digit rank: a two-digit hour in a headline is far more
+     * common than a one-digit one.
+     */
+    private static String stripGluedRankTime(String title) {
+        Matcher m = Pattern.compile("^(\\d{3,4}):([0-5]\\d)(.*)$",
+                Pattern.DOTALL).matcher(title);
+        if (!m.matches()) return null;
+        String digits = m.group(1);
+        for (int rankLen = 1; rankLen <= 2; rankLen++) {
+            String hour = digits.substring(rankLen);
+            if (hour.length() > 1 && hour.startsWith("0")) continue;
+            int rank = Integer.parseInt(digits.substring(0, rankLen));
+            if (rank < 1 || rank > 40) continue;
+            if (Integer.parseInt(hour) > 23) continue;
+            return hour + ":" + m.group(2) + m.group(3);
+        }
+        return null;
     }
 
     /**
