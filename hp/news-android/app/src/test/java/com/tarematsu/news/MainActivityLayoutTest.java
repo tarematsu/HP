@@ -56,6 +56,27 @@ public class MainActivityLayoutTest {
         assertTrue("category tab should be near the top",
                 topOf(tab) < H / 4);
 
+        // スポーツ/ライフ/地域 categories were removed.
+        assertTrue("スポーツ tab should be gone",
+                findText(activity, "スポーツ") == null);
+        assertTrue("ライフ tab should be gone",
+                findText(activity, "ライフ") == null);
+        assertTrue("地域 tab should be gone",
+                findText(activity, "地域") == null);
+        // Periodic auto refresh is unmetered (Wi-Fi) only.
+        android.app.job.JobScheduler scheduler = activity
+                .getSystemService(android.app.job.JobScheduler.class);
+        boolean unmeteredJob = false;
+        for (android.app.job.JobInfo job
+                : scheduler.getAllPendingJobs()) {
+            if (job.getNetworkType()
+                    == android.app.job.JobInfo.NETWORK_TYPE_UNMETERED) {
+                unmeteredJob = true;
+            }
+        }
+        assertTrue("periodic job must require unmetered network",
+                unmeteredJob);
+
         TextView status = findContaining(activity, "件");
         assertNotNull("status line missing", status);
         assertOnScreen("status", status);
@@ -75,6 +96,13 @@ public class MainActivityLayoutTest {
         assertNotNull("newer article row missing", newer);
         assertTrue("hero above newer low-comment article",
                 topOf(title) < topOf(newer));
+        // Removed-category cache is pruned on launch.
+        File store = new File(RuntimeEnvironment.getApplication()
+                .getFilesDir(), "news/articles.json");
+        String stored = new String(java.nio.file.Files
+                .readAllBytes(store.toPath()), StandardCharsets.UTF_8);
+        assertTrue("removed category cache should be pruned",
+                !stored.contains("スポーツ"));
     }
 
     @Test
@@ -193,6 +221,35 @@ public class MainActivityLayoutTest {
                 refreshing);
     }
 
+    @Test
+    public void commentCountChangeUpdatesRateAndScore()
+            throws Exception {
+        long now = System.currentTimeMillis();
+        org.json.JSONObject article = new org.json.JSONObject();
+        article.put("commentCount", 100);
+        article.put("pubEpoch", now - 2L * 60 * 60 * 1000);
+        article.put("comments", new org.json.JSONArray());
+        double before = NewsStore.score(article, now);
+        // Count grew 100 -> 220 over the last hour: velocity from
+        // the delta, and the composite score rises accordingly.
+        article.put("commentCount", 220);
+        NewsStore.updateCommentRate(article, 100, 220,
+                now - 60L * 60 * 1000, now, 0);
+        assertTrue("rate from delta",
+                Math.abs(article.optDouble("commentRate", 0) - 120) < 1);
+        assertTrue("score rises with comment count",
+                NewsStore.score(article, now) > before);
+        // Ranking velocity wins over the delta estimate.
+        NewsStore.updateCommentRate(article, 220, 230,
+                now - 60L * 60 * 1000, now, 55);
+        assertTrue("ranking rate wins",
+                Math.abs(article.optDouble("commentRate", 0) - 55) < 1);
+        // No ranking and no usable delta: stale rate is cleared so
+        // score() estimates from count/age.
+        NewsStore.updateCommentRate(article, 230, 230, now, now, 0);
+        assertTrue("stale rate cleared", !article.has("commentRate"));
+    }
+
     private void dispatch(android.widget.ListView list, int action,
                           long time, float y) {
         android.view.MotionEvent event = android.view.MotionEvent.obtain(
@@ -267,6 +324,12 @@ public class MainActivityLayoutTest {
                 + "\"body\":\"新着本文です。\",\"source\":\"共同通信\","
                 + "\"image\":\"\",\"commentCount\":1,\"comments\":[],"
                 + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 60000)
+                + "},{"
+                + "\"title\":\"削除カテゴリ見出し\",\"category\":\"スポーツ\","
+                + "\"url\":\"https://news.yahoo.co.jp/articles/test3\","
+                + "\"body\":\"本文\",\"source\":\"共同通信\",\"image\":\"\","
+                + "\"commentCount\":3,\"comments\":[],"
+                + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 120000)
                 + "}]}";
         try (FileOutputStream os = new FileOutputStream(
                 new File(dir, "articles.json"))) {

@@ -11,6 +11,9 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -69,8 +72,7 @@ public class MainActivity extends Activity {
     private static final int GREEN = Color.rgb(168, 230, 170);
     // Original tab order.
     private static final String[] CATEGORIES = {
-        "主要", "エンタメ", "スポーツ", "国内", "経済", "国際",
-        "IT", "科学", "ライフ", "地域",
+        "主要", "エンタメ", "国内", "経済", "国際", "IT", "科学",
     };
 
     private enum Screen { LIST, DETAIL }
@@ -132,7 +134,7 @@ public class MainActivity extends Activity {
         JobInfo job = new JobInfo.Builder(JOB_ID,
                 new ComponentName(context, RefreshJobService.class))
                 .setPeriodic(6L * 60 * 60 * 1000)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
                 .setPersisted(true)
                 .build();
         scheduler.schedule(job);
@@ -140,6 +142,22 @@ public class MainActivity extends Activity {
 
     private void schedulePeriodicRefresh() {
         schedulePeriodicRefresh(this);
+    }
+
+    /**
+     * Automatic refresh (startup / category tap / periodic job) runs
+     * only on an unmetered network (Wi-Fi); manual pull-to-refresh
+     * is allowed on mobile data too.
+     */
+    static boolean isUnmetered(android.content.Context context) {
+        ConnectivityManager cm =
+                context.getSystemService(ConnectivityManager.class);
+        if (cm == null) return false;
+        Network network = cm.getActiveNetwork();
+        if (network == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+        return caps != null && caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
     }
 
     private int dp(float value) {
@@ -421,6 +439,15 @@ public class MainActivity extends Activity {
         final String category = selectedCategory;
         final int generation = ++loadGeneration;
         new Thread(() -> {
+            if (!prefs().getBoolean("prunedRemovedCategories", false)) {
+                try {
+                    NewsStore.pruneRemovedCategories(this);
+                    prefs().edit()
+                            .putBoolean("prunedRemovedCategories", true)
+                            .apply();
+                } catch (Throwable ignored) {
+                }
+            }
             JSONArray loaded = new JSONArray();
             long fetched = 0;
             try {
@@ -441,7 +468,8 @@ public class MainActivity extends Activity {
                 setArticles(result);
                 lastFetchAt = resultFetched;
                 if (screen == Screen.LIST) refreshList();
-                if (refreshIfStale && (result.length() == 0
+                if (refreshIfStale && isUnmetered(this)
+                        && (result.length() == 0
                         || System.currentTimeMillis() - resultFetched
                                 > AUTO_REFRESH_AGE_MS)) {
                     refresh();

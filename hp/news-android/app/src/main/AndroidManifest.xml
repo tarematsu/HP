@@ -6,6 +6,8 @@
          storage) and triggers Play Protect + compatibility scaling. -->
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Auto refresh only on unmetered (Wi-Fi) networks. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Needed only for the in-app self-update installer prompt
          (AppUpdater); Android still requires user confirmation. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

@@ -1,7 +1,7 @@
 # ニュース (offline Yahoo!ニュース viewer)
 
 Separate Android app that prefetches Yahoo!ニュース categories
-（主要/国内/国際/経済/エンタメ/スポーツ/IT/科学/ライフ/地域 RSS feeds,
+（主要/国内/国際/経済/エンタメ/IT/科学 RSS feeds,
 cached per category; tapping a tab fetches that category)
 (headlines, article body, lead image, best-effort comments, video URL)
 and caches them locally for offline viewing.

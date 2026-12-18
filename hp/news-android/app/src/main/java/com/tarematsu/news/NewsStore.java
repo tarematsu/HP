@@ -50,15 +50,12 @@ final class NewsStore {
         {"国際", "categories/world.xml", "world"},
         {"経済", "categories/business.xml", "business"},
         {"エンタメ", "categories/entertainment.xml", "entertainment"},
-        {"スポーツ", "categories/sports.xml", "sports"},
         {"IT", "categories/it.xml", "it-science"},
         {"科学", "categories/science.xml", "it-science"},
-        {"ライフ", "categories/life.xml", "life"},
-        {"地域", "categories/local.xml", "local"},
     };
     static final String DEFAULT_CATEGORY = "主要";
     private static final int MAX_ARTICLES_PER_CATEGORY = 300;
-    // Total across categories: 10 categories x 300 articles with bodies
+    // Total across categories: 7 categories x 300 articles with bodies
     // and 50 comments each makes a store file too large to parse
     // reliably on device, which left the list blank. Keep the newest.
     private static final int MAX_ARTICLES_TOTAL = 1200;
@@ -238,6 +235,46 @@ final class NewsStore {
         return category.isEmpty() ? DEFAULT_CATEGORY : category;
     }
 
+    static boolean isSupportedCategory(String category) {
+        for (String[] entry : CATEGORIES) {
+            if (entry[0].equals(category)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Drops cached articles / fetch stamps of removed categories
+     * (スポーツ/ライフ/地域) and their images. No-op when none.
+     */
+    static synchronized void pruneRemovedCategories(Context context)
+            throws Exception {
+        JSONObject root = loadRoot(context);
+        JSONArray all = root.optJSONArray("articles");
+        if (all == null) return;
+        JSONArray kept = new JSONArray();
+        boolean changed = false;
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject article = all.optJSONObject(i);
+            if (article == null) continue;
+            if (!isSupportedCategory(categoryOf(article))) {
+                changed = true;
+                continue;
+            }
+            kept.put(article);
+        }
+        JSONObject fetchedAt = fetchedAtByCategory(root);
+        Iterator<String> keys = fetchedAt.keys();
+        while (keys.hasNext()) {
+            if (!isSupportedCategory(keys.next())) {
+                keys.remove();
+                changed = true;
+            }
+        }
+        if (!changed) return;
+        writeStore(context, kept, fetchedAt);
+        pruneImages(context, kept);
+    }
+
     static long lastFetch(Context context) {
         return lastFetch(context, DEFAULT_CATEGORY);
     }
@@ -400,6 +437,13 @@ final class NewsStore {
                 if (copy.optString("source").isEmpty()) {
                     copy.put("source", item.optString("source"));
                 }
+                if (isRecent(copy, now)) {
+                    // Comment counts move; re-measure so the score
+                    // ranking and displayed count stay current.
+                    refreshCommentCount(copy,
+                            item.optDouble("commentRate", 0));
+                    Thread.sleep(100);
+                }
                 candidates.add(copy);
                 continue;
             }
@@ -412,13 +456,12 @@ final class NewsStore {
                             item.optDouble("commentRate", 0));
                 }
                 copy.put("fetchedAt", now);
-                if (now - copy.optLong("probedAt", 0)
-                        > 3L * 60 * 60 * 1000) {
-                    copy.put("comments", new JSONArray());
-                    copy.put("commentPages", 0);
+                if (isRecent(copy, now)
+                        || now - copy.optLong("probedAt", 0)
+                                > 3L * 60 * 60 * 1000) {
                     copy.put("commentsExhausted", false);
-                    probeCommentCount(copy);
-                    copy.put("probedAt", now);
+                    refreshCommentCount(copy,
+                            item.optDouble("commentRate", 0));
                     Thread.sleep(100);
                 }
                 candidates.add(copy);
@@ -434,6 +477,31 @@ final class NewsStore {
             item.put("fetchedAt", now);
             candidates.add(item);
             Thread.sleep(100); // rate limit between probes
+        }
+        // Recent cached articles that already left the feed/ranking
+        // still show in the list; re-measure their comment counts too
+        // (bounded, newest first) so their score/display stay current.
+        // Older cache keeps accumulating untouched below.
+        {
+            Set<String> candidateUrls = new HashSet<>();
+            for (JSONObject c : candidates) {
+                candidateUrls.add(c.optString("url"));
+            }
+            List<JSONObject> tail = new ArrayList<>();
+            for (int i = 0; i < previous.length(); i++) {
+                JSONObject old = previous.optJSONObject(i);
+                if (old == null || old.optBoolean("stub", false)) continue;
+                if (!category.equals(categoryOf(old))) continue;
+                if (candidateUrls.contains(old.optString("url"))) continue;
+                if (isRecent(old, now)) tail.add(old);
+            }
+            sortNewestFirst(tail);
+            int remeasured = 0;
+            for (JSONObject old : tail) {
+                if (remeasured++ >= 30) break;
+                refreshCommentCount(old, 0);
+                Thread.sleep(100);
+            }
         }
         // Phase 2: rank by comment count (newest breaks ties) and
         // fully prefetch body+image+top comments for the top `limit`.
@@ -499,6 +567,7 @@ final class NewsStore {
         for (int i = 0; i < previous.length(); i++) {
             JSONObject old = previous.optJSONObject(i);
             if (old == null) continue;
+            if (!isSupportedCategory(categoryOf(old))) continue;
             if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) continue;
             if (old.optBoolean("stub", false)
                     && now - old.optLong("fetchedAt", 0)
@@ -538,6 +607,10 @@ final class NewsStore {
             }
         }
         JSONObject fetchedAt = fetchedAtByCategory(root);
+        Iterator<String> stampKeys = fetchedAt.keys();
+        while (stampKeys.hasNext()) {
+            if (!isSupportedCategory(stampKeys.next())) stampKeys.remove();
+        }
         fetchedAt.put(category, now);
         writeStore(context, out, fetchedAt);
         pruneImages(context, out);
@@ -661,6 +734,7 @@ final class NewsStore {
                 existing.put(commentKey(c), c);
             }
         }
+        List<String> refreshedOrder = new ArrayList<>();
         int page = forcePages > 0 ? 0 : item.optInt("commentPages", 0);
         boolean exhausted = forcePages == 0
                 && item.optBoolean("commentsExhausted", false);
@@ -682,6 +756,10 @@ final class NewsStore {
             List<JSONObject> found = extractComments(html, articleId);
             int added = 0;
             for (JSONObject c : found) {
+                if (forcePages > 0
+                        && !refreshedOrder.contains(commentKey(c))) {
+                    refreshedOrder.add(commentKey(c));
+                }
                 if (seen.add(commentKey(c))) {
                     comments.put(c);
                     existing.put(commentKey(c), c);
@@ -711,6 +789,23 @@ final class NewsStore {
                     || (!exhausted && comments.length() < targetTotal)) {
                 Thread.sleep(150); // be gentle between pages
             }
+        }
+        if (forcePages > 0 && !refreshedOrder.isEmpty()) {
+            // Re-read pages define the current recommended order;
+            // previously cached comments not on them follow behind.
+            JSONArray reordered = new JSONArray();
+            Set<String> placed = new HashSet<>();
+            for (String key : refreshedOrder) {
+                JSONObject c = existing.get(key);
+                if (c != null && placed.add(key)) reordered.put(c);
+            }
+            for (int i = 0; i < comments.length(); i++) {
+                JSONObject c = comments.optJSONObject(i);
+                if (c != null && placed.add(commentKey(c))) {
+                    reordered.put(c);
+                }
+            }
+            comments = reordered;
         }
         item.put("comments", comments);
         if (forcePages == 0) {
@@ -933,6 +1028,61 @@ final class NewsStore {
             fetchComments(item, COMMENTS_PER_PAGE);
         } catch (Exception ignored) {
         }
+    }
+
+    /**
+     * Re-measures an already-cached article's total comment count on
+     * refresh (re-reading comments page 1, which also refreshes the
+     * top comments' metadata/order), and updates its velocity so the
+     * composite score and the displayed count reflect the change.
+     * Ranking velocity wins; otherwise velocity is derived from the
+     * count delta since the last probe, or cleared so score()
+     * estimates it from count/age instead of using a stale rate.
+     */
+    private static void refreshCommentCount(JSONObject item,
+                                            double rankingRate) {
+        if (item.optBoolean("commentsDisabled", false)) return;
+        int before = item.optInt("commentCount", 0);
+        long probedAt = item.optLong("probedAt", 0);
+        long now = System.currentTimeMillis();
+        try {
+            JSONArray comments = item.optJSONArray("comments");
+            int have = comments == null ? 0 : comments.length();
+            fetchComments(item, Math.max(have, COMMENTS_PER_PAGE), 1);
+        } catch (Exception ignored) {
+        }
+        int after = item.optInt("commentCount", 0);
+        try {
+            updateCommentRate(item, before, after, probedAt, now,
+                    rankingRate);
+            JSONArray comments = item.optJSONArray("comments");
+            int have = comments == null ? 0 : comments.length();
+            if (after > before) {
+                // New comments exist; allow prefetch to continue.
+                item.put("commentsExhausted", have >= after);
+            }
+            item.put("probedAt", now);
+        } catch (Exception ignored) {
+        }
+    }
+
+    static void updateCommentRate(JSONObject item, int before, int after,
+                                  long probedAt, long now,
+                                  double rankingRate) throws Exception {
+        if (rankingRate > 0) {
+            item.put("commentRate", rankingRate);
+        } else if (probedAt > 0 && after >= before
+                && now - probedAt >= 15L * 60 * 1000) {
+            item.put("commentRate", (after - before)
+                    / ((now - probedAt) / 3600000.0));
+        } else {
+            item.remove("commentRate");
+        }
+    }
+
+    private static boolean isRecent(JSONObject article, long now) {
+        long pub = article.optLong("pubEpoch", 0);
+        return pub == 0 || now - pub < 48L * 60 * 60 * 1000;
     }
 
     /** Count-only placeholder for unselected candidates (hidden). */
