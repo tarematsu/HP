@@ -49,3 +49,9 @@ test('bridge openManga does not recurse into itself', () => {
   // Manga WebView is created lazily on open (and loaded), not eagerly.
   assert.doesNotMatch(activity, /mangaView = createMangaView\(\);\s*mangaView\.setVisibility/);
 });
+
+test('opening manga pauses playback and mutes sound', () => {
+  assert.match(app, /pausePlaybackForManga\(\);\s*if \(typeof bridge\?\.openManga/);
+  assert.match(app, /function pausePlaybackForManga\(\) \{\s*resetSoundOff\(\);\s*for \(const item of videos\) item\.pause\(\);/);
+  assert.match(activity, /querySelectorAll\('video,audio'\)\.forEach\(v=>\{v\.muted=true;v\.pause\(\)\}\)/);
+});

@@ -513,6 +513,9 @@ orientationFilter.addEventListener('click', (event) => {
     // APK: native bridge opens manga in an injected WebView (layout CSS/JS).
     // Plain web: cross-origin rules block injection, so just open the site.
     const bridge = globalThis.VideoPlayerNative;
+    // Leaving for manga stops playback and sound; on return the video
+    // stays paused and muted until the user acts.
+    pausePlaybackForManga();
     if (typeof bridge?.openManga === 'function') bridge.openManga();
     else window.open('https://nhentai.net/language/japanese/?sort=popular-week', '_blank', 'noopener');
     return;
@@ -566,6 +569,10 @@ window.addEventListener(ADMIN_TOKEN_CHANGE_EVENT, (event) => {
 function resetSoundOff() {
   state.muted = true;
   for (const item of videos) item.muted = true;
+}
+function pausePlaybackForManga() {
+  resetSoundOff();
+  for (const item of videos) item.pause();
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') resetSoundOff();

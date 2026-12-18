@@ -203,6 +203,13 @@ public final class MainActivity extends Activity {
 
     private void showManga() {
         if (!authenticated || isFinishing() || isDestroyed()) return;
+        // Stop player playback and sound while reading manga; on return the
+        // video stays paused and muted until the user acts.
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "document.querySelectorAll('video,audio').forEach(v=>{v.muted=true;v.pause()})",
+                    null);
+        }
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         if (mangaView == null) {
             // Fresh WebView per session; the previous one was destroyed on
