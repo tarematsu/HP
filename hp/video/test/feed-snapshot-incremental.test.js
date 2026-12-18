@@ -284,8 +284,14 @@ sqliteTest('incremental merge matches full-scan oracle across mutations', async 
   assert.equal(initial.mode, 'full');
   h.assertOracle('initial publish');
   assert.deepEqual(h.dirty(), []);
-  // Claim marker, then body, then checkpoint marker.
-  assert.deepEqual(initial.puts.map((put) => put.key), [MARKER_KEY, SNAPSHOT_KEY, MARKER_KEY]);
+  // Claim marker, then body, then checkpoint marker, then the
+  // per-category snapshot objects.
+  assert.deepEqual(initial.puts.map((put) => put.key), [
+    MARKER_KEY, SNAPSHOT_KEY, MARKER_KEY,
+    'video/active-playback/v1-vertical.json',
+    'video/active-playback/v1-horizontal.json',
+    'video/active-playback/v1-anime.json'
+  ]);
   assert.equal(h.markerMeta().feedVersion, String(h.version()));
   assert.ok(h.markerMeta().contentHash);
 

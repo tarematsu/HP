@@ -56,7 +56,7 @@ export async function finishExcludedOnlyRun(env, run, options, blockedCount, dea
   const feed = shouldDeferFeedMaintenance(env, options)
     ? null
     : await env.DB.prepare(
-      `SELECT COUNT(*) AS count FROM ranking_entries WHERE period = '24h'`
+      `SELECT COUNT(*) AS count FROM ranking_entries WHERE period IN ('24h', '24h:vertical', '24h:horizontal', '24h:anime')`
     ).first();
 
   return {

@@ -176,7 +176,7 @@ test('desired playback feed reads the compacted active ranking without last-seen
   assert.doesNotMatch(statement.sql, /last_seen_at/);
   assert.doesNotMatch(statement.sql, /video_blocklist/);
   assert.doesNotMatch(statement.sql, /video_death_list/);
-  assert.equal(statement.args[0], PLAYBACK_FEED_LIMIT);
+  assert.equal(statement.args.at(-1), PLAYBACK_FEED_LIMIT * 4);
 });
 
 test('playback feed planner removes current entries no longer desired', () => {
@@ -186,8 +186,8 @@ test('playback feed planner removes current entries no longer desired', () => {
   );
 
   assert.equal(plan.desiredCount, 2);
-  assert.deepEqual(plan.stale, [{ videoId: 99 }]);
-  assert.deepEqual(plan.upserts, [{ videoId: 15, rank: 2 }]);
+  assert.deepEqual(plan.stale, [{ videoId: 99, period: '24h:horizontal' }]);
+  assert.deepEqual(plan.upserts, [{ videoId: 15, period: '24h:horizontal', rank: 0 }]);
 });
 
 test('collection run keeps inserted count when playback feed sync fails after saving videos', async () => {

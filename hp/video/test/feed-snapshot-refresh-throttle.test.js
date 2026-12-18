@@ -164,19 +164,41 @@ test('publish writes the snapshot body before the checkpoint marker', async () =
     async head() { return null; },
     async put(key, body, options) { puts.push({ key, customMetadata: options?.customMetadata }); },
   };
-  await publishFeedSnapshot({ DATA_BUCKET: bucket }, [{
-    id: 1,
-    mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
-    firstSeenAt: '2026-12-16T00:00:00.000Z',
-    classification: null,
-  }], 'hash-1', '2026-12-18T00:00:00.000Z', 42);
+  const published = await publishFeedSnapshot({ DATA_BUCKET: bucket }, [
+    {
+      id: 1,
+      mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
+      firstSeenAt: '2026-12-16T00:00:00.000Z',
+      classification: null,
+    },
+    {
+      id: 2,
+      mediaUrl: 'https://cdn.example/video/720x1280/2.mp4',
+      firstSeenAt: '2026-12-16T00:00:00.000Z',
+      classification: null,
+    },
+    {
+      id: 3,
+      mediaUrl: 'https://cdn.example/video/1280x720/3.mp4',
+      firstSeenAt: '2026-12-16T00:00:00.000Z',
+      classification: 'anime',
+    },
+  ], 'hash-1', '2026-12-18T00:00:00.000Z', 42);
+  // Combined body, then checkpoint marker, then one snapshot object
+  // per independent category feed.
   assert.deepEqual(puts.map((put) => put.key), [
     'video/active-playback/v1.json',
     'video/active-playback/v1.refresh.json',
+    'video/active-playback/v1-vertical.json',
+    'video/active-playback/v1-horizontal.json',
+    'video/active-playback/v1-anime.json',
   ]);
+  assert.deepEqual(published.categoryCounts, { vertical: 1, horizontal: 1, anime: 1 });
+  assert.equal(puts[4].customMetadata.category, 'anime');
+  assert.equal(puts[4].customMetadata.rowCount, '1');
   assert.equal(puts[1].customMetadata.feedVersion, '42');
   assert.equal(puts[1].customMetadata.contentHash, 'hash-1');
-  assert.equal(puts[1].customMetadata.rowCount, '1');
+  assert.equal(puts[1].customMetadata.rowCount, '3');
 });
 
 test('dirty-version gate skips the full scan when nothing feed-relevant changed', async () => {

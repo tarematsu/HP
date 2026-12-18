@@ -116,7 +116,7 @@ const replacementItems = [
   { key: 'three' }
 ];
 
-test('feed planner returns only stale, moved, and missing rows', () => {
+test('feed planner returns only stale and missing rows, preserving retained ranks', () => {
   const plan = planPlaybackFeedChanges(
     [{ videoId: 30 }, { videoId: 20 }, { videoId: 10 }],
     [
@@ -126,15 +126,70 @@ test('feed planner returns only stale, moved, and missing rows', () => {
     ]
   );
 
+  // Retained rows keep their rank (no rank-shift rewrites); the new
+  // row ranks ahead of the category minimum.
   assert.deepEqual(plan, {
     desiredCount: 3,
-    stale: [{ videoId: 40 }],
-    moved: [{ videoId: 10 }],
+    stale: [{ videoId: 40, period: '24h:horizontal' }],
+    moved: [],
     upserts: [
-      { videoId: 20, rank: 2 },
-      { videoId: 10, rank: 3 }
+      { videoId: 20, period: '24h:horizontal', rank: 0 }
     ]
   });
+});
+
+test('vertical, horizontal and anime plan as independent feeds', () => {
+  const vertical = 'https://cdn.example/ext_media/1/pu/vid/720x1280/a.mp4';
+  const horizontal = 'https://cdn.example/ext_media/2/pu/vid/1280x720/a.mp4';
+  const plan = planPlaybackFeedChanges(
+    [
+      { videoId: 1, mediaUrl: vertical },
+      { videoId: 2, mediaUrl: horizontal },
+      { videoId: 3, mediaUrl: horizontal, classification: 'anime' },
+      { videoId: 4, mediaUrl: vertical, classification: 'anime' }
+    ],
+    [
+      { videoId: 9, rank: 5, period: '24h:anime', mediaUrl: horizontal, classification: 'anime' },
+      { videoId: 8, rank: 1, period: '24h', mediaUrl: vertical }
+    ]
+  );
+  // Anime rows never land in the orientation periods (and vice
+  // versa); the legacy row migrates into its category period.
+  assert.deepEqual(plan.upserts, [
+    { videoId: 1, period: '24h:vertical', rank: 1 },
+    { videoId: 2, period: '24h:horizontal', rank: 1 },
+    { videoId: 3, period: '24h:anime', rank: 1 },
+    { videoId: 4, period: '24h:anime', rank: 2 }
+  ]);
+  assert.deepEqual(plan.stale, [
+    { videoId: 9, period: '24h:anime' },
+    { videoId: 8, period: '24h' }
+  ]);
+});
+
+test('legacy combined rows migrate to their category period keeping rank', () => {
+  const vertical = 'https://cdn.example/ext_media/1/pu/vid/720x1280/a.mp4';
+  const plan = planPlaybackFeedChanges(
+    [{ videoId: 8, mediaUrl: vertical }],
+    [{ videoId: 8, rank: 7, period: '24h', mediaUrl: vertical }]
+  );
+  assert.deepEqual(plan.moved, [{ videoId: 8, period: '24h:vertical' }]);
+  assert.deepEqual(plan.upserts, [{ videoId: 8, period: '24h:vertical', rank: 7 }]);
+  assert.deepEqual(plan.stale, [{ videoId: 8, period: '24h' }]);
+});
+
+test('each category feed caps at 2000 independently', () => {
+  const vertical = 'https://cdn.example/ext_media/1/pu/vid/720x1280/a.mp4';
+  const horizontal = 'https://cdn.example/ext_media/2/pu/vid/1280x720/a.mp4';
+  const desired = [];
+  for (let id = 1; id <= 2005; id += 1) desired.push({ videoId: id, mediaUrl: vertical });
+  for (let id = 3001; id <= 3003; id += 1) {
+    desired.push({ videoId: id, mediaUrl: horizontal, classification: 'anime' });
+  }
+  const plan = planPlaybackFeedChanges(desired, []);
+  assert.equal(plan.desiredCount, 2003);
+  assert.equal(plan.upserts.filter((row) => row.period === '24h:vertical').length, 2000);
+  assert.equal(plan.upserts.filter((row) => row.period === '24h:anime').length, 3);
 });
 
 test('unchanged playback feed skips ranking writes and commits feed state under the lock', async () => {

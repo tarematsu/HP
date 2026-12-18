@@ -74,7 +74,13 @@ async function buildStatusReport(env) {
       storedCountField: 'counts.totalVideos',
       playbackFeedLimit: 2000,
       playbackFeedCountField: 'counts.feedVideos',
-      note: 'Manual imports are grouped by sourceUrl hostname; playback feed remains a separate recent-item window.'
+      playbackFeedLimitsByCategory: { vertical: 2000, horizontal: 2000, anime: 2000 },
+      playbackFeedCountFieldsByCategory: {
+        vertical: 'counts.feedVerticalVideos',
+        horizontal: 'counts.feedHorizontalVideos',
+        anime: 'counts.feedAnimeVideos'
+      },
+      note: 'Vertical, horizontal and anime each form an independent playback feed (own ranking period and snapshot, 2,000 cap each).'
     },
     ...manualSiteSummary
   };

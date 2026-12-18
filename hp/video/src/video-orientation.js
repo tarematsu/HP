@@ -62,3 +62,20 @@ export function matchesVideoOrientationFilter(mediaUrl, filter, classification =
   if (normalized === 'anime') return classification === 'anime';
   return classification !== 'anime' && inferVideoOrientation(mediaUrl) === normalized;
 }
+
+// Independent playback feeds: vertical / horizontal / anime each form
+// their own feed (own ranking period and snapshot), capped separately,
+// because the target videos differ per category.
+export const FEED_CATEGORIES = ['vertical', 'horizontal', 'anime'];
+export const LEGACY_FEED_PERIOD = '24h';
+
+export function videoFeedCategory(mediaUrl, classification = null) {
+  if (classification === 'anime') return 'anime';
+  return inferVideoOrientation(mediaUrl) === 'vertical' ? 'vertical' : 'horizontal';
+}
+
+export function feedPeriodForCategory(category) {
+  return `${LEGACY_FEED_PERIOD}:${category}`;
+}
+
+export const FEED_PERIODS = FEED_CATEGORIES.map(feedPeriodForCategory);

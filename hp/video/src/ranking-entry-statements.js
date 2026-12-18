@@ -5,12 +5,14 @@ export function rankingEntryPayloads(items) {
   return makePayloadChunks(items).map((chunk) => JSON.stringify(chunk));
 }
 
+// Payload items carry their category period ('24h:vertical' etc.);
+// items without one fall back to the legacy combined period.
 export function deleteRankingEntriesByVideoIdsStatement(db, payload) {
   return db.prepare(
     `DELETE FROM ranking_entries
-      WHERE period = ?
-        AND video_id IN (
-          SELECT CAST(json_extract(value, '$.videoId') AS INTEGER)
+      WHERE (period, video_id) IN (
+          SELECT COALESCE(json_extract(value, '$.period'), ?),
+                 CAST(json_extract(value, '$.videoId') AS INTEGER)
             FROM json_each(?)
         )`
   ).bind(PERIOD, payload);
@@ -19,7 +21,7 @@ export function deleteRankingEntriesByVideoIdsStatement(db, payload) {
 export function upsertRankingEntriesByVideoIdsStatement(db, payload, capturedAt) {
   return db.prepare(
     `INSERT INTO ranking_entries (period, video_id, rank, captured_at)
-     SELECT ?,
+     SELECT COALESCE(json_extract(value, '$.period'), ?),
             CAST(json_extract(value, '$.videoId') AS INTEGER),
             CAST(json_extract(value, '$.rank') AS INTEGER),
             ?

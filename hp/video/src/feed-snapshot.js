@@ -6,8 +6,10 @@ import {
 } from './active-playback-rows.js';
 import { feedContentHash } from './d1-compaction.js';
 import {
+  FEED_CATEGORIES,
   inferVideoOrientation,
-  matchesVideoOrientationFilter
+  matchesVideoOrientationFilter,
+  videoFeedCategory
 } from './video-orientation.js';
 import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
 
@@ -30,6 +32,16 @@ const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
 // full scan on every 5-minute throttle window.
 const SNAPSHOT_INCREMENTAL_MAX_DIRTY_ROWS = 12000;
 const SNAPSHOT_CACHE_URL = 'https://homepanel.internal/video/active-playback/v1.json';
+// Each category (vertical/horizontal/anime) also publishes its own
+// snapshot object, derived in memory from the same rows (no extra
+// D1 reads), so a category feed never depends on filtering the
+// combined window.
+function categorySnapshotKey(category) {
+  return `video/active-playback/v1-${category}.json`;
+}
+function categorySnapshotCacheUrl(category) {
+  return `https://homepanel.internal/video/active-playback/v1-${category}.json`;
+}
 const SNAPSHOT_CACHES = new WeakMap();
 const LAST_REFRESH_BY_DB = new WeakMap();
 
@@ -106,10 +118,10 @@ function cacheApi() {
   return globalThis.caches?.default || null;
 }
 
-async function cacheSnapshot(snapshot, bodyText = null) {
+async function cacheSnapshot(snapshot, bodyText = null, cacheUrl = SNAPSHOT_CACHE_URL) {
   const cache = cacheApi();
   if (!cache) return;
-  await cache.put(SNAPSHOT_CACHE_URL, new Response(bodyText ?? JSON.stringify(snapshot), {
+  await cache.put(cacheUrl, new Response(bodyText ?? JSON.stringify(snapshot), {
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'public, max-age=300'
@@ -117,32 +129,42 @@ async function cacheSnapshot(snapshot, bodyText = null) {
   })).catch(() => {});
 }
 
-async function readSnapshot(bucket) {
-  const cached = SNAPSHOT_CACHES.get(bucket);
+function snapshotCacheMap(bucket) {
+  let map = SNAPSHOT_CACHES.get(bucket);
+  if (!map) {
+    map = new Map();
+    SNAPSHOT_CACHES.set(bucket, map);
+  }
+  return map;
+}
+
+async function readSnapshot(bucket, key = SNAPSHOT_KEY, cacheUrl = SNAPSHOT_CACHE_URL) {
+  const caches = snapshotCacheMap(bucket);
+  const cached = caches.get(key);
   const now = Date.now();
   if (cached?.expiresAt > now) return cached.snapshot;
 
   const cache = cacheApi();
   if (cache) {
-    const response = await cache.match(SNAPSHOT_CACHE_URL).catch(() => null);
+    const response = await cache.match(cacheUrl).catch(() => null);
     if (response) {
       const snapshot = parseSnapshot(await response.json().catch(() => null));
       if (snapshot) {
-        SNAPSHOT_CACHES.set(bucket, { snapshot, expiresAt: now + SNAPSHOT_CACHE_TTL_MS });
+        caches.set(key, { snapshot, expiresAt: now + SNAPSHOT_CACHE_TTL_MS });
         return snapshot;
       }
     }
   }
 
-  const object = await bucket.get(SNAPSHOT_KEY);
+  const object = await bucket.get(key);
   if (!object) return null;
   const bodyText = await object.text();
   let parsed = null;
   try { parsed = JSON.parse(bodyText); } catch { parsed = null; }
   const snapshot = parseSnapshot(parsed);
   if (!snapshot) throw new Error('R2 active playback snapshot is invalid');
-  SNAPSHOT_CACHES.set(bucket, { snapshot, expiresAt: now + SNAPSHOT_CACHE_TTL_MS });
-  void cacheSnapshot(snapshot, bodyText);
+  caches.set(key, { snapshot, expiresAt: now + SNAPSHOT_CACHE_TTL_MS });
+  void cacheSnapshot(snapshot, bodyText, cacheUrl);
   return snapshot;
 }
 
@@ -152,9 +174,17 @@ export async function readFeedSnapshotPage(db, options, env = null) {
   // every page read fell back to the ~44k-row D1 full scan.
   const bucket = env?.DATA_BUCKET;
   if (!bucket) return null;
-  let snapshot;
+  const orientation = String(options.orientation || 'both');
+  let snapshot = null;
   try {
-    snapshot = await readSnapshot(bucket);
+    if (FEED_CATEGORIES.includes(orientation)) {
+      snapshot = await readSnapshot(
+        bucket,
+        categorySnapshotKey(orientation),
+        categorySnapshotCacheUrl(orientation)
+      ).catch(() => null);
+    }
+    if (!snapshot) snapshot = await readSnapshot(bucket);
   } catch (error) {
     console.error('r2-active-playback-read-failed', {
       error: String(error?.message || error)
@@ -165,7 +195,6 @@ export async function readFeedSnapshotPage(db, options, env = null) {
 
   const limit = Math.max(0, Number(options.limit) || 0);
   if (!limit) return { items: [], nextCursor: null };
-  const orientation = String(options.orientation || 'both');
   const candidates = orientation === 'both'
     ? snapshot.items
     : snapshot.items.filter((item) => (item.orientation === 'vertical' || item.orientation === 'horizontal')
@@ -254,12 +283,76 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, f
   }).catch(() => {});
   const generatedMs = Date.parse(snapshot.generatedAt);
   prepareWeightedRows(snapshot.items, Number.isFinite(generatedMs) ? generatedMs : Date.now());
-  SNAPSHOT_CACHES.set(bucket, {
+  snapshotCacheMap(bucket).set(SNAPSHOT_KEY, {
     snapshot,
     expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS
   });
   await cacheSnapshot(snapshot, snapshotBody);
-  return { written: !unchanged, rowCount: snapshot.items.length };
+  const categoryCounts = await publishCategorySnapshots(bucket, snapshot);
+  return { written: !unchanged, rowCount: snapshot.items.length, categoryCounts };
+}
+
+// Publish one snapshot object per category from the combined rows
+// already in memory. Unchanged categories (same content hash, row
+// count and UTC day) skip the R2 put; failures leave the previous
+// category object in place and reads fall back to the combined one.
+async function publishCategorySnapshots(bucket, snapshot) {
+  const counts = {};
+  const snapshotDay = snapshot.generatedAt.slice(0, 10);
+  for (const category of FEED_CATEGORIES) {
+    // Each category feed caps at 2,000, newest first.
+    const items = snapshot.items
+      .filter((item) => videoFeedCategory(item.mediaUrl, item.classification) === category)
+      .sort((a, b) => (Date.parse(b.firstSeenAt) || 0) - (Date.parse(a.firstSeenAt) || 0)
+        || b.id - a.id)
+      .slice(0, 2000)
+      .sort((a, b) => a.id - b.id);
+    counts[category] = items.length;
+    try {
+      const hash = await feedContentHash(items);
+      const key = categorySnapshotKey(category);
+      const existing = await bucket.head(key).catch(() => null);
+      const unchanged = existing?.customMetadata?.contentHash === hash
+        && Number(existing?.customMetadata?.rowCount) === items.length
+        && Number(existing?.customMetadata?.schemaVersion) === SNAPSHOT_SCHEMA_VERSION
+        && String(existing?.customMetadata?.generatedAt || '').slice(0, 10) === snapshotDay;
+      const categorySnapshot = {
+        schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+        contentHash: hash,
+        generatedAt: snapshot.generatedAt,
+        items
+      };
+      const body = encodeSnapshotBody(categorySnapshot);
+      if (!unchanged) {
+        await bucket.put(key, body, {
+          httpMetadata: {
+            contentType: 'application/json; charset=utf-8',
+            cacheControl: 'private, max-age=300'
+          },
+          customMetadata: {
+            contentHash: hash,
+            rowCount: String(items.length),
+            generatedAt: snapshot.generatedAt,
+            schemaVersion: String(SNAPSHOT_SCHEMA_VERSION),
+            category
+          }
+        });
+      }
+      const generatedMs = Date.parse(snapshot.generatedAt);
+      prepareWeightedRows(items, Number.isFinite(generatedMs) ? generatedMs : Date.now());
+      snapshotCacheMap(bucket).set(key, {
+        snapshot: categorySnapshot,
+        expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS
+      });
+      await cacheSnapshot(categorySnapshot, body, categorySnapshotCacheUrl(category));
+    } catch (error) {
+      console.error('feed-category-snapshot-publish-failed', {
+        category,
+        error: String(error?.message || error)
+      });
+    }
+  }
+  return counts;
 }
 
 function metadataFeedVersion(object) {
@@ -597,7 +690,12 @@ export function invalidateFeedSnapshotCache(db, env = null) {
   const bucket = env?.DATA_BUCKET;
   if (bucket) SNAPSHOT_CACHES.delete(bucket);
   const cache = cacheApi();
-  if (cache) void cache.delete(SNAPSHOT_CACHE_URL).catch(() => {});
+  if (cache) {
+    void cache.delete(SNAPSHOT_CACHE_URL).catch(() => {});
+    for (const category of FEED_CATEGORIES) {
+      void cache.delete(categorySnapshotCacheUrl(category)).catch(() => {});
+    }
+  }
 }
 
 export { SNAPSHOT_KEY };

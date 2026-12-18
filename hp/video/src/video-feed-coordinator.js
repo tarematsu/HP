@@ -7,7 +7,10 @@ const VIDEO_FEED_CANONICAL_PREFIX = 'video-feed-canonical-v1';
 const VIDEO_FEED_COUNT_KEY = 'video-feed-count-v1';
 const EXPECTED_SCHEDULED_FEED_GROUPS = 2;
 const CANDIDATE_CHUNK_SIZE = 500;
-const MAX_FEED_ITEMS = 2_000;
+// Three independent category feeds (vertical/horizontal/anime),
+// each capped at 2,000 in the ranking sync; candidates are kept
+// perforce as one key list here, so the candidate cap is the sum.
+const MAX_FEED_ITEMS = 6_000;
 
 function candidateKey(value) {
   return String(value?.key ?? value?.canonicalKey ?? '').trim();
@@ -29,9 +32,11 @@ function normalizedCandidates(value) {
 }
 
 function mergedCandidates(current, incoming) {
-  const result = current.map((candidate) => ({ key: candidate.key }));
-  const seen = new Set(result.map((candidate) => candidate.key));
-  for (const candidate of incoming) {
+  // Fresh candidates first so new videos enter their category feed
+  // promptly instead of queueing behind the existing window.
+  const result = [];
+  const seen = new Set();
+  for (const candidate of [...incoming, ...current]) {
     if (seen.has(candidate.key)) continue;
     seen.add(candidate.key);
     result.push({ key: candidate.key });
@@ -116,9 +121,9 @@ export class VideoFeedCoordinator {
       `SELECT video.canonical_key AS canonicalKey
          FROM ranking_entries AS ranking
          INNER JOIN videos AS video ON video.id = ranking.video_id
-        WHERE ranking.period = '24h'
+        WHERE ranking.period IN ('24h', '24h:vertical', '24h:horizontal', '24h:anime')
           AND video.status = 'active'
-        ORDER BY ranking.rank, ranking.video_id
+        ORDER BY ranking.period, ranking.rank, ranking.video_id
         LIMIT ?`,
     ).bind(MAX_FEED_ITEMS).all();
     const candidates = normalizedCandidates(

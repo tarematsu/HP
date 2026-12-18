@@ -6,7 +6,14 @@ import {
   withPlaybackFeedFinalization,
   writeFeedState
 } from './d1-compaction.js';
-import { PLAYBACK_FEED_LIMIT } from './feed-limits.js';
+import { PLAYBACK_FEED_LIMIT, PLAYBACK_FEED_TOTAL_LIMIT } from './feed-limits.js';
+import {
+  FEED_CATEGORIES,
+  FEED_PERIODS,
+  LEGACY_FEED_PERIOD,
+  feedPeriodForCategory,
+  videoFeedCategory
+} from './video-orientation.js';
 import {
   deleteRankingEntriesByVideoIdsStatement,
   rankingEntryPayloads,
@@ -18,32 +25,101 @@ function positiveInteger(value) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+export function feedRowCategory(row) {
+  if (FEED_CATEGORIES.includes(row?.category)) return row.category;
+  return videoFeedCategory(row?.mediaUrl, row?.classification);
+}
+
+// Vertical / horizontal / anime are independent feeds: each has its
+// own ranking period and its own 2,000 cap, so a burst in one
+// category (e.g. anime imports) can never push another category's
+// videos out, and vice versa. Retained rows keep their rank; new
+// rows are ranked ahead of the category's current minimum, so
+// merging fresh videos at the head costs no rank-shift rewrites.
+// Legacy combined-period ('24h') rows migrate into their category
+// period on the next sync and are deleted from the legacy period.
 export function planPlaybackFeedChanges(desiredRows, currentRows) {
   const desired = [];
   const desiredIds = new Set();
+  const categoryCounts = new Map();
   for (const row of desiredRows || []) {
     const videoId = positiveInteger(row?.videoId ?? row?.id);
     if (!videoId || desiredIds.has(videoId)) continue;
+    const category = feedRowCategory(row);
+    const count = categoryCounts.get(category) || 0;
+    if (count >= PLAYBACK_FEED_LIMIT) continue;
+    categoryCounts.set(category, count + 1);
     desiredIds.add(videoId);
-    desired.push({ videoId, rank: desired.length + 1 });
+    desired.push({ videoId, category, period: feedPeriodForCategory(category) });
   }
-  const currentById = new Map();
+  const desiredKeys = new Set(desired.map((row) => `${row.period}:${row.videoId}`));
+
+  const currentByKey = new Map();
+  const legacyById = new Map();
+  const currentEntries = [];
   for (const row of currentRows || []) {
     const videoId = positiveInteger(row?.videoId ?? row?.id);
-    const rank = positiveInteger(row?.rank);
-    if (videoId && rank && !currentById.has(videoId)) currentById.set(videoId, rank);
+    const rank = Number(row?.rank);
+    if (!videoId || !Number.isInteger(rank)) continue;
+    const period = typeof row?.period === 'string' && row.period
+      ? row.period
+      : feedPeriodForCategory(feedRowCategory(row));
+    const key = `${period}:${videoId}`;
+    if (currentByKey.has(key)) continue;
+    currentByKey.set(key, rank);
+    currentEntries.push({ videoId, period, rank });
+    if (period === LEGACY_FEED_PERIOD && !legacyById.has(videoId)) {
+      legacyById.set(videoId, rank);
+    }
   }
+
   const stale = [];
-  for (const videoId of currentById.keys()) {
-    if (!desiredIds.has(videoId)) stale.push({ videoId });
+  for (const entry of currentEntries) {
+    if (!desiredKeys.has(`${entry.period}:${entry.videoId}`)) {
+      stale.push({ videoId: entry.videoId, period: entry.period });
+    }
   }
+
+  // Per-category rank floor among retained rows; new rows stack
+  // ahead of it in desired order (first desired = smallest rank).
+  const retainedMinRank = new Map();
+  const newByCategory = new Map();
+  for (const row of desired) {
+    const rank = currentByKey.get(`${row.period}:${row.videoId}`);
+    if (rank !== undefined) {
+      const min = retainedMinRank.get(row.category);
+      if (min === undefined || rank < min) retainedMinRank.set(row.category, rank);
+    } else if (legacyById.has(row.videoId)) {
+      const legacyRank = legacyById.get(row.videoId);
+      const min = retainedMinRank.get(row.category);
+      if (min === undefined || legacyRank < min) {
+        retainedMinRank.set(row.category, legacyRank);
+      }
+    } else {
+      if (!newByCategory.has(row.category)) newByCategory.set(row.category, []);
+      newByCategory.get(row.category).push(row);
+    }
+  }
+  const newRankById = new Map();
+  for (const [category, rows] of newByCategory) {
+    const min = retainedMinRank.get(category);
+    const base = min === undefined ? rows.length + 1 : min;
+    rows.forEach((row, index) => {
+      newRankById.set(row.videoId, base - (rows.length - index));
+    });
+  }
+
   const moved = [];
   const upserts = [];
   for (const row of desired) {
-    const currentRank = currentById.get(row.videoId);
-    if (currentRank === row.rank) continue;
-    if (currentRank !== undefined) moved.push({ videoId: row.videoId });
-    upserts.push(row);
+    if (currentByKey.has(`${row.period}:${row.videoId}`)) continue;
+    const legacyRank = legacyById.get(row.videoId);
+    if (legacyRank !== undefined) moved.push({ videoId: row.videoId, period: row.period });
+    upserts.push({
+      videoId: row.videoId,
+      period: row.period,
+      rank: legacyRank !== undefined ? legacyRank : newRankById.get(row.videoId)
+    });
   }
   return { desiredCount: desired.length, stale, moved, upserts };
 }
@@ -74,18 +150,28 @@ function stablePlaybackFeedRows(desiredRows, currentRows) {
 }
 
 export function currentFeedRowsStatement(db) {
+  // Category periods plus the legacy combined period (migrated away
+  // by the planner). Period-prefix index seeks only; the limit
+  // covers three full category feeds plus a legacy remainder.
   return db.prepare(
     `SELECT ranking.video_id AS videoId,
+            ranking.period,
             ranking.rank,
             video.canonical_key AS canonicalKey,
-            video.media_url AS mediaUrl
+            video.media_url AS mediaUrl,
+            metadata.classification AS classification
        FROM ranking_entries AS ranking
        INNER JOIN videos AS video ON video.id = ranking.video_id
-      WHERE ranking.period = '24h'
+       LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
+      WHERE ranking.period IN (?, ?, ?, ?)
         AND video.status = 'active'
-      ORDER BY ranking.rank, ranking.video_id
+      ORDER BY ranking.period, ranking.rank, ranking.video_id
       LIMIT ?`
-  ).bind(PLAYBACK_FEED_LIMIT);
+  ).bind(
+    LEGACY_FEED_PERIOD,
+    ...FEED_PERIODS,
+    PLAYBACK_FEED_TOTAL_LIMIT + PLAYBACK_FEED_LIMIT
+  );
 }
 
 function itemPayload(items) {
@@ -96,7 +182,7 @@ function itemPayload(items) {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     rows.push({ key, rank: rows.length + 1 });
-    if (rows.length >= PLAYBACK_FEED_LIMIT) break;
+    if (rows.length >= PLAYBACK_FEED_TOTAL_LIMIT) break;
   }
   return JSON.stringify(rows);
 }
@@ -106,10 +192,12 @@ export function desiredFeedItemsStatement(db, items) {
     `SELECT video.id AS videoId,
             CAST(json_extract(input.value, '$.rank') AS INTEGER) AS rank,
             video.canonical_key AS canonicalKey,
-            video.media_url AS mediaUrl
+            video.media_url AS mediaUrl,
+            metadata.classification AS classification
        FROM json_each(?) AS input
        CROSS JOIN videos AS video
               ON video.canonical_key = json_extract(input.value, '$.key')
+       LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
       WHERE video.status = 'active'
         AND NOT EXISTS (
           SELECT 1 FROM video_blocklist AS blocked
@@ -121,31 +209,34 @@ export function desiredFeedItemsStatement(db, items) {
         )
       ORDER BY rank
       LIMIT ?`
-  ).bind(itemPayload(items), PLAYBACK_FEED_LIMIT);
+  ).bind(itemPayload(items), PLAYBACK_FEED_TOTAL_LIMIT);
 }
 
 function mergedDesiredRows(currentRows, incomingRows) {
+  // Fresh items enter at the head of their own category feed;
+  // existing members follow in their current order and the tail
+  // beyond the per-category cap is pushed out.
   const rows = [];
   const indexByKey = new Map();
-  for (const row of currentRows || []) {
+  const categoryCounts = new Map();
+  const push = (row) => {
     const key = String(row?.canonicalKey || '');
-    if (!key || indexByKey.has(key)) continue;
-    indexByKey.set(key, rows.length);
-    rows.push({ ...row });
-  }
-  for (const row of incomingRows || []) {
-    const key = String(row?.canonicalKey || '');
-    if (!key) continue;
-    const index = indexByKey.get(key);
-    if (index === undefined) {
-      if (rows.length >= PLAYBACK_FEED_LIMIT) break;
-      indexByKey.set(key, rows.length);
-      rows.push({ ...row });
-    } else {
-      rows[index] = { ...rows[index], ...row };
+    if (!key) return;
+    const existing = indexByKey.get(key);
+    if (existing !== undefined) {
+      rows[existing] = { ...rows[existing], ...row };
+      return;
     }
-  }
-  return rows.map((row, index) => ({ ...row, rank: index + 1 }));
+    const category = feedRowCategory(row);
+    const count = categoryCounts.get(category) || 0;
+    if (count >= PLAYBACK_FEED_LIMIT) return;
+    categoryCounts.set(category, count + 1);
+    indexByKey.set(key, rows.length);
+    rows.push({ ...row, category });
+  };
+  for (const row of incomingRows || []) push(row);
+  for (const row of currentRows || []) push(row);
+  return rows;
 }
 
 async function syncPlaybackFeed(db, capturedAt, options = {}) {
@@ -179,16 +270,28 @@ async function syncPlaybackFeed(db, capturedAt, options = {}) {
     desiredRows = currentRows;
   }
 
-  desiredRows = stablePlaybackFeedRows(desiredRows, currentRows);
+  if (!mergeItems) desiredRows = stablePlaybackFeedRows(desiredRows, currentRows);
   const plan = planPlaybackFeedChanges(desiredRows, currentRows);
+  const plannedIds = new Set();
+  const plannedCounts = new Map();
+  desiredRows = desiredRows.filter((row) => {
+    const videoId = positiveInteger(row?.videoId ?? row?.id);
+    if (!videoId || plannedIds.has(videoId)) return false;
+    const category = feedRowCategory(row);
+    const count = plannedCounts.get(category) || 0;
+    if (count >= PLAYBACK_FEED_LIMIT) return false;
+    plannedCounts.set(category, count + 1);
+    plannedIds.add(videoId);
+    row.category = category;
+    return true;
+  });
   const statements = [];
   for (const payload of rankingEntryPayloads(plan.stale)) {
     statements.push(deleteRankingEntriesByVideoIdsStatement(db, payload));
   }
   // No park pass: idx_ranking_period_rank is non-unique (migration
-  // 202612180700), so rank swaps upsert directly without first rewriting
-  // every moved row to a negative rank. The planner already dedupes the
-  // desired set and readers tie-break on video_id.
+  // 202612180700) and the planner preserves retained ranks, ranking
+  // new rows ahead of the category minimum instead of shifting.
   for (const payload of rankingEntryPayloads(plan.upserts)) {
     statements.push(upsertRankingEntriesByVideoIdsStatement(db, payload, capturedAt));
   }

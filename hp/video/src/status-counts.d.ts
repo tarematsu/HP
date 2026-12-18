@@ -4,6 +4,9 @@ export interface VideoStatusCounts {
   activeMp4Videos: number;
   feedVideos: number;
   feedMp4Videos: number;
+  feedVerticalVideos: number;
+  feedHorizontalVideos: number;
+  feedAnimeVideos: number;
   blockedVideos: number;
   deathVideos: number;
   countsDirty: number;
