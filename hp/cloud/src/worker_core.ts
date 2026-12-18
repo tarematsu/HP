@@ -1,5 +1,5 @@
 import { adminPage } from "./admin";
-import { authorizedAction, authorizedAnyDevice, authorizedDevice, authorizedReadiness, deviceIdFromRequest } from "./auth";
+import { authorizedAction, authorizedAnyDevice, authorizedCardUsage, authorizedDevice, authorizedReadiness, deviceIdFromRequest } from "./auth";
 import {
   cachedDashboard,
   cachedDashboardEtag,
@@ -287,7 +287,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
 
   if (path === "/v1/card-usage") {
     if (request.method !== "POST") return methodNotAllowed(["POST"]);
-    if (!authorizedAction(request, env)) return unauthorized();
+    if (!authorizedCardUsage(request, env)) return unauthorized();
     return receiveCardUsage(request, env);
   }
 

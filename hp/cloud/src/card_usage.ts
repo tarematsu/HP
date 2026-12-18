@@ -8,8 +8,8 @@ import type { Env } from "./sources";
 // gating: one conditional D1 row write per day, and only when content
 // changed (updateState skips unchanged hashes outside the 6h heartbeat).
 //
-// Contract: POST /v1/card-usage with an action bearer token
-// (API_TOKEN / HOMEPANEL_INGEST_SECRET / DEVICE_TOKEN, see auth.ts).
+// Contract: POST /v1/card-usage with the dedicated CARD_USAGE_TOKEN bearer
+// only (see auth.ts); broader action/device secrets are not accepted.
 // Body: { month_total_yen, items: [{ date, place, amount_yen }], updated_at }
 // date is "YYYY-MM-DD" (preferred) or "MM/DD"; updated_at is ISO 8601 or
 // epoch milliseconds. Items are most-recent first; at most 31 are kept.

@@ -11,6 +11,7 @@ export interface Env {
   HOMEPANEL_PRIMARY_DEVICE_ID?: string;
   HOMEPANEL_PUBLIC_URL?: string;
   API_TOKEN?: string;
+  CARD_USAGE_TOKEN?: string;
   DEVICE_TOKEN?: string;
   SWITCHBOT_TOKEN?: string;
   SWITCHBOT_SECRET?: string;

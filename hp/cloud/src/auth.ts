@@ -96,6 +96,12 @@ export function authorizedAction(request: Request, env: Env): boolean {
   return matchesAnyToken(bearerToken(request), actionSecrets(env));
 }
 
+// Card-usage ingest accepts only its dedicated token, so the daily mail job
+// never needs a broader action/device secret.
+export function authorizedCardUsage(request: Request, env: Env): boolean {
+  return matchesExpectedToken(bearerToken(request), env.CARD_USAGE_TOKEN);
+}
+
 export function authorizedReadiness(request: Request, env: Env): boolean {
   return matchesAnyToken(bearerToken(request), readinessSecrets(env));
 }

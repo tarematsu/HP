@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { authorizedCardUsage } from "../src/auth";
 import { parseCardUsage } from "../src/card_usage";
+import type { Env } from "../src/sources";
 
 const NOW = Date.parse("2026-12-18T08:00:00+09:00");
 
@@ -49,5 +51,33 @@ describe("card usage ingest payload", () => {
     }));
     expect(parseCardUsage({ month_total_yen: 4000, items }, NOW)?.items)
       .toHaveLength(31);
+  });
+});
+
+describe("card usage auth", () => {
+  const env = {
+    CARD_USAGE_TOKEN: "card-only",
+    API_TOKEN: "api",
+    HOMEPANEL_INGEST_SECRET: "ingest",
+    DEVICE_TOKEN: "device",
+  } as Env;
+  const request = (token?: string) => new Request("https://example.test/v1/card-usage", {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  it("accepts only the dedicated CARD_USAGE_TOKEN", () => {
+    expect(authorizedCardUsage(request("card-only"), env)).toBe(true);
+    expect(authorizedCardUsage(request("api"), env)).toBe(false);
+    expect(authorizedCardUsage(request("ingest"), env)).toBe(false);
+    expect(authorizedCardUsage(request("device"), env)).toBe(false);
+    expect(authorizedCardUsage(request("wrong"), env)).toBe(false);
+    expect(authorizedCardUsage(request(), env)).toBe(false);
+  });
+
+  it("rejects everything when CARD_USAGE_TOKEN is unset", () => {
+    const unset = { API_TOKEN: "api" } as Env;
+    expect(authorizedCardUsage(request("api"), unset)).toBe(false);
+    expect(authorizedCardUsage(request("card-only"), unset)).toBe(false);
   });
 });
