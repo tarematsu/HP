@@ -1,4 +1,5 @@
 #include "cloud_client.h"
+#include "onward_pause.h"
 #include "network_clock_fallback.h"
 #include "cloud_client_exchange_helpers.inc"
 #include "cloud_client_exchange.inc"
@@ -49,6 +50,7 @@ void CloudClient::EnsureHttpHandlesLocked() {
 
 HttpResponse CloudClient::Request(const std::wstring& method, const std::wstring& path, const std::wstring& token,
                                    const std::wstring& etag, const std::string& body, const wchar_t* contentType) {
+  if (OnwardPaused()) return HttpResponse{};
   static std::once_flag clockFallbackOnce;
   std::call_once(clockFallbackOnce, [] {
     BootstrapNetworkClockFromPersistedOffset();

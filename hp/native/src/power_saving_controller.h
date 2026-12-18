@@ -82,6 +82,7 @@ class PowerSavingController {
   void PaintOverlay(HWND window);
   RECT ParentControlStackRect() const;
   RECT LocalUpdateButtonRect() const;
+  RECT LocalOnwardButtonRect() const;
   RECT LocalPowerButtonRect() const;
   RECT LocalStationheadButtonRect() const;
   RECT LocalMuteButtonRect() const;
@@ -89,6 +90,7 @@ class PowerSavingController {
   HWND parent_ = nullptr;
   HWND overlay_ = nullptr;
   bool powerSaving_ = false;
+  bool onwardPaused_ = false;
   bool stationheadEnabled_ = true;
   MonitorMode monitorMode_ = MonitorMode::Native;
   unsigned monitorStationheadProfile_ = 6;

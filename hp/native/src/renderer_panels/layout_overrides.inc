@@ -178,15 +178,7 @@ void DrawClockTimeOnly(HDC dc, const RECT& card,
   SYSTEMTIME hpWasteNow{}; \
   if (nativeClockReady_) hpWasteNow = nativeClockNow_; \
   DrawCourse36ClockWasteNotices((dc), hpWasteNow, hpWasteRect); \
-  const std::wstring hpVersionText = kVersion; \
-  const int hpControlButtonGap = std::clamp(SpanX(hpStatusRect, 20), 6, 12); \
-  const int hpControlButtonWidth = std::max(1, std::min(std::clamp(SpanX(hpStatusRect, 205), 74, 110), static_cast<int>((std::max(1L, hpStatusRect.right - hpStatusRect.left) - hpControlButtonGap * 3) / 4))); \
-  const int hpControlRowWidth = hpControlButtonWidth * 4 + hpControlButtonGap * 3; \
-  const LONG hpStatusTextRight = std::max<LONG>(hpStatusRect.left + 1, hpStatusRect.right - hpControlRowWidth - hpControlButtonGap); \
-  RECT hpVersionRect = hpStatusRect; hpVersionRect.right = hpStatusTextRight; \
-  SelectObject((dc), TierFont(FontTier::Small)); \
-  SetTextColor((dc), kWidgetMuted); \
-  DrawTextInRect((dc), hpVersionText, hpVersionRect, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER); \
+  (void)hpStatusRect; \
   SelectObject((dc), hpPreviousFont); \
 } while (false)
 

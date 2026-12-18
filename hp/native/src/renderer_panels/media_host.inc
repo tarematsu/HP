@@ -14,6 +14,27 @@ class NativeMediaPanelHost final {
     OnTimer(kNativeMediaPhaseTimer);
   }
 
+  void SetOnwardPaused(bool paused) noexcept {
+    if (onwardPaused_ == paused) return;
+    onwardPaused_ = paused;
+    if (paused) {
+      StopYoutubeMonitors();
+      StopTverPlaybackMonitor();
+      StopNavigationRetry();
+      if (hostWindow_ && IsWindow(hostWindow_)) {
+        KillTimer(hostWindow_, kNativeMediaPhaseTimer);
+        KillTimer(hostWindow_, kNativeMediaYoutubeWatchdogTimer);
+        KillTimer(hostWindow_, kNativeMediaTverWatchdogTimer);
+      }
+      if (webview_) webview_->Navigate(L"about:blank");
+      if (controller_) controller_->put_IsVisible(FALSE);
+      return;
+    }
+    if (controller_) controller_->put_IsVisible(TRUE);
+    NavigateCurrentPhase();
+    ArmPhaseTimer();
+  }
+
   void SetMuted(bool muted) noexcept {
     muted_ = muted;
     if (!webview_) return;
@@ -98,6 +119,7 @@ class NativeMediaPanelHost final {
   }
 
   bool OnTimer(UINT_PTR timerId) noexcept {
+    if (onwardPaused_) return true;
     if (timerId == kNativeMediaPhaseTimer) {
       const UINT duration = startupXActive_ ? kNativeMediaStartupXPhaseMs : kNativeMediaPhaseMs;
       if (phaseStarted_ && GetTickCount64() - phaseStartedAt_ < duration) {
@@ -1052,6 +1074,7 @@ class NativeMediaPanelHost final {
   ULONGLONG phaseStartedAt_ = 0;
   bool phaseStarted_ = false;
   bool startupXActive_ = true;
+  bool onwardPaused_ = false;
   RecoveryState recoveryState_ = RecoveryState::Healthy;
   uint64_t controllerGeneration_ = 0;
   uint64_t youtubeWatchdogRequestGeneration_ = 0;

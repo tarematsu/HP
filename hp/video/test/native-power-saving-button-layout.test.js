@@ -58,7 +58,7 @@ test('power-saving controller composes focused responsibilities without a thread
 });
 
 test('update, monitor, Stationhead and audio output controls share one horizontal clock footer row', () => {
-  assert.match(overlay, /constexpr size_t kControlButtonCount = 4/);
+  assert.match(overlay, /constexpr size_t kControlButtonCount = 5/);
   assert.match(overlay, /const int upperMediaHeight = sideHeight \* 480 \/ 1000/);
   assert.match(overlay, /compactAvailable \* 55 \/ 100/);
   assert.match(overlay, /contentHeight \* 860 \/ 1000/);
@@ -68,6 +68,8 @@ test('update, monitor, Stationhead and audio output controls share one horizonta
   assert.match(overlay, /ControlButtonRect\(row, 1\)/);
   assert.match(overlay, /ControlButtonRect\(row, 2\)/);
   assert.match(overlay, /ControlButtonRect\(row, 3\)/);
+  assert.match(overlay, /ControlButtonRect\(row, 4\)/);
+  assert.match(overlay, /L"Onward"/);
   assert.match(overlay, /button\.bottom - button\.top\) \* 42 \/ 100/);
   assert.match(overlay, /L"更新"/);
   assert.match(overlay, /L"モニターYT"/);
@@ -92,8 +94,6 @@ test('update, monitor, Stationhead and audio output controls share one horizonta
   assert.match(header, /RECT LocalUpdateButtonRect\(\) const/);
   assert.match(layout, /SpanY\(hpClockContent, 780\)/);
   assert.match(layout, /SpanY\(hpClockContent, 790\)/);
-  assert.match(layout, /hpControlButtonWidth = std::max/);
-  assert.match(layout, /hpControlRowWidth = hpControlButtonWidth .* 4 .* hpControlButtonGap .* 3/);
 });
 
 test('monitor button cycles YT, six named Stationhead windows, OFF, then YT', () => {

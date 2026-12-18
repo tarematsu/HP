@@ -25,9 +25,8 @@ test('waste collection strip is rendered below the clock instead of on the radar
   assert.match(layout, /DrawCourse36ClockWasteNotices\(\(dc\), hpWasteNow, hpWasteRect\)/);
   assert.match(layout, /nativeClockReady_/);
   assert.match(layout, /hpWasteRect\{hpClockContent\.left, hpTimeRect\.bottom/);
-  assert.match(layout, /const std::wstring hpVersionText = kVersion;/);
+  assert.doesNotMatch(layout, /hpVersionText/);
   assert.doesNotMatch(layout, /L"アプリバージョン "/);
-  assert.match(layout, /TierFont\(FontTier::Small\)/);
 });
 
 test('clock waste strip always contains three dated text target categories', () => {

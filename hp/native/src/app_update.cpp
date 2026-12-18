@@ -4,6 +4,7 @@
 
 #include "app.h"
 #include "version.h"
+#include "onward_pause.h"
 
 namespace hp {
 namespace {
@@ -135,6 +136,7 @@ void App::CheckForUpdateAsync(bool explicitLocalRequest) {
 }
 
 void App::CheckForUpdateAsync(bool install, bool allowSameVersionRepair) {
+  if (OnwardPaused()) return;
   const bool notify = install && allowSameVersionRepair;
   if (updateBusy_.exchange(true)) {
     if (notify) {

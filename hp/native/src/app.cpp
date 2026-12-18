@@ -3,6 +3,8 @@
 #include "web_renderer.h"
 #include "cloud_config.h"
 #include "power_saving_controller.h"
+#include "native_media_schedule.h"
+#include "onward_pause.h"
 #include "version.h"
 
 namespace hp {
@@ -456,6 +458,12 @@ void App::StopServices() {
 
 void App::Tick() {
   const int64_t now = UnixMillis();
+  if (OnwardPaused()) {
+    // Onward pause: no restart, collectors, telemetry or media work.
+    // The overlay button remains live so the user can resume.
+    ScheduleNextTick(60'000);
+    return;
+  }
 
   if (nextScheduledRestartAt_ > 0 && now >= nextScheduledRestartAt_) {
     logger_->Info(L"Scheduled randomized local restart requested");
@@ -885,6 +893,44 @@ void App::HandleAction(UiAction action) {
       stationheadAudioMuted_ = true;
       if (stationhead_) stationhead_->SetAudioMuted(true);
       mutePeers(selectedPeer);
+      break;
+    }
+    case UiAction::OnwardToggle: {
+      const bool paused = !OnwardPaused();
+      SetOnwardPaused(paused);
+      if (paused) {
+        SetNativeMediaOnwardPaused(true);
+        StopStationheadServices();
+        if (stationheadLeaderboardCollectorStarted_ &&
+            stationheadLeaderboardCollector_) {
+          stationheadLeaderboardCollector_->Stop();
+          stationheadLeaderboardCollectorStarted_ = false;
+        }
+        if (twivideoCollector_) twivideoCollector_->Stop();
+        if (cloud_) cloud_->Stop();
+        cloudStarted_ = false;
+        if (sensors_) sensors_->Stop();
+        logger_->Info(L"Onward pause: all communication and services stopped");
+        ShowToast(L"Onward: 通信と全処理を一時停止中", 5000);
+      } else {
+        const int64_t now = UnixMillis();
+        if (sensors_) sensors_->Start();
+        if (cloud_) {
+          cloud_->Start();
+          cloudStarted_ = true;
+        }
+        if (twivideoCollector_) twivideoCollector_->Start(now);
+        if (stationheadEnabled_) {
+          stationheadAudioMuted_ = true;
+          stationheadStartupAt_ = now;
+          InitializeStationheadServices();
+        }
+        SetNativeMediaOnwardPaused(false);
+        lastTelemetryAt_ = now;
+        logger_->Info(L"Onward pause released: services resumed");
+        ShowToast(L"Onward解除: 再開しました", 5000);
+      }
+      ScheduleNextTick(1);
       break;
     }
     case UiAction::None:

@@ -20,11 +20,12 @@ const section = (source, start, end) => {
   return source.slice(a, b);
 };
 
-test('Stationhead switch occupies the right side of monitor in four-button footer', () => {
-  assert.match(overlay, /kControlButtonCount = 4/);
-  assert.match(overlay, /LocalPowerButtonRect\(\)[\s\S]*ControlButtonRect\(row, 1\)/);
-  assert.match(overlay, /LocalStationheadButtonRect\(\)[\s\S]*?ControlButtonRect\(row, 3\)/);
-  assert.match(overlay, /LocalMuteButtonRect\(\)[\s\S]*?ControlButtonRect\(row, 2\)/);
+test('Stationhead switch occupies the right side of monitor in five-button footer', () => {
+  assert.match(overlay, /kControlButtonCount = 5/);
+  assert.match(overlay, /LocalOnwardButtonRect\(\)[\s\S]*?ControlButtonRect\(row, 0\)/);
+  assert.match(overlay, /LocalPowerButtonRect\(\)[\s\S]*?ControlButtonRect\(row, 2\)/);
+  assert.match(overlay, /LocalStationheadButtonRect\(\)[\s\S]*?ControlButtonRect\(row, 4\)/);
+  assert.match(overlay, /LocalMuteButtonRect\(\)[\s\S]*?ControlButtonRect\(row, 3\)/);
   assert.match(overlay, /UiAction::StationheadFeatureToggle/);
   assert.match(overlay, /L"SH ON"/);
   assert.match(overlay, /L"SH OFF"/);

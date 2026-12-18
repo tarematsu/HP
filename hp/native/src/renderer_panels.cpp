@@ -6,7 +6,6 @@
 #include "native_media_schedule.h"
 #include "network_request_coordinator.h"
 #include "shared_webview_environment.h"
-#include "version.h"
 #include "webview_startup_cache_reset.h"
 #include "webview_feature_policy.h"
 #include "winhttp_helpers.h"
@@ -303,6 +302,14 @@ void SetNativeMediaPowerSavingMode(bool enabled) noexcept {
   auto* host = reinterpret_cast<NativeMediaPanelHost*>(
       GetWindowLongPtrW(hostWindow, GWLP_USERDATA));
   if (host) host->ApplyPowerSavingMode();
+}
+
+void SetNativeMediaOnwardPaused(bool paused) noexcept {
+  const HWND hostWindow = FindNativeMediaHostWindow(NativeMediaContainerWindow());
+  if (!hostWindow || !IsWindow(hostWindow)) return;
+  auto* host = reinterpret_cast<NativeMediaPanelHost*>(
+      GetWindowLongPtrW(hostWindow, GWLP_USERDATA));
+  if (host) host->SetOnwardPaused(paused);
 }
 
 void SetNativeMediaPanelMuted(bool muted) noexcept {

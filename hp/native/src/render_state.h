@@ -20,6 +20,7 @@ enum class UiAction {
   StationheadPeer3Audio,
   StationheadPeer4Audio,
   StationheadPeer5Audio,
+  OnwardToggle,
 };
 
 struct AirHistorySample {

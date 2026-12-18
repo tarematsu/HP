@@ -1,7 +1,7 @@
 // Power-saving overlay HWND, geometry and painting.
 namespace {
 constexpr wchar_t kOverlayWindowClass[] = L"HomePanelPowerSavingOverlay";
-constexpr size_t kControlButtonCount = 4;
+constexpr size_t kControlButtonCount = 5;
 constexpr COLORREF kControlOverlayBackground = RGB(20, 26, 36);
 
 HBRUSH ControlOverlayBackgroundBrush() noexcept {
@@ -64,11 +64,22 @@ LRESULT CALLBACK PowerSavingController::OverlayWndProc(
       break;
     case WM_LBUTTONUP: {
       const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+      const RECT onwardButton = controller->LocalOnwardButtonRect();
       const RECT updateButton = controller->LocalUpdateButtonRect();
       const RECT powerButton = controller->LocalPowerButtonRect();
       const RECT stationheadButton = controller->LocalStationheadButtonRect();
       const RECT muteButton = controller->LocalMuteButtonRect();
-      if (PtInRect(&updateButton, point)) {
+      if (PtInRect(&onwardButton, point)) {
+        controller->onwardPaused_ = !controller->onwardPaused_;
+        InvalidateRect(window, nullptr, FALSE);
+        if (controller->parent_ && IsWindow(controller->parent_)) {
+          PostMessageW(
+              controller->parent_, kRendererActionMessage,
+              static_cast<WPARAM>(UiAction::OnwardToggle), 0);
+        }
+      } else if (controller->onwardPaused_) {
+        // Everything else stays paused until Onward is pressed again.
+      } else if (PtInRect(&updateButton, point)) {
         if (controller->parent_ && IsWindow(controller->parent_)) {
           PostMessageW(
               controller->parent_, kRendererActionMessage,
@@ -232,7 +243,7 @@ RECT PowerSavingController::ParentControlStackRect() const {
       top + buttonHeight};
 }
 
-RECT PowerSavingController::LocalUpdateButtonRect() const {
+RECT PowerSavingController::LocalOnwardButtonRect() const {
   if (!overlay_) return RECT{0, 0, 1, 1};
   RECT row{};
   if (powerSaving_ && !mvStartupInputPass_) {
@@ -243,7 +254,7 @@ RECT PowerSavingController::LocalUpdateButtonRect() const {
   return ControlButtonRect(row, 0);
 }
 
-RECT PowerSavingController::LocalPowerButtonRect() const {
+RECT PowerSavingController::LocalUpdateButtonRect() const {
   if (!overlay_) return RECT{0, 0, 1, 1};
   RECT row{};
   if (powerSaving_ && !mvStartupInputPass_) {
@@ -254,6 +265,17 @@ RECT PowerSavingController::LocalPowerButtonRect() const {
   return ControlButtonRect(row, 1);
 }
 
+RECT PowerSavingController::LocalPowerButtonRect() const {
+  if (!overlay_) return RECT{0, 0, 1, 1};
+  RECT row{};
+  if (powerSaving_ && !mvStartupInputPass_) {
+    row = ParentControlStackRect();
+  } else {
+    GetClientRect(overlay_, &row);
+  }
+  return ControlButtonRect(row, 2);
+}
+
 RECT PowerSavingController::LocalStationheadButtonRect() const {
   if (!overlay_) return RECT{0, 0, 1, 1};
   RECT row{};
@@ -262,7 +284,7 @@ RECT PowerSavingController::LocalStationheadButtonRect() const {
   } else {
     GetClientRect(overlay_, &row);
   }
-  return ControlButtonRect(row, 3);
+  return ControlButtonRect(row, 4);
 }
 
 RECT PowerSavingController::LocalMuteButtonRect() const {
@@ -273,7 +295,7 @@ RECT PowerSavingController::LocalMuteButtonRect() const {
   } else {
     GetClientRect(overlay_, &row);
   }
-  return ControlButtonRect(row, 2);
+  return ControlButtonRect(row, 3);
 }
 
 void PowerSavingController::PaintOverlay(HWND window) {
@@ -347,6 +369,11 @@ void PowerSavingController::PaintOverlay(HWND window) {
     SelectObject(paintDc, previousFont);
     DeleteObject(font);
   };
+
+  drawButton(
+      LocalOnwardButtonRect(), onwardPaused_,
+      RGB(88, 43, 47), RGB(190, 92, 102),
+      onwardPaused_ ? L"Onward中" : L"Onward");
 
   drawButton(
       updateButton, false, RGB(40, 73, 112), RGB(84, 145, 211), L"更新");
