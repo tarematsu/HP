@@ -598,6 +598,13 @@ function pausePlaybackForManga() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') resetSoundOff();
+  else {
+    // Backgrounded: drop the offscreen preload buffer so parallel
+    // apps get the memory back; active video keeps its position.
+    videos.forEach((item, slot) => {
+      if (slot !== state.activeSlot) resetSlot(slot);
+    });
+  }
 });
 window.addEventListener('pageshow', resetSoundOff);
 window.addEventListener('focus', resetSoundOff);

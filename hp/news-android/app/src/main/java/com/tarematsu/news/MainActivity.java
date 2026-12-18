@@ -159,12 +159,18 @@ public class MainActivity extends Activity {
     private int visibleCount = CHUNK;
     private BaseAdapter listAdapter;
     private int listPosition;
-    private final java.util.Map<String, Bitmap> thumbCache =
-            new java.util.LinkedHashMap<String, Bitmap>(64, 0.75f, true) {
+    // Byte-bounded thumbnail cache (was count-bounded at 60, which on
+    // large images could pin tens of MB). Budget: 1/16 of heap, capped
+    // at 8MB so low-spec devices keep room for parallel apps.
+    private static final int THUMB_CACHE_MAX_BYTES = (int) Math.min(
+            8L * 1024 * 1024,
+            Runtime.getRuntime().maxMemory() / 16);
+    private final android.util.LruCache<String, Bitmap> thumbCache =
+            new android.util.LruCache<String, Bitmap>(
+                    THUMB_CACHE_MAX_BYTES) {
                 @Override
-                protected boolean removeEldestEntry(
-                        java.util.Map.Entry<String, Bitmap> eldest) {
-                    return size() > 60;
+                protected int sizeOf(String key, Bitmap bitmap) {
+                    return bitmap.getByteCount();
                 }
             };
 
@@ -192,7 +198,42 @@ public class MainActivity extends Activity {
     protected void onPause() {
         autoHandler.removeCallbacks(autoCheck);
         unregisterUnmeteredCallback();
+        // Shed half the thumbnail cache when leaving the foreground so
+        // parallel apps get the memory back; visible rows re-decode
+        // cheaply from disk on return.
+        thumbCache.trimToSize(THUMB_CACHE_MAX_BYTES / 2);
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        // Fully backgrounded: drop all decoded bitmaps. Articles stay
+        // in the on-disk store; nothing here needs to survive.
+        thumbCache.evictAll();
+        super.onStop();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND
+                || level >= TRIM_MEMORY_UI_HIDDEN) {
+            thumbCache.evictAll();
+            placeholderBitmap = null;
+            avatarBitmap = null;
+            java.util.Arrays.fill(iconBitmaps, null);
+        } else if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            thumbCache.trimToSize(THUMB_CACHE_MAX_BYTES / 2);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        autoHandler.removeCallbacksAndMessages(null);
+        if (pullSpinAnimator != null) pullSpinAnimator.cancel();
+        thumbCache.evictAll();
+        executor.shutdownNow();
+        super.onDestroy();
     }
 
     /** Refresh as soon as Wi-Fi (unmetered) becomes available. */
@@ -915,7 +956,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(216)));
         if (article == null) return frame;
 
-        Bitmap bitmap = loadImage(article);
+        Bitmap bitmap = loadImage(article, 720);
         if (bitmap != null) {
             ImageView image = new ImageView(this);
             image.setImageBitmap(bitmap);
@@ -987,7 +1028,7 @@ public class MainActivity extends Activity {
         row.setBackgroundColor(BG);
         if (article == null) return row;
 
-        Bitmap bitmap = loadImage(article);
+        Bitmap bitmap = loadImage(article, 204);
         ImageView thumb = bitmap != null
                 ? new ImageView(this) : placeholderImage();
         thumb.setScaleType(bitmap != null
@@ -1053,22 +1094,41 @@ public class MainActivity extends Activity {
         return count;
     }
 
-    private Bitmap loadImage(JSONObject article) {
-        if (article == null) return null;
-        return loadImageByName(article.optString("image"));
+    // Decode at (or below) the display size: a 68dp thumb never needs
+    // a full-resolution bitmap in memory. Bounds pass first, then the
+    // largest power-of-two sample that keeps both edges >= target.
+    static int sampleSizeFor(int width, int height, int maxEdge) {
+        int sample = 1;
+        while (width / (sample * 2) >= maxEdge
+                || height / (sample * 2) >= maxEdge) {
+            sample *= 2;
+        }
+        return sample;
     }
 
-    private Bitmap loadImageByName(String name) {
+    private Bitmap loadImage(JSONObject article, int maxEdge) {
+        if (article == null) return null;
+        return loadImageByName(article.optString("image"), maxEdge);
+    }
+
+    private Bitmap loadImageByName(String name, int maxEdge) {
         if (name == null || name.isEmpty()) return null;
-        Bitmap cached = thumbCache.get(name);
+        String key = name + "@" + maxEdge;
+        Bitmap cached = thumbCache.get(key);
         if (cached != null) return cached;
         File file = NewsStore.imageFile(this, name);
         if (!file.exists()) return null;
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
         BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inSampleSize = 2;
+        options.inSampleSize = sampleSizeFor(
+                bounds.outWidth, bounds.outHeight, maxEdge);
+        // No alpha needed for article photos: half the bytes of ARGB.
+        options.inPreferredConfig = Bitmap.Config.RGB_565;
         Bitmap bitmap = BitmapFactory.decodeFile(
                 file.getAbsolutePath(), options);
-        if (bitmap != null) thumbCache.put(name, bitmap);
+        if (bitmap != null) thumbCache.put(key, bitmap);
         return bitmap;
     }
 
@@ -1178,7 +1238,7 @@ public class MainActivity extends Activity {
                 article.optString("category"))
                 && posts != null && posts.length() > 0;
 
-        Bitmap bitmap = xPosts ? null : loadImage(article);
+        Bitmap bitmap = xPosts ? null : loadImage(article, 1080);
         if (bitmap != null) {
             ImageView image = new ImageView(this);
             image.setImageBitmap(bitmap);
@@ -1279,7 +1339,7 @@ public class MainActivity extends Activity {
         row.setContentDescription("Xポスト @"
                 + post.optString("handle"));
 
-        Bitmap avatar = loadImageByName(post.optString("avatar"));
+        Bitmap avatar = loadImageByName(post.optString("avatar"), 144);
         ImageView avatarView = new ImageView(this);
         avatarView.setImageBitmap(avatar != null
                 ? circleBitmap(avatar) : avatarBitmap());
@@ -1313,7 +1373,7 @@ public class MainActivity extends Activity {
         text.setPadding(0, dp(2), 0, 0);
         right.addView(text);
 
-        Bitmap photo = loadImageByName(post.optString("image"));
+        Bitmap photo = loadImageByName(post.optString("image"), 720);
         if (photo != null) {
             ImageView image = new ImageView(this);
             image.setImageBitmap(photo);

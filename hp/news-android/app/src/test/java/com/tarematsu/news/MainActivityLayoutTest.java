@@ -3,6 +3,7 @@ package com.tarematsu.news;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertEquals;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.os.Looper;
@@ -1227,4 +1228,14 @@ public class MainActivityLayoutTest {
                 && NewsStore.MARKET_INSTRUMENTS[0][1].equals("NIY=F"));
     }
 
+    @Test
+    public void imageSampleSizeTargetsDisplayEdge() {
+        // 4000x3000 photo into a 204px thumb: sample 16 -> 250x187.
+        assertEquals(16, MainActivity.sampleSizeFor(4000, 3000, 204));
+        // Hero 720px: sample 4 -> 1000x750.
+        assertEquals(4, MainActivity.sampleSizeFor(4000, 3000, 720));
+        // Already small: no sampling.
+        assertEquals(1, MainActivity.sampleSizeFor(320, 240, 720));
+        assertEquals(1, MainActivity.sampleSizeFor(0, 0, 204));
+    }
 }

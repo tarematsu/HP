@@ -141,7 +141,7 @@ public final class MainActivity extends Activity {
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
+        s.setDatabaseEnabled(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
@@ -190,7 +190,7 @@ public final class MainActivity extends Activity {
         // Cache and cookies may persist; only browsing history is wiped
         // (on close/pause, in destroyMangaView).
         s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
+        s.setDatabaseEnabled(false);
         s.setSaveFormData(false);
         s.setSupportMultipleWindows(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
@@ -637,6 +637,27 @@ public final class MainActivity extends Activity {
         }
         destroyMangaView();
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        // Fully backgrounded: release WebView in-memory caches so
+        // parallel apps on low-spec devices get the RAM back. Disk
+        // cache/cookies (manga) are kept; history was already wiped
+        // with the manga view in onPause.
+        if (webView != null) webView.clearCache(false);
+        super.onStop();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            // Shed the manga WebView first (largest optional holder),
+            // then in-memory web caches. The player itself stays.
+            destroyMangaView();
+            if (webView != null) webView.clearCache(false);
+        }
     }
 
     @Override
