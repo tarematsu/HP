@@ -2166,7 +2166,9 @@ final class NewsStore {
     /** One-line debt summary shown in 口座別一覧 and the detail. */
     private static String debtChangeText(JSONObject debt) {
         if ("smbc-normal".equals(debt.optString("kind"))) {
-            return "1回払い等（使用履歴からの推定）";
+            // No auxiliary note on the 三井住友カード row
+            // (same as Olive); revolving rows keep 今月支払.
+            return "";
         }
         return "今月支払 "
                 + formatYen(debt.optLong("monthlyPaymentYen", 0))
@@ -2408,10 +2410,17 @@ final class NewsStore {
                     displayDebtName(debt.optString("name"));
             if (debtName.isEmpty()) continue;
             boolean present = false;
-            for (String accountName : accountTotals.keySet()) {
-                if (debtIndexForAccount(
-                        java.util.Collections.singletonList(debt),
-                        accountName) >= 0) {
+            for (java.util.Map.Entry<String, Long> account
+                    : accountTotals.entrySet()) {
+                // Amount must match too: 三井住友カード is a
+                // substring of 三井住友カード リボ, so name-only
+                // matching would swallow the normal row.
+                if (account.getValue().longValue()
+                                == -debt.optLong("balanceYen", 0)
+                        && debtIndexForAccount(
+                                java.util.Collections
+                                        .singletonList(debt),
+                                account.getKey()) >= 0) {
                     present = true;
                     break;
                 }
@@ -2601,7 +2610,9 @@ final class NewsStore {
                 debtBody.append(displayDebtName(debt.optString("name")))
                         .append("\n\n残高　")
                         .append(formatYen(balance)).append("\n");
-                debtBody.append(change).append("\n");
+                if (!change.isEmpty()) {
+                    debtBody.append(change).append("\n");
+                }
                 String nextDate = debt.optString("nextPaymentDate");
                 if (!nextDate.isEmpty()) {
                     debtBody.append("次回支払日　").append(nextDate)

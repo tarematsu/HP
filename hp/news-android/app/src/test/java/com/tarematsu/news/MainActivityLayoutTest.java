@@ -1432,6 +1432,32 @@ public class MainActivityLayoutTest {
                 .contains("通常未払"));
         assertEquals("借金：三井住友カード",
                 normalRow.optString("marketName"));
+        // 口座別一覧: 三井住友カード row has no auxiliary note,
+        // while the revolving row keeps its 今月支払 note.
+        org.json.JSONArray smbcAccounts = debtRows.get(0)
+                .optJSONArray("assetAccounts");
+        org.json.JSONObject smbcNormalAccount = null;
+        org.json.JSONObject smbcRevolvingAccount = null;
+        for (int i = 0; i < smbcAccounts.length(); i++) {
+            org.json.JSONObject account =
+                    smbcAccounts.optJSONObject(i);
+            if ("三井住友カード".equals(
+                    account.optString("name"))) {
+                smbcNormalAccount = account;
+            }
+            if ("三井住友カード リボ".equals(
+                    account.optString("name"))) {
+                smbcRevolvingAccount = account;
+            }
+        }
+        assertTrue("smbc account: " + smbcAccounts,
+                smbcNormalAccount != null);
+        assertTrue("smbc note removed: " + smbcNormalAccount,
+                smbcNormalAccount.optString("note").isEmpty());
+        assertTrue("smbc revolving account: " + smbcAccounts,
+                smbcRevolvingAccount != null);
+        assertTrue(smbcRevolvingAccount.optString("note")
+                .contains("今月支払 ¥80,000"));
         // Negative net assets: percent base is yesterday's gross,
         // never "+-8.90%", and a debt-inclusion cliff is labeled.
         org.json.JSONObject neg = new org.json.JSONObject(
