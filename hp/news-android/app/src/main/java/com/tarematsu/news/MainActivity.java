@@ -36,7 +36,6 @@ import android.view.WindowManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -713,38 +712,6 @@ public class MainActivity extends Activity {
         assetsNote.setPadding(0, dp(8), 0, dp(12));
         assetsNote.setLineSpacing(0, 1.35f);
         body.addView(assetsNote);
-
-        TextView xxxTitle = tv("XXX", 16, INK, true);
-        xxxTitle.setPadding(0, dp(20), 0, 0);
-        body.addView(xxxTitle);
-        TextView xxxNote = tv(
-                "動画プレイヤーのURL（通常は変更不要）",
-                14, GRAY, false);
-        xxxNote.setPadding(0, dp(8), 0, dp(8));
-        body.addView(xxxNote);
-        EditText xxxUrl = new EditText(this);
-        xxxUrl.setSingleLine(true);
-        xxxUrl.setTextColor(INK);
-        xxxUrl.setText(prefs().getString(XxxPlayer.PREF_KEY_URL,
-                XxxPlayer.DEFAULT_URL));
-        body.addView(xxxUrl);
-        TextView xxxSave = tv("XXX URLを保存", 15, BLUE, true);
-        xxxSave.setGravity(Gravity.CENTER);
-        xxxSave.setPadding(dp(16), dp(12), dp(16), dp(12));
-        xxxSave.setBackground(outline(BLUE, 24));
-        xxxSave.setOnClickListener(v -> {
-            String value = xxxUrl.getText().toString().trim();
-            if (!XxxPlayer.validHttps(value)) {
-                Toast.makeText(this, "HTTPS URL",
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
-            prefs().edit().putString(XxxPlayer.PREF_KEY_URL, value)
-                    .apply();
-            Toast.makeText(this, "保存しました",
-                    Toast.LENGTH_SHORT).show();
-        });
-        body.addView(xxxSave, wrap());
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);

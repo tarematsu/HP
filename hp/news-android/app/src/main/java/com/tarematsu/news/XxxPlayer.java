@@ -45,7 +45,6 @@ final class XxxPlayer {
 
     static final String DEFAULT_URL =
             "https://homepanel-cloud.tarematsu.workers.dev/";
-    static final String PREF_KEY_URL = "xxx_url";
 
     // Manga tabs: 1=nhentai, 2=mangalear, 3=log-lio. Only one manga
     // WebView exists at a time; opening a tab destroys the previous one.
@@ -195,10 +194,7 @@ final class XxxPlayer {
     }
 
     private String playerUrl() {
-        String url = activity.getSharedPreferences("news-ui",
-                Context.MODE_PRIVATE).getString(PREF_KEY_URL, DEFAULT_URL);
-        url = url == null ? "" : url.trim();
-        return validHttps(url) ? url : DEFAULT_URL;
+        return DEFAULT_URL;
     }
 
     static boolean validHttps(String value) {
