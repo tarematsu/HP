@@ -70,6 +70,14 @@ final class NewsStore {
     /** Extra comments fetched per tap of the "コメント追加取得" button. */
     static final int MORE_COMMENTS = 50;
     private static final int COMMENTS_PER_PAGE = 10;
+    // Replies: the comments page JSON only carries reply counts
+    // (reply.comments is empty); the actual replies live in
+    // userComment.reply.comments on each comment's permalink page
+    // (verified live 2026-12-18, up to 10 embedded, newest first).
+    // Prefetch replies for the top comments that have any, keeping
+    // the most-empathized ones, so they expand offline.
+    private static final int PREFETCH_REPLY_COMMENTS = 20;
+    private static final int PREFETCH_REPLIES = 10;
     private static final String UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
@@ -129,6 +137,7 @@ final class NewsStore {
         for (int i = 0; i < articles.length(); i++) {
             JSONObject article = articles.optJSONObject(i);
             if (article == null) continue;
+            dropMismatchedComments(article);
             String body = article.optString("body");
             String cleaned = cleanBody(body);
             if (!cleaned.equals(body)) {
@@ -277,6 +286,14 @@ final class NewsStore {
         JSONObject root = loadRoot(context);
         JSONArray previous = root.optJSONArray("articles");
         if (previous == null) previous = new JSONArray();
+        // Correct any misattributed comments in the existing cache:
+        // only comments verified to belong to their article (by
+        // article id) survive; legacy unverified ones are dropped
+        // and refetched below for selected articles.
+        for (int i = 0; i < previous.length(); i++) {
+            JSONObject old = previous.optJSONObject(i);
+            if (old != null) sanitizeComments(old);
+        }
         JSONArray out = new JSONArray();
         long now = System.currentTimeMillis();
         int limit = DEFAULT_CATEGORY.equals(category)
@@ -362,9 +379,20 @@ final class NewsStore {
                     // refresh. It still displays (with a notice).
                 }
                 Thread.sleep(100);
-            } else if (needsCommentPrefetch(article)) {
+            } else if (needsCommentPrefetch(article)
+                    || needsReplyPrefetch(article)) {
                 try {
-                    fetchComments(article, PREFETCH_COMMENTS);
+                    if (needsCommentPrefetch(article)) {
+                        fetchComments(article, PREFETCH_COMMENTS);
+                    } else if (missingPermalinks(article)) {
+                        // Legacy cache: re-read the fetched pages just
+                        // to learn comment permalinks for reply fetch.
+                        fetchComments(article, PREFETCH_COMMENTS,
+                                Math.min(article.optInt("commentPages", 0),
+                                        PREFETCH_COMMENTS
+                                                / COMMENTS_PER_PAGE));
+                    }
+                    fetchReplies(article, PREFETCH_REPLY_COMMENTS);
                 } catch (Exception ignored) {
                 }
             }
@@ -458,6 +486,7 @@ final class NewsStore {
     static synchronized int fetchMoreComments(Context context,
                                               JSONObject article)
             throws Exception {
+        sanitizeComments(article);
         JSONArray comments = article.optJSONArray("comments");
         int before = comments == null ? 0 : comments.length();
         if (before == 0 && article.optBoolean("commentsExhausted", false)) {
@@ -467,6 +496,10 @@ final class NewsStore {
             article.put("commentsExhausted", false);
         }
         fetchComments(article, before + MORE_COMMENTS);
+        try {
+            fetchReplies(article, PREFETCH_REPLY_COMMENTS + MORE_COMMENTS);
+        } catch (Exception ignored) {
+        }
         JSONArray after = article.optJSONArray("comments");
         int added = (after == null ? 0 : after.length()) - before;
         // Persist into the stored list (matched by URL).
@@ -478,6 +511,9 @@ final class NewsStore {
                 if (match == null || match == article) continue;
                 if (!article.optString("url")
                         .equals(match.optString("url"))) continue;
+                if (!categoryOf(article).equals(categoryOf(match))) {
+                    continue;
+                }
                 if (match.optBoolean("stub", false)) continue;
                 match.put("comments", article.optJSONArray("comments"));
                 match.put("commentCount", article.optInt("commentCount", 0));
@@ -497,7 +533,23 @@ final class NewsStore {
      */
     private static void fetchComments(JSONObject item, int targetTotal)
             throws Exception {
+        fetchComments(item, targetTotal, 0);
+    }
+
+    private static void fetchComments(JSONObject item, int targetTotal,
+                                      int forcePages) throws Exception {
+        String articleId = articleIdOf(item.optString("url"));
         String commentsUrl = item.optString("commentsUrl");
+        if (!articleId.isEmpty() && !commentsUrl.isEmpty()
+                && !articleId.equals(articleIdOf(commentsUrl))) {
+            // Stored comments URL points at another article: rebuild
+            // it from the article URL instead of mixing comments in.
+            commentsUrl = "";
+            item.put("commentsUrl", "");
+            item.put("comments", new JSONArray());
+            item.put("commentPages", 0);
+            item.put("commentsExhausted", false);
+        }
         if (commentsUrl.isEmpty()) {
             if (item.optBoolean("commentsDisabled", false)) return;
             String url = item.optString("url");
@@ -510,19 +562,26 @@ final class NewsStore {
         // Normalize legacy string comments to objects.
         comments = normalizeComments(comments);
         Set<String> seen = new HashSet<>();
+        java.util.Map<String, JSONObject> existing =
+                new java.util.HashMap<>();
         for (int i = 0; i < comments.length(); i++) {
             JSONObject c = comments.optJSONObject(i);
-            if (c != null) seen.add(commentKey(c));
+            if (c != null) {
+                seen.add(commentKey(c));
+                existing.put(commentKey(c), c);
+            }
         }
-        int page = item.optInt("commentPages", 0);
-        boolean exhausted = item.optBoolean("commentsExhausted", false);
+        int page = forcePages > 0 ? 0 : item.optInt("commentPages", 0);
+        boolean exhausted = forcePages == 0
+                && item.optBoolean("commentsExhausted", false);
         if (comments.length() == 0) {
             // Nothing extracted yet: start over (an older parser may
             // have marked this exhausted without finding anything).
             page = 0;
             exhausted = false;
         }
-        while (!exhausted && comments.length() < targetTotal) {
+        while ((!exhausted && comments.length() < targetTotal)
+                || page < forcePages) {
             page++;
             String pageUrl = commentsUrl
                     + (commentsUrl.contains("?") ? "&" : "?")
@@ -530,26 +589,213 @@ final class NewsStore {
             String html = fetchText(pageUrl);
             int count = extractCommentCount(html);
             if (count > 0) item.put("commentCount", count);
-            List<JSONObject> found = extractComments(html);
+            List<JSONObject> found = extractComments(html, articleId);
             int added = 0;
             for (JSONObject c : found) {
                 if (seen.add(commentKey(c))) {
                     comments.put(c);
+                    existing.put(commentKey(c), c);
                     added++;
+                } else {
+                    // Refresh metadata (permalink/reply count) on the
+                    // cached copy without losing fetched replies.
+                    JSONObject old = existing.get(commentKey(c));
+                    if (old != null) {
+                        old.put("id", c.optString("id"));
+                        old.put("permalink", c.optString("permalink"));
+                        old.put("reply", c.optInt("reply", 0));
+                        old.put("good", c.optInt("good", 0));
+                        old.put("insight", c.optInt("insight", 0));
+                        old.put("bad", c.optInt("bad", 0));
+                        old.put("aid", c.optString("aid"));
+                    }
                 }
             }
-            item.put("commentPages", page);
-            if (added == 0) exhausted = true;
+            if (page > item.optInt("commentPages", 0)) {
+                item.put("commentPages", page);
+            }
+            if (added == 0 && page >= forcePages) exhausted = true;
             int total = item.optInt("commentCount", 0);
             if (total > 0 && comments.length() >= total) exhausted = true;
-            if (!exhausted && comments.length() < targetTotal) {
+            if (page < forcePages
+                    || (!exhausted && comments.length() < targetTotal)) {
                 Thread.sleep(150); // be gentle between pages
             }
         }
         item.put("comments", comments);
-        item.put("commentsExhausted", exhausted);
+        if (forcePages == 0) {
+            item.put("commentsExhausted", exhausted);
+        }
         if (item.optInt("commentCount", 0) < comments.length()) {
             item.put("commentCount", comments.length());
+        }
+    }
+
+    /** Top comments still missing prefetched replies? */
+    private static boolean needsReplyPrefetch(JSONObject article) {
+        JSONArray comments = article.optJSONArray("comments");
+        if (comments == null) return false;
+        int fetched = 0;
+        for (int i = 0; i < comments.length()
+                && fetched < PREFETCH_REPLY_COMMENTS; i++) {
+            JSONObject c = comments.optJSONObject(i);
+            if (c == null || c.optInt("reply", 0) == 0) continue;
+            if (c.optBoolean("repliesFetched", false)) {
+                fetched++;
+            } else {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean missingPermalinks(JSONObject article) {
+        JSONArray comments = article.optJSONArray("comments");
+        if (comments == null) return false;
+        for (int i = 0; i < comments.length(); i++) {
+            JSONObject c = comments.optJSONObject(i);
+            if (c != null && c.optInt("reply", 0) > 0
+                    && !c.optBoolean("repliesFetched", false)
+                    && c.optString("permalink").isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Prefetches top replies (most-empathized first, up to
+     * {@link #PREFETCH_REPLIES} each) for the first
+     * {@code maxComments} comments that have replies, from each
+     * comment's permalink page. Stored inline as "replies" so the
+     * detail screen expands them offline.
+     */
+    private static void fetchReplies(JSONObject item, int maxComments)
+            throws Exception {
+        JSONArray comments = item.optJSONArray("comments");
+        if (comments == null) return;
+        int fetched = 0;
+        for (int i = 0; i < comments.length(); i++) {
+            JSONObject c = comments.optJSONObject(i);
+            if (c == null || c.optInt("reply", 0) == 0) continue;
+            if (c.optBoolean("repliesFetched", false)) {
+                fetched++;
+                continue;
+            }
+            if (fetched >= maxComments) break;
+            String permalink = c.optString("permalink");
+            if (permalink.isEmpty()) continue;
+            try {
+                JSONArray replies = extractReplies(fetchText(permalink),
+                        c.optString("id"));
+                c.put("replies", replies);
+                c.put("repliesFetched", true);
+                fetched++;
+            } catch (Exception ignored) {
+                // Leave unfetched; a later refresh retries.
+            }
+            Thread.sleep(120); // be gentle between permalink pages
+        }
+    }
+
+    /**
+     * Replies from a comment permalink page:
+     * __PRELOADED_STATE__ -> userComment.reply.comments (newest
+     * first, up to 10 embedded). Returned most-empathized first.
+     */
+    static JSONArray extractReplies(String html, String commentId)
+            throws Exception {
+        JSONArray out = new JSONArray();
+        JSONObject state = preloadedState(html);
+        if (state == null) return out;
+        JSONObject userComment = state.optJSONObject("userComment");
+        if (!commentId.isEmpty() && userComment != null
+                && !commentId.equals(
+                        userComment.optString("commentId"))) {
+            throw new Exception("reply page comment id mismatch");
+        }
+        JSONObject reply = userComment == null
+                ? null : userComment.optJSONObject("reply");
+        JSONArray list = reply == null
+                ? null : reply.optJSONArray("comments");
+        if (list == null) return out;
+        List<JSONObject> replies = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject c = list.optJSONObject(i);
+            if (c == null) continue;
+            String text = stripTags(c.optString("text")).trim();
+            if (text.length() < 2) continue;
+            JSONObject r = new JSONObject();
+            r.put("name", c.optString("name"));
+            r.put("time", c.optString("postDate"));
+            r.put("text", text);
+            r.put("good", c.optInt("empathyCount", 0));
+            r.put("insight", c.optInt("insightCount", 0));
+            r.put("bad", c.optInt("negativeCount", 0));
+            replies.add(r);
+        }
+        Collections.sort(replies, (a, b) -> Integer.compare(
+                b.optInt("good", 0), a.optInt("good", 0)));
+        for (int i = 0; i < replies.size() && i < PREFETCH_REPLIES; i++) {
+            out.put(replies.get(i));
+        }
+        return out;
+    }
+
+    /** Article id from a Yahoo article/comments URL, or "". */
+    static String articleIdOf(String url) {
+        if (url == null) return "";
+        Matcher m = Pattern.compile("/articles/([0-9a-f]{16,})")
+                .matcher(url);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /**
+     * Drops comments not verified to belong to this article
+     * (aid mismatch, including legacy comments cached before aid
+     * tracking). Resets paging so they are refetched cleanly.
+     */
+    private static void sanitizeComments(JSONObject article) {
+        String articleId = articleIdOf(article.optString("url"));
+        if (articleId.isEmpty()) return;
+        try {
+            article.put("articleId", articleId);
+            JSONArray comments = article.optJSONArray("comments");
+            if (comments == null || comments.length() == 0) return;
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < comments.length(); i++) {
+                JSONObject c = comments.optJSONObject(i);
+                if (c != null && articleId.equals(c.optString("aid"))) {
+                    kept.put(c);
+                }
+            }
+            if (kept.length() != comments.length()) {
+                article.put("comments", kept);
+                article.put("commentPages", 0);
+                article.put("commentsExhausted", false);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Load-time variant: hide only positively-mismatched comments. */
+    private static void dropMismatchedComments(JSONObject article) {
+        String articleId = articleIdOf(article.optString("url"));
+        if (articleId.isEmpty()) return;
+        JSONArray comments = article.optJSONArray("comments");
+        if (comments == null) return;
+        try {
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < comments.length(); i++) {
+                JSONObject c = comments.optJSONObject(i);
+                if (c == null) continue;
+                String aid = c.optString("aid");
+                if (aid.isEmpty() || articleId.equals(aid)) kept.put(c);
+            }
+            if (kept.length() != comments.length()) {
+                article.put("comments", kept);
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -629,6 +875,15 @@ final class NewsStore {
             String url = comments.endsWith("/comments")
                     ? comments.substring(0, comments.length() - "/comments".length())
                     : link.split("\\?")[0];
+            // If the feed link is an article URL whose id disagrees
+            // with the comments URL, trust the link and derive the
+            // comments URL from it (never mix another article in).
+            String linkId = articleIdOf(link);
+            if (!linkId.isEmpty()
+                    && !linkId.equals(articleIdOf(comments))) {
+                url = link.split("\\?")[0];
+                comments = url + "/comments";
+            }
             JSONObject item = new JSONObject();
             String cleanTitle = unescape(title);
             String source = "";
@@ -642,6 +897,7 @@ final class NewsStore {
             item.put("title", cleanTitle);
             item.put("category", category);
             item.put("url", url);
+            item.put("articleId", articleIdOf(url));
             item.put("commentsUrl", comments);
             item.put("pubDate", pubDate);
             item.put("pubEpoch", parsePubDate(pubDate));
@@ -694,9 +950,11 @@ final class NewsStore {
             }
             item.put("image", name);
         }
-        // Prefetch the most popular comments for offline reading.
+        // Prefetch the most popular comments for offline reading,
+        // plus top replies for the top comments that have any.
         try {
             fetchComments(item, PREFETCH_COMMENTS);
+            fetchReplies(item, PREFETCH_REPLY_COMMENTS);
         } catch (Exception ignored) {
         }
     }
@@ -805,7 +1063,8 @@ final class NewsStore {
      * JSON state (__NEXT_DATA__ and similar), JSON string fields, and
      * comment-class HTML paragraphs. Best-effort by design.
      */
-    static List<JSONObject> extractComments(String html) {
+    static List<JSONObject> extractComments(String html,
+                                           String articleId) {
         List<JSONObject> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         // 1) window.__PRELOADED_STATE__ -> commentFull.userCommentList
@@ -819,6 +1078,11 @@ final class NewsStore {
                 for (int i = 0; i < list.length(); i++) {
                     JSONObject c = list.optJSONObject(i);
                     if (c == null) continue;
+                    if (!articleId.isEmpty()
+                            && !articleId.equals(
+                                    c.optString("commentArticleId"))) {
+                        continue; // another article's comment
+                    }
                     JSONObject reply = c.optJSONObject("reply");
                     addComment(out, seen, c.optString("name"),
                             c.optString("postDate"),
@@ -827,10 +1091,16 @@ final class NewsStore {
                             c.optInt("insightCount", 0),
                             c.optInt("negativeCount", 0),
                             reply == null ? 0
-                                    : reply.optInt("totalResults", 0));
+                                    : reply.optInt("totalResults", 0),
+                            c.optString("commentId"),
+                            c.optString("permalink"),
+                            c.optString("commentArticleId"));
                 }
             }
-            if (!out.isEmpty()) return out;
+            // State present: never fall through to the loose
+            // fallbacks, which would also collect commentRanking /
+            // related-article comments from the same page.
+            return out;
         }
         // 2) Other embedded JSON state.
         Matcher scripts = Pattern.compile(
@@ -840,7 +1110,7 @@ final class NewsStore {
         while (scripts.find() && out.size() < 100) {
             try {
                 JSONObject json = new JSONObject(scripts.group(1));
-                collectComments(json, out, seen, 0);
+                collectComments(json, out, seen, 0, articleId);
             } catch (Exception ignored) {
             }
         }
@@ -885,12 +1155,13 @@ final class NewsStore {
 
     /** Recursively collects comment-like objects from embedded JSON. */
     private static void collectComments(Object node, List<JSONObject> out,
-                                        Set<String> seen, int depth) {
+                                        Set<String> seen, int depth,
+                                        String articleId) {
         if (depth > 12 || out.size() >= 100) return;
         if (node instanceof JSONArray) {
             JSONArray array = (JSONArray) node;
             for (int i = 0; i < array.length(); i++) {
-                collectComments(array.opt(i), out, seen, depth + 1);
+                collectComments(array.opt(i), out, seen, depth + 1, articleId);
             }
             return;
         }
@@ -898,7 +1169,10 @@ final class NewsStore {
         JSONObject obj = (JSONObject) node;
         String text = firstString(obj,
                 "comment", "commentBody", "commentText", "body", "text");
+        String ownerId = obj.optString("commentArticleId");
         boolean commentLike = text.length() >= 5
+                && (articleId.isEmpty() || ownerId.isEmpty()
+                    || articleId.equals(ownerId))
                 && (hasAny(obj, "userName", "nickname", "authorName",
                         "displayName", "user", "author")
                     || hasAny(obj, "goodCount", "agreeCount", "likeCount",
@@ -926,11 +1200,14 @@ final class NewsStore {
                     firstInt(obj, "insightCount"),
                     firstInt(obj, "badCount", "disagreeCount",
                             "negativeCount"),
-                    firstInt(obj, "replyCount", "repliesCount"));
+                    firstInt(obj, "replyCount", "repliesCount"),
+                    obj.optString("commentId"),
+                    obj.optString("permalink"), ownerId);
         }
         Iterator<String> keys = obj.keys();
         while (keys.hasNext()) {
-            collectComments(obj.opt(keys.next()), out, seen, depth + 1);
+            collectComments(obj.opt(keys.next()), out, seen, depth + 1,
+                    articleId);
         }
     }
 
@@ -938,6 +1215,15 @@ final class NewsStore {
                                    String name, String time, String text,
                                    int good, int insight, int bad,
                                    int reply) {
+        addComment(out, seen, name, time, text, good, insight, bad,
+                reply, "", "", "");
+    }
+
+    private static void addComment(List<JSONObject> out, Set<String> seen,
+                                   String name, String time, String text,
+                                   int good, int insight, int bad,
+                                   int reply, String id,
+                                   String permalink, String articleId) {
         text = text == null ? "" : text.trim();
         if (text.length() < 5) return;
         if (text.contains("ヤフコメポリシー")
@@ -952,6 +1238,9 @@ final class NewsStore {
             c.put("insight", insight);
             c.put("bad", bad);
             c.put("reply", reply);
+            c.put("id", id == null ? "" : id);
+            c.put("permalink", permalink == null ? "" : permalink);
+            c.put("aid", articleId == null ? "" : articleId);
             out.add(c);
         } catch (Exception ignored) {
         }

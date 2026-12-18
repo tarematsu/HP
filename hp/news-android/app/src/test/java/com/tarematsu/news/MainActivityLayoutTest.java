@@ -113,6 +113,26 @@ public class MainActivityLayoutTest {
         assertTrue("comment height > 0", comment.getHeight() > 0);
         assertTrue("comment in viewport y=" + loc[1],
                 loc[1] >= 0 && loc[1] < H);
+
+        // Prefetched replies: hidden until 返信N件 is tapped, then
+        // expand inline below the comment; tap again to collapse.
+        TextView replyText = findContaining(activity, "テスト返信本文");
+        assertNotNull("reply missing", replyText);
+        View replyBox = (View) replyText.getParent().getParent();
+        assertTrue("reply hidden before tap",
+                replyBox.getVisibility() == View.GONE);
+        TextView replyToggle = findContaining(activity, "返信3件");
+        assertNotNull("reply toggle missing", replyToggle);
+        replyToggle.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertTrue("reply shown after tap",
+                replyBox.getVisibility() == View.VISIBLE);
+        replyToggle.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertTrue("reply hidden after second tap",
+                replyBox.getVisibility() == View.GONE);
     }
 
     private <T extends View> T findView(MainActivity activity,
@@ -169,7 +189,11 @@ public class MainActivityLayoutTest {
                 + "\"commentCount\":12,\"comments\":[{"
                 + "\"name\":\"テストユーザー\",\"time\":\"1時間前\","
                 + "\"text\":\"テストコメント本文です。十分な長さがあります。\","
-                + "\"good\":10,\"insight\":2,\"bad\":1,\"reply\":3}],"
+                + "\"good\":10,\"insight\":2,\"bad\":1,\"reply\":3,"
+                + "\"repliesFetched\":true,\"replies\":[{"
+                + "\"name\":\"返信ユーザー\",\"time\":\"30分前\","
+                + "\"text\":\"テスト返信本文です。\","
+                + "\"good\":5,\"insight\":1,\"bad\":0}]}],"
                 + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 60000)
                 + "}]}";
         try (FileOutputStream os = new FileOutputStream(

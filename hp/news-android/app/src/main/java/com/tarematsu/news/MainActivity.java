@@ -835,9 +835,13 @@ public class MainActivity extends Activity {
         LinearLayout reactions = row();
         reactions.setPadding(0, dp(10), 0, 0);
         int reply = comment.optInt("reply", 0);
+        JSONArray replies = comment.optJSONArray("replies");
+        int haveReplies = replies == null ? 0 : replies.length();
         TextView faces = tv("☺☺☺", 13, ORANGE, false);
         reactions.addView(faces);
-        TextView replyView = tv(" 返信" + reply + "件", 13, BLUE, false);
+        TextView replyView = tv(" 返信" + reply + "件"
+                + (haveReplies > 0 ? " ▼" : ""), 13, BLUE, false);
+        replyView.setPadding(dp(4), dp(6), dp(8), dp(6));
         reactions.addView(replyView);
         reactions.addView(spacer());
         reactions.addView(reactionGroup("☺", "共感した",
@@ -847,6 +851,64 @@ public class MainActivity extends Activity {
         reactions.addView(reactionGroup("☹", "うーん",
                 comment.optInt("bad", 0)));
         row.addView(reactions);
+
+        // Prefetched replies expand inline below the comment on tap
+        // (works offline; tap again to collapse).
+        if (haveReplies > 0) {
+            LinearLayout replyBox = col();
+            replyBox.setPadding(dp(46), dp(4), 0, 0);
+            replyBox.setVisibility(View.GONE);
+            for (int i = 0; i < haveReplies; i++) {
+                JSONObject r = replies.optJSONObject(i);
+                if (r != null) replyBox.addView(replyRow(r));
+            }
+            if (reply > haveReplies) {
+                TextView note = tv("上位" + haveReplies + "件を表示中"
+                        + "（全" + reply + "件）", 11, FAINT, false);
+                note.setPadding(0, dp(6), 0, 0);
+                replyBox.addView(note);
+            }
+            row.addView(replyBox);
+            View.OnClickListener toggle = v -> {
+                boolean show = replyBox.getVisibility() != View.VISIBLE;
+                replyBox.setVisibility(
+                        show ? View.VISIBLE : View.GONE);
+                replyView.setText(" 返信" + reply + "件"
+                        + (show ? " ▲" : " ▼"));
+            };
+            replyView.setOnClickListener(toggle);
+            faces.setOnClickListener(toggle);
+        } else if (reply > 0) {
+            replyView.setOnClickListener(v -> Toast.makeText(this,
+                    "返信は未取得です。更新すると取得します",
+                    Toast.LENGTH_SHORT).show());
+        }
+        return row;
+    }
+
+    private View replyRow(JSONObject reply) {
+        LinearLayout row = col();
+        row.setPadding(0, dp(10), 0, 0);
+        LinearLayout head = row();
+        String name = reply.optString("name");
+        TextView nameView = tv(name.isEmpty() ? "ユーザー" : name,
+                13, INK, true);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(nameView, weight(1f));
+        String time = reply.optString("time");
+        if (!time.isEmpty()) head.addView(tv(time, 11, FAINT, false));
+        row.addView(head);
+        TextView body = tv(reply.optString("text"), 14, INK, false);
+        body.setLineSpacing(0, 1.5f);
+        body.setPadding(0, dp(4), 0, 0);
+        row.addView(body);
+        TextView counts = tv("☺ 共感した " + reply.optInt("good", 0)
+                + "　◎ なるほど " + reply.optInt("insight", 0)
+                + "　☹ うーん " + reply.optInt("bad", 0),
+                11, GRAY, false);
+        counts.setPadding(0, dp(6), 0, 0);
+        row.addView(counts);
         return row;
     }
 
