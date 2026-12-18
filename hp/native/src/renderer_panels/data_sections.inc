@@ -306,9 +306,7 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
   } else {
     SetTextColor(dc, kWidgetMuted);
-    DrawTextInRect(dc,
-                   L"あと使える額 " + yenText(kCardCapYen - monthTotal) +
-                       L"（3万円上限）",
+    DrawTextInRect(dc, L"あと使える額 " + yenText(kCardCapYen - monthTotal),
                    remainingRect,
                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
   }
