@@ -1445,6 +1445,40 @@ public class MainActivityLayoutTest {
         assertTrue(olivePay.optLong("amount") == 21671);
         assertFalse(olivePay.optBoolean("hasBalance"));
         assertEquals("残高不明", olivePay.optString("statusText"));
+        // Asset tab categories: 資産 / 使った額 / 支払い.
+        org.json.JSONArray assetLabels = new org.json.JSONArray(
+                NewsStore.sourceCategoryLabels("資産"));
+        assertEquals("[\"資産\",\"使った額\",\"支払い\"]",
+                assetLabels.toString());
+        assertEquals("資産",
+                NewsStore.sourceCategoryKey("資産", "資産"));
+        assertEquals("資産:使った額",
+                NewsStore.sourceCategoryKey("資産", "使った額"));
+        assertEquals("資産:支払い",
+                NewsStore.sourceCategoryKey("資産", "支払い"));
+        // 使った額: card dashboard row only.
+        java.util.List<org.json.JSONObject> spentRows =
+                NewsStore.parseAssetSnapshot(snapshot, card, "spent");
+        assertTrue(spentRows.size() == 1);
+        assertEquals("spent",
+                spentRows.get(0).optString("assetView"));
+        assertTrue(spentRows.get(0).optBoolean("cardUsage"));
+        // 支払い: payment list only.
+        java.util.List<org.json.JSONObject> payRows =
+                NewsStore.parseAssetSnapshot(
+                        snapshot, card, "payments");
+        assertTrue(payRows.size() == 1);
+        assertTrue(payRows.get(0)
+                .optJSONArray("assetPayments") != null);
+        // 資産: dashboard + holdings, no payment list.
+        java.util.List<org.json.JSONObject> assetRows =
+                NewsStore.parseAssetSnapshot(
+                        snapshot, card, "assets");
+        for (org.json.JSONObject row : assetRows) {
+            assertTrue(row.optJSONArray("assetPayments") == null);
+        }
+        assertEquals("assets",
+                assetRows.get(0).optString("assetView"));
         // Assets above, liabilities below, even when the liability
         // is larger than a small asset account.
         assertEquals("SBI証券",
@@ -1600,10 +1634,10 @@ public class MainActivityLayoutTest {
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
         // Yahoo 7 + はてブ 9 + note 8 + 5ch 4 + Gigazine 5
-        // + Togetter 8 + 匿名 3 + 株価 1 + 資産 1, no duplicates, and
+        // + Togetter 8 + 匿名 3 + 株価 1 + 資産 3, no duplicates, and
         // subcategories are included even if never opened.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 46);
+                keys.size() == 48);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -1615,6 +1649,8 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("匿名はてな:注目"));
         assertTrue(keys.contains("株価"));
         assertTrue(keys.contains("資産"));
+        assertTrue(keys.contains("資産:使った額"));
+        assertTrue(keys.contains("資産:支払い"));
         // 30 min job x 12 runs per 6h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS

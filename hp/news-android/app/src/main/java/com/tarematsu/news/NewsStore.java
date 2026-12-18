@@ -99,7 +99,8 @@ final class NewsStore {
         {{"人気＋注目", ""}, {"人気", "popularentriesblock"},
          {"注目", "hotentriesblock"}},
         {{"フルタイム相場", ""}},
-        {{"保有資産", ""}},
+        {{"資産", ""}, {"使った額", "spent"},
+         {"支払い", "payments"}},
     };
 
     /** Category labels for a bottom-tab source (Yahoo! excluded). */
@@ -1489,7 +1490,8 @@ final class NewsStore {
         } else if ("株価".equals(source)) {
             items = fetchMarketItems();
         } else if ("資産".equals(source)) {
-            items = fetchAssetItems(context);
+            items = fetchAssetItems(context,
+                    param.isEmpty() ? "assets" : param);
         } else if ("Gigazine".equals(source)) {
             items = parseGigazineRss(fetchText(
                     "https://gigazine.net/news/rss_2.0/"));
@@ -1917,7 +1919,8 @@ final class NewsStore {
     /** Monthly card budget scale, same as the native panel. */
     static final long CARD_BUDGET_YEN = 30_000;
 
-    private static List<JSONObject> fetchAssetItems(Context context)
+    private static List<JSONObject> fetchAssetItems(Context context,
+            String view)
             throws Exception {
         String token = AssetsSecret.token();
         if (token == null || token.trim().isEmpty()) {
@@ -1950,7 +1953,7 @@ final class NewsStore {
                         StandardCharsets.UTF_8);
             }
             return parseAssetSnapshot(new JSONObject(json),
-                    fetchCardUsage(token.trim()));
+                    fetchCardUsage(token.trim()), view);
         } finally {
             conn.disconnect();
         }
@@ -2506,6 +2509,17 @@ final class NewsStore {
 
     static List<JSONObject> parseAssetSnapshot(JSONObject snapshot,
             JSONObject card) throws Exception {
+        return parseAssetSnapshot(snapshot, card, "");
+    }
+
+    /**
+     * Asset tab categories: 資産 (dashboard + holdings),
+     * 使った額 (card usage only), 支払い (payment list only).
+     * Empty view keeps the legacy combined layout (old cache /
+     * tests). All three read the same snapshot + card usage.
+     */
+    static List<JSONObject> parseAssetSnapshot(JSONObject snapshot,
+            JSONObject card, String view) throws Exception {
         List<JSONObject> items = new ArrayList<>();
         long total = snapshot.optLong("totalYen", 0);
         long updatedAt = parseIsoDate(snapshot.optString("updatedAt"));
@@ -2758,6 +2772,7 @@ final class NewsStore {
             dashAccounts.put(account);
         }
         totalItem.put("assetDashboard", true);
+        totalItem.put("assetView", view == null ? "" : view);
         totalItem.put("assetGross", gross);
         totalItem.put("assetDebt", debtTotal - oliveUnpaid);
         totalItem.put("assetNet", total + oliveUnpaid);
@@ -3067,6 +3082,33 @@ final class NewsStore {
             paymentItem.put("commentsDisabled", true);
             paymentItem.put("commentsExhausted", true);
             items.add(paymentItem);
+        }
+        if ("spent".equals(view)) {
+            // 使った額: card-usage dashboard row only.
+            List<JSONObject> spent = new ArrayList<>();
+            spent.add(totalItem);
+            return spent;
+        }
+        if ("payments".equals(view)) {
+            // 支払い: payment list only (may be empty).
+            List<JSONObject> only = new ArrayList<>();
+            for (JSONObject item : items) {
+                if (item.optJSONArray("assetPayments") != null) {
+                    only.add(item);
+                }
+            }
+            return only;
+        }
+        if ("assets".equals(view)) {
+            // 資産: dashboard + holdings, no payment list
+            // (that is the 支払い category now).
+            List<JSONObject> only = new ArrayList<>();
+            for (JSONObject item : items) {
+                if (item.optJSONArray("assetPayments") == null) {
+                    only.add(item);
+                }
+            }
+            return only;
         }
         return items;
     }

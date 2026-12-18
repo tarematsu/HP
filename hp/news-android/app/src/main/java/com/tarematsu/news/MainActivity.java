@@ -1079,6 +1079,14 @@ public class MainActivity extends Activity {
         LinearLayout root = col();
         root.setPadding(dp(16), dp(16), dp(16), dp(8));
         root.setBackgroundColor(BG);
+        // Asset tab categories: 資産 (dashboard + holdings),
+        // 使った額 (card usage only), 支払い (separate row).
+        // Legacy cached rows have no assetView: show everything.
+        String assetView = article.optString("assetView");
+        boolean showAssets = !"spent".equals(assetView);
+        boolean showCard = assetView.isEmpty()
+                || "spent".equals(assetView);
+        if (showAssets) {
 
         LinearLayout card = col();
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
@@ -1238,8 +1246,9 @@ public class MainActivity extends Activity {
             }
         }
 
-        if (article.optBoolean("cardUsage")) {
-            root.addView(assetSectionTitle("クレカ"));
+        }
+        if (showCard && article.optBoolean("cardUsage")) {
+            root.addView(assetSectionTitle("使った額"));
             long cardTotal = article.optLong("cardTotal", 0);
             long remaining = article.optLong("cardRemaining", 0);
             TextView total = tv("今月のクレカ利用額 "
@@ -1311,7 +1320,9 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        root.addView(assetSectionTitle("保有資産"));
+        if (showAssets) {
+            root.addView(assetSectionTitle("保有資産"));
+        }
         return root;
     }
 
@@ -1344,7 +1355,7 @@ public class MainActivity extends Activity {
         LinearLayout root = col();
         root.setPadding(dp(16), dp(8), dp(16), dp(16));
         root.setBackgroundColor(BG);
-        root.addView(assetSectionTitle("支払いリスト"));
+        root.addView(assetSectionTitle("支払い"));
         JSONArray payments = article.optJSONArray("assetPayments");
         if (payments == null) payments = new JSONArray();
         String[] paymentGroups = NewsStore.paymentGroupLabels(
