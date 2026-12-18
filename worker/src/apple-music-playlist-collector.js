@@ -1,5 +1,5 @@
 import { pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
-import { createPlaylistCollectorState, fetchPlaylistHtml } from './playlist-collector-state.js';
+import { createCachedJsonState, createPlaylistCollectorState, fetchPlaylistHtml } from './playlist-collector-state.js';
 import { decodeHtml, getJson, jstDate, nestedStrings, PUBLIC_HEADERS, putJson, text } from './shared-utils.js';
 
 export const APPLE_MUSIC_PLAYLIST_PAGES_MODEL_KEY = 'apple-music-playlists';
@@ -17,9 +17,10 @@ const APPLE_MODEL_KEY = 'apple-music/read-model/latest.json';
 export const APPLE_MUSIC_PLAYLIST_BATCH_SIZE = 2;
 const MAX_PLAYLISTS_PER_RUN = APPLE_MUSIC_PLAYLIST_BATCH_SIZE;
 const MAX_KNOWN_PLAYLISTS = 900;
-const { stateEntries, upsertDiscovery, selectBatch } = createPlaylistCollectorState({
+const { stateEntries, upsertDiscovery, selectBatch, serializeEntries } = createPlaylistCollectorState({
   canonicalPlaylistUrl, playlistIdFromUrl, maxKnownPlaylists: MAX_KNOWN_PLAYLISTS,
 });
+const stateCache = createCachedJsonState();
 const fetchHtml = (fetchImpl, url) => fetchPlaylistHtml(fetchImpl, url, {
   label: 'Apple Music',
   userAgent: 'Mozilla/5.0 AppleWebKit/537.36 Safari/537.36',
@@ -545,7 +546,7 @@ export async function collectAppleMusicPlaylists(
 
   const observedAt = Number(now) || Date.now();
   const date = jstDate(observedAt);
-  const previousState = await getJson(r2, STATE_KEY);
+  const previousState = await stateCache.read(r2, STATE_KEY);
   if (!force && previousState?.scan_date === date) {
     return {
       ok: true,
@@ -557,6 +558,7 @@ export async function collectAppleMusicPlaylists(
     };
   }
 
+  stateCache.invalidate();
   const entries = stateEntries(previousState);
   // Seed discovery fetches and link-scans 9 large pages; doing it on every
   // batch of a sweep dominated per-invocation CPU. Only the first batch of a
@@ -630,14 +632,14 @@ export async function collectAppleMusicPlaylists(
     scan_date: date,
     observed_at: observedAt,
     seeds: seedResults,
-    playlists: [...entries.values()].slice(0, MAX_KNOWN_PLAYLISTS),
+    playlists: serializeEntries(entries),
   };
   if (!publish) {
     // Intermediate sweep batch: persist progress state only. Rebuilding and
     // stringifying the full public model (~600KB, twice) on every batch was
     // a large share of per-invocation CPU; the final batches publish it.
     const counts = matchedCounts(entries);
-    const bytesWritten = await putJson(r2, STATE_KEY, state, { scanDate: date, observedAt });
+    const bytesWritten = await stateCache.write(r2, STATE_KEY, state, { scanDate: date, observedAt });
     return {
       ok: true,
       skipped: false,
@@ -659,7 +661,7 @@ export async function collectAppleMusicPlaylists(
   bytesWritten += await putJson(r2, LATEST_KEY, model, { scanDate: date, observedAt });
   const published = await publishReadModel(r2, model, observedAt);
   bytesWritten += published.bytes;
-  bytesWritten += await putJson(r2, STATE_KEY, state, { scanDate: date, observedAt });
+  bytesWritten += await stateCache.write(r2, STATE_KEY, state, { scanDate: date, observedAt });
 
   return {
     ok: true,

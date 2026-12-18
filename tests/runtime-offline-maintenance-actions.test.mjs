@@ -47,8 +47,8 @@ test('repair responsibilities are split across independent 30-minute, four-hour,
   // Scheduled runs must not force (force bypasses the D1 budget cap);
   // only manual dispatch keeps the override.
   assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_FORCE: \$\{\{ github\.event_name == 'workflow_dispatch' && 'true' \|\| 'false' \}\}/);
-  assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_ROWS_READ_CAP: '500000'/);
-  assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_ROWS_WRITTEN_CAP: '50000'/);
+  assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_ROWS_READ_CAP: '125000'/);
+  assert.match(dataRepairWorkflow, /RUNTIME_MAINTENANCE_ROWS_WRITTEN_CAP: '10000'/);
   assert.doesNotMatch(dataRepairWorkflow, /publish-recent-daily-summaries-actions\.mjs/);
   assert.doesNotMatch(dataRepairWorkflow, /detect-pages-read-model-revision-drift-actions\.mjs/);
 
@@ -360,7 +360,7 @@ test('budget cap exceeded in light phases skips heavy phases, still completes ok
     runInboxRecovery: async () => { calls.push('inbox'); return 'inbox'; },
     runPrediction: async () => {
       calls.push('prediction');
-      other.counters.rows_read += 500_001; // past the default read cap
+      other.counters.rows_read += 125_001; // past the default read cap
       return 'prediction';
     },
     runRollup: async () => assert.fail('rollup must defer past the budget cap'),
@@ -422,7 +422,7 @@ test('rebuild-only path applies the same budget preflight', async () => {
     env,
     runInboxRecovery: async () => {
       calls.push('inbox');
-      other.counters.rows_read += 500_001;
+      other.counters.rows_read += 125_001;
       return 'inbox';
     },
     runRebuilds: async () => assert.fail('rebuilds must defer past the budget cap'),
@@ -447,7 +447,7 @@ test('force bypasses the budget cap for every heavy phase', async () => {
     runInboxRecovery: async () => { calls.push('inbox'); return 'inbox'; },
     runPrediction: async () => {
       calls.push('prediction');
-      other.counters.rows_read += 500_001;
+      other.counters.rows_read += 125_001;
       return 'prediction';
     },
     runRollup: async () => { calls.push('rollup'); return 'rollup'; },
@@ -471,7 +471,7 @@ test('forceRebuild bypasses the budget cap for rebuilds only', async () => {
     runInboxRecovery: async () => { calls.push('inbox'); return 'inbox'; },
     runPrediction: async () => {
       calls.push('prediction');
-      other.counters.rows_read += 500_001;
+      other.counters.rows_read += 125_001;
       return 'prediction';
     },
     runRollup: async () => assert.fail('rollup must still defer past the budget cap'),

@@ -1,8 +1,8 @@
 import { canonicalizeTrackRows } from '../../packages/sh-shared/canonical-track-rows.mjs';
 import { pagesR2ResponseKey } from './pages-response-r2.js';
-import { createPlaylistCollectorState, fetchPlaylistHtml } from './playlist-collector-state.js';
+import { createCachedJsonState, createPlaylistCollectorState, fetchPlaylistHtml } from './playlist-collector-state.js';
 import { SPOTIFY_MONTHLY_LISTENER_ARTISTS } from './spotify-monthly-listeners.js';
-import { decodeHtml, getJson, jstDate, nestedStrings, PUBLIC_HEADERS, putJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
+import { decodeHtml, jstDate, nestedStrings, PUBLIC_HEADERS, putJson, text, safePositiveIntegerOrNull as positiveInteger } from './shared-utils.js';
 
 export const SPOTIFY_PLAYLIST_PAGES_MODEL_KEY = 'spotify-playlists';
 export const SPOTIFY_PLAYLIST_STATE_KEY = 'spotify/playlists/state.json';
@@ -12,9 +12,10 @@ export const SPOTIFY_PLAYLIST_BATCH_SIZE = 5;
 const TARGET_ARTIST_ID = '0Ti7MfCiVVQAK8zLSiqlto';
 const TARGET_ARTIST_NAME = '櫻坂46';
 const MAX_KNOWN_PLAYLISTS = 600;
-const { stateEntries, upsertDiscovery, selectBatch } = createPlaylistCollectorState({
+const { stateEntries, upsertDiscovery, selectBatch, serializeEntries } = createPlaylistCollectorState({
   canonicalPlaylistUrl, playlistIdFromUrl, maxKnownPlaylists: MAX_KNOWN_PLAYLISTS,
 });
+const stateCache = createCachedJsonState();
 const fetchHtml = (fetchImpl, url) => fetchPlaylistHtml(fetchImpl, url, {
   label: 'Spotify',
   userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',
@@ -389,7 +390,8 @@ export async function collectSpotifyPlaylists(
     throw new Error('PAGES_RESPONSE_R2 binding is required');
   }
   const observedAt = Number(now) || Date.now();
-  const previousState = await getJson(r2, SPOTIFY_PLAYLIST_STATE_KEY);
+  const previousState = await stateCache.read(r2, SPOTIFY_PLAYLIST_STATE_KEY);
+  stateCache.invalidate();
   const entries = stateEntries(previousState);
   let seedResults = Array.isArray(previousState?.seeds) ? previousState.seeds : [];
 
@@ -457,7 +459,7 @@ export async function collectSpotifyPlaylists(
     scan_date: jstDate(observedAt),
     observed_at: observedAt,
     seeds: seedResults,
-    playlists: [...entries.values()].slice(0, MAX_KNOWN_PLAYLISTS),
+    playlists: serializeEntries(entries),
   };
   if (!publish) {
     // Intermediate sweep batch: persist progress state only. Rebuilding
@@ -467,7 +469,7 @@ export async function collectSpotifyPlaylists(
     // publishes on the final batches (and guarantees a publish if the
     // chain ends while deferred).
     const counts = matchedCounts(entries);
-    const bytesWritten = await putJson(r2, SPOTIFY_PLAYLIST_STATE_KEY, state, {
+    const bytesWritten = await stateCache.write(r2, SPOTIFY_PLAYLIST_STATE_KEY, state, {
       scanDate: state.scan_date, observedAt,
     });
     return {
@@ -490,7 +492,7 @@ export async function collectSpotifyPlaylists(
   bytesWritten += await putJson(r2, SPOTIFY_PLAYLIST_MODEL_KEY, model, { scanDate: model.scan_date, observedAt });
   const published = await publishReadModel(r2, model, observedAt);
   bytesWritten += published.bytes;
-  bytesWritten += await putJson(r2, SPOTIFY_PLAYLIST_STATE_KEY, state, { scanDate: model.scan_date, observedAt });
+  bytesWritten += await stateCache.write(r2, SPOTIFY_PLAYLIST_STATE_KEY, state, { scanDate: model.scan_date, observedAt });
 
   return {
     ok: true,

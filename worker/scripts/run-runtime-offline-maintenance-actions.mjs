@@ -294,13 +294,19 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
     0,
     24 * 60 * 60_000,
   );
+  // Caps are per-run gates for the scheduled four-hour lane (6 runs/day),
+  // sized against the daily D1 free budget (5M read / 100k written):
+  // worst-case gate allowance is 750k read (15% of daily) and 60k written
+  // per day, instead of the previous 3M read / 300k written. A heavy phase
+  // already running can still overshoot; the gate only stops starting one
+  // after light phases burned the allowance. Manual force bypasses this.
   const rowsReadCap = budgetCap(
     options.rowsReadCap ?? process.env.RUNTIME_MAINTENANCE_ROWS_READ_CAP,
-    500_000,
+    125_000,
   );
   const rowsWrittenCap = budgetCap(
     options.rowsWrittenCap ?? process.env.RUNTIME_MAINTENANCE_ROWS_WRITTEN_CAP,
-    50_000,
+    10_000,
   );
   const budgetSkipped = [];
   let budgetExceeded = false;
@@ -309,7 +315,7 @@ export async function runRuntimeOfflineMaintenanceActions(options = {}) {
     const snapshot = meteringSnapshot(env);
     if (!Object.values(snapshot).some((entry) => entry.available)) return false;
     const totals = meteringTotals(snapshot);
-    return totals.rows_read > rowsReadCap || totals.rows_written > rowsWrittenCap;
+    return totals.rows_read >= rowsReadCap || totals.rows_written >= rowsWrittenCap;
   };
   // Heavy phases only. Once the cap is exceeded at a phase boundary, that
   // phase and subsequent heavy phases defer (latch); a bypassed phase

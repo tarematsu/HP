@@ -504,11 +504,10 @@ export async function collectAmazonMusicTrackPlaylists(
     const previous = object(state.tracks[id]) || {};
     try {
       const playlists = await lookup(id, fetchImpl);
+      // track_id/group/title/album are read from the source model when
+      // publishing, never from state; storing copies inflated every
+      // per-batch state put (~860/day) by roughly a third.
       state.tracks[id] = {
-        track_id: integer(track?.track_id),
-        group_name: text(track?.group_name),
-        title: text(track?.title),
-        album: text(track?.album),
         checked_at: now,
         last_attempt_at: now,
         status: 'ok',
@@ -517,11 +516,8 @@ export async function collectAmazonMusicTrackPlaylists(
       succeeded += 1;
     } catch (error) {
       state.tracks[id] = {
-        ...previous,
-        track_id: integer(track?.track_id),
-        group_name: text(track?.group_name),
-        title: text(track?.title),
-        album: text(track?.album),
+        ...(integer(previous.checked_at) != null ? { checked_at: previous.checked_at } : {}),
+        ...(Array.isArray(previous.playlists) ? { playlists: previous.playlists } : {}),
         last_attempt_at: now,
         status: 'error',
         error: String(error?.message || error).slice(0, 300),
