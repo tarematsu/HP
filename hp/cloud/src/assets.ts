@@ -206,7 +206,7 @@ export function parseAssetSnapshot(
       : yen(entry.interval_months);
     if (!paymentName || amountYen === null || amountYen <= 0
         || nextPaymentDate === null || intervalMonths === null
-        || intervalMonths < 1 || intervalMonths > 12) return null;
+        || intervalMonths < 0 || intervalMonths > 12) return null;
     recurringPayments.push({
       name: paymentName,
       amountYen,
