@@ -1477,17 +1477,17 @@ public class MainActivityLayoutTest {
         assertTrue(olivePay.optLong("amount") == 21671);
         assertFalse(olivePay.optBoolean("hasBalance"));
         assertEquals("残高不明", olivePay.optString("statusText"));
-        // Asset tab categories: 資産 / 使った額 / 支払い.
+        // Asset tab categories: 資産 / 使った額 / 支払い管理.
         org.json.JSONArray assetLabels = new org.json.JSONArray(
                 NewsStore.sourceCategoryLabels("資産"));
-        assertEquals("[\"資産\",\"使った額\",\"支払い\",\"株価\"]",
+        assertEquals("[\"資産\",\"使った額\",\"支払い管理\",\"株価\"]",
                 assetLabels.toString());
         assertEquals("資産",
                 NewsStore.sourceCategoryKey("資産", "資産"));
         assertEquals("資産:使った額",
                 NewsStore.sourceCategoryKey("資産", "使った額"));
-        assertEquals("資産:支払い",
-                NewsStore.sourceCategoryKey("資産", "支払い"));
+        assertEquals("資産:支払い管理",
+                NewsStore.sourceCategoryKey("資産", "支払い管理"));
         assertEquals("資産:株価",
                 NewsStore.sourceCategoryKey("資産", "株価"));
         // 株価 is no longer a bottom tab.
@@ -1823,6 +1823,17 @@ public class MainActivityLayoutTest {
         assertEquals("今月支払い (12月) 総額116,787",
                 NewsStore.paymentGroupHeading(
                         "今月支払い (12月)", decTotal));
+        // 差し引き余剰: Dec ends at cash 100,000 - unpaid rent
+        // 35,330 (paid ¥81,457 already in cash); Jan starts
+        // from that 前月余剰 and subtracts Jan rent.
+        long[] balances = NewsStore.paymentGroupBalances(
+                paidPayments, 100000, dec19);
+        assertTrue(balances[0] == 64670);
+        assertTrue(balances[1] == 64670 - 35330);
+        assertEquals("差し引き余剰 ¥64,670",
+                NewsStore.paymentBalanceText(balances[0]));
+        assertEquals("差し引き不足 ¥1,000",
+                NewsStore.paymentBalanceText(-1000));
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);
@@ -1851,7 +1862,7 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("資産:株価"));
         assertTrue(keys.contains("資産"));
         assertTrue(keys.contains("資産:使った額"));
-        assertTrue(keys.contains("資産:支払い"));
+        assertTrue(keys.contains("資産:支払い管理"));
         assertTrue(keys.contains("資産:株価"));
         // 30 min job x 12 runs per 6h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();

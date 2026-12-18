@@ -1573,11 +1573,17 @@ public class MainActivity extends Activity {
         LinearLayout root = col();
         root.setPadding(dp(16), dp(8), dp(16), dp(16));
         root.setBackgroundColor(BG);
-        root.addView(assetSectionTitle("支払い"));
+        root.addView(assetSectionTitle("支払い管理"));
         JSONArray payments = article.optJSONArray("assetPayments");
         if (payments == null) payments = new JSONArray();
-        String[] paymentGroups = NewsStore.paymentGroupLabels(
-                System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        String[] paymentGroups =
+                NewsStore.paymentGroupLabels(now);
+        boolean hasCash = article.has("assetCashYen");
+        long[] balances = hasCash
+                ? NewsStore.paymentGroupBalances(payments,
+                        article.optLong("assetCashYen", 0), now)
+                : null;
         for (int groupIndex = 0;
                 groupIndex < paymentGroups.length; groupIndex++) {
             String group = paymentGroups[groupIndex];
@@ -1589,137 +1595,129 @@ public class MainActivity extends Activity {
                         dp(20)));
                 root.addView(spacer);
             }
-            long groupTotal = 0;
-            long groupUnpaidTotal = 0;
-            long groupFutureIncome = 0;
-            long priorPayments = 0;
-            long priorFutureIncome = 0;
             int groupCount = 0;
             for (int i = 0; i < payments.length(); i++) {
                 JSONObject payment = payments.optJSONObject(i);
-                if (payment == null) continue;
-                boolean income = payment.optBoolean("income");
-                boolean futureIncome = income
-                        && payment.optBoolean("futureIncome");
-                if (group.equals(paymentGroupOf(payment))) {
-                    if (income) {
-                        if (futureIncome) {
-                            groupFutureIncome += payment
-                                    .optLong("amount", 0);
-                        }
-                    } else {
-                        // 総額には支払い済みも含める; the
-                        // surplus below uses unpaid only.
-                        groupTotal += payment.optLong(
-                                "amount", 0);
-                        if (!payment.optBoolean("paid")) {
-                            groupUnpaidTotal += payment.optLong(
-                                    "amount", 0);
-                        }
-                    }
+                if (payment != null && group.equals(
+                        paymentGroupOf(payment))) {
                     groupCount++;
-                } else if (groupIndex == 1 && paymentGroups[0]
-                        .equals(paymentGroupOf(payment))) {
-                    if (income) {
-                        if (futureIncome) {
-                            priorFutureIncome += payment
-                                    .optLong("amount", 0);
-                        }
-                    } else if (!payment.optBoolean("paid")) {
-                        priorPayments += payment.optLong(
-                                "amount", 0);
-                    }
                 }
             }
-            LinearLayout header = row();
-            header.setPadding(0, dp(12), 0, dp(2));
-            LinearLayout titleCol = col();
-            // Heading carries the group total, e.g.
-            // "今月支払い (12月) 総額60,000" (来月も同様).
-            TextView groupTitle = tv(
-                    NewsStore.paymentGroupHeading(
-                            group, groupTotal),
-                    14, INK, true);
-            titleCol.addView(groupTitle);
-            // Heading also shows the month-end 余剰 / 不足:
-            // 現金 + future salary income − payments
-            // (cumulative through this group; salary already
-            // paid is inside 現金 and not added again).
-            if (article.has("assetCashYen")) {
-                long surplusBase = article.optLong(
-                        "assetCashYen", 0)
-                        + priorFutureIncome + groupFutureIncome
-                        - priorPayments;
-                long surplus = surplusBase - groupUnpaidTotal;
-                TextView surplusView = tv(
-                        NewsStore.cashSurplusText(
-                                surplusBase, groupUnpaidTotal),
-                        12, surplus >= 0 ? MF_TEAL
-                                : Color.rgb(235, 90, 90), true);
-                surplusView.setPadding(0, dp(1), 0, 0);
-                titleCol.addView(surplusView);
+            // Heading is the group name only: no 総額 / 余剰
+            // beside it (差し引き余剰 is at the list bottom).
+            TextView groupTitle = tv(group, 14, INK, true);
+            groupTitle.setPadding(0, dp(12), 0, dp(2));
+            root.addView(groupTitle);
+            // 前月余剰 arrives on the 1st of next month, shown
+            // like salary income at the top of 来月支払い.
+            boolean carryover = groupIndex == 1
+                    && balances != null;
+            if (carryover) {
+                root.addView(paymentLine("前月余剰",
+                        NewsStore.formatSignedYen(balances[0]),
+                        balances[0] >= 0 ? MF_TEAL
+                                : Color.rgb(235, 90, 90),
+                        nextMonthFirstText(now) + "　繰越",
+                        MF_TEAL));
+                if (groupCount > 0) root.addView(divider());
             }
-            header.addView(titleCol, weight(1f));
-            root.addView(header);
-            if (groupCount == 0) {
+            if (groupCount == 0 && !carryover) {
                 TextView none = tv("なし", 13, GRAY, false);
                 none.setPadding(0, dp(4), 0, dp(8));
                 root.addView(none);
-                continue;
             }
             int shown = 0;
             for (int i = 0; i < payments.length(); i++) {
-            JSONObject payment = payments.optJSONObject(i);
-            if (payment == null || !group.equals(
-                    paymentGroupOf(payment))) continue;
-            shown++;
-            LinearLayout line = col();
-            line.setPadding(0, dp(8), 0, dp(8));
-            LinearLayout top = row();
-            boolean paid = payment.optBoolean("paid");
-            TextView name = tv(payment.optString("name"),
-                    15, paid ? GRAY : INK, false);
-            name.setMaxLines(2);
-            name.setEllipsize(
-                    android.text.TextUtils.TruncateAt.END);
-            top.addView(name, weight(1f));
-            boolean income = payment.optBoolean("income");
-            TextView value = tv((income ? "+" : "")
-                    + NewsStore.formatYen(
-                            payment.optLong("amount", 0)), 15,
-                    paid ? GRAY
-                            : income ? MF_TEAL
-                            : Color.rgb(235, 90, 90), true);
-            value.setGravity(Gravity.END);
-            value.setSingleLine(true);
-            top.addView(value, wrap());
-            line.addView(top);
-            String date = payment.optString("date");
-            String dateText = date.length() >= 10
-                    ? Integer.parseInt(date.substring(5, 7)) + "/"
-                            + Integer.parseInt(date.substring(8, 10))
-                    : date;
-            boolean hasBalance = payment.optBoolean("hasBalance");
-            boolean sufficient = payment.optBoolean("sufficient");
-            String detail = payment.optString("detail");
-            TextView meta = tv((detail.isEmpty()
-                            ? "" : detail + "\n")
-                    + (dateText.isEmpty()
-                            ? "" : dateText + "　")
-                    + payment.optString("bank") + "　"
-                    + payment.optString("statusText"),
-                    12, !hasBalance ? GRAY
-                            : sufficient ? MF_TEAL
-                                    : Color.rgb(235, 90, 90),
-                    false);
-            meta.setMaxLines(2);
-            meta.setPadding(0, dp(2), 0, 0);
-            line.addView(meta);
-            root.addView(line);
-            if (shown < groupCount) root.addView(divider());
+                JSONObject payment = payments.optJSONObject(i);
+                if (payment == null || !group.equals(
+                        paymentGroupOf(payment))) continue;
+                shown++;
+                boolean paid = payment.optBoolean("paid");
+                boolean income = payment.optBoolean("income");
+                String date = payment.optString("date");
+                String dateText = date.length() >= 10
+                        ? Integer.parseInt(date.substring(5, 7))
+                                + "/" + Integer.parseInt(
+                                        date.substring(8, 10))
+                        : date;
+                boolean hasBalance =
+                        payment.optBoolean("hasBalance");
+                boolean sufficient =
+                        payment.optBoolean("sufficient");
+                String detail = payment.optString("detail");
+                root.addView(paymentLine(
+                        payment.optString("name"),
+                        (income ? "+" : "") + NewsStore.formatYen(
+                                payment.optLong("amount", 0)),
+                        paid ? GRAY
+                                : income ? MF_TEAL
+                                : Color.rgb(235, 90, 90),
+                        (detail.isEmpty() ? "" : detail + "\n")
+                                + (dateText.isEmpty()
+                                        ? "" : dateText + "　")
+                                + payment.optString("bank")
+                                + "　"
+                                + payment.optString("statusText"),
+                        paid ? GRAY
+                                : !hasBalance ? GRAY
+                                : sufficient ? MF_TEAL
+                                : Color.rgb(235, 90, 90),
+                        paid));
+                if (shown < groupCount) root.addView(divider());
+            }
+            // 差し引き余剰 at the bottom right of the month's
+            // list.
+            if (balances != null) {
+                long balance = balances[groupIndex];
+                TextView balanceView = tv(
+                        NewsStore.paymentBalanceText(balance),
+                        14, balance >= 0 ? MF_TEAL
+                                : Color.rgb(235, 90, 90), true);
+                balanceView.setGravity(Gravity.END);
+                balanceView.setPadding(0, dp(8), 0, dp(4));
+                root.addView(balanceView);
             }
         }
         return root;
+    }
+
+    /** "1/1" for the 1st of next month (JST). */
+    private String nextMonthFirstText(long now) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(now);
+        cal.add(java.util.Calendar.MONTH, 1);
+        return (cal.get(java.util.Calendar.MONTH) + 1) + "/1";
+    }
+
+    private View paymentLine(String name, String value,
+            int valueColor, String meta, int metaColor) {
+        return paymentLine(name, value, valueColor, meta,
+                metaColor, false);
+    }
+
+    private View paymentLine(String name, String value,
+            int valueColor, String meta, int metaColor,
+            boolean dimName) {
+        LinearLayout line = col();
+        line.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout top = row();
+        TextView nameView = tv(name, 15, dimName ? GRAY : INK,
+                false);
+        nameView.setMaxLines(2);
+        nameView.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        top.addView(nameView, weight(1f));
+        TextView valueView = tv(value, 15, valueColor, true);
+        valueView.setGravity(Gravity.END);
+        valueView.setSingleLine(true);
+        top.addView(valueView, wrap());
+        line.addView(top);
+        TextView metaView = tv(meta, 12, metaColor, false);
+        metaView.setMaxLines(2);
+        metaView.setPadding(0, dp(2), 0, 0);
+        line.addView(metaView);
+        return line;
     }
 
     /**

@@ -99,7 +99,7 @@ final class NewsStore {
         {{"人気＋注目", ""}, {"人気", "popularentriesblock"},
          {"注目", "hotentriesblock"}},
         {{"資産", ""}, {"使った額", "spent"},
-         {"支払い", "payments"}, {"株価", "market"}},
+         {"支払い管理", "payments"}, {"株価", "market"}},
     };
 
     /** Category labels for a bottom-tab source (Yahoo! excluded). */
@@ -2637,6 +2637,55 @@ final class NewsStore {
     }
 
     /**
+     * 差し引き余剰 per payment group [今月, 来月]: this month
+     * ends at 現金 + future income − unpaid payments (支払い済み
+     * already reflected in 現金); next month starts from that
+     * balance as 前月余剰 (shown like salary arriving on the
+     * 1st), adds its income and subtracts all its payments.
+     */
+    static long[] paymentGroupBalances(JSONArray payments,
+            long cashYen, long updatedAt) {
+        String[] labels = paymentGroupLabels(updatedAt);
+        long futureIncome0 = 0;
+        long unpaid0 = 0;
+        long income1 = 0;
+        long total1 = 0;
+        if (payments != null) {
+            for (int i = 0; i < payments.length(); i++) {
+                JSONObject payment = payments.optJSONObject(i);
+                if (payment == null) continue;
+                String group = paymentGroup(
+                        payment.optString("date"), updatedAt);
+                long amount = payment.optLong("amount", 0);
+                if (labels[0].equals(group)) {
+                    if (payment.optBoolean("income")) {
+                        if (payment.optBoolean("futureIncome")) {
+                            futureIncome0 += amount;
+                        }
+                    } else if (!payment.optBoolean("paid")) {
+                        unpaid0 += amount;
+                    }
+                } else if (labels[1].equals(group)) {
+                    if (payment.optBoolean("income")) {
+                        income1 += amount;
+                    } else {
+                        total1 += amount;
+                    }
+                }
+            }
+        }
+        long balance0 = cashYen + futureIncome0 - unpaid0;
+        return new long[] {balance0, balance0 + income1 - total1};
+    }
+
+    /** "差し引き余剰 ¥61,656" / "差し引き不足 ¥1,000". */
+    static String paymentBalanceText(long balance) {
+        return balance >= 0
+                ? "差し引き余剰 " + formatYen(balance)
+                : "差し引き不足 " + formatYen(-balance);
+    }
+
+    /**
      * Upcoming payments (支払いリスト below 保有資産), split
      * into 今月支払い / 来月支払い groups: each debt's monthly
      * payment plus Olive's month-to-date card total, with
@@ -3010,7 +3059,7 @@ final class NewsStore {
 
     /**
      * Asset tab categories: 資産 (dashboard + holdings),
-     * 使った額 (card usage only), 支払い (payment list only).
+     * 使った額 (card usage only), 支払い管理 (payment list only).
      * Empty view keeps the legacy combined layout (old cache /
      * tests). All three read the same snapshot + card usage.
      */
@@ -3574,74 +3623,54 @@ final class NewsStore {
         }
         if (payments.length() > 0) {
             StringBuilder paymentBody = new StringBuilder();
+            String[] groupLabels = paymentGroupLabels(updatedAt);
+            long[] groupBalances = hasCash
+                    ? paymentGroupBalances(payments, cashYen,
+                            updatedAt)
+                    : null;
             String lastGroup = "";
             for (int i = 0; i < payments.length(); i++) {
                 JSONObject payment = payments.optJSONObject(i);
                 if (payment == null) continue;
                 String group = payment.optString("group");
                 if (!group.equals(lastGroup)) {
+                    if (!lastGroup.isEmpty()
+                            && groupBalances != null) {
+                        paymentBody.append(paymentBalanceText(
+                                groupBalances[
+                                        groupLabels[0].equals(
+                                                lastGroup)
+                                                ? 0 : 1]))
+                                .append("\n");
+                    }
                     lastGroup = group;
-                    long monthTotal = 0;
-                    long unpaidTotal = 0;
-                    long futureIncome = 0;
-                    long priorPayments = 0;
-                    long priorFutureIncome = 0;
-                    String[] labels =
-                            paymentGroupLabels(updatedAt);
-                    for (int j = 0; j < payments.length(); j++) {
-                        JSONObject other =
-                                payments.optJSONObject(j);
-                        if (other == null) continue;
-                        boolean otherIncome =
-                                other.optBoolean("income");
-                        boolean otherFuture = otherIncome
-                                && other.optBoolean(
-                                        "futureIncome");
-                        if (group.equals(
-                                other.optString("group"))) {
-                            if (otherIncome) {
-                                if (otherFuture) {
-                                    futureIncome += other
-                                            .optLong("amount", 0);
-                                }
-                            } else {
-                                monthTotal += other.optLong(
-                                        "amount", 0);
-                                if (!other.optBoolean("paid")) {
-                                    unpaidTotal += other.optLong(
-                                            "amount", 0);
-                                }
-                            }
-                        } else if (group.equals(labels[1])
-                                && labels[0].equals(other
-                                        .optString("group"))) {
-                            if (otherIncome) {
-                                if (otherFuture) {
-                                    priorFutureIncome += other
-                                            .optLong("amount", 0);
-                                }
-                            } else if (!other.optBoolean("paid")) {
-                                priorPayments += other.optLong(
-                                        "amount", 0);
-                            }
-                        }
+                    // Heading is the group name only (no 総額 /
+                    // 余剰 beside it); the 差し引き余剰 sits at
+                    // the bottom of each month's list.
+                    paymentBody.append(group).append("\n");
+                    if (groupLabels[1].equals(group)
+                            && groupBalances != null) {
+                        // 前月余剰 arrives on the 1st, like
+                        // salary income.
+                        java.util.Calendar cal =
+                                java.util.Calendar.getInstance(
+                                        java.util.TimeZone
+                                                .getTimeZone(
+                                                        "Asia/Tokyo"));
+                        cal.setTimeInMillis(updatedAt);
+                        cal.add(java.util.Calendar.MONTH, 1);
+                        paymentBody.append(cal.get(
+                                        java.util.Calendar.YEAR))
+                                .append("-")
+                                .append(String.format(Locale.JAPAN,
+                                        "%02d-01",
+                                        cal.get(java.util.Calendar
+                                                .MONTH) + 1))
+                                .append("　前月余剰　")
+                                .append(formatSignedYen(
+                                        groupBalances[0]))
+                                .append("\n　繰越\n");
                     }
-                    paymentBody.append(paymentGroupHeading(
-                            group, monthTotal));
-                    if (hasCash) {
-                        // Month-end surplus projection: cash
-                        // + future salary income - unpaid
-                        // payments (cumulative through this
-                        // group; 支払い済み is already in cash,
-                        // though it counts in the 総額 above).
-                        paymentBody.append("　")
-                                .append(cashSurplusText(
-                                        cashYen + priorFutureIncome
-                                                + futureIncome
-                                                - priorPayments,
-                                        unpaidTotal));
-                    }
-                    paymentBody.append("\n");
                 }
                 paymentBody.append(payment.optString("date"))
                         .append("　")
@@ -3657,6 +3686,12 @@ final class NewsStore {
                         .append(payment.optString("bank"))
                         .append("　")
                         .append(payment.optString("statusText"))
+                        .append("\n");
+            }
+            if (!lastGroup.isEmpty() && groupBalances != null) {
+                paymentBody.append(paymentBalanceText(
+                        groupBalances[groupLabels[0].equals(
+                                lastGroup) ? 0 : 1]))
                         .append("\n");
             }
             JSONObject paymentItem = externalItem("資産",
@@ -3681,7 +3716,7 @@ final class NewsStore {
             return spent;
         }
         if ("payments".equals(view)) {
-            // 支払い: payment list only (may be empty).
+            // 支払い管理: payment list only (may be empty).
             List<JSONObject> only = new ArrayList<>();
             for (JSONObject item : items) {
                 if (item.optJSONArray("assetPayments") != null) {
@@ -3692,7 +3727,7 @@ final class NewsStore {
         }
         if ("assets".equals(view)) {
             // 資産: dashboard + holdings, no payment list
-            // (that is the 支払い category now).
+            // (that is the 支払い管理 category now).
             List<JSONObject> only = new ArrayList<>();
             for (JSONObject item : items) {
                 if (item.optJSONArray("assetPayments") == null) {
