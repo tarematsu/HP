@@ -67,7 +67,7 @@ public final class MainActivity extends Activity {
 
     private WebView webView;
     private WebView mangaView;
-    private boolean mangaHistoryCleared;
+    private FrameLayout rootLayout;
     private View privacyOverlay;
     private AlertDialog urlDialog;
     private View customView;
@@ -123,11 +123,14 @@ public final class MainActivity extends Activity {
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(webView, true);
+        // Drop any manga cookies a previous process may have left behind.
+        clearMangaCookies();
         WebView.setWebContentsDebuggingEnabled(false);
         webView.addJavascriptInterface(new NativeBridge(), "VideoPlayerNative");
         webView.setWebViewClient(new Client());
         webView.setWebChromeClient(new Chrome());
         FrameLayout root = new FrameLayout(this);
+        rootLayout = root;
         root.setBackgroundColor(0xff000000);
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -153,7 +156,11 @@ public final class MainActivity extends Activity {
         view.setBackgroundColor(0xff111111);
         WebSettings s = view.getSettings();
         s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
+        // Incognito-like: no DOM storage / database / form data, no cache.
+        s.setDomStorageEnabled(false);
+        s.setDatabaseEnabled(false);
+        s.setSaveFormData(false);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(true);
@@ -163,7 +170,7 @@ public final class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSafeBrowsingEnabled(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false);
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
@@ -178,10 +185,6 @@ public final class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView v, String url) {
                 v.evaluateJavascript(MANGA_INJECT_JS, null);
-                if (!mangaHistoryCleared) {
-                    v.clearHistory();
-                    mangaHistoryCleared = true;
-                }
             }
         });
         return view;
@@ -197,10 +200,15 @@ public final class MainActivity extends Activity {
     }
 
     private void openManga() {
-        if (!authenticated || mangaView == null || isFinishing() || isDestroyed()) return;
+        if (!authenticated || isFinishing() || isDestroyed()) return;
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
-        if (mangaView.getUrl() == null) {
-            mangaHistoryCleared = false;
+        if (mangaView == null) {
+            // Fresh WebView per session; the previous one was destroyed on
+            // close, so no history/cache from earlier browsing can remain.
+            clearMangaCookies();
+            mangaView = createMangaView();
+            rootLayout.addView(mangaView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             mangaView.loadUrl(MANGA_URL);
         }
         mangaView.setVisibility(View.VISIBLE);
@@ -210,10 +218,43 @@ public final class MainActivity extends Activity {
     }
 
     private void closeManga() {
-        if (mangaView == null) return;
-        mangaView.setVisibility(View.GONE);
+        destroyMangaView();
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         if (webView != null) webView.requestFocus();
+    }
+
+    // Wipe everything the manga session may have stored and destroy its
+    // WebView. CookieManager is shared with the player, so only nhentai
+    // cookies are expired (by name); the player's session is untouched.
+    private void destroyMangaView() {
+        if (mangaView == null) return;
+        WebView view = mangaView;
+        mangaView = null;
+        view.stopLoading();
+        view.loadUrl("about:blank");
+        view.clearHistory();
+        view.clearFormData();
+        view.clearCache(true);
+        clearMangaCookies();
+        if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+        view.destroy();
+    }
+
+    private static void clearMangaCookies() {
+        CookieManager cm = CookieManager.getInstance();
+        for (String url : new String[] {"https://nhentai.net/", "https://www.nhentai.net/"}) {
+            String cookies = cm.getCookie(url);
+            if (cookies == null) continue;
+            for (String pair : cookies.split(";")) {
+                String name = pair.split("=", 2)[0].trim();
+                if (name.isEmpty()) continue;
+                for (String domain : new String[] {"nhentai.net", ".nhentai.net"}) {
+                    cm.setCookie(url, name + "=; Domain=" + domain
+                            + "; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+                }
+            }
+        }
+        cm.flush();
     }
 
     private void setPrivacyOverlayVisible(boolean visible) {
@@ -411,7 +452,7 @@ public final class MainActivity extends Activity {
             webView.onPause();
             webView.pauseTimers();
         }
-        if (mangaView != null) mangaView.onPause();
+        destroyMangaView();
         super.onPause();
     }
 
@@ -451,13 +492,7 @@ public final class MainActivity extends Activity {
             webView.destroy();
             webView = null;
         }
-        if (mangaView != null) {
-            mangaView.stopLoading();
-            mangaView.loadUrl("about:blank");
-            if (mangaView.getParent() instanceof ViewGroup) ((ViewGroup) mangaView.getParent()).removeView(mangaView);
-            mangaView.destroy();
-            mangaView = null;
-        }
+        destroyMangaView();
         super.onDestroy();
     }
 

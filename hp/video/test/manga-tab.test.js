@@ -31,3 +31,16 @@ test('APK injects manga layout and restricts navigation to nhentai', () => {
   assert.match(activity, /host\.equals\("nhentai\.net"\)/);
   assert.match(activity, /mangaView\.canGoBack\(\)/);
 });
+
+test('manga browsing leaves no history, cache, or cookies', () => {
+  assert.match(activity, /setCacheMode\(WebSettings\.LOAD_NO_CACHE\)/);
+  assert.match(activity, /setDomStorageEnabled\(false\)/);
+  assert.match(activity, /setSaveFormData\(false\)/);
+  assert.match(activity, /setAcceptThirdPartyCookies\(view, false\)/);
+  assert.match(activity, /clearHistory\(\)/);
+  assert.match(activity, /clearCache\(true\)/);
+  assert.match(activity, /Max-Age=0/);
+  assert.match(activity, /cm\.flush\(\)/);
+  // Player cookies are shared via CookieManager and must not be wiped.
+  assert.doesNotMatch(activity, /removeAllCookies/);
+});
