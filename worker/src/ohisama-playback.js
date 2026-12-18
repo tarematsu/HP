@@ -98,17 +98,15 @@ function likeStatements(db, stationId, track, observedAt) {
   const count = integer(track?.bite_count);
   const trackId = integer(track?.track_id);
   if (trackId == null || count == null) return [];
-  const current = db.prepare(`INSERT OR REPLACE INTO sh_track_like_current(
-      station_id,track_id,track_key,spotify_id,isrc,title,artist,like_count,observed_at
-    ) VALUES(?,?,?,?,?,?,?,?,?)`)
-    .bind(stationId, trackId, track.track_key, track.spotify_id || null, track.isrc || null,
-      track.title || null, track.artist || null, count, observedAt);
+  // Observation only: the R2 hot state/read model carry the current value,
+  // and rebuild-ohisama-track-history derives the latest metadata from
+  // observations, so a current-value mirror duplicated each change.
   const observation = db.prepare(`INSERT OR REPLACE INTO sh_track_like_observations(
       station_id,track_id,track_key,spotify_id,isrc,title,artist,like_count,observed_at
     ) VALUES(?,?,?,?,?,?,?,?,?)`)
     .bind(stationId, trackId, track.track_key, track.spotify_id || null, track.isrc || null,
       track.title || null, track.artist || null, count, observedAt);
-  return [current, observation];
+  return [observation];
 }
 
 export async function captureOhisamaPlayback(env, channel, collection, observedAt = Date.now()) {

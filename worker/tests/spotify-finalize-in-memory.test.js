@@ -218,6 +218,42 @@ test('computed finalize falls back when the candidate set is not the whole daily
   );
 });
 
+test('known-empty daily set skips the extras re-read and release dates are selective', async () => {
+  const db = createDatabase();
+  const candidates = seed(db);
+  const executed = [];
+  const d1 = sqliteD1(db, {
+    batch: 'transaction',
+    onExecute: (kind, sql, bindings) => executed.push({ kind, sql, bindings }),
+  });
+  const computed = await loadComputedFinalize(
+    d1, MESSAGE, candidates, await previousRows(d1), { dailySetKnownEmpty: true },
+  );
+  assert.ok(computed, 'computed finalize must apply on a known-empty daily set');
+  // No scan of today's daily rows: the caller proved the set is empty.
+  assert.equal(
+    executed.some(({ sql }) => /extra_count/.test(sql)), false,
+  );
+  // Album release dates are fetched only for candidates whose delta branch
+  // reads them (missing/zero previous or a regression), never one seek per
+  // candidate: the seeded set needs only three distinct albums via those
+  // branches, and the fetch is a single distinct-album query.
+  const releaseFetches = executed.filter(({ sql }) => /FROM sh_spotify_releases\s+WHERE album_id IN/.test(sql));
+  assert.equal(releaseFetches.length, 1);
+  const fetchedAlbums = JSON.parse(releaseFetches[0].bindings[0]);
+  assert.deepEqual([...fetchedAlbums].sort(), ['album-blank', 'album-new', 'album-old']);
+  // The selective fetch still resolves every release-year delta branch.
+  const byTrack = new Map(computed.adjusted.map((row) => [row.track_id, row]));
+  assert.equal(byTrack.get('first-new').delta, 800);
+  assert.equal(byTrack.get('first-old').delta, null);
+  assert.equal(byTrack.get('zero-baseline-new').delta, 600);
+  assert.equal(byTrack.get('zero-baseline-old').delta, null);
+  assert.equal(byTrack.get('regressed-new').delta, 40);
+  assert.equal(byTrack.get('regressed-old').delta, -2);
+  assert.equal(byTrack.get('zeroed').playcount, 123456);
+  assert.equal(byTrack.get('zeroed').delta, 0);
+});
+
 test('canonical release fetch stops once the year top 10 is confirmed', () => {
   const adjusted = Array.from({ length: 100 }, (_, index) => ({
     track_id: `t${index}`, playcount: 10000 - index, delta: 1000 - index,

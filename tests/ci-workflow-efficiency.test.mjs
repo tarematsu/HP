@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+
+import { HOMEPANEL_DEPLOY_PATHS } from '../.github/scripts/ci/select-scopes.mjs';
 import test from 'node:test';
 
 function workflow(name) {
@@ -98,6 +100,29 @@ test('HomePanel CI push negates deploy paths so main validates deploy-only pushe
     deployPaths,
     'push negations mirror cloud-deploy.yml deploy paths exactly',
   );
+  assert.deepEqual(
+    [...HOMEPANEL_DEPLOY_PATHS],
+    deployPaths,
+    'select-scopes deploy paths mirror cloud-deploy.yml exactly',
+  );
+  // Mixed pushes drop the scopes deploy validates; validate is skipped
+  // entirely when no scope remains. PR selection is untouched.
+  assert.match(homePanelCi, /select-scopes\.mjs homepanel --main-push/);
+  assert.match(
+    homePanelCi,
+    /^  validate:\n    needs: changes\n    if: needs\.changes\.outputs\.cloud == 'true' \|\| needs\.changes\.outputs\.video == 'true' \|\| needs\.changes\.outputs\.bundle == 'true' \|\| needs\.changes\.outputs\.contracts == 'true' \|\| needs\.changes\.outputs\.migrations == 'true'$/m,
+  );
+  // The deploy job validation that justifies the suppression stays a
+  // superset: cloud check, full cloud test, video test/check, bundle.
+  for (const step of [
+    'npm run check --workspace cloud',
+    'npm test --workspace cloud',
+    'npm test --workspace video',
+    'npm run check --workspace video',
+    'npm run check:unified-bundle --workspace cloud',
+  ]) {
+    assert.ok(cloudDeploy.includes(step), `deploy still runs ${step}`);
+  }
   // Ordered-pattern semantics: a file is included when its last matching
   // pattern is positive; the workflow runs if any changed file is included.
   const matches = (file, pattern) => new RegExp(`^${pattern

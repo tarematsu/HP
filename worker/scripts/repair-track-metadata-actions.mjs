@@ -88,8 +88,12 @@ function candidateRows() {
   // so newly observed provider identities are picked up quickly too.
   const active = activeQueueRows();
   const canonicalGaps = canonicalGapRows();
+  // Playback capture no longer mirrors like changes into
+  // sh_track_like_current; the newest observations carry the same
+  // spotify_id/isrc pairs, and the bySpotify dedupe below keeps the first
+  // (latest) row per track.
   const latest = query(buddiesDatabase, `SELECT spotify_id,isrc,observed_at
-    FROM sh_track_like_current INDEXED BY idx_sh_track_like_current_observed
+    FROM sh_track_like_observations INDEXED BY idx_sh_track_like_observations_time_track
     WHERE spotify_id IS NOT NULL AND TRIM(spotify_id)<>'' AND observed_at>=${cutoff}
     ORDER BY observed_at DESC LIMIT ${candidateScanLimit}`);
   const bySpotify = new Map();

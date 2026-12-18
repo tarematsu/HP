@@ -71,21 +71,11 @@ function likeStatements(db, queue, track, observedAt) {
   const stationheadTrackId = integer(track?.stationhead_track_id);
   const spotifyId = text(track?.spotify_id);
   const isrc = text(track?.isrc)?.toUpperCase() || null;
-  const current = db.prepare(`INSERT INTO sh_track_like_current(
-      station_id,track_key,queue_id,start_time,position,queue_track_id,
-      stationhead_track_id,spotify_id,isrc,like_count,observed_at
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(station_id,track_key) DO UPDATE SET
-      queue_id=excluded.queue_id,start_time=excluded.start_time,position=excluded.position,
-      queue_track_id=excluded.queue_track_id,stationhead_track_id=excluded.stationhead_track_id,
-      spotify_id=excluded.spotify_id,isrc=excluded.isrc,
-      like_count=excluded.like_count,observed_at=excluded.observed_at
-    WHERE excluded.observed_at>=sh_track_like_current.observed_at
-      AND excluded.like_count IS NOT sh_track_like_current.like_count`)
-    .bind(
-      stationId, track.track_key, queueId, sourceStart, position, queueTrackId,
-      stationheadTrackId, spotifyId, isrc, count, observedAt,
-    );
+  // The observation is the durable fact and the R2 hot state/read model
+  // carry the current value; a current-value mirror only duplicated
+  // every like change. Readers that need the latest row derive it from
+  // observations (repair-track-metadata-actions). The queue-ingest
+  // fallback path still maintains like_current for its own dedupe plan.
   const observation = db.prepare(`INSERT OR IGNORE INTO sh_track_like_observations(
       observed_at,station_id,queue_id,start_time,position,queue_track_id,
       stationhead_track_id,spotify_id,isrc,track_key,like_count,source,raw_json
@@ -101,7 +91,7 @@ function likeStatements(db, queue, track, observedAt) {
         thumbnail_url: text(track?.thumbnail_url, 2_048),
       }),
     );
-  return [current, observation];
+  return [observation];
 }
 
 export async function captureBuddiesPlayback(env, queue, observedAt = Date.now()) {
@@ -193,7 +183,7 @@ export async function captureBuddiesPlayback(env, queue, observedAt = Date.now()
     completed_day: completedDay,
     transitions_written: transitions.length,
     like_changes_written: likeChanges,
-    d1_rows_written: transitions.length + likeChanges * 2 + completedDays.length,
+    d1_rows_written: transitions.length + likeChanges + completedDays.length,
     state_saved: stateSaved,
     skipped: false,
   };

@@ -105,6 +105,12 @@ test('Buddies collector capture publishes current likes and playback without a h
   assert.equal(played.status, 200);
   assert.equal((await played.json()).rows[0].play_count, 1);
   assert.ok(statements.some((sql) => sql.includes('INSERT OR IGNORE INTO sh_track_plays')));
+  // Like changes write the observation only; the current-value mirror in
+  // sh_track_like_current duplicated every change.
+  assert.ok(statements.some((sql) => sql.includes('INSERT OR IGNORE INTO sh_track_like_observations')));
+  assert.equal(statements.some((sql) => sql.includes('sh_track_like_current')), false);
+  assert.equal(result.like_changes_written, 1);
+  assert.equal(result.d1_rows_written, result.transitions_written + 1);
 });
 
 test('Buddies source-scoped likes retain migration counters for tracks absent from the new hot state', async () => {

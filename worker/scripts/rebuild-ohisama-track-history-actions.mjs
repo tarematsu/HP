@@ -125,7 +125,15 @@ export async function rebuildOhisamaTrackHistory({
       COUNT(*) AS count,MAX(p.played_at) AS updated_at,
       MAX(l.spotify_id) AS spotify_id,MAX(l.title) AS title,MAX(l.artist) AS artist
     FROM sh_track_plays p
-    LEFT JOIN sh_track_like_current l ON l.station_id=p.station_id AND l.track_id=p.track_id
+    LEFT JOIN (
+      SELECT station_id,track_id,spotify_id,title,artist FROM (
+        SELECT station_id,track_id,spotify_id,title,artist,
+          ROW_NUMBER() OVER (
+            PARTITION BY station_id,track_id ORDER BY observed_at DESC
+          ) AS like_rank
+        FROM sh_track_like_observations
+      ) WHERE like_rank=1
+    ) l ON l.station_id=p.station_id AND l.track_id=p.track_id
     WHERE p.period_key>=?
     GROUP BY p.period_key,p.track_id ORDER BY p.period_key,p.track_id`).bind(fromDay).all();
   const recovered = new Map();

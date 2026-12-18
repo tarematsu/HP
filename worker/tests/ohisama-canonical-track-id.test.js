@@ -17,6 +17,7 @@ test('Ohisama resolves playback through the central sh_tracks catalog', () => {
   assert.match(store, /playback track_id is unresolved/);
   assert.match(store, /event_key,played_at,period_key,station_id,track_id,track_key/);
   assert.match(playback, /station_id,track_id,track_key,spotify_id,isrc,title,artist,like_count,observed_at/);
+  assert.doesNotMatch(playback, /sh_track_like_current/);
   assert.match(identity, /unique_track_ids/);
 });
 

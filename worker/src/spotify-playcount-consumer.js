@@ -298,52 +298,78 @@ export function spotifyPreviousTargetPlaycountsStatement(db, previousDate, targe
 
 // Build the finalize writes from data already in memory: candidates plus
 // the previous-day validation map. Only narrow metadata is fetched (track
-// artists, candidate album release dates, canonical release dates for the
-// tracks that can enter the current-year top 10). Returns null when the
-// in-memory set might not be the complete daily set, so the caller keeps
-// the exact SQL finalize/summary path: a candidate without a track-target
-// row (previous map may not cover it), a candidate the alias cleanup would
-// delete, or pre-existing daily rows outside the candidate set that the
-// artist summary would include.
-export async function loadComputedFinalize(db, message, candidates, previous) {
+// artists, album release dates for the candidates whose delta branch reads
+// them, canonical release dates for the tracks that can enter the
+// current-year top 10). Returns null when the in-memory set might not be
+// the complete daily set, so the caller keeps the exact SQL
+// finalize/summary path: a candidate without a track-target row (previous
+// map may not cover it), a candidate the alias cleanup would delete, or
+// pre-existing daily rows outside the candidate set that the artist
+// summary would include. options.dailySetKnownEmpty skips only that last
+// re-read; the caller may set it solely when no earlier finalize can have
+// written this date's daily rows (see finalizeAttempt).
+export async function loadComputedFinalize(db, message, candidates, previous, options = {}) {
   const candidateIds = candidates.map((row) => String(row.track_id));
   if (new Set(candidateIds).size !== candidateIds.length) return null;
-  const payload = JSON.stringify(candidates.map((row) => [String(row.track_id), row.album_id ?? null]));
   const artistRows = resultsOf(await db.prepare(`WITH cand AS (
-      SELECT json_extract(value,'$[0]') AS track_id,json_extract(value,'$[1]') AS album_id
-      FROM json_each(?)
+      SELECT value AS track_id FROM json_each(?)
     )
-    SELECT cand.track_id,target.artist_key,rel.release_date AS album_release_date,
+    SELECT cand.track_id,target.artist_key,
       EXISTS (
         SELECT 1 FROM sh_spotify_track_aliases alias
         WHERE alias.source_track_id=cand.track_id
           AND alias.source_track_id<>alias.canonical_track_id
       ) AS alias_source
     FROM cand
-    LEFT JOIN sh_spotify_track_targets target ON target.track_id=cand.track_id
-    LEFT JOIN sh_spotify_releases rel ON rel.album_id=cand.album_id`)
-    .bind(payload).all());
+    LEFT JOIN sh_spotify_track_targets target ON target.track_id=cand.track_id`)
+    .bind(JSON.stringify(candidateIds)).all());
   const artistKeysByTrack = new Map();
-  const releaseDateByAlbum = new Map();
-  const albumByTrack = new Map(candidates.map((row) => [String(row.track_id), row.album_id ?? null]));
   for (const row of artistRows) {
     if (!row.artist_key || Number(row.alias_source || 0)) return null;
     const trackId = String(row.track_id);
     if (!artistKeysByTrack.has(trackId)) artistKeysByTrack.set(trackId, []);
     artistKeysByTrack.get(trackId).push(String(row.artist_key));
-    const albumId = albumByTrack.get(trackId);
-    if (albumId != null && !releaseDateByAlbum.has(String(albumId))) {
-      releaseDateByAlbum.set(String(albumId), row.album_release_date ?? null);
-    }
   }
   if (artistKeysByTrack.size !== candidates.length) return null;
 
-  const extras = await db.prepare(`SELECT COUNT(*) AS extra_count
-    FROM sh_spotify_playcount_daily
-    WHERE snapshot_date=?
-      AND track_id NOT IN (SELECT value FROM json_each(?))`)
-    .bind(message.snapshot_date, JSON.stringify(candidateIds)).first();
-  if (Number(extras?.extra_count || 0) > 0) return null;
+  if (!options.dailySetKnownEmpty) {
+    const extras = await db.prepare(`SELECT COUNT(*) AS extra_count
+      FROM sh_spotify_playcount_daily
+      WHERE snapshot_date=?
+        AND track_id NOT IN (SELECT value FROM json_each(?))`)
+      .bind(message.snapshot_date, JSON.stringify(candidateIds)).first();
+    if (Number(extras?.extra_count || 0) > 0) return null;
+  }
+
+  // adjustSpotifyCandidateRows reads the album release year only when the
+  // previous playcount is missing/zero or the count regressed (and the row
+  // is not carried forward). Joining releases for every candidate repeats
+  // one seek per track for a value those branches never use, so fetch the
+  // distinct albums of just the candidates that need it, from the album
+  // IDs already held in memory.
+  const previousByTrack = new Map(
+    (previous || []).map((row) => [String(row.track_id), Number(row.playcount)]),
+  );
+  const releaseAlbumIds = [...new Set(candidates.filter((row) => {
+    if (row.album_id == null) return false;
+    const playcount = Number(row.playcount);
+    const previousPlaycount = previousByTrack.has(String(row.track_id))
+      ? previousByTrack.get(String(row.track_id)) : null;
+    const carried = playcount === 0 && previousPlaycount != null && previousPlaycount > 0;
+    return !carried && (previousPlaycount == null
+      || (previousPlaycount === 0 && playcount > 0)
+      || playcount < previousPlaycount);
+  }).map((row) => String(row.album_id)))];
+  const releaseDateByAlbum = new Map();
+  if (releaseAlbumIds.length) {
+    const releaseRows = resultsOf(await db.prepare(`SELECT album_id,release_date
+      FROM sh_spotify_releases
+      WHERE album_id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(releaseAlbumIds)).all());
+    for (const row of releaseRows) {
+      releaseDateByAlbum.set(String(row.album_id), row.release_date ?? null);
+    }
+  }
 
   const adjusted = adjustSpotifyCandidateRows(
     candidates, previous, releaseDateByAlbum, message.snapshot_date,
@@ -473,7 +499,16 @@ async function finalizeAttempt(env, message) {
   }
 
   const now = Date.now();
-  const computedFinalize = await loadComputedFinalize(db, message, candidates, previous)
+  // A non-confirmation run is only ever scheduled when this date has no
+  // completed finalize yet (a completed date is re-run solely as a
+  // ':confirm' pass, manual refresh, or target backfill, all of which
+  // carry the suffix; error/incomplete/stale attempts write no daily
+  // rows). Its daily set is therefore still empty, so the extras re-read
+  // cannot find anything. Confirmation runs keep the exact check, since
+  // the first pass's daily rows may sit outside the new candidate set.
+  const computedFinalize = await loadComputedFinalize(db, message, candidates, previous, {
+    dailySetKnownEmpty: !String(message.run_token || '').endsWith(':confirm'),
+  })
     .catch((error) => {
       logEvent('spotify_finalize_computed_fallback', {
         snapshot_date: message.snapshot_date, error: truncateError(error, 200),

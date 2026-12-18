@@ -17,6 +17,41 @@ const HOMEPANEL_ALL = Object.freeze({
   migrations: true,
 });
 
+// Mirrors the push paths in cloud-deploy.yml exactly (asserted by
+// tests/ci-workflow-efficiency.test.mjs). On a main push touching any of
+// these, the deploy job runs cloud check + full cloud test, video test +
+// check, and the unified bundle check, which is a superset of the unified
+// CI cloud/video/bundle scopes (its cloud test is the fast suite unless
+// integration tests changed). Unified CI therefore drops those scopes on
+// main pushes and keeps only what deploy does not run: contracts and the
+// local D1 migration verification. PRs and manual runs never deploy, so
+// they keep every scope.
+export const HOMEPANEL_DEPLOY_PATHS = Object.freeze([
+  'hp/package.json',
+  'hp/package-lock.json',
+  'hp/cloud/src/**',
+  'hp/cloud/migrations/**',
+  'hp/cloud/scripts/**',
+  'hp/cloud/wrangler.jsonc',
+  'hp/cloud/package.json',
+  'hp/video/src/**',
+  'hp/video/public/**',
+  'hp/video/migrations/**',
+  'hp/video/package.json',
+  '.github/actions/cloudflare-context/action.yml',
+  '.github/scripts/resolve-cloudflare-account.mjs',
+  '.github/scripts/ensure-leaderboard-refresh-queue.mjs',
+  '.github/scripts/cloudflare-worker-public-url.mjs',
+  '.github/scripts/delete-cloudflare-worker.mjs',
+  '.github/scripts/summarize-homepanel-deploy-failure.mjs',
+  '.github/workflows/cloud-deploy.yml',
+  '.github/scripts/assert-actions-only-cloudflare.mjs',
+]);
+
+const HOMEPANEL_DEPLOY_PATTERNS = HOMEPANEL_DEPLOY_PATHS.map((pattern) => new RegExp(
+  `^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('**', '.*')}$`,
+));
+
 function matches(file, pattern) {
   return pattern.test(file);
 }
@@ -44,7 +79,7 @@ export function selectStationheadScopes(files, { all = false } = {}) {
   return scopes;
 }
 
-export function selectHomePanelScopes(files, { all = false } = {}) {
+export function selectHomePanelScopes(files, { all = false, mainPush = false } = {}) {
   if (all) return { ...HOMEPANEL_ALL };
 
   const scopes = {
@@ -90,6 +125,13 @@ export function selectHomePanelScopes(files, { all = false } = {}) {
     }
   }
 
+  if (mainPush && files.some((file) => HOMEPANEL_DEPLOY_PATTERNS.some((pattern) => pattern.test(file)))) {
+    scopes.cloud = false;
+    scopes.video = false;
+    scopes.bundle = false;
+    scopes.integration = false;
+  }
+
   return scopes;
 }
 
@@ -101,7 +143,7 @@ function writeOutputs(scopes) {
 
 function main() {
   const [scope, ...flags] = process.argv.slice(2);
-  const options = { all: flags.includes('--all') };
+  const options = { all: flags.includes('--all'), mainPush: flags.includes('--main-push') };
   const files = options.all
     ? []
     : readFileSync(0, 'utf8').split(/\r?\n/).filter(Boolean);

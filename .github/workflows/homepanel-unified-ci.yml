@@ -4,6 +4,10 @@ name: HomePanel unified Worker CI
 # push is already validated once by the deploy job (cloud check/test, video
 # test/check, unified bundle), so unified CI only runs on main when the push
 # also touches a non-deploy path (tests, observability, CI config, ...).
+# On such mixed pushes select-scopes.mjs drops the cloud/video/bundle
+# scopes the deploy job already validates more strongly (full cloud test
+# vs the fast suite), keeping only contracts and local D1 migrations,
+# which deploy does not run; validate is skipped when nothing remains.
 # GitHub evaluates path patterns in order and a workflow runs when at least
 # one changed file ends up included, so negations must follow the positives
 # and mixed pushes (e.g. src + test) still trigger this workflow.
@@ -171,13 +175,19 @@ jobs:
             if [[ -z "$BASE_SHA" ]]; then
               node .github/scripts/ci/select-scopes.mjs homepanel --all
             else
-              git diff --name-only "$BASE_SHA" "$HEAD_SHA" |
-                node .github/scripts/ci/select-scopes.mjs homepanel
+              if [[ "$EVENT_NAME" == 'push' ]]; then
+                git diff --name-only "$BASE_SHA" "$HEAD_SHA" |
+                  node .github/scripts/ci/select-scopes.mjs homepanel --main-push
+              else
+                git diff --name-only "$BASE_SHA" "$HEAD_SHA" |
+                  node .github/scripts/ci/select-scopes.mjs homepanel
+              fi
             fi
           fi
 
   validate:
     needs: changes
+    if: needs.changes.outputs.cloud == 'true' || needs.changes.outputs.video == 'true' || needs.changes.outputs.bundle == 'true' || needs.changes.outputs.contracts == 'true' || needs.changes.outputs.migrations == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -105,3 +105,53 @@ test('manual and selector changes retain complete validation', () => {
     expectedHomePanel,
   );
 });
+
+test('main pushes drop scopes the deploy job validates more strongly', () => {
+  const none = {
+    cloud: false, video: false, bundle: false,
+    contracts: false, integration: false, migrations: false,
+  };
+  // Mixed src+test push: cloud-deploy runs cloud check, the full cloud
+  // test, video test/check, and the bundle check, so unified CI has
+  // nothing left to validate.
+  assert.deepEqual(
+    selectHomePanelScopes(
+      ['hp/cloud/src/index.js', 'hp/cloud/test/index.test.ts'],
+      { mainPush: true },
+    ),
+    none,
+  );
+  assert.deepEqual(
+    selectHomePanelScopes(
+      ['hp/video/src/index.js', 'hp/cloud/test/a.integration.test.ts'],
+      { mainPush: true },
+    ),
+    none,
+  );
+  // Contracts and local D1 migrations are not run by deploy and stay.
+  assert.deepEqual(
+    selectHomePanelScopes(
+      ['hp/cloud/migrations/0001.sql', '.github/scripts/observability-x.mjs'],
+      { mainPush: true },
+    ),
+    { ...none, contracts: true, migrations: true },
+  );
+  // Without a deploy path the deploy job does not run, so nothing drops.
+  assert.deepEqual(
+    selectHomePanelScopes(['hp/cloud/test/index.test.ts'], { mainPush: true }),
+    { ...none, cloud: true },
+  );
+  // PRs (no mainPush) keep every scope even for deploy paths.
+  assert.deepEqual(
+    selectHomePanelScopes(['hp/cloud/src/index.js', 'hp/video/src/index.js']),
+    { ...none, cloud: true, video: true, bundle: true },
+  );
+  // Manual/unknown-base full runs are never suppressed.
+  assert.deepEqual(
+    selectHomePanelScopes(['hp/cloud/src/index.js'], { all: true, mainPush: true }),
+    {
+      cloud: true, video: true, bundle: true,
+      contracts: true, integration: true, migrations: true,
+    },
+  );
+});
