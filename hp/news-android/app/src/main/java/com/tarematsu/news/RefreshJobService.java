@@ -11,6 +11,14 @@ import android.app.job.JobService;
 public class RefreshJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
+        if (params.getJobId() == 4202) {
+            // Mail notification poll (15 min, any network).
+            new Thread(() -> {
+                MailNotifier.check(this);
+                jobFinished(params, false);
+            }).start();
+            return true;
+        }
         new Thread(() -> {
             boolean reschedule = false;
             try {

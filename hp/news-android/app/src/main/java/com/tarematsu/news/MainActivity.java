@@ -36,6 +36,7 @@ import android.view.WindowManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -148,11 +149,14 @@ public class MainActivity extends Activity {
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String XXX_SOURCE = "XXX";
     static final String[] SOURCES = {
-        "資産", YAHOO_SOURCE, "5chまとめ", "Togetter",
+        "資産", YAHOO_SOURCE, "メール", "5chまとめ", "Togetter",
         "匿名はてな", "Gigazine", XXX_SOURCE,
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
+    // メール tab local search over the synced inbox snapshot.
+    private String mailQuery = "";
+    private JSONArray mailAll = new JSONArray();
     // Selected subcategory label per external source (remembered
     // while switching bottom tabs).
     private final java.util.Map<String, String> selectedSub =
@@ -229,9 +233,25 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         fontScale = prefs().getFloat("fontScale", 1f);
         schedulePeriodicRefresh();
+        MailNotifier.ensureChannel(this);
         AppUpdater.checkOnLaunch(this);
+        if (getIntent() != null
+                && getIntent().getBooleanExtra("openMail", false)) {
+            selectedSource = "メール";
+        }
         showList();
         loadCategoryAsync(true);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null
+                && intent.getBooleanExtra("openMail", false)
+                && screen != Screen.XXX) {
+            selectSource("メール");
+        }
     }
 
     @Override
@@ -401,6 +421,16 @@ public class MainActivity extends Activity {
                 .setPersisted(true)
                 .build();
         scheduler.schedule(job);
+        // New-mail notifications: 15-min poll of the cloud mail
+        // snapshot meta (any network; small payload). The Gmail
+        // sync itself runs in the Muse mail-sync cron.
+        JobInfo mailJob = new JobInfo.Builder(4202,
+                new ComponentName(context, RefreshJobService.class))
+                .setPeriodic(15L * 60 * 1000, 5L * 60 * 1000)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true)
+                .build();
+        scheduler.schedule(mailJob);
     }
 
     private void schedulePeriodicRefresh() {
@@ -510,6 +540,9 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(BG);
         root.addView(topBar(), fixedRow(56));
         root.addView(categoryTabs(), fixedRow(54));
+        if ("メール".equals(selectedSource)) {
+            root.addView(mailSearchRow(), fixedRow(48));
+        }
 
         statusView = tv(currentKey() + " 読み込み中…", 11, FAINT, false);
         statusView.setPadding(dp(14), 0, dp(14), 0);
@@ -629,7 +662,9 @@ public class MainActivity extends Activity {
                                         ? "はてな匿名ダイアリー"
                                         : "資産".equals(selectedSource)
                                                 ? "資産"
-                                                : "5chまとめ";
+                                                : "メール".equals(selectedSource)
+                                                        ? "メール"
+                                                        : "5chまとめ";
         TextView logoMain = tv(logoText, 19, INK, true);
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         logoMain.setGravity(Gravity.CENTER);
@@ -881,14 +916,14 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs: 資産 (far left) / Yahoo! / 5chまとめ /
+    /** Bottom tabs: 資産 (far left) / Yahoo! / メール / 5chまとめ /
      * Togetter / 匿名 / Gigazine / XXX (far right). 株価 lives inside
      * the 資産 tab categories now. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "Y!", "5ch", "T", "匿", "G", "X"};
+        String[] icons = {"資", "Y!", "✉", "5ch", "T", "匿", "G", "X"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
@@ -919,6 +954,7 @@ public class MainActivity extends Activity {
         }
         if (screen == Screen.XXX) exitXxx();
         selectedSource = source;
+        if ("メール".equals(source)) requestMailNotificationPermission();
         // Opening the 資産 tab defaults to 使った額.
         if ("資産".equals(source)) {
             selectedSub.put(source, "使った額");
@@ -1082,6 +1118,19 @@ public class MainActivity extends Activity {
                                 + (lastError.isEmpty()
                                         ? "" : "（" + lastError + "）")
                         : " ・ オフライン閲覧可";
+        if ("メール".equals(selectedSource)) {
+            int unread = 0;
+            for (int i = 0; i < mailAll.length(); i++) {
+                JSONObject mail = mailAll.optJSONObject(i);
+                if (mail != null && mail.optBoolean("unread", false)) {
+                    unread++;
+                }
+            }
+            statusView.setText(currentLabel() + " "
+                    + articles.length() + "件・未読" + unread
+                    + "件 ・ 最終同期 " + when + tail);
+            return;
+        }
         if ("資産".equals(selectedSource)) {
             // Dashboard/market tabs: counts and cache wording are
             // clutter; just freshness (and refresh state/error).
@@ -1128,6 +1177,10 @@ public class MainActivity extends Activity {
                             && article.optInt("marketOrder", 0) > 0) {
                         return marketRow(article);
                     }
+                    if (article != null
+                            && !article.optString("mailId").isEmpty()) {
+                        return mailRow(article);
+                    }
                     return i == 0 ? heroRow(article)
                             : articleRow(article);
                 }
@@ -1149,7 +1202,107 @@ public class MainActivity extends Activity {
      * tail newest-first.
      */
     private void setArticles(JSONArray loaded) {
-        articles = loaded == null ? new JSONArray() : loaded;
+        JSONArray all = loaded == null ? new JSONArray() : loaded;
+        if ("メール".equals(selectedSource)) {
+            mailAll = all;
+            articles = filterMail(all, mailQuery);
+        } else {
+            articles = all;
+        }
+    }
+
+    static JSONArray filterMail(JSONArray all, String query) {
+        String q = query == null ? "" : query.trim().toLowerCase();
+        if (q.isEmpty()) return all;
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject mail = all.optJSONObject(i);
+            if (mail == null) continue;
+            String haystack = (mail.optString("title") + "\n"
+                    + mail.optString("source") + "\n"
+                    + mail.optString("description") + "\n"
+                    + mail.optString("body")).toLowerCase();
+            if (haystack.contains(q)) out.put(mail);
+        }
+        return out;
+    }
+
+    private LinearLayout mailSearchRow() {
+        LinearLayout bar = row();
+        bar.setPadding(dp(12), dp(4), dp(12), dp(4));
+        EditText input = new EditText(this);
+        input.setHint("メールを検索（件名・差出人・本文）");
+        input.setTextColor(INK);
+        input.setHintTextColor(FAINT);
+        input.setTextSize(14);
+        input.setSingleLine(true);
+        input.setBackground(rounded(BG2, 8));
+        input.setPadding(dp(12), dp(6), dp(12), dp(6));
+        input.setText(mailQuery);
+        input.setSelection(mailQuery.length());
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(
+                    CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(
+                    CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(
+                    android.text.Editable s) {
+                mailQuery = s.toString();
+                articles = filterMail(mailAll, mailQuery);
+                visibleCount = CHUNK;
+                refreshList();
+            }
+        });
+        bar.addView(input, weight(1f));
+        return bar;
+    }
+
+    private void requestMailNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(
+                        "android.permission.POST_NOTIFICATIONS")
+                        != android.content.pm.PackageManager
+                                .PERMISSION_GRANTED) {
+            requestPermissions(new String[]{
+                    "android.permission.POST_NOTIFICATIONS"}, 4203);
+        }
+    }
+
+    /** Mail list row: sender / subject / snippet, unread bold+dot. */
+    private View mailRow(JSONObject mail) {
+        LinearLayout row = col();
+        row.setPadding(dp(14), dp(10), dp(14), dp(10));
+        row.setBackgroundColor(BG);
+        boolean unread = mail.optBoolean("unread", false);
+        LinearLayout head = row();
+        if (unread) {
+            TextView dot = tv("● ", 11, BLUE, true);
+            head.addView(dot);
+        }
+        TextView from = tv(mail.optString("source"), 14,
+                unread ? INK : GRAY, unread);
+        from.setSingleLine(true);
+        from.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(from, weight(1f));
+        TextView date = tv(dateText(mail), 12, GRAY, false);
+        date.setSingleLine(true);
+        head.addView(date);
+        row.addView(head);
+        TextView subject = tv(mail.optString("title"), 15,
+                unread ? INK : GRAY, unread);
+        subject.setSingleLine(true);
+        subject.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        subject.setPadding(0, dp(3), 0, 0);
+        row.addView(subject);
+        String snippet = mail.optString("description");
+        if (!snippet.isEmpty()) {
+            TextView snip = tv(snippet, 13, FAINT, false);
+            snip.setSingleLine(true);
+            snip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            snip.setPadding(0, dp(2), 0, 0);
+            row.addView(snip);
+        }
+        return row;
     }
 
 
@@ -2606,7 +2759,13 @@ public class MainActivity extends Activity {
         title.setLineSpacing(0, 1.35f);
         body.addView(title);
 
-        TextView date = tv(dateText(article), 12, GRAY, false);
+        String dateLine = dateText(article);
+        if (!article.optString("mailId").isEmpty()
+                && !article.optString("source").isEmpty()) {
+            dateLine = article.optString("source")
+                    + (dateLine.isEmpty() ? "" : "\n" + dateLine);
+        }
+        TextView date = tv(dateLine, 12, GRAY, false);
         date.setPadding(0, dp(8), 0, dp(12));
         body.addView(date);
 

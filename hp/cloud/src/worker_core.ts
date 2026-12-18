@@ -28,6 +28,7 @@ import {
 import { getDeviceSync } from "./device_sync";
 import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readAssets, receiveAssets } from "./assets";
+import { readMail, receiveMail } from "./mail";
 import { proxyRadarTile } from "./radar_tile";
 import type { Env } from "./sources";
 import { fetchStationhead } from "./spotify_source";
@@ -315,6 +316,17 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveAssets(request, env)
       : readAssets(env);
+  }
+
+  if (path === "/v1/mail") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    if (!authorizedAssets(request, env)) return unauthorized();
+    return request.method === "POST"
+      ? receiveMail(request, env)
+      : readMail(env,
+          url.searchParams.get("meta") === "1");
   }
 
   if (path === "/v1/card-usage") {

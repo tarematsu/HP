@@ -64,7 +64,7 @@ final class NewsStore {
      */
     static final String[] EXTERNAL_SOURCES = {
         "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
-        "資産",
+        "資産", "メール",
     };
 
     /**
@@ -92,6 +92,7 @@ final class NewsStore {
          {"注目", "hotentriesblock"}},
         {{"資産", ""}, {"使った額", "spent"},
          {"支払い管理", "payments"}, {"株価", "market"}},
+        {{"受信トレイ", ""}, {"未読", "unread"}},
     };
 
     /** Category labels for a bottom-tab source (Yahoo! excluded). */
@@ -259,7 +260,8 @@ final class NewsStore {
             if (article == null) continue;
             dropMismatchedComments(article);
             String body = article.optString("body");
-            String cleaned = cleanBody(body);
+            String cleaned = "メール".equals(sourceOfKey(category))
+                    ? body : cleanBody(body);
             if ("5chまとめ".equals(sourceOfKey(category))) {
                 cleaned = cleanMatomeText(cleaned);
             }
@@ -1338,13 +1340,15 @@ final class NewsStore {
     private static int refreshExternalCategory(Context context,
             String category) throws Exception {
         List<JSONObject> items = fetchExternalItems(context, category);
-        if (items.isEmpty()) {
+        if (items.isEmpty()
+                && !"メール".equals(sourceOfKey(category))) {
             throw new java.io.IOException(category + " 取得0件");
         }
         // 資産 is a snapshot (total + breakdown + holdings), not a
         // feed: keep every row and drop the previous snapshot
         // wholesale below so sold holdings do not linger.
-        boolean assetSnapshot = "資産".equals(sourceOfKey(category));
+        boolean assetSnapshot = "資産".equals(sourceOfKey(category))
+                || "メール".equals(sourceOfKey(category));
         if (!assetSnapshot && items.size() > EXTERNAL_FETCH_ARTICLES) {
             items = new ArrayList<>(
                     items.subList(0, EXTERNAL_FETCH_ARTICLES));
@@ -1363,6 +1367,7 @@ final class NewsStore {
                     previous, item.optString("url"), category);
             if (!"株価".equals(sourceOfKey(category))
                     && !"資産".equals(sourceOfKey(category))
+                    && !"メール".equals(sourceOfKey(category))
                     && cached != null
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
@@ -1476,6 +1481,8 @@ final class NewsStore {
         } else if ("資産".equals(source)) {
             items = fetchAssetItems(context,
                     param.isEmpty() ? "assets" : param);
+        } else if ("メール".equals(source)) {
+            items = fetchMailItems(param);
         } else if ("Gigazine".equals(source)) {
             items = parseGigazineRss(fetchText(
                     "https://gigazine.net/news/rss_2.0/"));
@@ -1957,6 +1964,106 @@ final class NewsStore {
     }
 
 
+
+    // ---- メール (Gmail inbox via homepanel-cloud) ----
+    // The Muse mail-sync job reads Gmail through the connector and
+    // POSTs an inbox snapshot to the cloud (R2); this app only reads
+    // it back with the same embedded assets token. Rows reuse the
+    // article shape: title = subject, source = sender,
+    // description = snippet, body = full text. Read-only: marking
+    // read / archive / send stay in Gmail (see cron job notes).
+    static final String MAIL_URL =
+            "https://homepanel-cloud.tarematsu.workers.dev/v1/mail";
+
+    private static List<JSONObject> fetchMailItems(String param)
+            throws Exception {
+        String token = AssetsSecret.token();
+        if (token == null || token.trim().isEmpty()) {
+            throw new java.io.IOException(
+                    "メールを取得できません（アプリ更新を確認）");
+        }
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(MAIL_URL).openConnection();
+        conn.setRequestProperty("User-Agent", UA);
+        conn.setRequestProperty("Authorization",
+                "Bearer " + token.trim());
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(20000);
+        try {
+            int status = conn.getResponseCode();
+            if (status == 401 || status == 403) {
+                throw new java.io.IOException(
+                        "メールの認証に失敗しました（アプリ更新を確認）");
+            }
+            if (status == 404) {
+                throw new java.io.IOException(
+                        "メール未同期（次回同期で表示）");
+            }
+            if (status < 200 || status >= 300) {
+                throw new java.io.IOException("HTTP " + status);
+            }
+            String json;
+            try (InputStream in = conn.getInputStream()) {
+                json = new String(readAll(in, 8 * 1024 * 1024),
+                        StandardCharsets.UTF_8);
+            }
+            return parseMailSnapshot(new JSONObject(json),
+                    "unread".equals(param));
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    static List<JSONObject> parseMailSnapshot(JSONObject snapshot,
+            boolean unreadOnly) throws Exception {
+        JSONArray messages = snapshot.optJSONArray("messages");
+        List<JSONObject> items = new ArrayList<>();
+        if (messages == null) return items;
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject mail = messages.optJSONObject(i);
+            if (mail == null) continue;
+            boolean unread = mail.optBoolean("unread", false);
+            if (unreadOnly && !unread) continue;
+            JSONObject item = new JSONObject();
+            String id = mail.optString("id");
+            item.put("url", "mail:" + id);
+            item.put("mailId", id);
+            String subject = mail.optString("subject").trim();
+            item.put("title", subject.isEmpty() ? "（件名なし）" : subject);
+            item.put("source", mail.optString("from"));
+            item.put("description", mail.optString("snippet"));
+            String body = mail.optString("body");
+            if (body.trim().isEmpty()) body = mail.optString("snippet");
+            JSONArray attachments =
+                    mail.optJSONArray("attachments");
+            if (attachments != null && attachments.length() > 0) {
+                StringBuilder note = new StringBuilder();
+                note.append("\n\n添付ファイル（名前のみ）:");
+                for (int k = 0; k < attachments.length(); k++) {
+                    JSONObject attachment =
+                            attachments.optJSONObject(k);
+                    if (attachment == null) continue;
+                    note.append("\n・")
+                            .append(attachment.optString("name"));
+                    long size = attachment.optLong("size", -1);
+                    if (size >= 0) {
+                        note.append("（").append(size / 1024)
+                                .append(" KB）");
+                    }
+                }
+                body = body + note;
+            }
+            item.put("body", body);
+            item.put("pubEpoch", mail.optLong("dateMs", 0));
+            item.put("unread", unread);
+            item.put("commentsDisabled", true);
+            item.put("commentCount", 0);
+            item.put("comments", new JSONArray());
+            items.add(item);
+        }
+        sortNewestFirst(items);
+        return items;
+    }
 
     /** Fund name keyword -> Yahoo! Finance JP fund code. */
     static final String[][] FUND_CODES = {
@@ -6461,7 +6568,7 @@ final class NewsStore {
         return readAll(in, Integer.MAX_VALUE);
     }
 
-    private static byte[] readAll(InputStream in, int maxBytes) throws Exception {
+    static byte[] readAll(InputStream in, int maxBytes) throws Exception {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int read;

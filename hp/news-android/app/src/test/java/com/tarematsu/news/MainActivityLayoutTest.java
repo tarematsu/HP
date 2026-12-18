@@ -1879,10 +1879,11 @@ public class MainActivityLayoutTest {
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
         // Yahoo 7 + 5ch 4 + Gigazine 5
-        // + Togetter 8 + 匿名 3 + 資産 4 (株価含む), no duplicates, and
+        // + Togetter 8 + 匿名 3 + 資産 4 (株価含む) + メール 2,
+        // no duplicates, and
         // subcategories are included even if never opened.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 31);
+                keys.size() == 33);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -1897,6 +1898,8 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("資産:使った額"));
         assertTrue(keys.contains("資産:支払い管理"));
         assertTrue(keys.contains("資産:株価"));
+        assertTrue(keys.contains("メール"));
+        assertTrue(keys.contains("メール:未読"));
         // 30 min job x 12 runs per 6h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS
@@ -2379,5 +2382,42 @@ public class MainActivityLayoutTest {
                 NewsStore.parseAnondPopular(anond,
                         "hotentriesblock").get(0).optString("title")
                         .equals("注目タイトル"));
+        // メール tab: inbox/unread categories, snapshot parsing,
+        // local search, verification-code extraction.
+        assertEquals("メール", MainActivity.SOURCES[2]);
+        assertEquals("受信トレイ",
+                NewsStore.sourceCategoryLabels("メール")[0]);
+        assertEquals("メール:未読",
+                NewsStore.sourceCategoryKey("メール", "未読"));
+        org.json.JSONObject snapshot = new org.json.JSONObject(
+                "{\"messages\":["
+                + "{\"id\":\"1\",\"from\":\"a@example.com\","
+                + "\"subject\":\"認証コードのお知らせ\","
+                + "\"snippet\":\"認証番号は 123456 です\","
+                + "\"body\":\"本文1\",\"dateMs\":2000,"
+                + "\"unread\":true},"
+                + "{\"id\":\"2\",\"from\":\"b@example.com\","
+                + "\"subject\":\"請求書\",\"snippet\":\"金額\","
+                + "\"body\":\"本文2\",\"dateMs\":1000,"
+                + "\"unread\":false}]}");
+        java.util.List<org.json.JSONObject> inbox =
+                NewsStore.parseMailSnapshot(snapshot, false);
+        assertEquals(2, inbox.size());
+        assertEquals("認証コードのお知らせ",
+                inbox.get(0).optString("title"));
+        assertEquals(1,
+                NewsStore.parseMailSnapshot(snapshot, true).size());
+        org.json.JSONArray all = new org.json.JSONArray();
+        for (org.json.JSONObject mail : inbox) all.put(mail);
+        assertEquals(1, MainActivity.filterMail(all, "請求").length());
+        assertEquals(1, MainActivity.filterMail(
+                all, "A@EXAMPLE").length());
+        assertEquals("123456", MailNotifier.extractCode(
+                "認証コードのお知らせ", "認証番号は 123456 です"));
+        assertEquals("9876", MailNotifier.extractCode(
+                "ワンタイムパスワード", "コード: ９８７６"));
+        assertTrue("no code in plain mail",
+                MailNotifier.extractCode("請求書", "金額は 123456 円")
+                        == null);
     }
 }
