@@ -45,7 +45,7 @@ const layout = readFileSync(
 );
 
 test('dashboard loader publishes weather and energy changes', () => {
-  assert.match(dashboardLoader, /const bool contentChanged = weatherChanged \|\| energyChanged;/);
+  assert.match(dashboardLoader, /const bool contentChanged = weatherChanged \|\| energyChanged \|\| cardChanged;/);
 });
 
 test('dashboard loader retains a compact signature instead of the full JSON copy', () => {

@@ -18,9 +18,11 @@ test('native parses card usage from the dashboard payload', () => {
   assert.match(parser, /revisions\.card/);
 });
 
-test('energy card shows month total and recent card items', () => {
+test('dedicated card panel shows month total and recent items', () => {
+  assert.match(sections, /DrawCardSection/);
   assert.match(sections, /今月の利用額/);
   assert.match(sections, /cardItems\[index\]/);
-  // Strip stays hidden until the first summary arrives.
-  assert.match(sections, /hasCard = std::isfinite\(nativeDashboard_\.cardMonthTotalYen\)/);
+  assert.match(sections, /!std::isfinite\(nativeDashboard_\.cardMonthTotalYen\)/);
+  // The energy card no longer embeds the card strip.
+  assert.doesNotMatch(sections, /hasCard/);
 });

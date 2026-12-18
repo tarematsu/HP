@@ -39,14 +39,12 @@ test('left column uses three equal rows and media spans the top two', () => {
   );
 });
 
-test('clock, air, electricity and weather use the same pixel dimensions', () => {
+test('weather keeps the left-column row height at slightly reduced width', () => {
   assert.match(rendererPanels, /SplitWeatherRadarMatchedMainSections/);
   assert.match(rendererPanels, /const LONG rowHeight = std::max<LONG>\(1, \(sideHeight - sideGap \* 2\) \/ 3\);/);
   assert.match(rendererPanels, /client\.top \+ rowHeight/);
-  assert.match(
-    rendererPanels,
-    /Give Weather exactly the same pixel[\s\S]*width and row height as Clock\/Air\/Electricity/,
-  );
+  assert.match(rendererPanels, /sideWidth \* 90 \/ 100/);
+  assert.match(rendererPanels, /sections\.card = RECT/);
 });
 
 test('YouTube and TVer host fill the complete dedicated media cell', () => {

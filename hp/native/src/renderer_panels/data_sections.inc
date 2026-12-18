@@ -2,8 +2,7 @@ void Renderer::DrawEnergySection(HDC dc, const RECT& card) {
   const int width = std::max(1L, card.right - card.left);
   const int height = std::max(1L, card.bottom - card.top);
   const size_t plugRows = std::min<size_t>(4, nativeDashboard_.switchBotDevices.size()) > 2 ? 2 : 1;
-  const uint64_t revision = nativeDashboard_.revisions.octopus ^
-      (nativeDashboard_.revisions.card * 1099511628211ULL);
+  const uint64_t revision = nativeDashboard_.revisions.octopus;
   const bool rebuild = !energyBitmapCache_.bitmap ||
       energyBitmapCache_.width != width || energyBitmapCache_.height != height ||
       energyBitmapCache_.octopusRevision != revision ||
@@ -104,17 +103,8 @@ void Renderer::DrawEnergySectionUncached(HDC dc, const RECT& card) {
   const RECT plugRect = EnergySwitchBotRectFromCard(
       card, nativeDashboard_.switchBotDevices.size());
   const int plugHeight = std::max(1L, plugRect.bottom - plugRect.top);
-  // Credit-card strip between the chart and the plug rows; hidden until the
-  // first daily summary arrives so the chart keeps its full height.
-  const bool hasCard = std::isfinite(nativeDashboard_.cardMonthTotalYen);
-  const int cardLineHeight = std::clamp(SpanY(body, 95), 12, 22);
-  const size_t cardItemRows =
-      hasCard ? std::min<size_t>(3, nativeDashboard_.cardItems.size()) : 0;
-  const int cardHeight = hasCard
-      ? static_cast<int>(1 + cardItemRows) * cardLineHeight + SpanY(body, 20)
-      : 0;
   RECT chart{body.left, body.top + summaryHeight + SpanY(body, 40),
-             body.right, body.bottom - plugHeight - cardHeight - SpanY(body, 25)};
+             body.right, body.bottom - plugHeight - SpanY(body, 25)};
   if (chart.bottom > chart.top + 30 && !nativeDashboard_.octopusProfile.empty()) {
     double maximum = 0.1;
     double currentUsage = 0.0;
@@ -265,42 +255,64 @@ void Renderer::DrawEnergySectionUncached(HDC dc, const RECT& card) {
                    DT_CENTER | DT_SINGLELINE | DT_VCENTER);
   }
 
-  if (hasCard) {
-    const auto yenText = [](int64_t yen) {
-      std::wstring digits = std::to_wstring(yen < 0 ? -yen : yen);
-      std::wstring grouped;
-      for (size_t index = 0; index < digits.size(); ++index) {
-        if (index > 0 && (digits.size() - index) % 3 == 0) grouped += L",";
-        grouped += digits[index];
-      }
-      return (yen < 0 ? L"-" : L"") + grouped + L"円";
-    };
-    RECT cardRect{body.left, body.bottom - plugHeight - cardHeight,
-                  body.right, body.bottom - plugHeight};
-    SelectObject(dc, TierFont(FontTier::Small));
-    SetTextColor(dc, kWidgetText);
-    RECT titleRect{cardRect.left, cardRect.top, cardRect.right,
-                   cardRect.top + cardLineHeight};
-    DrawTextInRect(
-        dc,
-        L"今月の利用額 " + yenText(static_cast<int64_t>(
-            std::llround(nativeDashboard_.cardMonthTotalYen))),
-        titleRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-    SetTextColor(dc, kWidgetMuted);
-    for (size_t index = 0; index < cardItemRows; ++index) {
-      const auto& item = nativeDashboard_.cardItems[index];
-      RECT itemRect{cardRect.left,
-                    cardRect.top + static_cast<int>(index + 1) * cardLineHeight,
-                    cardRect.right,
-                    cardRect.top + static_cast<int>(index + 2) * cardLineHeight};
-      DrawTextInRect(dc,
-                     item.date + L" " + item.place + L" " +
-                         yenText(item.amountYen),
-                     itemRect,
-                     DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+  SelectObject(dc, previousFont);
+}
+
+
+void Renderer::DrawCardSection(HDC dc, const RECT& card) {
+  DrawSectionCard(dc, card);
+  const RECT body = CardContentRect(card);
+  HGDIOBJ previousFont = SelectObject(dc, TierFont(FontTier::Small));
+  const auto yenText = [](int64_t yen) {
+    std::wstring digits = std::to_wstring(yen < 0 ? -yen : yen);
+    std::wstring grouped;
+    for (size_t index = 0; index < digits.size(); ++index) {
+      if (index > 0 && (digits.size() - index) % 3 == 0) grouped += L",";
+      grouped += digits[index];
     }
+    return (yen < 0 ? L"-" : L"") + grouped + L"円";
+  };
+
+  if (!std::isfinite(nativeDashboard_.cardMonthTotalYen)) {
+    SetTextColor(dc, kWidgetSubtle);
+    DrawTextInRect(dc, L"利用額を取得中", body,
+                   DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    SelectObject(dc, previousFont);
+    return;
   }
 
+  const int bodyHeight = std::max(1L, body.bottom - body.top);
+  const int titleHeight = std::clamp(bodyHeight * 16 / 100, 20, 44);
+  RECT titleRect{body.left, body.top, body.right, body.top + titleHeight};
+  SelectObject(dc, TierFont(FontTier::Medium));
+  SetTextColor(dc, kWidgetText);
+  DrawTextInRect(
+      dc,
+      L"今月の利用額 " + yenText(static_cast<int64_t>(
+          std::llround(nativeDashboard_.cardMonthTotalYen))),
+      titleRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+
+  const int listTop = titleRect.bottom + SpanY(body, 30);
+  const int availableHeight = std::max(0L, body.bottom - listTop);
+  const int lineHeight = std::clamp(SpanY(body, 95), 14, 30);
+  const size_t rows = std::min<size_t>(
+      {8, nativeDashboard_.cardItems.size(),
+       static_cast<size_t>(availableHeight / std::max(1, lineHeight))});
+  SelectObject(dc, TierFont(FontTier::Small));
+  const int amountWidth = std::max(64, SpanX(body, 260));
+  for (size_t index = 0; index < rows; ++index) {
+    const auto& item = nativeDashboard_.cardItems[index];
+    const int top = listTop + static_cast<int>(index) * lineHeight;
+    RECT labelRect{body.left, top, body.right - amountWidth, top + lineHeight};
+    RECT amountRect{body.right - amountWidth, top, body.right,
+                    top + lineHeight};
+    SetTextColor(dc, kWidgetMuted);
+    DrawTextInRect(dc, item.date + L" " + item.place, labelRect,
+                   DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    SetTextColor(dc, kWidgetText);
+    DrawTextInRect(dc, yenText(item.amountYen), amountRect,
+                   DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+  }
   SelectObject(dc, previousFont);
 }
 

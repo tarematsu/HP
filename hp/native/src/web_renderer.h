@@ -159,7 +159,8 @@ class Renderer {
     Weather,
     Radar,
     Energy,
-    EnergySwitchBot
+    EnergySwitchBot,
+    Card
   };
 
   void InvalidatePanelSection(HWND window, PanelSection section);
@@ -172,6 +173,7 @@ class Renderer {
   void DrawEnergySection(HDC dc, const RECT& card);
   void DrawEnergySectionUncached(HDC dc, const RECT& card);
   void DrawEnergySwitchBotSection(HDC dc, const RECT& card);
+  void DrawCardSection(HDC dc, const RECT& card);
   HBITMAP NativePanelBackBuffer(HWND hwnd, HDC dc, int width, int height);
   void ReleaseNativePanelBackBuffer(HWND hwnd);
   void ReleaseNativePanelSurfaces() noexcept;

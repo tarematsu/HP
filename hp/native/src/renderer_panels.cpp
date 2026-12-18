@@ -68,19 +68,32 @@ MainSections SplitWeatherRadarMatchedMainSections(
 
   const LONG width = std::max<LONG>(1, client.right - client.left);
   const LONG gapX = std::max<LONG>(8, width * 16 / 1000);
-  const LONG maxWeatherWidth = std::max<LONG>(1, width - gapX - 1);
+  // Weather shrinks slightly from the left-column width, the rain radar
+  // takes half of its former remainder, and the credit-card panel fills
+  // the right end of the row.
+  const LONG maxWeatherWidth = std::max<LONG>(1, width - gapX * 2 - 2);
   const LONG weatherWidth = std::clamp<LONG>(
-      sideWidth, 1L, maxWeatherWidth);
+      sideWidth * 90 / 100, 1L, maxWeatherWidth);
+  const LONG formerRadarWidth =
+      std::max<LONG>(2, width - sideWidth - gapX);
+  const LONG radarWidth = std::clamp<LONG>(
+      formerRadarWidth / 2, 1L,
+      std::max<LONG>(1, width - weatherWidth - gapX * 2 - 1));
   const LONG bottom = std::min<LONG>(client.bottom, client.top + rowHeight);
 
   MainSections sections;
   // windows.inc paints Weather through the historical radar slot and Rain Radar
-  // through the historical energy slot. Give Weather exactly the same pixel
-  // width and row height as Clock/Air/Electricity.
+  // through the historical energy slot.
   sections.radar = RECT{
       client.left, client.top, client.left + weatherWidth, bottom};
   sections.energy = RECT{
-      sections.radar.right + gapX, client.top, client.right, bottom};
+      sections.radar.right + gapX, client.top,
+      sections.radar.right + gapX + radarWidth, bottom};
+  sections.card = RECT{
+      sections.energy.right + gapX, client.top, client.right, bottom};
+  if (sections.card.right <= sections.card.left) {
+    sections.card.right = sections.card.left + 1;
+  }
   return sections;
 }
 }  // namespace

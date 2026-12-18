@@ -208,6 +208,7 @@ void Renderer::InvalidatePanelSection(HWND window, PanelSection section) {
     switch (section) {
       case PanelSection::Weather: rect = sections.radar; break;
       case PanelSection::Radar: rect = sections.energy; break;
+      case PanelSection::Card: rect = sections.card; break;
       default: break;
     }
   }
@@ -335,6 +336,9 @@ void Renderer::PaintNativeMain(HWND hwnd) {
   }
   if (IntersectRect(&overlap, &scope.dirty, &sections.energy)) {
     DrawRadarSection(scope.dc, sections.energy);
+  }
+  if (IntersectRect(&overlap, &scope.dirty, &sections.card)) {
+    DrawCardSection(scope.dc, sections.card);
   }
 }
 

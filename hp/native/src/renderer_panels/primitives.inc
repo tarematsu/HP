@@ -257,6 +257,7 @@ struct SidebarSections {
 struct MainSections {
   RECT radar{};
   RECT energy{};
+  RECT card{};
   RECT news{};
 };
 
