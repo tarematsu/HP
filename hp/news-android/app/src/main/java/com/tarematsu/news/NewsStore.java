@@ -2258,6 +2258,7 @@ final class NewsStore {
      * reported as 残高不明 rather than guessed.
      */
     static JSONArray buildAssetPayments(JSONArray debts,
+            JSONArray recurring,
             JSONObject card,
             java.util.Map<String, Long> accountTotals,
             long updatedAt) throws Exception {
@@ -2275,6 +2276,33 @@ final class NewsStore {
                 payment.put("date",
                         debt.optString("nextPaymentDate"));
                 payment.put("bank", paymentBankForDebt(debt));
+                payments.add(payment);
+            }
+        }
+        // Recurring bank debits detected from past Money
+        // Forward transactions (家賃・奨学金・水道等), sent in
+        // the snapshot by the aggregation job. Card-billed
+        // subscriptions are excluded there (already inside the
+        // card payment), as are the debts above.
+        if (recurring != null) {
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (JSONObject payment : payments) {
+                seen.add(payment.optString("name"));
+            }
+            for (int i = 0; i < recurring.length(); i++) {
+                JSONObject entry = recurring.optJSONObject(i);
+                if (entry == null) continue;
+                String name = entry.optString("name").trim();
+                long amount = entry.optLong("amountYen", 0);
+                if (name.isEmpty() || amount <= 0
+                        || seen.contains(name)) continue;
+                seen.add(name);
+                JSONObject payment = new JSONObject();
+                payment.put("name", name);
+                payment.put("amount", amount);
+                payment.put("date",
+                        entry.optString("nextPaymentDate"));
+                payment.put("bank", entry.optString("bank"));
                 payments.add(payment);
             }
         }
@@ -2818,7 +2846,8 @@ final class NewsStore {
         // holdings, marketOrder 900) listing each upcoming
         // payment with its date, debit bank and balance check.
         JSONArray payments = buildAssetPayments(
-                debts, card, accountTotals, updatedAt);
+                debts, snapshot.optJSONArray("recurringPayments"),
+                card, accountTotals, updatedAt);
         if (payments.length() > 0) {
             StringBuilder paymentBody = new StringBuilder();
             for (int i = 0; i < payments.length(); i++) {

@@ -15,6 +15,13 @@ describe("asset snapshot payload", () => {
         amount_yen: 1000000,
         accounts: [{ name: "SBI証券", amount_yen: 1000000 }],
       }],
+      recurring_payments: [{
+        name: "家賃",
+        amount_yen: 35330,
+        bank: "ゆうちょ銀行",
+        next_payment_date: "2026-12-28",
+        interval_months: 1,
+      }],
       holdings: [{
         name: "eMAXIS Slim 全世界株式",
         category: "投資信託",
@@ -60,6 +67,13 @@ describe("asset snapshot payload", () => {
         institution: "SBI証券",
         account: "特定口座",
         valueYen: 234567,
+      }],
+      recurringPayments: [{
+        name: "家賃",
+        amountYen: 35330,
+        bank: "ゆうちょ銀行",
+        nextPaymentDate: "2026-12-28",
+        intervalMonths: 1,
       }],
       history: [
         { date: "2026-12-18", totalYen: 1243468 },

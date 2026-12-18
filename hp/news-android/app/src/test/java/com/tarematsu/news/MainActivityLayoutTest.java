@@ -1236,6 +1236,10 @@ public class MainActivityLayoutTest {
                 + "\"principalYen\":9000,\"feeYen\":7080,"
                 + "\"rateBps\":1764,\"nextPaymentDate\":"
                 + "\"2026-12-28\"}],"
+                + "\"recurringPayments\":[{\"name\":\"家賃\","
+                + "\"amountYen\":35330,\"bank\":\"ゆうちょ銀行\","
+                + "\"nextPaymentDate\":\"2026-12-28\","
+                + "\"intervalMonths\":1}],"
                 + "\"history\":[{\"date\":\"2026-12-18\","
                 + "\"totalYen\":1243468},{\"date\":\"2026-12-19\","
                 + "\"totalYen\":1234567}],"
@@ -1252,8 +1256,8 @@ public class MainActivityLayoutTest {
                 paymentRow.optString("marketName"));
         org.json.JSONArray payments =
                 paymentRow.optJSONArray("assetPayments");
-        assertTrue(payments != null && payments.length() == 1);
-        org.json.JSONObject rakutenPay = payments.optJSONObject(0);
+        assertTrue(payments != null && payments.length() == 2);
+        org.json.JSONObject rakutenPay = payments.optJSONObject(1);
         assertEquals("楽天カード リボ",
                 rakutenPay.optString("name"));
         assertTrue(rakutenPay.optLong("amount") == 16080);
@@ -1263,7 +1267,13 @@ public class MainActivityLayoutTest {
         assertTrue(rakutenPay.optBoolean("hasBalance"));
         assertFalse(rakutenPay.optBoolean("sufficient"));
         assertTrue(rakutenPay.optString("statusText")
-                .contains("不足 ¥15,980"));
+                .contains("不足 ¥51,310"));
+        // Recurring bank debit (家賃) joins the same list and
+        // cumulative sufficiency check.
+        org.json.JSONObject rentPay = payments.optJSONObject(0);
+        assertEquals("家賃", rentPay.optString("name"));
+        assertTrue(rentPay.optLong("amount") == 35330);
+        assertTrue(rakutenPay.optLong("cumulativeYen") == 51410);
         assertEquals("純資産", rows.get(0).optString("marketName"));
         assertEquals("¥1,234,567",
                 rows.get(0).optString("marketPrice"));
@@ -1386,7 +1396,7 @@ public class MainActivityLayoutTest {
         org.json.JSONArray cardPayments = cardRows.get(
                 cardRows.size() - 1).optJSONArray("assetPayments");
         assertTrue(cardPayments != null
-                && cardPayments.length() == 2);
+                && cardPayments.length() == 3);
         org.json.JSONObject olivePay = null;
         for (int i = 0; i < cardPayments.length(); i++) {
             org.json.JSONObject payment =
@@ -1454,15 +1464,15 @@ public class MainActivityLayoutTest {
         org.json.JSONArray smbcPayments = debtRows.get(3)
                 .optJSONArray("assetPayments");
         assertTrue(smbcPayments != null
-                && smbcPayments.length() == 2);
+                && smbcPayments.length() == 3);
         // 三井住友カード debits ゆうちょ銀行; cumulative check in
         // date order (same date: larger payment first).
         assertEquals("ゆうちょ銀行",
                 smbcPayments.optJSONObject(0).optString("bank"));
-        assertTrue(smbcPayments.optJSONObject(0)
-                .optLong("cumulativeYen") == 80000);
         assertTrue(smbcPayments.optJSONObject(1)
-                .optLong("cumulativeYen") == 159000);
+                .optLong("cumulativeYen") == 115330);
+        assertTrue(smbcPayments.optJSONObject(2)
+                .optLong("cumulativeYen") == 194330);
         org.json.JSONArray smbcDetails = debtRows.get(0)
                 .optJSONArray("assetDebtDetails");
         assertTrue(smbcDetails != null

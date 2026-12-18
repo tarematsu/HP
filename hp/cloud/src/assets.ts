@@ -50,12 +50,20 @@ export interface AssetDebt {
   rateBps: number;
   nextPaymentDate: string;
 }
+export interface AssetRecurringPayment {
+  name: string;
+  amountYen: number;
+  bank: string;
+  nextPaymentDate: string;
+  intervalMonths: number;
+}
 export interface AssetSnapshot {
   totalYen: number;
   dayChangeYen: number | null;
   categories: AssetCategory[];
   holdings: AssetHolding[];
   debts: AssetDebt[];
+  recurringPayments: AssetRecurringPayment[];
   history: AssetHistoryPoint[];
   updatedAt: string;
 }
@@ -180,6 +188,34 @@ export function parseAssetSnapshot(
     });
   }
 
+  const recurringPayments: AssetRecurringPayment[] = [];
+  if (input.recurring_payments !== undefined
+      && !Array.isArray(input.recurring_payments)) {
+    return null;
+  }
+  for (const value of (input.recurring_payments ?? [])
+      .slice(0, MAX_CATEGORIES)) {
+    const entry = record(value);
+    if (!entry) return null;
+    const paymentName = name(entry.name);
+    const amountYen = yen(entry.amount_yen);
+    const bank = name(entry.bank) ?? "";
+    const nextPaymentDate = validDate(entry.next_payment_date);
+    const intervalMonths = entry.interval_months === undefined
+      ? 1
+      : yen(entry.interval_months);
+    if (!paymentName || amountYen === null || amountYen <= 0
+        || nextPaymentDate === null || intervalMonths === null
+        || intervalMonths < 1 || intervalMonths > 12) return null;
+    recurringPayments.push({
+      name: paymentName,
+      amountYen,
+      bank,
+      nextPaymentDate,
+      intervalMonths,
+    });
+  }
+
   const history: AssetHistoryPoint[] = [];
   if (input.history !== undefined && !Array.isArray(input.history)) {
     return null;
@@ -208,6 +244,7 @@ export function parseAssetSnapshot(
     categories,
     holdings,
     debts,
+    recurringPayments,
     history,
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
