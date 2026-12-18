@@ -1538,16 +1538,20 @@ public class MainActivityLayoutTest {
                 debtRows.size() == 4);
         org.json.JSONArray smbcPayments = debtRows.get(3)
                 .optJSONArray("assetPayments");
+        // 通常分＋リボは合計1行（内訳併記）: 家賃 + 三井住友合計.
         assertTrue(smbcPayments != null
-                && smbcPayments.length() == 3);
-        // 三井住友カード debits ゆうちょ銀行; cumulative check in
-        // date order (same date: larger payment first).
+                && smbcPayments.length() == 2);
         assertEquals("ゆうちょ銀行",
                 smbcPayments.optJSONObject(0).optString("bank"));
-        assertTrue(smbcPayments.optJSONObject(1)
-                .optLong("cumulativeYen") == 114330);
-        assertTrue(smbcPayments.optJSONObject(2)
-                .optLong("cumulativeYen") == 134330);
+        org.json.JSONObject smbcCombined =
+                smbcPayments.optJSONObject(1);
+        assertEquals("三井住友カード",
+                smbcCombined.optString("name"));
+        assertTrue(smbcCombined.optLong("amount") == 99000);
+        assertEquals("通常分 ¥79,000＋リボ ¥20,000",
+                smbcCombined.optString("detail"));
+        assertTrue(smbcCombined.optLong("cumulativeYen")
+                == 134330);
         org.json.JSONArray smbcDetails = debtRows.get(0)
                 .optJSONArray("assetDebtDetails");
         assertTrue(smbcDetails != null

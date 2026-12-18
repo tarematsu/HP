@@ -2380,9 +2380,53 @@ final class NewsStore {
             long updatedAt) throws Exception {
         List<JSONObject> payments = new ArrayList<>();
         if (debts != null) {
+            // 三井住友カード通常分とリボ払いは同じ引き落としなので
+            // 合計1行で表示し、内訳を併記する。
+            JSONObject smbcNormal = null;
+            JSONObject smbcRevolving = null;
             for (int i = 0; i < debts.length(); i++) {
                 JSONObject debt = debts.optJSONObject(i);
                 if (debt == null) continue;
+                if ("smbc-normal".equals(debt.optString("kind"))) {
+                    smbcNormal = debt;
+                } else if ("smbc-revolving".equals(
+                        debt.optString("kind"))) {
+                    smbcRevolving = debt;
+                }
+            }
+            boolean smbcCombined = smbcNormal != null
+                    && smbcRevolving != null;
+            if (smbcCombined) {
+                long normal = smbcNormal.optLong(
+                        "monthlyPaymentYen", 0);
+                long revolving = smbcRevolving.optLong(
+                        "monthlyPaymentYen", 0);
+                if (normal + revolving > 0) {
+                    JSONObject payment = new JSONObject();
+                    payment.put("name", "三井住友カード");
+                    payment.put("amount", normal + revolving);
+                    payment.put("detail", "通常分 "
+                            + formatYen(normal) + "＋リボ "
+                            + formatYen(revolving));
+                    String date = smbcNormal.optString(
+                            "nextPaymentDate");
+                    if (date.isEmpty()) {
+                        date = smbcRevolving.optString(
+                                "nextPaymentDate");
+                    }
+                    payment.put("date", date);
+                    payment.put("bank",
+                            paymentBankForDebt(smbcNormal));
+                    payments.add(payment);
+                }
+            }
+            for (int i = 0; i < debts.length(); i++) {
+                JSONObject debt = debts.optJSONObject(i);
+                if (debt == null) continue;
+                if (smbcCombined && (debt == smbcNormal
+                        || debt == smbcRevolving)) {
+                    continue;
+                }
                 long amount = debt.optLong("monthlyPaymentYen", 0);
                 if (amount <= 0) continue;
                 JSONObject payment = new JSONObject();
@@ -3059,6 +3103,10 @@ final class NewsStore {
                 paymentBody.append(payment.optString("date"))
                         .append("　")
                         .append(payment.optString("name"))
+                        .append(payment.optString("detail").isEmpty()
+                                ? "" : "（"
+                                        + payment.optString("detail")
+                                        + "）")
                         .append("　")
                         .append(formatYen(
                                 payment.optLong("amount", 0)))

@@ -1444,7 +1444,10 @@ public class MainActivity extends Activity {
                     : date;
             boolean hasBalance = payment.optBoolean("hasBalance");
             boolean sufficient = payment.optBoolean("sufficient");
-            TextView meta = tv((dateText.isEmpty()
+            String detail = payment.optString("detail");
+            TextView meta = tv((detail.isEmpty()
+                            ? "" : detail + "\n")
+                    + (dateText.isEmpty()
                             ? "" : dateText + "　")
                     + payment.optString("bank") + "　"
                     + payment.optString("statusText"),
