@@ -38,7 +38,7 @@ async function runCollector({ articles = [], videos = [], saved = {}, scrollHeig
   const timers = [];
   const messages = [];
   const events = [];
-  const storage = new Map([['homepanel:x-anime-media:v1', JSON.stringify(saved)]]);
+  const storage = new Map([['homepanel:x-anime-media:v2', JSON.stringify(saved)]]);
   const windowObject = {
     scrollY: 0,
     scrollTo: () => { windowObject.scrollY = 0; },
@@ -99,7 +99,7 @@ async function runCollector({ articles = [], videos = [], saved = {}, scrollHeig
   return {
     messages,
     events,
-    saved: JSON.parse(storage.get('homepanel:x-anime-media:v1') || '{}'),
+    saved: JSON.parse(storage.get('homepanel:x-anime-media:v2') || '{}'),
     runtime: windowObject.__homePanelXAnimeCollector,
     elapsed: now
   };
@@ -201,7 +201,9 @@ test('collector extracts MP4 variants from GraphQL payloads when DOM only has bl
     apiPayload: payload,
     perfEntries: [
       { name: videoUrl(5) },
-      { name: 'https://video.twimg.com/ext_tw_video/6/pu/vid/avc1/720x720/seg-1.m4s' }
+      { name: 'https://video.twimg.com/ext_tw_video/6/pu/vid/avc1/720x720/seg-1.m4s' },
+      { name: 'https://video.twimg.com/amplify_video/7/vid/avc1/0/0/720x408/init.mp4' },
+      { name: 'https://video.twimg.com/amplify_video/7/aud/mp4a/0/0/128000/init.mp4' }
     ]
   });
   const media = result.messages.filter(message => message.type === 'homepanel-x-anime-media');

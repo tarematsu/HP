@@ -84,6 +84,11 @@ export function normalizeVideoUrl(candidate, mediaHost = defaultMediaHost()) {
 
   const hostname = url.hostname.toLowerCase();
   if (!['http:', 'https:'].includes(url.protocol)) return null;
+  // X MSE playback loads DASH init/media segments such as
+  // /amplify_video/<id>/vid/avc1/0/0/720x408/<hash>.mp4 and audio-only
+  // /aud/mp4a/... tracks. Those are not playable progressive MP4s.
+  if (/\/(?:vid|aud)\/[^/]+\/\d+\/\d+\//.test(url.pathname) ||
+      url.pathname.includes('/aud/')) return null;
   if (hostname !== allowedHost && !isReservedFixtureHost(hostname)) return null;
   url.protocol = 'https:';
   url.hash = '';

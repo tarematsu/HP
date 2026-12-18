@@ -51,3 +51,13 @@ test('validates media host values', () => {
   assert.equal(normalizeMediaHost('MEDIA.EXAMPLE.TEST'), HOST);
   assert.throws(() => normalizeMediaHost('https://media.example.test/path'));
 });
+
+test('rejects DASH segment and audio-only URLs', () => {
+  assert.equal(normalizeVideoUrl(
+    `https://${HOST}/amplify_video/1/vid/avc1/0/0/720x408/init.mp4`, HOST), null);
+  assert.equal(normalizeVideoUrl(
+    `https://${HOST}/amplify_video/1/aud/mp4a/0/0/128000/init.mp4`, HOST), null);
+  assert.equal(
+    normalizeVideoUrl(`https://${HOST}/amplify_video/1/vid/avc1/1280x720/a.mp4`, HOST),
+    `https://${HOST}/amplify_video/1/vid/avc1/1280x720/a.mp4`);
+});

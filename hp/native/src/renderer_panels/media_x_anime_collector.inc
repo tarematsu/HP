@@ -5,7 +5,7 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
   const runtime = window.__homePanelXAnimeCollector || (window.__homePanelXAnimeCollector = {});
   if (runtime.started) return true;
   runtime.started = true;
-  const storageKey = 'homepanel:x-anime-media:v1';
+  const storageKey = 'homepanel:x-anime-media:v2';
   // X plays video through blob: MSE URLs, so DOM <video> elements almost
   // never expose a video.twimg.com URL. The playable MP4 variants only
   // appear in the GraphQL timeline payloads, so capture those responses
@@ -14,6 +14,17 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
   // learned from user objects naming that screen name, and retweets and
   // quoted tweets by other authors are skipped.
   const apiUrls = new Set();
+  // MSE/DASH segment URLs (.../vid/avc1/0/0/720x408/x.mp4, .../aud/mp4a/...)
+  // are init/media segments, not playable progressive MP4s; never collect.
+  const isPlayableMp4 = value => {
+    try {
+      const url = new URL(String(value || ''));
+      return url.protocol === 'https:' && url.hostname === 'video.twimg.com' &&
+        /\.mp4(?:[?#]|$)/i.test(url.pathname + url.search) &&
+        !/\/(?:vid|aud)\/[^/]+\/\d+\/\d+\//.test(url.pathname) &&
+        !url.pathname.includes('/aud/');
+    } catch (_) { return false; }
+  };
   const ownerIds = new Set();
   const pendingTweets = [];
   let apiDiscovered = 0, perfDiscovered = 0;
@@ -29,8 +40,12 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
       seenObjects.add(node);
       if (Array.isArray(node)) { stack.push(...node); continue; }
       const legacy = node.legacy;
+      if (String(node.core?.screen_name || '').toLowerCase() === 'kaiyoyagi' && node.rest_id) {
+        ownerIds.add(String(node.rest_id));
+      }
       if (legacy && typeof legacy === 'object') {
-        if (String(legacy.screen_name || '').toLowerCase() === 'kaiyoyagi') {
+        const screenName = legacy.screen_name || node.core?.screen_name;
+        if (String(screenName || '').toLowerCase() === 'kaiyoyagi') {
           const id = node.rest_id || legacy.id_str;
           if (id) ownerIds.add(String(id));
         }
@@ -57,7 +72,7 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
         if (!Array.isArray(variants)) continue;
         let best = null;
         for (const variant of variants) {
-          if (variant?.content_type !== 'video/mp4' || typeof variant.url !== 'string') continue;
+          if (variant?.content_type !== 'video/mp4' || !isPlayableMp4(variant.url)) continue;
           if (!best || (Number(variant.bitrate) || 0) > (Number(best.bitrate) || 0)) best = variant;
         }
         if (best && !apiUrls.has(best.url)) { apiUrls.add(best.url); apiDiscovered++; }
@@ -120,9 +135,7 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
     for (const value of candidates) {
       try {
         const url = new URL(value, location.href);
-        if (url.protocol === 'https:' && url.hostname === 'video.twimg.com' &&
-            !url.username && !url.password && !url.port &&
-            /\.(?:mp4|m3u8)(?:$|[?#])/i.test(url.pathname + url.search)) urls.push(url.href);
+        if (!url.username && !url.password && !url.port && isPlayableMp4(url.href)) urls.push(url.href);
       } catch (_) {}
     }
     return urls;
@@ -180,8 +193,7 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
       const perfUrls = [];
       for (const entry of performance.getEntriesByType('resource')) {
         const name = String(entry?.name || '');
-        if (/^https:\/\/video\.twimg\.com\//.test(name) &&
-            /\.mp4(?:[?#]|$)/i.test(name) && !/segment/i.test(name)) {
+        if (isPlayableMp4(name) && !/segment/i.test(name)) {
           perfUrls.push(name);
         }
       }
