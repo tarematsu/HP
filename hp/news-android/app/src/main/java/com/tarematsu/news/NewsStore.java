@@ -1646,18 +1646,6 @@ final class NewsStore {
         }
     }
 
-    /** WMO weather code -> pictogram glyph for the hourly strip. */
-    static String weatherCodeGlyph(int code) {
-        if (code == 0 || code == 1) return "☀";
-        if (code == 2) return "⛅";
-        if (code == 3 || code == 45 || code == 48) return "☁";
-        if (code >= 71 && code <= 77 || code == 85 || code == 86) {
-            return "❄";
-        }
-        if (code >= 95) return "⛈";
-        return "☂";
-    }
-
     private static double[] weatherLocation(Context context) {
         try {
             if (context.checkSelfPermission(
@@ -1698,10 +1686,11 @@ final class NewsStore {
                 + "&current=temperature_2m,relative_humidity_2m,"
                 + "weather_code,wind_speed_10m"
                 + "&hourly=temperature_2m,precipitation_probability,"
-                + "weather_code"
-                + "&daily=temperature_2m_max,temperature_2m_min,"
+                + "weather_code,is_day"
+                + "&daily=weather_code,temperature_2m_max,"
+                + "temperature_2m_min,"
                 + "precipitation_probability_max"
-                + "&timezone=Asia%2FTokyo&forecast_days=2";
+                + "&timezone=Asia%2FTokyo&forecast_days=8";
         JSONObject root = new JSONObject(fetchText(url));
         JSONObject current = root.optJSONObject("current");
         JSONObject hourly = root.optJSONObject("hourly");
@@ -1713,6 +1702,7 @@ final class NewsStore {
         JSONArray pops = hourly.optJSONArray(
                 "precipitation_probability");
         JSONArray codes = hourly.optJSONArray("weather_code");
+        JSONArray isDays = hourly.optJSONArray("is_day");
         if (times == null || temps == null || codes == null) {
             throw new java.io.IOException("時間別予報がありません");
         }
@@ -1746,6 +1736,8 @@ final class NewsStore {
             entry.put("temp", temps.optDouble(i, Double.NaN));
             entry.put("pop", pops == null ? -1 : pops.optInt(i, -1));
             entry.put("code", codes.optInt(i, 3));
+            entry.put("isDay", isDays == null ? -1
+                    : isDays.optInt(i, -1));
             strip.put(entry);
         }
         JSONObject daily = root.optJSONObject("daily");
@@ -1760,6 +1752,7 @@ final class NewsStore {
         panel.put("commentsDisabled", true);
         panel.put("weatherPlace", place);
         panel.put("weatherCode", code);
+        panel.put("weatherIsDay", current.optInt("is_day", -1));
         panel.put("weatherTemp",
                 current.optDouble("temperature_2m", Double.NaN));
         panel.put("weatherHumidity",
@@ -1779,6 +1772,33 @@ final class NewsStore {
             }
             if (popMax != null && popMax.length() > 0) {
                 panel.put("weatherPopMax", popMax.optInt(0, -1));
+            }
+        }
+        if (daily != null) {
+            JSONArray dTimes = daily.optJSONArray("time");
+            JSONArray dCodes = daily.optJSONArray("weather_code");
+            JSONArray dMax = daily.optJSONArray(
+                    "temperature_2m_max");
+            JSONArray dMin = daily.optJSONArray(
+                    "temperature_2m_min");
+            JSONArray dPop = daily.optJSONArray(
+                    "precipitation_probability_max");
+            if (dTimes != null && dCodes != null) {
+                JSONArray week = new JSONArray();
+                for (int i = 0; i < Math.min(7, dTimes.length());
+                        i++) {
+                    JSONObject day = new JSONObject();
+                    day.put("date", dTimes.optString(i));
+                    day.put("code", dCodes.optInt(i, 3));
+                    day.put("max", dMax == null ? Double.NaN
+                            : dMax.optDouble(i, Double.NaN));
+                    day.put("min", dMin == null ? Double.NaN
+                            : dMin.optDouble(i, Double.NaN));
+                    day.put("pop", dPop == null ? -1
+                            : dPop.optInt(i, -1));
+                    week.put(day);
+                }
+                panel.put("weatherDaily", week);
             }
         }
         panel.put("weatherHourly", strip);

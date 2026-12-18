@@ -1194,7 +1194,8 @@ public class MainActivity extends Activity {
                     + unread + "件 ・ 最終同期 " + when + tail);
             return;
         }
-        if ("資産".equals(selectedSource)) {
+        if ("資産".equals(selectedSource)
+                || "天気".equals(selectedSource)) {
             // Dashboard/market tabs: counts and cache wording are
             // clutter; just freshness (and refresh state/error).
             statusView.setText("最終更新 " + when + tail);
@@ -2600,68 +2601,360 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Yahoo!天気-style panel: blue header with place / current
-     * condition / temperature / humidity / wind / today's high-low,
-     * then a horizontally sliding 1-hour strip (hour, pictogram,
-     * temperature, precipitation probability with a small bar).
+     * Yahoo!天気-equivalent weather pictogram, drawn as flat
+     * vector shapes (the emoji glyphs used before rendered as
+     * glossy system emoji and looked nothing like Yahoo's):
+     * orange sun disc with triangular rays, white/gray cloud,
+     * sun-or-moon behind cloud, blue slanted rain drops, snow
+     * flakes, yellow lightning bolt, fog lines. Night variants
+     * swap the sun for a crescent moon, like Yahoo!天気.
+     */
+    private final class WeatherIconView extends View {
+        private final int code;
+        private final boolean night;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        WeatherIconView(int code, boolean night) {
+            super(MainActivity.this);
+            this.code = code;
+            this.night = night;
+            setContentDescription(NewsStore.weatherCodeLabel(code));
+        }
+
+        private void sun(Canvas c, float cx, float cy, float r) {
+            // Triangular rays first, disc on top (Yahoo style).
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(247, 168, 0));
+            Path ray = new Path();
+            for (int i = 0; i < 8; i++) {
+                double a = Math.PI * i / 4;
+                double spread = 0.30;
+                float x1 = cx + (float) (Math.cos(a - spread)
+                        * r * 1.18);
+                float y1 = cy + (float) (Math.sin(a - spread)
+                        * r * 1.18);
+                float x2 = cx + (float) (Math.cos(a + spread)
+                        * r * 1.18);
+                float y2 = cy + (float) (Math.sin(a + spread)
+                        * r * 1.18);
+                float xt = cx + (float) (Math.cos(a) * r * 1.72);
+                float yt = cy + (float) (Math.sin(a) * r * 1.72);
+                ray.reset();
+                ray.moveTo(x1, y1);
+                ray.lineTo(xt, yt);
+                ray.lineTo(x2, y2);
+                ray.close();
+                c.drawPath(ray, paint);
+            }
+            paint.setColor(Color.rgb(255, 190, 0));
+            c.drawCircle(cx, cy, r, paint);
+            paint.setColor(Color.rgb(255, 205, 45));
+            c.drawCircle(cx, cy, r * 0.82f, paint);
+        }
+
+        private void moon(Canvas c, float cx, float cy, float r) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(255, 213, 79));
+            Path crescent = new Path();
+            crescent.addCircle(cx, cy, r, Path.Direction.CW);
+            Path cut = new Path();
+            cut.addCircle(cx + r * 0.55f, cy - r * 0.35f,
+                    r * 0.85f, Path.Direction.CW);
+            crescent.op(cut, Path.Op.DIFFERENCE);
+            c.drawPath(crescent, paint);
+        }
+
+        private void cloud(Canvas c, float cx, float cy, float w,
+                int color) {
+            // Flat-bottom cloud from three lobes, Yahoo style.
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(color);
+            float h = w * 0.58f;
+            Path p = new Path();
+            p.moveTo(cx - w / 2, cy + h / 2);
+            p.arcTo(new RectF(cx - w / 2, cy - h * 0.15f,
+                    cx - w * 0.05f, cy + h / 2), 180, 180);
+            p.arcTo(new RectF(cx - w * 0.38f, cy - h / 2,
+                    cx + w * 0.30f, cy + h * 0.42f), 180, 180);
+            p.arcTo(new RectF(cx + w * 0.08f, cy - h * 0.22f,
+                    cx + w / 2, cy + h / 2), 180, 180);
+            p.close();
+            c.drawPath(p, paint);
+            // Soft shade along the flat bottom.
+            paint.setColor(Color.argb(38, 90, 110, 140));
+            c.drawRect(cx - w / 2, cy + h * 0.34f, cx + w / 2,
+                    cy + h / 2, paint);
+        }
+
+        private void drops(Canvas c, float cx, float top,
+                float unit, int count) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(unit * 0.16f);
+            paint.setColor(Color.rgb(40, 140, 240));
+            float[] xs = count == 1
+                    ? new float[]{0}
+                    : count == 2
+                            ? new float[]{-0.42f, 0.42f}
+                            : new float[]{-0.72f, 0, 0.72f};
+            for (float x : xs) {
+                c.drawLine(cx + x * unit, top,
+                        cx + x * unit - unit * 0.22f,
+                        top + unit * 0.62f, paint);
+            }
+        }
+
+        private void flakes(Canvas c, float cx, float top,
+                float unit, int count) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(unit * 0.11f);
+            paint.setColor(Color.rgb(150, 205, 250));
+            float[] xs = count == 2
+                    ? new float[]{-0.45f, 0.45f}
+                    : new float[]{-0.75f, 0, 0.75f};
+            for (float x : xs) {
+                float fx = cx + x * unit;
+                float fy = top + unit * 0.3f;
+                float r = unit * 0.30f;
+                for (int i = 0; i < 3; i++) {
+                    double a = Math.PI * i / 3;
+                    c.drawLine(fx - (float) Math.cos(a) * r,
+                            fy - (float) Math.sin(a) * r,
+                            fx + (float) Math.cos(a) * r,
+                            fy + (float) Math.sin(a) * r, paint);
+                }
+            }
+        }
+
+        private void bolt(Canvas c, float cx, float top,
+                float unit) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(255, 193, 7));
+            Path p = new Path();
+            p.moveTo(cx + unit * 0.28f, top);
+            p.lineTo(cx - unit * 0.38f, top + unit * 0.85f);
+            p.lineTo(cx - unit * 0.02f, top + unit * 0.85f);
+            p.lineTo(cx - unit * 0.28f, top + unit * 1.55f);
+            p.lineTo(cx + unit * 0.48f, top + unit * 0.62f);
+            p.lineTo(cx + unit * 0.08f, top + unit * 0.62f);
+            p.close();
+            c.drawPath(p, paint);
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float w = getWidth();
+            float h = getHeight();
+            float u = Math.min(w, h) / 2f;
+            float cx = w / 2f;
+            float cy = h / 2f;
+            int cloudWhite = Color.rgb(245, 248, 252);
+            int cloudGray = Color.rgb(196, 205, 216);
+            if (code == 0 || code == 1) {
+                if (night) moon(c, cx, cy, u * 0.62f);
+                else sun(c, cx, cy, u * 0.52f);
+            } else if (code == 2) {
+                if (night) moon(c, cx - u * 0.42f, cy - u * 0.42f,
+                        u * 0.42f);
+                else sun(c, cx - u * 0.42f, cy - u * 0.42f,
+                        u * 0.36f);
+                cloud(c, cx + u * 0.16f, cy + u * 0.30f,
+                        u * 1.45f, cloudWhite);
+            } else if (code == 45 || code == 48) {
+                cloud(c, cx, cy - u * 0.28f, u * 1.5f, cloudGray);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeWidth(u * 0.13f);
+                paint.setColor(Color.rgb(160, 175, 195));
+                for (int i = 0; i < 3; i++) {
+                    float y = cy + u * (0.28f + i * 0.34f);
+                    float inset = (i % 2) * u * 0.22f;
+                    c.drawLine(cx - u * 0.72f + inset, y,
+                            cx + u * 0.72f - inset, y, paint);
+                }
+            } else if (code >= 95) {
+                cloud(c, cx, cy - u * 0.38f, u * 1.55f, cloudGray);
+                bolt(c, cx, cy + u * 0.02f, u * 0.52f);
+                if (code >= 96) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(Color.rgb(150, 205, 250));
+                    c.drawCircle(cx - u * 0.62f, cy + u * 0.55f,
+                            u * 0.13f, paint);
+                    c.drawCircle(cx + u * 0.66f, cy + u * 0.72f,
+                            u * 0.13f, paint);
+                }
+            } else if ((code >= 71 && code <= 77)
+                    || code == 85 || code == 86) {
+                cloud(c, cx, cy - u * 0.38f, u * 1.55f, cloudWhite);
+                flakes(c, cx, cy + u * 0.22f, u * 0.62f,
+                        code == 71 || code == 85 ? 2 : 3);
+            } else if (code >= 51) {
+                cloud(c, cx, cy - u * 0.38f, u * 1.55f,
+                        code >= 63 ? cloudGray : cloudWhite);
+                int count = code == 51 || code == 61 || code == 80
+                        ? 1 : code == 53 || code == 63 || code == 81
+                                ? 2 : 3;
+                drops(c, cx, cy + u * 0.24f, u * 0.62f, count);
+            } else {
+                // 曇り: back lobe darker, front cloud white.
+                cloud(c, cx - u * 0.30f, cy - u * 0.34f,
+                        u * 1.15f, cloudGray);
+                cloud(c, cx + u * 0.14f, cy + u * 0.22f,
+                        u * 1.55f, cloudWhite);
+            }
+        }
+    }
+
+    private WeatherIconView weatherIcon(int code, boolean night,
+            int sizeDp) {
+        WeatherIconView icon = new WeatherIconView(code, night);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(sizeDp), dp(sizeDp)));
+        return icon;
+    }
+
+    private static boolean weatherNight(JSONObject entry,
+            int hour) {
+        int isDay = entry == null ? -1 : entry.optInt("isDay", -1);
+        if (isDay >= 0) return isDay == 0;
+        return hour < 5 || hour >= 18;
+    }
+
+    /** Translucent stat chip for the header (湿度/風/降水確率). */
+    private View weatherStatChip(String label, String value) {
+        LinearLayout chip = col();
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(6), dp(7), dp(6), dp(7));
+        chip.setBackground(rounded(Color.argb(46, 255, 255, 255),
+                10));
+        TextView labelView = tv(label, 10,
+                Color.argb(210, 255, 255, 255), false);
+        labelView.setGravity(Gravity.CENTER);
+        chip.addView(labelView);
+        TextView valueView = tv(value, 15, Color.WHITE, true);
+        valueView.setGravity(Gravity.CENTER);
+        chip.addView(valueView);
+        LinearLayout.LayoutParams params = weight(1f);
+        params.leftMargin = dp(4);
+        params.rightMargin = dp(4);
+        chip.setLayoutParams(params);
+        return chip;
+    }
+
+    /**
+     * Yahoo!天気-style panel: sky-gradient header (place, date,
+     * pictogram, big temperature, high/low, stat chips), then a
+     * horizontally sliding 1-hour strip, then the 週間天気 rows.
      */
     private View weatherPanelRow(JSONObject article) {
         LinearLayout card = col();
-        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setPadding(dp(12), dp(12), dp(12), dp(4));
+        int code = article.optInt("weatherCode", 3);
+        java.util.Calendar now = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        boolean night = article.optInt("weatherIsDay", -1) >= 0
+                ? article.optInt("weatherIsDay") == 0
+                : now.get(java.util.Calendar.HOUR_OF_DAY) < 5
+                        || now.get(java.util.Calendar.HOUR_OF_DAY)
+                                >= 18;
 
         LinearLayout header = col();
         header.setPadding(dp(16), dp(14), dp(16), dp(14));
+        int[] sky = night
+                ? new int[]{Color.rgb(18, 32, 72),
+                        Color.rgb(38, 64, 120)}
+                : code >= 51 && code < 95
+                        ? new int[]{Color.rgb(70, 105, 140),
+                                Color.rgb(45, 75, 110)}
+                        : code == 3 || code == 45 || code == 48
+                                ? new int[]{Color.rgb(95, 125, 155),
+                                        Color.rgb(65, 95, 130)}
+                                : new int[]{Color.rgb(0, 145, 235),
+                                        Color.rgb(0, 95, 195)};
         header.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.rgb(0, 120, 215),
-                        Color.rgb(0, 84, 166)}) {{
-            setCornerRadius(dp(12));
+                GradientDrawable.Orientation.TOP_BOTTOM, sky) {{
+            setCornerRadius(dp(16));
         }});
-        int code = article.optInt("weatherCode", 3);
-        TextView place = tv(article.optString("weatherPlace", "天気")
-                + "　" + NewsStore.weatherCodeLabel(code),
-                15, Color.WHITE, true);
-        header.addView(place);
+        LinearLayout placeRow = row();
+        TextView place = tv(article.optString("weatherPlace",
+                "天気"), 16, Color.WHITE, true);
+        placeRow.addView(place, weight(1f));
+        String[] weekdays = {"日", "月", "火", "水", "木", "金",
+                "土"};
+        TextView date = tv(String.format(Locale.JAPAN,
+                "%d月%d日（%s）", now.get(java.util.Calendar.MONTH)
+                        + 1,
+                now.get(java.util.Calendar.DAY_OF_MONTH),
+                weekdays[now.get(
+                        java.util.Calendar.DAY_OF_WEEK) - 1]),
+                13, Color.argb(220, 255, 255, 255), false);
+        placeRow.addView(date);
+        header.addView(placeRow);
+
         LinearLayout nowRow = row();
-        TextView glyph = tv(NewsStore.weatherCodeGlyph(code), 44,
-                Color.WHITE, false);
-        glyph.setGravity(Gravity.CENTER);
-        nowRow.addView(glyph, new LinearLayout.LayoutParams(
-                dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
+        nowRow.setGravity(Gravity.CENTER_VERTICAL);
+        nowRow.setPadding(0, dp(6), 0, dp(2));
+        nowRow.addView(weatherIcon(code, night, 84));
+        LinearLayout tempCol = col();
+        tempCol.setPadding(dp(8), 0, 0, 0);
+        TextView condition = tv(NewsStore.weatherCodeLabel(code),
+                17, Color.WHITE, true);
+        tempCol.addView(condition);
         TextView temp = tv(weatherTempText(
                 article.optDouble("weatherTemp", Double.NaN))
-                + "C", 40, Color.WHITE, true);
-        nowRow.addView(temp);
+                + "C", 52, Color.WHITE, true);
+        temp.setIncludeFontPadding(false);
+        tempCol.addView(temp);
+        nowRow.addView(tempCol, weight(1f));
         LinearLayout side = col();
-        side.setPadding(dp(16), 0, 0, 0);
+        side.setGravity(Gravity.END);
         double max = article.optDouble("weatherMax", Double.NaN);
         double min = article.optDouble("weatherMin", Double.NaN);
-        TextView highLow = tv("最高 " + weatherTempText(max)
-                + " / 最低 " + weatherTempText(min),
-                13, Color.WHITE, false);
-        side.addView(highLow);
-        int humidity = article.optInt("weatherHumidity", -1);
-        double wind = article.optDouble("weatherWind", Double.NaN);
-        TextView sub = tv("湿度 " + (humidity < 0 ? "—" : humidity + "%")
-                + "　風 " + (Double.isNaN(wind) ? "—"
-                        : String.format(Locale.JAPAN, "%.0f km/h", wind)),
-                13, Color.WHITE, false);
-        side.addView(sub);
-        int popMax = article.optInt("weatherPopMax", -1);
-        if (popMax >= 0) {
-            side.addView(tv("降水確率（今日最大） " + popMax + "%",
-                    13, Color.WHITE, false));
-        }
+        TextView high = tv("最高 " + weatherTempText(max), 16,
+                Color.rgb(255, 170, 150), true);
+        high.setGravity(Gravity.END);
+        side.addView(high);
+        TextView low = tv("最低 " + weatherTempText(min), 16,
+                Color.rgb(165, 215, 255), true);
+        low.setGravity(Gravity.END);
+        side.addView(low);
         nowRow.addView(side);
         header.addView(nowRow);
+
+        LinearLayout chips = row();
+        chips.setPadding(dp(-4), dp(8), dp(-4), 0);
+        int humidity = article.optInt("weatherHumidity", -1);
+        double wind = article.optDouble("weatherWind", Double.NaN);
+        int popMax = article.optInt("weatherPopMax", -1);
+        chips.addView(weatherStatChip("湿度",
+                humidity < 0 ? "—" : humidity + "%"));
+        chips.addView(weatherStatChip("風速",
+                Double.isNaN(wind) ? "—" : String.format(
+                        Locale.JAPAN, "%.0f km/h", wind)));
+        chips.addView(weatherStatChip("降水確率（今日最大）",
+                popMax < 0 ? "—" : popMax + "%"));
+        header.addView(chips);
         card.addView(header);
 
-        TextView stripTitle = tv("1時間ごとの天気", 14, INK, true);
-        stripTitle.setPadding(dp(4), dp(14), 0, dp(6));
-        card.addView(stripTitle);
-
+        // 1時間ごとの天気 strip card.
+        LinearLayout stripCard = col();
+        stripCard.setPadding(dp(12), dp(12), dp(12), dp(10));
+        stripCard.setBackground(rounded(BG2, 16));
+        LinearLayout.LayoutParams stripParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        stripParams.topMargin = dp(10);
+        stripCard.setLayoutParams(stripParams);
+        LinearLayout stripTitleRow = row();
+        stripTitleRow.addView(tv("1時間ごとの天気", 15, INK, true),
+                weight(1f));
+        stripTitleRow.addView(tv("24時間", 11, FAINT, false));
+        stripCard.addView(stripTitleRow);
         LinearLayout strip = row();
         strip.setGravity(Gravity.TOP);
+        strip.setPadding(0, dp(8), 0, 0);
         JSONArray hourly = article.optJSONArray("weatherHourly");
         String lastDay = "";
         if (hourly != null) {
@@ -2670,29 +2963,31 @@ public class MainActivity extends Activity {
                 if (entry == null) continue;
                 LinearLayout column = col();
                 column.setGravity(Gravity.CENTER_HORIZONTAL);
-                column.setPadding(dp(6), dp(8), dp(6), dp(8));
+                column.setPadding(dp(2), dp(7), dp(2), dp(7));
                 if (i == 0) {
-                    column.setBackground(rounded(BG2, 8));
+                    column.setBackground(rounded(
+                            Color.argb(52, 84, 150, 235), 12));
                 }
                 String day = entry.optString("day");
-                TextView dayView = tv(day.equals(lastDay) ? "" : day,
-                        10, FAINT, false);
+                TextView dayView = tv(day.equals(lastDay) ? " "
+                        : day, 10, FAINT, false);
                 dayView.setGravity(Gravity.CENTER);
                 column.addView(dayView);
                 lastDay = day;
+                int hourValue = entry.optInt("hour");
                 TextView hour = tv(i == 0 ? "現在"
-                        : entry.optInt("hour") + "時",
+                        : hourValue + "時",
                         12, i == 0 ? BLUE : GRAY, i == 0);
                 hour.setGravity(Gravity.CENTER);
                 column.addView(hour);
                 int entryCode = entry.optInt("code", 3);
-                TextView icon = tv(
-                        NewsStore.weatherCodeGlyph(entryCode), 24,
-                        entryCode == 0 || entryCode == 1
-                                ? ORANGE : BLUE, false);
-                icon.setGravity(Gravity.CENTER);
-                icon.setContentDescription(
-                        NewsStore.weatherCodeLabel(entryCode));
+                LinearLayout.LayoutParams iconParams =
+                        new LinearLayout.LayoutParams(dp(38), dp(38));
+                iconParams.topMargin = dp(3);
+                iconParams.bottomMargin = dp(1);
+                WeatherIconView icon = weatherIcon(entryCode,
+                        weatherNight(entry, hourValue), 38);
+                icon.setLayoutParams(iconParams);
                 column.addView(icon);
                 TextView entryTemp = tv(weatherTempText(
                         entry.optDouble("temp", Double.NaN)),
@@ -2700,53 +2995,198 @@ public class MainActivity extends Activity {
                 entryTemp.setGravity(Gravity.CENTER);
                 column.addView(entryTemp);
                 int pop = entry.optInt("pop", -1);
-                // Precipitation-probability bar (Yahoo!天気 shows
-                // the % under each hour; the bar makes wet hours
-                // scannable while sliding).
                 FrameLayout barArea = new FrameLayout(this);
                 View track = new View(this);
-                track.setBackgroundColor(BORDER);
+                track.setBackground(rounded(BORDER, 2));
                 barArea.addView(track, new FrameLayout.LayoutParams(
-                        dp(28), dp(4), Gravity.BOTTOM));
+                        dp(30), dp(4), Gravity.BOTTOM));
                 if (pop > 0) {
                     View fill = new View(this);
-                    fill.setBackgroundColor(BLUE);
+                    fill.setBackground(rounded(BLUE, 2));
                     barArea.addView(fill,
                             new FrameLayout.LayoutParams(
-                                    Math.max(dp(2),
-                                            dp(28) * pop / 100),
+                                    Math.max(dp(3),
+                                            dp(30) * pop / 100),
                                     dp(4), Gravity.BOTTOM));
                 }
-                column.addView(barArea, new LinearLayout.LayoutParams(
-                        dp(28), dp(10)));
+                LinearLayout.LayoutParams barParams =
+                        new LinearLayout.LayoutParams(dp(30), dp(10));
+                column.addView(barArea, barParams);
                 TextView popView = tv(pop < 0 ? "—" : pop + "%",
-                        11, BLUE, false);
+                        11, pop >= 50 ? BLUE : GRAY, pop >= 50);
                 popView.setGravity(Gravity.CENTER);
                 column.addView(popView);
                 strip.addView(column, new LinearLayout.LayoutParams(
-                        dp(52), ViewGroup.LayoutParams.WRAP_CONTENT));
+                        dp(56), ViewGroup.LayoutParams.WRAP_CONTENT));
             }
         }
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(strip);
-        card.addView(scroll);
+        stripCard.addView(scroll);
+        card.addView(stripCard);
+
+        // 週間天気 (present once a fresh fetch lands).
+        JSONArray daily = article.optJSONArray("weatherDaily");
+        if (daily != null && daily.length() > 0) {
+            card.addView(weatherWeeklyCard(daily, now));
+        }
         TextView credit = tv("データ: Open-Meteo", 10, FAINT, false);
-        credit.setPadding(dp(4), dp(6), 0, 0);
+        credit.setPadding(dp(4), dp(8), 0, 0);
         card.addView(credit);
         return card;
     }
 
+    /** 週間天気 rows with a temperature-range bar per day. */
+    private View weatherWeeklyCard(JSONArray daily,
+            java.util.Calendar now) {
+        LinearLayout weekCard = col();
+        weekCard.setPadding(dp(14), dp(12), dp(14), dp(8));
+        weekCard.setBackground(rounded(BG2, 16));
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(10);
+        weekCard.setLayoutParams(params);
+        weekCard.addView(tv("週間天気", 15, INK, true));
+        double weekMin = Double.MAX_VALUE;
+        double weekMax = -Double.MAX_VALUE;
+        for (int i = 0; i < daily.length(); i++) {
+            JSONObject day = daily.optJSONObject(i);
+            if (day == null) continue;
+            weekMin = Math.min(weekMin, day.optDouble("min",
+                    Double.MAX_VALUE));
+            weekMax = Math.max(weekMax, day.optDouble("max",
+                    -Double.MAX_VALUE));
+        }
+        String[] weekdays = {"日", "月", "火", "水", "木", "金",
+                "土"};
+        for (int i = 0; i < daily.length(); i++) {
+            JSONObject day = daily.optJSONObject(i);
+            if (day == null) continue;
+            if (i > 0) {
+                View divider = new View(this);
+                divider.setBackgroundColor(BORDER);
+                weekCard.addView(divider,
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                dp(1)));
+            }
+            LinearLayout rowView = row();
+            rowView.setGravity(Gravity.CENTER_VERTICAL);
+            rowView.setPadding(0, dp(6), 0, dp(6));
+            java.util.Calendar cal = (java.util.Calendar)
+                    now.clone();
+            cal.add(java.util.Calendar.DAY_OF_MONTH, i);
+            String label = i == 0 ? "今日"
+                    : i == 1 ? "明日"
+                            : String.format(Locale.JAPAN, "%d/%d",
+                                    cal.get(java.util.Calendar.MONTH)
+                                            + 1,
+                                    cal.get(java.util.Calendar
+                                            .DAY_OF_MONTH));
+            int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+            TextView dayLabel = tv(label + "（"
+                    + weekdays[dow - 1] + "）", 13,
+                    dow == 1 ? Color.rgb(240, 110, 110)
+                            : dow == 7 ? BLUE : INK, i == 0);
+            rowView.addView(dayLabel, new LinearLayout.LayoutParams(
+                    dp(76), ViewGroup.LayoutParams.WRAP_CONTENT));
+            int dayCode = day.optInt("code", 3);
+            rowView.addView(weatherIcon(dayCode, false, 34));
+            TextView condition = tv(
+                    NewsStore.weatherCodeLabel(dayCode), 12, GRAY,
+                    false);
+            condition.setMaxLines(1);
+            condition.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams condParams = weight(1f);
+            condParams.leftMargin = dp(6);
+            rowView.addView(condition, condParams);
+            int pop = day.optInt("pop", -1);
+            TextView popView = tv(pop < 0 ? "" : pop + "%", 12,
+                    BLUE, false);
+            popView.setGravity(Gravity.END);
+            rowView.addView(popView, new LinearLayout.LayoutParams(
+                    dp(40), ViewGroup.LayoutParams.WRAP_CONTENT));
+            double min = day.optDouble("min", Double.NaN);
+            double max = day.optDouble("max", Double.NaN);
+            TextView minView = tv(weatherTempText(min), 14,
+                    BLUE, true);
+            minView.setGravity(Gravity.END);
+            rowView.addView(minView, new LinearLayout.LayoutParams(
+                    dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
+            // Range bar scaled to the week's extremes.
+            FrameLayout range = new FrameLayout(this);
+            View track = new View(this);
+            track.setBackground(rounded(BORDER, 3));
+            range.addView(track, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(5),
+                    Gravity.CENTER_VERTICAL));
+            if (!Double.isNaN(min) && !Double.isNaN(max)
+                    && weekMax > weekMin) {
+                View fill = new View(this);
+                fill.setBackground(new GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{BLUE, ORANGE}) {{
+                    setCornerRadius(dp(3));
+                }});
+                FrameLayout.LayoutParams fillParams =
+                        new FrameLayout.LayoutParams(dp(10), dp(5),
+                                Gravity.CENTER_VERTICAL);
+                // Width/margin resolved after layout via weight
+                // trick: use fractional padding instead.
+                fillParams.width = dp(52);
+                range.addView(fill, fillParams);
+                final double fMin = min;
+                final double fMax = max;
+                final double fWeekMin = weekMin;
+                final double fWeekMax = weekMax;
+                range.post(() -> {
+                    int width = range.getWidth();
+                    if (width <= 0) return;
+                    double span = fWeekMax - fWeekMin;
+                    int left = (int) (width
+                            * (fMin - fWeekMin) / span);
+                    int right = (int) (width
+                            * (fMax - fWeekMin) / span);
+                    FrameLayout.LayoutParams lp =
+                            (FrameLayout.LayoutParams)
+                                    fill.getLayoutParams();
+                    lp.leftMargin = left;
+                    lp.width = Math.max(dp(8), right - left);
+                    fill.setLayoutParams(lp);
+                });
+            }
+            LinearLayout.LayoutParams rangeParams =
+                    new LinearLayout.LayoutParams(dp(52), dp(18));
+            rangeParams.leftMargin = dp(6);
+            rangeParams.rightMargin = dp(6);
+            rowView.addView(range, rangeParams);
+            TextView maxView = tv(weatherTempText(max), 14,
+                    Color.rgb(240, 110, 110), true);
+            maxView.setGravity(Gravity.END);
+            rowView.addView(maxView, new LinearLayout.LayoutParams(
+                    dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
+            weekCard.addView(rowView);
+        }
+        return weekCard;
+    }
+
     /** Rain radar below the hourly strip (JMA nowcast over GSI). */
     private View weatherRadarRow(JSONObject article) {
+        LinearLayout outer = col();
+        outer.setPadding(dp(12), dp(6), dp(12), dp(16));
         LinearLayout card = col();
-        card.setPadding(dp(12), dp(4), dp(12), dp(16));
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(rounded(BG2, 16));
         LinearLayout titleRow = row();
-        TextView title = tv("雨雲レーダー", 15, INK, true);
-        titleRow.addView(title, weight(1f));
-        TextView time = tv(article.optString("weatherRadarTime")
-                + " 時点", 12, GRAY, false);
-        titleRow.addView(time);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(tv("雨雲レーダー", 15, INK, true),
+                weight(1f));
+        titleRow.addView(tv(article.optString("weatherRadarTime")
+                + " 時点", 12, GRAY, false));
         card.addView(titleRow);
         Bitmap bitmap = loadImage(article, 1080);
         if (bitmap != null) {
@@ -2755,11 +3195,21 @@ public class MainActivity extends Activity {
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             image.setAdjustViewBounds(true);
             image.setContentDescription("雨雲レーダー");
+            image.setOutlineProvider(
+                    new android.view.ViewOutlineProvider() {
+                        @Override public void getOutline(View view,
+                                android.graphics.Outline outline) {
+                            outline.setRoundRect(0, 0,
+                                    view.getWidth(),
+                                    view.getHeight(), dp(10));
+                        }
+                    });
+            image.setClipToOutline(true);
             LinearLayout.LayoutParams params =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.topMargin = dp(8);
+            params.topMargin = dp(10);
             card.addView(image, params);
         } else {
             TextView missing = tv("レーダー画像を取得できませんでした",
@@ -2769,7 +3219,7 @@ public class MainActivity extends Activity {
         }
         // Intensity legend (mm/h), JMA nowcast color scale.
         LinearLayout legend = row();
-        legend.setPadding(0, dp(8), 0, 0);
+        legend.setPadding(0, dp(10), 0, 0);
         int[] colors = {
             Color.rgb(160, 210, 255), Color.rgb(80, 160, 255),
             Color.rgb(40, 200, 120), Color.rgb(250, 220, 60),
@@ -2797,7 +3247,8 @@ public class MainActivity extends Activity {
         TextView credit = tv("データ: 気象庁（降水ナウキャスト）"
                 + "／地図: 国土地理院", 10, FAINT, false);
         card.addView(credit);
-        return card;
+        outer.addView(card);
+        return outer;
     }
 
     private View marketRow(JSONObject article) {

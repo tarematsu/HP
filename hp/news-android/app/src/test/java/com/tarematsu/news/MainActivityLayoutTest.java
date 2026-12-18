@@ -1905,13 +1905,12 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("メール"));
         assertTrue(keys.contains("メール:未読"));
         assertTrue(keys.contains("天気"));
-        // 天気: WMO code labels/glyphs for the hourly strip.
+        // 天気: WMO code labels (pictograms are drawn vector
+        // shapes in MainActivity, Yahoo!天気-equivalent).
         assertEquals("快晴", NewsStore.weatherCodeLabel(0));
         assertEquals("大雨", NewsStore.weatherCodeLabel(65));
         assertEquals("雷雨", NewsStore.weatherCodeLabel(95));
-        assertEquals("☀", NewsStore.weatherCodeGlyph(1));
-        assertEquals("☂", NewsStore.weatherCodeGlyph(63));
-        assertEquals("❄", NewsStore.weatherCodeGlyph(73));
+        assertEquals("雪", NewsStore.weatherCodeLabel(73));
         assertTrue(NewsStore.isSupportedCategory("天気"));
         // 30 min job x 12 runs per 6h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
