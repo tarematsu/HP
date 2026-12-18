@@ -64,6 +64,8 @@ public class MainActivityLayoutTest {
                 findText(activity, "ライフ") == null);
         assertTrue("地域 tab should be gone",
                 findText(activity, "地域") == null);
+        assertTrue("化学 tab should be gone",
+                findText(activity, "化学") == null);
         // Periodic auto refresh is unmetered (Wi-Fi) only.
         android.app.job.JobScheduler scheduler = activity
                 .getSystemService(android.app.job.JobScheduler.class);
@@ -123,7 +125,8 @@ public class MainActivityLayoutTest {
         String stored = new String(java.nio.file.Files
                 .readAllBytes(store.toPath()), StandardCharsets.UTF_8);
         assertTrue("removed category cache should be pruned",
-                !stored.contains("スポーツ"));
+                !stored.contains("スポーツ")
+                        && !stored.contains("化学"));
     }
 
     @Test
@@ -252,9 +255,9 @@ public class MainActivityLayoutTest {
                 MainActivity.categoryAfterSwipe("主要", 1)));
         assertTrue("エンタメ".equals(
                 MainActivity.categoryAfterSwipe("エンタメ", 1)));
-        assertTrue("化学".equals(
+        assertTrue("科学".equals(
                 MainActivity.categoryAfterSwipe("エンタメ", -1)));
-        assertTrue("化学".equals(
+        assertTrue("エンタメ".equals(
                 MainActivity.categoryAfterSwipe("科学", 1)));
         // Direction lock: decisive horizontal only.
         assertTrue(MainActivity.isHorizontalSwipe(-100, 10, 12));
@@ -526,7 +529,7 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void last24hCommentRankingAndChemistryFilter()
+    public void last24hCommentRanking()
             throws Exception {
         long now = System.currentTimeMillis();
         org.json.JSONObject few = rankedArticle(0, 10, now);
@@ -544,9 +547,6 @@ public class MainActivityLayoutTest {
         assertTrue("24h fewer comments second", list.get(1) == few);
         assertTrue("older tail newest first", list.get(2) == oldViral);
         assertTrue("oldest last", list.get(3) == older);
-        assertTrue(NewsStore.isChemistryTitle("新触媒で水素製造"));
-        assertTrue(NewsStore.isChemistryTitle("全固体電池の材料開発"));
-        assertFalse(NewsStore.isChemistryTitle("南極大陸の氷が減少"));
     }
 
     private org.json.JSONObject rankedArticle(int rank, int comments,
@@ -666,7 +666,26 @@ public class MainActivityLayoutTest {
         assertTrue("external sources supported",
                 NewsStore.isSupportedCategory("はてブ")
                         && NewsStore.isSupportedCategory("note")
-                        && NewsStore.isSupportedCategory("5chまとめ"));
+                        && NewsStore.isSupportedCategory("5chまとめ")
+                        && NewsStore.isSupportedCategory("Gigazine"));
+        // GIGAZINE RSS 2.0: CDATA description, dc:date, no comments.
+        String gigazine = "<rss version=\"2.0\"><channel>"
+                + "<item><title>新ガジェット登場</title>"
+                + "<link>https://gigazine.net/news/20261218-test/</link>"
+                + "<description><![CDATA[概要文です。"
+                + "<p><b><a href=\"https://gigazine.net/news/"
+                + "20261218-test/\">続きを読む...</a></b></p>]]>"
+                + "</description>"
+                + "<dc:date>2026-12-18T13:04:00+09:00</dc:date></item>"
+                + "</channel></rss>";
+        java.util.List<org.json.JSONObject> giga =
+                NewsStore.parseGigazineRss(gigazine);
+        assertTrue("gigazine rss parsed", giga.size() == 1
+                && giga.get(0).optString("title").equals("新ガジェット登場")
+                && giga.get(0).optString("description")
+                        .equals("概要文です。")
+                && giga.get(0).optLong("pubEpoch") > 0
+                && giga.get(0).optBoolean("commentsDisabled"));
     }
 
     @Test
@@ -842,6 +861,12 @@ public class MainActivityLayoutTest {
                 + "\"body\":\"本文\",\"source\":\"共同通信\",\"image\":\"\","
                 + "\"commentCount\":3,\"comments\":[],"
                 + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 120000)
+                + "},{"
+                + "\"title\":\"化学カテゴリ見出し\",\"category\":\"化学\","
+                + "\"url\":\"https://news.yahoo.co.jp/articles/test4\","
+                + "\"body\":\"本文\",\"source\":\"共同通信\",\"image\":\"\","
+                + "\"commentCount\":3,\"comments\":[],"
+                + "\"fetchedAt\":" + now + ",\"pubEpoch\":" + (now - 180000)
                 + "}]}";
         try (FileOutputStream os = new FileOutputStream(
                 new File(dir, "articles.json"))) {

@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private static final int GREEN = Color.rgb(168, 230, 170);
     // Original tab order.
     private static final String[] CATEGORIES = {
-        "主要", "国内", "経済", "国際", "IT", "科学", "化学", "エンタメ",
+        "主要", "国内", "経済", "国際", "IT", "科学", "エンタメ",
     };
 
     private enum Screen { LIST, DETAIL }
@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
     // Bottom tab sources; Yahoo categories live inside the Yahoo tab,
     // the other sources are their own store category keys.
     private static final String[] SOURCES = {
-        "Yahoo!", "はてブ", "note", "5chまとめ",
+        "Yahoo!", "はてブ", "note", "5chまとめ", "Gigazine",
     };
     private String selectedSource = SOURCES[0];
 
@@ -473,7 +473,9 @@ public class MainActivity extends Activity {
                 : "はてブ".equals(selectedSource)
                         ? "はてなブックマーク"
                         : "note".equals(selectedSource)
-                                ? "note 人気記事" : "5chまとめ";
+                                ? "note 人気記事"
+                                : "Gigazine".equals(selectedSource)
+                                        ? "GIGAZINE" : "5chまとめ";
         TextView logoMain = tv(logoText, 19, INK, true);
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         logoMain.setGravity(Gravity.CENTER);
@@ -497,7 +499,9 @@ public class MainActivity extends Activity {
             String chip = "はてブ".equals(selectedSource)
                     ? "人気エントリー"
                     : "note".equals(selectedSource)
-                            ? "人気記事" : "まとめ新着";
+                            ? "人気記事"
+                            : "Gigazine".equals(selectedSource)
+                                    ? "新着" : "まとめ新着";
             TextView tab = tv(chip, 14, BLUE, true);
             tab.setGravity(Gravity.CENTER);
             tab.setSingleLine(true);
@@ -544,12 +548,12 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tab bar: Yahoo!ニュース / はてブ / note / 5chまとめ. */
+    /** Bottom tabs: Yahoo! / はてブ / note / 5chまとめ / Gigazine. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"Y!", "B!", "n", "5ch"};
+        String[] icons = {"Y!", "B!", "n", "5ch", "G"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();

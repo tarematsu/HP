@@ -52,10 +52,6 @@ final class NewsStore {
         {"経済", "categories/business.xml", "business"},
         {"IT", "categories/it.xml", "it-science"},
         {"科学", "categories/science.xml", "it-science"},
-        // Yahoo has no chemistry feed (categories/chemistry.xml is
-        // 404, verified 2026-12-18): 化学 reuses the science feed +
-        // it-science ranking, filtered to chemistry headlines.
-        {"化学", "categories/science.xml", "it-science"},
         {"エンタメ", "categories/entertainment.xml", "entertainment"},
     };
     static final String DEFAULT_CATEGORY = "主要";
@@ -67,7 +63,7 @@ final class NewsStore {
      * inside the Yahoo! tab.
      */
     static final String[] EXTERNAL_SOURCES = {
-        "はてブ", "note", "5chまとめ",
+        "はてブ", "note", "5chまとめ", "Gigazine",
     };
 
     static boolean isExternalSource(String category) {
@@ -422,17 +418,6 @@ final class NewsStore {
         });
     }
 
-    private static final Pattern CHEMISTRY_TITLE = Pattern.compile(
-            "化学|分子|化合物|触媒|高分子|ポリマー|有機合成|無機"
-                    + "|元素|周期表|酸化|還元|電解|リチウム|全固体電池"
-                    + "|水素|アンモニア|プラスチック|樹脂|素材開発"
-                    + "|新素材|半導体材料|電池材料|炭素|窒素|酸素分子");
-
-    /** 化学 tab: chemistry headlines filtered from the science feed. */
-    static boolean isChemistryTitle(String title) {
-        return title != null && CHEMISTRY_TITLE.matcher(title).find();
-    }
-
     private static String categoryOf(JSONObject article) {
         String category = article.optString("category");
         return category.isEmpty() ? DEFAULT_CATEGORY : category;
@@ -447,7 +432,7 @@ final class NewsStore {
 
     /**
      * Drops cached articles / fetch stamps of removed categories
-     * (スポーツ/ライフ/地域) and their images. No-op when none.
+     * (スポーツ/ライフ/地域/化学) and their images. No-op when none.
      */
     static synchronized void pruneRemovedCategories(Context context)
             throws Exception {
@@ -755,8 +740,7 @@ final class NewsStore {
             Log.w(TAG, "ranking " + category + " failed: "
                     + shortError(e));
         }
-        if (items.isEmpty() && rankedItems.isEmpty()
-                && !"化学".equals(category)) {
+        if (items.isEmpty() && rankedItems.isEmpty()) {
             throw sourceError != null ? sourceError
                     : new java.io.IOException("取得0件");
         }
@@ -770,13 +754,6 @@ final class NewsStore {
                 if (seen.add(item.optString("url"))) merged.add(item);
             }
             items = merged;
-        }
-        if ("化学".equals(category)) {
-            // No dedicated feed: keep chemistry headlines only.
-            // Zero matches is a normal day, not a failure; the
-            // cached tail below is kept and stamped as refreshed.
-            items.removeIf(item ->
-                    !isChemistryTitle(item.optString("title")));
         }
         // Ordering uses the OVERALL ranking position, not the
         // category one: within 国内 the overall ranks scatter
@@ -1083,7 +1060,7 @@ final class NewsStore {
         return categoryCount;
     }
 
-    // ---------- External sources (はてブ / note / 5chまとめ) ----------
+    // ---- External sources (はてブ / note / 5chまとめ / Gigazine) ----
 
     private static final int EXTERNAL_FETCH_ARTICLES = 30;
 
@@ -1203,6 +1180,10 @@ final class NewsStore {
         if ("note".equals(category)) {
             return parseNoteTrend(fetchText("https://note.com/trend"));
         }
+        if ("Gigazine".equals(category)) {
+            return parseGigazineRss(fetchText(
+                    "https://gigazine.net/news/rss_2.0/"));
+        }
         // 5chまとめ: new posts from several matome sites' RDF feeds.
         String[][] feeds = {
             {"オレ的ゲーム速報＠刃", "https://jin115.com/index.rdf"},
@@ -1318,6 +1299,38 @@ final class NewsStore {
         return items;
     }
 
+    /**
+     * GIGAZINE RSS 2.0 (plain <item>, dc:date, CDATA description
+     * ending in a 続きを読む link, no image/comments in feed).
+     * Bodies are prefetched from the article page in
+     * enrichExternal; GIGAZINE has no comment section, so the
+     * 24h ranking falls back to newest-first (all counts 0).
+     */
+    static List<JSONObject> parseGigazineRss(String rss)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile(
+                "<item>(.*?)</item>", Pattern.DOTALL).matcher(rss);
+        while (m.find()) {
+            String block = m.group(1);
+            String title = unescape(tag(block, "title")).trim();
+            String url = unescape(tag(block, "link")).trim();
+            if (title.isEmpty() || url.isEmpty()
+                    || !seen.add(url)) continue;
+            JSONObject item = externalItem("Gigazine", title, url,
+                    "GIGAZINE", parseIsoDate(tag(block, "dc:date")));
+            String description = stripTags(
+                    unescape(tag(block, "description")))
+                    .replace("続きを読む...", "").trim();
+            item.put("description", description);
+            item.put("commentsDisabled", true);
+            item.put("commentsExhausted", true);
+            items.add(item);
+        }
+        return items;
+    }
+
     private static long parseIsoDate(String text) {
         if (text == null || text.trim().isEmpty()) return 0;
         String value = text.trim();
@@ -1398,7 +1411,8 @@ final class NewsStore {
                 }
             }
             fetchNoteComments(item, key);
-        } else if ("はてブ".equals(category)) {
+        } else if ("はてブ".equals(category)
+                || "Gigazine".equals(category)) {
             if (item.optString("body").isEmpty()) {
                 try {
                     String html = fetchText(item.optString("url"));
@@ -1415,7 +1429,9 @@ final class NewsStore {
                     if (item.optString("body").isEmpty()) throw e;
                 }
             }
-            fetchHatenaComments(item);
+            if ("はてブ".equals(category)) {
+                fetchHatenaComments(item);
+            }
         }
         // 5chまとめ bodies arrive in the feed; only the image is
         // still missing. The thread itself is the comments.
