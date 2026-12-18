@@ -236,8 +236,12 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
   };
   const run = async () => {
     const startedAt = Date.now();
-    const deadline = startedAt + 540000;
+    // Scroll for up to 20 minutes, but stop earlier once scrolling stops
+    // producing updates (see idleChecks below). The native startup phase
+    // is 21 minutes, leaving margin for the final batch send.
+    const deadline = startedAt + 1200000;
     let stableBottom = 0, previousHeight = 0, steps = 0, emptyScreens = 0;
+    let idleChecks = 0;
     let result = 'deadline';
     try {
       await sleep(1800);
@@ -257,10 +261,23 @@ constexpr wchar_t kNativeMediaXAnimeCollectorScript[] = LR"JS(
           }
         }
         const before = document.documentElement.scrollHeight;
+        const scrollBefore = window.scrollY;
         window.scrollBy({ top: Math.max(500, Math.floor(innerHeight * 0.82)), behavior: 'instant' });
         await sleep(850);
         const after = document.documentElement.scrollHeight;
         const atBottom = window.scrollY + innerHeight >= after - 80;
+        // Idle termination: no newly discovered items, the page height did
+        // not grow, and the scroll position no longer advances. Twelve
+        // consecutive idle checks (~10s) mean the timeline stopped
+        // updating, so end instead of scrolling until the deadline.
+        idleChecks = discovered.size > 0 && newlyDiscovered === 0 &&
+            after === before && window.scrollY === scrollBefore
+          ? idleChecks + 1 : 0;
+        if (idleChecks >= 12) {
+          if (atBottom) saved.backfillComplete = true;
+          result = 'idle-complete';
+          break;
+        }
         // Never treat an empty page as a completed backfill: content may
         // simply not have rendered yet (or the layout may have changed).
         stableBottom = discovered.size > 0 && atBottom &&

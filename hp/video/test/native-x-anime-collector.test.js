@@ -33,7 +33,7 @@ function makeArticle(videos, repost = false) {
   return article;
 }
 
-async function runCollector({ articles = [], videos = [], saved = {}, scrollHeight = 1000, apiPayload = null, perfEntries = [] } = {}) {
+async function runCollector({ articles = [], videos = [], saved = {}, scrollHeight = 1000, apiPayload = null, perfEntries = [], scrollStuck = false } = {}) {
   let now = 0;
   const timers = [];
   const messages = [];
@@ -42,7 +42,7 @@ async function runCollector({ articles = [], videos = [], saved = {}, scrollHeig
   const windowObject = {
     scrollY: 0,
     scrollTo: () => { windowObject.scrollY = 0; },
-    scrollBy: ({ top }) => { windowObject.scrollY += top; },
+    scrollBy: ({ top }) => { if (!scrollStuck) windowObject.scrollY += top; },
     fetch: async () => ({
       clone: () => ({ text: async () => apiPayload || '{}' })
     }),
@@ -160,13 +160,29 @@ test('collector exits early with complete-known when screens show only known ite
   assert.equal(status.sentCount, 0);
   assert.equal(result.saved.backfillComplete, true);
   assert.equal(result.saved.lastDiscovered, 5);
-  // 20 empty screens at ~850ms each, well before the 540s deadline.
+  // 20 empty screens at ~850ms each, well before the 20-minute deadline.
+  assert.ok(result.elapsed < 60000);
+});
+
+test('collector stops idle-complete when scrolling stops producing updates', async () => {
+  const result = await runCollector({
+    videos: [makeVideo(videoUrl(1))],
+    scrollHeight: 1000000,
+    scrollStuck: true
+  });
+  const status = result.messages.at(-1);
+  assert.equal(status.result, 'idle-complete');
+  assert.equal(status.discovered, 1);
+  assert.equal(status.sentCount, 1);
+  // Stuck mid-page is not a completed backfill.
+  assert.notEqual(result.saved.backfillComplete, true);
+  // 12 idle checks at ~850ms each, far before the 20-minute deadline.
   assert.ok(result.elapsed < 60000);
 });
 
 test('collector keeps a deadline margin inside the native phase', () => {
-  assert.match(source, /540000/);
-  assert.doesNotMatch(source, /592000/);
+  assert.match(source, /1200000/);
+  assert.doesNotMatch(source, /540000/);
   assert.match(source, /querySelectorAll\('video'\)/);
   assert.match(source, /homepanel-x-anime-status/);
 });
