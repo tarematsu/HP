@@ -9,16 +9,47 @@ const activity = readFileSync(
   'utf8',
 );
 
-test('manga tab sits right of anime and before NG', () => {
+test('manga tabs 1/2/3 sit right of anime and before NG', () => {
   const anime = html.indexOf('data-orientation="anime"');
-  const manga = html.indexOf('id="mangaButton"');
   const ng = html.indexOf('id="blockButton"');
-  assert.ok(anime >= 0 && manga > anime && ng > manga);
-  assert.match(html, /id="mangaButton"[^>]*>漫画</);
+  let previous = anime;
+  for (const page of [1, 2, 3]) {
+    const at = html.indexOf(`data-manga="${page}"`);
+    assert.ok(at > previous && ng > at, `manga${page} order`);
+    assert.match(html, new RegExp(`data-manga="${page}"[^>]*>漫画${page}<`));
+    previous = at;
+  }
+});
+
+test('manga2/3 urls and bridge page routing', () => {
+  assert.match(app, /mangalear\.blog/);
+  assert.match(app, /log-lio\.com\/rannkinngu/);
+  assert.match(app, /bridge\?\.openMangaPage/);
+  assert.match(activity, /public void openMangaPage\(int page\)/);
+  assert.match(activity, /"mangalear\.blog"/);
+  assert.match(activity, /"log-lio\.com"/);
+});
+
+test('manga2 scroll redirect is blocked, same-site allowed', () => {
+  assert.match(activity, /MANGA2_GUARD_JS/);
+  assert.match(activity, /window\.open=function\(\)\{return null\}/);
+  assert.match(activity, /isForMainFrame\(\)/);
+  assert.match(activity, /host\.endsWith\("\." \+ allowed\)/);
+});
+
+test('opening a manga page destroys the previous manga WebView', () => {
+  assert.match(activity, /destroyMangaView\(\);\s*mangaPage = page;/);
+});
+
+test('playback memory care: metadata-only preload, offscreen release', () => {
+  assert.match(html, /preload="none"/);
+  assert.doesNotMatch(html, /preload="auto"/);
+  assert.match(app, /preloadOnly \? 'metadata' : 'auto'/);
+  assert.match(app, /slot !== state\.activeSlot\) resetSlot\(slot\)/);
 });
 
 test('web falls back to opening the site, APK uses the native bridge', () => {
-  assert.match(app, /bridge\?\.openManga/);
+  assert.match(app, /bridge\?\.openMangaPage/);
   assert.match(app, /nhentai\.net\/language\/japanese\/\?sort=popular-week/);
   assert.match(app, /window\.open\([^)]*'_blank', 'noopener'\)/);
 });
@@ -28,7 +59,7 @@ test('APK injects manga layout and restricts navigation to nhentai', () => {
   assert.match(activity, /MANGA_INJECT_JS/);
   assert.match(activity, /index-container\{display:grid/);
   assert.match(activity, /#image-container img\{width:100vw/);
-  assert.match(activity, /host\.equals\("nhentai\.net"\)/);
+  assert.match(activity, /"nhentai\.net"/);
   assert.match(activity, /mangaView\.canGoBack\(\)/);
 });
 
@@ -44,14 +75,14 @@ test('manga keeps cache/cookies but leaves no history', () => {
 test('bridge openManga does not recurse into itself', () => {
   // Regression: runOnUiThread(() -> openManga()) inside NativeBridge
   // re-invoked the bridge method forever, flooding the main thread.
-  assert.match(activity, /MainActivity\.this\.showManga\(\)/);
+  assert.match(activity, /MainActivity\.this\.showManga\(1\)/);
   assert.doesNotMatch(activity, /runOnUiThread\(\(\) -> openManga\(\)\)/);
   // Manga WebView is created lazily on open (and loaded), not eagerly.
   assert.doesNotMatch(activity, /mangaView = createMangaView\(\);\s*mangaView\.setVisibility/);
 });
 
 test('opening manga pauses playback and mutes sound', () => {
-  assert.match(app, /pausePlaybackForManga\(\);\s*if \(typeof bridge\?\.openManga/);
-  assert.match(app, /function pausePlaybackForManga\(\) \{\s*resetSoundOff\(\);\s*for \(const item of videos\) item\.pause\(\);/);
+  assert.match(app, /pausePlaybackForManga\(\);\s*if \(typeof bridge\?\.openMangaPage/);
+  assert.match(app, /function pausePlaybackForManga\(\) \{\s*resetSoundOff\(\);/);
   assert.match(activity, /querySelectorAll\('video,audio'\)\.forEach\(v=>\{v\.muted=true;v\.pause\(\)\}\)/);
 });

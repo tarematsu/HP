@@ -254,12 +254,13 @@ async function ensurePlaybackAuth() {
   return false;
 }
 
-function waitForVideo(video, url, token, slot) {
+function waitForVideo(video, url, token, slot, preloadOnly = false) {
   return new Promise((resolve) => {
     let settled = false;
     const cleanup = () => {
       clearTimeout(timer);
       video.removeEventListener('loadeddata', onReady);
+      video.removeEventListener('loadedmetadata', onReady);
       video.removeEventListener('canplay', onReady);
       video.removeEventListener('error', onError);
       video.removeEventListener('abort', onError);
@@ -277,17 +278,20 @@ function waitForVideo(video, url, token, slot) {
     }, LOAD_TIMEOUT_MS);
 
     video.addEventListener('loadeddata', onReady, { once: true });
+    if (preloadOnly) video.addEventListener('loadedmetadata', onReady, { once: true });
     video.addEventListener('canplay', onReady, { once: true });
     video.addEventListener('error', onError, { once: true });
     video.addEventListener('abort', onError, { once: true });
-    video.preload = 'auto';
+    // Memory care: the offscreen preload slot buffers metadata only;
+    // full buffering starts when the slot becomes active.
+    video.preload = preloadOnly ? 'metadata' : 'auto';
     video.muted = state.muted;
     video.src = url;
     video.load();
   });
 }
 
-async function loadSlot(slot, index) {
+async function loadSlot(slot, index, preloadOnly = false) {
   if (!state.items.length) return false;
   const normalizedIndex = ((index % state.items.length) + state.items.length) % state.items.length;
   const video = videos[slot];
@@ -298,7 +302,7 @@ async function loadSlot(slot, index) {
   resetSlot(slot);
   const token = state.slotTokens[slot];
   state.slotIndexes[slot] = normalizedIndex;
-  const promise = waitForVideo(video, state.items[normalizedIndex].mediaUrl, token, slot)
+  const promise = waitForVideo(video, state.items[normalizedIndex].mediaUrl, token, slot, preloadOnly)
     .then((ok) => {
       if (ok) state.failedIndexes.delete(normalizedIndex);
       else if (token === state.slotTokens[slot]) {
@@ -327,7 +331,7 @@ function prepareFailedSlot(slot, index) {
   return normalizedIndex;
 }
 
-async function findPlayable(slot, startIndex) {
+async function findPlayable(slot, startIndex, preloadOnly = false) {
   const normalizedStart = Math.max(0, Math.trunc(Number(startIndex) || 0));
   if (normalizedStart >= state.items.length) return { index: null, playable: false };
   const attempts = Math.min(MAX_SKIP_ATTEMPTS, state.items.length - normalizedStart);
@@ -336,7 +340,7 @@ async function findPlayable(slot, startIndex) {
     const index = normalizedStart + offset;
     lastFailedIndex = index;
     if (state.failedIndexes.has(index)) continue;
-    if (await loadSlot(slot, index)) return { index, playable: true };
+    if (await loadSlot(slot, index, preloadOnly)) return { index, playable: true };
   }
   return { index: lastFailedIndex, playable: false };
 }
@@ -353,6 +357,7 @@ async function startVideo(video) {
 
 function activateSlot(slot, index) {
   state.activeSlot = slot;
+  videos[slot].preload = 'auto';
   setActiveItem(index);
   const video = videos[slot];
   video.style.transform = 'translate(0, 0)';
@@ -363,7 +368,7 @@ function preloadNext() {
   if (!state.items.length || state.activeIndex < 0) return;
   const nextIndex = state.activeIndex + 1;
   if (nextIndex >= state.items.length) return;
-  findPlayable(1 - state.activeSlot, nextIndex).catch(() => {});
+  findPlayable(1 - state.activeSlot, nextIndex, true).catch(() => {});
 }
 
 async function showFirst() {
@@ -509,15 +514,23 @@ orientationFilter.addEventListener('pointerdown', (event) => event.stopPropagati
 orientationFilter.addEventListener('pointerup', (event) => event.stopPropagation());
 orientationFilter.addEventListener('click', (event) => {
   event.stopPropagation();
-  if (event.target.closest('#mangaButton')) {
+  const mangaButton = event.target.closest('[data-manga]');
+  if (mangaButton) {
     // APK: native bridge opens manga in an injected WebView (layout CSS/JS).
     // Plain web: cross-origin rules block injection, so just open the site.
     const bridge = globalThis.VideoPlayerNative;
+    const page = Number(mangaButton.dataset.manga) || 1;
+    const urls = {
+      1: 'https://nhentai.net/language/japanese/?sort=popular-week',
+      2: 'https://www.mangalear.blog/',
+      3: 'https://log-lio.com/rannkinngu/'
+    };
     // Leaving for manga stops playback and sound; on return the video
     // stays paused and muted until the user acts.
     pausePlaybackForManga();
-    if (typeof bridge?.openManga === 'function') bridge.openManga();
-    else window.open('https://nhentai.net/language/japanese/?sort=popular-week', '_blank', 'noopener');
+    if (typeof bridge?.openMangaPage === 'function') bridge.openMangaPage(page);
+    else if (page === 1 && typeof bridge?.openManga === 'function') bridge.openManga();
+    else window.open(urls[page] || urls[1], '_blank', 'noopener');
     return;
   }
   const button = event.target.closest('[data-orientation]');
@@ -572,7 +585,12 @@ function resetSoundOff() {
 }
 function pausePlaybackForManga() {
   resetSoundOff();
-  for (const item of videos) item.pause();
+  videos.forEach((item, slot) => {
+    item.pause();
+    // Memory care: drop the preloaded offscreen buffer while reading
+    // manga; the active video keeps its position, paused and muted.
+    if (slot !== state.activeSlot) resetSlot(slot);
+  });
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') resetSoundOff();

@@ -23,8 +23,8 @@
     </form>
   </section>
   <main id="player" class="is-paused" aria-live="polite" inert data-controls-visible="true">
-    <video id="videoA" playsinline muted preload="auto"></video>
-    <video id="videoB" playsinline muted preload="auto"></video>
+    <video id="videoA" playsinline muted preload="none"></video>
+    <video id="videoB" playsinline muted preload="none"></video>
     <div id="controlShade" aria-hidden="true"></div>
     <button id="centerPlayButton" type="button" aria-label="再生">
       <span aria-hidden="true">▶</span>
@@ -48,7 +48,9 @@
           <button type="button" data-orientation="vertical" aria-pressed="true" aria-label="縦動画">縦</button>
           <button type="button" data-orientation="horizontal" aria-pressed="false" aria-label="横動画">横</button>
           <button type="button" data-orientation="anime" aria-pressed="false" aria-label="アニメ動画">アニメ</button>
-          <button id="mangaButton" type="button" aria-label="漫画を開く">漫画</button>
+          <button type="button" data-manga="1" aria-label="漫画1を開く">漫画1</button>
+          <button type="button" data-manga="2" aria-label="漫画2を開く">漫画2</button>
+          <button type="button" data-manga="3" aria-label="漫画3を開く">漫画3</button>
           <button id="blockButton" type="button" aria-label="この動画をNGリストへ追加">NG</button>
         </div>
         <button id="fullscreenButton" class="controlIcon" type="button" aria-label="全画面表示">

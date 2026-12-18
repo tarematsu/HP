@@ -35,8 +35,32 @@ public final class MainActivity extends Activity {
     private static final String KEY_BASE_URL = "base_url";
     private static final String DEFAULT_URL = "https://example.workers.dev";
 
-    private static final String MANGA_URL =
-            "https://nhentai.net/language/japanese/?sort=popular-week";
+    // Manga tabs: 1=nhentai, 2=mangalear, 3=log-lio. Only one manga
+    // WebView exists at a time; opening a tab destroys the previous one.
+    private static final String[] MANGA_URLS = {
+            "https://nhentai.net/language/japanese/?sort=popular-week",
+            "https://www.mangalear.blog/",
+            "https://log-lio.com/rannkinngu/"
+    };
+    private static final String[] MANGA_HOSTS = {
+            "nhentai.net", "mangalear.blog", "log-lio.com"
+    };
+    // Injected into manga2 (mangalear): scrolling after load triggers an
+    // unwanted ad redirect. Neutralise popups/meta-refresh and remove
+    // full-screen click overlays; navigation interception in the client
+    // blocks any remaining off-site main-frame navigation.
+    private static final String MANGA2_GUARD_JS =
+            "(function(){if(window.__hpGuard)return;window.__hpGuard=1;"
+            + "window.open=function(){return null};"
+            + "document.querySelectorAll('meta[http-equiv=\"refresh\" i]').forEach(m=>m.remove());"
+            + "function sweep(){document.querySelectorAll('a,div,iframe').forEach(el=>{"
+            + "var st=getComputedStyle(el);var r=el.getBoundingClientRect();"
+            + "if((st.position==='fixed'||st.position==='absolute')"
+            + "&&r.width>=innerWidth*0.9&&r.height>=innerHeight*0.9"
+            + "&&!el.querySelector('img,video'))el.remove();});}"
+            + "sweep();new MutationObserver(sweep).observe(document.documentElement,{childList:true,subtree:true});"
+            + "document.addEventListener('submit',function(e){"
+            + "try{if(new URL(e.target.action,location.href).host!==location.host)e.preventDefault();}catch(_){}},true);})()";
     // Injected into nhentai pages (APK only; cross-origin blocks this on web):
     // hide ads/header/footer, 2-column large-thumbnail grid, fit-width reader,
     // tap left/right edges for prev/next page.
@@ -67,6 +91,8 @@ public final class MainActivity extends Activity {
 
     private WebView webView;
     private WebView mangaView;
+    private int mangaPage;
+    private boolean mangaGuardArmed;
     private FrameLayout rootLayout;
     private View privacyOverlay;
     private AlertDialog urlDialog;
@@ -146,7 +172,7 @@ public final class MainActivity extends Activity {
         webView.requestFocus();
     }
 
-    private WebView createMangaView() {
+    private WebView createMangaView(int page) {
         WebView view = new WebView(this);
         view.setBackgroundColor(0xff111111);
         WebSettings s = view.getSettings();
@@ -156,6 +182,7 @@ public final class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setSaveFormData(false);
+        s.setSupportMultipleWindows(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
@@ -170,17 +197,26 @@ public final class MainActivity extends Activity {
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
-                return !isMangaNavigation(request.getUrl().toString());
+                // Same-site browsing is allowed; off-site main-frame
+                // navigation (the scroll-triggered ad redirect on
+                // manga2, ad links elsewhere) is blocked. Subframe
+                // loads are left to the page.
+                if (!request.isForMainFrame()) return false;
+                return !isMangaNavigation(page, request.getUrl().toString());
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                return !isMangaNavigation(url);
+                return !isMangaNavigation(page, url);
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
-                v.evaluateJavascript(MANGA_INJECT_JS, null);
+                if (page == 1) v.evaluateJavascript(MANGA_INJECT_JS, null);
+                if (page == 2) {
+                    mangaGuardArmed = true;
+                    v.evaluateJavascript(MANGA2_GUARD_JS, null);
+                }
             }
 
             @Override
@@ -192,16 +228,17 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    private static boolean isMangaNavigation(String value) {
+    private static boolean isMangaNavigation(int page, String value) {
         if ("about:blank".equalsIgnoreCase(value)) return true;
         if (!validHttps(value)) return false;
         String host = Uri.parse(value).getHost();
-        if (host == null) return false;
+        if (host == null || page < 1 || page > MANGA_HOSTS.length) return false;
         host = host.toLowerCase(Locale.ROOT);
-        return host.equals("nhentai.net") || host.endsWith(".nhentai.net");
+        String allowed = MANGA_HOSTS[page - 1];
+        return host.equals(allowed) || host.endsWith("." + allowed);
     }
 
-    private void showManga() {
+    private void showManga(int page) {
         if (!authenticated || isFinishing() || isDestroyed()) return;
         // Stop player playback and sound while reading manga; on return the
         // video stays paused and muted until the user acts.
@@ -211,14 +248,15 @@ public final class MainActivity extends Activity {
                     null);
         }
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        if (mangaView == null) {
-            // Fresh WebView per session; the previous one was destroyed on
-            // close with its history cleared. Cache/cookies persist.
-            mangaView = createMangaView();
-            rootLayout.addView(mangaView, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            mangaView.loadUrl(MANGA_URL);
-        }
+        // Memory care: close the previous manga page before opening the
+        // next; only one manga WebView is ever alive.
+        destroyMangaView();
+        mangaPage = page;
+        mangaGuardArmed = false;
+        mangaView = createMangaView(page);
+        rootLayout.addView(mangaView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mangaView.loadUrl(MANGA_URLS[page - 1]);
         mangaView.setVisibility(View.VISIBLE);
         mangaView.bringToFront();
         setPrivacyOverlayVisible(false);
@@ -501,7 +539,13 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void openManga() {
-            runOnUiThread(() -> MainActivity.this.showManga());
+            runOnUiThread(() -> MainActivity.this.showManga(1));
+        }
+
+        @JavascriptInterface
+        public void openMangaPage(int page) {
+            int target = page < 1 || page > MANGA_URLS.length ? 1 : page;
+            runOnUiThread(() -> MainActivity.this.showManga(target));
         }
 
         @JavascriptInterface
