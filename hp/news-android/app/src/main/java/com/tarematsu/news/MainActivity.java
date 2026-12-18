@@ -1055,8 +1055,11 @@ public class MainActivity extends Activity {
 
     private Bitmap loadImage(JSONObject article) {
         if (article == null) return null;
-        String name = article.optString("image");
-        if (name.isEmpty()) return null;
+        return loadImageByName(article.optString("image"));
+    }
+
+    private Bitmap loadImageByName(String name) {
+        if (name == null || name.isEmpty()) return null;
         Bitmap cached = thumbCache.get(name);
         if (cached != null) return cached;
         File file = NewsStore.imageFile(this, name);
@@ -1168,8 +1171,14 @@ public class MainActivity extends Activity {
         body.addView(date);
 
         String source = article.optString("source");
+        // Togetter renders as an X timeline of its posts instead
+        // of a plain text body (no hero image, no comment section).
+        JSONArray posts = article.optJSONArray("posts");
+        boolean xPosts = "Togetter".equals(
+                article.optString("category"))
+                && posts != null && posts.length() > 0;
 
-        Bitmap bitmap = loadImage(article);
+        Bitmap bitmap = xPosts ? null : loadImage(article);
         if (bitmap != null) {
             ImageView image = new ImageView(this);
             image.setImageBitmap(bitmap);
@@ -1206,13 +1215,17 @@ public class MainActivity extends Activity {
             }
         }
 
-        TextView text = tv(article.optString("body").isEmpty()
-                ? "本文を取得できませんでした。更新してみてください。"
-                : article.optString("body"),
-                16 * fontScale, INK, false);
-        text.setLineSpacing(0, 1.65f);
-        text.setPadding(0, dp(16), 0, dp(8));
-        body.addView(text);
+        if (xPosts) {
+            body.addView(togetterPostsView(posts));
+        } else {
+            TextView text = tv(article.optString("body").isEmpty()
+                    ? "本文を取得できませんでした。更新してみてください。"
+                    : article.optString("body"),
+                    16 * fontScale, INK, false);
+            text.setLineSpacing(0, 1.65f);
+            text.setPadding(0, dp(16), 0, dp(8));
+            body.addView(text);
+        }
 
         String videoUrl = article.optString("videoUrl");
         if (!videoUrl.isEmpty()) {
@@ -1225,7 +1238,8 @@ public class MainActivity extends Activity {
         }
         // One-screen scroll: full body, then the comment list directly
         // below it (no tap-to-expand, no separate comments screen).
-        body.addView(inlineComments(article, scroll));
+        // Togetter posts are the content; no comment section.
+        if (!xPosts) body.addView(inlineComments(article, scroll));
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -1235,6 +1249,204 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // ---------- Togetter X-style posts ----------
+
+    private LinearLayout togetterPostsView(JSONArray posts) {
+        LinearLayout list = col();
+        list.setPadding(0, dp(8), 0, 0);
+        for (int i = 0; i < posts.length(); i++) {
+            JSONObject post = posts.optJSONObject(i);
+            if (post == null) continue;
+            String heading = post.optString("heading");
+            if (!heading.isEmpty()) {
+                TextView head = tv(heading, 17 * fontScale, INK, true);
+                head.setLineSpacing(0, 1.4f);
+                head.setPadding(0, dp(18), 0, dp(4));
+                list.addView(head);
+                continue;
+            }
+            list.addView(xPostRow(post));
+            list.addView(divider());
+        }
+        return list;
+    }
+
+    /** One X post: avatar, name/@handle/time, text, photo, actions. */
+    private View xPostRow(JSONObject post) {
+        LinearLayout row = row();
+        row.setPadding(0, dp(12), 0, dp(10));
+        row.setContentDescription("Xポスト @"
+                + post.optString("handle"));
+
+        Bitmap avatar = loadImageByName(post.optString("avatar"));
+        ImageView avatarView = new ImageView(this);
+        avatarView.setImageBitmap(avatar != null
+                ? circleBitmap(avatar) : avatarBitmap());
+        avatarView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        avatarView.setContentDescription("アバター");
+        row.addView(avatarView, new LinearLayout.LayoutParams(
+                dp(40), dp(40)));
+
+        LinearLayout right = col();
+        LinearLayout.LayoutParams rightParams = weight(1f);
+        rightParams.leftMargin = dp(10);
+        LinearLayout head = row();
+        String name = post.optString("name");
+        TextView nameView = tv(name.isEmpty()
+                ? post.optString("handle") : name, 15, INK, true);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(nameView, weight(1f));
+        String meta = "@" + post.optString("handle");
+        String when = relativeTime(post.optLong("timeEpoch", 0));
+        if (!when.isEmpty()) meta += " · " + when;
+        TextView metaView = tv(meta, 13, GRAY, false);
+        metaView.setSingleLine(true);
+        metaView.setPadding(dp(6), 0, 0, 0);
+        head.addView(metaView);
+        right.addView(head);
+
+        TextView text = tv(post.optString("text"),
+                15 * fontScale, INK, false);
+        text.setLineSpacing(0, 1.45f);
+        text.setPadding(0, dp(2), 0, 0);
+        right.addView(text);
+
+        Bitmap photo = loadImageByName(post.optString("image"));
+        if (photo != null) {
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(photo);
+            image.setAdjustViewBounds(true);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setContentDescription("添付画像");
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.topMargin = dp(10);
+            right.addView(image, params);
+        }
+
+        // Muted action row, X order: reply / repost / like /
+        // bookmark / share. Decorative (posts are read-only).
+        LinearLayout actions = row();
+        actions.setPadding(0, dp(10), dp(24), 0);
+        String[] labels = {"返信", "リポスト", "いいね",
+                "ブックマーク", "共有"};
+        for (int i = 0; i < labels.length; i++) {
+            ImageView icon = new ImageView(this);
+            icon.setImageBitmap(xActionBitmap(i));
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            icon.setContentDescription(labels[i]);
+            actions.addView(icon, new LinearLayout.LayoutParams(
+                    dp(18), dp(18)));
+            if (i < labels.length - 1) actions.addView(spacer());
+        }
+        right.addView(actions);
+        row.addView(right, rightParams);
+        return row;
+    }
+
+    private static String relativeTime(long epoch) {
+        if (epoch <= 0) return "";
+        long diff = System.currentTimeMillis() - epoch;
+        if (diff < 60_000) return "今";
+        if (diff < 3_600_000) return (diff / 60_000) + "分";
+        if (diff < 86_400_000) return (diff / 3_600_000) + "時間";
+        if (diff < 7L * 86_400_000) return (diff / 86_400_000) + "日";
+        return new SimpleDateFormat("M/d", Locale.JAPAN)
+                .format(new Date(epoch));
+    }
+
+    private static Bitmap circleBitmap(Bitmap source) {
+        int size = Math.min(source.getWidth(), source.getHeight());
+        Bitmap out = Bitmap.createBitmap(size, size,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        Path clip = new Path();
+        clip.addCircle(size / 2f, size / 2f, size / 2f,
+                Path.Direction.CW);
+        canvas.clipPath(clip);
+        canvas.drawBitmap(source,
+                (size - source.getWidth()) / 2f,
+                (size - source.getHeight()) / 2f,
+                new Paint(Paint.ANTI_ALIAS_FLAG));
+        return out;
+    }
+
+    private static final Bitmap[] xActionBitmaps = new Bitmap[5];
+
+    /** Muted gray X action icons, drawn (no emoji). */
+    private static Bitmap xActionBitmap(int kind) {
+        if (xActionBitmaps[kind] != null) return xActionBitmaps[kind];
+        int size = 144;
+        Bitmap bitmap = Bitmap.createBitmap(size, size,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint line = iconPaint(Color.rgb(110, 119, 130), 9);
+        if (kind == 0) {
+            // Reply: speech bubble outline.
+            Path bubble = new Path();
+            bubble.moveTo(38, 28);
+            bubble.lineTo(106, 28);
+            bubble.quadTo(120, 28, 120, 42);
+            bubble.lineTo(120, 84);
+            bubble.quadTo(120, 98, 106, 98);
+            bubble.lineTo(64, 98);
+            bubble.lineTo(40, 120);
+            bubble.lineTo(42, 98);
+            bubble.lineTo(38, 98);
+            bubble.quadTo(24, 98, 24, 84);
+            bubble.lineTo(24, 42);
+            bubble.quadTo(24, 28, 38, 28);
+            bubble.close();
+            canvas.drawPath(bubble, line);
+        } else if (kind == 1) {
+            // Repost: two opposing arrows.
+            canvas.drawLine(36, 52, 96, 52, line);
+            canvas.drawLine(96, 52, 82, 36, line);
+            canvas.drawLine(96, 52, 82, 68, line);
+            canvas.drawLine(108, 92, 48, 92, line);
+            canvas.drawLine(48, 92, 62, 76, line);
+            canvas.drawLine(48, 92, 62, 108, line);
+        } else if (kind == 2) {
+            // Like: heart outline.
+            Path heart = new Path();
+            heart.moveTo(72, 118);
+            heart.cubicTo(30, 88, 22, 62, 34, 42);
+            heart.cubicTo(44, 26, 66, 28, 72, 46);
+            heart.cubicTo(78, 28, 100, 26, 110, 42);
+            heart.cubicTo(122, 62, 114, 88, 72, 118);
+            heart.close();
+            canvas.drawPath(heart, line);
+        } else if (kind == 3) {
+            // Bookmark outline.
+            Path mark = new Path();
+            mark.moveTo(44, 24);
+            mark.lineTo(100, 24);
+            mark.lineTo(100, 120);
+            mark.lineTo(72, 96);
+            mark.lineTo(44, 120);
+            mark.close();
+            canvas.drawPath(mark, line);
+        } else {
+            // Share: tray with up arrow.
+            canvas.drawLine(72, 22, 72, 86, line);
+            canvas.drawLine(72, 22, 50, 44, line);
+            canvas.drawLine(72, 22, 94, 44, line);
+            Path tray = new Path();
+            tray.moveTo(36, 74);
+            tray.lineTo(36, 116);
+            tray.quadTo(36, 124, 44, 124);
+            tray.lineTo(100, 124);
+            tray.quadTo(108, 124, 108, 116);
+            tray.lineTo(108, 74);
+            canvas.drawPath(tray, line);
+        }
+        xActionBitmaps[kind] = bitmap;
+        return bitmap;
+    }
 
     private void shareArticle(JSONObject article) {
         if (article == null) return;

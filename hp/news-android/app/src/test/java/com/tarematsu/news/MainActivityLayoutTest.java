@@ -791,6 +791,47 @@ public class MainActivityLayoutTest {
                 body.contains("@alice\n最初のポスト本文です。")
                         && body.contains("@bob\n二つ目のポスト\n続き")
                         && !body.contains("広告商品リンク"));
+        // X-style structured posts: name/handle/time/avatar/photo
+        // via the usedImages pack, editor heading kept in order.
+        String page = "<script>var usedImages = ["
+                + "\"p111/aaa_normal.jpg\","
+                + "\"https:\\/\\/s.tgstc.com\\/static\\/web\\/img"
+                + "\\/noicon.png\","
+                + "\"mXYZ123.jpg:medium\"];</script>"
+                + "<div class='list_box type_tweet impl_profile '"
+                + " data-index='0' data-id='1' data-user='alice'>"
+                + "<span class=\"name\"><a class=\"user_link\">"
+                + "<img class=\"lzpk \" data-s=\"0\" data-e=\"1\" />"
+                + "<strong class=\"emj\">アリス</strong>"
+                + "<span class=\"status_name\">@alice</span></a></span>"
+                + "<p class='tweet emj'><span>写真付きポスト</span></p>"
+                + "<span class='status'><a class=\"link\" href=\"#\">"
+                + "2026-12-18 13:46:13</a></span>"
+                + "<div class=\"list_photo_box\"><figure>"
+                + "<img class=\"lzpk \" data-s=\"2\" data-e=\"1\" />"
+                + "</figure></div></div>"
+                + "<div data-index=\"1\"><div class=\"type_markdown\">"
+                + "<h2>見出しです<button>目次</button></h2></div></div>"
+                + "<div class='list_box type_tweet ' data-index='2'"
+                + " data-id='2' data-user='bob'>"
+                + "<p class='tweet emj'><span>二つ目</span></p></div>";
+        org.json.JSONArray posts = NewsStore.parseTogetterPosts(page);
+        assertTrue("togetter posts structured", posts.length() == 3
+                && posts.getJSONObject(0).optString("name")
+                        .equals("アリス")
+                && posts.getJSONObject(0).optString("handle")
+                        .equals("alice")
+                && posts.getJSONObject(0).optLong("timeEpoch") > 0
+                && posts.getJSONObject(0).optString("avatarUrl")
+                        .equals("https://pbs.twimg.com/profile_images/"
+                                + "111/aaa_normal.jpg")
+                && posts.getJSONObject(0).optString("imageUrl")
+                        .equals("https://pbs.twimg.com/media/"
+                                + "XYZ123.jpg:medium")
+                && posts.getJSONObject(1).optString("heading")
+                        .equals("見出しです")
+                && posts.getJSONObject(2).optString("text")
+                        .equals("二つ目"));
     }
 
     @Test

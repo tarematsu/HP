@@ -1108,7 +1108,17 @@ final class NewsStore {
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
                 // counts so ranking and display stay current.
-                item.put("body", cached.optString("body"));
+                // Togetter caches from before the X-style post
+                // layout have no posts: leave the body empty so
+                // enrichExternal refetches and parses them.
+                JSONArray cachedPosts = cached.optJSONArray("posts");
+                if (cachedPosts != null && cachedPosts.length() > 0) {
+                    item.put("posts", cachedPosts);
+                }
+                if (!"Togetter".equals(category)
+                        || item.optJSONArray("posts") != null) {
+                    item.put("body", cached.optString("body"));
+                }
                 item.put("image", cached.optString("image"));
                 item.put("comments",
                         cached.optJSONArray("comments") == null
@@ -1682,6 +1692,140 @@ final class NewsStore {
     }
 
     /**
+     * Togetter matome as structured X posts for the X-style
+     * layout: display name, handle, post time, text, avatar and
+     * attached photo, with the editor's markdown headings kept
+     * as heading entries in order. Avatar/photo URLs are not in
+     * the img tags (lazy placeholders); they live in the page's
+     * usedImages array, indexed by each img's data-s attribute.
+     * Entries are packed: "p<id>/<file>" is a profile image,
+     * "m<file>" a media image, anything else a full URL.
+     */
+    static JSONArray parseTogetterPosts(String html) throws Exception {
+        JSONArray posts = new JSONArray();
+        if (html == null || html.isEmpty()) return posts;
+        List<String> usedImages = new ArrayList<>();
+        Matcher pack = Pattern.compile(
+                "var usedImages = \\[(.*?)]", Pattern.DOTALL)
+                .matcher(html);
+        if (pack.find()) {
+            Matcher entry = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"")
+                    .matcher(pack.group(1));
+            while (entry.find()) {
+                usedImages.add(decodeJsonString(entry.group(1)));
+            }
+        }
+        // Tweet blocks and markdown headings in document order;
+        // each segment runs to the next block start.
+        Matcher blocks = Pattern.compile(
+                "<div class='list_box type_tweet[^']*'"
+                        + " data-index='\\d+' data-id='\\d+'"
+                        + " data-user='([^']*)'"
+                        + "|<div class=\"type_markdown\">(.*?)</div>",
+                Pattern.DOTALL).matcher(html);
+        List<int[]> spans = new ArrayList<>();
+        List<String> handles = new ArrayList<>();
+        List<String> headings = new ArrayList<>();
+        while (blocks.find()) {
+            spans.add(new int[] {blocks.start(), blocks.end()});
+            handles.add(blocks.group(1));
+            headings.add(blocks.group(2));
+        }
+        for (int i = 0; i < spans.size() && posts.length() < 80; i++) {
+            if (headings.get(i) != null) {
+                String heading = stripTags(headings.get(i)
+                        .replaceAll("(?s)<button.*?</button>", ""))
+                        .trim();
+                if (!heading.isEmpty()) {
+                    JSONObject entry = new JSONObject();
+                    entry.put("heading", heading);
+                    posts.put(entry);
+                }
+                continue;
+            }
+            int end = i + 1 < spans.size()
+                    ? spans.get(i + 1)[0] : html.length();
+            String segment = html.substring(spans.get(i)[0],
+                    Math.min(end, spans.get(i)[0] + 20000));
+            Matcher text = Pattern.compile(
+                    "<p class='tweet[^']*'>(.*?)</p>", Pattern.DOTALL)
+                    .matcher(segment);
+            if (!text.find()) continue;
+            String body = stripTags(text.group(1)
+                    .replaceAll("(?i)<br[^>]*>", "\n"))
+                    .replaceAll("\n{3,}", "\n\n").trim();
+            if (body.isEmpty()) continue;
+            JSONObject post = new JSONObject();
+            post.put("handle", handles.get(i));
+            Matcher name = Pattern.compile(
+                    "<strong[^>]*>(.*?)</strong>", Pattern.DOTALL)
+                    .matcher(segment);
+            post.put("name", name.find()
+                    ? stripTags(name.group(1)).trim()
+                    : handles.get(i));
+            Matcher time = Pattern.compile(
+                    "class=\"link\"[^>]*>"
+                            + "(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2})</a>")
+                    .matcher(segment);
+            if (time.find()) {
+                post.put("timeEpoch", parseTogetterTime(time.group(1)));
+            }
+            post.put("text", body);
+            // First lazy img is the avatar; photo-box imgs are
+            // the attached media (keep the first, X-style).
+            Matcher imgs = Pattern.compile(
+                    "<img class=\"lzpk[^\"]*\" data-s=\"(\\d+)\"")
+                    .matcher(segment);
+            int photoAt = segment.indexOf("list_photo_box");
+            while (imgs.find()) {
+                String url = resolveUsedImage(usedImages,
+                        Integer.parseInt(imgs.group(1)));
+                if (url.isEmpty()) continue;
+                if (photoAt >= 0 && imgs.start() > photoAt) {
+                    if (post.optString("imageUrl").isEmpty()) {
+                        post.put("imageUrl", url);
+                    }
+                } else if (post.optString("avatarUrl").isEmpty()) {
+                    post.put("avatarUrl", url);
+                }
+            }
+            posts.put(post);
+        }
+        return posts;
+    }
+
+    private static String resolveUsedImage(List<String> usedImages,
+            int index) {
+        if (index < 0 || index >= usedImages.size()) return "";
+        String entry = usedImages.get(index);
+        if (entry.contains("noicon") || entry.contains("noimage")
+                || entry.contains("placeholder")) {
+            return "";
+        }
+        if (entry.startsWith("p")) {
+            return "https://pbs.twimg.com/profile_images/"
+                    + entry.substring(1);
+        }
+        if (entry.startsWith("m")) {
+            return "https://pbs.twimg.com/media/"
+                    + entry.substring(1);
+        }
+        return entry.startsWith("http") ? entry : "";
+    }
+
+    private static long parseTogetterTime(String text) {
+        try {
+            SimpleDateFormat format = new SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm:ss", Locale.JAPAN);
+            format.setTimeZone(java.util.TimeZone.getTimeZone(
+                    "Asia/Tokyo"));
+            return format.parse(text).getTime();
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    /**
      * はてな匿名ダイアリー top page: 人気エントリ + 注目エントリ
      * blocks (~10 each, deduped). The all-time bookmark ranking
      * (b.hatena site sort=count) is stale for a 24h list, and the
@@ -1848,7 +1992,11 @@ final class NewsStore {
                 || "Gigazine".equals(category)
                 || "Togetter".equals(category)
                 || "匿名はてな".equals(category)) {
-            if (item.optString("body").isEmpty()) {
+            boolean togetterPostsMissing = "Togetter".equals(category)
+                    && (item.optJSONArray("posts") == null
+                            || item.optJSONArray("posts").length() == 0);
+            if (item.optString("body").isEmpty()
+                    || togetterPostsMissing) {
                 try {
                     String html = fetchText(item.optString("url"));
                     String body = "Togetter".equals(category)
@@ -1860,6 +2008,11 @@ final class NewsStore {
                         body = item.optString("description");
                     }
                     item.put("body", body);
+                    if ("Togetter".equals(category)) {
+                        JSONArray posts = parseTogetterPosts(html);
+                        downloadPostImages(context, posts);
+                        item.put("posts", posts);
+                    }
                     if (item.optString("rssImage").isEmpty()) {
                         item.put("rssImage", meta(html, "og:image"));
                     }
@@ -1886,6 +2039,12 @@ final class NewsStore {
 
     private static void downloadImage(Context context, JSONObject item,
             String image) throws Exception {
+        item.put("image", downloadImageFile(context, image));
+    }
+
+    /** Downloads one image into the shared cache; returns its name. */
+    private static String downloadImageFile(Context context,
+            String image) throws Exception {
         String name = sha1(image) + ".img";
         File file = imageFile(context, name);
         if (!file.exists()) {
@@ -1895,7 +2054,36 @@ final class NewsStore {
                 os.write(bytes);
             }
         }
-        item.put("image", name);
+        return name;
+    }
+
+    /**
+     * Prefetches Togetter post avatars/photos for offline X-style
+     * rendering. Deduped by URL (repeat authors share one file);
+     * failures just leave the placeholder avatar / no photo.
+     */
+    private static void downloadPostImages(Context context,
+            JSONArray posts) {
+        java.util.Map<String, String> byUrl =
+                new java.util.HashMap<>();
+        for (int i = 0; i < posts.length(); i++) {
+            JSONObject post = posts.optJSONObject(i);
+            if (post == null) continue;
+            for (String[] pair : new String[][] {
+                    {"avatarUrl", "avatar"}, {"imageUrl", "image"}}) {
+                String url = post.optString(pair[0]);
+                if (url.isEmpty()) continue;
+                try {
+                    String name = byUrl.get(url);
+                    if (name == null) {
+                        name = downloadImageFile(context, url);
+                        byUrl.put(url, name);
+                    }
+                    post.put(pair[1], name);
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
     /** はてブ bookmark comments via the entry JSON endpoint. */
@@ -3343,8 +3531,22 @@ final class NewsStore {
         List<String> keep = new ArrayList<>();
         for (int i = 0; i < articles.length(); i++) {
             JSONObject o = articles.optJSONObject(i);
-            if (o != null && !o.optString("image").isEmpty()) {
+            if (o == null) continue;
+            if (!o.optString("image").isEmpty()) {
                 keep.add(o.optString("image"));
+            }
+            // Togetter post avatars/photos share the image cache.
+            JSONArray posts = o.optJSONArray("posts");
+            if (posts == null) continue;
+            for (int j = 0; j < posts.length(); j++) {
+                JSONObject post = posts.optJSONObject(j);
+                if (post == null) continue;
+                if (!post.optString("avatar").isEmpty()) {
+                    keep.add(post.optString("avatar"));
+                }
+                if (!post.optString("image").isEmpty()) {
+                    keep.add(post.optString("image"));
+                }
             }
         }
         for (File file : files) {
