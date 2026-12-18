@@ -1598,7 +1598,12 @@ public class MainActivity extends Activity {
             LinearLayout header = row();
             header.setPadding(0, dp(12), 0, dp(2));
             LinearLayout titleCol = col();
-            TextView groupTitle = tv(group, 14, INK, true);
+            // Heading carries the group total, e.g.
+            // "今月支払い (12月) 総額60,000" (来月も同様).
+            TextView groupTitle = tv(
+                    NewsStore.paymentGroupHeading(
+                            group, groupTotal),
+                    14, INK, true);
             titleCol.addView(groupTitle);
             // 今月支払い heading also shows 現金 − 支払額 as
             // 余剰 / 不足 (cash = deposit-like categories).
@@ -1617,11 +1622,6 @@ public class MainActivity extends Activity {
                 titleCol.addView(surplusView);
             }
             header.addView(titleCol, weight(1f));
-            TextView groupSum = tv(NewsStore.formatYen(groupTotal),
-                    14, Color.rgb(235, 90, 90), true);
-            groupSum.setGravity(Gravity.END);
-            groupSum.setSingleLine(true);
-            header.addView(groupSum, wrap());
             root.addView(header);
             if (groupCount == 0) {
                 TextView none = tv("なし", 13, GRAY, false);

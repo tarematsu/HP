@@ -21,6 +21,7 @@ describe("asset snapshot payload", () => {
         bank: "ゆうちょ銀行",
         next_payment_date: "2026-12-28",
         interval_months: 1,
+        day_of_month: 27,
       }],
       holdings: [{
         name: "eMAXIS Slim 全世界株式",
@@ -74,6 +75,7 @@ describe("asset snapshot payload", () => {
         bank: "ゆうちょ銀行",
         nextPaymentDate: "2026-12-28",
         intervalMonths: 1,
+        dayOfMonth: 27,
       }],
       history: [
         { date: "2026-12-18", totalYen: 1243468 },

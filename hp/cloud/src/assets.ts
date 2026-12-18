@@ -59,6 +59,10 @@ export interface AssetRecurringPayment {
   bank: string;
   nextPaymentDate: string;
   intervalMonths: number;
+  // Nominal debit day (e.g. 27 for 家賃・奨学金 whose Dec debit
+  // shifts to the 28th); the app uses it to project next
+  // month's occurrence into 来月支払い. 0 = use nextPaymentDate.
+  dayOfMonth: number;
 }
 export interface AssetSnapshot {
   totalYen: number;
@@ -207,15 +211,21 @@ export function parseAssetSnapshot(
     const intervalMonths = entry.interval_months === undefined
       ? 1
       : yen(entry.interval_months);
+    const dayOfMonth = entry.day_of_month === undefined
+      ? 0
+      : yen(entry.day_of_month);
     if (!paymentName || amountYen === null || amountYen <= 0
         || nextPaymentDate === null || intervalMonths === null
-        || intervalMonths < 0 || intervalMonths > 12) return null;
+        || intervalMonths < 0 || intervalMonths > 12
+        || dayOfMonth === null || dayOfMonth < 0
+        || dayOfMonth > 31) return null;
     recurringPayments.push({
       name: paymentName,
       amountYen,
       bank,
       nextPaymentDate,
       intervalMonths,
+      dayOfMonth,
     });
   }
 

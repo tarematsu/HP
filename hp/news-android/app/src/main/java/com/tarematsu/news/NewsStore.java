@@ -2433,6 +2433,52 @@ final class NewsStore {
                 .format(cal.getTime());
     }
 
+    /**
+     * Nominal monthly payment date (yyyy-MM-dd) in the month
+     * `months` after `date`, shifted forward over Sat/Sun
+     * (bank debit on the next business day; national holidays
+     * are not modeled). nominalDay <= 0 keeps date's day.
+     * Used to 先回り: a monthly payment due this month also
+     * appears in 来月支払い (家賃・奨学金・楽天カード等).
+     */
+    static String addMonthsPaymentDate(
+            String date, int months, int nominalDay) {
+        if (date == null || date.length() < 10) return "";
+        try {
+            java.util.Calendar cal =
+                    java.util.Calendar.getInstance(
+                            java.util.TimeZone.getTimeZone(
+                                    "Asia/Tokyo"));
+            cal.set(Integer.parseInt(date.substring(0, 4)),
+                    Integer.parseInt(date.substring(5, 7)) - 1, 1);
+            cal.add(java.util.Calendar.MONTH, months);
+            int day = nominalDay > 0 ? nominalDay
+                    : Integer.parseInt(date.substring(8, 10));
+            day = Math.min(day, cal.getActualMaximum(
+                    java.util.Calendar.DAY_OF_MONTH));
+            cal.set(java.util.Calendar.DAY_OF_MONTH, day);
+            int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+            if (dow == java.util.Calendar.SATURDAY) {
+                cal.add(java.util.Calendar.DAY_OF_MONTH, 2);
+            } else if (dow == java.util.Calendar.SUNDAY) {
+                cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
+            }
+            SimpleDateFormat format = new SimpleDateFormat(
+                    "yyyy-MM-dd", Locale.JAPAN);
+            format.setTimeZone(
+                    java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+            return format.format(cal.getTime());
+        } catch (NumberFormatException e) {
+            return "";
+        }
+    }
+
+    /** "今月支払い (12月) 総額60,000" heading with group total. */
+    static String paymentGroupHeading(String group, long total) {
+        return group + " 総額"
+                + String.format(Locale.JAPAN, "%,d", total);
+    }
+
     /** Group headings with the actual month, e.g.
      *  "今月支払い (12月)" / "来月支払い (1月)" (JST). */
     static String[] paymentGroupLabels(long updatedAt) {
@@ -2558,6 +2604,45 @@ final class NewsStore {
                         debt.optString("nextPaymentDate"));
                 payment.put("bank", paymentBankForDebt(debt));
                 payments.add(payment);
+                // 楽天カード リボ (残高スライド): next month's
+                // payment is calculable now (balance after this
+                // month's principal, sliding principal + fee),
+                // so 先回りして来月支払いにも載せる. The group
+                // filter below drops it when it falls beyond
+                // 来月 (e.g. current payment already next month).
+                if ("rakuten-sliding".equals(
+                                debt.optString("kind"))
+                        || (debt.optString("kind").isEmpty()
+                                && debt.optString("name")
+                                        .contains("楽天"))) {
+                    long balanceAfter = debt.optLong(
+                            "balanceYen", 0)
+                            - debt.optLong("principalYen", 0);
+                    String nextDate = addMonthsPaymentDate(
+                            debt.optString("nextPaymentDate"),
+                            1, 27);
+                    if (balanceAfter > 0 && !nextDate.isEmpty()) {
+                        long principalNext = Math.min(
+                                revolvingPrincipal(balanceAfter),
+                                balanceAfter);
+                        long feeNext = balanceAfter
+                                * debt.optLong("rateBps", 1764)
+                                / 10_000 / 12;
+                        JSONObject next = new JSONObject();
+                        next.put("name", displayDebtName(
+                                debt.optString("name")));
+                        next.put("amount",
+                                principalNext + feeNext);
+                        next.put("detail", "元金 "
+                                + formatYen(principalNext)
+                                + "＋手数料 "
+                                + formatYen(feeNext) + "（推定）");
+                        next.put("date", nextDate);
+                        next.put("bank",
+                                paymentBankForDebt(debt));
+                        payments.add(next);
+                    }
+                }
             }
         }
         // Recurring bank debits detected from past Money
@@ -2568,23 +2653,47 @@ final class NewsStore {
         if (recurring != null) {
             java.util.Set<String> seen = new java.util.HashSet<>();
             for (JSONObject payment : payments) {
-                seen.add(payment.optString("name"));
+                seen.add(payment.optString("name") + "|"
+                        + payment.optString("date"));
             }
             for (int i = 0; i < recurring.length(); i++) {
                 JSONObject entry = recurring.optJSONObject(i);
                 if (entry == null) continue;
                 String name = entry.optString("name").trim();
                 long amount = entry.optLong("amountYen", 0);
-                if (name.isEmpty() || amount <= 0
-                        || seen.contains(name)) continue;
-                seen.add(name);
-                JSONObject payment = new JSONObject();
-                payment.put("name", name);
-                payment.put("amount", amount);
-                payment.put("date",
-                        entry.optString("nextPaymentDate"));
-                payment.put("bank", entry.optString("bank"));
-                payments.add(payment);
+                if (name.isEmpty() || amount <= 0) continue;
+                int interval = entry.optInt("intervalMonths", 1);
+                int nominalDay = entry.optInt("dayOfMonth", 0);
+                String date = entry.optString("nextPaymentDate");
+                // 先回り: monthly (or bimonthly) debits due
+                // this month also appear next month, so
+                // 来月支払い is complete before the month turns
+                // (家賃・奨学金等). One-off (interval 0) stays
+                // single. Occurrences beyond 来月 are dropped
+                // by the group filter below.
+                for (int occurrence = 0; occurrence < 4;
+                        occurrence++) {
+                    if (date.isEmpty()
+                            || seen.contains(name + "|" + date)) {
+                        break;
+                    }
+                    seen.add(name + "|" + date);
+                    JSONObject payment = new JSONObject();
+                    payment.put("name", name);
+                    payment.put("amount", amount);
+                    payment.put("date", date);
+                    payment.put("bank", entry.optString("bank"));
+                    payments.add(payment);
+                    if (interval <= 0) break;
+                    String advanced = addMonthsPaymentDate(
+                            date, interval, nominalDay);
+                    if (advanced.isEmpty()
+                            || paymentGroup(advanced, updatedAt)
+                                    .isEmpty()) {
+                        break;
+                    }
+                    date = advanced;
+                }
             }
         }
         if (card != null) {
@@ -3248,19 +3357,20 @@ final class NewsStore {
                 String group = payment.optString("group");
                 if (!group.equals(lastGroup)) {
                     lastGroup = group;
-                    paymentBody.append(group);
+                    long monthTotal = 0;
+                    for (int j = 0; j < payments.length(); j++) {
+                        JSONObject other =
+                                payments.optJSONObject(j);
+                        if (other != null && group.equals(
+                                other.optString("group"))) {
+                            monthTotal += other.optLong(
+                                    "amount", 0);
+                        }
+                    }
+                    paymentBody.append(paymentGroupHeading(
+                            group, monthTotal));
                     if (group.equals(paymentGroupLabels(
                                     updatedAt)[0]) && hasCash) {
-                        long monthTotal = 0;
-                        for (int j = 0; j < payments.length(); j++) {
-                            JSONObject other =
-                                    payments.optJSONObject(j);
-                            if (other != null && group.equals(
-                                    other.optString("group"))) {
-                                monthTotal += other.optLong(
-                                        "amount", 0);
-                            }
-                        }
                         paymentBody.append("　")
                                 .append(cashSurplusText(
                                         cashYen, monthTotal));

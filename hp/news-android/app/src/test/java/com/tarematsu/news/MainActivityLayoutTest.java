@@ -1239,7 +1239,7 @@ public class MainActivityLayoutTest {
                 + "\"recurringPayments\":[{\"name\":\"家賃\","
                 + "\"amountYen\":35330,\"bank\":\"ゆうちょ銀行\","
                 + "\"nextPaymentDate\":\"2026-12-28\","
-                + "\"intervalMonths\":1}],"
+                + "\"intervalMonths\":1,\"dayOfMonth\":27}],"
                 + "\"history\":[{\"date\":\"2026-12-18\","
                 + "\"totalYen\":1243468},{\"date\":\"2026-12-19\","
                 + "\"totalYen\":1234567}],"
@@ -1256,7 +1256,8 @@ public class MainActivityLayoutTest {
                 paymentRow.optString("marketName"));
         org.json.JSONArray payments =
                 paymentRow.optJSONArray("assetPayments");
-        assertTrue(payments != null && payments.length() == 2);
+        // 家賃・楽天 are 先回り into 来月支払い too (Jan 27).
+        assertTrue(payments != null && payments.length() == 4);
         org.json.JSONObject rakutenPay = payments.optJSONObject(1);
         assertEquals("楽天カード リボ",
                 rakutenPay.optString("name"));
@@ -1284,6 +1285,28 @@ public class MainActivityLayoutTest {
         assertEquals("家賃", rentPay.optString("name"));
         assertTrue(rentPay.optLong("amount") == 35330);
         assertTrue(rakutenPay.optLong("cumulativeYen") == 51410);
+        // 来月分: 家賃 ¥35,330 on Jan 27 (nominal 27th, not
+        // the weekend-shifted Dec 28 + 1 month) and 楽天
+        // リボ ¥15,948 (元金 ¥9,000 + 手数料 ¥6,948 on the
+        // post-December balance ¥472,674).
+        org.json.JSONObject rentJan = payments.optJSONObject(2);
+        assertEquals("家賃", rentJan.optString("name"));
+        assertEquals("2027-01-27", rentJan.optString("date"));
+        assertEquals("来月支払い (1月)", rentJan.optString("group"));
+        org.json.JSONObject rakutenJan = payments.optJSONObject(3);
+        assertEquals("楽天カード リボ",
+                rakutenJan.optString("name"));
+        assertEquals("2027-01-27", rakutenJan.optString("date"));
+        assertTrue(rakutenJan.optLong("amount") == 15948);
+        assertTrue(rakutenJan.optString("detail")
+                .contains("手数料 ¥6,948"));
+        // Heading carries the group total.
+        assertEquals("今月支払い (12月) 総額51,410",
+                NewsStore.paymentGroupHeading(
+                        "今月支払い (12月)", 51410));
+        assertEquals("来月支払い (1月) 総額51,278",
+                NewsStore.paymentGroupHeading(
+                        "来月支払い (1月)", 35330 + 15948));
         assertEquals("純資産", rows.get(0).optString("marketName"));
         assertEquals("¥1,234,567",
                 rows.get(0).optString("marketPrice"));
@@ -1419,7 +1442,7 @@ public class MainActivityLayoutTest {
         org.json.JSONArray cardPayments = cardRows.get(
                 cardRows.size() - 1).optJSONArray("assetPayments");
         assertTrue(cardPayments != null
-                && cardPayments.length() == 4);
+                && cardPayments.length() == 6);
         org.json.JSONObject olivePay = null;
         for (int i = 0; i < cardPayments.length(); i++) {
             org.json.JSONObject payment =
@@ -1576,8 +1599,9 @@ public class MainActivityLayoutTest {
         org.json.JSONArray smbcPayments = debtRows.get(3)
                 .optJSONArray("assetPayments");
         // 通常分＋リボは合計1行（内訳併記）: 家賃 + 三井住友合計.
+        // 家賃 Dec + Jan (先回り) + 三井住友合計.
         assertTrue(smbcPayments != null
-                && smbcPayments.length() == 2);
+                && smbcPayments.length() == 3);
         assertEquals("ゆうちょ銀行",
                 smbcPayments.optJSONObject(0).optString("bank"));
         org.json.JSONObject smbcCombined =
