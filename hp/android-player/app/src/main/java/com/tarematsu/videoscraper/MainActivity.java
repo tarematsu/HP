@@ -95,6 +95,8 @@ public final class MainActivity extends Activity {
     private WebView webView;
     private WebView mangaView;
     private LinearLayout mangaTabBar;
+    private TextView mangaTabHandle;
+    private final Runnable hideMangaTabBar = this::hideMangaTabBarNow;
     private int mangaPage;
     private boolean mangaGuardArmed;
     private FrameLayout rootLayout;
@@ -271,46 +273,109 @@ public final class MainActivity extends Activity {
     // Bottom-right tab switcher overlaid on every manga page, mirroring
     // the player filter menu (縦/横/アニメ/漫画1/漫画2/漫画3/NG) so the
     // user can jump straight back to a player tab or another manga page.
-    // The current manga tab is highlighted.
+    // The current manga tab is highlighted. Kept unobtrusive: small,
+    // semi-transparent, and auto-hides after a few seconds, leaving only
+    // a faint handle at the bottom-right edge; tapping it re-shows the bar.
     private void showMangaTabBar(int currentPage) {
         removeMangaTabBar();
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(0xcc111111);
-        int pad = dp(4);
+        bar.setBackgroundColor(0x66111111);
+        int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
         String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "NG"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView tab = new TextView(this);
             tab.setText(labels[i]);
-            tab.setTextSize(13);
+            tab.setTextSize(11);
             tab.setGravity(Gravity.CENTER);
-            tab.setPadding(dp(8), dp(6), dp(8), dp(6));
+            tab.setPadding(dp(6), dp(3), dp(6), dp(3));
             boolean current = index >= 3 && index <= 5 && index - 2 == currentPage;
-            tab.setTextColor(current ? 0xffffffff : 0xffcccccc);
-            tab.setBackgroundColor(current ? 0xff2563eb : 0x00000000);
+            tab.setTextColor(current ? 0xddffffff : 0xaacccccc);
+            tab.setBackgroundColor(current ? 0x992563eb : 0x00000000);
             tab.setClickable(true);
             tab.setFocusable(true);
-            tab.setOnClickListener(v -> onMangaTabSelected(index));
+            tab.setOnClickListener(v -> {
+                scheduleMangaTabBarHide();
+                onMangaTabSelected(index);
+            });
             bar.addView(tab, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.BOTTOM | Gravity.END;
-        lp.setMargins(dp(8), dp(8), dp(8), dp(16));
+        lp.setMargins(dp(6), dp(6), dp(6), dp(10));
         mangaTabBar = bar;
         rootLayout.addView(bar, lp);
         bar.bringToFront();
+        // Faint edge handle shown only while the bar is auto-hidden.
+        TextView handle = new TextView(this);
+        handle.setText("≡");
+        handle.setTextSize(12);
+        handle.setGravity(Gravity.CENTER);
+        handle.setTextColor(0x99ffffff);
+        handle.setBackgroundColor(0x44111111);
+        handle.setPadding(dp(8), dp(4), dp(8), dp(4));
+        handle.setClickable(true);
+        handle.setFocusable(true);
+        handle.setVisibility(View.GONE);
+        handle.setOnClickListener(v -> revealMangaTabBar());
+        FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.gravity = Gravity.BOTTOM | Gravity.END;
+        hp.setMargins(dp(6), dp(6), dp(6), dp(10));
+        mangaTabHandle = handle;
+        rootLayout.addView(handle, hp);
+        scheduleMangaTabBarHide();
+    }
+
+    private void scheduleMangaTabBarHide() {
+        if (mangaTabBar == null) return;
+        mangaTabBar.removeCallbacks(hideMangaTabBar);
+        mangaTabBar.postDelayed(hideMangaTabBar, 3500);
+    }
+
+    private void hideMangaTabBarNow() {
+        LinearLayout bar = mangaTabBar;
+        if (bar == null || bar.getVisibility() != View.VISIBLE) return;
+        bar.animate().alpha(0f).setDuration(250).withEndAction(() -> {
+            if (mangaTabBar != bar) return;
+            bar.setVisibility(View.GONE);
+            bar.setAlpha(1f);
+            if (mangaTabHandle != null) {
+                mangaTabHandle.setVisibility(View.VISIBLE);
+                mangaTabHandle.bringToFront();
+            }
+        }).start();
+    }
+
+    private void revealMangaTabBar() {
+        if (mangaTabBar == null) return;
+        if (mangaTabHandle != null) mangaTabHandle.setVisibility(View.GONE);
+        mangaTabBar.animate().cancel();
+        mangaTabBar.setAlpha(1f);
+        mangaTabBar.setVisibility(View.VISIBLE);
+        mangaTabBar.bringToFront();
+        scheduleMangaTabBarHide();
     }
 
     private void removeMangaTabBar() {
-        if (mangaTabBar == null) return;
-        if (mangaTabBar.getParent() instanceof ViewGroup) {
-            ((ViewGroup) mangaTabBar.getParent()).removeView(mangaTabBar);
+        if (mangaTabBar != null) {
+            mangaTabBar.removeCallbacks(hideMangaTabBar);
+            mangaTabBar.animate().cancel();
+            if (mangaTabBar.getParent() instanceof ViewGroup) {
+                ((ViewGroup) mangaTabBar.getParent()).removeView(mangaTabBar);
+            }
+            mangaTabBar = null;
         }
-        mangaTabBar = null;
+        if (mangaTabHandle != null) {
+            if (mangaTabHandle.getParent() instanceof ViewGroup) {
+                ((ViewGroup) mangaTabHandle.getParent()).removeView(mangaTabHandle);
+            }
+            mangaTabHandle = null;
+        }
     }
 
     private int dp(int value) {

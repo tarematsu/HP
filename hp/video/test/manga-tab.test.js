@@ -109,3 +109,14 @@ test('manga pages show bottom-right tab switcher overlay', () => {
   assert.match(activity, /#blockButton/);
   assert.match(activity, /removeMangaTabBar\(\);\s*if \(mangaView == null\) return;/);
 });
+
+test('manga tab overlay is small, semi-transparent, and auto-hides', () => {
+  assert.match(activity, /bar\.setBackgroundColor\(0x66111111\)/);
+  assert.match(activity, /tab\.setTextSize\(11\)/);
+  assert.match(activity, /postDelayed\(hideMangaTabBar, 3500\)/);
+  assert.match(activity, /animate\(\)\.alpha\(0f\)/);
+  // Faint edge handle re-shows the bar; cleanup removes both views.
+  assert.match(activity, /handle\.setOnClickListener\(v -> revealMangaTabBar\(\)\)/);
+  assert.match(activity, /mangaTabBar\.removeCallbacks\(hideMangaTabBar\)/);
+  assert.match(activity, /mangaTabHandle = null;/);
+});
