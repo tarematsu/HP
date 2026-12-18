@@ -1170,8 +1170,125 @@ public class MainActivity extends Activity {
                 if (i < accounts.length() - 1) root.addView(divider());
             }
         }
+
+        if (article.optBoolean("cardUsage")) {
+            root.addView(assetSectionTitle("クレカ"));
+            long cardTotal = article.optLong("cardTotal", 0);
+            long remaining = article.optLong("cardRemaining", 0);
+            TextView total = tv("今月のクレカ利用額 "
+                    + NewsStore.formatYen(cardTotal), 20, INK, true);
+            root.addView(total);
+            TextView remain = tv("あと使える額 "
+                    + NewsStore.formatYen(Math.max(0, remaining))
+                    + (remaining < 0
+                            ? "（超過 " + NewsStore.formatYen(-remaining)
+                                    + "）"
+                            : ""),
+                    15, remaining < 0
+                            ? Color.rgb(245, 146, 0) : GRAY, false);
+            remain.setPadding(0, dp(2), 0, 0);
+            root.addView(remain);
+            JSONArray places = article.optJSONArray("cardPlaces");
+            if (places != null && places.length() > 0) {
+                LinearLayout pieRow = row();
+                pieRow.setGravity(Gravity.CENTER_VERTICAL);
+                pieRow.setPadding(0, dp(10), 0, 0);
+                pieRow.addView(cardPieChart(places, cardTotal),
+                        new LinearLayout.LayoutParams(dp(140), dp(140)));
+                LinearLayout legend = col();
+                for (int i = 0; i < places.length(); i++) {
+                    JSONObject place = places.optJSONObject(i);
+                    if (place == null) continue;
+                    LinearLayout line = row();
+                    line.setPadding(dp(12), dp(3), 0, dp(3));
+                    View dot = new View(this);
+                    dot.setBackground(rounded(
+                            MF_PIE_COLORS[i % MF_PIE_COLORS.length], 4));
+                    line.addView(dot, new LinearLayout.LayoutParams(
+                            dp(10), dp(10)));
+                    TextView label = tv(place.optString("name")
+                            + " " + NewsStore.formatYen(
+                                    place.optLong("amount", 0)),
+                            13, INK, false);
+                    label.setSingleLine(true);
+                    label.setPadding(dp(8), 0, 0, 0);
+                    line.addView(label);
+                    legend.addView(line);
+                }
+                pieRow.addView(legend, weight(1f));
+                root.addView(pieRow);
+            }
+            JSONArray recent = article.optJSONArray("cardRecent");
+            if (recent != null && recent.length() > 0) {
+                TextView recentTitle = tv("直近明細", 13, GRAY, true);
+                recentTitle.setPadding(0, dp(12), 0, dp(2));
+                root.addView(recentTitle);
+                for (int i = 0; i < recent.length(); i++) {
+                    JSONObject item = recent.optJSONObject(i);
+                    if (item == null) continue;
+                    LinearLayout line = row();
+                    line.setPadding(0, dp(6), 0, dp(6));
+                    TextView label = tv(item.optString("date") + " "
+                            + item.optString("place"), 14, INK, false);
+                    label.setSingleLine(true);
+                    line.addView(label, weight(1f));
+                    TextView value = tv(NewsStore.formatYen(
+                            item.optLong("amountYen", 0)), 14, INK, true);
+                    value.setGravity(Gravity.END);
+                    line.addView(value, wrap());
+                    root.addView(line);
+                    if (i < recent.length() - 1) {
+                        root.addView(divider());
+                    }
+                }
+            }
+        }
         return root;
     }
+
+    /**
+     * Card merchant pie on the ¥30,000 scale (native parity): the
+     * denominator is max(30000, total); under budget the unspent
+     * remainder is a dark empty track, over budget the slices fill
+     * the whole circle in normal proportions.
+     */
+    private View cardPieChart(JSONArray places, long cardTotal) {
+        final long[] amounts = new long[places.length()];
+        for (int i = 0; i < places.length(); i++) {
+            JSONObject place = places.optJSONObject(i);
+            amounts[i] = place == null
+                    ? 0 : Math.max(0, place.optLong("amount", 0));
+        }
+        final long denominator = Math.max(
+                NewsStore.CARD_BUDGET_YEN, cardTotal);
+        View pie = new View(this) {
+            @Override
+            protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setStyle(Paint.Style.STROKE);
+                float stroke = Math.min(getWidth(), getHeight()) * 0.22f;
+                paint.setStrokeWidth(stroke);
+                float inset = stroke / 2 + dp(2);
+                RectF rect = new RectF(inset, inset,
+                        getWidth() - inset, getHeight() - inset);
+                paint.setColor(Color.rgb(52, 58, 66));
+                canvas.drawArc(rect, 0f, 360f, false, paint);
+                float start = -90f;
+                for (int i = 0; i < amounts.length; i++) {
+                    if (amounts[i] <= 0) continue;
+                    float sweep = amounts[i] * 360f / denominator;
+                    paint.setColor(MF_PIE_COLORS[
+                            i % MF_PIE_COLORS.length]);
+                    canvas.drawArc(rect, start, sweep, false, paint);
+                    start += sweep;
+                }
+            }
+        };
+        pie.setContentDescription("クレカ店名円グラフ");
+        return pie;
+    }
+
 
     /** Donut pie of positive category amounts (MF 資産内訳). */
     private View assetPieChart(JSONArray categories) {

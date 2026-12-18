@@ -1905,6 +1905,10 @@ final class NewsStore {
     // Wi-Fi auto-refresh work unchanged.
     static final String ASSETS_URL =
             "https://homepanel-cloud.tarematsu.workers.dev/v1/assets";
+    static final String CARD_USAGE_URL =
+            "https://homepanel-cloud.tarematsu.workers.dev/v1/card-usage";
+    /** Monthly card budget scale, same as the native panel. */
+    static final long CARD_BUDGET_YEN = 30_000;
 
     private static List<JSONObject> fetchAssetItems(Context context)
             throws Exception {
@@ -1938,10 +1942,91 @@ final class NewsStore {
                 json = new String(readAll(in, 1024 * 1024),
                         StandardCharsets.UTF_8);
             }
-            return parseAssetSnapshot(new JSONObject(json));
+            return parseAssetSnapshot(new JSONObject(json),
+                    fetchCardUsage(token.trim()));
         } finally {
             conn.disconnect();
         }
+    }
+
+
+    /**
+     * Credit-card usage (same source as the native panel: SMBC/Olive
+     * notification mail aggregated daily into the cloud). Read with
+     * the same embedded assets token; any failure returns null so
+     * the 資産 tab still shows without the card section.
+     */
+    private static JSONObject fetchCardUsage(String token) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection)
+                    new URL(CARD_USAGE_URL).openConnection();
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + token);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) return null;
+            String json;
+            try (InputStream in = conn.getInputStream()) {
+                json = new String(readAll(in, 256 * 1024),
+                        StandardCharsets.UTF_8);
+            }
+            JSONObject card = new JSONObject(json);
+            return card.has("monthTotalYen") ? card : null;
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /** Remaining budget; negative means over. */
+    static long cardRemainingYen(long monthTotalYen) {
+        return CARD_BUDGET_YEN - monthTotalYen;
+    }
+
+    /**
+     * Merchant totals for the card pie: top 4 places plus その他
+     * (which also absorbs items truncated from the 31-item list,
+     * so the slices always sum to the month total).
+     */
+    static JSONArray cardPlaceTotals(JSONArray items, long totalYen)
+            throws Exception {
+        java.util.Map<String, Long> byPlace =
+                new java.util.LinkedHashMap<>();
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                String place = item.optString("place").trim();
+                if (place.isEmpty()) continue;
+                byPlace.merge(place,
+                        item.optLong("amountYen", 0), Long::sum);
+            }
+        }
+        List<java.util.Map.Entry<String, Long>> sorted =
+                new ArrayList<>(byPlace.entrySet());
+        Collections.sort(sorted, (a, b) -> Long.compare(
+                b.getValue(), a.getValue()));
+        JSONArray places = new JSONArray();
+        long shown = 0;
+        for (int i = 0; i < Math.min(4, sorted.size()); i++) {
+            JSONObject entry = new JSONObject();
+            entry.put("name", sorted.get(i).getKey());
+            entry.put("amount", sorted.get(i).getValue().longValue());
+            places.put(entry);
+            shown += sorted.get(i).getValue();
+        }
+        long other = totalYen - shown;
+        if (other > 0) {
+            JSONObject entry = new JSONObject();
+            entry.put("name", "その他");
+            entry.put("amount", other);
+            places.put(entry);
+        }
+        return places;
     }
 
     static String formatYen(long yen) {
@@ -1985,6 +2070,11 @@ final class NewsStore {
     /** Cloud asset snapshot -> market-shaped rows. */
     static List<JSONObject> parseAssetSnapshot(JSONObject snapshot)
             throws Exception {
+        return parseAssetSnapshot(snapshot, null);
+    }
+
+    static List<JSONObject> parseAssetSnapshot(JSONObject snapshot,
+            JSONObject card) throws Exception {
         List<JSONObject> items = new ArrayList<>();
         long total = snapshot.optLong("totalYen", 0);
         long updatedAt = parseIsoDate(snapshot.optString("updatedAt"));
@@ -2132,6 +2222,49 @@ final class NewsStore {
         totalItem.put("assetNet", total);
         totalItem.put("assetCategories", dashCategories);
         totalItem.put("assetAccounts", dashAccounts);
+
+        // Credit-card usage section (native panel parity): month
+        // total, remaining budget, merchant pie on the ¥30,000
+        // scale, and recent items.
+        if (card != null) {
+            long cardTotal = card.optLong("monthTotalYen", 0);
+            JSONArray cardItems = card.optJSONArray("items");
+            totalItem.put("cardUsage", true);
+            totalItem.put("cardTotal", cardTotal);
+            totalItem.put("cardRemaining",
+                    cardRemainingYen(cardTotal));
+            totalItem.put("cardPlaces",
+                    cardPlaceTotals(cardItems, cardTotal));
+            JSONArray recent = new JSONArray();
+            StringBuilder cardBody = new StringBuilder();
+            cardBody.append("\n【クレカ】\n今月のクレカ利用額　")
+                    .append(formatYen(cardTotal)).append("\n");
+            long remaining = cardRemainingYen(cardTotal);
+            cardBody.append("あと使える額　")
+                    .append(formatYen(Math.max(0, remaining)));
+            if (remaining < 0) {
+                cardBody.append("（超過 ")
+                        .append(formatYen(-remaining)).append("）");
+            }
+            cardBody.append("\n");
+            if (cardItems != null) {
+                for (int i = 0; i < cardItems.length(); i++) {
+                    JSONObject item = cardItems.optJSONObject(i);
+                    if (item == null) continue;
+                    if (recent.length() < 3) recent.put(item);
+                    cardBody.append(item.optString("date"))
+                            .append("　")
+                            .append(item.optString("place"))
+                            .append("　")
+                            .append(formatYen(
+                                    item.optLong("amountYen", 0)))
+                            .append("\n");
+                }
+            }
+            totalItem.put("cardRecent", recent);
+            totalItem.put("body",
+                    totalItem.optString("body") + cardBody);
+        }
         items.add(totalItem);
 
         if (categories != null) {

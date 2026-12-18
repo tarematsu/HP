@@ -1,5 +1,5 @@
 import { json } from "./http";
-import { updateState } from "./snapshot";
+import { readState, updateState } from "./snapshot";
 import type { Env } from "./sources";
 
 // Credit-card usage summary pushed once a day by the Muse job that reads the
@@ -10,6 +10,10 @@ import type { Env } from "./sources";
 //
 // Contract: POST /v1/card-usage with the dedicated CARD_USAGE_TOKEN bearer
 // only (see auth.ts); broader action/device secrets are not accepted.
+// GET /v1/card-usage (ASSETS_TOKEN or CARD_USAGE_TOKEN) returns the same
+// payload for the よみもの 資産 tab. Reads come from an R2 mirror written
+// on each POST, so app reads cost zero D1 rows; a one-time fallback to
+// the D1 state row backfills the mirror for data pushed before it existed.
 // Body: { month_total_yen, items: [{ date, place, amount_yen }], updated_at }
 // date is "YYYY-MM-DD" (preferred) or "MM/DD"; updated_at is ISO 8601 or
 // epoch milliseconds. Items are most-recent first; at most 31 are kept.
@@ -18,6 +22,7 @@ const MAX_ITEMS = 31;
 const MAX_PLACE_CHARS = 64;
 const MAX_AMOUNT_YEN = 10_000_000;
 const MAX_TOTAL_YEN = 100_000_000;
+const R2_KEY = "card-usage/latest.json";
 
 export interface CardUsageItem {
   date: string;
@@ -109,5 +114,69 @@ export async function receiveCardUsage(request: Request, env: Env): Promise<Resp
     payload,
     observedAt: Date.parse(payload.updatedAt),
   });
+  await mirrorToR2(env, payload);
   return json({ ok: true, monthTotalYen: payload.monthTotalYen, items: payload.items.length });
+}
+
+async function mirrorToR2(env: Env, payload: CardUsagePayload): Promise<void> {
+  if (!env.DATA_BUCKET) return;
+  try {
+    await env.DATA_BUCKET.put(R2_KEY, JSON.stringify(payload), {
+      httpMetadata: { contentType: "application/json" },
+    });
+  } catch {
+    // Mirror is best-effort; the D1 state row remains authoritative
+    // for the native dashboard and the GET fallback below.
+  }
+}
+
+function validStoredPayload(value: unknown): CardUsagePayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const monthTotalYen = yenAmount(record.monthTotalYen, MAX_TOTAL_YEN);
+  if (monthTotalYen === null || !Array.isArray(record.items)) return null;
+  const items: CardUsageItem[] = [];
+  for (const entry of record.items.slice(0, MAX_ITEMS)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const item = entry as Record<string, unknown>;
+    const date = validDate(item.date);
+    const amountYen = yenAmount(item.amountYen, MAX_AMOUNT_YEN);
+    const place = typeof item.place === "string" ? item.place.trim() : "";
+    if (!date || amountYen === null || !place || place.length > MAX_PLACE_CHARS) {
+      return null;
+    }
+    items.push({ date, place, amountYen });
+  }
+  const updatedAt = typeof record.updatedAt === "string"
+      && Number.isFinite(Date.parse(record.updatedAt))
+    ? record.updatedAt
+    : new Date(0).toISOString();
+  return { monthTotalYen, items, updatedAt };
+}
+
+export async function readCardUsage(env: Env): Promise<Response> {
+  if (env.DATA_BUCKET) {
+    try {
+      const object = await env.DATA_BUCKET.get(R2_KEY);
+      if (object) {
+        const payload = validStoredPayload(
+          JSON.parse(await object.text()) as unknown,
+        );
+        if (payload) return json(payload);
+      }
+    } catch {
+      // Fall through to the D1 state row.
+    }
+  }
+  const row = await readState(env, "card");
+  if (!row) return json({ error: "no card usage" }, { status: 404 });
+  let payload: CardUsagePayload | null = null;
+  try {
+    payload = validStoredPayload(JSON.parse(row.payload) as unknown);
+  } catch {
+    payload = null;
+  }
+  if (!payload) return json({ error: "no card usage" }, { status: 404 });
+  await mirrorToR2(env, payload);
+  return json(payload);
 }

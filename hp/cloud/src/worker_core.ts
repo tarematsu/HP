@@ -26,7 +26,7 @@ import {
   putDeviceConfig,
 } from "./device_control";
 import { getDeviceSync } from "./device_sync";
-import { receiveCardUsage } from "./card_usage";
+import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readAssets, receiveAssets } from "./assets";
 import { proxyRadarTile } from "./radar_tile";
 import type { Env } from "./sources";
@@ -318,9 +318,18 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   }
 
   if (path === "/v1/card-usage") {
-    if (request.method !== "POST") return methodNotAllowed(["POST"]);
-    if (!authorizedCardUsage(request, env)) return unauthorized();
-    return receiveCardUsage(request, env);
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    if (request.method === "POST") {
+      if (!authorizedCardUsage(request, env)) return unauthorized();
+      return receiveCardUsage(request, env);
+    }
+    // The よみもの app reads with its embedded assets token; the
+    // ingest token may read too. No broader secret is accepted.
+    if (!authorizedAssets(request, env)
+        && !authorizedCardUsage(request, env)) return unauthorized();
+    return readCardUsage(env);
   }
 
   if (path === "/v1/refresh") {

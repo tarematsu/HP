@@ -1272,6 +1272,45 @@ public class MainActivityLayoutTest {
                 .contains("114回（9年6か月）"));
         assertTrue(debtRow.optString("body")
                 .contains("手数料総額　¥323,390"));
+        // Credit-card usage section (native parity).
+        org.json.JSONObject card = new org.json.JSONObject(
+                "{\"monthTotalYen\":21671,\"items\":["
+                + "{\"date\":\"2026-12-18\",\"place\":\"AMAZON\","
+                + "\"amountYen\":10000},"
+                + "{\"date\":\"2026-12-17\",\"place\":\"AMAZON\","
+                + "\"amountYen\":2000},"
+                + "{\"date\":\"2026-12-16\",\"place\":\"電気\","
+                + "\"amountYen\":7912},"
+                + "{\"date\":\"2026-12-15\",\"place\":\"店A\","
+                + "\"amountYen\":1000},"
+                + "{\"date\":\"2026-12-14\",\"place\":\"店B\","
+                + "\"amountYen\":500},"
+                + "{\"date\":\"2026-12-13\",\"place\":\"店C\","
+                + "\"amountYen\":259}],"
+                + "\"updatedAt\":\"2026-12-18T23:00:00.000Z\"}");
+        java.util.List<org.json.JSONObject> cardRows =
+                NewsStore.parseAssetSnapshot(snapshot, card);
+        org.json.JSONObject dash = cardRows.get(0);
+        assertTrue(dash.optBoolean("cardUsage"));
+        assertTrue(dash.optLong("cardTotal") == 21671);
+        assertTrue(dash.optLong("cardRemaining") == 8329);
+        assertTrue(NewsStore.cardRemainingYen(35000) == -5000);
+        org.json.JSONArray places = dash.optJSONArray("cardPlaces");
+        // Top 4 merchants (AMAZON merged) + その他, summing to total.
+        assertTrue("places: " + places, places.length() == 5);
+        assertEquals("AMAZON",
+                places.optJSONObject(0).optString("name"));
+        assertTrue(places.optJSONObject(0).optLong("amount")
+                == 12000);
+        assertEquals("その他",
+                places.optJSONObject(4).optString("name"));
+        assertTrue(places.optJSONObject(4).optLong("amount")
+                == 259);
+        assertTrue(dash.optJSONArray("cardRecent").length() == 3);
+        assertTrue(dash.optString("body")
+                .contains("今月のクレカ利用額　¥21,671"));
+        assertTrue(dash.optString("body")
+                .contains("あと使える額　¥8,329"));
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);

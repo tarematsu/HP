@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { authorizedCardUsage } from "../src/auth";
-import { parseCardUsage } from "../src/card_usage";
+import { parseCardUsage, readCardUsage } from "../src/card_usage";
 import type { Env } from "../src/sources";
 
 const NOW = Date.parse("2026-12-18T08:00:00+09:00");
@@ -79,5 +79,57 @@ describe("card usage auth", () => {
     const unset = { API_TOKEN: "api" } as Env;
     expect(authorizedCardUsage(request("api"), unset)).toBe(false);
     expect(authorizedCardUsage(request("card-only"), unset)).toBe(false);
+  });
+});
+
+describe("card usage read for the app", () => {
+  const payload = {
+    monthTotalYen: 21671,
+    items: [{ date: "2026-12-18", place: "AMAZON CO JP", amountYen: 2350 }],
+    updatedAt: "2026-12-18T23:00:00.000Z",
+  };
+
+  it("serves the R2 mirror without touching D1", async () => {
+    let d1Touched = false;
+    const env = {
+      DATA_BUCKET: {
+        get: async () => ({ text: async () => JSON.stringify(payload) }),
+        put: async () => undefined,
+      },
+      DB: { prepare: () => { d1Touched = true; throw new Error("d1"); } },
+    } as unknown as Env;
+    const response = await readCardUsage(env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(payload);
+    expect(d1Touched).toBe(false);
+  });
+
+  it("falls back to the D1 state row and backfills the mirror", async () => {
+    const puts: string[] = [];
+    const env = {
+      DATA_BUCKET: {
+        get: async () => null,
+        put: async (key: string) => { puts.push(key); },
+      },
+      DB: {
+        prepare: () => ({
+          bind: () => ({
+            first: async () => ({ payload: JSON.stringify(payload) }),
+          }),
+        }),
+      },
+    } as unknown as Env;
+    const response = await readCardUsage(env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(payload);
+    expect(puts).toEqual(["card-usage/latest.json"]);
+  });
+
+  it("404s when nothing has been pushed yet", async () => {
+    const env = {
+      DATA_BUCKET: { get: async () => null, put: async () => undefined },
+      DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) },
+    } as unknown as Env;
+    expect((await readCardUsage(env)).status).toBe(404);
   });
 });
