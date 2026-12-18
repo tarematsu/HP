@@ -4,6 +4,7 @@ import test from 'node:test';
 
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../public/app-resilient.js', import.meta.url), 'utf8');
+const styles = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
 const activity = readFileSync(
   new URL('../../android-player/app/src/main/java/com/tarematsu/videoscraper/MainActivity.java', import.meta.url),
   'utf8',
@@ -85,4 +86,10 @@ test('opening manga pauses playback and mutes sound', () => {
   assert.match(app, /pausePlaybackForManga\(\);\s*if \(typeof bridge\?\.openMangaPage/);
   assert.match(app, /function pausePlaybackForManga\(\) \{\s*resetSoundOff\(\);/);
   assert.match(activity, /querySelectorAll\('video,audio'\)\.forEach\(v=>\{v\.muted=true;v\.pause\(\)\}\)/);
+});
+
+test('filter menu fits narrow portrait so all manga tabs show', () => {
+  assert.match(styles, /#orientationFilter \{[\s\S]*?overflow-x: auto/);
+  assert.match(styles, /@media \(max-width: 560px\) \{[\s\S]*?#timeDisplay \{ display: none; \}/);
+  assert.match(html, /styles\.css\?v=/);
 });
