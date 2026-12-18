@@ -137,7 +137,8 @@ public class MainActivity extends Activity {
     // Bottom tab sources; Yahoo categories live inside the Yahoo tab,
     // the other sources are their own store category keys.
     private static final String[] SOURCES = {
-        "Yahoo!", "はてブ", "note", "5chまとめ", "Gigazine", "株価",
+        "Yahoo!", "はてブ", "note", "5chまとめ", "Gigazine", "Togetter",
+        "株価",
     };
     private String selectedSource = SOURCES[0];
 
@@ -511,6 +512,8 @@ public class MainActivity extends Activity {
                                 ? "note 人気記事"
                                 : "Gigazine".equals(selectedSource)
                                         ? "GIGAZINE"
+                                        : "Togetter".equals(selectedSource)
+                                                ? "Togetter"
                                         : "株価".equals(selectedSource)
                                                 ? "株価・先物"
                                                 : "5chまとめ";
@@ -540,6 +543,8 @@ public class MainActivity extends Activity {
                             ? "人気記事"
                             : "Gigazine".equals(selectedSource)
                                     ? "新着"
+                                    : "Togetter".equals(selectedSource)
+                                            ? "注目のまとめ"
                                     : "株価".equals(selectedSource)
                                             ? "フルタイム相場"
                                             : "まとめ新着";
@@ -589,12 +594,13 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs: Yahoo! / はてブ / note / 5chまとめ / Gigazine. */
+    /** Bottom tabs: Yahoo! / はてブ / note / 5chまとめ / Gigazine /
+     * Togetter / 株価. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"Y!", "B!", "n", "5ch", "G", "¥"};
+        String[] icons = {"Y!", "B!", "n", "5ch", "G", "T", "¥"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
@@ -603,7 +609,7 @@ public class MainActivity extends Activity {
                     selected ? BLUE : GRAY, true);
             icon.setGravity(Gravity.CENTER);
             item.addView(icon);
-            TextView label = tv(SOURCES[i], 11,
+            TextView label = tv(SOURCES[i], 10,
                     selected ? BLUE : GRAY, selected);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);

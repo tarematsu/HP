@@ -732,6 +732,7 @@ public class MainActivityLayoutTest {
                         && NewsStore.isSupportedCategory("note")
                         && NewsStore.isSupportedCategory("5chまとめ")
                         && NewsStore.isSupportedCategory("Gigazine")
+                        && NewsStore.isSupportedCategory("Togetter")
                         && NewsStore.isSupportedCategory("株価"));
         // GIGAZINE RSS 2.0: CDATA description, dc:date, no comments.
         String gigazine = "<rss version=\"2.0\"><channel>"
@@ -751,6 +752,44 @@ public class MainActivityLayoutTest {
                         .equals("概要文です。")
                 && giga.get(0).optLong("pubEpoch") > 0
                 && giga.get(0).optBoolean("commentsDisabled"));
+    }
+
+    @Test
+    public void togetterRssAndBodyParsed() throws Exception {
+        String rss = "<rss version=\"2.0\"><channel>"
+                + "<item><guid>https://togetter.com/li/123</guid>"
+                + "<title>話題のまとめタイトル</title>"
+                + "<link>https://togetter.com/li/123</link>"
+                + "<description><![CDATA[まとめの概要です]]>"
+                + "</description>"
+                + "<pubDate>Fri, 18 Dec 2026 16:26:50 +0900</pubDate>"
+                + "</item></channel></rss>";
+        java.util.List<org.json.JSONObject> items =
+                NewsStore.parseTogetterRss(rss);
+        assertTrue("togetter rss parsed", items.size() == 1
+                && items.get(0).optString("title")
+                        .equals("話題のまとめタイトル")
+                && items.get(0).optString("category")
+                        .equals("Togetter")
+                && items.get(0).optLong("pubEpoch") > 0
+                && items.get(0).optBoolean("commentsDisabled"));
+        String html = "<section class=\"entry_main tweet_box\">"
+                + "<div class='list_box type_tweet impl_profile '"
+                + " data-index='0' data-id='1' data-user='alice'>"
+                + "<p class='tweet emj'><span>最初のポスト本文です。"
+                + "</span></p></div>"
+                + "<figure class=\"list_box type_amazon\"><p>"
+                + "<a href=\"https://example.com\">広告商品リンク</a>"
+                + "</p></figure>"
+                + "<div class='list_box type_tweet ' data-index='1'"
+                + " data-id='2' data-user='bob'>"
+                + "<p class='tweet emj'><span>二つ目のポスト<br>続き"
+                + "</span></p></div></section>";
+        String body = NewsStore.extractTogetterBody(html);
+        assertTrue("togetter posts extracted in order",
+                body.contains("@alice\n最初のポスト本文です。")
+                        && body.contains("@bob\n二つ目のポスト\n続き")
+                        && !body.contains("広告商品リンク"));
     }
 
     @Test

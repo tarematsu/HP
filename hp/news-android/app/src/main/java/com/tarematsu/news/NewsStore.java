@@ -63,7 +63,7 @@ final class NewsStore {
      * inside the Yahoo! tab.
      */
     static final String[] EXTERNAL_SOURCES = {
-        "はてブ", "note", "5chまとめ", "Gigazine", "株価",
+        "はてブ", "note", "5chまとめ", "Gigazine", "Togetter", "株価",
     };
 
     static boolean isExternalSource(String category) {
@@ -1070,7 +1070,7 @@ final class NewsStore {
         return categoryCount;
     }
 
-    // ---- External sources (はてブ / note / 5chまとめ / Gigazine) ----
+    // ---- External sources (はてブ / note / 5chまとめ / Gigazine / Togetter) ----
 
     private static final int EXTERNAL_FETCH_ARTICLES = 30;
 
@@ -1196,6 +1196,31 @@ final class NewsStore {
         if ("Gigazine".equals(category)) {
             return parseGigazineRss(fetchText(
                     "https://gigazine.net/news/rss_2.0/"));
+        }
+        if ("Togetter".equals(category)) {
+            // 注目のまとめ + 人気のまとめ (10 items each), deduped.
+            List<JSONObject> items = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            Exception error = null;
+            for (String feed : new String[] {
+                    "https://togetter.com/rss/hot",
+                    "https://togetter.com/rss/popular"}) {
+                try {
+                    for (JSONObject item : parseTogetterRss(
+                            fetchText(feed))) {
+                        if (seen.add(item.optString("url"))) {
+                            items.add(item);
+                        }
+                    }
+                } catch (Exception e) {
+                    error = e;
+                    Log.w(TAG, "togetter " + feed + " failed: "
+                            + shortError(e));
+                }
+            }
+            if (items.isEmpty() && error != null) throw error;
+            sortNewestFirst(items);
+            return items;
         }
         // 5chまとめ: new posts from several matome sites' RDF feeds.
         String[][] feeds = {
@@ -1581,6 +1606,76 @@ final class NewsStore {
         return items;
     }
 
+    /**
+     * Togetter RSS 2.0 (注目のまとめ / 人気のまとめ): plain <item>
+     * with CDATA description and RFC822 pubDate, no image or
+     * counts in the feed. Bodies (the collected X posts) and the
+     * og:image are prefetched in enrichExternal; there is no
+     * comment section to prefetch, so the 24h ranking falls back
+     * to newest-first (all counts 0).
+     */
+    static List<JSONObject> parseTogetterRss(String rss)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile(
+                "<item>(.*?)</item>", Pattern.DOTALL).matcher(rss);
+        while (m.find()) {
+            String block = m.group(1);
+            String title = unescape(tag(block, "title")).trim();
+            String url = unescape(tag(block, "link")).trim();
+            if (title.isEmpty() || url.isEmpty()
+                    || !seen.add(url)) continue;
+            JSONObject item = externalItem("Togetter", title, url,
+                    "Togetter",
+                    parseRfc822Date(tag(block, "pubDate")));
+            item.put("description", stripTags(
+                    unescape(tag(block, "description"))).trim());
+            item.put("commentsDisabled", true);
+            item.put("commentsExhausted", true);
+            items.add(item);
+        }
+        return items;
+    }
+
+    private static long parseRfc822Date(String text) {
+        if (text == null || text.trim().isEmpty()) return 0;
+        try {
+            return new SimpleDateFormat(
+                    "EEE, dd MMM yyyy HH:mm:ss Z", Locale.US)
+                    .parse(text.trim()).getTime();
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    /**
+     * Togetter matome body: the collected X posts in order, each
+     * prefixed with its author handle. Generic extraction would
+     * mix in related-matome links and promos around the posts.
+     */
+    static String extractTogetterBody(String html) {
+        if (html == null || html.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        Matcher m = Pattern.compile(
+                "list_box type_tweet[^>]*data-user='([^']*)'"
+                        + ".*?<p class='tweet[^']*'>(.*?)</p>",
+                Pattern.DOTALL).matcher(html);
+        while (m.find()) {
+            String text = stripTags(m.group(2)
+                    .replaceAll("(?i)<br[^>]*>", "\n"))
+                    .replaceAll("\n{3,}", "\n\n").trim();
+            if (text.isEmpty()) continue;
+            if (sb.length() >= 20000) break;
+            if (sb.length() > 0) sb.append("\n\n");
+            if (!m.group(1).isEmpty()) {
+                sb.append("@").append(m.group(1)).append("\n");
+            }
+            sb.append(text);
+        }
+        return sb.toString();
+    }
+
     private static long parseIsoDate(String text) {
         if (text == null || text.trim().isEmpty()) return 0;
         String value = text.trim();
@@ -1662,11 +1757,14 @@ final class NewsStore {
             }
             fetchNoteComments(item, key);
         } else if ("はてブ".equals(category)
-                || "Gigazine".equals(category)) {
+                || "Gigazine".equals(category)
+                || "Togetter".equals(category)) {
             if (item.optString("body").isEmpty()) {
                 try {
                     String html = fetchText(item.optString("url"));
-                    String body = extractBody(html);
+                    String body = "Togetter".equals(category)
+                            ? extractTogetterBody(html) : "";
+                    if (body.isEmpty()) body = extractBody(html);
                     if (body.isEmpty()) {
                         body = item.optString("description");
                     }
