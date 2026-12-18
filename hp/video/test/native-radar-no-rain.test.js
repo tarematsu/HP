@@ -25,7 +25,7 @@ test('native radar waits only for cloud update notifications', () => {
 });
 
 test('native radar renders only the cloud-composited frame and loading fallback', () => {
-  assert.match(radarSection, /StretchRadarInto\(dc, bounds, radarFrameBitmap_\)/);
+  assert.match(radarSection, /StretchRadarInto\(dc, fitRect, radarFrameBitmap_\)/);
   assert.match(radarUi, /InvalidatePanelSection\(nativeMainWindow_, PanelSection::Radar\)/);
   assert.match(radarSection, /レーダー画像を準備中/);
   assert.doesNotMatch(radarSection, /雨雲レーダー|しばらく雨は降りません/);

@@ -209,7 +209,7 @@ void DrawCourse36ClockWasteNotices(
   const int gap = std::max(2, width * 12 / 1000);
   const int availableWidth = std::max(3, width - gap * 2);
   const int baseCellWidth = availableWidth / 3;
-  const int fontHeight = std::clamp(height * 30 / 100, 10, 15);
+  const int fontHeight = std::clamp(height * 42 / 100, 11, 17);
 
   HGDIOBJ previousFont = SelectObject(
       dc, CachedUiFont(fontHeight, FW_SEMIBOLD));

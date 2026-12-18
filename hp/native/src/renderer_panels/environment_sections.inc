@@ -19,7 +19,8 @@ void Renderer::DrawAirSection(HDC dc, const RECT& card) {
         connected ? Fixed(nativeSensors_.humidityCorrected, 0) + L"%" : L"--%"};
     const std::array<COLORREF, 3> colors{
         connected ? kWidgetGreen : kWidgetMuted,
-        connected ? kWidgetText : kWidgetMuted, kWidgetMuted};
+        connected ? kWidgetText : kWidgetMuted,
+        connected ? kWidgetBlueMuted : kWidgetMuted};
     const int statsHeight = SpanY(body, 270);
     const int statsGap = std::max(4, SpanX(body, 30));
     const int cardWidth = (static_cast<int>(body.right - body.left) - statsGap * 2) / 3;
@@ -85,6 +86,19 @@ void Renderer::DrawAirSection(HDC dc, const RECT& card) {
     DrawHistoryLine(dc, samples, plot, cutoff, kWindowMs,
                     humidityMin - 2, humidityMax + 2, kWidgetMuted, 1,
                     [](const AirHistorySample& s) { return s.humidity; }, PS_DOT);
+    SelectObject(dc, TierFont(FontTier::Small));
+    SetTextColor(dc, kWidgetSubtle);
+    const int labelHeight = std::clamp(SpanY(plot, 140), 12, 20);
+    RECT co2MaxRect{plot.left + 4, plot.top, plot.right - 4,
+                    plot.top + labelHeight};
+    DrawTextInRect(dc, L"CO2 " + std::to_wstring(static_cast<int>(co2Max)),
+                   co2MaxRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    RECT co2MinRect{plot.left + 4, plot.bottom - labelHeight,
+                    plot.right - 4, plot.bottom};
+    DrawTextInRect(dc, std::to_wstring(static_cast<int>(co2Min)),
+                   co2MinRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    DrawTextInRect(dc, L"24時間", co2MinRect,
+                   DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
   } else {
     SetTextColor(dc, kWidgetSubtle);
     DrawTextInRect(dc, L"履歴を取得中", plot, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
@@ -112,6 +126,11 @@ void Renderer::DrawWeatherSection(HDC dc, const RECT& card) {
       1, (static_cast<int>(body.right - body.left) - columnGap * (kColumns - 1)) / kColumns);
   const int rowHeight = std::max(1, (static_cast<int>(body.bottom - body.top) - rowGap) / 2);
 
+  const int dividerY = body.top + rowHeight + rowGap / 2;
+  AlphaBlendSolidColor(
+      dc, RECT{body.left, dividerY, body.right, dividerY + 1},
+      kWidgetOutline, 160);
+
   int index = 0;
   for (const auto& hourData : nativeDashboard_.weatherHours) {
     const int row = index / kColumns;
@@ -124,9 +143,9 @@ void Renderer::DrawWeatherSection(HDC dc, const RECT& card) {
         row == 1 ? body.bottom : top + rowHeight,
     };
     const int columnHeight = std::max(1, static_cast<int>(column.bottom - column.top));
-    const int hourHeight = std::max(1, columnHeight * 18 / 100);
-    const int iconSlotHeight = std::max(1, columnHeight * 42 / 100);
-    const int temperatureHeight = std::max(1, columnHeight * 22 / 100);
+    const int hourHeight = std::max(1, columnHeight * 16 / 100);
+    const int iconSlotHeight = std::max(1, columnHeight * 38 / 100);
+    const int temperatureHeight = std::max(1, columnHeight * 24 / 100);
 
     SetTextColor(dc, kWidgetMuted);
     RECT hourRect{column.left, column.top, column.right, column.top + hourHeight};

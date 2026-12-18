@@ -73,11 +73,11 @@ MainSections SplitWeatherRadarMatchedMainSections(
   // the right end of the row.
   const LONG maxWeatherWidth = std::max<LONG>(1, width - gapX * 2 - 2);
   const LONG weatherWidth = std::clamp<LONG>(
-      sideWidth * 90 / 100, 1L, maxWeatherWidth);
+      sideWidth * 86 / 100, 1L, maxWeatherWidth);
   const LONG formerRadarWidth =
       std::max<LONG>(2, width - sideWidth - gapX);
   const LONG radarWidth = std::clamp<LONG>(
-      formerRadarWidth / 2, 1L,
+      formerRadarWidth * 52 / 100, 1L,
       std::max<LONG>(1, width - weatherWidth - gapX * 2 - 1));
   const LONG bottom = std::min<LONG>(client.bottom, client.top + rowHeight);
 

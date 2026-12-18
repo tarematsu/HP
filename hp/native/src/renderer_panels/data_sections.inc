@@ -132,8 +132,8 @@ void Renderer::DrawEnergySectionUncached(HDC dc, const RECT& card) {
         (previousComplete ? Fixed(previousUsage, 1) : L"--.-");
 
     const int chartHeight = static_cast<int>(chart.bottom - chart.top);
-    const int legendHeight = std::clamp(chartHeight * 20 / 100, 12, 22);
-    const int axisHeight = std::clamp(chartHeight * 15 / 100, 10, 18);
+    const int legendHeight = std::clamp(chartHeight * 22 / 100, 14, 26);
+    const int axisHeight = std::clamp(chartHeight * 16 / 100, 12, 20);
     const int yLabelWidth = std::max(44, SpanX(body, 120));
     RECT legend{chart.left, chart.top, chart.right, chart.top + legendHeight};
     SelectObject(dc, TierFont(FontTier::Small));
@@ -296,7 +296,7 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
   const int lineHeight = std::clamp(SpanY(body, 80), 13, 26);
   const size_t rows = std::min<size_t>(3, nativeDashboard_.cardItems.size());
   SelectObject(dc, TierFont(FontTier::Small));
-  const int amountWidth = std::max(64, SpanX(body, 260));
+  const int amountWidth = std::max(60, SpanX(body, 210));
   for (size_t index = 0; index < rows; ++index) {
     const auto& item = nativeDashboard_.cardItems[index];
     const int top = listTop + static_cast<int>(index) * lineHeight;
@@ -347,9 +347,10 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
     static constexpr COLORREF kSliceColors[] = {
         kWidgetCyan, kWidgetOrange, kWidgetGreen, kWidgetBlueMuted,
         kWidgetSubtle};
-    const int diameter = std::min(chartHeight, SpanX(body, 420));
-    RECT pieRect{body.left, chartTop, body.left + diameter,
-                 chartTop + diameter};
+    const int diameter = std::min(chartHeight, SpanX(body, 300));
+    const int pieTop = chartTop + std::max(0, (chartHeight - diameter) / 2);
+    RECT pieRect{body.left, pieTop, body.left + diameter,
+                 pieTop + diameter};
     const double centerX = (pieRect.left + pieRect.right) / 2.0;
     const double centerY = (pieRect.top + pieRect.bottom) / 2.0;
     const double radius = diameter / 2.0;
@@ -389,19 +390,22 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
     SelectObject(dc, previousPen);
 
     // Legend with amounts, right of the pie.
-    const int legendLeft = pieRect.right + SpanX(body, 60);
+    const int legendLeft = pieRect.right + SpanX(body, 40);
     const int legendLineHeight =
         std::clamp(chartHeight / static_cast<int>(slices.size()), 13, 26);
+    const int legendTop = chartTop + std::max(
+        0, (chartHeight -
+            legendLineHeight * static_cast<int>(slices.size())) / 2);
     const int swatch = std::clamp(legendLineHeight * 55 / 100, 7, 14);
     for (size_t index = 0; index < slices.size(); ++index) {
-      const int top = chartTop + static_cast<int>(index) * legendLineHeight;
+      const int top = legendTop + static_cast<int>(index) * legendLineHeight;
       RECT swatchRect{legendLeft, top + (legendLineHeight - swatch) / 2,
                       legendLeft + swatch,
                       top + (legendLineHeight + swatch) / 2};
       FillRect(dc, &swatchRect,
                CachedSolidBrush(
                    kSliceColors[index % std::size(kSliceColors)]));
-      RECT labelRect{swatchRect.right + SpanX(body, 30), top,
+      RECT labelRect{swatchRect.right + SpanX(body, 20), top,
                      body.right - amountWidth, top + legendLineHeight};
       RECT amountRect{body.right - amountWidth, top, body.right,
                       top + legendLineHeight};

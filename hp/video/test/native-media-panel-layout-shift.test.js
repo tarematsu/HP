@@ -30,14 +30,14 @@ test('lower dashboard cards shift energy to old weather, weather to old radar, a
   assert.match(windows, /DrawCardSection\(scope\.dc, sections\.card\)/);
 });
 
-test('weather shrinks slightly, radar halves, and card panel fills the right end', () => {
+test('weather shrinks slightly, radar takes just over half, and card panel fills the right end', () => {
   assert.match(renderer, /MainSections SplitWeatherRadarMatchedMainSections/);
   assert.match(renderer, /dashboard\.side\.right - dashboard\.side\.left/);
   assert.match(renderer, /const LONG rowHeight = std::max<LONG>\(1, \(sideHeight - sideGap \* 2\) \/ 3\)/);
-  assert.match(renderer, /sideWidth \* 90 \/ 100/);
+  assert.match(renderer, /sideWidth \* 86 \/ 100/);
   assert.match(renderer, /const LONG bottom = std::min<LONG>\(client\.bottom, client\.top \+ rowHeight\)/);
   assert.match(renderer, /sections\.radar = RECT\{\s*client\.left, client\.top, client\.left \+ weatherWidth, bottom\}/);
-  assert.match(renderer, /formerRadarWidth \/ 2/);
+  assert.match(renderer, /formerRadarWidth \* 52 \/ 100/);
   assert.match(renderer, /sections\.card = RECT\{\s*sections\.energy\.right \+ gapX, client\.top, client\.right, bottom\}/);
   assert.match(renderer, /#define SplitMainSections\(client\)[\s\\]*SplitWeatherRadarMatchedMainSections\(\(client\), bounds_\)/);
 });

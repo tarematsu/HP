@@ -43,7 +43,7 @@ test('weather keeps the left-column row height at slightly reduced width', () =>
   assert.match(rendererPanels, /SplitWeatherRadarMatchedMainSections/);
   assert.match(rendererPanels, /const LONG rowHeight = std::max<LONG>\(1, \(sideHeight - sideGap \* 2\) \/ 3\);/);
   assert.match(rendererPanels, /client\.top \+ rowHeight/);
-  assert.match(rendererPanels, /sideWidth \* 90 \/ 100/);
+  assert.match(rendererPanels, /sideWidth \* 86 \/ 100/);
   assert.match(rendererPanels, /sections\.card = RECT/);
 });
 
