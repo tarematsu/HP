@@ -12,6 +12,7 @@ import {
   videoFeedCategory
 } from './video-orientation.js';
 import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
+import { applyPendingVideoBlocks } from './video-ng-queue.js';
 
 const SNAPSHOT_KEY = 'video/active-playback/v1.json';
 // Throttle marker: a tiny object whose customMetadata records the last
@@ -420,10 +421,16 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
   if (!env?.DB) return 0;
   const bucket = env?.DATA_BUCKET;
   const requestedAt = Date.parse(generatedAt);
+  // Batch-apply R2-queued NG events before rebuilding so the new
+  // snapshot excludes them. A successful apply forces this refresh
+  // past the throttles below; failures (D1 limit) leave the events
+  // pending and the refresh proceeds as before. The queue module
+  // gates the R2 list to once a minute per isolate.
+  const ngApplied = (await applyPendingVideoBlocks(env).catch(() => null))?.applied || 0;
   // Coalesce bursts in-isolate first so repeat calls in one isolate do not
   // even pay the R2 head checks.
   const last = LAST_REFRESH_BY_DB.get(env.DB);
-  if (last && Number.isFinite(requestedAt)
+  if (!ngApplied && last && Number.isFinite(requestedAt)
       && requestedAt - last.at >= 0
       && requestedAt - last.at < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
     return last.rowCount;
@@ -453,7 +460,7 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
         existingRowCount = Number(object.customMetadata.rowCount) || 0;
       }
     }
-    if (Number.isFinite(existingAt) && Number.isFinite(requestedAt)
+    if (!ngApplied && Number.isFinite(existingAt) && Number.isFinite(requestedAt)
         && requestedAt - existingAt >= 0
         && requestedAt - existingAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
       return existingRowCount;
@@ -513,7 +520,7 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
   // checkpoint (or with no version against a known checkpoint) would
   // regress or erase it, so those fall through to the merge/scan.
   const primed = readPrimedActivePlaybackRows(env.DB);
-  if (primed && Number.isFinite(requestedAt)) {
+  if (!ngApplied && primed && Number.isFinite(requestedAt)) {
     const primedAt = Date.parse(primed.generatedAt);
     const primedVersion = primed.feedVersion ?? null;
     const primedUsable = !(bucket && checkpoint

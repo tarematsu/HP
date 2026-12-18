@@ -5,6 +5,7 @@ import {
 } from './extractor.js';
 import { mediaHostFor } from './source-locator.js';
 import { refreshCompactedFeedSnapshot } from './source-feed-compacted.js';
+import { queueVideoBlock } from './video-ng-queue.js';
 
 const MAX_BODY_BYTES = 4096;
 const BLOCK_ACTION_HEADER = 'x-videoscraper-action';
@@ -68,6 +69,31 @@ export async function blockPlaybackMedia(env, request, options = {}) {
     normalized = normalizeExcludedMediaUrl(body.mediaUrl, mediaHostFor(env));
   } catch (error) {
     return { status: 400, data: { ok: false, error: String(error?.message || error) } };
+  }
+
+  // R2-first: registration succeeds even while D1 is over its daily
+  // limit. Pending events are batch-applied to D1 by the snapshot
+  // refresh (triggered right after this response) and the hourly
+  // cron. The direct D1 path below is only a fallback for when no
+  // bucket is bound or the R2 put fails.
+  const queuedAt = new Date().toISOString();
+  try {
+    if (await queueVideoBlock(env, { ...normalized, blockedAt: queuedAt })) {
+      return {
+        status: 200,
+        data: {
+          ok: true,
+          blocked: true,
+          queued: true,
+          canonicalKey: normalized.canonicalKey,
+          blockedAt: queuedAt
+        }
+      };
+    }
+  } catch (error) {
+    console.error('blocked-video-r2-queue-failed', {
+      error: String(error?.message || error)
+    });
   }
 
   let state;

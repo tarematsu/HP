@@ -24,6 +24,7 @@ import { runAllScheduledCollections } from './scheduled-collection.js';
 import { runAdminCollector } from './worker.js';
 import { handleVideoMetadataImport, handleVideoMetadataTasks } from './video-metadata.js';
 import { refreshFeedSnapshot } from './feed-snapshot.js';
+import { applyPendingVideoBlocks } from './video-ng-queue.js';
 
 const STATUS_CACHE_TTL_MS = 5 * 60_000;
 const STATUS_RESPONSE_HEADERS = Object.freeze([
@@ -424,7 +425,12 @@ export default {
       ctx.waitUntil(
         runLivenessMonitor(env)
           .then(async (result) => {
-            await invalidateAfterLiveness(env, result);
+            // Hourly backstop for R2-queued NG events (the snapshot
+            // refresh normally applies them much sooner).
+            const ng = await applyPendingVideoBlocks(env, { force: true })
+              .catch(() => null);
+            if (ng?.applied) await invalidateCaches(env);
+            else await invalidateAfterLiveness(env, result);
             return result;
           })
           .catch((error) => {
