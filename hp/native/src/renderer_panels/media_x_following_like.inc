@@ -1,3 +1,6 @@
+// MSVC caps a wide string literal at 16380 bytes (8190 wchar_t, error
+// C2026), so keep every script part below that; split a part in two
+// before it grows past roughly 8000 characters.
 constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
 ;
 (() => {
@@ -86,7 +89,8 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
   const censorshipWords = new Set(defaultCensorshipWords);
   const normalizeCensorshipText = value => String(value ?? '')
       .normalize('NFKC').toLocaleLowerCase('ja-JP').replace(/[\s\u200b\ufeff]+/g, '');
-  const matchesCensorshipWords = value => {
+)JS";
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(  const matchesCensorshipWords = value => {
     const normalized = normalizeCensorshipText(value);
     if (!normalized) return false;
     for (const word of censorshipWords) {
@@ -175,7 +179,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart1[] = LR"JS(
     if (record === undefined) return false;
     if (activeRecord(record, Date.now())) return true;
 )JS";
-constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(    likedAuthors.delete(handle);
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    likedAuthors.delete(handle);
     saveLikedAuthors();
     return false;
   };
@@ -307,7 +311,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart2[] = LR"JS(    likedAutho
       location.pathname.toLowerCase() === '/kaiyoyagi/media';
   if (startupRequested && !animeCollectionPage) {
 )JS";
-constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const startupKey = 'homepanel:startup-x-until:v3';
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    const startupKey = 'homepanel:startup-x-until:v3';
     const youtubeStart =
         'https://homepanel-cloud.tarematsu.workers.dev/v1/native/youtube-start';
     let startupUntil = 0;
@@ -402,7 +406,8 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const star
       article[data-testid="tweet"]:has([data-testid*="promoted" i]),
       [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"] [data-testid*="placement" i]),
       [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"] [data-testid*="promoted" i]) {
-        display: none !important;
+)JS";
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart5[] = LR"JS(        display: none !important;
       }
     `;
     root.appendChild(style);
@@ -495,7 +500,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const star
   };
   const installCensorshipObserver = () => {
 )JS";
-constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    if (typeof MutationObserver !== 'function' || !document.body ||
+constexpr wchar_t kNativeMediaXFollowingLikeScriptPart6[] = LR"JS(    if (typeof MutationObserver !== 'function' || !document.body ||
         state.censorshipObserver) return;
     state.censorshipObserver = new MutationObserver(() => {
       if (state.censorshipScanQueued) return;
@@ -676,4 +681,6 @@ const std::wstring kNativeMediaXFollowingLikeScript =
     std::wstring(kNativeMediaXFollowingLikeScriptPart1) +
     kNativeMediaXFollowingLikeScriptPart2 +
     kNativeMediaXFollowingLikeScriptPart3 +
-    kNativeMediaXFollowingLikeScriptPart4;
+    kNativeMediaXFollowingLikeScriptPart4 +
+    kNativeMediaXFollowingLikeScriptPart5 +
+    kNativeMediaXFollowingLikeScriptPart6;

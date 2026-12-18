@@ -86,12 +86,16 @@ const nativeWrapper = readFileSync(
 test('native host injects the separate X runtime with bounded C++ string literals', () => {
   const parts = [...raw.matchAll(/LR"JS\(([\s\S]*?)\)JS"/g)]
     .map(([, part]) => part);
-  assert.equal(parts.length, 4);
-  assert.ok(parts.every(part => part.length < 16384));
+  assert.equal(parts.length, 6);
+  // MSVC caps a wide string literal at 16380 bytes = 8190 wchar_t
+  // (error C2026); part.length counts characters, so bound it by 8190.
+  assert.ok(parts.every(part => part.length < 8190));
   assert.match(raw, /kNativeMediaXFollowingLikeScriptPart1/);
   assert.match(raw, /kNativeMediaXFollowingLikeScriptPart2/);
   assert.match(raw, /kNativeMediaXFollowingLikeScriptPart3/);
   assert.match(raw, /kNativeMediaXFollowingLikeScriptPart4/);
+  assert.match(raw, /kNativeMediaXFollowingLikeScriptPart5/);
+  assert.match(raw, /kNativeMediaXFollowingLikeScriptPart6/);
   assert.match(nativeHost, /AddScriptToExecuteOnDocumentCreated\([\s\S]*kNativeMediaXFollowingLikeScript\.c_str\(\)/);
   assert.match(nativeWrapper, /script == kNativeMediaXFollowingLikeScript\.c_str\(\)/);
 });
