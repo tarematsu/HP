@@ -91,6 +91,10 @@ function releaseLockedPresentation() {
   } catch {}
 
   try {
+    globalThis.VideoPlayerNative?.lockOrientation?.('');
+  } catch {}
+
+  try {
     if (document.fullscreenElement && document.exitFullscreen) {
       void document.exitFullscreen().catch(() => {});
     }

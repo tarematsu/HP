@@ -6,6 +6,7 @@ import {
   clampSeekTime,
   doubleTapSeekSeconds,
   formatMediaTime,
+  orientationLockForCategory,
   orientationLockForVideo
 } from '../public/player-display.js';
 
@@ -68,4 +69,25 @@ test('orientation lock falls back to resolution in the media URL', () => {
     orientationLockForVideo(0, 0, 'https://cdn.example/ext_media/1/pu/vid/a.mp4'),
     null
   );
+});
+
+test('category tabs force screen orientation', () => {
+  assert.equal(orientationLockForCategory('vertical'), 'portrait-primary');
+  assert.equal(orientationLockForCategory('horizontal'), 'landscape-primary');
+  assert.equal(orientationLockForCategory('anime'), 'landscape-primary');
+  assert.equal(orientationLockForCategory('ng'), null);
+  assert.equal(orientationLockForCategory(''), null);
+});
+
+test('tab selection applies category lock via web and native bridges', async () => {
+  const source = await readFile(new URL('../public/player-display.js', import.meta.url), 'utf8');
+  assert.match(source, /orientationLockForCategory\(category\)/);
+  assert.match(source, /bridge\.lockOrientation\(/);
+  assert.match(source, /lockToActiveVideo\(button\.dataset\.orientation\)/);
+  const activity = await readFile(
+    new URL('../../android-player/app/src/main/java/com/tarematsu/videoscraper/MainActivity.java', import.meta.url),
+    'utf8'
+  );
+  assert.match(activity, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
+  assert.match(activity, /SCREEN_ORIENTATION_SENSOR_PORTRAIT/);
 });

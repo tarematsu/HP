@@ -43,3 +43,11 @@ export function matchesOrientation(mediaUrl, category, classification = null) {
   if (normalized === 'anime') return classification === 'anime';
   return classification !== 'anime' && inferVideoOrientation(mediaUrl) === normalized;
 }
+
+export function orientationLockForCategory(category) {
+  if (!ORIENTATIONS.has(String(category || '').trim().toLowerCase())) return null;
+  const normalized = normalizeOrientation(category);
+  if (normalized === 'vertical') return 'portrait-primary';
+  if (normalized === 'horizontal' || normalized === 'anime') return 'landscape-primary';
+  return null;
+}

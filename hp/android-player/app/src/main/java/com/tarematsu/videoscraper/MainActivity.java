@@ -2,6 +2,7 @@ package com.tarematsu.videoscraper;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
@@ -335,6 +336,20 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public boolean usesPortraitFixedTouchAxes() {
             return true;
+        }
+
+        @JavascriptInterface
+        public void lockOrientation(String orientation) {
+            int requested = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+            if ("landscape".equals(orientation)) {
+                requested = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+            } else if ("portrait".equals(orientation)) {
+                requested = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT;
+            }
+            int target = requested;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) setRequestedOrientation(target);
+            });
         }
     }
 

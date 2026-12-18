@@ -1,6 +1,6 @@
 import { currentLandscapeLayout } from './gesture-layout.js';
 import { normalizedStoredVolume } from './player-state-bridge.js';
-import { inferVideoDimensions } from './video-orientation.js';
+import { inferVideoDimensions, orientationLockForCategory } from './video-orientation.js';
 
 const SOUND_ENABLED_KEY = 'video-scraper-sound-enabled';
 const SOUND_VOLUME_KEY = 'video-scraper-volume';
@@ -28,6 +28,8 @@ export function clampSeekTime(currentTime, delta, duration) {
     : Math.max(0, current + change);
   return Math.min(maximum, Math.max(0, current + change));
 }
+
+export { orientationLockForCategory };
 
 export function orientationLockForVideo(videoWidth, videoHeight, mediaUrl = '') {
   const width = Number(videoWidth);
@@ -243,17 +245,45 @@ function initialize() {
     updateVolumeUI();
   }
 
-  async function lockToActiveVideo() {
+  function selectedCategory() {
+    const pressed = document.querySelector('#orientationFilter [data-orientation][aria-pressed="true"]');
+    if (pressed) return pressed.dataset.orientation;
+    try {
+      return localStorage.getItem('video-scraper-orientation');
+    } catch {
+      return null;
+    }
+  }
+
+  function desiredOrientationLock(category = selectedCategory()) {
+    const categoryLock = orientationLockForCategory(category);
+    if (categoryLock) return categoryLock;
     const video = activeVideo();
-    const orientation = video
+    return video
       ? orientationLockForVideo(video.videoWidth, video.videoHeight, video.currentSrc || video.src)
       : null;
-    const fullscreenLike = Boolean(document.fullscreenElement) || isInstalledDisplayMode();
+  }
 
-    if (!fullscreenLike) {
-      lastOrientationLock = null;
+  function applyNativeOrientationLock(orientation) {
+    try {
+      const bridge = globalThis.VideoPlayerNative;
+      if (!bridge?.lockOrientation) return false;
+      bridge.lockOrientation(
+        orientation?.startsWith('landscape') ? 'landscape'
+          : orientation?.startsWith('portrait') ? 'portrait' : ''
+      );
+      return true;
+    } catch {
       return false;
     }
+  }
+
+  async function lockToActiveVideo(category) {
+    const orientation = desiredOrientationLock(category);
+    // Native wrapper (Android app) can force orientation without fullscreen.
+    applyNativeOrientationLock(orientation);
+    const fullscreenLike = Boolean(document.fullscreenElement) || isInstalledDisplayMode();
+
     if (!screen.orientation?.lock) return false;
     if (!orientation) {
       if (lastOrientationLock && screen.orientation?.unlock) {
@@ -264,13 +294,16 @@ function initialize() {
       lastOrientationLock = null;
       return false;
     }
-    if (orientation === lastOrientationLock) return true;
+    if (orientation === lastOrientationLock && fullscreenLike) return true;
 
     try {
+      // Tab selection is a user gesture; browsers that require fullscreen
+      // reject here and the lock is retried on fullscreen enter.
       await screen.orientation.lock(orientation);
       lastOrientationLock = orientation;
       return true;
     } catch {
+      if (!fullscreenLike) lastOrientationLock = null;
       return false;
     }
   }
@@ -292,16 +325,14 @@ function initialize() {
   }
 
   async function exitFullscreen() {
-    lastOrientationLock = null;
-    if (screen.orientation?.unlock) {
-      try {
-        screen.orientation.unlock();
-      } catch {}
-    }
     if (document.fullscreenElement && document.exitFullscreen) {
       await document.exitFullscreen().catch(() => false);
     }
     updateFullscreenButton();
+    // Category lock (縦/横/アニメ) stays forced outside fullscreen where
+    // the platform allows it; otherwise this silently no-ops.
+    lastOrientationLock = null;
+    await lockToActiveVideo();
   }
 
   async function toggleFullscreen() {
@@ -542,7 +573,18 @@ function initialize() {
   document.addEventListener('fullscreenchange', () => {
     updateFullscreenButton();
     if (!document.fullscreenElement && !isInstalledDisplayMode()) lastOrientationLock = null;
-    else void lockToActiveVideo();
+    void lockToActiveVideo();
+  });
+
+  document.querySelector('#orientationFilter')?.addEventListener('click', (event) => {
+    const button = event.target instanceof Element
+      ? event.target.closest('[data-orientation]')
+      : null;
+    if (button) void lockToActiveVideo(button.dataset.orientation);
+  });
+
+  window.addEventListener('videoscraper:admin-token-change', (event) => {
+    if (event.detail?.stored) void lockToActiveVideo();
   });
 
   for (const video of videos) {
@@ -597,6 +639,7 @@ function initialize() {
   syncingVolume = false;
 
   setControlsVisible(true);
+  void lockToActiveVideo();
   updateTimeline();
   updatePlayState();
   updateVolumeUI();
