@@ -1761,6 +1761,68 @@ public class MainActivityLayoutTest {
         assertEquals("2027-01-27", janRent.optString("date"));
         assertTrue(janRent.optLong("cumulativeYen") == -192730);
         assertTrue(janRent.optBoolean("sufficient"));
+        // 支払い済み: listed with 支払い済み status, counted in
+        // the group total, but excluded from cumulative
+        // sufficiency (already reflected in the cash balance).
+        org.json.JSONArray paidPayments =
+                NewsStore.buildAssetPayments(
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"家賃\","
+                                + "\"amountYen\":35330,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"nextPaymentDate\":"
+                                + "\"2026-12-28\","
+                                + "\"intervalMonths\":1,"
+                                + "\"dayOfMonth\":27}]"),
+                        null,
+                        java.util.Collections.singletonMap(
+                                "ゆうちょ銀行", 100000L),
+                        dec19,
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"水道代\","
+                                + "\"amountYen\":2438,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"date\":\"2026-12-15\"},"
+                                + "{\"name\":\"イオンフィナンシャル\","
+                                + "\"amountYen\":79019,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"date\":\"2026-12-02\"}]"));
+        // Dec: イオン(済)・水道(済)・家賃, Jan: 家賃.
+        assertTrue(paidPayments.length() == 4);
+        org.json.JSONObject aeonPaid =
+                paidPayments.optJSONObject(0);
+        assertEquals("イオンフィナンシャル",
+                aeonPaid.optString("name"));
+        assertTrue(aeonPaid.optBoolean("paid"));
+        assertEquals("支払い済み",
+                aeonPaid.optString("statusText"));
+        assertEquals("今月支払い (12月)",
+                aeonPaid.optString("group"));
+        assertTrue(aeonPaid.optLong("cumulativeYen") == 0);
+        org.json.JSONObject decRentPaid =
+                paidPayments.optJSONObject(2);
+        assertEquals("家賃", decRentPaid.optString("name"));
+        // Cumulative ignores the paid ¥81,457.
+        assertTrue(decRentPaid.optLong("cumulativeYen")
+                == 35330);
+        assertTrue(decRentPaid.optBoolean("sufficient"));
+        // Group total includes paid: 79,019+2,438+35,330.
+        long decTotal = 0;
+        for (int i = 0; i < paidPayments.length(); i++) {
+            org.json.JSONObject row =
+                    paidPayments.optJSONObject(i);
+            if ("今月支払い (12月)".equals(
+                    row.optString("group"))
+                    && !row.optBoolean("income")) {
+                decTotal += row.optLong("amount");
+            }
+        }
+        assertTrue(decTotal == 116787);
+        assertEquals("今月支払い (12月) 総額116,787",
+                NewsStore.paymentGroupHeading(
+                        "今月支払い (12月)", decTotal));
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);

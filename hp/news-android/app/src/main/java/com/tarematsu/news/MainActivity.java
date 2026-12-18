@@ -1590,6 +1590,7 @@ public class MainActivity extends Activity {
                 root.addView(spacer);
             }
             long groupTotal = 0;
+            long groupUnpaidTotal = 0;
             long groupFutureIncome = 0;
             long priorPayments = 0;
             long priorFutureIncome = 0;
@@ -1607,8 +1608,14 @@ public class MainActivity extends Activity {
                                     .optLong("amount", 0);
                         }
                     } else {
+                        // 総額には支払い済みも含める; the
+                        // surplus below uses unpaid only.
                         groupTotal += payment.optLong(
                                 "amount", 0);
+                        if (!payment.optBoolean("paid")) {
+                            groupUnpaidTotal += payment.optLong(
+                                    "amount", 0);
+                        }
                     }
                     groupCount++;
                 } else if (groupIndex == 1 && paymentGroups[0]
@@ -1618,7 +1625,7 @@ public class MainActivity extends Activity {
                             priorFutureIncome += payment
                                     .optLong("amount", 0);
                         }
-                    } else {
+                    } else if (!payment.optBoolean("paid")) {
                         priorPayments += payment.optLong(
                                 "amount", 0);
                     }
@@ -1643,10 +1650,10 @@ public class MainActivity extends Activity {
                         "assetCashYen", 0)
                         + priorFutureIncome + groupFutureIncome
                         - priorPayments;
-                long surplus = surplusBase - groupTotal;
+                long surplus = surplusBase - groupUnpaidTotal;
                 TextView surplusView = tv(
                         NewsStore.cashSurplusText(
-                                surplusBase, groupTotal),
+                                surplusBase, groupUnpaidTotal),
                         12, surplus >= 0 ? MF_TEAL
                                 : Color.rgb(235, 90, 90), true);
                 surplusView.setPadding(0, dp(1), 0, 0);
@@ -1669,8 +1676,9 @@ public class MainActivity extends Activity {
             LinearLayout line = col();
             line.setPadding(0, dp(8), 0, dp(8));
             LinearLayout top = row();
+            boolean paid = payment.optBoolean("paid");
             TextView name = tv(payment.optString("name"),
-                    15, INK, false);
+                    15, paid ? GRAY : INK, false);
             name.setMaxLines(2);
             name.setEllipsize(
                     android.text.TextUtils.TruncateAt.END);
@@ -1679,7 +1687,8 @@ public class MainActivity extends Activity {
             TextView value = tv((income ? "+" : "")
                     + NewsStore.formatYen(
                             payment.optLong("amount", 0)), 15,
-                    income ? MF_TEAL
+                    paid ? GRAY
+                            : income ? MF_TEAL
                             : Color.rgb(235, 90, 90), true);
             value.setGravity(Gravity.END);
             value.setSingleLine(true);

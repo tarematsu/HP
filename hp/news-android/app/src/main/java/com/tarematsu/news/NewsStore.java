@@ -2655,7 +2655,7 @@ final class NewsStore {
             java.util.Map<String, Long> accountTotals,
             long updatedAt) throws Exception {
         return buildAssetPayments(debts, recurring, card,
-                accountTotals, updatedAt, null);
+                accountTotals, updatedAt, null, null);
     }
 
     static JSONArray buildAssetPayments(JSONArray debts,
@@ -2664,6 +2664,17 @@ final class NewsStore {
             java.util.Map<String, Long> accountTotals,
             long updatedAt,
             JSONArray incomes) throws Exception {
+        return buildAssetPayments(debts, recurring, card,
+                accountTotals, updatedAt, incomes, null);
+    }
+
+    static JSONArray buildAssetPayments(JSONArray debts,
+            JSONArray recurring,
+            JSONObject card,
+            java.util.Map<String, Long> accountTotals,
+            long updatedAt,
+            JSONArray incomes,
+            JSONArray paidPayments) throws Exception {
         List<JSONObject> payments = new ArrayList<>();
         if (debts != null) {
             // 三井住友カード通常分とリボ払いは同じ引き落としなので
@@ -2848,6 +2859,44 @@ final class NewsStore {
                 payments.add(payment);
             }
         }
+        // Payments already debited this month (支払い済み,
+        // supplied by the aggregation job from Money Forward
+        // bank debits): listed and included in the group
+        // total (総額には支払い済みも含める), but excluded
+        // from the surplus / sufficiency projection below
+        // because the debit is already reflected in 現金.
+        if (paidPayments != null) {
+            java.util.Set<String> scheduled = new java.util.HashSet<>();
+            for (JSONObject payment : payments) {
+                scheduled.add(payment.optString("name") + "|"
+                        + payment.optString("date") + "|"
+                        + payment.optLong("amount", 0));
+            }
+            for (int i = 0; i < paidPayments.length(); i++) {
+                JSONObject entry = paidPayments.optJSONObject(i);
+                if (entry == null) continue;
+                String name = entry.optString("name").trim();
+                long amount = entry.optLong("amountYen", 0);
+                String date = entry.optString("date");
+                if (name.isEmpty() || amount <= 0
+                        || date.isEmpty()) continue;
+                // Never double-list a payment that is still
+                // also scheduled for the same date/amount.
+                if (scheduled.contains(name + "|" + date + "|"
+                        + amount)) continue;
+                JSONObject payment = new JSONObject();
+                payment.put("name", name);
+                payment.put("amount", amount);
+                payment.put("paid", true);
+                String detail = entry.optString("detail");
+                if (!detail.isEmpty()) {
+                    payment.put("detail", detail);
+                }
+                payment.put("date", date);
+                payment.put("bank", entry.optString("bank"));
+                payments.add(payment);
+            }
+        }
         // Salary income (給料, 10th 前倒し): before payday the
         // amount is the previous year's actual as a reference
         // (参考値); after payday the aggregation job replaces
@@ -2907,15 +2956,21 @@ final class NewsStore {
             String bank = payment.optString("bank");
             long amount = payment.optLong("amount", 0);
             boolean income = payment.optBoolean("income");
+            boolean paid = payment.optBoolean("paid");
             long drawn = cumulative.getOrDefault(bank, 0L)
-                    + (income
+                    + (paid ? 0
+                            : income
                             ? (payment.optBoolean("futureIncome")
                                     ? -amount : 0)
                             : amount);
             cumulative.put(bank, drawn);
             Long balance = bankBalanceYen(accountTotals, bank);
             payment.put("cumulativeYen", drawn);
-            if (income) {
+            if (paid) {
+                payment.put("hasBalance", true);
+                payment.put("sufficient", true);
+                payment.put("statusText", "支払い済み");
+            } else if (income) {
                 payment.put("hasBalance", balance != null);
                 payment.put("sufficient", true);
                 payment.put("statusText",
@@ -3496,7 +3551,8 @@ final class NewsStore {
         JSONArray payments = buildAssetPayments(
                 debts, snapshot.optJSONArray("recurringPayments"),
                 card, accountTotals, updatedAt,
-                snapshot.optJSONArray("incomes"));
+                snapshot.optJSONArray("incomes"),
+                snapshot.optJSONArray("paidPayments"));
         // 現金 for the 今月支払い surplus: deposit-like
         // categories only (普通預金・預り金・MRF・現金), not
         // investments or points.
@@ -3526,6 +3582,7 @@ final class NewsStore {
                 if (!group.equals(lastGroup)) {
                     lastGroup = group;
                     long monthTotal = 0;
+                    long unpaidTotal = 0;
                     long futureIncome = 0;
                     long priorPayments = 0;
                     long priorFutureIncome = 0;
@@ -3550,6 +3607,10 @@ final class NewsStore {
                             } else {
                                 monthTotal += other.optLong(
                                         "amount", 0);
+                                if (!other.optBoolean("paid")) {
+                                    unpaidTotal += other.optLong(
+                                            "amount", 0);
+                                }
                             }
                         } else if (group.equals(labels[1])
                                 && labels[0].equals(other
@@ -3559,7 +3620,7 @@ final class NewsStore {
                                     priorFutureIncome += other
                                             .optLong("amount", 0);
                                 }
-                            } else {
+                            } else if (!other.optBoolean("paid")) {
                                 priorPayments += other.optLong(
                                         "amount", 0);
                             }
@@ -3569,14 +3630,16 @@ final class NewsStore {
                             group, monthTotal));
                     if (hasCash) {
                         // Month-end surplus projection: cash
-                        // + future salary income - payments
-                        // (cumulative through this group).
+                        // + future salary income - unpaid
+                        // payments (cumulative through this
+                        // group; 支払い済み is already in cash,
+                        // though it counts in the 総額 above).
                         paymentBody.append("　")
                                 .append(cashSurplusText(
                                         cashYen + priorFutureIncome
                                                 + futureIncome
                                                 - priorPayments,
-                                        monthTotal));
+                                        unpaidTotal));
                     }
                     paymentBody.append("\n");
                 }

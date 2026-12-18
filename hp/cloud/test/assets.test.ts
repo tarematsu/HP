@@ -23,6 +23,12 @@ describe("asset snapshot payload", () => {
         interval_months: 1,
         day_of_month: 27,
       }],
+      paid_payments: [{
+        name: "水道代",
+        amount_yen: 2438,
+        bank: "ゆうちょ銀行",
+        date: "2026-12-15",
+      }],
       incomes: [{
         name: "給料",
         amount_yen: 263390,
@@ -89,6 +95,13 @@ describe("asset snapshot payload", () => {
         nextPaymentDate: "2026-12-28",
         intervalMonths: 1,
         dayOfMonth: 27,
+      }],
+      paidPayments: [{
+        name: "水道代",
+        amountYen: 2438,
+        bank: "ゆうちょ銀行",
+        date: "2026-12-15",
+        detail: "",
       }],
       incomes: [{
         name: "給料",

@@ -64,6 +64,13 @@ export interface AssetRecurringPayment {
   // month's occurrence into 来月支払い. 0 = use nextPaymentDate.
   dayOfMonth: number;
 }
+export interface AssetPaidPayment {
+  name: string;
+  amountYen: number;
+  bank: string;
+  date: string;
+  detail: string;
+}
 export interface AssetIncome {
   name: string;
   amountYen: number;
@@ -80,6 +87,10 @@ export interface AssetSnapshot {
   holdings: AssetHolding[];
   debts: AssetDebt[];
   recurringPayments: AssetRecurringPayment[];
+  // Payments already debited this month (支払い済み): shown in
+  // the payment list and included in the group total, but not
+  // in the surplus / sufficiency projection (already in cash).
+  paidPayments: AssetPaidPayment[];
   incomes: AssetIncome[];
   history: AssetHistoryPoint[];
   updatedAt: string;
@@ -239,6 +250,28 @@ export function parseAssetSnapshot(
     });
   }
 
+  const paidPayments: AssetPaidPayment[] = [];
+  if (input.paid_payments !== undefined
+      && !Array.isArray(input.paid_payments)) {
+    return null;
+  }
+  for (const value of (input.paid_payments ?? [])
+      .slice(0, MAX_CATEGORIES)) {
+    const entry = record(value);
+    if (!entry) return null;
+    const paymentName = name(entry.name);
+    const amountYen = yen(entry.amount_yen);
+    const bank = name(entry.bank) ?? "";
+    const date = validDate(entry.date);
+    const detail = typeof entry.detail === "string"
+        && entry.detail.trim().length <= MAX_NAME_CHARS
+      ? entry.detail.trim()
+      : "";
+    if (!paymentName || amountYen === null || amountYen <= 0
+        || date === null) return null;
+    paidPayments.push({ name: paymentName, amountYen, bank, date, detail });
+  }
+
   const incomes: AssetIncome[] = [];
   if (input.incomes !== undefined && !Array.isArray(input.incomes)) {
     return null;
@@ -291,6 +324,7 @@ export function parseAssetSnapshot(
     holdings,
     debts,
     recurringPayments,
+    paidPayments,
     incomes,
     history,
     updatedAt: new Date(updatedAtMs).toISOString(),
