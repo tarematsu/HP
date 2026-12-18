@@ -1347,8 +1347,19 @@ public class MainActivity extends Activity {
         root.addView(assetSectionTitle("支払いリスト"));
         JSONArray payments = article.optJSONArray("assetPayments");
         if (payments == null) payments = new JSONArray();
-        for (String group : NewsStore.paymentGroupLabels(
-                System.currentTimeMillis())) {
+        String[] paymentGroups = NewsStore.paymentGroupLabels(
+                System.currentTimeMillis());
+        for (int groupIndex = 0;
+                groupIndex < paymentGroups.length; groupIndex++) {
+            String group = paymentGroups[groupIndex];
+            // One blank line between 今月支払い and 来月支払い.
+            if (groupIndex > 0) {
+                View spacer = new View(this);
+                spacer.setLayoutParams(new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(20)));
+                root.addView(spacer);
+            }
             long groupTotal = 0;
             int groupCount = 0;
             for (int i = 0; i < payments.length(); i++) {
