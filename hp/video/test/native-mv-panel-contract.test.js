@@ -177,8 +177,12 @@ test('media UDF blocks images and downloadable fonts while auth UDFs keep images
 });
 
 test('native media crops video to fill the panel for YouTube and TVer only', () => {
-  assert.ok(mediaViewport.includes("#movie_player video{object-fit:cover!important;}"));
-  assert.ok(mediaViewport.includes(".homepanel-native-media-player video{display:block!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover!important;"));
+  assert.ok(mediaViewport.includes("#movie_player video{display:block!important;object-fit:cover!important;object-position:center center!important;}"));
+  assert.ok(mediaViewport.includes(".homepanel-native-media-player video{position:absolute!important;inset:0!important;display:block!important;width:100%!important;height:100%!important;"));
+  // Player JS letterbox offsets (inline left/top) must be pinned, or the
+  // full-height video is pushed down leaving a black bar at the top.
+  assert.match(mediaViewport, /#movie_player \.html5-video-container,#movie_player video\{position:absolute!important;inset:0!important;/);
+  assert.match(mediaViewport, /transform:none!important/);
   assert.match(mediaViewport, /object-position:center center!important/);
   // X must stay untouched: the black fill CSS covered the timeline and
   // overflow:hidden stopped the collector/like window scrolling.

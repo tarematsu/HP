@@ -32,12 +32,16 @@ constexpr wchar_t kNativeMediaViewportPolicyScript[] = LR"JS(
   const youtubeCss = [
     'ytd-app,#content,#page-manager,ytd-watch-flexy,#columns,#primary,#player,#player-container-outer,#player-container-inner,#movie_player{box-sizing:border-box!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;}',
     '#movie_player{position:fixed!important;inset:0!important;z-index:2147483000!important;background:#000!important;}',
-    '#movie_player .html5-video-container,#movie_player video{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;background:#000!important;}',
-    '#movie_player video{object-fit:cover!important;}'
+    // YouTube's player JS letterboxes by writing inline left/top offsets on
+    // the container and video. Forcing only width/height left those offsets
+    // in place, pushing the (now full-height) video down and leaving a
+    // black bar at the top of the pane. Pin position and offsets too.
+    '#movie_player .html5-video-container,#movie_player video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;transform:none!important;background:#000!important;}',
+    '#movie_player video{display:block!important;object-fit:cover!important;object-position:center center!important;}'
   ].join('');
   const playerCss = [
     '.homepanel-native-media-player{position:fixed!important;inset:0!important;z-index:2147483000!important;box-sizing:border-box!important;width:100vw!important;height:100vh!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;background:#000!important;}',
-    '.homepanel-native-media-player video{display:block!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover!important;object-position:center center!important;background:#000!important;}'
+    '.homepanel-native-media-player video{position:absolute!important;inset:0!important;display:block!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;transform:none!important;object-fit:cover!important;object-position:center center!important;background:#000!important;}'
   ].join('');
   const cssText = baseCss + (youtube ? youtubeCss : '') + playerCss;
 
