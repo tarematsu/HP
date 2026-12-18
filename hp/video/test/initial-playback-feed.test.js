@@ -8,7 +8,7 @@ const playerSource = readFileSync(
 );
 
 test('initial playback feed exhausts all active-video cursor pages', () => {
-  // Each request remains capped at 100 rows, but the player continues until the
+  // Each request remains capped at 2000 rows, but the player continues until the
   // server reports no next cursor instead of stopping after a fixed page count.
   assert.match(playerSource, /scope: 'all'/);
   assert.match(playerSource, /let cursor = 'start';/);

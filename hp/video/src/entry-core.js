@@ -234,7 +234,7 @@ async function cachedPlaybackPage(env, options) {
 }
 
 async function playbackResponse(url, env) {
-  const limit = intParam(url.searchParams.get('limit'), 24, 1, 100);
+  const limit = intParam(url.searchParams.get('limit'), 24, 1, 2000);
   const cursor = url.searchParams.get('cursor') || 'start';
   const seed = intParam(url.searchParams.get('seed'), 1, 1, 2_147_483_646);
   const orientation = normalizeVideoOrientationFilter(url.searchParams.get('orientation'));

@@ -15,7 +15,7 @@ import {
 import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
 import { inferVideoOrientation } from './video-orientation.js';
 
-const MAX_PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 2000;
 const FALLBACK_CACHE_TTL_MS = 5 * 60_000;
 const FALLBACK_CACHE_URL = 'https://homepanel.internal/video/active-playback/d1-fallback-v1.json';
 const fallbackRowsCaches = new WeakMap();

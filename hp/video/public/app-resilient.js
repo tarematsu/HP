@@ -30,7 +30,7 @@ const MAX_RECENT_PLAYBACK = 40;
 const ORIENTATION_KEY = 'video-scraper-orientation';
 const NEXT_EVENT_NAME = 'videoscraper:next';
 const ADMIN_TOKEN_CHANGE_EVENT = 'videoscraper:admin-token-change';
-const FEED_PAGE_SIZE = 100;
+const FEED_PAGE_SIZE = 2000;
 
 function setMessage(text = '') {
   message.textContent = text;
@@ -261,10 +261,9 @@ async function ensurePlaybackAuth() {
 function waitForVideo(video, url, token, slot, preloadOnly = false) {
   return new Promise((resolve) => {
     let settled = false;
-    const cleanup = () => {
+    let cleanup = () => {
       clearTimeout(timer);
-      video.removeEventListener('loadeddata', onReady);
-      video.removeEventListener('loadedmetadata', onReady);
+      video.removeEventListener('loadeddata', onFrame);
       video.removeEventListener('canplay', onReady);
       video.removeEventListener('error', onError);
       video.removeEventListener('abort', onError);
@@ -277,21 +276,36 @@ function waitForVideo(video, url, token, slot, preloadOnly = false) {
     };
     const onReady = () => finish(true);
     const onError = () => finish(false);
+    // First frame alone stalls as a still thumbnail; prefer canplay,
+    // but do not block a slow network forever once a frame exists.
+    let frameTimer = null;
+    const onFrame = () => {
+      if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) finish(true);
+      else if (!frameTimer) frameTimer = setTimeout(() => finish(!video.error), 1200);
+    };
     const timer = setTimeout(() => {
       finish(video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !video.error);
     }, LOAD_TIMEOUT_MS);
+    const baseCleanup = cleanup;
+    cleanup = () => { clearTimeout(frameTimer); baseCleanup(); };
 
-    video.addEventListener('loadeddata', onReady, { once: true });
-    if (preloadOnly) video.addEventListener('loadedmetadata', onReady, { once: true });
+    video.addEventListener('loadeddata', onFrame);
     video.addEventListener('canplay', onReady, { once: true });
     video.addEventListener('error', onError, { once: true });
     video.addEventListener('abort', onError, { once: true });
-    // Memory care: the offscreen preload slot buffers metadata only;
-    // full buffering starts when the slot becomes active.
-    video.preload = preloadOnly ? 'metadata' : 'auto';
+    // The single offscreen slot fully buffers the next video so a
+    // swipe switches to moving frames; it is dropped on background
+    // or manga (memory care below), so at most one extra buffer.
+    video.preload = 'auto';
     video.muted = state.muted;
-    video.src = url;
-    video.load();
+    if (video.getAttribute('src') !== url) {
+      video.src = url;
+      video.load();
+    } else if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+      finish(true);
+    } else if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      onFrame();
+    }
   });
 }
 
@@ -300,10 +314,15 @@ async function loadSlot(slot, index, preloadOnly = false) {
   const normalizedIndex = ((index % state.items.length) + state.items.length) % state.items.length;
   const video = videos[slot];
   if (state.failedIndexes.has(normalizedIndex)) return false;
-  if (state.slotIndexes[slot] === normalizedIndex && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !video.error) return true;
+  if (state.slotIndexes[slot] === normalizedIndex && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !video.error) return true;
   if (state.slotIndexes[slot] === normalizedIndex && state.slotPromises[slot]) return state.slotPromises[slot];
 
-  resetSlot(slot);
+  // Reuse a preloaded element for the same video instead of
+  // discarding its buffer and reloading from scratch on swipe.
+  const reuse = state.slotIndexes[slot] === normalizedIndex
+    && video.getAttribute('src') === state.items[normalizedIndex].mediaUrl
+    && !video.error;
+  if (!reuse) resetSlot(slot);
   const token = state.slotTokens[slot];
   state.slotIndexes[slot] = normalizedIndex;
   const promise = waitForVideo(video, state.items[normalizedIndex].mediaUrl, token, slot, preloadOnly)
@@ -372,7 +391,7 @@ function preloadNext() {
   if (!state.items.length || state.activeIndex < 0) return;
   const nextIndex = state.activeIndex + 1;
   if (nextIndex >= state.items.length) return;
-  findPlayable(1 - state.activeSlot, nextIndex, true).catch(() => {});
+  findPlayable(1 - state.activeSlot, nextIndex).catch(() => {});
 }
 
 async function showFirst() {
@@ -428,8 +447,8 @@ async function nextVideo(direction = -1) {
   const current = videos[currentSlot];
   const incoming = videos[nextSlot];
   const landscape = currentLandscapeLayout();
+  const loaderTimer = setTimeout(() => setLoading(true), 250);
   try {
-    setLoading(true);
     const preloadedIndex = state.slotIndexes[nextSlot];
     let startIndex = preloadedIndex > state.activeIndex
       ? preloadedIndex
@@ -454,7 +473,12 @@ async function nextVideo(direction = -1) {
       setMessage('次の再生候補がありません');
       return;
     }
+    clearTimeout(loaderTimer);
     if (!result.playable) prepareFailedSlot(nextSlot, result.index);
+    // Start the incoming video before it slides in so the transition
+    // shows moving frames, not a still first-frame thumbnail; the
+    // current video keeps playing until the slide finishes.
+    const playPromise = result.playable ? startVideo(incoming) : Promise.resolve(false);
     incoming.style.transform = transitionTransform(landscape, direction, true);
     incoming.classList.add('is-moving');
     current.classList.add('is-moving');
@@ -472,13 +496,14 @@ async function nextVideo(direction = -1) {
     persistPlaybackProgress(result.index);
     setLoading(false);
     if (result.playable) {
-      if (!await startVideo(incoming)) setMessage(playbackFailureMessage());
+      if (!await playPromise) setMessage(playbackFailureMessage());
     } else {
       setMessage(playbackFailureMessage());
     }
     resetSlot(currentSlot);
     preloadNext();
   } finally {
+    clearTimeout(loaderTimer);
     setLoading(false);
     state.moving = false;
   }

@@ -42,10 +42,10 @@ test('opening a manga page destroys the previous manga WebView', () => {
   assert.match(activity, /destroyMangaView\(\);\s*mangaPage = page;/);
 });
 
-test('playback memory care: metadata-only preload, offscreen release', () => {
+test('playback memory care: one next video buffered, offscreen release', () => {
   assert.match(html, /preload="none"/);
   assert.doesNotMatch(html, /preload="auto"/);
-  assert.match(app, /preloadOnly \? 'metadata' : 'auto'/);
+  assert.match(app, /video\.preload = 'auto';/);
   assert.match(app, /slot !== state\.activeSlot\) resetSlot\(slot\)/);
 });
 

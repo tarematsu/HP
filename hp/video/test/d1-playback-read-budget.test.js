@@ -26,7 +26,7 @@ const rowsSource = readFileSync(
 test('complete playback uses all active saved videos without a 2000-video cap', () => {
   assert.match(
     entryCoreSource,
-    /intParam\(url\.searchParams\.get\('limit'\), 24, 1, 100\)/
+    /intParam\(url\.searchParams\.get\('limit'\), 24, 1, 2000\)/
   );
   assert.match(entryCoreSource, /nextCursor: page\.nextCursor/);
   // env is threaded so the published R2 snapshot can serve the page
@@ -34,9 +34,9 @@ test('complete playback uses all active saved videos without a 2000-video cap', 
   assert.match(entryCoreSource, /readAllActivePlaybackCursorPage\(env\.DB, options, env\)/);
   assert.doesNotMatch(entryCoreSource, /readSeededPlaybackCursorPage/);
   assert.doesNotMatch(entryCoreSource, /readOrientationPlaybackCursorPage/);
-  assert.match(playerSource, /const FEED_PAGE_SIZE = 100;/);
+  assert.match(playerSource, /const FEED_PAGE_SIZE = 2000;/);
   assert.match(playerSource, /while \(cursor\)/);
-  assert.match(activePlaybackSource, /const MAX_PAGE_SIZE = 100;/);
+  assert.match(activePlaybackSource, /const MAX_PAGE_SIZE = 2000;/);
   // The feed SQL lives once in active-playback-rows.js; the snapshot
   // refresh and the D1 fallback share the statement and its scan.
   assert.match(activePlaybackSource, /activePlaybackRowsStatement/);
