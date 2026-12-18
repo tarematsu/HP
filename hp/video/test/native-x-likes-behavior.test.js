@@ -159,7 +159,7 @@ async function run({
     },
   };
   const context = vm.createContext({
-    location: { hostname: 'x.com' }, window, innerWidth: 720, innerHeight: 480,
+    location: { hostname: 'x.com', pathname: '/home', search: '' }, window, innerWidth: 720, innerHeight: 480,
     Math: testMath,
     Date: { now: () => wallClockAt + now },
     localStorage: {
@@ -394,6 +394,7 @@ test('X promotion and repost probes avoid rendered-text layout reads on unrelate
   const ordinary = Array.from({ length: 100 }, (_, i) => span('ordinary ' + i));
   const article = (spans, social = null, placement = false) => ({
     querySelectorAll: selector => {
+      if (selector === '[aria-label]') return [];
       assert.equal(selector, 'span');
       return spans;
     },

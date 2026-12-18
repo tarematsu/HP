@@ -25,6 +25,7 @@ test('X scroll reuses promotion scans, invalidates on recycled links, and rechec
   };
   const article = {
     querySelectorAll: selector => {
+      if (selector === '[aria-label]') return [];
       assert.equal(selector, 'span');
       queries++;
       return [span];
@@ -62,6 +63,11 @@ test('X scroll reuses promotion scans, invalidates on recycled links, and rechec
   label = 'Normal';
   assert.equal(runtime.organicForScroll(article), true, 'cache expires automatically');
   assert.ok(queries <= 5, 'only changed or expired entries need full classification');
+  label = '広告 · スポンサー';
+  assert.equal(runtime.isOrganic(article), false,
+    'ad labels with a trailing category are promoted');
+  label = 'Ad';
+  assert.equal(runtime.isOrganic(article), false, 'newer Ad wording is promoted');
   assert.match(script, /if \(!freshArticle \|\| !freshArticle\.isConnected \|\| isCensored\(freshArticle\) \|\| !isOrganic\(freshArticle\)\)/);
 });
 

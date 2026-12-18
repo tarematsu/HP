@@ -284,7 +284,18 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const star
     }
   }
 
-  const promotedLabel = /^(?:Promoted|Sponsored|広告|プロモーション|スポンサー|Boosted|ブースト|PR)$/i;
+  // Ad labels may carry a trailing separator/category (e.g. "広告 · ...")
+  // or use the newer "Ad" wording; tweet text is excluded by the caller.
+  const promotedLabel = /^(?:Promoted(?: post)?|Sponsored|Ad|広告|プロモーション(?:投稿)?|スポンサー|Boosted|ブースト|PR)(?:\s*[·・|].*)?$/i;
+  const promotedAriaLabel =
+      /(?:promoted|sponsored|プロモーション|広告について|この広告|about this ad)/i;
+  const hasPromotedAriaLabel = article => {
+    for (const element of article?.querySelectorAll?.('[aria-label]') || []) {
+      if (promotedAriaLabel.test(element.getAttribute?.('aria-label') || ''))
+        return true;
+    }
+    return false;
+  };
   const hasPromotedLabel = article => {
     for (const element of article?.querySelectorAll?.('span') || []) {
       // textContent does not trigger layout. The actual label is still
@@ -298,8 +309,9 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const star
     return false;
   };
   const isPromoted = article =>
-      Boolean(article.querySelector('[data-testid*="placement" i]')) ||
-      hasPromotedLabel(article);
+      Boolean(article.querySelector(
+          '[data-testid*="placement" i], [data-testid*="promoted" i]')) ||
+      hasPromotedLabel(article) || hasPromotedAriaLabel(article);
   const repostPattern =
       /(?:reposted|repost|retweeted|retweet|リポスト|リツイート)/i;
   const isRepost = article => {
@@ -341,7 +353,9 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const star
 
       [${filterAttribute}="true"],
       article[data-testid="tweet"]:has([data-testid*="placement" i]),
-      [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"] [data-testid*="placement" i]) {
+      article[data-testid="tweet"]:has([data-testid*="promoted" i]),
+      [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"] [data-testid*="placement" i]),
+      [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"] [data-testid*="promoted" i]) {
         display: none !important;
       }
     `;
@@ -371,6 +385,21 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const star
     return { button, rect };
   };
   const targetY = () => Math.round(innerHeight * 0.75);
+  // Non-post suggestion modules (who-to-follow / topics) are not articles,
+  // so scanTimeline never sees them; hide the whole cell by its heading.
+  const suggestedHeading =
+      /^(?:おすすめユーザー|フォローおすすめ|おすすめトピック|Who to follow|Topics to follow|Suggested users)$/i;
+  const hideSuggestedModules = () => {
+    if (typeof document === 'undefined') return;
+    for (const cell of
+        document.querySelectorAll?.('[data-testid="cellInnerDiv"]') || []) {
+      if (cell.querySelector?.('article[data-testid="tweet"]')) continue;
+      const heading = cell.querySelector?.('h2, [role="heading"]');
+      if (!heading || !suggestedHeading.test(text(heading))) continue;
+      if (cell.getAttribute?.(filterAttribute) !== 'true')
+        cell.setAttribute?.(filterAttribute, 'true');
+    }
+  };
   // Filter and select from one fresh timeline snapshot. Previously the room
   // was queried three times per scroll tick, and eligible posts were sorted.
   const scanTimeline = (articles, attempted = null) => {
@@ -415,6 +444,7 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart3[] = LR"JS(    const star
       nearest = { article, id: eligible.id, author: eligible.author,
                   button: like.button, centerY };
     }
+    hideSuggestedModules();
     return nearest;
   };
   const installCensorshipObserver = () => {
@@ -584,10 +614,14 @@ constexpr wchar_t kNativeMediaXFollowingLikeScriptPart4[] = LR"JS(    if (typeof
   };
 
   if (animeCollectionPage && startupRequested) {
+    // Hide placement/promoted ads via CSS only; the collector's own
+    // scrolling and grid scan stay untouched.
+    installTimelineFilterCss();
     state.completed = true;
     state.result = 'anime-media-collection';
     return true;
   }
+  installTimelineFilterCss();
   setTimeout(() => { void run(); }, 700);
   return true;
 })()

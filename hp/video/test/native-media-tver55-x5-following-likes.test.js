@@ -84,4 +84,8 @@ test('X timeline CSS only hides classified repost/promotion rows and placement a
   assert.doesNotMatch(xRuntime, /cellInnerDiv[^`]*socialContext/);
   assert.doesNotMatch(xRuntime, /const promotedText/);
   assert.match(xRuntime, /!element\.closest\?\.\('\[data-testid="tweetText"\]'\)/);
+  assert.match(xRuntime, /data-testid\*="promoted" i/);
+  assert.match(xRuntime, /hasPromotedAriaLabel/);
+  assert.match(xRuntime, /hideSuggestedModules/);
+  assert.match(xRuntime, /おすすめユーザー/);
 });
