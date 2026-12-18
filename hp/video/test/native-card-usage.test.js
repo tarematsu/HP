@@ -20,7 +20,11 @@ test('native parses card usage from the dashboard payload', () => {
 
 test('dedicated card panel shows month total and recent items', () => {
   assert.match(sections, /DrawCardSection/);
-  assert.match(sections, /今月の利用額/);
+  assert.match(sections, /今月のクレカ利用額/);
+  assert.match(sections, /あと使える額/);
+  assert.match(sections, /kCardCapYen - monthTotal/);
+  assert.match(sections, /monthTotal > kCardCapYen/);
+  assert.match(sections, /超過/);
   assert.match(sections, /cardItems\[index\]/);
   assert.match(sections, /!std::isfinite\(nativeDashboard_\.cardMonthTotalYen\)/);
   // The energy card no longer embeds the card strip.
@@ -40,9 +44,9 @@ test('card panel adds a merchant pie chart under the recent three items', () => 
 
 test('card pie chart scales against a 30,000 yen cap', () => {
   // Denominator is the cap below it, the actual total above it.
-  assert.match(sections, /kCardChartCapYen = 30000/);
+  assert.match(sections, /kCardCapYen = 30000/);
   assert.match(sections,
-    /chartDenominator = std::max\(kCardChartCapYen, chartTotal\)/);
+    /chartDenominator = std::max\(kCardCapYen, chartTotal\)/);
   assert.match(sections, /static_cast<double>\(chartDenominator\)/);
   // The unused remainder up to the cap is drawn as an empty track circle,
   // and a single slice only becomes a full ellipse at/above the cap.

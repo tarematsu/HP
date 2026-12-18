@@ -283,16 +283,38 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
 
   const int64_t monthTotal = static_cast<int64_t>(
       std::llround(nativeDashboard_.cardMonthTotalYen));
+  constexpr int64_t kCardCapYen = 30000;
   const int bodyHeight = std::max(1L, body.bottom - body.top);
   const int titleHeight = std::clamp(bodyHeight * 16 / 100, 20, 44);
   RECT titleRect{body.left, body.top, body.right, body.top + titleHeight};
   SelectObject(dc, TierFont(FontTier::Medium));
   SetTextColor(dc, kWidgetText);
-  DrawTextInRect(dc, L"今月の利用額 " + yenText(monthTotal), titleRect,
+  DrawTextInRect(dc, L"今月のクレカ利用額 " + yenText(monthTotal), titleRect,
                  DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
+  // Remaining headroom against the 30,000 yen cap.
+  const int remainingHeight = std::clamp(bodyHeight * 12 / 100, 16, 32);
+  RECT remainingRect{body.left, titleRect.bottom, body.right,
+                     titleRect.bottom + remainingHeight};
+  SelectObject(dc, TierFont(FontTier::Small));
+  if (monthTotal > kCardCapYen) {
+    SetTextColor(dc, kWidgetOrange);
+    DrawTextInRect(dc,
+                   L"あと使える額 0円（超過 " +
+                       yenText(monthTotal - kCardCapYen) + L"）",
+                   remainingRect,
+                   DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+  } else {
+    SetTextColor(dc, kWidgetMuted);
+    DrawTextInRect(dc,
+                   L"あと使える額 " + yenText(kCardCapYen - monthTotal) +
+                       L"（3万円上限）",
+                   remainingRect,
+                   DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+  }
+
   // Recent three items.
-  const int listTop = titleRect.bottom + SpanY(body, 20);
+  const int listTop = remainingRect.bottom + SpanY(body, 20);
   const int lineHeight = std::clamp(SpanY(body, 80), 13, 26);
   const size_t rows = std::min<size_t>(3, nativeDashboard_.cardItems.size());
   SelectObject(dc, TierFont(FontTier::Small));
@@ -337,8 +359,7 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
   // Slices are scaled against a 30,000 yen cap: below the cap the rest of
   // the circle stays empty (未使用), above it the cap is ignored and the
   // actual total fills the circle.
-  constexpr int64_t kCardChartCapYen = 30000;
-  const int64_t chartDenominator = std::max(kCardChartCapYen, chartTotal);
+  const int64_t chartDenominator = std::max(kCardCapYen, chartTotal);
 
   const int chartTop = listTop + static_cast<int>(rows) * lineHeight +
                        SpanY(body, 30);
