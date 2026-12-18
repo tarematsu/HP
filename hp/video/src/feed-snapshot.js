@@ -9,7 +9,6 @@ import {
   inferVideoOrientation,
   matchesVideoOrientationFilter
 } from './video-orientation.js';
-import { runtimeEnvForDb } from './runtime-env.js';
 import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
 
 const SNAPSHOT_KEY = 'video/active-playback/v1.json';
@@ -147,8 +146,10 @@ async function readSnapshot(bucket) {
   return snapshot;
 }
 
-export async function readFeedSnapshotPage(db, options) {
-  const env = runtimeEnvForDb(db);
+export async function readFeedSnapshotPage(db, options, env = null) {
+  // The bucket must be threaded in explicitly: the old db->env
+  // registry was never populated, so this always returned null and
+  // every page read fell back to the ~44k-row D1 full scan.
   const bucket = env?.DATA_BUCKET;
   if (!bucket) return null;
   let snapshot;
@@ -592,8 +593,8 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
   return rows.length;
 }
 
-export function invalidateFeedSnapshotCache(db) {
-  const bucket = runtimeEnvForDb(db)?.DATA_BUCKET;
+export function invalidateFeedSnapshotCache(db, env = null) {
+  const bucket = env?.DATA_BUCKET;
   if (bucket) SNAPSHOT_CACHES.delete(bucket);
   const cache = cacheApi();
   if (cache) void cache.delete(SNAPSHOT_CACHE_URL).catch(() => {});

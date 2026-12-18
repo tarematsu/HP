@@ -563,9 +563,16 @@ async function finalizeAttempt(env, message) {
       });
       return null;
     });
-  // An unchanged confirmation pass skips the daily/artist writes and the
-  // alias cleanup scan (exact compare in loadComputedFinalize proved the
-  // stored rows already match and no alias-source row can be present).
+  // An unchanged confirmation pass skips the daily/artist writes (exact
+  // compare in loadComputedFinalize proved the stored rows already
+  // match). The alias cleanup is a provable no-op on the whole computed
+  // path, changed or not: loadComputedFinalize returns null if any
+  // candidate is a noncanonical alias source, and the daily set it
+  // validated is either known empty (first pass) or a subset of the
+  // candidates (confirmation extras check), so after the adjusted
+  // upsert every daily row is a non-alias candidate and the DELETE
+  // would scan the day's rows only to delete none. Only the SQL
+  // fallback path, which can insert alias-source rows, still runs it.
   // The run complete update below must still run: its revision change is
   // what triggers monthly listeners and the read-model publish.
   const unchangedConfirm = computedFinalize?.unchanged === true;
@@ -575,7 +582,7 @@ async function finalizeAttempt(env, message) {
       : [r2Mode
         ? spotifyDailyFinalizeR2Statement(db, message, previousDate, candidates)
         : spotifyDailyFinalizeStatement(db, message, previousDate)]),
-    ...(unchangedConfirm ? [] : [spotifyDailyAliasCleanupStatement(db, message.snapshot_date)]),
+    ...(computedFinalize ? [] : [spotifyDailyAliasCleanupStatement(db, message.snapshot_date)]),
     ...(unchangedConfirm ? [] : computedFinalize
       ? spotifyArtistDailyComputedStatements(db, message.snapshot_date, computedFinalize.computed, now)
       : spotifyArtistDailyRefreshStatements(db, message.snapshot_date, now)),

@@ -10,7 +10,10 @@ import {
 import { amazonMusicTrackPlaylistFetch } from './amazon-music-track-playlist-fetch.js';
 import { publishAmazonMusicTrackPlaylistModel } from './amazon-music-track-playlist-publisher.js';
 import { MUSIC_PLAYLIST_REFRESH_CRON } from './scheduled-crons.js';
-import { collectSpotifyPlaylists } from './spotify-playlist-collector.js';
+import {
+  SPOTIFY_PLAYLIST_BATCH_SIZE,
+  collectSpotifyPlaylists,
+} from './spotify-playlist-collector.js';
 
 export { MUSIC_PLAYLIST_REFRESH_CRON };
 
@@ -58,10 +61,46 @@ async function enqueueNext(env, message) {
 
 async function runSpotify(env, message) {
   const first = Number(message?.batch || 0) === 0;
-  const result = await collectSpotifyPlaylists(env, Date.now(), fetch, { discover: first });
+  // Like Apple/Amazon, intermediate batches only advance the sweep
+  // state; the full model (canonicalize D1 reads + 2 extra R2 puts)
+  // is published on the final batches. The first batch also defers:
+  // its target is still unknown, so deferPublish cannot tell whether
+  // more batches follow.
+  const defer = first || deferPublish(message, SPOTIFY_PLAYLIST_BATCH_SIZE);
+  const result = await collectSpotifyPlaylists(env, Date.now(), fetch, {
+    discover: first,
+    publish: !defer,
+  });
   const next = nextMessage(message, result?.scanned_playlists, result?.known_playlists);
-  if (shouldContinue(next)) await enqueueNext(env, next);
+  if (shouldContinue(next)) {
+    await enqueueNext(env, next);
+  } else if (defer) {
+    // The chain ended on a deferred batch (tiny sweep, or the batch
+    // cap): guarantee the final publish in its own invocation
+    // instead of leaving the public model stale until the next sweep.
+    await enqueueNext(env, {
+      message_type: 'spotify-playlists-publish',
+      run_id: message?.run_id,
+      batch: next.batch,
+      processed: next.processed,
+      target: next.target,
+    });
+  }
   return { ...result, processed: next.processed, target: next.target, batches: next.batch, complete: !shouldContinue(next) };
+}
+
+async function runSpotifyPublish(env, message) {
+  const result = await collectSpotifyPlaylists(env, Date.now(), fetch, {
+    discover: false,
+    publish: true,
+  });
+  return {
+    ...result,
+    processed: Number(message?.processed) || 0,
+    target: Number(message?.target) || 0,
+    batches: Number(message?.batch) || 0,
+    complete: true,
+  };
 }
 
 async function runApple(env, message) {
@@ -133,6 +172,7 @@ export async function runMusicPlaylistQueue(batch, env) {
     const body = message?.body || {};
     let result;
     if (body.message_type === 'spotify-playlists') result = await runSpotify(env, body);
+    else if (body.message_type === 'spotify-playlists-publish') result = await runSpotifyPublish(env, body);
     else if (body.message_type === 'apple-playlists') result = await runApple(env, body);
     else if (body.message_type === 'apple-playlists-canonicalize') {
       result = await canonicalizeAppleMusicPlaylistPresentation(env, Date.now(), { force: true });

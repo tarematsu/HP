@@ -29,7 +29,9 @@ test('complete playback uses all active saved videos without a 2000-video cap', 
     /intParam\(url\.searchParams\.get\('limit'\), 24, 1, 100\)/
   );
   assert.match(entryCoreSource, /nextCursor: page\.nextCursor/);
-  assert.match(entryCoreSource, /readAllActivePlaybackCursorPage\(env\.DB, options\)/);
+  // env is threaded so the published R2 snapshot can serve the page
+  // instead of the D1 fallback full scan.
+  assert.match(entryCoreSource, /readAllActivePlaybackCursorPage\(env\.DB, options, env\)/);
   assert.doesNotMatch(entryCoreSource, /readSeededPlaybackCursorPage/);
   assert.doesNotMatch(entryCoreSource, /readOrientationPlaybackCursorPage/);
   assert.match(playerSource, /const FEED_PAGE_SIZE = 100;/);

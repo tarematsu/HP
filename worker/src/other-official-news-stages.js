@@ -1,4 +1,33 @@
 export const OFFICIAL_NEWS_STAGE_MESSAGE = 'other-official-news-stage';
+
+// Deterministic message-shape failures: retrying the same body can
+// never succeed, so the queue handlers ack them after logging instead
+// of burning max_retries into the DLQ. Everything else (upstream
+// HTTP, D1, auth, missing bindings) is treated as transient: a later
+// attempt, deploy, or the next cron dispatch can still succeed.
+const PERMANENT_QUEUE_FAILURES = [
+  /^unsupported (?:Nogizaka|Sakurazaka) task(?::| version$)/,
+  /^unsupported official news stage task$/,
+  /^official news stage timestamp is invalid$/,
+  /^Sakurazaka cycle timestamp is invalid$/,
+  /^official news detail candidate is missing$/,
+  /^collection test metadata is incomplete$/,
+];
+
+export function officialNewsQueueFailure(error, attempts) {
+  const message = String(error?.message || error || '');
+  const permanent = PERMANENT_QUEUE_FAILURES.some((pattern) => pattern.test(message));
+  const attempt = Math.max(1, Math.trunc(Number(attempts)) || 1);
+  return {
+    permanent,
+    // 60s, 120s, 240s, ... capped at 15min, instead of a flat 60s
+    // retry hammering a down upstream into the DLQ.
+    retryDelaySeconds: permanent
+      ? null
+      : Math.min(900, 60 * (2 ** (attempt - 1))),
+  };
+}
+
 const JSON_QUEUE_SEND_OPTIONS = Object.freeze({ contentType: 'json' });
 let authModulePromise;
 let checkModulePromise;

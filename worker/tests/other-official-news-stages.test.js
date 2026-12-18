@@ -4,9 +4,12 @@ import test from 'node:test';
 
 import {
   OFFICIAL_NEWS_STAGE_MESSAGE,
+  officialNewsQueueFailure,
   officialNewsStageTask,
   processOfficialNewsStage,
 } from '../src/other-official-news-stages.js';
+import { runNogizakaQueue } from '../src/nogizaka-entry.js';
+import { runSakurazakaQueue } from '../src/sakurazaka-entry.js';
 
 const BASE = Date.UTC(2026, 0, 1, 0, 20, 0);
 const CANDIDATES = [
@@ -231,4 +234,110 @@ test('task validation preserves active raw collection stages and legacy station-
   assert.match(source, /processOfficialNewsStage/);
   assert.match(source, /for \(const message of messages\)/);
   assert.doesNotMatch(source, /soloMonitorDue|solo_monitor_due|after_solo_monitor/);
+});
+
+test('queue failure classification acks only deterministic message-shape errors', () => {
+  for (const message of [
+    'unsupported Nogizaka task: bogus',
+    'unsupported Sakurazaka task: bogus',
+    'unsupported Sakurazaka task version',
+    'unsupported official news stage task',
+    'official news stage timestamp is invalid',
+    'Sakurazaka cycle timestamp is invalid',
+    'official news detail candidate is missing',
+    'collection test metadata is incomplete',
+  ]) {
+    assert.deepEqual(officialNewsQueueFailure(new Error(message), 1),
+      { permanent: true, retryDelaySeconds: null }, message);
+  }
+  // Upstream/infra failures stay transient and back off exponentially.
+  assert.deepEqual(officialNewsQueueFailure(new Error('official news list HTTP 503'), 1),
+    { permanent: false, retryDelaySeconds: 60 });
+  assert.deepEqual(officialNewsQueueFailure(new Error('D1 unavailable'), 2),
+    { permanent: false, retryDelaySeconds: 120 });
+  assert.deepEqual(officialNewsQueueFailure(new Error('HOST_MONITOR_QUEUE binding is missing'), 3),
+    { permanent: false, retryDelaySeconds: 240 });
+  assert.deepEqual(officialNewsQueueFailure(new Error('auth failed'), 99),
+    { permanent: false, retryDelaySeconds: 900 });
+});
+
+function queueMessage(body, attempts = 1) {
+  const settled = { acked: false, retries: [] };
+  return {
+    settled,
+    message: {
+      body,
+      attempts,
+      ack() { settled.acked = true; },
+      retry(options) { settled.retries.push(options); },
+    },
+  };
+}
+
+async function captureFailureLogs(run) {
+  const logs = [];
+  const original = console.error;
+  console.error = (...args) => logs.push(JSON.parse(args[0]));
+  try {
+    await run();
+  } finally {
+    console.error = original;
+  }
+  return logs;
+}
+
+test('nogizaka queue acks permanent failures and backs off transient ones with stage logged', async () => {
+  const permanent = queueMessage({ message_type: 'bogus', stage: 'probe' });
+  let logs = await captureFailureLogs(() => runNogizakaQueue(
+    { messages: [permanent.message] }, {},
+  ));
+  assert.equal(permanent.settled.acked, true);
+  assert.deepEqual(permanent.settled.retries, []);
+  assert.equal(logs[0].event, 'nogizaka_task_failed');
+  assert.equal(logs[0].stage, 'probe');
+  assert.equal(logs[0].permanent, true);
+
+  const transient = queueMessage(messageStage('probe'), 2);
+  logs = await captureFailureLogs(() => runNogizakaQueue(
+    { messages: [transient.message] }, {},
+    {
+      config: () => ({}),
+      list: async () => { throw new Error('upstream unavailable'); },
+    },
+  ));
+  assert.equal(transient.settled.acked, false);
+  assert.deepEqual(transient.settled.retries, [{ delaySeconds: 120 }]);
+  assert.equal(logs[0].stage, 'probe');
+  assert.equal(logs[0].attempts, 2);
+  assert.equal(logs[0].permanent, false);
+  assert.equal(logs[0].retry_delay_seconds, 120);
+});
+
+test('sakurazaka queue acks permanent failures and backs off transient ones with stage logged', async () => {
+  const permanent = queueMessage({
+    message_type: OFFICIAL_NEWS_STAGE_MESSAGE,
+    message_version: 1,
+    stage: 'news-detail',
+    scheduled_at: BASE,
+    candidates: [],
+    candidate_index: 0,
+  });
+  let logs = await captureFailureLogs(() => runSakurazakaQueue(
+    { messages: [permanent.message] }, {},
+  ));
+  assert.equal(permanent.settled.acked, true);
+  assert.deepEqual(permanent.settled.retries, []);
+  assert.equal(logs[0].event, 'sakurazaka_task_failed');
+  assert.equal(logs[0].stage, 'news-detail');
+  assert.equal(logs[0].permanent, true);
+
+  // station-auth without OTHER_DB is an infra failure: retry, do not ack.
+  const transient = queueMessage(messageStage('station-auth'), 3);
+  logs = await captureFailureLogs(() => runSakurazakaQueue(
+    { messages: [transient.message] }, {},
+  ));
+  assert.equal(transient.settled.acked, false);
+  assert.deepEqual(transient.settled.retries, [{ delaySeconds: 240 }]);
+  assert.equal(logs[0].stage, 'station-auth');
+  assert.equal(logs[0].permanent, false);
 });

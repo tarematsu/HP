@@ -2,6 +2,7 @@ import './fetch-guard.js';
 import { stationheadOperationalHealth } from '../../packages/sh-shared/stationhead-operational-state.mjs';
 import {
   OFFICIAL_NEWS_STAGE_MESSAGE,
+  officialNewsQueueFailure,
   officialNewsStageTask,
   processOfficialNewsStage,
 } from './other-official-news-stages.js';
@@ -27,8 +28,6 @@ import { NOGIZAKA_CRON } from './scheduled-crons.js';
 import { JSON_QUEUE_SEND_OPTIONS } from './shared-utils.js';
 
 export { NOGIZAKA_CRON };
-
-const RETRY_60_SECONDS = Object.freeze({ delaySeconds: 60 });
 
 function scheduledTimestamp(controller) {
   const value = Number(controller?.scheduledTime);
@@ -131,12 +130,21 @@ export async function runNogizakaQueue(batch, env, dependencies = {}) {
       }));
       message.ack();
     } catch (error) {
+      const failure = officialNewsQueueFailure(error, message?.attempts);
       console.error(JSON.stringify({
         event: 'nogizaka_task_failed',
         message_type: message?.body?.message_type || null,
+        stage: message?.body?.stage || null,
+        attempts: Math.max(1, Math.trunc(Number(message?.attempts)) || 1),
+        permanent: failure.permanent,
+        retry_delay_seconds: failure.retryDelaySeconds,
         error: String(error?.message || error).slice(0, 800),
       }));
-      message.retry(RETRY_60_SECONDS);
+      // Permanent message-shape failures can never succeed on retry;
+      // ack them instead of feeding the DLQ. Transient failures back
+      // off exponentially.
+      if (failure.permanent) message.ack();
+      else message.retry({ delaySeconds: failure.retryDelaySeconds });
     }
   }
 }

@@ -168,6 +168,38 @@ test('Spotify playlist collection publishes canonical tracks from public embed p
   assert.equal(payload.tracks[0].track_id, 42);
 });
 
+test('deferred Spotify batch persists state only, without canonicalize reads or model puts', async () => {
+  const r2 = new FakeR2({
+    [SPOTIFY_PLAYLIST_STATE_KEY]: {
+      version: 1,
+      playlists: [{
+        id: PLAYLIST_ID,
+        url: PLAYLIST_URL,
+        priority: 1,
+        discovered_at: 1,
+        last_scanned_at: null,
+        tracks: [],
+      }],
+    },
+  });
+  const db = {
+    prepare() { throw new Error('deferred batch must not read D1'); },
+  };
+  const result = await collectSpotifyPlaylists(
+    { PAGES_RESPONSE_R2: r2, MINUTE_DB: db },
+    Date.UTC(2026, 9, 1, 5, 0, 0),
+    async () => new Response(embedHtml(), { status: 200 }),
+    { discover: false, publish: false },
+  );
+  assert.equal(result.published, false);
+  assert.equal(result.matched_playlists, 1);
+  assert.equal(result.matched_tracks, 1);
+  assert.deepEqual(r2.puts, [SPOTIFY_PLAYLIST_STATE_KEY]);
+  assert.equal(r2.values.has(SPOTIFY_PLAYLIST_MODEL_KEY), false);
+  const state = JSON.parse(r2.values.get(SPOTIFY_PLAYLIST_STATE_KEY));
+  assert.equal(state.playlists[0].tracks.length, 1);
+});
+
 test('Spotify playlist collector stays on public open.spotify.com pages', () => {
   const source = readFileSync(new URL('../src/spotify-playlist-collector.js', import.meta.url), 'utf8');
   assert.match(source, /open\.spotify\.com-public-pages/);

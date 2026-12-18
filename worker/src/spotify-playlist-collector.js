@@ -361,11 +361,28 @@ async function publishReadModel(r2, model, observedAt) {
   return { objectKey, bytes: body.length };
 }
 
+// Cheap matched counts for batches that defer publishing the public
+// model; avoids canonicalizing every matched track just to log progress.
+function matchedCounts(entries) {
+  let matchedPlaylists = 0;
+  const seen = new Set();
+  for (const entry of entries.values()) {
+    if (!Array.isArray(entry.tracks) || !entry.tracks.length) continue;
+    matchedPlaylists += 1;
+    for (const track of entry.tracks) {
+      seen.add(text(track.spotify_id)
+        ? `spotify:${text(track.spotify_id)}`
+        : `title:${text(track.title) || '曲名不明'}`);
+    }
+  }
+  return { matchedPlaylists, matchedTracks: seen.size };
+}
+
 export async function collectSpotifyPlaylists(
   env,
   now = Date.now(),
   fetchImpl = fetch,
-  { discover = true } = {},
+  { discover = true, publish = true } = {},
 ) {
   const r2 = env?.PAGES_RESPONSE_R2;
   if (typeof r2?.get !== 'function' || typeof r2?.put !== 'function') {
@@ -442,6 +459,32 @@ export async function collectSpotifyPlaylists(
     seeds: seedResults,
     playlists: [...entries.values()].slice(0, MAX_KNOWN_PLAYLISTS),
   };
+  if (!publish) {
+    // Intermediate sweep batch: persist progress state only. Rebuilding
+    // the full public model (canonicalizeTrackRows D1 reads over every
+    // matched track, plus the model and Pages read-model R2 puts) on
+    // every 5-playlist batch dominated the sweep cost; the queue
+    // publishes on the final batches (and guarantees a publish if the
+    // chain ends while deferred).
+    const counts = matchedCounts(entries);
+    const bytesWritten = await putJson(r2, SPOTIFY_PLAYLIST_STATE_KEY, state, {
+      scanDate: state.scan_date, observedAt,
+    });
+    return {
+      ok: true,
+      service: 'spotify',
+      scan_date: state.scan_date,
+      discovered: discover,
+      published: false,
+      known_playlists: entries.size,
+      scanned_playlists: candidates.length,
+      matched_playlists: counts.matchedPlaylists,
+      matched_tracks: counts.matchedTracks,
+      bytes_written: bytesWritten,
+      pages_object_key: pagesR2ResponseKey(SPOTIFY_PLAYLIST_PAGES_MODEL_KEY),
+    };
+  }
+
   const model = await publicModel(entries, env, observedAt, seedResults, candidates.length);
   let bytesWritten = 0;
   bytesWritten += await putJson(r2, SPOTIFY_PLAYLIST_MODEL_KEY, model, { scanDate: model.scan_date, observedAt });
@@ -454,6 +497,7 @@ export async function collectSpotifyPlaylists(
     service: 'spotify',
     scan_date: model.scan_date,
     discovered: discover,
+    published: true,
     known_playlists: entries.size,
     scanned_playlists: candidates.length,
     matched_playlists: model.playlists.length,

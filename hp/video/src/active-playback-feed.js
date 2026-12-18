@@ -139,22 +139,22 @@ async function readFallbackSnapshot(db) {
   return snapshot;
 }
 
-export function invalidateAllActivePlaybackCache(db) {
-  invalidateFeedSnapshotCache(db);
+export function invalidateAllActivePlaybackCache(db, env = null) {
+  invalidateFeedSnapshotCache(db, env);
   invalidatePrimedActivePlaybackRows(db);
   if (db && (typeof db === 'object' || typeof db === 'function')) fallbackRowsCaches.delete(db);
   const cache = cacheApi();
   if (cache) void cache.delete(FALLBACK_CACHE_URL).catch(() => {});
 }
 
-export async function readAllActivePlaybackCursorPage(db, options = {}) {
+export async function readAllActivePlaybackCursorPage(db, options = {}, env = null) {
   const limit = pageLimit(options.limit);
   const orientation = normalizeVideoOrientationFilter(options.orientation);
   const snapshot = await readFeedSnapshotPage(db, {
     ...options,
     limit,
     orientation
-  });
+  }, env);
   if (snapshot) return snapshot;
 
   const fallback = await readFallbackSnapshot(db);

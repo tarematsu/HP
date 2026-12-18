@@ -129,7 +129,7 @@ async function invalidateCaches(env) {
   const db = env.DB;
   invalidateStatusCache(db);
   invalidatePlaybackResponseCache(db);
-  invalidateAllActivePlaybackCache(db);
+  invalidateAllActivePlaybackCache(db, env);
   await refreshFeedSnapshot(env);
 }
 
@@ -149,7 +149,7 @@ async function invalidateAfterLiveness(env, result) {
   if (deadCount <= 0 && revivedCount <= 0) return;
 
   invalidatePlaybackResponseCache(db);
-  invalidateAllActivePlaybackCache(db);
+  invalidateAllActivePlaybackCache(db, env);
   await refreshFeedSnapshot(env);
 }
 
@@ -217,7 +217,7 @@ async function cachedPlaybackPage(env, options) {
   if (existing?.page && existing.expiresAt > now) return existing.page;
   if (existing?.pending) return existing.pending;
 
-  const pending = readAllActivePlaybackCursorPage(env.DB, options);
+  const pending = readAllActivePlaybackCursorPage(env.DB, options, env);
   cache.set(key, { pending, expiresAt: now + PLAYBACK_CACHE_TTL_MS });
 
   try {

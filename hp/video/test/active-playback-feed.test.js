@@ -146,3 +146,38 @@ test('orientation categories include every resolution and anime uses its classif
   assert.deepEqual(anime.items.map((item) => item.id), [5]);
   assert.equal(db.sql.length, 1);
 });
+
+test('published R2 snapshot serves the page without a D1 full scan when env is threaded', async () => {
+  const db = createDb([
+    { id: 99, mediaUrl: mediaUrl(99), firstSeenAt: firstSeenAt(1), status: 'active' }
+  ]);
+  let snapshotId = 1;
+  const bucket = {
+    async get(key) {
+      assert.equal(key, 'video/active-playback/v1.json');
+      const body = JSON.stringify({
+        schemaVersion: 5,
+        contentHash: `hash-${snapshotId}`,
+        generatedAt: new Date().toISOString(),
+        items: [[snapshotId, mediaUrl(snapshotId), Date.now() - 86_400_000, '']]
+      });
+      return { async text() { return body; } };
+    }
+  };
+  const env = { DB: db, DATA_BUCKET: bucket };
+
+  const page = await readAllActivePlaybackCursorPage(db, {
+    orientation: 'both', cursor: 'start', seed: 7, limit: 10
+  }, env);
+  assert.deepEqual(page.items.map((item) => item.id), [1]);
+  assert.equal(db.sql.length, 0);
+
+  // Invalidation with env drops the cached snapshot copy too.
+  snapshotId = 2;
+  invalidateAllActivePlaybackCache(db, env);
+  const refreshed = await readAllActivePlaybackCursorPage(db, {
+    orientation: 'both', cursor: 'start', seed: 7, limit: 10
+  }, env);
+  assert.deepEqual(refreshed.items.map((item) => item.id), [2]);
+  assert.equal(db.sql.length, 0);
+});
