@@ -170,12 +170,16 @@ class AbortDuringFinishDb {
 test('desired playback feed reads the compacted active ranking without last-seen or exclusion scans', () => {
   const statement = currentFeedRowsStatement(createStatementCaptureDb());
 
+  // Category rows come from the ranking index only; only the legacy
+  // UNION arm joins videos/metadata (active only) for migration.
   assert.match(statement.sql, /FROM ranking_entries AS ranking/);
+  assert.match(statement.sql, /UNION ALL/);
   assert.match(statement.sql, /INNER JOIN videos AS video/);
   assert.match(statement.sql, /video\.status = 'active'/);
   assert.doesNotMatch(statement.sql, /last_seen_at/);
   assert.doesNotMatch(statement.sql, /video_blocklist/);
   assert.doesNotMatch(statement.sql, /video_death_list/);
+  assert.doesNotMatch(statement.sql, /canonical_key/);
   assert.equal(statement.args.at(-1), PLAYBACK_FEED_LIMIT * 4);
 });
 

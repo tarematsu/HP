@@ -5,6 +5,7 @@ import {
   planPlaybackFeedChanges,
   rebuildPlaybackFeed
 } from '../src/source-feed-unlimited.js';
+import { VideoFeedCoordinator } from '../src/video-feed-coordinator.js';
 
 function statement(db, sql) {
   return {
@@ -13,6 +14,9 @@ function statement(db, sql) {
     bind(...args) {
       this.args = args;
       return this;
+    },
+    async all() {
+      return { results: [] };
     },
     async first() {
       if (
@@ -134,6 +138,11 @@ test('feed planner returns only stale and missing rows, preserving retained rank
     moved: [],
     upserts: [
       { videoId: 20, period: '24h:horizontal', rank: 0 }
+    ],
+    entries: [
+      { videoId: 30, period: '24h:horizontal', rank: 1 },
+      { videoId: 20, period: '24h:horizontal', rank: 0 },
+      { videoId: 10, period: '24h:horizontal', rank: 2 }
     ]
   });
 });
@@ -260,4 +269,109 @@ test('changed playback feed removes stale rows and appends only new membership',
   assert.equal(stateWrites.length, 1);
   assert.equal(stateWrites[0].args[1], 3);
   assert.equal(db.state.rowCount, 3);
+});
+
+test('merge finalize resolves only incoming items and retains narrow current rows', async () => {
+  const vertical = 'https://cdn.example/ext_media/3/pu/vid/720x1280/a.mp4';
+  const db = createFeedDb(
+    [{ videoId: 3, canonicalKey: 'new', mediaUrl: vertical }],
+    [
+      // Current rows carry only videoId/period/rank now; category
+      // derives from the period.
+      { videoId: 1, period: '24h:vertical', rank: 1 },
+      { videoId: 2, period: '24h:horizontal', rank: 1 },
+      // Legacy combined row still carries media/classification and
+      // migrates into its category period during the merge.
+      { videoId: 8, period: '24h', rank: 7, mediaUrl: vertical }
+    ]
+  );
+
+  const count = await rebuildPlaybackFeed(db, '2026-07-02T00:00:00.000Z', {
+    mergeItems: [{ key: 'new' }]
+  });
+
+  assert.equal(count, 4);
+  const writeBatch = rankingWriteBatches(db)[0];
+  assert.ok(writeBatch);
+  const deletePayload = JSON.parse(writeBatch[0].args[1]);
+  assert.deepEqual(deletePayload, [{ period: '24h', videoId: 8 }]);
+  const upsertPayload = JSON.parse(writeBatch[1].args[2]);
+  assert.deepEqual(
+    upsertPayload.sort((a, b) => a.videoId - b.videoId),
+    [
+      { period: '24h:vertical', videoId: 3, rank: 0 },
+      { period: '24h:vertical', videoId: 8, rank: 7 }
+    ]
+  );
+});
+
+test('coordinator merge finalize syncs incoming items only, keeping canonical candidates', async () => {
+  const vertical = 'https://cdn.example/ext_media/3/pu/vid/720x1280/a.mp4';
+  const db = createFeedDb(
+    [{ videoId: 3, canonicalKey: 'new', mediaUrl: vertical }],
+    [
+      { videoId: 1, period: '24h:vertical', rank: 1 },
+      { videoId: 2, period: '24h:horizontal', rank: 1 }
+    ]
+  );
+  const storage = new Map();
+  const coordinator = new VideoFeedCoordinator(
+    {
+      storage: {
+        async get(key) { return storage.get(key); },
+        async put(key, value) { storage.set(key, value); },
+        async delete(key) { storage.delete(key); }
+      }
+    },
+    { DB: db }
+  );
+  const post = (path, body) => coordinator.fetch(new Request(`https://scheduler.internal${path}`, {
+    method: 'POST',
+    body: JSON.stringify(body)
+  }));
+
+  const staged = await post('/video-feed-stage', { mergeItems: [{ key: 'old-one' }, { key: 'old-two' }] });
+  assert.equal(staged.status, 202);
+
+  const finalized = await post('/video-feed-finalize', {
+    capturedAt: '2026-07-02T00:00:00.000Z',
+    mergeItems: [{ key: 'new' }]
+  });
+  assert.deepEqual(await finalized.json(), { count: 3, deferred: false });
+
+  // The desired-items statement received only the incoming key, not
+  // the full canonical candidate list.
+  const desiredStatement = db.batches[0][0];
+  assert.deepEqual(JSON.parse(desiredStatement.args[0]), [{ key: 'new', rank: 1 }]);
+  // Canonical candidates still track old + new for replace finalizes.
+  const canonicalChunk = storage.get('video-feed-canonical-v1:chunk:0');
+  assert.deepEqual(canonicalChunk.map((item) => item.key), ['new', 'old-one', 'old-two']);
+});
+
+test('merge finalize evicts the category tail beyond the 2000 cap', async () => {
+  const vertical = 'https://cdn.example/ext_media/3/pu/vid/720x1280/a.mp4';
+  const current = [];
+  for (let id = 1; id <= 2001; id += 1) {
+    current.push({ videoId: id, period: '24h:vertical', rank: id });
+  }
+  const db = createFeedDb(
+    [{ videoId: 9001, canonicalKey: 'new', mediaUrl: vertical }],
+    current
+  );
+
+  const count = await rebuildPlaybackFeed(db, '2026-07-02T00:00:00.000Z', {
+    mergeItems: [{ key: 'new' }]
+  });
+
+  // Incoming enters at the head; the two tail members beyond the
+  // per-category cap are evicted, nobody else is rewritten.
+  assert.equal(count, 2000);
+  const writeBatch = rankingWriteBatches(db)[0];
+  assert.deepEqual(JSON.parse(writeBatch[0].args[1]), [
+    { videoId: 2000, period: '24h:vertical' },
+    { videoId: 2001, period: '24h:vertical' }
+  ]);
+  assert.deepEqual(JSON.parse(writeBatch[1].args[2]), [
+    { videoId: 9001, period: '24h:vertical', rank: 0 }
+  ]);
 });

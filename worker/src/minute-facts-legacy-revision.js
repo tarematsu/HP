@@ -1,92 +1,11 @@
-import { insertPendingQueueRevision } from './minute-queue-revision-insert.js';
 import {
-  batchRun,
   bool,
   integer,
-  queueRevisionItemStatement,
-  queueStructuralHash,
-  queueStructurePayload,
-  scheduleQueueTracks,
   text,
   timestampMs,
 } from './minute-facts-normalize.js';
-import { resolveTrack } from './minute-facts-legacy-resolve.js';
 
 export const PLAYBACK_STATE_HEARTBEAT_MS = 20 * 60_000;
-
-async function loadTrackMetadata(oldDb, tracks) {
-  if (!oldDb) return new Map();
-  const ids = [...new Set((tracks || []).map((track) => text(track?.spotify_id)).filter(Boolean))];
-  if (!ids.length) return new Map();
-  const placeholders = ids.map(() => '?').join(',');
-  try {
-    const result = await oldDb.prepare(`SELECT spotify_id,title,artist FROM sh_track_metadata
-      WHERE spotify_id IN (${placeholders})`).bind(...ids).all();
-    return new Map((result.results || []).map((row) => [String(row.spotify_id), row]));
-  } catch {
-    return new Map();
-  }
-}
-
-export async function createRevision(db, oldDb, input) {
-  const { channelId, stationId, sessionId, queue, observedAt, receivedAt } = input;
-  const payload = queueStructurePayload(queue);
-  const structuralHash = await queueStructuralHash(queue);
-  const revisionKey = [
-    channelId, sessionId || 0, integer(queue?.queue_id) || 0,
-    timestampMs(queue?.start_time) || 0, structuralHash,
-  ].join(':');
-  const current = await db.prepare(`SELECT p.*,r.structural_hash,r.session_id AS revision_session_id
-    FROM sh_playback_current p LEFT JOIN sh_queue_revisions r ON r.id=p.revision_id
-    WHERE p.channel_id=?`).bind(channelId).first();
-  const queueStart = timestampMs(queue?.start_time);
-  const sameRevision = current?.revision_id != null
-    && current.structural_hash === structuralHash
-    && Number(current.revision_session_id || 0) === Number(sessionId || 0)
-    && Number(current.queue_start_time || 0) === Number(queueStart || 0);
-  if (sameRevision) return { revisionId: Number(current.revision_id), created: false, current };
-
-  const existing = await db.prepare(`SELECT id,status FROM sh_queue_revisions
-    WHERE revision_key=? LIMIT 1`).bind(revisionKey).first();
-  if (existing?.id != null && existing.status === 'complete') {
-    return { revisionId: Number(existing.id), created: false, current: null };
-  }
-
-  const tracks = payload.tracks;
-  if (existing?.id == null) await insertPendingQueueRevision(db, {
-    sessionId, channelId, stationId, queueId: integer(queue?.queue_id),
-    queueStart, observedAt, receivedAt, structuralHash,
-    revisionKey, itemCount: tracks.length,
-  });
-  const revision = existing || await db.prepare(`SELECT id,status FROM sh_queue_revisions
-    WHERE revision_key=? LIMIT 1`).bind(revisionKey).first();
-  const revisionId = Number(revision?.id);
-  if (!Number.isFinite(revisionId)) throw new Error('failed to create queue revision');
-
-  const metadata = await loadTrackMetadata(oldDb, tracks);
-  const withTrackIds = [];
-  for (const track of tracks) {
-    const details = metadata.get(String(track.spotify_id || '')) || {};
-    const trackId = await resolveTrack(db, { ...track, title: details.title, artist: details.artist }, observedAt);
-    withTrackIds.push({ ...track, trackId });
-  }
-  const resolved = scheduleQueueTracks(withTrackIds);
-
-  const byPosition = new Map((queue?.tracks || []).map((track, index) => [integer(track?.position) ?? index, track]));
-  const statements = resolved.map((track) => queueRevisionItemStatement(
-    db, revisionId, track, integer(byPosition.get(track.position)?.bite_count),
-  ));
-  await batchRun(db, statements);
-  const count = await db.prepare('SELECT COUNT(*) AS item_count FROM sh_queue_revision_items WHERE revision_id=?')
-    .bind(revisionId).first();
-  if (Number(count?.item_count || 0) !== tracks.length) {
-    await db.prepare("UPDATE sh_queue_revisions SET status='invalid' WHERE id=?")
-      .bind(revisionId).run();
-    throw new Error(`queue revision ${revisionId} item count mismatch`);
-  }
-  await db.prepare("UPDATE sh_queue_revisions SET status='complete' WHERE id=?").bind(revisionId).run();
-  return { revisionId, created: revision?.status !== 'complete', current: null };
-}
 
 export async function updatePlaybackState(db, input) {
   const { channelId, sessionId, revisionId, queueStartTime, observedAt, isPaused } = input;

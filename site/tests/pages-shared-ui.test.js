@@ -31,14 +31,14 @@ const runtimes = Object.fromEntries([
 
 test('dashboard exposes reusable presentation components in one shared module', () => {
   for (const helper of [
-    'dashboardMetric', 'dashboardMetrics', 'dashboardSummaryItem', 'dashboardSummary', 'dashboardSectionHead',
+    'dashboardSummaryItem', 'dashboardSummary', 'dashboardSectionHead',
     'dashboardLegend', 'dashboardChartCard', 'dashboardChartHost', 'dashboardTable', 'dashboardModeTabs',
     'dashboardDataCard', 'dashboardControls', 'dashboardNotice', 'mountDashboardView', 'mountDashboardShell',
   ]) assert.match(sharedUi, new RegExp(`export function ${helper}\\(`));
 });
 
 test('dashboard exposes shared runtime primitives for repeated view rendering work', () => {
-  for (const helper of ['signedInteger', 'evenlySpacedIndexes', 'appendEmptyState']) assert.match(sharedUi, new RegExp(`export function ${helper}\\(`));
+  for (const helper of ['signedInteger', 'appendEmptyState']) assert.match(sharedUi, new RegExp(`export function ${helper}\\(`));
   for (const helper of ['prepareDashboardCanvas', 'drawDashboardGrid', 'drawDashboardLine', 'drawDashboardXAxis', 'dashboardTickIndexes']) assert.match(canvasChart, new RegExp(`export function ${helper}\\(`));
   assert.match(rankChart, /appendEmptyState/);
   assert.match(rankChart, /drawDashboardLine/);

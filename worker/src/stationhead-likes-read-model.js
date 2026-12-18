@@ -1,5 +1,5 @@
 import { loadMaterializedResponse } from './pages-response-store.js';
-import { loadMaterializedR2Json, saveMaterializedR2Response } from './pages-response-r2.js';
+import { loadMaterializedR2Json, pagesR2ResponseKey, saveMaterializedR2Response } from './pages-response-r2.js';
 import { normalizeStationheadSource } from '../../packages/sh-shared/stationhead-source.mjs';
 import { boundedText as text } from './shared-utils.js';
 
@@ -45,11 +45,27 @@ export async function publishStationheadLikesReadModel(
   source,
   likes,
   observedAt = Date.now(),
-  { cadenceMs = STATIONHEAD_LIKES_DEFAULT_CADENCE_MS } = {},
+  { cadenceMs = STATIONHEAD_LIKES_DEFAULT_CADENCE_MS, changed } = {},
 ) {
   const modelKey = stationheadLikesModelKey(source);
   if (!modelKey || typeof r2?.put !== 'function') return { published: false, reason: 'r2-unavailable' };
   const now = integer(observedAt) ?? Date.now();
+
+  // Callers that already diffed like counts against their hot state
+  // pass changed=false on no-change runs (the common 5-minute case).
+  // A head check against the published object's updated_at metadata
+  // then settles the cadence gate without loading the full ranking,
+  // recomputing it, and stringifying old+new just to discard it.
+  // Anything unverifiable (no object, no timestamp, no head support)
+  // falls through to the full load/publish path below.
+  if (changed === false && typeof r2.head === 'function') {
+    const existingHead = await r2.head(pagesR2ResponseKey(modelKey));
+    const publishedAt = integer(existingHead?.customMetadata?.updated_at);
+    if (publishedAt != null) {
+      if (now < publishedAt) return { published: false, reason: 'stale-observation' };
+      if (now - publishedAt < cadenceMs) return { published: false, reason: 'cadence' };
+    }
+  }
 
   // A transient R2 read failure is not an empty ranking. Fail closed so
   // retries cannot overwrite newer data without checking its timestamp.

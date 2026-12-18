@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const liveness = await readFile(new URL('../src/liveness-monitor.js', import.meta.url), 'utf8');
-const lists = await readFile(new URL('../src/status-lists.js', import.meta.url), 'utf8');
 
 test('liveness hot paths rely directly on migrated schema without D1 leases', () => {
   assert.doesNotMatch(liveness, /ensureDatabaseOnce/);
@@ -18,7 +17,3 @@ test('liveness hot paths rely directly on migrated schema without D1 leases', ()
   assert.match(liveness, /export async function runLivenessMonitor\(env\) \{\s+const initialState = await readRunState/);
 });
 
-test('status snapshots do not await a migrated schema no-op', () => {
-  assert.doesNotMatch(lists, /ensureLivenessStateTable/);
-  assert.match(lists, /export async function readStatusSnapshot\(db, limit\) \{\s+const \[state/);
-});

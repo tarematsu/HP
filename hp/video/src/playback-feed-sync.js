@@ -1,7 +1,7 @@
 import { ensureDbIndexes } from './db-indexes.js';
 import {
   ensureD1Compaction,
-  feedContentHash,
+  feedRankingHash,
   maybeCleanupCollectionRuns,
   withPlaybackFeedFinalization,
   writeFeedState
@@ -27,6 +27,17 @@ function positiveInteger(value) {
 
 export function feedRowCategory(row) {
   if (FEED_CATEGORIES.includes(row?.category)) return row.category;
+  // Current ranking rows carry no media URL (see
+  // currentFeedRowsStatement); their category is their period. Only
+  // legacy combined-period rows and freshly resolved desired rows
+  // derive the category from media URL / classification.
+  const periodCategory = typeof row?.period === 'string'
+    ? row.period.slice(LEGACY_FEED_PERIOD.length + 1)
+    : '';
+  if (row?.period?.startsWith(`${LEGACY_FEED_PERIOD}:`)
+      && FEED_CATEGORIES.includes(periodCategory)) {
+    return periodCategory;
+  }
   return videoFeedCategory(row?.mediaUrl, row?.classification);
 }
 
@@ -111,17 +122,20 @@ export function planPlaybackFeedChanges(desiredRows, currentRows) {
 
   const moved = [];
   const upserts = [];
+  const entries = [];
   for (const row of desired) {
-    if (currentByKey.has(`${row.period}:${row.videoId}`)) continue;
+    const retainedRank = currentByKey.get(`${row.period}:${row.videoId}`);
+    if (retainedRank !== undefined) {
+      entries.push({ videoId: row.videoId, period: row.period, rank: retainedRank });
+      continue;
+    }
     const legacyRank = legacyById.get(row.videoId);
     if (legacyRank !== undefined) moved.push({ videoId: row.videoId, period: row.period });
-    upserts.push({
-      videoId: row.videoId,
-      period: row.period,
-      rank: legacyRank !== undefined ? legacyRank : newRankById.get(row.videoId)
-    });
+    const rank = legacyRank !== undefined ? legacyRank : newRankById.get(row.videoId);
+    upserts.push({ videoId: row.videoId, period: row.period, rank });
+    entries.push({ videoId: row.videoId, period: row.period, rank });
   }
-  return { desiredCount: desired.length, stale, moved, upserts };
+  return { desiredCount: desired.length, stale, moved, upserts, entries };
 }
 
 function stablePlaybackFeedRows(desiredRows, currentRows) {
@@ -151,25 +165,45 @@ function stablePlaybackFeedRows(desiredRows, currentRows) {
 
 export function currentFeedRowsStatement(db) {
   // Category periods plus the legacy combined period (migrated away
-  // by the planner). Period-prefix index seeks only; the limit
-  // covers three full category feeds plus a legacy remainder.
+  // by the planner). Category rows read the ranking index only
+  // (video_id/period/rank; category derives from the period), which
+  // drops the per-row videos + metadata join probes (~12k rows read
+  // per finalize at the 6,000 cap). A conditional LEFT JOIN would
+  // not help: SQLite seeks the joined table before evaluating the
+  // period guard, so the legacy branch is a separate UNION arm that
+  // only ever touches legacy rows. Dead/blocked videos already have
+  // their ranking rows deleted by the liveness/blocklist paths, and
+  // any inactive category row that does linger is now visible to
+  // the planner and deleted as stale on replace instead of hidden.
+  // Legacy rows still join videos/metadata (active only) so the
+  // planner can derive their category for migration.
   return db.prepare(
-    `SELECT ranking.video_id AS videoId,
-            ranking.period,
-            ranking.rank,
-            video.canonical_key AS canonicalKey,
-            video.media_url AS mediaUrl,
-            metadata.classification AS classification
-       FROM ranking_entries AS ranking
-       INNER JOIN videos AS video ON video.id = ranking.video_id
-       LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
-      WHERE ranking.period IN (?, ?, ?, ?)
-        AND video.status = 'active'
-      ORDER BY ranking.period, ranking.rank, ranking.video_id
+    `SELECT videoId, period, rank, mediaUrl, classification
+       FROM (
+         SELECT ranking.video_id AS videoId,
+                ranking.period AS period,
+                ranking.rank AS rank,
+                NULL AS mediaUrl,
+                NULL AS classification
+           FROM ranking_entries AS ranking
+          WHERE ranking.period IN (?, ?, ?)
+         UNION ALL
+         SELECT ranking.video_id,
+                ranking.period,
+                ranking.rank,
+                video.media_url,
+                metadata.classification
+           FROM ranking_entries AS ranking
+           INNER JOIN videos AS video ON video.id = ranking.video_id
+           LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
+          WHERE ranking.period = ?
+            AND video.status = 'active'
+       )
+      ORDER BY period, rank, videoId
       LIMIT ?`
   ).bind(
-    LEGACY_FEED_PERIOD,
     ...FEED_PERIODS,
+    LEGACY_FEED_PERIOD,
     PLAYBACK_FEED_TOTAL_LIMIT + PLAYBACK_FEED_LIMIT
   );
 }
@@ -217,22 +251,21 @@ function mergedDesiredRows(currentRows, incomingRows) {
   // existing members follow in their current order and the tail
   // beyond the per-category cap is pushed out.
   const rows = [];
-  const indexByKey = new Map();
+  const seenIds = new Set();
   const categoryCounts = new Map();
   const push = (row) => {
-    const key = String(row?.canonicalKey || '');
-    if (!key) return;
-    const existing = indexByKey.get(key);
-    if (existing !== undefined) {
-      rows[existing] = { ...rows[existing], ...row };
-      return;
-    }
+    // Current rows no longer carry canonicalKey; videoId is the
+    // identity on both sides. Incoming rows push first, so a member
+    // re-merged with a fresh category keeps the incoming category
+    // and the planner moves it out of its old period.
+    const videoId = positiveInteger(row?.videoId ?? row?.id);
+    if (!videoId || seenIds.has(videoId)) return;
     const category = feedRowCategory(row);
     const count = categoryCounts.get(category) || 0;
     if (count >= PLAYBACK_FEED_LIMIT) return;
     categoryCounts.set(category, count + 1);
-    indexByKey.set(key, rows.length);
-    rows.push({ ...row, category });
+    seenIds.add(videoId);
+    rows.push({ ...row, videoId, category });
   };
   for (const row of incomingRows || []) push(row);
   for (const row of currentRows || []) push(row);
@@ -296,7 +329,7 @@ async function syncPlaybackFeed(db, capturedAt, options = {}) {
     statements.push(upsertRankingEntriesByVideoIdsStatement(db, payload, capturedAt));
   }
   if (statements.length) await db.batch(statements);
-  return { count: plan.desiredCount, rows: desiredRows };
+  return { count: plan.desiredCount, rows: desiredRows, entries: plan.entries };
 }
 
 export async function rebuildPlaybackFeed(
@@ -306,8 +339,8 @@ export async function rebuildPlaybackFeed(
 ) {
   await Promise.all([ensureDbIndexes(db), ensureD1Compaction(db)]);
   const task = async () => {
-    const { count, rows } = await syncPlaybackFeed(db, capturedAt, options);
-    const hash = await feedContentHash(rows);
+    const { count, rows, entries } = await syncPlaybackFeed(db, capturedAt, options);
+    const hash = await feedRankingHash(entries);
     if (typeof options.publishSnapshot === 'function') {
       await options.publishSnapshot(rows, hash, capturedAt);
     }

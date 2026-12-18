@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { feedContentHash } from '../src/d1-compaction.js';
+import { feedRankingHash } from '../src/d1-compaction.js';
 import { synchronizeCompactedFeed } from '../src/source-feed-compacted.js';
 import { rebuildPlaybackFeed } from '../src/source-feed-unlimited.js';
 
@@ -22,7 +22,7 @@ class Statement {
       this.db.desiredReads += 1;
       return { results: this.db.desiredRows };
     }
-    if (this.sql.startsWith('SELECT ranking.video_id AS videoId')) {
+    if (this.sql.includes('UNION ALL')) {
       this.db.currentReads += 1;
       return { results: this.db.currentRows };
     }
@@ -117,7 +117,7 @@ class FeedDb {
         this.desiredReads += 1;
         return { results: this.desiredRows, meta: { changes: 0 } };
       }
-      if (statement.sql.startsWith('SELECT ranking.video_id AS videoId')) {
+      if (statement.sql.includes('UNION ALL')) {
         this.currentReads += 1;
         return { results: this.currentRows, meta: { changes: 0 } };
       }
@@ -146,7 +146,10 @@ test('both playback feed entry points commit a consistent state through the unif
   assert.equal(db.rankingWriteBatches, 0);
   assert.equal(db.stateWrites, 1);
   assert.equal(db.state.rowCount, 2);
-  assert.equal(db.state.contentHash, await feedContentHash(desiredRows));
+  assert.equal(db.state.contentHash, await feedRankingHash([
+    { videoId: 1, period: '24h:horizontal', rank: 1 },
+    { videoId: 2, period: '24h:horizontal', rank: 2 }
+  ]));
 
   assert.equal(await synchronizeCompactedFeed(db, capturedAt, { replaceItems: replacementItems }), 2);
   assert.equal(db.desiredReads, 2);
@@ -154,5 +157,8 @@ test('both playback feed entry points commit a consistent state through the unif
   assert.equal(db.rankingWriteBatches, 0);
   assert.equal(db.stateWrites, 2);
   assert.equal(db.state.rowCount, 2);
-  assert.equal(db.state.contentHash, await feedContentHash(desiredRows));
+  assert.equal(db.state.contentHash, await feedRankingHash([
+    { videoId: 1, period: '24h:horizontal', rank: 1 },
+    { videoId: 2, period: '24h:horizontal', rank: 2 }
+  ]));
 });

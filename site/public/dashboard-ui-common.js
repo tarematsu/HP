@@ -24,18 +24,6 @@ export function signedInteger(value, fallback = '-') {
   return `${parsed > 0 ? '+' : ''}${integerFormat.format(parsed)}`;
 }
 
-export function evenlySpacedIndexes(length, count = 5) {
-  const size = Number.isInteger(length) ? Math.max(0, length) : 0;
-  if (!size) return [];
-  if (size === 1) return [0];
-  const tickCount = Math.max(2, Math.min(size, Number.isInteger(count) ? count : 5));
-  const indexes = new Set([0, size - 1]);
-  for (let index = 1; index < tickCount - 1; index += 1) {
-    indexes.add(Math.round((size - 1) * index / (tickCount - 1)));
-  }
-  return [...indexes].sort((left, right) => left - right);
-}
-
 export function appendEmptyState(container, message, { className = 'shared-empty', tagName = 'p' } = {}) {
   if (!container) return null;
   const node = document.createElement(tagName);
@@ -108,14 +96,6 @@ function joinClasses(...values) {
 
 function hiddenAttribute(hidden) {
   return hidden ? ' hidden' : '';
-}
-
-export function dashboardMetric({ label = '', valueId = '', value = '-', className = '', extraHtml = '' } = {}) {
-  return `<article class="${joinClasses('metric', className)}"><span>${label}</span><div class="metric-value"><strong${valueId ? ` id="${valueId}"` : ''}>${value}</strong></div>${extraHtml}</article>`;
-}
-
-export function dashboardMetrics(items = [], { className = '', ariaLabel = '' } = {}) {
-  return `<section class="${joinClasses('metrics', className)}"${ariaLabel ? ` aria-label="${ariaLabel}"` : ''}>${items.join('')}</section>`;
 }
 
 export function dashboardSummaryItem({ label = '', labelId = '', valueId = '', value = '-', className = '', valueClassName = '' } = {}) {

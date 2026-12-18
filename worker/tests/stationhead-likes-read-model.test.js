@@ -118,3 +118,47 @@ test('partial likes updates retain older tracks and select each latest observati
   ], 2000);
   assert.deepEqual(updated.payload.ranking.map((row) => [row.track_id, row.like_count]), [[1, 101], [2, 50]]);
 });
+
+test('unchanged likes settle the cadence gate from head metadata without loading the ranking', async () => {
+  const r2 = new FakeR2();
+  const likes = {
+    '1': { track_id: 1, title: 'A', artist: '日向坂46', like_count: 20, observed_at: 100 },
+  };
+  const first = await publishStationheadLikesReadModel(r2, 'ohisama', likes, 1_000, { changed: true });
+  assert.equal(first.published, true);
+  let heads = 0;
+  r2.head = async (key) => {
+    heads += 1;
+    return r2.values.has(key)
+      ? { customMetadata: r2.options.get(key)?.customMetadata || {} }
+      : null;
+  };
+  const getsBefore = r2.gets.length;
+
+  const gated = await publishStationheadLikesReadModel(r2, 'ohisama', likes, 2_000, { changed: false });
+  assert.equal(gated.published, false);
+  assert.equal(gated.reason, 'cadence');
+  assert.equal(heads, 1);
+  assert.equal(r2.gets.length, getsBefore);
+  assert.equal(r2.puts.length, 1);
+
+  const stale = await publishStationheadLikesReadModel(r2, 'ohisama', likes, 500, { changed: false });
+  assert.equal(stale.published, false);
+  assert.equal(stale.reason, 'stale-observation');
+  assert.equal(r2.gets.length, getsBefore);
+
+  // After the 6h cadence the unchanged ranking republishes in full.
+  const elapsed = await publishStationheadLikesReadModel(
+    r2, 'ohisama', likes, 1_000 + 6 * 60 * 60_000, { changed: false },
+  );
+  assert.equal(elapsed.published, true);
+  assert.equal(r2.puts.length, 2);
+
+  // A missing model object falls through to the full publish path.
+  await r2.delete(expectKey(stationheadLikesModelKey('ohisama')));
+  const recreated = await publishStationheadLikesReadModel(
+    r2, 'ohisama', likes, 2_000 + 6 * 60 * 60_000, { changed: false },
+  );
+  assert.equal(recreated.published, true);
+  assert.equal(recreated.payload.ranking[0].like_count, 20);
+});

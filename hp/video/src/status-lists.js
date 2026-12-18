@@ -1,8 +1,4 @@
 import {
-  buildLivenessStatus,
-  prepareLivenessStateRead
-} from './liveness-monitor.js';
-import {
   emptyStatusCounts,
   prepareStatusCountsRead
 } from './status-counts.js';
@@ -31,10 +27,6 @@ export function preparePlaybackExclusionListRead(db, limit) {
 
 export function unpackStatusItems(result) {
   return result?.results || [];
-}
-
-function unpackStatusCounts(result) {
-  return result?.results?.[0] || emptyStatusCounts();
 }
 
 function persistedStatusCounts(row) {
@@ -95,25 +87,4 @@ export async function readPlaybackExclusionStatus(db, limit) {
     type: 'manual-playback-exclusion-list',
     behavior: 'hidden-from-playback-and-skipped-during-persistence'
   }, items, limit);
-}
-
-export async function readStatusSnapshot(db, limit) {
-  const [state, excluded, countResult] = await db.batch([
-    prepareLivenessStateRead(db),
-    preparePlaybackExclusionListRead(db, limit),
-    prepareStatusCountsRead(db)
-  ]);
-  const counts = persistedStatusCounts(unpackStatusCounts(countResult));
-  const currentDeathCount = Number(counts.deathVideos || 0);
-  const excludedItems = unpackStatusItems(excluded);
-  const excludedTotal = Number(counts.blockedVideos || 0);
-  return {
-    excludedCount: excludedTotal,
-    excludedItems,
-    deathCount: currentDeathCount,
-    deathItems: [],
-    countsStale: counts.stale,
-    countsRepair: counts.repair,
-    liveness: buildLivenessStatus(state?.results?.[0] || null, currentDeathCount)
-  };
 }

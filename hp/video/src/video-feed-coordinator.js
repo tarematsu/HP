@@ -173,7 +173,15 @@ export class VideoFeedCoordinator {
       return { ready: true, items: candidates };
     }
     if (Array.isArray(body.mergeItems)) {
-      return { ready: true, items: await this.mergeIntoCanonical(body.mergeItems) };
+      // Keep the canonical candidate set current, but sync only the
+      // incoming items: converting the merge to a full canonical
+      // replace re-resolved all ~6,000 candidates in D1 on every
+      // finalize. The merge path resolves just the incoming items
+      // and retains current ranking members (per-category cap
+      // eviction still applies in the sync planner).
+      const incoming = normalizedCandidates(body.mergeItems);
+      await this.mergeIntoCanonical(incoming);
+      return { ready: true, mergeItems: incoming };
     }
     return { ready: true, items: await this.currentCandidates() };
   }
@@ -224,9 +232,8 @@ export class VideoFeedCoordinator {
       if (!plan.ready) {
         return Response.json({ count: await this.existingFeedCount(), deferred: true });
       }
-      const count = await finalizeCompactedFeedLocally(this.env, capturedAt, {
-        replaceItems: plan.items,
-      });
+      const count = await finalizeCompactedFeedLocally(this.env, capturedAt,
+        plan.mergeItems ? { mergeItems: plan.mergeItems } : { replaceItems: plan.items });
       await this.state.storage.put(VIDEO_FEED_COUNT_KEY, count);
       return Response.json({ count, deferred: false });
     }

@@ -167,12 +167,14 @@ export async function captureOhisamaPlayback(env, channel, collection, observedA
   );
 
   const likes = canonicalState.likes;
+  let likeChanges = 0;
   for (const track of playback.queue) {
     const trackId = integer(track?.track_id);
     if (trackId == null || integer(track?.bite_count) == null) continue;
     const key = String(trackId);
     const previousLike = likes[key];
     if (integer(previousLike?.like_count) === integer(track.bite_count)) continue;
+    likeChanges += 1;
     likes[key] = {
       track_id: trackId,
       track_key: track.track_key || previousLike?.track_key || null,
@@ -187,11 +189,15 @@ export async function captureOhisamaPlayback(env, channel, collection, observedA
   }
 
   await runStationheadPlaybackStatements(db, statements);
+  // Publish only on a like change (or a retry of a failed publish);
+  // unchanged runs settle the 6h cadence gate from R2 head metadata
+  // instead of loading and recomputing the full ranking every run.
   const likesPublication = await publishStationheadLikesReadModel(
     bucket,
     'ohisama',
     likes,
     observedAt,
+    { changed: likeChanges > 0 || Boolean(previous?.likes_publish_pending) },
   ).catch((error) => {
     console.warn(JSON.stringify({
       event: 'ohisama_likes_publication_failed',
@@ -214,6 +220,10 @@ export async function captureOhisamaPlayback(env, channel, collection, observedA
     queue_revision: playback.queue_revision,
     daily,
     likes,
+    // A failed publish retries on the next run even without a new
+    // like change; a cadence skip means the model is already fresh.
+    likes_publish_pending: !likesPublication?.published
+      && likesPublication?.reason !== 'cadence',
   };
   await saveStationheadPlaybackState(bucket, OHISAMA_PLAYBACK_HOT_STATE_KEY, state, observedAt);
 

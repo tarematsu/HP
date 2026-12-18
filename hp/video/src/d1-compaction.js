@@ -143,11 +143,29 @@ function feedContentValue(row) {
   ];
 }
 
-export async function feedContentHash(rows) {
-  // Hash the full snapshot tuple so an in-place URL, first-seen, or
-  // classification change cannot be mistaken for unchanged feed content.
-  const value = JSON.stringify((rows || []).map(feedContentValue));
+async function sha256Hex(value) {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map((part) => part.toString(16).padStart(2, '0')).join('');
+}
+
+export async function feedContentHash(rows) {
+  // Hash the full snapshot tuple so an in-place URL, first-seen, or
+  // classification change cannot be mistaken for unchanged feed content.
+  return sha256Hex(JSON.stringify((rows || []).map(feedContentValue)));
+}
+
+export async function feedRankingHash(entries) {
+  // Playback feed state hash over the ranking itself (id+period+rank),
+  // sorted so merge and replace finalizes of the same ranking agree.
+  // The snapshot keeps using feedContentHash over its full tuples;
+  // ranking rows no longer carry media URLs for retained members.
+  const sorted = [...(entries || [])].sort((left, right) => (
+    String(left.period).localeCompare(String(right.period))
+    || left.rank - right.rank
+    || left.videoId - right.videoId
+  ));
+  return sha256Hex(JSON.stringify(
+    sorted.map((entry) => [entry.videoId, entry.period, entry.rank]),
+  ));
 }
