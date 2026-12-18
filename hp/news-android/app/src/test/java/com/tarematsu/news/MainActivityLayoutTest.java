@@ -1271,6 +1271,16 @@ public class MainActivityLayoutTest {
         // Recurring bank debit (家賃) joins the same list and
         // cumulative sufficiency check.
         org.json.JSONObject rentPay = payments.optJSONObject(0);
+        // 支払いリスト is exactly 今月支払い / 来月支払い groups
+        // (snapshot month = 2026-12 JST): Dec 28 payments are
+        // 今月, January ones 来月, February+ excluded for now.
+        assertEquals("今月支払い", rentPay.optString("group"));
+        assertEquals("今月支払い", rakutenPay.optString("group"));
+        long dec19 = 1797634800000L; // 2026-12-19 08:00 JST
+        assertEquals("来月支払い",
+                NewsStore.paymentGroup("2027-01-31", dec19));
+        assertEquals("",
+                NewsStore.paymentGroup("2027-02-15", dec19));
         assertEquals("家賃", rentPay.optString("name"));
         assertTrue(rentPay.optLong("amount") == 35330);
         assertTrue(rakutenPay.optLong("cumulativeYen") == 51410);
@@ -1407,6 +1417,7 @@ public class MainActivityLayoutTest {
         }
         assertTrue("olive payment: " + cardPayments,
                 olivePay != null);
+        assertEquals("来月支払い", olivePay.optString("group"));
         assertEquals("三井住友銀行", olivePay.optString("bank"));
         assertTrue(olivePay.optLong("amount") == 21671);
         assertFalse(olivePay.optBoolean("hasBalance"));

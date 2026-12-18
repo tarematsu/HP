@@ -2250,12 +2250,43 @@ final class NewsStore {
     }
 
     /**
-     * Upcoming payments (支払いリスト below 保有資産): each debt's
-     * monthly payment plus Olive's month-to-date card total,
-     * with payment date, debit bank, and whether that bank's
+     * Payment group relative to the snapshot month (JST):
+     * 今月支払い for this month (or an undated/past-due entry),
+     * 来月支払い for next month, "" beyond that (the list is
+     * exactly these two groups; e.g. a 2か月ごとの水道代 due
+     * in February enters 来月支払い once January arrives).
+     */
+    static String paymentGroup(String date, long updatedAt) {
+        if (date == null || date.length() < 7) return "今月支払い";
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(updatedAt);
+        int now = cal.get(java.util.Calendar.YEAR) * 12
+                + cal.get(java.util.Calendar.MONTH);
+        int due;
+        try {
+            due = Integer.parseInt(date.substring(0, 4)) * 12
+                    + Integer.parseInt(date.substring(5, 7)) - 1;
+        } catch (NumberFormatException e) {
+            return "今月支払い";
+        }
+        if (due <= now) return "今月支払い";
+        if (due == now + 1) return "来月支払い";
+        return "";
+    }
+
+    /**
+     * Upcoming payments (支払いリスト below 保有資産), split
+     * into 今月支払い / 来月支払い groups: each debt's monthly
+     * payment plus Olive's month-to-date card total, with
+     * payment date, debit bank, and whether that bank's
      * balance covers the cumulative payments drawn on it
-     * (in date order). Unknown bank balance (not linked) is
-     * reported as 残高不明 rather than guessed.
+     * (in date order, across both groups). Unknown bank
+     * balance (not linked) is reported as 残高不明 rather
+     * than guessed. Money Forward's connector exposes no
+     * scheduled card-payment amount (balances/holdings carry
+     * points only for the card; transactions are usage), so
+     * card payments stay estimated from usage history.
      */
     static JSONArray buildAssetPayments(JSONArray debts,
             JSONArray recurring,
@@ -2338,6 +2369,10 @@ final class NewsStore {
                 new java.util.HashMap<>();
         JSONArray out = new JSONArray();
         for (JSONObject payment : payments) {
+            String group = paymentGroup(
+                    payment.optString("date"), updatedAt);
+            if (group.isEmpty()) continue;
+            payment.put("group", group);
             String bank = payment.optString("bank");
             long amount = payment.optLong("amount", 0);
             long drawn = cumulative.getOrDefault(bank, 0L) + amount;
@@ -2850,9 +2885,15 @@ final class NewsStore {
                 card, accountTotals, updatedAt);
         if (payments.length() > 0) {
             StringBuilder paymentBody = new StringBuilder();
+            String lastGroup = "";
             for (int i = 0; i < payments.length(); i++) {
                 JSONObject payment = payments.optJSONObject(i);
                 if (payment == null) continue;
+                String group = payment.optString("group");
+                if (!group.equals(lastGroup)) {
+                    lastGroup = group;
+                    paymentBody.append(group).append("\n");
+                }
                 paymentBody.append(payment.optString("date"))
                         .append("　")
                         .append(payment.optString("name"))

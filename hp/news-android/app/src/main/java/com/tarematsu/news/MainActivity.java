@@ -1317,21 +1317,65 @@ public class MainActivity extends Activity {
 
 
     /**
-     * 支払いリスト below 保有資産: each upcoming payment with
-     * date, amount, debit bank （三井住友カード・楽天はゆうちょ、
-     * Oliveは三井住友銀行） and whether that bank's balance
-     * covers the cumulative payments drawn on it.
+     * 支払いリスト below 保有資産, in exactly two groups
+     * （今月支払い / 来月支払い, each with its total): each
+     * upcoming payment with date, amount, debit bank
+     * （三井住友カード・楽天はゆうちょ、Oliveは三井住友銀行）
+     * and whether that bank's balance covers the cumulative
+     * payments drawn on it.
      */
+    /** Group of a payment row; rows cached by older versions
+     *  have no group field, so derive it from the date. */
+    private String paymentGroupOf(JSONObject payment) {
+        String group = payment.optString("group");
+        return group.isEmpty()
+                ? NewsStore.paymentGroup(
+                        payment.optString("date"),
+                        System.currentTimeMillis())
+                : group;
+    }
+
     private View paymentListRow(JSONObject article) {
         LinearLayout root = col();
         root.setPadding(dp(16), dp(8), dp(16), dp(16));
         root.setBackgroundColor(BG);
         root.addView(assetSectionTitle("支払いリスト"));
         JSONArray payments = article.optJSONArray("assetPayments");
-        if (payments == null) return root;
-        for (int i = 0; i < payments.length(); i++) {
+        if (payments == null) payments = new JSONArray();
+        for (String group : new String[] {
+                "今月支払い", "来月支払い"}) {
+            long groupTotal = 0;
+            int groupCount = 0;
+            for (int i = 0; i < payments.length(); i++) {
+                JSONObject payment = payments.optJSONObject(i);
+                if (payment != null && group.equals(
+                        paymentGroupOf(payment))) {
+                    groupTotal += payment.optLong("amount", 0);
+                    groupCount++;
+                }
+            }
+            LinearLayout header = row();
+            header.setPadding(0, dp(12), 0, dp(2));
+            TextView groupTitle = tv(group, 14, INK, true);
+            header.addView(groupTitle, weight(1f));
+            TextView groupSum = tv(NewsStore.formatYen(groupTotal),
+                    14, Color.rgb(235, 90, 90), true);
+            groupSum.setGravity(Gravity.END);
+            groupSum.setSingleLine(true);
+            header.addView(groupSum, wrap());
+            root.addView(header);
+            if (groupCount == 0) {
+                TextView none = tv("なし", 13, GRAY, false);
+                none.setPadding(0, dp(4), 0, dp(8));
+                root.addView(none);
+                continue;
+            }
+            int shown = 0;
+            for (int i = 0; i < payments.length(); i++) {
             JSONObject payment = payments.optJSONObject(i);
-            if (payment == null) continue;
+            if (payment == null || !group.equals(
+                    paymentGroupOf(payment))) continue;
+            shown++;
             LinearLayout line = col();
             line.setPadding(0, dp(8), 0, dp(8));
             LinearLayout top = row();
@@ -1367,7 +1411,8 @@ public class MainActivity extends Activity {
             meta.setPadding(0, dp(2), 0, 0);
             line.addView(meta);
             root.addView(line);
-            if (i < payments.length() - 1) root.addView(divider());
+            if (shown < groupCount) root.addView(divider());
+            }
         }
         return root;
     }
