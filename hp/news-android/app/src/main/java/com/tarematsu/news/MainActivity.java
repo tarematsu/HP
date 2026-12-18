@@ -956,19 +956,21 @@ public class MainActivity extends Activity {
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
         String[] icons = {"資", "✉", "Y!", "5ch", "T", "匿", "G", "X"};
+        // Optical sizes, not uniform sp: kanji fill the em box and
+        // look oversized at the same sp as Latin capitals (cap height
+        // is ~0.7em) or the small ✉ glyph, while multi-char icons
+        // (Y! / 5ch) were shrunk too far by glyph count. These sizes
+        // equalize the visible glyph height/weight across tabs.
+        float[] iconSizes = {18f, 25f, 20f, 17f, 22f, 18f, 22f, 22f};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            // Uniform icon box across all tabs (資産〜XXX):
-            // same height, font scaled by glyph count so
-            // multi-char icons (Y! / 5ch) match single-char ones.
-            int iconSize = icons[i].length() >= 3 ? 13
-                    : icons[i].length() == 2 ? 16 : 20;
-            TextView icon = tv(icons[i], iconSize,
+            TextView icon = tv(icons[i], iconSizes[i],
                     selected ? BLUE : GRAY, true);
             icon.setGravity(Gravity.CENTER);
             icon.setSingleLine(true);
+            icon.setIncludeFontPadding(false);
             item.addView(icon, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
             TextView label = tv("匿名はてな".equals(SOURCES[i])
