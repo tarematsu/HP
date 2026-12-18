@@ -21,3 +21,12 @@ and caches them locally for offline viewing.
   page structure.
 - No official Yahoo API is used; RSS + article HTML parsing, so page
   structure changes may require parser updates.
+- Self-update (repository-managed, like the native app): on launch the app
+  fetches `update-manifest.json` from this repo via raw.githubusercontent.com;
+  if its versionCode is newer, it auto-downloads `dist/News.apk`, verifies
+  sha256, and prompts the system installer (Android requires user confirm;
+  first time also requires allowing installs from this app). Release flow:
+  bump versionCode/versionName in `app/build.gradle`, run
+  `./publish-update.sh` (rebuilds `dist/News.apk` + manifest), push main.
+- Back button: article detail -> back to list; on the top list screen it
+  exits the app.

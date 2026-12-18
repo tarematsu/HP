@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(Color.WHITE);
         schedulePeriodicRefresh();
+        AppUpdater.checkOnLaunch(this);
         showList();
         articles = NewsStore.load(this);
         refreshList();
@@ -701,13 +702,14 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Back: detail -> list; on the top (list) screen, exit the app. */
     @Override
     public void onBackPressed() {
         if (inDetail) {
             showList();
             refreshList();
         } else {
-            super.onBackPressed();
+            finish();
         }
     }
 }

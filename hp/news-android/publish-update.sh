@@ -1,0 +1,67 @@
+#!/bin/bash
+# Build the news APK (manual aapt2/javac/d8 pipeline; Gradle OOMs on the VM)
+# and publish it for in-app self-update:
+#   dist/News.apk          <- APK served via raw.githubusercontent.com
+#   update-manifest.json   <- versionCode/versionName/apkUrl/sha256
+# Usage: publish-update.sh [extra-output-apk]
+# Release flow: bump versionCode/versionName in app/build.gradle, run this,
+# then push main. Installed apps check the manifest on launch, download the
+# APK, verify sha256, and prompt the system installer.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+SDK="${ANDROID_SDK:-$HOME/workspace/tools/android-sdk}"
+BT="$SDK/build-tools/35.0.0"
+ANDROID_JAR="$SDK/platforms/android-35/android.jar"
+export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/tools/jdk-17.0.21.1+2}"
+export PATH="$JAVA_HOME/bin:$BT:$PATH"
+KEYSTORE="${DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"
+
+VERSION_CODE=$(grep -oP 'versionCode\s+\K[0-9]+' app/build.gradle)
+VERSION_NAME=$(grep -oP "versionName\s+'\K[^']+" app/build.gradle)
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+"$BT/aapt2" compile --dir app/src/main/res -o "$WORK/res.zip"
+"$BT/aapt2" link -o "$WORK/base.apk" -I "$ANDROID_JAR" \
+  --manifest app/src/main/AndroidManifest.xml \
+  --java "$WORK/gen" \
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+  "$WORK/res.zip"
+
+mkdir -p "$WORK/classes"
+find app/src/main/java "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
+javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d "$WORK/classes" \
+  @"$WORK/sources.txt"
+
+mkdir -p "$WORK/dex"
+"$BT/d8" --lib "$ANDROID_JAR" --min-api 28 --output "$WORK/dex" \
+  $(find "$WORK/classes" -name '*.class')
+
+python3 - "$WORK/base.apk" "$WORK/dex/classes.dex" "$WORK/unsigned.apk" <<'PY'
+import shutil, sys, zipfile
+shutil.copy(sys.argv[1], sys.argv[3])
+with zipfile.ZipFile(sys.argv[3], "a", zipfile.ZIP_DEFLATED) as z:
+    z.write(sys.argv[2], "classes.dex")
+PY
+
+"$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
+mkdir -p dist
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android \
+  --ks-key-alias androiddebugkey --key-pass pass:android \
+  --out dist/News.apk "$WORK/aligned.apk"
+"$BT/apksigner" verify dist/News.apk
+
+SHA256=$(sha256sum dist/News.apk | cut -d' ' -f1)
+cat > update-manifest.json <<JSON
+{
+  "versionCode": $VERSION_CODE,
+  "versionName": "$VERSION_NAME",
+  "apkUrl": "https://raw.githubusercontent.com/tarematsu/HP/main/hp/news-android/dist/News.apk",
+  "sha256": "$SHA256"
+}
+JSON
+
+if [ "${1:-}" != "" ]; then cp dist/News.apk "$1"; fi
+echo "published News $VERSION_NAME (versionCode $VERSION_CODE) sha256=$SHA256"
