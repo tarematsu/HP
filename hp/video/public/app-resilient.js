@@ -46,6 +46,10 @@ function playbackFailureMessage() {
 }
 
 function readOrientationPreference() {
+  // In the Android app every launch starts on the vertical tab in
+  // portrait; horizontal/anime (landscape) is entered only by tapping
+  // its tab, never restored from the previous session.
+  if (globalThis.VideoPlayerNative?.lockOrientation) return 'vertical';
   try {
     return normalizeOrientation(localStorage.getItem(ORIENTATION_KEY));
   } catch {

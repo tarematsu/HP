@@ -109,12 +109,16 @@ public final class MainActivity extends Activity {
     private boolean authPromptActive;
     private boolean foreground;
     private boolean clearHistoryAfterLoad;
+    // Player-tab orientation; portrait at startup, landscape only after
+    // the user selects the horizontal/anime tab.
+    private volatile int playerOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
     private volatile boolean landscape;
     private volatile int displayRotationDegrees;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         refreshNativeOrientation();
         // Black recents/app-switcher thumbnail (also blocks screenshots).
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -391,6 +395,11 @@ public final class MainActivity extends Activity {
         }
         // Player tabs and NG: close manga (destroying its WebView and
         // this tab bar), then drive the web filter menu.
+        if (index <= 2) {
+            playerOrientation = index == 0
+                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+        }
         closeManga();
         if (webView == null) return;
         String script;
@@ -411,7 +420,9 @@ public final class MainActivity extends Activity {
 
     private void closeManga() {
         destroyMangaView();
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        // Back to the player tab's orientation (portrait by default,
+        // landscape only if horizontal/anime was selected).
+        setRequestedOrientation(playerOrientation);
         if (webView != null) webView.requestFocus();
     }
 
@@ -697,15 +708,20 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void lockOrientation(String orientation) {
-            int requested = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+            // No explicit lock means the portrait default, never sensor
+            // rotation: landscape requires selecting horizontal/anime.
+            int requested = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
             if ("landscape".equals(orientation)) {
                 requested = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
-            } else if ("portrait".equals(orientation)) {
-                requested = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
             }
+            playerOrientation = requested;
             int target = requested;
             runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed()) setRequestedOrientation(target);
+                // Manga stays portrait; the recorded player orientation
+                // is restored by closeManga().
+                if (!isFinishing() && !isDestroyed() && mangaView == null) {
+                    setRequestedOrientation(target);
+                }
             });
         }
     }

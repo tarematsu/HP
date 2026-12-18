@@ -91,3 +91,16 @@ test('tab selection applies category lock via web and native bridges', async () 
   assert.match(activity, /SCREEN_ORIENTATION_LANDSCAPE/);
   assert.match(activity, /SCREEN_ORIENTATION_PORTRAIT/);
 });
+
+test('APK starts portrait-locked; landscape only via horizontal/anime tab', async () => {
+  const manifest = await readFile(
+    new URL('../../android-player/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  assert.match(manifest, /android:screenOrientation="portrait"/);
+  const activity = await readFile(
+    new URL('../../android-player/app/src/main/java/com/tarematsu/videoscraper/MainActivity.java', import.meta.url),
+    'utf8');
+  assert.doesNotMatch(activity, /SCREEN_ORIENTATION_FULL_SENSOR/);
+  assert.match(activity, /playerOrientation = ActivityInfo\.SCREEN_ORIENTATION_PORTRAIT/);
+  const app = await readFile(new URL('../public/app-resilient.js', import.meta.url), 'utf8');
+  assert.match(app, /VideoPlayerNative\?\.lockOrientation\) return 'vertical'/);
+});
