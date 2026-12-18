@@ -1302,10 +1302,16 @@ final class NewsStore {
                 try {
                     String symbol = java.net.URLEncoder.encode(
                             inst[1], "UTF-8");
+                    // 5d/15m so the chart can slice a fixed
+                    // last-24h window (a 1d range starts at the
+                    // session open, only hours back for futures).
+                    // meta.previousClose stays the prior session
+                    // close at any range; chartPreviousClose does
+                    // not, so parseYahooChart prefers the former.
                     String json = fetchText(
                             "https://query1.finance.yahoo.com"
                                     + "/v8/finance/chart/" + symbol
-                                    + "?range=1d&interval=5m");
+                                    + "?range=5d&interval=15m");
                     // Daily history for the 1週間比 + chart; a
                     // failure here only drops those, not the quote.
                     String history = null;
@@ -1354,6 +1360,13 @@ final class NewsStore {
     static JSONObject parseYahooChart(String json, String historyJson,
             String name, int decimals, int order, String nikkeiCode)
             throws Exception {
+        return parseYahooChart(json, historyJson, name, decimals,
+                order, nikkeiCode, System.currentTimeMillis());
+    }
+
+    static JSONObject parseYahooChart(String json, String historyJson,
+            String name, int decimals, int order, String nikkeiCode,
+            long nowMs) throws Exception {
         JSONObject chart = new JSONObject(json).optJSONObject("chart");
         JSONArray result = chart == null
                 ? null : chart.optJSONArray("result");
@@ -1363,8 +1376,8 @@ final class NewsStore {
                 ? null : first.optJSONObject("meta");
         if (meta == null || !meta.has("regularMarketPrice")) return null;
         double price = meta.optDouble("regularMarketPrice", 0);
-        double prev = meta.optDouble("chartPreviousClose",
-                meta.optDouble("previousClose", 0));
+        double prev = meta.optDouble("previousClose",
+                meta.optDouble("chartPreviousClose", 0));
         double change = prev > 0 ? price - prev : 0;
         double pct = prev > 0 ? change / prev * 100 : 0;
         long time = meta.optLong("regularMarketTime", 0) * 1000L;
@@ -1459,6 +1472,58 @@ final class NewsStore {
                     seriesTimes.get(0) * 1000L)));
             item.put("marketSeriesTo", day.format(new java.util.Date(
                     seriesTimes.get(seriesTimes.size() - 1) * 1000L)));
+        }
+        // Intraday bars -> fixed last-24h chart window
+        // [end-24h, end], end = fetch time ("now" at refresh).
+        // Non-futures stop mid-window (cash close, VIX hours):
+        // keep the last bar time + the last close before the
+        // window so the UI can shade the flat gap after the
+        // close and label when trading ended.
+        try {
+            JSONArray stamps = first.optJSONArray("timestamp");
+            JSONObject indicators = first.optJSONObject("indicators");
+            JSONArray quotes = indicators == null ? null
+                    : indicators.optJSONArray("quote");
+            JSONArray closes = quotes == null || quotes.length() == 0
+                    ? null : quotes.optJSONObject(0)
+                            .optJSONArray("close");
+            if (stamps != null && closes != null) {
+                long endMs = Math.max(nowMs, time);
+                long fromMs = endMs - 24L * 60 * 60 * 1000;
+                JSONArray dayTimes = new JSONArray();
+                JSONArray dayValues = new JSONArray();
+                long prevTimeMs = 0;
+                double prevValue = 0;
+                long lastTimeMs = 0;
+                int n = Math.min(stamps.length(), closes.length());
+                for (int i = 0; i < n; i++) {
+                    if (closes.isNull(i)) continue;
+                    double close = closes.optDouble(i, 0);
+                    long barMs = stamps.optLong(i, 0) * 1000L;
+                    if (close <= 0 || barMs <= 0 || barMs > endMs) {
+                        continue;
+                    }
+                    lastTimeMs = barMs;
+                    if (barMs < fromMs) {
+                        prevTimeMs = barMs;
+                        prevValue = close;
+                    } else {
+                        dayTimes.put(barMs);
+                        dayValues.put(close);
+                    }
+                }
+                if (lastTimeMs > 0) {
+                    item.put("marketDayTimes", dayTimes);
+                    item.put("marketDayValues", dayValues);
+                    item.put("marketChartEnd", endMs);
+                    item.put("marketLastBar", lastTimeMs);
+                    if (prevValue > 0) {
+                        item.put("marketDayPrevTime", prevTimeMs);
+                        item.put("marketDayPrevValue", prevValue);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
         }
         item.put("commentsDisabled", true);
         item.put("commentsExhausted", true);

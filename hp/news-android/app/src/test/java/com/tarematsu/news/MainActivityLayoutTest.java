@@ -1315,6 +1315,45 @@ public class MainActivityLayoutTest {
                 && withWeek.optJSONArray("marketSeries") != null
                 && withWeek.optJSONArray("marketSeries").length()
                         == daily.length);
+        // Intraday bars -> fixed last-24h window: bars older than
+        // 24h before "now" are dropped (last one kept as the
+        // pre-window carry), and a cash-style early close keeps
+        // its last-bar time so the UI can label the flat gap.
+        long nowSec = last + 6L * 60 * 60; // 20:55 JST
+        StringBuilder dayStamps = new StringBuilder();
+        StringBuilder dayCloses = new StringBuilder();
+        // -30h (pre-window), -23h, -12h, -6h (=15:55? last bar
+        // 14:55 is -6h from now); trading ends 6h before "now".
+        long[] bars = {nowSec - 30L * 3600, nowSec - 23L * 3600,
+                nowSec - 12L * 3600, last};
+        double[] barCloses = {59000, 59500, 60500, 60985};
+        for (int i = 0; i < bars.length; i++) {
+            if (i > 0) { dayStamps.append(','); dayCloses.append(','); }
+            dayStamps.append(bars[i]);
+            dayCloses.append(barCloses[i]);
+        }
+        String dayJson = "{\"chart\":{\"result\":[{\"meta\":{"
+                + "\"regularMarketPrice\":60985.0,"
+                + "\"previousClose\":61115.0,"
+                + "\"chartPreviousClose\":57590.0,"
+                + "\"regularMarketTime\":" + last + "},"
+                + "\"timestamp\":[" + dayStamps + "],"
+                + "\"indicators\":{\"quote\":[{\"close\":["
+                + dayCloses + "]}]}}],\"error\":null}}";
+        org.json.JSONObject dayItem = NewsStore.parseYahooChart(
+                dayJson, null, "日経平均", 0, 3, "111",
+                nowSec * 1000L);
+        assertTrue("24h window slice + prev carry + end time",
+                dayItem.optJSONArray("marketDayTimes").length() == 3
+                && dayItem.optJSONArray("marketDayValues")
+                        .optDouble(0) == 59500
+                && dayItem.optDouble("marketDayPrevValue") == 59000
+                && dayItem.optLong("marketChartEnd") == nowSec * 1000L
+                && dayItem.optLong("marketLastBar") == last * 1000L
+                // previousClose wins over chartPreviousClose
+                // (5d range), so 前日比 stays vs prior session.
+                && dayItem.optString("marketChange")
+                        .equals("-130 (-0.21%)"));
         assertTrue("instruments include CME/fx/us/oil/gold",
                 NewsStore.MARKET_INSTRUMENTS.length == 10
                 && NewsStore.MARKET_INSTRUMENTS[0][1].equals("NIY=F"));

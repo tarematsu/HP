@@ -836,6 +836,12 @@ public class MainActivity extends Activity {
                     new LinearLayout.LayoutParams(dp(120), dp(30));
             sparkParams.topMargin = dp(6);
             left.addView(spark, sparkParams);
+            String ended = marketEndedText(article);
+            if (!ended.isEmpty()) {
+                TextView endedView = tv(ended, 10, FAINT, false);
+                endedView.setSingleLine(true);
+                left.addView(endedView);
+            }
         }
         row.addView(left, weight(1f));
         LinearLayout right = col();
@@ -868,13 +874,215 @@ public class MainActivity extends Activity {
     }
 
 
+    /** "15:30 終了" when the last bar stops well before the
+     *  chart window's right edge (cash/VIX close); "" otherwise.
+     *  Includes the date when it ended on an earlier day. */
+    private String marketEndedText(JSONObject article) {
+        long end = article.optLong("marketChartEnd", 0);
+        long last = article.optLong("marketLastBar", 0);
+        if (end <= 0 || last <= 0 || end - last < 20L * 60 * 1000) {
+            return "";
+        }
+        return marketTimeText(last, end) + " 終了";
+    }
+
+    private String marketTimeText(long ms, long refMs) {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(ms);
+        java.util.Calendar ref = java.util.Calendar.getInstance();
+        ref.setTimeInMillis(refMs);
+        boolean sameDay = cal.get(java.util.Calendar.YEAR)
+                        == ref.get(java.util.Calendar.YEAR)
+                && cal.get(java.util.Calendar.DAY_OF_YEAR)
+                        == ref.get(java.util.Calendar.DAY_OF_YEAR);
+        return new java.text.SimpleDateFormat(
+                sameDay ? "H:mm" : "M/d H:mm", java.util.Locale.JAPAN)
+                .format(new java.util.Date(ms));
+    }
+
     /**
-     * Daily-close line chart for a 株価 item (1か月, from the cached
-     * marketSeries). detail=true adds min/max labels; the list
-     * sparkline is just the line + soft fill. Null when no series
-     * (older cache / history fetch failed).
+     * 株価 chart on a FIXED last-24h axis: left edge = 24h before
+     * the fetch time, right edge = fetch time ("now" at refresh),
+     * regardless of when the instrument actually traded. Where
+     * trading stopped mid-window (cash index / VIX close, lunch,
+     * overnight), the line breaks, the gap is shaded, a dashed
+     * flat line carries the last close to the right edge, and
+     * detail mode labels the end time. Falls back to the legacy
+     * 1-month daily series for cache from older versions.
      */
     private View marketChart(JSONObject article, boolean detail) {
+        JSONArray times = article == null ? null
+                : article.optJSONArray("marketDayTimes");
+        JSONArray valuesArr = article == null ? null
+                : article.optJSONArray("marketDayValues");
+        long endMs = article == null ? 0
+                : article.optLong("marketChartEnd", 0);
+        if (times == null || valuesArr == null || endMs <= 0
+                || (times.length() == 0
+                        && article.optDouble("marketDayPrevValue", 0)
+                                <= 0)) {
+            return legacyMarketChart(article, detail);
+        }
+        final long end = endMs;
+        final long from = end - 24L * 60 * 60 * 1000;
+        final int n = Math.min(times.length(), valuesArr.length());
+        final long[] barTimes = new long[n];
+        final double[] values = new double[n];
+        double min = Double.MAX_VALUE;
+        double max = -Double.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            barTimes[i] = times.optLong(i, from);
+            values[i] = valuesArr.optDouble(i, 0);
+            min = Math.min(min, values[i]);
+            max = Math.max(max, values[i]);
+        }
+        final double prevValue =
+                article.optDouble("marketDayPrevValue", 0);
+        if (prevValue > 0) {
+            min = Math.min(min, prevValue);
+            max = Math.max(max, prevValue);
+        }
+        if (max <= min) max = min + 1;
+        final double lo = min;
+        final double hi = max;
+        final long lastBar = article.optLong("marketLastBar", 0);
+        final int decimals = article.optInt("marketDecimals", 0);
+        double firstValue = n > 0 ? values[0] : prevValue;
+        double lastValue = n > 0 ? values[n - 1] : prevValue;
+        final int lineColor = lastValue >= firstValue
+                ? Color.rgb(235, 90, 90) : BLUE;
+        final String endedText = marketEndedText(article);
+        View chart = new View(this) {
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                float w = getWidth();
+                float h = getHeight();
+                float padX = dp(2);
+                float padTop = detail ? dp(16) : dp(3);
+                float padBottom = detail ? dp(18) : dp(3);
+                float plotW = w - padX * 2;
+                float plotH = h - padTop - padBottom;
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                java.util.function.LongFunction<Float> xOf =
+                        t -> padX + plotW * (t - from) / (end - from);
+                java.util.function.DoubleFunction<Float> yOf =
+                        v -> padTop + (float) ((hi - v) / (hi - lo))
+                                * plotH;
+                // Gridlines: horizontal (detail) + 6h verticals.
+                paint.setColor(BORDER);
+                paint.setStrokeWidth(1f);
+                if (detail) {
+                    for (int i = 0; i <= 2; i++) {
+                        float y = padTop + plotH * i / 2f;
+                        canvas.drawLine(padX, y, w - padX, y, paint);
+                    }
+                }
+                for (int i = 0; i <= 4; i++) {
+                    float x = padX + plotW * i / 4f;
+                    canvas.drawLine(x, padTop, x, padTop + plotH,
+                            paint);
+                }
+                // Shade non-trading gaps: before the first bar
+                // (carried from the pre-window close) and after
+                // the last bar until "now".
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Color.argb(36, 154, 163, 175));
+                float firstX = n > 0 ? xOf.apply(barTimes[0]) : padX;
+                if (firstX > padX + 1) {
+                    canvas.drawRect(padX, padTop, firstX,
+                            padTop + plotH, paint);
+                }
+                float lastX = n > 0 ? xOf.apply(barTimes[n - 1])
+                        : padX;
+                if (lastX < w - padX - 1) {
+                    canvas.drawRect(lastX, padTop, w - padX,
+                            padTop + plotH, paint);
+                }
+                // Line segments, broken across >45min gaps
+                // (lunch / overnight / weekend).
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2));
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setColor(lineColor);
+                Path segment = new Path();
+                boolean open = false;
+                for (int i = 0; i < n; i++) {
+                    float x = xOf.apply(barTimes[i]);
+                    float y = yOf.apply(values[i]);
+                    if (!open || barTimes[i] - barTimes[i - 1]
+                            > 45L * 60 * 1000) {
+                        if (open) canvas.drawPath(segment, paint);
+                        segment = new Path();
+                        segment.moveTo(x, y);
+                        open = true;
+                    } else {
+                        segment.lineTo(x, y);
+                    }
+                }
+                if (open) canvas.drawPath(segment, paint);
+                // Dashed flat carry: pre-window close to the first
+                // bar, and last close from the end of trading to
+                // the right edge ("now").
+                paint.setStrokeWidth(dp(1));
+                paint.setPathEffect(new android.graphics.DashPathEffect(
+                        new float[]{dp(4), dp(3)}, 0));
+                if (prevValue > 0 && firstX > padX + 1) {
+                    float y = yOf.apply(prevValue);
+                    canvas.drawLine(padX, y, firstX, y, paint);
+                }
+                if (lastX < w - padX - 1) {
+                    float y = yOf.apply(lastValue);
+                    canvas.drawLine(lastX, y, w - padX, y, paint);
+                }
+                paint.setPathEffect(null);
+                // End-of-trading dot.
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(lineColor);
+                canvas.drawCircle(lastX, yOf.apply(lastValue),
+                        dp(2), paint);
+                if (detail) {
+                    paint.setColor(GRAY);
+                    paint.setTextSize(dp(11));
+                    canvas.drawText(NewsStore.formatMarketValue(hi,
+                            decimals), padX, dp(12), paint);
+                    canvas.drawText(NewsStore.formatMarketValue(lo,
+                            decimals), padX, padTop + plotH - dp(2),
+                            paint);
+                    // Time axis: -24h, -18h, -12h, -6h, now.
+                    paint.setColor(FAINT);
+                    for (int i = 0; i <= 4; i++) {
+                        long t = from + (end - from) * i / 4;
+                        String label = i == 4 ? "現在"
+                                : marketTimeText(t, end);
+                        float tw = paint.measureText(label);
+                        float x = padX + plotW * i / 4f - tw / 2;
+                        x = Math.max(padX,
+                                Math.min(x, w - padX - tw));
+                        canvas.drawText(label, x, h - dp(4), paint);
+                    }
+                    // Explicit end time inside the shaded gap.
+                    if (!endedText.isEmpty()) {
+                        paint.setColor(Color.rgb(235, 190, 90));
+                        float tw = paint.measureText(endedText);
+                        float x = Math.min(lastX + dp(4),
+                                w - padX - tw);
+                        float y = Math.max(padTop + dp(11),
+                                Math.min(yOf.apply(lastValue)
+                                        - dp(6),
+                                        padTop + plotH - dp(2)));
+                        canvas.drawText(endedText, x, y, paint);
+                    }
+                }
+            }
+        };
+        chart.setContentDescription(detail
+                ? "株価24時間チャート" : "株価24時間スパークライン");
+        return chart;
+    }
+
+    /** Legacy 1-month daily-close chart (pre-24h cache only). */
+    private View legacyMarketChart(JSONObject article,
+            boolean detail) {
         JSONArray series = article == null ? null
                 : article.optJSONArray("marketSeries");
         if (series == null || series.length() < 2) return null;
@@ -901,15 +1109,6 @@ public class MainActivity extends Activity {
                 float padTop = detail ? dp(16) : dp(3);
                 float padBottom = detail ? dp(16) : dp(3);
                 Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                if (detail) {
-                    paint.setColor(BORDER);
-                    paint.setStrokeWidth(1f);
-                    for (int i = 0; i <= 2; i++) {
-                        float y = padTop + (h - padTop - padBottom)
-                                * i / 2f;
-                        canvas.drawLine(padX, y, w - padX, y, paint);
-                    }
-                }
                 Path line = new Path();
                 for (int i = 0; i < values.length; i++) {
                     float x = padX + (w - padX * 2) * i
@@ -919,14 +1118,6 @@ public class MainActivity extends Activity {
                     if (i == 0) line.moveTo(x, y);
                     else line.lineTo(x, y);
                 }
-                Path fill = new Path(line);
-                fill.lineTo(w - padX, h - padBottom);
-                fill.lineTo(padX, h - padBottom);
-                fill.close();
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Color.argb(40, Color.red(lineColor),
-                        Color.green(lineColor), Color.blue(lineColor)));
-                canvas.drawPath(fill, paint);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(dp(2));
                 paint.setStrokeJoin(Paint.Join.ROUND);
@@ -1259,18 +1450,29 @@ public class MainActivity extends Activity {
         if (article.optInt("marketOrder", 0) > 0) {
             View chart = marketChart(article, true);
             if (chart != null) {
-                TextView chartTitle = tv("1か月チャート（日足）",
+                TextView chartTitle = tv("24時間チャート",
                         13, GRAY, true);
                 chartTitle.setPadding(0, dp(14), 0, dp(4));
                 body.addView(chartTitle);
                 body.addView(chart, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
                 LinearLayout span = row();
-                span.addView(tv(article.optString("marketSeriesFrom"),
-                        11, FAINT, false));
+                long chartEnd = article.optLong("marketChartEnd", 0);
+                String fromText = chartEnd > 0
+                        ? marketTimeText(chartEnd - 24L * 3600 * 1000,
+                                chartEnd) + "（24時間前）"
+                        : article.optString("marketSeriesFrom");
+                String toText = chartEnd > 0
+                        ? "現在 " + marketTimeText(chartEnd, chartEnd)
+                        : article.optString("marketSeriesTo");
+                span.addView(tv(fromText, 11, FAINT, false));
                 span.addView(spacer());
-                span.addView(tv(article.optString("marketSeriesTo"),
-                        11, FAINT, false));
+                String ended = marketEndedText(article);
+                if (!ended.isEmpty()) {
+                    span.addView(tv(ended + "　", 11,
+                            Color.rgb(235, 190, 90), false));
+                }
+                span.addView(tv(toText, 11, FAINT, false));
                 body.addView(span);
             }
         }
