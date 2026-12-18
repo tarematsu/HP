@@ -923,6 +923,58 @@ public class MainActivityLayoutTest {
                 && NewsStore.togetterPostsStale(
                         new org.json.JSONArray(
                                 "[{\"text\":\"old\"}]")));
+        // Old matome: pic.twitter.com link text with the photo
+        // outside list_photo_box, single-quoted attrs and a
+        // protocol-relative media src. The URL text goes away,
+        // the photo is kept; a pic-only post still renders.
+        String page3 = "<script>var usedImages = ["
+                + "\"p222/bbb_normal.jpg\"];</script>"
+                + "<div class='list_box type_tweet ' data-index='0'"
+                + " data-id='1' data-user='mouy'>"
+                + "<span class=\"name\"><img class='lzpk' data-s='0' />"
+                + "<strong>mouy</strong></span>"
+                + "<p class='tweet'><span>SF映画さながらの映像"
+                + "<br>pic.twitter.com/IOE0rtzm7q</span></p>"
+                + "<div class='photo'><a href='https://twitter.com"
+                + "/mouy/status/123/photo/1'>"
+                + "<img src='//pbs.twimg.com/media/OLD1.jpg:small' />"
+                + "</a></div></div>"
+                + "<div class='list_box type_tweet ' data-index='1'"
+                + " data-id='2' data-user='bob'>"
+                + "<p class='tweet'><span>監視細かすぎ"
+                + " twitter.com/InteNationa/st...</span></p></div>"
+                + "<div class='list_box type_tweet ' data-index='2'"
+                + " data-id='3' data-user='carol'>"
+                + "<p class='tweet'><span>"
+                + "pic.twitter.com/AbC123</span></p>"
+                + "<img data-original=\"https://pbs.twimg.com/media"
+                + "/OLD2?format=jpg&amp;name=small\" /></div>";
+        org.json.JSONArray posts3 =
+                NewsStore.parseTogetterPosts(page3);
+        assertTrue("togetter pic url becomes image, text cleaned",
+                posts3.length() == 3
+                && posts3.getJSONObject(0).optString("text")
+                        .equals("SF映画さながらの映像")
+                && posts3.getJSONObject(0)
+                        .optJSONArray("imageUrls").length() == 1
+                && posts3.getJSONObject(0).optString("imageUrl")
+                        .equals("https://pbs.twimg.com/media/"
+                                + "OLD1.jpg:medium")
+                && posts3.getJSONObject(0).optString("avatarUrl")
+                        .contains("bbb_bigger.jpg")
+                && posts3.getJSONObject(1).optString("text")
+                        .equals("監視細かすぎ")
+                && posts3.getJSONObject(2).optString("text")
+                        .isEmpty()
+                && posts3.getJSONObject(2).optString("imageUrl")
+                        .contains("name=medium")
+                && !NewsStore.extractTogetterBody(page3)
+                        .contains("pic.twitter.com")
+                && NewsStore.togetterPostsStale(
+                        new org.json.JSONArray(
+                                "[{\"text\":\"x pic.twitter.com/Ab1\","
+                                + "\"imageUrls\":[]}]"))
+                && !NewsStore.togetterPostsStale(posts3));
         assertTrue("image magic checked",
                 NewsStore.looksLikeImage(new byte[] {
                         (byte) 0xFF, (byte) 0xD8, 0, 0, 0, 0, 0, 0,

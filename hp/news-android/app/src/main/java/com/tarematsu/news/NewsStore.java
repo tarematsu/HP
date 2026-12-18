@@ -260,6 +260,28 @@ final class NewsStore {
             dropMismatchedComments(article);
             String body = article.optString("body");
             String cleaned = cleanBody(body);
+            if ("Togetter".equals(sourceOfKey(category))) {
+                // Cached Togetter posts/body from before pic /
+                // status link stripping: hide the URL text now;
+                // the photo itself arrives on the next refresh
+                // (togetterPostsStale forces a refetch).
+                cleaned = cleanTogetterText(cleaned);
+                JSONArray posts = article.optJSONArray("posts");
+                if (posts != null) {
+                    for (int k = 0; k < posts.length(); k++) {
+                        JSONObject post = posts.optJSONObject(k);
+                        if (post == null) continue;
+                        String text = post.optString("text");
+                        String clean = cleanTogetterText(text);
+                        if (!clean.equals(text)) {
+                            try {
+                                post.put("text", clean);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                }
+            }
             if (!cleaned.equals(body)) {
                 try {
                     article.put("body", cleaned);
@@ -2035,6 +2057,30 @@ final class NewsStore {
     }
 
     /**
+     * Removes X media/status link text from a Togetter post:
+     * pic.twitter.com/<code> (the photo itself is extracted as
+     * an image), twitter.com/<user>/status/<id> links (incl.
+     * the truncated "twitter.com/<user>/st..." display form),
+     * and raw pbs.twimg.com media URLs. Other URLs stay.
+     */
+    static String cleanTogetterText(String text) {
+        if (text == null) return "";
+        String out = text
+                .replaceAll("(?i)(?:https?://)?pic\\.(?:twitter|x)"
+                        + "\\.com/[A-Za-z0-9]+", "")
+                .replaceAll("(?i)(?:https?://)?(?:www\\.)?"
+                        + "(?:twitter|x)\\.com/[A-Za-z0-9_]+"
+                        + "/(?:status|statuses|st)(?:/\\d+)?"
+                        + "(?:/photo/\\d+)?(?:\\.\\.\\.|…)?", "")
+                .replaceAll("(?i)(?:https?://)?pbs\\.twimg\\.com"
+                        + "/media/\\S+", "");
+        return out.replaceAll("[ \\t]+\\n", "\n")
+                .replaceAll("\\n[ \\t]+", "\n")
+                .replaceAll("[ \\t]{2,}", " ")
+                .replaceAll("\n{3,}", "\n\n").trim();
+    }
+
+    /**
      * Togetter matome body: the collected X posts in order, each
      * prefixed with its author handle. Generic extraction would
      * mix in related-matome links and promos around the posts.
@@ -2047,9 +2093,8 @@ final class NewsStore {
                         + ".*?<p class='tweet[^']*'>(.*?)</p>",
                 Pattern.DOTALL).matcher(html);
         while (m.find()) {
-            String text = stripTags(m.group(2)
-                    .replaceAll("(?i)<br[^>]*>", "\n"))
-                    .replaceAll("\n{3,}", "\n\n").trim();
+            String text = cleanTogetterText(stripTags(m.group(2)
+                    .replaceAll("(?i)<br[^>]*>", "\n")));
             if (text.isEmpty()) continue;
             if (sb.length() >= 20000) break;
             if (sb.length() > 0) sb.append("\n\n");
@@ -2121,10 +2166,13 @@ final class NewsStore {
                     "<p class='tweet[^']*'>(.*?)</p>", Pattern.DOTALL)
                     .matcher(segment);
             if (!text.find()) continue;
-            String body = stripTags(text.group(1)
-                    .replaceAll("(?i)<br[^>]*>", "\n"))
-                    .replaceAll("\n{3,}", "\n\n").trim();
-            if (body.isEmpty()) continue;
+            // pic.twitter.com / status link text is dropped;
+            // the photo is extracted as an image below. A post
+            // that is only a pic link keeps an empty text and
+            // still renders (image-only), so emptiness is only
+            // rejected after image extraction.
+            String body = cleanTogetterText(stripTags(text.group(1)
+                    .replaceAll("(?i)<br[^>]*>", "\n")));
             JSONObject post = new JSONObject();
             post.put("handle", handles.get(i));
             Matcher name = Pattern.compile(
@@ -2141,23 +2189,31 @@ final class NewsStore {
                 post.put("timeEpoch", parseTogetterTime(time.group(1)));
             }
             post.put("text", body);
-            // First lazy img is the avatar; photo-box imgs are
-            // the attached media (keep up to 4, X-style grid).
-            // Photo imgs come in three shapes: lzpk pack index,
-            // lazy data-s=<url> (video thumbnails), and plain
-            // src=<url> on old matome. A type_url link card in
-            // the segment contributes its thumbnail when the
-            // post has no attached photo.
+            // First lazy img is the avatar; attached media
+            // (keep up to 4, X-style grid) may sit in a
+            // list_photo_box, another container on old matome,
+            // or only as a pbs.twimg.com/media URL. Photo imgs
+            // come as lzpk pack index (data-s=<n>), lazy
+            // data-s/data-original/data-src=<url> (video
+            // thumbnails), or plain src=<url>, with single or
+            // double quotes and protocol-relative URLs on old
+            // pages. A type_url link card in the segment
+            // contributes its thumbnail when the post has no
+            // attached photo; other list_box figures (amazon
+            // ads etc.) between posts are not this post's.
             JSONArray imageUrls = new JSONArray();
             int photoAt = segment.indexOf("list_photo_box");
             int textAt = segment.indexOf("<p class='tweet");
-            Matcher imgs = Pattern.compile(
-                    "<img[^>]*?(?:data-s=\"(\\d+|https?://[^\"]+)\""
-                            + "|src=\"(https?://[^\"]+)\")")
-                    .matcher(segment);
+            Matcher imgs = Pattern.compile("<img[^>]*>",
+                    Pattern.CASE_INSENSITIVE).matcher(segment);
             while (imgs.find()) {
-                String ref = imgs.group(1) != null
-                        ? imgs.group(1) : imgs.group(2);
+                String tag = imgs.group();
+                String ref = imgAttr(tag, "data-s");
+                if (ref.isEmpty()) ref = imgAttr(tag, "data-original");
+                if (ref.isEmpty()) ref = imgAttr(tag, "data-src");
+                if (ref.isEmpty()) ref = imgAttr(tag, "src");
+                ref = unescape(ref);
+                if (ref.startsWith("//")) ref = "https:" + ref;
                 String url = ref.matches("\\d+")
                         ? resolveUsedImage(usedImages,
                                 Integer.parseInt(ref))
@@ -2168,34 +2224,62 @@ final class NewsStore {
                         || url.contains("placeholder")) {
                     continue;
                 }
-                if (photoAt >= 0 && imgs.start() > photoAt) {
-                    boolean dup = false;
-                    for (int k = 0; k < imageUrls.length(); k++) {
-                        if (url.equals(imageUrls.optString(k))) {
-                            dup = true;
+                String before = segment.substring(0, imgs.start());
+                int boxAt = before.lastIndexOf("list_box type_");
+                String boxType = boxAt >= 0
+                        ? before.substring(boxAt + 14,
+                                Math.min(before.length(),
+                                        boxAt + 30))
+                        : "";
+                boolean mediaUrl = url.contains("pbs.twimg.com/media/")
+                        || url.contains("ext_tw_video_thumb")
+                        || url.contains("video_thumb");
+                if (boxType.startsWith("url")) {
+                    if (post.optString("cardImageUrl").isEmpty()) {
+                        post.put("cardImageUrl", url);
+                        Matcher card = Pattern.compile(
+                                "class=[\"']title[\"'][^>]*>(.*?)</a>",
+                                Pattern.DOTALL).matcher(segment);
+                        if (card.find()) {
+                            post.put("cardTitle", stripTags(
+                                    card.group(1)).trim());
                         }
                     }
-                    if (!dup && imageUrls.length() < 4) {
-                        imageUrls.put(url);
-                    }
+                } else if (!boxType.isEmpty()
+                        && !boxType.startsWith("tweet")
+                        && !mediaUrl) {
+                    continue; // ad/other figure between posts
+                } else if ((photoAt >= 0 && imgs.start() > photoAt)
+                        || mediaUrl
+                        || (textAt >= 0 && imgs.start() > textAt
+                                && !post.optString("avatarUrl")
+                                        .isEmpty())) {
+                    addTogetterPhoto(imageUrls, url);
                 } else if (post.optString("avatarUrl").isEmpty()
                         && (textAt < 0 || imgs.start() < textAt)) {
                     post.put("avatarUrl", url);
-                } else if (post.optString("cardImageUrl").isEmpty()
-                        && segment.substring(0, imgs.start())
-                                .contains("type_url")) {
-                    post.put("cardImageUrl", url);
-                    Matcher card = Pattern.compile(
-                            "class=\"title\"[^>]*>(.*?)</a>",
-                            Pattern.DOTALL).matcher(segment);
-                    if (card.find()) {
-                        post.put("cardTitle", stripTags(
-                                card.group(1)).trim());
-                    }
+                } else if (textAt >= 0 && imgs.start() > textAt) {
+                    addTogetterPhoto(imageUrls, url);
                 }
+            }
+            // Photo link anchors (old matome wrap the photo in
+            // a pbs.twimg.com/media href, or link it directly).
+            Matcher links = Pattern.compile(
+                    "href=[\"']((?:https?:)?//pbs\\.twimg\\.com"
+                            + "/media/[^\"']+)[\"']",
+                    Pattern.CASE_INSENSITIVE).matcher(segment);
+            while (links.find()) {
+                String url = unescape(links.group(1));
+                if (url.startsWith("//")) url = "https:" + url;
+                addTogetterPhoto(imageUrls,
+                        upgradeTogetterImageUrl(url));
             }
             if (segment.contains("video_wrap")) {
                 post.put("video", true);
+            }
+            if (body.isEmpty() && imageUrls.length() == 0
+                    && post.optString("cardImageUrl").isEmpty()) {
+                continue;
             }
             post.put("imageUrls", imageUrls);
             if (imageUrls.length() > 0) {
@@ -2204,6 +2288,27 @@ final class NewsStore {
             posts.put(post);
         }
         return posts;
+    }
+
+    /** Attribute value from an img tag (either quote style). */
+    private static String imgAttr(String tag, String name) {
+        Matcher m = Pattern.compile(
+                "(?i)(?:^|\\s)" + Pattern.quote(name)
+                        + "\\s*=\\s*[\"']([^\"']*)[\"']")
+                .matcher(tag);
+        return m.find() ? m.group(1).trim() : "";
+    }
+
+    private static void addTogetterPhoto(JSONArray imageUrls,
+            String url) {
+        if (url == null || url.isEmpty()
+                || imageUrls.length() >= 4) {
+            return;
+        }
+        for (int k = 0; k < imageUrls.length(); k++) {
+            if (url.equals(imageUrls.optString(k))) return;
+        }
+        imageUrls.put(url);
     }
 
     private static String resolveUsedImage(List<String> usedImages,
@@ -2224,6 +2329,14 @@ final class NewsStore {
                     "https://pbs.twimg.com/media/"
                             + entry.substring(1));
         }
+        if (entry.startsWith("//")) {
+            return upgradeTogetterImageUrl("https:" + entry);
+        }
+        if (entry.startsWith("/media/")
+                || entry.startsWith("/profile_images/")) {
+            return upgradeTogetterImageUrl(
+                    "https://pbs.twimg.com" + entry);
+        }
         return entry.startsWith("http")
                 ? upgradeTogetterImageUrl(entry) : "";
     }
@@ -2240,7 +2353,9 @@ final class NewsStore {
         if (url.contains("pbs.twimg.com/media/")) {
             return url.replaceFirst(
                     "\\.(jpg|jpeg|png|gif):(thumb|small)$",
-                    ".$1:medium");
+                    ".$1:medium")
+                    .replaceFirst("((?:[?&]|&amp;)name=)"
+                            + "(thumb|small)\\b", "$1medium");
         }
         if (url.contains("pbs.twimg.com/profile_images/")) {
             return url.replaceFirst(
@@ -2685,6 +2800,12 @@ final class NewsStore {
                 continue;
             }
             if (post.optJSONArray("imageUrls") == null) return true;
+            // Posts cached before pic.twitter.com / status
+            // link text was stripped (and their photos were
+            // dropped by the narrower extraction): refetch
+            // once so the image lands and the URL goes away.
+            String text = post.optString("text");
+            if (!cleanTogetterText(text).equals(text)) return true;
         }
         return false;
     }
