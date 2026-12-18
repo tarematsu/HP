@@ -699,9 +699,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Settings screen (top-left ⚙): current data usage (cache
-     * storage, cached article/comment counts, this app's network
-     * traffic since boot) and a manual app-update check button.
+     * Settings screen (top-left ⚙): a manual app-update check
+     * button above current data usage (cache storage, cached
+     * article/comment counts, this app's network traffic).
      * Stats are computed off the UI thread (whole-store parse).
      */
     private void showSettings() {
@@ -727,13 +727,6 @@ public class MainActivity extends Activity {
 
         LinearLayout body = col();
         body.setPadding(dp(16), dp(12), dp(16), dp(16));
-        TextView usageTitle = tv("データ使用量", 16, INK, true);
-        body.addView(usageTitle);
-        TextView usage = tv("集計中…", 14, GRAY, false);
-        usage.setPadding(0, dp(8), 0, dp(16));
-        usage.setLineSpacing(0, 1.35f);
-        body.addView(usage);
-
         TextView updateTitle = tv("アプリ更新", 16, INK, true);
         body.addView(updateTitle);
         String version = "";
@@ -752,6 +745,14 @@ public class MainActivity extends Activity {
         updateButton.setBackground(outline(BLUE, 24));
         updateButton.setOnClickListener(v -> AppUpdater.checkNow(this));
         body.addView(updateButton, wrap());
+
+        TextView usageTitle = tv("データ使用量", 16, INK, true);
+        usageTitle.setPadding(0, dp(20), 0, 0);
+        body.addView(usageTitle);
+        TextView usage = tv("集計中…", 14, GRAY, false);
+        usage.setPadding(0, dp(8), 0, dp(16));
+        usage.setLineSpacing(0, 1.35f);
+        body.addView(usage);
 
         TextView assetsTitle = tv("資産タブ", 16, INK, true);
         assetsTitle.setPadding(0, dp(20), 0, 0);
@@ -955,13 +956,13 @@ public class MainActivity extends Activity {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "✉", "Y!", "5ch", "T", "匿", "G", "X"};
+        String[] icons = {"資", "M", "Y!", "5ch", "T", "匿", "G", "X"};
         // Optical sizes, not uniform sp: kanji fill the em box and
         // look oversized at the same sp as Latin capitals (cap height
-        // is ~0.7em) or the small ✉ glyph, while multi-char icons
-        // (Y! / 5ch) were shrunk too far by glyph count. These sizes
-        // equalize the visible glyph height/weight across tabs.
-        float[] iconSizes = {18f, 25f, 20f, 17f, 22f, 18f, 22f, 22f};
+        // is ~0.7em), while multi-char icons (Y! / 5ch) were shrunk
+        // too far by glyph count. These sizes equalize the visible
+        // glyph height/weight across tabs.
+        float[] iconSizes = {18f, 22f, 20f, 17f, 22f, 18f, 22f, 22f};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();

@@ -2325,6 +2325,9 @@ public class MainActivityLayoutTest {
                 findText(activity, "アップデートを確認"));
         assertNotNull("current version shown",
                 findContaining(activity, "現在のバージョン"));
+        assertTrue("app update above data usage",
+                topOf(findText(activity, "アプリ更新"))
+                        < topOf(findText(activity, "データ使用量")));
         // Back returns to the list.
         activity.onBackPressed();
         shadowOf(Looper.getMainLooper()).idle();
