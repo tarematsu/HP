@@ -37,3 +37,17 @@ test('card panel adds a merchant pie chart under the recent three items', () => 
   assert.match(sections, /monthTotal - itemsSum/);
   assert.match(sections, /Pie\(dc, pieRect\.left/);
 });
+
+test('card pie chart scales against a 30,000 yen cap', () => {
+  // Denominator is the cap below it, the actual total above it.
+  assert.match(sections, /kCardChartCapYen = 30000/);
+  assert.match(sections,
+    /chartDenominator = std::max\(kCardChartCapYen, chartTotal\)/);
+  assert.match(sections, /static_cast<double>\(chartDenominator\)/);
+  // The unused remainder up to the cap is drawn as an empty track circle,
+  // and a single slice only becomes a full ellipse at/above the cap.
+  assert.match(sections, /chartTotal < chartDenominator/);
+  assert.match(sections, /CachedSolidBrush\(kWidgetTrack\)/);
+  assert.match(sections,
+    /slices\.size\(\) == 1 && chartTotal >= chartDenominator/);
+});

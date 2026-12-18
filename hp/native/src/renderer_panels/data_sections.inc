@@ -334,6 +334,11 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
   }
   if (otherYen > 0) slices.emplace_back(L"その他", otherYen);
   const int64_t chartTotal = std::max<int64_t>(monthTotal, itemsSum);
+  // Slices are scaled against a 30,000 yen cap: below the cap the rest of
+  // the circle stays empty (未使用), above it the cap is ignored and the
+  // actual total fills the circle.
+  constexpr int64_t kCardChartCapYen = 30000;
+  const int64_t chartDenominator = std::max(kCardChartCapYen, chartTotal);
 
   const int chartTop = listTop + static_cast<int>(rows) * lineHeight +
                        SpanY(body, 30);
@@ -351,14 +356,19 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
     constexpr double kPi = 3.14159265358979323846;
     HGDIOBJ previousPen =
         SelectObject(dc, CachedPen(PS_SOLID, 1, kWidgetSurface));
+    if (chartTotal < chartDenominator) {
+      // Empty remainder up to the 30,000 yen cap.
+      SelectObject(dc, CachedSolidBrush(kWidgetTrack));
+      Ellipse(dc, pieRect.left, pieRect.top, pieRect.right, pieRect.bottom);
+    }
     double angle = -kPi / 2.0;  // start at twelve o'clock
     for (size_t index = 0; index < slices.size(); ++index) {
       const double sweep =
           2.0 * kPi * static_cast<double>(slices[index].second) /
-          static_cast<double>(chartTotal);
+          static_cast<double>(chartDenominator);
       SelectObject(dc, CachedSolidBrush(
           kSliceColors[index % std::size(kSliceColors)]));
-      if (slices.size() == 1) {
+      if (slices.size() == 1 && chartTotal >= chartDenominator) {
         Ellipse(dc, pieRect.left, pieRect.top, pieRect.right, pieRect.bottom);
       } else {
         // GDI Pie draws counter-clockwise from the first radial to the
