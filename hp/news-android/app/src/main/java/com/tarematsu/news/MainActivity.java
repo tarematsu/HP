@@ -125,7 +125,9 @@ public class MainActivity extends Activity {
     private final Runnable autoCheck = new Runnable() {
         @Override public void run() {
             maybeAutoRefresh();
-            autoHandler.postDelayed(this, AUTO_CHECK_INTERVAL_MS);
+            autoHandler.postDelayed(this,
+                    "株価".equals(selectedSource)
+                            ? 5L * 60 * 1000 : AUTO_CHECK_INTERVAL_MS);
         }
     };
     private boolean fetchingComments;
@@ -135,7 +137,7 @@ public class MainActivity extends Activity {
     // Bottom tab sources; Yahoo categories live inside the Yahoo tab,
     // the other sources are their own store category keys.
     private static final String[] SOURCES = {
-        "Yahoo!", "はてブ", "note", "5chまとめ", "Gigazine",
+        "Yahoo!", "はてブ", "note", "5chまとめ", "Gigazine", "株価",
     };
     private String selectedSource = SOURCES[0];
 
@@ -253,6 +255,17 @@ public class MainActivity extends Activity {
     private void maybeAutoRefresh() {
         if (screen != Screen.LIST) return;
         long now = System.currentTimeMillis();
+        // 株価 moves fast: on Wi-Fi refresh it every ~5 min while
+        // visible (still attempt-throttled, never excessive).
+        if ("株価".equals(selectedSource) && isUnmetered(this)
+                && !refreshing
+                && now - lastAutoRefreshAttemptAt >= 5L * 60 * 1000
+                && (lastFetchAt == 0
+                        || now - lastFetchAt >= 5L * 60 * 1000)) {
+            lastAutoRefreshAttemptAt = now;
+            refresh(true);
+            return;
+        }
         if (!shouldAutoRefresh(now, lastFetchAt,
                 lastAutoRefreshAttemptAt, isUnmetered(this), refreshing,
                 articles.length() > 0)) {
@@ -497,7 +510,10 @@ public class MainActivity extends Activity {
                         : "note".equals(selectedSource)
                                 ? "note 人気記事"
                                 : "Gigazine".equals(selectedSource)
-                                        ? "GIGAZINE" : "5chまとめ";
+                                        ? "GIGAZINE"
+                                        : "株価".equals(selectedSource)
+                                                ? "株価・先物"
+                                                : "5chまとめ";
         TextView logoMain = tv(logoText, 19, INK, true);
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         logoMain.setGravity(Gravity.CENTER);
@@ -523,7 +539,10 @@ public class MainActivity extends Activity {
                     : "note".equals(selectedSource)
                             ? "人気記事"
                             : "Gigazine".equals(selectedSource)
-                                    ? "新着" : "まとめ新着";
+                                    ? "新着"
+                                    : "株価".equals(selectedSource)
+                                            ? "フルタイム相場"
+                                            : "まとめ新着";
             TextView tab = tv(chip, 14, BLUE, true);
             tab.setGravity(Gravity.CENTER);
             tab.setSingleLine(true);
@@ -575,7 +594,7 @@ public class MainActivity extends Activity {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"Y!", "B!", "n", "5ch", "G"};
+        String[] icons = {"Y!", "B!", "n", "5ch", "G", "¥"};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(selectedSource);
             LinearLayout item = col();
@@ -718,6 +737,10 @@ public class MainActivity extends Activity {
                 @Override public View getView(int i, View convert,
                                               ViewGroup parent) {
                     JSONObject article = articles.optJSONObject(i);
+                    if (article != null
+                            && article.optInt("marketOrder", 0) > 0) {
+                        return marketRow(article);
+                    }
                     return i == 0 ? heroRow(article)
                             : articleRow(article);
                 }
@@ -740,6 +763,36 @@ public class MainActivity extends Activity {
      */
     private void setArticles(JSONArray loaded) {
         articles = loaded == null ? new JSONArray() : loaded;
+    }
+
+
+    /** 株価 row: name + time left, price + change right (red up/blue down). */
+    private View marketRow(JSONObject article) {
+        LinearLayout row = row();
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        row.setBackgroundColor(BG);
+        LinearLayout left = col();
+        TextView name = tv(article.optString("marketName",
+                article.optString("title")), 16, INK, true);
+        name.setSingleLine(true);
+        left.addView(name);
+        TextView date = tv(dateText(article), 12, GRAY, false);
+        left.addView(date);
+        row.addView(left, weight(1f));
+        LinearLayout right = col();
+        right.setGravity(Gravity.END);
+        boolean up = article.optBoolean("marketUp", true);
+        int color = up ? Color.rgb(235, 90, 90) : BLUE;
+        TextView price = tv(article.optString("marketPrice"),
+                20, INK, true);
+        price.setGravity(Gravity.END);
+        right.addView(price);
+        TextView change = tv(article.optString("marketChange"),
+                13, color, true);
+        change.setGravity(Gravity.END);
+        right.addView(change);
+        row.addView(right, wrap());
+        return row;
     }
 
     /** Hero card: large image, title + meta overlaid at the bottom. */

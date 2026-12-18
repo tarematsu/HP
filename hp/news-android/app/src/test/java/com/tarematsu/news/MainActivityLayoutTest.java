@@ -725,7 +725,8 @@ public class MainActivityLayoutTest {
                 NewsStore.isSupportedCategory("はてブ")
                         && NewsStore.isSupportedCategory("note")
                         && NewsStore.isSupportedCategory("5chまとめ")
-                        && NewsStore.isSupportedCategory("Gigazine"));
+                        && NewsStore.isSupportedCategory("Gigazine")
+                        && NewsStore.isSupportedCategory("株価"));
         // GIGAZINE RSS 2.0: CDATA description, dc:date, no comments.
         String gigazine = "<rss version=\"2.0\"><channel>"
                 + "<item><title>新ガジェット登場</title>"
@@ -1039,4 +1040,39 @@ public class MainActivityLayoutTest {
         assertTrue(name + " bottom on-screen: " + bottomOf(view),
                 bottomOf(view) > 0 && bottomOf(view) <= H);
     }
+    @Test
+    public void marketQuoteParsingAndOrder() throws Exception {
+        String json = "{\"chart\":{\"result\":[{\"meta\":{"
+                + "\"regularMarketPrice\":60985.0,"
+                + "\"chartPreviousClose\":61115.0,"
+                + "\"regularMarketDayHigh\":61080.0,"
+                + "\"regularMarketDayLow\":60345.0,"
+                + "\"regularMarketTime\":1797573300}}],\"error\":null}}";
+        org.json.JSONObject item = NewsStore.parseYahooChart(
+                json, "CME日経225先物（円建）", 0, 1, "717");
+        assertTrue("market item parsed", item != null
+                && item.optString("marketPrice").equals("60,985")
+                && item.optString("marketChange")
+                        .equals("-130 (-0.21%)")
+                && !item.optBoolean("marketUp")
+                && item.optString("body").contains("前日終値　61,115")
+                && item.optBoolean("commentsDisabled"));
+        assertTrue("no price -> null", NewsStore.parseYahooChart(
+                "{\"chart\":{\"result\":null,\"error\":{}}}",
+                "x", 0, 1, "111") == null);
+        // Fixed instrument order regardless of quote times/counts.
+        org.json.JSONObject second = NewsStore.parseYahooChart(
+                json, "ドル円", 2, 4, "511");
+        java.util.List<org.json.JSONObject> list =
+                new java.util.ArrayList<>();
+        list.add(second);
+        list.add(item);
+        NewsStore.sortForDisplay(list, System.currentTimeMillis());
+        assertTrue("market order fixed",
+                list.get(0).optInt("marketOrder") == 1);
+        assertTrue("instruments include CME/fx/us/oil/gold",
+                NewsStore.MARKET_INSTRUMENTS.length == 10
+                && NewsStore.MARKET_INSTRUMENTS[0][1].equals("NIY=F"));
+    }
+
 }

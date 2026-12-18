@@ -63,7 +63,7 @@ final class NewsStore {
      * inside the Yahoo! tab.
      */
     static final String[] EXTERNAL_SOURCES = {
-        "はてブ", "note", "5chまとめ", "Gigazine",
+        "はてブ", "note", "5chまとめ", "Gigazine", "株価",
     };
 
     static boolean isExternalSource(String category) {
@@ -211,6 +211,11 @@ final class NewsStore {
     /** Newest first: publication time, then fetch time as tiebreak. */
     private static void sortNewestFirst(List<JSONObject> list) {
         Collections.sort(list, (a, b) -> {
+            int ma = a.optInt("marketOrder", 0);
+            int mb = b.optInt("marketOrder", 0);
+            if (ma > 0 && mb > 0 && ma != mb) {
+                return Integer.compare(ma, mb);
+            }
             long pa = a.optLong("pubEpoch", 0);
             long pb = b.optLong("pubEpoch", 0);
             if (pa != pb) return Long.compare(pb, pa);
@@ -400,6 +405,11 @@ final class NewsStore {
      */
     static void sortForDisplay(List<JSONObject> list, long now) {
         Collections.sort(list, (a, b) -> {
+            int ma = a.optInt("marketOrder", 0);
+            int mb = b.optInt("marketOrder", 0);
+            if (ma > 0 && mb > 0 && ma != mb) {
+                return Integer.compare(ma, mb);
+            }
             long pa = a.optLong("pubEpoch", 0);
             long pb = b.optLong("pubEpoch", 0);
             boolean aRecent = pa > 0
@@ -1093,7 +1103,7 @@ final class NewsStore {
             item.put("probedAt", now);
             JSONObject cached = findByUrlInCategory(
                     previous, item.optString("url"), category);
-            if (cached != null
+            if (!"株価".equals(category) && cached != null
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
                 // counts so ranking and display stay current.
@@ -1180,6 +1190,9 @@ final class NewsStore {
         if ("note".equals(category)) {
             return parseNoteTrend(fetchText("https://note.com/trend"));
         }
+        if ("株価".equals(category)) {
+            return fetchMarketItems();
+        }
         if ("Gigazine".equals(category)) {
             return parseGigazineRss(fetchText(
                     "https://gigazine.net/news/rss_2.0/"));
@@ -1205,6 +1218,136 @@ final class NewsStore {
         if (items.isEmpty() && error != null) throw error;
         sortNewestFirst(items);
         return items;
+    }
+
+
+    // ---- 株価 (full-time futures / FX, cf. nikkei225jp.com/cme) ----
+    // Mostly instruments that trade around the clock (CME futures,
+    // FX, WTI/gold futures) plus the Nikkei cash index as reference.
+    // Values come from Yahoo Finance's public chart endpoint
+    // (meta.regularMarketPrice etc.); nikkei225jp.com itself loads
+    // its table via JS with no stable data endpoint. Each quote is
+    // cached as an article-shaped item, so offline display, pull
+    // refresh and Wi-Fi auto-refresh work unchanged; the same URL
+    // per instrument means a refresh replaces the previous quote.
+    // {display name, Yahoo symbol, decimals, nikkei225jp code}
+    static final String[][] MARKET_INSTRUMENTS = {
+        {"CME日経225先物（円建）", "NIY=F", "0", "717"},
+        {"CME日経225先物（ドル建）", "NKD=F", "0", "716"},
+        {"日経平均", "^N225", "0", "111"},
+        {"ドル円", "JPY=X", "2", "511"},
+        {"NYダウ先物", "YM=F", "0", "721"},
+        {"ナスダック100先物", "NQ=F", "0", "214"},
+        {"S&P500先物", "ES=F", "0", "213"},
+        {"WTI原油先物", "CL=F", "2", "921"},
+        {"NY金先物", "GC=F", "1", "931"},
+        {"VIX恐怖指数", "^VIX", "2", "621"},
+    };
+
+    private static List<JSONObject> fetchMarketItems() throws Exception {
+        List<JSONObject> items = Collections.synchronizedList(
+                new ArrayList<>());
+        List<Runnable> tasks = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<Exception> error =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        for (int i = 0; i < MARKET_INSTRUMENTS.length; i++) {
+            final int order = i + 1;
+            final String[] inst = MARKET_INSTRUMENTS[i];
+            tasks.add(() -> {
+                try {
+                    String symbol = java.net.URLEncoder.encode(
+                            inst[1], "UTF-8");
+                    String json = fetchText(
+                            "https://query1.finance.yahoo.com"
+                                    + "/v8/finance/chart/" + symbol
+                                    + "?range=1d&interval=5m");
+                    JSONObject item = parseYahooChart(json, inst[0],
+                            Integer.parseInt(inst[2]), order, inst[3]);
+                    if (item != null) items.add(item);
+                } catch (Exception e) {
+                    error.compareAndSet(null, e);
+                    Log.w(TAG, "market " + inst[1] + " failed: "
+                            + shortError(e));
+                }
+            });
+        }
+        runParallel(tasks);
+        if (items.isEmpty() && error.get() != null) throw error.get();
+        Collections.sort(items, (a, b) -> Integer.compare(
+                a.optInt("marketOrder", 0), b.optInt("marketOrder", 0)));
+        return items;
+    }
+
+    static String formatMarketValue(double value, int decimals) {
+        return String.format(Locale.JAPAN, "%,." + decimals + "f", value);
+    }
+
+    /** One Yahoo chart response -> cached 株価 item (null if no price). */
+    static JSONObject parseYahooChart(String json, String name,
+            int decimals, int order, String nikkeiCode)
+            throws Exception {
+        JSONObject chart = new JSONObject(json).optJSONObject("chart");
+        JSONArray result = chart == null
+                ? null : chart.optJSONArray("result");
+        JSONObject first = result == null || result.length() == 0
+                ? null : result.optJSONObject(0);
+        JSONObject meta = first == null
+                ? null : first.optJSONObject("meta");
+        if (meta == null || !meta.has("regularMarketPrice")) return null;
+        double price = meta.optDouble("regularMarketPrice", 0);
+        double prev = meta.optDouble("chartPreviousClose",
+                meta.optDouble("previousClose", 0));
+        double change = prev > 0 ? price - prev : 0;
+        double pct = prev > 0 ? change / prev * 100 : 0;
+        long time = meta.optLong("regularMarketTime", 0) * 1000L;
+        String priceText = formatMarketValue(price, decimals);
+        String sign = change > 0 ? "+" : "";
+        String changeText = prev > 0
+                ? sign + formatMarketValue(change, decimals)
+                        + " (" + sign
+                        + String.format(Locale.JAPAN, "%.2f", pct) + "%)"
+                : "";
+        JSONObject item = externalItem("株価",
+                name + "　" + priceText,
+                "https://nikkei225jp.com/_ssi/if/?c=" + nikkeiCode,
+                changeText, time);
+        item.put("marketOrder", order);
+        item.put("marketName", name);
+        item.put("marketPrice", priceText);
+        item.put("marketChange", changeText);
+        item.put("marketUp", change >= 0);
+        item.put("commentsDisabled", true);
+        item.put("commentsExhausted", true);
+        StringBuilder body = new StringBuilder();
+        body.append(name).append("\n\n");
+        body.append("現在値　").append(priceText).append("\n");
+        if (prev > 0) {
+            body.append("前日比　").append(changeText).append("\n");
+            body.append("前日終値　")
+                    .append(formatMarketValue(prev, decimals))
+                    .append("\n");
+        }
+        double high = meta.optDouble("regularMarketDayHigh", 0);
+        double low = meta.optDouble("regularMarketDayLow", 0);
+        if (high > 0) {
+            body.append("高値　")
+                    .append(formatMarketValue(high, decimals))
+                    .append("\n");
+        }
+        if (low > 0) {
+            body.append("安値　")
+                    .append(formatMarketValue(low, decimals))
+                    .append("\n");
+        }
+        if (time > 0) {
+            body.append("時刻　").append(new SimpleDateFormat(
+                    "M/d(E) H:mm", Locale.JAPAN)
+                    .format(new java.util.Date(time))).append("\n");
+        }
+        body.append("\n出典: Yahoo Finance（遅延あり）／"
+                + "参考: nikkei225jp.com");
+        item.put("body", body.toString());
+        return item;
     }
 
     private static JSONObject externalItem(String category, String title,
