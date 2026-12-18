@@ -242,6 +242,13 @@ final class NewsStore {
                 continue;
             }
             if (article.optBoolean("stub", false)) continue;
+            // Legacy cached debt rows (marketOrder 1000+) are no
+            // longer listed below the dashboard: debts live in
+            // 口座別一覧, whose rows open the repayment detail.
+            if ("資産".equals(sourceOfKey(category))
+                    && article.optInt("marketOrder", 0) >= 1000) {
+                continue;
+            }
             long fetchedAt = article.optLong("fetchedAt", 0);
             if (fetchedAt > 0 && now - fetchedAt > MAX_AGE_MS) continue;
             String url = article.optString("url");
@@ -2000,7 +2007,7 @@ final class NewsStore {
     }
 
     /**
-     * Oliveカード 通常未払 estimate: the mail-notification month
+     * Oliveカード estimate: the mail-notification month
      * total (Olive usage notices plus the Octopus electricity
      * bill, aggregated every morning by the card-usage job) as a
      * negative account balance. The user accepts estimation
@@ -2058,7 +2065,7 @@ final class NewsStore {
 
     /**
      * Asset/liability ordering used everywhere (口座別一覧・内訳・
-     * 保有・借金): assets (non-negative) first, liabilities below,
+     * 保有資産): assets (non-negative) first, liabilities below,
      * each group by absolute amount descending.
      */
     static int compareAssetAmounts(long a, long b) {
@@ -2132,6 +2139,66 @@ final class NewsStore {
             months++;
         }
         return new long[] {months, totalFee};
+    }
+
+    /** Debts sorted liabilities-below style: largest first. */
+    private static List<JSONObject> sortedDebts(JSONArray debts) {
+        List<JSONObject> sorted = new ArrayList<>();
+        if (debts != null) {
+            for (int i = 0; i < debts.length(); i++) {
+                JSONObject debt = debts.optJSONObject(i);
+                if (debt != null) sorted.add(debt);
+            }
+        }
+        Collections.sort(sorted, (a, b) ->
+                compareAssetAmounts(-a.optLong("balanceYen", 0),
+                        -b.optLong("balanceYen", 0)));
+        return sorted;
+    }
+
+    /** Display name without the 通常未払 wording. */
+    private static String displayDebtName(String name) {
+        return name == null ? ""
+                : name.replace(" 通常未払", "")
+                        .replace("通常未払", "").trim();
+    }
+
+    /** One-line debt summary shown in 口座別一覧 and the detail. */
+    private static String debtChangeText(JSONObject debt) {
+        if ("smbc-normal".equals(debt.optString("kind"))) {
+            return "1回払い等（使用履歴からの推定）";
+        }
+        return "今月支払 "
+                + formatYen(debt.optLong("monthlyPaymentYen", 0))
+                + "（元金"
+                + formatYen(debt.optLong("principalYen", 0))
+                + "＋手数料"
+                + formatYen(debt.optLong("feeYen", 0)) + "）";
+    }
+
+    /** Index into sortedDebts matching an account name, or -1. */
+    private static int debtIndexForAccount(
+            List<JSONObject> sortedDebts, String accountName) {
+        String account = displayDebtName(accountName);
+        // Exact (normalized) match first, so 三井住友カード does
+        // not bind to 三井住友カード リボ by substring.
+        for (int i = 0; i < sortedDebts.size(); i++) {
+            String debtName = displayDebtName(
+                    sortedDebts.get(i).optString("name"));
+            if (!debtName.isEmpty() && debtName.equals(account)) {
+                return i;
+            }
+        }
+        for (int i = 0; i < sortedDebts.size(); i++) {
+            String debtName = displayDebtName(
+                    sortedDebts.get(i).optString("name"));
+            if (!debtName.isEmpty()
+                    && (debtName.contains(account)
+                            || account.contains(debtName))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** Cloud asset snapshot -> market-shaped rows. */
@@ -2230,7 +2297,8 @@ final class NewsStore {
             for (int i = 0; i < debts.length(); i++) {
                 JSONObject debt = debts.optJSONObject(i);
                 if (debt == null) continue;
-                body.append(debt.optString("name")).append("　")
+                body.append(displayDebtName(debt.optString("name")))
+                        .append("　")
                         .append(formatYen(
                                 -debt.optLong("balanceYen", 0)))
                         .append("\n");
@@ -2315,8 +2383,8 @@ final class NewsStore {
                                     a.optLong("amountYen", 0),
                                     b.optLong("amountYen", 0)));
                     for (JSONObject account : sortedAccounts) {
-                        String accountName =
-                                account.optString("name");
+                        String accountName = displayDebtName(
+                                account.optString("name"));
                         accountTotals.merge(accountName,
                                 account.optLong("amountYen", 0),
                                 Long::sum);
@@ -2326,8 +2394,32 @@ final class NewsStore {
         }
         long oliveUnpaid = oliveNormalUnpaidYen(card);
         if (card != null) {
-            accountTotals.merge("Oliveカード 通常未払",
+            accountTotals.merge("Oliveカード",
                     oliveUnpaid, Long::sum);
+        }
+        // Debts are shown only in 口座別一覧 (the list below the
+        // dashboard is holdings/assets only). The snapshot
+        // categories usually carry them as liability accounts;
+        // add any debt not already there so every debt has a
+        // tappable row opening its repayment simulation.
+        List<JSONObject> sortedDebtList = sortedDebts(debts);
+        for (JSONObject debt : sortedDebtList) {
+            String debtName =
+                    displayDebtName(debt.optString("name"));
+            if (debtName.isEmpty()) continue;
+            boolean present = false;
+            for (String accountName : accountTotals.keySet()) {
+                if (debtIndexForAccount(
+                        java.util.Collections.singletonList(debt),
+                        accountName) >= 0) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
+                accountTotals.put(debtName,
+                        -debt.optLong("balanceYen", 0));
+            }
         }
         // 内訳: assets above, liabilities below.
         List<JSONObject> dashCategoryList = new ArrayList<>();
@@ -2351,9 +2443,12 @@ final class NewsStore {
             JSONObject account = new JSONObject();
             account.put("name", entry.getKey());
             account.put("amount", entry.getValue().longValue());
-            if ("Oliveカード 通常未払".equals(entry.getKey())) {
-                account.put("note",
-                        "メール通知集計による推定（電気代含む）");
+            int debtIndex = debtIndexForAccount(
+                    sortedDebtList, entry.getKey());
+            if (debtIndex >= 0 && entry.getValue() < 0) {
+                account.put("debtDetailIndex", debtIndex);
+                account.put("note", debtChangeText(
+                        sortedDebtList.get(debtIndex)));
             }
             dashAccounts.put(account);
         }
@@ -2378,9 +2473,8 @@ final class NewsStore {
                     cardPlaceTotals(cardItems, cardTotal));
             JSONArray recent = new JSONArray();
             StringBuilder cardBody = new StringBuilder();
-            cardBody.append("\n【クレカ】\nOliveカード 通常未払　")
-                    .append(formatYen(oliveUnpaid))
-                    .append("（メール通知集計による推定、電気代含む）\n");
+            cardBody.append("\n【クレカ】\nOliveカード　")
+                    .append(formatYen(oliveUnpaid)).append("\n");
             cardBody.append("今月のクレカ利用額　")
                     .append(formatYen(cardTotal)).append("\n");
             long remaining = cardRemainingYen(cardTotal);
@@ -2420,7 +2514,12 @@ final class NewsStore {
             List<JSONObject> sorted = new ArrayList<>();
             for (int i = 0; i < holdings.length(); i++) {
                 JSONObject holding = holdings.optJSONObject(i);
-                if (holding != null) sorted.add(holding);
+                // Bottom list is holdings/assets only; a negative
+                // holding is a liability and belongs in 口座別一覧.
+                if (holding != null
+                        && holding.optLong("valueYen", 0) >= 0) {
+                    sorted.add(holding);
+                }
             }
             Collections.sort(sorted, (a, b) ->
                     compareAssetAmounts(a.optLong("valueYen", 0),
@@ -2466,20 +2565,14 @@ final class NewsStore {
         }
 
         if (debts != null) {
-            List<JSONObject> sortedDebts = new ArrayList<>();
-            for (int i = 0; i < debts.length(); i++) {
-                JSONObject debt = debts.optJSONObject(i);
-                if (debt != null) sortedDebts.add(debt);
-            }
-            Collections.sort(sortedDebts, (a, b) ->
-                    compareAssetAmounts(-a.optLong("balanceYen", 0),
-                            -b.optLong("balanceYen", 0)));
+            // Debt details ride on the dashboard item; they are
+            // opened by tapping the debt row in 口座別一覧, not
+            // listed as rows below it.
+            List<JSONObject> sortedDebts = sortedDebtList;
+            JSONArray debtDetails = new JSONArray();
             for (int i = 0; i < sortedDebts.size(); i++) {
                 JSONObject debt = sortedDebts.get(i);
                 long balance = debt.optLong("balanceYen", 0);
-                long payment = debt.optLong("monthlyPaymentYen", 0);
-                long principal = debt.optLong("principalYen", 0);
-                long fee = debt.optLong("feeYen", 0);
                 long rateBps = debt.optLong("rateBps", 1764);
                 String kind = debt.optString("kind",
                         "rakuten-sliding");
@@ -2503,13 +2596,9 @@ final class NewsStore {
                 String payoffText = new SimpleDateFormat(
                         "yyyy年M月", Locale.JAPAN)
                         .format(payoff.getTime());
-                String change = smbcNormal
-                        ? "通常未払分（使用履歴からの推定）"
-                        : "今月支払 " + formatYen(payment)
-                                + "（元金" + formatYen(principal)
-                                + "＋手数料" + formatYen(fee) + "）";
+                String change = debtChangeText(debt);
                 StringBuilder debtBody = new StringBuilder();
-                debtBody.append(debt.optString("name"))
+                debtBody.append(displayDebtName(debt.optString("name")))
                         .append("\n\n残高　")
                         .append(formatYen(balance)).append("\n");
                 debtBody.append(change).append("\n");
@@ -2519,7 +2608,7 @@ final class NewsStore {
                             .append("\n");
                 }
                 if (smbcNormal) {
-                    debtBody.append("1回払い等の通常未払分です。"
+                    debtBody.append("1回払い等の分です。"
                             + "総利用残高からリボ残高を引いた額を"
                             + "基準に、使用履歴から推定しています。\n");
                 } else {
@@ -2559,21 +2648,24 @@ final class NewsStore {
                             + "しています。");
                 }
                 JSONObject item = externalItem("資産",
-                        debt.optString("name") + "　"
+                        displayDebtName(debt.optString("name"))
+                                + "　"
                                 + formatYen(-balance),
                         "https://moneyforward.com/#debt-" + i,
                         change, updatedAt);
                 item.put("marketOrder", 1000 + i);
                 item.put("marketName",
-                        "借金：" + debt.optString("name"));
+                        "借金：" + displayDebtName(
+                                debt.optString("name")));
                 item.put("marketPrice", formatYen(-balance));
                 item.put("marketChange", change);
                 item.put("marketUp", false);
                 item.put("body", debtBody.toString());
                 item.put("commentsDisabled", true);
                 item.put("commentsExhausted", true);
-                items.add(item);
+                debtDetails.put(item);
             }
+            totalItem.put("assetDebtDetails", debtDetails);
         }
         return items;
     }

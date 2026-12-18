@@ -1066,7 +1066,9 @@ public class MainActivity extends Activity {
     /**
      * 資産 dashboard header in Money Forward style: 総資産 with
      * 前日比, 純資産, 資産推移 graph, 内訳 pie chart with legend,
-     * and 口座別一覧. Holdings/debts follow as ordinary rows.
+     * and 口座別一覧 (debts live there; tapping a debt row opens
+     * its repayment simulation). Holdings/assets only follow
+     * as ordinary rows below.
      */
     private View assetDashboardRow(JSONObject article) {
         LinearLayout root = col();
@@ -1188,13 +1190,19 @@ public class MainActivity extends Activity {
                 line.setPadding(0, dp(8), 0, dp(8));
                 LinearLayout nameCol = col();
                 TextView name = tv(account.optString("name"),
-                        15, INK, false);
-                name.setSingleLine(true);
+                        15, amount < 0
+                                ? Color.rgb(235, 90, 90) : INK,
+                        false);
+                name.setMaxLines(2);
+                name.setEllipsize(
+                        android.text.TextUtils.TruncateAt.END);
                 nameCol.addView(name);
                 String note = account.optString("note");
                 if (!note.isEmpty()) {
                     TextView noteView = tv(note, 11, FAINT, false);
-                    noteView.setSingleLine(true);
+                    noteView.setMaxLines(2);
+                    noteView.setEllipsize(
+                            android.text.TextUtils.TruncateAt.END);
                     nameCol.addView(noteView);
                 }
                 line.addView(nameCol, weight(1f));
@@ -1202,7 +1210,29 @@ public class MainActivity extends Activity {
                         amount < 0 ? Color.rgb(235, 90, 90) : INK,
                         true);
                 value.setGravity(Gravity.END);
+                value.setSingleLine(true);
                 line.addView(value, wrap());
+                // Debt rows open the repayment simulation detail
+                // (debts are not listed below the dashboard).
+                int debtIndex = account.optInt("debtDetailIndex", -1);
+                JSONArray debtDetails =
+                        article.optJSONArray("assetDebtDetails");
+                if (debtIndex >= 0 && debtDetails != null
+                        && debtIndex < debtDetails.length()) {
+                    JSONObject detail =
+                            debtDetails.optJSONObject(debtIndex);
+                    if (detail != null) {
+                        TextView chevron = tv(" ›", 15, FAINT, false);
+                        line.addView(chevron, wrap());
+                        line.setClickable(true);
+                        line.setFocusable(true);
+                        line.setContentDescription(
+                                account.optString("name")
+                                        + " 返済シミュレーション");
+                        line.setOnClickListener(
+                                v -> showDetail(detail, 0));
+                    }
+                }
                 root.addView(line);
                 if (i < accounts.length() - 1) root.addView(divider());
             }
@@ -1281,7 +1311,7 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        root.addView(assetSectionTitle("保有・借金"));
+        root.addView(assetSectionTitle("保有資産"));
         return root;
     }
 

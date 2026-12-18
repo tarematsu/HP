@@ -1242,9 +1242,10 @@ public class MainActivityLayoutTest {
                 + "\"updatedAt\":\"2026-12-18T23:00:00.000Z\"}");
         java.util.List<org.json.JSONObject> rows =
                 NewsStore.parseAssetSnapshot(snapshot);
-        // Dashboard + 保有2 (value-descending) + 借金1. Category
-        // rows are not duplicated below the dashboard.
-        assertTrue("asset rows: " + rows.size(), rows.size() == 4);
+        // Dashboard + 保有2 (value-descending) only: debts are
+        // not listed below the dashboard (they live in
+        // 口座別一覧). Category rows are not duplicated either.
+        assertTrue("asset rows: " + rows.size(), rows.size() == 3);
         assertEquals("純資産", rows.get(0).optString("marketName"));
         assertEquals("¥1,234,567",
                 rows.get(0).optString("marketPrice"));
@@ -1264,7 +1265,30 @@ public class MainActivityLayoutTest {
         assertEquals("普通預金", rows.get(2).optString("marketName"));
         assertTrue(rows.get(0).optInt("marketOrder")
                 < rows.get(1).optInt("marketOrder"));
-        org.json.JSONObject debtRow = rows.get(3);
+        // Debt detail rides on the dashboard for the 口座別一覧
+        // debt-row tap; no debt row in the bottom list.
+        for (org.json.JSONObject row : rows) {
+            assertFalse(row.optString("marketName")
+                    .startsWith("借金："));
+        }
+        org.json.JSONArray debtDetails =
+                rows.get(0).optJSONArray("assetDebtDetails");
+        assertTrue(debtDetails != null
+                && debtDetails.length() == 1);
+        org.json.JSONObject debtRow = debtDetails.optJSONObject(0);
+        // 口座別一覧 gains the debt row (not in categories here)
+        // with a link to that detail, liabilities below assets.
+        org.json.JSONArray dashAccounts =
+                rows.get(0).optJSONArray("assetAccounts");
+        org.json.JSONObject debtAccount =
+                dashAccounts.optJSONObject(
+                        dashAccounts.length() - 1);
+        assertEquals("楽天カード リボ",
+                debtAccount.optString("name"));
+        assertTrue(debtAccount.optLong("amount") == -481674);
+        assertTrue(debtAccount.optInt("debtDetailIndex", -1) == 0);
+        assertTrue(debtAccount.optString("note")
+                .contains("今月支払 ¥16,080"));
         assertEquals("借金：楽天カード リボ",
                 debtRow.optString("marketName"));
         assertEquals("-¥481,674", debtRow.optString("marketPrice"));
@@ -1326,25 +1350,30 @@ public class MainActivityLayoutTest {
         org.json.JSONObject olive = null;
         for (int i = 0; i < accounts.length(); i++) {
             org.json.JSONObject account = accounts.optJSONObject(i);
-            if ("Oliveカード 通常未払".equals(
+            if ("Oliveカード".equals(
                     account.optString("name"))) {
                 olive = account;
             }
         }
         assertTrue("olive account: " + accounts, olive != null);
         assertTrue(olive.optLong("amount") == -21671);
-        assertTrue(olive.optString("note").contains("推定"));
+        assertTrue("olive note removed: " + olive,
+                olive.optString("note").isEmpty());
         assertTrue(dash.optLong("assetNet") == 1234567 - 21671);
         assertTrue(dash.optString("body")
-                .contains("Oliveカード 通常未払　-¥21,671"));
+                .contains("Oliveカード　-¥21,671"));
         // Assets above, liabilities below, even when the liability
         // is larger than a small asset account.
         assertEquals("SBI証券",
                 accounts.optJSONObject(0).optString("name"));
         assertEquals("ゆうちょ銀行",
                 accounts.optJSONObject(1).optString("name"));
-        assertEquals("Oliveカード 通常未払",
+        // Liabilities below assets, largest first: 楽天リボ
+        // (-481,674) above Olive (-21,671).
+        assertEquals("楽天カード リボ",
                 accounts.optJSONObject(2).optString("name"));
+        assertEquals("Oliveカード",
+                accounts.optJSONObject(3).optString("name"));
         assertTrue(NewsStore.compareAssetAmounts(100, -999999) < 0);
         assertTrue(NewsStore.compareAssetAmounts(-100, -999999) > 0);
         assertTrue(NewsStore.compareAssetAmounts(100, 999999) > 0);
@@ -1379,8 +1408,15 @@ public class MainActivityLayoutTest {
                 + "\"nextPaymentDate\":\"2027-01-10\"}]"));
         java.util.List<org.json.JSONObject> debtRows =
                 NewsStore.parseAssetSnapshot(snapshot2);
+        // Bottom list stays holdings-only even with two debts.
+        assertTrue("debt rows listed: " + debtRows.size(),
+                debtRows.size() == 3);
+        org.json.JSONArray smbcDetails = debtRows.get(0)
+                .optJSONArray("assetDebtDetails");
+        assertTrue(smbcDetails != null
+                && smbcDetails.length() == 2);
         org.json.JSONObject smbcRow =
-                debtRows.get(debtRows.size() - 2);
+                smbcDetails.optJSONObject(0);
         assertEquals("-¥782,000", smbcRow.optString("marketPrice"));
         assertTrue(smbcRow.optString("marketChange")
                 .contains("今月支払 ¥80,000（元金¥70,225＋手数料¥9,775）"));
@@ -1388,10 +1424,14 @@ public class MainActivityLayoutTest {
         assertTrue(smbcRow.optString("body")
                 .contains("手数料総額　¥91,314"));
         org.json.JSONObject normalRow =
-                debtRows.get(debtRows.size() - 1);
+                smbcDetails.optJSONObject(1);
         assertEquals("-¥79,000", normalRow.optString("marketPrice"));
         assertTrue(normalRow.optString("body")
-                .contains("通常未払分"));
+                .contains("1回払い等"));
+        assertFalse(normalRow.optString("body")
+                .contains("通常未払"));
+        assertEquals("借金：三井住友カード",
+                normalRow.optString("marketName"));
         // Negative net assets: percent base is yesterday's gross,
         // never "+-8.90%", and a debt-inclusion cliff is labeled.
         org.json.JSONObject neg = new org.json.JSONObject(
