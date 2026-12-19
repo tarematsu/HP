@@ -4038,6 +4038,83 @@ public class MainActivityLayoutTest {
         assertEquals(cachedWork.catchphrase,
                 freshWork.catchphrase);
 
+        // ランキング AI-tag exclusion: official tags and
+        // variants count, letter sequences inside other
+        // words do not, and only tags are judged.
+        assertTrue(KakuyomuViewer.isAiTag("AI本文利用"));
+        assertTrue(KakuyomuViewer.isAiTag("AI本文一部利用"));
+        assertTrue(KakuyomuViewer.isAiTag("AI補助利用"));
+        assertTrue(KakuyomuViewer.isAiTag("ＡＩ生成"));
+        assertTrue(KakuyomuViewer.isAiTag("生成AI"));
+        assertTrue(KakuyomuViewer.isAiTag("AI執筆"));
+        assertTrue(KakuyomuViewer.isAiTag("ChatGPT"));
+        assertTrue(KakuyomuViewer.isAiTag("#AI"));
+        assertTrue(!KakuyomuViewer.isAiTag("SAI"));
+        assertTrue(!KakuyomuViewer.isAiTag("Aiko"));
+        assertTrue(!KakuyomuViewer.isAiTag("異世界転生"));
+        assertTrue(!KakuyomuViewer.isAiTag(""));
+        // Card tag lists are extracted per work; a card
+        // without a tag list stays unknown for the
+        // work-page supplement / verdict cache.
+        String taggedRanking = "<div class=\"widget-work\">"
+                + "<h3 class=\"widget-workCard-title\">"
+                + "<a class=\"widget-workCard-titleLabel\""
+                + " href=\"/works/777\">AI作品タイトル</a></h3>"
+                + "<ul class=\"widget-workCard-tags\">"
+                + "<li><a href=\"/tags/AI%E6%9C%AC%E6%96%87"
+                + "%E5%88%A9%E7%94%A8\">AI本文利用</a></li>"
+                + "<li><a href=\"/tags/%E7%95%B0%E4%B8%96%E7%95%8C\">"
+                + "異世界</a></li></ul></div>"
+                + "<div class=\"widget-work\">"
+                + "<h3 class=\"widget-workCard-title\">"
+                + "<a class=\"widget-workCard-titleLabel\""
+                + " href=\"/works/888\">通常作品タイトル</a></h3>"
+                + "<ul class=\"widget-workCard-tags\">"
+                + "<li><a href=\"/tags/%E9%AD%94%E6%B3%95\">"
+                + "魔法</a></li></ul></div>"
+                + "<div class=\"widget-work\">"
+                + "<h3 class=\"widget-workCard-title\">"
+                + "<a class=\"widget-workCard-titleLabel\""
+                + " href=\"/works/999\">タグなし作品</a></h3>"
+                + "</div>";
+        java.util.List<KakuyomuViewer.Work> tagged =
+                KakuyomuViewer.parseWorks(taggedRanking);
+        assertEquals(3, tagged.size());
+        assertTrue(tagged.get(0).tagsKnown);
+        assertTrue(KakuyomuViewer.hasAiTag(
+                tagged.get(0).tags));
+        assertTrue(tagged.get(1).tagsKnown);
+        assertTrue(!KakuyomuViewer.hasAiTag(
+                tagged.get(1).tags));
+        assertTrue(!tagged.get(2).tagsKnown);
+        // Verdict cache: fresh verdicts judge tagless
+        // works, expired ones are unknown again.
+        java.util.Map<String, long[]> verdicts =
+                new java.util.LinkedHashMap<>();
+        long verdictNow = 1_800_000_000_000L;
+        verdicts.put("999", new long[]{1, verdictNow});
+        assertTrue(KakuyomuViewer.isAiTagged(
+                tagged.get(2), verdicts, verdictNow));
+        assertTrue(!KakuyomuViewer.isAiTagged(
+                tagged.get(2), verdicts,
+                verdictNow
+                        + KakuyomuViewer.AI_TAG_VERDICT_TTL_MS
+                        + 1));
+        // Work-page tags stop before 関連小説 so a related
+        // work's AI tag never judges this work.
+        assertTrue(KakuyomuViewer.extractWorkPageTags(
+                "<a href=\"/tags/%E9%AD%94%E6%B3%95\">魔法</a>"
+                        + "<h2>関連小説</h2>"
+                        + "<a href=\"/tags/AI%E6%9C%AC%E6%96%87"
+                        + "%E5%88%A9%E7%94%A8\">AI本文利用</a>")
+                .equals(java.util.List.of("魔法")));
+        // Tags survive the persisted list cache round trip.
+        KakuyomuViewer.Work restoredTagged =
+                KakuyomuViewer.workFromJson(
+                        KakuyomuViewer.workToJson(tagged.get(0)));
+        assertTrue(restoredTagged.tagsKnown);
+        assertTrue(KakuyomuViewer.hasAiTag(restoredTagged.tags));
+
         // Logged-in work page: 続きから読む link is the account
         // position.
         String workContinue = workHtml

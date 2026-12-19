@@ -48,6 +48,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -55,6 +56,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -135,6 +137,13 @@ final class KakuyomuViewer {
         String updatedDate = "";
         boolean following;
         long updatedAt;
+        // Work tags as listed on the card / work page.
+        // tagsKnown distinguishes "card carried a tag list
+        // (possibly without any AI tag)" from "no tag list
+        // was present, so AI-tag judgement needs the work
+        // page or the verdict cache".
+        final List<String> tags = new ArrayList<>();
+        boolean tagsKnown;
         // Account-side 続きから読む position, when known.
         String continueEpisodeId = "";
         String continueEpisodeTitle = "";
@@ -489,6 +498,21 @@ final class KakuyomuViewer {
     static final long LIST_WATCHDOG_MS = 30_000;
     static final long ENRICH_BUDGET_MS = 8_000;
     static final int ENRICH_MAX_WORKS = 10;
+    // ランキング AI-tag exclusion: works carrying an
+    // AI-related tag (official AI本文利用 / AI本文一部利用 /
+    // AI補助利用 and variants) are dropped from ランキング
+    // only, ranks closing up. Card tag lists are judged
+    // in place; works whose card carried no tag list get
+    // one bounded parallel work-page check, and the verdict
+    // is cached for a day so the 3h sync does not refetch
+    // every work page each cycle.
+    static final long AI_TAG_BUDGET_MS = 20_000;
+    static final long AI_TAG_VERDICT_TTL_MS =
+            24L * 60 * 60 * 1000;
+    static final int AI_TAG_FETCH_THREADS = 6;
+    static final int AI_TAG_PAGE_PREFIX_CHARS = 512_000;
+    private static final String AI_TAG_VERDICTS_KEY =
+            "rankingAiTagVerdicts";
 
     /** Timeout for one fetch stage, capped by the deadline. */
     static int cappedTimeoutMs(long deadlineMs, long nowMs,
@@ -1558,6 +1582,15 @@ final class KakuyomuViewer {
         }
         int rank = 1;
         for (Work work : works) {
+            // ランキング only: AI-tagged works do not exist
+            // here, ranks close up. This also covers a
+            // persisted cache written before the exclusion
+            // (or before its tags were known) via the tags
+            // stored with the row and the verdict cache.
+            if ("ランキング".equals(tab)
+                    && isAiTaggedForRanking(work)) {
+                continue;
+            }
             content.addView(workRow(work,
                     "ランキング".equals(tab) ? rank++ : 0));
             content.addView(divider());
@@ -1946,7 +1979,7 @@ final class KakuyomuViewer {
         lastListLoginRequired = false;
         lastListLocalFallback = false;
         if ("ランキング".equals(requestedTab)) {
-            return parseWorks(fetchHtml(rankingUrl(rankingGenre)));
+            return fetchRanking(rankingGenre);
         }
         if ("検索".equals(requestedTab)) {
             if (searchQuery.isEmpty()) return new ArrayList<>();
@@ -2034,6 +2067,184 @@ final class KakuyomuViewer {
         return works;
     }
 
+    /**
+     * ランキング fetch with AI-tag exclusion. Search /
+     * 直近更新 / 閲覧履歴 never pass through here, so they
+     * keep showing AI-tagged works.
+     */
+    private List<Work> fetchRanking(String genreCode)
+            throws Exception {
+        List<Work> works = parseWorks(
+                fetchHtml(rankingUrl(genreCode)));
+        return excludeAiTaggedRanking(works);
+    }
+
+    /**
+     * Drop AI-tagged works from a ranking list. Works whose
+     * card carried a tag list are judged from it; the rest
+     * consult the verdict cache, and only cache misses get
+     * one bounded parallel work-page check (prefix read,
+     * shared deadline). A work whose check fails or runs
+     * out of budget stays for this cycle and is judged on
+     * a later refresh once its verdict is cached.
+     */
+    private List<Work> excludeAiTaggedRanking(List<Work> works) {
+        long now = System.currentTimeMillis();
+        Map<String, long[]> verdicts = loadAiTagVerdicts();
+        boolean verdictsChanged = false;
+        List<Work> unknown = new ArrayList<>();
+        for (Work work : works) {
+            if (work.tagsKnown) {
+                verdicts.put(work.id, new long[]{
+                        hasAiTag(work.tags) ? 1 : 0, now});
+                verdictsChanged = true;
+            } else if (aiTagVerdict(verdicts, work.id, now)
+                    == null) {
+                unknown.add(work);
+            }
+        }
+        if (!unknown.isEmpty()
+                && !NewsStore.backgroundCancelled) {
+            // The ranking page itself already landed; give
+            // the tag checks their own bounded budget inside
+            // the load instead of the list deadline's tail.
+            fetchDeadlineMs = Math.max(fetchDeadlineMs,
+                    System.currentTimeMillis()
+                            + AI_TAG_BUDGET_MS);
+            ExecutorService pool = Executors.newFixedThreadPool(
+                    Math.min(AI_TAG_FETCH_THREADS,
+                            unknown.size()));
+            for (Work work : unknown) {
+                pool.execute(() -> {
+                    try {
+                        String html = fetchHtmlPrefix(
+                                workUrl(work.id),
+                                AI_TAG_PAGE_PREFIX_CHARS);
+                        List<String> tags =
+                                extractWorkPageTags(html);
+                        synchronized (work) {
+                            work.tags.clear();
+                            work.tags.addAll(tags);
+                            work.tagsKnown = true;
+                        }
+                    } catch (Exception ignored) {
+                        // No verdict this cycle: the work
+                        // stays, the next refresh retries.
+                    }
+                });
+            }
+            pool.shutdown();
+            try {
+                long remaining = fetchDeadlineMs
+                        - System.currentTimeMillis();
+                if (remaining > 0) {
+                    pool.awaitTermination(remaining,
+                            TimeUnit.MILLISECONDS);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            pool.shutdownNow();
+            long checkedAt = System.currentTimeMillis();
+            for (Work work : unknown) {
+                synchronized (work) {
+                    if (work.tagsKnown) {
+                        verdicts.put(work.id, new long[]{
+                                hasAiTag(work.tags) ? 1 : 0,
+                                checkedAt});
+                        verdictsChanged = true;
+                    }
+                }
+            }
+        }
+        if (verdictsChanged) {
+            saveAiTagVerdicts(verdicts, now);
+        }
+        List<Work> kept = new ArrayList<>();
+        for (Work work : works) {
+            if (!isAiTagged(work, verdicts, now)) {
+                kept.add(work);
+            }
+        }
+        return kept;
+    }
+
+    /** Ranking render-time check (covers persisted caches). */
+    private boolean isAiTaggedForRanking(Work work) {
+        if (hasAiTag(work.tags)) return true;
+        if (work.tagsKnown) return false;
+        Boolean verdict = aiTagVerdict(loadAiTagVerdicts(),
+                work.id, System.currentTimeMillis());
+        return verdict != null && verdict;
+    }
+
+    static boolean isAiTagged(Work work,
+                              Map<String, long[]> verdicts,
+                              long now) {
+        if (hasAiTag(work.tags)) return true;
+        if (work.tagsKnown) return false;
+        Boolean verdict = aiTagVerdict(verdicts, work.id, now);
+        return verdict != null && verdict;
+    }
+
+    /** Cached verdict within its TTL, or null when unknown. */
+    static Boolean aiTagVerdict(Map<String, long[]> verdicts,
+                                String workId, long now) {
+        long[] entry = verdicts.get(workId);
+        if (entry == null || entry.length < 2
+                || now - entry[1] > AI_TAG_VERDICT_TTL_MS
+                || entry[1] > now) {
+            return null;
+        }
+        return entry[0] != 0;
+    }
+
+    private Map<String, long[]> loadAiTagVerdicts() {
+        Map<String, long[]> verdicts = new LinkedHashMap<>();
+        try {
+            JSONObject stored = new JSONObject(
+                    prefs().getString(AI_TAG_VERDICTS_KEY, "{}"));
+            java.util.Iterator<String> keys = stored.keys();
+            while (keys.hasNext()) {
+                String id = keys.next();
+                JSONArray entry = stored.optJSONArray(id);
+                if (entry != null && entry.length() >= 2) {
+                    verdicts.put(id, new long[]{
+                            entry.optLong(0), entry.optLong(1)});
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return verdicts;
+    }
+
+    private void saveAiTagVerdicts(
+            Map<String, long[]> verdicts, long now) {
+        try {
+            // Prune stale entries and cap the map so rotated
+            // ranking works cannot grow it without bound.
+            List<Map.Entry<String, long[]>> entries =
+                    new ArrayList<>(verdicts.entrySet());
+            entries.removeIf(entry ->
+                    now - entry.getValue()[1]
+                            > 7L * 24 * 60 * 60 * 1000);
+            entries.sort((a, b) -> Long.compare(
+                    b.getValue()[1], a.getValue()[1]));
+            JSONObject stored = new JSONObject();
+            for (Map.Entry<String, long[]> entry : entries) {
+                if (stored.length() >= 600) break;
+                stored.put(entry.getKey(), new JSONArray()
+                        .put(entry.getValue()[0])
+                        .put(entry.getValue()[1]));
+            }
+            prefs().edit()
+                    .putString(AI_TAG_VERDICTS_KEY,
+                            stored.toString())
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void mergeWork(Work into, Work from) {
         // Authoritative title (work page / account list) found
         // in the catchphrase slot means the two were swapped.
@@ -2071,6 +2282,14 @@ final class KakuyomuViewer {
         if (into.continueEpisodeId.isEmpty()) {
             into.continueEpisodeId = from.continueEpisodeId;
             into.continueEpisodeTitle = from.continueEpisodeTitle;
+        }
+        if (from.tagsKnown) {
+            into.tagsKnown = true;
+            for (String tag : from.tags) {
+                if (!into.tags.contains(tag)) {
+                    into.tags.add(tag);
+                }
+            }
         }
         into.updatedAt = Math.max(into.updatedAt, from.updatedAt);
     }
@@ -2181,6 +2400,8 @@ final class KakuyomuViewer {
             o.put("updatedAt", work.updatedAt);
             o.put("continueEpisodeId", work.continueEpisodeId);
             o.put("continueEpisodeTitle", work.continueEpisodeTitle);
+            o.put("tags", new JSONArray(work.tags));
+            o.put("tagsKnown", work.tagsKnown);
         } catch (Exception ignored) {
         }
         return o;
@@ -2208,6 +2429,17 @@ final class KakuyomuViewer {
         work.continueEpisodeId = o.optString("continueEpisodeId");
         work.continueEpisodeTitle =
                 o.optString("continueEpisodeTitle");
+        JSONArray tags = o.optJSONArray("tags");
+        if (tags != null) {
+            for (int i = 0; i < tags.length(); i++) {
+                String tag = tags.optString(i).trim();
+                if (!tag.isEmpty() && !work.tags.contains(tag)) {
+                    work.tags.add(tag);
+                }
+            }
+        }
+        work.tagsKnown = o.optBoolean("tagsKnown")
+                || !work.tags.isEmpty();
         return work;
     }
 
@@ -2386,8 +2618,8 @@ final class KakuyomuViewer {
                     viewer.fetchDeadlineMs =
                             System.currentTimeMillis()
                                     + LIST_DEADLINE_MS;
-                    List<Work> ranked = parseWorks(
-                            viewer.fetchHtml(rankingUrl(genre)));
+                    List<Work> ranked =
+                            viewer.fetchRanking(genre);
                     if (ranked.isEmpty()) {
                         throw new IllegalStateException(
                                 "empty ranking");
@@ -3391,6 +3623,44 @@ final class KakuyomuViewer {
         return fetch(url).html;
     }
 
+    /**
+     * Bounded prefix read for the AI-tag work-page check:
+     * tags sit near the top of the page, so there is no
+     * need to download a long 目次 to judge them.
+     */
+    private String fetchHtmlPrefix(String url, int maxChars)
+            throws Exception {
+        HttpURLConnection connection = open(url);
+        try {
+            connection.setRequestMethod("GET");
+            int code = connection.getResponseCode();
+            if (code >= 400) {
+                throw new IllegalStateException("HTTP " + code);
+            }
+            StringBuilder body = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(
+                            connection.getInputStream(),
+                            StandardCharsets.UTF_8))) {
+                char[] buffer = new char[8192];
+                int read;
+                while (body.length() < maxChars
+                        && (read = reader.read(buffer)) > 0) {
+                    if (System.currentTimeMillis()
+                            > fetchDeadlineMs) {
+                        throw new SocketTimeoutException(
+                                "list deadline");
+                    }
+                    body.append(buffer, 0, Math.min(read,
+                            maxChars - body.length()));
+                }
+            }
+            return body.toString();
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     private FetchResult fetch(String url) throws Exception {
         HttpURLConnection connection = open(url);
         try {
@@ -3711,6 +3981,162 @@ final class KakuyomuViewer {
         return ANCHOR_PLAIN;
     }
 
+    // ---------- AI-tag judgement (ランキング exclusion) ----
+
+    /**
+     * Whether one tag is AI-related. Official tags
+     * AI本文利用 / AI本文一部利用 / AI補助利用 and variants
+     * (AI生成, AI執筆, 生成AI, ChatGPT, ...) count; the
+     * Latin token must stand alone so letter sequences
+     * inside other words (SAI, Aiko) never match. Title /
+     * introduction text is never judged, only tags.
+     */
+    static boolean isAiTag(String tag) {
+        if (tag == null) return false;
+        String normalized = normalizeTag(tag);
+        if (normalized.isEmpty()) return false;
+        if (normalized.contains("chatgpt")
+                || normalized.contains("openai")
+                || normalized.contains("gemini")
+                || normalized.contains("claude")
+                || normalized.contains("copilot")
+                || normalized.contains("midjourney")
+                || normalized.contains("stablediffusion")
+                || normalized.contains("人工知能")) {
+            return true;
+        }
+        return Pattern.compile("(?<![a-z])ai(?![a-z])")
+                .matcher(normalized).find()
+                || Pattern.compile("(?<![a-z])gpt(?![a-z])")
+                        .matcher(normalized).find();
+    }
+
+    static boolean hasAiTag(List<String> tags) {
+        if (tags == null) return false;
+        for (String tag : tags) {
+            if (isAiTag(tag)) return true;
+        }
+        return false;
+    }
+
+    /** Full-width ASCII, case, spacing and decoration folded. */
+    static String normalizeTag(String tag) {
+        StringBuilder out = new StringBuilder();
+        for (char c : decodeEntities(tag).toCharArray()) {
+            if (c >= '！' && c <= '～') {
+                c = (char) (c - '！' + '!');
+            } else if (c == '　') {
+                c = ' ';
+            }
+            if (c >= 'A' && c <= 'Z') {
+                c = (char) (c - 'A' + 'a');
+            }
+            if (" \t#＃・-_／/【】[]()（）「」『』:：".indexOf(c)
+                    >= 0) {
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    /**
+     * Tag names linked from a card / page fragment
+     * (/tags/<tag> anchors, plus tag-class elements).
+     * Returns null when the fragment carries no tag list
+     * at all, so callers can tell "no AI tag" apart from
+     * "tags unknown".
+     */
+    static List<String> extractTags(String html) {
+        List<String> tags = new ArrayList<>();
+        Matcher anchors = Pattern.compile(
+                "(?is)<a\\b([^>]*)>(.*?)</a>").matcher(html);
+        while (anchors.find()) {
+            String attrs = anchors.group(1);
+            Matcher href = Pattern.compile(
+                    "href=\"(?:https://kakuyomu\\.jp)?"
+                            + "/tags/([^\"?#]+)\"")
+                    .matcher(attrs);
+            boolean hasHref = href.find();
+            boolean tagClass = Pattern.compile(
+                    "(^|[-_ ])tags?($|[-_ ])")
+                    .matcher(classAttr(attrs)).find();
+            if (!hasHref && !tagClass) continue;
+            String text = stripTags(anchors.group(2)).trim();
+            if (text.isEmpty() && hasHref) {
+                try {
+                    text = URLDecoder.decode(href.group(1),
+                            StandardCharsets.UTF_8.name());
+                } catch (Exception ignored) {
+                    text = href.group(1);
+                }
+            }
+            text = text.replaceFirst("^[#＃]\\s*", "").trim();
+            if (!text.isEmpty() && text.length() <= 60
+                    && !tags.contains(text)) {
+                tags.add(text);
+            }
+        }
+        if (!tags.isEmpty()) return tags;
+        // Tag list without anchors: a tags container whose
+        // text is the space-separated tag names.
+        Matcher container = Pattern.compile(
+                "(?is)<(?:ul|div|p)[^>]+class=\"[^\"]*"
+                        + "(?:workcard-tags|work-tags|tags)"
+                        + "[^\"]*\"[^>]*>(.*?)</(?:ul|div|p)>")
+                .matcher(html);
+        if (container.find()) {
+            String text = stripTags(container.group(1)).trim();
+            for (String token : text.split("[\\s・]+")) {
+                String tag = token.replaceFirst(
+                        "^[#＃]\\s*", "").trim();
+                if (!tag.isEmpty() && tag.length() <= 60
+                        && !tags.contains(tag)) {
+                    tags.add(tag);
+                }
+            }
+            if (!tags.isEmpty()) return tags;
+        }
+        return null;
+    }
+
+    /**
+     * Tags from a work page, bounded to the work's own
+     * header area: related-work cards further down carry
+     * their own tags and must never judge this work.
+     * A fetched page with no recognisable tag list counts
+     * as no AI tag (empty list), not as unknown.
+     */
+    static List<String> extractWorkPageTags(String html) {
+        String head = html;
+        for (String marker : new String[]{
+                "関連小説", "おすすめレビュー"}) {
+            int at = head.indexOf(marker);
+            if (at >= 0) head = head.substring(0, at);
+        }
+        List<String> tags = extractTags(head);
+        if (tags != null) return tags;
+        // Meta keywords sometimes carry the tag list; only
+        // exact known AI tags count there, since keywords
+        // can also repeat the title.
+        String keywords = metaContent(head, "keywords");
+        List<String> found = new ArrayList<>();
+        for (String segment : keywords.split("[,、]")) {
+            String normalized = normalizeTag(segment);
+            if (normalized.equals("ai")
+                    || normalized.equals("ai本文利用")
+                    || normalized.equals("ai本文一部利用")
+                    || normalized.equals("ai補助利用")
+                    || normalized.equals("ai生成")
+                    || normalized.equals("ai執筆")
+                    || normalized.equals("生成ai")
+                    || normalized.equals("chatgpt")) {
+                found.add(segment.trim());
+            }
+        }
+        return found;
+    }
+
     static List<Work> parseWorks(String html) {
         Pattern anchorPattern = Pattern.compile(
                 "(?is)<a([^>]+)>(.*?)</a>");
@@ -3776,6 +4202,23 @@ final class KakuyomuViewer {
                     Math.min(to, from + 8000));
             Work work = new Work();
             work.id = id;
+            // Tags sit after the introduction, which can push
+            // them past the 8000-char field chunk, so scan
+            // the whole card (up to the next work's entry,
+            // never into the page footer) for the tag list.
+            int tagTo = n + 1 < order.size()
+                    ? to
+                    : Math.min(html.length(), from + 24000);
+            String tagChunk = html.substring(from, tagTo);
+            int footerAt = tagChunk.indexOf("人気作から探す");
+            if (footerAt >= 0) {
+                tagChunk = tagChunk.substring(0, footerAt);
+            }
+            List<String> cardTags = extractTags(tagChunk);
+            if (cardTags != null) {
+                work.tags.addAll(cardTags);
+                work.tagsKnown = true;
+            }
             List<String> plain = new ArrayList<>();
             int titleAt = -1;
             for (Object[] anchor : anchors) {
@@ -4072,6 +4515,8 @@ final class KakuyomuViewer {
         }
         work.following = text.contains("フォロー中")
                 && !text.contains("フォローする");
+        work.tags.addAll(extractWorkPageTags(html));
+        work.tagsKnown = true;
         // Every episode anchor on the page, in document
         // order, with its attributes. The 目次 rows carry
         // widget-toc / WorkTocSection classes; the
