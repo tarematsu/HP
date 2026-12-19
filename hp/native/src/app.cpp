@@ -296,7 +296,9 @@ void App::StartServices() {
   const SensorSnapshot sensors = sensors_->Snapshot();
   renderer_->UpdateSensors(sensors);
   UpdateAirHistory(sensors);
-  lastTelemetryAt_ = startupAt_;
+  // Queue telemetry on the first tick so a restart backfills the outbox at
+  // the next cloud sync instead of waiting a full telemetry interval.
+  lastTelemetryAt_ = 0;
   InvalidateAll();
 }
 
@@ -862,7 +864,8 @@ void App::HandleAction(UiAction action) {
           InitializeStationheadServices();
         }
         SetNativeMediaOnwardPaused(false);
-        lastTelemetryAt_ = now;
+        // Send telemetry promptly after resuming, like at startup.
+        lastTelemetryAt_ = 0;
         logger_->Info(L"Onward pause released: services resumed");
         ShowToast(L"Onward解除: 再開しました", 5000);
       }

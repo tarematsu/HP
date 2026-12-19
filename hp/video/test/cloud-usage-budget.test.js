@@ -90,10 +90,10 @@ test('Durable Object migrations remain append-only', () => {
 
 test('native sync and automatic update fallback are fixed at thirty minutes', () => {
   assert.match(nativeConfig, /cloudPollSeconds = 1800;/);
-  assert.match(nativeConfig, /telemetryMinutes = 240;/);
+  assert.match(nativeConfig, /telemetryMinutes = 30;/);
   assert.match(nativeCloudConfig, /config\.cloudPollSeconds = 1800;/);
-  assert.match(nativeCloudConfig, /config\.telemetryMinutes = 240;/);
-  assert.match(adminPage, /cloudPollSeconds:1800,telemetryMinutes:240/);
+  assert.match(nativeCloudConfig, /config\.telemetryMinutes = 30;/);
+  assert.match(adminPage, /cloudPollSeconds:1800,telemetryMinutes:30/);
   assert.match(updateCadenceMigration, /interval_seconds = 1800/);
   assert.match(updateCadenceMigration, /unixepoch\(\) \+ 1800/);
   assert.match(schedulerRuntime, /RUNTIME_VERSION = 8/);
