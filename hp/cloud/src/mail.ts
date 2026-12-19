@@ -7,8 +7,8 @@ import type { Env } from "./sources";
 // reads and job writes cost zero D1 rows.
 //
 // Contract: POST /v1/mail with the job-only ASSETS_TOKEN;
-// GET /v1/mail with the read-only ASSETS_READ_TOKEN embedded in
-// the app (the write token may read too). See auth.ts.
+// GET /v1/mail as a paired device (see pairing.ts; the legacy
+// embedded read token works only until first pairing).
 // Mail bodies are private: they live in R2 behind those
 // tokens and are never logged here.
 // Body: { messages: [{ id, from, subject, snippet?, body?, date

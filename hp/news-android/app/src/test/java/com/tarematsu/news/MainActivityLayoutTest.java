@@ -3286,6 +3286,20 @@ public class MainActivityLayoutTest {
                 findContaining(activity, "キャッシュ記事") != null);
         assertNotNull("update button missing",
                 findText(activity, "アップデートを確認"));
+        // 端末ペアリング section: state, code input, button.
+        // Unpaired in tests, so the bearer falls back to the
+        // (empty stub) legacy embedded token.
+        assertNotNull("pairing section missing",
+                findText(activity, "端末ペアリング"));
+        assertNotNull("pairing state missing",
+                findContaining(activity, "未ペアリング"));
+        assertNotNull("pairing code input missing",
+                findByDescription(activity, "ペアリングコード"));
+        assertNotNull("pairing button missing",
+                findText(activity, "ペアリングする"));
+        assertFalse("unpaired in tests",
+                Pairing.isPaired(activity));
+        assertEquals("", Pairing.bearer(activity));
         assertNotNull("current version shown",
                 findContaining(activity, "現在のバージョン"));
         assertTrue("app update above data usage",

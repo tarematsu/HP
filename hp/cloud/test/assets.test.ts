@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { authorizedAssetsRead, authorizedAssetsWrite } from "../src/auth";
+import { authorizedAssetsWrite } from "../src/auth";
+import { authorizedAssetsRead } from "../src/pairing";
 import { mergeHistory, parseAssetSnapshot } from "../src/assets";
 import type { Env } from "../src/sources";
 
@@ -230,20 +231,21 @@ describe("assets auth", () => {
     expect(authorizedAssetsWrite(request(), env)).toBe(false);
   });
 
-  it("reads accept the read-only token and the write token", () => {
-    expect(authorizedAssetsRead(request("assets-read"), env)).toBe(true);
-    expect(authorizedAssetsRead(request("assets-write"), env)).toBe(true);
-    expect(authorizedAssetsRead(request("api"), env)).toBe(false);
-    expect(authorizedAssetsRead(request("card"), env)).toBe(false);
-    expect(authorizedAssetsRead(request("device"), env)).toBe(false);
-    expect(authorizedAssetsRead(request(), env)).toBe(false);
+  it("reads accept the legacy read token (pre-pairing) and "
+      + "the write token", async () => {
+    expect(await authorizedAssetsRead(request("assets-read"), env)).toBe(true);
+    expect(await authorizedAssetsRead(request("assets-write"), env)).toBe(true);
+    expect(await authorizedAssetsRead(request("api"), env)).toBe(false);
+    expect(await authorizedAssetsRead(request("card"), env)).toBe(false);
+    expect(await authorizedAssetsRead(request("device"), env)).toBe(false);
+    expect(await authorizedAssetsRead(request(), env)).toBe(false);
   });
 
-  it("rejects everything when both tokens are unset", () => {
+  it("rejects everything when both tokens are unset", async () => {
     const unset = { API_TOKEN: "api" } as Env;
     expect(authorizedAssetsWrite(request("api"), unset)).toBe(false);
     expect(authorizedAssetsWrite(request("assets-write"), unset)).toBe(false);
-    expect(authorizedAssetsRead(request("assets-read"), unset)).toBe(false);
-    expect(authorizedAssetsRead(request("assets-write"), unset)).toBe(false);
+    expect(await authorizedAssetsRead(request("assets-read"), unset)).toBe(false);
+    expect(await authorizedAssetsRead(request("assets-write"), unset)).toBe(false);
   });
 });

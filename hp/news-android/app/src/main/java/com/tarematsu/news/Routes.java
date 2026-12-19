@@ -20,6 +20,7 @@ final class Routes {
     private static final int[] ASSETS_PATH = {68,3,67,78,18,27,26,72,6,28};
     private static final int[] CARD_USAGE_PATH = {68,3,67,78,16,9,27,73,95,26,6,21,2,22};
     private static final int[] ENVIRONMENT_PATH = {68,3,67,78,22,6,31,68,0,0,27,25,0,29,89};
+    private static final int[] PAIRING_REGISTER_PATH = {68,3,67,78,3,9,0,95,27,1,18,91,23,22,74,31,66,31,16,0};
     private static final int[] MANIFEST_URL = {3,1,6,17,0,82,70,2,0,14,2,90,2,26,89,30,68,9,0,1,4,1,11,6,67,6,10,27,0,75,16,66,27,30,31,20,0,4,30,9,29,94,7,64,61,36,74,30,76,31,95,68,29,2,78,29,13,30,94,95,14,27,16,23,28,68,18,30,30,5,22,0,7,13,68,64,19,1,28,18,0,0,89,88,91,24,26,28};
     private static final int[] MANGA1_URL = {3,1,6,17,0,82,70,2,28,7,16,26,17,18,68,88,95,14,1,93,13,18,6,14,88,19,8,16,91,15,18,93,23,95,14,6,23,78,76,27,6,95,6,82,5,27,21,6,65,23,67,70,2,23,4,24};
     private static final int[] MANGA2_URL = {3,1,6,17,0,82,70,2,5,24,2,90,8,18,67,17,80,7,16,19,19,93,10,5,66,21,64};
@@ -64,6 +65,10 @@ final class Routes {
 
     static String environmentUrl() {
         return cloudBase() + decode(ENVIRONMENT_PATH);
+    }
+
+    static String pairingRegisterUrl() {
+        return cloudBase() + decode(PAIRING_REGISTER_PATH);
     }
 
     static String manifestUrl() {

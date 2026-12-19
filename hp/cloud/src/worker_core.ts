@@ -1,5 +1,6 @@
 import { adminPage } from "./admin";
-import { authorizedAction, authorizedAnyDevice, authorizedAssetsRead, authorizedAssetsWrite, authorizedCardUsage, authorizedDevice, authorizedReadiness, deviceIdFromRequest } from "./auth";
+import { authorizedAction, authorizedAnyDevice, authorizedAssetsWrite, authorizedCardUsage, authorizedDevice, authorizedReadiness, deviceIdFromRequest } from "./auth";
+import { authorizedAssetsRead, issuePairingCode, pairingStatus, registerPairedDevice, revokePairedDevice } from "./pairing";
 import {
   cachedDashboard,
   cachedDashboardEtag,
@@ -311,13 +312,30 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return nativeMonitorMinimumVersion(request, env);
   }
 
+  if (path === "/v1/pairing/code") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    return issuePairingCode(request, env);
+  }
+  if (path === "/v1/pairing/register") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    return registerPairedDevice(request, env);
+  }
+  if (path === "/v1/pairing/revoke") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    return revokePairedDevice(request, env);
+  }
+  if (path === "/v1/pairing/status") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    return pairingStatus(request, env);
+  }
+
   if (path === "/v1/assets") {
     if (!["GET", "POST"].includes(request.method)) return methodNotAllowed(["GET", "POST"]);
-    // Writes need the job-only token; the app-embedded
-    // read-only token must never overwrite the snapshot.
+    // Writes need the job-only token; reads need a paired
+    // device (legacy embedded read token only until pairing).
     if (request.method === "POST"
         ? !authorizedAssetsWrite(request, env)
-        : !authorizedAssetsRead(request, env)) return unauthorized();
+        : !await authorizedAssetsRead(request, env)) return unauthorized();
     return request.method === "POST"
       ? receiveAssets(request, env)
       : readAssets(env);
@@ -326,8 +344,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (path === "/v1/environment") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     // The くらし app reads room temperature / CO2 for its
-    // resident notification with its embedded read-only token.
-    if (!authorizedAssetsRead(request, env)) return unauthorized();
+    // resident notification as a paired device.
+    if (!await authorizedAssetsRead(request, env)) return unauthorized();
     return readEnvironmentLatest(env);
   }
 
@@ -337,7 +355,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     }
     if (request.method === "POST"
         ? !authorizedAssetsWrite(request, env)
-        : !authorizedAssetsRead(request, env)) return unauthorized();
+        : !await authorizedAssetsRead(request, env)) return unauthorized();
     return request.method === "POST"
       ? receiveMail(request, env)
       : readMail(env,
@@ -352,9 +370,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (!authorizedCardUsage(request, env)) return unauthorized();
       return receiveCardUsage(request, env);
     }
-    // The くらし app reads with its embedded read-only token;
-    // the ingest token may read too. No broader secret is accepted.
-    if (!authorizedAssetsRead(request, env)
+    // The くらし app reads as a paired device; the ingest
+    // token may read too. No broader secret is accepted.
+    if (!await authorizedAssetsRead(request, env)
         && !authorizedCardUsage(request, env)) return unauthorized();
     return readCardUsage(env);
   }

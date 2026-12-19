@@ -1285,6 +1285,11 @@ public class MainActivity extends Activity {
         assetsNote.setLineSpacing(0, 1.35f);
         body.addView(assetsNote);
 
+        TextView pairingTitle = tv("端末ペアリング", 16, INK, true);
+        pairingTitle.setPadding(0, dp(8), 0, 0);
+        body.addView(pairingTitle);
+        body.addView(pairingPanel());
+
         TextView mailTitle = tv("メール（Gmail単体受信）", 16,
                 INK, true);
         mailTitle.setPadding(0, dp(20), 0, 0);
@@ -1390,6 +1395,68 @@ public class MainActivity extends Activity {
                     : outline(BORDER, 18));
             chipViews[i].setSelected(selected);
         }
+    }
+
+    /**
+     * 端末ペアリング: cloud reads （資産・クレカ・室温CO2)
+     * authenticate with a per-device secret instead of a
+     * secret embedded in the APK. The user types the one-time
+     * code Muse issues; only the pairing state is shown.
+     */
+    private LinearLayout pairingPanel() {
+        LinearLayout panel = col();
+        panel.setPadding(0, dp(8), 0, 0);
+        boolean paired = Pairing.isPaired(this);
+        TextView state = tv(paired
+                        ? "ペアリング済み（この端末だけが資産・"
+                                + "クレカ・室温CO2を読めます）"
+                        : "未ペアリング。フェリスからもらった"
+                                + "コードを入力すると、この端末"
+                                + "だけが資産・クレカ・室温CO2を"
+                                + "読めるようになります",
+                14, GRAY, false);
+        state.setLineSpacing(0, 1.35f);
+        state.setPadding(0, 0, 0, dp(12));
+        panel.addView(state);
+        EditText codeInput = new EditText(this);
+        codeInput.setHint("XXXX-XXXX");
+        codeInput.setSingleLine(true);
+        codeInput.setTextSize(16);
+        codeInput.setContentDescription("ペアリングコード");
+        panel.addView(codeInput);
+        TextView button = tv(paired ? "再ペアリングする"
+                : "ペアリングする", 15, BLUE, true);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(16), dp(12), dp(16), dp(12));
+        button.setBackground(outline(BLUE, 24));
+        LinearLayout.LayoutParams buttonParams = wrap();
+        buttonParams.topMargin = dp(12);
+        button.setOnClickListener(v -> {
+            String code = codeInput.getText().toString();
+            button.setEnabled(false);
+            button.setText("ペアリング中…");
+            new Thread(() -> {
+                String error = Pairing.register(this, code);
+                runOnUiThread(() -> {
+                    if (error == null) {
+                        Toast.makeText(this,
+                                "ペアリング完了",
+                                Toast.LENGTH_SHORT).show();
+                        if (screen == Screen.SETTINGS) {
+                            showSettings();
+                        }
+                    } else {
+                        button.setEnabled(true);
+                        button.setText(paired ? "再ペアリングする"
+                                : "ペアリングする");
+                        Toast.makeText(this, error,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }, "pairing-register").start();
+        });
+        panel.addView(button, buttonParams);
+        return panel;
     }
 
     /**

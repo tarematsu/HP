@@ -200,7 +200,7 @@ final class NewsStore {
     // later comment fetches on demand (fetchMoreComments).
     private static final int PREFETCH_REPLY_COMMENTS = 10;
     private static final int PREFETCH_REPLIES = 10;
-    private static final String UA =
+    static final String UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
 
@@ -2639,8 +2639,8 @@ final class NewsStore {
                     < ENV_FETCH_MIN_INTERVAL_MS) {
                 return;
             }
-            String token = AssetsSecret.token();
-            if (token == null || token.trim().isEmpty()) return;
+            String token = Pairing.bearer(context);
+            if (token.isEmpty()) return;
             prefs.edit().putLong(KEY_ENV_FETCH_AT, now).apply();
 
             HttpURLConnection conn = (HttpURLConnection)
@@ -2648,7 +2648,7 @@ final class NewsStore {
             conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("User-Agent", UA);
             conn.setRequestProperty("Authorization",
-                    "Bearer " + token.trim());
+                    "Bearer " + token);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             try {
@@ -3335,8 +3335,8 @@ final class NewsStore {
     // ---- 資産 (Money Forward ME via homepanel-cloud) ----
     // The daily Muse job reads Money Forward balances/holdings and
     // POSTs a snapshot to the cloud (R2); this app only reads it
-    // back with the dedicated token embedded at build time by
-    // publish-update.sh (generated AssetsSecret, never committed).
+    // back as a paired device (see Pairing; the legacy embedded
+    // read-only token is used only until first pairing).
     // Rows reuse the 株価 market-row shape:
     // 総資産 (with history series for the graph), 内訳 categories,
     // then holdings by value. Offline display / pull refresh /
@@ -3432,24 +3432,26 @@ final class NewsStore {
     private static List<JSONObject> fetchAssetItems(Context context,
             String view)
             throws Exception {
-        String token = AssetsSecret.token();
-        if (token == null || token.trim().isEmpty()) {
+        String token = Pairing.bearer(context);
+        if (token.isEmpty()) {
             throw new java.io.IOException(
-                    "資産データを取得できません（アプリ更新を確認）");
+                    "資産データを取得できません"
+                            + "（設定の端末ペアリングを確認）");
         }
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(ASSETS_URL).openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setRequestProperty("User-Agent", UA);
         conn.setRequestProperty("Authorization",
-                "Bearer " + token.trim());
+                "Bearer " + token);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         try {
             int status = conn.getResponseCode();
             if (status == 401 || status == 403) {
                 throw new java.io.IOException(
-                        "資産データの認証に失敗しました（アプリ更新を確認）");
+                        "資産データの認証に失敗しました"
+                                + "（設定の端末ペアリングを確認）");
             }
             if (status == 404) {
                 throw new java.io.IOException(
@@ -3477,7 +3479,7 @@ final class NewsStore {
                 return market;
             }
             return parseAssetSnapshot(snapshot,
-                    fetchCardUsage(context, token.trim()), view);
+                    fetchCardUsage(context, token), view);
         } finally {
             conn.disconnect();
         }

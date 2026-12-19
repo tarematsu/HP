@@ -10,7 +10,7 @@ import type { Env } from "./sources";
 //
 // Contract: POST /v1/card-usage with the dedicated CARD_USAGE_TOKEN bearer
 // only (see auth.ts); broader action/device secrets are not accepted.
-// GET /v1/card-usage (ASSETS_READ_TOKEN, ASSETS_TOKEN, or
+// GET /v1/card-usage (paired device, ASSETS_TOKEN, or
 // CARD_USAGE_TOKEN) returns the same payload for the くらし 資産 tab.
 // Reads come from an R2 mirror written on each POST, so app reads cost zero D1 rows; a one-time fallback to
 // the D1 state row backfills the mirror for data pushed before it existed.

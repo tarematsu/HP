@@ -102,20 +102,22 @@ export function authorizedCardUsage(request: Request, env: Env): boolean {
   return matchesExpectedToken(bearerToken(request), env.CARD_USAGE_TOKEN);
 }
 
-// Asset snapshot access uses two dedicated tokens, split by
-// direction. Writes (POST /v1/assets, POST /v1/mail) accept only
-// ASSETS_TOKEN, held by the daily Money Forward / mail jobs and
-// never shipped in the app. Reads (GET /v1/assets,
-// /v1/card-usage, /v1/environment, /v1/mail) accept the
-// read-only ASSETS_READ_TOKEN embedded in the くらし APK, so a
-// token extracted from the publicly distributed APK cannot
-// overwrite the snapshot; the write token may read too, which
-// also keeps pre-split app builds working until it rotates.
+// Asset snapshot access is split by direction. Writes
+// (POST /v1/assets, POST /v1/mail) accept only ASSETS_TOKEN,
+// held by the daily Money Forward / mail jobs and never
+// shipped in the app. Reads (GET /v1/assets, /v1/card-usage,
+// /v1/environment, /v1/mail) authenticate per paired device
+// (see pairing.ts); the legacy read-only ASSETS_READ_TOKEN
+// embedded in older くらし APKs is accepted only until the
+// first device pairs, after which pairing.ts rejects it.
+// The write token may read too.
 export function authorizedAssetsWrite(request: Request, env: Env): boolean {
   return matchesExpectedToken(bearerToken(request), env.ASSETS_TOKEN);
 }
 
-export function authorizedAssetsRead(request: Request, env: Env): boolean {
+export function authorizedAssetsReadToken(
+  request: Request, env: Env,
+): boolean {
   return matchesAnyToken(bearerToken(request),
     [env.ASSETS_READ_TOKEN, env.ASSETS_TOKEN]);
 }

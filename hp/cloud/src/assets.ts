@@ -9,8 +9,8 @@ import type { Env } from "./sources";
 // dates from Money Forward balances in one push.
 //
 // Contract: POST /v1/assets with the job-only ASSETS_TOKEN;
-// GET /v1/assets with the read-only ASSETS_READ_TOKEN embedded
-// in the くらし app (the write token may read too). See auth.ts.
+// GET /v1/assets as a paired device (see pairing.ts; the
+// legacy embedded read token works only until first pairing).
 // Body: { total_yen, day_change_yen?, categories: [{ name,
 // amount_yen, accounts: [{ name, amount_yen }] }], holdings:
 // [{ name, category, institution, account, value_yen }], history:
