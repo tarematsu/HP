@@ -279,12 +279,13 @@ final class KakuyomuViewer {
     }
 
     /**
-     * Furthest continue position among the given episode ids
+     * Furthest しおり position among the given episode ids
      * (account 続き位置 and on-device history), as an index
      * into the episode list, or -1 when none of them is in
-     * the list. Episodes before this index count as read
-     * (grey in the 目次); the episode at the index is the
-     * next one to read and stays in the normal colour.
+     * the list. Kakuyomu's しおり sits on the last episode
+     * actually read (続きから読む reopens that episode, and
+     * the official 目次 marks it with ●), so episodes up to
+     * and including this index count as read.
      */
     static int continueIndex(List<Episode> episodes,
                              String... episodeIds) {
@@ -303,9 +304,39 @@ final class KakuyomuViewer {
         return furthest;
     }
 
-    /** Index of the last read episode (blue dot), or -1. */
+    /**
+     * Index of the しおり episode itself (grey, blue ●), or
+     * -1 when no position is known. The しおり episode is
+     * the last one read, so it is greyed together with
+     * everything before it; a first-episode しおり still
+     * greys that episode and carries the dot.
+     */
     static int lastReadIndex(int continueIndex) {
-        return continueIndex > 0 ? continueIndex - 1 : -1;
+        return continueIndex >= 0 ? continueIndex : -1;
+    }
+
+    /**
+     * しおり index derived from the account unread count,
+     * for when no continue episode id matches the 目次
+     * (position known only as 未読○話 from the list row, or
+     * the on-device history still holds the first episode
+     * seeded by merely opening the work page). Unread
+     * episodes are the ones after the しおり, so the last
+     * read index is total - 1 - unread. Returns -1 when
+     * the counts do not describe a started work.
+     */
+    static int unreadBookmarkIndex(String unread, String status,
+                                   int episodeCount) {
+        int unreadCount = firstCount(unread);
+        int totalCount = firstCount(status);
+        if (totalCount <= 0) totalCount = episodeCount;
+        if (unreadCount < 0 || totalCount <= 0
+                || unreadCount >= totalCount
+                || episodeCount <= 0) {
+            return -1;
+        }
+        int index = totalCount - 1 - unreadCount;
+        return Math.min(index, episodeCount - 1);
     }
 
     /**
@@ -2420,17 +2451,25 @@ final class KakuyomuViewer {
         bodyView = null;
         currentWork = work;
         // Capture the on-device position before
-        // recordWorkHistory seeds it with the first episode
-        // for a never-read work; that seed must not turn a
-        // new work into 続きから読む.
+        // recordWorkHistory rewrites the history entry.
         String deviceEpisodeId = savedEpisodeId(work.id);
         if (fresh) recordWorkHistory(work);
         // Continue position: furthest of the account 続き位置
-        // and the on-device history. Episodes before it are
-        // read (grey in the 目次, blue dot on the last read
-        // one); at index 0 / unknown the work is new.
-        int continueIdx = continueIndex(work.episodes,
-                work.continueEpisodeId, deviceEpisodeId);
+        // and the on-device history. That episode is the
+        // しおり (last read): it and everything before it
+        // are grey in the 目次, with a blue ● on the しおり
+        // row. When no episode id matches the 目次 (position
+        // known only from the list row's 未読 count, or the
+        // device history still holds a seeded first
+        // episode), derive the しおり from the unread count
+        // so the greying still shows.
+        int continueIdx = Math.max(
+                continueIndex(work.episodes,
+                        work.continueEpisodeId, deviceEpisodeId),
+                unreadBookmarkIndex(work.unread,
+                        work.status.isEmpty()
+                                ? work.meta : work.status,
+                        work.episodes.size()));
         boolean started = workStarted(continueIdx,
                 work.continueEpisodeId, deviceEpisodeId,
                 work.unread,
@@ -2535,13 +2574,13 @@ final class KakuyomuViewer {
         int lastReadIdx = lastReadIndex(continueIdx);
         for (int i = 0; i < work.episodes.size(); i++) {
             Episode episode = work.episodes.get(i);
-            // Read episodes (before the continue position)
-            // are grey; the continue episode and later stay
-            // in the normal colour. The last read episode
-            // gets a blue dot right of its title so how far
-            // reading got is visible at a glance.
-            boolean readEpisode = continueIdx > 0
-                    && i < continueIdx;
+            // Read episodes (up to and including the しおり)
+            // are grey like visited links; episodes after it
+            // stay in the normal colour. The しおり episode
+            // itself gets a blue ● right of its title so how
+            // far reading got is visible at a glance.
+            boolean readEpisode = lastReadIdx >= 0
+                    && i <= lastReadIdx;
             LinearLayout cell = col();
             cell.setPadding(0, dp(12), 0, dp(12));
             // Title left, 公開日 right in a smaller size,
@@ -3245,10 +3284,11 @@ final class KakuyomuViewer {
                             candidate.optString("episodeTitle");
                 }
             }
-            if (episodeId.isEmpty() && !work.episodes.isEmpty()) {
-                episodeId = work.episodes.get(0).id;
-                episodeTitle = work.episodes.get(0).title;
-            }
+            // No episode seed: merely opening the work page
+            // must not fabricate a しおり on the first
+            // episode (it would grey it and show 続きから読む
+            // for a never-read work). The position stays
+            // empty until an episode is actually opened.
             entry.put("episodeId", episodeId);
             entry.put("episodeTitle", episodeTitle);
             entry.put("updatedAt", System.currentTimeMillis());

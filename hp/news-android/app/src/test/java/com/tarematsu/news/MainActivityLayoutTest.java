@@ -3938,10 +3938,10 @@ public class MainActivityLayoutTest {
         assertTrue(!KakuyomuViewer.showFirstReadButton(
                 true, false));
 
-        // 目次 greying: episodes before the furthest
-        // continue position (account or device) are read,
-        // the last read one carries the blue dot, and a
-        // first-episode position means nothing read yet.
+        // 目次 greying: the しおり episode (last read, where
+        // 続きから読む lands) and everything before it are
+        // grey, the しおり row carries the blue ●, and a
+        // first-episode しおり still greys that episode.
         java.util.List<KakuyomuViewer.Episode> toc =
                 KakuyomuViewer.parseWork(workHtml, "111").episodes;
         assertTrue(toc.size() >= 2);
@@ -3949,13 +3949,30 @@ public class MainActivityLayoutTest {
         String secondId = toc.get(1).id;
         assertEquals(0, KakuyomuViewer.continueIndex(
                 toc, firstId, ""));
-        assertEquals(-1, KakuyomuViewer.lastReadIndex(0));
+        assertEquals(0, KakuyomuViewer.lastReadIndex(0));
         assertEquals(1, KakuyomuViewer.continueIndex(
                 toc, firstId, secondId));
-        assertEquals(0, KakuyomuViewer.lastReadIndex(1));
+        assertEquals(1, KakuyomuViewer.lastReadIndex(1));
         assertEquals(-1, KakuyomuViewer.continueIndex(
                 toc, "", "999999"));
         assertEquals(-1, KakuyomuViewer.lastReadIndex(-1));
+        // しおり derived from the unread count when no
+        // continue id matches the 目次: unread episodes sit
+        // after the しおり, so 未読37話 of 38 puts it on the
+        // first episode and 未読0話 on the last. A fully
+        // unread or unknown count derives nothing.
+        assertEquals(0, KakuyomuViewer.unreadBookmarkIndex(
+                "未読37話", "連載中 38話", 38));
+        assertEquals(10, KakuyomuViewer.unreadBookmarkIndex(
+                "未読27話", "連載中 38話", 38));
+        assertEquals(37, KakuyomuViewer.unreadBookmarkIndex(
+                "未読0話", "完結 38話", 38));
+        assertEquals(-1, KakuyomuViewer.unreadBookmarkIndex(
+                "未読38話", "連載中 38話", 38));
+        assertEquals(-1, KakuyomuViewer.unreadBookmarkIndex(
+                "", "", 38));
+        assertEquals(5, KakuyomuViewer.unreadBookmarkIndex(
+                "未読2話", "", 8));
 
         // 目次 order: the 続きから読む card above the 目次
         // links the continue episode (title + relative
