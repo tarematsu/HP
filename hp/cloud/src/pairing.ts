@@ -23,7 +23,7 @@ import type { Env } from "./sources";
 // no window where the app cannot read.
 
 const KEY = "pairing/state.json";
-const CODE_TTL_MS = 30 * 60_000;
+const CODE_TTL_MS = 12 * 3600_000;
 const MAX_ACTIVE_CODES = 3;
 const MAX_DEVICES = 8;
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
