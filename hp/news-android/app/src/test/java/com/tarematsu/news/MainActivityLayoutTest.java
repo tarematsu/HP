@@ -2936,6 +2936,62 @@ public class MainActivityLayoutTest {
         assertEquals(1, parsed.attachments.size());
         assertEquals("a.pdf", parsed.attachments.get(0)[0]);
 
+        // HTML mail: formatted text extraction (headings,
+        // table rows, bullets, links), hidden preheader and
+        // tracking image dropped, entities decoded.
+        String html = "<html><head><style>.x{color:red}</style>"
+                + "</head><body>"
+                + "<div style=\"display:none\">プレヘッダー秘密"
+                + "</div>"
+                + "<h1>請求のお知らせ</h1>"
+                + "<p>ご利用ありがとうございます&amp;よろしく"
+                + "お願いします。</p>"
+                + "<table><tr><td>請求金額</td>"
+                + "<td>7,632円</td></tr>"
+                + "<tr><td>使用量</td><td>211kWh</td></tr>"
+                + "</table>"
+                + "<ul><li>項目その1</li><li>項目その2</li></ul>"
+                + "<p><a href=\"https://example.com/detail"
+                + "?a=1&amp;b=2\">詳細はこちら</a></p>"
+                + "<img src=\"https://tracker.example.com/p.gif\""
+                + " width=\"1\" height=\"1\">"
+                + "<script>alert(1)</script>"
+                + "</body></html>";
+        String formatted = GmailImap.htmlToText(html);
+        assertTrue("heading marked",
+                formatted.contains("■ 請求のお知らせ"));
+        assertTrue("table row as item: value",
+                formatted.contains("請求金額: 7,632円"));
+        assertTrue("table row 2",
+                formatted.contains("使用量: 211kWh"));
+        assertTrue("bullet list",
+                formatted.contains("・項目その1"));
+        assertTrue("link text plus decoded URL",
+                formatted.contains("詳細はこちら "
+                        + "(https://example.com/detail?a=1&b=2)"));
+        assertTrue("entity decoded",
+                formatted.contains("ありがとうございます&よろしく"));
+        assertFalse("hidden preheader dropped",
+                formatted.contains("プレヘッダー秘密"));
+        assertFalse("script dropped",
+                formatted.contains("alert"));
+        assertFalse("tracking image dropped",
+                formatted.contains("tracker.example.com"));
+
+        // Plain part wins when it carries the real body;
+        // a stub plain part falls back to formatted HTML.
+        String longPlain = "これは十分に長いプレーンテキスト本文で、"
+                + "HTML版より優先されるべき内容です。";
+        assertEquals(longPlain,
+                GmailImap.chooseBody(longPlain, formatted));
+        assertEquals(formatted,
+                GmailImap.chooseBody("HTML形式のメールです",
+                        formatted));
+        assertEquals(formatted,
+                GmailImap.chooseBody("", formatted));
+        assertEquals(longPlain,
+                GmailImap.chooseBody(longPlain, ""));
+
         // Card aggregation on-device: usage notices, a paired
         // cancellation, Octopus bill, Amazon detail annotation.
         java.util.List<GmailImap.Message> notices =

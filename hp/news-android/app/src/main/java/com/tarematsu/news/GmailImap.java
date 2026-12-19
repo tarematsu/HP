@@ -881,11 +881,33 @@ final class GmailImap {
 
     private static final class MimePart {
         Map<String, String> headers = new HashMap<>();
+        /** Chosen body text (plain preferred, see chooseBody). */
         String text;
-        /** Set when text came from text/html, so a real
-         * text/plain part wins in multipart/alternative. */
+        String plainText;
+        /** Formatted text extracted from a text/html part. */
         String htmlText;
         List<String[]> attachments = new ArrayList<>();
+    }
+
+    /**
+     * Plain text wins; the formatted HTML text is used only
+     * when there is no plain part or it is a stub (empty,
+     * extremely short, or an "HTML mail" placeholder notice)
+     * while the HTML part carries the real body.
+     */
+    static String chooseBody(String plain, String html) {
+        if (html == null || html.trim().isEmpty()) return plain;
+        if (plain == null) return html;
+        String trimmed = plain.trim();
+        boolean stub = trimmed.length() < 30
+                || trimmed.contains("HTML形式")
+                || trimmed.contains("HTMLメール")
+                || trimmed.toLowerCase(Locale.ROOT)
+                        .contains("view this email in your browser")
+                || trimmed.toLowerCase(Locale.ROOT)
+                        .contains("html version");
+        return stub && html.trim().length() > trimmed.length()
+                ? html : plain;
     }
 
     private static MimePart parsePart(byte[] raw, int start,
@@ -928,15 +950,16 @@ final class GmailImap {
                     boundary)) {
                 MimePart child = parsePart(raw, range[0], range[1]);
                 part.attachments.addAll(child.attachments);
-                if (child.text != null && plain == null
-                        && child.htmlText == null) {
-                    plain = child.text;
-                } else if (child.htmlText != null && html == null) {
+                if (plain == null && child.plainText != null) {
+                    plain = child.plainText;
+                }
+                if (html == null && child.htmlText != null) {
                     html = child.htmlText;
                 }
             }
-            part.text = plain != null ? plain : html;
-            part.htmlText = plain == null ? html : null;
+            part.plainText = plain;
+            part.htmlText = html;
+            part.text = chooseBody(plain, html);
             return part;
         }
         String disposition = part.headers.getOrDefault(
@@ -958,8 +981,9 @@ final class GmailImap {
             return part;
         }
         if (type.equals("text/plain") || type.isEmpty()) {
-            part.text = decodeCharset(decoded,
+            part.plainText = decodeCharset(decoded,
                     headerParam(contentType, "charset"));
+            part.text = part.plainText;
         } else if (type.equals("text/html")) {
             part.htmlText = htmlToText(decodeCharset(decoded,
                     headerParam(contentType, "charset")));
@@ -1128,18 +1152,178 @@ final class GmailImap {
         return out.toString().replaceAll("\\s+", " ").trim();
     }
 
+    /**
+     * Extract readable formatted text from an HTML mail part.
+     * No WebView, no script execution, no external images:
+     * headings, lists, tables and links are flattened to
+     * text; layout tables, hidden preheaders and tracking
+     * elements are dropped. Links keep "text (URL)" form so
+     * the existing linkify + anti-fraud check decides which
+     * URLs become tappable.
+     */
     static String htmlToText(String html) {
-        String text = html
-                .replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ")
-                .replaceAll("(?i)<br\\s*/?>", "\n")
-                .replaceAll("(?i)</(p|div|tr|li|h[1-6])>", "\n")
-                .replaceAll("<[^>]+>", " ");
-        text = text.replace("&nbsp;", " ")
+        if (html == null) return "";
+        String text = html;
+        // Comments (incl. Outlook conditional comments).
+        text = text.replaceAll("(?s)<!--.*?-->", " ");
+        // Non-content elements with their contents.
+        text = text.replaceAll(
+                "(?is)<(script|style|head|noscript|svg|form|"
+                        + "button|select|textarea|iframe|object)"
+                        + "\\b[^>]*>.*?</\\1\\s*>", " ");
+        // Hidden elements (preheaders, tracking spacers):
+        // display:none / visibility:hidden / opacity:0 /
+        // font-size:0 / max-height:0 / aria-hidden / hidden.
+        text = text.replaceAll(
+                "(?is)<(\\w+)\\b[^>]*(?:style\\s*=\\s*\"[^\"]*"
+                        + "(?:display\\s*:\\s*none"
+                        + "|visibility\\s*:\\s*hidden"
+                        + "|opacity\\s*:\\s*0(?:\\.0+)?(?:[;\"\\s]|$)"
+                        + "|font-size\\s*:\\s*0(?:px)?(?:[;\"\\s]|$)"
+                        + "|max-height\\s*:\\s*0(?:px)?(?:[;\"\\s]|$))"
+                        + "[^\"]*\"|aria-hidden\\s*=\\s*\"true\""
+                        + "|\\shidden(?:\\s|>|=))[^>]*>"
+                        + ".*?</\\1\\s*>", " ");
+        // Images never load; keep a meaningful alt as text.
+        text = replaceAllWith(text,
+                "(?is)<img\\b[^>]*?\\balt\\s*=\\s*\"([^\"]+)\""
+                        + "[^>]*>", m -> {
+                    String alt = decodeEntities(m.group(1)).trim();
+                    return alt.isEmpty() ? " " : " " + alt + " ";
+                });
+        text = text.replaceAll("(?is)<img\\b[^>]*>", " ");
+        // Links: keep text plus URL.
+        text = replaceAllWith(text,
+                "(?is)<a\\b[^>]*?\\bhref\\s*=\\s*\"([^\"]*)\""
+                        + "[^>]*>(.*?)</a\\s*>", m -> {
+                    String url = decodeEntities(m.group(1)).trim();
+                    String label = stripTags(m.group(2)).trim();
+                    if (url.isEmpty() || url.startsWith("#")
+                            || url.toLowerCase(Locale.ROOT)
+                                    .startsWith("javascript:")) {
+                        return " " + label + " ";
+                    }
+                    if (label.isEmpty() || label.equals(url)) {
+                        return " " + url + " ";
+                    }
+                    return " " + label + " (" + url + ") ";
+                });
+        // Headings stand out with a marker and blank line.
+        text = replaceAllWith(text,
+                "(?is)<h[1-6]\\b[^>]*>(.*?)</h[1-6]\\s*>",
+                m -> "\n\n■ " + stripTags(m.group(1)).trim()
+                        + "\n");
+        // List items become bullets.
+        text = text.replaceAll("(?i)<li\\b[^>]*>", "\n・");
+        // Table cells: marker, joined per row below.
+        text = text.replaceAll("(?i)<t[dh]\\b[^>]*>", "\u0001");
+        text = text.replaceAll("(?i)</tr\\s*>", "\u0002");
+        // Block boundaries.
+        text = text.replaceAll("(?i)<br\\s*/?>", "\n");
+        text = text.replaceAll("(?i)<hr\\b[^>]*>",
+                "\n----------\n");
+        text = text.replaceAll(
+                "(?i)</(p|div|section|article|header|footer"
+                        + "|main|blockquote|ul|ol|table|figure"
+                        + "|figcaption)>", "\n");
+        text = stripTags(text);
+        text = decodeEntities(text);
+        // Join table rows: "item: value" for two cells,
+        // " / " between more; single-cell layout rows are
+        // plain lines.
+        StringBuilder joined = new StringBuilder();
+        for (String chunk : text.split("\u0002", -1)) {
+            String[] lines = chunk.split("\n", -1);
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                if (line.contains("\u0001")) {
+                    List<String> cells = new ArrayList<>();
+                    for (String cell : line.split("\u0001", -1)) {
+                        String value = cell.replaceAll(
+                                "[ \\t\\u00a0]+", " ").trim();
+                        if (!value.isEmpty()) cells.add(value);
+                    }
+                    if (cells.isEmpty()) continue;
+                    if (cells.size() == 2) {
+                        joined.append(cells.get(0)).append(": ")
+                                .append(cells.get(1)).append('\n');
+                    } else {
+                        joined.append(String.join(" / ", cells))
+                                .append('\n');
+                    }
+                } else {
+                    joined.append(line).append('\n');
+                }
+            }
+        }
+        // Final tidy: collapse spaces per line, drop blank
+        // runs to a single blank line.
+        StringBuilder out = new StringBuilder();
+        boolean lastBlank = true;
+        for (String line : joined.toString().split("\n", -1)) {
+            String value = line.replaceAll("[ \\t\\u00a0]+", " ")
+                    .trim();
+            if (value.isEmpty()) {
+                if (!lastBlank) out.append('\n');
+                lastBlank = true;
+            } else {
+                out.append(value).append('\n');
+                lastBlank = false;
+            }
+        }
+        return out.toString().trim();
+    }
+
+    private interface MatchReplacer {
+        String replace(Matcher matcher);
+    }
+
+    private static String replaceAllWith(String text,
+            String regex, MatchReplacer replacer) {
+        Matcher matcher = Pattern.compile(regex).matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (matcher.find()) {
+            matcher.appendReplacement(out, Matcher.quoteReplacement(
+                    replacer.replace(matcher)));
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
+    private static String stripTags(String html) {
+        return decodeEntities(html.replaceAll("<[^>]+>", " "))
+                .replaceAll("[ \\t\\u00a0]+", " ");
+    }
+
+    /** Decode named and numeric HTML entities. */
+    static String decodeEntities(String text) {
+        if (text == null || !text.contains("&")) return text;
+        String out = replaceAllWith(text,
+                "&#(\\d+);", m -> {
+                    try {
+                        return new String(Character.toChars(
+                                Integer.parseInt(m.group(1))));
+                    } catch (Exception e) {
+                        return " ";
+                    }
+                });
+        out = replaceAllWith(out, "&#[xX]([0-9a-fA-F]+);", m -> {
+            try {
+                return new String(Character.toChars(
+                        Integer.parseInt(m.group(1), 16)));
+            } catch (Exception e) {
+                return " ";
+            }
+        });
+        return out.replace("&nbsp;", " ")
                 .replace("&amp;", "&").replace("&lt;", "<")
                 .replace("&gt;", ">").replace("&quot;", "\"")
-                .replace("&#39;", "'");
-        return text.replaceAll("[ \\t]+", " ")
-                .replaceAll("\n{3,}", "\n\n").trim();
+                .replace("&apos;", "'").replace("&#39;", "'")
+                .replace("&copy;", "©").replace("&reg;", "®")
+                .replace("&trade;", "™").replace("&hellip;", "…")
+                .replace("&mdash;", "—").replace("&ndash;", "–")
+                .replace("&laquo;", "«").replace("&raquo;", "»")
+                .replace("&yen;", "¥").replace("&middot;", "・");
     }
 
     // ---------- IMAP client ----------
