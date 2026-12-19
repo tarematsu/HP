@@ -3337,6 +3337,49 @@ final class NewsStore {
         return new long[] {balance0, balance0 + income1 - total1};
     }
 
+    /**
+     * Bank cash backing the 差し引き余剰: ordinary/current
+     * bank deposits only (ゆうちょ銀行・三井住友銀行など).
+     * Securities-account assets — SBI証券の預り金・MRF・現金残高
+     * や投資信託 — never count toward the surplus (user
+     * request 2026-12-19); they stay in 純資産・資産内訳.
+     * Returns null when no bank deposit category is present.
+     */
+    static Long bankCashYen(JSONArray categories) {
+        if (categories == null) return null;
+        long cashYen = 0;
+        boolean hasCash = false;
+        for (int i = 0; i < categories.length(); i++) {
+            JSONObject category = categories.optJSONObject(i);
+            if (category == null) continue;
+            String name = category.optString("name");
+            if (!name.contains("普通預金")
+                    && !name.contains("当座預金")) {
+                continue;
+            }
+            JSONArray accounts = category.optJSONArray("accounts");
+            if (accounts == null || accounts.length() == 0) {
+                cashYen += category.optLong("amountYen", 0);
+                hasCash = true;
+                continue;
+            }
+            for (int j = 0; j < accounts.length(); j++) {
+                JSONObject account = accounts.optJSONObject(j);
+                if (account == null) continue;
+                String accountName = account.optString("name");
+                // A securities account parked inside a deposit
+                // category still is not bank cash.
+                if (accountName.contains("証券")
+                        || accountName.contains("SBI")) {
+                    continue;
+                }
+                cashYen += account.optLong("amountYen", 0);
+                hasCash = true;
+            }
+        }
+        return hasCash ? cashYen : null;
+    }
+
     /** "差し引き余剰 ¥61,656" / "差し引き不足 ¥1,000". */
     static String paymentBalanceText(long balance) {
         return balance >= 0
@@ -4261,25 +4304,12 @@ final class NewsStore {
                 card, accountTotals, updatedAt,
                 snapshot.optJSONArray("incomes"),
                 snapshot.optJSONArray("paidPayments"));
-        // 現金 for the 今月支払い surplus: deposit-like
-        // categories only (普通預金・預り金・MRF・現金), not
-        // investments or points.
-        long cashYen = 0;
-        boolean hasCash = false;
-        if (categories != null) {
-            for (int i = 0; i < categories.length(); i++) {
-                JSONObject category = categories.optJSONObject(i);
-                if (category == null) continue;
-                String name = category.optString("name");
-                if (name.contains("普通預金")
-                        || name.contains("預り金")
-                        || name.contains("MRF")
-                        || name.contains("現金")) {
-                    cashYen += category.optLong("amountYen", 0);
-                    hasCash = true;
-                }
-            }
-        }
+        // 現金 for the 差し引き余剰: bank deposits only.
+        // SBI証券の現金（預り金・MRF）や投資信託は余剰に
+        // 含めない (user request 2026-12-19).
+        Long bankCash = bankCashYen(categories);
+        long cashYen = bankCash == null ? 0 : bankCash;
+        boolean hasCash = bankCash != null;
         if (payments.length() > 0) {
             StringBuilder paymentBody = new StringBuilder();
             String[] groupLabels = paymentGroupLabels(updatedAt);

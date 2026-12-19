@@ -1651,6 +1651,24 @@ public class MainActivityLayoutTest {
                 NewsStore.cashSurplusText(122618, 57298));
         assertEquals("不足 ¥10,000",
                 NewsStore.cashSurplusText(40000, 50000));
+        // 差し引き余剰の原資は銀行預金のみ: SBI証券の
+        // 預り金・MRFや投資信託は含めない。
+        org.json.JSONArray surplusCategories =
+                new org.json.JSONArray(
+                "[{\"name\":\"普通預金\",\"amountYen\":116728,"
+                + "\"accounts\":[{\"name\":\"ゆうちょ銀行\","
+                + "\"amountYen\":112028},{\"name\":\"三井住友銀行\","
+                + "\"amountYen\":4700}]},"
+                + "{\"name\":\"預り金・MRF\",\"amountYen\":112705,"
+                + "\"accounts\":[{\"name\":\"SBI証券\","
+                + "\"amountYen\":112705}]},"
+                + "{\"name\":\"投資信託\",\"amountYen\":103119,"
+                + "\"accounts\":[{\"name\":\"SBI証券\","
+                + "\"amountYen\":103119}]}]");
+        assertTrue(NewsStore.bankCashYen(surplusCategories)
+                == 116728L);
+        assertTrue(NewsStore.bankCashYen(
+                new org.json.JSONArray()) == null);
         org.json.JSONObject snapshot2 = new org.json.JSONObject(
                 snapshot.toString());
         snapshot2.put("debts", new org.json.JSONArray(
