@@ -170,7 +170,8 @@ public class MainActivity extends Activity {
     private Screen screen = Screen.LIST;
     private JSONObject currentArticle;
     // Bottom tabs. Yahoo! / 5chまとめ / 匿名はてな / Qiita / Zenn /
-    // Togetter / Gigazine share the single ニュース tab: the
+    // Togetter / Gigazine / デイリーポータルZ / NHK特集 share
+    // the single ニュース tab: the
     // service row is the only row inside it, and every service
     // shows one feed (Yahoo! is 主要 only). Internally
     // selectedSource stays the service name, so store keys, cache
@@ -184,7 +185,7 @@ public class MainActivity extends Activity {
     };
     static final String[] NEWS_SERVICES = {
         YAHOO_SOURCE, "5chまとめ", "匿名はてな", "Qiita", "Zenn",
-        "Togetter", "Gigazine",
+        "Togetter", "Gigazine", "デイリーポータルZ", "NHK特集",
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
@@ -974,7 +975,8 @@ public class MainActivity extends Activity {
     }
 
     /** ニュース service row: Yahoo! / 5chまとめ / 匿名 /
-     * Qiita / Zenn / Togetter / Gigazine. No subcategory row
+     * Qiita / Zenn / Togetter / Gigazine / デイリーポータルZ /
+     * NHK特集. No subcategory row
      * for any service; Yahoo! is 主要 only. Tapping another
      * service switches to it. */
     private HorizontalScrollView serviceTabs() {
@@ -1104,7 +1106,8 @@ public class MainActivity extends Activity {
 
     /** Bottom tabs: 資産 (far left) / メール / 天気 / ニュース /
      * XXX (far right). Yahoo! / 5chまとめ / 匿名 / Qiita / Zenn /
-     * Togetter / Gigazine live inside ニュース as services;
+     * Togetter / Gigazine / デイリーポータルZ / NHK特集 live
+     * inside ニュース as services;
      * 株価 lives inside the 資産 tab categories. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
@@ -5817,7 +5820,7 @@ public class MainActivity extends Activity {
      * Swipe target inside the ニュース tab as {service, label}:
      * horizontal swipe always moves between services, each at
      * its single feed (Yahoo! is 主要). Null at the very ends
-     * (Yahoo! / Gigazine), where the swipe clamps.
+     * (Yahoo! / NHK特集), where the swipe clamps.
      */
     static String[] newsSwipeTarget(String service, String label,
             int direction) {

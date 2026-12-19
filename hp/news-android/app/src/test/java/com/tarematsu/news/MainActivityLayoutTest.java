@@ -270,7 +270,7 @@ public class MainActivityLayoutTest {
         assertEquals("ニュース", MainActivity.SOURCES[3]);
         assertEquals(5, MainActivity.SOURCES.length);
         assertEquals("[Yahoo!, 5chまとめ, 匿名はてな, Qiita, Zenn,"
-                + " Togetter, Gigazine]",
+                + " Togetter, Gigazine, デイリーポータルZ, NHK特集]",
                 java.util.Arrays.toString(
                         MainActivity.NEWS_SERVICES));
         TextView tab = null;
@@ -880,6 +880,54 @@ public class MainActivityLayoutTest {
                         .equals("概要文です。")
                 && giga.get(0).optLong("pubEpoch") > 0
                 && giga.get(0).optBoolean("commentsDisabled"));
+        // デイリーポータルZ headline RSS: author, thumbnail
+        // and excerpt from the CDATA description.
+        String dpz = "<rss version=\"2.0\"><channel>"
+                + "<item><title>鍋野菜セットを比較する</title>"
+                + "<link>https://dailyportalz.jp/kiji/test</link>"
+                + "<description><![CDATA[<img src=\"https://"
+                + "dailyportalz.jp/thumb.jpg\">概要文です。]]>"
+                + "</description>"
+                + "<pubDate>Sat, 19 Dec 2026 11:00:00 +0900</pubDate>"
+                + "<dc:creator>ちゅうわっと</dc:creator></item>"
+                + "</channel></rss>";
+        java.util.List<org.json.JSONObject> dpzItems =
+                NewsStore.parseDailyPortalRss(dpz);
+        assertTrue("dpz rss parsed", dpzItems.size() == 1
+                && dpzItems.get(0).optString("source")
+                        .equals("ちゅうわっと")
+                && dpzItems.get(0).optString("rssImage").equals(
+                        "https://dailyportalz.jp/thumb.jpg")
+                && dpzItems.get(0).optString("description")
+                        .equals("概要文です。")
+                && dpzItems.get(0).optLong("pubEpoch") > 0
+                && dpzItems.get(0).optBoolean("commentsDisabled"));
+        // NHK 深掘り index: genre groups duplicate articles;
+        // dedupe by URL and sort newest first.
+        String nhk = "<a href=\"/newsweb/na/nd-20261217de1\">"
+                + "<p>氷河の謎に迫る</p><time>12月17日 19:16</time></a>"
+                + "<a href=\"https://news.web.nhk/newsweb/na/"
+                + "nd-20261218de2\">サプライヤーの活路は "
+                + "12月18日 11:17</a>"
+                + "<a href=\"/newsweb/na/nd-20261217de1\">"
+                + "氷河の謎に迫る 12月17日 19:16</a>"
+                + "<a href=\"/newsweb/pl/other\">特集サイト</a>";
+        java.util.List<org.json.JSONObject> nhkItems =
+                NewsStore.parseNhkEditorialPage(nhk);
+        assertTrue("nhk editorial parsed: " + nhkItems.size(),
+                nhkItems.size() == 2
+                && nhkItems.get(0).optString("title")
+                        .equals("サプライヤーの活路は")
+                && nhkItems.get(0).optString("url").equals(
+                        "https://news.web.nhk/newsweb/na/"
+                                + "nd-20261218de2")
+                && nhkItems.get(1).optString("title")
+                        .equals("氷河の謎に迫る")
+                && nhkItems.get(0).optLong("pubEpoch")
+                        > nhkItems.get(1).optLong("pubEpoch")
+                && nhkItems.get(0).optBoolean("commentsDisabled"));
+        assertTrue(NewsStore.isSupportedCategory("デイリーポータルZ")
+                && NewsStore.isSupportedCategory("NHK特集"));
     }
 
     @Test
@@ -2373,11 +2421,12 @@ public class MainActivityLayoutTest {
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
         // Yahoo 主要 only + one representative feed each for
-        // 5chまとめ / Gigazine / Qiita / Zenn / Togetter / 匿名 (6)
+        // 5chまとめ / Gigazine / Qiita / Zenn / Togetter / 匿名 /
+        // デイリーポータルZ / NHK特集 (8)
         // + 資産 4 (株価含む) + メール 2 + 天気 1, no duplicates.
         // Removed genres/subcategories leave auto-refresh.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 14);
+                keys.size() == 16);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -2999,7 +3048,8 @@ public class MainActivityLayoutTest {
         String[][] representative = {
                 {"5chまとめ", "総合"}, {"Gigazine", "新着"},
                 {"Qiita", "人気"}, {"Zenn", "Tech"},
-                {"Togetter", "注目"}, {"匿名はてな", "人気＋注目"}};
+                {"Togetter", "注目"}, {"匿名はてな", "人気＋注目"},
+                {"デイリーポータルZ", "新着"}, {"NHK特集", "深掘り"}};
         for (String[] entry : representative) {
             String source = entry[0];
             String[] labels = NewsStore.sourceCategoryLabels(source);
@@ -3034,8 +3084,16 @@ public class MainActivityLayoutTest {
                 "Togetter", "注目", 1);
         assertEquals("Gigazine", toGigazine[0]);
         assertEquals("新着", toGigazine[1]);
-        assertTrue("clamped at Gigazine",
-                MainActivity.newsSwipeTarget("Gigazine", "新着", 1)
+        String[] toDpz = MainActivity.newsSwipeTarget(
+                "Gigazine", "新着", 1);
+        assertEquals("デイリーポータルZ", toDpz[0]);
+        assertEquals("新着", toDpz[1]);
+        String[] toNhk = MainActivity.newsSwipeTarget(
+                "デイリーポータルZ", "新着", 1);
+        assertEquals("NHK特集", toNhk[0]);
+        assertEquals("深掘り", toNhk[1]);
+        assertTrue("clamped at NHK特集",
+                MainActivity.newsSwipeTarget("NHK特集", "深掘り", 1)
                         == null);
         String[] backToTogetter = MainActivity.newsSwipeTarget(
                 "Gigazine", "新着", -1);

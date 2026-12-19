@@ -69,7 +69,7 @@ final class NewsStore {
      */
     static final String[] EXTERNAL_SOURCES = {
         "5chまとめ", "Gigazine", "Qiita", "Zenn", "Togetter",
-        "匿名はてな",
+        "匿名はてな", "デイリーポータルZ", "NHK特集",
         "資産", "メール", "天気",
     };
 
@@ -80,7 +80,8 @@ final class NewsStore {
      * under "source:label" keys. Inside ニュース every service
      * shows a single feed with no subcategory row (Yahoo! is
      * 主要 only): 5chまとめ (総合), Qiita (人気), Zenn (Tech),
-     * Togetter (注目), 匿名はてな (人気＋注目) and Gigazine (新着)
+     * Togetter (注目), 匿名はてな (人気＋注目), Gigazine (新着),
+     * デイリーポータルZ (新着) and NHK特集 (深掘りコンテンツ)
      * each expose their single representative feed. 資産/メール keep
      * their own category rows.
      */
@@ -91,6 +92,8 @@ final class NewsStore {
         {{"Tech", "tech"}},
         {{"注目", "hot"}},
         {{"人気＋注目", ""}},
+        {{"新着", ""}},
+        {{"深掘り", ""}},
         {{"資産", ""}, {"使った額", "spent"},
          {"支払い管理", "payments"}, {"株価", "market"}},
         {{"受信トレイ", ""}, {"未読", "unread"}},
@@ -838,7 +841,7 @@ final class NewsStore {
     // The background job runs every 30 min and refreshes only the
     // stalest few, so all categories are covered within the cycle
     // without a burst: 12 runs x 2 = 24 slots for the current
-    // 14 keys. A category becomes due one job interval
+    // 16 keys. A category becomes due one job interval
     // before the cycle ends, so in steady state it is refreshed
     // roughly every 5.5-6h. Never-opened subcategories are included
     // (fetchedAt 0 = stalest), so their cache is ready offline.
@@ -1565,6 +1568,17 @@ final class NewsStore {
             items = fetchZennItems(param);
         } else if ("Togetter".equals(source)) {
             items = fetchTogetterItems(param);
+        } else if ("デイリーポータルZ".equals(source)) {
+            // Headline RSS 2.0 (title/link/pubDate/dc:creator,
+            // CDATA description with thumbnail + excerpt).
+            items = parseDailyPortalRss(fetchText(
+                    "https://portal.nifty.com/rss/headline.rdf"));
+        } else if ("NHK特集".equals(source)) {
+            // 深掘りコンテンツ index: no RSS, so the article
+            // links (title + date) are parsed from the page.
+            items = parseNhkEditorialPage(fetchText(
+                    "https://news.web.nhk/newsweb/dk/"
+                            + "editorial-nwa-news-0000000001"));
         } else {
             // 5chまとめ: 総合 merges the sites, subcategories are
             // one site each.
@@ -5513,6 +5527,113 @@ final class NewsStore {
     }
 
     /**
+     * デイリーポータルZ headline RSS 2.0: plain <item> with
+     * RFC822 pubDate, dc:creator (author) and a CDATA
+     * description holding a thumbnail <img> plus an excerpt.
+     * Bodies are prefetched from the article page in
+     * enrichExternal; there is no comment section, so the 24h
+     * ranking falls back to newest-first (all counts 0).
+     */
+    static List<JSONObject> parseDailyPortalRss(String rss)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile(
+                "<item>(.*?)</item>", Pattern.DOTALL).matcher(rss);
+        while (m.find()) {
+            String block = m.group(1);
+            String title = unescape(tag(block, "title")).trim();
+            String url = unescape(tag(block, "link")).trim();
+            if (title.isEmpty() || url.isEmpty()
+                    || !seen.add(url)) continue;
+            String author = unescape(
+                    tag(block, "dc:creator")).trim();
+            JSONObject item = externalItem("デイリーポータルZ",
+                    title, url,
+                    author.isEmpty() ? "デイリーポータルZ" : author,
+                    parseRfc822Date(tag(block, "pubDate")));
+            String descriptionHtml = unescape(
+                    tag(block, "description"));
+            Matcher img = Pattern.compile(
+                    "<img[^>]+src=[\"']([^\"']+)[\"']")
+                    .matcher(descriptionHtml);
+            if (img.find()) item.put("rssImage", img.group(1));
+            item.put("description", stripTags(descriptionHtml)
+                    .replaceAll("\\s+", " ").trim());
+            item.put("commentsDisabled", true);
+            item.put("commentsExhausted", true);
+            items.add(item);
+        }
+        return items;
+    }
+
+    /**
+     * NHK 深掘りコンテンツ index page: article anchors
+     * (/newsweb/na/nd-...) whose text is "title M月D日 HH:mm",
+     * grouped by genre with duplicates across groups. Dedupe by
+     * URL, newest first. Bodies and og:image are prefetched
+     * from the article page in enrichExternal; no comments.
+     */
+    static List<JSONObject> parseNhkEditorialPage(String html)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile(
+                "href=\"((?:https://news\\.web\\.nhk)?"
+                        + "/newsweb/na/nd-[A-Za-z0-9]+)\"[^>]*>"
+                        + "(.*?)</a>",
+                Pattern.DOTALL).matcher(html);
+        Pattern date = Pattern.compile(
+                "(\\d{1,2})月(\\d{1,2})日\\s*(\\d{1,2}):(\\d{2})");
+        while (m.find()) {
+            String path = m.group(1);
+            String url = path.startsWith("http")
+                    ? path : "https://news.web.nhk" + path;
+            if (!seen.add(url)) continue;
+            String text = stripTags(unescape(m.group(2)))
+                    .replaceAll("\\s+", " ").trim();
+            Matcher d = date.matcher(text);
+            long pubEpoch = 0;
+            String title = text;
+            if (d.find()) {
+                pubEpoch = nhkPubEpoch(
+                        Integer.parseInt(d.group(1)),
+                        Integer.parseInt(d.group(2)),
+                        Integer.parseInt(d.group(3)),
+                        Integer.parseInt(d.group(4)));
+                title = (text.substring(0, d.start())
+                        + text.substring(d.end())).trim();
+            }
+            if (title.length() < 4) continue;
+            JSONObject item = externalItem("NHK特集", title, url,
+                    "NHK", pubEpoch);
+            item.put("commentsDisabled", true);
+            item.put("commentsExhausted", true);
+            items.add(item);
+        }
+        sortNewestFirst(items);
+        return items;
+    }
+
+    /** "M月D日 HH:mm" (JST, no year) -> epoch; a date more
+     *  than two days in the future belongs to last year. */
+    private static long nhkPubEpoch(int month, int day,
+            int hour, int minute) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        int year = cal.get(java.util.Calendar.YEAR);
+        cal.clear();
+        cal.set(year, month - 1, day, hour, minute);
+        long epoch = cal.getTimeInMillis();
+        if (epoch - System.currentTimeMillis()
+                > 2L * 24 * 60 * 60 * 1000) {
+            cal.set(java.util.Calendar.YEAR, year - 1);
+            epoch = cal.getTimeInMillis();
+        }
+        return epoch;
+    }
+
+    /**
      * Qiita popular-items Atom feed: entry title/link/published/
      * author and a body excerpt in summary. Likes and the full
      * body arrive via the API in enrichExternal; until then the
@@ -6336,6 +6457,8 @@ final class NewsStore {
                 || "Zenn".equals(source)
                 || "Togetter".equals(source)
                 || "5chまとめ".equals(source)
+                || "デイリーポータルZ".equals(source)
+                || "NHK特集".equals(source)
                 || "匿名はてな".equals(source)) {
             boolean togetterPostsMissing = "Togetter".equals(source)
                     && (item.optJSONArray("posts") == null
