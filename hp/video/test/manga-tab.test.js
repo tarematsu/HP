@@ -137,3 +137,13 @@ test('manga tab survives pause/trim/auth instead of bouncing to video', () => {
   // Explicit close clears the remembered manga page.
   assert.match(activity, /private void closeManga\(\) \{\s*mangaPage = 0;/);
 });
+
+test('novel tab sits right of manga3 and before NG', () => {
+  const manga3 = html.indexOf('data-manga="3"');
+  const novel = html.indexOf('data-novel');
+  const ng = html.indexOf('id="blockButton"');
+  assert.ok(novel > manga3 && ng > novel, 'novel order');
+  assert.match(html, /data-novel[^>]*>小説</);
+  assert.match(app, /bridge\?\.openNovel/);
+  assert.match(app, /noc\.syosetu\.com/);
+});

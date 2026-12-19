@@ -543,6 +543,14 @@ orientationFilter.addEventListener('pointerdown', (event) => event.stopPropagati
 orientationFilter.addEventListener('pointerup', (event) => event.stopPropagation());
 orientationFilter.addEventListener('click', (event) => {
   event.stopPropagation();
+  const novelButton = event.target.closest('[data-novel]');
+  if (novelButton) {
+    const bridge = globalThis.VideoPlayerNative;
+    pausePlaybackForManga();
+    if (typeof bridge?.openNovel === 'function') bridge.openNovel();
+    else window.open('https://noc.syosetu.com/', '_blank', 'noopener');
+    return;
+  }
   const mangaButton = event.target.closest('[data-manga]');
   if (mangaButton) {
     // APK: native bridge opens manga in an injected WebView (layout CSS/JS).

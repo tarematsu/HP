@@ -1,0 +1,1482 @@
+package com.tarematsu.news;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+
+/**
+ * 小説 viewer inside the XXX tab: ノクターンノベルズ
+ * (noc.syosetu.com) with a native layout modelled on the
+ * カクヨム tab. ランキング is the axis (default entrance,
+ * 日間/週間/月間/総合 period chips); 検索 / 直近更新 /
+ * 閲覧履歴 are auxiliary. Work metadata comes from the
+ * official なろうR18小説API (nocgenre=1); 目次 and 本文 are
+ * parsed from novel18.syosetu.com HTML. Reading needs no
+ * login; the age gate is confirmed by the user once and the
+ * over18 cookie stays in the device cookie store. A WebView
+ * fallback (↗) covers layout changes and any login the user
+ * wants to do themselves; navigation there is restricted to
+ * syosetu domains and nothing is shown in settings.
+ * History (しおり) is device-local: read episodes are gray
+ * in the 目次 with a blue dot on the bookmark episode.
+ */
+final class NovelViewer {
+    private static final String API =
+            "https://api.syosetu.com/novel18api/api/";
+    private static final String WORK_BASE =
+            "https://novel18.syosetu.com/";
+    private static final String UA =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
+    private static final String PREFS = "novel_viewer";
+    private static final long RANKING_FRESH_MS = 3L * 60 * 60 * 1000;
+
+    private static final int BG = Color.rgb(18, 18, 20);
+    private static final int BG2 = Color.rgb(32, 32, 36);
+    private static final int INK = Color.rgb(242, 244, 247);
+    private static final int GRAY = Color.rgb(154, 163, 175);
+    private static final int FAINT = Color.rgb(110, 119, 130);
+    private static final int BORDER = Color.rgb(52, 56, 64);
+    private static final int BLUE = Color.rgb(66, 165, 245);
+    private static final int BLUE_DARK = Color.rgb(33, 120, 200);
+    private static final int ACCENT = Color.rgb(236, 64, 122);
+
+    private static final String[] ENTRANCES =
+            {"ランキング", "検索", "直近更新", "閲覧履歴"};
+    private static final String[] PERIOD_LABELS =
+            {"日間", "週間", "月間", "総合"};
+    private static final String[] PERIOD_ORDERS =
+            {"dailypoint", "weeklypoint", "monthlypoint", "hyoka"};
+
+    static final class Work {
+        String ncode = "";
+        String title = "";
+        String writer = "";
+        String story = "";
+        String keyword = "";
+        String firstup = "";
+        String lastup = "";
+        int novelType;
+        int end;
+        int allNo;
+        long length;
+        long globalPoint;
+        long dailyPoint;
+        long weeklyPoint;
+        long monthlyPoint;
+        long fav;
+
+        String statusLabel() {
+            if (novelType == 2) return "短編";
+            return end == 0 ? "完結済" : "連載中";
+        }
+
+        long pointFor(String order) {
+            if ("dailypoint".equals(order)) return dailyPoint;
+            if ("weeklypoint".equals(order)) return weeklyPoint;
+            if ("monthlypoint".equals(order)) return monthlyPoint;
+            return globalPoint;
+        }
+    }
+
+    static final class Episode {
+        int no;
+        String title = "";
+        String date = "";
+    }
+
+    private final Activity activity;
+    private final SharedPreferences prefs;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+
+    private FrameLayout root;
+    private LinearLayout column;
+    private LinearLayout header;
+    private TextView headerBack;
+    private TextView headerTitle;
+    private LinearLayout entranceRow;
+    private HorizontalScrollView periodScroll;
+    private LinearLayout periodRow;
+    private ScrollView scroll;
+    private LinearLayout content;
+    private WebView webFallback;
+
+    private int entrance; // 0 ranking (axis), 1 search, 2 recent, 3 history
+    private int period = 1; // 週間 default
+    private String searchQuery = "";
+    private List<Work> works = new ArrayList<>();
+    private Work currentWork;
+    private List<Episode> episodes = new ArrayList<>();
+    private int currentEpisodeNo;
+    private int screen; // 0 list, 1 work, 2 episode
+    private int generation;
+    private boolean destroyed;
+
+    NovelViewer(Activity activity) {
+        this.activity = activity;
+        this.prefs = activity.getSharedPreferences(
+                PREFS, Activity.MODE_PRIVATE);
+    }
+
+    View root() {
+        if (root == null) build();
+        return root;
+    }
+
+    void show() {
+        root();
+        if (!prefs.getBoolean("over18", false)) {
+            renderAgeGate();
+            return;
+        }
+        ensureOver18Cookie();
+        if (screen == 0) loadEntrance(false);
+    }
+
+    void destroy() {
+        destroyed = true;
+        generation++;
+        closeWebFallback();
+        io.shutdownNow();
+    }
+
+    /** @return true when consumed inside the novel viewer. */
+    boolean onBackPressed() {
+        if (webFallback != null) {
+            closeWebFallback();
+            return true;
+        }
+        if (screen == 2) {
+            openWork(currentWork, false);
+            return true;
+        }
+        if (screen == 1) {
+            screen = 0;
+            currentWork = null;
+            renderChrome();
+            loadEntrance(false);
+            return true;
+        }
+        return false;
+    }
+
+    // ---- chrome ----
+
+    private void build() {
+        root = new FrameLayout(activity);
+        root.setBackgroundColor(BG);
+        column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        root.addView(column, match());
+
+        header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(8), dp(6), dp(8), dp(6));
+        headerBack = headerButton("←");
+        headerBack.setOnClickListener(v -> onBackPressed());
+        header.addView(headerBack);
+        headerTitle = new TextView(activity);
+        headerTitle.setText("小説");
+        headerTitle.setTextSize(17);
+        headerTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        headerTitle.setTextColor(INK);
+        headerTitle.setGravity(Gravity.CENTER);
+        headerTitle.setSingleLine(true);
+        headerTitle.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(headerTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView aa = headerButton("Aa");
+        aa.setOnClickListener(v -> showTextSettings());
+        header.addView(aa);
+        TextView refresh = headerButton("↻");
+        refresh.setOnClickListener(v -> {
+            if (screen == 0) loadEntrance(true);
+            else if (screen == 1 && currentWork != null) {
+                openWork(currentWork, true);
+            } else if (screen == 2 && currentWork != null) {
+                openEpisode(currentWork, currentEpisodeNo);
+            }
+        });
+        header.addView(refresh);
+        column.addView(header);
+
+        entranceRow = new LinearLayout(activity);
+        entranceRow.setOrientation(LinearLayout.HORIZONTAL);
+        column.addView(entranceRow);
+
+        periodScroll = new HorizontalScrollView(activity);
+        periodScroll.setHorizontalScrollBarEnabled(false);
+        periodRow = new LinearLayout(activity);
+        periodRow.setOrientation(LinearLayout.HORIZONTAL);
+        periodRow.setPadding(dp(8), dp(4), dp(8), dp(4));
+        periodScroll.addView(periodRow);
+        column.addView(periodScroll);
+
+        scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(12), dp(8), dp(12), dp(72));
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        column.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        renderChrome();
+    }
+
+    private FrameLayout.LayoutParams match() {
+        return new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT);
+    }
+
+    private TextView headerButton(String label) {
+        TextView view = new TextView(activity);
+        view.setText(label);
+        view.setTextSize(16);
+        view.setTextColor(INK);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(10), dp(6), dp(10), dp(6));
+        view.setClickable(true);
+        view.setFocusable(true);
+        return view;
+    }
+
+    private void renderChrome() {
+        boolean list = screen == 0;
+        headerBack.setVisibility(list ? View.INVISIBLE : View.VISIBLE);
+        headerTitle.setText(list ? "小説"
+                : currentWork != null ? currentWork.title : "小説");
+        entranceRow.setVisibility(list ? View.VISIBLE : View.GONE);
+        periodScroll.setVisibility(
+                list && entrance == 0 ? View.VISIBLE : View.GONE);
+        entranceRow.removeAllViews();
+        for (int i = 0; i < ENTRANCES.length; i++) {
+            final int index = i;
+            TextView tab = new TextView(activity);
+            tab.setText(ENTRANCES[i]);
+            tab.setTextSize(14);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(4), dp(9), dp(4), dp(9));
+            boolean current = index == entrance;
+            tab.setTextColor(current ? BLUE : GRAY);
+            tab.setTypeface(current
+                    ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tab.setBackgroundColor(current ? BG2 : Color.TRANSPARENT);
+            tab.setClickable(true);
+            tab.setOnClickListener(v -> {
+                if (entrance != index) {
+                    entrance = index;
+                    renderChrome();
+                    loadEntrance(false);
+                }
+            });
+            entranceRow.addView(tab, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        periodRow.removeAllViews();
+        for (int i = 0; i < PERIOD_LABELS.length; i++) {
+            final int index = i;
+            TextView chip = new TextView(activity);
+            chip.setText(PERIOD_LABELS[i] + "ランキング");
+            chip.setTextSize(13);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+            boolean current = index == period;
+            chip.setTextColor(current ? Color.WHITE : GRAY);
+            chip.setBackground(rounded(
+                    current ? BLUE_DARK : BG2, dp(16)));
+            chip.setClickable(true);
+            chip.setOnClickListener(v -> {
+                if (period != index) {
+                    period = index;
+                    renderChrome();
+                    loadEntrance(false);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            periodRow.addView(chip, lp);
+        }
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        return drawable;
+    }
+
+    private int dp(int value) {
+        return Math.round(value
+                * activity.getResources().getDisplayMetrics().density);
+    }
+
+    private TextView text(String value, float size, int color) {
+        TextView view = new TextView(activity);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private void clearContent() {
+        content.removeAllViews();
+        scroll.scrollTo(0, 0);
+    }
+
+    private void showMessage(String message) {
+        clearContent();
+        TextView view = text(message, 14, GRAY);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(16), dp(48), dp(16), dp(48));
+        content.addView(view);
+    }
+
+    // ---- age gate ----
+
+    private void renderAgeGate() {
+        screen = 0;
+        renderChrome();
+        clearContent();
+        TextView title = text("年齢確認", 20, INK);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(48), 0, dp(12));
+        content.addView(title);
+        TextView body = text(
+                "このページは18歳未満の方は閲覧できません。\n"
+                        + "あなたは18歳以上ですか？",
+                15, GRAY);
+        body.setGravity(Gravity.CENTER);
+        body.setLineSpacing(0, 1.5f);
+        content.addView(body);
+        TextView yes = actionButton("はい、18歳以上です", true);
+        yes.setOnClickListener(v -> {
+            prefs.edit().putBoolean("over18", true).apply();
+            ensureOver18Cookie();
+            loadEntrance(false);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(24), dp(32), dp(24), dp(12));
+        content.addView(yes, lp);
+        TextView no = actionButton("いいえ", false);
+        no.setOnClickListener(v -> Toast.makeText(activity,
+                "18歳未満の方は閲覧できません",
+                Toast.LENGTH_SHORT).show());
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.setMargins(dp(24), 0, dp(24), 0);
+        content.addView(no, lp2);
+    }
+
+    private void ensureOver18Cookie() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            for (String domain : new String[]{
+                    "https://novel18.syosetu.com",
+                    "https://noc.syosetu.com"}) {
+                cm.setCookie(domain, "over18=yes; Path=/");
+            }
+            cm.flush();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private TextView actionButton(String label, boolean primary) {
+        TextView view = new TextView(activity);
+        view.setText(label);
+        view.setTextSize(primary ? 15 : 13);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(16), dp(12), dp(16), dp(12));
+        view.setTextColor(primary ? Color.WHITE : GRAY);
+        view.setBackground(rounded(
+                primary ? BLUE_DARK : BG2, dp(24)));
+        view.setClickable(true);
+        view.setFocusable(true);
+        return view;
+    }
+
+    // ---- entrances ----
+
+    private void loadEntrance(boolean force) {
+        if (!prefs.getBoolean("over18", false)) {
+            renderAgeGate();
+            return;
+        }
+        screen = 0;
+        renderChrome();
+        if (entrance == 0) loadRanking(force);
+        else if (entrance == 1) renderSearch();
+        else if (entrance == 2) loadRecent(force);
+        else renderHistory();
+    }
+
+    private void loadRanking(boolean force) {
+        String order = PERIOD_ORDERS[period];
+        String cacheKey = "ranking_" + order;
+        long cachedAt = prefs.getLong(cacheKey + "_at", 0);
+        List<Work> cached = parseWorksJson(
+                prefs.getString(cacheKey, ""));
+        if (!cached.isEmpty()) {
+            works = cached;
+            renderWorkList(true);
+            if (!force && System.currentTimeMillis() - cachedAt
+                    < RANKING_FRESH_MS) {
+                return;
+            }
+        } else {
+            showMessage("読み込み中…");
+        }
+        int gen = ++generation;
+        io.execute(() -> {
+            try {
+                List<Work> fetched = fetchWorks(
+                        "order=" + order + "&lim=100");
+                prefs.edit()
+                        .putString(cacheKey, worksToJson(fetched))
+                        .putLong(cacheKey + "_at",
+                                System.currentTimeMillis())
+                        .apply();
+                main.post(() -> {
+                    if (destroyed || gen != generation
+                            || screen != 0 || entrance != 0
+                            || !order.equals(PERIOD_ORDERS[period])) {
+                        return;
+                    }
+                    works = fetched;
+                    renderWorkList(true);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (destroyed || gen != generation) return;
+                    if (works.isEmpty()) {
+                        showError("ランキングを取得できませんでした",
+                                () -> loadRanking(true));
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderSearch() {
+        clearContent();
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        EditText input = new EditText(activity);
+        input.setHint("タイトル・作者・キーワード");
+        input.setText(searchQuery);
+        input.setTextSize(15);
+        input.setTextColor(INK);
+        input.setHintTextColor(FAINT);
+        input.setSingleLine(true);
+        input.setBackground(rounded(BG2, dp(8)));
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.addView(input, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView button = actionButton("検索", true);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.setMargins(dp(8), 0, 0, 0);
+        row.addView(button, blp);
+        content.addView(row);
+        LinearLayout results = new LinearLayout(activity);
+        results.setOrientation(LinearLayout.VERTICAL);
+        content.addView(results);
+        Runnable search = () -> {
+            searchQuery = input.getText().toString().trim();
+            if (searchQuery.isEmpty()) return;
+            results.removeAllViews();
+            results.addView(text("検索中…", 14, GRAY));
+            int gen = ++generation;
+            String query = searchQuery;
+            io.execute(() -> {
+                try {
+                    List<Work> fetched = fetchWorks("order=hyoka&lim=50"
+                            + "&word=" + URLEncoder.encode(
+                                    query, "UTF-8"));
+                    main.post(() -> {
+                        if (destroyed || gen != generation
+                                || screen != 0 || entrance != 1) return;
+                        works = fetched;
+                        renderRows(results, false);
+                    });
+                } catch (Exception e) {
+                    main.post(() -> {
+                        if (destroyed || gen != generation) return;
+                        results.removeAllViews();
+                        results.addView(text(
+                                "検索できませんでした", 14, GRAY));
+                    });
+                }
+            });
+        };
+        button.setOnClickListener(v -> search.run());
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            search.run();
+            return true;
+        });
+        if (!searchQuery.isEmpty() && !works.isEmpty()) {
+            renderRows(results, false);
+        }
+    }
+
+    private void loadRecent(boolean force) {
+        List<JSONObject> history = historyEntries();
+        if (history.isEmpty()) {
+            showMessage("閲覧履歴がまだありません");
+            return;
+        }
+        // Cache-first: show history rows immediately, then
+        // refresh metadata (unread counts) in the background.
+        works = worksFromHistory(history);
+        renderWorkList(false);
+        int gen = ++generation;
+        List<String> ncodes = new ArrayList<>();
+        for (JSONObject entry : history) {
+            ncodes.add(entry.optString("ncode"));
+            if (ncodes.size() >= 50) break;
+        }
+        io.execute(() -> {
+            try {
+                List<Work> fetched = fetchWorks("lim=50&ncode="
+                        + String.join("-", ncodes));
+                Map<String, Work> byNcode = new LinkedHashMap<>();
+                for (Work work : fetched) {
+                    byNcode.put(work.ncode, work);
+                }
+                List<Work> merged = new ArrayList<>();
+                for (JSONObject entry : history) {
+                    Work work = byNcode.get(entry.optString("ncode"));
+                    if (work != null) merged.add(work);
+                }
+                merged.sort((a, b) ->
+                        b.lastup.compareTo(a.lastup));
+                main.post(() -> {
+                    if (destroyed || gen != generation
+                            || screen != 0 || entrance != 2) return;
+                    works = merged;
+                    renderWorkList(false);
+                });
+            } catch (Exception ignored) {
+                // History rows already shown.
+            }
+        });
+    }
+
+    private void renderHistory() {
+        works = worksFromHistory(historyEntries());
+        if (works.isEmpty()) {
+            showMessage("閲覧履歴がまだありません");
+            return;
+        }
+        renderWorkList(false);
+    }
+
+    private List<Work> worksFromHistory(List<JSONObject> history) {
+        List<Work> list = new ArrayList<>();
+        for (JSONObject entry : history) {
+            Work work = new Work();
+            work.ncode = entry.optString("ncode");
+            work.title = entry.optString("title");
+            work.writer = entry.optString("writer");
+            work.allNo = entry.optInt("allNo");
+            work.lastup = entry.optString("lastup");
+            list.add(work);
+        }
+        return list;
+    }
+
+    private void showError(String message, Runnable retry) {
+        clearContent();
+        TextView view = text(message, 14, GRAY);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(16), dp(48), dp(16), dp(16));
+        content.addView(view);
+        TextView button = actionButton("再試行する", true);
+        button.setOnClickListener(v -> retry.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        content.addView(button, lp);
+    }
+
+    private void renderWorkList(boolean ranking) {
+        clearContent();
+        if (works.isEmpty()) {
+            showMessage("作品がありません");
+            return;
+        }
+        renderRows(content, ranking);
+    }
+
+    private void renderRows(LinearLayout parent, boolean ranking) {
+        parent.removeAllViews();
+        Map<String, JSONObject> history = historyByNcode();
+        String order = PERIOD_ORDERS[period];
+        for (int i = 0; i < works.size(); i++) {
+            Work work = works.get(i);
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(dp(4), dp(10), dp(4), dp(10));
+            if (ranking) {
+                TextView rank = text(String.valueOf(i + 1), 15,
+                        i < 3 ? ACCENT : GRAY);
+                rank.setTypeface(Typeface.DEFAULT_BOLD);
+                rank.setGravity(Gravity.CENTER);
+                rank.setMinWidth(dp(36));
+                row.addView(rank);
+            }
+            LinearLayout body = new LinearLayout(activity);
+            body.setOrientation(LinearLayout.VERTICAL);
+            TextView title = text(work.title, 15, INK);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            body.addView(title);
+            StringBuilder meta = new StringBuilder();
+            if (!work.writer.isEmpty()) meta.append(work.writer);
+            if (meta.length() > 0) meta.append(" ・ ");
+            meta.append(work.statusLabel());
+            if (work.allNo > 0) {
+                meta.append(" ").append(work.allNo).append("話");
+            }
+            if (work.length > 0) {
+                meta.append(" ・ ")
+                        .append(String.format(Locale.JAPAN,
+                                "%,d文字", work.length));
+            }
+            if (ranking) {
+                meta.append(" ・ ").append(String.format(
+                        Locale.JAPAN, "%,dpt", work.pointFor(order)));
+            }
+            JSONObject read = history.get(work.ncode);
+            if (read != null) {
+                int last = read.optInt("lastEpisode");
+                int total = work.allNo > 0 ? work.allNo
+                        : read.optInt("allNo");
+                if (total > last) {
+                    meta.append(" ・ 未読").append(total - last)
+                            .append("話");
+                } else if (last > 0) {
+                    meta.append(" ・ 読了");
+                }
+            }
+            TextView metaView = text(meta.toString(), 12, GRAY);
+            metaView.setSingleLine(true);
+            metaView.setEllipsize(TextUtils.TruncateAt.END);
+            body.addView(metaView);
+            if (!work.keyword.isEmpty()) {
+                TextView keywords = text(work.keyword, 11, FAINT);
+                keywords.setSingleLine(true);
+                keywords.setEllipsize(TextUtils.TruncateAt.END);
+                body.addView(keywords);
+            }
+            row.addView(body, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (read != null && read.optInt("lastEpisode") > 0) {
+                TextView readButton = actionButton(
+                        unreadOf(work, read) > 0
+                                ? "続きから読む" : "読む", true);
+                readButton.setTextSize(12);
+                readButton.setPadding(dp(10), dp(7), dp(10), dp(7));
+                readButton.setOnClickListener(v -> {
+                    int last = read.optInt("lastEpisode");
+                    int total = work.allNo > 0 ? work.allNo
+                            : read.optInt("allNo");
+                    int target = total > last ? last + 1
+                            : Math.max(1, last);
+                    openWorkThenEpisode(work, target);
+                });
+                LinearLayout.LayoutParams lp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.gravity = Gravity.CENTER_VERTICAL;
+                lp.setMargins(dp(8), 0, 0, 0);
+                row.addView(readButton, lp);
+            }
+            row.setClickable(true);
+            row.setOnClickListener(v -> openWork(work, false));
+            parent.addView(row);
+            View divider = new View(activity);
+            divider.setBackgroundColor(BORDER);
+            parent.addView(divider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        }
+    }
+
+    private int unreadOf(Work work, JSONObject read) {
+        int total = work.allNo > 0 ? work.allNo
+                : read.optInt("allNo");
+        return Math.max(0, total - read.optInt("lastEpisode"));
+    }
+
+    // ---- work page ----
+
+    private void openWorkThenEpisode(Work work, int episodeNo) {
+        openWork(work, false);
+        // Episode list loads async; jump once it arrives via
+        // pending target checked in openWork completion.
+        pendingEpisodeNo = episodeNo;
+    }
+
+    private int pendingEpisodeNo;
+
+    private void openWork(Work work, boolean force) {
+        if (work == null) return;
+        currentWork = work;
+        screen = 1;
+        renderChrome();
+        clearContent();
+        renderWorkHeader(work);
+        TextView loading = text("目次を読み込み中…", 14, GRAY);
+        loading.setPadding(0, dp(24), 0, 0);
+        content.addView(loading);
+        int gen = ++generation;
+        io.execute(() -> {
+            try {
+                // Refresh metadata + fetch 目次 HTML in parallel
+                // would need two threads; sequential is fine:
+                // metadata is small, 目次 is the long pole.
+                Work fresh = work;
+                try {
+                    List<Work> fetched = fetchWorks(
+                            "lim=1&ncode=" + work.ncode);
+                    if (!fetched.isEmpty()) fresh = fetched.get(0);
+                } catch (Exception ignored) {
+                }
+                String html = fetchHtml(
+                        WORK_BASE + work.ncode.toLowerCase(
+                                Locale.ROOT) + "/");
+                List<Episode> parsed = parseToc(html);
+                Work result = fresh;
+                main.post(() -> {
+                    if (destroyed || gen != generation
+                            || screen != 1
+                            || currentWork == null
+                            || !currentWork.ncode.equals(
+                                    result.ncode)) {
+                        return;
+                    }
+                    currentWork = result;
+                    episodes = parsed;
+                    renderChrome();
+                    renderWorkPage(result);
+                    if (pendingEpisodeNo > 0) {
+                        int target = pendingEpisodeNo;
+                        pendingEpisodeNo = 0;
+                        openEpisode(result, target);
+                    }
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (destroyed || gen != generation) return;
+                    clearContent();
+                    renderWorkHeader(work);
+                    TextView error = text(
+                            "目次を取得できませんでした", 14, GRAY);
+                    error.setPadding(0, dp(24), 0, dp(12));
+                    content.addView(error);
+                    TextView web = actionButton(
+                            "Webで開く", true);
+                    web.setOnClickListener(v -> openWebFallback(
+                            WORK_BASE + work.ncode.toLowerCase(
+                                    Locale.ROOT) + "/"));
+                    content.addView(web);
+                });
+            }
+        });
+    }
+
+    private void renderWorkHeader(Work work) {
+        TextView title = text(work.title, 19, INK);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLineSpacing(0, 1.3f);
+        content.addView(title);
+        if (!work.writer.isEmpty()) {
+            TextView writer = text("作者 " + work.writer, 13, GRAY);
+            writer.setPadding(0, dp(6), 0, 0);
+            content.addView(writer);
+        }
+        StringBuilder meta = new StringBuilder();
+        meta.append(work.statusLabel());
+        if (work.allNo > 0) {
+            meta.append(" ").append(work.allNo).append("話");
+        }
+        if (work.length > 0) {
+            meta.append(" ・ ").append(String.format(Locale.JAPAN,
+                    "%,d文字", work.length));
+        }
+        if (work.globalPoint > 0) {
+            meta.append(" ・ 総合").append(String.format(
+                    Locale.JAPAN, "%,dpt", work.globalPoint));
+        }
+        if (work.fav > 0) {
+            meta.append(" ・ ブックマーク").append(String.format(
+                    Locale.JAPAN, "%,d", work.fav));
+        }
+        TextView metaView = text(meta.toString(), 12, GRAY);
+        metaView.setPadding(0, dp(8), 0, 0);
+        content.addView(metaView);
+        if (!work.keyword.isEmpty()) {
+            TextView keywords = text(work.keyword, 12, BLUE);
+            keywords.setPadding(0, dp(6), 0, 0);
+            keywords.setLineSpacing(0, 1.4f);
+            content.addView(keywords);
+        }
+        if (!work.story.isEmpty()) {
+            TextView story = text(work.story, 14, INK);
+            story.setPadding(0, dp(14), 0, 0);
+            story.setLineSpacing(0, 1.6f);
+            content.addView(story);
+        }
+    }
+
+    private void renderWorkPage(Work work) {
+        clearContent();
+        renderWorkHeader(work);
+        JSONObject read = historyByNcode().get(work.ncode);
+        int bookmark = read != null
+                ? read.optInt("lastEpisode") : 0;
+        int total = episodes.isEmpty() ? work.allNo
+                : episodes.size();
+        // Read buttons: 続きから読む is the hero; 最初から読む
+        // is small and faint beside it. Unread works get only
+        // 最初から読む.
+        LinearLayout buttons = new LinearLayout(activity);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
+        buttons.setPadding(0, dp(20), 0, dp(4));
+        if (bookmark > 0) {
+            TextView first = text("最初から読む", 13, FAINT);
+            first.setPadding(dp(4), dp(10), dp(12), dp(10));
+            first.setClickable(true);
+            first.setOnClickListener(v -> openEpisode(work, 1));
+            buttons.addView(first);
+            int target = total > bookmark ? bookmark + 1
+                    : Math.max(1, bookmark);
+            TextView cont = actionButton("続きから読む", true);
+            cont.setOnClickListener(
+                    v -> openEpisode(work, target));
+            buttons.addView(cont, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        } else {
+            TextView first = actionButton("最初から読む", true);
+            first.setOnClickListener(v -> openEpisode(work, 1));
+            buttons.addView(first, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        content.addView(buttons);
+
+        StringBuilder tocMeta = new StringBuilder();
+        tocMeta.append(total).append("話");
+        if (!work.firstup.isEmpty()) {
+            tocMeta.append("　連載開始 ")
+                    .append(dateOnly(work.firstup));
+        }
+        if (!work.lastup.isEmpty()) {
+            tocMeta.append("　更新 ")
+                    .append(dateOnly(work.lastup));
+        }
+        TextView tocTitle = text("目次", 15, INK);
+        tocTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tocTitle.setPadding(0, dp(20), 0, dp(2));
+        content.addView(tocTitle);
+        TextView tocMetaView = text(tocMeta.toString(), 12, GRAY);
+        tocMetaView.setPadding(0, 0, 0, dp(6));
+        content.addView(tocMetaView);
+
+        if (episodes.isEmpty()) {
+            // 短編 or parse miss: single-episode read.
+            TextView readButton = actionButton("本文を読む", true);
+            readButton.setOnClickListener(
+                    v -> openEpisode(work, 1));
+            content.addView(readButton);
+            return;
+        }
+        for (Episode episode : episodes) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(2), dp(11), dp(2), dp(11));
+            boolean readEpisode = bookmark > 0
+                    && episode.no <= bookmark;
+            TextView title = text(episode.title, 15,
+                    readEpisode ? FAINT : INK);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(title, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (episode.no == bookmark) {
+                TextView dot = text("●", 10, BLUE);
+                dot.setPadding(dp(8), 0, 0, 0);
+                row.addView(dot);
+            }
+            row.setClickable(true);
+            row.setOnClickListener(
+                    v -> openEpisode(work, episode.no));
+            content.addView(row);
+            View divider = new View(activity);
+            divider.setBackgroundColor(BORDER);
+            content.addView(divider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        }
+    }
+
+    private String dateOnly(String value) {
+        return value.length() >= 10
+                ? value.substring(0, 10).replace('-', '/')
+                : value;
+    }
+
+    // ---- episode page ----
+
+    private void openEpisode(Work work, int episodeNo) {
+        if (work == null || episodeNo < 1) return;
+        currentWork = work;
+        currentEpisodeNo = episodeNo;
+        screen = 2;
+        renderChrome();
+        showMessage("読み込み中…");
+        int gen = ++generation;
+        String url = WORK_BASE + work.ncode.toLowerCase(Locale.ROOT)
+                + "/" + episodeNo + "/";
+        io.execute(() -> {
+            try {
+                String html = fetchHtml(url);
+                String[] parsed = parseEpisode(html);
+                main.post(() -> {
+                    if (destroyed || gen != generation
+                            || screen != 2) return;
+                    recordHistory(work, episodeNo);
+                    renderEpisode(work, episodeNo,
+                            parsed[0], parsed[1]);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (destroyed || gen != generation) return;
+                    clearContent();
+                    TextView error = text(
+                            "本文を取得できませんでした", 14, GRAY);
+                    error.setPadding(0, dp(24), 0, dp(12));
+                    content.addView(error);
+                    TextView web = actionButton("Webで開く", true);
+                    web.setOnClickListener(
+                            v -> openWebFallback(url));
+                    content.addView(web);
+                });
+            }
+        });
+    }
+
+    private void renderEpisode(Work work, int episodeNo,
+            String title, String body) {
+        clearContent();
+        String episodeTitle = title;
+        for (Episode episode : episodes) {
+            if (episode.no == episodeNo) {
+                episodeTitle = episode.title;
+                break;
+            }
+        }
+        if (episodeTitle.isEmpty()) {
+            episodeTitle = "第" + episodeNo + "話";
+        }
+        TextView titleView = text(episodeTitle, 17, INK);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setLineSpacing(0, 1.4f);
+        titleView.setPadding(dp(8), dp(12), dp(8), dp(20));
+        content.addView(titleView);
+        TextView bodyView = text(body, fontSize(), INK);
+        bodyView.setLineSpacing(0, lineSpacing());
+        content.addView(bodyView);
+
+        int total = episodes.isEmpty() ? work.allNo
+                : episodes.size();
+        LinearLayout nav = new LinearLayout(activity);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setPadding(0, dp(32), 0, dp(8));
+        if (episodeNo > 1) {
+            TextView prev = actionButton("前の話", false);
+            prev.setOnClickListener(
+                    v -> openEpisode(work, episodeNo - 1));
+            nav.addView(prev, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        if (total == 0 || episodeNo < total) {
+            TextView next = actionButton("次の話", true);
+            next.setOnClickListener(
+                    v -> openEpisode(work, episodeNo + 1));
+            LinearLayout.LayoutParams lp =
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (episodeNo > 1) lp.setMargins(dp(10), 0, 0, 0);
+            nav.addView(next, lp);
+        }
+        content.addView(nav);
+        TextView toc = text("目次に戻る", 13, BLUE);
+        toc.setGravity(Gravity.CENTER);
+        toc.setPadding(0, dp(10), 0, dp(10));
+        toc.setClickable(true);
+        toc.setOnClickListener(v -> openWork(work, false));
+        content.addView(toc);
+    }
+
+    private float fontSize() {
+        return prefs.getFloat("fontSize", 17f);
+    }
+
+    private float lineSpacing() {
+        return prefs.getFloat("lineSpacing", 1.7f);
+    }
+
+    private void showTextSettings() {
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(16), dp(24), dp(8));
+        TextView preview = text(
+                "プレビュー：本文の文字サイズと行間です。", 17, INK);
+        preview.setLineSpacing(0, lineSpacing());
+        box.addView(preview);
+        TextView sizeLabel = text("文字サイズ", 13, GRAY);
+        sizeLabel.setPadding(0, dp(16), 0, 0);
+        box.addView(sizeLabel);
+        SeekBar size = new SeekBar(activity);
+        size.setMax(11); // 13..24sp
+        size.setProgress(Math.round(fontSize()) - 13);
+        box.addView(size);
+        TextView spacingLabel = text("行間", 13, GRAY);
+        spacingLabel.setPadding(0, dp(12), 0, 0);
+        box.addView(spacingLabel);
+        SeekBar spacing = new SeekBar(activity);
+        spacing.setMax(10); // 1.2..2.2
+        spacing.setProgress(
+                Math.round((lineSpacing() - 1.2f) * 10));
+        box.addView(spacing);
+        SeekBar.OnSeekBarChangeListener listener =
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar bar,
+                            int progress, boolean fromUser) {
+                        preview.setTextSize(13 + size.getProgress());
+                        preview.setLineSpacing(0,
+                                1.2f + spacing.getProgress() / 10f);
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar bar) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar bar) {
+                    }
+                };
+        size.setOnSeekBarChangeListener(listener);
+        spacing.setOnSeekBarChangeListener(listener);
+        preview.setTextSize(fontSize());
+        new AlertDialog.Builder(activity)
+                .setTitle("文字設定")
+                .setView(box)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    prefs.edit()
+                            .putFloat("fontSize",
+                                    13 + size.getProgress())
+                            .putFloat("lineSpacing",
+                                    1.2f + spacing.getProgress()
+                                            / 10f)
+                            .apply();
+                    if (screen == 2 && currentWork != null) {
+                        openEpisode(currentWork, currentEpisodeNo);
+                    }
+                })
+                .setNegativeButton("キャンセル", null)
+                .show();
+    }
+
+    // ---- history (device-local しおり) ----
+
+    private List<JSONObject> historyEntries() {
+        List<JSONObject> list = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(
+                    prefs.getString("history", "[]"));
+            for (int i = 0; i < array.length(); i++) {
+                list.add(array.getJSONObject(i));
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    private Map<String, JSONObject> historyByNcode() {
+        Map<String, JSONObject> map = new LinkedHashMap<>();
+        for (JSONObject entry : historyEntries()) {
+            map.put(entry.optString("ncode"), entry);
+        }
+        return map;
+    }
+
+    private void recordHistory(Work work, int episodeNo) {
+        List<JSONObject> entries = historyEntries();
+        JSONObject existing = null;
+        for (JSONObject entry : entries) {
+            if (work.ncode.equals(entry.optString("ncode"))) {
+                existing = entry;
+                break;
+            }
+        }
+        try {
+            if (existing == null) {
+                existing = new JSONObject();
+                existing.put("ncode", work.ncode);
+                entries.add(0, existing);
+            } else {
+                entries.remove(existing);
+                entries.add(0, existing);
+            }
+            existing.put("title", work.title);
+            existing.put("writer", work.writer);
+            existing.put("allNo", Math.max(work.allNo,
+                    episodes.size()));
+            existing.put("lastup", work.lastup);
+            int bookmark = Math.max(
+                    existing.optInt("lastEpisode"), episodeNo);
+            existing.put("lastEpisode", bookmark);
+            existing.put("lastReadAt", System.currentTimeMillis());
+            while (entries.size() > 200) {
+                entries.remove(entries.size() - 1);
+            }
+            JSONArray array = new JSONArray();
+            for (JSONObject entry : entries) array.put(entry);
+            prefs.edit().putString("history", array.toString())
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ---- WebView fallback ----
+
+    private void openWebFallback(String url) {
+        closeWebFallback();
+        ensureOver18Cookie();
+        WebView view = new WebView(activity);
+        view.setBackgroundColor(BG);
+        WebSettings settings = view.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setSaveFormData(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSafeBrowsingEnabled(true);
+        CookieManager.getInstance()
+                .setAcceptThirdPartyCookies(view, false);
+        view.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v,
+                    WebResourceRequest request) {
+                return !isSyosetu(request.getUrl().toString());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v,
+                    String target) {
+                return !isSyosetu(target);
+            }
+        });
+        webFallback = view;
+        root.addView(view, match());
+        view.loadUrl(url);
+    }
+
+    private static boolean isSyosetu(String value) {
+        if ("about:blank".equalsIgnoreCase(value)) return true;
+        Uri uri = Uri.parse(value);
+        String host = uri.getHost();
+        return "https".equalsIgnoreCase(uri.getScheme())
+                && host != null
+                && (host.equals("syosetu.com")
+                        || host.endsWith(".syosetu.com"));
+    }
+
+    private void closeWebFallback() {
+        if (webFallback == null) return;
+        WebView view = webFallback;
+        webFallback = null;
+        view.stopLoading();
+        view.loadUrl("about:blank");
+        view.clearHistory();
+        if (view.getParent() instanceof ViewGroup) {
+            ((ViewGroup) view.getParent()).removeView(view);
+        }
+        view.destroy();
+    }
+
+    // ---- fetching & parsing ----
+
+    private List<Work> fetchWorks(String query) throws Exception {
+        String url = API + "?out=json&gzip=5&nocgenre=1"
+                + "&of=t-n-w-s-k-gf-gl-nt-e-ga-l-gp-dp-wp-mp-f&"
+                + query;
+        return parseWorksJson(fetchText(url, false));
+    }
+
+    static List<Work> parseWorksJson(String json) {
+        List<Work> list = new ArrayList<>();
+        if (json == null || json.isEmpty()) return list;
+        try {
+            JSONArray array = new JSONArray(json);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.optJSONObject(i);
+                if (obj == null || !obj.has("ncode")) continue;
+                Work work = new Work();
+                work.ncode = obj.optString("ncode")
+                        .toLowerCase(Locale.ROOT);
+                work.title = obj.optString("title");
+                work.writer = obj.optString("writer");
+                work.story = obj.optString("story");
+                work.keyword = obj.optString("keyword");
+                work.firstup = obj.optString("general_firstup");
+                work.lastup = obj.optString("general_lastup");
+                work.novelType = obj.optInt("noveltype",
+                        obj.optInt("novel_type"));
+                work.end = obj.optInt("end");
+                work.allNo = obj.optInt("general_all_no");
+                work.length = obj.optLong("length");
+                work.globalPoint = obj.optLong("global_point");
+                work.dailyPoint = obj.optLong("daily_point");
+                work.weeklyPoint = obj.optLong("weekly_point");
+                work.monthlyPoint = obj.optLong("monthly_point");
+                work.fav = obj.optLong("fav_novel_cnt");
+                list.add(work);
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    private String worksToJson(List<Work> list) {
+        JSONArray array = new JSONArray();
+        try {
+            for (Work work : list) {
+                JSONObject obj = new JSONObject();
+                obj.put("ncode", work.ncode);
+                obj.put("title", work.title);
+                obj.put("writer", work.writer);
+                obj.put("story", work.story);
+                obj.put("keyword", work.keyword);
+                obj.put("general_firstup", work.firstup);
+                obj.put("general_lastup", work.lastup);
+                obj.put("noveltype", work.novelType);
+                obj.put("end", work.end);
+                obj.put("general_all_no", work.allNo);
+                obj.put("length", work.length);
+                obj.put("global_point", work.globalPoint);
+                obj.put("daily_point", work.dailyPoint);
+                obj.put("weekly_point", work.weeklyPoint);
+                obj.put("monthly_point", work.monthlyPoint);
+                obj.put("fav_novel_cnt", work.fav);
+                array.put(obj);
+            }
+        } catch (Exception ignored) {
+        }
+        return array.toString();
+    }
+
+    private String fetchHtml(String url) throws Exception {
+        return fetchText(url, true);
+    }
+
+    private String fetchText(String url, boolean over18)
+            throws Exception {
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(url).openConnection();
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(20000);
+        conn.setRequestProperty("User-Agent", UA);
+        conn.setRequestProperty("Accept-Encoding", "gzip");
+        if (over18) {
+            conn.setRequestProperty("Cookie", "over18=yes");
+        }
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IllegalStateException("HTTP " + code);
+            }
+            InputStream in = conn.getInputStream();
+            if ("gzip".equalsIgnoreCase(
+                    conn.getContentEncoding())) {
+                in = new GZIPInputStream(in);
+            }
+            StringBuilder builder = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(in,
+                            StandardCharsets.UTF_8))) {
+                char[] buffer = new char[8192];
+                int read;
+                while ((read = reader.read(buffer)) > 0) {
+                    builder.append(buffer, 0, read);
+                    if (builder.length() > 4_000_000) break;
+                }
+            }
+            return builder.toString();
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static final Pattern TOC_LINK = Pattern.compile(
+            "href=\"/(n[0-9]+[a-z]+)/(\\d+)/\"[^>]*>(.*?)</a>",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+
+    static List<Episode> parseToc(String html) {
+        Map<Integer, Episode> byNo = new LinkedHashMap<>();
+        Matcher matcher = TOC_LINK.matcher(html);
+        while (matcher.find()) {
+            int no = Integer.parseInt(matcher.group(2));
+            String title = stripTags(matcher.group(3)).trim();
+            if (title.isEmpty() || byNo.containsKey(no)) continue;
+            Episode episode = new Episode();
+            episode.no = no;
+            episode.title = title;
+            byNo.put(no, episode);
+        }
+        List<Episode> list = new ArrayList<>(byNo.values());
+        list.sort((a, b) -> Integer.compare(a.no, b.no));
+        return list;
+    }
+
+    /** @return {episode title, body text} */
+    static String[] parseEpisode(String html) {
+        String title = "";
+        Matcher h1 = Pattern.compile(
+                "<h1[^>]*class=\"[^\"]*p-novel__title[^\"]*\"[^>]*>"
+                        + "(.*?)</h1>",
+                Pattern.DOTALL | Pattern.CASE_INSENSITIVE)
+                .matcher(html);
+        if (h1.find()) title = stripTags(h1.group(1)).trim();
+        StringBuilder body = new StringBuilder();
+        // Preface / body / afterword blocks, in page order.
+        Matcher blocks = Pattern.compile(
+                "<div[^>]*class=\"[^\"]*js-novel-text[^\"]*\"[^>]*>"
+                        + "(.*?)</div>\\s*(?=<div|</article|</main)",
+                Pattern.DOTALL | Pattern.CASE_INSENSITIVE)
+                .matcher(html);
+        boolean found = false;
+        while (blocks.find()) {
+            found = true;
+            appendParagraphs(body, blocks.group(1));
+        }
+        if (!found) {
+            Matcher legacy = Pattern.compile(
+                    "id=\"novel_honbun\"[^>]*>(.*?)</div>",
+                    Pattern.DOTALL | Pattern.CASE_INSENSITIVE)
+                    .matcher(html);
+            if (legacy.find()) {
+                appendParagraphs(body, legacy.group(1));
+            }
+        }
+        return new String[]{title, body.toString().trim()};
+    }
+
+    private static void appendParagraphs(StringBuilder body,
+            String block) {
+        Matcher paragraphs = Pattern.compile(
+                "<p[^>]*>(.*?)</p>",
+                Pattern.DOTALL | Pattern.CASE_INSENSITIVE)
+                .matcher(block);
+        boolean any = false;
+        while (paragraphs.find()) {
+            any = true;
+            String text = stripTags(paragraphs.group(1));
+            body.append(text).append("\n");
+        }
+        if (!any) {
+            String text = stripTags(block).trim();
+            if (!text.isEmpty()) body.append(text).append("\n");
+        }
+        body.append("\n");
+    }
+
+    static String stripTags(String html) {
+        if (html == null) return "";
+        String text = html
+                .replaceAll("(?is)<script.*?</script>", "")
+                .replaceAll("(?is)<style.*?</style>", "")
+                .replaceAll("(?i)<br[^>]*>", "\n")
+                .replaceAll("(?is)<ruby>(.*?)<rt>(.*?)</rt>.*?</ruby>",
+                        "$1《$2》")
+                .replaceAll("(?is)<rp>.*?</rp>", "")
+                .replaceAll("<[^>]+>", "");
+        return decodeEntities(text);
+    }
+
+    static String decodeEntities(String text) {
+        return text.replace("&nbsp;", " ")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&");
+    }
+}

@@ -110,6 +110,11 @@ final class XxxPlayer {
     private final Runnable hideMangaTabBar = this::hideMangaTabBarNow;
     private int mangaPage;
     private boolean mangaGuardArmed;
+    // 小説 (ノクターンノベルズ) native viewer, shown like a
+    // manga page (portrait, tab switcher overlay) but rendered
+    // natively instead of a WebView.
+    private NovelViewer novelViewer;
+    private boolean novelOpen;
     private View privacyOverlay;
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
@@ -289,10 +294,12 @@ final class XxxPlayer {
                 return;
             }
             authenticated = true;
-            host.setXxxOrientation(mangaPage >= 1
+            host.setXxxOrientation(mangaPage >= 1 || novelOpen
                     ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     : playerOrientation);
-            if (mangaPage >= 1) {
+            if (novelOpen) {
+                restoreNovelAfterAuth();
+            } else if (mangaPage >= 1) {
                 restoreMangaAfterAuth();
             } else {
                 setPrivacyOverlayVisible(false);
@@ -356,6 +363,7 @@ final class XxxPlayer {
         muteAndPause();
         mangaPage = 0;
         destroyMangaView();
+        destroyNovel();
         setPrivacyOverlayVisible(true);
         host.setXxxOrientation(
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -449,6 +457,11 @@ final class XxxPlayer {
             hideCustomView();
             return true;
         }
+        if (novelOpen && novelViewer != null) {
+            if (novelViewer.onBackPressed()) return true;
+            closeManga();
+            return true;
+        }
         if (mangaView != null
                 && mangaView.getVisibility() == View.VISIBLE) {
             if (mangaView.canGoBack()) mangaView.goBack();
@@ -494,6 +507,7 @@ final class XxxPlayer {
             webView = null;
         }
         destroyMangaView();
+        destroyNovel();
     }
 
     // ---- Manga (漫画1-3), one WebView at a time ----
@@ -602,6 +616,7 @@ final class XxxPlayer {
         if (!authenticated || activity.isFinishing()
                 || activity.isDestroyed()) return;
         muteAndPause();
+        destroyNovel();
         host.setXxxOrientation(
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         destroyMangaView();
@@ -627,7 +642,7 @@ final class XxxPlayer {
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
         // Mirrors the player filter menu without NG (hidden on manga).
-        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3"};
+        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "小説"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView tab = new TextView(activity);
@@ -760,6 +775,10 @@ final class XxxPlayer {
     }
 
     private void onMangaTabSelected(int index) {
+        if (index == 6) {
+            if (!novelOpen) showNovel();
+            return;
+        }
         if (index >= 3) {
             if (index - 2 != mangaPage) showManga(index - 2);
             return;
@@ -780,6 +799,7 @@ final class XxxPlayer {
     private void closeManga() {
         mangaPage = 0;
         destroyMangaView();
+        destroyNovel();
         host.setXxxOrientation(playerOrientation);
         if (webView != null) webView.requestFocus();
     }
@@ -796,6 +816,54 @@ final class XxxPlayer {
             ((ViewGroup) view.getParent()).removeView(view);
         }
         view.destroy();
+    }
+
+    // ---- 小説 (ノクターンノベルズ) native viewer ----
+
+    private void showNovel() {
+        if (!authenticated || activity.isFinishing()
+                || activity.isDestroyed()) return;
+        muteAndPause();
+        host.setXxxOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        destroyMangaView();
+        mangaPage = 0;
+        destroyNovel();
+        novelViewer = new NovelViewer(activity);
+        novelOpen = true;
+        root.addView(novelViewer.root(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        novelViewer.root().bringToFront();
+        showMangaTabBar(4);
+        setPrivacyOverlayVisible(false);
+        novelViewer.show();
+    }
+
+    private void restoreNovelAfterAuth() {
+        if (novelViewer == null) {
+            showNovel();
+            return;
+        }
+        host.setXxxOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        novelViewer.root().setVisibility(View.VISIBLE);
+        novelViewer.root().bringToFront();
+        if (mangaTabBar == null) showMangaTabBar(4);
+        else revealMangaTabBar();
+        setPrivacyOverlayVisible(false);
+    }
+
+    private void destroyNovel() {
+        novelOpen = false;
+        if (novelViewer == null) return;
+        NovelViewer viewer = novelViewer;
+        novelViewer = null;
+        viewer.destroy();
+        if (viewer.root().getParent() instanceof ViewGroup) {
+            ((ViewGroup) viewer.root().getParent())
+                    .removeView(viewer.root());
+        }
     }
 
     private void setPrivacyOverlayVisible(boolean visible) {
@@ -885,6 +953,11 @@ final class XxxPlayer {
         }
 
         @JavascriptInterface
+        public void openNovel() {
+            activity.runOnUiThread(() -> showNovel());
+        }
+
+        @JavascriptInterface
         public void lockOrientation(String orientation) {
             int requested = "landscape".equals(orientation)
                     ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -937,6 +1010,7 @@ final class XxxPlayer {
             }
             hideCustomView();
             destroyMangaView();
+            destroyNovel();
             mangaPage = 0;
             if (view != null) {
                 if (view.getParent() instanceof ViewGroup) {

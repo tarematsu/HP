@@ -4790,6 +4790,52 @@ public class MainActivityLayoutTest {
                 && MainActivity.POSTS_CHUNK <= 50);
     }
 
+
+    @Test
+    public void novelViewerParsers() {
+        // R18 API JSON: first element is allcount, works follow.
+        String json = "[{\"allcount\":2},"
+                + "{\"title\":\"作品A\",\"ncode\":\"N1234AB\","
+                + "\"writer\":\"作者\",\"story\":\"あらすじ\","
+                + "\"keyword\":\"キーワード\","
+                + "\"general_firstup\":\"2026-01-01 00:00:00\","
+                + "\"general_lastup\":\"2026-12-19 00:00:00\","
+                + "\"noveltype\":1,\"end\":1,\"general_all_no\":42,"
+                + "\"length\":123456,\"global_point\":1000,"
+                + "\"weekly_point\":300,\"fav_novel_cnt\":50}]";
+        List<NovelViewer.Work> works =
+                NovelViewer.parseWorksJson(json);
+        assertEquals(1, works.size());
+        assertEquals("n1234ab", works.get(0).ncode);
+        assertEquals(42, works.get(0).allNo);
+        assertEquals(300, works.get(0).pointFor("weeklypoint"));
+        assertEquals("連載中", works.get(0).statusLabel());
+
+        // 目次 links are deduped and sorted by episode number.
+        String toc = "<a href=\"/n1234ab/2/\">第2話</a>"
+                + "<a href=\"/n1234ab/1/\">第1話</a>"
+                + "<a href=\"/n1234ab/2/\">重複</a>";
+        List<NovelViewer.Episode> episodes =
+                NovelViewer.parseToc(toc);
+        assertEquals(2, episodes.size());
+        assertEquals(1, episodes.get(0).no);
+        assertEquals("第2話", episodes.get(1).title);
+
+        // Episode body: preface + body blocks, ruby kept.
+        String html = "<h1 class=\"p-novel__title\">第1話 始まり</h1>"
+                + "<div class=\"js-novel-text p-novel__text "
+                + "p-novel__text--preface\"><p>前書き</p></div>"
+                + "<div class=\"js-novel-text p-novel__text\">"
+                + "<p><ruby>漢字<rp>《</rp><rt>かんじ</rt>"
+                + "<rp>》</rp></ruby>の本文。</p><p>二行目。</p></div>"
+                + "<div class=\"p-novel__text--afterword\"></div>";
+        String[] parsed = NovelViewer.parseEpisode(html);
+        assertEquals("第1話 始まり", parsed[0]);
+        assertTrue(parsed[1].contains("前書き"));
+        assertTrue(parsed[1].contains("漢字《かんじ》の本文。"));
+        assertTrue(parsed[1].contains("二行目。"));
+    }
+
     private static GmailImap.Message mailMessage(String subject,
             String body) {
         GmailImap.Message message = new GmailImap.Message();
