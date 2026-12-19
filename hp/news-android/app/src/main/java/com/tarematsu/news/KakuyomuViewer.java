@@ -301,6 +301,71 @@ final class KakuyomuViewer {
         return continueIndex > 0 ? continueIndex - 1 : -1;
     }
 
+    /**
+     * Whether a work page counts as started reading, for the
+     * 続きから読む button. Any of these is enough: the
+     * continue position sits past the first 目次 row, a known
+     * continue episode (account or on-device) is missing from
+     * the 目次 altogether (partial list), or the account
+     * unread count is below the episode total. A position on
+     * the first row alone is still a new work.
+     */
+    static boolean workStarted(int continueIdx,
+                               String accountEpisodeId,
+                               String deviceEpisodeId,
+                               String unread, String status) {
+        if (continueIdx > 0) return true;
+        if (continueIdx < 0
+                && ((accountEpisodeId != null
+                        && !accountEpisodeId.isEmpty())
+                    || (deviceEpisodeId != null
+                        && !deviceEpisodeId.isEmpty()))) {
+            return true;
+        }
+        int unreadCount = firstCount(unread);
+        int totalCount = firstCount(status);
+        return unreadCount >= 0 && totalCount > 0
+                && unreadCount < totalCount;
+    }
+
+    /**
+     * Whether an episode anchor belongs to the 目次 itself
+     * (widget-toc-* / WorkTocSection_* classes), as opposed
+     * to the 続きから読む card above the 目次 or other
+     * episode links scattered over the work page. Those
+     * extra links used to win the first-occurrence dedup,
+     * pulling the continue episode to the top of the 目次
+     * and making it look like the first episode.
+     */
+    static boolean isTocEpisodeAnchor(String anchorAttrs) {
+        if (anchorAttrs == null) return false;
+        String attrs = anchorAttrs.toLowerCase(
+                java.util.Locale.ROOT);
+        return attrs.contains("widget-toc")
+                || attrs.contains("worktocsection");
+    }
+
+    /**
+     * Split a trailing 公開日 off a 目次 row label
+     * ("第1話 人類の救世主 2026年12月6日 公開" ->
+     * {"第1話 人類の救世主", "2026年12月6日"}), so the row
+     * can show the title left and the date right in a
+     * smaller size. No trailing date: {title, ""}.
+     */
+    static String[] splitEpisodeDate(String label) {
+        if (label == null) return new String[]{"", ""};
+        Matcher matcher = Pattern.compile(
+                "^(.*?)\\s+(\\d{4}年\\d{1,2}月\\d{1,2}日"
+                        + "|\\d{4}/\\d{1,2}/\\d{1,2})"
+                        + "\\s*(?:公開)?\\s*$")
+                .matcher(label.trim());
+        if (matcher.matches() && !matcher.group(1).isEmpty()) {
+            return new String[]{matcher.group(1).trim(),
+                    matcher.group(2)};
+        }
+        return new String[]{label.trim(), ""};
+    }
+
     // List gesture tuning. Stricter than the ニュース tab (lock
     // 18dp / ratio 1.6 / switch 36dp): on カクヨム the rows are
     // tall tap targets, so a tap or the start of a vertical
@@ -533,7 +598,7 @@ final class KakuyomuViewer {
             case WORK:
                 if (currentWork != null
                         && !currentWork.id.isEmpty()) {
-                    openWork(currentWork.id);
+                    openWork(currentWork.id, currentWork);
                     return;
                 }
                 break;
@@ -1358,12 +1423,12 @@ final class KakuyomuViewer {
                         && !deviceEpisodeId.isEmpty()) {
                     openEpisode(work.id, deviceEpisodeId);
                 } else {
-                    openWork(work.id);
+                    openWork(work.id, work);
                 }
             });
             cell.addView(read, readParams);
         }
-        cell.setOnClickListener(v -> openWork(work.id));
+        cell.setOnClickListener(v -> openWork(work.id, work));
         return cell;
     }
 
@@ -1906,6 +1971,17 @@ final class KakuyomuViewer {
     // ---------- work screen ----------
 
     private void openWork(String workId) {
+        openWork(workId, null);
+    }
+
+    /**
+     * Open a work page. The list row that led here may
+     * already know the account 続き位置 / unread count
+     * (閲覧履歴・直近更新); carry it over so 続きから読む
+     * still shows when the work page itself does not
+     * expose a recognisable continue link.
+     */
+    private void openWork(String workId, Work hint) {
         captureScroll();
         page = Page.WORK;
         LinearLayout root = col();
@@ -1924,6 +2000,9 @@ final class KakuyomuViewer {
             try {
                 Work work = parseWork(
                         fetchHtml(workUrl(workId)), workId);
+                if (hint != null && workId.equals(hint.id)) {
+                    mergeWork(work, hint);
+                }
                 if (work.title.isEmpty() || work.episodes.isEmpty()) {
                     throw new IllegalStateException("parse failed");
                 }
@@ -2005,9 +2084,10 @@ final class KakuyomuViewer {
         // one); at index 0 / unknown the work is new.
         int continueIdx = continueIndex(work.episodes,
                 work.continueEpisodeId, deviceEpisodeId);
-        boolean started = continueIdx > 0
-                || (continueIdx < 0
-                        && !work.continueEpisodeId.isEmpty());
+        boolean started = workStarted(continueIdx,
+                work.continueEpisodeId, deviceEpisodeId,
+                work.unread,
+                work.status.isEmpty() ? work.meta : work.status);
         destroyWebView();
         destroyReflectionWebView();
         LinearLayout root = col();
@@ -2117,10 +2197,15 @@ final class KakuyomuViewer {
                     && i < continueIdx;
             LinearLayout cell = col();
             cell.setPadding(0, dp(12), 0, dp(12));
+            // Title left, 公開日 right in a smaller size,
+            // on the same row (the date used to trail the
+            // title in one line at title size).
             LinearLayout titleRow = row();
             titleRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView episodeTitle = tv(episode.title, EPISODE_TITLE_SP,
                     readEpisode ? FAINT : INK, false);
+            episodeTitle.setGravity(
+                    Gravity.START | Gravity.CENTER_VERTICAL);
             titleRow.addView(episodeTitle,
                     new LinearLayout.LayoutParams(
                             0,
@@ -2136,12 +2221,20 @@ final class KakuyomuViewer {
                 dotParams.leftMargin = dp(10);
                 titleRow.addView(dot, dotParams);
             }
-            cell.addView(titleRow);
             if (!episode.date.isEmpty()) {
-                TextView date = tv(episode.date, EPISODE_DATE_SP, FAINT, false);
-                date.setPadding(0, dp(4), 0, 0);
-                cell.addView(date);
+                TextView date = tv(episode.date,
+                        EPISODE_DATE_SP, FAINT, false);
+                date.setGravity(
+                        Gravity.END | Gravity.CENTER_VERTICAL);
+                date.setSingleLine(true);
+                LinearLayout.LayoutParams dateParams =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT);
+                dateParams.leftMargin = dp(10);
+                titleRow.addView(date, dateParams);
             }
+            cell.addView(titleRow);
             cell.setOnClickListener(
                     v -> openEpisode(work.id, episode.id));
             content.addView(cell);
@@ -2183,8 +2276,13 @@ final class KakuyomuViewer {
             String episodeId = "";
             if (started && continueIdx > 0) {
                 episodeId = work.episodes.get(continueIdx).id;
-            } else if (started) {
+            } else if (started
+                    && !work.continueEpisodeId.isEmpty()) {
                 episodeId = work.continueEpisodeId;
+            } else if (started) {
+                // Account position unknown: the on-device
+                // history position still counts.
+                episodeId = deviceEpisodeId;
             }
             if (episodeId.isEmpty()
                     && !work.episodes.isEmpty()) {
@@ -2513,7 +2611,7 @@ final class KakuyomuViewer {
                 }
                 if (currentWork != null
                         && !currentWork.id.isEmpty()) {
-                    openWork(currentWork.id);
+                    openWork(currentWork.id, currentWork);
                     return;
                 }
                 break;
@@ -3464,62 +3562,103 @@ final class KakuyomuViewer {
         }
         work.following = text.contains("フォロー中")
                 && !text.contains("フォローする");
-        // Logged-in work pages link 続きから読む straight to the
-        // account's saved episode.
-        Matcher continueLink = Pattern.compile(
-                "(?is)<a[^>]+href=\"(?:https://kakuyomu\\.jp)?/works/"
+        // Every episode anchor on the page, in document
+        // order, with its attributes. The 目次 rows carry
+        // widget-toc / WorkTocSection classes; the
+        // 続きから読む card above the 目次 (continue episode
+        // title + relative time) and other episode links do
+        // not. Collecting every anchor used to pull that
+        // continue episode to the top of the 目次, ahead of
+        // 第1話, and its index-0 position then hid the
+        // 続きから読む button as well.
+        Pattern episodeHref = Pattern.compile(
+                "href=\"(?:https://kakuyomu\\.jp)?/works/"
                         + Pattern.quote(workId)
-                        + "/episodes/(\\d+)\"[^>]*>(.*?)</a>")
-                .matcher(html);
-        while (continueLink.find()) {
-            if (stripTags(continueLink.group(2))
-                    .contains("続きから読む")) {
-                work.continueEpisodeId = continueLink.group(1);
-                break;
+                        + "/episodes/(\\d+)\"");
+        Matcher anchors = Pattern.compile(
+                "(?is)<a\\b([^>]*)>(.*?)</a>").matcher(html);
+        Map<String, Episode> tocEpisodes =
+                new LinkedHashMap<>();
+        Map<String, Episode> allEpisodes =
+                new LinkedHashMap<>();
+        while (anchors.find()) {
+            String attrs = anchors.group(1);
+            Matcher href = episodeHref.matcher(attrs);
+            if (!href.find()) continue;
+            String episodeId = href.group(1);
+            String label = stripTags(anchors.group(2)).trim();
+            // Logged-in work pages link 続きから読む straight
+            // to the account's saved episode.
+            if (work.continueEpisodeId.isEmpty()
+                    && (label.contains("続きから読む")
+                        || label.contains("続きを読む")
+                        || attrs.toLowerCase(
+                                java.util.Locale.ROOT)
+                                .contains("continuereading"))) {
+                work.continueEpisodeId = episodeId;
+            }
+            // Navigation buttons pointing at an episode are
+            // not its title: 続きから読む / 最新話へ etc. used
+            // to win by appearing before the 目次 and then
+            // block the formal anchor for the same ID.
+            if (label.isEmpty() || isEpisodeNavLabel(label)) {
+                continue;
+            }
+            Episode episode = new Episode();
+            episode.id = episodeId;
+            // The row label carries the 公開日 at its end;
+            // split it off so the row shows the title left
+            // and the date right in a smaller size.
+            String[] titleDate = splitEpisodeDate(label);
+            episode.title = titleDate[0];
+            episode.date = titleDate[1];
+            if (episode.date.isEmpty()) {
+                // Date only from this row: stop at the next
+                // episode anchor so the next row's date
+                // cannot attach to this episode.
+                int nextAnchor = html.indexOf(
+                        "/works/" + workId + "/episodes/",
+                        anchors.end());
+                int to = Math.min(html.length(),
+                        anchors.end() + 400);
+                if (nextAnchor > anchors.end()) {
+                    to = Math.min(to, nextAnchor);
+                }
+                Matcher date = Pattern.compile(
+                        "(\\d{4}/\\d{1,2}/\\d{1,2}|"
+                                + "\\d{4}年\\d{1,2}月\\d{1,2}日)")
+                        .matcher(stripTags(html.substring(
+                                anchors.end(), to)));
+                if (date.find()) episode.date = date.group(1);
+            }
+            // First occurrence wins within each set, so the
+            // 目次 keeps its published order (第1話 first)
+            // and is never re-sorted by reading position.
+            // One exception for the no-目次-markup fallback:
+            // a dateless early link (the 続き card, relative
+            // time only) yields to the dated formal row for
+            // the same episode when that row appears.
+            Episode earlier = allEpisodes.get(episode.id);
+            if (earlier == null) {
+                allEpisodes.put(episode.id, episode);
+            } else if (earlier.date.isEmpty()
+                    && !episode.date.isEmpty()) {
+                allEpisodes.remove(episode.id);
+                allEpisodes.put(episode.id, episode);
+            }
+            if (isTocEpisodeAnchor(attrs)) {
+                tocEpisodes.putIfAbsent(episode.id, episode);
             }
         }
         work.intro = introduction(html);
         if (work.intro.isEmpty()) {
             work.intro = metaContent(html, "og:description");
         }
-        Map<String, Episode> episodes = new LinkedHashMap<>();
-        Matcher anchors = Pattern.compile(
-                "(?is)<a[^>]+href=\"(?:https://kakuyomu\\.jp)?/works/"
-                        + Pattern.quote(workId)
-                        + "/episodes/(\\d+)\"[^>]*>(.*?)</a>")
-                .matcher(html);
-        while (anchors.find()) {
-            String title = stripTags(anchors.group(2)).trim();
-            // Navigation buttons pointing at an episode are
-            // not its title: 続きから読む / 最新話へ etc. used
-            // to win by appearing before the 目次 and then
-            // block the formal anchor for the same ID.
-            if (title.isEmpty() || isEpisodeNavLabel(title)
-                    || episodes.containsKey(anchors.group(1))) {
-                continue;
-            }
-            Episode episode = new Episode();
-            episode.id = anchors.group(1);
-            episode.title = title;
-            // Date only from this row: stop at the next
-            // episode anchor so the next row's date cannot
-            // attach to this episode.
-            int nextAnchor = html.indexOf(
-                    "/works/" + workId + "/episodes/",
-                    anchors.end());
-            int to = Math.min(html.length(),
-                    anchors.end() + 400);
-            if (nextAnchor > anchors.end()) {
-                to = Math.min(to, nextAnchor);
-            }
-            Matcher date = Pattern.compile(
-                    "(\\d{4}/\\d{1,2}/\\d{1,2}|"
-                            + "\\d{4}年\\d{1,2}月\\d{1,2}日)")
-                    .matcher(stripTags(
-                            html.substring(anchors.end(), to)));
-            if (date.find()) episode.date = date.group(1);
-            episodes.put(episode.id, episode);
-        }
+        // Prefer the 目次 rows alone; fall back to every
+        // episode anchor only when the page carries no
+        // recognisable 目次 markup.
+        Map<String, Episode> episodes = tocEpisodes.isEmpty()
+                ? allEpisodes : tocEpisodes;
         work.episodes.addAll(episodes.values());
         // Newest episode date doubles as the work's update time
         // for 直近更新 ordering.

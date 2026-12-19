@@ -3949,6 +3949,84 @@ public class MainActivityLayoutTest {
                 toc, "", "999999"));
         assertEquals(-1, KakuyomuViewer.lastReadIndex(-1));
 
+        // 目次 order: the 続きから読む card above the 目次
+        // links the continue episode (title + relative
+        // time) before 第1話. It must not pull that episode
+        // to the top of the 目次 nor hide 続きから読む by
+        // making it look like the first episode. Row labels
+        // carry the 公開日, split off for right-aligned
+        // small display.
+        String tocClass =
+                " class=\"widget-toc-episode-episodeTitle\"";
+        String workCard = "<meta property=\"og:title\""
+                + " content=\"勇者は、滅亡を願ふ。 - カクヨム\">"
+                + "<a href=\"/works/111/episodes/1027\">"
+                + "第27話 日本滅亡IV 11時間前</a>"
+                + "<a href=\"/works/111/episodes/1027\">"
+                + "続きから読む</a>"
+                + "<a" + tocClass
+                + " href=\"/works/111/episodes/1001\">"
+                + "第1話 人類の救世主 2026年12月6日 公開</a>"
+                + "<a" + tocClass
+                + " href=\"/works/111/episodes/1002\">"
+                + "第2話 裏切り 2026年12月6日 公開</a>"
+                + "<a" + tocClass
+                + " href=\"/works/111/episodes/1027\">"
+                + "第27話 日本滅亡IV 2026年12月19日 公開</a>";
+        KakuyomuViewer.Work cardWork =
+                KakuyomuViewer.parseWork(workCard, "111");
+        assertEquals(3, cardWork.episodes.size());
+        assertEquals("1001", cardWork.episodes.get(0).id);
+        assertEquals("第1話 人類の救世主",
+                cardWork.episodes.get(0).title);
+        assertEquals("2026年12月6日",
+                cardWork.episodes.get(0).date);
+        assertEquals("1002", cardWork.episodes.get(1).id);
+        assertEquals("1027", cardWork.episodes.get(2).id);
+        assertEquals("第27話 日本滅亡IV",
+                cardWork.episodes.get(2).title);
+        assertEquals("2026年12月19日",
+                cardWork.episodes.get(2).date);
+        assertEquals("1027", cardWork.continueEpisodeId);
+        int cardIdx = KakuyomuViewer.continueIndex(
+                cardWork.episodes,
+                cardWork.continueEpisodeId, "");
+        assertEquals(2, cardIdx);
+        assertTrue(KakuyomuViewer.workStarted(cardIdx,
+                cardWork.continueEpisodeId, "", "", ""));
+        // Same page without recognisable 目次 classes: the
+        // dated formal row still wins its published place.
+        KakuyomuViewer.Work plainWork = KakuyomuViewer
+                .parseWork(workCard.replace(tocClass, ""),
+                        "111");
+        assertEquals(3, plainWork.episodes.size());
+        assertEquals("1001", plainWork.episodes.get(0).id);
+        assertEquals("1027", plainWork.episodes.get(2).id);
+        assertEquals("2026年12月19日",
+                plainWork.episodes.get(2).date);
+        // 目次 anchor / date splitting / started judgement.
+        assertTrue(KakuyomuViewer.isTocEpisodeAnchor(
+                " class=\"WorkTocSection_link__ocg9K\""
+                        + " href=\"/works/111/episodes/1001\""));
+        assertFalse(KakuyomuViewer.isTocEpisodeAnchor(
+                " href=\"/works/111/episodes/1027\""));
+        assertEquals("第1話 人類の救世主",
+                KakuyomuViewer.splitEpisodeDate(
+                        "第1話 人類の救世主 2026年12月6日 公開")[0]);
+        assertEquals("2026年12月6日",
+                KakuyomuViewer.splitEpisodeDate(
+                        "第1話 人類の救世主 2026年12月6日 公開")[1]);
+        assertEquals("",
+                KakuyomuViewer.splitEpisodeDate("第1話")[1]);
+        assertFalse(KakuyomuViewer.workStarted(
+                0, "1001", "", "未読30話", "連載中 30話"));
+        assertTrue(KakuyomuViewer.workStarted(
+                -1, "", "1027", "", ""));
+        assertTrue(KakuyomuViewer.workStarted(
+                0, "", "", "未読3話", "連載中 30話"));
+        assertFalse(KakuyomuViewer.workStarted(
+                -1, "", "", "", ""));
+
         // Horizontal swipe switches 検索/ランキング/直近更新/
         // 閲覧履歴, clamped at both ends.
         assertEquals("ランキング",
