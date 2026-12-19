@@ -5187,6 +5187,132 @@ public class MainActivityLayoutTest {
                 "a\u202eb\u200b"));
     }
 
+    @Test
+    public void xxxMangaTabBarOpensNovelAndReturns()
+            throws Exception {
+        // 漫画1-3 / 動画メニュー -> 小説 and back, through the
+        // native tab switcher overlay. Regression: the 小説
+        // button looked dead from 漫画1 (tiny tap target over
+        // the reader's right-edge page-turn zone).
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        XxxPlayer player = new XxxPlayer(activity,
+                new XxxPlayer.Host() {
+                    @Override
+                    public void setXxxOrientation(int o) {}
+                    @Override
+                    public void onXxxAuthCancelled() {}
+                });
+        android.widget.FrameLayout container =
+                new android.widget.FrameLayout(activity);
+        activity.setContentView(container);
+        player.attach(container);
+        setField(player, "authenticated", true);
+        invoke(player, "showManga", 1);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, getIntField(player, "mangaPage"));
+
+        // Every manga page reaches the novel viewer, and the
+        // novel viewer reaches every manga page back.
+        for (int page = 1; page <= 3; page++) {
+            if (page > 1) {
+                clickTab(player, "漫画" + page);
+                assertEquals(page,
+                        getIntField(player, "mangaPage"));
+                assertFalse(getBoolField(player, "novelOpen"));
+            }
+            TextView novelTab = tabView(player, "小説");
+            assertNotNull("小説 tab missing on 漫画" + page,
+                    novelTab);
+            float density = novelTab.getResources()
+                    .getDisplayMetrics().density;
+            assertTrue("小説 tap target too small",
+                    novelTab.getMinHeight() >= 40 * density
+                            && novelTab.getMinWidth()
+                                    >= 36 * density);
+            novelTab.performClick();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue("novel did not open from 漫画" + page,
+                    getBoolField(player, "novelOpen"));
+            assertEquals(0, getIntField(player, "mangaPage"));
+        }
+
+        // Novel -> video menu closes the viewer.
+        clickTab(player, "縦");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(getBoolField(player, "novelOpen"));
+        assertEquals(0, getIntField(player, "mangaPage"));
+
+        // A stale novelOpen flag (viewer gone) must not make
+        // the 小説 button a no-op.
+        invoke(player, "showManga", 1);
+        setField(player, "novelOpen", true);
+        clickTab(player, "小説");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(getBoolField(player, "novelOpen"));
+        assertNotNull(getField(player, "novelViewer"));
+    }
+
+    private static TextView tabView(Object player, String label)
+            throws Exception {
+        View bar = (View) getField(player, "mangaTabBar");
+        assertNotNull("manga tab bar missing", bar);
+        ViewGroup group = (ViewGroup) bar;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof TextView
+                    && label.equals(((TextView) child)
+                            .getText().toString())) {
+                return (TextView) child;
+            }
+        }
+        return null;
+    }
+
+    private static void clickTab(Object player, String label)
+            throws Exception {
+        TextView tab = tabView(player, label);
+        assertNotNull(label + " tab missing", tab);
+        tab.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static java.lang.reflect.Field field(Object target,
+            String name) throws Exception {
+        java.lang.reflect.Field f =
+                target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
+    private static Object getField(Object target, String name)
+            throws Exception {
+        return field(target, name).get(target);
+    }
+
+    private static int getIntField(Object target, String name)
+            throws Exception {
+        return field(target, name).getInt(target);
+    }
+
+    private static boolean getBoolField(Object target,
+            String name) throws Exception {
+        return field(target, name).getBoolean(target);
+    }
+
+    private static void setField(Object target, String name,
+            Object value) throws Exception {
+        field(target, name).set(target, value);
+    }
+
+    private static void invoke(Object target, String name,
+            int arg) throws Exception {
+        java.lang.reflect.Method m = target.getClass()
+                .getDeclaredMethod(name, int.class);
+        m.setAccessible(true);
+        m.invoke(target, arg);
+    }
+
     private static GmailImap.Message mailMessage(String subject,
             String body) {
         GmailImap.Message message = new GmailImap.Message();

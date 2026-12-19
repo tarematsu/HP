@@ -564,7 +564,9 @@ final class XxxPlayer {
                 if (!isMangaNavigation(page, url)) {
                     v.stopLoading();
                     v.loadUrl("about:blank");
+                    return;
                 }
+                if (v == mangaView) bringMangaTabBarToFront();
             }
 
             @Override
@@ -656,7 +658,10 @@ final class XxxPlayer {
         removeMangaTabBar();
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(0x66111111);
+        bar.setBackgroundColor(0x99111111);
+        // Stay above the manga WebView surface even while it
+        // is still loading / repainting underneath.
+        bar.setElevation(dp(8));
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
         // Mirrors the player filter menu without NG (hidden on manga).
@@ -665,9 +670,15 @@ final class XxxPlayer {
             final int index = i;
             TextView tab = new TextView(activity);
             tab.setText(labels[i]);
-            tab.setTextSize(11);
+            tab.setTextSize(12);
             tab.setGravity(Gravity.CENTER);
-            tab.setPadding(dp(6), dp(3), dp(6), dp(3));
+            // Full-size tap targets: at the old ~20dp height a
+            // tap on 小説 easily missed and landed on the
+            // manga page instead (漫画1 turns the page on a
+            // right-edge tap, so the button looked dead).
+            tab.setMinWidth(dp(40));
+            tab.setMinHeight(dp(44));
+            tab.setPadding(dp(6), dp(10), dp(6), dp(10));
             boolean current = index >= 3 && index - 2 == currentPage;
             tab.setTextColor(current ? 0xddffffff : 0xaacccccc);
             tab.setBackgroundColor(current ? 0x992563eb : 0x00000000);
@@ -695,7 +706,10 @@ final class XxxPlayer {
         handle.setGravity(Gravity.CENTER);
         handle.setTextColor(0xccffffff);
         handle.setBackgroundColor(0x88111111);
-        handle.setPadding(dp(10), dp(6), dp(10), dp(6));
+        handle.setElevation(dp(8));
+        handle.setMinWidth(dp(44));
+        handle.setMinHeight(dp(44));
+        handle.setPadding(dp(10), dp(10), dp(10), dp(10));
         handle.setClickable(true);
         handle.setFocusable(true);
         handle.setVisibility(View.GONE);
@@ -794,11 +808,21 @@ final class XxxPlayer {
 
     private void onMangaTabSelected(int index) {
         if (index == 6) {
-            if (!novelOpen) showNovel();
+            boolean novelVisible = novelOpen && novelViewer != null
+                    && novelViewer.root().getVisibility()
+                            == View.VISIBLE
+                    && novelViewer.root().getParent() != null;
+            if (!novelVisible) showNovel();
+            else revealMangaTabBar();
             return;
         }
         if (index >= 3) {
-            if (index - 2 != mangaPage) showManga(index - 2);
+            if (index - 2 != mangaPage || mangaView == null
+                    || novelOpen) {
+                showManga(index - 2);
+            } else {
+                revealMangaTabBar();
+            }
             return;
         }
         playerOrientation = index == 0
@@ -819,7 +843,12 @@ final class XxxPlayer {
         destroyMangaView();
         destroyNovel();
         host.setXxxOrientation(playerOrientation);
-        if (webView != null) webView.requestFocus();
+        setPrivacyOverlayVisible(false);
+        if (webView != null) {
+            webView.setVisibility(View.VISIBLE);
+            webView.bringToFront();
+            webView.requestFocus();
+        }
     }
 
     private void destroyMangaView() {
@@ -850,11 +879,13 @@ final class XxxPlayer {
         destroyNovel();
         novelViewer = new NovelViewer(activity);
         novelOpen = true;
+        novelViewer.root().setVisibility(View.VISIBLE);
         root.addView(novelViewer.root(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         novelViewer.root().bringToFront();
         showMangaTabBar(4);
+        bringMangaTabBarToFront();
         setPrivacyOverlayVisible(false);
         novelViewer.show();
     }
