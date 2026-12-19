@@ -3630,6 +3630,32 @@ public class MainActivityLayoutTest {
                 "2026年12月19日 12:00更新")
                 > KakuyomuViewer.parseDateEpoch("2026/12/06"));
         assertEquals(0, KakuyomuViewer.parseDateEpoch(""));
+
+        // Horizontal swipe switches ランキング/閲覧履歴/直近更新,
+        // clamped at both ends.
+        assertEquals("閲覧履歴",
+                KakuyomuViewer.tabAfterSwipe("ランキング", 1));
+        assertEquals("直近更新",
+                KakuyomuViewer.tabAfterSwipe("閲覧履歴", 1));
+        assertEquals("ランキング",
+                KakuyomuViewer.tabAfterSwipe("閲覧履歴", -1));
+        assertEquals(null,
+                KakuyomuViewer.tabAfterSwipe("ランキング", -1));
+        assertEquals(null,
+                KakuyomuViewer.tabAfterSwipe("直近更新", 1));
+
+        // Reading settings clamp to their slider ranges.
+        assertEquals(KakuyomuViewer.MIN_TEXT_SIZE_SP,
+                KakuyomuViewer.clampTextSize(5));
+        assertEquals(KakuyomuViewer.MAX_TEXT_SIZE_SP,
+                KakuyomuViewer.clampTextSize(99));
+        assertEquals(17, KakuyomuViewer.clampTextSize(17));
+        assertTrue(KakuyomuViewer.clampLineSpacing(0.5f)
+                == KakuyomuViewer.MIN_LINE_SPACING);
+        assertTrue(KakuyomuViewer.clampLineSpacing(9f)
+                == KakuyomuViewer.MAX_LINE_SPACING);
+        assertTrue(KakuyomuViewer.clampLineSpacing(1.65f)
+                == 1.65f);
     }
 
     private static GmailImap.Message mailMessage(String subject,

@@ -1,6 +1,7 @@
 package com.tarematsu.news;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -9,6 +10,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -18,6 +20,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -105,6 +108,37 @@ final class KakuyomuViewer {
 
     private enum Page { LIST, WORK, EPISODE, WEB }
 
+    static final String[] TABS =
+            {"ランキング", "閲覧履歴", "直近更新"};
+    // Kakuyomu-only reading settings (persisted in prefs).
+    static final int MIN_TEXT_SIZE_SP = 13;
+    static final int MAX_TEXT_SIZE_SP = 24;
+    static final int DEFAULT_TEXT_SIZE_SP = 17;
+    static final float MIN_LINE_SPACING = 1.2f;
+    static final float MAX_LINE_SPACING = 2.2f;
+    static final float DEFAULT_LINE_SPACING = 1.65f;
+
+    /** Swipe destination tab, or null when clamped at an end. */
+    static String tabAfterSwipe(String current, int direction) {
+        int index = 0;
+        for (int i = 0; i < TABS.length; i++) {
+            if (TABS[i].equals(current)) index = i;
+        }
+        int next = index + direction;
+        return next < 0 || next >= TABS.length
+                ? null : TABS[next];
+    }
+
+    static int clampTextSize(int sizeSp) {
+        return Math.max(MIN_TEXT_SIZE_SP,
+                Math.min(MAX_TEXT_SIZE_SP, sizeSp));
+    }
+
+    static float clampLineSpacing(float spacing) {
+        return Math.max(MIN_LINE_SPACING,
+                Math.min(MAX_LINE_SPACING, spacing));
+    }
+
     private final Activity activity;
     private final Supplier<View> bottomNav;
     private final ExecutorService executor =
@@ -115,6 +149,7 @@ final class KakuyomuViewer {
             new LinkedHashMap<>();
     private Work currentWork;
     private EpisodePage currentEpisode;
+    private TextView bodyView;
     private WebView webView;
     private int generation;
 
@@ -192,14 +227,6 @@ final class KakuyomuViewer {
         return drawable;
     }
 
-    private GradientDrawable outline(int radiusDp) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(Color.TRANSPARENT);
-        drawable.setStroke(dp(1), GRAY);
-        drawable.setCornerRadius(dp(radiusDp));
-        return drawable;
-    }
-
     private LinearLayout.LayoutParams fixedRow(int heightDp) {
         return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp));
@@ -218,10 +245,225 @@ final class KakuyomuViewer {
         Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
     }
 
+    /**
+     * List scroll view whose horizontal swipe switches the
+     * ランキング / 閲覧履歴 / 直近更新 tab (same gesture rules as
+     * the ニュース tab: direction locks on the first decisive
+     * move, finger-follow with damping, extra damping and no
+     * switch at the clamped ends). Vertical scrolling and row
+     * taps are untouched.
+     */
+    private final class SwipeScrollView extends ScrollView {
+        private float startX;
+        private float startY;
+        private boolean horizontal;
+        private boolean vertical;
+
+        SwipeScrollView(Context context) {
+            super(context);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startX = event.getX();
+                    startY = event.getY();
+                    horizontal = false;
+                    vertical = false;
+                    return false;
+                case MotionEvent.ACTION_MOVE: {
+                    if (horizontal) return true;
+                    if (vertical) return false;
+                    float dx = event.getX() - startX;
+                    float dy = event.getY() - startY;
+                    if (MainActivity.isHorizontalSwipe(
+                            dx, dy, dp(18))) {
+                        horizontal = true;
+                        return true;
+                    }
+                    if (Math.abs(dy) > dp(12)
+                            && Math.abs(dy) >= Math.abs(dx)) {
+                        vertical = true;
+                    }
+                    return false;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (!horizontal) return super.onTouchEvent(event);
+            View content = getChildAt(0);
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = event.getX() - startX;
+                    boolean atEdge = tabAfterSwipe(
+                            tab, dx < 0 ? 1 : -1) == null;
+                    float damped = dx * (atEdge ? 0.15f : 0.35f);
+                    float shift = Math.max(-dp(96),
+                            Math.min(dp(96), damped));
+                    if (content != null) {
+                        content.animate().cancel();
+                        content.setTranslationX(shift);
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    float dx = event.getX() - startX;
+                    horizontal = false;
+                    String target = event.getActionMasked()
+                            == MotionEvent.ACTION_UP
+                            && Math.abs(dx) >= dp(
+                                    MainActivity
+                                            .SWIPE_SWITCH_THRESHOLD_DP)
+                            ? tabAfterSwipe(tab, dx < 0 ? 1 : -1)
+                            : null;
+                    if (target != null) {
+                        // Rebuilding the list drops the swipe
+                        // translation with the old view.
+                        tab = target;
+                        showList();
+                    } else if (content != null) {
+                        content.animate().translationX(0)
+                                .setDuration(180).start();
+                    }
+                    return true;
+                }
+                default:
+                    return true;
+            }
+        }
+    }
+
+    // ---------- reading settings (文字サイズ / 行間) ----------
+
+    private int textSizeSp() {
+        return clampTextSize(prefs().getInt(
+                "textSizeSp", DEFAULT_TEXT_SIZE_SP));
+    }
+
+    private float lineSpacing() {
+        return clampLineSpacing(prefs().getFloat(
+                "lineSpacing", DEFAULT_LINE_SPACING));
+    }
+
+    /** Top-right "Aa" button opening the reading settings. */
+    private TextView textSettingsButton() {
+        TextView button = tv("Aa", 16, INK, true);
+        button.setGravity(Gravity.CENTER);
+        button.setContentDescription("文字サイズ・行間設定");
+        button.setOnClickListener(v -> showTextSettings());
+        return button;
+    }
+
+    private void applyTextSettings() {
+        if (bodyView != null) {
+            bodyView.setTextSize(textSizeSp());
+            bodyView.setLineSpacing(0, lineSpacing());
+        }
+    }
+
+    private void showTextSettings() {
+        LinearLayout box = col();
+        box.setPadding(dp(24), dp(20), dp(24), dp(8));
+        TextView sizeLabel = tv("", 14, INK, true);
+        box.addView(sizeLabel);
+        SeekBar sizeBar = new SeekBar(activity);
+        sizeBar.setMax(MAX_TEXT_SIZE_SP - MIN_TEXT_SIZE_SP);
+        sizeBar.setProgress(textSizeSp() - MIN_TEXT_SIZE_SP);
+        box.addView(sizeBar);
+        TextView spacingLabel = tv("", 14, INK, true);
+        spacingLabel.setPadding(0, dp(16), 0, 0);
+        box.addView(spacingLabel);
+        SeekBar spacingBar = new SeekBar(activity);
+        spacingBar.setMax(Math.round(
+                (MAX_LINE_SPACING - MIN_LINE_SPACING) * 10));
+        spacingBar.setProgress(Math.round(
+                (lineSpacing() - MIN_LINE_SPACING) * 10));
+        box.addView(spacingBar);
+        TextView preview = tv(
+                "『雨宮さん、日本にいる信者の方々と"
+                        + "連絡が取れません』\n"
+                        + "本文のプレビューです。",
+                textSizeSp(), INK, false);
+        preview.setLineSpacing(0, lineSpacing());
+        preview.setBackground(rounded(BG2, 12));
+        preview.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams previewParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        previewParams.topMargin = dp(20);
+        box.addView(preview, previewParams);
+
+        Runnable refresh = () -> {
+            sizeLabel.setText("文字サイズ " + textSizeSp());
+            spacingLabel.setText(String.format(
+                    java.util.Locale.JAPAN,
+                    "行間 %.2f", lineSpacing()));
+            preview.setTextSize(textSizeSp());
+            preview.setLineSpacing(0, lineSpacing());
+        };
+        refresh.run();
+        SeekBar.OnSeekBarChangeListener listener =
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(
+                            SeekBar bar, int progress,
+                            boolean fromUser) {
+                        if (!fromUser) return;
+                        if (bar == sizeBar) {
+                            prefs().edit().putInt("textSizeSp",
+                                    clampTextSize(MIN_TEXT_SIZE_SP
+                                            + progress)).apply();
+                        } else {
+                            prefs().edit().putFloat("lineSpacing",
+                                    clampLineSpacing(
+                                            MIN_LINE_SPACING
+                                                    + progress
+                                                            / 10f))
+                                    .apply();
+                        }
+                        refresh.run();
+                        applyTextSettings();
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar bar) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar bar) {
+                    }
+                };
+        sizeBar.setOnSeekBarChangeListener(listener);
+        spacingBar.setOnSeekBarChangeListener(listener);
+
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle("文字サイズ・行間")
+                .setView(box)
+                .setPositiveButton("閉じる", null)
+                .create();
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(
+                    rounded(BG, 16));
+        }
+        int titleId = activity.getResources().getIdentifier(
+                "alertTitle", "id", "android");
+        TextView title = dialog.findViewById(titleId);
+        if (title != null) title.setTextColor(INK);
+    }
+
     // ---------- list screen ----------
 
     void showList() {
         page = Page.LIST;
+        bodyView = null;
         destroyWebView();
         LinearLayout root = col();
         root.setBackgroundColor(BG);
@@ -232,6 +474,10 @@ final class KakuyomuViewer {
                 Typeface.SERIF, Typeface.BOLD));
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(textSettingsButton(),
+                new LinearLayout.LayoutParams(
+                        dp(44),
+                        ViewGroup.LayoutParams.MATCH_PARENT));
         TextView login = tv(hasSession() ? "再ログイン" : "ログイン",
                 13, BLUE, true);
         login.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -240,8 +486,7 @@ final class KakuyomuViewer {
         root.addView(bar, fixedRow(56));
 
         LinearLayout tabs = row();
-        for (String name : new String[]{
-                "ランキング", "閲覧履歴", "直近更新"}) {
+        for (String name : TABS) {
             LinearLayout cell = col();
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             boolean selected = name.equals(tab);
@@ -266,7 +511,11 @@ final class KakuyomuViewer {
         root.addView(divider());
 
         LinearLayout content = col();
-        ScrollView scroll = scrollOf(content);
+        ScrollView scroll = new SwipeScrollView(activity);
+        scroll.setBackgroundColor(BG);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(bottomNav.get(), fixedRow(62));
@@ -563,6 +812,10 @@ final class KakuyomuViewer {
         View spacer = new View(activity);
         bar.addView(spacer, new LinearLayout.LayoutParams(
                 0, dp(1), 1f));
+        bar.addView(textSettingsButton(),
+                new LinearLayout.LayoutParams(
+                        dp(44),
+                        ViewGroup.LayoutParams.MATCH_PARENT));
         TextView share = tv("↗", 20, INK, false);
         share.setGravity(Gravity.CENTER);
         share.setContentDescription("共有");
@@ -588,6 +841,7 @@ final class KakuyomuViewer {
 
     private void showWork(Work work, boolean fresh) {
         page = Page.WORK;
+        bodyView = null;
         currentWork = work;
         if (fresh) recordWorkHistory(work);
         destroyWebView();
@@ -716,14 +970,9 @@ final class KakuyomuViewer {
                 openEpisode(work.id, episodeId);
             }
         });
-        LinearLayout.LayoutParams readParams =
-                new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        readParams.rightMargin = dp(12);
-        actions.addView(read, readParams);
-        TextView follow = followButton(work);
-        actions.addView(follow, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actions.addView(read, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(actions);
         activity.setContentView(root);
     }
@@ -733,41 +982,6 @@ final class KakuyomuViewer {
         wrap.setPadding(0, dp(14), 0, dp(14));
         wrap.addView(divider());
         return wrap;
-    }
-
-    private TextView followButton(Work work) {
-        TextView follow = tv(
-                work.following ? "フォロー中" : "＋ フォローする",
-                16, INK, true);
-        follow.setGravity(Gravity.CENTER);
-        follow.setBackground(outline(28));
-        follow.setPadding(0, dp(15), 0, dp(15));
-        follow.setOnClickListener(v -> toggleFollow(work, follow));
-        return follow;
-    }
-
-    private void toggleFollow(Work work, TextView button) {
-        if (!hasSession()) {
-            showLogin();
-            return;
-        }
-        button.setEnabled(false);
-        executor.execute(() -> {
-            boolean ok = postAction(
-                    workUrl(work.id), "follow");
-            activity.runOnUiThread(() -> {
-                button.setEnabled(true);
-                if (ok) {
-                    work.following = !work.following;
-                    button.setText(work.following
-                            ? "フォロー中" : "＋ フォローする");
-                    listCache.remove("直近更新");
-                } else {
-                    toast("Webページでフォローしてください");
-                    showWeb(workUrl(work.id));
-                }
-            });
-        });
     }
 
     // ---------- episode screen ----------
@@ -791,7 +1005,7 @@ final class KakuyomuViewer {
                 if (episode.body.isEmpty()) {
                     throw new IllegalStateException("parse failed");
                 }
-                // Work metadata for 続きから / follow button.
+                // Work metadata for 続きから読む.
                 Work work = currentWork;
                 if (work == null || !work.id.equals(workId)) {
                     try {
@@ -844,9 +1058,11 @@ final class KakuyomuViewer {
         title.setLineSpacing(0, 1.35f);
         title.setPadding(0, dp(12), 0, dp(28));
         content.addView(title);
-        TextView body = tv(episode.body, 17, INK, false);
-        body.setLineSpacing(0, 1.65f);
+        TextView body = tv(
+                episode.body, textSizeSp(), INK, false);
+        body.setLineSpacing(0, lineSpacing());
         body.setTextIsSelectable(true);
+        bodyView = body;
         content.addView(body);
 
         LinearLayout actions = row();
@@ -877,9 +1093,6 @@ final class KakuyomuViewer {
             counts.addView(comments);
         }
         content.addView(counts);
-        if (currentWork != null) {
-            content.addView(followButton(currentWork));
-        }
         if (!episode.nextId.isEmpty()) {
             LinearLayout next = col();
             next.setBackgroundColor(BG2);
