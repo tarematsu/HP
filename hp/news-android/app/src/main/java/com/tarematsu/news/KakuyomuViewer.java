@@ -20,6 +20,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -333,8 +334,25 @@ final class KakuyomuViewer {
             Executors.newSingleThreadExecutor();
     private Page page = Page.LIST;
     private String tab = "ランキング";
+    // Bounded LRU: cache keys include every genre and every
+    // search query typed, so an unbounded map kept every list
+    // ever loaded for the life of the process. Access order
+    // keeps the tabs/genres actually revisited; evicted lists
+    // are simply re-fetched on next visit.
+    static final int LIST_CACHE_MAX = 12;
     private final Map<String, List<Work>> listCache =
-            new LinkedHashMap<>();
+            new LinkedHashMap<String, List<Work>>(
+                    16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, List<Work>> eldest) {
+                    return size() > LIST_CACHE_MAX;
+                }
+            };
+    // 応援 POST in flight: 連打 must not queue duplicate posts
+    // (or duplicate Web fallbacks) on the single executor.
+    private boolean supportInFlight;
+    private long webRendererGoneAt;
     private Work currentWork;
     private EpisodePage currentEpisode;
     private TextView bodyView;
@@ -1353,21 +1371,6 @@ final class KakuyomuViewer {
         final int gen = ++generation;
         final boolean hadCache = listCache.containsKey(requestedKey);
         final boolean[] done = {false};
-        if (!hadCache) {
-            // Watchdog: whatever happens on the network, the
-            // loading screen ends in error/retry/login/local
-            // fallback instead of spinning forever.
-            listWatchdog = () -> {
-                if (done[0] || gen != generation
-                        || page != Page.LIST
-                        || !requestedKey.equals(cacheKey(tab))) {
-                    return;
-                }
-                generation++;
-                renderListError(content, requestedTab);
-            };
-            uiHandler.postDelayed(listWatchdog, LIST_WATCHDOG_MS);
-        }
         executor.execute(() -> {
             // A newer screen superseded this load while it sat
             // in the single-thread queue: skip it instead of
@@ -1377,6 +1380,36 @@ final class KakuyomuViewer {
             if (gen != generation) return;
             fetchDeadlineMs =
                     System.currentTimeMillis() + LIST_DEADLINE_MS;
+            if (!hadCache) {
+                // Watchdog: whatever happens on the network, the
+                // loading screen ends in error/retry/login/local
+                // fallback instead of spinning forever. Armed
+                // here, when execution actually starts, not when
+                // the load was queued: queue wait behind another
+                // tab's fetch must not eat the watchdog budget
+                // and error out a load that is still well within
+                // its own deadline.
+                uiHandler.post(() -> {
+                    if (done[0] || gen != generation
+                            || page != Page.LIST
+                            || !requestedKey.equals(cacheKey(tab))) {
+                        return;
+                    }
+                    cancelListWatchdog();
+                    listWatchdog = () -> {
+                        if (done[0] || gen != generation
+                                || page != Page.LIST
+                                || !requestedKey.equals(
+                                        cacheKey(tab))) {
+                            return;
+                        }
+                        generation++;
+                        renderListError(content, requestedTab);
+                    };
+                    uiHandler.postDelayed(listWatchdog,
+                            LIST_WATCHDOG_MS);
+                });
+            }
             try {
                 List<Work> works = fetchList(requestedTab, gen);
                 activity.runOnUiThread(() -> {
@@ -2099,6 +2132,19 @@ final class KakuyomuViewer {
                     }
                 }, 3000);
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v,
+                    RenderProcessGoneDetail detail) {
+                // Without this the dead 1px view stayed in the
+                // hierarchy and the default handling killed the
+                // whole app process. Reflection is best-effort:
+                // drop it, the episode screen is unaffected.
+                if (v == reflectionWebView) {
+                    destroyReflectionWebView();
+                }
+                return true;
+            }
         });
         root.addView(view, new LinearLayout.LayoutParams(1, 1));
         view.loadUrl(episodeUrl(
@@ -2107,9 +2153,13 @@ final class KakuyomuViewer {
 
     private void destroyReflectionWebView() {
         if (reflectionWebView != null) {
-            reflectionWebView.stopLoading();
-            reflectionWebView.destroy();
+            WebView view = reflectionWebView;
             reflectionWebView = null;
+            view.stopLoading();
+            if (view.getParent() instanceof ViewGroup) {
+                ((ViewGroup) view.getParent()).removeView(view);
+            }
+            view.destroy();
         }
     }
 
@@ -2131,29 +2181,45 @@ final class KakuyomuViewer {
     }
 
     private void support(EpisodePage episode) {
+        if (supportInFlight) return;
         if (!hasSession()) {
             showLogin();
             return;
         }
+        supportInFlight = true;
         final int gen = generation;
-        executor.execute(() -> {
-            fetchDeadlineMs =
-                    System.currentTimeMillis() + LIST_DEADLINE_MS;
-            boolean ok = postAction(episodeUrl(
-                    episode.workId, episode.episodeId), "support");
-            activity.runOnUiThread(() -> {
-                if (gen != generation || page != Page.EPISODE) {
-                    return;
-                }
-                if (ok) {
-                    toast("応援しました");
-                } else {
-                    toast("Webページで応援してください");
-                    showWeb(episodeUrl(
-                            episode.workId, episode.episodeId));
-                }
+        try {
+            executor.execute(() -> {
+                fetchDeadlineMs =
+                        System.currentTimeMillis()
+                                + LIST_DEADLINE_MS;
+                boolean ok = postAction(episodeUrl(
+                        episode.workId, episode.episodeId),
+                        "support");
+                activity.runOnUiThread(() -> {
+                    // Always release the guard, even when the
+                    // user already left the episode, or 応援
+                    // stays dead for the rest of the process.
+                    supportInFlight = false;
+                    if (gen != generation
+                            || page != Page.EPISODE) {
+                        return;
+                    }
+                    if (ok) {
+                        toast("応援しました");
+                    } else {
+                        toast("Webページで応援してください");
+                        showWeb(episodeUrl(
+                                episode.workId,
+                                episode.episodeId));
+                    }
+                });
             });
-        });
+        } catch (RuntimeException e) {
+            // Executor already shut down (destroy): do not
+            // leave the guard latched.
+            supportInFlight = false;
+        }
     }
 
     // ---------- login / web fallback ----------
@@ -2276,6 +2342,35 @@ final class KakuyomuViewer {
                     finishLogin();
                 }
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view,
+                    RenderProcessGoneDetail detail) {
+                // Returning true keeps the app alive; the dead
+                // view must leave the hierarchy. Re-open the
+                // same page once (login included); a crash loop
+                // falls back to the page that opened the Web
+                // view instead of spinning on a blank screen.
+                if (view != webView) return true;
+                String retryUrl = webUrl;
+                boolean retryLogin = webLogin;
+                destroyWebView();
+                if (page != Page.WEB
+                        || activity.isFinishing()
+                        || activity.isDestroyed()) {
+                    return true;
+                }
+                long now = System.currentTimeMillis();
+                if (!retryUrl.isEmpty()
+                        && now - webRendererGoneAt > 10000) {
+                    webRendererGoneAt = now;
+                    showWeb(retryUrl, retryLogin);
+                } else {
+                    toast("ページを表示できませんでした");
+                    returnFromWeb();
+                }
+                return true;
+            }
         });
         webView.loadUrl(url);
         root.addView(webView, new LinearLayout.LayoutParams(
@@ -2285,9 +2380,13 @@ final class KakuyomuViewer {
 
     private void destroyWebView() {
         if (webView != null) {
-            webView.stopLoading();
-            webView.destroy();
+            WebView view = webView;
             webView = null;
+            view.stopLoading();
+            if (view.getParent() instanceof ViewGroup) {
+                ((ViewGroup) view.getParent()).removeView(view);
+            }
+            view.destroy();
         }
     }
 

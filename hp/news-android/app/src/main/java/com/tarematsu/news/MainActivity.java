@@ -322,7 +322,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
-        fontScale = prefs().getFloat("fontScale", 1f);
+        fontScale = safeFontScale();
         schedulePeriodicRefresh();
         MailNotifier.ensureChannel(this);
         MailIdleService.start(this);
@@ -544,6 +544,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (xxxPlayer != null) {
+            // pauseTimers() is process-wide: always resume
+            // on return, even when landing on another tab
+            // (e.g. via a mail notification), or Kakuyomu
+            // WebView JS timers stay stopped.
+            xxxPlayer.resumeTimers();
+        }
+        // If install permission was just granted in
+        // settings, re-prompt the pending update.
+        AppUpdater.resumePendingInstall(this);
         if (screen == Screen.XXX && xxxPlayer != null) {
             xxxPlayer.onResume();
         }
@@ -697,28 +707,67 @@ public class MainActivity extends Activity {
         return getSharedPreferences("news-ui", MODE_PRIVATE);
     }
 
+    /** Type/NaN-safe font scale (corrupt prefs must not
+     *  crash startup or propagate NaN into text sizes). */
+    private float safeFontScale() {
+        try {
+            float value = prefs().getFloat("fontScale", 1f);
+            if (Float.isNaN(value) || Float.isInfinite(value)) {
+                return 1f;
+            }
+            return Math.max(0.8f, Math.min(1.5f, value));
+        } catch (Exception e) {
+            return 1f;
+        }
+    }
+
     static void schedulePeriodicRefresh(android.content.Context context) {
         JobScheduler scheduler =
                 context.getSystemService(JobScheduler.class);
         if (scheduler == null) return;
-        JobInfo job = new JobInfo.Builder(JOB_ID,
-                new ComponentName(context, RefreshJobService.class))
-                .setPeriodic(PERIODIC_JOB_INTERVAL_MS,
-                        10L * 60 * 1000)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
-                .setPersisted(true)
-                .build();
-        scheduler.schedule(job);
+        // Re-scheduling on every launch resets the periodic
+        // window, so frequent app opens could starve the
+        // background jobs forever. Only (re)schedule when
+        // missing or parameters changed.
+        JobInfo existing = scheduler.getPendingJob(JOB_ID);
+        if (existing == null
+                || existing.getIntervalMillis()
+                        != PERIODIC_JOB_INTERVAL_MS
+                || existing.getNetworkType()
+                        != JobInfo.NETWORK_TYPE_UNMETERED
+                || !existing.isPersisted()) {
+            JobInfo job = new JobInfo.Builder(JOB_ID,
+                    new ComponentName(
+                            context, RefreshJobService.class))
+                    .setPeriodic(PERIODIC_JOB_INTERVAL_MS,
+                            10L * 60 * 1000)
+                    .setRequiredNetworkType(
+                            JobInfo.NETWORK_TYPE_UNMETERED)
+                    .setPersisted(true)
+                    .build();
+            scheduler.schedule(job);
+        }
         // New-mail notifications: realtime IMAP IDLE foreground
         // service is primary; this 15-min direct IMAP poll is
         // the fallback for when it is not running.
-        JobInfo mailJob = new JobInfo.Builder(4202,
-                new ComponentName(context, RefreshJobService.class))
-                .setPeriodic(15L * 60 * 1000, 5L * 60 * 1000)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPersisted(true)
-                .build();
-        scheduler.schedule(mailJob);
+        JobInfo existingMail = scheduler.getPendingJob(4202);
+        if (existingMail == null
+                || existingMail.getIntervalMillis()
+                        != 15L * 60 * 1000
+                || existingMail.getNetworkType()
+                        != JobInfo.NETWORK_TYPE_ANY
+                || !existingMail.isPersisted()) {
+            JobInfo mailJob = new JobInfo.Builder(4202,
+                    new ComponentName(
+                            context, RefreshJobService.class))
+                    .setPeriodic(15L * 60 * 1000,
+                            5L * 60 * 1000)
+                    .setRequiredNetworkType(
+                            JobInfo.NETWORK_TYPE_ANY)
+                    .setPersisted(true)
+                    .build();
+            scheduler.schedule(mailJob);
+        }
     }
 
     private void schedulePeriodicRefresh() {
@@ -1872,9 +1921,38 @@ public class MainActivity extends Activity {
     /** Locally-read mail ids (IMAP stays BODY.PEEK read-only, so
      *  the server \Seen flag never changes; display state is
      *  tracked on-device and persisted). */
-    private java.util.Set<String> mailReadIds() {
-        return new java.util.HashSet<>(prefs().getStringSet(
-                "mailReadIds", java.util.Collections.emptySet()));
+    /** Read ids in insertion order (oldest first), so
+     *  eviction drops the oldest instead of an arbitrary
+     *  HashSet entry that may be recently read. Stored as
+     *  a newline-joined string; migrates the legacy set. */
+    private java.util.LinkedHashSet<String> mailReadIds() {
+        java.util.LinkedHashSet<String> out =
+                new java.util.LinkedHashSet<>();
+        try {
+            String ordered =
+                    prefs().getString("mailReadIdsOrdered", "");
+            if (ordered != null && !ordered.isEmpty()) {
+                for (String id : ordered.split("\n")) {
+                    if (!id.isEmpty()) out.add(id);
+                }
+                return out;
+            }
+            java.util.Set<String> legacy = prefs().getStringSet(
+                    "mailReadIds",
+                    java.util.Collections.emptySet());
+            if (legacy != null) out.addAll(legacy);
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private void saveMailReadIds(
+            java.util.LinkedHashSet<String> read) {
+        prefs().edit()
+                .putString("mailReadIdsOrdered",
+                        String.join("\n", read))
+                .remove("mailReadIds")
+                .apply();
     }
 
     private void applyMailReadIds(JSONArray all) {
@@ -1906,7 +1984,8 @@ public class MainActivity extends Activity {
                     it.next(); it.remove();
                 }
             }
-            prefs().edit().putStringSet("mailReadIds", read).apply();
+            saveMailReadIds(
+                    (java.util.LinkedHashSet<String>) read);
         }
         if (mailAll != null) {
             applyMailReadIds(mailAll);
@@ -2123,8 +2202,11 @@ public class MainActivity extends Activity {
             }
             saveButton.setEnabled(false);
             saveButton.setText("接続確認中…");
-            boolean accountChanged = !GmailImap.email(this)
-                    .equalsIgnoreCase(email);
+            // Capture the account generation before the slow
+            // connection check: if the account is deleted (or
+            // re-saved) while checking, this save must abort
+            // instead of resurrecting/overwriting it.
+            int generation = GmailImap.accountGeneration();
             new Thread(() -> {
                 String result;
                 boolean ok = false;
@@ -2133,18 +2215,29 @@ public class MainActivity extends Activity {
                     // working account.
                     int count = GmailImap.testCredentials(
                             email, password);
-                    GmailImap.saveCredentials(this, email,
-                            password);
-                    if (accountChanged) {
-                        MailNotifier.resetWatermark(this);
-                        prefs().edit().remove("mailReadIds")
-                                .apply();
-                        NewsStore.clearMailArticles(this);
-                        MailIdleService.stop(this);
+                    // Cleanup for an address change runs inside
+                    // the account lock (see GmailImap), atomic
+                    // with the save itself.
+                    boolean saved = GmailImap.saveCredentials(
+                            this, email, password, generation,
+                            () -> {
+                                MailNotifier.resetWatermark(this);
+                                prefs().edit()
+                                        .remove("mailReadIds")
+                                        .remove("mailReadIdsOrdered")
+                                        .apply();
+                                NewsStore.clearMailArticles(this);
+                                NewsStore.clearCardUsageBuffer(this);
+                                MailIdleService.stop(this);
+                            });
+                    if (saved) {
+                        result = "Gmail接続OK（受信トレイ " + count
+                                + "件）。単体受信を開始します";
+                        ok = true;
+                    } else {
+                        result = "アカウント状態が変わったため"
+                                + "保存を中止しました";
                     }
-                    result = "Gmail接続OK（受信トレイ " + count
-                            + "件）。単体受信を開始します";
-                    ok = true;
                 } catch (Exception e) {
                     result = "接続失敗: " + e.getMessage();
                 }
@@ -2155,7 +2248,12 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, message,
                             Toast.LENGTH_LONG).show();
                     saveButton.setEnabled(true);
-                    if (success) {
+                    // A delete/re-save after this save landed
+                    // (generation moved past generation+1) owns
+                    // the account state now; do not restart IDLE
+                    // or jump screens for the superseded save.
+                    if (success && GmailImap.accountGeneration()
+                            == generation + 1) {
                         MailIdleService.start(this);
                         // Never steal the screen (above all
                         // XXX, which must lock on exit) when
@@ -2183,15 +2281,24 @@ public class MainActivity extends Activity {
                     outline(Color.rgb(235, 90, 90), 24));
             deleteButton.setOnClickListener(v -> {
                 int generation = GmailImap.accountGeneration();
-                // clearCredentials waits on INBOX_LOCK, which a
-                // slow mail fetch may hold; never block the UI.
-                // The generation guard stops this delete from
-                // wiping an account saved in the meantime.
+                // clearCredentials waits on the account lock
+                // (and INBOX_LOCK inside it), which a slow mail
+                // fetch may hold; never block the UI. The
+                // generation guard plus cleanup-inside-the-lock
+                // stop this delete from wiping an account saved
+                // in the meantime: the callback runs only when
+                // this delete actually cleared the account.
                 new Thread(() -> {
-                    GmailImap.clearCredentials(this, generation);
-                    MailNotifier.resetWatermark(this);
-                    prefs().edit().remove("mailReadIds").apply();
-                    NewsStore.clearMailArticles(this);
+                    GmailImap.clearCredentials(this, generation,
+                            () -> {
+                                MailNotifier.resetWatermark(this);
+                                prefs().edit()
+                                        .remove("mailReadIds")
+                                        .remove("mailReadIdsOrdered")
+                                        .apply();
+                                NewsStore.clearMailArticles(this);
+                                NewsStore.clearCardUsageBuffer(this);
+                            });
                 }, "gmail-clear").start();
                 MailIdleService.stop(this);
                 Toast.makeText(this, "Gmailアカウントを削除しました",

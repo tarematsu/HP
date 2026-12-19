@@ -116,6 +116,16 @@ final class XxxPlayer {
     private CancellationSignal cancellationSignal;
     private boolean authenticated;
     private boolean authPromptActive;
+    // Generation of the current authentication attempt. lock() /
+    // onPause() bump it, so a success/error callback delivered
+    // after the user already left (or after a newer prompt
+    // started) is recognised as stale and ignored instead of
+    // unlocking behind the overlay or cancelling the new prompt.
+    private int authGeneration;
+    // WebView.pauseTimers() is global to every WebView in the
+    // process, not just this player: remember that we paused so
+    // resumeTimers() can undo it from any screen.
+    private boolean timersPaused;
     private boolean foreground = true;
     private boolean clearHistoryAfterLoad;
     private boolean playerLoaded;
@@ -148,6 +158,12 @@ final class XxxPlayer {
 
     private void build() {
         webView = new WebView(activity);
+        if (timersPaused) {
+            // A renderer crash left the global timer pause in
+            // place with no instance to lift it; do it now.
+            webView.resumeTimers();
+            timersPaused = false;
+        }
         webView.setBackgroundColor(0xff000000);
         webView.setFilterTouchesWhenObscured(true);
         webView.setFocusable(true);
@@ -212,6 +228,7 @@ final class XxxPlayer {
         }
         setPrivacyOverlayVisible(true);
         authPromptActive = true;
+        final int generation = ++authGeneration;
         cancellationSignal = new CancellationSignal();
         Executor executor = activity.getMainExecutor();
         BiometricPrompt.Builder b = new BiometricPrompt.Builder(activity)
@@ -221,27 +238,57 @@ final class XxxPlayer {
         } else {
             b.setNegativeButton(activity.getString(
                     android.R.string.cancel), executor,
-                    (d, w) -> host.onXxxAuthCancelled());
+                    (d, w) -> {
+                        if (generation == authGeneration
+                                && authPromptActive) {
+                            authPromptActive = false;
+                            host.onXxxAuthCancelled();
+                        }
+                    });
         }
         try {
             b.build().authenticate(cancellationSignal, executor,
-                    new AuthCallback());
+                    new AuthCallback(generation));
         } catch (RuntimeException e) {
-            authPromptActive = false;
-            host.onXxxAuthCancelled();
+            if (generation == authGeneration) {
+                authPromptActive = false;
+                cancellationSignal = null;
+                host.onXxxAuthCancelled();
+            }
         }
     }
 
     private final class AuthCallback
             extends BiometricPrompt.AuthenticationCallback {
+        private final int generation;
+
+        AuthCallback(int generation) {
+            this.generation = generation;
+        }
+
         @Override
         public void onAuthenticationSucceeded(
                 BiometricPrompt.AuthenticationResult result) {
+            // Stale attempt (locked / backgrounded / superseded
+            // by a newer prompt while this one was in flight):
+            // touch nothing, least of all authenticated, or the
+            // tab would unlock without a fresh prompt.
+            if (generation != authGeneration
+                    || !authPromptActive) {
+                return;
+            }
             authPromptActive = false;
             cancellationSignal = null;
-            authenticated = true;
+            // Confirm foreground before unlocking: setting
+            // authenticated here and bailing out afterwards left
+            // the black overlay up with authenticate() refusing
+            // to run again (already authenticated).
             if (!foreground || activity.isFinishing()
-                    || activity.isDestroyed()) return;
+                    || activity.isDestroyed()
+                    || root == null || webView == null) {
+                return;
+            }
+            authenticated = true;
             host.setXxxOrientation(mangaPage >= 1
                     ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     : playerOrientation);
@@ -267,10 +314,19 @@ final class XxxPlayer {
 
         @Override
         public void onAuthenticationError(int code, CharSequence msg) {
+            // Includes the error delivered for our own cancel in
+            // lock() / onPause(): that attempt is already
+            // invalidated, so it must not clear a newer prompt's
+            // state or report a cancellation nobody asked for.
+            if (generation != authGeneration
+                    || !authPromptActive) {
+                return;
+            }
             authPromptActive = false;
             cancellationSignal = null;
             if (!authenticated && foreground
-                    && !activity.isFinishing()) {
+                    && !activity.isFinishing()
+                    && !activity.isDestroyed()) {
                 host.onXxxAuthCancelled();
             }
         }
@@ -287,6 +343,9 @@ final class XxxPlayer {
 
     /** Leaving the tab: lock everything behind the black overlay. */
     void lock() {
+        // Invalidate any in-flight prompt first: its success
+        // callback may still be delivered after the cancel.
+        authGeneration++;
         authenticated = false;
         authPromptActive = false;
         if (cancellationSignal != null) {
@@ -307,6 +366,8 @@ final class XxxPlayer {
         setPrivacyOverlayVisible(true);
         hideCustomView();
         foreground = false;
+        // A prompt still in flight must not unlock on return.
+        authGeneration++;
         authenticated = false;
         authPromptActive = false;
         if (cancellationSignal != null) {
@@ -316,7 +377,11 @@ final class XxxPlayer {
         if (webView != null) {
             muteAndPause();
             webView.onPause();
+            // Global to all WebViews in the process; undone by
+            // resumeTimers(), which the host calls on every
+            // Activity resume regardless of the visible screen.
             webView.pauseTimers();
+            timersPaused = true;
         }
         if (mangaView != null) {
             mangaView.clearHistory();
@@ -324,13 +389,46 @@ final class XxxPlayer {
         }
     }
 
+    /**
+     * Undo the global WebView timer pause from onPause(). The
+     * host must call this from Activity.onResume() on every
+     * screen, not only while XXX is selected: backgrounding in
+     * XXX and returning to another tab (auth cancelled, renderer
+     * gone) otherwise left every WebView in the app (ニュース /
+     * カクヨム included) with frozen timers. Never authenticates
+     * or uncovers the player; it only marks the activity
+     * foreground again so a later tab entry can prompt.
+     */
+    void resumeTimers() {
+        foreground = true;
+        if (!timersPaused) return;
+        WebView any = webView != null ? webView : mangaView;
+        if (any == null && !activity.isDestroyed()) {
+            // Both views are gone (renderer crash) but the
+            // global pause is still in effect; any instance
+            // can lift it.
+            try {
+                any = new WebView(activity);
+                any.resumeTimers();
+                any.destroy();
+                timersPaused = false;
+            } catch (RuntimeException ignored) {
+                // Keep timersPaused: build() retries on the
+                // next tab entry.
+            }
+            return;
+        }
+        if (any != null) {
+            any.resumeTimers();
+            timersPaused = false;
+        }
+    }
+
     void onResume() {
         foreground = true;
         refreshNativeOrientation();
-        if (webView != null) {
-            webView.resumeTimers();
-            webView.onResume();
-        }
+        resumeTimers();
+        if (webView != null) webView.onResume();
         if (mangaView != null) mangaView.onResume();
         if (!authenticated) authenticate();
     }
@@ -374,7 +472,16 @@ final class XxxPlayer {
     }
 
     void destroy() {
-        if (cancellationSignal != null) cancellationSignal.cancel();
+        authGeneration++;
+        authenticated = false;
+        authPromptActive = false;
+        if (cancellationSignal != null) {
+            cancellationSignal.cancel();
+            cancellationSignal = null;
+        }
+        // Never leave the process-wide timer pause behind.
+        resumeTimers();
+        foreground = false;
         hideCustomView();
         if (webView != null) {
             webView.stopLoading();
@@ -450,9 +557,27 @@ final class XxxPlayer {
                     if (target >= 1
                             && now - mangaRendererGoneAt > 10000) {
                         mangaRendererGoneAt = now;
-                        v.post(() -> showManga(target));
+                        // Post through the activity, not the
+                        // just-destroyed (and detached) manga
+                        // view: View.post on it never runs, so
+                        // the re-show silently never happened.
+                        // Re-check state when it runs in case
+                        // the user locked / closed manga /
+                        // opened another page meanwhile.
+                        activity.runOnUiThread(() -> {
+                            if (mangaPage == target
+                                    && mangaView == null
+                                    && authenticated
+                                    && foreground) {
+                                showManga(target);
+                            }
+                        });
                     } else {
                         mangaPage = 0;
+                        host.setXxxOrientation(playerOrientation);
+                        if (webView != null) {
+                            webView.requestFocus();
+                        }
                     }
                 }
                 return true;
@@ -799,8 +924,29 @@ final class XxxPlayer {
         @Override
         public boolean onRenderProcessGone(WebView view,
                 RenderProcessGoneDetail detail) {
-            if (view != null) view.destroy();
-            webView = null;
+            // Invalidate any in-flight prompt and drop every
+            // view hanging off the old root, so the rebuild on
+            // next entry starts clean and locked. timersPaused
+            // is kept: build() lifts the global pause then.
+            authGeneration++;
+            authenticated = false;
+            authPromptActive = false;
+            if (cancellationSignal != null) {
+                cancellationSignal.cancel();
+                cancellationSignal = null;
+            }
+            hideCustomView();
+            destroyMangaView();
+            mangaPage = 0;
+            if (view != null) {
+                if (view.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) view.getParent())
+                            .removeView(view);
+                }
+                view.destroy();
+            }
+            if (webView == view) webView = null;
+            privacyOverlay = null;
             playerLoaded = false;
             root = null;
             // Rebuild on next entry; leave the tab now.

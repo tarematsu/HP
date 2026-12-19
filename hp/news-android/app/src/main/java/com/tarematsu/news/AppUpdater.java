@@ -33,7 +33,17 @@ final class AppUpdater {
             "https://raw.githubusercontent.com/tarematsu/HP/main/"
                     + "hp/news-android/update-manifest.json";
     static final String AUTHORITY = "com.tarematsu.news.apkprovider";
-    private static boolean checked;
+    // Set only once the outcome is settled for this process:
+    // already up to date, or a verified APK handed to the
+    // installer / waiting on the install-permission setting
+    // (resumePendingInstall owns that retry). A failed fetch
+    // or download leaves it false so the next launch check
+    // retries instead of giving up for the whole process.
+    private static volatile boolean checked;
+    // Verified APK whose install prompt was diverted to the
+    // "install unknown apps" setting; re-prompted by
+    // resumePendingInstall() when the user comes back.
+    private static volatile File pendingInstallFile;
     private static final java.util.concurrent.atomic.AtomicBoolean
             RUNNING = new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -41,8 +51,38 @@ final class AppUpdater {
     }
 
     static synchronized void checkOnLaunch(Activity activity) {
-        if (checked) return;
+        if (checked || RUNNING.get()
+                || pendingInstallFile != null) {
+            return;
+        }
         new Thread(() -> check(activity, false), "app-update").start();
+    }
+
+    /**
+     * Re-prompt for a downloaded update after returning from
+     * the install-permission setting. The host calls this from
+     * Activity.onResume(); it is a no-op unless a prompt was
+     * diverted there and the permission has since been granted
+     * (still ungranted: stays pending, no prompt loop; APK
+     * gone: pending state dropped).
+     */
+    static void resumePendingInstall(Activity activity) {
+        File file = pendingInstallFile;
+        if (file == null || activity.isFinishing()
+                || activity.isDestroyed()) {
+            return;
+        }
+        if (!file.exists()) {
+            pendingInstallFile = null;
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26
+                && !activity.getPackageManager()
+                        .canRequestPackageInstalls()) {
+            return;
+        }
+        pendingInstallFile = null;
+        promptInstall(activity, file);
     }
 
     /**
@@ -121,8 +161,8 @@ final class AppUpdater {
             // superseded) so downloads never accumulate.
             cleanupOldApks(dir, current,
                     latest > current ? latest : 0);
-            checked = true;
             if (latest <= current) {
+                checked = true;
                 if (manual) {
                     toast(activity, "最新版です（" + versionName + "）");
                 }
@@ -162,6 +202,11 @@ final class AppUpdater {
                 }
             }
             cleanupOldApks(dir, current, latest);
+            // Verified APK is on disk: from here the installer
+            // prompt (or resumePendingInstall after the
+            // permission setting) owns the outcome, so launch
+            // checks need not re-fetch/re-download.
+            checked = true;
             activity.runOnUiThread(() -> {
                 if (!activity.isFinishing()
                         && !activity.isDestroyed()) {
@@ -182,14 +227,26 @@ final class AppUpdater {
     private static void promptInstall(Activity activity, File file) {
         if (Build.VERSION.SDK_INT >= 26
                 && !activity.getPackageManager().canRequestPackageInstalls()) {
+            // Remember the APK: coming back from the setting
+            // must re-prompt (resumePendingInstall), since the
+            // launch check is already marked done.
+            pendingInstallFile = file;
             Toast.makeText(activity,
                     "アップデートのインストールを許可してください",
                     Toast.LENGTH_LONG).show();
-            activity.startActivity(new Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + activity.getPackageName())));
+            try {
+                activity.startActivity(new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:"
+                                + activity.getPackageName())));
+            } catch (Exception e) {
+                Toast.makeText(activity,
+                        "設定画面を開けませんでした",
+                        Toast.LENGTH_SHORT).show();
+            }
             return;
         }
+        pendingInstallFile = null;
         Uri uri = new Uri.Builder()
                 .scheme("content")
                 .authority(AUTHORITY)
@@ -208,30 +265,53 @@ final class AppUpdater {
         }
     }
 
+    /**
+     * Bound connect/read waits by the time left until the
+     * overall deadline. A fixed 60s read timeout let a stalled
+     * manifest read block far past its 20s deadline (the loop
+     * only re-checks the deadline after a read returns), so
+     * re-apply this before every read.
+     */
+    private static void applyTimeouts(HttpURLConnection conn,
+            long deadline) throws java.io.IOException {
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 0) {
+            throw new java.io.IOException(
+                    "fetch deadline exceeded");
+        }
+        conn.setConnectTimeout(
+                (int) Math.min(10_000, remaining));
+        conn.setReadTimeout(
+                (int) Math.min(60_000, remaining));
+    }
+
     private static byte[] fetch(String url, int maxBytes,
             long deadlineMs) throws Exception {
         long deadline = System.currentTimeMillis() + deadlineMs;
         HttpURLConnection conn =
                 (HttpURLConnection) new URL(url).openConnection();
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(60000);
+        applyTimeouts(conn, deadline);
         conn.setRequestProperty("Cache-Control", "no-cache");
-        try (InputStream in = conn.getInputStream();
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                out.write(buf, 0, n);
-                if (out.size() > maxBytes) {
-                    throw new java.io.IOException(
-                            "response over " + maxBytes + " bytes");
+        try {
+            applyTimeouts(conn, deadline);
+            try (InputStream in = conn.getInputStream();
+                 ByteArrayOutputStream out =
+                         new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while (true) {
+                    applyTimeouts(conn, deadline);
+                    n = in.read(buf);
+                    if (n <= 0) break;
+                    out.write(buf, 0, n);
+                    if (out.size() > maxBytes) {
+                        throw new java.io.IOException(
+                                "response over " + maxBytes
+                                        + " bytes");
+                    }
                 }
-                if (System.currentTimeMillis() > deadline) {
-                    throw new java.io.IOException(
-                            "fetch deadline exceeded");
-                }
+                return out.toByteArray();
             }
-            return out.toByteArray();
         } finally {
             conn.disconnect();
         }
@@ -243,27 +323,30 @@ final class AppUpdater {
         long deadline = System.currentTimeMillis() + deadlineMs;
         HttpURLConnection conn =
                 (HttpURLConnection) new URL(url).openConnection();
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(60000);
+        applyTimeouts(conn, deadline);
         conn.setRequestProperty("Cache-Control", "no-cache");
-        try (InputStream in = conn.getInputStream();
-             FileOutputStream out = new FileOutputStream(dest)) {
-            byte[] buf = new byte[8192];
-            long total = 0;
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                out.write(buf, 0, n);
-                total += n;
-                if (total > maxBytes) {
-                    throw new java.io.IOException(
-                            "response over " + maxBytes + " bytes");
+        try {
+            applyTimeouts(conn, deadline);
+            try (InputStream in = conn.getInputStream();
+                 FileOutputStream out =
+                         new FileOutputStream(dest)) {
+                byte[] buf = new byte[8192];
+                long total = 0;
+                int n;
+                while (true) {
+                    applyTimeouts(conn, deadline);
+                    n = in.read(buf);
+                    if (n <= 0) break;
+                    out.write(buf, 0, n);
+                    total += n;
+                    if (total > maxBytes) {
+                        throw new java.io.IOException(
+                                "response over " + maxBytes
+                                        + " bytes");
+                    }
                 }
-                if (System.currentTimeMillis() > deadline) {
-                    throw new java.io.IOException(
-                            "fetch deadline exceeded");
-                }
+                out.getFD().sync();
             }
-            out.getFD().sync();
         } finally {
             conn.disconnect();
         }

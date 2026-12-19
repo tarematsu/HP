@@ -2515,6 +2515,18 @@ public class MainActivityLayoutTest {
                     new org.json.JSONObject();
             assertEquals(null,
                     NewsStore.formatEnvironmentSummary(envBare));
+            // A telemetry pause of several hours (PC off /
+            // Onward) must not blank the room line; only a
+            // full day without a newer observation drops it.
+            long envNow = 1_800_000_000_000L;
+            assertTrue(NewsStore.environmentSummaryFresh(
+                    envNow - 7L * 60 * 60 * 1000, envNow));
+            assertTrue(NewsStore.environmentSummaryFresh(
+                    envNow - 24L * 60 * 60 * 1000, envNow));
+            assertTrue(!NewsStore.environmentSummaryFresh(
+                    envNow - 25L * 60 * 60 * 1000, envNow));
+            assertTrue(!NewsStore.environmentSummaryFresh(
+                    0, envNow));
         } catch (Exception e) {
             throw new AssertionError(e);
         }

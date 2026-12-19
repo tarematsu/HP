@@ -81,32 +81,88 @@ final class GmailImap {
                 && password(context) != null;
     }
 
+    /**
+     * Type-safe prefs read: a value stored under the wrong type
+     * (corrupt/backup-restored prefs) must read as absent, not
+     * throw ClassCastException from getString on every mail
+     * path. Deliberately not under ACCOUNT_LOCK: fetchInbox
+     * holds INBOX_LOCK while connecting (which reads these),
+     * and save/delete hold ACCOUNT_LOCK while waiting on
+     * INBOX_LOCK in resetAccountState, so locking reads here
+     * would deadlock the two.
+     */
+    private static String stringPref(Context context, String key) {
+        Object value = prefs(context).getAll().get(key);
+        return value instanceof String ? (String) value : "";
+    }
+
     static String email(Context context) {
-        return prefs(context).getString(KEY_EMAIL, "").trim();
+        return stringPref(context, KEY_EMAIL).trim();
     }
 
     // Bumped on every account save/delete so a slow delete
     // thread started before a re-save cannot wipe the new
     // account, and stale IDLE/pool connections are dropped.
+    // Mutated only under ACCOUNT_LOCK; the atomic get lets
+    // callers capture it without taking the lock.
     private static final java.util.concurrent.atomic.AtomicInteger
             ACCOUNT_GENERATION =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * Serializes account save/delete end to end: generation
+     * check, prefs write, generation bump, connection/cache
+     * reset, and the caller's account-state cleanup callback
+     * all happen inside it, so a delete that loses the race
+     * to a re-save can never wipe the new account's state,
+     * and a save whose connection check straddled a delete
+     * cannot resurrect the deleted account.
+     */
+    private static final Object ACCOUNT_LOCK = new Object();
 
     static int accountGeneration() {
         return ACCOUNT_GENERATION.get();
     }
 
-    static void saveCredentials(Context context, String email,
+    static boolean saveCredentials(Context context, String email,
             String appPassword) throws Exception {
+        return saveCredentials(context, email, appPassword,
+                accountGeneration(), null);
+    }
+
+    /**
+     * Save only if the account generation is still
+     * {@code expectedGeneration} (captured before the slow
+     * connection check): a delete or another save in between
+     * makes this return false without touching prefs.
+     * {@code onAccountChanged} runs under ACCOUNT_LOCK when
+     * the address actually changed, so its cleanup cannot
+     * race a later delete/re-save either.
+     */
+    static boolean saveCredentials(Context context, String email,
+            String appPassword, int expectedGeneration,
+            Runnable onAccountChanged) throws Exception {
         String cleaned = appPassword.replaceAll("\\s+", "");
-        boolean changed = !email(context).equalsIgnoreCase(
-                email.trim());
-        prefs(context).edit()
-                .putString(KEY_EMAIL, email.trim())
-                .putString(KEY_PASSWORD_ENC, encrypt(cleaned))
-                .apply();
-        ACCOUNT_GENERATION.incrementAndGet();
-        if (changed) resetAccountState(context);
+        // Keystore work outside the lock; only the state
+        // transition itself is serialized.
+        String encrypted = encrypt(cleaned);
+        synchronized (ACCOUNT_LOCK) {
+            if (accountGeneration() != expectedGeneration) {
+                return false;
+            }
+            boolean changed = !email(context).equalsIgnoreCase(
+                    email.trim());
+            prefs(context).edit()
+                    .putString(KEY_EMAIL, email.trim())
+                    .putString(KEY_PASSWORD_ENC, encrypted)
+                    .apply();
+            ACCOUNT_GENERATION.incrementAndGet();
+            if (changed) {
+                resetAccountState(context);
+                runCleanup(onAccountChanged);
+            }
+            return true;
+        }
     }
 
     /** Drop pooled/IDLE connections and the inbox cache, which
@@ -121,16 +177,42 @@ final class GmailImap {
         }
     }
 
-    static void clearCredentials(Context context) {
-        clearCredentials(context, accountGeneration());
+    static boolean clearCredentials(Context context) {
+        return clearCredentials(context, accountGeneration(),
+                null);
     }
 
-    static void clearCredentials(Context context,
-            int expectedGeneration) {
-        if (accountGeneration() != expectedGeneration) return;
-        ACCOUNT_GENERATION.incrementAndGet();
-        prefs(context).edit().clear().apply();
-        resetAccountState(context);
+    /**
+     * Delete only if the generation still matches the one
+     * captured when the user tapped delete; returns whether
+     * anything was actually cleared. {@code onCleared} (the
+     * caller's watermark/read-ids/article cleanup) runs under
+     * ACCOUNT_LOCK and only on an actual clear, so a delete
+     * thread delayed past a re-save leaves the new account
+     * and all of its state untouched.
+     */
+    static boolean clearCredentials(Context context,
+            int expectedGeneration, Runnable onCleared) {
+        synchronized (ACCOUNT_LOCK) {
+            if (accountGeneration() != expectedGeneration) {
+                return false;
+            }
+            ACCOUNT_GENERATION.incrementAndGet();
+            prefs(context).edit().clear().apply();
+            resetAccountState(context);
+            runCleanup(onCleared);
+            return true;
+        }
+    }
+
+    /** Cleanup callback under ACCOUNT_LOCK; its failure must
+     *  not fail the already-completed save/delete. */
+    private static void runCleanup(Runnable cleanup) {
+        if (cleanup == null) return;
+        try {
+            cleanup.run();
+        } catch (Exception ignored) {
+        }
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -139,8 +221,8 @@ final class GmailImap {
     }
 
     private static String password(Context context) {
-        String enc = prefs(context).getString(KEY_PASSWORD_ENC, "");
-        if (enc == null || enc.isEmpty()) return null;
+        String enc = stringPref(context, KEY_PASSWORD_ENC);
+        if (enc.isEmpty()) return null;
         try {
             return decrypt(enc);
         } catch (Exception e) {
@@ -635,19 +717,34 @@ final class GmailImap {
                 prev.get(Calendar.MONTH) + 1, 1);
         try (Client client = connect(context)) {
             client.select(client.allMailFolder());
-            List<Message> notices = client.fetch(client.search(
-                    "SINCE " + since
-                            + " FROM \"statement@vpass.ne.jp\""));
-            List<Message> bills = client.fetch(client.search(
-                    "SINCE " + since
-                            + " FROM \"hello@octopusenergy.co.jp\""));
-            List<Message> orders = client.fetch(client.search(
-                    "SINCE " + since
-                            + " FROM \"auto-confirm@amazon.co.jp\""));
+            List<Message> notices = client.fetch(capUids(
+                    client.search("SINCE " + since
+                            + " FROM \"statement@vpass.ne.jp\"")));
+            List<Message> bills = client.fetch(capUids(
+                    client.search("SINCE " + since
+                            + " FROM \"hello@octopusenergy.co.jp\"")));
+            List<Message> orders = client.fetch(capUids(
+                    client.search("SINCE " + since
+                            + " FROM \"auto-confirm@amazon.co.jp\"")));
             return aggregateCardUsage(notices, bills, orders,
                     now.get(Calendar.YEAR),
                     now.get(Calendar.MONTH) + 1);
         }
+    }
+
+    /**
+     * Per-sender UID cap for card aggregation (newest kept;
+     * search returns ascending). Two months of genuine notices
+     * is far below this; without a cap a flooded/spoofed sender
+     * could make one aggregation download unbounded bodies.
+     * Client.fetch additionally splits the FETCH itself.
+     */
+    private static final int CARD_UID_CAP = 500;
+
+    private static List<Long> capUids(List<Long> uids) {
+        if (uids.size() <= CARD_UID_CAP) return uids;
+        return new ArrayList<>(uids.subList(
+                uids.size() - CARD_UID_CAP, uids.size()));
     }
 
     private static String imapDate(int year, int month, int day) {
@@ -673,19 +770,82 @@ final class GmailImap {
                     + "([\\d,]+(?:\\.\\d+)?)\\s*(?:円|JPY)",
             Pattern.DOTALL);
 
+    /**
+     * Per-message amount ceiling: a single card purchase / bill
+     * / order above this is a parse artifact or spoof, and
+     * capping it also keeps totals far from long overflow.
+     */
+    private static final long MAX_AMOUNT_YEN = 100_000_000L;
+
+    /**
+     * Parse a yen amount, or -1 when malformed/oversized.
+     * Never throws: one bad message must not kill the whole
+     * aggregation. Digit-count is checked before parsing so a
+     * thousand-digit amount cannot overflow or go infinite.
+     */
+    private static long parseAmountYen(String raw,
+            boolean allowDecimal) {
+        if (raw == null) return -1;
+        String digits = raw.replace(",", "");
+        String intPart = digits;
+        int dot = digits.indexOf('.');
+        if (dot >= 0) {
+            if (!allowDecimal) return -1;
+            intPart = digits.substring(0, dot);
+        }
+        if (intPart.isEmpty() || intPart.length() > 9) return -1;
+        try {
+            double value = Double.parseDouble(digits);
+            if (!Double.isFinite(value) || value < 0
+                    || value > MAX_AMOUNT_YEN) {
+                return -1;
+            }
+            return Math.round(value);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** Strict calendar date check (2026/02/31 is invalid). */
+    private static boolean isValidDate(int year, int month,
+            int day) {
+        if (year < 2000 || year > 2100 || month < 1 || month > 12
+                || day < 1 || day > 31) {
+            return false;
+        }
+        Calendar cal = Calendar.getInstance(
+                TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setLenient(false);
+        cal.clear();
+        cal.set(year, month - 1, day);
+        try {
+            cal.getTimeInMillis();
+            return cal.get(Calendar.YEAR) == year
+                    && cal.get(Calendar.MONTH) == month - 1
+                    && cal.get(Calendar.DAY_OF_MONTH) == day;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     /** Parse one usage notice; null when it is not one. */
     static CardItem parseVpassNotice(String body, boolean[] cancel) {
         if (body == null) return null;
         Matcher matcher = VPASS_PATTERN.matcher(body);
         if (!matcher.find()) return null;
+        int year = Integer.parseInt(matcher.group(1));
+        int month = Integer.parseInt(matcher.group(2));
+        int day = Integer.parseInt(matcher.group(3));
+        if (!isValidDate(year, month, day)) return null;
+        long amount = parseAmountYen(matcher.group(6), true);
+        if (amount < 0) return null;
         CardItem item = new CardItem();
         item.date = matcher.group(1) + "-" + matcher.group(2)
                 + "-" + matcher.group(3);
         item.place = normalizePlace(matcher.group(4)
                 .replaceAll("\\s+", " ").trim());
         cancel[0] = "取消".equals(matcher.group(5));
-        item.amountYen = Math.round(Double.parseDouble(
-                matcher.group(6).replace(",", "")));
+        item.amountYen = amount;
         item.epochMs = epochOfDate(item.date);
         return item;
     }
@@ -721,7 +881,7 @@ final class GmailImap {
         Matcher matcher = OCTOPUS_TOTAL.matcher(
                 body == null ? "" : body);
         return matcher.find()
-                ? Long.parseLong(matcher.group(1).replace(",", ""))
+                ? parseAmountYen(matcher.group(1), false)
                 : -1;
     }
 
@@ -730,11 +890,13 @@ final class GmailImap {
 
     /** Amazon order total + abbreviated product; null if none. */
     static CardItem parseAmazonOrder(Message message) {
+        if (message == null || message.body == null) return null;
         Matcher matcher = AMAZON_TOTAL.matcher(message.body);
         if (!matcher.find()) return null;
+        long amount = parseAmountYen(matcher.group(1), false);
+        if (amount < 0) return null;
         CardItem item = new CardItem();
-        item.amountYen = Long.parseLong(
-                matcher.group(1).replace(",", ""));
+        item.amountYen = amount;
         item.epochMs = message.dateMs;
         item.detail = abbreviate(amazonProduct(message.body), 20);
         return item.detail.isEmpty() ? null : item;
@@ -779,10 +941,16 @@ final class GmailImap {
         List<CardItem> purchases = new ArrayList<>();
         List<CardItem> cancels = new ArrayList<>();
         for (Message notice : notices) {
-            boolean[] cancel = {false};
-            CardItem item = parseVpassNotice(notice.body, cancel);
-            if (item == null) continue;
-            (cancel[0] ? cancels : purchases).add(item);
+            // One malformed message is skipped, never fatal
+            // to the whole aggregation.
+            try {
+                boolean[] cancel = {false};
+                CardItem item = parseVpassNotice(notice.body,
+                        cancel);
+                if (item == null) continue;
+                (cancel[0] ? cancels : purchases).add(item);
+            } catch (Exception ignored) {
+            }
         }
         // A 取消 notice pair-cancels the matching purchase.
         for (CardItem cancel : cancels) {
@@ -802,7 +970,12 @@ final class GmailImap {
         // the month the bill mail arrived (no double counting).
         Map<String, CardItem> billByMonth = new HashMap<>();
         for (Message bill : bills) {
-            long total = parseOctopusBill(bill.subject, bill.body);
+            long total;
+            try {
+                total = parseOctopusBill(bill.subject, bill.body);
+            } catch (Exception e) {
+                continue;
+            }
             if (total < 0) continue;
             String key = monthKeyOf(bill.dateMs);
             CardItem existing = billByMonth.get(key);
@@ -819,8 +992,11 @@ final class GmailImap {
 
         List<CardItem> amazonOrders = new ArrayList<>();
         for (Message order : orders) {
-            CardItem parsed = parseAmazonOrder(order);
-            if (parsed != null) amazonOrders.add(parsed);
+            try {
+                CardItem parsed = parseAmazonOrder(order);
+                if (parsed != null) amazonOrders.add(parsed);
+            } catch (Exception ignored) {
+            }
         }
         for (CardItem item : purchases) {
             if (!item.place.toUpperCase(Locale.ROOT)
@@ -873,7 +1049,15 @@ final class GmailImap {
 
     private static long totalOf(List<CardItem> items) {
         long total = 0;
-        for (CardItem item : items) total += item.amountYen;
+        for (CardItem item : items) {
+            // Saturate instead of wrapping negative; per-item
+            // caps make this unreachable in practice.
+            if (item.amountYen > 0
+                    && total > Long.MAX_VALUE - item.amountYen) {
+                return Long.MAX_VALUE;
+            }
+            total += item.amountYen;
+        }
         return total;
     }
 
@@ -898,6 +1082,8 @@ final class GmailImap {
         try {
             SimpleDateFormat format = new SimpleDateFormat(
                     "yyyy-MM-dd", Locale.JAPAN);
+            // Strict: 2026-02-31 must not roll into March.
+            format.setLenient(false);
             format.setTimeZone(
                     TimeZone.getTimeZone("Asia/Tokyo"));
             return format.parse(yyyyMmDd).getTime();
@@ -1450,12 +1636,64 @@ final class GmailImap {
         long uidValidity;
         long uidNext;
 
+        // Overall read deadline for the current phase
+        // (greeting / one command / IDLE wait / IDLE drain).
+        // SoTimeout alone resets on every read, so a server
+        // dripping one byte or one untagged line just under
+        // the timeout could hold a command (and INBOX_LOCK
+        // behind it) or an IDLE round forever. Every read
+        // loop checks this deadline and arms SoTimeout to
+        // the remaining time, so expiry is prompt even when
+        // no more bytes arrive.
+        private long readDeadlineMs;
+        /** Per-read SoTimeout ceiling for the phase; the IDLE
+         *  wait raises it so a quiet mailbox wakes exactly
+         *  at the deadline instead of every 30s. */
+        private long readTimeoutCapMs = 30_000;
+        private int armedTimeoutMs = -1;
+
+        private void beginPhase(long deadlineMs, long capMs) {
+            readDeadlineMs = deadlineMs;
+            readTimeoutCapMs = capMs;
+        }
+
+        private void setSocketTimeout(int ms) throws Exception {
+            if (socket != null && ms != armedTimeoutMs) {
+                socket.setSoTimeout(ms);
+                armedTimeoutMs = ms;
+            }
+        }
+
+        /**
+         * Throw SocketTimeoutException once the phase deadline
+         * passes; otherwise arm SoTimeout to the remaining
+         * time (capped per phase) so a silent server also
+         * wakes at the deadline. Re-arms at most ~1s steps to
+         * avoid a syscall per byte on fast reads.
+         */
+        private void checkDeadline() throws Exception {
+            long remaining = readDeadlineMs
+                    - System.currentTimeMillis();
+            if (remaining <= 0) {
+                throw new SocketTimeoutException(
+                        "Gmail応答が時間切れになりました");
+            }
+            int want = (int) Math.max(1,
+                    Math.min(readTimeoutCapMs, remaining));
+            if (armedTimeoutMs < 0
+                    || want < armedTimeoutMs - 1000
+                    || want > armedTimeoutMs + 1000
+                    || remaining <= 1000) {
+                setSocketTimeout(want);
+            }
+        }
+
         void open(String email, String password) throws Exception {
             socket = (SSLSocket) SSLSocketFactory.getDefault()
                     .createSocket();
             socket.connect(new java.net.InetSocketAddress(HOST, PORT),
                     10000);
-            socket.setSoTimeout(30000);
+            setSocketTimeout(30000);
             // A raw SSLSocket validates the certificate chain
             // but not the hostname; without endpoint
             // identification a MITM with any valid certificate
@@ -1470,6 +1708,8 @@ final class GmailImap {
             socket.startHandshake();
             in = new BufferedInputStream(socket.getInputStream(), 65536);
             out = socket.getOutputStream();
+            beginPhase(System.currentTimeMillis() + 30_000,
+                    30_000);
             readLine(); // greeting
             Response login = command("LOGIN " + quote(email)
                     + " " + quote(password));
@@ -1537,7 +1777,7 @@ final class GmailImap {
         }
 
         void setTimeout(int ms) throws Exception {
-            if (socket != null) socket.setSoTimeout(ms);
+            setSocketTimeout(ms);
         }
 
         /**
@@ -1556,26 +1796,41 @@ final class GmailImap {
             return response.fetches;
         }
 
+        /**
+         * Fetch bodies in bounded chunks: one giant UID FETCH
+         * (card aggregation can ask for hundreds) would be a
+         * single command whose response and memory grow with
+         * the UID count, all under one 90s deadline. Each
+         * chunk is its own command/deadline.
+         */
         List<Message> fetch(List<Long> uids) throws Exception {
             List<Message> messages = new ArrayList<>();
-            if (uids.isEmpty()) return messages;
-            StringBuilder set = new StringBuilder();
-            for (Long uid : uids) {
-                if (set.length() > 0) set.append(',');
-                set.append(uid);
-            }
-            Response response = command("UID FETCH " + set
-                    + " (UID FLAGS INTERNALDATE BODY.PEEK[]<0."
-                    + MESSAGE_CAP_BYTES + ">)");
-            if (!response.ok) {
-                throw new IOException("メール取得に失敗しました");
-            }
-            for (FetchPart part : response.fetches) {
-                Message message = parseMessage(part.literal);
-                message.uid = part.uid;
-                message.unread = !part.flags.contains("\\Seen");
-                message.dateMs = parseInternalDate(part.internalDate);
-                messages.add(message);
+            final int chunkSize = 50;
+            for (int start = 0; start < uids.size();
+                    start += chunkSize) {
+                List<Long> chunk = uids.subList(start,
+                        Math.min(uids.size(), start + chunkSize));
+                StringBuilder set = new StringBuilder();
+                for (Long uid : chunk) {
+                    if (set.length() > 0) set.append(',');
+                    set.append(uid);
+                }
+                Response response = command("UID FETCH " + set
+                        + " (UID FLAGS INTERNALDATE BODY.PEEK[]<0."
+                        + MESSAGE_CAP_BYTES + ">)");
+                if (!response.ok) {
+                    throw new IOException(
+                            "メール取得に失敗しました");
+                }
+                for (FetchPart part : response.fetches) {
+                    Message message = parseMessage(part.literal);
+                    message.uid = part.uid;
+                    message.unread =
+                            !part.flags.contains("\\Seen");
+                    message.dateMs =
+                            parseInternalDate(part.internalDate);
+                    messages.add(message);
+                }
             }
             messages.sort((a, b) ->
                     Long.compare(b.dateMs, a.dateMs));
@@ -1589,18 +1844,24 @@ final class GmailImap {
          * Returns true when the mailbox changed.
          */
         boolean idleOnce(long timeoutMs) throws Exception {
+            // Whole-round deadline anchored at the start:
+            // untagged keepalive lines (or a slow byte drip
+            // inside one line) must not extend the wait past
+            // timeoutMs, or re-IDLE never happens and Gmail
+            // drops the connection at ~29 minutes anyway.
+            long startMs = System.currentTimeMillis();
             String tag = "a" + (++tagSequence);
             out.write((tag + " IDLE\r\n")
                     .getBytes(StandardCharsets.UTF_8));
             out.flush();
-            socket.setSoTimeout(30000);
+            beginPhase(startMs + 30_000, 30_000);
             String continuation = readRawLine();
             if (!continuation.startsWith("+")) {
                 throw new IOException("IDLEを開始できません: "
                         + continuation);
             }
             boolean changed = false;
-            socket.setSoTimeout((int) timeoutMs);
+            beginPhase(startMs + timeoutMs, timeoutMs);
             try {
                 while (true) {
                     String line = readRawLine();
@@ -1608,13 +1869,18 @@ final class GmailImap {
                         changed = true;
                         break;
                     }
-                    // "* OK Still here" etc.: keep waiting.
+                    // "* OK Still here" etc.: keep waiting,
+                    // but only until the start-anchored
+                    // deadline (checkDeadline in readRawLine).
                 }
             } catch (SocketTimeoutException e) {
                 // Quiet period elapsed: re-IDLE before Gmail's
                 // ~29-minute IDLE limit drops the connection.
             }
-            socket.setSoTimeout(30000);
+            // DONE drain gets its own bounded phase; a dripping
+            // drain must not hang the IDLE thread either.
+            beginPhase(System.currentTimeMillis() + 30_000,
+                    30_000);
             out.write("DONE\r\n".getBytes(StandardCharsets.UTF_8));
             out.flush();
             while (true) {
@@ -1641,6 +1907,7 @@ final class GmailImap {
             try {
                 SimpleDateFormat format = new SimpleDateFormat(
                         "dd-MMM-yyyy HH:mm:ss Z", Locale.US);
+                format.setLenient(false);
                 return format.parse(value.trim()).getTime();
             } catch (Exception e) {
                 return 0;
@@ -1668,15 +1935,18 @@ final class GmailImap {
             Response response = new Response();
             FetchPart currentFetch = null;
             // Overall command deadline: SoTimeout resets per
-            // read, so untagged-line spam could otherwise
-            // hold INBOX_LOCK (and every mail refresh behind
-            // it) indefinitely.
-            long deadline = System.currentTimeMillis() + 90_000;
+            // read, so untagged-line spam or a byte drip
+            // inside one line/literal could otherwise hold
+            // INBOX_LOCK (and every mail refresh behind it)
+            // indefinitely. readRawLine/readExactly enforce
+            // this same deadline inside their loops. A shorter
+            // armed timeout (pooled-socket 3s fail-fast) stays
+            // the per-read cap for this command.
+            long cap = armedTimeoutMs > 0 && armedTimeoutMs < 30_000
+                    ? armedTimeoutMs : 30_000;
+            beginPhase(System.currentTimeMillis() + 90_000, cap);
             while (true) {
-                if (System.currentTimeMillis() > deadline) {
-                    throw new IOException(
-                            "Gmailコマンドが時間切れになりました");
-                }
+                checkDeadline();
                 Line line = readLineWithLiteral();
                 String text = line.text;
                 if (text.startsWith(tag + " ")) {
@@ -1751,7 +2021,13 @@ final class GmailImap {
         private String readRawLine() throws Exception {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             int b;
-            while ((b = in.read()) >= 0) {
+            while (true) {
+                // Deadline check inside the byte loop: a line
+                // dripped byte-by-byte under SoTimeout must
+                // still die at the phase deadline.
+                checkDeadline();
+                b = in.read();
+                if (b < 0) break;
                 if (b == '\n') break;
                 if (b != '\r') buffer.write(b);
                 if (buffer.size() > 1024 * 1024) {
@@ -1769,6 +2045,10 @@ final class GmailImap {
             byte[] bytes = new byte[length];
             int offset = 0;
             while (offset < length) {
+                // Same phase deadline inside the literal loop:
+                // a slow-dripped literal must not outlive the
+                // command/IDLE deadline that contains it.
+                checkDeadline();
                 int read = in.read(bytes, offset, length - offset);
                 if (read < 0) {
                     throw new IOException("Gmail接続が切断されました");

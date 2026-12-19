@@ -207,6 +207,33 @@ final class NewsStore {
     private static final int FETCH_THREADS = 3;
     private static final int FETCH_ATTEMPTS = 3;
 
+    // Clock-skew allowance for timestamps written by another
+    // clock (aggregation server, native PC, cloud). A stamp
+    // further in the future than this is not "fresh forever":
+    // freshness checks treat it as invalid (age unknown) and
+    // stamps we persist are clamped to now, so a future-dated
+    // value cannot pin itself fresh until real time catches up.
+    static final long FUTURE_TIMESTAMP_SKEW_MS = 60L * 60 * 1000;
+
+    /** True when {@code at} is implausibly far in the future. */
+    static boolean isFutureTimestamp(long at, long now) {
+        return at > now + FUTURE_TIMESTAMP_SKEW_MS;
+    }
+
+    /** Stamp clamped to now (small skew reads as just-now). */
+    static long clampFutureTimestamp(long at, long now) {
+        return Math.min(at, now);
+    }
+
+    /**
+     * Timestamp usable for freshness math: 0 when missing or
+     * implausibly future-dated, otherwise clamped to now.
+     */
+    static long saneTimestamp(long at, long now) {
+        if (at <= 0 || isFutureTimestamp(at, now)) return 0;
+        return Math.min(at, now);
+    }
+
     private NewsStore() {}
 
     static File dir(Context context) {
@@ -391,11 +418,15 @@ final class NewsStore {
             if (at == 0 && DEFAULT_CATEGORY.equals(category)) {
                 at = root.optLong("fetchedAt", 0); // legacy store
             }
-            out.put("fetchedAt", at);
+            // Future stamps clamp to now for display/freshness.
+            out.put("fetchedAt", clampFutureTimestamp(
+                    at, System.currentTimeMillis()));
             JSONObject error = refreshErrors(context)
                     .optJSONObject(category);
             if (error != null) {
-                out.put("errorAt", error.optLong("at", 0));
+                out.put("errorAt", clampFutureTimestamp(
+                        error.optLong("at", 0),
+                        System.currentTimeMillis()));
                 out.put("error", error.optString("message"));
             }
         } catch (Exception ignored) {
@@ -765,6 +796,17 @@ final class NewsStore {
             File file) {
         JSONObject again = parseStore(file);
         if (again != null) return again;
+        if (isNewerSchemaStore(file)) {
+            newerSchemaStore = true;
+            // Written by a newer app version (downgrade): keep
+            // it byte-for-byte for the re-upgrade. Restoring
+            // the backup over it, quarantining it, or letting
+            // a refresh overwrite it would all destroy the
+            // newer cache; this version just sees an empty one.
+            Log.w(TAG, "store schema newer than this version; "
+                    + "preserving it untouched");
+            return new JSONObject();
+        }
         // Main store unreadable (partial write, oversized, corrupt):
         // fall back to the previous good copy instead of blanking
         // the whole cache, and restore it as the main store.
@@ -777,7 +819,8 @@ final class NewsStore {
                 // a non-atomic copy let a concurrent reader see
                 // a torn main store and quarantine the good bak.
                 File tmp = new File(dir(context),
-                        "articles.json.restore.tmp");
+                        "articles.json.restore."
+                                + uniqueTmpSuffix() + ".tmp");
                 java.nio.file.Files.copy(bak.toPath(),
                         tmp.toPath(),
                         java.nio.file.StandardCopyOption
@@ -791,6 +834,65 @@ final class NewsStore {
         return new JSONObject();
     }
 
+    // Set once a store/backup written by a newer app version
+    // is seen (diagnostic state; write/prune guards re-check
+    // the files directly so a re-upgrade is never blocked).
+    private static volatile boolean newerSchemaStore;
+
+    /**
+     * True when the file is a newer-schema store. Cheap head
+     * check first (writeStore puts schemaVersion first, and
+     * this runs before every write/prune); full parse only
+     * when the head carries no version.
+     */
+    private static boolean isNewerSchemaStore(File file) {
+        try {
+            if (!file.exists() || file.length() == 0
+                    || file.length() > MAX_STORE_BYTES) {
+                return false;
+            }
+            byte[] head = new byte[512];
+            int read;
+            try (FileInputStream in = new FileInputStream(file)) {
+                read = in.read(head);
+            }
+            if (read > 0) {
+                Matcher m = Pattern.compile(
+                        "\"schemaVersion\"\\s*:\\s*(\\d+)")
+                        .matcher(new String(head, 0, read,
+                                StandardCharsets.UTF_8));
+                if (m.find()) {
+                    return Long.parseLong(m.group(1))
+                            > SCHEMA_VERSION;
+                }
+            }
+            JSONObject root = new JSONObject(new String(
+                    readAll(new FileInputStream(file)),
+                    StandardCharsets.UTF_8));
+            return root.optInt("schemaVersion", 0)
+                    > SCHEMA_VERSION
+                    && root.optJSONArray("articles") != null;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /**
+     * True when main store or backup belongs to a newer app
+     * version; checked before any write/prune that could
+     * destroy it.
+     */
+    private static boolean newerSchemaStorePresent(
+            Context context) {
+        File dir = dir(context);
+        boolean present = isNewerSchemaStore(
+                new File(dir, "articles.json"))
+                || isNewerSchemaStore(
+                        new File(dir, "articles.json.bak"));
+        if (present) newerSchemaStore = true;
+        return present;
+    }
+
     /** Parsed store root, or null if missing/oversized/corrupt. */
     private static JSONObject parseStore(File file) {
         try {
@@ -802,7 +904,12 @@ final class NewsStore {
             JSONObject root = new JSONObject(text);
             if (root.optInt("schemaVersion", 0)
                     > SCHEMA_VERSION) {
-                return null; // written by a newer app version
+                // Written by a newer app version: not corrupt,
+                // never quarantine it (see loadRootLocked).
+                if (root.optJSONArray("articles") != null) {
+                    newerSchemaStore = true;
+                }
+                return null;
             }
             if (!(root.optJSONArray("articles")
                     instanceof JSONArray)) {
@@ -867,6 +974,11 @@ final class NewsStore {
     }
 
     private static void quarantine(File file) {
+        // A newer-schema store is preserved, never quarantined.
+        if (isNewerSchemaStore(file)) {
+            newerSchemaStore = true;
+            return;
+        }
         try {
             // Never delete the backup here: move the corrupt
             // main store aside under its own name.
@@ -881,6 +993,32 @@ final class NewsStore {
     private static void writeStore(Context context, JSONArray articles,
                                    JSONObject fetchedAtByCategory)
             throws Exception {
+        if (newerSchemaStorePresent(context)) {
+            // Downgrade: keep the newer store untouched; this
+            // version's refresh results simply do not persist.
+            Log.w(TAG, "writeStore skipped: newer-schema store");
+            return;
+        }
+        // A runParallel straggler may still be mutating the
+        // shared article objects; serializing concurrently
+        // can tear the JSON or throw. Give stragglers a
+        // bounded chance to finish first (they are already
+        // batch-invalidated, so they wind down at their
+        // next fetch/file operation).
+        awaitParallelStragglers(WRITE_STRAGGLER_WAIT_MS);
+        // Serialize whole writes: concurrent writeStore calls
+        // shared one tmp name and could rename an older
+        // snapshot over a newer one. Reentrant for callers
+        // already holding the class lock.
+        synchronized (NewsStore.class) {
+            writeStoreLocked(context, articles,
+                    fetchedAtByCategory);
+        }
+    }
+
+    private static void writeStoreLocked(Context context,
+            JSONArray articles,
+            JSONObject fetchedAtByCategory) throws Exception {
         // Never write a store parseStore would reject as
         // oversized: drop oldest articles (tail of the
         // newest-first list) until it fits, instead of the
@@ -895,8 +1033,7 @@ final class NewsStore {
                             DEFAULT_CATEGORY, 0));
             root.put("fetchedAtByCategory", fetchedAtByCategory);
             root.put("articles", kept);
-            payload = root.toString()
-                    .getBytes(StandardCharsets.UTF_8);
+            payload = serializeStore(root);
             if (payload.length <= MAX_STORE_BYTES
                     || kept.length() == 0) {
                 break;
@@ -909,19 +1046,31 @@ final class NewsStore {
             kept = trimmed;
         }
         File file = new File(dir(context), "articles.json");
-        File tmp = new File(dir(context), "articles.json.tmp");
-        try (FileOutputStream os = new FileOutputStream(tmp)) {
-            os.write(payload);
-            os.getFD().sync();
+        File tmp = new File(dir(context),
+                "articles.json." + uniqueTmpSuffix() + ".tmp");
+        try {
+            try (FileOutputStream os =
+                    new FileOutputStream(tmp)) {
+                os.write(payload);
+                os.getFD().sync();
+            }
+            writeStoreReplace(context, file, tmp);
+        } finally {
+            if (tmp.exists()) tmp.delete();
         }
+    }
+
+    private static void writeStoreReplace(Context context,
+            File file, File tmp) throws Exception {
         // Keep the previous good store as backup before replacing,
         // so a torn write never blanks the cache (loadRoot
         // restores). Copy via tmp+rename so a crash mid-copy
         // cannot tear the backup itself.
         if (file.exists() && file.length() <= MAX_STORE_BYTES) {
+            File bakTmp = new File(dir(context),
+                    "articles.json.bak."
+                            + uniqueTmpSuffix() + ".tmp");
             try {
-                File bakTmp = new File(dir(context),
-                        "articles.json.bak.tmp");
                 java.nio.file.Files.copy(file.toPath(),
                         bakTmp.toPath(),
                         java.nio.file.StandardCopyOption
@@ -930,6 +1079,8 @@ final class NewsStore {
                         "articles.json.bak");
                 if (!bakTmp.renameTo(bak)) bakTmp.delete();
             } catch (Exception ignored) {
+            } finally {
+                if (bakTmp.exists()) bakTmp.delete();
             }
         }
         // Atomic replace so unlocked UI reads never see a partial
@@ -938,6 +1089,31 @@ final class NewsStore {
         if (!tmp.renameTo(file)) {
             tmp.delete();
             throw new java.io.IOException("store rename failed");
+        }
+    }
+
+    /** Unique suffix so concurrent writers never share a tmp. */
+    private static String uniqueTmpSuffix() {
+        return Thread.currentThread().getId() + "-"
+                + System.nanoTime();
+    }
+
+    /**
+     * Serializes the store root, retrying briefly when a
+     * straggler task mutates a shared article object mid-walk
+     * (JSONObject is not thread-safe; a concurrent put can
+     * throw ConcurrentModificationException or tear output).
+     */
+    private static byte[] serializeStore(JSONObject root)
+            throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return root.toString()
+                        .getBytes(StandardCharsets.UTF_8);
+            } catch (RuntimeException e) {
+                if (attempt >= 4) throw e;
+                Thread.sleep(50L * (attempt + 1));
+            }
         }
     }
 
@@ -996,9 +1172,14 @@ final class NewsStore {
             java.util.Map<String, Long> errorAt, long minAgeMs) {
         List<String[]> due = new ArrayList<>();
         for (String key : allAutoRefreshKeys()) {
-            long at = fetchedAt.getOrDefault(key, 0L);
+            // Future-dated stamps (clock moved back / corrupt)
+            // must not suppress refresh until real time catches
+            // up: they read as never-fetched / no failure.
+            long at = saneTimestamp(
+                    fetchedAt.getOrDefault(key, 0L), now);
             if (now - at < minAgeMs) continue;
-            long failedAt = errorAt.getOrDefault(key, 0L);
+            long failedAt = saneTimestamp(
+                    errorAt.getOrDefault(key, 0L), now);
             if (failedAt > at
                     && now - failedAt
                             < BACKGROUND_FAILURE_BACKOFF_MS) {
@@ -1366,7 +1547,8 @@ final class NewsStore {
                     copy.put("source", item.optString("source"));
                 }
                 if (isRecent(copy, now)
-                        && now - copy.optLong("probedAt", 0)
+                        && now - saneTimestamp(
+                                copy.optLong("probedAt", 0), now)
                                 > 30L * 60 * 1000) {
                     // Comment counts move; re-measure so the score
                     // ranking and displayed count stay current.
@@ -1393,7 +1575,8 @@ final class NewsStore {
                 }
                 copy.put("fetchedAt", now);
                 if (isRecent(copy, now)
-                        || now - copy.optLong("probedAt", 0)
+                        || now - saneTimestamp(
+                                copy.optLong("probedAt", 0), now)
                                 > 3L * 60 * 60 * 1000) {
                     copy.put("commentsExhausted", false);
                     double rate = item.optDouble("commentRate", 0);
@@ -1451,7 +1634,8 @@ final class NewsStore {
             List<Runnable> tailTasks = new ArrayList<>();
             for (JSONObject old : tail) {
                 if (tailTasks.size() >= 15) break;
-                if (now - old.optLong("probedAt", 0)
+                if (now - saneTimestamp(
+                        old.optLong("probedAt", 0), now)
                         <= 30L * 60 * 1000) continue;
                 tailTasks.add(() -> {
                     if (!refreshCommentCount(old, 0)) {
@@ -1492,9 +1676,29 @@ final class NewsStore {
                     }
                 });
             } else if (needsCommentPrefetch(article)
-                    || needsReplyPrefetch(article)) {
+                    || needsReplyPrefetch(article)
+                    || (!article.optString("rssImage").isEmpty()
+                            && !articleImageUsable(
+                                    context, article))) {
                 enrichTasks.add(() -> {
                     try {
+                        // Image file pruned by the 256MB cap or
+                        // corrupt: re-download from rssImage
+                        // instead of pinning a missing image.
+                        if (!article.optString("rssImage")
+                                        .isEmpty()
+                                && !articleImageUsable(
+                                        context, article)) {
+                            try {
+                                downloadImage(context, article,
+                                        article.optString(
+                                                "rssImage"));
+                            } catch (Exception ignored) {
+                                if (parallelTaskStale()) {
+                                    throw ignored;
+                                }
+                            }
+                        }
                         if (needsCommentPrefetch(article)) {
                             fetchComments(article, PREFETCH_COMMENTS);
                         } else if (missingPermalinks(article)) {
@@ -1506,8 +1710,11 @@ final class NewsStore {
                                             PREFETCH_COMMENTS
                                                     / COMMENTS_PER_PAGE));
                         }
-                        fetchReplies(article,
-                                PREFETCH_REPLY_COMMENTS);
+                        if (needsCommentPrefetch(article)
+                                || needsReplyPrefetch(article)) {
+                            fetchReplies(article,
+                                    PREFETCH_REPLY_COMMENTS);
+                        }
                     } catch (Exception e) {
                         failures.incrementAndGet();
                     }
@@ -1634,6 +1841,12 @@ final class NewsStore {
                     item.put("body", cached.optString("body"));
                 }
                 item.put("image", cached.optString("image"));
+                if (!articleImageUsable(context, item)) {
+                    // Pruned/corrupt file: clear the reference
+                    // so enrichExternal re-downloads it from
+                    // rssImage below.
+                    item.put("image", "");
+                }
                 if (item.optString("rssImage").isEmpty()) {
                     item.put("rssImage",
                             cached.optString("rssImage"));
@@ -2006,11 +2219,22 @@ final class NewsStore {
             JSONObject panel, long at) {
         String text = formatWeatherSummary(panel);
         if (text == null) return;
+        // Clamp future stamps so the line cannot stay fresh
+        // until real time catches up with a bad clock.
+        long clamped = clampFutureTimestamp(
+                at, System.currentTimeMillis());
         context.getSharedPreferences("news-ui",
                 Context.MODE_PRIVATE).edit()
                 .putString(KEY_WEATHER_SUMMARY, text)
-                .putLong(KEY_WEATHER_SUMMARY_AT, at)
+                .putLong(KEY_WEATHER_SUMMARY_AT, clamped)
                 .apply();
+    }
+
+    /** True while a summary stamp is within its max age. */
+    static boolean summaryFresh(long at, long now,
+            long maxAgeMs) {
+        long sane = saneTimestamp(at, now);
+        return sane > 0 && now - sane <= maxAgeMs;
     }
 
     /**
@@ -2028,8 +2252,8 @@ final class NewsStore {
             long at = prefs.getLong(KEY_WEATHER_SUMMARY_AT, 0);
             long now = System.currentTimeMillis();
             if (text != null) {
-                return now - at <= WEATHER_SUMMARY_MAX_AGE_MS
-                        ? text : null;
+                return summaryFresh(at, now,
+                        WEATHER_SUMMARY_MAX_AGE_MS) ? text : null;
             }
             // Cache written before summaries were saved: derive
             // once from the weather panel and remember it (with
@@ -2051,9 +2275,8 @@ final class NewsStore {
             if (panel == null) return null;
             saveWeatherSummary(context, panel,
                     fetchedAt > 0 ? fetchedAt : now);
-            if (fetchedAt > 0
-                    && now - fetchedAt
-                            > WEATHER_SUMMARY_MAX_AGE_MS) {
+            if (fetchedAt > 0 && !summaryFresh(fetchedAt, now,
+                    WEATHER_SUMMARY_MAX_AGE_MS)) {
                 return null;
             }
             return formatWeatherSummary(panel);
@@ -2076,8 +2299,14 @@ final class NewsStore {
             "environmentSummaryAtV2";
     private static final String KEY_ENV_FETCH_AT =
             "environmentFetchAt";
+    // The native telemetry source can pause for hours (PC off,
+    // Onward, restart windows); a 2-hour expiry blanked the
+    // room line for the rest of the day even though the last
+    // observed values were still the best available. Keep the
+    // last normal values for a day; only truly stale data
+    // (over 24 hours without a newer observation) is dropped.
     private static final long ENV_SUMMARY_MAX_AGE_MS =
-            2L * 60 * 60 * 1000;
+            24L * 60 * 60 * 1000;
     private static final long ENV_FETCH_MIN_INTERVAL_MS =
             20L * 60 * 1000;
     static final String ENVIRONMENT_URL =
@@ -2102,6 +2331,11 @@ final class NewsStore {
         return out.length() == 0 ? null : out.toString();
     }
 
+    /** True while the cached room line may still be shown. */
+    static boolean environmentSummaryFresh(long at, long now) {
+        return summaryFresh(at, now, ENV_SUMMARY_MAX_AGE_MS);
+    }
+
     /** Cached room line, or null when missing/stale. */
     static String environmentSummaryLine(Context context) {
         try {
@@ -2111,8 +2345,8 @@ final class NewsStore {
             String text = prefs.getString(KEY_ENV_SUMMARY, null);
             long at = prefs.getLong(KEY_ENV_SUMMARY_AT, 0);
             if (text == null) return null;
-            return System.currentTimeMillis() - at
-                    <= ENV_SUMMARY_MAX_AGE_MS ? text : null;
+            return environmentSummaryFresh(
+                    at, System.currentTimeMillis()) ? text : null;
         } catch (Exception e) {
             return null;
         }
@@ -2130,10 +2364,12 @@ final class NewsStore {
                     context.getSharedPreferences("news-ui",
                             Context.MODE_PRIVATE);
             long now = System.currentTimeMillis();
-            // No cached line (first run / format change) skips
-            // the throttle once so the line appears promptly.
-            if (prefs.getString(KEY_ENV_SUMMARY, null) != null
-                    && now - prefs.getLong(KEY_ENV_FETCH_AT, 0)
+            // No displayable line (first run / format change /
+            // expired) skips the throttle once so the line
+            // appears promptly instead of waiting it out.
+            if (environmentSummaryLine(context) != null
+                    && now - saneTimestamp(prefs.getLong(
+                            KEY_ENV_FETCH_AT, 0), now)
                             < ENV_FETCH_MIN_INTERVAL_MS) {
                 return;
             }
@@ -2161,11 +2397,27 @@ final class NewsStore {
                 String text = formatEnvironmentSummary(env);
                 if (text == null) return;
                 long observedAt = env.optLong("observedAt", 0);
+                // Clamp a future observation stamp (native PC
+                // clock ahead) so the line still expires.
+                long summaryAt = observedAt > 0
+                        ? clampFutureTimestamp(observedAt, now)
+                        : now;
+                // Never let an older observation replace a
+                // newer cached line (e.g. the cloud falling
+                // back to a stale state row); stamp the fetch
+                // either way so the throttle still applies.
+                if (prefs.getString(KEY_ENV_SUMMARY, null) != null
+                        && summaryAt < saneTimestamp(prefs.getLong(
+                                KEY_ENV_SUMMARY_AT, 0), now)) {
+                    prefs.edit()
+                            .putLong(KEY_ENV_FETCH_AT, now)
+                            .apply();
+                    return;
+                }
                 prefs.edit()
                         .putLong(KEY_ENV_FETCH_AT, now)
                         .putString(KEY_ENV_SUMMARY, text)
-                        .putLong(KEY_ENV_SUMMARY_AT,
-                                observedAt > 0 ? observedAt : now)
+                        .putLong(KEY_ENV_SUMMARY_AT, summaryAt)
                         .apply();
             } finally {
                 conn.disconnect();
@@ -2201,9 +2453,10 @@ final class NewsStore {
                     }
                     // A days-old fix from another place must
                     // not pose as 現在地.
+                    long nowMs = System.currentTimeMillis();
                     if (best != null
-                            && System.currentTimeMillis()
-                                    - best.getTime()
+                            && nowMs - saneTimestamp(
+                                    best.getTime(), nowMs)
                                     < 6L * 60 * 60 * 1000) {
                         return new double[]{best.getLatitude(),
                                 best.getLongitude(), 1};
@@ -2458,13 +2711,16 @@ final class NewsStore {
         String name = sha1("weather-radar-" + baseTime + "-"
                 + Math.round(lat * 100) + "-" + Math.round(lon * 100))
                 + ".img";
+        checkParallelTaskLive();
         File file = imageFile(context, name);
         file.getParentFile().mkdirs();
-        File tmp = new File(file.getParentFile(), name + ".tmp");
+        File tmp = new File(file.getParentFile(),
+                name + "." + uniqueTmpSuffix() + ".tmp");
         try (FileOutputStream os = new FileOutputStream(tmp)) {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, os);
         }
         bitmap.recycle();
+        checkParallelTaskLive();
         if (!tmp.renameTo(file)) {
             tmp.delete();
             throw new java.io.IOException("radar image write failed");
@@ -2852,7 +3108,10 @@ final class NewsStore {
      * with a delay note once a scheduled run was missed.
      */
     static String freshnessText(long updatedAt, long now) {
-        if (updatedAt <= 0) return "集計時刻不明";
+        if (saneTimestamp(updatedAt, now) <= 0) {
+            return "集計時刻不明";
+        }
+        updatedAt = clampFutureTimestamp(updatedAt, now);
         SimpleDateFormat format = new SimpleDateFormat(
                 "M/d HH:mm", Locale.JAPAN);
         format.setTimeZone(
@@ -2871,6 +3130,10 @@ final class NewsStore {
     /** True when the snapshot is old enough that a scheduled
      *  aggregation was missed and 支払い管理 rolls forward. */
     static boolean aggregationStale(long updatedAt, long now) {
+        // A future-dated snapshot is not fresh either: roll
+        // forward from now instead of grouping by a future
+        // month. Missing stamp keeps the legacy behavior.
+        if (isFutureTimestamp(updatedAt, now)) return true;
         return updatedAt > 0
                 && now - updatedAt > AGGREGATION_STALE_MS;
     }
@@ -2884,11 +3147,15 @@ final class NewsStore {
             JSONObject buffer, long now) {
         if (cloud == null) return buffer;
         if (buffer == null) return cloud;
-        long cloudAt = cardUpdatedAtMs(cloud);
+        // Future-dated stamps read as invalid, so a bad clock
+        // cannot pin the cloud value fresh (or the buffer
+        // permanently newer) forever.
+        long cloudAt = saneTimestamp(cardUpdatedAtMs(cloud), now);
+        long bufferAt = saneTimestamp(
+                cardUpdatedAtMs(buffer), now);
         boolean cloudStale = cloudAt <= 0
                 || now - cloudAt >= CARD_BUFFER_STALE_MS;
-        if (cloudStale
-                && cardUpdatedAtMs(buffer) > cloudAt) {
+        if (cloudStale && bufferAt > cloudAt) {
             try {
                 buffer.put("buffer", true);
             } catch (Exception ignored) {
@@ -3292,7 +3559,7 @@ final class NewsStore {
             String token) {
         JSONObject cloud = fetchCardUsageCloud(token);
         long now = System.currentTimeMillis();
-        long cloudAt = cardUpdatedAtMs(cloud);
+        long cloudAt = saneTimestamp(cardUpdatedAtMs(cloud), now);
         // Fresh cloud value: Muse aggregation stays the base
         // and the device buffer does not run. Stale cloud
         // value (missed aggregation, e.g. Muse outage): let
@@ -3334,14 +3601,58 @@ final class NewsStore {
     /** True when the on-device buffer may run again today. */
     static boolean shouldRefreshCardBuffer(String lastAttemptDate,
             String today) {
+        // A future attempt stamp (clock moved back) must not
+        // block the buffer until that date arrives.
         return lastAttemptDate == null
-                || !lastAttemptDate.equals(today);
+                || lastAttemptDate.compareTo(today) != 0;
+    }
+
+    /**
+     * Account identity for the card-usage buffer: a hash of
+     * the configured mail address (never the address itself).
+     * Empty when no account is configured.
+     */
+    static String cardBufferAccountHash(String email) {
+        if (email == null || email.trim().isEmpty()) return "";
+        try {
+            return sha1(email.trim().toLowerCase(Locale.ROOT));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Drops the on-device card-usage buffer. Call on account
+     * delete/switch (alongside clearMailArticles) so the
+     * previous account's card totals never surface under the
+     * new account; fetchCardUsageBuffer also self-checks the
+     * account hash on every read.
+     */
+    static void clearCardUsageBuffer(Context context) {
+        context.getSharedPreferences("card-usage-buffer",
+                Context.MODE_PRIVATE).edit().clear().apply();
     }
 
     private static JSONObject fetchCardUsageBuffer(Context context) {
         android.content.SharedPreferences prefs =
                 context.getSharedPreferences(
                         "card-usage-buffer", Context.MODE_PRIVATE);
+        String accountHash =
+                cardBufferAccountHash(GmailImap.email(context));
+        if (accountHash.isEmpty()
+                || !GmailImap.isConfigured(context)) {
+            // No account: a leftover buffer belongs to a
+            // deleted account and must not be shown.
+            clearCardUsageBuffer(context);
+            return null;
+        }
+        if (!accountHash.equals(
+                prefs.getString("accountHash", null))) {
+            // Account switched (or a legacy buffer with no
+            // identity): discard totals and the attempt stamp
+            // so the new account can aggregate today.
+            clearCardUsageBuffer(context);
+        }
         SimpleDateFormat dayFormat = new SimpleDateFormat(
                 "yyyy-MM-dd", Locale.JAPAN);
         dayFormat.setTimeZone(
@@ -3360,13 +3671,23 @@ final class NewsStore {
                 prefs.getString("attemptDate", null), today)) {
             return cached;
         }
-        if (!GmailImap.isConfigured(context)) return cached;
+        int generationAtStart = GmailImap.accountGeneration();
         // Record the attempt first so the buffer runs at most
         // once per day even when IMAP fails.
-        prefs.edit().putString("attemptDate", today).apply();
+        prefs.edit().putString("attemptDate", today)
+                .putString("accountHash", accountHash).apply();
         try {
             JSONObject fresh = GmailImap.fetchCardUsage(context);
+            // Account switched/deleted mid-fetch: the result
+            // belongs to the old account; never store or show
+            // it under the new one.
+            if (GmailImap.accountGeneration() != generationAtStart
+                    || !accountHash.equals(cardBufferAccountHash(
+                            GmailImap.email(context)))) {
+                return null;
+            }
             prefs.edit().putString("json", fresh.toString())
+                    .putString("accountHash", accountHash)
                     .apply();
             return fresh;
         } catch (Exception e) {
@@ -3416,25 +3737,54 @@ final class NewsStore {
      * than double-counted.
      */
     static long oliveNormalUnpaidYen(JSONObject card) {
-        return oliveNormalUnpaidYen(card, System.currentTimeMillis());
+        return oliveNormalUnpaidYen(card,
+                System.currentTimeMillis());
     }
 
     /**
-     * Olive unpaid balance: this month's usage so far (drawn on
-     * the 26th of next month) plus, until this month's 26th
-     * debit, last month's usage total (prevMonthTotalYen from
+     * Olive unpaid balance judged at {@code now}: this
+     * month's usage so far (drawn on the 26th of next month)
+     * plus last month's usage total (prevMonthTotalYen from
      * last month's notification mail + that month's Octopus
-     * bill; 月末締め・翌月26日払い). After the 26th the
-     * previous month is settled and drops out.
+     * bill; 月末締め・翌月26日払い) while its debit day is
+     * still ahead. Judging by the snapshot's updatedAt kept
+     * a settled month unpaid whenever aggregation lagged
+     * past the 26th, so the reference is the current time;
+     * an invalid reference (or a card record with no valid
+     * updatedAt) never counts the previous month as unpaid.
      */
-    static long oliveNormalUnpaidYen(JSONObject card, long updatedAt) {
+    static long oliveNormalUnpaidYen(JSONObject card, long now) {
         if (card == null) return 0;
         long total = Math.max(0, card.optLong("monthTotalYen", 0));
-        if (olivePrevMonthStillUnpaid(updatedAt)) {
+        if (now > 0 && saneTimestamp(
+                cardUpdatedAtMs(card), now) > 0
+                && olivePrevMonthStillUnpaid(card, now)) {
             total += Math.max(0,
                     card.optLong("prevMonthTotalYen", 0));
         }
         return -total;
+    }
+
+    /**
+     * True while the card's prevMonth debit (26th of the
+     * following month, business-day shifted) is today or
+     * ahead. Falls back to this month's debit day when the
+     * card record carries no prevMonth.
+     */
+    static boolean olivePrevMonthStillUnpaid(JSONObject card,
+            long now) {
+        if (now <= 0) return false;
+        String due = card == null ? ""
+                : cardDueDate(card.optString("prevMonth"));
+        if (!due.isEmpty()) {
+            java.util.Calendar cal =
+                    java.util.Calendar.getInstance(
+                            java.util.TimeZone.getTimeZone(
+                                    "Asia/Tokyo"));
+            cal.setTimeInMillis(now);
+            return formatDay(cal).compareTo(due) <= 0;
+        }
+        return olivePrevMonthStillUnpaid(now);
     }
 
     /** Shift forward to the next bank business day (Sat/Sun,
@@ -3465,13 +3815,15 @@ final class NewsStore {
     }
 
     /** True while this month's Olive debit (26th, shifted to
-     *  the next business day) is still ahead. E.g. 2026-12-26
-     *  is Saturday, so the debit is 12-28 and the previous
-     *  month stays unpaid through the 28th. */
-    static boolean olivePrevMonthStillUnpaid(long updatedAt) {
+     *  the next business day) is still ahead of {@code now}.
+     *  E.g. 2026-12-26 is Saturday, so the debit is 12-28 and
+     *  the previous month stays unpaid through the 28th. An
+     *  invalid reference time is never "still unpaid". */
+    static boolean olivePrevMonthStillUnpaid(long now) {
+        if (now <= 0) return false;
         java.util.Calendar cal = java.util.Calendar.getInstance(
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));
-        cal.setTimeInMillis(updatedAt);
+        cal.setTimeInMillis(now);
         String today = formatDay(cal);
         cal.set(java.util.Calendar.DAY_OF_MONTH, 26);
         shiftToBusinessDay(cal);
@@ -3734,14 +4086,32 @@ final class NewsStore {
      *  not yet linked in Money Forward). */
     static Long bankBalanceYen(
             java.util.Map<String, Long> accountTotals, String bank) {
-        if (bank == null || bank.isEmpty()) return null;
-        Long exact = accountTotals.get(bank);
-        if (exact != null) return exact;
-        String core = bank.replace("銀行", "");
+        if (bank == null || bank.trim().isEmpty()) return null;
+        String normalized = normalizeBankName(bank);
+        if ("未設定".equals(normalized)) return null;
+        // Exact normalized match; card/securities accounts
+        // whose names contain the bank name (三井住友カード)
+        // are debts, never the bank balance.
         for (java.util.Map.Entry<String, Long> entry
                 : accountTotals.entrySet()) {
-            if (entry.getKey().contains(core)
-                    && entry.getValue() > 0) {
+            String key = entry.getKey();
+            if (key.contains("カード") || key.contains("証券")
+                    || key.contains("リボ")) {
+                continue;
+            }
+            if (normalizeBankName(key).equals(normalized)) {
+                return entry.getValue();
+            }
+        }
+        String core = normalized.replace("銀行", "");
+        for (java.util.Map.Entry<String, Long> entry
+                : accountTotals.entrySet()) {
+            String key = entry.getKey();
+            if (key.contains("カード") || key.contains("証券")
+                    || key.contains("リボ")) {
+                continue;
+            }
+            if (key.contains(core) && entry.getValue() > 0) {
                 return entry.getValue();
             }
         }
@@ -4088,10 +4458,13 @@ final class NewsStore {
     static List<String> paymentBanks(JSONArray payments,
             JSONObject bankCash) {
         List<String> banks = new ArrayList<>();
+        // Normalize here too: an empty-bank debt must land in
+        // the visible 未設定 column, not vanish from display
+        // while still moving the surplus.
         java.util.function.Consumer<String> add = bank -> {
-            if (bank != null && !bank.isEmpty()
-                    && !banks.contains(bank)) {
-                banks.add(bank);
+            String normalized = normalizeBankName(bank);
+            if (!banks.contains(normalized)) {
+                banks.add(normalized);
             }
         };
         // Preferred order first when present at all.
@@ -4101,13 +4474,16 @@ final class NewsStore {
             for (int i = 0; i < payments.length(); i++) {
                 JSONObject payment = payments.optJSONObject(i);
                 if (payment != null) {
-                    present.add(payment.optString("bank"));
+                    present.add(normalizeBankName(
+                            payment.optString("bank")));
                 }
             }
         }
         if (bankCash != null) {
             java.util.Iterator<String> keys = bankCash.keys();
-            while (keys.hasNext()) present.add(keys.next());
+            while (keys.hasNext()) {
+                present.add(normalizeBankName(keys.next()));
+            }
         }
         for (String preferred : new String[] {
                 "ゆうちょ銀行", "三井住友銀行"}) {
@@ -4172,7 +4548,8 @@ final class NewsStore {
         java.util.Iterator<String> keys = bankCash.keys();
         while (keys.hasNext()) {
             String bank = keys.next();
-            running.put(bank, bankCash.optLong(bank, 0));
+            running.merge(normalizeBankName(bank),
+                    bankCash.optLong(bank, 0), Long::sum);
         }
         for (int groupIndex = 0; groupIndex < 2; groupIndex++) {
             if (payments != null) {
@@ -4185,7 +4562,8 @@ final class NewsStore {
                             updatedAt))) {
                         continue;
                     }
-                    String bank = payment.optString("bank");
+                    String bank = normalizeBankName(
+                            payment.optString("bank"));
                     Long effect = paymentRowEffect(payment);
                     if (effect == null
                             || !running.containsKey(bank)) {
@@ -4221,12 +4599,14 @@ final class NewsStore {
         java.util.Iterator<String> keys = bankCash.keys();
         while (keys.hasNext()) {
             String bank = keys.next();
-            running.put(bank, bankCash.optLong(bank, 0));
+            running.merge(normalizeBankName(bank),
+                    bankCash.optLong(bank, 0), Long::sum);
         }
         for (int i = 0; i < payments.length(); i++) {
             JSONObject payment = payments.optJSONObject(i);
             if (payment == null) continue;
-            String bank = payment.optString("bank");
+            String bank = normalizeBankName(
+                    payment.optString("bank"));
             Long effect = paymentRowEffect(payment);
             if (effect == null || !running.containsKey(bank)) {
                 continue;
@@ -4390,8 +4770,8 @@ final class NewsStore {
                                 "nextPaymentDate");
                     }
                     payment.put("date", date);
-                    payment.put("bank",
-                            paymentBankForDebt(smbcNormal));
+                    payment.put("bank", normalizeBankName(
+                            paymentBankForDebt(smbcNormal)));
                     payments.add(payment);
                     // Month crossed while stale: next month's
                     // debit is the same shape (normal part is
@@ -4410,8 +4790,9 @@ final class NewsStore {
                                     + formatYen(revolving)
                                     + "（推定）");
                             next.put("date", nextDate);
-                            next.put("bank", paymentBankForDebt(
-                                    smbcNormal));
+                            next.put("bank", normalizeBankName(
+                                    paymentBankForDebt(
+                                            smbcNormal)));
                             payments.add(next);
                         }
                     }
@@ -4432,7 +4813,8 @@ final class NewsStore {
                 payment.put("amount", amount);
                 payment.put("date",
                         debt.optString("nextPaymentDate"));
-                payment.put("bank", paymentBankForDebt(debt));
+                payment.put("bank", normalizeBankName(
+                        paymentBankForDebt(debt)));
                 payments.add(payment);
                 if (monthCrossed
                         && !"rakuten-sliding".equals(
@@ -4449,8 +4831,8 @@ final class NewsStore {
                         next.put("amount", amount);
                         next.put("detail", "（推定）");
                         next.put("date", nextDate);
-                        next.put("bank",
-                                paymentBankForDebt(debt));
+                        next.put("bank", normalizeBankName(
+                                paymentBankForDebt(debt)));
                         payments.add(next);
                     }
                 }
@@ -4488,8 +4870,8 @@ final class NewsStore {
                                 + "＋手数料 "
                                 + formatYen(feeNext) + "（推定）");
                         next.put("date", nextDate);
-                        next.put("bank",
-                                paymentBankForDebt(debt));
+                        next.put("bank", normalizeBankName(
+                                paymentBankForDebt(debt)));
                         payments.add(next);
                         if (monthCrossed) {
                             long balanceAfter2 = balanceAfter
@@ -4522,8 +4904,9 @@ final class NewsStore {
                                         + "（推定）");
                                 next2.put("date", nextDate2);
                                 next2.put("bank",
-                                        paymentBankForDebt(
-                                                debt));
+                                        normalizeBankName(
+                                                paymentBankForDebt(
+                                                        debt)));
                                 payments.add(next2);
                             }
                         }
@@ -4568,7 +4951,8 @@ final class NewsStore {
                     payment.put("name", name);
                     payment.put("amount", amount);
                     payment.put("date", date);
-                    payment.put("bank", entry.optString("bank"));
+                    payment.put("bank", normalizeBankName(
+                            entry.optString("bank")));
                     payments.add(payment);
                     if (interval <= 0) break;
                     String advanced = addMonthsPaymentDate(
@@ -4660,7 +5044,8 @@ final class NewsStore {
                     payment.put("detail", detail);
                 }
                 payment.put("date", date);
-                payment.put("bank", entry.optString("bank"));
+                payment.put("bank", normalizeBankName(
+                        entry.optString("bank")));
                 payments.add(payment);
             }
         }
@@ -4712,8 +5097,9 @@ final class NewsStore {
                         ? "収入（推定・入金済み）"
                         : "収入（前年実績の参考値）");
                 payment.put("date", date);
-                payment.put("bank", entry.optString(
-                        "bank", "ゆうちょ銀行"));
+                payment.put("bank", normalizeBankName(
+                        entry.optString(
+                                "bank", "ゆうちょ銀行")));
                 payments.add(payment);
             }
         }
@@ -4752,7 +5138,8 @@ final class NewsStore {
                 payment.put("date", salaryPaymentDate(
                         cal.get(java.util.Calendar.YEAR),
                         cal.get(java.util.Calendar.MONTH) + 1));
-                payment.put("bank", salaryBank);
+                payment.put("bank",
+                        normalizeBankName(salaryBank));
                 payments.add(payment);
             }
         }
@@ -4767,12 +5154,13 @@ final class NewsStore {
                 if (entry == null) continue;
                 long amount = entry.optLong("amountYen", 0);
                 String name = entry.optString("name").trim();
-                String from = entry.optString("fromBank");
-                String to = entry.optString("toBank");
+                String from = normalizeBankName(
+                        entry.optString("fromBank"));
+                String to = normalizeBankName(
+                        entry.optString("toBank"));
                 String debit = entry.optString("debitDate");
                 String credit = entry.optString("creditDate");
                 if (amount <= 0 || name.isEmpty()
-                        || from.isEmpty() || to.isEmpty()
                         || debit.isEmpty() || credit.isEmpty()) {
                     continue;
                 }
@@ -4829,7 +5217,9 @@ final class NewsStore {
                     payment.optString("date"), updatedAt);
             if (group.isEmpty()) continue;
             payment.put("group", group);
-            String bank = payment.optString("bank");
+            String bank = normalizeBankName(
+                    payment.optString("bank"));
+            payment.put("bank", bank);
             long amount = payment.optLong("amount", 0);
             boolean income = payment.optBoolean("income");
             boolean paid = payment.optBoolean("paid");
@@ -5190,7 +5580,12 @@ final class NewsStore {
                 }
             }
         }
-        long oliveUnpaid = oliveNormalUnpaidYen(card, updatedAt);
+        // Judged at the current time, not the snapshot stamp
+        // (a lagging aggregation must not keep a settled
+        // month unpaid); an invalid snapshot stamp drops the
+        // previous month instead of guessing.
+        long oliveUnpaid = oliveNormalUnpaidYen(card,
+                updatedAt > 0 ? nowMs : 0);
         if (card != null) {
             accountTotals.merge("Oliveカード",
                     oliveUnpaid, Long::sum);
@@ -5519,13 +5914,9 @@ final class NewsStore {
         // 現金 for the 差し引き余剰: bank deposits only.
         // SBI証券の現金（預り金・MRF）や投資信託は余剰に
         // 含めない (user request 2026-12-19).
-        for (int i = 0; i < payments.length(); i++) {
-            JSONObject payment = payments.optJSONObject(i);
-            if (payment != null) {
-                payment.put("bank", normalizeBankName(
-                        payment.optString("bank")));
-            }
-        }
+        // Bank names were normalized at ingestion inside
+        // buildAssetPayments, so cumulative/balance math and
+        // the display columns already agree (empty -> 未設定).
         Long bankCash = bankCashYen(categories);
         long cashYen = bankCash == null ? 0 : bankCash;
         boolean hasCash = bankCash != null;
@@ -6948,32 +7339,100 @@ final class NewsStore {
         item.put("image", downloadImageFile(context, image));
     }
 
+    /**
+     * True when the cached file actually decodes (bounds
+     * only, no pixel allocation). A torn/corrupt file that
+     * merely exists must be re-fetched, not pinned forever
+     * as a permanently broken image.
+     */
+    static boolean cachedImageDecodable(File file) {
+        try {
+            if (file == null || !file.exists()
+                    || file.length() == 0) {
+                return false;
+            }
+            BitmapFactory.Options options =
+                    new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getPath(), options);
+            return options.outWidth > 0
+                    && options.outHeight > 0;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** True when an article's referenced image file is usable. */
+    private static boolean articleImageUsable(Context context,
+            JSONObject item) {
+        String name = item.optString("image");
+        return !name.isEmpty() && cachedImageDecodable(
+                imageFile(context, name));
+    }
+
     /** Downloads one image into the shared cache; returns its name. */
     private static String downloadImageFile(Context context,
             String image) throws Exception {
+        checkParallelTaskLive();
         String name = sha1(image) + ".img";
         File file = imageFile(context, name);
-        if (!file.exists() || file.length() == 0) {
-            file.getParentFile().mkdirs();
-            byte[] bytes = fetchBytes(image, 4 * 1024 * 1024);
-            if (!looksLikeImage(bytes)) {
-                // Error pages / hotlink placeholders must not be
-                // cached as a photo that never decodes.
-                throw new java.io.IOException(
-                        "not an image: " + image);
-            }
-            File tmp = new File(file.getParentFile(),
-                    name + ".tmp");
+        if (cachedImageDecodable(file)) {
+            // Mark recent use so the 256MB cap prunes truly
+            // cold images first, not just oldest-downloaded.
+            file.setLastModified(System.currentTimeMillis());
+            return name;
+        }
+        // Missing or corrupt: (re)download. The corrupt file
+        // is replaced atomically below, never deleted first,
+        // so a failed refetch keeps the old bytes.
+        file.getParentFile().mkdirs();
+        byte[] bytes = fetchBytes(image, 4 * 1024 * 1024);
+        if (!looksLikeImage(bytes)
+                || !imageBytesDecodable(bytes)) {
+            // Error pages / hotlink placeholders must not be
+            // cached as a photo that never decodes.
+            throw new java.io.IOException(
+                    "not an image: " + image);
+        }
+        // A budget-expired straggler must not recreate a file
+        // pruneImages may already have removed.
+        checkParallelTaskLive();
+        File tmp = new File(file.getParentFile(),
+                name + "." + uniqueTmpSuffix() + ".tmp");
+        try {
             try (FileOutputStream os = new FileOutputStream(tmp)) {
                 os.write(bytes);
             }
+            checkParallelTaskLive();
             if (!tmp.renameTo(file)) {
-                tmp.delete();
-                throw new java.io.IOException(
-                        "image cache write failed: " + image);
+                // renameTo cannot always replace an existing
+                // (corrupt) destination; drop it and retry.
+                if (file.exists() && !cachedImageDecodable(file)) {
+                    file.delete();
+                }
+                if (!tmp.renameTo(file)) {
+                    throw new java.io.IOException(
+                            "image cache write failed: " + image);
+                }
             }
+        } finally {
+            if (tmp.exists()) tmp.delete();
         }
         return name;
+    }
+
+    private static boolean imageBytesDecodable(byte[] bytes) {
+        try {
+            BitmapFactory.Options options =
+                    new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.length, options);
+            return options.outWidth > 0
+                    && options.outHeight > 0;
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     static boolean looksLikeImage(byte[] b) {
@@ -7131,28 +7590,128 @@ final class NewsStore {
      * bounded by an overall budget: enrich/probe work is
      * best-effort (a missing body refetches next refresh), so
      * one drip-fed task must not hold the caller -- often the
-     * store lock -- past the budget. Stragglers are cancelled;
-     * their fetches carry their own deadline, so they wind
-     * down instead of running forever.
+     * store lock -- past the budget.
+     *
+     * Straggler safety: tasks mutate shared JSONObject items
+     * in place, so a task that outlives the budget could
+     * otherwise write into articles already serialized by
+     * writeStore, recreate images pruneImages just deleted,
+     * or race the store serialization itself. Defenses, in
+     * order: (1) the batch is invalidated when
+     * the budget expires, so a straggler aborts at its next
+     * fetch/image-write instead of starting new work;
+     * (2) stragglers are interrupted and given a bounded
+     * grace wait (socket reads are not interruptible, but
+     * read timeouts cap them); (3) any still running after
+     * the grace are counted, and writeStore/pruneImages wait
+     * a bounded time for that count to drain before touching
+     * the shared objects/files. A straggler stuck in pure
+     * CPU parsing past all bounds can still land one final
+     * in-place put; writeStore's serialization retry covers
+     * the torn-JSON case, and the next refresh re-reads the
+     * store from disk.
      */
     static final long PARALLEL_BUDGET_MS = 90_000;
+    /** Extra wait for interrupted stragglers to actually stop. */
+    static final long PARALLEL_STRAGGLER_GRACE_MS = 20_000;
+    /** Bounded drain wait before writeStore serializes. */
+    static final long WRITE_STRAGGLER_WAIT_MS = 10_000;
+
+    // Per-batch liveness flag (not a global generation: two
+    // categories refresh concurrently under their own locks,
+    // and one batch expiring must not invalidate the other).
+    private static final ThreadLocal<
+            java.util.concurrent.atomic.AtomicBoolean>
+            PARALLEL_TASK_LIVE = new ThreadLocal<>();
+    private static final java.util.concurrent.atomic.AtomicInteger
+            PARALLEL_STRAGGLERS =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** True when this thread is a budget-expired parallel task. */
+    static boolean parallelTaskStale() {
+        java.util.concurrent.atomic.AtomicBoolean live =
+                PARALLEL_TASK_LIVE.get();
+        return live != null && !live.get();
+    }
+
+    /** Abort point for stale stragglers (fetch / file writes). */
+    static void checkParallelTaskLive() throws java.io.IOException {
+        if (parallelTaskStale()) {
+            throw new java.io.IOException(
+                    "parallel task budget exceeded");
+        }
+    }
+
+    /** Bounded wait for counted stragglers to finish. */
+    private static void awaitParallelStragglers(long maxWaitMs) {
+        if (PARALLEL_TASK_LIVE.get() != null) {
+            return; // never wait on our own batch
+        }
+        long deadline = System.currentTimeMillis() + maxWaitMs;
+        while (PARALLEL_STRAGGLERS.get() > 0
+                && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        if (PARALLEL_STRAGGLERS.get() > 0) {
+            Log.w(TAG, "proceeding with "
+                    + PARALLEL_STRAGGLERS.get()
+                    + " parallel straggler(s) still running");
+        }
+    }
 
     private static void runParallel(List<Runnable> tasks)
             throws Exception {
         if (tasks.isEmpty()) return;
+        final java.util.concurrent.atomic.AtomicBoolean live =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
         java.util.concurrent.ExecutorService pool =
                 java.util.concurrent.Executors
                         .newFixedThreadPool(FETCH_THREADS);
+        // Per-task state: 0 running, 1 done, 2 counted as a
+        // straggler (the wrapper decrements when it exits).
+        List<java.util.concurrent.atomic.AtomicInteger> states =
+                new ArrayList<>();
+        List<java.util.concurrent.Future<?>> futures =
+                new ArrayList<>();
         try {
-            List<java.util.concurrent.Future<?>> futures =
-                    new ArrayList<>();
-            for (Runnable task : tasks) futures.add(pool.submit(task));
+            for (Runnable task : tasks) {
+                java.util.concurrent.atomic.AtomicInteger state =
+                        new java.util.concurrent.atomic
+                                .AtomicInteger();
+                states.add(state);
+                futures.add(pool.submit(() -> {
+                    java.util.concurrent.atomic.AtomicBoolean
+                            previous = PARALLEL_TASK_LIVE.get();
+                    PARALLEL_TASK_LIVE.set(live);
+                    try {
+                        task.run();
+                    } finally {
+                        if (previous == null) {
+                            PARALLEL_TASK_LIVE.remove();
+                        } else {
+                            PARALLEL_TASK_LIVE.set(previous);
+                        }
+                        if (state.compareAndSet(2, 1)) {
+                            PARALLEL_STRAGGLERS.decrementAndGet();
+                        } else {
+                            state.set(1);
+                        }
+                    }
+                }));
+            }
             long deadline = System.currentTimeMillis()
                     + PARALLEL_BUDGET_MS;
+            boolean expired = false;
             for (java.util.concurrent.Future<?> f : futures) {
                 long remaining = deadline
                         - System.currentTimeMillis();
                 if (remaining <= 0) {
+                    expired = true;
                     f.cancel(true);
                     continue;
                 }
@@ -7160,12 +7719,46 @@ final class NewsStore {
                     f.get(remaining,
                             java.util.concurrent.TimeUnit.MILLISECONDS);
                 } catch (java.util.concurrent.TimeoutException e) {
+                    expired = true;
                     f.cancel(true);
                     Log.w(TAG, "parallel task budget exceeded; "
                             + "continuing with partial results");
                 }
             }
+            if (expired) {
+                // Invalidate first so stragglers abort at
+                // their next fetch/file operation, interrupt,
+                // then give them a bounded grace to stop
+                // before the caller writes/prunes shared state.
+                live.set(false);
+                for (java.util.concurrent.Future<?> f : futures) {
+                    if (!f.isDone()) f.cancel(true);
+                }
+                pool.shutdownNow();
+                try {
+                    pool.awaitTermination(
+                            PARALLEL_STRAGGLER_GRACE_MS,
+                            java.util.concurrent.TimeUnit
+                                    .MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                for (int i = 0; i < futures.size(); i++) {
+                    if (!futures.get(i).isDone()
+                            && states.get(i)
+                                    .compareAndSet(0, 2)) {
+                        PARALLEL_STRAGGLERS.incrementAndGet();
+                        Log.w(TAG, "parallel straggler still "
+                                + "running after grace wait");
+                    }
+                }
+            }
         } finally {
+            // Caller interrupted / task threw: any task still
+            // running is a straggler from here on.
+            for (java.util.concurrent.Future<?> f : futures) {
+                if (!f.isDone()) live.set(false);
+            }
             pool.shutdownNow();
         }
     }
@@ -7958,16 +8551,15 @@ final class NewsStore {
         int count = extractCommentCount(html);
         if (count > 0) item.put("commentCount", count);
         if (!image.isEmpty()) {
-            String name = sha1(image) + ".img";
-            File file = imageFile(context, name);
-            if (!file.exists()) {
-                file.getParentFile().mkdirs();
-                byte[] bytes = fetchBytes(image, 4 * 1024 * 1024);
-                try (FileOutputStream os = new FileOutputStream(file)) {
-                    os.write(bytes);
-                }
+            try {
+                item.put("image",
+                        downloadImageFile(context, image));
+            } catch (Exception ignored) {
+                // Body/comments already landed; a bad image
+                // must not fail the whole enrich (it retries
+                // on a later refresh via rssImage).
+                if (parallelTaskStale()) throw ignored;
             }
-            item.put("image", name);
         }
         // Prefetch the most popular comments for offline reading,
         // plus top replies for the top comments that have any.
@@ -8575,16 +9167,35 @@ final class NewsStore {
     }
 
     private static void pruneImages(Context context, JSONArray articles) {
+        // Downgrade: the newer store's images are not ours to
+        // prune (its references are invisible to this version).
+        if (newerSchemaStorePresent(context)) return;
+        // A straggler enrich may still be downloading into
+        // this directory; give it a bounded chance to land
+        // (batch-invalidated stragglers abort before rename,
+        // so they cannot recreate files after this prune).
+        awaitParallelStragglers(5_000);
         File imgDir = new File(dir(context), "img");
         File[] files = imgDir.listFiles();
         if (files == null) return;
-        java.util.Set<String> keep =
-                new java.util.HashSet<>();
+        // Referenced name -> re-downloadable from a stored URL
+        // (rssImage / post URLs / regenerated radar). The cap
+        // below prefers deleting recoverable files and clears
+        // their references, so a pruned image is re-fetched on
+        // the next refresh instead of being permanently
+        // missing behind a dangling file name.
+        java.util.Map<String, Boolean> keep =
+                new java.util.HashMap<>();
         for (int i = 0; i < articles.length(); i++) {
             JSONObject o = articles.optJSONObject(i);
             if (o == null) continue;
             if (!o.optString("image").isEmpty()) {
-                keep.add(o.optString("image"));
+                boolean recoverable =
+                        !o.optString("rssImage").isEmpty()
+                                || o.optBoolean("weatherRadar",
+                                        false);
+                keep.merge(o.optString("image"), recoverable,
+                        (a, b) -> a || b);
             }
             // Togetter post avatars/photos share the image cache.
             JSONArray posts = o.optJSONArray("posts");
@@ -8593,19 +9204,31 @@ final class NewsStore {
                 JSONObject post = posts.optJSONObject(j);
                 if (post == null) continue;
                 if (!post.optString("avatar").isEmpty()) {
-                    keep.add(post.optString("avatar"));
+                    keep.merge(post.optString("avatar"),
+                            !post.optString("avatarUrl").isEmpty(),
+                            (a, b) -> a || b);
                 }
                 if (!post.optString("image").isEmpty()) {
-                    keep.add(post.optString("image"));
+                    keep.merge(post.optString("image"),
+                            !post.optString("imageUrl").isEmpty(),
+                            (a, b) -> a || b);
                 }
                 if (!post.optString("cardImage").isEmpty()) {
-                    keep.add(post.optString("cardImage"));
+                    keep.merge(post.optString("cardImage"),
+                            !post.optString("cardImageUrl")
+                                    .isEmpty(),
+                            (a, b) -> a || b);
                 }
                 JSONArray images = post.optJSONArray("images");
+                JSONArray urls = post.optJSONArray("imageUrls");
                 if (images != null) {
                     for (int k = 0; k < images.length(); k++) {
                         if (!images.optString(k).isEmpty()) {
-                            keep.add(images.optString(k));
+                            boolean recoverable = urls != null
+                                    && !urls.optString(k)
+                                            .isEmpty();
+                            keep.merge(images.optString(k),
+                                    recoverable, (a, b) -> a || b);
                         }
                     }
                 }
@@ -8615,7 +9238,7 @@ final class NewsStore {
         long keptBytes = 0;
         List<File> keptFiles = new ArrayList<>();
         for (File file : files) {
-            if (keep.contains(file.getName())) {
+            if (keep.containsKey(file.getName())) {
                 keptBytes += file.length();
                 keptFiles.add(file);
                 continue;
@@ -8623,25 +9246,103 @@ final class NewsStore {
             // A parallel enrich may have just downloaded this
             // image before its article merges into the store;
             // deleting it would pin a permanent missing image.
-            if (file.getName().endsWith(".tmp")
-                    && now - file.lastModified() < 10 * 60_000L) {
-                continue;
-            }
-            if (now - file.lastModified() < 10 * 60_000L) {
-                continue;
-            }
+            // Future-dated mtimes (clock moved back) do not
+            // earn the grace period forever.
+            long age = now - saneTimestamp(
+                    file.lastModified(), now);
+            if (age < 10 * 60_000L) continue;
             file.delete();
         }
-        // Total image cache cap: oldest referenced files go
-        // first (they re-download on next refresh if needed).
+        // Total image cache cap: re-downloadable referenced
+        // files go first (oldest first), then the rest oldest
+        // first. References to deleted files are cleared and
+        // persisted so the next refresh re-fetches them.
         long cap = 256L * 1024 * 1024;
         if (keptBytes > cap) {
-            keptFiles.sort((a, b) -> Long.compare(
-                    a.lastModified(), b.lastModified()));
+            keptFiles.sort((a, b) -> {
+                boolean ra = Boolean.TRUE.equals(
+                        keep.get(a.getName()));
+                boolean rb = Boolean.TRUE.equals(
+                        keep.get(b.getName()));
+                if (ra != rb) return ra ? -1 : 1;
+                return Long.compare(a.lastModified(),
+                        b.lastModified());
+            });
+            java.util.Set<String> deleted = new HashSet<>();
             for (File file : keptFiles) {
                 if (keptBytes <= cap) break;
                 keptBytes -= file.length();
-                file.delete();
+                if (file.delete()) deleted.add(file.getName());
+            }
+            if (!deleted.isEmpty()) {
+                clearImageReferences(articles, deleted);
+                persistClearedImageReferences(context, deleted);
+            }
+        }
+    }
+
+    /** Clears references to deleted image files in place. */
+    private static boolean clearImageReferences(
+            JSONArray articles, java.util.Set<String> deleted) {
+        boolean changed = false;
+        if (articles == null) return false;
+        for (int i = 0; i < articles.length(); i++) {
+            JSONObject o = articles.optJSONObject(i);
+            if (o == null) continue;
+            try {
+                if (deleted.contains(o.optString("image"))) {
+                    o.put("image", "");
+                    changed = true;
+                }
+                JSONArray posts = o.optJSONArray("posts");
+                if (posts == null) continue;
+                for (int j = 0; j < posts.length(); j++) {
+                    JSONObject post = posts.optJSONObject(j);
+                    if (post == null) continue;
+                    for (String key : new String[] {
+                            "avatar", "image", "cardImage"}) {
+                        if (deleted.contains(
+                                post.optString(key))) {
+                            post.put(key, "");
+                            changed = true;
+                        }
+                    }
+                    JSONArray images =
+                            post.optJSONArray("images");
+                    if (images != null) {
+                        for (int k = 0; k < images.length();
+                                k++) {
+                            if (deleted.contains(
+                                    images.optString(k))) {
+                                images.put(k, "");
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * Persists reference clearing against the freshest store
+     * (not the caller's snapshot), so categories refreshed
+     * since the prune started are preserved.
+     */
+    private static void persistClearedImageReferences(
+            Context context, java.util.Set<String> deleted) {
+        synchronized (NewsStore.class) {
+            try {
+                JSONObject root = loadRoot(context);
+                JSONArray stored = root.optJSONArray("articles");
+                if (stored != null && clearImageReferences(
+                        stored, deleted)) {
+                    writeStore(context, stored,
+                            fetchedAtByCategory(root));
+                }
+            } catch (Exception ignored) {
             }
         }
     }
@@ -8671,7 +9372,7 @@ final class NewsStore {
                 .replaceAll("<[^>]+>", ""));
     }
 
-    private static String unescape(String text) {
+    static String unescape(String text) {
         String out = text.replace("&amp;", "&").replace("&lt;", "<")
                 .replace("&gt;", ">").replace("&quot;", "\"")
                 .replace("&#39;", "'").replace("&apos;", "'")
@@ -8696,23 +9397,54 @@ final class NewsStore {
                 .replace("&rsquo;", "’");
         // RDF feeds (まとめ) encode Japanese as numeric
         // character references (&#x65E5; / &#26085;).
-        Matcher hex = Pattern.compile("&#x([0-9a-fA-F]+);").matcher(out);
+        Matcher hex = Pattern.compile("&#x([0-9a-fA-F]+);",
+                Pattern.CASE_INSENSITIVE).matcher(out);
         StringBuffer sb = new StringBuffer();
         while (hex.find()) {
             hex.appendReplacement(sb, Matcher.quoteReplacement(
-                    String.valueOf((char) Integer.parseInt(
-                            hex.group(1), 16))));
+                    numericEntity(hex.group(1), 16,
+                            hex.group(0))));
         }
         hex.appendTail(sb);
         Matcher dec = Pattern.compile("&#(\\d+);").matcher(sb.toString());
         StringBuffer sb2 = new StringBuffer();
         while (dec.find()) {
             dec.appendReplacement(sb2, Matcher.quoteReplacement(
-                    String.valueOf((char) Integer.parseInt(
-                            dec.group(1)))));
+                    numericEntity(dec.group(1), 10,
+                            dec.group(0))));
         }
         dec.appendTail(sb2);
         return sb2.toString();
+    }
+
+    /**
+     * One numeric character reference body -> its string.
+     * Overflow-safe (digit count capped before parsing, so
+     * &#999999999999; cannot throw), astral code points use
+     * Character.toChars instead of truncating to char, and
+     * invalid values (0, surrogates, above U+10FFFF) become
+     * U+FFFD. Overlong digit strings stay literal.
+     */
+    static String numericEntity(String digits, int radix,
+            String literal) {
+        // U+10FFFF is 6 hex / 7 decimal digits; anything
+        // longer (beyond leading zeros) is not a code point.
+        String trimmed = digits.replaceFirst("^0+(?!$)", "");
+        if (trimmed.length() > (radix == 16 ? 6 : 7)) {
+            return literal;
+        }
+        long codePoint;
+        try {
+            codePoint = Long.parseLong(trimmed, radix);
+        } catch (NumberFormatException e) {
+            return literal;
+        }
+        if (codePoint <= 0 || codePoint > 0x10FFFF
+                || (codePoint >= 0xD800
+                        && codePoint <= 0xDFFF)) {
+            return "\uFFFD";
+        }
+        return new String(Character.toChars((int) codePoint));
     }
 
     /** Decodes a JSON string body (escapes included) via the JSON parser. */
@@ -8806,6 +9538,7 @@ final class NewsStore {
 
     private static byte[] fetchBytes(String url, int maxBytes)
             throws Exception {
+        checkParallelTaskLive();
         // Cleartext is blocked by the manifest; upgrade so
         // http-only image/feed URLs still work over https.
         if (url != null && url.startsWith("http://")) {
@@ -8816,6 +9549,7 @@ final class NewsStore {
         long deadline = System.currentTimeMillis()
                 + FETCH_DEADLINE_MS;
         for (int attempt = 0; attempt < FETCH_ATTEMPTS; attempt++) {
+            checkParallelTaskLive();
             long remaining = deadline - System.currentTimeMillis();
             if (remaining <= 0) break;
             if (attempt > 0) {
