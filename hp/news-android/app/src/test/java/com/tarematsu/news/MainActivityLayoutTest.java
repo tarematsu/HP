@@ -3726,6 +3726,51 @@ public class MainActivityLayoutTest {
         assertEquals("1002", KakuyomuViewer
                 .parseWork(workContinue, "111").continueEpisodeId);
 
+        // 新規で読む / 続きから読む distinction: unread
+        // covering every episode is new even with a continue
+        // link (it points at episode 1); unread below the
+        // total means started. Without counts, a continue
+        // position or 閲覧履歴 membership decides.
+        assertTrue(!KakuyomuViewer.isStartedReading(
+                "未読56話", "連載中 56話", true, false));
+        assertTrue(KakuyomuViewer.isStartedReading(
+                "未読55話", "連載中 56話", true, true));
+        assertTrue(KakuyomuViewer.isStartedReading(
+                "未読0話", "完結 56話", true, true));
+        assertTrue(KakuyomuViewer.isStartedReading(
+                "", "", true, false));
+        assertTrue(!KakuyomuViewer.isStartedReading(
+                "", "", false, false));
+        assertTrue(KakuyomuViewer.isStartedReading(
+                "", "", false, true));
+        assertEquals("新規で読む",
+                KakuyomuViewer.listReadLabel(false));
+        assertEquals("続きから読む",
+                KakuyomuViewer.listReadLabel(true));
+        assertEquals("最初から読む",
+                KakuyomuViewer.workReadLabel(false));
+        assertEquals("続きから読む",
+                KakuyomuViewer.workReadLabel(true));
+
+        // 目次 greying: episodes before the furthest
+        // continue position (account or device) are read,
+        // the last read one carries the blue dot, and a
+        // first-episode position means nothing read yet.
+        java.util.List<KakuyomuViewer.Episode> toc =
+                KakuyomuViewer.parseWork(workHtml, "111").episodes;
+        assertTrue(toc.size() >= 2);
+        String firstId = toc.get(0).id;
+        String secondId = toc.get(1).id;
+        assertEquals(0, KakuyomuViewer.continueIndex(
+                toc, firstId, ""));
+        assertEquals(-1, KakuyomuViewer.lastReadIndex(0));
+        assertEquals(1, KakuyomuViewer.continueIndex(
+                toc, firstId, secondId));
+        assertEquals(0, KakuyomuViewer.lastReadIndex(1));
+        assertEquals(-1, KakuyomuViewer.continueIndex(
+                toc, "", "999999"));
+        assertEquals(-1, KakuyomuViewer.lastReadIndex(-1));
+
         // Horizontal swipe switches 検索/ランキング/直近更新/
         // 閲覧履歴, clamped at both ends.
         assertEquals("ランキング",

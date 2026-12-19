@@ -195,6 +195,79 @@ final class KakuyomuViewer {
                 ? null : TABS[next];
     }
 
+    // 新規 / 続き distinction for the 読む button. A work whose
+    // unread count still covers every episode is new even when
+    // the account page links a 続き position (that link then
+    // points at the first episode); unread below the total
+    // means reading has started. Without counts, fall back to
+    // a known continue position, and on 閲覧履歴 to the fact
+    // that the work was viewed at all.
+    static boolean isStartedReading(String unread, String status,
+                                    boolean hasContinue,
+                                    boolean inHistory) {
+        int unreadCount = firstCount(unread);
+        int totalCount = firstCount(status);
+        if (unreadCount >= 0 && totalCount > 0) {
+            return unreadCount < totalCount;
+        }
+        if (hasContinue) return true;
+        return inHistory;
+    }
+
+    /** First number in a label ("未読55話" -> 55), or -1. */
+    static int firstCount(String text) {
+        if (text == null) return -1;
+        Matcher matcher = Pattern.compile("([\\d,]+)")
+                .matcher(text);
+        if (!matcher.find()) return -1;
+        try {
+            return Integer.parseInt(
+                    matcher.group(1).replace(",", ""));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** List-row read button label: new vs continue. */
+    static String listReadLabel(boolean started) {
+        return started ? "続きから読む" : "新規で読む";
+    }
+
+    /** Work-page read button label: new vs continue. */
+    static String workReadLabel(boolean started) {
+        return started ? "続きから読む" : "最初から読む";
+    }
+
+    /**
+     * Furthest continue position among the given episode ids
+     * (account 続き位置 and on-device history), as an index
+     * into the episode list, or -1 when none of them is in
+     * the list. Episodes before this index count as read
+     * (grey in the 目次); the episode at the index is the
+     * next one to read and stays in the normal colour.
+     */
+    static int continueIndex(List<Episode> episodes,
+                             String... episodeIds) {
+        int furthest = -1;
+        for (String episodeId : episodeIds) {
+            if (episodeId == null || episodeId.isEmpty()) {
+                continue;
+            }
+            for (int i = 0; i < episodes.size(); i++) {
+                if (episodeId.equals(episodes.get(i).id)) {
+                    furthest = Math.max(furthest, i);
+                    break;
+                }
+            }
+        }
+        return furthest;
+    }
+
+    /** Index of the last read episode (blue dot), or -1. */
+    static int lastReadIndex(int continueIndex) {
+        return continueIndex > 0 ? continueIndex - 1 : -1;
+    }
+
     // List gesture tuning. Stricter than the ニュース tab (lock
     // 18dp / ratio 1.6 / switch 36dp): on カクヨム the rows are
     // tall tap targets, so a tap or the start of a vertical
@@ -1007,10 +1080,23 @@ final class KakuyomuViewer {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         if (accountTab) {
-            TextView read = tv("読む", 13, INK, false);
+            // 新規で読む vs 続きから読む: a work still unread
+            // in full is new even if a continue link exists
+            // (it points at the first episode then). The
+            // on-device position counts as a continue
+            // position when the account page has none.
+            String deviceEpisodeId = savedEpisodeId(work.id);
+            boolean started = isStartedReading(
+                    work.unread, work.status,
+                    !work.continueEpisodeId.isEmpty()
+                            || !deviceEpisodeId.isEmpty(),
+                    "閲覧履歴".equals(tab));
+            TextView read = tv(listReadLabel(started),
+                    13, INK, false);
             read.setGravity(Gravity.CENTER);
+            read.setSingleLine(true);
             read.setBackground(rounded(BG2, 4));
-            read.setPadding(dp(14), dp(8), dp(14), dp(8));
+            read.setPadding(dp(10), dp(8), dp(10), dp(8));
             LinearLayout.LayoutParams readParams =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1020,6 +1106,9 @@ final class KakuyomuViewer {
                 if (!work.continueEpisodeId.isEmpty()) {
                     openEpisode(work.id,
                             work.continueEpisodeId);
+                } else if (started
+                        && !deviceEpisodeId.isEmpty()) {
+                    openEpisode(work.id, deviceEpisodeId);
                 } else {
                     openWork(work.id);
                 }
@@ -1411,7 +1500,21 @@ final class KakuyomuViewer {
         page = Page.WORK;
         bodyView = null;
         currentWork = work;
+        // Capture the on-device position before
+        // recordWorkHistory seeds it with the first episode
+        // for a never-read work; that seed must not turn a
+        // new work into 続きから読む.
+        String deviceEpisodeId = savedEpisodeId(work.id);
         if (fresh) recordWorkHistory(work);
+        // Continue position: furthest of the account 続き位置
+        // and the on-device history. Episodes before it are
+        // read (grey in the 目次, blue dot on the last read
+        // one); at index 0 / unknown the work is new.
+        int continueIdx = continueIndex(work.episodes,
+                work.continueEpisodeId, deviceEpisodeId);
+        boolean started = continueIdx > 0
+                || (continueIdx < 0
+                        && !work.continueEpisodeId.isEmpty());
         destroyWebView();
         destroyReflectionWebView();
         LinearLayout root = col();
@@ -1505,10 +1608,38 @@ final class KakuyomuViewer {
         count.setGravity(Gravity.END);
         count.setPadding(0, dp(12), 0, dp(4));
         content.addView(count);
-        for (Episode episode : work.episodes) {
+        int lastReadIdx = lastReadIndex(continueIdx);
+        for (int i = 0; i < work.episodes.size(); i++) {
+            Episode episode = work.episodes.get(i);
+            // Read episodes (before the continue position)
+            // are grey; the continue episode and later stay
+            // in the normal colour. The last read episode
+            // gets a blue dot right of its title so how far
+            // reading got is visible at a glance.
+            boolean readEpisode = continueIdx > 0
+                    && i < continueIdx;
             LinearLayout cell = col();
             cell.setPadding(0, dp(14), 0, dp(14));
-            cell.addView(tv(episode.title, 16, INK, false));
+            LinearLayout titleRow = row();
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView episodeTitle = tv(episode.title, 16,
+                    readEpisode ? FAINT : INK, false);
+            titleRow.addView(episodeTitle,
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f));
+            if (i == lastReadIdx) {
+                View dot = new View(activity);
+                dot.setBackground(rounded(BLUE, 5));
+                dot.setContentDescription("ここまで読了");
+                LinearLayout.LayoutParams dotParams =
+                        new LinearLayout.LayoutParams(
+                                dp(10), dp(10));
+                dotParams.leftMargin = dp(10);
+                titleRow.addView(dot, dotParams);
+            }
+            cell.addView(titleRow);
             if (!episode.date.isEmpty()) {
                 TextView date = tv(episode.date, 12, FAINT, false);
                 date.setPadding(0, dp(4), 0, 0);
@@ -1526,16 +1657,24 @@ final class KakuyomuViewer {
 
         LinearLayout actions = row();
         actions.setPadding(dp(16), dp(12), dp(16), dp(16));
-        TextView read = tv("続きから読む", 16, Color.WHITE, true);
+        TextView read = tv(workReadLabel(started),
+                16, Color.WHITE, true);
         read.setGravity(Gravity.CENTER);
         read.setBackground(rounded(BLUE_DARK, 28));
         read.setPadding(0, dp(16), 0, dp(16));
         read.setOnClickListener(v -> {
-            String episodeId = work.continueEpisodeId;
-            if (episodeId.isEmpty()) {
-                episodeId = savedEpisodeId(work.id);
+            // Started: the furthest continue position (the
+            // same one the 目次 greying is based on), or the
+            // account position when it is not in the list.
+            // New: the first episode.
+            String episodeId = "";
+            if (started && continueIdx > 0) {
+                episodeId = work.episodes.get(continueIdx).id;
+            } else if (started) {
+                episodeId = work.continueEpisodeId;
             }
-            if (episodeId.isEmpty() && !work.episodes.isEmpty()) {
+            if (episodeId.isEmpty()
+                    && !work.episodes.isEmpty()) {
                 episodeId = work.episodes.get(0).id;
             }
             if (!episodeId.isEmpty()) {
