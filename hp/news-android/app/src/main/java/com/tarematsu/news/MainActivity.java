@@ -34,6 +34,7 @@ import android.os.Bundle;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
@@ -176,6 +177,108 @@ public class MainActivity extends Activity {
     private TextView pullLabel;
     private TextView pullSpinner;
     private ObjectAnimator pullSpinAnimator;
+    // Lightweight screen-transition animation (fade + short
+    // slide, ViewPropertyAnimator = hardware-accelerated
+    // property animation, no extra draw passes). Entry points
+    // set pendingTransition; setContentViewWithInsets consumes
+    // it, so same-screen rebuilds (comment append, font-size
+    // change, stats load) stay still and cache-first display
+    // is never delayed: the new root is already fully laid
+    // out, only alpha/translation animate for ~180ms.
+    private static final int TRANSITION_NONE = 0;
+    private static final int TRANSITION_FORWARD = 1;
+    private static final int TRANSITION_BACK = -1;
+    private static final int TRANSITION_TAB = 2;
+    private int pendingTransition = TRANSITION_NONE;
+    // Row entrance stagger token: bumped per list switch so
+    // each visible row fades/rises once; recycled rows and
+    // rows bound after the short window do not animate, so
+    // scrolling stays free of animation work.
+    private int rowEntranceToken;
+    private long rowEntranceUntil;
+    private final java.util.Map<View, Integer> rowEntranceSeen =
+            new java.util.WeakHashMap<>();
+
+    private boolean animationsEnabledCache = true;
+    private long animationsEnabledCheckedAt;
+
+    /** False when the user disabled animations system-wide.
+     *  Cached: row binding asks per row during scroll. */
+    private boolean animationsEnabled() {
+        long now = System.currentTimeMillis();
+        if (now - animationsEnabledCheckedAt > 5000) {
+            animationsEnabledCheckedAt = now;
+            animationsEnabledCache =
+                    android.provider.Settings.Global.getFloat(
+                            getContentResolver(),
+                            android.provider.Settings.Global
+                                    .ANIMATOR_DURATION_SCALE,
+                            1f) > 0f;
+        }
+        return animationsEnabledCache;
+    }
+
+    /** Consume pendingTransition on the freshly set root. */
+    private void runPendingTransition(View root) {
+        int transition = pendingTransition;
+        pendingTransition = TRANSITION_NONE;
+        if (transition == TRANSITION_NONE
+                || !animationsEnabled()) {
+            return;
+        }
+        float fromX = transition == TRANSITION_FORWARD
+                ? dp(48)
+                : transition == TRANSITION_BACK ? -dp(48) : 0;
+        float fromY = transition == TRANSITION_TAB
+                ? dp(20) : 0;
+        root.setAlpha(0f);
+        root.setTranslationX(fromX);
+        root.setTranslationY(fromY);
+        root.animate().alpha(1f).translationX(0f)
+                .translationY(0f)
+                .setDuration(180)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
+
+    /**
+     * Press feedback for chrome buttons/chips: a quick
+     * scale-down while touched. Returns false from the
+     * touch listener so the click still fires normally.
+     */
+    private void pressable(View view) {
+        view.setOnTouchListener((v, event) -> {
+            if (!animationsEnabled()) return false;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.animate().scaleX(0.92f).scaleY(0.92f)
+                            .setDuration(90).start();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(120)
+                            .setInterpolator(
+                                    new DecelerateInterpolator())
+                            .start();
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
+    }
+
+    /** Small pop for the newly selected tab/chip. */
+    private void popIn(View view) {
+        if (!animationsEnabled()) return;
+        view.setScaleX(0.82f);
+        view.setScaleY(0.82f);
+        view.animate().scaleX(1f).scaleY(1f)
+                .setDuration(180)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
     private float pullStartY;
     private float pullOffset;
     private boolean pulling;
@@ -1091,6 +1194,9 @@ public class MainActivity extends Activity {
 
     private void showList() {
         screen = Screen.LIST;
+        rowEntranceToken++;
+        rowEntranceUntil =
+                System.currentTimeMillis() + 450;
         // Fixed heights for every chrome row and a fresh LayoutParams
         // per child. The previous wrap-content rows (with one shared
         // LayoutParams instance reused for six children) rendered on
@@ -1245,6 +1351,7 @@ public class MainActivity extends Activity {
         });
         setContentView(root);
         root.requestApplyInsets();
+        runPendingTransition(root);
     }
 
     private LinearLayout.LayoutParams fixedRow(int heightDp) {
@@ -1260,6 +1367,7 @@ public class MainActivity extends Activity {
         settings.setGravity(Gravity.CENTER);
         settings.setContentDescription("設定");
         settings.setOnClickListener(v -> showSettings());
+        pressable(settings);
         bar.addView(settings, new LinearLayout.LayoutParams(
                 dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1294,6 +1402,7 @@ public class MainActivity extends Activity {
     }
 
     private void leaveSettings() {
+        pendingTransition = TRANSITION_BACK;
         if (settingsReturnToKakuyomu
                 && kakuyomuViewer != null) {
             settingsReturnToKakuyomu = false;
@@ -1316,6 +1425,9 @@ public class MainActivity extends Activity {
         // A mail account save in settings jumps straight to
         // the mail tab; keep the outgoing list position.
         saveDisplayedScroll();
+        if (screen != Screen.SETTINGS) {
+            pendingTransition = TRANSITION_FORWARD;
+        }
         screen = Screen.SETTINGS;
         LinearLayout root = col();
         root.setBackgroundColor(BG);
@@ -1325,6 +1437,7 @@ public class MainActivity extends Activity {
         back.setGravity(Gravity.CENTER);
         back.setContentDescription("戻る");
         back.setOnClickListener(v -> leaveSettings());
+        pressable(back);
         bar.addView(back, new LinearLayout.LayoutParams(
                 dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         TextView title = tv("設定", 19, INK, true);
@@ -1754,6 +1867,10 @@ public class MainActivity extends Activity {
             params.rightMargin = dp(4);
             if (!selected) {
                 tab.setOnClickListener(v -> onSelect.accept(label));
+                pressable(tab);
+            } else if (pendingTransition
+                    == TRANSITION_TAB) {
+                popIn(tab);
             }
             tabs.addView(tab, params);
         }
@@ -1854,6 +1971,10 @@ public class MainActivity extends Activity {
             if (!selected) {
                 String source = SOURCES[i];
                 item.setOnClickListener(v -> selectSource(source));
+                pressable(item);
+            } else if (pendingTransition
+                    == TRANSITION_TAB) {
+                popIn(icon);
             }
             nav.addView(item, weight(1f));
         }
@@ -1861,6 +1982,10 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
+        if (!XXX_SOURCE.equals(source)
+                && screen != Screen.XXX) {
+            pendingTransition = TRANSITION_TAB;
+        }
         // Capture the outgoing list position before the
         // Kakuyomu/XXX branches leave the list screen (the
         // plain category switch re-saves in
@@ -1998,6 +2123,7 @@ public class MainActivity extends Activity {
     }
 
     private void selectCategory(String label) {
+        pendingTransition = TRANSITION_TAB;
         if ("メール".equals(selectedSource)) {
             selectMailFilter("未読".equals(label));
             return;
@@ -2683,6 +2809,33 @@ public class MainActivity extends Activity {
                 @Override public View getView(int i, View convert,
                                               ViewGroup parent) {
                     JSONObject article = articles.optJSONObject(i);
+                    View row = rowView(i, convert, article);
+                    // Entrance stagger for the first screenful
+                    // after a switch only (see rowEntranceToken).
+                    if (i < 12
+                            && System.currentTimeMillis()
+                                    < rowEntranceUntil
+                            && animationsEnabled()
+                            && !Integer.valueOf(rowEntranceToken)
+                                    .equals(rowEntranceSeen
+                                            .get(row))) {
+                        rowEntranceSeen.put(row,
+                                rowEntranceToken);
+                        row.setAlpha(0f);
+                        row.setTranslationY(dp(16));
+                        row.animate().alpha(1f)
+                                .translationY(0f)
+                                .setStartDelay(i * 25L)
+                                .setDuration(200)
+                                .setInterpolator(
+                                        new DecelerateInterpolator())
+                                .start();
+                    }
+                    return row;
+                }
+
+                private View rowView(int i, View convert,
+                                     JSONObject article) {
                     switch (listRowType(i, article)) {
                         case ROW_ASSET_DASHBOARD:
                             return bigRow(convert, article,
@@ -6793,6 +6946,9 @@ public class MainActivity extends Activity {
      * send/archive/delete is faked.
      */
     private void showMailDetail(JSONObject mail, int scrollY) {
+        if (screen != Screen.DETAIL) {
+            pendingTransition = TRANSITION_FORWARD;
+        }
         screen = Screen.DETAIL;
         currentArticle = mail;
         LinearLayout root = col();
@@ -6807,8 +6963,10 @@ public class MainActivity extends Activity {
         back.setGravity(Gravity.CENTER);
         back.setContentDescription("戻る");
         back.setOnClickListener(v -> {
+            pendingTransition = TRANSITION_BACK;
             showList();
         });
+        pressable(back);
         topBar.addView(back);
         topBar.addView(spacer());
         TextView font = tv("あ↕", 19, INK, true);
@@ -6945,6 +7103,9 @@ public class MainActivity extends Activity {
         // displayed key (before markMailRead re-filters the
         // 未読 list) so a later switch back restores it.
         saveDisplayedScroll();
+        if (screen != Screen.DETAIL) {
+            pendingTransition = TRANSITION_FORWARD;
+        }
         if (article != null
                 && !article.optString("mailId").isEmpty()) {
             markMailRead(article);
@@ -6964,8 +7125,10 @@ public class MainActivity extends Activity {
         back.setMinHeight(dp(48));
         back.setGravity(Gravity.CENTER);
         back.setOnClickListener(v -> {
+            pendingTransition = TRANSITION_BACK;
             showList();
         });
+        pressable(back);
         topBar.addView(back);
         topBar.addView(spacer());
         TextView font = tv("あ↕", 19, INK, true);
@@ -8792,6 +8955,7 @@ public class MainActivity extends Activity {
         } else if (screen == Screen.SETTINGS) {
             leaveSettings();
         } else if (screen == Screen.DETAIL) {
+            pendingTransition = TRANSITION_BACK;
             showList();
         } else {
             finish();

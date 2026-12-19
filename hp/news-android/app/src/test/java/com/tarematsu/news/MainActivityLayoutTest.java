@@ -6349,6 +6349,30 @@ public class MainActivityLayoutTest {
         return field(target, name).getBoolean(target);
     }
 
+
+    @Test
+    public void screenTransitionIsConsumedOnce()
+            throws Exception {
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class)
+                .create().get();
+        // A pending tab transition is consumed by the next
+        // setContentViewWithInsets, so same-screen rebuilds
+        // afterwards do not re-animate.
+        setField(activity, "pendingTransition", 2);
+        android.widget.LinearLayout root =
+                new android.widget.LinearLayout(activity);
+        activity.setContentViewWithInsets(root);
+        assertEquals(0, field(activity, "pendingTransition")
+                .getInt(activity));
+        // No pending transition: root stays fully opaque.
+        android.widget.LinearLayout still =
+                new android.widget.LinearLayout(activity);
+        activity.setContentViewWithInsets(still);
+        assertEquals(1f, still.getAlpha(), 0.001f);
+        assertEquals(0f, still.getTranslationY(), 0.001f);
+    }
+
     private static void setField(Object target, String name,
             Object value) throws Exception {
         field(target, name).set(target, value);
