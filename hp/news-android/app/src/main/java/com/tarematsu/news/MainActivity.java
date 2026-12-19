@@ -2563,7 +2563,9 @@ public class MainActivity extends Activity {
                                     + "/" + Integer.parseInt(
                                             date.substring(8, 10))
                             : date;
-                    // One line: "12/28 家賃 ¥35,330 残り¥55,714".
+                    // One line: "12/28 家賃 -¥35,330 残り¥55,714".
+                    // Payments always carry "-"; income /
+                    // transfer-in / carryover carry "+".
                     // The name ellipsizes first; amount and
                     // remaining always stay visible. Paid /
                     // already-received rows show their status
@@ -2592,8 +2594,7 @@ public class MainActivity extends Activity {
                             (dateText.isEmpty() ? ""
                                     : dateText + " ")
                                     + payment.optString("name"),
-                            (income || transferIn ? "+"
-                                    : transfer ? "-" : "")
+                            (income || transferIn ? "+" : "-")
                                     + NewsStore.formatYen(
                                             payment.optLong(
                                                     "amount", 0)),
@@ -2639,7 +2640,7 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * One-line payment row: "12/28 家賃 ¥35,330 残り¥55,714".
+     * One-line payment row: "12/28 家賃 -¥35,330 残り¥55,714".
      * The name takes the flexible width and ellipsizes;
      * amount and tail （残り/不足/状態) never shrink. A
      * breakdown detail, when present, goes on a small
