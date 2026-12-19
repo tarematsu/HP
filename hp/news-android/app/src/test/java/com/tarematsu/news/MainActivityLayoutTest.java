@@ -4414,6 +4414,39 @@ public class MainActivityLayoutTest {
                 NewsStore.backgroundMinAgeMs(
                         NewsStore.syncCycleMs(0))));
 
+        // Foreground opens skip the refetch while the cache
+        // is fresh (直近更新 must not visibly reload on
+        // every open); stale / never-fetched / future
+        // timestamps fetch behind the cache as before.
+        assertTrue(KakuyomuViewer.listCacheFresh(
+                nowMs, nowMs - 60_000));
+        assertTrue(KakuyomuViewer.listCacheFresh(nowMs,
+                nowMs - KakuyomuViewer.FOREGROUND_FRESH_MS + 1));
+        assertTrue(!KakuyomuViewer.listCacheFresh(nowMs,
+                nowMs - KakuyomuViewer.FOREGROUND_FRESH_MS));
+        assertTrue(!KakuyomuViewer.listCacheFresh(nowMs, 0));
+        assertTrue(!KakuyomuViewer.listCacheFresh(
+                nowMs, nowMs + 60_000));
+
+        // Relative 更新 activity becomes the sort time, so
+        // antenna cards need no work-page enrichment;
+        // 閲覧 times never count as update times.
+        assertEquals(nowMs - 3L * 60 * 60 * 1000,
+                KakuyomuViewer.relativeUpdateEpoch(
+                        "3時間前更新", nowMs));
+        assertEquals(nowMs - 30L * 60 * 1000,
+                KakuyomuViewer.relativeUpdateEpoch(
+                        "30分前更新", nowMs));
+        assertEquals(nowMs - 2L * 24 * 60 * 60 * 1000,
+                KakuyomuViewer.relativeUpdateEpoch(
+                        "2日前更新", nowMs));
+        assertEquals(nowMs, KakuyomuViewer
+                .relativeUpdateEpoch("たった今更新", nowMs));
+        assertEquals(0L, KakuyomuViewer
+                .relativeUpdateEpoch("3時間前閲覧", nowMs));
+        assertEquals(0L, KakuyomuViewer
+                .relativeUpdateEpoch("", nowMs));
+
         // ランキング persisted cache is per genre, and the
         // pull-to-refresh arm distance matches the news list.
         assertEquals("rankingCache:",

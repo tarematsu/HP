@@ -54,6 +54,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -496,8 +497,54 @@ final class KakuyomuViewer {
     // a UI watchdog swaps in error/retry/login/local fallback.
     static final long LIST_DEADLINE_MS = 25_000;
     static final long LIST_WATCHDOG_MS = 30_000;
-    static final long ENRICH_BUDGET_MS = 8_000;
+    static final long ENRICH_BUDGET_MS = 5_000;
     static final int ENRICH_MAX_WORKS = 10;
+    static final int ENRICH_FETCH_THREADS = 6;
+    // Foreground opens render the cache and only refetch
+    // behind it when the list is older than this (or after
+    // reading an episode, which marks the account lists
+    // dirty). Refetching on every tab open made 直近更新
+    // visibly reload for seconds each time even though a
+    // fresh cache was already on screen; pull-to-refresh
+    // always forces a fetch.
+    static final long FOREGROUND_FRESH_MS = 15 * 60_000L;
+
+    /** Cache young enough to skip the foreground refetch. */
+    static boolean listCacheFresh(long now, long fetchedAt) {
+        return fetchedAt > 0 && now >= fetchedAt
+                && now - fetchedAt < FOREGROUND_FRESH_MS;
+    }
+
+    /**
+     * Epoch for a relative 更新 activity ("3時間前更新",
+     * "たった今更新", "昨日更新"), 0 for anything else
+     * (閲覧 times never count as update times). The antenna
+     * cards carry only this relative label, so without it
+     * every 直近更新 fetch enriched up to
+     * ENRICH_MAX_WORKS work pages just to sort the list.
+     */
+    static long relativeUpdateEpoch(String activity, long now) {
+        if (activity == null || !activity.contains("更新")) {
+            return 0;
+        }
+        if (activity.contains("たった今")) return now;
+        if (activity.contains("昨日")) {
+            return now - 24 * 60 * 60_000L;
+        }
+        Matcher matcher = Pattern.compile(
+                "(\\d+)\\s*(分|時間|日)前").matcher(activity);
+        if (!matcher.find()) return 0;
+        long amount;
+        try {
+            amount = Long.parseLong(matcher.group(1));
+        } catch (Exception e) {
+            return 0;
+        }
+        long unitMs = "分".equals(matcher.group(2)) ? 60_000L
+                : "時間".equals(matcher.group(2))
+                        ? 60 * 60_000L : 24 * 60 * 60_000L;
+        return now - amount * unitMs;
+    }
     // ランキング AI-tag exclusion: works carrying an
     // AI-related tag (official AI本文利用 / AI本文一部利用 /
     // AI補助利用 and variants) are dropped from ランキング
@@ -563,6 +610,10 @@ final class KakuyomuViewer {
     private TextView bodyView;
     private WebView webView;
     private WebView reflectionWebView;
+    // When each list key was last fetched (foreground or
+    // persisted), for the FOREGROUND_FRESH_MS skip above.
+    private final Map<String, Long> listFetchedAt =
+            new ConcurrentHashMap<>();
     private boolean lastListLoginRequired;
     // True when fetchList fell back to the on-device history:
     // that result must never overwrite the account cache.
@@ -1427,8 +1478,8 @@ final class KakuyomuViewer {
         // Pull-to-refresh on every カクヨム tab (検索 /
         // ランキング / 直近更新 / 閲覧履歴): refetch behind
         // the cache-first list, spinner until it lands.
-        scroll.pullRefresh = () ->
-                loadList(content, scroll::finishPullRefresh);
+        scroll.pullRefresh = () -> loadList(
+                content, scroll::finishPullRefresh, true);
         listScrollView = scroll;
         // Short content (loading / error / empty) still fills
         // the viewport so the whole area takes the tab swipe.
@@ -1845,13 +1896,37 @@ final class KakuyomuViewer {
         }
     }
 
+    /** Last fetch time for a list key: in-memory first,
+     *  then the persisted cache timestamp (process restart
+     *  must not make a minutes-old cache look stale). */
+    private long listFetchedAtMs(String forTab, String key,
+                                 String genre) {
+        Long at = listFetchedAt.get(key);
+        if (at != null) return at;
+        String persistedKey = isAccountTab(forTab)
+                ? accountCacheKey(forTab)
+                : "ランキング".equals(forTab)
+                        ? rankingCacheKey(genre) : null;
+        if (persistedKey == null) return 0;
+        long persistedAt = prefs().getLong(
+                persistedKey + ":at", 0);
+        if (persistedAt > 0) {
+            listFetchedAt.put(key, persistedAt);
+        }
+        return persistedAt;
+    }
+
     private void loadList(LinearLayout content) {
-        loadList(content, null);
+        loadList(content, null, false);
     }
 
     /** onDone (pull-to-refresh spinner) runs on the UI thread
-     *  whichever way the load ends. */
-    private void loadList(LinearLayout content, Runnable onDone) {
+     *  whichever way the load ends. Without force, a fresh
+     *  non-empty cache (直近更新 / 閲覧履歴 / ランキング /
+     *  same 検索) is left exactly as rendered: no fetch,
+     *  no 読み込み中…, nothing moving behind the list. */
+    private void loadList(LinearLayout content, Runnable onDone,
+                          boolean force) {
         final String requestedTab = tab;
         final String requestedKey = cacheKey(tab);
         final String requestedGenre = rankingGenre;
@@ -1860,6 +1935,18 @@ final class KakuyomuViewer {
             renderWorks(content, new ArrayList<>());
             if (onDone != null) onDone.run();
             return;
+        }
+        if (!force) {
+            List<Work> cached = listCache.get(requestedKey);
+            if (cached != null && !cached.isEmpty()
+                    && listCacheFresh(
+                            System.currentTimeMillis(),
+                            listFetchedAtMs(requestedTab,
+                                    requestedKey,
+                                    requestedGenre))) {
+                if (onDone != null) onDone.run();
+                return;
+            }
         }
         final int gen = ++generation;
         final boolean hadCache = listCache.containsKey(requestedKey);
@@ -1906,6 +1993,8 @@ final class KakuyomuViewer {
             }
             try {
                 List<Work> works = fetchList(requestedTab, gen);
+                listFetchedAt.put(requestedKey,
+                        System.currentTimeMillis());
                 activity.runOnUiThread(() -> {
                     done[0] = true;
                     if (onDone != null) onDone.run();
@@ -1955,6 +2044,13 @@ final class KakuyomuViewer {
                                     requestedKey, 0));
                 });
             } catch (Exception e) {
+                // Back off behind a cache instead of refetching
+                // (and visibly reloading) on every open; the
+                // no-cache error screen keeps its 再試行 path.
+                if (hadCache) {
+                    listFetchedAt.put(requestedKey,
+                            System.currentTimeMillis());
+                }
                 activity.runOnUiThread(() -> {
                     done[0] = true;
                     if (onDone != null) onDone.run();
@@ -2002,21 +2098,58 @@ final class KakuyomuViewer {
             }
         }
         // 直近更新: account-derived merge of フォロー作品 antenna
-        // and 閲覧履歴, newest update first.
+        // and 閲覧履歴, newest update first. The two account
+        // pages are independent, so fetch them in parallel:
+        // serially they (plus the enrichment below) were why
+        // this tab took seconds on every open.
         Map<String, Work> merged = new LinkedHashMap<>();
         boolean loginRequired = false;
         boolean fetchedAny = false;
+        List<Work> following = null;
+        List<Work> history = null;
+        Exception[] followingError = new Exception[1];
+        Exception[] historyError = new Exception[1];
+        List<Work>[] followingBox = new List[1];
+        List<Work>[] historyBox = new List[1];
+        ExecutorService pair = Executors.newFixedThreadPool(2);
+        pair.execute(() -> {
+            try {
+                followingBox[0] = fetchFollowing();
+            } catch (Exception e) {
+                followingError[0] = e;
+            }
+        });
+        pair.execute(() -> {
+            try {
+                historyBox[0] = fetchHistory();
+            } catch (Exception e) {
+                historyError[0] = e;
+            }
+        });
+        pair.shutdown();
         try {
-            for (Work work : fetchFollowing()) {
+            long remaining = fetchDeadlineMs
+                    - System.currentTimeMillis();
+            if (remaining > 0) {
+                pair.awaitTermination(remaining,
+                        TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        pair.shutdownNow();
+        following = followingBox[0];
+        history = historyBox[0];
+        if (following != null) {
+            for (Work work : following) {
                 merged.put(work.id, work);
             }
             fetchedAny = true;
-        } catch (LoginRequired e) {
+        } else if (followingError[0] instanceof LoginRequired) {
             loginRequired = true;
-        } catch (Exception ignored) {
         }
-        try {
-            for (Work work : fetchHistory()) {
+        if (history != null) {
+            for (Work work : history) {
                 Work existing = merged.get(work.id);
                 if (existing == null) {
                     merged.put(work.id, work);
@@ -2025,9 +2158,8 @@ final class KakuyomuViewer {
                 }
             }
             fetchedAny = true;
-        } catch (LoginRequired e) {
+        } else if (historyError[0] instanceof LoginRequired) {
             loginRequired = true;
-        } catch (Exception ignored) {
         }
         if (!fetchedAny) {
             if (loginRequired) {
@@ -2041,26 +2173,65 @@ final class KakuyomuViewer {
             }
             throw new IllegalStateException("no recent works");
         }
-        // Fill update times the antenna/history pages did not
-        // carry, bounded in count and time so enrichment can
-        // never hold the list (or the executor queue) hostage:
-        // each work page is a separate fetch.
-        long enrichUntil = System.currentTimeMillis()
-                + ENRICH_BUDGET_MS;
-        int enriched = 0;
+        // Seed update times from the persisted cache so a
+        // work whose antenna card carried no usable time is
+        // not re-enriched on every single fetch.
+        List<Work> persisted = loadPersistedAccountCache("直近更新");
+        if (persisted != null) {
+            Map<String, Work> known = new LinkedHashMap<>();
+            for (Work work : persisted) known.put(work.id, work);
+            for (Work work : merged.values()) {
+                Work old = known.get(work.id);
+                if (old != null && work.updatedAt == 0) {
+                    work.updatedAt = old.updatedAt;
+                }
+            }
+        }
+        // Fill update times still missing (no date label, no
+        // relative 更新 activity, not in the cache): bounded
+        // parallel prefix reads, never serial full work
+        // pages, so enrichment cannot hold the list hostage.
+        List<Work> needTime = new ArrayList<>();
         for (Work work : merged.values()) {
-            if (work.updatedAt != 0
-                    || enriched >= ENRICH_MAX_WORKS
-                    || gen != generation
-                    || System.currentTimeMillis() >= enrichUntil) {
-                continue;
+            if (work.updatedAt == 0
+                    && needTime.size() < ENRICH_MAX_WORKS) {
+                needTime.add(work);
             }
-            enriched++;
+        }
+        if (!needTime.isEmpty() && gen == generation) {
+            long enrichDeadline = Math.min(fetchDeadlineMs,
+                    System.currentTimeMillis()
+                            + ENRICH_BUDGET_MS);
+            ExecutorService pool = Executors.newFixedThreadPool(
+                    Math.min(ENRICH_FETCH_THREADS,
+                            needTime.size()));
+            for (Work work : needTime) {
+                pool.execute(() -> {
+                    try {
+                        Work parsed = parseWork(
+                                fetchHtmlPrefix(
+                                        workUrl(work.id),
+                                        AI_TAG_PAGE_PREFIX_CHARS),
+                                work.id);
+                        synchronized (work) {
+                            mergeWork(work, parsed);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                });
+            }
+            pool.shutdown();
             try {
-                mergeWork(work, parseWork(
-                        fetchHtml(workUrl(work.id)), work.id));
-            } catch (Exception ignored) {
+                long remaining = enrichDeadline
+                        - System.currentTimeMillis();
+                if (remaining > 0) {
+                    pool.awaitTermination(remaining,
+                            TimeUnit.MILLISECONDS);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
+            pool.shutdownNow();
         }
         List<Work> works = new ArrayList<>(merged.values());
         works.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
@@ -3047,9 +3218,13 @@ final class KakuyomuViewer {
         destroyReflectionWebView();
         saveContinue(episode);
         // The account cache stays on screen when returning to
-        // 閲覧履歴 / 直近更新; showList always re-fetches behind
-        // it, so this view still shows up from the account
-        // side without a 読み込み中… gap.
+        // 閲覧履歴 / 直近更新; mark both dirty so the next
+        // open quietly re-fetches behind the cache (inside
+        // FOREGROUND_FRESH_MS it would otherwise skip) and
+        // this view shows up from the account side without
+        // a 読み込み中… gap.
+        listFetchedAt.remove("直近更新");
+        listFetchedAt.remove("閲覧履歴");
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         root.addView(backBar(
@@ -3885,6 +4060,9 @@ final class KakuyomuViewer {
         if (activity.find() && work.activity.isEmpty()) {
             work.activity = activity.group(1)
                     .replaceAll("\\s+", "");
+            work.updatedAt = Math.max(work.updatedAt,
+                    relativeUpdateEpoch(work.activity,
+                            System.currentTimeMillis()));
         }
         Matcher unread = Pattern.compile(
                 "未読\\s*([\\d,]+)\\s*話").matcher(text);
