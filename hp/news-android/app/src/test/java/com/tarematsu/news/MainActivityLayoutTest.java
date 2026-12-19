@@ -262,6 +262,46 @@ public class MainActivityLayoutTest {
 
 
     @Test
+    public void mailDetailHasNoReplyButton() throws Exception {
+        seedMailCache();
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        TextView tab = null;
+        for (int i = 0; i < 100 && tab == null; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            tab = findLastText(activity, "メール");
+            if (tab == null) Thread.sleep(50);
+        }
+        assertNotNull("mail tab missing", tab);
+        ((View) tab.getParent()).performClick();
+        android.widget.ListView list = null;
+        for (int i = 0; i < 100; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            list = findView(activity, android.widget.ListView.class);
+            if (list != null && list.getChildCount() > 0
+                    && findText(activity, "件名テスト") != null) {
+                break;
+            }
+            Thread.sleep(50);
+        }
+        assertNotNull("mail list missing", list);
+        assertTrue("mail row missing", list.getChildCount() > 0);
+        list.performItemClick(list.getChildAt(0), 0,
+                list.getAdapter().getItemId(0));
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("mail body missing",
+                findContaining(activity, "メール本文です"));
+        // Replies are delegated to Muse: no reply button or
+        // reply icon anywhere on the mail detail screen.
+        assertTrue("reply button should be gone",
+                findContaining(activity, "↩") == null);
+        assertEquals(0, countByDescription(activity, "返信"));
+    }
+
+    @Test
     public void qiitaAndZennTabsShowCachedArticles()
             throws Exception {
         seedQiitaZennCache();
@@ -2739,6 +2779,30 @@ public class MainActivityLayoutTest {
                 RuntimeEnvironment.getApplication(), "主要");
         assertTrue(meta.optLong("errorAt", 0) > 0);
         assertTrue("HTTP 503".equals(meta.optString("error")));
+    }
+
+    private void seedMailCache() throws Exception {
+        File dir = new File(RuntimeEnvironment.getApplication()
+                .getFilesDir(), "news");
+        dir.mkdirs();
+        long now = System.currentTimeMillis();
+        String json = "{\"schemaVersion\":2,\"fetchedAt\":" + now
+                + ",\"fetchedAtByCategory\":{\"メール\":" + now + "}"
+                + ",\"articles\":[{"
+                + "\"title\":\"件名テスト\",\"category\":\"メール\","
+                + "\"url\":\"mail:42\",\"mailId\":\"42\","
+                + "\"body\":\"メール本文です。\","
+                + "\"source\":\"送信者 <sender@example.com>\","
+                + "\"description\":\"メール本文です。\","
+                + "\"image\":\"\",\"commentCount\":0,\"comments\":[],"
+                + "\"commentsDisabled\":true,\"unread\":true,"
+                + "\"fetchedAt\":" + now
+                + ",\"pubEpoch\":" + (now - 3600000)
+                + "}]}";
+        try (FileOutputStream os = new FileOutputStream(
+                new File(dir, "articles.json"))) {
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     private void seedQiitaZennCache() throws Exception {

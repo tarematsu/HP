@@ -2677,40 +2677,6 @@ public class MainActivity extends Activity {
         return avatar;
     }
 
-    /** Compose / reply via the device mail app. */
-    private void composeMail(String to, String subject, String body) {
-        Intent intent = new Intent(Intent.ACTION_SENDTO,
-                Uri.parse("mailto:" + Uri.encode(to)));
-        if (!subject.isEmpty()) {
-            intent.putExtra(Intent.EXTRA_SUBJECT, subject);
-        }
-        if (!body.isEmpty()) {
-            intent.putExtra(Intent.EXTRA_TEXT, body);
-        }
-        try {
-            startActivity(intent);
-        } catch (Exception e) {
-            Toast.makeText(this, "メールアプリを開けませんでした",
-                    Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void replyMail(JSONObject mail) {
-        String to = mailSenderEmail(mail.optString("source"));
-        if (to.isEmpty()) {
-            Toast.makeText(this, "差出人アドレスが分かりません",
-                    Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String subject = mail.optString("title");
-        if (!subject.toLowerCase(Locale.ROOT).startsWith("re:")) {
-            subject = "Re: " + subject;
-        }
-        String body = mail.optString("body");
-        if (body.length() > 2000) body = body.substring(0, 2000);
-        composeMail(to, subject, "\n\n---\n" + body);
-    }
-
     /**
      * Gmail-style mail card row: sender avatar, name + time +
      * unread dot, subject, snippet + label chip.
@@ -5380,10 +5346,10 @@ public class MainActivity extends Activity {
     /**
      * Gmail-style mail detail: subject + label chips, sender
      * card (avatar / name / time / To: 自分 with expandable
-     * address detail), body in the same card, and fixed
-     * 返信 pill button at the bottom. Reply
-     * compose in the device mail app (receiving is read-only
-     * IMAP, so no in-app send/archive/delete is faked).
+     * address detail), body in the same card. No reply
+     * affordance: replies are delegated to Muse, and
+     * receiving is read-only IMAP, so no in-app
+     * send/archive/delete is faked.
      */
     private void showMailDetail(JSONObject mail, int scrollY) {
         screen = Screen.DETAIL;
@@ -5500,12 +5466,6 @@ public class MainActivity extends Activity {
                 detailLine.getVisibility() == View.VISIBLE
                         ? View.GONE : View.VISIBLE));
         senderRow.addView(senderMiddle, senderParams);
-        TextView replyIcon = tv("↩", 22, GRAY, false);
-        replyIcon.setGravity(Gravity.CENTER);
-        replyIcon.setContentDescription("返信");
-        replyIcon.setOnClickListener(v -> replyMail(mail));
-        senderRow.addView(replyIcon, new LinearLayout.LayoutParams(
-                dp(40), dp(44)));
         card.addView(senderRow);
 
         View line = divider();
@@ -5533,18 +5493,6 @@ public class MainActivity extends Activity {
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout actions = row();
-        actions.setPadding(dp(12), dp(8), dp(12), dp(12));
-        actions.setBackgroundColor(BG);
-        TextView reply = tv("↩  返信", 16, INK, true);
-        reply.setGravity(Gravity.CENTER);
-        reply.setPadding(0, dp(14), 0, dp(14));
-        reply.setBackground(rounded(
-                Color.rgb(52, 60, 72), 28));
-        reply.setOnClickListener(v -> replyMail(mail));
-        actions.addView(reply, weight(1f));
-        root.addView(actions, fixedRow(72));
         setContentViewWithInsets(root);
         if (scrollY > 0) {
             scroll.post(() -> scroll.scrollTo(0, scrollY));
