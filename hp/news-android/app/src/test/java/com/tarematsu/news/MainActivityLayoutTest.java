@@ -4613,6 +4613,72 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void cardDifferentialAndListRetention()
+            throws Exception {
+        // Differential card aggregation: only UIDs with
+        // no parsed-cache entry need a body fetch, and
+        // skip/cancel entries round-trip without mutating
+        // the cache when aggregation annotates detail.
+        org.json.JSONObject parsed = new org.json.JSONObject(
+                "{\"10\":{\"date\":\"2026-12-03\","
+                + "\"place\":\"Amazon\",\"amountYen\":2350,"
+                + "\"epochMs\":" + epoch(2026, 12, 3) + "},"
+                + "\"11\":{\"skip\":true},"
+                + "\"12\":{\"date\":\"2026-12-05\","
+                + "\"place\":\"SHOP\",\"amountYen\":1000,"
+                + "\"epochMs\":" + epoch(2026, 12, 5)
+                + ",\"cancel\":true}}");
+        assertEquals(java.util.Collections.singletonList(13L),
+                GmailImap.missingUids(
+                        java.util.Arrays.asList(10L, 11L, 12L, 13L),
+                        parsed));
+        assertEquals(1, GmailImap.cardItemsFromParsed(
+                parsed, false).size());
+        assertEquals(1, GmailImap.cardItemsFromParsed(
+                parsed, true).size());
+        GmailImap.CardItem order = new GmailImap.CardItem();
+        order.amountYen = 2350;
+        order.epochMs = epoch(2026, 12, 2);
+        order.detail = "イヤホン";
+        org.json.JSONObject card =
+                GmailImap.aggregateParsedCardUsage(
+                        GmailImap.cardItemsFromParsed(
+                                parsed, false),
+                        GmailImap.cardItemsFromParsed(
+                                parsed, true),
+                        new java.util.ArrayList<>(),
+                        java.util.Collections.singletonList(order),
+                        2026, 12);
+        assertEquals(2350, card.optLong("monthTotalYen"));
+        assertTrue(card.optJSONArray("items")
+                .optJSONObject(0).optString("detail")
+                .contains("イヤホン"));
+        assertFalse("cache entry not annotated",
+                parsed.optJSONObject("10").has("detail"));
+
+        // ListView retention: showList() re-attaches the
+        // same ListView (scrap pool survives tab switches)
+        // instead of building a fresh one each time.
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        java.lang.reflect.Field listField =
+                MainActivity.class.getDeclaredField("listView");
+        listField.setAccessible(true);
+        Object first = listField.get(activity);
+        assertNotNull(first);
+        java.lang.reflect.Method showList =
+                MainActivity.class.getDeclaredMethod("showList");
+        showList.setAccessible(true);
+        showList.invoke(activity);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("same ListView retained",
+                first == listField.get(activity));
+        assertNotNull(((android.widget.ListView) first)
+                .getParent());
+    }
+
+    @Test
     public void kakuyomuParsers() {
         String list = "<a href=\"/works/111\">勇者は、滅亡を願ふ。</a>"
                 + "<a href=\"/users/haizuki17\">@haizuki17</a>"

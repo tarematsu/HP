@@ -1216,19 +1216,244 @@ final class GmailImap {
                 prev.get(Calendar.MONTH) + 1, 1);
         try (Client client = connect(context)) {
             client.select(client.allMailFolder());
-            List<Message> notices = client.fetch(capUids(
-                    client.search("SINCE " + since
-                            + " FROM \"statement@vpass.ne.jp\"")));
-            List<Message> bills = client.fetch(capUids(
-                    client.search("SINCE " + since
-                            + " FROM \"hello@octopusenergy.co.jp\"")));
-            List<Message> orders = client.fetch(capUids(
-                    client.search("SINCE " + since
-                            + " FROM \"auto-confirm@amazon.co.jp\"")));
-            return aggregateCardUsage(notices, bills, orders,
+            List<Long> noticeUids = capUids(client.search(
+                    "SINCE " + since
+                            + " FROM \"statement@vpass.ne.jp\""));
+            List<Long> billUids = capUids(client.search(
+                    "SINCE " + since
+                            + " FROM \"hello@octopusenergy.co.jp\""));
+            List<Long> orderUids = capUids(client.search(
+                    "SINCE " + since
+                            + " FROM \"auto-confirm@amazon.co.jp\""));
+            // Differential aggregation: bodies are fetched
+            // only for UIDs whose parsed result is not in
+            // the encrypted parsed cache. The daily buffer
+            // used to re-download two months of notice /
+            // bill / order bodies every run; now a normal
+            // day fetches only the new notices (often 0-1).
+            // SEARCH still runs so deletions and the
+            // two-month window prune the cache exactly.
+            JSONObject cache = loadCardParsedCache(context,
+                    client.uidValidity);
+            JSONObject notices = cache.optJSONObject("notices");
+            JSONObject bills = cache.optJSONObject("bills");
+            JSONObject orders = cache.optJSONObject("orders");
+            if (notices == null) notices = new JSONObject();
+            if (bills == null) bills = new JSONObject();
+            if (orders == null) orders = new JSONObject();
+            for (Message message : client.fetch(
+                    missingUids(noticeUids, notices))) {
+                notices.put(String.valueOf(message.uid),
+                        parsedNoticeJson(message));
+            }
+            for (Message message : client.fetch(
+                    missingUids(billUids, bills))) {
+                bills.put(String.valueOf(message.uid),
+                        parsedBillJson(message));
+            }
+            for (Message message : client.fetch(
+                    missingUids(orderUids, orders))) {
+                orders.put(String.valueOf(message.uid),
+                        parsedOrderJson(message));
+            }
+            pruneCardParsed(notices, noticeUids);
+            pruneCardParsed(bills, billUids);
+            pruneCardParsed(orders, orderUids);
+            cache.put("uidValidity", client.uidValidity);
+            cache.put("notices", notices);
+            cache.put("bills", bills);
+            cache.put("orders", orders);
+            saveCardParsedCache(context, cache);
+            return aggregateParsedCardUsage(
+                    cardItemsFromParsed(notices, false),
+                    cardItemsFromParsed(notices, true),
+                    cardItemsFromParsed(bills, false),
+                    cardItemsFromParsed(orders, false),
                     now.get(Calendar.YEAR),
                     now.get(Calendar.MONTH) + 1);
         }
+    }
+
+    /** UIDs in {@code uids} with no parsed-cache entry. */
+    static List<Long> missingUids(List<Long> uids,
+            JSONObject parsed) {
+        List<Long> missing = new ArrayList<>();
+        for (Long uid : uids) {
+            if (!parsed.has(String.valueOf(uid))) {
+                missing.add(uid);
+            }
+        }
+        return missing;
+    }
+
+    private static void pruneCardParsed(JSONObject parsed,
+            List<Long> keepUids) {
+        Set<String> keep = new HashSet<>();
+        for (Long uid : keepUids) keep.add(String.valueOf(uid));
+        List<String> drop = new ArrayList<>();
+        java.util.Iterator<String> keys = parsed.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (!keep.contains(key)) drop.add(key);
+        }
+        for (String key : drop) parsed.remove(key);
+    }
+
+    /**
+     * Encrypted parsed-result cache for card aggregation,
+     * kept in the card-usage-buffer prefs so account
+     * delete/switch (clearCardUsageBuffer) wipes it with
+     * the totals. A UIDVALIDITY change or account change
+     * discards it: UIDs are only meaningful within one
+     * folder generation of one account. Unparseable
+     * messages are cached as {"skip":true} so their
+     * bodies are not re-fetched every day either.
+     */
+    private static JSONObject loadCardParsedCache(
+            Context context, long uidValidity) {
+        try {
+            SharedPreferences prefs =
+                    context.getSharedPreferences(
+                            "card-usage-buffer",
+                            Context.MODE_PRIVATE);
+            String json = KeystoreCrypto.loadSecret(prefs,
+                    "parsed",
+                    KeystoreCrypto.forAlias(KEYSTORE_ALIAS));
+            if (json.isEmpty()) return new JSONObject();
+            JSONObject cache = new JSONObject(json);
+            if (cache.optLong("uidValidity", -1)
+                    != uidValidity
+                    || !cardAccountHash(context).equals(
+                            cache.optString("account"))) {
+                return new JSONObject();
+            }
+            return cache;
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private static void saveCardParsedCache(Context context,
+            JSONObject cache) {
+        try {
+            cache.put("account", cardAccountHash(context));
+            SharedPreferences prefs =
+                    context.getSharedPreferences(
+                            "card-usage-buffer",
+                            Context.MODE_PRIVATE);
+            // Encrypted at rest; on failure the totals are
+            // still shown, the next run just re-fetches
+            // (never a plaintext fallback).
+            KeystoreCrypto.saveSecret(prefs, "parsed",
+                    cache.toString(),
+                    KeystoreCrypto.forAlias(KEYSTORE_ALIAS));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String cardAccountHash(Context context) {
+        try {
+            byte[] digest = java.security.MessageDigest
+                    .getInstance("SHA-256").digest(
+                            email(context).trim()
+                                    .toLowerCase(Locale.ROOT)
+                                    .getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) {
+                hex.append(String.format(Locale.ROOT,
+                        "%02x", b));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static JSONObject cardItemJson(CardItem item,
+            boolean cancel) throws Exception {
+        JSONObject json = new JSONObject();
+        json.put("date", item.date == null ? "" : item.date);
+        json.put("place", item.place == null ? "" : item.place);
+        json.put("amountYen", item.amountYen);
+        json.put("epochMs", item.epochMs);
+        if (item.detail != null && !item.detail.isEmpty()) {
+            json.put("detail", item.detail);
+        }
+        if (cancel) json.put("cancel", true);
+        return json;
+    }
+
+    private static JSONObject parsedNoticeJson(Message message)
+            throws Exception {
+        try {
+            boolean[] cancel = {false};
+            CardItem item = parseVpassNotice(message.body,
+                    cancel);
+            if (item != null) {
+                return cardItemJson(item, cancel[0]);
+            }
+        } catch (Exception ignored) {
+        }
+        return new JSONObject().put("skip", true);
+    }
+
+    private static JSONObject parsedBillJson(Message message)
+            throws Exception {
+        try {
+            long total = parseOctopusBill(message.subject,
+                    message.body);
+            if (total >= 0) {
+                CardItem item = new CardItem();
+                item.date = dateOf(message.dateMs);
+                item.place = "オクトパスエナジー";
+                item.amountYen = total;
+                item.epochMs = message.dateMs;
+                return cardItemJson(item, false);
+            }
+        } catch (Exception ignored) {
+        }
+        return new JSONObject().put("skip", true);
+    }
+
+    private static JSONObject parsedOrderJson(Message message)
+            throws Exception {
+        try {
+            CardItem item = parseAmazonOrder(message);
+            if (item != null) return cardItemJson(item, false);
+        } catch (Exception ignored) {
+        }
+        return new JSONObject().put("skip", true);
+    }
+
+    /**
+     * Parsed-cache entries as fresh CardItems (copies:
+     * aggregation annotates detail and removes cancelled
+     * purchases, which must never mutate cached state).
+     * {@code cancelsOnly} selects 取消 notices; otherwise
+     * non-cancel entries are returned.
+     */
+    static List<CardItem> cardItemsFromParsed(
+            JSONObject parsed, boolean cancelsOnly) {
+        List<CardItem> items = new ArrayList<>();
+        java.util.Iterator<String> keys = parsed.keys();
+        while (keys.hasNext()) {
+            JSONObject json =
+                    parsed.optJSONObject(keys.next());
+            if (json == null || json.optBoolean("skip")) {
+                continue;
+            }
+            if (json.optBoolean("cancel") != cancelsOnly) {
+                continue;
+            }
+            CardItem item = new CardItem();
+            item.date = json.optString("date");
+            item.place = json.optString("place");
+            item.amountYen = json.optLong("amountYen");
+            item.epochMs = json.optLong("epochMs");
+            item.detail = json.optString("detail");
+            items.add(item);
+        }
+        return items;
     }
 
     /**
@@ -1428,20 +1653,9 @@ final class GmailImap {
     static JSONObject aggregateCardUsage(List<Message> notices,
             List<Message> bills, List<Message> orders,
             int year, int month) throws Exception {
-        String monthKey = String.format(Locale.JAPAN,
-                "%04d-%02d", year, month);
-        Calendar prevCal = Calendar.getInstance(
-                TimeZone.getTimeZone("Asia/Tokyo"));
-        prevCal.set(year, month - 2, 1);
-        String prevKey = String.format(Locale.JAPAN, "%04d-%02d",
-                prevCal.get(Calendar.YEAR),
-                prevCal.get(Calendar.MONTH) + 1);
-
         List<CardItem> purchases = new ArrayList<>();
         List<CardItem> cancels = new ArrayList<>();
         for (Message notice : notices) {
-            // One malformed message is skipped, never fatal
-            // to the whole aggregation.
             try {
                 boolean[] cancel = {false};
                 CardItem item = parseVpassNotice(notice.body,
@@ -1451,6 +1665,49 @@ final class GmailImap {
             } catch (Exception ignored) {
             }
         }
+        List<CardItem> billItems = new ArrayList<>();
+        for (Message bill : bills) {
+            try {
+                long total = parseOctopusBill(bill.subject,
+                        bill.body);
+                if (total < 0) continue;
+                CardItem item = new CardItem();
+                item.date = dateOf(bill.dateMs);
+                item.place = "オクトパスエナジー";
+                item.amountYen = total;
+                item.epochMs = bill.dateMs;
+                billItems.add(item);
+            } catch (Exception ignored) {
+            }
+        }
+        List<CardItem> orderItems = new ArrayList<>();
+        for (Message order : orders) {
+            try {
+                CardItem parsed = parseAmazonOrder(order);
+                if (parsed != null) orderItems.add(parsed);
+            } catch (Exception ignored) {
+            }
+        }
+        return aggregateParsedCardUsage(purchases, cancels,
+                billItems, orderItems, year, month);
+    }
+
+    static JSONObject aggregateParsedCardUsage(
+            List<CardItem> purchasesIn,
+            List<CardItem> cancels,
+            List<CardItem> billItems,
+            List<CardItem> amazonOrders,
+            int year, int month) throws Exception {
+        String monthKey = String.format(Locale.JAPAN,
+                "%04d-%02d", year, month);
+        Calendar prevCal = Calendar.getInstance(
+                TimeZone.getTimeZone("Asia/Tokyo"));
+        prevCal.set(year, month - 2, 1);
+        String prevKey = String.format(Locale.JAPAN, "%04d-%02d",
+                prevCal.get(Calendar.YEAR),
+                prevCal.get(Calendar.MONTH) + 1);
+
+        List<CardItem> purchases = new ArrayList<>(purchasesIn);
         // A 取消 notice pair-cancels the matching purchase.
         for (CardItem cancel : cancels) {
             CardItem match = null;
@@ -1468,35 +1725,16 @@ final class GmailImap {
         // Electricity: latest bill in each month only, counted in
         // the month the bill mail arrived (no double counting).
         Map<String, CardItem> billByMonth = new HashMap<>();
-        for (Message bill : bills) {
-            long total;
-            try {
-                total = parseOctopusBill(bill.subject, bill.body);
-            } catch (Exception e) {
-                continue;
-            }
-            if (total < 0) continue;
-            String key = monthKeyOf(bill.dateMs);
+        for (CardItem item : billItems) {
+            String key = monthKeyOf(item.epochMs);
             CardItem existing = billByMonth.get(key);
-            if (existing == null || bill.dateMs > existing.epochMs) {
-                CardItem item = new CardItem();
-                item.date = dateOf(bill.dateMs);
-                item.place = "オクトパスエナジー";
-                item.amountYen = total;
-                item.epochMs = bill.dateMs;
+            if (existing == null
+                    || item.epochMs > existing.epochMs) {
                 billByMonth.put(key, item);
             }
         }
         purchases.addAll(billByMonth.values());
 
-        List<CardItem> amazonOrders = new ArrayList<>();
-        for (Message order : orders) {
-            try {
-                CardItem parsed = parseAmazonOrder(order);
-                if (parsed != null) amazonOrders.add(parsed);
-            } catch (Exception ignored) {
-            }
-        }
         for (CardItem item : purchases) {
             if (!item.place.toUpperCase(Locale.ROOT)
                     .contains("AMAZON")) {
@@ -2262,6 +2500,25 @@ final class GmailImap {
         private OutputStream out;
         private int tagSequence;
         int exists;
+        // Compiled once: these matched every FETCH /
+        // SELECT response line, and Pattern.compile per
+        // line was pure waste on a 100-message refresh.
+        private static final Pattern FETCH_UID =
+                Pattern.compile("UID (\\d+)");
+        private static final Pattern FETCH_FLAGS =
+                Pattern.compile("FLAGS \\(([^)]*)\\)");
+        private static final Pattern FETCH_INTERNAL_DATE =
+                Pattern.compile("INTERNALDATE \"([^\"]*)\"");
+        private static final Pattern LITERAL_TAIL =
+                Pattern.compile("\\{(\\d+)\\}$");
+        private static final Pattern EXISTS_COUNT =
+                Pattern.compile("\\* (\\d+) EXISTS");
+        private static final Pattern UIDVALIDITY =
+                Pattern.compile("UIDVALIDITY (\\d+)");
+        private static final Pattern UIDNEXT =
+                Pattern.compile("UIDNEXT (\\d+)");
+        private static final Pattern LIST_FOLDER =
+                Pattern.compile("\"([^\"]*)\"\\s*$");
         long uidValidity;
         long uidNext;
 
@@ -2366,13 +2623,11 @@ final class GmailImap {
             uidValidity = 0;
             uidNext = 0;
             for (String line : response.lines) {
-                Matcher m = Pattern.compile(
-                        "\\* (\\d+) EXISTS").matcher(line);
+                Matcher m = EXISTS_COUNT.matcher(line);
                 if (m.find()) exists = Integer.parseInt(m.group(1));
-                m = Pattern.compile("UIDVALIDITY (\\d+)")
-                        .matcher(line);
+                m = UIDVALIDITY.matcher(line);
                 if (m.find()) uidValidity = Long.parseLong(m.group(1));
-                m = Pattern.compile("UIDNEXT (\\d+)").matcher(line);
+                m = UIDNEXT.matcher(line);
                 if (m.find()) uidNext = Long.parseLong(m.group(1));
             }
         }
@@ -2383,8 +2638,7 @@ final class GmailImap {
                 Response response = command("LIST \"\" \"*\"");
                 for (String line : response.lines) {
                     if (!line.contains("\\All")) continue;
-                    Matcher m = Pattern.compile(
-                            "\"([^\"]*)\"\\s*$").matcher(line);
+                    Matcher m = LIST_FOLDER.matcher(line);
                     if (m.find()) return m.group(1);
                 }
             } catch (Exception ignored) {
@@ -2588,17 +2842,13 @@ final class GmailImap {
                 response.lines.add(text);
                 if (text.contains(" FETCH (")) {
                     currentFetch = new FetchPart();
-                    Matcher m = Pattern.compile("UID (\\d+)")
-                            .matcher(text);
+                    Matcher m = FETCH_UID.matcher(text);
                     if (m.find()) {
                         currentFetch.uid = Long.parseLong(m.group(1));
                     }
-                    m = Pattern.compile("FLAGS \\(([^)]*)\\)")
-                            .matcher(text);
+                    m = FETCH_FLAGS.matcher(text);
                     if (m.find()) currentFetch.flags = m.group(1);
-                    m = Pattern.compile(
-                            "INTERNALDATE \"([^\"]*)\"")
-                            .matcher(text);
+                    m = FETCH_INTERNAL_DATE.matcher(text);
                     if (m.find()) {
                         currentFetch.internalDate = m.group(1);
                     }
@@ -2632,8 +2882,7 @@ final class GmailImap {
             StringBuilder text = new StringBuilder();
             while (true) {
                 String segment = readRawLine();
-                Matcher m = Pattern.compile("\\{(\\d+)\\}$")
-                        .matcher(segment);
+                Matcher m = LITERAL_TAIL.matcher(segment);
                 if (!m.find()) {
                     text.append(segment);
                     break;

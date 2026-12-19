@@ -172,6 +172,11 @@ public class MainActivity extends Activity {
         return articleCount == 0 && !loading;
     }
     private ListView listView;
+    // Set by showList() when the retained ListView is
+    // re-attached: refreshList() then restores the saved
+    // selection once (the retained view otherwise keeps
+    // the previous category's scroll offset).
+    private boolean listSelectionRestore;
     private TextView emptyView;
     private LinearLayout pullIndicator;
     private TextView pullLabel;
@@ -1226,7 +1231,24 @@ public class MainActivity extends Activity {
         root.addView(line, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
-        listView = new ListView(this);
+        // Retain the ListView (and its scrap pool of row
+        // views) across showList() calls: a fresh ListView
+        // per tab/category switch threw away every recycled
+        // row and rebuilt the visible screen from scratch.
+        // The adapter was already retained; now the view
+        // that owns the recycling is too. Detach from the
+        // outgoing root first (a view has one parent).
+        if (listView == null) listView = new ListView(this);
+        detachFromParent(listView);
+        // A fresh ListView used to reset pull/swipe
+        // transforms implicitly; the retained one must
+        // not carry a half-finished gesture offset (or a
+        // cancelled entrance alpha) into the next screen.
+        listView.animate().cancel();
+        listView.setTranslationX(0f);
+        listView.setTranslationY(0f);
+        listView.setAlpha(1f);
+        listSelectionRestore = true;
         listView.setBackgroundColor(BG);
         // Mail rows are separated cards (Gmail-style), so no
         // hairline divider between them.
@@ -1270,7 +1292,11 @@ public class MainActivity extends Activity {
         listArea.addView(listView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        emptyView = tv(mailSource
+        if (emptyView == null) {
+            emptyView = tv("", 14, GRAY, false);
+        }
+        detachFromParent(emptyView);
+        emptyView.setText(mailSource
                         ? "メールがありません。\n"
                                 + "下に引っ張って取得してください。"
                         : "天気".equals(selectedSource)
@@ -1279,8 +1305,7 @@ public class MainActivity extends Activity {
                                 : "資産".equals(selectedSource)
                                         ? "データがありません。\n"
                                                 + "下に引っ張って取得してください。"
-                                        : "記事がありません。下に引っ張って取得してください。",
-                14, GRAY, false);
+                                        : "記事がありません。下に引っ張って取得してください。");
         emptyView.setVisibility(View.GONE);
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
@@ -1296,20 +1321,25 @@ public class MainActivity extends Activity {
         // Pull-to-refresh indicator, revealed above the list as the
         // user drags down from the top (no AndroidX SwipeRefreshLayout
         // in the manual build pipeline, so this is hand-rolled).
-        pullIndicator = row();
-        pullIndicator.setGravity(Gravity.CENTER);
-        pullIndicator.setBackgroundColor(BG2);
-        // ↻ glyph doubles as the pull/refresh animation: it rotates
-        // with the drag distance while pulling, then spins freely
-        // while the refresh runs.
-        pullSpinner = tv("↻", 20, BLUE, true);
-        pullSpinner.setGravity(Gravity.CENTER);
-        pullSpinner.setContentDescription("更新アニメーション");
-        pullIndicator.addView(pullSpinner,
-                new LinearLayout.LayoutParams(dp(28), dp(28)));
-        pullLabel = tv("引っ張って更新", 13, BLUE, true);
-        pullLabel.setGravity(Gravity.CENTER);
-        pullIndicator.addView(pullLabel);
+        if (pullIndicator == null) {
+            pullIndicator = row();
+            pullIndicator.setGravity(Gravity.CENTER);
+            pullIndicator.setBackgroundColor(BG2);
+        }
+        detachFromParent(pullIndicator);
+        if (pullIndicator.getChildCount() == 0) {
+            // ↻ glyph doubles as the pull/refresh animation:
+            // it rotates with the drag distance while
+            // pulling, then spins freely while refreshing.
+            pullSpinner = tv("↻", 20, BLUE, true);
+            pullSpinner.setGravity(Gravity.CENTER);
+            pullSpinner.setContentDescription("更新アニメーション");
+            pullIndicator.addView(pullSpinner,
+                    new LinearLayout.LayoutParams(dp(28), dp(28)));
+            pullLabel = tv("引っ張って更新", 13, BLUE, true);
+            pullLabel.setGravity(Gravity.CENTER);
+            pullIndicator.addView(pullLabel);
+        }
         pullIndicator.setVisibility(View.GONE);
         pullIndicator.setTranslationY(-dp(48));
         FrameLayout.LayoutParams pullParams = new FrameLayout.LayoutParams(
@@ -1323,6 +1353,12 @@ public class MainActivity extends Activity {
         root.addView(bottomNav(), fixedRow(62));
         setContentViewWithInsets(root);
         refreshList();
+    }
+
+    private static void detachFromParent(View view) {
+        if (view.getParent() instanceof ViewGroup) {
+            ((ViewGroup) view.getParent()).removeView(view);
+        }
     }
 
     /** Android 15 edge-to-edge: pad roots by system bars so
@@ -2887,7 +2923,17 @@ public class MainActivity extends Activity {
                     // No per-row entrance animation: staggered
                     // fade + rise on every switch flickered
                     // (user report 2026-12-20).
-                    return rowView(i, convert, article);
+                    View row = rowView(i, convert, article);
+                    if (row.getAlpha() < 1f
+                            || row.getTranslationY() != 0f) {
+                        // Retained scrap row: never leave it
+                        // translucent/offset from a cancelled
+                        // animation.
+                        row.animate().cancel();
+                        row.setAlpha(1f);
+                        row.setTranslationY(0f);
+                    }
+                    return row;
                 }
 
                 private View rowView(int i, View convert,
@@ -2927,6 +2973,7 @@ public class MainActivity extends Activity {
         if (listView.getAdapter() != listAdapter) {
             listView.setAdapter(listAdapter);
             if (listPosition > 0) listView.setSelection(listPosition);
+            listSelectionRestore = false;
         } else if (rebind) {
             listAdapter.notifyDataSetChanged();
         }
@@ -2935,6 +2982,7 @@ public class MainActivity extends Activity {
             int position = pendingListPosition;
             int offset = pendingListOffset;
             pendingListPosition = -1;
+            listSelectionRestore = false;
             listPosition = position;
             listView.setSelectionFromTop(position, offset);
         } else if (pendingListPosition >= 0
@@ -2944,6 +2992,16 @@ public class MainActivity extends Activity {
             // would also freeze listPosition tracking).
             pendingListPosition = -1;
             pendingListOffset = 0;
+        }
+        if (listSelectionRestore && pendingListPosition < 0
+                && articles.length() > 0) {
+            // Retained ListView re-attached by showList():
+            // its scroll offset still belongs to the
+            // previous screen unless a pending restore
+            // (handled above) already placed it.
+            listSelectionRestore = false;
+            listView.setSelection(Math.min(listPosition,
+                    articles.length() - 1));
         }
     }
 

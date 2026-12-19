@@ -778,6 +778,15 @@ final class KakuyomuViewer {
     private TextView bodyView;
     private WebView webView;
     private WebView reflectionWebView;
+    // Last episode reflected to the account in this
+    // process. Reopening that same episode (back-and-
+    // forth, pull-refresh) used to load the page again
+    // in the 1px WebView even though the account
+    // position already sits there; skip the duplicate.
+    // Any other episode reflection replaces the key, so
+    // returning to an earlier episode after reading on
+    // still reflects (bookmark moves back as before).
+    private String lastReflectedEpisodeKey = "";
     // When each list key was last fetched (foreground or
     // persisted), for the FOREGROUND_FRESH_MS skip above.
     private final Map<String, Long> listFetchedAt =
@@ -3849,6 +3858,9 @@ final class KakuyomuViewer {
     private void reflectViewToAccount(LinearLayout root,
                                       EpisodePage episode) {
         if (!hasSession()) return;
+        String key = episode.workId + "/" + episode.episodeId;
+        if (key.equals(lastReflectedEpisodeKey)) return;
+        lastReflectedEpisodeKey = key;
         destroyReflectionWebView();
         WebView view = new WebView(activity);
         reflectionWebView = view;
@@ -4120,6 +4132,7 @@ final class KakuyomuViewer {
     private void finishLogin() {
         // A (possibly different) account just logged in: the
         // previous account's cached lists must not render.
+        lastReflectedEpisodeKey = "";
         listCache.remove("直近更新");
         listCache.remove("閲覧履歴");
         clearWorkEpisodeCaches();
