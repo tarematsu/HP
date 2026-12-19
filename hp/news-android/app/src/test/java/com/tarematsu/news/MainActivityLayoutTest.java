@@ -3334,6 +3334,19 @@ public class MainActivityLayoutTest {
                 && MailNotifier.notificationId(1) != 4300);
         assertTrue(MailNotifier.notificationId(4_000_000_000L)
                 != MailNotifier.notificationId(4_000_000_001L));
+        // Notifications show sender name + subject only, never
+        // the address: a bare address or address-only header
+        // yields no sender line at all.
+        assertEquals("テスト送信者", MailNotifier.senderDisplayName(
+                "テスト送信者 <sender@example.com>"));
+        assertEquals("Quoted Name", MailNotifier.senderDisplayName(
+                "\"Quoted Name\" <sender@example.com>"));
+        assertEquals("", MailNotifier.senderDisplayName(
+                "sender@example.com"));
+        assertEquals("", MailNotifier.senderDisplayName(
+                "<sender@example.com>"));
+        assertEquals("", MailNotifier.senderDisplayName(""));
+        assertEquals("", MailNotifier.senderDisplayName(null));
 
         // Standalone Gmail (IMAP): MIME parsing, encoded-word
         // headers, multipart text preference, attachments.

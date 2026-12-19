@@ -165,24 +165,48 @@ final class MailNotifier {
                         | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /**
+     * Sender display name from a From header, or "" when the
+     * header carries no name. Notifications show the name and
+     * subject only — never the mail address (user request),
+     * so a bare address or an address-only angle bracket
+     * yields "" instead of falling back to the address.
+     */
+    static String senderDisplayName(String from) {
+        if (from == null) return "";
+        String value = from.trim();
+        int angle = value.indexOf('<');
+        String name = angle >= 0
+                ? value.substring(0, angle).trim() : value;
+        name = name.replaceAll("^\"|\"$", "").trim();
+        if (name.isEmpty() || name.contains("@")) return "";
+        return name;
+    }
+
     private static void notifyMail(Context context,
             GmailImap.Message mail) {
         String subject = mail.subject.trim();
         String snippet = mail.snippet().trim();
-        String from = mail.from.trim();
+        String sender = senderDisplayName(mail.from);
         String code = extractCode(subject, snippet);
         String title;
         String text;
         if (code != null) {
             title = "認証番号: " + code;
-            text = (subject.isEmpty() ? from : subject)
-                    + (from.isEmpty() ? "" : "\n" + from);
+            text = subject.isEmpty() ? sender : subject;
+            if (!sender.isEmpty() && !subject.isEmpty()) {
+                text += "\n" + sender;
+            }
         } else if (looksLikeCodeMail(subject, snippet)) {
             title = "認証番号のメールが届きました";
-            text = subject.isEmpty() ? from : subject;
+            text = subject.isEmpty() ? sender : subject;
+            if (!sender.isEmpty() && !subject.isEmpty()) {
+                text += "\n" + sender;
+            }
         } else {
             title = subject.isEmpty() ? "新着メール" : subject;
-            text = (from.isEmpty() ? "" : from + "\n") + snippet;
+            text = (sender.isEmpty() ? "" : sender + "\n")
+                    + snippet;
         }
         Notification notification = new Notification.Builder(
                 context, CHANNEL_ID)
