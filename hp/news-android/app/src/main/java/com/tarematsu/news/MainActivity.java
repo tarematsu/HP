@@ -2457,11 +2457,14 @@ public class MainActivity extends Activity {
             boolean carryover = groupIndex == 1
                     && balances != null;
             if (carryover) {
-                root.addView(paymentLine("前月余剰",
+                // Same two-line style as payments:
+                // "1/1 前月余剰" / "繰越".
+                root.addView(paymentLine(
+                        nextMonthFirstText(now) + " 前月余剰",
                         NewsStore.formatSignedYen(balances[0]),
                         balances[0] >= 0 ? MF_TEAL
                                 : Color.rgb(235, 90, 90),
-                        nextMonthFirstText(now) + "　繰越",
+                        "繰越",
                         MF_TEAL));
                 if (groupCount > 0) root.addView(divider());
             }
@@ -2489,19 +2492,29 @@ public class MainActivity extends Activity {
                 boolean sufficient =
                         payment.optBoolean("sufficient");
                 String detail = payment.optString("detail");
+                // Two-line style: "10/1 三井住友カード" on the
+                // first line (amount stays at the right), the
+                // debit bank on the second line, with the
+                // status （支払い済み / 残高不明 / 不足…) after
+                // it and any breakdown detail below that.
+                String bank = payment.optString("bank");
+                String status = payment.optString("statusText");
+                String meta = bank
+                        + (status.isEmpty() ? ""
+                                : (bank.isEmpty() ? "" : "　")
+                                        + status)
+                        + (detail.isEmpty() ? ""
+                                : "\n" + detail);
                 root.addView(paymentLine(
-                        payment.optString("name"),
+                        (dateText.isEmpty() ? ""
+                                : dateText + " ")
+                                + payment.optString("name"),
                         (income ? "+" : "") + NewsStore.formatYen(
                                 payment.optLong("amount", 0)),
                         paid ? GRAY
                                 : income ? MF_TEAL
                                 : Color.rgb(235, 90, 90),
-                        (detail.isEmpty() ? "" : detail + "\n")
-                                + (dateText.isEmpty()
-                                        ? "" : dateText + "　")
-                                + payment.optString("bank")
-                                + "　"
-                                + payment.optString("statusText"),
+                        meta,
                         paid ? GRAY
                                 : !hasBalance ? GRAY
                                 : sufficient ? MF_TEAL
@@ -2557,10 +2570,12 @@ public class MainActivity extends Activity {
         valueView.setSingleLine(true);
         top.addView(valueView, wrap());
         line.addView(top);
-        TextView metaView = tv(meta, 12, metaColor, false);
-        metaView.setMaxLines(2);
-        metaView.setPadding(0, dp(2), 0, 0);
-        line.addView(metaView);
+        if (meta != null && !meta.isEmpty()) {
+            TextView metaView = tv(meta, 12, metaColor, false);
+            metaView.setMaxLines(2);
+            metaView.setPadding(0, dp(2), 0, 0);
+            line.addView(metaView);
+        }
         return line;
     }
 
