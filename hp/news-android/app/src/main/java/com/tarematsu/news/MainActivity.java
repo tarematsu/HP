@@ -113,6 +113,27 @@ public class MainActivity extends Activity {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
+    // Category-switch flicker guard: while the cached category is
+    // still loading off-thread, the list is momentarily empty.
+    // Showing the empty state ("記事がありません") or resetting
+    // the status line ("更新 未取得") for that one frame made
+    // every 資産 category switch flash. Suppress both until the
+    // load lands; the previous status text stays put meanwhile.
+    private boolean categoryLoading = true;
+    private String lastStatusText = "";
+    // Last loaded rows per 資産 category (small: dashboard /
+    // payments / card items / market rows), so switching back to
+    // a visited category renders instantly from memory instead
+    // of blanking while the store re-parses.
+    private final java.util.Map<String, JSONArray> assetCategoryCache =
+            new java.util.HashMap<>();
+    private final java.util.Map<String, Long> assetCategoryFetchedAt =
+            new java.util.HashMap<>();
+
+    /** Empty state only once loading finished with no rows. */
+    static boolean showEmptyState(int articleCount, boolean loading) {
+        return articleCount == 0 && !loading;
+    }
     private ListView listView;
     private TextView emptyView;
     private LinearLayout pullIndicator;
@@ -576,7 +597,7 @@ public class MainActivity extends Activity {
             root.addView(categoryTabs(), fixedRow(54));
         }
 
-        statusView = tv(currentKey() + " 読み込み中…", 11, FAINT, false);
+        statusView = tv(lastStatusText, 11, FAINT, false);
         statusView.setPadding(dp(14), 0, dp(14), 0);
         statusView.setGravity(Gravity.CENTER_VERTICAL);
         statusView.setSingleLine(true);
@@ -635,8 +656,12 @@ public class MainActivity extends Activity {
                         : "天気".equals(selectedSource)
                                 ? "天気データがありません。\n"
                                         + "下に引っ張って取得してください。"
-                                : "記事がありません。下に引っ張って取得してください。",
+                                : "資産".equals(selectedSource)
+                                        ? "データがありません。\n"
+                                                + "下に引っ張って取得してください。"
+                                        : "記事がありません。下に引っ張って取得してください。",
                 14, GRAY, false);
+        emptyView.setVisibility(View.GONE);
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
         // Empty state overlays the list; route its touches through
@@ -1044,10 +1069,7 @@ public class MainActivity extends Activity {
         if ("資産".equals(source)) {
             selectedSub.put(source, "使った額");
         }
-        visibleCount = CHUNK;
-        listPosition = 0;
-        articles = new JSONArray();
-        lastFetchAt = 0;
+        beginCategorySwitch();
         showList();
         refreshList();
         loadCategoryAsync(true);
@@ -1141,13 +1163,42 @@ public class MainActivity extends Activity {
         } else {
             selectedSub.put(selectedSource, label);
         }
-        visibleCount = CHUNK;
-        listPosition = 0;
-        articles = new JSONArray();
-        lastFetchAt = 0;
+        beginCategorySwitch();
         showList();
         refreshList();
         loadCategoryAsync(true);
+    }
+
+    /**
+     * Prepares the list for a source/category switch. A visited
+     * 資産 category re-renders from the in-memory copy at once;
+     * anything else starts empty with categoryLoading set, which
+     * keeps the empty state and status line from flashing until
+     * loadCategoryAsync lands.
+     */
+    private void beginCategorySwitch() {
+        visibleCount = CHUNK;
+        listPosition = 0;
+        if ("資産".equals(selectedSource)) {
+            JSONArray cached = assetCategoryCache.get(currentKey());
+            if (cached != null) {
+                articles = cached;
+                Long fetched = assetCategoryFetchedAt.get(currentKey());
+                lastFetchAt = fetched == null ? 0 : fetched;
+                categoryLoading = false;
+                return;
+            }
+        }
+        articles = new JSONArray();
+        lastFetchAt = 0;
+        categoryLoading = true;
+    }
+
+    private void rememberAssetCategory(String key, JSONArray rows,
+                                       long fetchedAt) {
+        if (!"資産".equals(selectedSource)) return;
+        assetCategoryCache.put(key, rows);
+        assetCategoryFetchedAt.put(key, fetchedAt);
     }
 
     /**
@@ -1191,7 +1242,9 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (generation != loadGeneration
                         || !category.equals(currentKey())) return;
+                categoryLoading = false;
                 setArticles(result);
+                rememberAssetCategory(category, articles, resultFetched);
                 lastFetchAt = resultFetched;
                 lastErrorAt = resultErrorAt;
                 lastError = resultError;
@@ -1231,8 +1284,19 @@ public class MainActivity extends Activity {
         }, "news-load").start();
     }
 
+    private void setStatusText(String text) {
+        lastStatusText = text;
+        if (statusView != null) statusView.setText(text);
+    }
+
     private void updateStatus() {
         if (statusView == null) return;
+        // Mid-switch the rows are not in yet: keep the previous
+        // status text instead of flashing "更新 未取得".
+        if (categoryLoading && articles.length() == 0) {
+            statusView.setText(lastStatusText);
+            return;
+        }
         statusView.setTextColor(FAINT);
         long fetched = lastFetchAt;
         String when = fetched == 0 ? "未取得"
@@ -1249,7 +1313,7 @@ public class MainActivity extends Activity {
                         : "";
         if ("メール".equals(selectedSource)
                 || "天気".equals(selectedSource)) {
-            statusView.setText("更新 " + when + tail);
+            setStatusText("更新 " + when + tail);
             return;
         }
         if ("資産".equals(selectedSource)) {
@@ -1282,24 +1346,25 @@ public class MainActivity extends Activity {
                                 : lastErrorAt >= fetched
                                         && lastErrorAt > 0
                                         ? tail : "");
-                statusView.setText(text);
+                setStatusText(text);
                 if (now - aggregatedAt
                         > NewsStore.AGGREGATION_WARN_MS) {
                     statusView.setTextColor(ORANGE);
                 }
                 return;
             }
-            statusView.setText("更新 " + when + tail);
+            setStatusText("更新 " + when + tail);
             return;
         }
-        statusView.setText("更新 " + when + tail);
+        setStatusText("更新 " + when + tail);
     }
 
     private void refreshList() {
         updateStatus();
         if (listView == null) return;
         if (emptyView != null) {
-            emptyView.setVisibility(articles.length() == 0
+            emptyView.setVisibility(showEmptyState(
+                    articles.length(), categoryLoading)
                     ? View.VISIBLE : View.GONE);
         }
         if (listAdapter == null) {
@@ -5912,7 +5977,9 @@ public class MainActivity extends Activity {
                     if (screen == Screen.LIST) loadCategoryAsync(true);
                     return;
                 }
+                categoryLoading = false;
                 setArticles(loadedArticles);
+                rememberAssetCategory(category, articles, loadedFetched);
                 lastFetchAt = loadedFetched;
                 lastErrorAt = loadedErrorAt;
                 lastError = loadedError;

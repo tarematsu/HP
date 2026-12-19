@@ -1226,6 +1226,16 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void categorySwitchDoesNotFlashEmptyState() {
+        // Mid-switch (cache still loading) the empty state must
+        // stay hidden; it only shows once loading finished empty.
+        assertFalse(MainActivity.showEmptyState(0, true));
+        assertTrue(MainActivity.showEmptyState(0, false));
+        assertFalse(MainActivity.showEmptyState(3, true));
+        assertFalse(MainActivity.showEmptyState(3, false));
+    }
+
+    @Test
     public void wifiAutoRefreshIsRoughButNotExcessive() {
         long now = 1_000_000_000L;
         long min = 60_000L;
