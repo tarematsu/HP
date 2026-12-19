@@ -1,6 +1,7 @@
 package com.tarematsu.news;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertEquals;
@@ -2674,6 +2675,17 @@ public class MainActivityLayoutTest {
         layout(activity);
         assertNotNull("back to list",
                 findContaining(activity, "更新 "));
+        // Reopening settings shows the previous usage text
+        // immediately, with no one-line "集計中…" placeholder
+        // flicker while the background recompute runs.
+        View gearAgain = findByDescription(activity, "設定");
+        assertNotNull("settings gear missing on reopen", gearAgain);
+        gearAgain.performClick();
+        layout(activity);
+        assertNotNull("cached usage shown immediately",
+                findContaining(activity, "キャッシュ合計"));
+        assertNull("no aggregating placeholder on reopen",
+                findContaining(activity, "集計中"));
     }
 
     @Test

@@ -807,9 +807,21 @@ public class MainActivity extends Activity {
         TextView usageTitle = tv("データ使用量", 16, INK, true);
         usageTitle.setPadding(0, dp(20), 0, 0);
         body.addView(usageTitle);
-        TextView usage = tv("集計中…", 14, GRAY, false);
+        // Show the previous computation immediately so the
+        // section does not jump from a one-line "集計中…" to
+        // the full multi-line result (layout flicker). The
+        // fresh value is computed in the background below and
+        // swapped in only when it actually changed.
+        String cachedUsage = prefs().getString(
+                "settings-usage-text", "");
+        TextView usage = tv(cachedUsage.isEmpty()
+                ? "集計中…" : cachedUsage, 14, GRAY, false);
         usage.setPadding(0, dp(8), 0, dp(16));
         usage.setLineSpacing(0, 1.35f);
+        // Reserve the result height even before the first
+        // computation ever finishes.
+        usage.setMinLines(cachedUsage.isEmpty() ? 12
+                : cachedUsage.split("\n").length);
         body.addView(usage);
 
         TextView assetsTitle = tv("資産タブ", 16, INK, true);
@@ -854,8 +866,17 @@ public class MainActivity extends Activity {
                 text = "集計に失敗しました";
             }
             String result = text;
+            if (!result.equals(cachedUsage)) {
+                prefs().edit()
+                        .putString("settings-usage-text", result)
+                        .apply();
+            }
             runOnUiThread(() -> {
-                if (screen == Screen.SETTINGS) usage.setText(result);
+                if (screen == Screen.SETTINGS
+                        && !result.equals(
+                                usage.getText().toString())) {
+                    usage.setText(result);
+                }
             });
         }, "news-usage").start();
     }
