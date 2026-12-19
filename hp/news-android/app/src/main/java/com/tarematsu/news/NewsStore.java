@@ -2304,6 +2304,78 @@ final class NewsStore {
             "https://homepanel-cloud.tarematsu.workers.dev/v1/card-usage";
     /** Monthly card budget scale, same as the native panel. */
     static final long CARD_BUDGET_YEN = 30_000;
+    /** Aggregation runs 08:00/20:00 JST; past 13h a run was
+     *  missed (Muse outage), past 26h both runs were missed. */
+    static final long AGGREGATION_STALE_MS = 13L * 3600_000;
+    static final long AGGREGATION_WARN_MS = 26L * 3600_000;
+    /** Card cloud value older than this lets the on-device
+     *  IMAP buffer run (still at most once per day). */
+    static final long CARD_BUFFER_STALE_MS = 14L * 3600_000;
+
+    /** Aggregation timestamp of a card-usage record (cloud
+     *  sends ISO updatedAt, the device buffer epoch ms). */
+    static long cardUpdatedAtMs(JSONObject card) {
+        if (card == null) return 0;
+        long epoch = card.optLong("updatedAt", 0);
+        if (epoch > 0) return epoch;
+        epoch = parseIsoDate(card.optString("updatedAt"));
+        if (epoch > 0) return epoch;
+        epoch = card.optLong("updated_at", 0);
+        if (epoch > 0) return epoch;
+        return parseIsoDate(card.optString("updated_at"));
+    }
+
+    /**
+     * Freshness label for the 資産 tab status line: the
+     * aggregation time itself (not when the app fetched it),
+     * with a delay note once a scheduled run was missed.
+     */
+    static String freshnessText(long updatedAt, long now) {
+        if (updatedAt <= 0) return "集計時刻不明";
+        SimpleDateFormat format = new SimpleDateFormat(
+                "M/d HH:mm", Locale.JAPAN);
+        format.setTimeZone(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        String text = "集計 " + format.format(
+                new java.util.Date(updatedAt));
+        long age = now - updatedAt;
+        if (age > AGGREGATION_WARN_MS) {
+            text += " ・ 集計が遅れています";
+        } else if (age > AGGREGATION_STALE_MS) {
+            text += " ・ 集計が遅れています";
+        }
+        return text;
+    }
+
+    /** True when the snapshot is old enough that a scheduled
+     *  aggregation was missed and 支払い管理 rolls forward. */
+    static boolean aggregationStale(long updatedAt, long now) {
+        return updatedAt > 0
+                && now - updatedAt > AGGREGATION_STALE_MS;
+    }
+
+    /**
+     * Card value choice: Muse aggregation is the base; the
+     * device buffer only wins when the cloud value is stale
+     * (>=14h) and the buffer is newer. Either may be null.
+     */
+    static JSONObject chooseCardUsage(JSONObject cloud,
+            JSONObject buffer, long now) {
+        if (cloud == null) return buffer;
+        if (buffer == null) return cloud;
+        long cloudAt = cardUpdatedAtMs(cloud);
+        boolean cloudStale = cloudAt <= 0
+                || now - cloudAt >= CARD_BUFFER_STALE_MS;
+        if (cloudStale
+                && cardUpdatedAtMs(buffer) > cloudAt) {
+            try {
+                buffer.put("buffer", true);
+            } catch (Exception ignored) {
+            }
+            return buffer;
+        }
+        return cloud;
+    }
 
     private static List<JSONObject> fetchAssetItems(Context context,
             String view)
@@ -2688,7 +2760,8 @@ final class NewsStore {
      * Credit-card usage （使った額）: the Muse aggregation served
      * from the cloud snapshot is the primary source. On-device
      * IMAP aggregation is only a buffer for when the cloud value
-     * is unavailable, and it runs at most once per day (JST);
+     * is unavailable or stale (>=14h, missed aggregation), and
+     * it runs at most once per day (JST);
      * the buffered result is cached in SharedPreferences.
      * Mail reception itself stays standalone via IMAP. Any
      * failure returns null so the 資産 tab still shows without
@@ -2697,8 +2770,18 @@ final class NewsStore {
     private static JSONObject fetchCardUsage(Context context,
             String token) {
         JSONObject cloud = fetchCardUsageCloud(token);
-        if (cloud != null) return cloud;
-        return fetchCardUsageBuffer(context);
+        long now = System.currentTimeMillis();
+        long cloudAt = cardUpdatedAtMs(cloud);
+        // Fresh cloud value: Muse aggregation stays the base
+        // and the device buffer does not run. Stale cloud
+        // value (missed aggregation, e.g. Muse outage): let
+        // the once-a-day IMAP buffer try and take the newer.
+        if (cloud != null && cloudAt > 0
+                && now - cloudAt < CARD_BUFFER_STALE_MS) {
+            return cloud;
+        }
+        return chooseCardUsage(cloud,
+                fetchCardUsageBuffer(context), now);
     }
 
     private static JSONObject fetchCardUsageCloud(String token) {
@@ -3576,6 +3659,23 @@ final class NewsStore {
                 : "差し引き不足 " + formatYen(-balance);
     }
 
+    /** Olive due date for a usage month "yyyy-MM": the 26th
+     *  of the next month (月末締め・翌月26日払い). "" if the
+     *  month is not parseable. */
+    static String cardDueDate(String month) {
+        if (month == null || month.length() != 7) return "";
+        try {
+            int year = Integer.parseInt(month.substring(0, 4));
+            int mon = Integer.parseInt(month.substring(5, 7));
+            if (mon < 1 || mon > 12) return "";
+            if (mon == 12) { year++; mon = 1; } else { mon++; }
+            return String.format(Locale.JAPAN,
+                    "%04d-%02d-26", year, mon);
+        } catch (NumberFormatException e) {
+            return "";
+        }
+    }
+
     /**
      * Upcoming payments (支払いリスト below 保有資産), split
      * into 今月支払い / 来月支払い groups: each debt's monthly
@@ -3628,6 +3728,40 @@ final class NewsStore {
             JSONArray incomes,
             JSONArray paidPayments,
             JSONArray transfers) throws Exception {
+        return buildAssetPayments(debts, recurring, card,
+                accountTotals, updatedAt, incomes, paidPayments,
+                transfers, updatedAt);
+    }
+
+    /**
+     * Roll-forward form: updatedAt is the reference "now"
+     * (grouping / estimated transitions), snapshotAt is when
+     * the aggregation actually ran. Balances stay anchored to
+     * the snapshot cash: a payment whose date passed since
+     * the snapshot is shown 支払い済み（推定） but still counts
+     * as drawn, and income that arrived since still counts,
+     * because the snapshot cash reflects neither yet.
+     */
+    static JSONArray buildAssetPayments(JSONArray debts,
+            JSONArray recurring,
+            JSONObject card,
+            java.util.Map<String, Long> accountTotals,
+            long updatedAt,
+            JSONArray incomes,
+            JSONArray paidPayments,
+            JSONArray transfers,
+            long snapshotAt) throws Exception {
+        boolean rollForward = snapshotAt < updatedAt;
+        SimpleDateFormat dayFmt = new SimpleDateFormat(
+                "yyyy-MM-dd", Locale.JAPAN);
+        dayFmt.setTimeZone(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        String refDay = dayFmt.format(new java.util.Date(updatedAt));
+        String snapshotDay = dayFmt.format(
+                new java.util.Date(snapshotAt));
+        boolean monthCrossed = rollForward
+                && !refDay.substring(0, 7)
+                        .equals(snapshotDay.substring(0, 7));
         List<JSONObject> payments = new ArrayList<>();
         if (debts != null) {
             // 三井住友カード通常分とリボ払いは同じ引き落としなので
@@ -3668,6 +3802,28 @@ final class NewsStore {
                     payment.put("bank",
                             paymentBankForDebt(smbcNormal));
                     payments.add(payment);
+                    // Month crossed while stale: next month's
+                    // debit is the same shape (normal part is
+                    // an estimate until re-aggregation).
+                    if (monthCrossed && !date.isEmpty()) {
+                        String nextDate = addMonthsPaymentDate(
+                                date, 1, 26);
+                        if (!nextDate.isEmpty()) {
+                            JSONObject next = new JSONObject();
+                            next.put("name", "三井住友カード");
+                            next.put("amount",
+                                    normal + revolving);
+                            next.put("detail", "通常分 "
+                                    + formatYen(normal)
+                                    + "＋リボ "
+                                    + formatYen(revolving)
+                                    + "（推定）");
+                            next.put("date", nextDate);
+                            next.put("bank", paymentBankForDebt(
+                                    smbcNormal));
+                            payments.add(next);
+                        }
+                    }
                 }
             }
             for (int i = 0; i < debts.length(); i++) {
@@ -3687,6 +3843,26 @@ final class NewsStore {
                         debt.optString("nextPaymentDate"));
                 payment.put("bank", paymentBankForDebt(debt));
                 payments.add(payment);
+                if (monthCrossed
+                        && !"rakuten-sliding".equals(
+                                debt.optString("kind"))
+                        && !debt.optString("nextPaymentDate")
+                                .isEmpty()) {
+                    String nextDate = addMonthsPaymentDate(
+                            debt.optString("nextPaymentDate"),
+                            1, 0);
+                    if (!nextDate.isEmpty()) {
+                        JSONObject next = new JSONObject();
+                        next.put("name", displayDebtName(
+                                debt.optString("name")));
+                        next.put("amount", amount);
+                        next.put("detail", "（推定）");
+                        next.put("date", nextDate);
+                        next.put("bank",
+                                paymentBankForDebt(debt));
+                        payments.add(next);
+                    }
+                }
                 // 楽天カード リボ (残高スライド): next month's
                 // payment is calculable now (balance after this
                 // month's principal, sliding principal + fee),
@@ -3724,6 +3900,42 @@ final class NewsStore {
                         next.put("bank",
                                 paymentBankForDebt(debt));
                         payments.add(next);
+                        if (monthCrossed) {
+                            long balanceAfter2 = balanceAfter
+                                    - principalNext;
+                            String nextDate2 =
+                                    addMonthsPaymentDate(
+                                            nextDate, 1, 27);
+                            if (balanceAfter2 > 0
+                                    && !nextDate2.isEmpty()) {
+                                long principal2 = Math.min(
+                                        revolvingPrincipal(
+                                                balanceAfter2),
+                                        balanceAfter2);
+                                long fee2 = balanceAfter2
+                                        * debt.optLong(
+                                                "rateBps", 1764)
+                                        / 10_000 / 12;
+                                JSONObject next2 =
+                                        new JSONObject();
+                                next2.put("name",
+                                        displayDebtName(debt
+                                                .optString(
+                                                        "name")));
+                                next2.put("amount",
+                                        principal2 + fee2);
+                                next2.put("detail", "元金 "
+                                        + formatYen(principal2)
+                                        + "＋手数料 "
+                                        + formatYen(fee2)
+                                        + "（推定）");
+                                next2.put("date", nextDate2);
+                                next2.put("bank",
+                                        paymentBankForDebt(
+                                                debt));
+                                payments.add(next2);
+                            }
+                        }
                     }
                 }
             }
@@ -3790,24 +4002,35 @@ final class NewsStore {
             // in, so each bill is counted exactly once.
             long prevAmount = Math.max(0,
                     card.optLong("prevMonthTotalYen", 0));
+            // Due dates derive from the card months (月末締め・
+            // 翌月26日), not the reference day, so a stale
+            // snapshot rolled past the 26th keeps the debit
+            // (shown 支払い済み（推定）) instead of dropping it.
+            String prevDue = cardDueDate(
+                    card.optString("prevMonth"));
+            if (prevDue.isEmpty()) {
+                prevDue = thisMonthPaymentDate(snapshotAt, 26);
+            }
             if (prevAmount > 0
-                    && olivePrevMonthStillUnpaid(updatedAt)) {
+                    && prevDue.compareTo(snapshotDay) >= 0) {
                 JSONObject payment = new JSONObject();
                 payment.put("name", "Oliveカード");
                 payment.put("amount", prevAmount);
-                payment.put("date",
-                        thisMonthPaymentDate(updatedAt, 26));
+                payment.put("date", prevDue);
                 payment.put("bank", "三井住友銀行");
                 payments.add(payment);
             }
             long oliveAmount =
                     Math.max(0, card.optLong("monthTotalYen", 0));
             if (oliveAmount > 0) {
+                String due = cardDueDate(card.optString("month"));
+                if (due.isEmpty()) {
+                    due = nextMonthPaymentDate(snapshotAt, 26);
+                }
                 JSONObject payment = new JSONObject();
                 payment.put("name", "Oliveカード");
                 payment.put("amount", oliveAmount);
-                payment.put("date",
-                        nextMonthPaymentDate(updatedAt, 26));
+                payment.put("date", due);
                 payment.put("bank", "三井住友銀行");
                 payments.add(payment);
             }
@@ -3862,8 +4085,7 @@ final class NewsStore {
                     "yyyy-MM-dd", Locale.JAPAN);
             dayFormat.setTimeZone(
                     java.util.TimeZone.getTimeZone("Asia/Tokyo"));
-            String today = dayFormat.format(
-                    new java.util.Date(updatedAt));
+            String today = snapshotDay;
             for (int i = 0; i < incomes.length(); i++) {
                 JSONObject entry = incomes.optJSONObject(i);
                 if (entry == null) continue;
@@ -3879,11 +4101,57 @@ final class NewsStore {
                 payment.put("actual", actual);
                 payment.put("futureIncome",
                         date.compareTo(today) > 0);
+                boolean arrivedEstimated = rollForward
+                        && !actual
+                        && date.compareTo(snapshotDay) > 0
+                        && date.compareTo(refDay) <= 0;
                 payment.put("detail", actual
-                        ? "収入（実額）" : "収入（前年実績の参考値）");
+                        ? "収入（実額）"
+                        : arrivedEstimated
+                        ? "収入（推定・入金済み）"
+                        : "収入（前年実績の参考値）");
                 payment.put("date", date);
                 payment.put("bank", entry.optString(
                         "bank", "ゆうちょ銀行"));
+                payments.add(payment);
+            }
+        }
+        // Month crossed while stale and no salary row for
+        // next month: 来月給料 is always assumed ¥200,000, so
+        // synthesize it (推定) on the deterministic payday.
+        if (monthCrossed) {
+            java.util.Calendar cal = java.util.Calendar
+                    .getInstance(java.util.TimeZone
+                            .getTimeZone("Asia/Tokyo"));
+            cal.setTimeInMillis(updatedAt);
+            cal.add(java.util.Calendar.MONTH, 1);
+            String nextMonth = String.format(Locale.JAPAN,
+                    "%04d-%02d", cal.get(java.util.Calendar.YEAR),
+                    cal.get(java.util.Calendar.MONTH) + 1);
+            boolean hasNextSalary = false;
+            String salaryBank = "ゆうちょ銀行";
+            for (JSONObject payment : payments) {
+                if (payment.optBoolean("income")) {
+                    salaryBank = payment.optString("bank",
+                            salaryBank);
+                    if (payment.optString("date")
+                            .startsWith(nextMonth)) {
+                        hasNextSalary = true;
+                    }
+                }
+            }
+            if (!hasNextSalary) {
+                JSONObject payment = new JSONObject();
+                payment.put("name", "給料");
+                payment.put("amount", 200_000);
+                payment.put("income", true);
+                payment.put("actual", false);
+                payment.put("futureIncome", true);
+                payment.put("detail", "収入（200,000円仮定・推定）");
+                payment.put("date", salaryPaymentDate(
+                        cal.get(java.util.Calendar.YEAR),
+                        cal.get(java.util.Calendar.MONTH) + 1));
+                payment.put("bank", salaryBank);
                 payments.add(payment);
             }
         }
@@ -3962,6 +4230,17 @@ final class NewsStore {
             cumulative.put(bank, drawn);
             Long balance = bankBalanceYen(accountTotals, bank);
             payment.put("cumulativeYen", drawn);
+            // Deterministic date passed since the snapshot:
+            // show the transition as 推定. Math above stays
+            // anchored to the snapshot cash (paid flag and
+            // futureIncome are untouched).
+            String date = payment.optString("date");
+            boolean estimated = rollForward && !paid
+                    && date.compareTo(snapshotDay) > 0
+                    && (income
+                            ? date.compareTo(refDay) <= 0
+                            : date.compareTo(refDay) < 0);
+            if (estimated) payment.put("estimated", true);
             if (paid) {
                 payment.put("hasBalance", true);
                 payment.put("sufficient", true);
@@ -3971,8 +4250,11 @@ final class NewsStore {
                 boolean sufficient = balance == null
                         || drawn <= balance;
                 payment.put("sufficient", sufficient);
-                payment.put("statusText",
-                        payment.optBoolean("transferIn")
+                payment.put("statusText", estimated
+                        ? (payment.optBoolean("transferIn")
+                                ? "入金済み（推定・移動）"
+                                : "出金済み（推定・移動）")
+                        : payment.optBoolean("transferIn")
                                 ? "入金予定（移動）"
                                 : sufficient
                                 ? "出金予定（移動）"
@@ -3984,7 +4266,22 @@ final class NewsStore {
                 payment.put("sufficient", true);
                 payment.put("statusText",
                         payment.optBoolean("actual")
-                                ? "入金済み" : "入金予定");
+                                ? "入金済み"
+                                : estimated
+                                ? "入金済み（推定）" : "入金予定");
+            } else if (estimated) {
+                payment.put("hasBalance", balance != null);
+                if (balance != null) {
+                    payment.put("balanceYen",
+                            balance.longValue());
+                }
+                boolean sufficient = balance == null
+                        || drawn <= balance;
+                payment.put("sufficient", sufficient);
+                payment.put("statusText", sufficient
+                        ? "支払い済み（推定）"
+                        : "不足 " + formatYen(drawn - balance)
+                                + "（推定）");
             } else if (balance == null) {
                 payment.put("hasBalance", false);
                 payment.put("sufficient", false);
@@ -4029,6 +4326,12 @@ final class NewsStore {
         long total = snapshot.optLong("totalYen", 0);
         long updatedAt = parseIsoDate(snapshot.optString("updatedAt"));
         if (updatedAt <= 0) updatedAt = System.currentTimeMillis();
+        // Missed aggregation (Muse outage): 支払い管理 rolls
+        // forward to today with 推定 transitions; balances
+        // stay anchored to the snapshot cash.
+        long nowMs = System.currentTimeMillis();
+        boolean stale = aggregationStale(updatedAt, nowMs);
+        long refAt = stale ? nowMs : updatedAt;
         boolean hasChange = !snapshot.isNull("dayChangeYen");
         long dayChange = snapshot.optLong("dayChangeYen", 0);
         JSONArray categories = snapshot.optJSONArray("categories");
@@ -4309,6 +4612,14 @@ final class NewsStore {
             dashAccounts.put(account);
         }
         totalItem.put("assetDashboard", true);
+        totalItem.put("assetUpdatedAt", updatedAt);
+        totalItem.put("assetStale", stale);
+        if (card != null) {
+            totalItem.put("cardUpdatedAt",
+                    cardUpdatedAtMs(card));
+            totalItem.put("cardBuffer",
+                    card.optBoolean("buffer"));
+        }
         totalItem.put("assetView", view == null ? "" : view);
         totalItem.put("assetGross", gross);
         totalItem.put("assetDebt", debtTotal - oliveUnpaid);
@@ -4559,10 +4870,10 @@ final class NewsStore {
         // payment with its date, debit bank and balance check.
         JSONArray payments = buildAssetPayments(
                 debts, snapshot.optJSONArray("recurringPayments"),
-                card, accountTotals, updatedAt,
+                card, accountTotals, refAt,
                 snapshot.optJSONArray("incomes"),
                 snapshot.optJSONArray("paidPayments"),
-                snapshot.optJSONArray("transfers"));
+                snapshot.optJSONArray("transfers"), updatedAt);
         // 現金 for the 差し引き余剰: bank deposits only.
         // SBI証券の現金（預り金・MRF）や投資信託は余剰に
         // 含めない (user request 2026-12-19).
@@ -4571,10 +4882,14 @@ final class NewsStore {
         boolean hasCash = bankCash != null;
         if (payments.length() > 0) {
             StringBuilder paymentBody = new StringBuilder();
-            String[] groupLabels = paymentGroupLabels(updatedAt);
+            if (stale) {
+                paymentBody.append("集計が遅れているため、"
+                        + "日付経過分は推定で表示しています\n");
+            }
+            String[] groupLabels = paymentGroupLabels(refAt);
             long[] groupBalances = hasCash
                     ? paymentGroupBalances(payments, cashYen,
-                            updatedAt)
+                            refAt)
                     : null;
             JSONObject bankCashJson = new JSONObject();
             for (java.util.Map.Entry<String, Long> entry
@@ -4624,7 +4939,7 @@ final class NewsStore {
                                         java.util.TimeZone
                                                 .getTimeZone(
                                                         "Asia/Tokyo"));
-                        cal.setTimeInMillis(updatedAt);
+                        cal.setTimeInMillis(refAt);
                         cal.add(java.util.Calendar.MONTH, 1);
                         paymentBody.append(cal.get(
                                         java.util.Calendar.YEAR))
@@ -4698,6 +5013,9 @@ final class NewsStore {
             paymentItem.put("marketOrder", 900);
             paymentItem.put("marketName", "支払いリスト");
             paymentItem.put("assetPayments", payments);
+            paymentItem.put("assetUpdatedAt", updatedAt);
+            paymentItem.put("assetStale", stale);
+            paymentItem.put("rollForward", stale);
             if (hasCash) {
                 paymentItem.put("assetCashYen", cashYen);
                 // Per-bank cash for the 月×口座 columns and

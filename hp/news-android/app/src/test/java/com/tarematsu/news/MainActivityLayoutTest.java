@@ -2880,6 +2880,112 @@ public class MainActivityLayoutTest {
                 "2026-12-18", "2026-12-19"));
         assertFalse(NewsStore.shouldRefreshCardBuffer(
                 "2026-12-19", "2026-12-19"));
+        // Freshness: aggregation time shown, delay note only
+        // after a missed 08:00/20:00 run (>13h).
+        long aggAt = epoch(2026, 12, 19);
+        long hourMs = 3600_000L;
+        assertEquals("集計 12/19 12:00",
+                NewsStore.freshnessText(aggAt, aggAt + hourMs));
+        assertTrue(NewsStore.freshnessText(
+                aggAt, aggAt + 14 * hourMs)
+                .contains("集計が遅れています"));
+        assertFalse(NewsStore.aggregationStale(
+                aggAt, aggAt + 12 * hourMs));
+        assertTrue(NewsStore.aggregationStale(
+                aggAt, aggAt + 14 * hourMs));
+        // Card buffer choice: fresh cloud wins; stale cloud
+        // (>=14h) loses to a newer device buffer.
+        org.json.JSONObject cloudFresh = new org.json.JSONObject(
+                "{\"monthTotalYen\":100,\"updatedAt\":"
+                + (aggAt) + "}");
+        org.json.JSONObject bufferNewer = new org.json.JSONObject(
+                "{\"monthTotalYen\":200,\"updatedAt\":"
+                + (aggAt + 20 * hourMs) + "}");
+        assertTrue(NewsStore.chooseCardUsage(cloudFresh,
+                bufferNewer, aggAt + 2 * hourMs) == cloudFresh);
+        org.json.JSONObject chosen = NewsStore.chooseCardUsage(
+                cloudFresh, bufferNewer, aggAt + 20 * hourMs);
+        assertTrue(chosen == bufferNewer);
+        assertTrue(chosen.optBoolean("buffer"));
+        assertEquals("2027-01-26",
+                NewsStore.cardDueDate("2026-12"));
+        assertEquals("", NewsStore.cardDueDate(""));
+        // Roll-forward: snapshot 2026-12-19, reference
+        // 2027-01-10 (Muse down over the month turn). Olive
+        // 12/26 debit and rent 12/28 show 支払い済み（推定）,
+        // salary 1/8 入金済み（推定）, groups advance to
+        // 1月/2月, Feb salary ¥200,000 synthesized, and the
+        // surplus stays anchored to the snapshot cash.
+        java.util.Map<String, Long> banks =
+                new java.util.HashMap<>();
+        banks.put("ゆうちょ銀行", 112028L);
+        banks.put("三井住友銀行", 4700L);
+        org.json.JSONArray rolled =
+                NewsStore.buildAssetPayments(
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"家賃\","
+                                + "\"amountYen\":35330,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"nextPaymentDate\":"
+                                + "\"2026-12-28\","
+                                + "\"intervalMonths\":1,"
+                                + "\"dayOfMonth\":27}]"),
+                        new org.json.JSONObject(
+                                "{\"monthTotalYen\":21520,"
+                                + "\"month\":\"2026-12\","
+                                + "\"prevMonthTotalYen\":4648,"
+                                + "\"prevMonth\":\"2026-11\"}"),
+                        banks, epoch(2027, 1, 10),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"給料\","
+                                + "\"amountYen\":200000,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"date\":\"2027-01-08\","
+                                + "\"actual\":false}]"),
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        epoch(2026, 12, 19));
+        java.util.Map<String, org.json.JSONObject> byKey =
+                new java.util.HashMap<>();
+        for (int i = 0; i < rolled.length(); i++) {
+            org.json.JSONObject row = rolled.optJSONObject(i);
+            byKey.put(row.optString("date") + "|"
+                    + row.optString("name"), row);
+        }
+        org.json.JSONObject oliveDec =
+                byKey.get("2026-12-26|Oliveカード");
+        assertTrue(oliveDec != null);
+        assertEquals("支払い済み（推定）",
+                oliveDec.optString("statusText"));
+        assertEquals("今月支払い (1月)",
+                oliveDec.optString("group"));
+        assertEquals("支払い済み（推定）",
+                byKey.get("2026-12-28|家賃")
+                        .optString("statusText"));
+        assertEquals("入金済み（推定）",
+                byKey.get("2027-01-08|給料")
+                        .optString("statusText"));
+        assertTrue(byKey.get("2027-01-08|給料")
+                .optBoolean("futureIncome"));
+        // Feb: synthesized salary (Feb rent nominal 2/27 is
+        // Sat, debited 3/1, beyond 来月 so dropped as usual);
+        // Olive Jan usage unknown, no fabricated Feb debit.
+        assertTrue(byKey.containsKey("2027-01-27|家賃"));
+        org.json.JSONObject febSalary =
+                byKey.get("2027-02-10|給料");
+        assertTrue(febSalary != null);
+        assertTrue(febSalary.optLong("amount") == 200000);
+        assertEquals("来月支払い (2月)",
+                febSalary.optString("group"));
+        // Jan-end surplus anchored to snapshot cash:
+        // 116,728 + 200,000 - 4,648 - 21,520 - 35,330*2.
+        long[] rolledBalances = NewsStore.paymentGroupBalances(
+                rolled, 116728, epoch(2027, 1, 10));
+        assertTrue(rolledBalances[0]
+                == 116728 + 200000 - 4648 - 21520 - 70660);
+        assertTrue(rolledBalances[1]
+                == rolledBalances[0] + 200000);
     }
 
     private static GmailImap.Message mailMessage(String subject,

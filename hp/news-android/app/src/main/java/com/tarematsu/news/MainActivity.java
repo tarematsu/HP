@@ -1232,6 +1232,7 @@ public class MainActivity extends Activity {
 
     private void updateStatus() {
         if (statusView == null) return;
+        statusView.setTextColor(FAINT);
         long fetched = lastFetchAt;
         String when = fetched == 0 ? "未取得"
                 : new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
@@ -1258,10 +1259,47 @@ public class MainActivity extends Activity {
                     + unread + "件 ・ 最終同期 " + when + tail);
             return;
         }
-        if ("資産".equals(selectedSource)
-                || "天気".equals(selectedSource)) {
-            // Dashboard/market tabs: counts and cache wording are
-            // clutter; just freshness (and refresh state/error).
+        if ("天気".equals(selectedSource)) {
+            statusView.setText("最終更新 " + when + tail);
+            return;
+        }
+        if ("資産".equals(selectedSource)) {
+            // Show the aggregation time, not when the app
+            // fetched it: a stale snapshot must not look fresh
+            // after pull-to-refresh. 使った額 uses the card
+            // aggregation time (device buffer when it won).
+            long aggregatedAt = 0;
+            boolean buffer = false;
+            for (int i = 0; i < articles.length(); i++) {
+                JSONObject item = articles.optJSONObject(i);
+                if (item == null) continue;
+                if ("使った額".equals(currentLabel())
+                        && item.optLong("cardUpdatedAt", 0) > 0) {
+                    aggregatedAt = item.optLong("cardUpdatedAt");
+                    buffer = item.optBoolean("cardBuffer");
+                    break;
+                }
+                if (item.optLong("assetUpdatedAt", 0) > 0) {
+                    aggregatedAt = item.optLong("assetUpdatedAt");
+                    if (!"使った額".equals(currentLabel())) break;
+                }
+            }
+            if (aggregatedAt > 0) {
+                long now = System.currentTimeMillis();
+                String text = NewsStore.freshnessText(
+                        aggregatedAt, now)
+                        + (buffer ? "（端末集計）" : "")
+                        + (refreshing ? " ・ 更新中…"
+                                : lastErrorAt >= fetched
+                                        && lastErrorAt > 0
+                                        ? tail : "");
+                statusView.setText(text);
+                if (now - aggregatedAt
+                        > NewsStore.AGGREGATION_WARN_MS) {
+                    statusView.setTextColor(ORANGE);
+                }
+                return;
+            }
             statusView.setText("最終更新 " + when + tail);
             return;
         }
@@ -2461,6 +2499,13 @@ public class MainActivity extends Activity {
         root.setPadding(dp(16), dp(8), dp(16), dp(16));
         root.setBackgroundColor(BG);
         root.addView(assetSectionTitle("支払い管理"));
+        if (article.optBoolean("rollForward")) {
+            TextView note = tv("集計が遅れているため、"
+                    + "日付経過分は推定で表示しています",
+                    12, ORANGE, false);
+            note.setPadding(0, dp(2), 0, dp(4));
+            root.addView(note);
+        }
         JSONArray payments = article.optJSONArray("assetPayments");
         if (payments == null) payments = new JSONArray();
         long now = System.currentTimeMillis();
@@ -2550,6 +2595,8 @@ public class MainActivity extends Activity {
                             payments.optJSONObject(i);
                     shown++;
                     boolean paid = payment.optBoolean("paid");
+                    boolean estimated =
+                            payment.optBoolean("estimated");
                     boolean income =
                             payment.optBoolean("income");
                     boolean transfer =
@@ -2574,7 +2621,9 @@ public class MainActivity extends Activity {
                     String tail;
                     int tailColor;
                     if (remaining != null) {
-                        tail = (remaining >= 0 ? "残り" : "不足")
+                        tail = (estimated ? "（推定）" : "")
+                                + (remaining >= 0
+                                        ? "残り" : "不足")
                                 + NewsStore.formatYen(
                                         Math.abs(remaining));
                         tailColor = remaining >= 0 ? GRAY
@@ -2584,7 +2633,9 @@ public class MainActivity extends Activity {
                         tailColor = GRAY;
                     } else if (income) {
                         tail = payment.optBoolean("actual")
-                                ? "入金済み" : "入金予定";
+                                ? "入金済み"
+                                : estimated ? "入金済み（推定）"
+                                : "入金予定";
                         tailColor = GRAY;
                     } else {
                         tail = payment.optString("statusText");
@@ -2598,10 +2649,11 @@ public class MainActivity extends Activity {
                                     + NewsStore.formatYen(
                                             payment.optLong(
                                                     "amount", 0)),
-                            paid || transfer ? GRAY
+                            paid || estimated || transfer
+                                    ? GRAY
                                     : income ? MF_TEAL
                                     : Color.rgb(235, 90, 90),
-                            tail, tailColor, paid,
+                            tail, tailColor, paid || estimated,
                             payment.optString("detail")));
                     if (shown < rowTotal) root.addView(divider());
                 }
