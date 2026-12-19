@@ -3051,6 +3051,71 @@ public class MainActivityLayoutTest {
         assertEquals("雷雨", NewsStore.weatherCodeLabel(95));
         assertEquals("雪", NewsStore.weatherCodeLabel(73));
         assertTrue(NewsStore.isSupportedCategory("天気"));
+        // Native-dashboard weather reuse: WeatherNews icon
+        // families map onto the shared WMO pictograms, and
+        // the cloud state builds a panel starting at the
+        // current hour (stale copies fall back to Open-Meteo).
+        assertEquals(1, NewsStore.weatherNewsIconToCode("100", 0));
+        assertEquals(3, NewsStore.weatherNewsIconToCode("200", 0));
+        assertEquals(63, NewsStore.weatherNewsIconToCode("300", 1));
+        assertEquals(73, NewsStore.weatherNewsIconToCode("400", 0));
+        assertEquals(2, NewsStore.weatherNewsIconToCode("600", 0));
+        assertEquals(63, NewsStore.weatherNewsIconToCode("650", 0));
+        assertEquals(73, NewsStore.weatherNewsIconToCode("950", 0));
+        assertEquals(63, NewsStore.weatherNewsIconToCode("", 2));
+        try {
+            org.json.JSONObject hourly = new org.json.JSONObject();
+            for (int offset = 0; offset < 12; offset++) {
+                org.json.JSONObject entry =
+                        new org.json.JSONObject();
+                entry.put("temp", 4.0 + offset);
+                entry.put("pop", offset * 5);
+                entry.put("humidity", 60 - offset);
+                entry.put("rainMm", 0);
+                entry.put("icon", offset < 6 ? "100" : "300");
+                hourly.put(String.valueOf((7 + offset) % 24),
+                        entry);
+            }
+            org.json.JSONObject cloud = new org.json.JSONObject();
+            cloud.put("city", "川越市");
+            cloud.put("startHour", 7);
+            cloud.put("windowStartAt",
+                    "2026-12-19T22:00:00.000Z");
+            cloud.put("generatedAt",
+                    "2026-12-19T22:03:00.000Z");
+            cloud.put("hourly", hourly);
+            // JST 2026-12-20 08:30: current hour is 8時.
+            long now = NewsStore.parseIsoMillis(
+                    "2026-12-19T23:30:00.000Z");
+            org.json.JSONObject panel =
+                    NewsStore.buildCloudWeatherPanel(cloud, now);
+            assertTrue(panel != null);
+            assertEquals("川越市",
+                    panel.optString("weatherPlace"));
+            assertEquals(5.0, panel.optDouble("weatherTemp"),
+                    0.001);
+            assertEquals(15.0, panel.optDouble("weatherMax"),
+                    0.001);
+            assertEquals(4.0, panel.optDouble("weatherMin"),
+                    0.001);
+            assertEquals(55, panel.optInt("weatherPopMax"));
+            assertEquals("ウェザーニュース",
+                    panel.optString("weatherSourceLabel"));
+            org.json.JSONArray strip =
+                    panel.optJSONArray("weatherHourly");
+            assertEquals(11, strip.length());
+            assertEquals(8, strip.optJSONObject(0).optInt("hour"));
+            assertEquals("12/20",
+                    strip.optJSONObject(0).optString("day"));
+            // Four hours after generation the cloud copy is
+            // stale: no panel, caller falls back.
+            assertEquals(null, NewsStore.buildCloudWeatherPanel(
+                    cloud, now + 4L * 60 * 60 * 1000));
+            assertEquals(null, NewsStore.buildCloudWeatherPanel(
+                    null, now));
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
         // Resident-notification weather line + house small icon
         // (the generic sym_def_app_icon rendered as a square).
         try {

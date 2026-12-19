@@ -30,6 +30,7 @@ import { getDeviceSync } from "./device_sync";
 import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readAssets, receiveAssets } from "./assets";
 import { readEnvironmentLatest } from "./environment_latest";
+import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
 import { proxyRadarTile } from "./radar_tile";
 import type { Env } from "./sources";
@@ -346,6 +347,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // resident notification as a paired device.
     if (!await authorizedAssetsRead(request, env)) return unauthorized();
     return readEnvironmentLatest(env);
+  }
+
+  if (path === "/v1/weather") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    // The くらし app reads the same weather state the native
+    // dashboard shows, as a paired device. Read-only.
+    if (!await authorizedAssetsRead(request, env)) return unauthorized();
+    return readWeatherLatest(env);
   }
 
   if (path === "/v1/mail") {

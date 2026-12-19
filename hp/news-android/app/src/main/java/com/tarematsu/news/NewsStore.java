@@ -3372,10 +3372,20 @@ final class NewsStore {
         if (text == null) return;
         // Clamp future stamps so the line cannot stay fresh
         // until real time catches up with a bad clock.
-        long clamped = clampFutureTimestamp(
-                at, System.currentTimeMillis());
-        context.getSharedPreferences("news-ui",
-                Context.MODE_PRIVATE).edit()
+        long now = System.currentTimeMillis();
+        long clamped = clampFutureTimestamp(at, now);
+        // Never let older data replace a newer line: the
+        // cloud (native) copy and the Open-Meteo fallback
+        // both write here, stamped by their data time.
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences("news-ui",
+                        Context.MODE_PRIVATE);
+        if (prefs.getString(KEY_WEATHER_SUMMARY, null) != null
+                && clamped < saneTimestamp(prefs.getLong(
+                        KEY_WEATHER_SUMMARY_AT, 0), now)) {
+            return;
+        }
+        prefs.edit()
                 .putString(KEY_WEATHER_SUMMARY, text)
                 .putLong(KEY_WEATHER_SUMMARY_AT, clamped)
                 .apply();
@@ -3433,6 +3443,245 @@ final class NewsStore {
             return formatWeatherSummary(panel);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    // Native-dashboard weather reuse (user request): the
+    // weather tab and the resident notification's outside
+    // temperature come from the same cloud weather state the
+    // native HomePanel dashboard shows (WeatherNews hourly,
+    // 12-hour window), read as a paired device. When the
+    // cloud copy is missing or stale (unpaired, cloud down,
+    // refresh stalled) the tab falls back to the standalone
+    // Open-Meteo fetch below, so the app still works on its
+    // own. The rain radar stays JMA/GSI either way.
+    static final String WEATHER_CLOUD_URL = Routes.weatherUrl();
+    private static final long CLOUD_WEATHER_MAX_AGE_MS =
+            3L * 60 * 60 * 1000;
+    private static final String KEY_WEATHER_FETCH_AT =
+            "weatherCloudFetchAt";
+
+    /**
+     * WeatherNews wxicon code -> WMO code, so the existing
+     * pictogram/label rendering is shared. Families follow
+     * the native panel's fallback chain (1xx sun, 2xx cloud,
+     * 3xx rain, 4xx snow; 600 cloud, 650/850 rain, 950 snow).
+     */
+    static int weatherNewsIconToCode(String icon, double rainMm) {
+        if (icon == null || icon.isEmpty()) {
+            return rainMm > 0 ? 63 : 3;
+        }
+        if ("600".equals(icon)) return 2;
+        if ("650".equals(icon) || "850".equals(icon)) return 63;
+        if ("950".equals(icon)) return 73;
+        switch (icon.charAt(0)) {
+            case '1': return 1;
+            case '2': return 3;
+            case '3': return 63;
+            case '4': return 73;
+            default: return rainMm > 0 ? 63 : 3;
+        }
+    }
+
+    /** ISO-8601 UTC ("2026-12-19T22:03:00.000Z") -> epoch ms, 0 on junk. */
+    static long parseIsoMillis(String text) {
+        if (text == null || text.isEmpty()) return 0;
+        String[] patterns = {
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        };
+        for (String pattern : patterns) {
+            try {
+                SimpleDateFormat format = new SimpleDateFormat(
+                        pattern, Locale.US);
+                format.setTimeZone(java.util.TimeZone
+                        .getTimeZone("UTC"));
+                format.setLenient(false);
+                return format.parse(text).getTime();
+            } catch (Exception ignored) {
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Build the weather panel item from the cloud weather
+     * state, or null when it is stale/incomplete and the
+     * caller should fall back to Open-Meteo. The strip starts
+     * at the current hour; past hours of the 12-hour window
+     * still count toward the high/low/pop-max chips.
+     */
+    static JSONObject buildCloudWeatherPanel(JSONObject cloud,
+            long nowMs) throws Exception {
+        if (cloud == null) return null;
+        long generatedAt = parseIsoMillis(
+                cloud.optString("generatedAt"));
+        long windowStartAt = parseIsoMillis(
+                cloud.optString("windowStartAt"));
+        JSONObject hourly = cloud.optJSONObject("hourly");
+        if (generatedAt <= 0 || windowStartAt <= 0
+                || hourly == null) {
+            return null;
+        }
+        // Stale cloud copy (refresh stalled / Muse or cloud
+        // down for hours): the standalone fetch is fresher.
+        if (nowMs - generatedAt > CLOUD_WEATHER_MAX_AGE_MS
+                || generatedAt - nowMs > 10L * 60 * 1000) {
+            return null;
+        }
+        int startHour = cloud.optInt("startHour", -1);
+        if (startHour < 0 || startHour > 23) return null;
+        int currentOffset = -1;
+        double max = Double.NaN;
+        double min = Double.NaN;
+        int popMax = -1;
+        for (int offset = 0; offset < 12; offset++) {
+            int hour = (startHour + offset) % 24;
+            JSONObject entry = hourly.optJSONObject(
+                    String.valueOf(hour));
+            if (entry == null) continue;
+            long at = windowStartAt + offset * 3600_000L;
+            if (currentOffset < 0 && at + 3600_000L > nowMs) {
+                currentOffset = offset;
+            }
+            double temp = entry.optDouble("temp", Double.NaN);
+            if (!Double.isNaN(temp)) {
+                if (Double.isNaN(max) || temp > max) max = temp;
+                if (Double.isNaN(min) || temp < min) min = temp;
+            }
+            int pop = entry.optInt("pop", -1);
+            if (pop > popMax) popMax = pop;
+        }
+        // Need the current hour plus a usable strip ahead.
+        if (currentOffset < 0 || 12 - currentOffset < 4) {
+            return null;
+        }
+        JSONObject current = hourly.optJSONObject(String.valueOf(
+                (startHour + currentOffset) % 24));
+        if (current == null) return null;
+        double currentTemp = current.optDouble("temp",
+                Double.NaN);
+        if (Double.isNaN(currentTemp)) return null;
+        int currentHour = (startHour + currentOffset) % 24;
+        int code = weatherNewsIconToCode(
+                current.optString("icon"),
+                current.optDouble("rainMm", 0));
+        String city = cloud.optString("city").trim();
+        String place = city.isEmpty()
+                || "Configured location".equals(city)
+                ? "既定地点" : city;
+        JSONArray strip = new JSONArray();
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        for (int offset = currentOffset; offset < 12; offset++) {
+            int hour = (startHour + offset) % 24;
+            JSONObject entry = hourly.optJSONObject(
+                    String.valueOf(hour));
+            if (entry == null) continue;
+            cal.setTimeInMillis(
+                    windowStartAt + offset * 3600_000L);
+            JSONObject item = new JSONObject();
+            item.put("hour", hour);
+            item.put("day", (cal.get(java.util.Calendar.MONTH)
+                    + 1) + "/" + cal.get(
+                    java.util.Calendar.DAY_OF_MONTH));
+            item.put("temp", entry.optDouble("temp",
+                    Double.NaN));
+            item.put("pop", entry.optInt("pop", -1));
+            item.put("code", weatherNewsIconToCode(
+                    entry.optString("icon"),
+                    entry.optDouble("rainMm", 0)));
+            item.put("isDay", hour >= 5 && hour < 18 ? 1 : 0);
+            strip.put(item);
+        }
+        if (strip.length() < 4) return null;
+        JSONObject panel = externalItem("天気",
+                "天気 " + weatherCodeLabel(code),
+                "weather://hourly", "ウェザーニュース", nowMs);
+        panel.put("weatherPanel", true);
+        panel.put("marketOrder", 1);
+        panel.put("commentsDisabled", true);
+        panel.put("weatherPlace", place);
+        panel.put("weatherCode", code);
+        panel.put("weatherIsDay",
+                currentHour >= 5 && currentHour < 18 ? 1 : 0);
+        panel.put("weatherTemp", currentTemp);
+        panel.put("weatherHumidity",
+                current.optInt("humidity", -1));
+        if (!Double.isNaN(max)) panel.put("weatherMax", max);
+        if (!Double.isNaN(min)) panel.put("weatherMin", min);
+        if (popMax >= 0) panel.put("weatherPopMax", popMax);
+        panel.put("weatherPopLabel", "降水確率（最大）");
+        panel.put("weatherSourceLabel", "ウェザーニュース");
+        panel.put("weatherHourly", strip);
+        panel.put("body", place + " " + weatherCodeLabel(code)
+                + "\nデータ: ウェザーニュース（ネイティブと共通）");
+        return panel;
+    }
+
+    /** Raw cloud weather state, or null (unpaired / error). */
+    private static JSONObject fetchCloudWeather(Context context) {
+        try {
+            String token = Pairing.bearer(context);
+            if (token.isEmpty()) return null;
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(WEATHER_CLOUD_URL).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + token);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            boolean read = false;
+            try {
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) return null;
+                String json;
+                try (InputStream in = conn.getInputStream()) {
+                    json = new String(readAll(in, 64 * 1024),
+                            StandardCharsets.UTF_8);
+                }
+                read = true;
+                return new JSONObject(json);
+            } finally {
+                if (!read) conn.disconnect();
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Refresh the resident notification's outside-temperature
+     * line from the cloud weather state. Piggybacks on the
+     * mail IDLE reconnect cadence like the room line (own
+     * 20-minute throttle, no extra wakeups); failures keep
+     * the previous value, which the weather tab's fallback
+     * fetch also maintains.
+     */
+    static void refreshCloudWeatherSummary(Context context) {
+        try {
+            android.content.SharedPreferences prefs =
+                    context.getSharedPreferences("news-ui",
+                            Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            if (now - saneTimestamp(prefs.getLong(
+                    KEY_WEATHER_FETCH_AT, 0), now)
+                    < ENV_FETCH_MIN_INTERVAL_MS) {
+                return;
+            }
+            if (Pairing.bearer(context).isEmpty()) return;
+            prefs.edit().putLong(KEY_WEATHER_FETCH_AT, now)
+                    .apply();
+            JSONObject cloud = fetchCloudWeather(context);
+            JSONObject panel = buildCloudWeatherPanel(cloud, now);
+            if (panel == null) return;
+            long generatedAt = parseIsoMillis(
+                    cloud.optString("generatedAt"));
+            saveWeatherSummary(context, panel,
+                    generatedAt > 0 ? generatedAt : now);
+        } catch (Exception ignored) {
+            // Keep the previous cached line.
         }
     }
 
@@ -3509,6 +3758,9 @@ final class NewsStore {
      * cadence, so no extra wakeups are added.
      */
     static void refreshEnvironmentSummary(Context context) {
+        // Same cadence refreshes the outside-temperature
+        // line from the native-dashboard weather state.
+        refreshCloudWeatherSummary(context);
         try {
             android.content.SharedPreferences prefs =
                     context.getSharedPreferences("news-ui",
@@ -3632,6 +3884,30 @@ final class NewsStore {
         double lat = location[0];
         double lon = location[1];
         boolean deviceFix = location[2] > 0;
+        // Native-dashboard weather first (same numbers as the
+        // HomePanel panel); Open-Meteo below is the fallback
+        // when the cloud copy is missing or stale.
+        JSONObject cloud = fetchCloudWeather(context);
+        JSONObject cloudPanel = buildCloudWeatherPanel(cloud,
+                System.currentTimeMillis());
+        if (cloudPanel != null) {
+            long generatedAt = parseIsoMillis(
+                    cloud.optString("generatedAt"));
+            saveWeatherSummary(context, cloudPanel,
+                    generatedAt > 0 ? generatedAt
+                            : System.currentTimeMillis());
+            List<JSONObject> items = new ArrayList<>();
+            items.add(cloudPanel);
+            try {
+                JSONObject radar = fetchRainRadarItem(context,
+                        lat, lon);
+                if (radar != null) items.add(radar);
+            } catch (Exception e) {
+                Log.w(TAG, "rain radar failed: "
+                        + shortError(e));
+            }
+            return items;
+        }
         String url = "https://api.open-meteo.com/v1/forecast"
                 + "?latitude=" + lat + "&longitude=" + lon
                 + "&current=temperature_2m,relative_humidity_2m,"
@@ -3754,6 +4030,8 @@ final class NewsStore {
             }
         }
         panel.put("weatherHourly", strip);
+        panel.put("weatherPopLabel", "降水確率（今日最大）");
+        panel.put("weatherSourceLabel", "Open-Meteo");
         panel.put("body", place + " " + weatherCodeLabel(code)
                 + "\nデータ: Open-Meteo（時間別予報）");
         saveWeatherSummary(context, panel,

@@ -5444,7 +5444,8 @@ public class MainActivity extends Activity {
         chips.addView(weatherStatChip("風速",
                 Double.isNaN(wind) ? "—" : String.format(
                         Locale.JAPAN, "%.0f km/h", wind)));
-        chips.addView(weatherStatChip("降水確率（今日最大）",
+        chips.addView(weatherStatChip(article.optString(
+                "weatherPopLabel", "降水確率（今日最大）"),
                 popMax < 0 ? "—" : popMax + "%"));
         header.addView(chips);
         card.addView(header);
@@ -5462,7 +5463,11 @@ public class MainActivity extends Activity {
         LinearLayout stripTitleRow = row();
         stripTitleRow.addView(tv("1時間ごとの天気", 15, INK, true),
                 weight(1f));
-        stripTitleRow.addView(tv("24時間", 11, FAINT, false));
+        JSONArray stripHours = article.optJSONArray(
+                "weatherHourly");
+        stripTitleRow.addView(tv((stripHours == null ? 24
+                : stripHours.length()) + "時間",
+                11, FAINT, false));
         stripCard.addView(stripTitleRow);
         LinearLayout strip = row();
         strip.setGravity(Gravity.TOP);
@@ -5543,7 +5548,9 @@ public class MainActivity extends Activity {
         if (daily != null && daily.length() > 0) {
             card.addView(weatherWeeklyCard(daily, now));
         }
-        TextView credit = tv("データ: Open-Meteo", 10, FAINT, false);
+        TextView credit = tv("データ: " + article.optString(
+                "weatherSourceLabel", "Open-Meteo"),
+                10, FAINT, false);
         credit.setPadding(dp(4), dp(8), 0, 0);
         card.addView(credit);
         return card;
