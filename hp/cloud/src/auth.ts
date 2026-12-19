@@ -102,12 +102,22 @@ export function authorizedCardUsage(request: Request, env: Env): boolean {
   return matchesExpectedToken(bearerToken(request), env.CARD_USAGE_TOKEN);
 }
 
-// Asset snapshot ingest/read accepts only its dedicated token: the
-// daily Money Forward job pushes with it and the よみもの app reads
-// with it (entered once in the app settings), so neither side needs
-// a broader action/device secret.
-export function authorizedAssets(request: Request, env: Env): boolean {
+// Asset snapshot access uses two dedicated tokens, split by
+// direction. Writes (POST /v1/assets, POST /v1/mail) accept only
+// ASSETS_TOKEN, held by the daily Money Forward / mail jobs and
+// never shipped in the app. Reads (GET /v1/assets,
+// /v1/card-usage, /v1/environment, /v1/mail) accept the
+// read-only ASSETS_READ_TOKEN embedded in the くらし APK, so a
+// token extracted from the publicly distributed APK cannot
+// overwrite the snapshot; the write token may read too, which
+// also keeps pre-split app builds working until it rotates.
+export function authorizedAssetsWrite(request: Request, env: Env): boolean {
   return matchesExpectedToken(bearerToken(request), env.ASSETS_TOKEN);
+}
+
+export function authorizedAssetsRead(request: Request, env: Env): boolean {
+  return matchesAnyToken(bearerToken(request),
+    [env.ASSETS_READ_TOKEN, env.ASSETS_TOKEN]);
 }
 
 export function authorizedReadiness(request: Request, env: Env): boolean {

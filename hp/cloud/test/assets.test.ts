@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authorizedAssets } from "../src/auth";
+import { authorizedAssetsRead, authorizedAssetsWrite } from "../src/auth";
 import { mergeHistory, parseAssetSnapshot } from "../src/assets";
 import type { Env } from "../src/sources";
 
@@ -209,7 +209,8 @@ describe("asset history merge", () => {
 
 describe("assets auth", () => {
   const env = {
-    ASSETS_TOKEN: "assets-only",
+    ASSETS_TOKEN: "assets-write",
+    ASSETS_READ_TOKEN: "assets-read",
     API_TOKEN: "api",
     CARD_USAGE_TOKEN: "card",
     DEVICE_TOKEN: "device",
@@ -219,17 +220,30 @@ describe("assets auth", () => {
     { headers: token ? { Authorization: `Bearer ${token}` } : {} },
   );
 
-  it("accepts only the dedicated ASSETS_TOKEN", () => {
-    expect(authorizedAssets(request("assets-only"), env)).toBe(true);
-    expect(authorizedAssets(request("api"), env)).toBe(false);
-    expect(authorizedAssets(request("card"), env)).toBe(false);
-    expect(authorizedAssets(request("device"), env)).toBe(false);
-    expect(authorizedAssets(request(), env)).toBe(false);
+  it("writes accept only the job-only ASSETS_TOKEN", () => {
+    expect(authorizedAssetsWrite(request("assets-write"), env)).toBe(true);
+    // The app-embedded read-only token must never write.
+    expect(authorizedAssetsWrite(request("assets-read"), env)).toBe(false);
+    expect(authorizedAssetsWrite(request("api"), env)).toBe(false);
+    expect(authorizedAssetsWrite(request("card"), env)).toBe(false);
+    expect(authorizedAssetsWrite(request("device"), env)).toBe(false);
+    expect(authorizedAssetsWrite(request(), env)).toBe(false);
   });
 
-  it("rejects everything when ASSETS_TOKEN is unset", () => {
+  it("reads accept the read-only token and the write token", () => {
+    expect(authorizedAssetsRead(request("assets-read"), env)).toBe(true);
+    expect(authorizedAssetsRead(request("assets-write"), env)).toBe(true);
+    expect(authorizedAssetsRead(request("api"), env)).toBe(false);
+    expect(authorizedAssetsRead(request("card"), env)).toBe(false);
+    expect(authorizedAssetsRead(request("device"), env)).toBe(false);
+    expect(authorizedAssetsRead(request(), env)).toBe(false);
+  });
+
+  it("rejects everything when both tokens are unset", () => {
     const unset = { API_TOKEN: "api" } as Env;
-    expect(authorizedAssets(request("api"), unset)).toBe(false);
-    expect(authorizedAssets(request("assets-only"), unset)).toBe(false);
+    expect(authorizedAssetsWrite(request("api"), unset)).toBe(false);
+    expect(authorizedAssetsWrite(request("assets-write"), unset)).toBe(false);
+    expect(authorizedAssetsRead(request("assets-read"), unset)).toBe(false);
+    expect(authorizedAssetsRead(request("assets-write"), unset)).toBe(false);
   });
 });

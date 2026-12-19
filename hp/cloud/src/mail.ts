@@ -6,11 +6,11 @@ import type { Env } from "./sources";
 // Stored only in R2 (mail/latest.json); D1 is never touched, so app
 // reads and job writes cost zero D1 rows.
 //
-// Contract: POST /v1/mail and GET /v1/mail, both with the dedicated
-// ASSETS_TOKEN bearer only (see auth.ts) -- the same token the app
-// already embeds at build time for 資産/使った額. No broader secret
-// is accepted. Mail bodies are private: they live in R2 behind that
-// token and are never logged here.
+// Contract: POST /v1/mail with the job-only ASSETS_TOKEN;
+// GET /v1/mail with the read-only ASSETS_READ_TOKEN embedded in
+// the app (the write token may read too). See auth.ts.
+// Mail bodies are private: they live in R2 behind those
+// tokens and are never logged here.
 // Body: { messages: [{ id, from, subject, snippet?, body?, date
 // (ISO 8601 or epoch ms), unread?, labels?, attachments?:
 // [{ name, size? }] }], updated_at }. Newest first, at most 200

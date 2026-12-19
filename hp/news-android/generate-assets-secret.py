@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Generate AssetsSecret.java with the assets token XOR-obfuscated.
+"""Generate AssetsSecret.java with the read-only token XOR-obfuscated.
 
-The token is read from $ASSETS_TOKEN_FILE (default ~/.assets-token)
-at build/publish time only. The generated file must never be
-committed; publish-update.sh writes it into its temp work dir and
-run-layout-test.sh writes an empty stub (--allow-empty).
+The token is read from $ASSETS_TOKEN_FILE (default
+~/.assets-read-token) at build/publish time only. It must be the
+read-only ASSETS_READ_TOKEN, never the job-only write token
+(~/.assets-token): the APK is publicly distributed, so an
+extracted token must not be able to overwrite cloud snapshots.
+The generated file must never be committed; publish-update.sh
+writes it into its temp work dir and run-layout-test.sh writes
+an empty stub (--allow-empty).
 """
 import os
 import pathlib
@@ -42,7 +46,7 @@ def main() -> int:
               "[--allow-empty]", file=sys.stderr)
         return 2
     token_file = pathlib.Path(os.environ.get(
-        "ASSETS_TOKEN_FILE", str(pathlib.Path.home() / ".assets-token")))
+        "ASSETS_TOKEN_FILE", str(pathlib.Path.home() / ".assets-read-token")))
     token = token_file.read_text().strip() if token_file.exists() else ""
     if not token and not allow_empty:
         print(f"assets token not found: {token_file}", file=sys.stderr)

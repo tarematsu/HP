@@ -1,5 +1,5 @@
 import { adminPage } from "./admin";
-import { authorizedAction, authorizedAnyDevice, authorizedAssets, authorizedCardUsage, authorizedDevice, authorizedReadiness, deviceIdFromRequest } from "./auth";
+import { authorizedAction, authorizedAnyDevice, authorizedAssetsRead, authorizedAssetsWrite, authorizedCardUsage, authorizedDevice, authorizedReadiness, deviceIdFromRequest } from "./auth";
 import {
   cachedDashboard,
   cachedDashboardEtag,
@@ -313,7 +313,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
 
   if (path === "/v1/assets") {
     if (!["GET", "POST"].includes(request.method)) return methodNotAllowed(["GET", "POST"]);
-    if (!authorizedAssets(request, env)) return unauthorized();
+    // Writes need the job-only token; the app-embedded
+    // read-only token must never overwrite the snapshot.
+    if (request.method === "POST"
+        ? !authorizedAssetsWrite(request, env)
+        : !authorizedAssetsRead(request, env)) return unauthorized();
     return request.method === "POST"
       ? receiveAssets(request, env)
       : readAssets(env);
@@ -322,8 +326,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (path === "/v1/environment") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     // The くらし app reads room temperature / CO2 for its
-    // resident notification with the embedded assets token.
-    if (!authorizedAssets(request, env)) return unauthorized();
+    // resident notification with its embedded read-only token.
+    if (!authorizedAssetsRead(request, env)) return unauthorized();
     return readEnvironmentLatest(env);
   }
 
@@ -331,7 +335,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (!["GET", "POST"].includes(request.method)) {
       return methodNotAllowed(["GET", "POST"]);
     }
-    if (!authorizedAssets(request, env)) return unauthorized();
+    if (request.method === "POST"
+        ? !authorizedAssetsWrite(request, env)
+        : !authorizedAssetsRead(request, env)) return unauthorized();
     return request.method === "POST"
       ? receiveMail(request, env)
       : readMail(env,
@@ -346,9 +352,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (!authorizedCardUsage(request, env)) return unauthorized();
       return receiveCardUsage(request, env);
     }
-    // The よみもの app reads with its embedded assets token; the
-    // ingest token may read too. No broader secret is accepted.
-    if (!authorizedAssets(request, env)
+    // The くらし app reads with its embedded read-only token;
+    // the ingest token may read too. No broader secret is accepted.
+    if (!authorizedAssetsRead(request, env)
         && !authorizedCardUsage(request, env)) return unauthorized();
     return readCardUsage(env);
   }

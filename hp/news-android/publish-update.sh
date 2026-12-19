@@ -31,8 +31,9 @@ trap 'rm -rf "$WORK"' EXIT
   --min-sdk-version 28 --target-sdk-version 35 \
   "$WORK/res.zip"
 
-# Embed the assets token (from ~/.assets-token) into the APK only;
-# the generated source lives in the temp work dir, never in git.
+# Embed the read-only assets token (from ~/.assets-read-token,
+# never the job-only write token) into the APK only; the
+# generated source lives in the temp work dir, never in git.
 python3 generate-assets-secret.py \
   "$WORK/gen/com/tarematsu/news/AssetsSecret.java"
 

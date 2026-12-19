@@ -8,9 +8,9 @@ import type { Env } from "./sources";
 // graph that accumulates over time; the job may also backfill past
 // dates from Money Forward balances in one push.
 //
-// Contract: POST /v1/assets and GET /v1/assets, both with the
-// dedicated ASSETS_TOKEN bearer only (see auth.ts). The よみもの app
-// holds the same token (entered once in its settings) to read.
+// Contract: POST /v1/assets with the job-only ASSETS_TOKEN;
+// GET /v1/assets with the read-only ASSETS_READ_TOKEN embedded
+// in the くらし app (the write token may read too). See auth.ts.
 // Body: { total_yen, day_change_yen?, categories: [{ name,
 // amount_yen, accounts: [{ name, amount_yen }] }], holdings:
 // [{ name, category, institution, account, value_yen }], history:
