@@ -18,9 +18,8 @@ import java.nio.charset.StandardCharsets;
  * settings, the cloud returns a per-device secret, and it is
  * kept here Keystore-encrypted (alias kurashi-pairing).
  * Reads then authenticate as pair.&lt;deviceId&gt;.&lt;secret&gt;.
- * Until pairing completes, the legacy embedded read-only
- * token is used so nothing stops working; the cloud rejects
- * that token once the first device pairs.
+ * Until pairing completes there is no cloud-read credential
+ * at all (cached data still displays).
  */
 final class Pairing {
     private static final String PREFS = "pairing";
@@ -60,10 +59,8 @@ final class Pairing {
     }
 
     /**
-     * Bearer value for cloud reads: the paired device secret
-     * when paired, otherwise the legacy embedded read-only
-     * token (accepted by the cloud only until first pairing).
-     * Empty when neither is available.
+     * Bearer credential for cloud reads: the paired device
+     * secret, or empty when unpaired (no embedded fallback).
      */
     static String bearer(Context context) {
         String id = deviceId(context);
@@ -71,8 +68,7 @@ final class Pairing {
         if (!id.isEmpty() && !secret.isEmpty()) {
             return "pair." + id + "." + secret;
         }
-        String token = AssetsSecret.token();
-        return token == null ? "" : token.trim();
+        return "";
     }
 
     /**

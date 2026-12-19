@@ -4171,8 +4171,7 @@ final class NewsStore {
     // ---- 資産 (Money Forward ME via homepanel-cloud) ----
     // The daily Muse job reads Money Forward balances/holdings and
     // POSTs a snapshot to the cloud (R2); this app only reads it
-    // back as a paired device (see Pairing; the legacy embedded
-    // read-only token is used only until first pairing).
+    // back as a paired device (see Pairing).
     // Rows reuse the 株価 market-row shape:
     // 総資産 (with history series for the graph), 内訳 categories,
     // then holdings by value. Offline display / pull refresh /

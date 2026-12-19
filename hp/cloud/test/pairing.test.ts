@@ -24,7 +24,6 @@ function makeEnv() {
   const bucket = fakeBucket();
   const env = {
     ASSETS_TOKEN: "assets-write",
-    ASSETS_READ_TOKEN: "assets-read",
     DATA_BUCKET: bucket,
   } as unknown as Env;
   return { env, bucket };
@@ -48,19 +47,19 @@ describe("device pairing", () => {
   it("code issue requires the job token", async () => {
     const { env } = makeEnv();
     expect((await issuePairingCode(
-      post("/v1/pairing/code", "assets-read", {}), env)).status)
+      post("/v1/pairing/code", "not-the-job-token", {}), env)).status)
       .toBe(401);
     expect((await issuePairingCode(
       post("/v1/pairing/code", undefined, {}), env)).status)
       .toBe(401);
   });
 
-  it("registers once, then the legacy read token dies",
+  it("registers once; only the paired device reads",
       async () => {
     const { env } = makeEnv();
-    // Before pairing the embedded read token still works.
+    // No embedded token exists: unpaired reads are rejected.
     expect(await authorizedAssetsRead(read("assets-read"), env))
-      .toBe(true);
+      .toBe(false);
 
     const issued = await issuePairingCode(
       post("/v1/pairing/code", "assets-write", {}), env);
@@ -77,8 +76,8 @@ describe("device pairing", () => {
     const bearer = `pair.${deviceId}.${secret}`;
     expect(await authorizedAssetsRead(read(bearer), env))
       .toBe(true);
-    // Legacy embedded token is rejected after pairing; the
-    // job write token may still read.
+    // The retired embedded token stays rejected; the job
+    // write token may still read.
     expect(await authorizedAssetsRead(read("assets-read"), env))
       .toBe(false);
     expect(await authorizedAssetsRead(read("assets-write"), env))
@@ -109,6 +108,6 @@ describe("device pairing", () => {
       post("/v1/pairing/register", undefined,
         { code: "XXXX-XXXX" }), env)).status).toBe(401);
     expect(await authorizedAssetsRead(read("assets-read"), env))
-      .toBe(true);
+      .toBe(false);
   });
 });

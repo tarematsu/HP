@@ -1,5 +1,5 @@
 import {
-  authorizedAssetsReadToken, authorizedAssetsWrite, bearerToken,
+  authorizedAssetsWrite, bearerToken,
 } from "./auth";
 import { constantTimeEqual } from "./crypto_cache";
 import { json } from "./http";
@@ -14,13 +14,6 @@ import type { Env } from "./sources";
 // authenticate as `Bearer pair.<deviceId>.<secret>`; only the
 // SHA-256 hash of each secret is kept server-side (R2
 // pairing/state.json, D1 untouched).
-//
-// Migration: the legacy embedded ASSETS_READ_TOKEN keeps
-// working until the first device pairs. Registration flips
-// readTokenDisabled, after which the embedded token is
-// rejected, so a token extracted from the public APK stops
-// working the moment the user's own device is paired — with
-// no window where the app cannot read.
 
 const KEY = "pairing/state.json";
 const CODE_TTL_MS = 12 * 3600_000;
@@ -38,11 +31,10 @@ export interface PairedDevice {
 export interface PairingState {
   devices: PairedDevice[];
   codes: Array<{ codeHash: string; expiresAt: number }>;
-  readTokenDisabled: boolean;
 }
 
 function emptyState(): PairingState {
-  return { devices: [], codes: [], readTokenDisabled: false };
+  return { devices: [], codes: [] };
 }
 
 export async function loadPairingState(
@@ -65,7 +57,6 @@ export async function loadPairingState(
           code && typeof code.codeHash === "string"
           && typeof code.expiresAt === "number")
         : [],
-      readTokenDisabled: parsed.readTokenDisabled === true,
     };
   } catch {
     return emptyState();
@@ -173,8 +164,6 @@ export async function registerPairedDevice(
     label,
     createdAt: now,
   });
-  // First pairing closes the legacy embedded-token hole.
-  state.readTokenDisabled = true;
   if (!await savePairingState(env, state)) {
     return json({ error: "storage unavailable" },
       { status: 503 });
@@ -242,22 +231,17 @@ export async function pairingStatus(
       label: device.label,
       createdAt: device.createdAt,
     })),
-    readTokenDisabled: state.readTokenDisabled,
   });
 }
 
 /**
  * Cloud-read authorization for GET /v1/assets, /v1/card-usage,
- * /v1/environment and /v1/mail: a paired device's secret, the
- * job write token, or — only until the first device pairs —
- * the legacy embedded read-only token.
+ * /v1/environment and /v1/mail: a paired device's secret or
+ * the job write token. Nothing else reads.
  */
 export async function authorizedAssetsRead(
   request: Request, env: Env,
 ): Promise<boolean> {
   if (authorizedAssetsWrite(request, env)) return true;
-  if (await authorizedPairedDevice(request, env)) return true;
-  if (!authorizedAssetsReadToken(request, env)) return false;
-  const state = await loadPairingState(env);
-  return !state.readTokenDisabled;
+  return authorizedPairedDevice(request, env);
 }

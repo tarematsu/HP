@@ -3423,8 +3423,7 @@ public class MainActivityLayoutTest {
         assertNotNull("update button missing",
                 findText(activity, "アップデートを確認"));
         // 端末ペアリング section: state, code input, button.
-        // Unpaired in tests, so the bearer falls back to the
-        // (empty stub) legacy embedded token.
+        // Unpaired in tests, so there is no bearer credential.
         assertNotNull("pairing section missing",
                 findText(activity, "端末ペアリング"));
         assertNotNull("pairing state missing",

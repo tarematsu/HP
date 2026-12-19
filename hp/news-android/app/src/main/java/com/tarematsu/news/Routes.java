@@ -7,9 +7,8 @@ import java.nio.charset.StandardCharsets;
  * plaintext strings: the homepanel-cloud endpoints (assets /
  * card usage / environment), the XXX destination and its
  * manga / novel sites, and the self-update manifest route.
- * Stored XOR-obfuscated exactly like the embedded assets
- * token (see generate-assets-secret.py) and decoded at
- * runtime; nothing here is ever shown in settings or UI.
+ * Stored XOR-obfuscated and decoded at runtime; nothing
+ * here is ever shown in settings or UI.
  * Public reading sources (news, weather, Kakuyomu, mail)
  * are not routes to Muse / the cloud and stay plain.
  */

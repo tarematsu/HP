@@ -211,7 +211,6 @@ describe("asset history merge", () => {
 describe("assets auth", () => {
   const env = {
     ASSETS_TOKEN: "assets-write",
-    ASSETS_READ_TOKEN: "assets-read",
     API_TOKEN: "api",
     CARD_USAGE_TOKEN: "card",
     DEVICE_TOKEN: "device",
@@ -223,7 +222,6 @@ describe("assets auth", () => {
 
   it("writes accept only the job-only ASSETS_TOKEN", () => {
     expect(authorizedAssetsWrite(request("assets-write"), env)).toBe(true);
-    // The app-embedded read-only token must never write.
     expect(authorizedAssetsWrite(request("assets-read"), env)).toBe(false);
     expect(authorizedAssetsWrite(request("api"), env)).toBe(false);
     expect(authorizedAssetsWrite(request("card"), env)).toBe(false);
@@ -231,9 +229,10 @@ describe("assets auth", () => {
     expect(authorizedAssetsWrite(request(), env)).toBe(false);
   });
 
-  it("reads accept the legacy read token (pre-pairing) and "
-      + "the write token", async () => {
-    expect(await authorizedAssetsRead(request("assets-read"), env)).toBe(true);
+  it("reads accept only the write token here "
+      + "(paired devices are covered in pairing.test)", async () => {
+    // The retired embedded read token reads nothing.
+    expect(await authorizedAssetsRead(request("assets-read"), env)).toBe(false);
     expect(await authorizedAssetsRead(request("assets-write"), env)).toBe(true);
     expect(await authorizedAssetsRead(request("api"), env)).toBe(false);
     expect(await authorizedAssetsRead(request("card"), env)).toBe(false);

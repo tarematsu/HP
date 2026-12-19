@@ -107,19 +107,10 @@ export function authorizedCardUsage(request: Request, env: Env): boolean {
 // held by the daily Money Forward / mail jobs and never
 // shipped in the app. Reads (GET /v1/assets, /v1/card-usage,
 // /v1/environment, /v1/mail) authenticate per paired device
-// (see pairing.ts); the legacy read-only ASSETS_READ_TOKEN
-// embedded in older くらし APKs is accepted only until the
-// first device pairs, after which pairing.ts rejects it.
-// The write token may read too.
+// (see pairing.ts); no token is embedded in the APK. The
+// write token may read too.
 export function authorizedAssetsWrite(request: Request, env: Env): boolean {
   return matchesExpectedToken(bearerToken(request), env.ASSETS_TOKEN);
-}
-
-export function authorizedAssetsReadToken(
-  request: Request, env: Env,
-): boolean {
-  return matchesAnyToken(bearerToken(request),
-    [env.ASSETS_READ_TOKEN, env.ASSETS_TOKEN]);
 }
 
 export function authorizedReadiness(request: Request, env: Env): boolean {

@@ -331,8 +331,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
 
   if (path === "/v1/assets") {
     if (!["GET", "POST"].includes(request.method)) return methodNotAllowed(["GET", "POST"]);
-    // Writes need the job-only token; reads need a paired
-    // device (legacy embedded read token only until pairing).
+    // Writes need the job-only token; reads need a paired device.
     if (request.method === "POST"
         ? !authorizedAssetsWrite(request, env)
         : !await authorizedAssetsRead(request, env)) return unauthorized();

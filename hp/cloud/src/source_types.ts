@@ -13,7 +13,6 @@ export interface Env {
   API_TOKEN?: string;
   CARD_USAGE_TOKEN?: string;
   ASSETS_TOKEN?: string;
-  ASSETS_READ_TOKEN?: string;
   DEVICE_TOKEN?: string;
   SWITCHBOT_TOKEN?: string;
   SWITCHBOT_SECRET?: string;
