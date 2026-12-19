@@ -2599,8 +2599,6 @@ public class MainActivity extends Activity {
                             payment.optBoolean("estimated");
                     boolean income =
                             payment.optBoolean("income");
-                    boolean transfer =
-                            payment.optBoolean("transfer");
                     boolean transferIn =
                             payment.optBoolean("transferIn");
                     String date = payment.optString("date");
@@ -2613,10 +2611,14 @@ public class MainActivity extends Activity {
                     // One line: "12/28 家賃 -¥35,330 残り¥55,714".
                     // Payments always carry "-"; income /
                     // transfer-in / carryover carry "+".
-                    // The name ellipsizes first; amount and
-                    // remaining always stay visible. Paid /
-                    // already-received rows show their status
-                    // instead of a remaining (already in cash).
+                    // Amount colors follow the sign: "-"
+                    // (payment / transfer-out) red, "+"
+                    // (income / transfer-in) teal; paid rows
+                    // stay gray. The name ellipsizes first;
+                    // amount and remaining always stay
+                    // visible. Paid / already-received rows
+                    // show their status instead of a
+                    // remaining (already in cash).
                     Long remaining = remainings.get(i);
                     String tail;
                     int tailColor;
@@ -2649,9 +2651,9 @@ public class MainActivity extends Activity {
                                     + NewsStore.formatYen(
                                             payment.optLong(
                                                     "amount", 0)),
-                            paid || estimated || transfer
-                                    ? GRAY
-                                    : income ? MF_TEAL
+                            paid || estimated ? GRAY
+                                    : income || transferIn
+                                    ? MF_TEAL
                                     : Color.rgb(235, 90, 90),
                             tail, tailColor, paid || estimated,
                             payment.optString("detail")));
@@ -2693,10 +2695,13 @@ public class MainActivity extends Activity {
 
     /**
      * One-line payment row: "12/28 家賃 -¥35,330 残り¥55,714".
-     * The name takes the flexible width and ellipsizes;
-     * amount and tail （残り/不足/状態) never shrink. A
-     * breakdown detail, when present, goes on a small
-     * second line.
+     * The right two columns (amount, then 残り/不足/状態)
+     * are fixed-width and right-aligned so digits and
+     * column starts line up across rows; the tail column's
+     * right edge matches 月末残り / 差し引き余剰 below.
+     * The name takes the flexible width and ellipsizes
+     * first. A breakdown detail, when present, goes on a
+     * small second line.
      */
     private View paymentOneLine(String name, String value,
             int valueColor, String tail, int tailColor,
@@ -2712,14 +2717,23 @@ public class MainActivity extends Activity {
         top.addView(nameView, weight(1f));
         TextView valueView = tv(value, 14, valueColor, true);
         valueView.setSingleLine(true);
-        valueView.setPadding(dp(8), 0, 0, 0);
-        top.addView(valueView, wrap());
-        if (tail != null && !tail.isEmpty()) {
-            TextView tailView = tv(tail, 12, tailColor, false);
-            tailView.setSingleLine(true);
-            tailView.setPadding(dp(8), 0, 0, 0);
-            top.addView(tailView, wrap());
-        }
+        valueView.setGravity(Gravity.END);
+        LinearLayout.LayoutParams valueParams =
+                new LinearLayout.LayoutParams(dp(84),
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        valueParams.leftMargin = dp(8);
+        top.addView(valueView, valueParams);
+        // Always present (even when empty, e.g. 前月余剰)
+        // so the amount column never shifts.
+        TextView tailView = tv(tail == null ? "" : tail, 12,
+                tailColor, false);
+        tailView.setSingleLine(true);
+        tailView.setGravity(Gravity.END);
+        LinearLayout.LayoutParams tailParams =
+                new LinearLayout.LayoutParams(dp(104),
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tailParams.leftMargin = dp(8);
+        top.addView(tailView, tailParams);
         line.addView(top);
         if (detail != null && !detail.isEmpty()) {
             TextView detailView = tv(detail, 12, GRAY, false);

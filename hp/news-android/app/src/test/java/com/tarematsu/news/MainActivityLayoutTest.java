@@ -2048,6 +2048,23 @@ public class MainActivityLayoutTest {
         assertTrue(remainings.get(2) == 46698L);
         assertTrue(remainings.get(3) == 30052L);
         assertTrue(remainings.get(5) == 8532L);
+        // Overall 差し引き余剰 ignores the transfer (movement,
+        // not payment/income): Dec 116,728-4,648-35,330.
+        // While the 30,000 is in transit (debited Dec 28,
+        // credited Jan 5) the bank-column sum sits exactly
+        // 30,000 below it; in Jan the credit lands and the
+        // two agree again.
+        long[] columnBalances =
+                NewsStore.paymentGroupBalances(
+                        columnPayments, 116728, dec19);
+        assertTrue(columnBalances[0] == 76750L);
+        assertTrue(bankEnds.get(0).get("ゆうちょ銀行")
+                + bankEnds.get(0).get("三井住友銀行")
+                == columnBalances[0] - 30000L);
+        assertTrue(columnBalances[1] == 255230L);
+        assertTrue(bankEnds.get(1).get("ゆうちょ銀行")
+                + bankEnds.get(1).get("三井住友銀行")
+                == columnBalances[1]);
         // No bank cash (old cache): no remainings, no ends.
         assertTrue(NewsStore.paymentRowRemainings(
                 columnPayments, null).isEmpty());
