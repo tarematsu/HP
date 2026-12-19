@@ -607,13 +607,33 @@ final class GmailImap {
         CardItem item = new CardItem();
         item.date = matcher.group(1) + "-" + matcher.group(2)
                 + "-" + matcher.group(3);
-        item.place = matcher.group(4).replaceAll("\\s+", " ")
-                .trim();
+        item.place = normalizePlace(matcher.group(4)
+                .replaceAll("\\s+", " ").trim());
         cancel[0] = "取消".equals(matcher.group(5));
         item.amountYen = Math.round(Double.parseDouble(
                 matcher.group(6).replace(",", "")));
         item.epochMs = epochOfDate(item.date);
         return item;
+    }
+
+    /**
+     * Usage notices carry romanized merchant names; Money Forward
+     * statements confirm the readable store names. Fixed mappings
+     * only where the notice name itself identifies the store.
+     * ヤオコー is left alone here: the store suffix is confirmed
+     * per item against Money Forward in the Muse aggregation.
+     */
+    static String normalizePlace(String place) {
+        if (place == null) return "";
+        switch (place) {
+            case "AMAZON CO JP":
+            case "AMAZON.CO.JP":
+                return "Amazon";
+            case "DRUG ACE KISHIMACHIMINAMI":
+                return "ドラッグエース 岸町南店";
+            default:
+                return place;
+        }
     }
 
     private static final Pattern OCTOPUS_TOTAL = Pattern.compile(

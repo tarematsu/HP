@@ -2893,6 +2893,17 @@ public class MainActivityLayoutTest {
                 "認証コードのお知らせ", "認証番号は 123456 です"));
         assertEquals("9876", MailNotifier.extractCode(
                 "ワンタイムパスワード", "コード: ９８７６"));
+        // Card merchant names: romanized notice names become the
+        // readable store names confirmed on Money Forward.
+        assertEquals("Amazon",
+                GmailImap.normalizePlace("AMAZON CO JP"));
+        assertEquals("ドラッグエース 岸町南店",
+                GmailImap.normalizePlace(
+                        "DRUG ACE KISHIMACHIMINAMI"));
+        assertEquals("ファミリーマート",
+                GmailImap.normalizePlace("ファミリーマート"));
+        assertEquals("ヤオコー",
+                GmailImap.normalizePlace("ヤオコー"));
         // Realtime IMAP IDLE: pushed-change line classification.
         assertTrue(GmailImap.isIdleChangeLine("* 123 EXISTS"));
         assertTrue(GmailImap.isIdleChangeLine("* 1 RECENT"));
