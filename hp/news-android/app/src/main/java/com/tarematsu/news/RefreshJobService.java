@@ -10,18 +10,19 @@ import android.app.job.JobService;
  * burst. See NewsStore.backgroundBatchSize. */
 public class RefreshJobService extends JobService {
     private volatile Thread worker;
+    private volatile Thread mailWorker;
     @Override
     public boolean onStartJob(JobParameters params) {
         if (params.getJobId() == 4202) {
             // Mail notification poll (15 min, any network).
-            worker = new Thread(() -> {
+            mailWorker = new Thread(() -> {
                 try {
                     MailNotifier.check(this);
                 } finally {
                     jobFinished(params, false);
                 }
             });
-            worker.start();
+            mailWorker.start();
             return true;
         }
         NewsStore.backgroundCancelled = false;
@@ -48,6 +49,11 @@ public class RefreshJobService extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
+        if (params.getJobId() == 4202) {
+            Thread thread = mailWorker;
+            if (thread != null) thread.interrupt();
+            return true;
+        }
         // Constraints lost (Wi-Fi gone): stop fetching instead
         // of continuing on metered data.
         NewsStore.backgroundCancelled = true;

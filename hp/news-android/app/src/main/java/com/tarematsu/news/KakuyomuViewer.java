@@ -344,6 +344,22 @@ final class KakuyomuViewer {
     private String rankingGenre = "";
     private String searchQuery = "";
     private volatile int generation;
+    // Scroll positions kept per list tab and for the
+    // work/episode screens, so returning from a work, an
+    // episode or the Web fallback lands where the user
+    // left off instead of at the top.
+    private final Map<String, Integer> listScrollByKey =
+            new LinkedHashMap<>();
+    private ScrollView listScrollView;
+    private ScrollView workScrollView;
+    private ScrollView episodeScrollView;
+    private int workScrollY;
+    private int episodeScrollY;
+    // Where the Web fallback returns to (the page that
+    // opened it), instead of always dumping to the list.
+    private Page webReturnPage = Page.LIST;
+    private String webUrl = "";
+    private boolean webLogin;
     private final Handler uiHandler =
             new Handler(Looper.getMainLooper());
     private Runnable listWatchdog;
@@ -359,6 +375,135 @@ final class KakuyomuViewer {
             return forTab + ":" + searchQuery;
         }
         return forTab;
+    }
+
+    private void captureScroll() {
+        if (page == Page.LIST && listScrollView != null) {
+            listScrollByKey.put(cacheKey(tab),
+                    listScrollView.getScrollY());
+        } else if (page == Page.WORK
+                && workScrollView != null) {
+            workScrollY = workScrollView.getScrollY();
+        } else if (page == Page.EPISODE
+                && episodeScrollView != null) {
+            episodeScrollY = episodeScrollView.getScrollY();
+        }
+    }
+
+    private static void restoreScroll(ScrollView scroll, int y) {
+        if (scroll != null && y > 0) {
+            scroll.post(() -> scroll.scrollTo(0, y));
+        }
+    }
+
+    /** Saved-instance state for process restart. */
+    void saveState(android.os.Bundle out, String prefix) {
+        captureScroll();
+        out.putString(prefix + "tab", tab);
+        out.putString(prefix + "genre", rankingGenre);
+        out.putString(prefix + "query", searchQuery);
+        out.putString(prefix + "page", page.name());
+        out.putString(prefix + "workId",
+                currentWork == null ? "" : currentWork.id);
+        out.putString(prefix + "episodeWorkId",
+                currentEpisode == null
+                        ? "" : currentEpisode.workId);
+        out.putString(prefix + "episodeId",
+                currentEpisode == null
+                        ? "" : currentEpisode.episodeId);
+        out.putString(prefix + "webUrl", webUrl);
+        out.putBoolean(prefix + "webLogin", webLogin);
+        out.putString(prefix + "webReturn",
+                webReturnPage.name());
+        out.putInt(prefix + "listScroll",
+                listScrollByKey.getOrDefault(cacheKey(tab), 0));
+        out.putInt(prefix + "workScroll", workScrollY);
+        out.putInt(prefix + "episodeScroll", episodeScrollY);
+    }
+
+    void restoreState(android.os.Bundle in, String prefix) {
+        String restoredTab = in.getString(prefix + "tab", tab);
+        for (String name : TABS) {
+            if (name.equals(restoredTab)) tab = name;
+        }
+        rankingGenre = in.getString(
+                prefix + "genre", rankingGenre);
+        searchQuery = in.getString(prefix + "query", "");
+        String pageName = in.getString(prefix + "page", "LIST");
+        try {
+            page = Page.valueOf(pageName);
+        } catch (Exception e) {
+            page = Page.LIST;
+        }
+        String workId = in.getString(prefix + "workId", "");
+        if (!workId.matches("\\d+")) workId = "";
+        if (!workId.isEmpty()) {
+            currentWork = new Work();
+            currentWork.id = workId;
+        }
+        String episodeWorkId =
+                in.getString(prefix + "episodeWorkId", "");
+        String episodeId =
+                in.getString(prefix + "episodeId", "");
+        if (!episodeWorkId.matches("\\d+")) episodeWorkId = "";
+        if (!episodeId.matches("\\d+")) episodeId = "";
+        if (!episodeWorkId.isEmpty() && !episodeId.isEmpty()) {
+            currentEpisode = new EpisodePage();
+            currentEpisode.workId = episodeWorkId;
+            currentEpisode.episodeId = episodeId;
+        }
+        webUrl = in.getString(prefix + "webUrl", "");
+        Uri restoredUri = Uri.parse(webUrl);
+        if (!"https".equals(restoredUri.getScheme())
+                || !"kakuyomu.jp".equals(
+                        restoredUri.getHost())) {
+            webUrl = "";
+        }
+        webLogin = in.getBoolean(prefix + "webLogin", false);
+        try {
+            webReturnPage = Page.valueOf(in.getString(
+                    prefix + "webReturn", "LIST"));
+        } catch (Exception e) {
+            webReturnPage = Page.LIST;
+        }
+        listScrollByKey.put(cacheKey(tab),
+                in.getInt(prefix + "listScroll", 0));
+        workScrollY = in.getInt(prefix + "workScroll", 0);
+        episodeScrollY =
+                in.getInt(prefix + "episodeScroll", 0);
+    }
+
+    /** Reopen the restored page after process restart. */
+    void showRestored() {
+        switch (page) {
+            case WORK:
+                if (currentWork != null
+                        && !currentWork.id.isEmpty()) {
+                    openWork(currentWork.id);
+                    return;
+                }
+                break;
+            case EPISODE:
+                if (currentEpisode != null
+                        && !currentEpisode.episodeId.isEmpty()) {
+                    openEpisode(currentEpisode.workId,
+                            currentEpisode.episodeId);
+                    return;
+                }
+                break;
+            case WEB:
+                if (!webUrl.isEmpty()) {
+                    Page origin = webReturnPage;
+                    showWeb(webUrl, webLogin);
+                    webReturnPage = origin;
+                    return;
+                }
+                break;
+            default:
+                break;
+        }
+        page = Page.LIST;
+        showList();
     }
 
     KakuyomuViewer(Activity activity, Supplier<View> bottomNav) {
@@ -393,8 +538,14 @@ final class KakuyomuViewer {
                 }
                 return true;
             case WORK:
-            case WEB:
                 showList();
+                return true;
+            case WEB:
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                    return true;
+                }
+                returnFromWeb();
                 return true;
             default:
                 return false;
@@ -600,6 +751,7 @@ final class KakuyomuViewer {
                     if (target != null) {
                         // Rebuilding the list drops the swipe
                         // translation with the old view.
+                        captureScroll();
                         tab = target;
                         showList();
                     } else if (content != null) {
@@ -737,6 +889,7 @@ final class KakuyomuViewer {
     // ---------- list screen ----------
 
     void showList() {
+        captureScroll();
         generation++;
         page = Page.LIST;
         bodyView = null;
@@ -758,6 +911,8 @@ final class KakuyomuViewer {
         TextView login = tv(hasSession() ? "再ログイン" : "ログイン",
                 13, BLUE, true);
         login.setPadding(dp(12), dp(10), dp(12), dp(10));
+        login.setMinHeight(dp(48));
+        login.setGravity(Gravity.CENTER);
         login.setOnClickListener(v -> showLogin());
         bar.addView(login);
         root.addView(bar, fixedRow(56));
@@ -778,6 +933,7 @@ final class KakuyomuViewer {
             cell.addView(underline, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
             cell.setOnClickListener(v -> {
+                captureScroll();
                 tab = name;
                 showList();
             });
@@ -796,6 +952,7 @@ final class KakuyomuViewer {
 
         LinearLayout content = col();
         ScrollView scroll = new SwipeScrollView(activity);
+        listScrollView = scroll;
         // Short content (loading / error / empty) still fills
         // the viewport so the whole area takes the tab swipe.
         scroll.setFillViewport(true);
@@ -811,6 +968,8 @@ final class KakuyomuViewer {
         List<Work> cached = listCache.get(cacheKey(tab));
         if (cached != null) {
             renderWorks(content, cached);
+            restoreScroll(scroll, listScrollByKey
+                    .getOrDefault(cacheKey(tab), 0));
         } else {
             TextView loading = tv("読み込み中…", 14, GRAY, false);
             loading.setGravity(Gravity.CENTER);
@@ -834,12 +993,15 @@ final class KakuyomuViewer {
             chip.setBackground(rounded(
                     selected ? BLUE_DARK : BG2, 16));
             chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+            chip.setMinHeight(dp(48));
+            chip.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams params =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT);
             params.rightMargin = dp(8);
             chip.setOnClickListener(v -> {
+                captureScroll();
                 rankingGenre = genre[1];
                 prefs().edit()
                         .putString("rankingGenre", rankingGenre)
@@ -871,6 +1033,8 @@ final class KakuyomuViewer {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView button = tv("検索", 15, BLUE, true);
         button.setPadding(dp(16), dp(10), dp(4), dp(10));
+        button.setMinHeight(dp(48));
+        button.setGravity(Gravity.CENTER);
         Runnable run = () -> {
             searchQuery = input.getText().toString().trim();
             InputMethodManager imm = (InputMethodManager)
@@ -1106,6 +1270,7 @@ final class KakuyomuViewer {
             read.setSingleLine(true);
             read.setBackground(rounded(BG2, 4));
             read.setPadding(dp(10), dp(8), dp(10), dp(8));
+        read.setMinHeight(dp(48));
             LinearLayout.LayoutParams readParams =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1227,7 +1392,13 @@ final class KakuyomuViewer {
                         reconcileTitles(cachedWorks, works);
                     }
                     listCache.put(requestedKey, works);
+                    int keepY = listScrollView == null ? 0
+                            : listScrollView.getScrollY();
                     renderWorks(content, works);
+                    restoreScroll(listScrollView, keepY > 0
+                            ? keepY
+                            : listScrollByKey.getOrDefault(
+                                    requestedKey, 0));
                 });
             } catch (Exception e) {
                 activity.runOnUiThread(() -> {
@@ -1437,6 +1608,7 @@ final class KakuyomuViewer {
     // ---------- work screen ----------
 
     private void openWork(String workId) {
+        captureScroll();
         page = Page.WORK;
         LinearLayout root = col();
         root.setBackgroundColor(BG);
@@ -1487,7 +1659,7 @@ final class KakuyomuViewer {
         back.setContentDescription("戻る");
         back.setOnClickListener(v -> onBackPressed());
         bar.addView(back, new LinearLayout.LayoutParams(
-                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         View spacer = new View(activity);
         bar.addView(spacer, new LinearLayout.LayoutParams(
                 0, dp(1), 1f));
@@ -1500,13 +1672,13 @@ final class KakuyomuViewer {
         share.setContentDescription("共有");
         share.setOnClickListener(v -> shareUrl(webUrl));
         bar.addView(share, new LinearLayout.LayoutParams(
-                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         TextView menu = tv("⋮", 20, INK, false);
         menu.setGravity(Gravity.CENTER);
         menu.setContentDescription("Webで開く");
         menu.setOnClickListener(v -> showWeb(webUrl));
         bar.addView(menu, new LinearLayout.LayoutParams(
-                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         return bar;
     }
 
@@ -1554,6 +1726,8 @@ final class KakuyomuViewer {
             TextView author = tv("作者 " + work.author + " ›",
                     14, GRAY, false);
             author.setPadding(0, dp(10), 0, 0);
+            author.setMinHeight(dp(48));
+            author.setGravity(Gravity.CENTER_VERTICAL);
             if (!work.authorId.isEmpty()) {
                 author.setOnClickListener(v -> showWeb(
                         BASE + "/users/" + work.authorId));
@@ -1588,6 +1762,8 @@ final class KakuyomuViewer {
             TextView expand = tv("すべて表示", 14, BLUE, true);
             expand.setGravity(Gravity.END);
             expand.setPadding(0, dp(8), 0, 0);
+            expand.setMinHeight(dp(48));
+            expand.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             expand.setOnClickListener(v -> {
                 intro.setMaxLines(Integer.MAX_VALUE);
                 expand.setVisibility(View.GONE);
@@ -1675,8 +1851,10 @@ final class KakuyomuViewer {
         }
 
         ScrollView scroll = scrollOf(content);
+        workScrollView = scroll;
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        if (!fresh) restoreScroll(scroll, workScrollY);
 
         LinearLayout actions = row();
         actions.setPadding(dp(16), dp(12), dp(16), dp(16));
@@ -1721,6 +1899,11 @@ final class KakuyomuViewer {
     // ---------- episode screen ----------
 
     private void openEpisode(String workId, String episodeId) {
+        captureScroll();
+        if (currentEpisode == null
+                || !episodeId.equals(currentEpisode.episodeId)) {
+            episodeScrollY = 0;
+        }
         page = Page.EPISODE;
         LinearLayout root = col();
         root.setBackgroundColor(BG);
@@ -1791,6 +1974,7 @@ final class KakuyomuViewer {
             TextView prev = tv("前のエピソード", 13, FAINT, false);
             prev.setGravity(Gravity.CENTER);
             prev.setPadding(0, dp(4), 0, dp(16));
+            prev.setMinHeight(dp(48));
             prev.setOnClickListener(v -> openEpisode(
                     episode.workId, episode.prevId));
             content.addView(prev);
@@ -1865,8 +2049,10 @@ final class KakuyomuViewer {
         }
 
         ScrollView scroll = scrollOf(content);
+        episodeScrollView = scroll;
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        restoreScroll(scroll, episodeScrollY);
         reflectViewToAccount(root, episode);
         ((MainActivity) activity).setContentViewWithInsets(root);
     }
@@ -1972,9 +2158,56 @@ final class KakuyomuViewer {
 
     // ---------- login / web fallback ----------
 
+    /** Web fallback back: return to the opening page. */
+    private void returnFromWeb() {
+        switch (webReturnPage) {
+            case WORK:
+                if (currentWork != null
+                        && !currentWork.episodes.isEmpty()) {
+                    showWork(currentWork, false);
+                    return;
+                }
+                if (currentWork != null
+                        && !currentWork.id.isEmpty()) {
+                    openWork(currentWork.id);
+                    return;
+                }
+                break;
+            case EPISODE:
+                if (currentEpisode != null
+                        && !currentEpisode.body.isEmpty()) {
+                    showEpisode(currentEpisode);
+                    return;
+                }
+                if (currentEpisode != null
+                        && !currentEpisode.episodeId.isEmpty()) {
+                    openEpisode(currentEpisode.workId,
+                            currentEpisode.episodeId);
+                    return;
+                }
+                break;
+            default:
+                break;
+        }
+        showList();
+    }
+
     private boolean hasSession() {
         String cookie = CookieManager.getInstance().getCookie(BASE);
         return cookie != null && cookie.contains("=");
+    }
+
+    /** After login: back to the opening page, or the
+     *  直近更新 list when login started from the list. */
+    private void finishLogin() {
+        listCache.remove("直近更新");
+        listCache.remove("閲覧履歴");
+        if (webReturnPage == Page.LIST) {
+            tab = "直近更新";
+            showList();
+        } else {
+            returnFromWeb();
+        }
     }
 
     private void showLogin() {
@@ -1986,6 +2219,10 @@ final class KakuyomuViewer {
     }
 
     private void showWeb(String url, boolean login) {
+        captureScroll();
+        if (page != Page.WEB) webReturnPage = page;
+        webUrl = url;
+        webLogin = login;
         generation++;
         page = Page.WEB;
         LinearLayout root = col();
@@ -1996,7 +2233,7 @@ final class KakuyomuViewer {
         back.setGravity(Gravity.CENTER);
         back.setOnClickListener(v -> onBackPressed());
         bar.addView(back, new LinearLayout.LayoutParams(
-                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         TextView title = tv(login ? "カクヨム ログイン" : "カクヨム",
                 16, INK, true);
         bar.addView(title, new LinearLayout.LayoutParams(
@@ -2004,12 +2241,7 @@ final class KakuyomuViewer {
         if (login) {
             TextView done = tv("完了", 15, BLUE, true);
             done.setPadding(dp(12), dp(10), dp(12), dp(10));
-            done.setOnClickListener(v -> {
-                listCache.remove("直近更新");
-                listCache.remove("閲覧履歴");
-                tab = "直近更新";
-                showList();
-            });
+            done.setOnClickListener(v -> finishLogin());
             bar.addView(done);
         }
         root.addView(bar, fixedRow(52));
@@ -2040,11 +2272,8 @@ final class KakuyomuViewer {
                 if (login && url != null
                         && url.startsWith(BASE)
                         && !url.contains("/login")) {
-                    listCache.remove("直近更新");
-                    listCache.remove("閲覧履歴");
-                    tab = "直近更新";
                     toast("ログインしました");
-                    showList();
+                    finishLogin();
                 }
             }
         });

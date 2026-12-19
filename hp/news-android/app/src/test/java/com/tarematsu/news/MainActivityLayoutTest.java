@@ -4126,6 +4126,124 @@ public class MainActivityLayoutTest {
                 .exists());
     }
 
+    @Test
+    public void continuationAuditRegressions() throws Exception {
+        // Payoff month anchors on the next payment date:
+        // 12 payments starting 2026-12-28 end 2027-11, not
+        // a month earlier/later from the aggregation day.
+        assertEquals("2027年11月", NewsStore.payoffMonthText(
+                "2026-12-28", epoch(2026, 12, 19), 12));
+        assertEquals("2027年1月", NewsStore.payoffMonthText(
+                "2026/12/28", epoch(2026, 12, 19), 2));
+        // Unknown date: first payment next month.
+        assertEquals("2027年1月", NewsStore.payoffMonthText(
+                "", epoch(2026, 12, 19), 1));
+
+        // Weather freshness label + stale threshold.
+        long fetched = epoch(2026, 12, 19);
+        assertTrue(MainActivity.weatherFreshnessText(
+                fetched, fetched + 30 * 60_000)
+                .contains("30分前"));
+        assertTrue(MainActivity.weatherFreshnessText(
+                fetched, fetched + 5L * 3_600_000)
+                .contains("5時間前"));
+        assertEquals("", MainActivity.weatherFreshnessText(
+                0, fetched));
+        assertFalse(MainActivity.weatherStale(
+                fetched, fetched + 3_600_000));
+        assertTrue(MainActivity.weatherStale(
+                fetched, fetched + 4L * 3_600_000));
+
+        // Mail notification trampoline record: consumed
+        // once, stale records ignored.
+        android.content.Context context =
+                RuntimeEnvironment.getApplication();
+        context.getSharedPreferences(
+                        MailNotificationActivity.PREFS,
+                        android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putLong(MailNotificationActivity.KEY_UID, 42)
+                .putLong(MailNotificationActivity.KEY_AT, 1000)
+                .commit();
+        assertEquals(42, MailNotificationActivity
+                .consumePending(context, 2000));
+        assertEquals(-1, MailNotificationActivity
+                .consumePending(context, 2000));
+        context.getSharedPreferences(
+                        MailNotificationActivity.PREFS,
+                        android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putLong(MailNotificationActivity.KEY_UID, 43)
+                .putLong(MailNotificationActivity.KEY_AT, 1000)
+                .commit();
+        assertEquals(-1, MailNotificationActivity
+                .consumePending(context,
+                        1000 + MailNotificationActivity
+                                .MAX_AGE_MS + 1));
+
+        // Manifest: trampoline not exported, Main singleTop.
+        android.content.pm.PackageManager pm =
+                context.getPackageManager();
+        assertFalse(pm.getActivityInfo(
+                new android.content.ComponentName(context,
+                        MailNotificationActivity.class), 0)
+                .exported);
+        assertEquals(android.content.pm.ActivityInfo
+                        .LAUNCH_SINGLE_TOP,
+                pm.getActivityInfo(
+                        new android.content.ComponentName(
+                                context, MainActivity.class), 0)
+                        .launchMode);
+
+        // Saved state: tab/category/search survive a
+        // recreate; XXX never restores as XXX.
+        android.os.Bundle bundle = new android.os.Bundle();
+        bundle.putString("source", "資産");
+        bundle.putString("newsService", "Qiita");
+        bundle.putString("sub:資産", "支払い管理");
+        bundle.putString("screen", "LIST");
+        MainActivity restored = Robolectric
+                .buildActivity(MainActivity.class)
+                .create(bundle).get();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNotNull("支払い管理 restored",
+                findText(restored, "支払い管理"));
+
+        android.os.Bundle xxxBundle = new android.os.Bundle();
+        xxxBundle.putString("source", "XXX");
+        xxxBundle.putString("sourceBeforeXxx", "Yahoo!");
+        xxxBundle.putString("screen", "LIST");
+        MainActivity xxxRestored = Robolectric
+                .buildActivity(MainActivity.class)
+                .create(xxxBundle).get();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNotNull("falls back to news tab",
+                findText(xxxRestored, "Yahoo!"));
+
+        // Kakuyomu state validation: bogus tab/ids/URL are
+        // dropped instead of trusted.
+        KakuyomuViewer viewer = new KakuyomuViewer(
+                restored, () -> new android.widget.LinearLayout(
+                        restored));
+        android.os.Bundle kakuyomu = new android.os.Bundle();
+        kakuyomu.putString("tab", "存在しない");
+        kakuyomu.putString("page", "WEB");
+        kakuyomu.putString("workId", "12x");
+        kakuyomu.putString("webUrl",
+                "https://example.com/works/1");
+        viewer.restoreState(kakuyomu, "");
+        android.os.Bundle roundTrip = new android.os.Bundle();
+        viewer.saveState(roundTrip, "");
+        assertEquals("ランキング",
+                roundTrip.getString("tab"));
+        assertEquals("", roundTrip.getString("workId"));
+        assertEquals("", roundTrip.getString("webUrl"));
+
+        // Posts chunking constant bounds first render.
+        assertTrue(MainActivity.POSTS_CHUNK > 0
+                && MainActivity.POSTS_CHUNK <= 50);
+    }
+
     private static GmailImap.Message mailMessage(String subject,
             String body) {
         GmailImap.Message message = new GmailImap.Message();

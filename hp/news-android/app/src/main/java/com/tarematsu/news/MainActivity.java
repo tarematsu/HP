@@ -293,6 +293,16 @@ public class MainActivity extends Activity {
     private int visibleCount = CHUNK;
     private BaseAdapter listAdapter;
     private int listPosition;
+    // Process-restart restore pendings: applied once the
+    // cached category lands, discarded on any user
+    // tab/category switch so a stale restore never steals
+    // the screen.
+    private int pendingListPosition = -1;
+    private int pendingListOffset;
+    private String pendingDetailKey = "";
+    private String pendingDetailUrl = "";
+    private String pendingDetailMailId = "";
+    private int pendingDetailScrollY;
     // Byte-bounded thumbnail cache (was count-bounded at 60, which on
     // large images could pin tens of MB). Budget: 1/16 of heap, capped
     // at 8MB so low-spec devices keep room for parallel apps.
@@ -317,33 +327,194 @@ public class MainActivity extends Activity {
         MailNotifier.ensureChannel(this);
         MailIdleService.start(this);
         AppUpdater.checkOnLaunch(this);
-        if (getIntent() != null
-                && getIntent().getBooleanExtra("openMail", false)) {
+        // Only a fresh record from the non-exported
+        // MailNotificationActivity trampoline counts as a
+        // notification tap; openMail extras on this
+        // exported activity's intent are ignored.
+        boolean restoredKakuyomu = restoreSavedState(
+                savedInstanceState);
+        long notifiedUid = MailNotificationActivity
+                .consumePending(this,
+                        System.currentTimeMillis());
+        if (notifiedUid >= 0) {
+            // An explicit notification tap beats whatever
+            // screen was restored.
             selectedSource = "メール";
-            pendingMailUid =
-                    getIntent().getLongExtra("mailUid", 0);
+            screen = Screen.LIST;
+            pendingMailUid = notifiedUid;
             openMailRefresh = true;
-            // Consume so Activity recreation does not replay
-            // the same notification mail.
-            getIntent().removeExtra("openMail");
-            getIntent().removeExtra("mailUid");
+            pendingDetailKey = "";
+            pendingDetailUrl = "";
+            pendingDetailMailId = "";
+            restoredKakuyomu = false;
+        }
+        if (restoredKakuyomu) {
+            kakuyomuViewer.showRestored();
+            return;
         }
         showList();
         loadCategoryAsync(true);
+    }
+
+    /**
+     * Process-restart restore (identifiers only, never the
+     * article JSON). XXX is never restored: it falls back
+     * to the tab it was entered from, locked. Returns true
+     * when the Kakuyomu screen should be reopened.
+     */
+    private boolean restoreSavedState(Bundle state) {
+        if (state == null) return false;
+        String source = state.getString("source", "");
+        String beforeXxx = state.getString("sourceBeforeXxx", "");
+        if (XXX_SOURCE.equals(source)
+                || !isKnownSource(source)) {
+            source = isKnownSource(beforeXxx)
+                    && !XXX_SOURCE.equals(beforeXxx)
+                    ? beforeXxx : DEFAULT_SOURCE;
+        }
+        selectedSource = source;
+        String newsService =
+                state.getString("newsService", "");
+        if (isNewsService(newsService)) {
+            selectedNewsService = newsService;
+        }
+        for (String key : state.keySet()) {
+            if (key.startsWith("sub:")) {
+                String subSource = key.substring(4);
+                String label = state.getString(key, "");
+                if (!label.isEmpty()) {
+                    selectedSub.put(subSource, label);
+                }
+            }
+        }
+        mailQuery = state.getString("mailQuery", "");
+        commentsNewest =
+                state.getBoolean("commentsNewest", false);
+        spentPrevMonth =
+                state.getBoolean("spentPrevMonth", false);
+        visibleCount = Math.max(CHUNK,
+                state.getInt("visibleCount", CHUNK));
+        pendingListPosition =
+                state.getInt("listPosition", -1);
+        pendingListOffset = state.getInt("listOffset", 0);
+        listPosition = Math.max(0, pendingListPosition);
+        pendingMailUid = state.getLong("pendingMailUid", 0);
+        openMailRefresh =
+                state.getBoolean("openMailRefresh", false);
+        String screenName = state.getString("screen", "LIST");
+        if ("DETAIL".equals(screenName)) {
+            pendingDetailKey =
+                    state.getString("detailKey", "");
+            pendingDetailUrl =
+                    state.getString("detailUrl", "");
+            pendingDetailMailId =
+                    state.getString("detailMailId", "");
+            pendingDetailScrollY =
+                    state.getInt("detailScrollY", 0);
+            if (pendingDetailUrl.isEmpty()
+                    && pendingDetailMailId.isEmpty()) {
+                pendingDetailKey = "";
+            }
+        }
+        Bundle kakuyomu = state.getBundle("kakuyomu");
+        if (kakuyomu != null) {
+            if (kakuyomuViewer == null) {
+                kakuyomuViewer =
+                        new KakuyomuViewer(this, this::bottomNav);
+            }
+            kakuyomuViewer.restoreState(kakuyomu, "");
+        }
+        if ("KAKUYOMU".equals(screenName)
+                && KakuyomuViewer.SOURCE.equals(source)
+                && kakuyomuViewer != null) {
+            screen = Screen.KAKUYOMU;
+            return true;
+        }
+        screen = Screen.LIST;
+        return false;
+    }
+
+    private static boolean isKnownSource(String source) {
+        if (source == null) return false;
+        if (isNewsService(source)) return true;
+        for (String known : SOURCES) {
+            if (known.equals(source)) return true;
+        }
+        return false;
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        boolean inXxx = screen == Screen.XXX;
+        String source = inXxx ? sourceBeforeXxx : selectedSource;
+        if (!isKnownSource(source)
+                || XXX_SOURCE.equals(source)) {
+            source = DEFAULT_SOURCE;
+        }
+        out.putString("source", source);
+        out.putString("sourceBeforeXxx", sourceBeforeXxx);
+        out.putString("newsService", selectedNewsService);
+        for (java.util.Map.Entry<String, String> entry
+                : selectedSub.entrySet()) {
+            out.putString("sub:" + entry.getKey(),
+                    entry.getValue());
+        }
+        out.putString("mailQuery", mailQuery);
+        out.putBoolean("commentsNewest", commentsNewest);
+        out.putBoolean("spentPrevMonth", spentPrevMonth);
+        out.putInt("visibleCount", visibleCount);
+        int position = listPosition;
+        int offset = 0;
+        if (screen == Screen.LIST && listView != null) {
+            position = listView.getFirstVisiblePosition();
+            View first = listView.getChildAt(0);
+            if (first != null) offset = first.getTop();
+        }
+        out.putInt("listPosition", position);
+        out.putInt("listOffset", offset);
+        out.putLong("pendingMailUid", pendingMailUid);
+        out.putBoolean("openMailRefresh", openMailRefresh);
+        String screenName;
+        if (inXxx) {
+            screenName = KakuyomuViewer.SOURCE.equals(source)
+                    ? "KAKUYOMU" : "LIST";
+        } else if (screen == Screen.DETAIL
+                && currentArticle != null) {
+            screenName = "DETAIL";
+            out.putString("detailKey", currentKey());
+            out.putString("detailUrl",
+                    currentArticle.optString("url"));
+            out.putString("detailMailId",
+                    currentArticle.optString("mailId"));
+            out.putInt("detailScrollY", detailScroll == null
+                    ? 0 : detailScroll.getScrollY());
+        } else if (screen == Screen.KAKUYOMU) {
+            screenName = "KAKUYOMU";
+        } else {
+            // SETTINGS and LIST both restore as the list.
+            screenName = "LIST";
+        }
+        out.putString("screen", screenName);
+        if (kakuyomuViewer != null) {
+            Bundle kakuyomu = new Bundle();
+            kakuyomuViewer.saveState(kakuyomu, "");
+            out.putBundle("kakuyomu", kakuyomu);
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null
-                && intent.getBooleanExtra("openMail", false)) {
+        long notifiedUid = MailNotificationActivity
+                .consumePending(this,
+                        System.currentTimeMillis());
+        if (notifiedUid >= 0) {
             // Explicit notification tap: leave XXX (locking
             // it) and open the mail instead of ignoring it.
-            pendingMailUid = intent.getLongExtra("mailUid", 0);
+            pendingMailUid = notifiedUid;
             openMailRefresh = true;
-            intent.removeExtra("openMail");
-            intent.removeExtra("mailUid");
             selectSource("メール");
         }
     }
@@ -713,7 +884,9 @@ public class MainActivity extends Activity {
             @Override
             public void onScroll(AbsListView view, int firstVisible,
                                  int visible, int total) {
-                listPosition = firstVisible;
+                if (pendingListPosition < 0) {
+                    listPosition = firstVisible;
+                }
                 if (total > 0 && firstVisible + visible >= total - 5
                         && visibleCount < articles.length()) {
                     visibleCount = Math.min(articles.length(),
@@ -815,7 +988,7 @@ public class MainActivity extends Activity {
         settings.setContentDescription("設定");
         settings.setOnClickListener(v -> showSettings());
         bar.addView(settings, new LinearLayout.LayoutParams(
-                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout logo = col();
         logo.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -861,7 +1034,7 @@ public class MainActivity extends Activity {
             refreshList();
         });
         bar.addView(back, new LinearLayout.LayoutParams(
-                dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         TextView title = tv("設定", 19, INK, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(title, weight(1f));
@@ -1090,6 +1263,7 @@ public class MainActivity extends Activity {
             tab.setGravity(Gravity.CENTER);
             tab.setSingleLine(true);
             tab.setPadding(dp(14), dp(9), dp(14), dp(9));
+            tab.setMinHeight(dp(48));
             tab.setBackground(selected
                     ? rounded(BG2, 6) : outline(BORDER, 6));
             LinearLayout.LayoutParams params = wrap();
@@ -1203,6 +1377,10 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
+        pendingDetailKey = "";
+        pendingDetailUrl = "";
+        pendingDetailMailId = "";
+        pendingListPosition = -1;
         if (!KakuyomuViewer.SOURCE.equals(source)
                 && kakuyomuViewer != null) {
             kakuyomuViewer.invalidateAsync();
@@ -1331,6 +1509,10 @@ public class MainActivity extends Activity {
     }
 
     private void selectCategory(String label) {
+        pendingDetailKey = "";
+        pendingDetailUrl = "";
+        pendingDetailMailId = "";
+        pendingListPosition = -1;
         if (!YAHOO_SOURCE.equals(selectedSource)) {
             selectedSub.put(selectedSource, label);
         }
@@ -1444,6 +1626,37 @@ public class MainActivity extends Activity {
                 lastErrorAt = resultErrorAt;
                 lastError = resultError;
                 if (screen == Screen.LIST) refreshList();
+                if (screen == Screen.LIST
+                        && !pendingDetailKey.isEmpty()
+                        && pendingDetailKey.equals(category)) {
+                    String url = pendingDetailUrl;
+                    String mailId = pendingDetailMailId;
+                    int scrollY = pendingDetailScrollY;
+                    pendingDetailKey = "";
+                    pendingDetailUrl = "";
+                    pendingDetailMailId = "";
+                    JSONObject found = null;
+                    JSONArray pool = mailId.isEmpty()
+                            ? articles : mailAll;
+                    for (int i = 0; i < pool.length(); i++) {
+                        JSONObject candidate =
+                                pool.optJSONObject(i);
+                        if (candidate == null) continue;
+                        if (!mailId.isEmpty()
+                                ? mailId.equals(candidate
+                                        .optString("mailId"))
+                                : url.equals(candidate
+                                        .optString("url"))) {
+                            found = candidate;
+                            break;
+                        }
+                    }
+                    if (found != null) {
+                        showDetail(found, scrollY);
+                        return;
+                    }
+                    // Gone from cache: stay on the list.
+                }
                 if ("メール".equals(selectedSource)
                         && openMailRefresh) {
                     // Arrived from a notification: body is
@@ -1610,6 +1823,14 @@ public class MainActivity extends Activity {
         } else {
             listAdapter.notifyDataSetChanged();
         }
+        if (pendingListPosition >= 0
+                && articles.length() > pendingListPosition) {
+            int position = pendingListPosition;
+            int offset = pendingListOffset;
+            pendingListPosition = -1;
+            listPosition = position;
+            listView.setSelectionFromTop(position, offset);
+        }
     }
 
 
@@ -1765,7 +1986,7 @@ public class MainActivity extends Activity {
         });
         pill.addView(input, weight(1f));
         pill.addView(clear, new LinearLayout.LayoutParams(
-                dp(36), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams pillParams = weight(1f);
         
         bar.addView(pill, pillParams);
@@ -1786,6 +2007,7 @@ public class MainActivity extends Activity {
             chip.setGravity(Gravity.CENTER);
             chip.setSingleLine(true);
             chip.setPadding(dp(14), dp(7), dp(14), dp(7));
+            chip.setMinHeight(dp(48));
             chip.setBackground(selected
                     ? rounded(Color.rgb(37, 84, 160), 18)
                     : outline(BORDER, 18));
@@ -3266,6 +3488,30 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * Freshness label for cached weather: the panel header
+     * shows today's date, so a stale cache must say when
+     * its data actually came from instead of looking
+     * current. Empty when the fetch time is unknown.
+     */
+    static String weatherFreshnessText(long fetchedAt, long now) {
+        if (fetchedAt <= 0) return "";
+        long age = Math.max(0, now - fetchedAt);
+        String ago = age < 60_000 ? "たった今"
+                : age < 3_600_000 ? (age / 60_000) + "分前"
+                : age < 86_400_000 ? (age / 3_600_000) + "時間前"
+                : (age / 86_400_000) + "日前";
+        return "データ "
+                + new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
+                        .format(new Date(fetchedAt))
+                + "（" + ago + "）";
+    }
+
+    static boolean weatherStale(long fetchedAt, long now) {
+        return fetchedAt > 0
+                && now - fetchedAt > 3L * 60 * 60 * 1000;
+    }
+
+    /**
      * Yahoo!天気-equivalent weather pictogram, drawn as flat
      * vector shapes (the emoji glyphs used before rendered as
      * glossy system emoji and looked nothing like Yahoo's):
@@ -3556,6 +3802,19 @@ public class MainActivity extends Activity {
                 13, Color.argb(220, 255, 255, 255), false);
         placeRow.addView(date);
         header.addView(placeRow);
+        long weatherFetchedAt = article.optLong("fetchedAt", 0);
+        String freshness = weatherFreshnessText(
+                weatherFetchedAt, System.currentTimeMillis());
+        if (!freshness.isEmpty()) {
+            TextView freshnessView = tv(freshness, 11,
+                    weatherStale(weatherFetchedAt,
+                            System.currentTimeMillis())
+                            ? Color.rgb(255, 205, 120)
+                            : Color.argb(190, 255, 255, 255),
+                    false);
+            freshnessView.setPadding(0, dp(2), 0, 0);
+            header.addView(freshnessView);
+        }
 
         LinearLayout nowRow = row();
         nowRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -4603,6 +4862,9 @@ public class MainActivity extends Activity {
         topBar.setPadding(dp(8), dp(6), dp(12), dp(6));
         TextView back = tv("←", 24, INK, false);
         back.setPadding(dp(8), dp(4), dp(12), dp(4));
+        back.setMinWidth(dp(48));
+        back.setMinHeight(dp(48));
+        back.setGravity(Gravity.CENTER);
         back.setContentDescription("戻る");
         back.setOnClickListener(v -> {
             showList();
@@ -4612,6 +4874,9 @@ public class MainActivity extends Activity {
         topBar.addView(spacer());
         TextView font = tv("あ↕", 19, INK, true);
         font.setPadding(dp(10), dp(4), dp(10), dp(4));
+        font.setMinWidth(dp(48));
+        font.setMinHeight(dp(48));
+        font.setGravity(Gravity.CENTER);
         font.setContentDescription("文字サイズ");
         font.setOnClickListener(v -> {
             fontScale = fontScale >= 1.3f ? 0.9f : fontScale + 0.2f;
@@ -4686,6 +4951,8 @@ public class MainActivity extends Activity {
         senderMiddle.addView(nameRow);
         TextView toLine = tv("To: 自分  ▾", 13, GRAY, false);
         toLine.setPadding(0, dp(2), 0, 0);
+        toLine.setMinHeight(dp(48));
+        toLine.setGravity(Gravity.CENTER_VERTICAL);
         senderMiddle.addView(toLine);
         String email = mailSenderEmail(mail.optString("source"));
         TextView detailLine = tv("差出人: "
@@ -4768,6 +5035,9 @@ public class MainActivity extends Activity {
         topBar.setPadding(dp(8), dp(6), dp(12), dp(6));
         TextView back = tv("←", 24, INK, false);
         back.setPadding(dp(8), dp(4), dp(12), dp(4));
+        back.setMinWidth(dp(48));
+        back.setMinHeight(dp(48));
+        back.setGravity(Gravity.CENTER);
         back.setOnClickListener(v -> {
             showList();
             refreshList();
@@ -4776,6 +5046,9 @@ public class MainActivity extends Activity {
         topBar.addView(spacer());
         TextView font = tv("あ↕", 19, INK, true);
         font.setPadding(dp(10), dp(4), dp(10), dp(4));
+        font.setMinWidth(dp(48));
+        font.setMinHeight(dp(48));
+        font.setGravity(Gravity.CENTER);
         font.setOnClickListener(v -> {
             fontScale = fontScale >= 1.3f ? 0.9f : fontScale + 0.2f;
             prefs().edit().putFloat("fontScale", fontScale).apply();
@@ -4785,6 +5058,9 @@ public class MainActivity extends Activity {
         topBar.addView(font);
         TextView share = tv("⤴", 22, INK, false);
         share.setPadding(dp(10), dp(4), dp(6), dp(4));
+        share.setMinWidth(dp(48));
+        share.setMinHeight(dp(48));
+        share.setGravity(Gravity.CENTER);
         share.setOnClickListener(v -> shareArticle(article));
         topBar.addView(share);
         root.addView(topBar, fixedRow(56));
@@ -4877,7 +5153,13 @@ public class MainActivity extends Activity {
         }
 
         if (xPosts) {
-            body.addView(togetterPostsView(posts));
+            // Restoring a scroll position (font change /
+            // process restart) needs the full height, so
+            // render everything then; a fresh open renders
+            // in chunks so 160 posts do not all decode
+            // their images up front.
+            body.addView(togetterPostsView(
+                    posts, scroll, scrollY > 0));
         } else {
             TextView text = tv(article.optString("body").isEmpty()
                     ? "本文を取得できませんでした。更新してみてください。"
@@ -4917,22 +5199,75 @@ public class MainActivity extends Activity {
 
     // ---------- Togetter X-style posts ----------
 
-    private LinearLayout togetterPostsView(JSONArray posts) {
+    static final int POSTS_CHUNK = 30;
+
+    /**
+     * Togetter posts rendered in chunks: building every
+     * post row up front decoded every avatar/photo (up to
+     * 160 posts) before the first frame. The next chunk
+     * appends when the scroll nears the bottom, or via
+     * the 続きを表示 button.
+     */
+    private LinearLayout togetterPostsView(JSONArray posts,
+            ScrollView scroll, boolean renderAll) {
         LinearLayout list = col();
         list.setPadding(0, dp(8), 0, 0);
-        for (int i = 0; i < posts.length(); i++) {
-            JSONObject post = posts.optJSONObject(i);
-            if (post == null) continue;
-            String heading = post.optString("heading");
-            if (!heading.isEmpty()) {
-                TextView head = tv(heading, 17 * fontScale, INK, true);
-                head.setLineSpacing(0, 1.4f);
-                head.setPadding(0, dp(18), 0, dp(4));
-                list.addView(head);
-                continue;
+        int[] shown = {0};
+        Runnable[] appendRef = new Runnable[1];
+        Runnable append = () -> {
+            // Drop the 続きを表示 button, add the next
+            // chunk, then re-add it if posts remain.
+            if (list.getChildCount() > 0
+                    && "postsMore".equals(
+                            list.getChildAt(
+                                    list.getChildCount() - 1)
+                                    .getTag())) {
+                list.removeViewAt(list.getChildCount() - 1);
             }
-            list.addView(xPostRow(post));
-            list.addView(divider());
+            int end = renderAll ? posts.length()
+                    : Math.min(posts.length(),
+                            shown[0] + POSTS_CHUNK);
+            for (int i = shown[0]; i < end; i++) {
+                JSONObject post = posts.optJSONObject(i);
+                if (post == null) continue;
+                String heading = post.optString("heading");
+                if (!heading.isEmpty()) {
+                    TextView head = tv(heading,
+                            17 * fontScale, INK, true);
+                    head.setLineSpacing(0, 1.4f);
+                    head.setPadding(0, dp(18), 0, dp(4));
+                    list.addView(head);
+                    continue;
+                }
+                list.addView(xPostRow(post));
+                list.addView(divider());
+            }
+            shown[0] = end;
+            if (shown[0] < posts.length()) {
+                TextView more = tv("続きを表示（残り"
+                        + (posts.length() - shown[0]) + "件）",
+                        15, BLUE, true);
+                more.setTag("postsMore");
+                more.setGravity(Gravity.CENTER);
+                more.setMinHeight(dp(48));
+                more.setPadding(0, dp(14), 0, dp(14));
+                more.setOnClickListener(
+                        v -> appendRef[0].run());
+                list.addView(more);
+            }
+        };
+        appendRef[0] = append;
+        append.run();
+        if (!renderAll && scroll != null) {
+            scroll.setOnScrollChangeListener(
+                    (v, x, y, oldX, oldY) -> {
+                        if (shown[0] >= posts.length()) return;
+                        View child = scroll.getChildAt(0);
+                        if (child == null) return;
+                        int remaining = child.getHeight()
+                                - (y + scroll.getHeight());
+                        if (remaining < dp(600)) append.run();
+                    });
         }
         return list;
     }
@@ -5402,6 +5737,8 @@ public class MainActivity extends Activity {
         TextView order = tv((commentsNewest ? "新着順" : "おすすめ順")
                 + "  ▼", 14, INK, false);
         order.setPadding(dp(8), dp(4), dp(4), dp(4));
+        order.setMinHeight(dp(48));
+        order.setGravity(Gravity.CENTER_VERTICAL);
         countRow.addView(order);
         section.addView(countRow);
         section.addView(divider());
@@ -5539,6 +5876,8 @@ public class MainActivity extends Activity {
         TextView replyView = tv("返信" + reply + "件"
                 + (haveReplies > 0 ? " ▼" : ""), 13, BLUE, false);
         replyView.setPadding(dp(4), dp(6), dp(8), dp(6));
+        replyView.setMinHeight(dp(48));
+        replyView.setGravity(Gravity.CENTER_VERTICAL);
         reactions.addView(replyView);
         reactions.addView(spacer());
         reactions.addView(reactionGroup(ICON_SMILE, "共感した",

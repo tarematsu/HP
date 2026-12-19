@@ -191,8 +191,12 @@ final class MailNotifier {
      */
     private static PendingIntent openMailIntent(Context context,
             int requestCode, long mailUid) {
-        Intent intent = new Intent(context, MainActivity.class);
-        intent.putExtra("openMail", true);
+        // Land on the non-exported trampoline, never on
+        // MainActivity directly: MainActivity is exported
+        // for the launcher and must not trust openMail
+        // extras from arbitrary senders.
+        Intent intent = new Intent(
+                context, MailNotificationActivity.class);
         if (mailUid > 0) {
             intent.putExtra("mailUid", mailUid);
             intent.setData(android.net.Uri.parse(

@@ -39,12 +39,21 @@
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboardHidden|keyboard|orientation|uiMode|screenSize|smallestScreenSize|fontScale|density|locale|layoutDirection|screenLayout"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Notification trampoline: not exported, so only
+             this app's PendingIntents can reach it. -->
+        <activity
+            android:name=".MailNotificationActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
         <provider
             android:name=".ApkProvider"
             android:authorities="com.tarematsu.news.apkprovider"

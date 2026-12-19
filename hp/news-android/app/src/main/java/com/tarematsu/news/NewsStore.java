@@ -219,11 +219,32 @@ final class NewsStore {
         return new File(new File(dir(context), "img"), name);
     }
 
-    // load/lastFetch are deliberately NOT synchronized: refresh() holds
-    // the class lock for its whole network fetch (minutes), and the UI
-    // thread reads the cache on every category tap. Blocking there froze
-    // the list mid-layout and swallowed taps. Reads are safe unlocked
-    // because writeStore replaces the file atomically.
+    // Per-category refresh locks: fetch/enrich (network,
+    // minutes) runs under only its own category's lock, so
+    // a background news refresh no longer blocks a manual
+    // mail refresh behind the class lock. The class lock
+    // now covers only the final merge+write
+    // (writeCategoryMerged reloads the store there, so
+    // categories written meanwhile are preserved).
+    private static final java.util.concurrent.ConcurrentHashMap<
+            String, Object> REFRESH_LOCKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static Object refreshLock(String category) {
+        return REFRESH_LOCKS.computeIfAbsent(
+                category, k -> new Object());
+    }
+
+    // Bumped when cached mail is cleared (account
+    // switch/delete): a mail refresh that started before
+    // the clear must not write the old account's rows back.
+    private static volatile long mailClearGeneration;
+
+    // load/lastFetch are deliberately NOT synchronized: the UI
+    // thread reads the cache on every category tap, and
+    // blocking there froze the list mid-layout and swallowed
+    // taps. Reads are safe unlocked because writeStore
+    // replaces the file atomically.
     static JSONArray load(Context context) {
         return load(context, DEFAULT_CATEGORY);
     }
@@ -231,6 +252,7 @@ final class NewsStore {
     /** Remove every cached mail row (account switch/delete:
      *  bodies must not survive the account). */
     static void clearMailArticles(Context context) {
+        mailClearGeneration++;
         synchronized (NewsStore.class) {
             try {
                 JSONObject root = loadRoot(context);
@@ -920,7 +942,7 @@ final class NewsStore {
     }
 
     /** Fetches RSS + article bodies/images/comments. Returns article count. */
-    static synchronized int refresh(Context context) throws Exception {
+    static int refresh(Context context) throws Exception {
         return refresh(context, DEFAULT_CATEGORY);
     }
 
@@ -1004,11 +1026,33 @@ final class NewsStore {
      * was due.
      */
     /** Set by RefreshJobService.onStopJob; checked between
-     *  categories and fetch retries. */
+     *  categories and fetch retries. Scoped to the
+     *  background run (inherited by its fetch pool): a
+     *  stopped job must not poison manual refreshes, which
+     *  previously failed with "cancelled" until the next
+     *  background run reset the flag. */
     static volatile boolean backgroundCancelled;
+    private static final InheritableThreadLocal<Boolean>
+            BACKGROUND_SCOPE = new InheritableThreadLocal<>();
+
+    static boolean fetchCancelled() {
+        return backgroundCancelled
+                && Boolean.TRUE.equals(BACKGROUND_SCOPE.get());
+    }
 
     static int refreshStale(Context context, long minAgeMs,
             int maxCategories) {
+        BACKGROUND_SCOPE.set(Boolean.TRUE);
+        try {
+            return refreshStaleScoped(
+                    context, minAgeMs, maxCategories);
+        } finally {
+            BACKGROUND_SCOPE.remove();
+        }
+    }
+
+    private static int refreshStaleScoped(Context context,
+            long minAgeMs, int maxCategories) {
         JSONObject fetchedJson =
                 fetchedAtByCategory(loadRoot(context));
         JSONObject errorsJson = refreshErrors(context);
@@ -1048,6 +1092,91 @@ final class NewsStore {
     }
 
     /**
+     * Final merge+write of one refreshed category, under
+     * the class lock. The store is reloaded here (not the
+     * copy read before the network fetch), so categories
+     * refreshed/cleared while this one was enriching are
+     * preserved instead of being overwritten by the stale
+     * snapshot. Returns the written article array, or
+     * null when a mail clear during the fetch vetoed the
+     * write.
+     */
+    private static JSONArray writeCategoryMerged(
+            Context context, String category,
+            JSONArray categoryArticles, long now,
+            long mailGenerationAtStart) throws Exception {
+        synchronized (NewsStore.class) {
+            if ("メール".equals(sourceOfKey(category))
+                    && mailGenerationAtStart
+                            != mailClearGeneration) {
+                return null;
+            }
+            JSONObject root = loadRoot(context);
+            JSONArray previous = root.optJSONArray("articles");
+            List<JSONObject> merged = new ArrayList<>();
+            Set<String> seenKeys = new HashSet<>();
+            for (int i = 0; i < categoryArticles.length(); i++) {
+                JSONObject o = categoryArticles.optJSONObject(i);
+                if (o == null
+                        || !category.equals(categoryOf(o))) {
+                    continue;
+                }
+                String key = category + "\n"
+                        + o.optString("url");
+                if (!o.optString("url").isEmpty()
+                        && !seenKeys.add(key)) continue;
+                merged.add(o);
+            }
+            if (previous != null) {
+                for (int i = 0; i < previous.length(); i++) {
+                    JSONObject old = previous.optJSONObject(i);
+                    if (old == null) continue;
+                    String oldCategory = categoryOf(old);
+                    if (category.equals(oldCategory)) continue;
+                    if (!isSupportedCategory(oldCategory)) {
+                        continue;
+                    }
+                    if (now - old.optLong("fetchedAt", 0)
+                            > MAX_AGE_MS) continue;
+                    if (old.optBoolean("stub", false)
+                            && now - old.optLong("fetchedAt", 0)
+                                    > 2L * 24 * 60 * 60 * 1000) {
+                        continue;
+                    }
+                    String key = oldCategory + "\n"
+                            + old.optString("url");
+                    if (!old.optString("url").isEmpty()
+                            && !seenKeys.add(key)) continue;
+                    merged.add(old);
+                }
+            }
+            sortNewestFirst(merged);
+            JSONArray out = new JSONArray();
+            for (int pass = 0; pass < 2; pass++) {
+                for (JSONObject o : merged) {
+                    if (out.length() >= MAX_ARTICLES_TOTAL) {
+                        break;
+                    }
+                    boolean stub =
+                            o.optBoolean("stub", false);
+                    if ((pass == 0) == stub) continue;
+                    out.put(o);
+                }
+            }
+            JSONObject fetchedAt = fetchedAtByCategory(root);
+            Iterator<String> stampKeys = fetchedAt.keys();
+            while (stampKeys.hasNext()) {
+                if (!isSupportedCategory(stampKeys.next())) {
+                    stampKeys.remove();
+                }
+            }
+            fetchedAt.put(category, now);
+            writeStore(context, out, fetchedAt);
+            return out;
+        }
+    }
+
+    /**
      * Refreshes one category from its RSS feed and merges it into the
      * shared cache, keeping other categories (and still-fresh articles
      * of this category that left the feed) for offline viewing.
@@ -1058,19 +1187,17 @@ final class NewsStore {
         long startedAt = System.currentTimeMillis();
         try {
             int count;
-            if (isExternalSource(category)) {
-                // Fetch outside the class lock: the lock used to
-                // be held for the whole network fetch, so a manual
-                // mail refresh queued behind a background news
-                // refresh for minutes. Only merge+write is locked.
-                List<JSONObject> items =
-                        fetchExternalItems(context, category);
-                synchronized (NewsStore.class) {
+            // Fetch+enrich under only this category's lock;
+            // the class lock covers just merge+write inside
+            // writeCategoryMerged.
+            synchronized (refreshLock(category)) {
+                long mailGeneration = mailClearGeneration;
+                if (isExternalSource(category)) {
+                    List<JSONObject> items =
+                            fetchExternalItems(context, category);
                     count = refreshExternalCategory(context,
-                            category, items);
-                }
-            } else {
-                synchronized (NewsStore.class) {
+                            category, items, mailGeneration);
+                } else {
                     count = refreshCategory(context, category);
                 }
             }
@@ -1395,61 +1522,34 @@ final class NewsStore {
             JSONObject o = out.optJSONObject(i);
             if (o != null && !o.optBoolean("stub", false)) categoryCount++;
         }
-        // Keep still-fresh previous articles: this category up to its
-        // cap, other categories untouched. Drop anything over 30 days.
+        // Keep still-fresh previous articles of this
+        // category up to its cap. Other categories are
+        // merged from the freshest store at write time
+        // (writeCategoryMerged), not from this snapshot.
         for (int i = 0; i < previous.length(); i++) {
             JSONObject old = previous.optJSONObject(i);
             if (old == null) continue;
-            if (!isSupportedCategory(categoryOf(old))) continue;
+            if (!category.equals(categoryOf(old))) continue;
             if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) continue;
             if (old.optBoolean("stub", false)
                     && now - old.optLong("fetchedAt", 0)
                             > 2L * 24 * 60 * 60 * 1000) continue;
-            boolean sameCategory = category.equals(categoryOf(old));
-            if (sameCategory) {
-                if (findByUrlInCategory(out, old.optString("url"),
-                        category) != null) continue;
-                // No longer in the feed/ranking: its rank is stale.
-                old.remove("overallRank");
-                old.remove("commentRank");
-                if (!old.optBoolean("stub", false)) {
-                    if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
-                        continue;
-                    }
-                    categoryCount++;
+            if (findByUrlInCategory(out, old.optString("url"),
+                    category) != null) continue;
+            // No longer in the feed/ranking: its rank is stale.
+            old.remove("overallRank");
+            old.remove("commentRank");
+            if (!old.optBoolean("stub", false)) {
+                if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
+                    continue;
                 }
+                categoryCount++;
             }
             out.put(old);
         }
-        // Store newest-first so the per-category cap keeps the newest
-        // and the list is latest-on-top with the cache tail below.
-        List<JSONObject> sorted = new ArrayList<>();
-        Set<String> seenKeys = new HashSet<>();
-        for (int i = 0; i < out.length(); i++) {
-            JSONObject o = out.optJSONObject(i);
-            if (o == null) continue;
-            String key = categoryOf(o) + "\n" + o.optString("url");
-            if (!o.optString("url").isEmpty() && !seenKeys.add(key)) continue;
-            sorted.add(o);
-        }
-        sortNewestFirst(sorted);
-        out = new JSONArray();
-        for (int pass = 0; pass < 2; pass++) {
-            for (JSONObject o : sorted) {
-                if (out.length() >= MAX_ARTICLES_TOTAL) break;
-                boolean stub = o.optBoolean("stub", false);
-                if ((pass == 0) == stub) continue;
-                out.put(o);
-            }
-        }
-        JSONObject fetchedAt = fetchedAtByCategory(root);
-        Iterator<String> stampKeys = fetchedAt.keys();
-        while (stampKeys.hasNext()) {
-            if (!isSupportedCategory(stampKeys.next())) stampKeys.remove();
-        }
-        fetchedAt.put(category, now);
-        writeStore(context, out, fetchedAt);
-        pruneImages(context, out);
+        JSONArray written = writeCategoryMerged(
+                context, category, out, now, mailClearGeneration);
+        if (written != null) pruneImages(context, written);
         if (failures.get() > 0) {
             Log.w(TAG, "refresh " + category + " partial: "
                     + failures.get() + " fetch failures");
@@ -1473,7 +1573,8 @@ final class NewsStore {
      * sources are untouched, and the store write is atomic.
      */
     private static int refreshExternalCategory(Context context,
-            String category, List<JSONObject> items)
+            String category, List<JSONObject> items,
+            long mailGenerationAtStart)
             throws Exception {
         if (items.isEmpty()
                 && !"メール".equals(sourceOfKey(category))) {
@@ -1572,46 +1673,30 @@ final class NewsStore {
             out.put(item);
         }
         int categoryCount = items.size();
+        // Same-category tail only; other categories merge
+        // from the freshest store at write time.
         for (int i = 0; i < previous.length(); i++) {
             JSONObject old = previous.optJSONObject(i);
             if (old == null) continue;
-            if (!isSupportedCategory(categoryOf(old))) continue;
+            if (!category.equals(categoryOf(old))) continue;
             if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) continue;
             if (old.optBoolean("stub", false)) continue;
-            if (category.equals(categoryOf(old))) {
-                if (assetSnapshot) continue;
-                if (freshUrls.contains(old.optString("url"))) continue;
-                if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
-                    continue;
-                }
-                categoryCount++;
+            if (assetSnapshot) continue;
+            if (freshUrls.contains(old.optString("url"))) continue;
+            if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
+                continue;
             }
+            categoryCount++;
             out.put(old);
         }
-        List<JSONObject> sorted = new ArrayList<>();
-        Set<String> seenKeys = new HashSet<>();
-        for (int i = 0; i < out.length(); i++) {
-            JSONObject o = out.optJSONObject(i);
-            if (o == null) continue;
-            String key = categoryOf(o) + "\n" + o.optString("url");
-            if (!o.optString("url").isEmpty()
-                    && !seenKeys.add(key)) continue;
-            sorted.add(o);
-        }
-        sortNewestFirst(sorted);
-        JSONArray capped = new JSONArray();
-        for (JSONObject o : sorted) {
-            if (capped.length() >= MAX_ARTICLES_TOTAL) break;
-            capped.put(o);
-        }
-        JSONObject fetchedAt = fetchedAtByCategory(root);
-        fetchedAt.put(category, now);
-        writeStore(context, capped, fetchedAt);
+        JSONArray written = writeCategoryMerged(context,
+                category, out, now, mailGenerationAtStart);
+        if (written == null) return 0;
         if (!assetSnapshot) {
             // Mail/asset/weather rows carry no cached images;
             // scanning the image dir on every mail refresh
             // only added latency.
-            pruneImages(context, capped);
+            pruneImages(context, written);
         }
         if (failures.get() > 0) {
             recordRefreshError(context, category,
@@ -3532,6 +3617,42 @@ final class NewsStore {
         return new long[] {months, totalFee};
     }
 
+    /**
+     * Payoff month text for a repayment simulation of
+     * {@code months} payments. The first payment is the
+     * next payment date when known (so the last is that
+     * month + months - 1); anchoring on the aggregation
+     * time instead shifted the payoff a month whenever the
+     * aggregation ran before/after the payment day within
+     * the month. Without a known date, the first payment
+     * is assumed to fall in the month after aggregation.
+     */
+    static String payoffMonthText(String nextPaymentDate,
+            long updatedAt, long months) {
+        java.util.Calendar payoff =
+                java.util.Calendar.getInstance(
+                        java.util.TimeZone.getTimeZone(
+                                "Asia/Tokyo"));
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})")
+                .matcher(nextPaymentDate == null
+                        ? "" : nextPaymentDate);
+        if (m.find()) {
+            payoff.clear();
+            payoff.set(Integer.parseInt(m.group(1)),
+                    Integer.parseInt(m.group(2)) - 1,
+                    Integer.parseInt(m.group(3)));
+            payoff.add(java.util.Calendar.MONTH,
+                    (int) Math.max(0, months - 1));
+        } else {
+            payoff.setTimeInMillis(updatedAt);
+            payoff.add(java.util.Calendar.MONTH,
+                    (int) Math.max(0, months));
+        }
+        return new SimpleDateFormat("yyyy年M月", Locale.JAPAN)
+                .format(payoff.getTime());
+    }
+
     /** Debts sorted liabilities-below style: largest first. */
     private static List<JSONObject> sortedDebts(JSONArray debts) {
         List<JSONObject> sorted = new ArrayList<>();
@@ -5299,14 +5420,9 @@ final class NewsStore {
                                         balance, rateBps);
                 long months = simulation[0];
                 long totalFee = simulation[1];
-                java.util.Calendar payoff =
-                        java.util.Calendar.getInstance();
-                payoff.setTimeInMillis(updatedAt);
-                payoff.add(java.util.Calendar.MONTH,
-                        (int) Math.max(0, months - 1));
-                String payoffText = new SimpleDateFormat(
-                        "yyyy年M月", Locale.JAPAN)
-                        .format(payoff.getTime());
+                String payoffText = payoffMonthText(
+                        debt.optString("nextPaymentDate"),
+                        updatedAt, months);
                 String change = debtChangeText(debt);
                 StringBuilder debtBody = new StringBuilder();
                 debtBody.append(displayDebtName(debt.optString("name")))
@@ -7083,7 +7199,17 @@ final class NewsStore {
      * appends them to the cached copy and persists it.
      * Returns how many new comments were added.
      */
-    static synchronized int fetchMoreComments(Context context,
+    static int fetchMoreComments(Context context,
+                                              JSONObject article)
+            throws Exception {
+        // Same per-category lock as refresh: network fetch
+        // outside the class lock, merge+write inside it.
+        synchronized (refreshLock(categoryOf(article))) {
+            return fetchMoreCommentsLocked(context, article);
+        }
+    }
+
+    private static int fetchMoreCommentsLocked(Context context,
                                               JSONObject article)
             throws Exception {
         if (isExternalSource(categoryOf(article))) {
@@ -7092,6 +7218,7 @@ final class NewsStore {
             JSONArray beforeArr = article.optJSONArray("comments");
             int beforeCount = beforeArr == null ? 0 : beforeArr.length();
             enrichExternal(context, categoryOf(article), article);
+            synchronized (NewsStore.class) {
             JSONObject root = loadRoot(context);
             JSONArray stored = root.optJSONArray("articles");
             if (stored != null) {
@@ -7112,6 +7239,7 @@ final class NewsStore {
                 }
                 writeStore(context, stored,
                         fetchedAtByCategory(root));
+            }
             }
             JSONArray afterArr = article.optJSONArray("comments");
             return Math.max(0, (afterArr == null ? 0
@@ -7134,6 +7262,7 @@ final class NewsStore {
         JSONArray after = article.optJSONArray("comments");
         int added = (after == null ? 0 : after.length()) - before;
         // Persist into the stored list (matched by URL).
+        synchronized (NewsStore.class) {
         JSONObject root = loadRoot(context);
         JSONArray stored = root.optJSONArray("articles");
         if (stored != null) {
@@ -7153,6 +7282,7 @@ final class NewsStore {
                         article.optBoolean("commentsExhausted", false));
             }
             writeStore(context, stored, fetchedAtByCategory(root));
+        }
         }
         return added;
     }
@@ -8693,7 +8823,7 @@ final class NewsStore {
                         retryBackoffMs(attempt - 1),
                         retryAfterMs), remaining));
             }
-            if (backgroundCancelled) {
+            if (fetchCancelled()) {
                 throw new java.io.IOException("cancelled");
             }
             HttpURLConnection conn = (HttpURLConnection)
