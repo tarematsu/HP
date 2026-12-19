@@ -2633,12 +2633,121 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Sender avatar disc: brand-ish short label for known
-     * senders (Vpass / SBI / Cloudflare / Money Forward),
-     * otherwise the first letter on a deterministic color.
+     * Bundled official icon for a mail sender, matched by
+     * display name and address domain. Returns 0 when the
+     * sender has no bundled icon (initial disc fallback).
      */
-    private TextView mailAvatar(String from, int sizeDp) {
+    static int mailSenderIconResource(String from) {
         String name = mailSenderName(from);
+        String email = mailSenderEmail(from)
+                .toLowerCase(Locale.ROOT);
+        int at = email.indexOf('@');
+        String domain = at >= 0 ? email.substring(at + 1) : "";
+        String lowerName = name.toLowerCase(Locale.ROOT);
+        // Domain matches first: they identify the service
+        // even when the display name is a person / campaign.
+        if (domain.contains("vpass")) {
+            return R.drawable.service_smbc_card;
+        }
+        if (domain.contains("smbc-card")
+                || domain.contains("smbccard")) {
+            return R.drawable.service_smbc_card;
+        }
+        if (domain.contains("smbc.co.jp")
+                || domain.contains("smbc-bank")) {
+            return R.drawable.service_smbc_bank;
+        }
+        if (domain.contains("amazon.")) {
+            return R.drawable.service_amazon;
+        }
+        if (domain.contains("octopusenergy")
+                || domain.contains("octopus")) {
+            return R.drawable.service_octopus;
+        }
+        if (domain.contains("rakuten")) {
+            return R.drawable.service_rakuten_card;
+        }
+        if (domain.contains("aeon")) {
+            return R.drawable.service_aeon;
+        }
+        if (domain.contains("eposcard")
+                || domain.contains("epos")) {
+            return R.drawable.service_epos;
+        }
+        if (domain.equals("dmm.com")
+                || domain.endsWith(".dmm.com")) {
+            return R.drawable.service_dmm;
+        }
+        if (domain.equals("google.com")
+                || domain.endsWith(".google.com")) {
+            return R.drawable.service_google;
+        }
+        if (domain.contains("yahoo")) {
+            return R.drawable.service_yahoo;
+        }
+        if (domain.contains("moneyforward")) {
+            return R.drawable.service_moneyforward;
+        }
+        if (domain.contains("cloudflare")) {
+            return R.drawable.service_cloudflare;
+        }
+        if (domain.contains("sbi")) {
+            return R.drawable.service_sbi;
+        }
+        if (domain.contains("jp-bank")
+                || domain.contains("yucho")) {
+            return R.drawable.service_yucho;
+        }
+        if (domain.contains("jasso")) {
+            return R.drawable.service_jasso;
+        }
+        if (domain.contains("familymart")) {
+            return R.drawable.service_familymart;
+        }
+        if (domain.contains("yaoko")) {
+            return R.drawable.service_yaoko;
+        }
+        // Display-name matches for senders whose address
+        // domain does not carry the brand.
+        if (lowerName.contains("dmm")) {
+            return R.drawable.service_dmm;
+        }
+        if (lowerName.contains("google")) {
+            return R.drawable.service_google;
+        }
+        if (lowerName.contains("yahoo")
+                || name.contains("ヤフー")) {
+            return R.drawable.service_yahoo;
+        }
+        if (lowerName.contains("money forward")
+                || lowerName.contains("moneyforward")
+                || name.contains("マネーフォワード")) {
+            return R.drawable.service_moneyforward;
+        }
+        if (lowerName.contains("cloudflare")) {
+            return R.drawable.service_cloudflare;
+        }
+        return serviceIconResource(name);
+    }
+
+    /**
+     * Sender avatar: bundled official service icon for known
+     * senders (matched by display name / address domain, no
+     * runtime fetch), otherwise the first letter on a
+     * deterministic color disc.
+     */
+    private View mailAvatar(String from, int sizeDp) {
+        String name = mailSenderName(from);
+        int icon = mailSenderIconResource(from);
+        if (icon != 0) {
+            ImageView avatar = new ImageView(this);
+            avatar.setImageResource(icon);
+            avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            avatar.setBackground(rounded(Color.WHITE, sizeDp / 2));
+            avatar.setClipToOutline(true);
+            avatar.setContentDescription("差出人アイコン " + name);
+            return avatar;
+        }
         String lower = (name + " " + mailSenderEmail(from))
                 .toLowerCase(Locale.ROOT);
         String label;

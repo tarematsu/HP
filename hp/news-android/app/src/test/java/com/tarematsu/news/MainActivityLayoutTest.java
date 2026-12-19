@@ -2554,6 +2554,50 @@ public class MainActivityLayoutTest {
                 MainActivity.serviceIconResource("家賃"));
         assertEquals(0,
                 MainActivity.serviceIconResource("送金"));
+        // Mail sender icons: matched by address domain and
+        // display name, bundled (no runtime fetch); unknown
+        // senders keep the initial disc (resource 0).
+        assertEquals(R.drawable.service_amazon,
+                MainActivity.mailSenderIconResource(
+                        "Amazon.co.jp <auto-confirm@amazon.co.jp>"));
+        assertEquals(R.drawable.service_smbc_card,
+                MainActivity.mailSenderIconResource(
+                        "三井住友カード <statement@vpass.ne.jp>"));
+        assertEquals(R.drawable.service_octopus,
+                MainActivity.mailSenderIconResource(
+                        "オクトパスエナジー <info@octopusenergy.co.jp>"));
+        assertEquals(R.drawable.service_rakuten_card,
+                MainActivity.mailSenderIconResource(
+                        "楽天カード <info@mail.rakuten-card.co.jp>"));
+        assertEquals(R.drawable.service_aeon,
+                MainActivity.mailSenderIconResource(
+                        "イオンフィナンシャル <info@aeon.co.jp>"));
+        assertEquals(R.drawable.service_epos,
+                MainActivity.mailSenderIconResource(
+                        "エポスカード <info@eposcard.co.jp>"));
+        assertEquals(R.drawable.service_dmm,
+                MainActivity.mailSenderIconResource(
+                        "DMM <info@mail.dmm.com>"));
+        assertEquals(R.drawable.service_google,
+                MainActivity.mailSenderIconResource(
+                        "Google <no-reply@accounts.google.com>"));
+        assertEquals(R.drawable.service_yahoo,
+                MainActivity.mailSenderIconResource(
+                        "Yahoo! JAPAN <info@mail.yahoo.co.jp>"));
+        assertEquals(R.drawable.service_moneyforward,
+                MainActivity.mailSenderIconResource(
+                        "マネーフォワード ME <info@moneyforward.com>"));
+        assertEquals(R.drawable.service_cloudflare,
+                MainActivity.mailSenderIconResource(
+                        "Cloudflare <noreply@cloudflare.com>"));
+        assertEquals(R.drawable.service_sbi,
+                MainActivity.mailSenderIconResource(
+                        "SBI証券 <info@sbisec.co.jp>"));
+        assertEquals(0,
+                MainActivity.mailSenderIconResource(
+                        "山田太郎 <taro@example.com>"));
+        assertEquals(0,
+                MainActivity.mailSenderIconResource(""));
         // Card pie slices follow the icon brand colors;
         // その他 falls back to the palette, and similar
         // brand colors are lightness-shifted apart.
