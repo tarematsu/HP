@@ -135,6 +135,52 @@ final class NovelViewer {
         String date = "";
     }
 
+    private static final class EpisodeText {
+        final String title;
+        final String body;
+
+        EpisodeText(String title, String body) {
+            this.title = title;
+            this.body = body;
+        }
+    }
+
+    // In-memory only LRU caches for instant re-display while
+    // a background refresh runs. Never persisted: titles and
+    // body text stay out of device storage (history/ranking
+    // remain the only stored data, encrypted as before).
+    private static final int TOC_CACHE_MAX = 20;
+    private static final int EPISODE_CACHE_MAX = 30;
+
+    private final Map<String, List<Episode>> tocCache =
+            new LinkedHashMap<String, List<Episode>>(
+                    32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, List<Episode>> eldest) {
+                    return size() > TOC_CACHE_MAX;
+                }
+            };
+    private final Map<String, EpisodeText> episodeCache =
+            new LinkedHashMap<String, EpisodeText>(
+                    48, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, EpisodeText> eldest) {
+                    return size() > EPISODE_CACHE_MAX;
+                }
+            };
+
+    private static String tocKey(Work work) {
+        return work == null || work.ncode.isEmpty() ? null
+                : work.ncode.toLowerCase(Locale.ROOT);
+    }
+
+    private static String episodeKey(Work work, int episodeNo) {
+        String key = tocKey(work);
+        return key == null ? null : key + "/" + episodeNo;
+    }
+
     private final Activity activity;
     private final SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -155,12 +201,16 @@ final class NovelViewer {
     private int entrance; // 0 ranking (axis), 1 search, 2 recent, 3 history
     private int period = 1; // 週間 default
     private String searchQuery = "";
+    private List<Work> searchWorks = new ArrayList<>();
+    private boolean searchHasResults;
+    private String displayedListKey;
     private List<Work> works = new ArrayList<>();
     private Work currentWork;
     private List<Episode> episodes = new ArrayList<>();
     private int currentEpisodeNo;
     private int screen; // 0 list, 1 work, 2 episode
     private int generation;
+    private int contentGeneration;
     private boolean destroyed;
 
     NovelViewer(Activity activity) {
@@ -240,6 +290,8 @@ final class NovelViewer {
     void destroy() {
         destroyed = true;
         generation++;
+        tocCache.clear();
+        episodeCache.clear();
         closeWebFallback();
         io.shutdownNow();
     }
@@ -255,9 +307,10 @@ final class NovelViewer {
             return true;
         }
         if (screen == 1) {
-            screen = 0;
             currentWork = null;
-            renderChrome();
+            // loadEntrance sees screen == 1 and starts the
+            // list at the top instead of keeping the work
+            // page's scroll position.
             loadEntrance(false);
             return true;
         }
@@ -429,8 +482,29 @@ final class NovelViewer {
     }
 
     private void clearContent() {
+        contentGeneration++;
         content.removeAllViews();
         scroll.scrollTo(0, 0);
+    }
+
+    /**
+     * Re-render in place (background refresh replacing what
+     * is already on screen) without losing the scroll
+     * position. First renders of a different entrance, work
+     * or episode do not use this and start at the top.
+     */
+    private void renderPreservingScroll(Runnable render) {
+        int y = scroll.getScrollY();
+        render.run();
+        if (y <= 0) return;
+        int token = contentGeneration;
+        // Restore after layout; the token drops the restore
+        // if the user has already moved to another page.
+        scroll.post(() -> {
+            if (token == contentGeneration) {
+                scroll.scrollTo(0, y);
+            }
+        });
     }
 
     private void showMessage(String message) {
@@ -514,23 +588,37 @@ final class NovelViewer {
             renderAgeGate();
             return;
         }
+        // Returning to / refreshing the list already on
+        // screen keeps its scroll position; switching
+        // entrance or period, or coming back from a work
+        // page, starts at the top.
+        String listKey = entrance == 0
+                ? "ranking_" + PERIOD_ORDERS[period]
+                : ENTRANCES[entrance];
+        boolean preserveScroll = screen == 0
+                && listKey.equals(displayedListKey);
+        displayedListKey = listKey;
+        pendingEpisodeNo = 0;
+        generation++;
         screen = 0;
         renderChrome();
-        if (entrance == 0) loadRanking(force);
-        else if (entrance == 1) renderSearch();
-        else if (entrance == 2) loadRecent(force);
-        else renderHistory();
+        if (entrance == 0) loadRanking(force, preserveScroll);
+        else if (entrance == 1) renderSearch(preserveScroll);
+        else if (entrance == 2) loadRecent(force, preserveScroll);
+        else renderHistory(preserveScroll);
     }
 
-    private void loadRanking(boolean force) {
+    private void loadRanking(boolean force,
+            boolean preserveScroll) {
         String order = PERIOD_ORDERS[period];
         String cacheKey = "ranking_" + order;
         long cachedAt = prefs.getLong(cacheKey + "_at", 0);
         List<Work> cached = parseWorksJson(
                 loadSecret(prefs, cacheKey, CRYPTO));
-        if (!cached.isEmpty()) {
+        boolean shownCache = !cached.isEmpty();
+        if (shownCache) {
             works = cached;
-            renderWorkList(true);
+            renderWorkList(true, preserveScroll);
             if (!force && System.currentTimeMillis() - cachedAt
                     < RANKING_FRESH_MS) {
                 return;
@@ -557,21 +645,27 @@ final class NovelViewer {
                         return;
                     }
                     works = fetched;
-                    renderWorkList(true);
+                    // Background replacement of the cached
+                    // list: keep wherever the user scrolled.
+                    renderWorkList(true, shownCache);
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     if (destroyed || gen != generation) return;
-                    if (works.isEmpty()) {
+                    if (!shownCache) {
                         showError("ランキングを取得できませんでした",
-                                () -> loadRanking(true));
+                                () -> loadRanking(true, false));
                     }
                 });
             }
         });
     }
 
-    private void renderSearch() {
+    private void renderSearch(boolean preserveScroll) {
+        if (preserveScroll) {
+            renderPreservingScroll(() -> renderSearch(false));
+            return;
+        }
         clearContent();
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -600,8 +694,15 @@ final class NovelViewer {
         Runnable search = () -> {
             searchQuery = input.getText().toString().trim();
             if (searchQuery.isEmpty()) return;
-            results.removeAllViews();
-            results.addView(text("検索中…", 14, GRAY));
+            // Re-search keeps the previous results on screen
+            // and swaps them when the fetch lands; only the
+            // first search shows 検索中….
+            boolean keepResults = searchHasResults
+                    && !searchWorks.isEmpty();
+            if (!keepResults) {
+                results.removeAllViews();
+                results.addView(text("検索中…", 14, GRAY));
+            }
             int gen = ++generation;
             String query = searchQuery;
             io.execute(() -> {
@@ -612,12 +713,23 @@ final class NovelViewer {
                     main.post(() -> {
                         if (destroyed || gen != generation
                                 || screen != 0 || entrance != 1) return;
+                        searchWorks = fetched;
+                        searchHasResults = true;
                         works = fetched;
-                        renderRows(results, false);
+                        renderPreservingScroll(
+                                () -> renderRows(results, false));
                     });
                 } catch (Exception e) {
                     main.post(() -> {
-                        if (destroyed || gen != generation) return;
+                        if (destroyed || gen != generation
+                                || screen != 0 || entrance != 1) return;
+                        if (keepResults) {
+                            // Previous results stay as they are.
+                            Toast.makeText(activity,
+                                    "検索できませんでした",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
                         results.removeAllViews();
                         results.addView(text(
                                 "検索できませんでした", 14, GRAY));
@@ -630,12 +742,14 @@ final class NovelViewer {
             search.run();
             return true;
         });
-        if (!searchQuery.isEmpty() && !works.isEmpty()) {
+        if (searchHasResults) {
+            works = searchWorks;
             renderRows(results, false);
         }
     }
 
-    private void loadRecent(boolean force) {
+    private void loadRecent(boolean force,
+            boolean preserveScroll) {
         List<JSONObject> history = historyEntries();
         if (history.isEmpty()) {
             showMessage("閲覧履歴がまだありません");
@@ -644,7 +758,7 @@ final class NovelViewer {
         // Cache-first: show history rows immediately, then
         // refresh metadata (unread counts) in the background.
         works = worksFromHistory(history);
-        renderWorkList(false);
+        renderWorkList(false, preserveScroll);
         int gen = ++generation;
         List<String> ncodes = new ArrayList<>();
         for (JSONObject entry : history) {
@@ -670,7 +784,7 @@ final class NovelViewer {
                     if (destroyed || gen != generation
                             || screen != 0 || entrance != 2) return;
                     works = merged;
-                    renderWorkList(false);
+                    renderWorkList(false, true);
                 });
             } catch (Exception ignored) {
                 // History rows already shown.
@@ -678,13 +792,13 @@ final class NovelViewer {
         });
     }
 
-    private void renderHistory() {
+    private void renderHistory(boolean preserveScroll) {
         works = worksFromHistory(historyEntries());
         if (works.isEmpty()) {
             showMessage("閲覧履歴がまだありません");
             return;
         }
-        renderWorkList(false);
+        renderWorkList(false, preserveScroll);
     }
 
     private List<Work> worksFromHistory(List<JSONObject> history) {
@@ -716,7 +830,13 @@ final class NovelViewer {
         content.addView(button, lp);
     }
 
-    private void renderWorkList(boolean ranking) {
+    private void renderWorkList(boolean ranking,
+            boolean preserveScroll) {
+        if (preserveScroll) {
+            renderPreservingScroll(
+                    () -> renderWorkList(ranking, false));
+            return;
+        }
         clearContent();
         if (works.isEmpty()) {
             showMessage("作品がありません");
@@ -828,26 +948,65 @@ final class NovelViewer {
 
     // ---- work page ----
 
-    private void openWorkThenEpisode(Work work, int episodeNo) {
-        openWork(work, false);
-        // Episode list loads async; jump once it arrives via
-        // pending target checked in openWork completion.
-        pendingEpisodeNo = episodeNo;
-    }
-
     private int pendingEpisodeNo;
 
+    private void openWorkThenEpisode(Work work, int episodeNo) {
+        // Set the pending target before opening so a cached
+        // 目次 can jump straight to the episode; without a
+        // cache the jump happens in the fetch completion.
+        pendingEpisodeNo = episodeNo;
+        openWorkPage(work, false);
+    }
+
     private void openWork(Work work, boolean force) {
-        if (work == null) return;
+        pendingEpisodeNo = 0;
+        openWorkPage(work, force);
+    }
+
+    private void openWorkPage(Work work, boolean force) {
+        if (work == null) {
+            pendingEpisodeNo = 0;
+            return;
+        }
+        // Re-opening the work page already on screen (↻)
+        // keeps the scroll position; arriving from the list
+        // or an episode starts at the top.
+        boolean sameWorkPage = screen == 1
+                && currentWork != null
+                && work.ncode.equalsIgnoreCase(currentWork.ncode);
         currentWork = work;
         screen = 1;
         renderChrome();
-        clearContent();
-        renderWorkHeader(work);
-        TextView loading = text("目次を読み込み中…", 14, GRAY);
-        loading.setPadding(0, dp(24), 0, 0);
-        content.addView(loading);
+        String key = tocKey(work);
+        List<Episode> cached = key != null
+                ? tocCache.get(key) : null;
+        boolean shownCache = cached != null;
+        // Captured before a possible pending jump so
+        // openEpisode's generation bump marks this fetch as
+        // background-only (cache update, no re-render).
         int gen = ++generation;
+        if (shownCache) {
+            episodes = new ArrayList<>(cached);
+            if (pendingEpisodeNo > 0) {
+                // Jump now; consuming the target (and the
+                // generation bump in openEpisode) keeps the
+                // background fetch from opening it again.
+                int target = pendingEpisodeNo;
+                pendingEpisodeNo = 0;
+                openEpisode(work, target);
+            } else if (sameWorkPage) {
+                renderPreservingScroll(
+                        () -> renderWorkPage(work));
+            } else {
+                renderWorkPage(work);
+            }
+        } else {
+            clearContent();
+            renderWorkHeader(work);
+            TextView loading = text("目次を読み込み中…", 14, GRAY);
+            loading.setPadding(0, dp(24), 0, 0);
+            content.addView(loading);
+        }
         io.execute(() -> {
             try {
                 // Refresh metadata + fetch 目次 HTML in parallel
@@ -866,26 +1025,60 @@ final class NovelViewer {
                 List<Episode> parsed = parseToc(html);
                 Work result = fresh;
                 main.post(() -> {
-                    if (destroyed || gen != generation
+                    if (destroyed) return;
+                    // Cache even if the user already jumped
+                    // to an episode or moved on; the io
+                    // executor is single-threaded, so posts
+                    // cannot land out of fetch order.
+                    // An empty parse (layout change) must
+                    // not overwrite a readable cached 目次;
+                    // empty is only cached for 短編, whose
+                    // cache is empty or absent to begin with.
+                    boolean emptyParseOverCache = shownCache
+                            && parsed.isEmpty()
+                            && !cached.isEmpty();
+                    if (key != null && !emptyParseOverCache) {
+                        tocCache.put(key,
+                                new ArrayList<>(parsed));
+                    }
+                    if (gen != generation
                             || screen != 1
                             || currentWork == null
                             || !currentWork.ncode.equals(
-                                    result.ncode)) {
+                                    result.ncode)
+                            || emptyParseOverCache) {
                         return;
                     }
                     currentWork = result;
                     episodes = parsed;
                     renderChrome();
-                    renderWorkPage(result);
                     if (pendingEpisodeNo > 0) {
                         int target = pendingEpisodeNo;
                         pendingEpisodeNo = 0;
                         openEpisode(result, target);
+                        return;
+                    }
+                    if (shownCache) {
+                        // Swap in the fresh 目次 where the
+                        // user is currently reading.
+                        renderPreservingScroll(
+                                () -> renderWorkPage(result));
+                    } else {
+                        renderWorkPage(result);
                     }
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     if (destroyed || gen != generation) return;
+                    pendingEpisodeNo = 0;
+                    // Cached 目次 stays on screen; only a
+                    // cache miss becomes an error page.
+                    if (shownCache || screen != 1
+                            || currentWork == null
+                            || !currentWork.ncode.equals(
+                                    work.ncode)) {
+                        return;
+                    }
                     clearContent();
                     renderWorkHeader(work);
                     TextView error = text(
@@ -1049,11 +1242,40 @@ final class NovelViewer {
 
     private void openEpisode(Work work, int episodeNo) {
         if (work == null || episodeNo < 1) return;
+        pendingEpisodeNo = 0;
+        // Re-opening the episode already on screen (↻ or a
+        // text-settings change) keeps the scroll position;
+        // a different episode starts at the top.
+        boolean sameEpisode = screen == 2
+                && currentWork != null
+                && work.ncode.equalsIgnoreCase(currentWork.ncode)
+                && currentEpisodeNo == episodeNo;
         currentWork = work;
         currentEpisodeNo = episodeNo;
         screen = 2;
         renderChrome();
-        showMessage("読み込み中…");
+        String key = episodeKey(work, episodeNo);
+        EpisodeText cached = key != null
+                ? episodeCache.get(key) : null;
+        boolean shownCache = cached != null;
+        // History is recorded once: at cache display when
+        // there is one (the read counts even if the refresh
+        // then fails), otherwise when the fetch lands.
+        boolean[] recorded = {false};
+        if (shownCache) {
+            recordHistory(work, episodeNo);
+            recorded[0] = true;
+            if (sameEpisode) {
+                renderPreservingScroll(() -> renderEpisode(
+                        work, episodeNo,
+                        cached.title, cached.body));
+            } else {
+                renderEpisode(work, episodeNo,
+                        cached.title, cached.body);
+            }
+        } else {
+            showMessage("読み込み中…");
+        }
         int gen = ++generation;
         String url = WORK_BASE + work.ncode.toLowerCase(Locale.ROOT)
                 + "/" + episodeNo + "/";
@@ -1062,15 +1284,48 @@ final class NovelViewer {
                 String html = fetchHtml(url);
                 String[] parsed = parseEpisode(html);
                 main.post(() -> {
-                    if (destroyed || gen != generation
-                            || screen != 2) return;
-                    recordHistory(work, episodeNo);
-                    renderEpisode(work, episodeNo,
-                            parsed[0], parsed[1]);
+                    if (destroyed) return;
+                    if (key != null && !parsed[1].isEmpty()) {
+                        episodeCache.put(key, new EpisodeText(
+                                parsed[0], parsed[1]));
+                    }
+                    if (gen != generation || screen != 2
+                            || currentWork == null
+                            || !currentWork.ncode.equals(
+                                    work.ncode)
+                            || currentEpisodeNo != episodeNo
+                            // Empty parse must not replace
+                            // the readable cached body.
+                            || (shownCache
+                                    && parsed[1].isEmpty())) {
+                        return;
+                    }
+                    if (!recorded[0]) {
+                        recordHistory(work, episodeNo);
+                        recorded[0] = true;
+                    }
+                    if (shownCache) {
+                        renderPreservingScroll(
+                                () -> renderEpisode(work,
+                                        episodeNo, parsed[0],
+                                        parsed[1]));
+                    } else {
+                        renderEpisode(work, episodeNo,
+                                parsed[0], parsed[1]);
+                    }
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     if (destroyed || gen != generation) return;
+                    // Cached body stays on screen; only a
+                    // cache miss becomes an error page.
+                    if (shownCache || screen != 2
+                            || currentWork == null
+                            || !currentWork.ncode.equals(
+                                    work.ncode)
+                            || currentEpisodeNo != episodeNo) {
+                        return;
+                    }
                     clearContent();
                     TextView error = text(
                             "本文を取得できませんでした", 14, GRAY);

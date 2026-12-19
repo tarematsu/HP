@@ -684,6 +684,67 @@ final class KakuyomuViewer {
                     return size() > LIST_CACHE_MAX;
                 }
             };
+    // Same cache-first shape for the work / episode
+    // screens: a revisit renders the cached page at once
+    // while openWork / openEpisode refetch behind it and
+    // swap the fresh page in, instead of a 読み込み中…
+    // gap on every open. Memory only (the lists above are
+    // the persisted ones), bounded LRU like listCache.
+    // UI-thread only: every put happens in showWork /
+    // showEpisode or a runOnUiThread completion.
+    static final int WORK_CACHE_MAX = 20;
+    private final Map<String, Work> workCache =
+            new LinkedHashMap<String, Work>(
+                    16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, Work> eldest) {
+                    return size() > WORK_CACHE_MAX;
+                }
+            };
+    static final int EPISODE_CACHE_MAX = 30;
+    private final Map<String, EpisodePage> episodeCache =
+            new LinkedHashMap<String, EpisodePage>(
+                    16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, EpisodePage> eldest) {
+                    return size() > EPISODE_CACHE_MAX;
+                }
+            };
+
+    private static String episodeCacheKey(
+            String workId, String episodeId) {
+        return workId + "/" + episodeId;
+    }
+
+    /** Cache a work page for instant display on revisit.
+     *  Placeholder works (id only, from a failed metadata
+     *  fetch) must never enter: they would render as an
+     *  empty work page instead of the loading screen. */
+    private void cacheWork(Work work) {
+        if (work != null && !work.id.isEmpty()
+                && !work.title.isEmpty()
+                && !work.episodes.isEmpty()) {
+            workCache.put(work.id, work);
+        }
+    }
+
+    /** Login / logout: cached work pages carry the
+     *  previous account's 続き位置 / unread, so drop them
+     *  (and the paired episode bodies). currentWork is
+     *  stripped in place too, or returning to it would
+     *  re-cache the old account's position. */
+    private void clearWorkEpisodeCaches() {
+        workCache.clear();
+        episodeCache.clear();
+        if (currentWork != null) {
+            currentWork.continueEpisodeId = "";
+            currentWork.continueEpisodeTitle = "";
+            currentWork.unread = "";
+        }
+    }
+
     // 応援 POST in flight: 連打 must not queue duplicate posts
     // (or duplicate Web fallbacks) on the single executor.
     private boolean supportInFlight;
@@ -2938,16 +2999,47 @@ final class KakuyomuViewer {
      * expose a recognisable continue link.
      */
     private void openWork(String workId, Work hint) {
+        // Coming from the list is a fresh navigation (top
+        // of the page); pull-to-refresh / Web return /
+        // restored state keep the captured position.
+        boolean fromList = page == Page.LIST;
         captureScroll();
-        page = Page.WORK;
-        LinearLayout root = col();
-        root.setBackgroundColor(BG);
-        root.addView(backBar(workUrl(workId)));
-        TextView loading = tv("読み込み中…", 14, GRAY, false);
-        loading.setGravity(Gravity.CENTER);
-        loading.setPadding(dp(24), dp(48), dp(24), dp(24));
-        root.addView(loading);
-        ((MainActivity) activity).setContentViewWithInsets(root);
+        if (fromList) {
+            workScrollY = 0;
+            // A restore flag left over from an abandoned
+            // pull-to-refresh must not resurrect a stale
+            // position on this fresh navigation.
+            restoreWorkScrollOnce = false;
+        }
+        Work cached = workCache.get(workId);
+        final boolean hadCache = cached != null;
+        if (hadCache) {
+            // Cache-first: render at once, refetch behind
+            // it below. The hint (account 続き位置 / unread
+            // from the list row) fills gaps in the cached
+            // copy too, so 続きから読む / 目次 greying are
+            // already right on the instant display.
+            if (hint != null && workId.equals(hint.id)
+                    && hint != cached) {
+                mergeWork(cached, hint);
+            }
+            // fresh=false: no history record yet; the
+            // refetch completion below records it once.
+            // showWork bumps generation, so the fetch gen
+            // is only taken after this call.
+            showWork(cached, false);
+        } else {
+            page = Page.WORK;
+            LinearLayout root = col();
+            root.setBackgroundColor(BG);
+            root.addView(backBar(workUrl(workId)));
+            TextView loading = tv("読み込み中…", 14, GRAY, false);
+            loading.setGravity(Gravity.CENTER);
+            loading.setPadding(dp(24), dp(48), dp(24), dp(24));
+            root.addView(loading);
+            ((MainActivity) activity)
+                    .setContentViewWithInsets(root);
+        }
         final int gen = ++generation;
         executor.execute(() -> {
             if (gen != generation) return;
@@ -2964,13 +3056,37 @@ final class KakuyomuViewer {
                 }
                 activity.runOnUiThread(() -> {
                     if (gen != generation) return;
+                    if (cached != null && cached != hint) {
+                        // Fallback for fields neither the
+                        // fresh page nor the hint carries
+                        // (e.g. the 続き位置 an earlier fetch
+                        // exposed), so swapping the fresh
+                        // page in never loses the しおり the
+                        // cached display showed. On the UI
+                        // thread: cached is the object on
+                        // screen until this swap.
+                        mergeWork(work, cached);
+                    }
+                    if (hadCache) {
+                        // Keep wherever the user scrolled to
+                        // on the cached page while fetching.
+                        captureScroll();
+                        restoreWorkScrollOnce = true;
+                    }
                     showWork(work, true);
                 });
             } catch (Exception e) {
                 activity.runOnUiThread(() -> {
                     if (gen != generation) return;
-                    toast("作品ページを表示できませんでした");
-                    showWeb(workUrl(workId));
+                    if (hadCache) {
+                        // The cached page stays on screen;
+                        // no Web fallback over readable
+                        // content.
+                        toast("作品ページを更新できませんでした");
+                    } else {
+                        toast("作品ページを表示できませんでした");
+                        showWeb(workUrl(workId));
+                    }
                 });
             }
         });
@@ -3028,6 +3144,11 @@ final class KakuyomuViewer {
         page = Page.WORK;
         bodyView = null;
         currentWork = work;
+        // Every displayed work page is the cache entry for
+        // the next open (fresh fetch, cached redisplay and
+        // back-navigation alike; cacheWork drops
+        // placeholders).
+        cacheWork(work);
         // Capture the on-device position before
         // recordWorkHistory rewrites the history entry.
         String deviceEpisodeId = savedEpisodeId(work.id);
@@ -3274,18 +3395,45 @@ final class KakuyomuViewer {
     private void openEpisode(String workId, String episodeId) {
         captureScroll();
         if (currentEpisode == null
+                || !workId.equals(currentEpisode.workId)
                 || !episodeId.equals(currentEpisode.episodeId)) {
             episodeScrollY = 0;
         }
-        page = Page.EPISODE;
-        LinearLayout root = col();
-        root.setBackgroundColor(BG);
-        root.addView(backBar(episodeUrl(workId, episodeId)));
-        TextView loading = tv("読み込み中…", 14, GRAY, false);
-        loading.setGravity(Gravity.CENTER);
-        loading.setPadding(dp(24), dp(48), dp(24), dp(24));
-        root.addView(loading);
-        ((MainActivity) activity).setContentViewWithInsets(root);
+        EpisodePage cached = episodeCache.get(
+                episodeCacheKey(workId, episodeId));
+        final boolean hadCache = cached != null;
+        // Work metadata for 続きから読む: the work page we
+        // came from if it matches, else the cached work
+        // (so saveContinue records the right title on the
+        // instant display), else fetched behind the
+        // episode below exactly as before.
+        final Work knownWork = currentWork != null
+                && workId.equals(currentWork.id)
+                ? currentWork : workCache.get(workId);
+        final boolean workIsCurrent = knownWork != null
+                && knownWork == currentWork;
+        // currentWork must be this episode's work (or
+        // unknown), never the previous work: back
+        // navigation and saveContinue read it as such.
+        currentWork = knownWork;
+        if (hadCache) {
+            // Cache-first: render at once (this display is
+            // the one that records the view: saveContinue +
+            // account reflection), refetch behind it and
+            // swap without recording a second time.
+            showEpisode(cached, true);
+        } else {
+            page = Page.EPISODE;
+            LinearLayout root = col();
+            root.setBackgroundColor(BG);
+            root.addView(backBar(episodeUrl(workId, episodeId)));
+            TextView loading = tv("読み込み中…", 14, GRAY, false);
+            loading.setGravity(Gravity.CENTER);
+            loading.setPadding(dp(24), dp(48), dp(24), dp(24));
+            root.addView(loading);
+            ((MainActivity) activity)
+                    .setContentViewWithInsets(root);
+        }
         final int gen = ++generation;
         executor.execute(() -> {
             if (gen != generation) return;
@@ -3298,47 +3446,84 @@ final class KakuyomuViewer {
                 if (episode.body.isEmpty()) {
                     throw new IllegalStateException("parse failed");
                 }
-                // Work metadata for 続きから読む.
-                Work work = currentWork;
-                if (work == null || !work.id.equals(workId)) {
+                Work work = knownWork;
+                if (!workIsCurrent) {
                     try {
                         work = parseWork(
                                 fetchHtml(workUrl(workId)), workId);
                     } catch (Exception ignored) {
-                        work = new Work();
-                        work.id = workId;
+                        if (work == null) {
+                            work = new Work();
+                            work.id = workId;
+                        }
                     }
                 }
                 final Work resolvedWork = work;
                 activity.runOnUiThread(() -> {
                     if (gen != generation) return;
                     currentWork = resolvedWork;
-                    showEpisode(episode);
+                    cacheWork(resolvedWork);
+                    if (hadCache) {
+                        // Keep wherever the user scrolled to
+                        // in the cached body while fetching,
+                        // and do not record the view twice.
+                        captureScroll();
+                        showEpisode(episode, false);
+                    } else {
+                        showEpisode(episode, true);
+                    }
                 });
             } catch (Exception e) {
                 activity.runOnUiThread(() -> {
                     if (gen != generation) return;
-                    toast("エピソードを表示できませんでした");
-                    showWeb(episodeUrl(workId, episodeId));
+                    if (hadCache) {
+                        // The cached body stays on screen;
+                        // no Web fallback over readable
+                        // content.
+                        toast("エピソードを更新できませんでした");
+                    } else {
+                        toast("エピソードを表示できませんでした");
+                        showWeb(episodeUrl(workId, episodeId));
+                    }
                 });
             }
         });
     }
 
     private void showEpisode(EpisodePage episode) {
+        showEpisode(episode, true);
+    }
+
+    /**
+     * @param reflect record this view (saveContinue +
+     *     account reflection). False only for the fresh
+     *     page swapping in over the cached display of the
+     *     same episode, which already recorded it: the
+     *     in-flight reflection WebView must also survive
+     *     the swap, or the account-side record is lost.
+     */
+    private void showEpisode(EpisodePage episode,
+                             boolean reflect) {
         page = Page.EPISODE;
         currentEpisode = episode;
+        if (!episode.body.isEmpty()) {
+            episodeCache.put(episodeCacheKey(
+                    episode.workId, episode.episodeId), episode);
+        }
         destroyWebView();
-        destroyReflectionWebView();
-        saveContinue(episode);
-        // The account cache stays on screen when returning to
-        // 閲覧履歴 / 直近更新; mark both dirty so the next
-        // open quietly re-fetches behind the cache (inside
-        // the daily freshness window it would otherwise skip)
-        // this view shows up from the account side without
-        // a 読み込み中… gap.
-        dirtyAccountTabs.add("直近更新");
-        dirtyAccountTabs.add("閲覧履歴");
+        if (reflect) {
+            destroyReflectionWebView();
+            saveContinue(episode);
+            // The account cache stays on screen when
+            // returning to 閲覧履歴 / 直近更新; mark both
+            // dirty so the next open quietly re-fetches
+            // behind the cache (inside the daily freshness
+            // window it would otherwise skip) this view
+            // shows up from the account side without a
+            // 読み込み中… gap.
+            dirtyAccountTabs.add("直近更新");
+            dirtyAccountTabs.add("閲覧履歴");
+        }
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         root.addView(backBar(
@@ -3437,7 +3622,7 @@ final class KakuyomuViewer {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         0, 1f));
         restoreScroll(scroll, episodeScrollY);
-        reflectViewToAccount(root, episode);
+        if (reflect) reflectViewToAccount(root, episode);
         ((MainActivity) activity).setContentViewWithInsets(root);
     }
 
@@ -3655,6 +3840,7 @@ final class KakuyomuViewer {
         // previous account's cached lists must not render.
         listCache.remove("直近更新");
         listCache.remove("閲覧履歴");
+        clearWorkEpisodeCaches();
         clearPersistedAccountCache();
         if (loginFromSettings) {
             loginFromSettings = false;
@@ -3711,6 +3897,7 @@ final class KakuyomuViewer {
         }
         listCache.remove("直近更新");
         listCache.remove("閲覧履歴");
+        clearWorkEpisodeCaches();
         clearPersistedAccountCache();
         toast("ログアウトしました");
     }
@@ -3916,8 +4103,26 @@ final class KakuyomuViewer {
         try {
             JSONObject entry = new JSONObject();
             entry.put("workId", episode.workId);
-            entry.put("workTitle", currentWork != null
-                    ? currentWork.title : "");
+            // Only the episode's own work may supply the
+            // title (a cached episode can render before
+            // its work metadata resolves); when it is not
+            // known yet, keep the title the existing entry
+            // already has instead of blanking it.
+            String workTitle = currentWork != null
+                    && episode.workId.equals(currentWork.id)
+                    ? currentWork.title : "";
+            if (workTitle.isEmpty()) {
+                for (int i = 0; i < old.length(); i++) {
+                    JSONObject candidate = old.optJSONObject(i);
+                    if (candidate != null && episode.workId
+                            .equals(candidate
+                                    .optString("workId"))) {
+                        workTitle = candidate
+                                .optString("workTitle");
+                    }
+                }
+            }
+            entry.put("workTitle", workTitle);
             entry.put("episodeId", episode.episodeId);
             entry.put("episodeTitle", episode.title);
             entry.put("updatedAt", System.currentTimeMillis());

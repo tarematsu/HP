@@ -125,14 +125,41 @@ public class MainActivity extends Activity {
     // load lands; the previous status text stays put meanwhile.
     private boolean categoryLoading = true;
     private String lastStatusText = "";
-    // Last loaded rows per 資産 category (small: dashboard /
-    // payments / card items / market rows), so switching back to
-    // a visited category renders instantly from memory instead
-    // of blanking while the store re-parses.
-    private final java.util.Map<String, JSONArray> assetCategoryCache =
+    // Last loaded rows per category (資産 / メール / 天気 /
+    // ニュース services), so switching back to a visited
+    // category renders instantly from memory while the store
+    // re-parses and any stale refresh runs behind it, instead
+    // of blanking until loadCategoryAsync lands. メール rows
+    // are cached unfiltered (the mailAll equivalent); the
+    // search query filter is re-applied on restore. Access-
+    // order LRU: the category count is ~16, so 24 keeps every
+    // visited category resident in normal use.
+    private static final int CATEGORY_CACHE_MAX = 24;
+    private final java.util.Map<String, Long> categoryFetchedAt =
             new java.util.HashMap<>();
-    private final java.util.Map<String, Long> assetCategoryFetchedAt =
+    // [firstVisiblePosition, topOffset, visibleCount] per
+    // category, restored on switch-back so the list reopens
+    // where it was left instead of at the top.
+    private final java.util.Map<String, int[]> categoryScroll =
             new java.util.HashMap<>();
+    private final java.util.Map<String, JSONArray> categoryCache =
+            new java.util.LinkedHashMap<String, JSONArray>(
+                    32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        java.util.Map.Entry<String, JSONArray>
+                                eldest) {
+                    if (size() <= CATEGORY_CACHE_MAX) return false;
+                    categoryFetchedAt.remove(eldest.getKey());
+                    categoryScroll.remove(eldest.getKey());
+                    return true;
+                }
+            };
+    // Store key whose rows articles/mailAll currently hold
+    // ("" before the first load). Tracked separately from
+    // currentKey(), which already names the switch target by
+    // the time beginCategorySwitch() runs.
+    private String displayedKey = "";
 
     /** Empty state only once loading finished with no rows. */
     static boolean showEmptyState(int articleCount, boolean loading) {
@@ -487,9 +514,16 @@ public class MainActivity extends Activity {
         int position = listPosition;
         int offset = 0;
         if (screen == Screen.LIST && listView != null) {
-            position = listView.getFirstVisiblePosition();
-            View first = listView.getChildAt(0);
-            if (first != null) offset = first.getTop();
+            if (pendingListPosition >= 0) {
+                // Restore not applied yet: save the pending
+                // position, not the unscrolled list's top.
+                position = pendingListPosition;
+                offset = pendingListOffset;
+            } else {
+                position = listView.getFirstVisiblePosition();
+                View first = listView.getChildAt(0);
+                if (first != null) offset = first.getTop();
+            }
         }
         out.putInt("listPosition", position);
         out.putInt("listOffset", offset);
@@ -614,6 +648,12 @@ public class MainActivity extends Activity {
         }
         if (level >= TRIM_MEMORY_BACKGROUND
                 || level >= TRIM_MEMORY_UI_HIDDEN) {
+            // Parsed category rows for every visited tab can
+            // pin tens of MB; under memory pressure drop them
+            // (the displayed rows survive via articles/mailAll,
+            // scroll positions stay for the reload restore).
+            categoryCache.clear();
+            categoryFetchedAt.clear();
             thumbCache.evictAll();
             placeholderBitmap = null;
             avatarBitmap = null;
@@ -1162,6 +1202,9 @@ public class MainActivity extends Activity {
      * Stats are computed off the UI thread (whole-store parse).
      */
     private void showSettings() {
+        // A mail account save in settings jumps straight to
+        // the mail tab; keep the outgoing list position.
+        saveDisplayedScroll();
         screen = Screen.SETTINGS;
         LinearLayout root = col();
         root.setBackgroundColor(BG);
@@ -1640,10 +1683,16 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
+        // Capture the outgoing list position before the
+        // Kakuyomu/XXX branches leave the list screen (the
+        // plain category switch re-saves in
+        // beginCategorySwitch; pendingListPosition is left
+        // for it to consume/overwrite, not cleared here, so
+        // an unapplied restore position is saved, not lost).
+        saveDisplayedScroll();
         pendingDetailKey = "";
         pendingDetailUrl = "";
         pendingDetailMailId = "";
-        pendingListPosition = -1;
         if (!KakuyomuViewer.SOURCE.equals(source)
                 && kakuyomuViewer != null) {
             kakuyomuViewer.invalidateAsync();
@@ -1775,7 +1824,8 @@ public class MainActivity extends Activity {
         pendingDetailKey = "";
         pendingDetailUrl = "";
         pendingDetailMailId = "";
-        pendingListPosition = -1;
+        // pendingListPosition is consumed/overwritten by
+        // beginCategorySwitch (see selectSource).
         if (!YAHOO_SOURCE.equals(selectedSource)) {
             selectedSub.put(selectedSource, label);
         }
@@ -1786,28 +1836,106 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Prepares the list for a source/category switch. A visited
-     * 資産 category re-renders from the in-memory copy at once;
-     * anything else starts empty with categoryLoading set, which
-     * keeps the empty state and status line from flashing until
-     * loadCategoryAsync lands.
+     * Records the outgoing category's scroll position and
+     * rendered chunk size under its key. No-op off the list
+     * screen (detail/settings/Kakuyomu/XXX keep the entry
+     * saved when the list was left; listView is detached
+     * there and would report a stale position).
+     */
+    private void saveDisplayedScroll() {
+        if (displayedKey.isEmpty() || screen != Screen.LIST
+                || listView == null) {
+            return;
+        }
+        int position;
+        int offset;
+        if (pendingListPosition >= 0) {
+            // Restore not applied yet (rows still loading or
+            // shorter than the saved position): the pending
+            // values are the position to keep, not the
+            // not-yet-scrolled listView's.
+            position = pendingListPosition;
+            offset = pendingListOffset;
+        } else if (articles.length() == 0) {
+            // Nothing rendered (first load still in flight):
+            // do not overwrite a saved position with the top.
+            return;
+        } else {
+            position = listView.getFirstVisiblePosition();
+            View first = listView.getChildAt(0);
+            offset = first == null ? 0 : first.getTop();
+        }
+        categoryScroll.put(displayedKey,
+                new int[]{position, offset, visibleCount});
+    }
+
+    /**
+     * Prepares the list for a source/category switch. A
+     * visited category re-renders from the in-memory copy at
+     * once (scroll position and chunk size restored), while
+     * loadCategoryAsync re-reads the store and any stale
+     * refresh runs behind the cached rows. An unvisited
+     * category starts empty with categoryLoading set, which
+     * keeps the empty state and status line from flashing
+     * until the load lands; a saved scroll position is still
+     * pended so the load restores it.
      */
     private void beginCategorySwitch() {
-        visibleCount = CHUNK;
-        listPosition = 0;
-        if ("資産".equals(selectedSource)) {
-            JSONArray cached = assetCategoryCache.get(currentKey());
-            if (cached != null) {
-                articles = cached;
-                Long fetched = assetCategoryFetchedAt.get(currentKey());
-                lastFetchAt = fetched == null ? 0 : fetched;
-                categoryLoading = false;
-                return;
-            }
+        saveDisplayedScroll();
+        String key = currentKey();
+        if ("メール".equals(selectedSource)
+                && !GmailImap.isConfigured(this)) {
+            // Account deleted (or never set up): cached mail
+            // must not resurface. The delete/save cleanup
+            // also forgets it; this covers a switch that
+            // beats that posted cleanup.
+            forgetMailCategoryCache();
         }
-        articles = new JSONArray();
-        lastFetchAt = 0;
-        categoryLoading = true;
+        displayedKey = key;
+        // The previous category's error must not leak into
+        // this one's status line; the load re-reads it.
+        lastErrorAt = 0;
+        lastError = "";
+        int[] scroll = categoryScroll.get(key);
+        JSONArray cached = categoryCache.get(key);
+        if (cached != null) {
+            if ("メール".equals(selectedSource)) {
+                applyMailReadIds(cached);
+                mailAll = cached;
+                articles = filterMail(cached, mailQuery);
+            } else {
+                articles = cached;
+            }
+            Long fetched = categoryFetchedAt.get(key);
+            lastFetchAt = fetched == null ? 0 : fetched;
+            categoryLoading = false;
+        } else {
+            articles = new JSONArray();
+            if ("メール".equals(selectedSource)) {
+                // Do not let the search box / pending-mail
+                // lookup filter the previous category's rows
+                // while this one loads.
+                mailAll = new JSONArray();
+            }
+            lastFetchAt = 0;
+            categoryLoading = true;
+        }
+        if (scroll != null
+                && (cached == null
+                        || scroll[0] < articles.length())) {
+            // visibleCount must cover the restored position
+            // or the adapter is shorter than the selection.
+            visibleCount = Math.max(CHUNK,
+                    Math.max(scroll[2], scroll[0] + 1));
+            pendingListPosition = Math.max(0, scroll[0]);
+            pendingListOffset = scroll[1];
+            listPosition = pendingListPosition;
+        } else {
+            visibleCount = CHUNK;
+            pendingListPosition = -1;
+            pendingListOffset = 0;
+            listPosition = 0;
+        }
     }
 
     private String currentVersionName() {
@@ -1819,11 +1947,80 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void rememberAssetCategory(String key, JSONArray rows,
-                                       long fetchedAt) {
-        if (!"資産".equals(selectedSource)) return;
-        assetCategoryCache.put(key, rows);
-        assetCategoryFetchedAt.put(key, fetchedAt);
+    /**
+     * Caches one category's raw rows (メール: unfiltered).
+     * Called for every load/refresh completion, including
+     * ones that land after the user switched away, so the
+     * next switch back is instant. Guards keep a late or
+     * failed completion from regressing the cache: an older
+     * fetchedAt never replaces newer rows, and empty rows
+     * are never cached (a failed fetch reads back as an
+     * empty store, and a cached empty would flash the empty
+     * state on switch-back before the load lands; a truly
+     * empty category just takes the loading path).
+     */
+    private void rememberCategory(String key, JSONArray rows,
+                                  long fetchedAt) {
+        if (key == null || key.isEmpty() || rows == null
+                || rows.length() == 0) {
+            return;
+        }
+        JSONArray existing = categoryCache.get(key);
+        Long existingFetched = categoryFetchedAt.get(key);
+        if (existing != null && existingFetched != null
+                && existingFetched > fetchedAt) {
+            return;
+        }
+        categoryCache.put(key, rows);
+        categoryFetchedAt.put(key, fetchedAt);
+    }
+
+    /**
+     * Whether a load/refresh result must not overwrite the
+     * rows already on screen: an empty result (failed fetch
+     * reading back an empty store) or rows older than the
+     * displayed ones (a load that started before a refresh
+     * landed) keep the cached display; only the error /
+     * status state updates.
+     */
+    static boolean keepDisplayedRows(int displayedCount,
+            int resultCount, long displayedFetchedAt,
+            long resultFetchedAt, long resultErrorAt) {
+        if (displayedCount == 0) return false;
+        if (resultFetchedAt < displayedFetchedAt) return true;
+        // An empty result only clears the screen when it is
+        // a successful, at-least-as-fresh fetch (genuinely
+        // zero rows now); a failed or unreadable store
+        // (error at/after the fetch, or no fetch stamp)
+        // keeps the cached rows.
+        return resultCount == 0
+                && (resultFetchedAt == 0
+                        || resultErrorAt >= resultFetchedAt);
+    }
+
+    /**
+     * Drops cached mail rows (account deleted or changed).
+     * UI thread only; the GmailImap cleanup callbacks post
+     * here. If a mail category is on screen its rows go too,
+     * so deleted mail never stays visible behind settings.
+     */
+    private void forgetMailCategoryCache() {
+        String inboxKey = "メール";
+        String unreadKey =
+                NewsStore.sourceCategoryKey("メール", "未読");
+        categoryCache.remove(inboxKey);
+        categoryCache.remove(unreadKey);
+        categoryFetchedAt.remove(inboxKey);
+        categoryFetchedAt.remove(unreadKey);
+        categoryScroll.remove(inboxKey);
+        categoryScroll.remove(unreadKey);
+        if (inboxKey.equals(displayedKey)
+                || unreadKey.equals(displayedKey)) {
+            articles = new JSONArray();
+            mailAll = new JSONArray();
+            lastFetchAt = 0;
+            if (screen == Screen.LIST) refreshList();
+        }
     }
 
     /**
@@ -1833,6 +2030,10 @@ public class MainActivity extends Activity {
      */
     private void loadCategoryAsync(boolean refreshIfStale) {
         final String category = currentKey();
+        // Always the visible category (startup, switch, or
+        // the visible-category reload after a refresh landed
+        // elsewhere): articles/mailAll belong to it now.
+        displayedKey = category;
         final int generation = ++loadGeneration;
         // Watchdog: a load queued behind a long lock (mail
         // INBOX_LOCK, prune) must not leave a blank list with
@@ -1880,12 +2081,23 @@ public class MainActivity extends Activity {
             final long resultErrorAt = errorAt;
             final String resultError = error;
             runOnUiThread(() -> {
+                // Cache even when the user already switched
+                // away (generation/category mismatch): the
+                // rows are still that category's latest, and
+                // caching them makes the switch back instant.
+                // Mail rows are the raw unfiltered array.
+                rememberCategory(category, result, resultFetched);
                 if (generation != loadGeneration
                         || !category.equals(currentKey())) return;
                 categoryLoading = false;
-                setArticles(result);
-                rememberAssetCategory(category, articles, resultFetched);
-                lastFetchAt = resultFetched;
+                if (!keepDisplayedRows(articles.length(),
+                        result.length(), lastFetchAt,
+                        resultFetched, resultErrorAt)) {
+                    setArticles(result);
+                }
+                // Never move the displayed freshness backwards
+                // (empty/older result kept the cached rows).
+                lastFetchAt = Math.max(lastFetchAt, resultFetched);
                 lastErrorAt = resultErrorAt;
                 lastError = resultError;
                 if (screen == Screen.LIST) refreshList();
@@ -2080,6 +2292,11 @@ public class MainActivity extends Activity {
                 }
             };
         }
+        if (pendingListPosition >= 0
+                && visibleCount <= pendingListPosition) {
+            // The adapter must reach the restored position.
+            visibleCount = pendingListPosition + CHUNK;
+        }
         if (listView.getAdapter() != listAdapter) {
             listView.setAdapter(listAdapter);
             if (listPosition > 0) listView.setSelection(listPosition);
@@ -2093,6 +2310,13 @@ public class MainActivity extends Activity {
             pendingListPosition = -1;
             listPosition = position;
             listView.setSelectionFromTop(position, offset);
+        } else if (pendingListPosition >= 0
+                && articles.length() > 0) {
+            // Rows shrank below the saved position: drop the
+            // restore instead of pending it forever (which
+            // would also freeze listPosition tracking).
+            pendingListPosition = -1;
+            pendingListOffset = 0;
         }
     }
 
@@ -2442,6 +2666,10 @@ public class MainActivity extends Activity {
                                         .apply();
                                 NewsStore.clearMailArticles(this);
                                 NewsStore.clearCardUsageBuffer(this);
+                                // In-memory mail rows of the old
+                                // account must not render again.
+                                runOnUiThread(
+                                        this::forgetMailCategoryCache);
                                 MailIdleService.stop(this);
                             });
                     if (saved) {
@@ -2512,6 +2740,10 @@ public class MainActivity extends Activity {
                                         .apply();
                                 NewsStore.clearMailArticles(this);
                                 NewsStore.clearCardUsageBuffer(this);
+                                // In-memory mail rows must not
+                                // render again after deletion.
+                                runOnUiThread(
+                                        this::forgetMailCategoryCache);
                             });
                 }, "gmail-clear").start();
                 MailIdleService.stop(this);
@@ -5615,6 +5847,10 @@ public class MainActivity extends Activity {
 
 
     private void showDetail(JSONObject article, int scrollY) {
+        // Leaving the list: record its position under the
+        // displayed key (before markMailRead re-filters the
+        // 未読 list) so a later switch back restores it.
+        saveDisplayedScroll();
         if (article != null
                 && !article.optString("mailId").isEmpty()) {
             markMailRead(article);
@@ -6624,7 +6860,18 @@ public class MainActivity extends Activity {
                 // it came from, and only redraw the detail if
                 // the same article is still showing.
                 if (!fetchKey.equals(currentKey())) return;
-                setArticles(loadedArticles);
+                // Empty reload (store hiccup) keeps the rows
+                // on screen; fetchedAt is unknown here, so
+                // only the empty-result guard applies (0, 0, 0).
+                if (!keepDisplayedRows(articles.length(),
+                        loadedArticles.length(), 0, 0, 0)) {
+                    setArticles(loadedArticles);
+                    // Keep the switch-back cache in step with
+                    // the freshly fetched comments.
+                    Long fetched = categoryFetchedAt.get(fetchKey);
+                    rememberCategory(fetchKey, loadedArticles,
+                            fetched == null ? lastFetchAt : fetched);
+                }
                 JSONObject updated = article;
                 for (int i = 0; i < articles.length(); i++) {
                     JSONObject o = articles.optJSONObject(i);
@@ -7318,6 +7565,14 @@ public class MainActivity extends Activity {
             final String loadedError = error;
             runOnUiThread(() -> {
                 refreshJobRunning = false;
+                // Cache the raw rows even when this refresh
+                // landed after a switch away (or a newer
+                // refresh superseded it): switching back then
+                // renders instantly. rememberCategory's guards
+                // keep an empty/older result from regressing
+                // rows already cached.
+                rememberCategory(category, loadedArticles,
+                        loadedFetched);
                 if (generation != refreshGeneration) return;
                 refreshing = false;
                 if (pullRefreshActive) resetPull(true);
@@ -7329,9 +7584,15 @@ public class MainActivity extends Activity {
                     return;
                 }
                 categoryLoading = false;
-                setArticles(loadedArticles);
-                rememberAssetCategory(category, articles, loadedFetched);
-                lastFetchAt = loadedFetched;
+                // A failed refresh reads back as an empty (or
+                // older) store: keep the cached rows on
+                // screen, update only error/status below.
+                if (!keepDisplayedRows(articles.length(),
+                        loadedArticles.length(), lastFetchAt,
+                        loadedFetched, loadedErrorAt)) {
+                    setArticles(loadedArticles);
+                }
+                lastFetchAt = Math.max(lastFetchAt, loadedFetched);
                 lastErrorAt = loadedErrorAt;
                 lastError = loadedError;
                 if (screen == Screen.LIST) refreshList();

@@ -1505,6 +1505,24 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void failedRefreshKeepsCachedRowsOnScreen() {
+        // Empty result from a failed/unreadable store keeps
+        // the cached display; a successful fresh fetch that
+        // is genuinely empty clears it; older rows never
+        // overwrite newer ones.
+        assertTrue(MainActivity.keepDisplayedRows(10, 0, 100, 0, 0));
+        assertTrue(MainActivity.keepDisplayedRows(
+                10, 0, 100, 200, 200));
+        assertFalse(MainActivity.keepDisplayedRows(
+                10, 0, 100, 200, 50));
+        assertTrue(MainActivity.keepDisplayedRows(
+                10, 5, 200, 100, 0));
+        assertFalse(MainActivity.keepDisplayedRows(
+                10, 5, 100, 200, 0));
+        assertFalse(MainActivity.keepDisplayedRows(0, 0, 0, 0, 0));
+    }
+
+    @Test
     public void wifiAutoRefreshIsRoughButNotExcessive() {
         long now = 1_000_000_000L;
         long min = 60_000L;
