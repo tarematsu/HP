@@ -6446,6 +6446,21 @@ public class MainActivityLayoutTest {
         activity.setContentViewWithInsets(root);
         assertEquals(0, field(activity, "pendingTransition")
                 .getInt(activity));
+        // Tab/category switches do not animate at all: no
+        // fade, no vertical rise (flicker report 2026-12-20).
+        assertEquals(1f, root.getAlpha(), 0.001f);
+        assertEquals(0f, root.getTranslationX(), 0.001f);
+        assertEquals(0f, root.getTranslationY(), 0.001f);
+        // Forward navigation slides sideways only, staying
+        // fully opaque.
+        setField(activity, "pendingTransition", 1);
+        android.widget.LinearLayout forward =
+                new android.widget.LinearLayout(activity);
+        activity.setContentViewWithInsets(forward);
+        assertEquals(1f, forward.getAlpha(), 0.001f);
+        assertEquals(0f, forward.getTranslationY(), 0.001f);
+        org.junit.Assert.assertTrue(
+                forward.getTranslationX() > 0f);
         // No pending transition: root stays fully opaque.
         android.widget.LinearLayout still =
                 new android.widget.LinearLayout(activity);

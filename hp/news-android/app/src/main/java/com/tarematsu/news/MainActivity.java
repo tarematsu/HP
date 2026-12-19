@@ -177,27 +177,21 @@ public class MainActivity extends Activity {
     private TextView pullLabel;
     private TextView pullSpinner;
     private ObjectAnimator pullSpinAnimator;
-    // Lightweight screen-transition animation (fade + short
-    // slide, ViewPropertyAnimator = hardware-accelerated
+    // Lightweight screen-transition animation (short slide
+    // only, ViewPropertyAnimator = hardware-accelerated
     // property animation, no extra draw passes). Entry points
     // set pendingTransition; setContentViewWithInsets consumes
     // it, so same-screen rebuilds (comment append, font-size
     // change, stats load) stay still and cache-first display
-    // is never delayed: the new root is already fully laid
-    // out, only alpha/translation animate for ~180ms.
+    // is never delayed. Tab/category switches do not animate
+    // at all: a whole-screen fade + rise on every switch read
+    // as flicker (user report 2026-12-20), so only forward /
+    // back navigation slides, without any alpha change.
     private static final int TRANSITION_NONE = 0;
     private static final int TRANSITION_FORWARD = 1;
     private static final int TRANSITION_BACK = -1;
     private static final int TRANSITION_TAB = 2;
     private int pendingTransition = TRANSITION_NONE;
-    // Row entrance stagger token: bumped per list switch so
-    // each visible row fades/rises once; recycled rows and
-    // rows bound after the short window do not animate, so
-    // scrolling stays free of animation work.
-    private int rowEntranceToken;
-    private long rowEntranceUntil;
-    private final java.util.Map<View, Integer> rowEntranceSeen =
-            new java.util.WeakHashMap<>();
 
     private boolean animationsEnabledCache = true;
     private long animationsEnabledCheckedAt;
@@ -223,20 +217,15 @@ public class MainActivity extends Activity {
         int transition = pendingTransition;
         pendingTransition = TRANSITION_NONE;
         if (transition == TRANSITION_NONE
+                || transition == TRANSITION_TAB
                 || !animationsEnabled()) {
             return;
         }
         float fromX = transition == TRANSITION_FORWARD
-                ? dp(48)
-                : transition == TRANSITION_BACK ? -dp(48) : 0;
-        float fromY = transition == TRANSITION_TAB
-                ? dp(20) : 0;
-        root.setAlpha(0f);
+                ? dp(24) : -dp(24);
         root.setTranslationX(fromX);
-        root.setTranslationY(fromY);
-        root.animate().alpha(1f).translationX(0f)
-                .translationY(0f)
-                .setDuration(180)
+        root.animate().translationX(0f)
+                .setDuration(160)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
     }
@@ -251,7 +240,7 @@ public class MainActivity extends Activity {
             if (!animationsEnabled()) return false;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    v.animate().scaleX(0.92f).scaleY(0.92f)
+                    v.animate().scaleX(0.96f).scaleY(0.96f)
                             .setDuration(90).start();
                     break;
                 case MotionEvent.ACTION_UP:
@@ -272,10 +261,10 @@ public class MainActivity extends Activity {
     /** Small pop for the newly selected tab/chip. */
     private void popIn(View view) {
         if (!animationsEnabled()) return;
-        view.setScaleX(0.82f);
-        view.setScaleY(0.82f);
+        view.setScaleX(0.94f);
+        view.setScaleY(0.94f);
         view.animate().scaleX(1f).scaleY(1f)
-                .setDuration(180)
+                .setDuration(140)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
     }
@@ -1195,9 +1184,6 @@ public class MainActivity extends Activity {
 
     private void showList() {
         screen = Screen.LIST;
-        rowEntranceToken++;
-        rowEntranceUntil =
-                System.currentTimeMillis() + 450;
         // Fixed heights for every chrome row and a fresh LayoutParams
         // per child. The previous wrap-content rows (with one shared
         // LayoutParams instance reused for six children) rendered on
@@ -2921,29 +2907,10 @@ public class MainActivity extends Activity {
                 @Override public View getView(int i, View convert,
                                               ViewGroup parent) {
                     JSONObject article = articles.optJSONObject(i);
-                    View row = rowView(i, convert, article);
-                    // Entrance stagger for the first screenful
-                    // after a switch only (see rowEntranceToken).
-                    if (i < 12
-                            && System.currentTimeMillis()
-                                    < rowEntranceUntil
-                            && animationsEnabled()
-                            && !Integer.valueOf(rowEntranceToken)
-                                    .equals(rowEntranceSeen
-                                            .get(row))) {
-                        rowEntranceSeen.put(row,
-                                rowEntranceToken);
-                        row.setAlpha(0f);
-                        row.setTranslationY(dp(16));
-                        row.animate().alpha(1f)
-                                .translationY(0f)
-                                .setStartDelay(i * 25L)
-                                .setDuration(200)
-                                .setInterpolator(
-                                        new DecelerateInterpolator())
-                                .start();
-                    }
-                    return row;
+                    // No per-row entrance animation: staggered
+                    // fade + rise on every switch flickered
+                    // (user report 2026-12-20).
+                    return rowView(i, convert, article);
                 }
 
                 private View rowView(int i, View convert,
