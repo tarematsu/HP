@@ -1983,6 +1983,61 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * Small self-drawn service badge (brand color circle +
+     * initial) shown before bank / payment names. Official
+     * logos are not bundled (copyright / size); this is
+     * drawn in-app with no external image fetch.
+     */
+    private TextView serviceBadge(String name) {
+        String label = "?";
+        int color = Color.rgb(120, 130, 145);
+        String n = name == null ? "" : name;
+        if (n.contains("ゆうちょ")) {
+            label = "ゆ"; color = Color.rgb(0, 153, 68);
+        } else if (n.contains("Olive")) {
+            label = "O"; color = Color.rgb(107, 142, 35);
+        } else if (n.contains("三井住友銀行")) {
+            label = "三"; color = Color.rgb(0, 82, 52);
+        } else if (n.contains("三井住友")) {
+            label = "三"; color = Color.rgb(0, 105, 92);
+        } else if (n.contains("楽天")) {
+            label = "楽"; color = Color.rgb(191, 0, 0);
+        } else if (n.contains("エポス")) {
+            label = "E"; color = Color.rgb(200, 16, 46);
+        } else if (n.contains("イオン")) {
+            label = "イ"; color = Color.rgb(214, 0, 110);
+        } else if (n.contains("家賃")) {
+            label = "家"; color = Color.rgb(180, 110, 40);
+        } else if (n.contains("奨学金")) {
+            label = "奨"; color = Color.rgb(60, 110, 190);
+        } else if (n.contains("水道")) {
+            label = "水"; color = Color.rgb(30, 150, 200);
+        } else if (n.contains("給料")) {
+            label = "給"; color = Color.rgb(0, 160, 120);
+        } else if (n.contains("定額自動入金")) {
+            label = "定"; color = Color.rgb(130, 90, 200);
+        } else if (n.contains("前月余剰")) {
+            label = "余"; color = MF_TEAL;
+        } else if (n.contains("SBI")) {
+            label = "S"; color = Color.rgb(0, 70, 160);
+        } else if (!n.isEmpty()) {
+            label = n.substring(0, 1);
+        }
+        TextView badge = tv(label, 11, Color.WHITE, true);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(rounded(color, 10));
+        badge.setContentDescription(n + " アイコン");
+        return badge;
+    }
+
+    private LinearLayout.LayoutParams badgeParams() {
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(dp(20), dp(20));
+        params.rightMargin = dp(6);
+        return params;
+    }
+
+    /**
      * 資産 dashboard header in Money Forward style: 総資産 with
      * 前日比, 純資産, 資産推移 graph, 内訳 pie chart with legend,
      * and 口座別一覧 (debts live there; tapping a debt row opens
@@ -2132,6 +2187,9 @@ public class MainActivity extends Activity {
                 long amount = account.optLong("amount", 0);
                 LinearLayout line = row();
                 line.setPadding(0, dp(8), 0, dp(8));
+                line.addView(serviceBadge(
+                        account.optString("name")),
+                        badgeParams());
                 LinearLayout nameCol = col();
                 TextView name = tv(account.optString("name"),
                         15, amount < 0
@@ -2179,7 +2237,6 @@ public class MainActivity extends Activity {
 
         }
         if (showCard && article.optBoolean("cardUsage")) {
-            root.addView(assetSectionTitle("使った額"));
             LinearLayout spentBox = col();
             root.addView(spentBox);
             renderSpentSection(spentBox, article, false);
@@ -2498,7 +2555,6 @@ public class MainActivity extends Activity {
         LinearLayout root = col();
         root.setPadding(dp(16), dp(8), dp(16), dp(16));
         root.setBackgroundColor(BG);
-        root.addView(assetSectionTitle("支払い管理"));
         if (article.optBoolean("rollForward")) {
             TextView note = tv("集計が遅れているため、"
                     + "日付経過分は推定で表示しています",
@@ -2570,9 +2626,13 @@ public class MainActivity extends Activity {
                         && bankEnds.get(0).containsKey(bank);
                 if (rows.isEmpty() && !carryover) continue;
                 anyBank = true;
-                TextView bankTitle = tv(bank, 13, GRAY, true);
-                bankTitle.setPadding(0, dp(10), 0, dp(0));
-                root.addView(bankTitle);
+                LinearLayout bankRow = row();
+                bankRow.setPadding(0, dp(10), 0, dp(0));
+                bankRow.addView(serviceBadge(bank),
+                        badgeParams());
+                bankRow.addView(tv(bank, 13, GRAY, true),
+                        wrap());
+                root.addView(bankRow);
                 int shown = 0;
                 int rowTotal = rows.size()
                         + (carryover ? 1 : 0);
@@ -2656,7 +2716,8 @@ public class MainActivity extends Activity {
                                     ? MF_TEAL
                                     : Color.rgb(235, 90, 90),
                             tail, tailColor, paid || estimated,
-                            payment.optString("detail")));
+                            payment.optString("detail"),
+                            payment.optString("name")));
                     if (shown < rowTotal) root.addView(divider());
                 }
                 // This bank's month-end remaining, bottom
@@ -2706,9 +2767,17 @@ public class MainActivity extends Activity {
     private View paymentOneLine(String name, String value,
             int valueColor, String tail, int tailColor,
             boolean dimName, String detail) {
+        return paymentOneLine(name, value, valueColor, tail,
+                tailColor, dimName, detail, name);
+    }
+
+    private View paymentOneLine(String name, String value,
+            int valueColor, String tail, int tailColor,
+            boolean dimName, String detail, String iconName) {
         LinearLayout line = col();
         line.setPadding(0, dp(7), 0, dp(7));
         LinearLayout top = row();
+        top.addView(serviceBadge(iconName), badgeParams());
         TextView nameView = tv(name, 14, dimName ? GRAY : INK,
                 false);
         nameView.setSingleLine(true);
