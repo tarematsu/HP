@@ -4,6 +4,7 @@ package com.tarematsu.news;
 import android.app.Activity;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
 import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
 import android.os.Build;
@@ -22,6 +23,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import java.util.Locale;
@@ -103,6 +105,7 @@ final class XxxPlayer {
     private FrameLayout root;
     private WebView webView;
     private WebView mangaView;
+    private ProgressBar mangaProgressBar;
     private LinearLayout mangaTabBar;
     private TextView mangaTabHandle;
     private final Runnable hideMangaTabBar = this::hideMangaTabBarNow;
@@ -594,6 +597,15 @@ final class XxxPlayer {
         s.setSafeBrowsingEnabled(true);
         CookieManager.getInstance()
                 .setAcceptThirdPartyCookies(view, false);
+        view.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView v,
+                    int newProgress) {
+                if (v == mangaView) {
+                    updateMangaProgress(newProgress);
+                }
+            }
+        });
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v,
@@ -619,12 +631,18 @@ final class XxxPlayer {
                     v.loadUrl("about:blank");
                     return;
                 }
-                if (v == mangaView) bringMangaTabBarToFront();
+                if (v == mangaView) {
+                    updateMangaProgress(0);
+                    bringMangaTabBarToFront();
+                }
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
-                if (v == mangaView) bringMangaTabBarToFront();
+                if (v == mangaView) {
+                    updateMangaProgress(100);
+                    bringMangaTabBarToFront();
+                }
                 if (page == 1) {
                     v.evaluateJavascript(MANGA_INJECT_JS, null);
                 }
@@ -699,9 +717,27 @@ final class XxxPlayer {
         root.addView(mangaView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        mangaProgressBar = new ProgressBar(activity, null,
+                android.R.attr.progressBarStyleHorizontal);
+        mangaProgressBar.setMax(100);
+        mangaProgressBar.setProgress(0);
+        mangaProgressBar.setProgressTintList(
+                ColorStateList.valueOf(0xff42a5f5));
+        mangaProgressBar.setProgressBackgroundTintList(
+                ColorStateList.valueOf(0x55333333));
+        FrameLayout.LayoutParams progressLp =
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(3));
+        progressLp.gravity = Gravity.TOP;
+        root.addView(mangaProgressBar, progressLp);
+        mangaProgressBar.bringToFront();
         mangaView.loadUrl(MANGA_URLS[page - 1]);
         mangaView.setVisibility(View.VISIBLE);
         mangaView.bringToFront();
+        // The loading bar sits on the very top edge, above
+        // the manga surface it reports on.
+        mangaProgressBar.bringToFront();
         showMangaTabBar(page);
         setPrivacyOverlayVisible(false);
         mangaView.requestFocus();
@@ -809,7 +845,23 @@ final class XxxPlayer {
         scheduleMangaTabBarHide();
     }
 
+    private void updateMangaProgress(int progress) {
+        if (mangaProgressBar == null) return;
+        if (progress >= 100) {
+            mangaProgressBar.setVisibility(View.GONE);
+            return;
+        }
+        mangaProgressBar.setProgress(Math.max(0, progress));
+        mangaProgressBar.setVisibility(View.VISIBLE);
+        mangaProgressBar.bringToFront();
+    }
+
     private void bringMangaTabBarToFront() {
+        if (mangaProgressBar != null
+                && mangaProgressBar.getVisibility()
+                        == View.VISIBLE) {
+            mangaProgressBar.bringToFront();
+        }
         if (mangaTabBar != null
                 && mangaTabBar.getVisibility() == View.VISIBLE) {
             mangaTabBar.bringToFront();
@@ -915,6 +967,14 @@ final class XxxPlayer {
 
     private void destroyMangaView() {
         removeMangaTabBar();
+        if (mangaProgressBar != null) {
+            if (mangaProgressBar.getParent()
+                    instanceof ViewGroup) {
+                ((ViewGroup) mangaProgressBar.getParent())
+                        .removeView(mangaProgressBar);
+            }
+            mangaProgressBar = null;
+        }
         if (mangaView == null) return;
         WebView view = mangaView;
         mangaView = null;

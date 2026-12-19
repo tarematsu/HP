@@ -5430,7 +5430,7 @@ public class MainActivityLayoutTest {
 
 
     @Test
-    public void novelViewerParsers() {
+    public void novelViewerParsers() throws Exception {
         // R18 API JSON: first element is allcount, works follow.
         String json = "[{\"allcount\":2},"
                 + "{\"title\":\"作品A\",\"ncode\":\"N1234AB\","
@@ -5448,6 +5448,26 @@ public class MainActivityLayoutTest {
         assertEquals(42, works.get(0).allNo);
         assertEquals(300, works.get(0).pointFor("weeklypoint"));
         assertEquals("連載中", works.get(0).statusLabel());
+
+        // The R18 API answers gzip=5 as application/x-gzip
+        // with no Content-Encoding header; the body must be
+        // inflated by magic bytes or ranking/search parse as
+        // empty. Plain bodies stay plain even if labelled.
+        java.io.ByteArrayOutputStream gzBytes =
+                new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream gz =
+                new java.util.zip.GZIPOutputStream(gzBytes)) {
+            gz.write(json.getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8));
+        }
+        assertEquals(json, NovelViewer.readResponseText(
+                new java.io.ByteArrayInputStream(
+                        gzBytes.toByteArray()),
+                null, "application/x-gzip"));
+        assertEquals(json, NovelViewer.readResponseText(
+                new java.io.ByteArrayInputStream(json.getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8)),
+                "gzip", "application/json"));
 
         // 目次 links are deduped and sorted by episode number.
         String toc = "<a href=\"/n1234ab/2/\">第2話</a>"
@@ -5848,6 +5868,28 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(1, getIntField(player, "mangaPage"));
 
+        // Manga loading bar: pinned to the top edge while the
+        // page loads, hidden once progress completes.
+        android.widget.ProgressBar progress =
+                (android.widget.ProgressBar) getField(
+                        player, "mangaProgressBar");
+        assertNotNull("manga progress bar missing", progress);
+        assertEquals(View.VISIBLE, progress.getVisibility());
+        android.widget.FrameLayout.LayoutParams progressLp =
+                (android.widget.FrameLayout.LayoutParams)
+                        progress.getLayoutParams();
+        assertEquals(android.view.Gravity.TOP,
+                progressLp.gravity);
+        java.lang.reflect.Method updateProgress =
+                XxxPlayer.class.getDeclaredMethod(
+                        "updateMangaProgress", int.class);
+        updateProgress.setAccessible(true);
+        updateProgress.invoke(player, 55);
+        assertEquals(55, progress.getProgress());
+        assertEquals(View.VISIBLE, progress.getVisibility());
+        updateProgress.invoke(player, 100);
+        assertEquals(View.GONE, progress.getVisibility());
+
         // Every manga page reaches the novel viewer, and the
         // novel viewer reaches every manga page back.
         for (int page = 1; page <= 3; page++) {
@@ -5871,6 +5913,10 @@ public class MainActivityLayoutTest {
             assertTrue("novel did not open from 漫画" + page,
                     getBoolField(player, "novelOpen"));
             assertEquals(0, getIntField(player, "mangaPage"));
+            assertNull("manga progress bar left behind",
+                    getField(player, "mangaProgressBar"));
+            assertNotNull("novel header title",
+                    findText(activity, "ノクターンノベル"));
         }
 
         // Novel -> video menu closes the viewer.

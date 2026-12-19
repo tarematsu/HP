@@ -31,6 +31,7 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -347,7 +348,7 @@ final class NovelViewer {
         headerBack.setOnClickListener(v -> onBackPressed());
         header.addView(headerBack);
         headerTitle = new TextView(activity);
-        headerTitle.setText("小説");
+        headerTitle.setText("ノクターンノベル");
         headerTitle.setTextSize(17);
         headerTitle.setTypeface(Typeface.DEFAULT_BOLD);
         headerTitle.setTextColor(INK);
@@ -418,8 +419,7 @@ final class NovelViewer {
     private void renderChrome() {
         boolean list = screen == 0;
         headerBack.setVisibility(list ? View.INVISIBLE : View.VISIBLE);
-        headerTitle.setText(list ? "小説"
-                : currentWork != null ? currentWork.title : "小説");
+        headerTitle.setText("ノクターンノベル");
         entranceRow.setVisibility(list ? View.VISIBLE : View.GONE);
         periodScroll.setVisibility(
                 list && entrance == 0 ? View.VISIBLE : View.GONE);
@@ -645,6 +645,10 @@ final class NovelViewer {
             try {
                 List<Work> fetched = fetchWorks(
                         "order=" + order + "&lim=100");
+                if (fetched.isEmpty()) {
+                    throw new IllegalStateException(
+                            "empty ranking");
+                }
                 if (saveSecret(prefs, cacheKey,
                         worksToJson(fetched), CRYPTO)) {
                     prefs.edit()
@@ -1736,26 +1740,51 @@ final class NovelViewer {
             if (code < 200 || code >= 300) {
                 throw new IllegalStateException("HTTP " + code);
             }
-            InputStream in = conn.getInputStream();
-            if ("gzip".equalsIgnoreCase(
-                    conn.getContentEncoding())) {
-                in = new GZIPInputStream(in);
-            }
-            StringBuilder builder = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(in,
-                            StandardCharsets.UTF_8))) {
-                char[] buffer = new char[8192];
-                int read;
-                while ((read = reader.read(buffer)) > 0) {
-                    builder.append(buffer, 0, read);
-                    if (builder.length() > 4_000_000) break;
-                }
-            }
-            return builder.toString();
+            return readResponseText(conn.getInputStream(),
+                    conn.getContentEncoding(),
+                    conn.getContentType());
         } finally {
             conn.disconnect();
         }
+    }
+
+    /**
+     * Read a response body as UTF-8, inflating gzip when the
+     * payload actually is gzip. The なろうR18 API answers
+     * gzip=5 with Content-Type: application/x-gzip and no
+     * Content-Encoding header, so trusting that header alone
+     * fed compressed bytes to the JSON parser and every
+     * ranking / search came back empty. Sniff the gzip magic
+     * bytes instead (also covers a mislabelled header). A
+     * labelled-but-plain body (transparently inflated by the
+     * HTTP stack) has no magic bytes and is read as-is.
+     */
+    static String readResponseText(InputStream raw,
+            String contentEncoding, String contentType)
+            throws Exception {
+        BufferedInputStream in = new BufferedInputStream(raw);
+        in.mark(2);
+        int first = in.read();
+        int second = in.read();
+        in.reset();
+        boolean gzipMagic = first == 0x1f && second == 0x8b;
+        // contentEncoding / contentType are deliberately not
+        // trusted: the API omits the former, and a body the
+        // HTTP stack already inflated would still carry it.
+        InputStream body = gzipMagic
+                ? new GZIPInputStream(in) : in;
+        StringBuilder builder = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(body,
+                        StandardCharsets.UTF_8))) {
+            char[] buffer = new char[8192];
+            int read;
+            while ((read = reader.read(buffer)) > 0) {
+                builder.append(buffer, 0, read);
+                if (builder.length() > 4_000_000) break;
+            }
+        }
+        return builder.toString();
     }
 
     private static final Pattern TOC_LINK = Pattern.compile(
