@@ -148,8 +148,18 @@ public class MailIdleService extends Service {
                 NewsStore.refreshEnvironmentSummary(this);
                 refreshNotification(this);
                 GmailImap.runIdle(this, () -> running,
-                        () -> MailNotifier.check(this));
+                        () -> MailNotifier.check(this), () -> {
+                            NewsStore.refreshEnvironmentSummary(
+                                    this);
+                            refreshNotification(this);
+                        });
                 return; // running went false
+            } catch (Error e) {
+                // A dead idle thread must not leave a zombie
+                // foreground service; stop so the next start
+                // (boot / package replace / app launch) revives.
+                stopSelf();
+                return;
             } catch (Exception e) {
                 if (!running) return;
                 // A long-lived connection that finally dropped

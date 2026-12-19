@@ -9,17 +9,23 @@ import android.app.job.JobService;
  * source is covered within the 6h auto-refresh cycle without a
  * burst. See NewsStore.backgroundBatchSize. */
 public class RefreshJobService extends JobService {
+    private volatile Thread worker;
     @Override
     public boolean onStartJob(JobParameters params) {
         if (params.getJobId() == 4202) {
             // Mail notification poll (15 min, any network).
-            new Thread(() -> {
-                MailNotifier.check(this);
-                jobFinished(params, false);
-            }).start();
+            worker = new Thread(() -> {
+                try {
+                    MailNotifier.check(this);
+                } finally {
+                    jobFinished(params, false);
+                }
+            });
+            worker.start();
             return true;
         }
-        new Thread(() -> {
+        NewsStore.backgroundCancelled = false;
+        worker = new Thread(() -> {
             boolean reschedule = false;
             try {
                 int done = NewsStore.refreshStale(this,
@@ -30,16 +36,23 @@ public class RefreshJobService extends JobService {
                 // waiting for the next 30 min period. (Nothing due
                 // returns -1 and does not reschedule.)
                 reschedule = done == 0;
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 reschedule = true;
+            } finally {
+                jobFinished(params, reschedule);
             }
-            jobFinished(params, reschedule);
-        }).start();
+        });
+        worker.start();
         return true;
     }
 
     @Override
     public boolean onStopJob(JobParameters params) {
+        // Constraints lost (Wi-Fi gone): stop fetching instead
+        // of continuing on metered data.
+        NewsStore.backgroundCancelled = true;
+        Thread thread = worker;
+        if (thread != null) thread.interrupt();
         return true;
     }
 }

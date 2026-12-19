@@ -30,7 +30,16 @@ final class MailNotifier {
     private static final String KEY_WATERMARK = "mailNotifiedUid";
     private static final String KEY_UID_VALIDITY = "mailUidValidity";
 
+    private static final Object CHECK_LOCK = new Object();
+
     private MailNotifier() {}
+
+    /** Forget watermark/validity (account switch or delete). */
+    static void resetWatermark(Context context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().remove(KEY_WATERMARK)
+                .remove(KEY_UID_VALIDITY).apply();
+    }
 
     static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT < 26) return;
@@ -54,7 +63,18 @@ final class MailNotifier {
         }
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
-        return manager != null && manager.areNotificationsEnabled();
+        if (manager == null || !manager.areNotificationsEnabled()) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel =
+                    manager.getNotificationChannel(CHANNEL_ID);
+            if (channel != null && channel.getImportance()
+                    == NotificationManager.IMPORTANCE_NONE) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Extract a 4-8 digit verification code, or null. */
@@ -62,11 +82,20 @@ final class MailNotifier {
         String text = normalizeDigits(
                 (subject == null ? "" : subject) + "\n"
                         + (snippet == null ? "" : snippet));
+        // Order/tracking/member numbers must not be presented
+        // as verification codes.
+        if (text.contains("注文番号") || text.contains("伝票番号")
+                || text.contains("会員番号")
+                || text.contains("電話番号")
+                || text.contains("予約番号")) {
+            return null;
+        }
         String[] patterns = {
-            "(?:認証|ワンタイム|確認|セキュリティ|verification|otp|code|コード|番号)"
+            "(?:認証番号|認証コード|ワンタイム|確認番号|確認コード"
+                    + "|セキュリティコード|verification code|otp)"
                     + "[^0-9]{0,24}([0-9]{4,8})(?![0-9])",
             "(?<![0-9])([0-9]{4,8})(?![0-9])[^0-9]{0,12}"
-                    + "(?:認証|ワンタイム|コード|verification|otp)",
+                    + "(?:認証|ワンタイム|verification|otp)",
         };
         for (String regex : patterns) {
             Matcher matcher = Pattern.compile(regex,
@@ -101,8 +130,18 @@ final class MailNotifier {
      * watermark (no flood for the existing inbox).
      */
     static void check(Context context) {
+        synchronized (CHECK_LOCK) {
+            checkLocked(context);
+        }
+    }
+
+    private static void checkLocked(Context context) {
         try {
             if (!GmailImap.isConfigured(context)) return;
+            // Do not advance the watermark while notifications
+            // cannot be shown; mail arriving meanwhile is
+            // notified once permission is granted.
+            if (!canNotify(context)) return;
             SharedPreferences prefs = context.getSharedPreferences(
                     PREFS, Context.MODE_PRIVATE);
             long watermark = prefs.getLong(KEY_WATERMARK, 0);
@@ -111,21 +150,22 @@ final class MailNotifier {
             List<GmailImap.Message> fresh =
                     GmailImap.fetchNewUnread(context, uidValidity,
                             watermark, out);
-            prefs.edit()
-                    .putLong(KEY_WATERMARK, out[0])
-                    .putLong(KEY_UID_VALIDITY, out[1])
-                    .apply();
             // Drop any leftover "新着メールが他に○件" summary
             // from before 1.8.108; summaries are abolished and
             // every new mail gets its own notification.
             NotificationManager manager = context.getSystemService(
                     NotificationManager.class);
             if (manager != null) manager.cancel(4210);
-            if (fresh.isEmpty() || !canNotify(context)) return;
             ensureChannel(context);
             for (GmailImap.Message mail : fresh) {
                 notifyMail(context, mail);
             }
+            // Advance only after posting, with commit so a
+            // process kill cannot replay or lose the batch.
+            prefs.edit()
+                    .putLong(KEY_WATERMARK, out[0])
+                    .putLong(KEY_UID_VALIDITY, out[1])
+                    .commit();
         } catch (Exception ignored) {
             // Next periodic run retries; mail tab cache is unaffected.
         }
@@ -216,6 +256,12 @@ final class MailNotifier {
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(text))
                 .setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(new Notification.Builder(
+                        context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setContentTitle("新着メール")
+                        .build())
                 .setContentIntent(openMailIntent(context,
                         notificationId(mail.uid), mail.uid))
                 .build();

@@ -85,24 +85,52 @@ final class GmailImap {
         return prefs(context).getString(KEY_EMAIL, "").trim();
     }
 
+    // Bumped on every account save/delete so a slow delete
+    // thread started before a re-save cannot wipe the new
+    // account, and stale IDLE/pool connections are dropped.
+    private static final java.util.concurrent.atomic.AtomicInteger
+            ACCOUNT_GENERATION =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    static int accountGeneration() {
+        return ACCOUNT_GENERATION.get();
+    }
+
     static void saveCredentials(Context context, String email,
             String appPassword) throws Exception {
         String cleaned = appPassword.replaceAll("\\s+", "");
+        boolean changed = !email(context).equalsIgnoreCase(
+                email.trim());
         prefs(context).edit()
                 .putString(KEY_EMAIL, email.trim())
                 .putString(KEY_PASSWORD_ENC, encrypt(cleaned))
                 .apply();
+        ACCOUNT_GENERATION.incrementAndGet();
+        if (changed) resetAccountState(context);
     }
 
-    static void clearCredentials(Context context) {
-        prefs(context).edit().clear().apply();
+    /** Drop pooled/IDLE connections and the inbox cache, which
+     *  all belong to the previous account. */
+    static void resetAccountState(Context context) {
+        closeIdle();
         synchronized (INBOX_LOCK) {
             memoryCache = null;
             closePooledLocked();
-            // Cached mail belongs to the old account; drop it.
             new File(context.getFilesDir(),
                     INBOX_CACHE_FILE).delete();
         }
+    }
+
+    static void clearCredentials(Context context) {
+        clearCredentials(context, accountGeneration());
+    }
+
+    static void clearCredentials(Context context,
+            int expectedGeneration) {
+        if (accountGeneration() != expectedGeneration) return;
+        ACCOUNT_GENERATION.incrementAndGet();
+        prefs(context).edit().clear().apply();
+        resetAccountState(context);
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -142,7 +170,19 @@ final class GmailImap {
 
     private static String encrypt(String plain) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, keystoreKey());
+        try {
+            cipher.init(Cipher.ENCRYPT_MODE, keystoreKey());
+        } catch (Exception e) {
+            // Key permanently invalidated (lock-screen change
+            // etc.): drop the alias and generate a fresh key so
+            // re-saving credentials can recover without wiping
+            // app data.
+            KeyStore store = KeyStore.getInstance(
+                    "AndroidKeyStore");
+            store.load(null);
+            store.deleteEntry(KEYSTORE_ALIAS);
+            cipher.init(Cipher.ENCRYPT_MODE, keystoreKey());
+        }
         byte[] iv = cipher.getIV();
         byte[] body = cipher.doFinal(
                 plain.getBytes(StandardCharsets.UTF_8));
@@ -168,6 +208,21 @@ final class GmailImap {
         try (Client client = connect(context)) {
             client.select("INBOX");
             return client.exists;
+        }
+    }
+
+    /** Verify not-yet-saved credentials, so a typo cannot
+     *  overwrite a working account. */
+    static int testCredentials(String email, String appPassword)
+            throws Exception {
+        Client client = new Client();
+        try {
+            client.open(email.trim(),
+                    appPassword.replaceAll("\\s+", ""));
+            client.select("INBOX");
+            return client.exists;
+        } finally {
+            client.close();
         }
     }
 
@@ -237,9 +292,12 @@ final class GmailImap {
             while ((read = in.read(buffer)) >= 0) {
                 out.write(buffer, 0, read);
                 if (out.size() > 32 * 1024 * 1024) {
-                memoryCache = cache;
-                return cache;
-            }
+                    // Oversized cache: delete it instead of
+                    // re-reading and discarding it every process.
+                    file.delete();
+                    memoryCache = cache;
+                    return cache;
+                }
             }
             JSONObject root = new JSONObject(
                     out.toString(StandardCharsets.UTF_8.name()));
@@ -252,6 +310,7 @@ final class GmailImap {
                     long uid = mail.optLong("id", 0);
                     if (uid > 0) cache.byUid.put(uid, mail);
                 }
+                trimCacheLocked(cache);
             }
         } catch (Exception ignored) {
             // Missing/corrupt cache: full fetch this once.
@@ -346,9 +405,11 @@ final class GmailImap {
                     INBOX_CACHE_FILE);
             File tmp = new File(context.getFilesDir(),
                     INBOX_CACHE_FILE + ".tmp");
-            try (OutputStream out = new FileOutputStream(tmp)) {
+            try (FileOutputStream out =
+                    new FileOutputStream(tmp)) {
                 out.write(root.toString()
                         .getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
             }
             if (!tmp.renameTo(file)) tmp.delete();
         } catch (Exception ignored) {
@@ -470,10 +531,11 @@ final class GmailImap {
             throws Exception {
         try (Client client = connect(context)) {
             client.select("INBOX");
-            watermarkOut[0] = Math.max(0, client.uidNext - 1);
             watermarkOut[1] = client.uidValidity;
             if (watermarkUid <= 0
                     || uidValidity != client.uidValidity) {
+                watermarkOut[0] =
+                        Math.max(0, client.uidNext - 1);
                 return Collections.emptyList();
             }
             List<Long> uids = client.search(
@@ -481,9 +543,16 @@ final class GmailImap {
             // UID range search always matches the last message
             // even when its UID is below the range start.
             uids.removeIf(uid -> uid <= watermarkUid);
+            Collections.sort(uids);
             if (uids.size() > 20) {
-                uids = uids.subList(uids.size() - 20, uids.size());
+                // Oldest first; the watermark advances only to
+                // the last fetched UID so the rest is notified
+                // on the next check instead of being dropped.
+                uids = uids.subList(0, 20);
             }
+            watermarkOut[0] = uids.isEmpty()
+                    ? Math.max(watermarkUid, client.uidNext - 1)
+                    : uids.get(uids.size() - 1);
             List<Message> fresh = client.fetch(uids);
             // Bodies are already downloaded for the notification;
             // keep them in the inbox cache so opening the mail
@@ -524,7 +593,8 @@ final class GmailImap {
      */
     static void runIdle(Context context,
             java.util.function.BooleanSupplier keepRunning,
-            Runnable onChanged) throws Exception {
+            Runnable onChanged, Runnable onCycle)
+            throws Exception {
         try (Client client = connect(context)) {
             activeIdleClient = client;
             try {
@@ -535,6 +605,10 @@ final class GmailImap {
                             25L * 60 * 1000);
                     if (!keepRunning.getAsBoolean()) break;
                     if (changed) onChanged.run();
+                    // Every re-IDLE cycle (25 min) even without
+                    // mail, so the persistent notification's
+                    // room/CO2 line does not go stale for hours.
+                    if (onCycle != null) onCycle.run();
                 }
             } finally {
                 if (activeIdleClient == client) {
@@ -887,7 +961,7 @@ final class GmailImap {
     /** Parse a raw RFC822 message (possibly truncated). */
     static Message parseMessage(byte[] raw) {
         Message message = new Message();
-        MimePart part = parsePart(raw, 0, raw.length);
+        MimePart part = parsePart(raw, 0, raw.length, 0);
         message.subject = decodeHeader(
                 part.headers.getOrDefault("subject", ""));
         message.from = decodeHeader(
@@ -931,7 +1005,7 @@ final class GmailImap {
     }
 
     private static MimePart parsePart(byte[] raw, int start,
-            int end) {
+            int end, int depth) {
         MimePart part = new MimePart();
         int headerEnd = findHeaderEnd(raw, start, end);
         String headerText = new String(raw, start,
@@ -963,12 +1037,14 @@ final class GmailImap {
         String type = contentType.split(";")[0].trim()
                 .toLowerCase(Locale.ROOT);
         String boundary = headerParam(contentType, "boundary");
-        if (type.startsWith("multipart/") && boundary != null) {
+        if (type.startsWith("multipart/") && boundary != null
+                && depth < 12) {
             String plain = null;
             String html = null;
             for (int[] range : splitBoundary(raw, bodyStart, end,
                     boundary)) {
-                MimePart child = parsePart(raw, range[0], range[1]);
+                MimePart child = parsePart(raw, range[0],
+                        range[1], depth + 1);
                 part.attachments.addAll(child.attachments);
                 if (plain == null && child.plainText != null) {
                     plain = child.plainText;
@@ -1380,6 +1456,17 @@ final class GmailImap {
             socket.connect(new java.net.InetSocketAddress(HOST, PORT),
                     10000);
             socket.setSoTimeout(30000);
+            // A raw SSLSocket validates the certificate chain
+            // but not the hostname; without endpoint
+            // identification a MITM with any valid certificate
+            // would receive the app password at LOGIN.
+            javax.net.ssl.SSLParameters params =
+                    socket.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            params.setServerNames(java.util.Collections
+                    .singletonList(
+                            new javax.net.ssl.SNIHostName(HOST)));
+            socket.setSSLParameters(params);
             socket.startHandshake();
             in = new BufferedInputStream(socket.getInputStream(), 65536);
             out = socket.getOutputStream();

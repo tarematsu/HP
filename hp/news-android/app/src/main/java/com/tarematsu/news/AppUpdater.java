@@ -42,8 +42,40 @@ final class AppUpdater {
 
     static synchronized void checkOnLaunch(Activity activity) {
         if (checked) return;
-        checked = true;
         new Thread(() -> check(activity, false), "app-update").start();
+    }
+
+    /**
+     * Delete downloaded update APKs that are no longer needed:
+     * every News-<version>.apk at or below the installed
+     * version (install finished or superseded), plus any
+     * partial .tmp. A newer APK is kept only when keepVersion
+     * names it (installer may still need it / reuse after a
+     * cancelled install). Returns deleted count.
+     */
+    static int cleanupOldApks(File dir, long currentVersion,
+            long keepVersion) {
+        int deleted = 0;
+        File[] files = dir == null ? null : dir.listFiles();
+        if (files == null) return 0;
+        for (File file : files) {
+            String name = file.getName();
+            boolean remove = name.endsWith(".tmp");
+            if (name.startsWith("News-")
+                    && name.endsWith(".apk")) {
+                try {
+                    long version = Long.parseLong(name.substring(
+                            5, name.length() - 4));
+                    remove = version <= currentVersion
+                            || (keepVersion > 0
+                                    && version != keepVersion);
+                } catch (NumberFormatException ignored) {
+                    remove = true;
+                }
+            }
+            if (remove && file.delete()) deleted++;
+        }
+        return deleted;
     }
 
     /** Manual check from the settings screen: always runs and
@@ -60,6 +92,17 @@ final class AppUpdater {
     private static void check(Activity activity, boolean manual) {
         if (!RUNNING.compareAndSet(false, true)) return;
         try {
+            // Even offline: clear APKs of already-installed
+            // versions so they never accumulate.
+            try {
+                long installed = activity.getPackageManager()
+                        .getPackageInfo(
+                                activity.getPackageName(), 0)
+                        .getLongVersionCode();
+                cleanupOldApks(new File(activity.getCacheDir(),
+                        "updates"), installed, 0);
+            } catch (Exception ignored) {
+            }
             JSONObject manifest = new JSONObject(new String(
                     fetch(MANIFEST_URL + "?t="
                             + System.currentTimeMillis(),
@@ -72,6 +115,13 @@ final class AppUpdater {
             long current = activity.getPackageManager()
                     .getPackageInfo(activity.getPackageName(), 0)
                     .getLongVersionCode();
+            File dir = new File(activity.getCacheDir(), "updates");
+            if (!dir.exists()) dir.mkdirs();
+            // Clear APKs from previous updates (installed or
+            // superseded) so downloads never accumulate.
+            cleanupOldApks(dir, current,
+                    latest > current ? latest : 0);
+            checked = true;
             if (latest <= current) {
                 if (manual) {
                     toast(activity, "最新版です（" + versionName + "）");
@@ -79,20 +129,45 @@ final class AppUpdater {
                 return;
             }
 
-            toast(activity, "アップデート " + versionName
-                    + " をダウンロード中…");
-            byte[] apk = fetch(apkUrl, 64 * 1024 * 1024, 120_000);
-            if (!sha256.isEmpty() && !sha256.equalsIgnoreCase(sha256Hex(apk))) {
-                toast(activity, "アップデートの検証に失敗しました");
-                return;
-            }
-            File dir = new File(activity.getCacheDir(), "updates");
-            if (!dir.exists()) dir.mkdirs();
             File file = new File(dir, "News-" + latest + ".apk");
-            try (FileOutputStream out = new FileOutputStream(file)) {
-                out.write(apk);
+            // Reuse an already-downloaded APK (install was
+            // cancelled last time) when it verifies.
+            if (!file.exists() || sha256.isEmpty()
+                    || !sha256.equalsIgnoreCase(
+                            sha256Hex(file))) {
+                toast(activity, "アップデート " + versionName
+                        + " をダウンロード中…");
+                File tmp = new File(dir,
+                        "News-" + latest + ".apk.tmp");
+                try {
+                    fetchToFile(apkUrl, tmp,
+                            64 * 1024 * 1024, 120_000);
+                    if (!sha256.isEmpty()
+                            && !sha256.equalsIgnoreCase(
+                                    sha256Hex(tmp))) {
+                        tmp.delete();
+                        toast(activity,
+                                "アップデートの検証に失敗しました");
+                        return;
+                    }
+                    if (file.exists()) file.delete();
+                    if (!tmp.renameTo(file)) {
+                        tmp.delete();
+                        throw new java.io.IOException(
+                                "apk rename failed");
+                    }
+                } catch (Exception e) {
+                    tmp.delete();
+                    throw e;
+                }
             }
-            activity.runOnUiThread(() -> promptInstall(activity, file));
+            cleanupOldApks(dir, current, latest);
+            activity.runOnUiThread(() -> {
+                if (!activity.isFinishing()
+                        && !activity.isDestroyed()) {
+                    promptInstall(activity, file);
+                }
+            });
         } catch (Exception e) {
             // Offline or manifest unavailable: silent on launch
             // (retry next launch), reported on a manual check.
@@ -162,15 +237,61 @@ final class AppUpdater {
         }
     }
 
-    private static String sha256Hex(byte[] data) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+    /** Stream the APK to disk (never whole-file in memory). */
+    private static void fetchToFile(String url, File dest,
+            int maxBytes, long deadlineMs) throws Exception {
+        long deadline = System.currentTimeMillis() + deadlineMs;
+        HttpURLConnection conn =
+                (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(60000);
+        conn.setRequestProperty("Cache-Control", "no-cache");
+        try (InputStream in = conn.getInputStream();
+             FileOutputStream out = new FileOutputStream(dest)) {
+            byte[] buf = new byte[8192];
+            long total = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                total += n;
+                if (total > maxBytes) {
+                    throw new java.io.IOException(
+                            "response over " + maxBytes + " bytes");
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    throw new java.io.IOException(
+                            "fetch deadline exceeded");
+                }
+            }
+            out.getFD().sync();
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static String sha256Hex(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                digest.update(buf, 0, n);
+            }
+        }
         StringBuilder sb = new StringBuilder();
-        for (byte b : digest) sb.append(String.format("%02x", b));
+        for (byte b : digest.digest()) {
+            sb.append(String.format("%02x", b));
+        }
         return sb.toString();
     }
 
     private static void toast(Activity activity, String message) {
-        activity.runOnUiThread(() -> Toast.makeText(activity, message,
-                Toast.LENGTH_SHORT).show());
+        activity.runOnUiThread(() -> {
+            if (!activity.isFinishing()
+                    && !activity.isDestroyed()) {
+                Toast.makeText(activity, message,
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 }

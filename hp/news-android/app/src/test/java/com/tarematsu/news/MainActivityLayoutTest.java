@@ -1755,7 +1755,7 @@ public class MainActivityLayoutTest {
             org.json.JSONObject payment =
                     cardPayments.optJSONObject(i);
             if ("Oliveカード".equals(payment.optString("name"))
-                    && "2026-12-26".equals(
+                    && "2026-12-28".equals(
                             payment.optString("date"))) {
                 oliveDecPay = payment;
             }
@@ -2102,14 +2102,17 @@ public class MainActivityLayoutTest {
                 salaryPayments.optJSONObject(2);
         assertEquals("2027-01-08", janSalary.optString("date"));
         assertTrue(janSalary.optBoolean("futureIncome"));
+        // 来月給料 is always the ¥200,000 assumption, even
+        // when the aggregation sends last year's actual.
+        assertTrue(janSalary.optLong("amount") == 200000);
         assertTrue(janSalary.optString("detail")
-                .contains("前年実績の参考値"));
+                .contains("200,000円仮定"));
         // Jan rent cumulative: Dec rent 35,330 - Jan salary
-        // 263,390 + Jan rent 35,330 = -192,730 (covered).
+        // 200,000 + Jan rent 35,330 = -129,340 (covered).
         org.json.JSONObject janRent =
                 salaryPayments.optJSONObject(3);
         assertEquals("2027-01-27", janRent.optString("date"));
-        assertTrue(janRent.optLong("cumulativeYen") == -192730);
+        assertTrue(janRent.optLong("cumulativeYen") == -129340);
         assertTrue(janRent.optBoolean("sufficient"));
         // 支払い済み: listed with 支払い済み status, counted in
         // the group total, but excluded from cumulative
@@ -3560,7 +3563,7 @@ public class MainActivityLayoutTest {
                     + row.optString("name"), row);
         }
         org.json.JSONObject oliveDec =
-                byKey.get("2026-12-26|Oliveカード");
+                byKey.get("2026-12-28|Oliveカード");
         assertTrue(oliveDec != null);
         assertEquals("支払い済み（推定）",
                 oliveDec.optString("statusText"));
@@ -4071,6 +4074,56 @@ public class MainActivityLayoutTest {
             assertTrue(expected.getMessage()
                     .contains("deadline"));
         }
+    }
+
+    @Test
+    public void comprehensiveAuditRegressions() throws Exception {
+        // Olive 26th on Saturday debits the next business day;
+        // prev month stays unpaid through that day.
+        assertEquals("2026-12-28",
+                NewsStore.cardDueDate("2026-11"));
+        assertTrue(NewsStore.olivePrevMonthStillUnpaid(
+                epoch(2026, 12, 27)));
+        assertTrue(NewsStore.olivePrevMonthStillUnpaid(
+                epoch(2026, 12, 28)));
+        assertFalse(NewsStore.olivePrevMonthStillUnpaid(
+                epoch(2026, 12, 29)));
+        // Order numbers are not verification codes.
+        assertEquals(null, MailNotifier.extractCode(
+                "注文番号 12345678", ""));
+        assertEquals("123456", MailNotifier.extractCode(
+                "認証番号は123456です", ""));
+        // Link censor bypasses.
+        assertFalse(MainActivity.isSafeLinkUrl(
+                "https://www.bit.ly/xxxx"));
+        assertFalse(MainActivity.isSafeLinkUrl(
+                "https://securelogin-verify.example.com/"));
+        assertFalse(MainActivity.isSafeLinkUrl(
+                "https://jcb-secure.example.com/"));
+        // BOM decoding.
+        byte[] bom = new byte[]{(byte) 0xEF, (byte) 0xBB,
+                (byte) 0xBF, 'a'};
+        assertEquals("a", NewsStore.decodeText(bom));
+        // Points never count as assets.
+        assertTrue(NewsStore.isPointsName("ポイント"));
+        assertFalse(NewsStore.isPointsName("普通預金"));
+        // Update APK cleanup: installed/superseded/partial go,
+        // the pending newer APK stays.
+        java.io.File dir = java.nio.file.Files
+                .createTempDirectory("apk-cleanup").toFile();
+        for (String name : new String[]{"News-137.apk",
+                "News-138.apk", "News-139.apk",
+                "News-140.apk.tmp", "keep.txt"}) {
+            assertTrue(new java.io.File(dir, name)
+                    .createNewFile());
+        }
+        int deleted = AppUpdater.cleanupOldApks(dir, 138, 139);
+        assertEquals(3, deleted);
+        assertTrue(new java.io.File(dir, "News-139.apk")
+                .exists());
+        assertTrue(new java.io.File(dir, "keep.txt").exists());
+        assertFalse(new java.io.File(dir, "News-137.apk")
+                .exists());
     }
 
     private static GmailImap.Message mailMessage(String subject,

@@ -343,7 +343,7 @@ final class KakuyomuViewer {
     private boolean lastListLoginRequired;
     private String rankingGenre = "";
     private String searchQuery = "";
-    private int generation;
+    private volatile int generation;
     private final Handler uiHandler =
             new Handler(Looper.getMainLooper());
     private Runnable listWatchdog;
@@ -367,7 +367,15 @@ final class KakuyomuViewer {
         rankingGenre = prefs().getString("rankingGenre", "");
     }
 
+    /** Leaving the tab: pending async completions must not
+     *  steal the screen back. */
+    void invalidateAsync() {
+        generation++;
+        cancelListWatchdog();
+    }
+
     void destroy() {
+        generation++;
         cancelListWatchdog();
         executor.shutdownNow();
         destroyWebView();
@@ -729,6 +737,7 @@ final class KakuyomuViewer {
     // ---------- list screen ----------
 
     void showList() {
+        generation++;
         page = Page.LIST;
         bodyView = null;
         destroyWebView();
@@ -797,7 +806,7 @@ final class KakuyomuViewer {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(bottomNav.get(), fixedRow(62));
-        activity.setContentView(root);
+        ((MainActivity) activity).setContentViewWithInsets(root);
 
         List<Work> cached = listCache.get(cacheKey(tab));
         if (cached != null) {
@@ -1436,7 +1445,7 @@ final class KakuyomuViewer {
         loading.setGravity(Gravity.CENTER);
         loading.setPadding(dp(24), dp(48), dp(24), dp(24));
         root.addView(loading);
-        activity.setContentView(root);
+        ((MainActivity) activity).setContentViewWithInsets(root);
         final int gen = ++generation;
         executor.execute(() -> {
             if (gen != generation) return;
@@ -1510,6 +1519,7 @@ final class KakuyomuViewer {
     }
 
     private void showWork(Work work, boolean fresh) {
+        generation++;
         page = Page.WORK;
         bodyView = null;
         currentWork = work;
@@ -1698,7 +1708,7 @@ final class KakuyomuViewer {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(actions);
-        activity.setContentView(root);
+        ((MainActivity) activity).setContentViewWithInsets(root);
     }
 
     private View spacedDivider() {
@@ -1719,7 +1729,7 @@ final class KakuyomuViewer {
         loading.setGravity(Gravity.CENTER);
         loading.setPadding(dp(24), dp(48), dp(24), dp(24));
         root.addView(loading);
-        activity.setContentView(root);
+        ((MainActivity) activity).setContentViewWithInsets(root);
         final int gen = ++generation;
         executor.execute(() -> {
             if (gen != generation) return;
@@ -1858,7 +1868,7 @@ final class KakuyomuViewer {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         reflectViewToAccount(root, episode);
-        activity.setContentView(root);
+        ((MainActivity) activity).setContentViewWithInsets(root);
     }
 
     /**
@@ -1939,12 +1949,16 @@ final class KakuyomuViewer {
             showLogin();
             return;
         }
+        final int gen = generation;
         executor.execute(() -> {
             fetchDeadlineMs =
                     System.currentTimeMillis() + LIST_DEADLINE_MS;
             boolean ok = postAction(episodeUrl(
                     episode.workId, episode.episodeId), "support");
             activity.runOnUiThread(() -> {
+                if (gen != generation || page != Page.EPISODE) {
+                    return;
+                }
                 if (ok) {
                     toast("応援しました");
                 } else {
@@ -1972,6 +1986,7 @@ final class KakuyomuViewer {
     }
 
     private void showWeb(String url, boolean login) {
+        generation++;
         page = Page.WEB;
         LinearLayout root = col();
         root.setBackgroundColor(BG);
@@ -2036,7 +2051,7 @@ final class KakuyomuViewer {
         webView.loadUrl(url);
         root.addView(webView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        activity.setContentView(root);
+        ((MainActivity) activity).setContentViewWithInsets(root);
     }
 
     private void destroyWebView() {
@@ -2211,7 +2226,10 @@ final class KakuyomuViewer {
                             "list deadline");
                 }
                 body.append(buffer, 0, read);
-                if (body.length() > 4_000_000) break;
+                if (body.length() > 4_000_000) {
+                    throw new java.io.IOException(
+                            "page too large");
+                }
             }
         }
         return body.toString();
@@ -2257,6 +2275,7 @@ final class KakuyomuViewer {
                 out.write(payload);
             }
             int code = connection.getResponseCode();
+            connection.disconnect();
             return code >= 200 && code < 400;
         } catch (Exception e) {
             return false;

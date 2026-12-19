@@ -228,6 +228,42 @@ final class NewsStore {
         return load(context, DEFAULT_CATEGORY);
     }
 
+    /** Remove every cached mail row (account switch/delete:
+     *  bodies must not survive the account). */
+    static void clearMailArticles(Context context) {
+        synchronized (NewsStore.class) {
+            try {
+                JSONObject root = loadRoot(context);
+                JSONArray all = root.optJSONArray("articles");
+                JSONArray kept = new JSONArray();
+                if (all != null) {
+                    for (int i = 0; i < all.length(); i++) {
+                        JSONObject article = all.optJSONObject(i);
+                        if (article == null) continue;
+                        if ("メール".equals(sourceOfKey(
+                                categoryOf(article)))) {
+                            continue;
+                        }
+                        kept.put(article);
+                    }
+                }
+                JSONObject fetched =
+                        fetchedAtByCategory(root);
+                java.util.List<String> keys =
+                        new ArrayList<>();
+                java.util.Iterator<String> it = fetched.keys();
+                while (it.hasNext()) keys.add(it.next());
+                for (String key : keys) {
+                    if ("メール".equals(sourceOfKey(key))) {
+                        fetched.remove(key);
+                    }
+                }
+                writeStore(context, kept, fetched);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     /** Cached articles for one category (legacy entries count as 主要). */
     static JSONArray load(Context context, String category) {
         return loadFromRoot(loadRoot(context), category);
@@ -698,6 +734,15 @@ final class NewsStore {
         File file = new File(dir(context), "articles.json");
         JSONObject root = parseStore(file);
         if (root != null) return root;
+        synchronized (NewsStore.class) {
+            return loadRootLocked(context, file);
+        }
+    }
+
+    private static JSONObject loadRootLocked(Context context,
+            File file) {
+        JSONObject again = parseStore(file);
+        if (again != null) return again;
         // Main store unreadable (partial write, oversized, corrupt):
         // fall back to the previous good copy instead of blanking
         // the whole cache, and restore it as the main store.
@@ -706,9 +751,16 @@ final class NewsStore {
         if (backup != null) {
             Log.w(TAG, "store unreadable; restored backup");
             try {
-                java.nio.file.Files.copy(bak.toPath(), file.toPath(),
+                // Restore via tmp+rename under the class lock:
+                // a non-atomic copy let a concurrent reader see
+                // a torn main store and quarantine the good bak.
+                File tmp = new File(dir(context),
+                        "articles.json.restore.tmp");
+                java.nio.file.Files.copy(bak.toPath(),
+                        tmp.toPath(),
                         java.nio.file.StandardCopyOption
                                 .REPLACE_EXISTING);
+                if (!tmp.renameTo(file)) tmp.delete();
             } catch (Exception ignored) {
             }
             return backup;
@@ -726,10 +778,13 @@ final class NewsStore {
             String text = new String(readAll(new FileInputStream(file)),
                     StandardCharsets.UTF_8);
             JSONObject root = new JSONObject(text);
-            if (root.has("articles")
-                    && !(root.optJSONArray("articles")
-                            instanceof JSONArray)) {
-                return null; // incompatible schema
+            if (root.optInt("schemaVersion", 0)
+                    > SCHEMA_VERSION) {
+                return null; // written by a newer app version
+            }
+            if (!(root.optJSONArray("articles")
+                    instanceof JSONArray)) {
+                return null; // missing/incompatible schema
             }
             return root;
         } catch (Throwable e) {
@@ -752,8 +807,11 @@ final class NewsStore {
         }
     }
 
+    private static final Object REFRESH_ERROR_LOCK = new Object();
+
     private static void recordRefreshError(Context context,
             String category, String message) {
+        synchronized (REFRESH_ERROR_LOCK) {
         try {
             JSONObject errors = refreshErrors(context);
             if (message == null) {
@@ -774,6 +832,7 @@ final class NewsStore {
             if (!tmp.renameTo(file)) tmp.delete();
         } catch (Exception ignored) {
         }
+        }
     }
 
     static String shortError(Exception e) {
@@ -787,10 +846,12 @@ final class NewsStore {
 
     private static void quarantine(File file) {
         try {
-            File bak = new File(file.getParentFile(),
-                    "articles.json.bak");
-            if (bak.exists()) bak.delete();
-            if (!file.renameTo(bak)) file.delete();
+            // Never delete the backup here: move the corrupt
+            // main store aside under its own name.
+            File aside = new File(file.getParentFile(),
+                    "articles.json.corrupt");
+            if (aside.exists()) aside.delete();
+            if (!file.renameTo(aside)) file.delete();
         } catch (Exception ignored) {
         }
     }
@@ -798,27 +859,54 @@ final class NewsStore {
     private static void writeStore(Context context, JSONArray articles,
                                    JSONObject fetchedAtByCategory)
             throws Exception {
-        JSONObject root = new JSONObject();
-        root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("fetchedAt",
-                fetchedAtByCategory.optLong(DEFAULT_CATEGORY, 0));
-        root.put("fetchedAtByCategory", fetchedAtByCategory);
-        root.put("articles", articles);
+        // Never write a store parseStore would reject as
+        // oversized: drop oldest articles (tail of the
+        // newest-first list) until it fits, instead of the
+        // write->reject->restore->rewrite loop.
+        JSONArray kept = articles;
+        byte[] payload;
+        while (true) {
+            JSONObject root = new JSONObject();
+            root.put("schemaVersion", SCHEMA_VERSION);
+            root.put("fetchedAt",
+                    fetchedAtByCategory.optLong(
+                            DEFAULT_CATEGORY, 0));
+            root.put("fetchedAtByCategory", fetchedAtByCategory);
+            root.put("articles", kept);
+            payload = root.toString()
+                    .getBytes(StandardCharsets.UTF_8);
+            if (payload.length <= MAX_STORE_BYTES
+                    || kept.length() == 0) {
+                break;
+            }
+            int drop = Math.max(1, kept.length() / 10);
+            JSONArray trimmed = new JSONArray();
+            for (int i = 0; i < kept.length() - drop; i++) {
+                trimmed.put(kept.opt(i));
+            }
+            kept = trimmed;
+        }
         File file = new File(dir(context), "articles.json");
         File tmp = new File(dir(context), "articles.json.tmp");
         try (FileOutputStream os = new FileOutputStream(tmp)) {
-            os.write(root.toString().getBytes(StandardCharsets.UTF_8));
+            os.write(payload);
             os.getFD().sync();
         }
         // Keep the previous good store as backup before replacing,
-        // so a torn write never blanks the cache (loadRoot restores).
+        // so a torn write never blanks the cache (loadRoot
+        // restores). Copy via tmp+rename so a crash mid-copy
+        // cannot tear the backup itself.
         if (file.exists() && file.length() <= MAX_STORE_BYTES) {
             try {
+                File bakTmp = new File(dir(context),
+                        "articles.json.bak.tmp");
                 java.nio.file.Files.copy(file.toPath(),
-                        new File(dir(context), "articles.json.bak")
-                                .toPath(),
+                        bakTmp.toPath(),
                         java.nio.file.StandardCopyOption
                                 .REPLACE_EXISTING);
+                File bak = new File(dir(context),
+                        "articles.json.bak");
+                if (!bakTmp.renameTo(bak)) bakTmp.delete();
             } catch (Exception ignored) {
             }
         }
@@ -915,6 +1003,10 @@ final class NewsStore {
      * 0 when attempts were made but all failed, or -1 when nothing
      * was due.
      */
+    /** Set by RefreshJobService.onStopJob; checked between
+     *  categories and fetch retries. */
+    static volatile boolean backgroundCancelled;
+
     static int refreshStale(Context context, long minAgeMs,
             int maxCategories) {
         JSONObject fetchedJson =
@@ -938,6 +1030,7 @@ final class NewsStore {
         int done = 0;
         int attempts = 0;
         for (String key : due) {
+            if (backgroundCancelled) break;
             if (done >= maxCategories
                     || attempts >= maxCategories * 2) {
                 break;
@@ -1959,9 +2052,11 @@ final class NewsStore {
                             < ENV_FETCH_MIN_INTERVAL_MS) {
                 return;
             }
-            prefs.edit().putLong(KEY_ENV_FETCH_AT, now).apply();
             String token = AssetsSecret.token();
             if (token == null || token.trim().isEmpty()) return;
+            // Stamp only after a successful fetch below, so a
+            // transient failure does not consume the throttle.
+            
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(ENVIRONMENT_URL).openConnection();
             conn.setRequestProperty("User-Agent", UA);
@@ -1982,6 +2077,7 @@ final class NewsStore {
                 if (text == null) return;
                 long observedAt = env.optLong("observedAt", 0);
                 prefs.edit()
+                        .putLong(KEY_ENV_FETCH_AT, now)
                         .putString(KEY_ENV_SUMMARY, text)
                         .putLong(KEY_ENV_SUMMARY_AT,
                                 observedAt > 0 ? observedAt : now)
@@ -2008,13 +2104,24 @@ final class NewsStore {
                         LocationManager.GPS_PROVIDER,
                         LocationManager.PASSIVE_PROVIDER,
                     };
+                    Location best = null;
                     for (String provider : providers) {
                         Location fix = manager
                                 .getLastKnownLocation(provider);
-                        if (fix != null) {
-                            return new double[]{fix.getLatitude(),
-                                    fix.getLongitude(), 1};
+                        if (fix != null && (best == null
+                                || fix.getTime()
+                                        > best.getTime())) {
+                            best = fix;
                         }
+                    }
+                    // A days-old fix from another place must
+                    // not pose as 現在地.
+                    if (best != null
+                            && System.currentTimeMillis()
+                                    - best.getTime()
+                                    < 6L * 60 * 60 * 1000) {
+                        return new double[]{best.getLatitude(),
+                                best.getLongitude(), 1};
                     }
                 }
             }
@@ -2033,7 +2140,7 @@ final class NewsStore {
         String url = "https://api.open-meteo.com/v1/forecast"
                 + "?latitude=" + lat + "&longitude=" + lon
                 + "&current=temperature_2m,relative_humidity_2m,"
-                + "weather_code,wind_speed_10m"
+                + "weather_code,wind_speed_10m,is_day"
                 + "&hourly=temperature_2m,precipitation_probability,"
                 + "weather_code,is_day"
                 + "&daily=weather_code,temperature_2m_max,"
@@ -2417,10 +2524,12 @@ final class NewsStore {
                 ? null : first.optJSONObject("meta");
         if (meta == null || !meta.has("regularMarketPrice")) return null;
         double price = meta.optDouble("regularMarketPrice", 0);
+        if (!(price > 0) || Double.isNaN(price)) return null;
         double prev = meta.optDouble("previousClose",
                 meta.optDouble("chartPreviousClose", 0));
         double change = prev > 0 ? price - prev : 0;
         double pct = prev > 0 ? change / prev * 100 : 0;
+        if (Math.abs(pct) < 0.005) pct = 0;
         long time = meta.optLong("regularMarketTime", 0) * 1000L;
         String priceText = formatMarketValue(price, decimals);
         String sign = change > 0 ? "+" : "";
@@ -2479,10 +2588,15 @@ final class NewsStore {
                     weekBase = seriesCloses.get(i);
                 }
             }
+            // A base 30 days away is not a 1週間比.
+            if (bestDiff > 3L * 24 * 60 * 60) weekBase = 0;
         }
         double weekChange = weekBase > 0 ? price - weekBase : 0;
+        if (Math.abs(weekChange) < 0.005) weekChange = 0;
+        if (Math.abs(change) < 0.005) change = 0;
         double weekPct = weekBase > 0
                 ? weekChange / weekBase * 100 : 0;
+        if (Math.abs(weekPct) < 0.005) weekPct = 0;
         String weekSign = weekChange > 0 ? "+" : "";
         String weekText = weekBase > 0
                 ? weekSign + formatMarketValue(weekChange, decimals)
@@ -2510,6 +2624,8 @@ final class NewsStore {
             item.put("marketSeries", series);
             SimpleDateFormat day = new SimpleDateFormat("M/d",
                     Locale.JAPAN);
+            day.setTimeZone(java.util.TimeZone.getTimeZone(
+                    "Asia/Tokyo"));
             item.put("marketSeriesFrom", day.format(new java.util.Date(
                     seriesTimes.get(0) * 1000L)));
             item.put("marketSeriesTo", day.format(new java.util.Date(
@@ -3236,12 +3352,45 @@ final class NewsStore {
         return -total;
     }
 
-    /** True while this month's 26th Olive debit is still ahead. */
+    /** Shift forward to the next bank business day (Sat/Sun,
+     *  祝日, and the Dec 31-Jan 3 bank closure). */
+    static void shiftToBusinessDay(java.util.Calendar cal) {
+        while (true) {
+            int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+            int month = cal.get(java.util.Calendar.MONTH) + 1;
+            int day = cal.get(java.util.Calendar.DAY_OF_MONTH);
+            boolean bankClosed = (month == 12 && day == 31)
+                    || (month == 1 && day <= 3);
+            if (dow != java.util.Calendar.SATURDAY
+                    && dow != java.util.Calendar.SUNDAY
+                    && !bankClosed
+                    && !isJapaneseHoliday(cal)) {
+                return;
+            }
+            cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        }
+    }
+
+    static String formatDay(java.util.Calendar cal) {
+        SimpleDateFormat format = new SimpleDateFormat(
+                "yyyy-MM-dd", Locale.JAPAN);
+        format.setTimeZone(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        return format.format(cal.getTime());
+    }
+
+    /** True while this month's Olive debit (26th, shifted to
+     *  the next business day) is still ahead. E.g. 2026-12-26
+     *  is Saturday, so the debit is 12-28 and the previous
+     *  month stays unpaid through the 28th. */
     static boolean olivePrevMonthStillUnpaid(long updatedAt) {
         java.util.Calendar cal = java.util.Calendar.getInstance(
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));
         cal.setTimeInMillis(updatedAt);
-        return cal.get(java.util.Calendar.DAY_OF_MONTH) <= 26;
+        String today = formatDay(cal);
+        cal.set(java.util.Calendar.DAY_OF_MONTH, 26);
+        shiftToBusinessDay(cal);
+        return today.compareTo(formatDay(cal)) <= 0;
     }
 
     /** This month's payment day (yyyy-MM-dd). */
@@ -3250,11 +3399,8 @@ final class NewsStore {
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));
         cal.setTimeInMillis(fromMs);
         cal.set(java.util.Calendar.DAY_OF_MONTH, day);
-        SimpleDateFormat format = new SimpleDateFormat(
-                "yyyy-MM-dd", Locale.JAPAN);
-        format.setTimeZone(
-                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
-        return format.format(cal.getTime());
+        shiftToBusinessDay(cal);
+        return formatDay(cal);
     }
 
     /**
@@ -3276,6 +3422,7 @@ final class NewsStore {
                         item.optLong("amountYen", 0), Long::sum);
             }
         }
+        byPlace.values().removeIf(v -> v <= 0);
         List<java.util.Map.Entry<String, Long>> sorted =
                 new ArrayList<>(byPlace.entrySet());
         Collections.sort(sorted, (a, b) -> Long.compare(
@@ -3487,11 +3634,8 @@ final class NewsStore {
         cal.setTimeInMillis(fromMs);
         cal.add(java.util.Calendar.MONTH, 1);
         cal.set(java.util.Calendar.DAY_OF_MONTH, day);
-        SimpleDateFormat format = new SimpleDateFormat(
-                "yyyy-MM-dd", Locale.JAPAN);
-        format.setTimeZone(
-                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
-        return format.format(cal.getTime());
+        shiftToBusinessDay(cal);
+        return formatDay(cal);
     }
 
     /** Next occurrence of a monthly payment day (yyyy-MM-dd). */
@@ -3531,17 +3675,8 @@ final class NewsStore {
             day = Math.min(day, cal.getActualMaximum(
                     java.util.Calendar.DAY_OF_MONTH));
             cal.set(java.util.Calendar.DAY_OF_MONTH, day);
-            int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
-            if (dow == java.util.Calendar.SATURDAY) {
-                cal.add(java.util.Calendar.DAY_OF_MONTH, 2);
-            } else if (dow == java.util.Calendar.SUNDAY) {
-                cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
-            }
-            SimpleDateFormat format = new SimpleDateFormat(
-                    "yyyy-MM-dd", Locale.JAPAN);
-            format.setTimeZone(
-                    java.util.TimeZone.getTimeZone("Asia/Tokyo"));
-            return format.format(cal.getTime());
+            shiftToBusinessDay(cal);
+            return formatDay(cal);
         } catch (NumberFormatException e) {
             return "";
         }
@@ -3763,6 +3898,17 @@ final class NewsStore {
      * request 2026-12-19); they stay in 純資産・資産内訳.
      * Returns null when no bank deposit category is present.
      */
+    /** Canonical bank column name; empty becomes 未設定 so
+     *  the row is visible instead of silently affecting the
+     *  surplus from off-screen. */
+    static String normalizeBankName(String bank) {
+        if (bank == null || bank.trim().isEmpty()) return "未設定";
+        String name = bank.trim();
+        if (name.contains("ゆうちょ")) return "ゆうちょ銀行";
+        if (name.contains("三井住友")) return "三井住友銀行";
+        return name;
+    }
+
     static Long bankCashYen(JSONArray categories) {
         java.util.Map<String, Long> byBank =
                 bankCashByBank(categories);
@@ -3793,9 +3939,9 @@ final class NewsStore {
             }
             JSONArray accounts = category.optJSONArray("accounts");
             if (accounts == null || accounts.length() == 0) {
-                byBank.merge(name,
-                        category.optLong("amountYen", 0),
-                        Long::sum);
+                // No breakdown: the total may include
+                // securities cash, so it cannot back the
+                // surplus (SBI exclusion rule).
                 continue;
             }
             for (int j = 0; j < accounts.length(); j++) {
@@ -3804,11 +3950,10 @@ final class NewsStore {
                 String accountName = account.optString("name");
                 // A securities account parked inside a deposit
                 // category still is not bank cash.
-                if (accountName.contains("証券")
-                        || accountName.contains("SBI")) {
+                if (accountName.contains("証券")) {
                     continue;
                 }
-                byBank.merge(accountName,
+                byBank.merge(normalizeBankName(accountName),
                         account.optLong("amountYen", 0),
                         Long::sum);
             }
@@ -3989,8 +4134,13 @@ final class NewsStore {
             int mon = Integer.parseInt(month.substring(5, 7));
             if (mon < 1 || mon > 12) return "";
             if (mon == 12) { year++; mon = 1; } else { mon++; }
-            return String.format(Locale.JAPAN,
-                    "%04d-%02d-26", year, mon);
+            java.util.Calendar cal =
+                    java.util.Calendar.getInstance(
+                            java.util.TimeZone.getTimeZone(
+                                    "Asia/Tokyo"));
+            cal.set(year, mon - 1, 26);
+            shiftToBusinessDay(cal);
+            return formatDay(cal);
         } catch (NumberFormatException e) {
             return "";
         }
@@ -4413,6 +4563,14 @@ final class NewsStore {
                 String date = entry.optString("date");
                 if (amount <= 0 || date.isEmpty()) continue;
                 boolean actual = entry.optBoolean("actual");
+                // 来月給料 is always the ¥200,000 assumption
+                // (user rule), whatever reference amount the
+                // aggregation sent.
+                boolean nextMonthSalary = !actual
+                        && date.length() >= 7
+                        && date.substring(0, 7).compareTo(
+                                snapshotDay.substring(0, 7)) > 0;
+                if (nextMonthSalary) amount = 200_000;
                 JSONObject payment = new JSONObject();
                 payment.put("name", entry.optString(
                         "name", "給料"));
@@ -4427,6 +4585,8 @@ final class NewsStore {
                         && date.compareTo(refDay) <= 0;
                 payment.put("detail", actual
                         ? "収入（実額）"
+                        : nextMonthSalary
+                        ? "収入（200,000円仮定）"
                         : arrivedEstimated
                         ? "収入（推定・入金済み）"
                         : "収入（前年実績の参考値）");
@@ -4644,6 +4804,11 @@ final class NewsStore {
         return out;
     }
 
+    /** Points balances are never part of assets (user rule). */
+    static boolean isPointsName(String name) {
+        return name != null && name.contains("ポイント");
+    }
+
     /** Cloud asset snapshot -> market-shaped rows. */
     static List<JSONObject> parseAssetSnapshot(JSONObject snapshot)
             throws Exception {
@@ -4666,7 +4831,8 @@ final class NewsStore {
         List<JSONObject> items = new ArrayList<>();
         long total = snapshot.optLong("totalYen", 0);
         long updatedAt = parseIsoDate(snapshot.optString("updatedAt"));
-        if (updatedAt <= 0) updatedAt = System.currentTimeMillis();
+        // Missing updatedAt must not look freshly aggregated.
+        if (updatedAt <= 0) updatedAt = 0;
         // Missed aggregation (Muse outage): 支払い管理 rolls
         // forward to today with 推定 transitions; balances
         // stay anchored to the snapshot cash.
@@ -4685,7 +4851,11 @@ final class NewsStore {
         if (categories != null) {
             for (int i = 0; i < categories.length(); i++) {
                 JSONObject category = categories.optJSONObject(i);
-                if (category == null) continue;
+                if (category == null
+                        || isPointsName(
+                                category.optString("name"))) {
+                    continue;
+                }
                 long amount = category.optLong("amountYen", 0);
                 if (amount >= 0) grossAssets += amount;
                 else debtAssets += -amount;
@@ -4719,7 +4889,11 @@ final class NewsStore {
                     compareAssetAmounts(a.optLong("amountYen", 0),
                             b.optLong("amountYen", 0)));
             for (JSONObject category : sortedCategories) {
-                if (category == null) continue;
+                if (category == null
+                        || isPointsName(
+                                category.optString("name"))) {
+                    continue;
+                }
                 body.append(category.optString("name")).append("　")
                         .append(formatYen(
                                 category.optLong("amountYen", 0)))
@@ -4779,16 +4953,24 @@ final class NewsStore {
             JSONArray series = new JSONArray();
             String from = "";
             String to = "";
+            java.util.TreeMap<String, Long> byDate =
+                    new java.util.TreeMap<>();
             for (int i = 0; i < history.length(); i++) {
                 JSONObject point = history.optJSONObject(i);
-                if (point == null) continue;
+                if (point == null || !point.has("totalYen")) {
+                    continue;
+                }
                 String date = point.optString("date");
                 // History starts 2026-12-19; older points are
                 // truncated and never displayed.
                 if (date.compareTo("2026-12-19") < 0) continue;
-                series.put(point.optLong("totalYen", 0));
-                if (from.isEmpty()) from = date;
-                to = date;
+                byDate.put(date, point.optLong("totalYen", 0));
+            }
+            for (java.util.Map.Entry<String, Long> e
+                    : byDate.entrySet()) {
+                series.put(e.getValue().longValue());
+                if (from.isEmpty()) from = e.getKey();
+                to = e.getKey();
             }
             if (series.length() >= 1) {
                 // Debt inclusion changed the history basis (gross
@@ -4815,12 +4997,10 @@ final class NewsStore {
                 String minDate = "";
                 String midDate = "";
                 int pointIndex = 0;
-                for (int i = 0; i < history.length(); i++) {
-                    JSONObject point = history.optJSONObject(i);
-                    if (point == null) continue;
-                    long value = point.optLong("totalYen", 0);
-                    String date = point.optString("date");
-                    if (date.compareTo("2026-12-19") < 0) continue;
+                for (java.util.Map.Entry<String, Long> e
+                        : byDate.entrySet()) {
+                    long value = e.getValue();
+                    String date = e.getKey();
                     if (value > maxV) { maxV = value; maxDate = date; }
                     if (value < minV) { minV = value; minDate = date; }
                     if (pointIndex == series.length() / 2) {
@@ -4852,7 +5032,11 @@ final class NewsStore {
         if (categories != null) {
             for (int i = 0; i < categories.length(); i++) {
                 JSONObject category = categories.optJSONObject(i);
-                if (category == null) continue;
+                if (category == null
+                        || isPointsName(
+                                category.optString("name"))) {
+                    continue;
+                }
                 long amount = category.optLong("amountYen", 0);
                 JSONObject entry = new JSONObject();
                 entry.put("name", category.optString("name"));
@@ -4877,6 +5061,7 @@ final class NewsStore {
                     for (JSONObject account : sortedAccounts) {
                         String accountName = displayDebtName(
                                 account.optString("name"));
+                        if (isPointsName(accountName)) continue;
                         accountTotals.merge(accountName,
                                 account.optLong("amountYen", 0),
                                 Long::sum);
@@ -5218,6 +5403,13 @@ final class NewsStore {
         // 現金 for the 差し引き余剰: bank deposits only.
         // SBI証券の現金（預り金・MRF）や投資信託は余剰に
         // 含めない (user request 2026-12-19).
+        for (int i = 0; i < payments.length(); i++) {
+            JSONObject payment = payments.optJSONObject(i);
+            if (payment != null) {
+                payment.put("bank", normalizeBankName(
+                        payment.optString("bank")));
+            }
+        }
         Long bankCash = bankCashYen(categories);
         long cashYen = bankCash == null ? 0 : bankCash;
         boolean hasCash = bankCash != null;
@@ -5243,7 +5435,7 @@ final class NewsStore {
             List<java.util.Map<String, Long>> bankEnds =
                     paymentBankMonthEnds(payments,
                             hasCash ? bankCashJson : null,
-                            updatedAt);
+                            refAt);
             java.util.Map<Integer, Long> remainings =
                     paymentRowRemainings(payments,
                             hasCash ? bankCashJson : null);
@@ -5265,7 +5457,7 @@ final class NewsStore {
                                         .equals(paymentGroup(
                                                 payment.optString(
                                                         "date"),
-                                                updatedAt))) {
+                                                refAt))) {
                             rows.add(i);
                         }
                     }
@@ -5359,6 +5551,11 @@ final class NewsStore {
             paymentItem.put("marketName", "支払いリスト");
             paymentItem.put("assetPayments", payments);
             paymentItem.put("assetUpdatedAt", updatedAt);
+            // Display grouping must use the same reference
+            // time the rows were generated with, or the month
+            // boundary regroups them wrongly until the next
+            // aggregation.
+            paymentItem.put("assetRefAt", refAt);
             paymentItem.put("assetStale", stale);
             paymentItem.put("rollForward", stale);
             if (hasCash) {
@@ -8251,7 +8448,8 @@ final class NewsStore {
         File imgDir = new File(dir(context), "img");
         File[] files = imgDir.listFiles();
         if (files == null) return;
-        List<String> keep = new ArrayList<>();
+        java.util.Set<String> keep =
+                new java.util.HashSet<>();
         for (int i = 0; i < articles.length(); i++) {
             JSONObject o = articles.optJSONObject(i);
             if (o == null) continue;
@@ -8283,8 +8481,38 @@ final class NewsStore {
                 }
             }
         }
+        long now = System.currentTimeMillis();
+        long keptBytes = 0;
+        List<File> keptFiles = new ArrayList<>();
         for (File file : files) {
-            if (!keep.contains(file.getName())) file.delete();
+            if (keep.contains(file.getName())) {
+                keptBytes += file.length();
+                keptFiles.add(file);
+                continue;
+            }
+            // A parallel enrich may have just downloaded this
+            // image before its article merges into the store;
+            // deleting it would pin a permanent missing image.
+            if (file.getName().endsWith(".tmp")
+                    && now - file.lastModified() < 10 * 60_000L) {
+                continue;
+            }
+            if (now - file.lastModified() < 10 * 60_000L) {
+                continue;
+            }
+            file.delete();
+        }
+        // Total image cache cap: oldest referenced files go
+        // first (they re-download on next refresh if needed).
+        long cap = 256L * 1024 * 1024;
+        if (keptBytes > cap) {
+            keptFiles.sort((a, b) -> Long.compare(
+                    a.lastModified(), b.lastModified()));
+            for (File file : keptFiles) {
+                if (keptBytes <= cap) break;
+                keptBytes -= file.length();
+                file.delete();
+            }
         }
     }
 
@@ -8389,7 +8617,26 @@ final class NewsStore {
      */
     static String decodeText(byte[] bytes) {
         if (bytes == null) return "";
-        int head = Math.min(bytes.length, 2048);
+        if (bytes.length >= 3
+                && (bytes[0] & 0xFF) == 0xEF
+                && (bytes[1] & 0xFF) == 0xBB
+                && (bytes[2] & 0xFF) == 0xBF) {
+            return new String(bytes, 3, bytes.length - 3,
+                    StandardCharsets.UTF_8);
+        }
+        if (bytes.length >= 2
+                && (bytes[0] & 0xFF) == 0xFF
+                && (bytes[1] & 0xFF) == 0xFE) {
+            return new String(bytes,
+                    java.nio.charset.StandardCharsets.UTF_16LE);
+        }
+        if (bytes.length >= 2
+                && (bytes[0] & 0xFF) == 0xFE
+                && (bytes[1] & 0xFF) == 0xFF) {
+            return new String(bytes,
+                    java.nio.charset.StandardCharsets.UTF_16BE);
+        }
+        int head = Math.min(bytes.length, 8192);
         String ascii = new String(bytes, 0, head,
                 StandardCharsets.US_ASCII).toLowerCase(Locale.ROOT);
         Matcher m = Pattern.compile(
@@ -8429,15 +8676,25 @@ final class NewsStore {
 
     private static byte[] fetchBytes(String url, int maxBytes)
             throws Exception {
+        // Cleartext is blocked by the manifest; upgrade so
+        // http-only image/feed URLs still work over https.
+        if (url != null && url.startsWith("http://")) {
+            url = "https://" + url.substring(7);
+        }
         Exception last = null;
+        long retryAfterMs = 0;
         long deadline = System.currentTimeMillis()
                 + FETCH_DEADLINE_MS;
         for (int attempt = 0; attempt < FETCH_ATTEMPTS; attempt++) {
             long remaining = deadline - System.currentTimeMillis();
             if (remaining <= 0) break;
             if (attempt > 0) {
-                Thread.sleep(Math.min(
-                        retryBackoffMs(attempt - 1), remaining));
+                Thread.sleep(Math.min(Math.max(
+                        retryBackoffMs(attempt - 1),
+                        retryAfterMs), remaining));
+            }
+            if (backgroundCancelled) {
+                throw new java.io.IOException("cancelled");
             }
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(url).openConnection();
@@ -8449,6 +8706,17 @@ final class NewsStore {
             conn.setInstanceFollowRedirects(true);
             try {
                 int status = conn.getResponseCode();
+                if (status == 429) {
+                    String retryAfter =
+                            conn.getHeaderField("Retry-After");
+                    try {
+                        retryAfterMs = Math.min(10_000L,
+                                Long.parseLong(retryAfter.trim())
+                                        * 1000L);
+                    } catch (Exception ignored) {
+                        retryAfterMs = 0;
+                    }
+                }
                 if (status < 200 || status >= 300) {
                     java.io.IOException e = new java.io.IOException(
                             "HTTP " + status + " " + url);
@@ -8467,11 +8735,15 @@ final class NewsStore {
                     continue;
                 }
                 return bytes;
+            } catch (java.net.MalformedURLException e) {
+                throw e; // bad/relative URL: retrying cannot help
             } catch (java.io.IOException e) {
                 if (e.getMessage() != null
-                        && e.getMessage().startsWith("HTTP ")
+                        && (e.getMessage().startsWith("response over")
+                        || e.getMessage().startsWith("cancelled")
+                        || (e.getMessage().startsWith("HTTP ")
                         && !isRetryableStatus(Integer.parseInt(
-                                e.getMessage().substring(5, 8)))) {
+                                e.getMessage().substring(5, 8)))))) {
                     throw e;
                 }
                 last = e;

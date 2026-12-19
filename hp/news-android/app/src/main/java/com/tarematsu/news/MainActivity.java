@@ -285,6 +285,8 @@ public class MainActivity extends Activity {
     private String lastError = "";
     private int loadGeneration;
     private boolean commentsNewest;
+    private boolean spentPrevMonth;
+    private ScrollView detailScroll;
     private float fontScale = 1f;
     // Infinite scroll: render the merged latest+cached list in chunks.
     private static final int CHUNK = 30;
@@ -321,6 +323,10 @@ public class MainActivity extends Activity {
             pendingMailUid =
                     getIntent().getLongExtra("mailUid", 0);
             openMailRefresh = true;
+            // Consume so Activity recreation does not replay
+            // the same notification mail.
+            getIntent().removeExtra("openMail");
+            getIntent().removeExtra("mailUid");
         }
         showList();
         loadCategoryAsync(true);
@@ -331,11 +337,36 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null
-                && intent.getBooleanExtra("openMail", false)
-                && screen != Screen.XXX) {
+                && intent.getBooleanExtra("openMail", false)) {
+            // Explicit notification tap: leave XXX (locking
+            // it) and open the mail instead of ignoring it.
             pendingMailUid = intent.getLongExtra("mailUid", 0);
             openMailRefresh = true;
+            intent.removeExtra("openMail");
+            intent.removeExtra("mailUid");
             selectSource("メール");
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions,
+                grantResults);
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == android.content.pm
+                        .PackageManager.PERMISSION_GRANTED;
+        if (!granted) return;
+        if (requestCode == 4204
+                && "天気".equals(selectedSource)
+                && screen == Screen.LIST) {
+            // Location just granted: refetch instead of
+            // keeping the fixed-default-point forecast.
+            refresh(true);
+        }
+        if (requestCode == 4203) {
+            new Thread(() -> MailNotifier.check(this),
+                    "mail-notify").start();
         }
     }
 
@@ -751,8 +782,23 @@ public class MainActivity extends Activity {
         root.addView(listArea, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(bottomNav(), fixedRow(62));
-        setContentView(root);
+        setContentViewWithInsets(root);
         refreshList();
+    }
+
+    /** Android 15 edge-to-edge: pad roots by system bars so
+     *  top/bottom bars are not under status/gesture bars.
+     *  XXX immersive keeps its own full-screen root. */
+    void setContentViewWithInsets(View root) {
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right,
+                    bars.bottom);
+            return insets;
+        });
+        setContentView(root);
+        root.requestApplyInsets();
     }
 
     private LinearLayout.LayoutParams fixedRow(int heightDp) {
@@ -874,8 +920,7 @@ public class MainActivity extends Activity {
                         + "集計を使っています。クレカ利用額も"
                         + "Muse経由集計が基本で、端末集計は"
                         + "1日1回のバッファです。ニュース・"
-                        + "メール・株価はアプリ単体で取得します。"
-                        + "XXXは自宅サーバーの動画フィードです。",
+                        + "メール・株価はアプリ単体で取得します。",
                 14, GRAY, false);
         assetsNote.setPadding(0, dp(8), 0, dp(12));
         assetsNote.setLineSpacing(0, 1.35f);
@@ -895,7 +940,7 @@ public class MainActivity extends Activity {
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+        setContentViewWithInsets(root);
 
         new Thread(() -> {
             String text;
@@ -1158,6 +1203,10 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
+        if (!KakuyomuViewer.SOURCE.equals(source)
+                && kakuyomuViewer != null) {
+            kakuyomuViewer.invalidateAsync();
+        }
         if (KakuyomuViewer.SOURCE.equals(source)) {
             if (screen == Screen.XXX) exitXxx();
             selectedSource = source;
@@ -1583,6 +1632,7 @@ public class MainActivity extends Activity {
 
     /** Open the notification's mail body directly, if loaded. */
     private void openPendingMail() {
+        if (screen != Screen.LIST) return;
         if (pendingMailUid <= 0) return;
         String id = String.valueOf(pendingMailUid);
         for (int i = 0; i < mailAll.length(); i++) {
@@ -1849,13 +1899,27 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_LONG).show();
                 return;
             }
+            saveButton.setEnabled(false);
             saveButton.setText("接続確認中…");
+            boolean accountChanged = !GmailImap.email(this)
+                    .equalsIgnoreCase(email);
             new Thread(() -> {
                 String result;
                 boolean ok = false;
                 try {
-                    GmailImap.saveCredentials(this, email, password);
-                    int count = GmailImap.testConnection(this);
+                    // Verify first: a typo must not overwrite a
+                    // working account.
+                    int count = GmailImap.testCredentials(
+                            email, password);
+                    GmailImap.saveCredentials(this, email,
+                            password);
+                    if (accountChanged) {
+                        MailNotifier.resetWatermark(this);
+                        prefs().edit().remove("mailReadIds")
+                                .apply();
+                        NewsStore.clearMailArticles(this);
+                        MailIdleService.stop(this);
+                    }
                     result = "Gmail接続OK（受信トレイ " + count
                             + "件）。単体受信を開始します";
                     ok = true;
@@ -1865,13 +1929,22 @@ public class MainActivity extends Activity {
                 String message = result;
                 boolean success = ok;
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     Toast.makeText(this, message,
                             Toast.LENGTH_LONG).show();
+                    saveButton.setEnabled(true);
                     if (success) {
                         MailIdleService.start(this);
-                        selectedSource = "メール";
-                        showList();
-                        refresh(false);
+                        // Never steal the screen (above all
+                        // XXX, which must lock on exit) when
+                        // the user moved on during the check.
+                        if (screen == Screen.SETTINGS
+                                || (screen == Screen.LIST
+                                        && "メール".equals(
+                                                selectedSource))) {
+                            selectSource("メール");
+                            refresh(false);
+                        }
                     } else {
                         saveButton.setText("保存して接続確認");
                     }
@@ -1887,10 +1960,17 @@ public class MainActivity extends Activity {
             deleteButton.setBackground(
                     outline(Color.rgb(235, 90, 90), 24));
             deleteButton.setOnClickListener(v -> {
+                int generation = GmailImap.accountGeneration();
                 // clearCredentials waits on INBOX_LOCK, which a
                 // slow mail fetch may hold; never block the UI.
-                new Thread(() -> GmailImap.clearCredentials(this),
-                        "gmail-clear").start();
+                // The generation guard stops this delete from
+                // wiping an account saved in the meantime.
+                new Thread(() -> {
+                    GmailImap.clearCredentials(this, generation);
+                    MailNotifier.resetWatermark(this);
+                    prefs().edit().remove("mailReadIds").apply();
+                    NewsStore.clearMailArticles(this);
+                }, "gmail-clear").start();
                 MailIdleService.stop(this);
                 Toast.makeText(this, "Gmailアカウントを削除しました",
                         Toast.LENGTH_SHORT).show();
@@ -2047,7 +2127,8 @@ public class MainActivity extends Activity {
                 Color.rgb(245, 146, 0), Color.rgb(235, 90, 90),
                 Color.rgb(155, 109, 235), Color.rgb(90, 200, 120),
             };
-            bg = palette[Math.abs(lower.hashCode()) % palette.length];
+            bg = palette[Math.floorMod(lower.hashCode(),
+                    palette.length)];
         }
         TextView avatar = tv(label, label.length() > 2 ? 11 : 17,
                 fg, true);
@@ -2437,7 +2518,8 @@ public class MainActivity extends Activity {
         if (showCard && article.optBoolean("cardUsage")) {
             LinearLayout spentBox = col();
             root.addView(spentBox);
-            renderSpentSection(spentBox, article, false);
+            renderSpentSection(spentBox, article,
+                    spentPrevMonth);
         }
         if (showAssets) {
             root.addView(assetSectionTitle("保有資産"));
@@ -2471,6 +2553,7 @@ public class MainActivity extends Activity {
             button.setFocusable(true);
             button.setContentDescription(labels[i] + "の明細");
             button.setOnClickListener(v -> {
+                spentPrevMonth = targetPrev;
                 root.removeAllViews();
                 renderSpentSection(root, article, targetPrev);
             });
@@ -2604,8 +2687,11 @@ public class MainActivity extends Activity {
             month = Integer.parseInt(monthText.substring(5, 7));
         } catch (Exception e) {
             // Derive from the newest item date (YYYY-MM-DD).
-            String date = items != null && items.length() > 0
-                    ? items.optJSONObject(0).optString("date") : "";
+            JSONObject firstItem = items != null
+                    && items.length() > 0
+                    ? items.optJSONObject(0) : null;
+            String date = firstItem != null
+                    ? firstItem.optString("date") : "";
             if (date.length() < 7) return;
             try {
                 year = Integer.parseInt(date.substring(0, 4));
@@ -2614,6 +2700,7 @@ public class MainActivity extends Activity {
                 return;
             }
         }
+        if (month < 1 || month > 12) return;
         long[] perDay = new long[32];
         if (items != null) {
             for (int i = 0; i < items.length(); i++) {
@@ -2734,17 +2821,13 @@ public class MainActivity extends Activity {
      */
     /** Group of a payment row; rows cached by older versions
      *  have no group field, so derive it from the date. */
-    private String paymentGroupOf(JSONObject payment) {
-        // Derive from the date so cached rows from older
-        // versions (plain 今月支払い/来月支払い, or a previous
-        // month's label) land in the current labeled groups.
+    private String paymentGroupOf(JSONObject payment,
+            long refAt) {
         String group = NewsStore.paymentGroup(
-                payment.optString("date"),
-                System.currentTimeMillis());
+                payment.optString("date"), refAt);
         if (!group.isEmpty()) return group;
         String stored = payment.optString("group");
-        String[] labels = NewsStore.paymentGroupLabels(
-                System.currentTimeMillis());
+        String[] labels = NewsStore.paymentGroupLabels(refAt);
         return stored.startsWith("来月") ? labels[1] : labels[0];
     }
 
@@ -2761,7 +2844,8 @@ public class MainActivity extends Activity {
         }
         JSONArray payments = article.optJSONArray("assetPayments");
         if (payments == null) payments = new JSONArray();
-        long now = System.currentTimeMillis();
+        long now = article.optLong("assetRefAt", 0);
+        if (now <= 0) now = System.currentTimeMillis();
         String[] paymentGroups =
                 NewsStore.paymentGroupLabels(now);
         boolean hasCash = article.has("assetCashYen");
@@ -2812,8 +2896,8 @@ public class MainActivity extends Activity {
                     if (payment != null
                             && bank.equals(
                                     payment.optString("bank"))
-                            && group.equals(
-                                    paymentGroupOf(payment))) {
+                            && group.equals(paymentGroupOf(
+                                    payment, now))) {
                         rows.add(i);
                     }
                 }
@@ -2878,12 +2962,19 @@ public class MainActivity extends Activity {
                     boolean transfer =
                             payment.optBoolean("transfer");
                     String date = payment.optString("date");
-                    String dateText = date.length() >= 10
-                            ? Integer.parseInt(
+                    String dateText = date;
+                    if (date.length() >= 10
+                            && date.charAt(4) == '-'
+                            && date.charAt(7) == '-') {
+                        try {
+                            dateText = Integer.parseInt(
                                     date.substring(5, 7))
                                     + "/" + Integer.parseInt(
-                                            date.substring(8, 10))
-                            : date;
+                                            date.substring(8, 10));
+                        } catch (NumberFormatException ignored) {
+                            dateText = date;
+                        }
+                    }
                     // One line: "12/28 家賃 -¥35,330 残り¥55,714".
                     // Payments always carry "-"; income /
                     // transfer-in / carryover carry "+".
@@ -4525,12 +4616,14 @@ public class MainActivity extends Activity {
         font.setOnClickListener(v -> {
             fontScale = fontScale >= 1.3f ? 0.9f : fontScale + 0.2f;
             prefs().edit().putFloat("fontScale", fontScale).apply();
-            showMailDetail(mail, scrollY);
+            showMailDetail(mail, detailScroll != null
+                    ? detailScroll.getScrollY() : scrollY);
         });
         topBar.addView(font);
         root.addView(topBar, fixedRow(56));
 
         ScrollView scroll = new ScrollView(this);
+        detailScroll = scroll;
         scroll.setBackgroundColor(BG);
         LinearLayout body = col();
         body.setPadding(dp(16), dp(4), dp(16), dp(24));
@@ -4652,7 +4745,7 @@ public class MainActivity extends Activity {
         reply.setOnClickListener(v -> replyMail(mail));
         actions.addView(reply, weight(1f));
         root.addView(actions, fixedRow(72));
-        setContentView(root);
+        setContentViewWithInsets(root);
         if (scrollY > 0) {
             scroll.post(() -> scroll.scrollTo(0, scrollY));
         }
@@ -4686,7 +4779,8 @@ public class MainActivity extends Activity {
         font.setOnClickListener(v -> {
             fontScale = fontScale >= 1.3f ? 0.9f : fontScale + 0.2f;
             prefs().edit().putFloat("fontScale", fontScale).apply();
-            showDetail(article, scrollY);
+            showDetail(article, detailScroll != null
+                    ? detailScroll.getScrollY() : scrollY);
         });
         topBar.addView(font);
         TextView share = tv("⤴", 22, INK, false);
@@ -4696,6 +4790,7 @@ public class MainActivity extends Activity {
         root.addView(topBar, fixedRow(56));
 
         ScrollView scroll = new ScrollView(this);
+        detailScroll = scroll;
         scroll.setBackgroundColor(BG);
         LinearLayout body = col();
         body.setPadding(dp(16), dp(8), dp(16), dp(32));
@@ -4813,7 +4908,7 @@ public class MainActivity extends Activity {
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+        setContentViewWithInsets(root);
         if (scrollY > 0) {
             scroll.post(() -> scroll.scrollTo(0, scrollY));
         }
@@ -5545,6 +5640,8 @@ public class MainActivity extends Activity {
         if (fetchingComments) return;
         fetchingComments = true;
         final int generation = ++commentFetchGeneration;
+        final String fetchKey = currentKey();
+        final String fetchUrl = article.optString("url");
         // Watchdog: 取得中… must always end. The fetch itself
         // is deadline-bounded now, but a lock queue ahead of
         // it must not pin the button for the session.
@@ -5571,7 +5668,7 @@ public class MainActivity extends Activity {
                 message = "取得に失敗しました（オンラインで再試行してください）";
             }
             try {
-                loaded = NewsStore.load(this, currentKey());
+                loaded = NewsStore.load(this, fetchKey);
             } catch (Throwable ignored) {
                 // Flag release below must run regardless.
             }
@@ -5580,6 +5677,11 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (generation != commentFetchGeneration) return;
                 fetchingComments = false;
+                if (isFinishing() || isDestroyed()) return;
+                // Only adopt the reloaded list for the category
+                // it came from, and only redraw the detail if
+                // the same article is still showing.
+                if (!fetchKey.equals(currentKey())) return;
                 setArticles(loadedArticles);
                 JSONObject updated = article;
                 for (int i = 0; i < articles.length(); i++) {
@@ -5590,7 +5692,12 @@ public class MainActivity extends Activity {
                         break;
                     }
                 }
-                if (screen == Screen.DETAIL) showDetail(updated, scrollY);
+                if (screen == Screen.DETAIL
+                        && currentArticle != null
+                        && fetchUrl.equals(
+                                currentArticle.optString("url"))) {
+                    showDetail(updated, scrollY);
+                }
                 Toast.makeText(this, resultMessage, Toast.LENGTH_SHORT)
                         .show();
             });
@@ -5676,6 +5783,11 @@ public class MainActivity extends Activity {
             {"paypal", "paypal.com", "paypal.co.jp",
                     "paypalobjects.com"},
             {"mercari", "mercari.com", "mercari.jp"},
+            {"jcb", "jcb.co.jp", "jcb.com"},
+            {"dcard", "d-card.jp", "dcard.docomo.ne.jp"},
+            {"linepay", "linepay.me", "line.me"},
+            {"kakuyomu", "kakuyomu.jp"},
+            {"moneyforward", "moneyforward.com"},
             {"paypay", "paypay.ne.jp", "paypay-bank.co.jp",
                     "paypay-card.co.jp"},
             {"mufg", "mufg.jp", "mufg.com"},
@@ -5798,9 +5910,20 @@ public class MainActivity extends Activity {
             return false;
         }
         if (SUSPICIOUS_TLDS.contains(tld)) return false;
-        if (SHORTENER_HOSTS.contains(host)) return false;
+        for (String shortener : SHORTENER_HOSTS) {
+            if (host.equals(shortener)
+                    || host.endsWith("." + shortener)) {
+                return false;
+            }
+        }
         // Keyword-stuffed hosts (secure-login-verify-...).
         int keywords = 0;
+        for (String kw : new String[]{"login", "signin",
+                "verify", "verification", "secure", "account",
+                "update", "confirm", "auth", "password",
+                "wallet", "recover", "suspended"}) {
+            if (host.contains(kw)) keywords++;
+        }
         for (String label : labels) {
             for (String segment : label.split("-")) {
                 switch (segment) {
