@@ -3683,6 +3683,29 @@ public class MainActivityLayoutTest {
         assertEquals(null,
                 KakuyomuViewer.tabAfterSwipe("閲覧履歴", 1));
 
+        // Gesture direction lock (dpPx = 1): vertical scroll
+        // starts win early, taps and short drifts stay
+        // undecided, only a long clearly-sideways drag locks
+        // horizontal. Regression: the list ScrollView used to
+        // swallow vertical drags, and a small sideways drift
+        // switched tabs by mistake.
+        assertEquals(KakuyomuViewer.GESTURE_VERTICAL,
+                KakuyomuViewer.gestureDecision(4, 40, 1f));
+        assertEquals(KakuyomuViewer.GESTURE_VERTICAL,
+                KakuyomuViewer.gestureDecision(30, 30, 1f));
+        assertEquals(KakuyomuViewer.GESTURE_VERTICAL,
+                KakuyomuViewer.gestureDecision(-50, 35, 1f));
+        assertEquals(KakuyomuViewer.GESTURE_UNDECIDED,
+                KakuyomuViewer.gestureDecision(10, 6, 1f));
+        assertEquals(KakuyomuViewer.GESTURE_UNDECIDED,
+                KakuyomuViewer.gestureDecision(24, 2, 1f));
+        assertEquals(KakuyomuViewer.GESTURE_HORIZONTAL,
+                KakuyomuViewer.gestureDecision(-60, 10, 1f));
+        assertEquals(KakuyomuViewer.GESTURE_HORIZONTAL,
+                KakuyomuViewer.gestureDecision(45, 15, 1f));
+        assertTrue(KakuyomuViewer.SWIPE_SWITCH_DP
+                > MainActivity.SWIPE_SWITCH_THRESHOLD_DP);
+
         // Genre ranking / keyword search URLs.
         assertTrue(KakuyomuViewer.rankingUrl("")
                 .endsWith("/rankings/all/weekly"));

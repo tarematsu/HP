@@ -178,6 +178,35 @@ final class KakuyomuViewer {
                 ? null : TABS[next];
     }
 
+    // List gesture tuning. Stricter than the ニュース tab (lock
+    // 18dp / ratio 1.6 / switch 36dp): on カクヨム the rows are
+    // tall tap targets, so a tap or the start of a vertical
+    // scroll must not drift into a tab switch.
+    static final int SWIPE_LOCK_SLOP_DP = 28;
+    static final int SWIPE_SWITCH_DP = 56;
+    static final int GESTURE_UNDECIDED = 0;
+    static final int GESTURE_HORIZONTAL = 1;
+    static final int GESTURE_VERTICAL = 2;
+
+    /**
+     * Direction lock for a list drag of (dx, dy) px. Vertical
+     * wins early (past 12dp unless clearly sideways) so vertical
+     * scrolling starts without fighting the tab swipe;
+     * horizontal needs a long, clearly sideways move.
+     */
+    static int gestureDecision(float dx, float dy, float dpPx) {
+        float absX = Math.abs(dx);
+        float absY = Math.abs(dy);
+        if (absY > 12 * dpPx && absY >= absX * 0.6f) {
+            return GESTURE_VERTICAL;
+        }
+        if (absX > SWIPE_LOCK_SLOP_DP * dpPx
+                && absX > absY * 2f) {
+            return GESTURE_HORIZONTAL;
+        }
+        return GESTURE_UNDECIDED;
+    }
+
     static int clampTextSize(int sizeSp) {
         return Math.max(MIN_TEXT_SIZE_SP,
                 Math.min(MAX_TEXT_SIZE_SP, sizeSp));
@@ -312,11 +341,16 @@ final class KakuyomuViewer {
 
     /**
      * List scroll view whose horizontal swipe switches the
-     * 検索 / ランキング / 直近更新 / 閲覧履歴 tab (same gesture rules as
-     * the ニュース tab: direction locks on the first decisive
-     * move, finger-follow with damping, extra damping and no
-     * switch at the clamped ends). Vertical scrolling and row
-     * taps are untouched.
+     * 検索 / ランキング / 直近更新 / 閲覧履歴 tab (direction locks
+     * on the first decisive move, finger-follow with damping,
+     * extra damping and no switch at the clamped ends).
+     *
+     * Vertical scrolling must delegate to ScrollView's own
+     * intercept: overriding onInterceptTouchEvent and always
+     * returning false (the previous implementation) meant the
+     * scroll view never took the gesture over from the
+     * clickable rows, so 上下スワイプ did nothing on the list.
+     * ScrollView also has to see ACTION_DOWN to track the drag.
      */
     private final class SwipeScrollView extends ScrollView {
         private float startX;
@@ -336,25 +370,35 @@ final class KakuyomuViewer {
                     startY = event.getY();
                     horizontal = false;
                     vertical = false;
+                    super.onInterceptTouchEvent(event);
                     return false;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    // Second finger: abandon the tab swipe and
+                    // leave the gesture to plain scrolling.
+                    if (!horizontal) vertical = true;
+                    return super.onInterceptTouchEvent(event);
                 case MotionEvent.ACTION_MOVE: {
                     if (horizontal) return true;
-                    if (vertical) return false;
+                    if (vertical) {
+                        return super.onInterceptTouchEvent(event);
+                    }
                     float dx = event.getX() - startX;
                     float dy = event.getY() - startY;
-                    if (MainActivity.isHorizontalSwipe(
-                            dx, dy, dp(18))) {
+                    float dpPx = activity.getResources()
+                            .getDisplayMetrics().density;
+                    int decision = gestureDecision(dx, dy, dpPx);
+                    if (decision == GESTURE_HORIZONTAL) {
                         horizontal = true;
                         return true;
                     }
-                    if (Math.abs(dy) > dp(12)
-                            && Math.abs(dy) >= Math.abs(dx)) {
+                    if (decision == GESTURE_VERTICAL) {
                         vertical = true;
+                        return super.onInterceptTouchEvent(event);
                     }
                     return false;
                 }
                 default:
-                    return false;
+                    return super.onInterceptTouchEvent(event);
             }
         }
 
@@ -379,12 +423,15 @@ final class KakuyomuViewer {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
                     float dx = event.getX() - startX;
+                    float dy = event.getY() - startY;
                     horizontal = false;
+                    // Switch only on a long, still-sideways
+                    // release; a tap that drifted sideways or a
+                    // diagonal scroll start falls back instead.
                     String target = event.getActionMasked()
                             == MotionEvent.ACTION_UP
-                            && Math.abs(dx) >= dp(
-                                    MainActivity
-                                            .SWIPE_SWITCH_THRESHOLD_DP)
+                            && Math.abs(dx) >= dp(SWIPE_SWITCH_DP)
+                            && Math.abs(dx) > Math.abs(dy) * 1.5f
                             ? tabAfterSwipe(tab, dx < 0 ? 1 : -1)
                             : null;
                     if (target != null) {
@@ -1292,7 +1339,9 @@ final class KakuyomuViewer {
         TextView body = tv(
                 episode.body, textSizeSp(), INK, false);
         body.setLineSpacing(0, lineSpacing());
-        body.setTextIsSelectable(true);
+        // Not textIsSelectable: a selectable TextView claims
+        // the touch (selection handling) and blocks the parent
+        // ScrollView from taking over 上下スワイプ.
         bodyView = body;
         content.addView(body);
 
