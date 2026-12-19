@@ -2220,13 +2220,14 @@ final class KakuyomuViewer {
 
     /**
      * Due for the periodic refresh, on the same terms as the
-     * news categories: cache at least BACKGROUND_MIN_AGE_MS
-     * (2.5h, so it lands inside the 3h cycle) old, with a 1h
-     * backoff after a failure. Never fetched counts as due.
+     * news categories: cache at least the selected sync
+     * cycle's minimum age old (2.5h at the 3h default), with
+     * a 1h backoff after a failure. Never fetched counts as
+     * due; 同期リズム off (min age Long.MAX_VALUE) never does.
      */
     static boolean accountCacheDue(long now, long fetchedAt,
-                                   long errorAt) {
-        if (now - fetchedAt < NewsStore.BACKGROUND_MIN_AGE_MS) {
+                                   long errorAt, long minAgeMs) {
+        if (now - fetchedAt < minAgeMs) {
             return false;
         }
         return !(errorAt > fetchedAt
@@ -2234,11 +2235,17 @@ final class KakuyomuViewer {
                         < NewsStore.BACKGROUND_FAILURE_BACKOFF_MS);
     }
 
+    static boolean accountCacheDue(long now, long fetchedAt,
+                                   long errorAt) {
+        return accountCacheDue(now, fetchedAt, errorAt,
+                NewsStore.BACKGROUND_MIN_AGE_MS);
+    }
+
     /**
      * Periodic refresh of 直近更新 / 閲覧履歴 / ランキング,
      * called from the same 30-min Wi-Fi job that rotates the
      * news categories (see RefreshJobService), so all three
-     * stay inside the 3h auto-refresh cycle. The account
+     * stay inside the selected sync cycle. The account
      * lists need the login cookie; ランキング (the selected
      * genre only, so one fetch per cycle) does not. Without
      * a session, or on any failure, the persisted cache is
@@ -2246,6 +2253,7 @@ final class KakuyomuViewer {
      * when attempted and everything failed, -1 when not due.
      */
     static int refreshStaleAccountCache(Context context) {
+        long minAgeMs = NewsStore.backgroundMinAgeMs(context);
         KakuyomuViewer viewer =
                 new KakuyomuViewer(context.getApplicationContext());
         long now = System.currentTimeMillis();
@@ -2257,7 +2265,8 @@ final class KakuyomuViewer {
                         accountCacheKey(tabName) + ":at", 0);
                 long errorAt = viewer.prefs().getLong(
                         accountCacheKey(tabName) + ":errorAt", 0);
-                if (accountCacheDue(now, fetchedAt, errorAt)) {
+                if (accountCacheDue(now, fetchedAt, errorAt,
+                        minAgeMs)) {
                     accountDue = true;
                 }
             }
@@ -2268,7 +2277,7 @@ final class KakuyomuViewer {
         boolean rankingDue = accountCacheDue(now,
                 viewer.prefs().getLong(rankingKey + ":at", 0),
                 viewer.prefs().getLong(
-                        rankingKey + ":errorAt", 0));
+                        rankingKey + ":errorAt", 0), minAgeMs);
         if (!accountDue && !rankingDue) {
             viewer.executor.shutdownNow();
             return -1;

@@ -80,7 +80,13 @@ import java.util.concurrent.Executors;
  * Articles/comments are prefetched and cached for offline reading.
  */
 public class MainActivity extends Activity {
-    private static final int JOB_ID = 4201;
+    static final int SYNC_JOB_ID = 4201;
+    static final int MAIL_JOB_ID = 4202;
+    // One-off catch-up run scheduled when the sync rhythm is
+    // shortened (or turned back on) in settings, so the new
+    // rhythm takes effect immediately instead of at the next
+    // periodic window. Same unmetered constraint.
+    static final int SYNC_NOW_JOB_ID = 4203;
     // Rough Wi-Fi auto-refresh: while the app is open, check every
     // 30 min (and when an unmetered network appears) and refresh the
     // visible category only once it is 45+ min old. Attempts are at
@@ -91,7 +97,8 @@ public class MainActivity extends Activity {
     static final long AUTO_MIN_ATTEMPT_INTERVAL_MS = 30L * 60 * 1000;
     // Background job cadence: every 30 min it refreshes the stalest
     // few categories, covering every category of every source
-    // within the 3h cycle (see NewsStore.backgroundBatchSize).
+    // within the selected sync cycle (default 3h, changeable in
+    // settings; see NewsStore.backgroundBatchSize).
     static final long PERIODIC_JOB_INTERVAL_MS =
             NewsStore.BACKGROUND_JOB_INTERVAL_MS;
 
@@ -729,39 +736,50 @@ public class MainActivity extends Activity {
         JobScheduler scheduler =
                 context.getSystemService(JobScheduler.class);
         if (scheduler == null) return;
-        // Re-scheduling on every launch resets the periodic
-        // window, so frequent app opens could starve the
-        // background jobs forever. Only (re)schedule when
-        // missing or parameters changed.
-        JobInfo existing = scheduler.getPendingJob(JOB_ID);
-        if (existing == null
-                || existing.getIntervalMillis()
-                        != PERIODIC_JOB_INTERVAL_MS
-                || existing.getNetworkType()
-                        != JobInfo.NETWORK_TYPE_UNMETERED
-                || !existing.isPersisted()) {
-            JobInfo job = new JobInfo.Builder(JOB_ID,
-                    new ComponentName(
-                            context, RefreshJobService.class))
-                    .setPeriodic(PERIODIC_JOB_INTERVAL_MS,
-                            10L * 60 * 1000)
-                    .setRequiredNetworkType(
-                            JobInfo.NETWORK_TYPE_UNMETERED)
-                    .setPersisted(true)
-                    .build();
-            scheduler.schedule(job);
+        // App-wide periodic sync (settings 同期リズム, default
+        // 3h). Off cancels the sync jobs outright; the mail
+        // poll below is separate and always stays.
+        if (NewsStore.syncCycleHours(context) == 0) {
+            scheduler.cancel(SYNC_JOB_ID);
+            scheduler.cancel(SYNC_NOW_JOB_ID);
+        } else {
+            // Re-scheduling on every launch resets the periodic
+            // window, so frequent app opens could starve the
+            // background jobs forever. Only (re)schedule when
+            // missing or parameters changed. The job itself
+            // always ticks every 30 min; the selected rhythm
+            // only changes which categories are due, so a
+            // rhythm change needs no re-registration here.
+            JobInfo existing = scheduler.getPendingJob(SYNC_JOB_ID);
+            if (existing == null
+                    || existing.getIntervalMillis()
+                            != PERIODIC_JOB_INTERVAL_MS
+                    || existing.getNetworkType()
+                            != JobInfo.NETWORK_TYPE_UNMETERED
+                    || !existing.isPersisted()) {
+                JobInfo job = new JobInfo.Builder(SYNC_JOB_ID,
+                        new ComponentName(
+                                context, RefreshJobService.class))
+                        .setPeriodic(PERIODIC_JOB_INTERVAL_MS,
+                                10L * 60 * 1000)
+                        .setRequiredNetworkType(
+                                JobInfo.NETWORK_TYPE_UNMETERED)
+                        .setPersisted(true)
+                        .build();
+                scheduler.schedule(job);
+            }
         }
         // New-mail notifications: realtime IMAP IDLE foreground
         // service is primary; this 15-min direct IMAP poll is
         // the fallback for when it is not running.
-        JobInfo existingMail = scheduler.getPendingJob(4202);
+        JobInfo existingMail = scheduler.getPendingJob(MAIL_JOB_ID);
         if (existingMail == null
                 || existingMail.getIntervalMillis()
                         != 15L * 60 * 1000
                 || existingMail.getNetworkType()
                         != JobInfo.NETWORK_TYPE_ANY
                 || !existingMail.isPersisted()) {
-            JobInfo mailJob = new JobInfo.Builder(4202,
+            JobInfo mailJob = new JobInfo.Builder(MAIL_JOB_ID,
                     new ComponentName(
                             context, RefreshJobService.class))
                     .setPeriodic(15L * 60 * 1000,
@@ -772,6 +790,47 @@ public class MainActivity extends Activity {
                     .build();
             scheduler.schedule(mailJob);
         }
+    }
+
+    /**
+     * Applies a 同期リズム change from settings immediately:
+     * persists it, registers/cancels the periodic job, and --
+     * when the rhythm got shorter or was turned back on --
+     * queues one unmetered catch-up run so categories that
+     * are already due under the new rhythm refresh right away
+     * (still Wi-Fi only) instead of waiting for the next
+     * 30-min window. Lengthening cancels any pending
+     * catch-up. Turning off also stops a sync run in flight.
+     * Returns the normalized rhythm actually applied.
+     */
+    static int applySyncCycleHours(
+            android.content.Context context, int hours) {
+        int previous = NewsStore.syncCycleHours(context);
+        int applied = NewsStore.normalizeSyncCycleHours(hours);
+        context.getSharedPreferences("news-ui", MODE_PRIVATE)
+                .edit()
+                .putInt(NewsStore.SYNC_CYCLE_PREF, applied)
+                .apply();
+        schedulePeriodicRefresh(context);
+        JobScheduler scheduler =
+                context.getSystemService(JobScheduler.class);
+        if (scheduler == null) return applied;
+        if (applied == 0) {
+            NewsStore.backgroundCancelled = true;
+        } else if (previous == 0 || applied < previous) {
+            JobInfo catchUp = new JobInfo.Builder(SYNC_NOW_JOB_ID,
+                    new ComponentName(
+                            context, RefreshJobService.class))
+                    .setMinimumLatency(0)
+                    .setRequiredNetworkType(
+                            JobInfo.NETWORK_TYPE_UNMETERED)
+                    .setPersisted(true)
+                    .build();
+            scheduler.schedule(catchUp);
+        } else if (applied > previous) {
+            scheduler.cancel(SYNC_NOW_JOB_ID);
+        }
+        return applied;
     }
 
     private void schedulePeriodicRefresh() {
@@ -1152,6 +1211,11 @@ public class MainActivity extends Activity {
                 : cachedUsage.split("\n").length);
         body.addView(usage);
 
+        TextView syncTitle = tv("同期リズム", 16, INK, true);
+        syncTitle.setPadding(0, dp(4), 0, 0);
+        body.addView(syncTitle);
+        body.addView(syncCyclePanel());
+
         TextView assetsTitle = tv("資産タブ", 16, INK, true);
         assetsTitle.setPadding(0, dp(20), 0, 0);
         body.addView(assetsTitle);
@@ -1211,6 +1275,69 @@ public class MainActivity extends Activity {
                 }
             });
         }, "news-usage").start();
+    }
+
+    /**
+     * 同期リズム picker: how often the whole app (ニュース /
+     * 天気 / 株価 / 資産 / カクヨム etc.) auto-syncs in the
+     * background, Wi-Fi only. Applies immediately via
+     * {@link #applySyncCycleHours}; mail new-arrival
+     * notifications are not part of this rhythm.
+     */
+    private LinearLayout syncCyclePanel() {
+        LinearLayout panel = col();
+        panel.setPadding(0, dp(8), 0, 0);
+        TextView note = tv(
+                "ニュース・天気・株価・資産・カクヨム等を"
+                        + "Wi-Fi接続時に定期同期します。"
+                        + "メール新着通知は対象外です。",
+                14, GRAY, false);
+        note.setLineSpacing(0, 1.35f);
+        note.setPadding(0, 0, 0, dp(12));
+        panel.addView(note);
+        LinearLayout chips = row();
+        int[] options = NewsStore.SYNC_CYCLE_OPTIONS_HOURS;
+        TextView[] chipViews = new TextView[options.length];
+        for (int i = 0; i < options.length; i++) {
+            int hours = options[i];
+            String label = hours == 0 ? "オフ" : hours + "時間";
+            TextView chip = tv(label, 14, INK, false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(4), dp(7), dp(4), dp(7));
+            chip.setMinHeight(dp(48));
+            chip.setContentDescription("同期リズム " + label);
+            chip.setOnClickListener(v -> {
+                int applied = applySyncCycleHours(this, hours);
+                styleSyncCycleChips(chipViews, options, applied);
+            });
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f);
+            if (i > 0) params.leftMargin = dp(8);
+            chips.addView(chip, params);
+            chipViews[i] = chip;
+        }
+        styleSyncCycleChips(chipViews, options,
+                NewsStore.syncCycleHours(this));
+        panel.addView(chips);
+        return panel;
+    }
+
+    private void styleSyncCycleChips(TextView[] chipViews,
+            int[] options, int selectedHours) {
+        for (int i = 0; i < chipViews.length; i++) {
+            boolean selected = options[i] == selectedHours;
+            chipViews[i].setTextColor(
+                    selected ? Color.WHITE : GRAY);
+            chipViews[i].setTypeface(selected
+                    ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            chipViews[i].setBackground(selected
+                    ? rounded(Color.rgb(37, 84, 160), 18)
+                    : outline(BORDER, 18));
+            chipViews[i].setSelected(selected);
+        }
     }
 
     /**

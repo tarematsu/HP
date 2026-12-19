@@ -1496,6 +1496,49 @@ public class MainActivityLayoutTest {
                 == 150 * min);
         assertTrue(NewsStore.BACKGROUND_FAILURE_BACKOFF_MS
                 == 60 * min);
+        // 同期リズム options: 1h / 3h (default) / 6h / 12h /
+        // off. Unknown values fall back to the default.
+        assertEquals(1, NewsStore.normalizeSyncCycleHours(1));
+        assertEquals(3, NewsStore.normalizeSyncCycleHours(3));
+        assertEquals(6, NewsStore.normalizeSyncCycleHours(6));
+        assertEquals(12, NewsStore.normalizeSyncCycleHours(12));
+        assertEquals(0, NewsStore.normalizeSyncCycleHours(0));
+        assertEquals(3, NewsStore.normalizeSyncCycleHours(2));
+        assertEquals(3, NewsStore.normalizeSyncCycleHours(-1));
+        // Due age lands inside each cycle without degenerating
+        // (1h -> 50 min, so the 30-min job refreshes ~hourly,
+        // not every run); off is never due.
+        assertEquals(50 * min, NewsStore.backgroundMinAgeMs(
+                NewsStore.syncCycleMs(1)));
+        assertEquals(150 * min, NewsStore.backgroundMinAgeMs(
+                NewsStore.syncCycleMs(3)));
+        assertEquals(330 * min, NewsStore.backgroundMinAgeMs(
+                NewsStore.syncCycleMs(6)));
+        assertEquals(690 * min, NewsStore.backgroundMinAgeMs(
+                NewsStore.syncCycleMs(12)));
+        assertEquals(Long.MAX_VALUE,
+                NewsStore.backgroundMinAgeMs(
+                        NewsStore.syncCycleMs(0)));
+        // Batch covers all 16 keys within each cycle.
+        int keys = NewsStore.allAutoRefreshKeys().size();
+        for (int hours : new int[]{1, 3, 6, 12}) {
+            long cycle = NewsStore.syncCycleMs(hours);
+            long runs = cycle
+                    / NewsStore.BACKGROUND_JOB_INTERVAL_MS;
+            assertTrue(hours + "h batch covers cycle",
+                    NewsStore.backgroundBatchSize(cycle) * runs
+                            >= keys);
+        }
+        assertEquals(8, NewsStore.backgroundBatchSize(
+                NewsStore.syncCycleMs(1)));
+        assertEquals(3, NewsStore.backgroundBatchSize(
+                NewsStore.syncCycleMs(3)));
+        assertEquals(2, NewsStore.backgroundBatchSize(
+                NewsStore.syncCycleMs(6)));
+        assertEquals(1, NewsStore.backgroundBatchSize(
+                NewsStore.syncCycleMs(12)));
+        assertEquals(0, NewsStore.backgroundBatchSize(
+                NewsStore.syncCycleMs(0)));
     }
 
     @Test
@@ -3092,6 +3135,63 @@ public class MainActivityLayoutTest {
         assertTrue("app update above data usage",
                 topOf(findText(activity, "アプリ更新"))
                         < topOf(findText(activity, "データ使用量")));
+        // 同期リズム picker: default 3時間 selected, all
+        // options shown, changes apply to the jobs at once.
+        assertNotNull("sync rhythm section missing",
+                findText(activity, "同期リズム"));
+        for (String label : new String[]{"1時間", "3時間",
+                "6時間", "12時間", "オフ"}) {
+            assertNotNull("sync option " + label + " missing",
+                    findByDescription(activity,
+                            "同期リズム " + label));
+        }
+        assertTrue("3h selected by default",
+                findByDescription(activity, "同期リズム 3時間")
+                        .isSelected());
+        android.app.job.JobScheduler jobs = activity
+                .getSystemService(
+                        android.app.job.JobScheduler.class);
+        assertNotNull("periodic sync job registered",
+                jobs.getPendingJob(MainActivity.SYNC_JOB_ID));
+        // Off cancels the sync jobs but keeps the mail poll.
+        findByDescription(activity, "同期リズム オフ")
+                .performClick();
+        assertEquals(0, NewsStore.syncCycleHours(activity));
+        assertNull("sync job cancelled when off",
+                jobs.getPendingJob(MainActivity.SYNC_JOB_ID));
+        assertNull("catch-up job cancelled when off",
+                jobs.getPendingJob(
+                        MainActivity.SYNC_NOW_JOB_ID));
+        assertNotNull("mail poll survives sync off",
+                jobs.getPendingJob(MainActivity.MAIL_JOB_ID));
+        // Turning back on shorter queues an unmetered catch-up
+        // run so the new rhythm applies immediately.
+        findByDescription(activity, "同期リズム 1時間")
+                .performClick();
+        assertEquals(1, NewsStore.syncCycleHours(activity));
+        assertNotNull("periodic sync job re-registered",
+                jobs.getPendingJob(MainActivity.SYNC_JOB_ID));
+        android.app.job.JobInfo catchUp =
+                jobs.getPendingJob(MainActivity.SYNC_NOW_JOB_ID);
+        assertNotNull("catch-up job queued", catchUp);
+        assertEquals(android.app.job.JobInfo
+                        .NETWORK_TYPE_UNMETERED,
+                catchUp.getNetworkType());
+        // Lengthening cancels the pending catch-up.
+        findByDescription(activity, "同期リズム 6時間")
+                .performClick();
+        assertEquals(6, NewsStore.syncCycleHours(activity));
+        assertNull("catch-up cancelled when lengthened",
+                jobs.getPendingJob(
+                        MainActivity.SYNC_NOW_JOB_ID));
+        assertNotNull("periodic sync job kept",
+                jobs.getPendingJob(MainActivity.SYNC_JOB_ID));
+        // Restore the default for other tests; drop the
+        // catch-up this shortening queued.
+        findByDescription(activity, "同期リズム 3時間")
+                .performClick();
+        assertEquals(3, NewsStore.syncCycleHours(activity));
+        jobs.cancel(MainActivity.SYNC_NOW_JOB_ID);
         // Back returns to the list.
         activity.onBackPressed();
         shadowOf(Looper.getMainLooper()).idle();
@@ -4175,6 +4275,20 @@ public class MainActivityLayoutTest {
         assertTrue(KakuyomuViewer.accountCacheDue(
                 nowMs, 0,
                 nowMs - NewsStore.BACKGROUND_FAILURE_BACKOFF_MS));
+        // The due age follows the selected 同期リズム: at 1h
+        // the cache is due at 50 min, and off is never due.
+        long oneHourMinAge = NewsStore.backgroundMinAgeMs(
+                NewsStore.syncCycleMs(1));
+        assertTrue(!KakuyomuViewer.accountCacheDue(
+                nowMs, nowMs - 49L * 60 * 1000, 0,
+                oneHourMinAge));
+        assertTrue(KakuyomuViewer.accountCacheDue(
+                nowMs, nowMs - 50L * 60 * 1000, 0,
+                oneHourMinAge));
+        assertTrue(!KakuyomuViewer.accountCacheDue(
+                nowMs, 0, 0,
+                NewsStore.backgroundMinAgeMs(
+                        NewsStore.syncCycleMs(0))));
 
         // ランキング persisted cache is per genre, and the
         // pull-to-refresh arm distance matches the news list.
