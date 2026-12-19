@@ -106,7 +106,7 @@ public class MainActivity extends Activity {
     private static final int ORANGE = Color.rgb(245, 146, 0);
     // Original tab order.
 
-    private enum Screen { LIST, DETAIL, SETTINGS, XXX }
+    private enum Screen { LIST, DETAIL, SETTINGS, XXX, KAKUYOMU }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -181,7 +181,8 @@ public class MainActivity extends Activity {
     static final String NEWS_SOURCE = "ニュース";
     static final String XXX_SOURCE = "XXX";
     static final String[] SOURCES = {
-        "資産", "メール", "天気", NEWS_SOURCE, XXX_SOURCE,
+        "資産", "メール", "天気", NEWS_SOURCE,
+        KakuyomuViewer.SOURCE, XXX_SOURCE,
     };
     static final String[] NEWS_SERVICES = {
         YAHOO_SOURCE, "5chまとめ", "匿名はてな", "Qiita", "Zenn",
@@ -233,6 +234,7 @@ public class MainActivity extends Activity {
             tabCarouselScrollByKey = new java.util.HashMap<>();
     // XXX tab (former video-player APK): auth on entry, lock on exit.
     private XxxPlayer xxxPlayer;
+    private KakuyomuViewer kakuyomuViewer;
     private String sourceBeforeXxx = DEFAULT_SOURCE;
 
     /** Category labels of the current bottom-tab source. */
@@ -384,6 +386,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (xxxPlayer != null) xxxPlayer.destroy();
+        if (kakuyomuViewer != null) kakuyomuViewer.destroy();
         autoHandler.removeCallbacksAndMessages(null);
         if (pullSpinAnimator != null) pullSpinAnimator.cancel();
         thumbCache.evictAll();
@@ -1105,7 +1108,7 @@ public class MainActivity extends Activity {
     }
 
     /** Bottom tabs: 資産 (far left) / メール / 天気 / ニュース /
-     * XXX (far right). Yahoo! / 5chまとめ / 匿名 / Qiita / Zenn /
+     * カクヨム / XXX (far right). Yahoo! / 5chまとめ / 匿名 / Qiita / Zenn /
      * Togetter / Gigazine / デイリーポータルZ / NHK特集 live
      * inside ニュース as services;
      * 株価 lives inside the 資産 tab categories. */
@@ -1113,13 +1116,13 @@ public class MainActivity extends Activity {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "M", "天", "新", "X"};
+        String[] icons = {"資", "M", "天", "新", "カ", "X"};
         // Optical sizes, not uniform sp: kanji fill the em box and
         // look oversized at the same sp as Latin capitals (cap height
         // is ~0.7em), while multi-char icons (Y! / 5ch) were shrunk
         // too far by glyph count. These sizes equalize the visible
         // glyph height/weight across tabs.
-        float[] iconSizes = {18f, 22f, 18f, 18f, 22f};
+        float[] iconSizes = {18f, 22f, 18f, 18f, 18f, 22f};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(
                     bottomTabOf(selectedSource));
@@ -1147,6 +1150,17 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
+        if (KakuyomuViewer.SOURCE.equals(source)) {
+            if (screen == Screen.XXX) exitXxx();
+            selectedSource = source;
+            screen = Screen.KAKUYOMU;
+            if (kakuyomuViewer == null) {
+                kakuyomuViewer =
+                        new KakuyomuViewer(this, this::bottomNav);
+            }
+            kakuyomuViewer.showList();
+            return;
+        }
         if (XXX_SOURCE.equals(source)) {
             enterXxx();
             return;
@@ -6177,6 +6191,10 @@ public class MainActivity extends Activity {
             if (xxxPlayer == null || !xxxPlayer.onBackPressed()) {
                 selectSource(sourceBeforeXxx);
             }
+        } else if (screen == Screen.KAKUYOMU
+                && kakuyomuViewer != null
+                && kakuyomuViewer.onBackPressed()) {
+            // Internal Kakuyomu navigation consumed the press.
         } else if (screen == Screen.DETAIL
                 || screen == Screen.SETTINGS) {
             showList();

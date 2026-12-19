@@ -126,11 +126,13 @@ public class MainActivityLayoutTest {
         assertTrue("note tab removed", findText(activity, "note") == null);
         assertTrue("はてブ tab removed",
                 findText(activity, "はてブ") == null);
-        // XXX is the rightmost bottom tab, ニュース just left.
+        // XXX is the rightmost bottom tab, カクヨム just left.
         assertEquals("XXX",
                 MainActivity.SOURCES[MainActivity.SOURCES.length - 1]);
-        assertEquals("ニュース",
+        assertEquals("カクヨム",
                 MainActivity.SOURCES[MainActivity.SOURCES.length - 2]);
+        assertNotNull("bottom nav カクヨム missing",
+                findText(activity, "カクヨム"));
         assertNotNull("bottom nav XXX missing", findText(activity, "XXX"));
         assertNotNull("cached article row missing", title);
         assertOnScreen("article row", title);
@@ -266,9 +268,9 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         // Qiita/Zenn/Togetter/Gigazine are services inside
-        // ニュース; the bottom nav has five tabs.
+        // ニュース; the bottom nav has six tabs.
         assertEquals("ニュース", MainActivity.SOURCES[3]);
-        assertEquals(5, MainActivity.SOURCES.length);
+        assertEquals(6, MainActivity.SOURCES.length);
         assertEquals("[Yahoo!, 5chまとめ, 匿名はてな, Qiita, Zenn,"
                 + " Togetter, Gigazine, デイリーポータルZ, NHK特集]",
                 java.util.Arrays.toString(
@@ -1696,8 +1698,9 @@ public class MainActivityLayoutTest {
         assertEquals("メール", MainActivity.SOURCES[1]);
         assertEquals("天気", MainActivity.SOURCES[2]);
         assertEquals("ニュース", MainActivity.SOURCES[3]);
-        assertEquals("XXX", MainActivity.SOURCES[4]);
-        assertEquals(5, MainActivity.SOURCES.length);
+        assertEquals("カクヨム", MainActivity.SOURCES[4]);
+        assertEquals("XXX", MainActivity.SOURCES[5]);
+        assertEquals(6, MainActivity.SOURCES.length);
         assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
         assertTrue(MainActivity.isNewsService("Togetter"));
         assertTrue(MainActivity.isNewsService("Gigazine"));
@@ -3564,6 +3567,69 @@ public class MainActivityLayoutTest {
                 == 116728 + 200000 - 4648 - 21520 - 70660);
         assertTrue(rolledBalances[1]
                 == rolledBalances[0] + 200000);
+    }
+
+    @Test
+    public void kakuyomuParsers() {
+        String list = "<a href=\"/works/111\">勇者は、滅亡を願ふ。</a>"
+                + "<a href=\"/users/haizuki17\">@haizuki17</a>"
+                + "<span>★3,046</span><span>現代ファンタジー</span>"
+                + "<span>連載中 30話</span>"
+                + "<a href=\"/works/222\">別の作品タイトル</a>"
+                + "<span>★10</span>";
+        java.util.List<KakuyomuViewer.Work> works =
+                KakuyomuViewer.parseWorks(list);
+        assertEquals(2, works.size());
+        assertEquals("勇者は、滅亡を願ふ。", works.get(0).title);
+        assertEquals("3,046", works.get(0).stars);
+        assertEquals("現代ファンタジー", works.get(0).genre);
+        assertEquals("@haizuki17", works.get(0).author);
+
+        String workHtml = "<meta property=\"og:title\""
+                + " content=\"勇者は、滅亡を願ふ。 - カクヨム\">"
+                + "<p>作者 <a href=\"/users/haizuki17\">"
+                + "@haizuki17</a></p><span>★3,046</span>"
+                + "<span>現代ファンタジー 連載中 30話</span>"
+                + "<div class=\"introduction\">あらすじ "
+                + "もう誰も救さない。すべての人間に死を。"
+                + "魔物が出現し、世界が一変してから6年。</div>"
+                + "<a href=\"/works/111/episodes/1001\">"
+                + "第1話 人類の救世主</a><span>2026/12/06</span>"
+                + "<a href=\"/works/111/episodes/1002\">"
+                + "第2話 裏切り</a>"
+                + "<span>フォローする</span>";
+        KakuyomuViewer.Work work =
+                KakuyomuViewer.parseWork(workHtml, "111");
+        assertEquals("勇者は、滅亡を願ふ。", work.title);
+        assertEquals(2, work.episodes.size());
+        assertEquals("第1話 人類の救世主",
+                work.episodes.get(0).title);
+        assertTrue(work.intro.contains("もう誰も救さない"));
+        assertFalse(work.following);
+
+        String episodeHtml = "<h1>第27話 日本滅亡</h1>"
+                + "<p id=\"p1\">Side 雨宮直人</p>"
+                + "<p id=\"p2\">『雨宮さん、連絡が取れません』</p>"
+                + "<span>689 件の応援</span>"
+                + "<span>25 件のコメント</span>"
+                + "<a href=\"/works/111/episodes/1026\">"
+                + "前のエピソード</a>"
+                + "<a href=\"/works/111/episodes/1028\">"
+                + "次のエピソード 第28話 日本滅亡</a>";
+        KakuyomuViewer.EpisodePage episode =
+                KakuyomuViewer.parseEpisode(episodeHtml, "111", "1027");
+        assertEquals("第27話 日本滅亡", episode.title);
+        assertTrue(episode.body.contains("Side 雨宮直人"));
+        assertEquals("689", episode.supportCount);
+        assertEquals("25", episode.commentCount);
+        assertEquals("1026", episode.prevId);
+        assertEquals("1028", episode.nextId);
+        assertTrue(episode.nextTitle.contains("第28話"));
+        // 直近更新 ordering key: update dates parse to epoch.
+        assertTrue(KakuyomuViewer.parseDateEpoch(
+                "2026年12月19日 12:00更新")
+                > KakuyomuViewer.parseDateEpoch("2026/12/06"));
+        assertEquals(0, KakuyomuViewer.parseDateEpoch(""));
     }
 
     private static GmailImap.Message mailMessage(String subject,
