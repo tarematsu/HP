@@ -3787,6 +3787,74 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void trustedWifiGatesAutoSync() throws Exception {
+        // SSID normalization: quotes stripped, redacted
+        // and absent forms become null.
+        assertEquals("HomeWifi",
+                TrustedWifi.normalizeSsid("\"HomeWifi\""));
+        assertNull(TrustedWifi.normalizeSsid(
+                "<unknown ssid>"));
+        assertNull(TrustedWifi.normalizeSsid(null));
+        assertNull(TrustedWifi.normalizeSsid(""));
+        java.util.List<String> none =
+                java.util.Collections.emptyList();
+        java.util.List<String> home =
+                java.util.Collections.singletonList("HomeWifi");
+        // Metered never auto-syncs; unmetered non-Wi-Fi
+        // (ethernet) always may.
+        assertFalse(TrustedWifi.autoSyncAllowed(
+                false, true, "HomeWifi", home));
+        assertTrue(TrustedWifi.autoSyncAllowed(
+                true, false, null, home));
+        // Empty list keeps the legacy any-Wi-Fi behaviour
+        // until the first registration.
+        assertTrue(TrustedWifi.autoSyncAllowed(
+                true, true, "CafeWifi", none));
+        // Once registered: only the trusted SSID, public
+        // Wi-Fi and unreadable SSIDs count as mobile.
+        assertTrue(TrustedWifi.autoSyncAllowed(
+                true, true, "HomeWifi", home));
+        assertFalse(TrustedWifi.autoSyncAllowed(
+                true, true, "CafeWifi", home));
+        assertFalse(TrustedWifi.autoSyncAllowed(
+                true, true, null, home));
+        // Store round-trip and the settings panel.
+        seedCache();
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class)
+                .create().get();
+        assertTrue(TrustedWifi.trustedSsids(activity)
+                .isEmpty());
+        assertTrue(TrustedWifi.addTrusted(activity,
+                "\"HomeWifi\""));
+        assertEquals(home,
+                TrustedWifi.trustedSsids(activity));
+        View gear = null;
+        for (int i = 0; i < 100 && gear == null; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            gear = findByDescription(activity, "設定");
+            if (gear == null) Thread.sleep(50);
+        }
+        assertNotNull("settings gear missing", gear);
+        gear.performClick();
+        layout(activity);
+        assertNotNull("trusted Wi-Fi section missing",
+                findText(activity, "信頼するWi-Fi"));
+        assertNotNull("registered SSID shown",
+                findText(activity, "HomeWifi"));
+        View remove = findByDescription(activity,
+                "信頼Wi-Fi解除 HomeWifi");
+        assertNotNull("remove button missing", remove);
+        remove.performClick();
+        layout(activity);
+        assertTrue("removal empties the list",
+                TrustedWifi.trustedSsids(activity).isEmpty());
+        assertNotNull("empty state shown",
+                findText(activity, "登録済み: なし"));
+    }
+
+    @Test
     public void settingsShowsUsageAndUpdateButton()
             throws Exception {
         // Byte formatting for the usage lines.

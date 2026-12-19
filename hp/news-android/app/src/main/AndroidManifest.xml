@@ -25,6 +25,18 @@
          (falls back to a fixed default point). -->
     <uses-permission
         android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Trusted Wi-Fi (settings): reading the connected SSID
+         so automatic sync can treat public Wi-Fi as mobile
+         data. Android 13+ uses NEARBY_WIFI_DEVICES with
+         neverForLocation; below that ACCESS_FINE_LOCATION
+         (requested only from the settings button). -->
+    <uses-permission
+        android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
     <!-- XXX tab entry authentication only. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 

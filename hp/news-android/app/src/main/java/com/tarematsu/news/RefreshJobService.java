@@ -3,7 +3,7 @@ package com.tarematsu.news;
 import android.app.job.JobParameters;
 import android.app.job.JobService;
 
-/** Periodic (30 min, unmetered/Wi-Fi only) background refresh.
+/** Periodic (30 min, unmetered/trusted-Wi-Fi only) background refresh.
  * Each run refreshes the stalest few categories (never opened
  * ones included), staggered so every category of every source
  * -- ニュース services, 天気, 株価, 資産 / 使った額 /
@@ -60,6 +60,14 @@ public class RefreshJobService extends JobService {
             });
             mailWorker.start();
             return true;
+        }
+        if (!TrustedWifi.isAutoSyncNetwork(this)) {
+            // The job constraint is any unmetered network,
+            // but with a trusted-Wi-Fi list registered,
+            // public Wi-Fi counts as mobile data: skip
+            // this run (the periodic job fires again in
+            // its next window, e.g. back on home Wi-Fi).
+            return false;
         }
         long cycleMs = NewsStore.syncCycleMs(this);
         if (cycleMs <= 0) {

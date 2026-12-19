@@ -794,6 +794,12 @@ public class MainActivity extends Activity {
             new Thread(() -> MailNotifier.check(this),
                     "mail-notify").start();
         }
+        if (requestCode == TrustedWifi.PERMISSION_REQUEST_CODE
+                && screen == Screen.SETTINGS) {
+            // SSID permission just granted: redraw settings
+            // so the current SSID and register button show.
+            showSettings();
+        }
     }
 
     @Override
@@ -1096,18 +1102,13 @@ public class MainActivity extends Activity {
 
     /**
      * Automatic refresh (startup / category tap / periodic job) runs
-     * only on an unmetered network (Wi-Fi); manual pull-to-refresh
-     * is allowed on mobile data too.
+     * only on an unmetered network, and -- once the user registered
+     * a trusted Wi-Fi SSID in settings -- only on that Wi-Fi, so
+     * public Wi-Fi counts as mobile data. Manual pull-to-refresh
+     * is allowed on mobile data too. See TrustedWifi.
      */
     static boolean isUnmetered(android.content.Context context) {
-        ConnectivityManager cm =
-                context.getSystemService(ConnectivityManager.class);
-        if (cm == null) return false;
-        Network network = cm.getActiveNetwork();
-        if (network == null) return false;
-        NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-        return caps != null && caps.hasCapability(
-                NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        return TrustedWifi.isAutoSyncNetwork(context);
     }
 
     private float cachedDensity = 0f;
@@ -1492,6 +1493,11 @@ public class MainActivity extends Activity {
         body.addView(syncTitle);
         body.addView(syncCyclePanel());
 
+        TextView wifiTitle = tv("信頼するWi-Fi", 16, INK, true);
+        wifiTitle.setPadding(0, dp(20), 0, 0);
+        body.addView(wifiTitle);
+        body.addView(trustedWifiPanel());
+
         TextView assetsTitle = tv("資産タブ", 16, INK, true);
         assetsTitle.setPadding(0, dp(20), 0, 0);
         body.addView(assetsTitle);
@@ -1570,7 +1576,7 @@ public class MainActivity extends Activity {
         panel.setPadding(0, dp(8), 0, 0);
         TextView note = tv(
                 "ニュース・天気・株価・資産・カクヨム等を"
-                        + "Wi-Fi接続時に定期同期します。"
+                        + "信頼するWi-Fi接続時に定期同期します。"
                         + "メール新着通知は対象外です。",
                 14, GRAY, false);
         note.setLineSpacing(0, 1.35f);
@@ -1619,6 +1625,112 @@ public class MainActivity extends Activity {
                     : outline(BORDER, 18));
             chipViews[i].setSelected(selected);
         }
+    }
+
+    /**
+     * 信頼するWi-Fi: register the connected SSID so
+     * automatic sync (同期リズム and foreground auto
+     * refresh) runs only there; every other Wi-Fi --
+     * public Wi-Fi included -- is treated like mobile
+     * data. Manual pull-to-refresh is unaffected. With
+     * nothing registered, automatic sync keeps the legacy
+     * any-unmetered behaviour. Reading the SSID needs a
+     * runtime permission (see TrustedWifi); without it the
+     * panel offers the permission request instead, and an
+     * unreadable SSID counts as untrusted.
+     */
+    private LinearLayout trustedWifiPanel() {
+        LinearLayout panel = col();
+        panel.setPadding(0, dp(8), 0, 0);
+        TextView note = tv(
+                "登録したWi-Fiでのみ自動更新・定期同期します。"
+                        + "公衆Wi-Fiなど登録外のWi-Fiは"
+                        + "モバイル扱いです（手動更新は"
+                        + "いつでも可）。未登録の間は従来通り"
+                        + "全てのWi-Fiで自動更新します。",
+                14, GRAY, false);
+        note.setLineSpacing(0, 1.35f);
+        note.setPadding(0, 0, 0, dp(12));
+        panel.addView(note);
+        boolean onWifi = TrustedWifi.isOnWifi(this);
+        String ssid = onWifi ? TrustedWifi.currentSsid(this)
+                : null;
+        java.util.List<String> trusted =
+                TrustedWifi.trustedSsids(this);
+        TextView current = tv(!onWifi
+                        ? "接続中: Wi-Fi未接続"
+                        : ssid != null
+                                ? "接続中: " + ssid
+                                        + (trusted.contains(ssid)
+                                                ? "（信頼済み）"
+                                                : "（未登録）")
+                                : "接続中: SSIDを取得できません"
+                                        + "（権限の許可と、"
+                                        + "端末の位置情報ONが"
+                                        + "必要な場合があります）",
+                14, GRAY, false);
+        current.setLineSpacing(0, 1.35f);
+        current.setPadding(0, 0, 0, dp(12));
+        panel.addView(current);
+        if (ssid != null && !trusted.contains(ssid)) {
+            TextView register = tv("このWi-Fiを信頼する",
+                    15, BLUE, true);
+            register.setGravity(Gravity.CENTER);
+            register.setPadding(dp(16), dp(12), dp(16), dp(12));
+            register.setBackground(outline(BLUE, 24));
+            register.setContentDescription("このWi-Fiを信頼する");
+            register.setOnClickListener(v -> {
+                if (TrustedWifi.addTrusted(this, ssid)) {
+                    Toast.makeText(this, "信頼するWi-Fiに登録しました",
+                            Toast.LENGTH_SHORT).show();
+                    if (screen == Screen.SETTINGS) {
+                        showSettings();
+                    }
+                }
+            });
+            panel.addView(register, wrap());
+        } else if (onWifi && ssid == null
+                && !TrustedWifi.hasSsidPermission(this)) {
+            TextView grant = tv("権限を許可してSSIDを表示",
+                    15, BLUE, true);
+            grant.setGravity(Gravity.CENTER);
+            grant.setPadding(dp(16), dp(12), dp(16), dp(12));
+            grant.setBackground(outline(BLUE, 24));
+            grant.setContentDescription("権限を許可してSSIDを表示");
+            grant.setOnClickListener(v -> requestPermissions(
+                    new String[]{
+                            TrustedWifi.permissionToRequest()},
+                    TrustedWifi.PERMISSION_REQUEST_CODE));
+            panel.addView(grant, wrap());
+        }
+        if (trusted.isEmpty()) {
+            TextView empty = tv("登録済み: なし", 14, GRAY,
+                    false);
+            empty.setPadding(0, dp(12), 0, 0);
+            panel.addView(empty);
+        } else {
+            for (String entry : trusted) {
+                LinearLayout line = row();
+                line.setPadding(0, dp(8), 0, 0);
+                TextView name = tv(entry, 14, INK, false);
+                line.addView(name, weight(1f));
+                TextView remove = tv("解除", 14, BLUE, true);
+                remove.setGravity(Gravity.CENTER);
+                remove.setPadding(dp(16), dp(8), dp(16), dp(8));
+                remove.setBackground(outline(BORDER, 18));
+                remove.setContentDescription(
+                        "信頼Wi-Fi解除 " + entry);
+                remove.setOnClickListener(v -> {
+                    TrustedWifi.removeTrusted(this, entry);
+                    if (screen == Screen.SETTINGS) {
+                        showSettings();
+                    }
+                });
+                line.addView(remove, wrap());
+                panel.addView(line);
+            }
+        }
+        return panel;
     }
 
     /**
