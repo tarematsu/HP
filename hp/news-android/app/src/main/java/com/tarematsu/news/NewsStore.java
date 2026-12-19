@@ -634,16 +634,39 @@ final class NewsStore {
         JSONObject meta = loadMeta(context);
         JSONObject out = new JSONObject();
         try {
-            JSONArray articles = loadFromArticles(
-                    loadCategoryArticles(context, category),
-                    category);
+            JSONArray articles;
             if ("メール".equals(sourceOfKey(category))) {
-                // Mail prefetched at notification time lives in
-                // the IMAP inbox cache, which can be newer than
-                // the store snapshot: union it in (cache wins)
-                // so a tapped notification shows its body with
-                // no refresh at all.
-                articles = mergeCachedMail(context, articles);
+                // The IMAP inbox cache and the store category
+                // hold the same newest-100 snapshot (the store
+                // copy is written from the cache at refresh,
+                // and notification prefetch only makes the
+                // cache newer). When the cache covers the
+                // stored count, parsing + decrypting the 100
+                // store rows just to union them under the
+                // cache rows was the mail list's main load
+                // cost, so serve the cache rows directly.
+                // A short/empty cache (corrupt, cleared)
+                // falls back to the store union below.
+                JSONArray cachedOnly = mergeCachedMail(
+                        context, new JSONArray());
+                JSONObject entry = metaCategories(meta)
+                        .optJSONObject(category);
+                int storedCount = entry == null ? 0
+                        : entry.optInt("count", 0);
+                if (cachedOnly.length() > 0
+                        && cachedOnly.length() >= storedCount) {
+                    articles = cachedOnly;
+                } else {
+                    articles = mergeCachedMail(context,
+                            loadFromArticles(
+                                    loadCategoryArticles(
+                                            context, category),
+                                    category));
+                }
+            } else {
+                articles = loadFromArticles(
+                        loadCategoryArticles(context, category),
+                        category);
             }
             out.put("articles", articles);
             long at = fetchedAtByCategory(meta)
@@ -2938,8 +2961,14 @@ final class NewsStore {
             items = new ArrayList<>(
                     items.subList(0, EXTERNAL_FETCH_ARTICLES));
         }
-        JSONArray previous =
-                loadCategoryArticles(context, category);
+        // Snapshot categories replace their rows wholesale
+        // and never read the previous copy; parsing +
+        // decrypting it (100 mail bodies) on every
+        // auto-sync was pure contention with the list the
+        // user was looking at.
+        JSONArray previous = assetSnapshot
+                ? new JSONArray()
+                : loadCategoryArticles(context, category);
         long now = System.currentTimeMillis();
         java.util.concurrent.atomic.AtomicInteger failures =
                 new java.util.concurrent.atomic.AtomicInteger();
@@ -4438,13 +4467,38 @@ final class NewsStore {
      * notification prefetch keeps current). Cache rows win on
      * duplicate mailId; result newest-first.
      */
+    // Derived mail rows for the current inbox-cache
+    // version: rebuilding them (snapshot sort + 100 item
+    // JSONs with bodies) on every list load was pure
+    // latency when nothing had changed. Rows are shared;
+    // the only mutation callers make is the idempotent
+    // local-read flag, and a server-side flag flip bumps
+    // the version and rebuilds.
+    private static volatile JSONArray cachedMailRows;
+    private static volatile long cachedMailRowsVersion = -1;
+
     static JSONArray mergeCachedMail(Context context,
             JSONArray stored) {
+        long version = GmailImap.inboxCacheVersion();
+        if (stored.length() == 0
+                && cachedMailRows != null
+                && cachedMailRowsVersion == version) {
+            return cachedMailRows;
+        }
         try {
             List<JSONObject> cached = parseMailSnapshot(
                     GmailImap.cachedInboxSnapshot(context),
                     java.util.Collections.emptySet());
             if (cached.isEmpty()) return stored;
+            if (stored.length() == 0) {
+                JSONArray out = new JSONArray();
+                for (JSONObject mail : cached) out.put(mail);
+                if (GmailImap.inboxCacheVersion() == version) {
+                    cachedMailRows = out;
+                    cachedMailRowsVersion = version;
+                }
+                return out;
+            }
             java.util.Map<String, JSONObject> byId =
                     new java.util.LinkedHashMap<>();
             for (int i = 0; i < stored.length(); i++) {

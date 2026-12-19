@@ -186,6 +186,7 @@ final class GmailImap {
         closeIdle();
         synchronized (INBOX_LOCK) {
             memoryCache = null;
+            bumpInboxCacheVersion();
             closePooledLocked();
             // Base snapshot, delta journal and their tmp
             // files all hold the old account's bodies.
@@ -325,6 +326,20 @@ final class GmailImap {
     // re-parsing the ~100-body JSON file on every refresh was
     // pure latency on the update-button path.
     private static InboxCache memoryCache;
+    // Bumped whenever the in-memory inbox cache changes
+    // (load, delta append, merge, flag patch, reset), so
+    // readers can cache derived rows (the mail list) and
+    // rebuild them only when the cache actually moved
+    // instead of re-parsing 100 bodies per list load.
+    private static volatile long inboxCacheVersion;
+
+    static long inboxCacheVersion() {
+        return inboxCacheVersion;
+    }
+
+    private static void bumpInboxCacheVersion() {
+        inboxCacheVersion++;
+    }
 
     /** First sequence number of the newest-INBOX_LIMIT window. */
     static int windowStart(int exists) {
@@ -462,6 +477,7 @@ final class GmailImap {
         }
         replayJournalLocked(context, cache);
         memoryCache = cache;
+        bumpInboxCacheVersion();
         return cache;
     }
 
@@ -635,6 +651,7 @@ final class GmailImap {
      */
     private static void appendInboxDeltaLocked(Context context,
             InboxCache cache, JSONObject delta) {
+        bumpInboxCacheVersion();
         try {
             String line = encrypt(delta.toString()) + "\n";
             File journal = new File(context.getFilesDir(),

@@ -155,18 +155,7 @@ public class MainActivity extends Activity {
     private final java.util.Map<String, int[]> categoryScroll =
             new java.util.HashMap<>();
     private final java.util.Map<String, JSONArray> categoryCache =
-            new java.util.LinkedHashMap<String, JSONArray>(
-                    32, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(
-                        java.util.Map.Entry<String, JSONArray>
-                                eldest) {
-                    if (size() <= CATEGORY_CACHE_MAX) return false;
-                    categoryFetchedAt.remove(eldest.getKey());
-                    categoryScroll.remove(eldest.getKey());
-                    return true;
-                }
-            };
+            new java.util.LinkedHashMap<>(32, 0.75f, true);
     // Store key whose rows articles/mailAll currently hold
     // ("" before the first load). Tracked separately from
     // currentKey(), which already names the switch target by
@@ -281,6 +270,12 @@ public class MainActivity extends Activity {
     private long pendingMailUid;
     private boolean openMailRefresh;
     private long lastMailAutoSyncAt;
+    // Inbox-cache version the cached mail rows reflect:
+    // an IDLE prefetch bumps it, so the switch-back fast
+    // path must not skip the (now cheap) merge then, or
+    // the prefetched mail would stay invisible until the
+    // next auto-sync throttle window.
+    private long mailRowsInboxVersion = -1;
     // Selected subcategory label per external source (remembered
     // while switching bottom tabs).
     private final java.util.Map<String, String> selectedSub =
@@ -442,6 +437,53 @@ public class MainActivity extends Activity {
         }
         showList();
         loadCategoryAsync(true);
+        preloadMailCache();
+    }
+
+    /**
+     * Warm the mail rows in the background shortly after
+     * startup, so the first mail-tab tap renders from
+     * memory instead of waiting on the store parse +
+     * decrypt + inbox-cache merge. The mail FGS keeps the
+     * process resident, so this runs once per process;
+     * the rows are pinned in the category cache (see
+     * rememberCategory) and the stamp check on switch
+     * still catches a store rewritten meanwhile.
+     */
+    private void preloadMailCache() {
+        if ("メール".equals(selectedSource)) return;
+        final int generation = GmailImap.accountGeneration();
+        autoHandler.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if ("メール".equals(selectedSource)) return;
+            if (!GmailImap.isConfigured(this)) return;
+            new Thread(() -> {
+                try {
+                    long version = GmailImap.inboxCacheVersion();
+                    long stamp = NewsStore.storeStamp(
+                            this, "メール");
+                    JSONObject meta = NewsStore.loadCategory(
+                            this, "メール");
+                    JSONArray rows =
+                            meta.optJSONArray("articles");
+                    if (rows == null || rows.length() == 0) {
+                        return;
+                    }
+                    long fetched = meta.optLong("fetchedAt", 0);
+                    runOnUiThread(() -> {
+                        if (generation != GmailImap
+                                .accountGeneration()
+                                || !GmailImap.isConfigured(this)) {
+                            return;
+                        }
+                        rememberCategory("メール", rows, fetched);
+                        mailRowsInboxVersion = version;
+                        categoryStoreStamps.put("メール", stamp);
+                    });
+                } catch (Throwable ignored) {
+                }
+            }, "mail-preload").start();
+        }, 1_500);
     }
 
     /**
@@ -2162,6 +2204,30 @@ public class MainActivity extends Activity {
         }
         categoryCache.put(key, rows);
         categoryFetchedAt.put(key, fetchedAt);
+        if ("メール".equals(key)) {
+            mailRowsInboxVersion =
+                    GmailImap.inboxCacheVersion();
+        }
+        // Evict down to the cap, but never the mail rows:
+        // rotating through the nine news services used to
+        // push mail out of the 8-entry LRU, so opening the
+        // mail tab paid the full store parse + decrypt +
+        // inbox-cache merge again instead of rendering
+        // from memory like every other visited tab.
+        while (categoryCache.size() > CATEGORY_CACHE_MAX) {
+            String evict = null;
+            for (String candidate : categoryCache.keySet()) {
+                if (!"メール".equals(candidate)) {
+                    evict = candidate;
+                    break;
+                }
+            }
+            if (evict == null) break;
+            categoryCache.remove(evict);
+            categoryFetchedAt.remove(evict);
+            categoryScroll.remove(evict);
+            categoryStoreStamps.remove(evict);
+        }
     }
 
     /**
@@ -2241,7 +2307,10 @@ public class MainActivity extends Activity {
                 && cachedStamp != 0
                 && cachedStamp == NewsStore.storeStamp(this, category)
                 && pendingDetailKey.isEmpty()
-                && !openMailRefresh) {
+                && !openMailRefresh
+                && (!"メール".equals(category)
+                        || mailRowsInboxVersion
+                                == GmailImap.inboxCacheVersion())) {
             categoryLoading = false;
             Long fetchedAt = categoryFetchedAt.get(category);
             maybeAutoRefresh(refreshIfStale,
@@ -2314,7 +2383,16 @@ public class MainActivity extends Activity {
                 if (generation != loadGeneration
                         || !category.equals(currentKey())) return;
                 categoryLoading = false;
-                if (!keepDisplayedRows(articles.length(),
+                boolean unchangedMail = false;
+                if ("メール".equals(selectedSource)
+                        && mailAll.length() > 0
+                        && result.length() == mailAll.length()) {
+                    applyMailReadIds(result);
+                    unchangedMail = mailRowsSignature(result)
+                            == mailRowsSignature(mailAll);
+                }
+                if (!unchangedMail
+                        && !keepDisplayedRows(articles.length(),
                         result.length(), lastFetchAt,
                         resultFetched, resultErrorAt)) {
                     setArticles(result);
@@ -2324,7 +2402,9 @@ public class MainActivity extends Activity {
                 lastFetchAt = Math.max(lastFetchAt, resultFetched);
                 lastErrorAt = resultErrorAt;
                 lastError = resultError;
-                if (screen == Screen.LIST) refreshList();
+                if (screen == Screen.LIST) {
+                    refreshList(!unchangedMail);
+                }
                 if (screen == Screen.LIST
                         && !pendingDetailKey.isEmpty()
                         && pendingDetailKey.equals(category)) {
@@ -2527,6 +2607,17 @@ public class MainActivity extends Activity {
     }
 
     private void refreshList() {
+        refreshList(true);
+    }
+
+    /**
+     * @param rebind false when the displayed rows are
+     *     unchanged (a no-change load / auto-sync landed):
+     *     status and chips update, but the adapter is not
+     *     notified, so visible rows are not rebound and
+     *     the list does not flicker or re-measure.
+     */
+    private void refreshList(boolean rebind) {
         updateStatus();
         if ("メール".equals(selectedSource)
                 && mailUnreadChip != null) {
@@ -2595,7 +2686,7 @@ public class MainActivity extends Activity {
         if (listView.getAdapter() != listAdapter) {
             listView.setAdapter(listAdapter);
             if (listPosition > 0) listView.setSelection(listPosition);
-        } else {
+        } else if (rebind) {
             listAdapter.notifyDataSetChanged();
         }
         if (pendingListPosition >= 0
@@ -2634,6 +2725,35 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Content signature of mail rows (ids, unread flags,
+     * dates, subject/snippet/body sizes): a load or
+     * auto-sync that lands with the same signature as the
+     * displayed rows changed nothing the list shows, so
+     * the caller keeps the displayed objects and skips
+     * the full rebind.
+     */
+    static long mailRowsSignature(JSONArray rows) {
+        if (rows == null) return 0;
+        long hash = rows.length();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject mail = rows.optJSONObject(i);
+            if (mail == null) continue;
+            hash = hash * 31 + mail.optString("mailId")
+                    .hashCode();
+            hash = hash * 31 + (mail.optBoolean("unread", false)
+                    ? 1 : 0);
+            hash = hash * 31 + mail.optLong("pubEpoch", 0);
+            hash = hash * 31 + mail.optString("title")
+                    .hashCode();
+            hash = hash * 31 + mail.optString("description")
+                    .length();
+            hash = hash * 31 + mail.optString("body")
+                    .length();
+        }
+        return hash;
+    }
+
     /** Open the notification's mail body directly, if loaded. */
     private void openPendingMail() {
         if (screen != Screen.LIST) return;
@@ -2660,6 +2780,14 @@ public class MainActivity extends Activity {
      *  eviction drops the oldest instead of an arbitrary
      *  HashSet entry that may be recently read. Stored as
      *  a newline-joined string; migrates the legacy set. */
+    // Parsed read-id set, cached against the raw prefs
+    // string: splitting up to 500 ids ran on every mail
+    // tab switch / load / mark-read. Callers may mutate
+    // the returned set only via markMailRead, which saves
+    // (and re-caches) it right after.
+    private String cachedReadIdsRaw;
+    private java.util.LinkedHashSet<String> cachedReadIds;
+
     private java.util.LinkedHashSet<String> mailReadIds() {
         java.util.LinkedHashSet<String> out =
                 new java.util.LinkedHashSet<>();
@@ -2667,9 +2795,15 @@ public class MainActivity extends Activity {
             String ordered =
                     prefs().getString("mailReadIdsOrdered", "");
             if (ordered != null && !ordered.isEmpty()) {
+                if (ordered.equals(cachedReadIdsRaw)
+                        && cachedReadIds != null) {
+                    return cachedReadIds;
+                }
                 for (String id : ordered.split("\n")) {
                     if (!id.isEmpty()) out.add(id);
                 }
+                cachedReadIdsRaw = ordered;
+                cachedReadIds = out;
                 return out;
             }
             java.util.Set<String> legacy = prefs().getStringSet(
@@ -2683,11 +2817,13 @@ public class MainActivity extends Activity {
 
     private void saveMailReadIds(
             java.util.LinkedHashSet<String> read) {
+        String joined = String.join("\n", read);
         prefs().edit()
-                .putString("mailReadIdsOrdered",
-                        String.join("\n", read))
+                .putString("mailReadIdsOrdered", joined)
                 .remove("mailReadIds")
                 .apply();
+        cachedReadIdsRaw = joined;
+        cachedReadIds = read;
     }
 
     private void applyMailReadIds(JSONArray all) {
@@ -3153,13 +3289,24 @@ public class MainActivity extends Activity {
 
 
     /** Display name from a From header ("名前 <a@b>" -> 名前). */
+    private static final java.util.regex.Pattern
+            MAIL_EMAIL_PATTERN = java.util.regex.Pattern
+                    .compile("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+");
+    private static final java.util.regex.Pattern
+            SNIPPET_WS_PATTERN =
+                    java.util.regex.Pattern.compile("\\s+");
+
     static String mailSenderName(String from) {
         if (from == null) return "";
         String value = from.trim();
         int angle = value.indexOf('<');
         String name = angle >= 0
                 ? value.substring(0, angle).trim() : value;
-        name = name.replaceAll("^\"|\"$", "").trim();
+        if (name.startsWith("\"")) name = name.substring(1);
+        if (name.endsWith("\"") && !name.isEmpty()) {
+            name = name.substring(0, name.length() - 1);
+        }
+        name = name.trim();
         if (!name.isEmpty() && !name.contains("@")) return name;
         String email = mailSenderEmail(from);
         int at = email.indexOf('@');
@@ -3169,9 +3316,8 @@ public class MainActivity extends Activity {
     /** Address from a From header ("名前 <a@b>" -> a@b). */
     static String mailSenderEmail(String from) {
         if (from == null) return "";
-        java.util.regex.Matcher matcher = java.util.regex.Pattern
-                .compile("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+")
-                .matcher(from);
+        java.util.regex.Matcher matcher =
+                MAIL_EMAIL_PATTERN.matcher(from);
         return matcher.find() ? matcher.group() : "";
     }
 
@@ -3402,6 +3548,136 @@ public class MainActivity extends Activity {
         text.setContentDescription("差出人アイコン " + name);
     }
 
+    /**
+     * Derived display fields of one mail row, computed
+     * once per row object: sender name, official icon,
+     * avatar label/colors, label chip and collapsed
+     * snippet are immutable for a loaded row, and the
+     * relative time text only changes per minute. Row
+     * binds used to re-derive all of them (regex compiles
+     * included) for every visible row on every rebind.
+     */
+    private static final class MailRowMeta {
+        String senderName;
+        int icon;
+        String avatarLabel;
+        int avatarBg;
+        int avatarFg;
+        String label;
+        String snippet;
+        String timeText;
+        long timeBucket = -1;
+    }
+
+    private static final java.util.Map<JSONObject, MailRowMeta>
+            MAIL_ROW_META = java.util.Collections
+                    .synchronizedMap(
+                            new java.util.WeakHashMap<>());
+
+    private MailRowMeta mailRowMeta(JSONObject mail, long nowMs) {
+        MailRowMeta meta = MAIL_ROW_META.get(mail);
+        if (meta == null) {
+            meta = new MailRowMeta();
+            String from = mail.optString("source");
+            meta.senderName = mailSenderName(from);
+            meta.icon = mailSenderIconResource(from);
+            meta.label = mailLabel(mail);
+            meta.snippet = SNIPPET_WS_PATTERN.matcher(
+                    mail.optString("description"))
+                    .replaceAll(" ").trim();
+            String lower = (meta.senderName + " "
+                    + mailSenderEmail(from))
+                    .toLowerCase(Locale.ROOT);
+            meta.avatarFg = Color.WHITE;
+            if (lower.contains("vpass")
+                    || lower.contains("三井住友")) {
+                meta.avatarLabel = "Vpass";
+                meta.avatarBg = Color.WHITE;
+                meta.avatarFg = Color.rgb(20, 30, 60);
+            } else if (lower.contains("sbi")) {
+                meta.avatarLabel = "SBI";
+                meta.avatarBg = Color.WHITE;
+                meta.avatarFg = Color.rgb(0, 70, 160);
+            } else if (lower.contains("cloudflare")) {
+                meta.avatarLabel = "☁";
+                meta.avatarBg = Color.WHITE;
+                meta.avatarFg = Color.rgb(245, 130, 32);
+            } else if (lower.contains("money forward")
+                    || lower.contains("moneyforward")) {
+                meta.avatarLabel = "M";
+                meta.avatarBg = Color.rgb(245, 146, 0);
+            } else if (lower.contains("amazon")) {
+                meta.avatarLabel = "a";
+                meta.avatarBg = Color.rgb(35, 47, 62);
+            } else if (lower.contains("google")
+                    || lower.contains("gmail")) {
+                meta.avatarLabel = "G";
+                meta.avatarBg = Color.rgb(66, 133, 244);
+            } else {
+                meta.avatarLabel = meta.senderName.isEmpty()
+                        ? "✉" : meta.senderName.substring(0, 1)
+                                .toUpperCase(Locale.ROOT);
+                int[] palette = {
+                    Color.rgb(84, 150, 235),
+                    Color.rgb(0, 184, 169),
+                    Color.rgb(245, 146, 0),
+                    Color.rgb(235, 90, 90),
+                    Color.rgb(155, 109, 235),
+                    Color.rgb(90, 200, 120),
+                };
+                meta.avatarBg = palette[Math.floorMod(
+                        lower.hashCode(), palette.length)];
+            }
+            MAIL_ROW_META.put(mail, meta);
+        }
+        long bucket = nowMs / 60_000;
+        if (meta.timeBucket != bucket) {
+            meta.timeBucket = bucket;
+            meta.timeText = mailTimeText(
+                    mail.optLong("pubEpoch", 0), nowMs);
+        }
+        return meta;
+    }
+
+    /** Bind a sender avatar from cached row meta. */
+    private void bindMailAvatar(ImageView image, TextView text,
+                                MailRowMeta meta, int sizeDp) {
+        if (meta.icon != 0) {
+            text.setVisibility(View.GONE);
+            text.setText("");
+            text.setContentDescription(null);
+            image.setVisibility(View.VISIBLE);
+            image.setPadding(0, 0, 0, 0);
+            if (image.getTag() == null
+                    || !Integer.valueOf(meta.icon)
+                            .equals(image.getTag())) {
+                image.setImageResource(meta.icon);
+                image.setTag(meta.icon);
+            }
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(rounded(Color.WHITE, sizeDp / 2));
+            image.setClipToOutline(true);
+            image.setContentDescription(
+                    "差出人アイコン " + meta.senderName);
+            return;
+        }
+        image.setVisibility(View.GONE);
+        image.setImageDrawable(null);
+        image.setTag(null);
+        image.setContentDescription(null);
+        text.setVisibility(View.VISIBLE);
+        text.setText(meta.avatarLabel);
+        text.setTextSize(meta.avatarLabel.length() > 2 ? 11 : 17);
+        text.setTextColor(meta.avatarFg);
+        text.setTypeface(Typeface.DEFAULT_BOLD);
+        text.setPadding(0, 0, 0, 0);
+        text.setGravity(Gravity.CENTER);
+        text.setSingleLine(true);
+        text.setBackground(rounded(meta.avatarBg, sizeDp / 2));
+        text.setContentDescription(
+                "差出人アイコン " + meta.senderName);
+    }
+
     /** Reusable views of one mail row; see mailRow. */
     private static final class MailHolder {
         LinearLayout card;
@@ -3501,21 +3777,20 @@ public class MainActivity extends Activity {
         boolean unread = mail.optBoolean("unread", false);
         int textColor = unread ? INK : GRAY;
         int style = unread ? Typeface.BOLD : Typeface.NORMAL;
+        MailRowMeta meta = mailRowMeta(mail,
+                System.currentTimeMillis());
         holder.card.setVisibility(View.VISIBLE);
         holder.card.setBackground(rounded(
                 unread ? Color.rgb(32, 38, 48) : BG2, 18));
         bindMailAvatar(holder.avatarImage, holder.avatarText,
-                mail.optString("source"), 44);
+                meta, 44);
         holder.from.setVisibility(View.VISIBLE);
-        holder.from.setText(
-                mailSenderName(mail.optString("source")));
+        holder.from.setText(meta.senderName);
         holder.from.setTextSize(16);
         holder.from.setTextColor(textColor);
         holder.from.setTypeface(Typeface.DEFAULT, style);
         holder.date.setVisibility(View.VISIBLE);
-        holder.date.setText(mailTimeText(
-                mail.optLong("pubEpoch", 0),
-                System.currentTimeMillis()));
+        holder.date.setText(meta.timeText);
         holder.date.setTextSize(13);
         holder.date.setTextColor(textColor);
         holder.date.setTypeface(Typeface.DEFAULT, style);
@@ -3527,14 +3802,12 @@ public class MainActivity extends Activity {
         holder.subject.setTextColor(textColor);
         holder.subject.setTypeface(Typeface.DEFAULT, style);
         holder.snip.setVisibility(View.VISIBLE);
-        holder.snip.setText(mail.optString("description")
-                .replaceAll("\\s+", " ").trim());
+        holder.snip.setText(meta.snippet);
         holder.snip.setTextSize(14);
         holder.snip.setTextColor(FAINT);
         holder.snip.setTypeface(Typeface.DEFAULT);
-        String label = mailLabel(mail);
-        holder.chip.setText(label);
-        holder.chip.setVisibility(label.isEmpty()
+        holder.chip.setText(meta.label);
+        holder.chip.setVisibility(meta.label.isEmpty()
                 ? View.GONE : View.VISIBLE);
         return outer;
     }
@@ -8204,10 +8477,25 @@ public class MainActivity extends Activity {
                     return;
                 }
                 categoryLoading = false;
+                // A no-change auto-sync (the common case on
+                // opening the mail tab) must not rebind the
+                // whole list: same signature, keep the
+                // displayed rows and only refresh the status.
+                boolean unchangedMail = false;
+                if ("メール".equals(selectedSource)
+                        && mailAll.length() > 0
+                        && loadedArticles.length()
+                                == mailAll.length()) {
+                    applyMailReadIds(loadedArticles);
+                    unchangedMail = mailRowsSignature(
+                            loadedArticles)
+                            == mailRowsSignature(mailAll);
+                }
                 // A failed refresh reads back as an empty (or
                 // older) store: keep the cached rows on
                 // screen, update only error/status below.
-                if (!keepDisplayedRows(articles.length(),
+                if (!unchangedMail
+                        && !keepDisplayedRows(articles.length(),
                         loadedArticles.length(), lastFetchAt,
                         loadedFetched, loadedErrorAt)) {
                     setArticles(loadedArticles);
@@ -8215,7 +8503,9 @@ public class MainActivity extends Activity {
                 lastFetchAt = Math.max(lastFetchAt, loadedFetched);
                 lastErrorAt = loadedErrorAt;
                 lastError = loadedError;
-                if (screen == Screen.LIST) refreshList();
+                if (screen == Screen.LIST) {
+                    refreshList(!unchangedMail);
+                }
                 if (screen == Screen.LIST
                         && "メール".equals(selectedSource)) {
                     openPendingMail();

@@ -3979,6 +3979,18 @@ public class MainActivityLayoutTest {
                 noon - 24L * 3600 * 1000, noon));
         assertEquals("認証", MainActivity.mailLabel(inbox.get(0)));
         assertEquals("支払い", MainActivity.mailLabel(inbox.get(1)));
+        // No-change load/auto-sync detection: identical
+        // content signs the same (rebind skipped), an
+        // unread flip or a new mail signs differently.
+        org.json.JSONArray sameAll = new org.json.JSONArray(
+                all.toString());
+        assertEquals(MainActivity.mailRowsSignature(all),
+                MainActivity.mailRowsSignature(sameAll));
+        sameAll.optJSONObject(0).put("unread", false);
+        assertTrue(MainActivity.mailRowsSignature(all)
+                != MainActivity.mailRowsSignature(sameAll));
+        assertEquals("Quoted", MainActivity.mailSenderName(
+                "\"Quoted\" <q@example.com>"));
         // Mail body URL linkification: trailing punctuation and
         // unbalanced brackets are trimmed, Japanese text glued to
         // a URL is not swallowed, balanced parens stay.
