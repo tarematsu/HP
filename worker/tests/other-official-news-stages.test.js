@@ -7,6 +7,7 @@ import {
   officialNewsQueueFailure,
   officialNewsStageTask,
   processOfficialNewsStage,
+  runOfficialNewsStageChain,
 } from '../src/other-official-news-stages.js';
 import { runNogizakaQueue } from '../src/nogizaka-entry.js';
 import { runSakurazakaQueue } from '../src/sakurazaka-entry.js';
@@ -369,4 +370,43 @@ test('stale stage chains are acked and dropped without expanding', async () => {
     assert.equal(staleDetail.settled.acked, true);
     assert.deepEqual(staleDetail.settled.retries, []);
   }
+});
+
+test('stage chain executes inline without touching the queue', async () => {
+  const fallback = [];
+  const order = [];
+  const chain = await runOfficialNewsStageChain({}, messageStage('station-auth'), {
+    auth: async () => { order.push('auth'); },
+    main: async () => { order.push('main'); return { skipped: false }; },
+    decode: async () => { order.push('decode'); return { active: true, station_id: 's1' }; },
+    finalize: async () => { order.push('finalize'); return { skipped: false, active: true }; },
+    rawMaterialize: async () => { order.push('raw'); return { skipped: false, active: true }; },
+    reconcile: async () => { order.push('reconcile'); return { skipped: false }; },
+    fallbackSend: async (body) => fallback.push(body),
+  });
+  assert.deepEqual(order, ['auth', 'main', 'decode', 'finalize', 'raw', 'reconcile']);
+  assert.deepEqual(chain.stages_run, [
+    'station-auth', 'station-main', 'station-decode', 'station-finalize', 'raw-materialize',
+  ]);
+  assert.equal(chain.queued_fallback, false);
+  assert.deepEqual(fallback, []);
+});
+
+test('stage chain enqueues only the failed stage for queue retry', async () => {
+  const fallback = [];
+  const chain = await runOfficialNewsStageChain({}, messageStage('probe'), {
+    config: () => ({}),
+    list: async () => ({ skipped: false, failed: false, candidates: CANDIDATES }),
+    detail: async (_env, _config, _now, candidate) => {
+      if (candidate.newsId === 'b') throw new Error('detail fetch failed');
+      return { skipped: false, failed: false, saved: 1 };
+    },
+    fallbackSend: async (body) => fallback.push(body),
+  });
+  assert.deepEqual(chain.stages_run, ['probe', 'news-detail']);
+  assert.equal(chain.failed_stage, 'news-detail');
+  assert.equal(chain.queued_fallback, true);
+  assert.equal(fallback.length, 1);
+  assert.equal(fallback[0].stage, 'news-detail');
+  assert.equal(fallback[0].candidate_index, 1);
 });

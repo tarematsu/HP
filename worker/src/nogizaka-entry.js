@@ -7,6 +7,7 @@ import {
   officialNewsQueueFailure,
   officialNewsStageTask,
   processOfficialNewsStage,
+  runOfficialNewsStageChain,
   staleOfficialNewsStageResult,
 } from './other-official-news-stages.js';
 import { queueAttributedEnv } from './queue-attribution.js';
@@ -52,6 +53,8 @@ async function send(queue, body) {
   await queue.send(body, JSON_QUEUE_SEND_OPTIONS);
 }
 
+let nogizakaChainInFlight = false;
+
 export async function runNogizakaScheduled(controller, env, dependencies = {}) {
   const cron = String(controller?.cron || '');
   if (cron !== NOGIZAKA_CRON) return { skipped: true, reason: 'unsupported-cron', cron };
@@ -67,32 +70,43 @@ export async function runNogizakaScheduled(controller, env, dependencies = {}) {
       return { newsCheckDue: Boolean(check), stationProbeDue: Boolean(probe) };
     })();
 
+  const initial = stationProbeDue
+    ? stageBody('station-auth', scheduledAt, { after_news_check: newsCheckDue })
+    : newsCheckDue
+      ? stageBody('probe', scheduledAt)
+      : null;
+  if (!initial) {
+    return { skipped: true, reason: 'no-due-work', scheduled_at: scheduledAt };
+  }
+  // Inline chain execution (queue only as failure fallback); see
+  // runOfficialNewsStageChain. The in-isolate guard replaces the
+  // queue consumer's max_concurrency=1 serialization.
+  if (nogizakaChainInFlight) {
+    return {
+      dispatched: false,
+      skipped: true,
+      reason: 'chain-in-flight',
+      scheduled_at: scheduledAt,
+      news_check_due: newsCheckDue,
+      station_probe_due: stationProbeDue,
+    };
+  }
+  nogizakaChainInFlight = true;
   try {
-    if (stationProbeDue) {
-      await send(activeEnv.HOST_MONITOR_QUEUE, stageBody('station-auth', scheduledAt, {
-        after_news_check: newsCheckDue,
-      }));
-      return {
-        dispatched: true,
-        dispatched_stages: ['station-auth'],
-        scheduled_at: scheduledAt,
-        news_check_due: newsCheckDue,
-        station_probe_due: true,
-        news_check_after_collection: newsCheckDue,
-      };
-    }
-
-    if (newsCheckDue) {
-      await send(activeEnv.HOST_MONITOR_QUEUE, stageBody('probe', scheduledAt));
-      return {
-        dispatched: true,
-        dispatched_stages: ['probe'],
-        scheduled_at: scheduledAt,
-        news_check_due: true,
-        station_probe_due: false,
-        news_check_after_collection: false,
-      };
-    }
+    const chain = await runOfficialNewsStageChain(activeEnv, initial, {
+      ...stageDependencies(),
+      ...(dependencies.stageDependencies || {}),
+      fallbackSend: (body) => send(activeEnv.HOST_MONITOR_QUEUE, body),
+    });
+    return {
+      dispatched: true,
+      dispatched_stages: [initial.stage],
+      chain,
+      scheduled_at: scheduledAt,
+      news_check_due: newsCheckDue,
+      station_probe_due: stationProbeDue,
+      news_check_after_collection: stationProbeDue && newsCheckDue,
+    };
   } catch (error) {
     // A daily-limit rejection cannot succeed before the midnight-UTC
     // reset, and the per-minute dispatch re-derives the same due work
@@ -111,9 +125,9 @@ export async function runNogizakaScheduled(controller, env, dependencies = {}) {
       news_check_due: newsCheckDue,
       station_probe_due: stationProbeDue,
     };
+  } finally {
+    nogizakaChainInFlight = false;
   }
-
-  return { skipped: true, reason: 'no-due-work', scheduled_at: scheduledAt };
 }
 
 function stageDependencies() {

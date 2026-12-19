@@ -6,6 +6,7 @@ import {
   officialNewsQueueFailure,
   officialNewsStageTask,
   processOfficialNewsStage,
+  runOfficialNewsStageChain,
   staleOfficialNewsStageResult,
 } from './other-official-news-stages.js';
 import { queueAttributedEnv } from './queue-attribution.js';
@@ -58,18 +59,32 @@ async function send(queue, body) {
   await queue.send(body, JSON_QUEUE_SEND_OPTIONS);
 }
 
-async function dispatchDueStages(env, scheduledAt, due) {
-  if (due.stationProbeDue) {
-    await send(env?.SAKURAZAKA_QUEUE, stageBody('station-auth', scheduledAt, {
-      after_news_check: due.newsCheckDue,
-    }));
-    return ['station-auth'];
+// The queue consumer's max_concurrency=1 used to serialize chains;
+// inline execution keeps an in-isolate guard so a slow chain is not
+// duplicated by the next minute tick in the same isolate. Work is
+// due-state driven, so skipping a tick loses nothing.
+let sakurazakaChainInFlight = false;
+
+async function dispatchDueStages(env, scheduledAt, due, dependencies = {}) {
+  const initial = due.stationProbeDue
+    ? stageBody('station-auth', scheduledAt, { after_news_check: due.newsCheckDue })
+    : due.newsCheckDue
+      ? stageBody('probe', scheduledAt)
+      : null;
+  if (!initial) return { stages: [], chain: null };
+  if (sakurazakaChainInFlight) {
+    return { stages: [], chain: { skipped: true, reason: 'chain-in-flight' } };
   }
-  if (due.newsCheckDue) {
-    await send(env?.SAKURAZAKA_QUEUE, stageBody('probe', scheduledAt));
-    return ['probe'];
+  sakurazakaChainInFlight = true;
+  try {
+    const chain = await runOfficialNewsStageChain(env, initial, {
+      ...(dependencies.stageDependencies || {}),
+      fallbackSend: (body) => send(env?.SAKURAZAKA_QUEUE, body),
+    });
+    return { stages: [initial.stage], chain };
+  } finally {
+    sakurazakaChainInFlight = false;
   }
-  return [];
 }
 
 function collectionTestExtra(test, due) {
@@ -126,10 +141,11 @@ export async function runSakurazakaScheduled(controller, env, dependencies = {})
     if (!due.newsCheckDue && !due.stationProbeDue) {
       return { skipped: true, reason: 'no-due-work', scheduled_at: scheduledAt };
     }
-    const stages = await dispatchDueStages(activeEnv, scheduledAt, due);
+    const { stages, chain } = await dispatchDueStages(activeEnv, scheduledAt, due, dependencies);
     return {
-      dispatched: true,
+      dispatched: stages.length > 0,
       dispatched_stages: stages,
+      chain,
       scheduled_at: scheduledAt,
       news_check_due: due.newsCheckDue,
       station_probe_due: due.stationProbeDue,
@@ -166,10 +182,11 @@ async function runCycle(env, body) {
       stationProbeDue: body.station_probe_due,
     }
     : await dueWork(env, scheduledAt);
-  const stages = await dispatchDueStages(env, scheduledAt, due);
+  const { stages, chain } = await dispatchDueStages(env, scheduledAt, due);
   return {
     task: 'dispatch',
     stages,
+    chain,
     legacy_cycle: cycleBody(scheduledAt, due.newsCheckDue, due.stationProbeDue),
   };
 }

@@ -395,6 +395,66 @@ export function officialNewsStageTask(body) {
   return { stage, scheduledAt, candidates, candidateIndex, afterNewsCheck };
 }
 
+// Queue operations are the tightest free-tier budget this pipeline
+// touches (10,000/day shared account-wide; the two official-news
+// queues alone burned 99% of a 12,982-operation day on 2026-12-19),
+// while Workers requests sit near 10% of their budget and the cron
+// dispatch already runs every minute. So the stage chain executes
+// inline in the dispatching cron invocation instead of round-tripping
+// every stage through the queue at 3 billable operations per message
+// (write + read + delete): a station probe chain is 5 messages
+// (15 operations/minute while an announcement is active) and a news
+// chain up to ~8. The queue remains only as the failure fallback: a
+// stage that throws is enqueued once for the consumer's delayed
+// retry, and the next minute tick re-derives any work that could not
+// even be enqueued (e.g. while the Queue daily limit is spent).
+// D1 reads/writes are unchanged (same stage functions, same order);
+// CPU per invocation becomes the sum of the chain instead of one
+// stage, which at the measured per-stage p50 (~1ms) stays under the
+// 10ms design target for a typical chain.
+const OFFICIAL_NEWS_CHAIN_MAX_STAGES = 32;
+
+export async function runOfficialNewsStageChain(env, initialBody, dependencies = {}) {
+  const { fallbackSend, ...stageDependencies } = dependencies;
+  let body = initialBody;
+  const stagesRun = [];
+  let lastResult = null;
+  for (let index = 0; index < OFFICIAL_NEWS_CHAIN_MAX_STAGES; index += 1) {
+    const task = officialNewsStageTask(body);
+    let nextBody = null;
+    try {
+      lastResult = await processOfficialNewsStage(env, task, {
+        ...stageDependencies,
+        send: async (next) => { nextBody = next; },
+      });
+    } catch (error) {
+      if (!fallbackSend) throw error;
+      // Enqueue the failed stage itself (not the whole chain) so the
+      // queue consumer resumes exactly where inline execution stopped.
+      await fallbackSend(body);
+      return {
+        stages_run: stagesRun,
+        failed_stage: task.stage,
+        queued_fallback: true,
+        error: String(error?.message || error).slice(0, 300),
+      };
+    }
+    stagesRun.push(task.stage);
+    if (!nextBody) {
+      return { stages_run: stagesRun, queued_fallback: false, result: lastResult };
+    }
+    body = nextBody;
+  }
+  if (!fallbackSend) throw new Error('official news stage chain exceeded stage budget');
+  await fallbackSend(body);
+  return {
+    stages_run: stagesRun,
+    failed_stage: null,
+    queued_fallback: true,
+    error: 'stage budget exceeded',
+  };
+}
+
 export async function processOfficialNewsStage(env, task, dependencies = {}) {
   if (task.stage === 'raw-materialize') return runRawMaterialize(env, task, dependencies);
   if (task.stage === 'reconcile') return runReconcile(env, task, dependencies);
