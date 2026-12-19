@@ -28,7 +28,7 @@ import type { Env } from "./sources";
 // date is "YYYY-MM-DD" (preferred) or "MM/DD"; updated_at is ISO 8601 or
 // epoch milliseconds. Items are most-recent first and carry ALL of
 // the month (prev_items: all of last month) for the app 使った額 tab
-// 前月/当月 toggle; at most 200 each are kept. The native panel still
+// 前月/今月 toggle; at most 200 each are kept. The native panel still
 // shows only the most recent few.
 
 const MAX_ITEMS = 200;

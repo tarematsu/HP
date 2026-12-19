@@ -4764,7 +4764,7 @@ final class NewsStore {
             totalItem.put("cardPlaces",
                     cardPlaceTotals(cardItems, cardTotal));
             // 使った額: ALL items of this month + last month,
-            // with a 前月/当月 toggle in the UI.
+            // with a 前月/今月 toggle in the UI.
             totalItem.put("cardItems",
                     cardItems == null ? new JSONArray() : cardItems);
             JSONArray prevItems = card.optJSONArray("prevItems");
@@ -4781,7 +4781,7 @@ final class NewsStore {
             StringBuilder cardBody = new StringBuilder();
             cardBody.append("\n【クレカ】\nOliveカード　")
                     .append(formatYen(oliveUnpaid)).append("\n");
-            cardBody.append("今月のクレカ利用額　")
+            cardBody.append("クレカ利用額　")
                     .append(formatYen(cardTotal)).append("\n");
             long remaining = cardRemainingYen(cardTotal);
             cardBody.append("あと使える額　")

@@ -2319,14 +2319,14 @@ public class MainActivity extends Activity {
 
 
 
-    /** 使った額 section: 当月/先月 toggle, total, pie, ALL items. */
+    /** 使った額 section: 今月/先月 toggle, total, pie, ALL items. */
     private void renderSpentSection(LinearLayout root,
             JSONObject article, boolean prev) {
-        // Toggle buttons: 当月 (12月) / 先月 (11月).
+        // Toggle buttons: 今月 (12月) / 先月 (11月).
         LinearLayout toggle = row();
         toggle.setPadding(0, dp(4), 0, dp(8));
         String[] labels = {
-            "当月" + cardMonthSuffix(
+            "今月" + cardMonthSuffix(
                     article.optString("cardMonth")),
             "先月" + cardMonthSuffix(
                     article.optString("cardPrevMonth"))};
@@ -2354,8 +2354,7 @@ public class MainActivity extends Activity {
         long cardTotal = prev
                 ? article.optLong("cardPrevTotal", 0)
                 : article.optLong("cardTotal", 0);
-        TextView total = tv((prev ? "先月" : "今月")
-                + "のクレカ利用額 "
+        TextView total = tv((prev ? "先月のクレカ利用額 " : "クレカ利用額 ")
                 + NewsStore.formatYen(cardTotal), 20, INK, true);
         root.addView(total);
         if (!prev) {

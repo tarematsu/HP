@@ -20,7 +20,7 @@ test('native parses card usage from the dashboard payload', () => {
 
 test('dedicated card panel shows month total and recent items', () => {
   assert.match(sections, /DrawCardSection/);
-  assert.match(sections, /今月のクレカ利用額/);
+  assert.match(sections, /クレカ利用額/);
   assert.match(sections, /あと使える額/);
   assert.match(sections, /kCardCapYen - monthTotal/);
   assert.match(sections, /monthTotal > kCardCapYen/);

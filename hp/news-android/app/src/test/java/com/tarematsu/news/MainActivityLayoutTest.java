@@ -1650,7 +1650,7 @@ public class MainActivityLayoutTest {
         assertTrue(NewsStore.compareAssetAmounts(-100, -999999) > 0);
         assertTrue(NewsStore.compareAssetAmounts(100, 999999) > 0);
         assertTrue(dash.optString("body")
-                .contains("今月のクレカ利用額　¥21,671"));
+                .contains("クレカ利用額　¥21,671"));
         assertTrue(dash.optString("body")
                 .contains("あと使える額　¥8,329"));
         // SMBC revolving (minimum / 長期コース) + normal unpaid debts.

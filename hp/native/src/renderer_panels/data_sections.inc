@@ -289,7 +289,7 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
   RECT titleRect{body.left, body.top, body.right, body.top + titleHeight};
   SelectObject(dc, TierFont(FontTier::Medium));
   SetTextColor(dc, kWidgetText);
-  DrawTextInRect(dc, L"今月のクレカ利用額 " + yenText(monthTotal), titleRect,
+  DrawTextInRect(dc, L"クレカ利用額 " + yenText(monthTotal), titleRect,
                  DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
   // Remaining headroom against the 30,000 yen cap.
