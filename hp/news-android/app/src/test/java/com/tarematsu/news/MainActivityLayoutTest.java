@@ -3706,6 +3706,26 @@ public class MainActivityLayoutTest {
         assertTrue(KakuyomuViewer.SWIPE_SWITCH_DP
                 > MainActivity.SWIPE_SWITCH_THRESHOLD_DP);
 
+        // List loading always terminates: per-stage timeouts
+        // are capped by the overall deadline, and the UI
+        // watchdog fires after it. Regression: 直近更新 /
+        // 閲覧履歴 stayed on 読み込み中… (queued stale loads on
+        // the single-thread executor plus unbounded enrichment
+        // fetches), and short loading/error lists did not take
+        // the tab swipe because touches landed on empty area.
+        assertEquals(8000, KakuyomuViewer.cappedTimeoutMs(
+                100_000, 0, 8000));
+        assertEquals(3000, KakuyomuViewer.cappedTimeoutMs(
+                100_000, 97_000, 8000));
+        assertEquals(0, KakuyomuViewer.cappedTimeoutMs(
+                100_000, 100_000, 8000));
+        assertEquals(0, KakuyomuViewer.cappedTimeoutMs(
+                100_000, 101_000, 8000));
+        assertTrue(KakuyomuViewer.LIST_WATCHDOG_MS
+                > KakuyomuViewer.LIST_DEADLINE_MS);
+        assertTrue(KakuyomuViewer.ENRICH_BUDGET_MS
+                < KakuyomuViewer.LIST_DEADLINE_MS);
+
         // Genre ranking / keyword search URLs.
         assertTrue(KakuyomuViewer.rankingUrl("")
                 .endsWith("/rankings/all/weekly"));

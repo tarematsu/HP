@@ -9,6 +9,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -35,6 +37,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -207,6 +210,26 @@ final class KakuyomuViewer {
         return GESTURE_UNDECIDED;
     }
 
+    // List loading must always finish: a single-thread executor
+    // plus per-read timeouts alone let a slow account page (or
+    // the 直近更新 enrichment fetches) keep 読み込み中… up for
+    // minutes, and queued stale loads blocked the current tab.
+    // Every load gets an overall deadline; queued loads that a
+    // newer screen superseded are skipped before fetching, and
+    // a UI watchdog swaps in error/retry/login/local fallback.
+    static final long LIST_DEADLINE_MS = 25_000;
+    static final long LIST_WATCHDOG_MS = 30_000;
+    static final long ENRICH_BUDGET_MS = 8_000;
+    static final int ENRICH_MAX_WORKS = 10;
+
+    /** Timeout for one fetch stage, capped by the deadline. */
+    static int cappedTimeoutMs(long deadlineMs, long nowMs,
+                               int capMs) {
+        long remaining = deadlineMs - nowMs;
+        if (remaining <= 0) return 0;
+        return (int) Math.min(capMs, remaining);
+    }
+
     static int clampTextSize(int sizeSp) {
         return Math.max(MIN_TEXT_SIZE_SP,
                 Math.min(MAX_TEXT_SIZE_SP, sizeSp));
@@ -234,6 +257,12 @@ final class KakuyomuViewer {
     private String rankingGenre = "";
     private String searchQuery = "";
     private int generation;
+    private final Handler uiHandler =
+            new Handler(Looper.getMainLooper());
+    private Runnable listWatchdog;
+    // Overall deadline for the fetch running on the executor
+    // (single thread, so one value is enough).
+    private volatile long fetchDeadlineMs;
 
     private String cacheKey(String forTab) {
         if ("ランキング".equals(forTab)) {
@@ -252,6 +281,7 @@ final class KakuyomuViewer {
     }
 
     void destroy() {
+        cancelListWatchdog();
         executor.shutdownNow();
         destroyWebView();
         destroyReflectionWebView();
@@ -404,7 +434,45 @@ final class KakuyomuViewer {
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            if (!horizontal) return super.onTouchEvent(event);
+            if (!horizontal) {
+                // Touches on the empty area below a short list
+                // (読み込み中 / error / empty screens, 検索 with
+                // no query) never reach a child row, so
+                // onInterceptTouchEvent only sees ACTION_DOWN
+                // and the swipe decision never ran there --
+                // ランキング (full of rows) swiped fine while
+                // 直近更新 / 閲覧履歴 did not. Run the same
+                // direction lock here.
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = event.getX();
+                        startY = event.getY();
+                        vertical = false;
+                        return super.onTouchEvent(event);
+                    case MotionEvent.ACTION_MOVE: {
+                        if (vertical) {
+                            return super.onTouchEvent(event);
+                        }
+                        float dx = event.getX() - startX;
+                        float dy = event.getY() - startY;
+                        float dpPx = activity.getResources()
+                                .getDisplayMetrics().density;
+                        int decision =
+                                gestureDecision(dx, dy, dpPx);
+                        if (decision == GESTURE_VERTICAL) {
+                            vertical = true;
+                            return super.onTouchEvent(event);
+                        }
+                        if (decision != GESTURE_HORIZONTAL) {
+                            return true;
+                        }
+                        horizontal = true;
+                        break;
+                    }
+                    default:
+                        return super.onTouchEvent(event);
+                }
+            }
             View content = getChildAt(0);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_MOVE: {
@@ -632,6 +700,9 @@ final class KakuyomuViewer {
 
         LinearLayout content = col();
         ScrollView scroll = new SwipeScrollView(activity);
+        // Short content (loading / error / empty) still fills
+        // the viewport so the whole area takes the tab swipe.
+        scroll.setFillViewport(true);
         scroll.setBackgroundColor(BG);
         scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -827,41 +898,112 @@ final class KakuyomuViewer {
         return cell;
     }
 
+    private void cancelListWatchdog() {
+        if (listWatchdog != null) {
+            uiHandler.removeCallbacks(listWatchdog);
+            listWatchdog = null;
+        }
+    }
+
+    /**
+     * Terminal list state for a failed / timed-out load: error
+     * notice with 再試行 and ログイン導線, plus the on-device
+     * history below it for the account tabs. 読み込み中… must
+     * never be the last thing on screen.
+     */
+    private void renderListError(LinearLayout content,
+                                 String requestedTab) {
+        content.removeAllViews();
+        boolean accountTab = "閲覧履歴".equals(requestedTab)
+                || "直近更新".equals(requestedTab);
+        TextView error = tv(
+                "取得できませんでした。通信状態やログイン状態を"
+                        + "確認してください。",
+                14, GRAY, false);
+        error.setGravity(Gravity.CENTER);
+        error.setPadding(dp(24), dp(48), dp(24), dp(12));
+        content.addView(error);
+        TextView retry = tv("再試行する", 15, BLUE, true);
+        retry.setGravity(Gravity.CENTER);
+        retry.setPadding(dp(24), dp(12), dp(24), dp(12));
+        retry.setOnClickListener(v -> showList());
+        content.addView(retry);
+        if (accountTab) {
+            TextView login = tv("ログインする", 15, BLUE, true);
+            login.setGravity(Gravity.CENTER);
+            login.setPadding(dp(24), dp(12), dp(24), dp(24));
+            login.setOnClickListener(v -> showLogin());
+            content.addView(login);
+            List<Work> local = localHistoryWorks();
+            if (!local.isEmpty()) {
+                TextView note = tv("端末内の履歴", 13, FAINT, true);
+                note.setPadding(dp(16), dp(16), dp(16), dp(4));
+                content.addView(note);
+                for (Work work : local) {
+                    content.addView(workRow(work, 0));
+                    content.addView(divider());
+                }
+            }
+        }
+    }
+
     private void loadList(LinearLayout content) {
         final String requestedTab = tab;
         final String requestedKey = cacheKey(tab);
+        cancelListWatchdog();
         if ("検索".equals(tab) && searchQuery.isEmpty()) {
             renderWorks(content, new ArrayList<>());
             return;
         }
         final int gen = ++generation;
+        final boolean hadCache = listCache.containsKey(requestedKey);
+        final boolean[] done = {false};
+        if (!hadCache) {
+            // Watchdog: whatever happens on the network, the
+            // loading screen ends in error/retry/login/local
+            // fallback instead of spinning forever.
+            listWatchdog = () -> {
+                if (done[0] || gen != generation
+                        || page != Page.LIST
+                        || !requestedKey.equals(cacheKey(tab))) {
+                    return;
+                }
+                generation++;
+                renderListError(content, requestedTab);
+            };
+            uiHandler.postDelayed(listWatchdog, LIST_WATCHDOG_MS);
+        }
         executor.execute(() -> {
+            // A newer screen superseded this load while it sat
+            // in the single-thread queue: skip it instead of
+            // fetching pages nobody is waiting for (the queued
+            // stale loads were what starved 直近更新 / 閲覧履歴
+            // behind a slow earlier tab).
+            if (gen != generation) return;
+            fetchDeadlineMs =
+                    System.currentTimeMillis() + LIST_DEADLINE_MS;
             try {
-                List<Work> works = fetchList(requestedTab);
+                List<Work> works = fetchList(requestedTab, gen);
                 activity.runOnUiThread(() -> {
+                    done[0] = true;
                     if (gen != generation || page != Page.LIST
                             || !requestedKey.equals(cacheKey(tab))) {
                         return;
                     }
+                    cancelListWatchdog();
                     listCache.put(requestedKey, works);
                     renderWorks(content, works);
                 });
             } catch (Exception e) {
                 activity.runOnUiThread(() -> {
-                    if (gen != generation || page != Page.LIST) return;
-                    if (listCache.containsKey(requestedKey)) return;
-                    content.removeAllViews();
-                    TextView error = tv(
-                            "取得できませんでした。ログイン状態を確認してください。",
-                            14, GRAY, false);
-                    error.setGravity(Gravity.CENTER);
-                    error.setPadding(dp(24), dp(48), dp(24), dp(12));
-                    content.addView(error);
-                    TextView login = tv("ログインする", 15, BLUE, true);
-                    login.setGravity(Gravity.CENTER);
-                    login.setPadding(dp(24), dp(12), dp(24), dp(24));
-                    login.setOnClickListener(v -> showLogin());
-                    content.addView(login);
+                    done[0] = true;
+                    if (gen != generation || page != Page.LIST
+                            || !requestedKey.equals(cacheKey(tab))) {
+                        return;
+                    }
+                    cancelListWatchdog();
+                    if (hadCache) return;
+                    renderListError(content, requestedTab);
                 });
             }
         });
@@ -871,7 +1013,8 @@ final class KakuyomuViewer {
     private static final class LoginRequired extends Exception {
     }
 
-    private List<Work> fetchList(String requestedTab) throws Exception {
+    private List<Work> fetchList(String requestedTab, int gen)
+            throws Exception {
         lastListLoginRequired = false;
         if ("ランキング".equals(requestedTab)) {
             return parseWorks(fetchHtml(rankingUrl(rankingGenre)));
@@ -931,10 +1074,19 @@ final class KakuyomuViewer {
             throw new IllegalStateException("no recent works");
         }
         // Fill update times the antenna/history pages did not
-        // carry, bounded so the list stays light.
+        // carry, bounded in count and time so enrichment can
+        // never hold the list (or the executor queue) hostage:
+        // each work page is a separate fetch.
+        long enrichUntil = System.currentTimeMillis()
+                + ENRICH_BUDGET_MS;
         int enriched = 0;
         for (Work work : merged.values()) {
-            if (work.updatedAt != 0 || enriched >= 20) continue;
+            if (work.updatedAt != 0
+                    || enriched >= ENRICH_MAX_WORKS
+                    || gen != generation
+                    || System.currentTimeMillis() >= enrichUntil) {
+                continue;
+            }
             enriched++;
             try {
                 mergeWork(work, parseWork(
@@ -1041,6 +1193,9 @@ final class KakuyomuViewer {
         activity.setContentView(root);
         final int gen = ++generation;
         executor.execute(() -> {
+            if (gen != generation) return;
+            fetchDeadlineMs =
+                    System.currentTimeMillis() + LIST_DEADLINE_MS;
             try {
                 Work work = parseWork(
                         fetchHtml(workUrl(workId)), workId);
@@ -1271,6 +1426,9 @@ final class KakuyomuViewer {
         activity.setContentView(root);
         final int gen = ++generation;
         executor.execute(() -> {
+            if (gen != generation) return;
+            fetchDeadlineMs =
+                    System.currentTimeMillis() + LIST_DEADLINE_MS;
             try {
                 EpisodePage episode = parseEpisode(
                         fetchHtml(episodeUrl(workId, episodeId)),
@@ -1486,6 +1644,8 @@ final class KakuyomuViewer {
             return;
         }
         executor.execute(() -> {
+            fetchDeadlineMs =
+                    System.currentTimeMillis() + LIST_DEADLINE_MS;
             boolean ok = postAction(episodeUrl(
                     episode.workId, episode.episodeId), "support");
             activity.runOnUiThread(() -> {
@@ -1697,26 +1857,41 @@ final class KakuyomuViewer {
 
     private FetchResult fetch(String url) throws Exception {
         HttpURLConnection connection = open(url);
-        connection.setRequestMethod("GET");
-        FetchResult result = new FetchResult();
-        result.finalUrl = connection.getURL().toString();
-        int code = connection.getResponseCode();
-        result.finalUrl = connection.getURL().toString();
-        if (code >= 400) {
-            throw new IllegalStateException("HTTP " + code);
+        try {
+            connection.setRequestMethod("GET");
+            FetchResult result = new FetchResult();
+            int code = connection.getResponseCode();
+            result.finalUrl = connection.getURL().toString();
+            if (code >= 400) {
+                throw new IllegalStateException("HTTP " + code);
+            }
+            result.html = readBody(connection);
+            if (result.finalUrl.contains("/login")) {
+                throw new LoginRequired();
+            }
+            return result;
+        } finally {
+            connection.disconnect();
         }
-        result.html = readBody(connection);
-        if (result.finalUrl.contains("/login")) {
-            throw new LoginRequired();
-        }
-        return result;
     }
 
     private HttpURLConnection open(String url) throws Exception {
         HttpURLConnection connection =
                 (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(10000);
-        connection.setReadTimeout(15000);
+        // Per-stage timeouts, capped by the load's overall
+        // deadline so a trickling response cannot stretch
+        // 読み込み中… past it (read timeout alone resets on
+        // every chunk).
+        long now = System.currentTimeMillis();
+        int connectMs = cappedTimeoutMs(
+                fetchDeadlineMs, now, 8000);
+        int readMs = cappedTimeoutMs(
+                fetchDeadlineMs, now, 12000);
+        if (connectMs <= 0 || readMs <= 0) {
+            throw new SocketTimeoutException("list deadline");
+        }
+        connection.setConnectTimeout(connectMs);
+        connection.setReadTimeout(readMs);
         connection.setRequestProperty("User-Agent", UA);
         connection.setRequestProperty("Accept-Language", "ja");
         String cookie = CookieManager.getInstance().getCookie(url);
@@ -1735,6 +1910,10 @@ final class KakuyomuViewer {
             char[] buffer = new char[8192];
             int read;
             while ((read = reader.read(buffer)) > 0) {
+                if (System.currentTimeMillis() > fetchDeadlineMs) {
+                    throw new SocketTimeoutException(
+                            "list deadline");
+                }
                 body.append(buffer, 0, read);
                 if (body.length() > 4_000_000) break;
             }
