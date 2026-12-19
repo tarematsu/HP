@@ -190,6 +190,10 @@ final class NewsStore {
     // whole 5-20MB articles.json. Schema 2 was that single
     // file; it is migrated on first use and then deleted.
     private static final int SCHEMA_VERSION = 3;
+    // Bump when cleanBody / title / comment cleaning
+    // changes: rows stamped below this are re-cleaned
+    // once on load, stamped rows skip the regex passes.
+    static final int CLEAN_VERSION = 1;
     private static final int LEGACY_SCHEMA_VERSION = 2;
     private static final long MAX_STORE_BYTES = 40L * 1024 * 1024;
     private static final int FETCH_ARTICLES = 35;
@@ -579,55 +583,86 @@ final class NewsStore {
             if (fetchedAt > 0 && now - fetchedAt > MAX_AGE_MS) continue;
             String url = article.optString("url");
             if (!url.isEmpty() && !seenUrls.add(url)) continue;
-            cleanCachedTitle(article);
+            if (needsCleaning(article, category)) {
+                cleanCachedTitle(article);
+            }
             merged.add(article);
         }
         sortForDisplay(merged, now);
         JSONArray articles = new JSONArray();
         for (JSONObject article : merged) articles.put(article);
-        // Clean boilerplate out of articles cached by older versions.
-        // In memory only: this read path is unlocked (see above), so it
-        // must not write; refresh() persists the cleaned copy.
+        // Clean boilerplate out of articles cached by older
+        // versions, once: stamped rows (cleanVersion) and
+        // generated bodies (資産/天気/メール) skip every
+        // regex pass. In memory only on this read path;
+        // refresh() persists the stamp.
         for (int i = 0; i < articles.length(); i++) {
             JSONObject article = articles.optJSONObject(i);
-            if (article == null) continue;
-            dropMismatchedComments(article);
-            String body = article.optString("body");
-            String cleaned = "メール".equals(sourceOfKey(category))
-                    ? body : cleanBody(body);
-            if ("5chまとめ".equals(sourceOfKey(category))) {
-                cleaned = cleanMatomeText(cleaned);
+            if (article != null) {
+                cleanArticle(article, category);
             }
-            if ("Togetter".equals(sourceOfKey(category))) {
-                // Cached Togetter posts/body from before pic /
-                // status link stripping: hide the URL text now;
-                // the photo itself arrives on the next refresh
-                // (togetterPostsStale forces a refetch).
-                cleaned = cleanTogetterText(cleaned);
-                JSONArray posts = article.optJSONArray("posts");
-                if (posts != null) {
-                    for (int k = 0; k < posts.length(); k++) {
-                        JSONObject post = posts.optJSONObject(k);
-                        if (post == null) continue;
-                        String text = post.optString("text");
-                        String clean = cleanTogetterText(text);
-                        if (!clean.equals(text)) {
-                            try {
-                                post.put("text", clean);
-                            } catch (Exception ignored) {
-                            }
+        }
+        return articles;
+    }
+
+
+    /** Generated bodies carry no page boilerplate. */
+    static boolean needsCleaning(JSONObject article,
+            String category) {
+        String source = sourceOfKey(category);
+        if ("資産".equals(source) || "天気".equals(source)
+                || "メール".equals(source)) {
+            return false;
+        }
+        return article.optInt("cleanVersion", 0)
+                < CLEAN_VERSION;
+    }
+
+    /**
+     * One-time cleaning of a cached/fetched article:
+     * title noise, mismatched comments, body boilerplate
+     * (plus 5ch/Togetter extras), then stamp so later
+     * loads skip it entirely.
+     */
+    static void cleanArticle(JSONObject article,
+            String category) {
+        if (article == null
+                || !needsCleaning(article, category)) {
+            return;
+        }
+        cleanCachedTitle(article);
+        dropMismatchedComments(article);
+        String body = article.optString("body");
+        String cleaned = cleanBody(body);
+        String source = sourceOfKey(category);
+        if ("5chまとめ".equals(source)) {
+            cleaned = cleanMatomeText(cleaned);
+        }
+        if ("Togetter".equals(source)) {
+            cleaned = cleanTogetterText(cleaned);
+            JSONArray posts = article.optJSONArray("posts");
+            if (posts != null) {
+                for (int k = 0; k < posts.length(); k++) {
+                    JSONObject post = posts.optJSONObject(k);
+                    if (post == null) continue;
+                    String text = post.optString("text");
+                    String clean = cleanTogetterText(text);
+                    if (!clean.equals(text)) {
+                        try {
+                            post.put("text", clean);
+                        } catch (Exception ignored) {
                         }
                     }
                 }
             }
-            if (!cleaned.equals(body)) {
-                try {
-                    article.put("body", cleaned);
-                } catch (Exception ignored) {
-                }
-            }
         }
-        return articles;
+        try {
+            if (!cleaned.equals(body)) {
+                article.put("body", cleaned);
+            }
+            article.put("cleanVersion", CLEAN_VERSION);
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -2128,11 +2163,13 @@ final class NewsStore {
     // account lists + ランキング join from RefreshJobService
     // but refresh only once a day. (Mail IDLE realtime is
     // separate and
-    // unchanged.) The background job runs every 30 min and
-    // refreshes only the stalest few, sized so all categories
-    // are covered within the selected cycle without fetching
-    // everything at once (at the 3h default: 6 runs x 3 = 18
-    // slots for the current 15 keys). A category becomes due
+    // unchanged.) The background job tick is linked to the
+    // rhythm (1h:30m, 3h:1h, 6h:2h, 12h:4h) and refreshes
+    // the stalest few, sized so all categories are covered
+    // within the selected cycle without fetching everything
+    // at once (3 runs/cycle x batch 5 = 15 slots for the
+    // current 15 keys; the 1h rhythm keeps 30m ticks x 8).
+    // A category becomes due
     // shortly before the cycle ends, so in steady state it is
     // refreshed roughly once per cycle. Never-opened
     // subcategories are included (fetchedAt 0 = stalest), so
@@ -2185,9 +2222,23 @@ final class NewsStore {
      * more than a sixth of the cycle, so the 1h rhythm does not
      * degenerate into refreshing every 30 min). Off = never due.
      */
+    /** Job tick for a rhythm: longer rhythms wake less
+     *  often (48/day at 30m -> 24/12/6 per day for
+     *  3h/6h/12h) and take a larger batch instead. */
+    static long backgroundJobIntervalMs(long cycleMs) {
+        if (cycleMs <= 0) return BACKGROUND_JOB_INTERVAL_MS;
+        return Math.max(BACKGROUND_JOB_INTERVAL_MS,
+                cycleMs / 3);
+    }
+
+    static long backgroundJobIntervalMs(Context context) {
+        return backgroundJobIntervalMs(syncCycleMs(context));
+    }
+
     static long backgroundMinAgeMs(long cycleMs) {
         if (cycleMs <= 0) return Long.MAX_VALUE;
-        long early = Math.min(BACKGROUND_JOB_INTERVAL_MS,
+        long early = Math.min(
+                backgroundJobIntervalMs(cycleMs),
                 cycleMs / 6);
         return cycleMs - early;
     }
@@ -2214,7 +2265,7 @@ final class NewsStore {
     static int backgroundBatchSize(long cycleMs) {
         if (cycleMs <= 0) return 0;
         long runsPerCycle = Math.max(1,
-                cycleMs / BACKGROUND_JOB_INTERVAL_MS);
+                cycleMs / backgroundJobIntervalMs(cycleMs));
         int keys = allAutoRefreshKeys().size();
         return (int) Math.max(1,
                 (keys + runsPerCycle - 1) / runsPerCycle);
@@ -2650,7 +2701,7 @@ final class NewsStore {
             JSONObject old = previous.optJSONObject(i);
             if (old != null) {
                 sanitizeComments(old);
-                cleanCachedTitle(old);
+                cleanArticle(old, category);
             }
         }
         JSONArray out = new JSONArray();
@@ -2667,15 +2718,37 @@ final class NewsStore {
         List<Runnable> probeTasks = new ArrayList<>();
         java.util.concurrent.atomic.AtomicInteger failures =
                 new java.util.concurrent.atomic.AtomicInteger();
+        // URL index over the previous copy: a linear
+        // findByUrl per candidate was up to 90 x 300 string
+        // compares per refresh. Body-bearing rows win.
+        java.util.Map<String, JSONObject> previousByUrl =
+                new java.util.HashMap<>();
+        for (int i = 0; i < previous.length(); i++) {
+            JSONObject old = previous.optJSONObject(i);
+            if (old == null) continue;
+            String oldUrl = old.optString("url");
+            JSONObject have = previousByUrl.get(oldUrl);
+            if (have == null
+                    || (have.optString("body").isEmpty()
+                            && !old.optString("body")
+                                    .isEmpty())) {
+                previousByUrl.put(oldUrl, old);
+            }
+        }
         for (JSONObject item : items) {
             if (candidates.size() >= CANDIDATE_ARTICLES) break;
             String url = item.optString("url");
-            JSONObject cached = findByUrl(previous, url);
+            JSONObject cached = previousByUrl.get(url);
             if (cached != null && cached.optString("body").length() > 0) {
-                // Reuse the enriched copy (possibly cached under another
-                // category); copy so categories stay independent.
-                JSONObject copy = new JSONObject(cached.toString());
-                copy.put("body", cleanBody(copy.optString("body")));
+                // Reuse the enriched object itself: previous
+                // was parsed locally for this refresh, feed
+                // URLs are deduped above, and the tail loop
+                // skips candidate URLs, so nothing else
+                // shares it. The old JSON round-trip deep
+                // copy (body + 50 comments + replies) per
+                // reused candidate was pure waste. Body was
+                // already cleaned by cleanArticle above.
+                JSONObject copy = cached;
                 copy.put("category", category);
                 // Keep the enriched (og:title) headline; the ranking
                 // item title carries publisher noise. Only fill a
@@ -2729,7 +2802,7 @@ final class NewsStore {
                 continue;
             }
             if (cached != null && cached.optBoolean("stub", false)) {
-                JSONObject copy = new JSONObject(cached.toString());
+                JSONObject copy = cached;
                 copy.put("category", category);
                 copy.put("title", item.optString("title"));
                 syncRank(copy, item);
@@ -2935,6 +3008,10 @@ final class NewsStore {
             }
             out.put(old);
         }
+        for (int i = 0; i < out.length(); i++) {
+            JSONObject row = out.optJSONObject(i);
+            if (row != null) cleanArticle(row, category);
+        }
         JSONArray written = writeCategoryMerged(
                 context, category, out, now, mailClearGeneration);
         if (written != null) pruneImages(context, written);
@@ -2960,6 +3037,23 @@ final class NewsStore {
      * below (30 days / per-category cap), other categories and
      * sources are untouched, and the store write is atomic.
      */
+
+    /** Store copy of a mail row without the body (see
+     *  refreshExternalCategory): metadata + snippet only.
+     *  The caller's row keeps its body for display. */
+    static JSONObject mailStoreRow(JSONObject item)
+            throws Exception {
+        JSONObject row = new JSONObject();
+        java.util.Iterator<String> keys = item.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if ("body".equals(key)) continue;
+            row.put(key, item.opt(key));
+        }
+        row.put("body", item.optString("description"));
+        return row;
+    }
+
     private static int refreshExternalCategory(Context context,
             String category, List<JSONObject> items,
             long mailGenerationAtStart)
@@ -3078,9 +3172,20 @@ final class NewsStore {
         runParallel(tasks);
         JSONArray out = new JSONArray();
         Set<String> freshUrls = new HashSet<>();
+        boolean mail = "メール".equals(sourceOfKey(category));
         for (JSONObject item : items) {
             freshUrls.add(item.optString("url"));
-            out.put(item);
+            // Mail bodies live in the IMAP inbox cache
+            // (encrypted, journaled); the store category
+            // only needs metadata + snippet as an offline
+            // fallback list. Storing all 100 bodies again
+            // meant a full encrypt + file rewrite of the
+            // same text on every mail refresh. Display
+            // reads bodies from the cache union
+            // (mergeCachedMail); if the cache is corrupt
+            // the snippet still shows and the next refresh
+            // refetches bodies.
+            out.put(mail ? mailStoreRow(item) : item);
         }
         int categoryCount = items.size();
         // Same-category tail only; other categories merge
@@ -3098,6 +3203,10 @@ final class NewsStore {
             }
             categoryCount++;
             out.put(old);
+        }
+        for (int i = 0; i < out.length(); i++) {
+            JSONObject row = out.optJSONObject(i);
+            if (row != null) cleanArticle(row, category);
         }
         JSONArray written = writeCategoryMerged(context,
                 category, out, now, mailGenerationAtStart);
@@ -10506,9 +10615,21 @@ final class NewsStore {
         return pub == 0 || now - pub < 48L * 60 * 60 * 1000;
     }
 
-    /** Count-only placeholder for unselected candidates (hidden). */
-    private static JSONObject stubOf(JSONObject article) throws Exception {
-        JSONObject stub = new JSONObject(article.toString());
+    /** Count-only placeholder for unselected candidates (hidden).
+     *  Shallow copy excluding the heavy fields instead of a
+     *  JSON round-trip that serialized body+comments only
+     *  to drop them. */
+    static JSONObject stubOf(JSONObject article) throws Exception {
+        JSONObject stub = new JSONObject();
+        java.util.Iterator<String> keys = article.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if ("body".equals(key) || "comments".equals(key)
+                    || "image".equals(key)) {
+                continue;
+            }
+            stub.put(key, article.opt(key));
+        }
         stub.put("stub", true);
         stub.put("body", "");
         stub.put("image", "");

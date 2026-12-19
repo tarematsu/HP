@@ -60,16 +60,32 @@ final class XxxPlayer {
     // unwanted ad redirect. Neutralise popups/meta-refresh and remove
     // full-screen click overlays; navigation interception in the client
     // blocks any remaining off-site main-frame navigation.
-    private static final String MANGA2_GUARD_JS =
+    // Differential sweep: the observer used to rescan
+    // every a/div/iframe (computed style + rect = forced
+    // layout) on every DOM mutation while reading. Now
+    // only added subtrees are checked, coalesced per
+    // animation frame; the initial full sweep stays.
+    static final String MANGA2_GUARD_JS =
             "(function(){if(window.__hpGuard)return;window.__hpGuard=1;"
             + "window.open=function(){return null};"
             + "document.querySelectorAll('meta[http-equiv=\"refresh\" i]').forEach(m=>m.remove());"
-            + "function sweep(){document.querySelectorAll('a,div,iframe').forEach(el=>{"
-            + "var st=getComputedStyle(el);var r=el.getBoundingClientRect();"
-            + "if((st.position==='fixed'||st.position==='absolute')"
-            + "&&r.width>=innerWidth*0.9&&r.height>=innerHeight*0.9"
-            + "&&!el.querySelector('img,video'))el.remove();});}"
-            + "sweep();new MutationObserver(sweep).observe(document.documentElement,{childList:true,subtree:true});"
+            + "function check(el){if(!el||el.nodeType!==1)return;"
+            + "var tag=el.tagName;if(tag!=='A'&&tag!=='DIV'&&tag!=='IFRAME')return;"
+            + "var st=getComputedStyle(el);"
+            + "if(st.position!=='fixed'&&st.position!=='absolute')return;"
+            + "var r=el.getBoundingClientRect();"
+            + "if(r.width>=innerWidth*0.9&&r.height>=innerHeight*0.9"
+            + "&&!el.querySelector('img,video'))el.remove();}"
+            + "function sweep(root){check(root);"
+            + "if(root.querySelectorAll)root.querySelectorAll('a,div,iframe').forEach(check);}"
+            + "sweep(document.documentElement);"
+            + "var pending=[];var scheduled=false;"
+            + "function flush(){scheduled=false;var nodes=pending;pending=[];"
+            + "nodes.forEach(function(n){if(n.isConnected)sweep(n);});}"
+            + "new MutationObserver(function(muts){"
+            + "muts.forEach(function(m){m.addedNodes.forEach(function(n){pending.push(n);});});"
+            + "if(pending.length&&!scheduled){scheduled=true;requestAnimationFrame(flush);}})"
+            + ".observe(document.documentElement,{childList:true,subtree:true});"
             + "document.addEventListener('submit',function(e){"
             + "try{if(new URL(e.target.action,location.href).host!==location.host)e.preventDefault();}catch(_){}},true);})()";
     // Injected into nhentai pages (APK only; cross-origin blocks this on web):
@@ -92,7 +108,10 @@ final class XxxPlayer {
             + "function apply(){if(!document.getElementById('hp-manga-style')){"
             + "var st=document.createElement('style');st.id='hp-manga-style';st.textContent=css;"
             + "(document.head||document.documentElement).appendChild(st);}}"
-            + "apply();new MutationObserver(apply).observe(document.documentElement,{childList:true,subtree:true});"
+            + "apply();var queued=false;"
+            + "new MutationObserver(function(){if(queued)return;queued=true;"
+            + "requestAnimationFrame(function(){queued=false;apply();});})"
+            + ".observe(document.head||document.documentElement,{childList:true});"
             + "document.addEventListener('click',function(e){"
             + "var m=location.pathname.match(/^\\/g\\/(\\d+)\\/(\\d+)\\/?$/);if(!m)return;"
             + "var x=e.clientX/innerWidth;if(x>0.35&&x<0.65)return;"

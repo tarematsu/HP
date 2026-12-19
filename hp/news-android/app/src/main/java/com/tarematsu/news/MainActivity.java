@@ -99,10 +99,10 @@ public class MainActivity extends Activity {
     static final long AUTO_REFRESH_AGE_MS = 45L * 60 * 1000;
     static final long AUTO_CHECK_INTERVAL_MS = 30L * 60 * 1000;
     static final long AUTO_MIN_ATTEMPT_INTERVAL_MS = 30L * 60 * 1000;
-    // Background job cadence: every 30 min it refreshes the stalest
-    // few categories, covering every category of every source
-    // within the selected sync cycle (default 3h, changeable in
-    // settings; see NewsStore.backgroundBatchSize).
+    // Background job cadence is linked to the sync rhythm
+    // (1h:30m, 3h:1h, 6h:2h, 12h:4h; see
+    // NewsStore.backgroundJobIntervalMs). This is the
+    // shortest tick.
     static final long PERIODIC_JOB_INTERVAL_MS =
             NewsStore.BACKGROUND_JOB_INTERVAL_MS;
 
@@ -898,21 +898,23 @@ public class MainActivity extends Activity {
             // Re-scheduling on every launch resets the periodic
             // window, so frequent app opens could starve the
             // background jobs forever. Only (re)schedule when
-            // missing or parameters changed. The job itself
-            // always ticks every 30 min; the selected rhythm
-            // only changes which categories are due, so a
-            // rhythm change needs no re-registration here.
+            // missing or parameters changed. The tick is
+            // linked to the rhythm, so a rhythm change
+            // re-registers here (applySyncCycleHours calls
+            // this); longer rhythms wake less often and take
+            // a larger batch per run.
+            long interval =
+                    NewsStore.backgroundJobIntervalMs(context);
             JobInfo existing = scheduler.getPendingJob(SYNC_JOB_ID);
             if (existing == null
-                    || existing.getIntervalMillis()
-                            != PERIODIC_JOB_INTERVAL_MS
+                    || existing.getIntervalMillis() != interval
                     || existing.getNetworkType()
                             != JobInfo.NETWORK_TYPE_UNMETERED
                     || !existing.isPersisted()) {
                 JobInfo job = new JobInfo.Builder(SYNC_JOB_ID,
                         new ComponentName(
                                 context, RefreshJobService.class))
-                        .setPeriodic(PERIODIC_JOB_INTERVAL_MS,
+                        .setPeriodic(interval,
                                 10L * 60 * 1000)
                         .setRequiredNetworkType(
                                 JobInfo.NETWORK_TYPE_UNMETERED)
@@ -951,7 +953,7 @@ public class MainActivity extends Activity {
      * queues one unmetered catch-up run so categories that
      * are already due under the new rhythm refresh right away
      * (still Wi-Fi only) instead of waiting for the next
-     * 30-min window. Lengthening cancels any pending
+     * job window. Lengthening cancels any pending
      * catch-up. Turning off also stops a sync run in flight.
      * Returns the normalized rhythm actually applied.
      */
@@ -2380,28 +2382,34 @@ public class MainActivity extends Activity {
             final long resultErrorAt = errorAt;
             final String resultError = error;
             runOnUiThread(() -> {
-                // Cache even when the user already switched
-                // away (generation/category mismatch): the
-                // rows are still that category's latest, and
-                // caching them makes the switch back instant.
-                // Mail rows are the raw unfiltered array.
-                rememberCategory(category, result, resultFetched);
+                boolean current = generation == loadGeneration
+                        && category.equals(currentKey());
+                // No-change landing: keep the displayed
+                // objects (and their big-row views) instead
+                // of swapping in identical new ones.
+                boolean unchanged = current
+                        && unchangedRows(category, result);
+                if (unchanged) {
+                    categoryFetchedAt.put(category,
+                            Math.max(resultFetched,
+                                    categoryFetchedAt.getOrDefault(
+                                            category, 0L)));
+                } else {
+                    // Cache even when the user already switched
+                    // away (generation/category mismatch): the
+                    // rows are still that category's latest, and
+                    // caching them makes the switch back instant.
+                    // Mail rows are the raw unfiltered array.
+                    rememberCategory(category, result,
+                            resultFetched);
+                }
                 if (result.length() > 0) {
                     categoryStoreStamps.put(category,
                             stampAtParse);
                 }
-                if (generation != loadGeneration
-                        || !category.equals(currentKey())) return;
+                if (!current) return;
                 categoryLoading = false;
-                boolean unchangedMail = false;
-                if ("メール".equals(selectedSource)
-                        && mailAll.length() > 0
-                        && result.length() == mailAll.length()) {
-                    applyMailReadIds(result);
-                    unchangedMail = mailRowsSignature(result)
-                            == mailRowsSignature(mailAll);
-                }
-                if (!unchangedMail
+                if (!unchanged
                         && !keepDisplayedRows(articles.length(),
                         result.length(), lastFetchAt,
                         resultFetched, resultErrorAt)) {
@@ -2413,7 +2421,7 @@ public class MainActivity extends Activity {
                 lastErrorAt = resultErrorAt;
                 lastError = resultError;
                 if (screen == Screen.LIST) {
-                    refreshList(!unchangedMail);
+                    refreshList(!unchanged);
                 }
                 if (screen == Screen.LIST
                         && !pendingDetailKey.isEmpty()
@@ -2757,25 +2765,161 @@ public class MainActivity extends Activity {
      * the caller keeps the displayed objects and skips
      * the full rebind.
      */
+    /**
+     * True when {@code result} shows exactly what is
+     * already displayed for {@code category} (mail
+     * compares against the unfiltered inbox rows).
+     */
+    private boolean unchangedRows(String category,
+            JSONArray result) {
+        if (result == null || result.length() == 0) {
+            return false;
+        }
+        JSONArray displayed = "メール".equals(
+                NewsStore.sourceOfKey(category))
+                ? mailAll : articles;
+        if (displayed.length() != result.length()) {
+            return false;
+        }
+        if ("メール".equals(NewsStore.sourceOfKey(category))) {
+            applyMailReadIds(result);
+        }
+        return rowsSignature(category, result)
+                == rowsSignature(category, displayed);
+    }
+
     static long mailRowsSignature(JSONArray rows) {
+        return rowsSignature("メール", rows);
+    }
+
+    /**
+     * Content signature for every category, generalising
+     * the mail-only check: a load/refresh landing with the
+     * same signature as the displayed rows changed nothing
+     * visible, so callers keep the displayed objects (and
+     * their big-row views / scroll state) and skip the
+     * full rebind. Volatile stamps (fetchedAt/probedAt)
+     * are excluded -- they change on every refresh even
+     * when the content does not. Snapshot categories
+     * (資産/天気/株価: few rows, deep nesting) hash
+     * recursively; feed categories hash the display
+     * fields plus body/comment sizes, never body text.
+     */
+    static long rowsSignature(String category, JSONArray rows) {
         if (rows == null) return 0;
-        long hash = rows.length();
+        String source = NewsStore.sourceOfKey(category);
+        boolean snapshot = "資産".equals(source)
+                || "天気".equals(source);
+        long hash = rows.length() * 31L
+                + (category == null ? 0 : category.hashCode());
         for (int i = 0; i < rows.length(); i++) {
-            JSONObject mail = rows.optJSONObject(i);
-            if (mail == null) continue;
-            hash = hash * 31 + mail.optString("mailId")
-                    .hashCode();
-            hash = hash * 31 + (mail.optBoolean("unread", false)
-                    ? 1 : 0);
-            hash = hash * 31 + mail.optLong("pubEpoch", 0);
-            hash = hash * 31 + mail.optString("title")
-                    .hashCode();
-            hash = hash * 31 + mail.optString("description")
-                    .length();
-            hash = hash * 31 + mail.optString("body")
-                    .length();
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) {
+                hash = hash * 31 + 7;
+                continue;
+            }
+            hash = snapshot
+                    ? hashJsonValue(hash, row)
+                    : hashFeedRow(hash, row);
         }
         return hash;
+    }
+
+    private static long hashFeedRow(long hash, JSONObject row) {
+        hash = hash * 31 + row.optString("url").hashCode();
+        hash = hash * 31 + row.optString("mailId").hashCode();
+        hash = hash * 31 + row.optString("title").hashCode();
+        hash = hash * 31 + row.optString("source").hashCode();
+        hash = hash * 31 + row.optString("description").length();
+        hash = hash * 31 + row.optString("body").length();
+        hash = hash * 31 + row.optString("image").hashCode();
+        hash = hash * 31 + row.optLong("pubEpoch", 0);
+        hash = hash * 31 + row.optInt("commentCount", 0);
+        hash = hash * 31 + row.optInt("overallRank", 0);
+        hash = hash * 31 + Double.doubleToLongBits(
+                row.optDouble("commentRate", 0));
+        hash = hash * 31 + (row.optBoolean("unread", false)
+                ? 1 : 0);
+        hash = hash * 31 + (row.optBoolean("stub", false)
+                ? 1 : 0);
+        JSONArray comments = row.optJSONArray("comments");
+        hash = hash * 31 + (comments == null
+                ? 0 : comments.length());
+        if (comments != null && comments.length() > 0) {
+            JSONObject last = comments.optJSONObject(
+                    comments.length() - 1);
+            if (last != null) {
+                hash = hash * 31 + last.optString("name")
+                        .hashCode();
+                hash = hash * 31 + last.optString("text")
+                        .length();
+                hash = hash * 31 + last.optInt(
+                        "empathyCount", 0);
+            }
+        }
+        JSONArray posts = row.optJSONArray("posts");
+        hash = hash * 31 + (posts == null ? 0 : posts.length());
+        if (posts != null && posts.length() > 0) {
+            JSONObject last = posts.optJSONObject(
+                    posts.length() - 1);
+            if (last != null) {
+                hash = hash * 31 + last.optString("text")
+                        .length();
+            }
+        }
+        return hash;
+    }
+
+    /** Recursive hash for snapshot rows; volatile refresh
+     *  stamps excluded, everything displayed included. */
+    private static long hashJsonValue(long hash, Object value) {
+        if (value == null || value == JSONObject.NULL) {
+            return hash * 31 + 3;
+        }
+        if (value instanceof JSONObject) {
+            JSONObject object = (JSONObject) value;
+            java.util.List<String> keys =
+                    new java.util.ArrayList<>();
+            java.util.Iterator<String> it = object.keys();
+            while (it.hasNext()) keys.add(it.next());
+            java.util.Collections.sort(keys);
+            hash = hash * 31 + keys.size();
+            for (String key : keys) {
+                if ("fetchedAt".equals(key)
+                        || "probedAt".equals(key)) {
+                    continue;
+                }
+                hash = hash * 31 + key.hashCode();
+                hash = hashJsonValue(hash, object.opt(key));
+            }
+            return hash;
+        }
+        if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            hash = hash * 31 + array.length();
+            for (int i = 0; i < array.length(); i++) {
+                hash = hashJsonValue(hash, array.opt(i));
+            }
+            return hash;
+        }
+        if (value instanceof Number) {
+            return hash * 31 + Double.doubleToLongBits(
+                    ((Number) value).doubleValue());
+        }
+        if (value instanceof Boolean) {
+            return hash * 31 + ((Boolean) value ? 1 : 0);
+        }
+        String text = String.valueOf(value);
+        // Long generated bodies: length + head/tail is
+        // enough to spot a change without scanning all.
+        hash = hash * 31 + text.length();
+        if (text.length() > 128) {
+            hash = hash * 31 + text.substring(0, 64).hashCode();
+            hash = hash * 31 + text.substring(
+                    text.length() - 64).hashCode();
+            return hash;
+        }
+        return hash * 31 + text.hashCode();
     }
 
     /** Open the notification's mail body directly, if loaded. */
@@ -6484,8 +6628,8 @@ public class MainActivity extends Activity {
             java.util.concurrent.Executors.newFixedThreadPool(2);
 
     private static final java.util.Map<String,
-            java.util.List<ImageView>> THUMB_IN_FLIGHT =
-            new java.util.HashMap<>();
+            java.util.Map<ImageView, ImageView.ScaleType>>
+            THUMB_IN_FLIGHT = new java.util.HashMap<>();
 
     /**
      * Bind a list image without blocking the switch frame:
@@ -6505,36 +6649,62 @@ public class MainActivity extends Activity {
             ImageView.ScaleType loadedScaleType) {
         String name = article == null ? ""
                 : article.optString("image");
-        if (name.isEmpty()) return false;
-        String key = name + "@" + maxEdge;
+        return bindImageAsyncByName(view, name, maxEdge,
+                loadedScaleType, false, null, null);
+    }
+
+    /**
+     * Async bind by cache file name, shared by list rows,
+     * the detail hero and Togetter posts (which used to
+     * decode 1080px photos and avatars synchronously on
+     * the UI thread, up to ~150 decodes per 30-post
+     * chunk). Circle avatars are clipped on the decode
+     * pool and cached clipped. Preview (e.g. the list
+     * hero decode) shows while the full decode runs.
+     */
+    private boolean bindImageAsyncByName(ImageView view,
+            String name, int maxEdge,
+            ImageView.ScaleType loadedScaleType,
+            boolean circle, Bitmap fallback,
+            Bitmap preview) {
+        if (name == null || name.isEmpty()) return false;
+        String key = name + "@" + maxEdge
+                + (circle ? "c" : "");
         Bitmap cached = thumbCache.get(key);
         if (cached != null) {
             view.setTag(key);
+            view.setScaleType(loadedScaleType);
             view.setImageBitmap(cached);
             return true;
         }
         view.setTag(key);
-        view.setImageBitmap(placeholderBitmap());
-        // Scrolling back and forth / notify rebinds used to
-        // queue the same decode several times on the
-        // 2-thread pool, delaying the decodes that matter.
-        // One decode per key; later binds just wait on it.
-        java.util.List<ImageView> waiters;
+        view.setScaleType(loadedScaleType);
+        view.setImageBitmap(preview != null ? preview
+                : fallback != null ? fallback
+                : placeholderBitmap());
+        // One decode per key; later binds just wait on it
+        // (each with its own scale type).
+        java.util.Map<ImageView, ImageView.ScaleType> waiters;
         synchronized (THUMB_IN_FLIGHT) {
             waiters = THUMB_IN_FLIGHT.get(key);
             if (waiters != null) {
-                waiters.add(view);
+                waiters.put(view, loadedScaleType);
                 return true;
             }
-            waiters = new java.util.ArrayList<>();
-            waiters.add(view);
+            waiters = new java.util.LinkedHashMap<>();
+            waiters.put(view, loadedScaleType);
             THUMB_IN_FLIGHT.put(key, waiters);
         }
-        final java.util.List<ImageView> pending = waiters;
+        final java.util.Map<ImageView, ImageView.ScaleType>
+                pending = waiters;
         THUMB_DECODE_POOL.execute(() -> {
             Bitmap bitmap = null;
             try {
                 bitmap = loadImageByName(name, maxEdge);
+                if (bitmap != null && circle) {
+                    bitmap = circleBitmap(bitmap);
+                    thumbCache.put(key, bitmap);
+                }
             } finally {
                 synchronized (THUMB_IN_FLIGHT) {
                     THUMB_IN_FLIGHT.remove(key);
@@ -6542,12 +6712,16 @@ public class MainActivity extends Activity {
             }
             if (bitmap == null) return;
             final Bitmap decoded = bitmap;
-            for (ImageView waiter : pending) {
-                waiter.post(() -> {
-                    if (key.equals(waiter.getTag())) {
-                        waiter.setPadding(0, 0, 0, 0);
-                        waiter.setScaleType(loadedScaleType);
-                        waiter.setImageBitmap(decoded);
+            for (java.util.Map.Entry<ImageView,
+                    ImageView.ScaleType> waiter
+                    : pending.entrySet()) {
+                ImageView target = waiter.getKey();
+                ImageView.ScaleType scale = waiter.getValue();
+                target.post(() -> {
+                    if (key.equals(target.getTag())) {
+                        target.setPadding(0, 0, 0, 0);
+                        target.setScaleType(scale);
+                        target.setImageBitmap(decoded);
                     }
                 });
             }
@@ -6848,12 +7022,19 @@ public class MainActivity extends Activity {
                 article.optString("category")))
                 && posts != null && posts.length() > 0;
 
-        Bitmap bitmap = xPosts ? null : loadImage(article, 1080);
-        if (bitmap != null) {
+        String heroName = xPosts ? ""
+                : article.optString("image");
+        if (!heroName.isEmpty()
+                && NewsStore.imageFile(this, heroName)
+                        .exists()) {
             ImageView image = new ImageView(this);
-            image.setImageBitmap(bitmap);
             image.setAdjustViewBounds(true);
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            // Async decode: opening a detail used to decode
+            // the 1080px hero on the UI thread. The list
+            // hero decode (720) previews while it runs.
+            bindImageAsyncByName(image, heroName, 1080,
+                    ImageView.ScaleType.FIT_CENTER, false,
+                    null, thumbCache.get(heroName + "@720"));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -7037,11 +7218,13 @@ public class MainActivity extends Activity {
         row.setContentDescription("Xポスト @"
                 + post.optString("handle"));
 
-        Bitmap avatar = loadImageByName(post.optString("avatar"), 144);
         ImageView avatarView = new ImageView(this);
-        avatarView.setImageBitmap(avatar != null
-                ? circleBitmap(avatar) : avatarBitmap());
+        avatarView.setImageBitmap(avatarBitmap());
         avatarView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        bindImageAsyncByName(avatarView,
+                post.optString("avatar"), 144,
+                ImageView.ScaleType.FIT_CENTER, true,
+                avatarBitmap(), null);
         avatarView.setContentDescription("アバター");
         row.addView(avatarView, new LinearLayout.LayoutParams(
                 dp(40), dp(40)));
@@ -7090,32 +7273,33 @@ public class MainActivity extends Activity {
         // tall screenshot does not dominate the scroll), 2-4 as
         // an X-style 2-column grid. Link-card thumbnail when
         // the post has no photo of its own.
-        java.util.List<Bitmap> photos = new java.util.ArrayList<>();
+        // Grid shape from file names, not decode success:
+        // photos decode async so building a 30-post chunk
+        // no longer blocks on up to ~120 decodes.
+        java.util.List<String> photos =
+                new java.util.ArrayList<>();
         JSONArray imageFiles = post.optJSONArray("images");
         if (imageFiles != null) {
             for (int k = 0; k < imageFiles.length(); k++) {
-                Bitmap bmp = loadImageByName(
-                        imageFiles.optString(k), 1080);
-                if (bmp != null) photos.add(bmp);
+                String file = imageFiles.optString(k);
+                if (!file.isEmpty()) photos.add(file);
             }
         }
-        if (photos.isEmpty()) {
-            Bitmap single = loadImageByName(
-                    post.optString("image"), 1080);
-            if (single != null) photos.add(single);
+        if (photos.isEmpty()
+                && !post.optString("image").isEmpty()) {
+            photos.add(post.optString("image"));
         }
         boolean card = false;
-        if (photos.isEmpty()) {
-            Bitmap cardBmp = loadImageByName(
-                    post.optString("cardImage"), 1080);
-            if (cardBmp != null) {
-                photos.add(cardBmp);
-                card = true;
-            }
+        if (photos.isEmpty()
+                && !post.optString("cardImage").isEmpty()) {
+            photos.add(post.optString("cardImage"));
+            card = true;
         }
         if (photos.size() == 1) {
             ImageView image = new ImageView(this);
-            image.setImageBitmap(photos.get(0));
+            bindImageAsyncByName(image, photos.get(0), 1080,
+                    ImageView.ScaleType.FIT_CENTER, false,
+                    null, null);
             image.setAdjustViewBounds(true);
             image.setMaxHeight(dp(520));
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -7136,9 +7320,10 @@ public class MainActivity extends Activity {
                 for (int j = k; j < Math.min(k + 2,
                         photos.size()); j++) {
                     ImageView image = new ImageView(this);
-                    image.setImageBitmap(photos.get(j));
-                    image.setScaleType(
-                            ImageView.ScaleType.CENTER_CROP);
+                    bindImageAsyncByName(image, photos.get(j),
+                            1080,
+                            ImageView.ScaleType.CENTER_CROP,
+                            false, null, null);
                     image.setContentDescription("添付画像");
                     LinearLayout.LayoutParams cell =
                             new LinearLayout.LayoutParams(0,
@@ -7788,6 +7973,8 @@ public class MainActivity extends Activity {
             } catch (Throwable e) {
                 message = "取得に失敗しました（オンラインで再試行してください）";
             }
+            long stampAtParse = NewsStore.storeStamp(
+                    this, fetchKey);
             try {
                 loaded = NewsStore.load(this, fetchKey);
             } catch (Throwable ignored) {
@@ -7795,6 +7982,7 @@ public class MainActivity extends Activity {
             }
             String resultMessage = message;
             JSONArray loadedArticles = loaded;
+            long loadedStamp = stampAtParse;
             runOnUiThread(() -> {
                 if (generation != commentFetchGeneration) return;
                 fetchingComments = false;
@@ -7814,6 +8002,10 @@ public class MainActivity extends Activity {
                     Long fetched = categoryFetchedAt.get(fetchKey);
                     rememberCategory(fetchKey, loadedArticles,
                             fetched == null ? lastFetchAt : fetched);
+                    if (loadedArticles.length() > 0) {
+                        categoryStoreStamps.put(fetchKey,
+                                loadedStamp);
+                    }
                 }
                 JSONObject updated = article;
                 for (int i = 0; i < articles.length(); i++) {
@@ -8500,6 +8692,11 @@ public class MainActivity extends Activity {
                         + NewsStore.shortError(e)
                         + "・オフライン表示中）";
             }
+            // Stamp before parsing (see loadCategoryAsync):
+            // recording it on completion lets a switch away
+            // and back skip the full re-parse.
+            long stampAtParse = NewsStore.storeStamp(
+                    this, category);
             try {
                 JSONObject meta = NewsStore.loadCategory(this, category);
                 JSONArray parsed = meta.optJSONArray("articles");
@@ -8516,16 +8713,33 @@ public class MainActivity extends Activity {
             final long loadedFetched = fetched;
             final long loadedErrorAt = errorAt;
             final String loadedError = error;
+            final long loadedStamp = stampAtParse;
             runOnUiThread(() -> {
                 refreshJobRunning = false;
-                // Cache the raw rows even when this refresh
-                // landed after a switch away (or a newer
-                // refresh superseded it): switching back then
-                // renders instantly. rememberCategory's guards
-                // keep an empty/older result from regressing
-                // rows already cached.
-                rememberCategory(category, loadedArticles,
-                        loadedFetched);
+                boolean current = generation == refreshGeneration
+                        && category.equals(currentKey());
+                boolean unchanged = current
+                        && unchangedRows(category,
+                                loadedArticles);
+                if (unchanged) {
+                    categoryFetchedAt.put(category,
+                            Math.max(loadedFetched,
+                                    categoryFetchedAt.getOrDefault(
+                                            category, 0L)));
+                } else {
+                    // Cache the raw rows even when this refresh
+                    // landed after a switch away (or a newer
+                    // refresh superseded it): switching back then
+                    // renders instantly. rememberCategory's guards
+                    // keep an empty/older result from regressing
+                    // rows already cached.
+                    rememberCategory(category, loadedArticles,
+                            loadedFetched);
+                }
+                if (loadedArticles.length() > 0) {
+                    categoryStoreStamps.put(category,
+                            loadedStamp);
+                }
                 if (generation != refreshGeneration) return;
                 refreshing = false;
                 if (pullRefreshActive) resetPull(true);
@@ -8537,24 +8751,10 @@ public class MainActivity extends Activity {
                     return;
                 }
                 categoryLoading = false;
-                // A no-change auto-sync (the common case on
-                // opening the mail tab) must not rebind the
-                // whole list: same signature, keep the
-                // displayed rows and only refresh the status.
-                boolean unchangedMail = false;
-                if ("メール".equals(selectedSource)
-                        && mailAll.length() > 0
-                        && loadedArticles.length()
-                                == mailAll.length()) {
-                    applyMailReadIds(loadedArticles);
-                    unchangedMail = mailRowsSignature(
-                            loadedArticles)
-                            == mailRowsSignature(mailAll);
-                }
                 // A failed refresh reads back as an empty (or
                 // older) store: keep the cached rows on
                 // screen, update only error/status below.
-                if (!unchangedMail
+                if (!unchanged
                         && !keepDisplayedRows(articles.length(),
                         loadedArticles.length(), lastFetchAt,
                         loadedFetched, loadedErrorAt)) {
@@ -8564,7 +8764,7 @@ public class MainActivity extends Activity {
                 lastErrorAt = loadedErrorAt;
                 lastError = loadedError;
                 if (screen == Screen.LIST) {
-                    refreshList(!unchangedMail);
+                    refreshList(!unchanged);
                 }
                 if (screen == Screen.LIST
                         && "メール".equals(selectedSource)) {

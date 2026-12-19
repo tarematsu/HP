@@ -428,9 +428,11 @@ public class MainActivityLayoutTest {
             if (job.getNetworkType()
                     == android.app.job.JobInfo.NETWORK_TYPE_UNMETERED) {
                 unmeteredJob = true;
-                assertTrue("periodic job should run every 30 min",
+                // Default rhythm 3h: tick linked to 1h.
+                assertTrue("periodic job tick follows rhythm",
                         job.getIntervalMillis()
-                                == MainActivity.PERIODIC_JOB_INTERVAL_MS);
+                                == NewsStore.backgroundJobIntervalMs(
+                                        NewsStore.syncCycleMs(3)));
             }
         }
         assertTrue("periodic job must require unmetered network",
@@ -1894,8 +1896,8 @@ public class MainActivityLayoutTest {
         // Already refreshing: no overlap.
         assertFalse(MainActivity.shouldAutoRefresh(
                 now, now - 600 * min, 0, true, true, true));
-        // Cadence stays rough: 30 min checks, 30 min background job
-        // staggering every category through a 3 h cycle.
+        // Cadence stays rough: 30 min foreground checks;
+        // background tick is linked to the rhythm.
         assertTrue(MainActivity.AUTO_CHECK_INTERVAL_MS == 30 * min);
         assertTrue(MainActivity.PERIODIC_JOB_INTERVAL_MS
                 == 30 * min);
@@ -1923,30 +1925,39 @@ public class MainActivityLayoutTest {
                 NewsStore.syncCycleMs(1)));
         assertEquals(150 * min, NewsStore.backgroundMinAgeMs(
                 NewsStore.syncCycleMs(3)));
-        assertEquals(330 * min, NewsStore.backgroundMinAgeMs(
+        assertEquals(300 * min, NewsStore.backgroundMinAgeMs(
                 NewsStore.syncCycleMs(6)));
-        assertEquals(690 * min, NewsStore.backgroundMinAgeMs(
+        assertEquals(600 * min, NewsStore.backgroundMinAgeMs(
                 NewsStore.syncCycleMs(12)));
         assertEquals(Long.MAX_VALUE,
                 NewsStore.backgroundMinAgeMs(
                         NewsStore.syncCycleMs(0)));
-        // Batch covers all 16 keys within each cycle.
+        // Tick linked to rhythm: 30m/1h/2h/4h.
+        assertEquals(30 * min, NewsStore.backgroundJobIntervalMs(
+                NewsStore.syncCycleMs(1)));
+        assertEquals(60 * min, NewsStore.backgroundJobIntervalMs(
+                NewsStore.syncCycleMs(3)));
+        assertEquals(120 * min, NewsStore.backgroundJobIntervalMs(
+                NewsStore.syncCycleMs(6)));
+        assertEquals(240 * min, NewsStore.backgroundJobIntervalMs(
+                NewsStore.syncCycleMs(12)));
+        // Batch covers all keys within each cycle.
         int keys = NewsStore.allAutoRefreshKeys().size();
         for (int hours : new int[]{1, 3, 6, 12}) {
             long cycle = NewsStore.syncCycleMs(hours);
             long runs = cycle
-                    / NewsStore.BACKGROUND_JOB_INTERVAL_MS;
+                    / NewsStore.backgroundJobIntervalMs(cycle);
             assertTrue(hours + "h batch covers cycle",
                     NewsStore.backgroundBatchSize(cycle) * runs
                             >= keys);
         }
         assertEquals(8, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(1)));
-        assertEquals(3, NewsStore.backgroundBatchSize(
+        assertEquals(5, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(3)));
-        assertEquals(2, NewsStore.backgroundBatchSize(
+        assertEquals(5, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(6)));
-        assertEquals(1, NewsStore.backgroundBatchSize(
+        assertEquals(5, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(12)));
         assertEquals(0, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(0)));
@@ -3181,13 +3192,14 @@ public class MainActivityLayoutTest {
         assertTrue(R.drawable.ic_stat_home != 0);
         assertNotNull(RuntimeEnvironment.getApplication()
                 .getDrawable(R.drawable.ic_stat_home));
-        // 30 min job x 6 runs per 3h cycle must cover all keys.
+        // 1h tick x 3 runs per 3h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS
-                / NewsStore.BACKGROUND_JOB_INTERVAL_MS;
+                / NewsStore.backgroundJobIntervalMs(
+                        NewsStore.AUTO_REFRESH_CYCLE_MS);
         assertTrue("batch covers cycle: " + batch,
                 batch * runs >= keys.size());
-        assertTrue("batch stays small: " + batch, batch <= 4);
+        assertTrue("batch stays small: " + batch, batch <= 5);
         // Due selection: never-fetched first, then stalest; fresh
         // categories wait, recent failures back off for an hour
         // without blocking the rest.
@@ -6232,6 +6244,99 @@ public class MainActivityLayoutTest {
         MailIdleService.stop(app);
         assertNull(scheduler.getPendingJob(
                 MainActivity.MAIL_REVIVE_JOB_ID));
+    }
+
+
+    @Test
+    public void lightweightContinuationGuards() throws Exception {
+        // Signature: volatile stamps ignored, display
+        // fields detected, for feed and snapshot rows.
+        org.json.JSONArray feedA = new org.json.JSONArray(
+                "[{\"url\":\"u1\",\"title\":\"t\","
+                + "\"body\":\"abc\",\"commentCount\":3,"
+                + "\"fetchedAt\":100,\"probedAt\":100}]");
+        org.json.JSONArray feedB = new org.json.JSONArray(
+                "[{\"url\":\"u1\",\"title\":\"t\","
+                + "\"body\":\"abc\",\"commentCount\":3,"
+                + "\"fetchedAt\":999,\"probedAt\":999}]");
+        assertEquals(MainActivity.rowsSignature("主要", feedA),
+                MainActivity.rowsSignature("主要", feedB));
+        feedB.getJSONObject(0).put("commentCount", 4);
+        assertTrue(MainActivity.rowsSignature("主要", feedA)
+                != MainActivity.rowsSignature("主要", feedB));
+        org.json.JSONArray snapA = new org.json.JSONArray(
+                "[{\"title\":\"資産\",\"fetchedAt\":1,"
+                + "\"rows\":[{\"name\":\"現金\","
+                + "\"amount\":100}]}]");
+        org.json.JSONArray snapB = new org.json.JSONArray(
+                "[{\"title\":\"資産\",\"fetchedAt\":2,"
+                + "\"rows\":[{\"name\":\"現金\","
+                + "\"amount\":100}]}]");
+        assertEquals(MainActivity.rowsSignature("資産", snapA),
+                MainActivity.rowsSignature("資産", snapB));
+        snapB.getJSONObject(0).getJSONArray("rows")
+                .getJSONObject(0).put("amount", 101);
+        assertTrue(MainActivity.rowsSignature("資産", snapA)
+                != MainActivity.rowsSignature("資産", snapB));
+
+        // cleanVersion: stamped/generated rows skip
+        // cleaning; unstamped feed rows clean once+stamp.
+        org.json.JSONObject stamped = new org.json.JSONObject(
+                "{\"title\":\"t\",\"body\":\"b\","
+                + "\"cleanVersion\":"
+                + NewsStore.CLEAN_VERSION + "}");
+        assertFalse(NewsStore.needsCleaning(stamped, "主要"));
+        assertFalse(NewsStore.needsCleaning(
+                new org.json.JSONObject(), "資産"));
+        assertFalse(NewsStore.needsCleaning(
+                new org.json.JSONObject(), "天気"));
+        assertFalse(NewsStore.needsCleaning(
+                new org.json.JSONObject(), "メール"));
+        org.json.JSONObject dirty = new org.json.JSONObject(
+                "{\"title\":\"t\",\"body\":\"本文\"}");
+        assertTrue(NewsStore.needsCleaning(dirty, "主要"));
+        NewsStore.cleanArticle(dirty, "主要");
+        assertEquals(NewsStore.CLEAN_VERSION,
+                dirty.optInt("cleanVersion", 0));
+        assertFalse(NewsStore.needsCleaning(dirty, "主要"));
+
+        // Mail store row: body dropped to snippet, caller
+        // row keeps full body, metadata preserved.
+        org.json.JSONObject mail = new org.json.JSONObject(
+                "{\"mailId\":\"1\",\"title\":\"件名\","
+                + "\"description\":\"snippet\","
+                + "\"body\":\"full body text\","
+                + "\"unread\":true}");
+        org.json.JSONObject stored = NewsStore.mailStoreRow(mail);
+        assertEquals("snippet", stored.optString("body"));
+        assertEquals("full body text", mail.optString("body"));
+        assertEquals("件名", stored.optString("title"));
+        assertTrue(stored.optBoolean("unread", false));
+
+        // Stub: heavy fields dropped, count fields kept,
+        // original untouched.
+        org.json.JSONObject article = new org.json.JSONObject(
+                "{\"url\":\"u\",\"title\":\"t\","
+                + "\"body\":\"long\",\"image\":\"i.jpg\","
+                + "\"commentCount\":42,"
+                + "\"comments\":[{\"text\":\"c\"}],"
+                + "\"fetchedAt\":123}");
+        org.json.JSONObject stub = NewsStore.stubOf(article);
+        assertTrue(stub.optBoolean("stub", false));
+        assertEquals("", stub.optString("body"));
+        assertEquals("", stub.optString("image"));
+        assertEquals(0, stub.getJSONArray("comments").length());
+        assertEquals(42, stub.optInt("commentCount", 0));
+        assertEquals("long", article.optString("body"));
+
+        // XXX manga2 guard: differential (addedNodes),
+        // coalesced, no full rescan in observer.
+        assertTrue(XxxPlayer.MANGA2_GUARD_JS
+                .contains("addedNodes"));
+        assertTrue(XxxPlayer.MANGA2_GUARD_JS
+                .contains("requestAnimationFrame"));
+        assertFalse(XxxPlayer.MANGA2_GUARD_JS
+                .contains("MutationObserver(sweep)"));
     }
 
     private static int getIntField(Object target, String name)
