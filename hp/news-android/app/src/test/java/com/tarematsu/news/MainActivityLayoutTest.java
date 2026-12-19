@@ -3322,6 +3322,18 @@ public class MainActivityLayoutTest {
         assertTrue("no code in plain mail",
                 MailNotifier.extractCode("請求書", "金額は 123456 円")
                         == null);
+        // Individual notifications only (no "他に○件" summary):
+        // each mail's notification ID is stable per UID and
+        // distinct across mails, clear of the persistent
+        // mail-idle ID (4300) and the abolished summary (4210).
+        assertEquals(MailNotifier.notificationId(777),
+                MailNotifier.notificationId(777));
+        assertTrue(MailNotifier.notificationId(777)
+                != MailNotifier.notificationId(778));
+        assertTrue(MailNotifier.notificationId(1) != 4210
+                && MailNotifier.notificationId(1) != 4300);
+        assertTrue(MailNotifier.notificationId(4_000_000_000L)
+                != MailNotifier.notificationId(4_000_000_001L));
 
         // Standalone Gmail (IMAP): MIME parsing, encoded-word
         // headers, multipart text preference, attachments.

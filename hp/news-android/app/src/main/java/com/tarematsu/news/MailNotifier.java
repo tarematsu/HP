@@ -115,25 +115,31 @@ final class MailNotifier {
                     .putLong(KEY_WATERMARK, out[0])
                     .putLong(KEY_UID_VALIDITY, out[1])
                     .apply();
+            // Drop any leftover "新着メールが他に○件" summary
+            // from before 1.8.108; summaries are abolished and
+            // every new mail gets its own notification.
+            NotificationManager manager = context.getSystemService(
+                    NotificationManager.class);
+            if (manager != null) manager.cancel(4210);
             if (fresh.isEmpty() || !canNotify(context)) return;
             ensureChannel(context);
-            int shown = 0;
             for (GmailImap.Message mail : fresh) {
-                if (shown >= 3) break;
-                notifyMail(context, mail, shown);
-                shown++;
-            }
-            if (fresh.size() > shown) {
-                notifySummary(context, fresh.size() - shown);
+                notifyMail(context, mail);
             }
         } catch (Exception ignored) {
             // Next periodic run retries; mail tab cache is unaffected.
         }
     }
 
-    private static PendingIntent openMailIntent(Context context,
-            int requestCode) {
-        return openMailIntent(context, requestCode, 0);
+    /**
+     * Stable per-mail notification ID derived from the IMAP
+     * UID, so each mail keeps its own notification instead of
+     * overwriting a shared slot. The offset keeps it clear of
+     * the persistent mail-idle notification (4300) and the
+     * abolished summary (4210).
+     */
+    static int notificationId(long uid) {
+        return 100_000 + (int) Math.floorMod(uid, 1_000_000_000L);
     }
 
     /**
@@ -160,7 +166,7 @@ final class MailNotifier {
     }
 
     private static void notifyMail(Context context,
-            GmailImap.Message mail, int slot) {
+            GmailImap.Message mail) {
         String subject = mail.subject.trim();
         String snippet = mail.snippet().trim();
         String from = mail.from.trim();
@@ -187,25 +193,12 @@ final class MailNotifier {
                         .bigText(text))
                 .setAutoCancel(true)
                 .setContentIntent(openMailIntent(context,
-                        100 + slot, mail.uid))
+                        notificationId(mail.uid), mail.uid))
                 .build();
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager != null) {
-            manager.notify(4200 + slot, notification);
+            manager.notify(notificationId(mail.uid), notification);
         }
-    }
-
-    private static void notifySummary(Context context, int rest) {
-        Notification notification = new Notification.Builder(
-                context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_home)
-                .setContentTitle("新着メールが他に" + rest + "件")
-                .setAutoCancel(true)
-                .setContentIntent(openMailIntent(context, 110))
-                .build();
-        NotificationManager manager = context.getSystemService(
-                NotificationManager.class);
-        if (manager != null) manager.notify(4210, notification);
     }
 }
