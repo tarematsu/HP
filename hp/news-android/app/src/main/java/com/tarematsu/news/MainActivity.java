@@ -29,6 +29,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.method.LinkMovementMethod;
 import android.text.style.URLSpan;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.view.Gravity;
@@ -36,6 +37,8 @@ import android.view.MotionEvent;
 import android.view.animation.LinearInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
@@ -1076,8 +1079,9 @@ public class MainActivity extends Activity {
             });
         }
         // No bottom tab bar inside XXX: other tabs stay hidden.
-        // Exit via this small close button or the back button
-        // (both return to the previous tab and lock XXX).
+        // No close button either; exit is via the back button
+        // (returns to the previous tab and locks XXX). The
+        // status bar is hidden for an immersive view.
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         FrameLayout container = new FrameLayout(this);
@@ -1085,23 +1089,43 @@ public class MainActivity extends Activity {
         root.addView(container, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView close = tv("\u00d7", 20, Color.WHITE, false);
-        close.setGravity(Gravity.CENTER);
-        close.setContentDescription("XXX\u3092\u9589\u3058\u308b");
-        close.setBackground(rounded(0x66000000, 20));
-        close.setOnClickListener(v -> selectSource(sourceBeforeXxx));
-        FrameLayout.LayoutParams closeParams =
-                new FrameLayout.LayoutParams(dp(40), dp(40));
-        closeParams.gravity = Gravity.TOP | Gravity.START;
-        closeParams.setMargins(dp(10), dp(10), 0, 0);
-        root.addView(close, closeParams);
         setContentView(root);
+        setStatusBarHidden(true);
         xxxPlayer.attach(container);
         xxxPlayer.authenticate();
     }
 
+    /** Hide/show the status bar (immersive inside XXX only). */
+    private void setStatusBarHidden(boolean hidden) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller =
+                    getWindow().getInsetsController();
+            if (controller == null) return;
+            if (hidden) {
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController
+                                .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.statusBars());
+            } else {
+                controller.show(WindowInsets.Type.statusBars());
+            }
+        } else {
+            View decor = getWindow().getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            if (hidden) {
+                flags |= View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            } else {
+                flags &= ~(View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+            decor.setSystemUiVisibility(flags);
+        }
+    }
+
     /** XXX exit: lock the player and drop the secure flag. */
     private void exitXxx() {
+        setStatusBarHidden(false);
         if (xxxPlayer != null) xxxPlayer.lock();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().clearFlags(

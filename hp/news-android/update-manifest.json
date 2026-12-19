@@ -1,6 +1,6 @@
 {
-  "versionCode": 99,
-  "versionName": "1.8.74",
+  "versionCode": 101,
+  "versionName": "1.8.76",
   "apkUrl": "https://raw.githubusercontent.com/tarematsu/HP/main/hp/news-android/dist/News.apk",
-  "sha256": "6e26291eced1162a49be8cd3721506eec3a85c4c86570a690abf469671d079f1"
+  "sha256": "2a940bc93fc175d82e649b3c584ee5b97f496671ca979066f7109537ee315705"
 }
