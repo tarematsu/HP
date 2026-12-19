@@ -97,6 +97,7 @@ final class GmailImap {
     static void clearCredentials(Context context) {
         prefs(context).edit().clear().apply();
         synchronized (INBOX_LOCK) {
+            memoryCache = null;
             closePooledLocked();
             // Cached mail belongs to the old account; drop it.
             new File(context.getFilesDir(),
@@ -187,7 +188,14 @@ final class GmailImap {
     private static final Object INBOX_LOCK = new Object();
     private static Client pooledClient;
     private static long pooledLastUsedMs;
-    private static final long POOLED_MAX_IDLE_MS = 4L * 60 * 1000;
+    // 20 min: manual refreshes are usually minutes apart, and a
+    // 4-minute pool meant almost every tap paid TLS+LOGIN again.
+    // A dead pooled socket is detected with a 3s fail-fast below.
+    private static final long POOLED_MAX_IDLE_MS = 20L * 60 * 1000;
+    // Parsed inbox cache kept in memory: re-reading and
+    // re-parsing the ~100-body JSON file on every refresh was
+    // pure latency on the update-button path.
+    private static InboxCache memoryCache;
 
     /** First sequence number of the newest-INBOX_LIMIT window. */
     static int windowStart(int exists) {
@@ -217,6 +225,7 @@ final class GmailImap {
     }
 
     private static InboxCache loadInboxCache(Context context) {
+        if (memoryCache != null) return memoryCache;
         InboxCache cache = new InboxCache();
         File file = new File(context.getFilesDir(),
                 INBOX_CACHE_FILE);
@@ -227,7 +236,10 @@ final class GmailImap {
             int read;
             while ((read = in.read(buffer)) >= 0) {
                 out.write(buffer, 0, read);
-                if (out.size() > 32 * 1024 * 1024) return cache;
+                if (out.size() > 32 * 1024 * 1024) {
+                memoryCache = cache;
+                return cache;
+            }
             }
             JSONObject root = new JSONObject(
                     out.toString(StandardCharsets.UTF_8.name()));
@@ -246,7 +258,82 @@ final class GmailImap {
             cache.byUid.clear();
             cache.uidValidity = 0;
         }
+        memoryCache = cache;
         return cache;
+    }
+
+    /**
+     * Inbox snapshot from the on-device cache only (no network):
+     * mail prefetched at notification time is visible the moment
+     * the tab opens, before any refresh completes.
+     */
+    static JSONObject cachedInboxSnapshot(Context context) {
+        synchronized (INBOX_LOCK) {
+            InboxCache cache = loadInboxCache(context);
+            List<JSONObject> messages =
+                    new ArrayList<>(cache.byUid.values());
+            messages.sort((a, b) -> Long.compare(
+                    b.optLong("dateMs", 0), a.optLong("dateMs", 0)));
+            JSONArray array = new JSONArray();
+            for (JSONObject mail : messages) array.put(mail);
+            JSONObject snapshot = new JSONObject();
+            try {
+                snapshot.put("messages", array);
+                snapshot.put("uidValidity", cache.uidValidity);
+            } catch (Exception ignored) {
+            }
+            return snapshot;
+        }
+    }
+
+    /**
+     * Merge freshly fetched messages (bodies included) into the
+     * inbox cache, keeping the newest INBOX_LIMIT by UID. Used
+     * by the notification path so a tapped notification opens
+     * with the body already on device. Returns merged count.
+     */
+    static int mergeIntoInboxCache(Context context,
+            long uidValidity, List<Message> fresh) {
+        if (fresh == null || fresh.isEmpty()) return 0;
+        synchronized (INBOX_LOCK) {
+            InboxCache cache = loadInboxCache(context);
+            if (cache.uidValidity != uidValidity) {
+                cache.byUid.clear();
+                cache.uidValidity = uidValidity;
+            }
+            int merged = 0;
+            for (Message message : fresh) {
+                try {
+                    cache.byUid.put(message.uid, message.toJson());
+                    merged++;
+                } catch (Exception ignored) {
+                }
+            }
+            trimCacheLocked(cache);
+            saveInboxCache(context, cache.uidValidity,
+                    cacheArrayLocked(cache));
+            return merged;
+        }
+    }
+
+    private static void trimCacheLocked(InboxCache cache) {
+        if (cache.byUid.size() <= INBOX_LIMIT) return;
+        List<Long> uids = new ArrayList<>(cache.byUid.keySet());
+        Collections.sort(uids);
+        int excess = cache.byUid.size() - INBOX_LIMIT;
+        for (int i = 0; i < excess; i++) {
+            cache.byUid.remove(uids.get(i));
+        }
+    }
+
+    private static JSONArray cacheArrayLocked(InboxCache cache) {
+        List<JSONObject> messages =
+                new ArrayList<>(cache.byUid.values());
+        messages.sort((a, b) -> Long.compare(
+                b.optLong("dateMs", 0), a.optLong("dateMs", 0)));
+        JSONArray array = new JSONArray();
+        for (JSONObject mail : messages) array.put(mail);
+        return array;
     }
 
     private static void saveInboxCache(Context context,
@@ -289,7 +376,7 @@ final class GmailImap {
                 } else {
                     // Fail fast if the pooled socket died while
                     // idle; restored after SELECT succeeds.
-                    pooledClient.setTimeout(10000);
+                    pooledClient.setTimeout(3000);
                 }
                 JSONObject snapshot = fetchInboxWith(
                         context, pooledClient, cache);
@@ -318,8 +405,11 @@ final class GmailImap {
             Client client, InboxCache cache) throws Exception {
         client.select("INBOX");
         client.setTimeout(30000);
+        boolean dirty = false;
         if (cache.uidValidity != client.uidValidity) {
             cache.byUid.clear();
+            cache.uidValidity = client.uidValidity;
+            dirty = true;
         }
         List<Client.FetchPart> window = client.fetchWindowMeta();
         List<Long> windowUids = new ArrayList<>();
@@ -330,6 +420,15 @@ final class GmailImap {
                 windowUids, cache.byUid.keySet());
         for (Message message : client.fetch(missing)) {
             cache.byUid.put(message.uid, message.toJson());
+            dirty = true;
+        }
+        // Drop messages that fell out of the newest-100 window
+        // so the cache file does not grow stale entries.
+        if (cache.byUid.size() > windowUids.size()) {
+            Set<Long> windowSet = new HashSet<>(windowUids);
+            if (cache.byUid.keySet().retainAll(windowSet)) {
+                dirty = true;
+            }
         }
         List<JSONObject> messages = new ArrayList<>();
         for (Client.FetchPart part : window) {
@@ -337,14 +436,22 @@ final class GmailImap {
             if (mail == null) continue;
             // Flags are authoritative from the window FETCH;
             // on-device read state is applied by the caller.
-            mail.put("unread", !part.flags.contains("\\Seen"));
+            boolean unread = !part.flags.contains("\\Seen");
+            if (mail.optBoolean("unread", false) != unread) {
+                dirty = true;
+            }
+            mail.put("unread", unread);
             messages.add(mail);
         }
         messages.sort((a, b) -> Long.compare(
                 b.optLong("dateMs", 0), a.optLong("dateMs", 0)));
         JSONArray array = new JSONArray();
         for (JSONObject mail : messages) array.put(mail);
-        saveInboxCache(context, client.uidValidity, array);
+        // Rewriting the whole ~100-body cache file on a
+        // no-change refresh was visible latency; skip it.
+        if (dirty) {
+            saveInboxCache(context, client.uidValidity, array);
+        }
         JSONObject snapshot = new JSONObject();
         snapshot.put("messages", array);
         snapshot.put("uidValidity", client.uidValidity);
@@ -377,7 +484,13 @@ final class GmailImap {
             if (uids.size() > 20) {
                 uids = uids.subList(uids.size() - 20, uids.size());
             }
-            return client.fetch(uids);
+            List<Message> fresh = client.fetch(uids);
+            // Bodies are already downloaded for the notification;
+            // keep them in the inbox cache so opening the mail
+            // (notification tap or tab) shows the body at once
+            // instead of waiting for a manual refresh.
+            mergeIntoInboxCache(context, client.uidValidity, fresh);
+            return fresh;
         }
     }
 
@@ -1059,7 +1172,9 @@ final class GmailImap {
 
         void open(String email, String password) throws Exception {
             socket = (SSLSocket) SSLSocketFactory.getDefault()
-                    .createSocket(HOST, PORT);
+                    .createSocket();
+            socket.connect(new java.net.InetSocketAddress(HOST, PORT),
+                    10000);
             socket.setSoTimeout(30000);
             socket.startHandshake();
             in = new BufferedInputStream(socket.getInputStream(), 65536);

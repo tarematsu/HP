@@ -2620,6 +2620,38 @@ public class MainActivityLayoutTest {
                 java.util.Arrays.asList(101L),
                 new java.util.HashSet<>(
                         java.util.Arrays.asList(101L))).isEmpty());
+        // Notification prefetch: bodies downloaded for the
+        // notification merge into the inbox cache, and the
+        // mail list load unions that cache over the store so
+        // a tapped notification opens with the body present.
+        android.content.Context ctx =
+                RuntimeEnvironment.getApplication();
+        GmailImap.Message fresh = new GmailImap.Message();
+        fresh.uid = 777;
+        fresh.from = "sender@example.com";
+        fresh.subject = "新着の件名";
+        fresh.body = "通知で先読みした本文";
+        fresh.dateMs = 3000;
+        fresh.unread = true;
+        assertEquals(1, GmailImap.mergeIntoInboxCache(ctx, 42,
+                java.util.Collections.singletonList(fresh)));
+        org.json.JSONObject cachedSnap =
+                GmailImap.cachedInboxSnapshot(ctx);
+        assertEquals(1,
+                cachedSnap.optJSONArray("messages").length());
+        org.json.JSONArray mergedMail = NewsStore.mergeCachedMail(
+                ctx, "メール", all);
+        boolean foundPrefetched = false;
+        for (int i = 0; i < mergedMail.length(); i++) {
+            org.json.JSONObject mail = mergedMail.optJSONObject(i);
+            if (mail != null
+                    && "777".equals(mail.optString("mailId"))) {
+                foundPrefetched = mail.optString("body")
+                        .contains("通知で先読みした本文");
+            }
+        }
+        assertTrue("prefetched mail in list load",
+                foundPrefetched);
 
         assertTrue("no code in plain mail",
                 MailNotifier.extractCode("請求書", "金額は 123456 円")

@@ -315,7 +315,17 @@ final class NewsStore {
         JSONObject root = loadRoot(context);
         JSONObject out = new JSONObject();
         try {
-            out.put("articles", loadFromRoot(root, category));
+            JSONArray articles = loadFromRoot(root, category);
+            if ("メール".equals(sourceOfKey(category))) {
+                // Mail prefetched at notification time lives in
+                // the IMAP inbox cache, which can be newer than
+                // the store snapshot: union it in (cache wins)
+                // so a tapped notification shows its body with
+                // no refresh at all.
+                articles = mergeCachedMail(context, category,
+                        articles);
+            }
+            out.put("articles", articles);
             long at = fetchedAtByCategory(root).optLong(category, 0);
             if (at == 0 && DEFAULT_CATEGORY.equals(category)) {
                 at = root.optLong("fetchedAt", 0); // legacy store
@@ -946,13 +956,27 @@ final class NewsStore {
      * of this category that left the feed) for offline viewing.
      * Returns this category's cached article count.
      */
-    static synchronized int refresh(Context context, String category)
+    static int refresh(Context context, String category)
             throws Exception {
         long startedAt = System.currentTimeMillis();
         try {
-            int count = isExternalSource(category)
-                    ? refreshExternalCategory(context, category)
-                    : refreshCategory(context, category);
+            int count;
+            if (isExternalSource(category)) {
+                // Fetch outside the class lock: the lock used to
+                // be held for the whole network fetch, so a manual
+                // mail refresh queued behind a background news
+                // refresh for minutes. Only merge+write is locked.
+                List<JSONObject> items =
+                        fetchExternalItems(context, category);
+                synchronized (NewsStore.class) {
+                    count = refreshExternalCategory(context,
+                            category, items);
+                }
+            } else {
+                synchronized (NewsStore.class) {
+                    count = refreshCategory(context, category);
+                }
+            }
             Log.i(TAG, "refresh " + category + " ok: " + count
                     + " articles in "
                     + (System.currentTimeMillis() - startedAt) + "ms");
@@ -1347,8 +1371,8 @@ final class NewsStore {
      * sources are untouched, and the store write is atomic.
      */
     private static int refreshExternalCategory(Context context,
-            String category) throws Exception {
-        List<JSONObject> items = fetchExternalItems(context, category);
+            String category, List<JSONObject> items)
+            throws Exception {
         if (items.isEmpty()
                 && !"メール".equals(sourceOfKey(category))) {
             throw new java.io.IOException(category + " 取得0件");
@@ -1416,6 +1440,14 @@ final class NewsStore {
                             cached.optInt("commentCount", 0));
                 }
             }
+            if ("メール".equals(sourceOfKey(category))
+                    || "資産".equals(sourceOfKey(category))
+                    || "天気".equals(sourceOfKey(category))) {
+                // Snapshot rows are complete at fetch time;
+                // enrichExternal is a no-op for them, and 100
+                // pool tasks per mail refresh was pure overhead.
+                continue;
+            }
             tasks.add(() -> {
                 try {
                     enrichExternal(context, category, item);
@@ -1469,7 +1501,12 @@ final class NewsStore {
         JSONObject fetchedAt = fetchedAtByCategory(root);
         fetchedAt.put(category, now);
         writeStore(context, capped, fetchedAt);
-        pruneImages(context, capped);
+        if (!assetSnapshot) {
+            // Mail/asset/weather rows carry no cached images;
+            // scanning the image dir on every mail refresh
+            // only added latency.
+            pruneImages(context, capped);
+        }
         if (failures.get() > 0) {
             recordRefreshError(context, category,
                     "一部取得失敗 " + failures.get() + "件");
@@ -2322,6 +2359,42 @@ final class NewsStore {
     }
 
 
+
+    /**
+     * Union store mail rows with the IMAP inbox cache (which
+     * notification prefetch keeps current). Cache rows win on
+     * duplicate mailId; result newest-first.
+     */
+    static JSONArray mergeCachedMail(Context context,
+            String category, JSONArray stored) {
+        try {
+            boolean unreadOnly =
+                    "unread".equals(sourceCategoryParam(category));
+            List<JSONObject> cached = parseMailSnapshot(
+                    GmailImap.cachedInboxSnapshot(context),
+                    unreadOnly);
+            if (cached.isEmpty()) return stored;
+            java.util.Map<String, JSONObject> byId =
+                    new java.util.LinkedHashMap<>();
+            for (int i = 0; i < stored.length(); i++) {
+                JSONObject mail = stored.optJSONObject(i);
+                if (mail != null) {
+                    byId.put(mail.optString("mailId"), mail);
+                }
+            }
+            for (JSONObject mail : cached) {
+                byId.put(mail.optString("mailId"), mail);
+            }
+            List<JSONObject> merged =
+                    new ArrayList<>(byId.values());
+            sortNewestFirst(merged);
+            JSONArray out = new JSONArray();
+            for (JSONObject mail : merged) out.put(mail);
+            return out;
+        } catch (Exception ignored) {
+            return stored;
+        }
+    }
 
     // ---- メール (Gmail inbox, standalone via IMAP) ----
     // The device connects directly to imap.gmail.com with a

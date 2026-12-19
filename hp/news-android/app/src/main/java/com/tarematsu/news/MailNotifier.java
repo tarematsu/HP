@@ -133,8 +133,25 @@ final class MailNotifier {
 
     private static PendingIntent openMailIntent(Context context,
             int requestCode) {
+        return openMailIntent(context, requestCode, 0);
+    }
+
+    /**
+     * Notification tap opens the mail tab and, when a UID is
+     * given, that message's body directly (prefetched into the
+     * inbox cache by GmailImap.fetchNewUnread). The data URI
+     * keeps PendingIntents for different mails distinct —
+     * extras alone do not.
+     */
+    private static PendingIntent openMailIntent(Context context,
+            int requestCode, long mailUid) {
         Intent intent = new Intent(context, MainActivity.class);
         intent.putExtra("openMail", true);
+        if (mailUid > 0) {
+            intent.putExtra("mailUid", mailUid);
+            intent.setData(android.net.Uri.parse(
+                    "kurashi://mail/" + mailUid));
+        }
         intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         return PendingIntent.getActivity(context, requestCode, intent,
@@ -169,7 +186,8 @@ final class MailNotifier {
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(text))
                 .setAutoCancel(true)
-                .setContentIntent(openMailIntent(context, 100 + slot))
+                .setContentIntent(openMailIntent(context,
+                        100 + slot, mail.uid))
                 .build();
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);

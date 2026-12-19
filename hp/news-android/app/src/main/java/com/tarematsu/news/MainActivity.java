@@ -163,6 +163,12 @@ public class MainActivity extends Activity {
     // メール tab local search over the IMAP inbox snapshot.
     private String mailQuery = "";
     private JSONArray mailAll = new JSONArray();
+    // UID from a tapped new-mail notification: open that
+    // message's body directly once the mail list loads (the
+    // body was prefetched into the inbox cache at notify time).
+    private long pendingMailUid;
+    private boolean openMailRefresh;
+    private long lastMailAutoSyncAt;
     // Selected subcategory label per external source (remembered
     // while switching bottom tabs).
     private final java.util.Map<String, String> selectedSub =
@@ -245,6 +251,9 @@ public class MainActivity extends Activity {
         if (getIntent() != null
                 && getIntent().getBooleanExtra("openMail", false)) {
             selectedSource = "メール";
+            pendingMailUid =
+                    getIntent().getLongExtra("mailUid", 0);
+            openMailRefresh = true;
         }
         showList();
         loadCategoryAsync(true);
@@ -257,6 +266,8 @@ public class MainActivity extends Activity {
         if (intent != null
                 && intent.getBooleanExtra("openMail", false)
                 && screen != Screen.XXX) {
+            pendingMailUid = intent.getLongExtra("mailUid", 0);
+            openMailRefresh = true;
             selectSource("メール");
         }
     }
@@ -1160,7 +1171,30 @@ public class MainActivity extends Activity {
                 lastErrorAt = resultErrorAt;
                 lastError = resultError;
                 if (screen == Screen.LIST) refreshList();
-                if (refreshIfStale && isUnmetered(this)
+                if ("メール".equals(selectedSource)
+                        && openMailRefresh) {
+                    // Arrived from a notification: body is
+                    // already cached (open it now), and sync
+                    // flags/list in the background so no manual
+                    // refresh is ever needed after a tap.
+                    openMailRefresh = false;
+                    lastMailAutoSyncAt =
+                            System.currentTimeMillis();
+                    openPendingMail();
+                    refresh(true);
+                } else if ("メール".equals(selectedSource)
+                        && refreshIfStale
+                        && System.currentTimeMillis()
+                                - lastMailAutoSyncAt > 120_000) {
+                    // Opening the mail tab syncs by itself
+                    // (throttled): the incremental refresh is
+                    // one small FETCH when nothing is new, so
+                    // the list is current without the user
+                    // ever pressing update.
+                    lastMailAutoSyncAt =
+                            System.currentTimeMillis();
+                    refresh(true);
+                } else if (refreshIfStale && isUnmetered(this)
                         && (result.length() == 0
                         || System.currentTimeMillis() - resultFetched
                                 > AUTO_REFRESH_AGE_MS)) {
@@ -1288,6 +1322,23 @@ public class MainActivity extends Activity {
         } else {
             articles = all;
         }
+    }
+
+    /** Open the notification's mail body directly, if loaded. */
+    private void openPendingMail() {
+        if (pendingMailUid <= 0) return;
+        String id = String.valueOf(pendingMailUid);
+        for (int i = 0; i < mailAll.length(); i++) {
+            JSONObject mail = mailAll.optJSONObject(i);
+            if (mail != null && id.equals(mail.optString("mailId"))) {
+                pendingMailUid = 0;
+                showDetail(mail, 0);
+                return;
+            }
+        }
+        // Not in the loaded list yet (e.g. 未読 filter): the
+        // background refresh kicked off by the caller will
+        // surface it in the list; keep the UID for that pass.
     }
 
     /** Locally-read mail ids (IMAP stays BODY.PEEK read-only, so
@@ -5511,7 +5562,11 @@ public class MainActivity extends Activity {
         }, 60_000);
         String category = currentKey();
         if (screen == Screen.LIST) refreshList();
-        executor.execute(() -> {
+        // Dedicated thread: the single-thread executor also runs
+        // comment fetches, and a manual mail refresh used to
+        // queue behind them. The refreshing flag already
+        // prevents overlapping UI refreshes.
+        new Thread(() -> {
             String message;
             JSONArray loaded = new JSONArray();
             long fetched = 0;
@@ -5558,12 +5613,16 @@ public class MainActivity extends Activity {
                 lastErrorAt = loadedErrorAt;
                 lastError = loadedError;
                 if (screen == Screen.LIST) refreshList();
+                if (screen == Screen.LIST
+                        && "メール".equals(selectedSource)) {
+                    openPendingMail();
+                }
                 if (!silent) {
                     Toast.makeText(this, resultMessage,
                             Toast.LENGTH_SHORT).show();
                 }
             });
-        });
+        }, "news-refresh").start();
     }
 
     /** Back: comments -> article -> list; on the top screen, exit. */
