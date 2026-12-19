@@ -374,6 +374,16 @@ final class NewsStore {
                 category, k -> new Object());
     }
 
+    // Snapshot + card usage fetched for one 資産 view,
+    // handed to refresh() on the same thread so the other
+    // two views （資産/使った額/支払い管理） can be written
+    // from the same fetch instead of each downloading the
+    // identical snapshot (aggregation changes twice a
+    // day; the three keys each refreshed per sync cycle
+    // meant 3x snapshot + 3x card downloads and parses).
+    private static final ThreadLocal<JSONObject[]>
+            ASSET_SNAPSHOT_HOLDER = new ThreadLocal<>();
+
     // Bumped when cached mail is cleared (account
     // switch/delete): a mail refresh that started before
     // the clear must not write the old account's rows back.
@@ -1619,6 +1629,19 @@ final class NewsStore {
         synchronized (REFRESH_ERROR_LOCK) {
         try {
             JSONObject errors = refreshErrors(context);
+            if (message == null && !errors.has(category)) {
+                return; // unchanged: no write + fsync
+            }
+            if (message != null) {
+                JSONObject prev = errors.optJSONObject(category);
+                if (prev != null && message.equals(
+                        prev.optString("message"))
+                        && System.currentTimeMillis()
+                                - prev.optLong("at", 0)
+                                < 60L * 60 * 1000) {
+                    return; // same failure, fresh stamp
+                }
+            }
             if (message == null) {
                 errors.remove(category);
             } else {
@@ -2350,8 +2373,9 @@ final class NewsStore {
             // Fetch+enrich under only this category's lock;
             // the class lock covers just merge+write inside
             // writeCategoryMerged.
+            long mailGeneration = mailClearGeneration;
+            ASSET_SNAPSHOT_HOLDER.remove();
             synchronized (refreshLock(category)) {
-                long mailGeneration = mailClearGeneration;
                 if (isExternalSource(category)) {
                     List<JSONObject> items =
                             fetchExternalItems(context, category);
@@ -2359,6 +2383,42 @@ final class NewsStore {
                             category, items, mailGeneration);
                 } else {
                     count = refreshCategory(context, category);
+                }
+            }
+            // 資産/使った額/支払い管理 share one snapshot:
+            // write the sibling views from the fetch just
+            // made and stamp them fresh, so the rotation
+            // does not download the same snapshot twice
+            // more. 株価 keeps its own refresh (market data).
+            JSONObject[] assetSnapshot =
+                    ASSET_SNAPSHOT_HOLDER.get();
+            ASSET_SNAPSHOT_HOLDER.remove();
+            if (assetSnapshot != null
+                    && "資産".equals(sourceOfKey(category))) {
+                String[][] siblings = {
+                    {"資産", "assets"},
+                    {"資産:spent", "spent"},
+                    {"資産:payments", "payments"},
+                };
+                for (String[] sibling : siblings) {
+                    if (sibling[0].equals(category)) continue;
+                    try {
+                        synchronized (refreshLock(sibling[0])) {
+                            refreshExternalCategory(context,
+                                    sibling[0],
+                                    parseAssetSnapshot(
+                                            assetSnapshot[0],
+                                            assetSnapshot[1],
+                                            sibling[1]),
+                                    mailGeneration);
+                        }
+                        recordRefreshError(context,
+                                sibling[0], null);
+                    } catch (Exception e) {
+                        Log.w(TAG, "asset sibling "
+                                + sibling[0] + " failed: "
+                                + shortError(e));
+                    }
                 }
             }
             Log.i(TAG, "refresh " + category + " ok: " + count
@@ -2530,7 +2590,7 @@ final class NewsStore {
                 if (isRecent(copy, now)
                         && now - saneTimestamp(
                                 copy.optLong("probedAt", 0), now)
-                                > 30L * 60 * 1000) {
+                                > 60L * 60 * 1000) {
                     // Comment counts move; re-measure so the score
                     // ranking and displayed count stay current.
                     // Skip if probed recently (auto-refresh cadence
@@ -2617,7 +2677,7 @@ final class NewsStore {
                 if (tailTasks.size() >= 15) break;
                 if (now - saneTimestamp(
                         old.optLong("probedAt", 0), now)
-                        <= 30L * 60 * 1000) continue;
+                        <= 60L * 60 * 1000) continue;
                 tailTasks.add(() -> {
                     if (!refreshCommentCount(old, 0)) {
                         failures.incrementAndGet();
@@ -3576,6 +3636,15 @@ final class NewsStore {
             if (hrpns && base.compareTo(baseTime) > 0) baseTime = base;
         }
         if (baseTime.isEmpty()) return null;
+        // Same basetime + location already composited:
+        // reuse the image instead of refetching 12-24
+        // tiles and re-encoding the PNG on every refresh
+        // (manual pulls within the same nowcast frame).
+        String name = sha1("weather-radar-" + baseTime + "-"
+                + Math.round(lat * 100) + "-"
+                + Math.round(lon * 100)) + ".img";
+        boolean composited = cachedImageDecodable(
+                imageFile(context, name));
         int zoom = 10;
         int width = 768;
         int height = 512;
@@ -3587,10 +3656,13 @@ final class NewsStore {
                 + 1 / Math.cos(latRad)) / Math.PI) / 2 * scale;
         int left = (int) Math.round(worldX - width / 2.0);
         int top = (int) Math.round(worldY - height / 2.0);
-        Bitmap bitmap = Bitmap.createBitmap(width, height,
-                Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bitmap);
-        canvas.drawColor(Color.rgb(238, 240, 242));
+        Bitmap bitmap = composited ? null
+                : Bitmap.createBitmap(width, height,
+                        Bitmap.Config.ARGB_8888);
+        Canvas canvas = composited ? null : new Canvas(bitmap);
+        if (canvas != null) {
+            canvas.drawColor(Color.rgb(238, 240, 242));
+        }
         Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         int minTileX = Math.floorDiv(left, 256);
         int maxTileX = Math.floorDiv(left + width - 1, 256);
@@ -3601,7 +3673,7 @@ final class NewsStore {
         // the weather refresh for 24 sequential fetches; a
         // partial radar still renders.
         long tileDeadline = System.currentTimeMillis() + 20_000;
-        for (int pass = 0; pass < 2; pass++) {
+        for (int pass = 0; !composited && pass < 2; pass++) {
             paint.setAlpha(pass == 0 ? 255 : 200);
             for (int ty = minTileY; ty <= maxTileY; ty++) {
                 for (int tx = minTileX; tx <= maxTileX; tx++) {
@@ -3617,8 +3689,52 @@ final class NewsStore {
                                     + "/surf/hrpns/" + zoom + "/" + tx
                                     + "/" + ty + ".png";
                     try {
-                        byte[] bytes = fetchBytes(tileUrl,
-                                1024 * 1024);
+                        // GSI base tiles are effectively
+                        // static; cache them on disk so a
+                        // radar refresh only fetches the
+                        // rain overlay (half the tiles).
+                        File tileCache = pass == 0
+                                ? new File(new File(dir(context),
+                                        "tiles"),
+                                        "gsi-" + zoom + "-" + tx
+                                                + "-" + ty
+                                                + ".png")
+                                : null;
+                        byte[] bytes = null;
+                        if (tileCache != null
+                                && tileCache.exists()
+                                && tileCache.length() > 0) {
+                            bytes = readAll(new FileInputStream(
+                                    tileCache));
+                        }
+                        if (bytes == null) {
+                            bytes = fetchBytes(tileUrl,
+                                    1024 * 1024);
+                            if (tileCache != null
+                                    && looksLikeImage(bytes)) {
+                                try {
+                                    tileCache.getParentFile()
+                                            .mkdirs();
+                                    File tileTmp = new File(
+                                            tileCache
+                                                    .getParentFile(),
+                                            tileCache.getName()
+                                                    + "."
+                                                    + uniqueTmpSuffix()
+                                                    + ".tmp");
+                                    try (FileOutputStream os =
+                                            new FileOutputStream(
+                                                    tileTmp)) {
+                                        os.write(bytes);
+                                    }
+                                    if (!tileTmp.renameTo(
+                                            tileCache)) {
+                                        tileTmp.delete();
+                                    }
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }
                         Bitmap tile = BitmapFactory.decodeByteArray(
                                 bytes, 0, bytes.length);
                         if (tile != null) {
@@ -3635,6 +3751,7 @@ final class NewsStore {
             }
         }
         // Center marker (current/default location).
+        if (!composited) {
         Paint marker = new Paint(Paint.ANTI_ALIAS_FLAG);
         marker.setColor(Color.rgb(220, 40, 40));
         canvas.drawCircle(width / 2f, height / 2f, 7, marker);
@@ -3642,9 +3759,6 @@ final class NewsStore {
         marker.setStrokeWidth(3);
         marker.setColor(Color.WHITE);
         canvas.drawCircle(width / 2f, height / 2f, 7, marker);
-        String name = sha1("weather-radar-" + baseTime + "-"
-                + Math.round(lat * 100) + "-" + Math.round(lon * 100))
-                + ".img";
         checkParallelTaskLive();
         File file = imageFile(context, name);
         file.getParentFile().mkdirs();
@@ -3658,6 +3772,7 @@ final class NewsStore {
         if (!tmp.renameTo(file)) {
             tmp.delete();
             throw new java.io.IOException("radar image write failed");
+        }
         }
         // basetime is UTC (yyyyMMddHHmmss); label in JST.
         String label = baseTime;
@@ -3712,7 +3827,43 @@ final class NewsStore {
         {"VIX恐怖指数", "^VIX", "2", "621"},
     };
 
-    private static List<JSONObject> fetchMarketItems() throws Exception {
+    // Daily-granularity public data (1mo daily closes for
+    // the 1週間比, fund NAV history) changes once a day,
+    // but the 株価 refresh runs every sync cycle and every
+    // 5 min in the foreground. Cache per JST date in prefs
+    // (public market data, no encryption needed) so those
+    // refreshes only fetch the intraday chart.
+    private static String dailyCacheGet(Context context,
+            String key) {
+        try {
+            String today = new SimpleDateFormat("yyyyMMdd",
+                    Locale.JAPAN).format(new java.util.Date());
+            String value = context.getSharedPreferences(
+                    "market-cache", Context.MODE_PRIVATE)
+                    .getString(key, null);
+            if (value != null && value.startsWith(today + "\n")) {
+                return value.substring(today.length() + 1);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static void dailyCachePut(Context context,
+            String key, String value) {
+        try {
+            String today = new SimpleDateFormat("yyyyMMdd",
+                    Locale.JAPAN).format(new java.util.Date());
+            context.getSharedPreferences("market-cache",
+                    Context.MODE_PRIVATE).edit()
+                    .putString(key, today + "\n" + value)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static List<JSONObject> fetchMarketItems(
+            Context context) throws Exception {
         List<JSONObject> items = Collections.synchronizedList(
                 new ArrayList<>());
         List<Runnable> tasks = new ArrayList<>();
@@ -3737,13 +3888,19 @@ final class NewsStore {
                                     + "?range=5d&interval=15m");
                     // Daily history for the 1週間比 + chart; a
                     // failure here only drops those, not the quote.
-                    String history = null;
-                    try {
-                        history = fetchText(
-                                "https://query1.finance.yahoo.com"
-                                        + "/v8/finance/chart/" + symbol
-                                        + "?range=1mo&interval=1d");
-                    } catch (Exception ignored) {
+                    String history = dailyCacheGet(context,
+                            "hist:" + inst[1]);
+                    if (history == null) {
+                        try {
+                            history = fetchText(
+                                    "https://query1.finance.yahoo.com"
+                                            + "/v8/finance/chart/"
+                                            + symbol
+                                            + "?range=1mo&interval=1d");
+                            dailyCachePut(context,
+                                    "hist:" + inst[1], history);
+                        } catch (Exception ignored) {
+                        }
                     }
                     JSONObject item = parseYahooChart(json, history,
                             inst[0], Integer.parseInt(inst[2]), order,
@@ -4142,12 +4299,14 @@ final class NewsStore {
                 // Own assets (held funds) at the very top,
                 // then futures/FX instruments.
                 List<JSONObject> market =
-                        fetchFundNavItems(snapshot);
-                market.addAll(fetchMarketItems());
+                        fetchFundNavItems(context, snapshot);
+                market.addAll(fetchMarketItems(context));
                 return market;
             }
-            return parseAssetSnapshot(snapshot,
-                    fetchCardUsage(context, token), view);
+            JSONObject card = fetchCardUsage(context, token);
+            ASSET_SNAPSHOT_HOLDER.set(
+                    new JSONObject[] {snapshot, card});
+            return parseAssetSnapshot(snapshot, card, view);
         } finally {
             conn.disconnect();
         }
@@ -4369,7 +4528,8 @@ final class NewsStore {
      * otherwise the holding value is shown instead).
      */
     private static List<JSONObject> fetchFundNavItems(
-            JSONObject snapshot) throws Exception {
+            Context context, JSONObject snapshot)
+            throws Exception {
         List<JSONObject> items = new ArrayList<>();
         JSONArray holdings = snapshot.optJSONArray("holdings");
         if (holdings == null) return items;
@@ -4392,11 +4552,50 @@ final class NewsStore {
             java.util.List<String[]> history =
                     new ArrayList<>();
             if (!code.isEmpty()) {
-                try {
-                    history = parseFundHistory(fetchText(
-                            "https://finance.yahoo.co.jp/quote/"
-                                    + code + "/history"));
-                } catch (Exception ignored) {
+                // NAV history page is a full HTML fetch per
+                // fund per refresh; the parsed rows change
+                // once a day, so cache them per JST date.
+                String cachedNav = dailyCacheGet(context,
+                        "nav:" + code);
+                if (cachedNav != null) {
+                    try {
+                        JSONArray rows =
+                                new JSONArray(cachedNav);
+                        for (int r = 0; r < rows.length(); r++) {
+                            JSONArray row =
+                                    rows.optJSONArray(r);
+                            if (row != null
+                                    && row.length() >= 3) {
+                                history.add(new String[] {
+                                    row.optString(0),
+                                    row.optString(1),
+                                    row.optString(2)});
+                            }
+                        }
+                    } catch (Exception ignored) {
+                        history.clear();
+                    }
+                }
+                if (history.isEmpty()) {
+                    try {
+                        history = parseFundHistory(fetchText(
+                                "https://finance.yahoo.co.jp/quote/"
+                                        + code + "/history"));
+                        if (!history.isEmpty()) {
+                            JSONArray rows = new JSONArray();
+                            for (String[] row : history) {
+                                JSONArray entry = new JSONArray();
+                                entry.put(row[0]);
+                                entry.put(row[1]);
+                                entry.put(row[2]);
+                                rows.put(entry);
+                            }
+                            dailyCachePut(context,
+                                    "nav:" + code,
+                                    rows.toString());
+                        }
+                    } catch (Exception ignored) {
+                    }
                 }
             }
             String[] latest = history.isEmpty()
@@ -8313,7 +8512,19 @@ final class NewsStore {
                 }
             }
             if ("匿名はてな".equals(source)) {
-                fetchHatenaComments(item);
+                // Bookmark comments for a day-old entry barely
+                // move; refetching all 30 on every refresh was
+                // up to ~240 requests/day. Fresh entries and
+                // missing comments still fetch every time.
+                JSONArray have = item.optJSONArray("comments");
+                long pub = item.optLong("pubEpoch", 0);
+                boolean fresh = pub == 0
+                        || System.currentTimeMillis() - pub
+                                < 24L * 60 * 60 * 1000;
+                if (have == null || have.length() == 0
+                        || fresh) {
+                    fetchHatenaComments(item);
+                }
             }
         }
         // Only the image may still be missing after the body
@@ -8405,10 +8616,21 @@ final class NewsStore {
         checkParallelTaskLive();
         String name = sha1(image) + ".img";
         File file = imageFile(context, name);
-        if (cachedImageDecodable(file)) {
+        if (file.exists() && file.length() > 0
+                && (file.length() >= 1024
+                        || cachedImageDecodable(file))) {
+            // Downloads are validated decodable before the
+            // atomic rename, so an existing file needs no
+            // bounds decode on every hit (Togetter repair
+            // walks every avatar/photo each refresh); only
+            // suspiciously tiny files are re-checked.
             // Mark recent use so the 256MB cap prunes truly
-            // cold images first, not just oldest-downloaded.
-            file.setLastModified(System.currentTimeMillis());
+            // cold images first, at most once a day.
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - saneTimestamp(file.lastModified(),
+                    nowMs) > 24L * 60 * 60 * 1000) {
+                file.setLastModified(nowMs);
+            }
             return name;
         }
         // Missing or corrupt: (re)download. The corrupt file
@@ -10208,6 +10430,26 @@ final class NewsStore {
         File imgDir = new File(dir(context), "img");
         File[] files = imgDir.listFiles();
         if (files == null) return;
+        // Full prune scans every category file's raw bytes
+        // for image references; running it on every news
+        // refresh (up to ~72x/day) re-read the whole store
+        // each time for a deletion that can wait. Throttle
+        // to once per 6h unless the cache is over its cap
+        // (cap enforcement stays immediate). The stamp is
+        // a file mtime so it survives process death between
+        // background job runs.
+        long totalBytes = 0;
+        for (File file : files) {
+            if (file.isFile()) totalBytes += file.length();
+        }
+        File pruneStamp = new File(dir(context), "prune-stamp");
+        long pruneNow = System.currentTimeMillis();
+        if (totalBytes <= 256L * 1024 * 1024
+                && pruneNow - saneTimestamp(
+                        pruneStamp.lastModified(), pruneNow)
+                        < 6L * 60 * 60 * 1000) {
+            return;
+        }
         // Referenced name -> re-downloadable from a stored URL
         // (rssImage / post URLs / regenerated radar). The cap
         // below prefers deleting recoverable files and clears
@@ -10291,19 +10533,23 @@ final class NewsStore {
             if (legacyStoreFile(context).exists()) {
                 scan.add(legacyStoreFile(context));
             }
+            // One regex pass per file extracting every
+            // sha1 image name, instead of a contains() scan
+            // of the whole store text per unreferenced file
+            // (O(files x store bytes)).
+            Pattern imageName = Pattern.compile(
+                    "[0-9a-f]{40}\\.img");
             for (File file : scan) {
                 if (unreferenced.isEmpty()) break;
                 try {
                     String text = new String(
                             readAll(new FileInputStream(file)),
                             StandardCharsets.ISO_8859_1);
-                    Iterator<String> it =
-                            unreferenced.iterator();
-                    while (it.hasNext()) {
-                        String name = it.next();
-                        if (text.contains(name)) {
-                            keep.put(name, false);
-                            it.remove();
+                    Matcher m = imageName.matcher(text);
+                    while (m.find()
+                            && !unreferenced.isEmpty()) {
+                        if (unreferenced.remove(m.group())) {
+                            keep.put(m.group(), false);
                         }
                     }
                 } catch (Exception ignored) {
@@ -10354,6 +10600,14 @@ final class NewsStore {
                 clearImageReferences(articles, deleted);
                 persistClearedImageReferences(context, deleted);
             }
+        }
+        try {
+            if (!pruneStamp.exists()) {
+                pruneStamp.createNewFile();
+            }
+            pruneStamp.setLastModified(
+                    System.currentTimeMillis());
+        } catch (Exception ignored) {
         }
     }
 

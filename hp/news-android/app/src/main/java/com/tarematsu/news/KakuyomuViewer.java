@@ -766,6 +766,10 @@ final class KakuyomuViewer {
     private final java.util.Set<String> dirtyAccountTabs =
             ConcurrentHashMap.newKeySet();
     private boolean lastListLoginRequired;
+    // History fetched by the daily sync just before the
+    // 直近更新 merge, so the merge does not download the
+    // same account page a second time in one run.
+    private List<Work> preFetchedHistory;
     // True when fetchList fell back to the on-device history:
     // that result must never overwrite the account cache.
     private boolean lastListLocalFallback;
@@ -2302,13 +2306,18 @@ final class KakuyomuViewer {
                 followingError[0] = e;
             }
         });
-        pair.execute(() -> {
-            try {
-                historyBox[0] = fetchHistory();
-            } catch (Exception e) {
-                historyError[0] = e;
-            }
-        });
+        if (preFetchedHistory != null) {
+            historyBox[0] = preFetchedHistory;
+            preFetchedHistory = null;
+        } else {
+            pair.execute(() -> {
+                try {
+                    historyBox[0] = fetchHistory();
+                } catch (Exception e) {
+                    historyError[0] = e;
+                }
+            });
+        }
         pair.shutdown();
         try {
             long remaining = fetchDeadlineMs
@@ -2951,6 +2960,7 @@ final class KakuyomuViewer {
                             System.currentTimeMillis()
                                     + LIST_DEADLINE_MS;
                     List<Work> history = viewer.fetchHistory();
+                    viewer.preFetchedHistory = history;
                     if (!NewsStore.backgroundCancelled) {
                         viewer.fetchDeadlineMs =
                                 System.currentTimeMillis()

@@ -132,9 +132,14 @@ public class MainActivity extends Activity {
     // of blanking until loadCategoryAsync lands. メール rows
     // are cached unfiltered (the mailAll equivalent); the
     // search query filter is re-applied on restore. Access-
-    // order LRU: the category count is ~16, so 24 keeps every
-    // visited category resident in normal use.
-    private static final int CATEGORY_CACHE_MAX = 24;
+    // order LRU. Each entry can hold 300 articles with
+    // bodies + 50 comments, and the mail FGS keeps the
+    // process resident, so keeping all ~16 visited
+    // categories pinned tens of MB around the clock.
+    // 8 covers the tabs in active rotation; a switch back
+    // to an evicted category re-parses only its split
+    // store file (schema 3), which is cheap now.
+    private static final int CATEGORY_CACHE_MAX = 8;
     private final java.util.Map<String, Long> categoryFetchedAt =
             new java.util.HashMap<>();
     // Store file stamp (mtime+size) captured when each
@@ -2628,6 +2633,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Lowercased search text per mail row, keyed by row
+    // identity: rebuilding it per keystroke copied and
+    // lowercased up to ~2MB of bodies for 100 mails.
+    // Rows are immutable once loaded (read flags are not
+    // part of the haystack); WeakHashMap lets evicted
+    // rows' text go with them.
+    private static final java.util.Map<JSONObject, String>
+            MAIL_HAYSTACKS = java.util.Collections
+                    .synchronizedMap(
+                            new java.util.WeakHashMap<>());
+
     static JSONArray filterMail(JSONArray all, String query) {
         String q = query == null ? "" : query.trim().toLowerCase();
         if (q.isEmpty()) return all;
@@ -2635,10 +2651,15 @@ public class MainActivity extends Activity {
         for (int i = 0; i < all.length(); i++) {
             JSONObject mail = all.optJSONObject(i);
             if (mail == null) continue;
-            String haystack = (mail.optString("title") + "\n"
-                    + mail.optString("source") + "\n"
-                    + mail.optString("description") + "\n"
-                    + mail.optString("body")).toLowerCase();
+            String haystack = MAIL_HAYSTACKS.get(mail);
+            if (haystack == null) {
+                haystack = (mail.optString("title") + "\n"
+                        + mail.optString("source") + "\n"
+                        + mail.optString("description") + "\n"
+                        + mail.optString("body"))
+                        .toLowerCase();
+                MAIL_HAYSTACKS.put(mail, haystack);
+            }
             if (haystack.contains(q)) out.put(mail);
         }
         return out;
