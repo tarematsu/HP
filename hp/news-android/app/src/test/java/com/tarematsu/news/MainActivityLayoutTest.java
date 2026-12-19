@@ -53,11 +53,11 @@ public class MainActivityLayoutTest {
         }
         layout(activity);
 
-        // No permanent Yahoo! genre row: the service tab carries
-        // the current genre and a ▾ sheet affordance instead.
-        TextView tab = findText(activity, "Yahoo!・主要 ▾");
-        assertNotNull("Yahoo! genre tab missing", tab);
-        assertOnScreen("Yahoo! genre tab", tab);
+        // Yahoo! is 主要 only: plain service tab, no genre row
+        // and no selection sheet.
+        TextView tab = findText(activity, "Yahoo!");
+        assertNotNull("Yahoo! tab missing", tab);
+        assertOnScreen("Yahoo! tab", tab);
         assertTrue("service tab should be near the top",
                 topOf(tab) < H / 4);
         for (String genre : new String[]{"主要", "国内", "経済",
@@ -68,7 +68,7 @@ public class MainActivityLayoutTest {
         // Carousel: the selected service sits at screen center.
         assertEquals(40, MainActivity.centeredTabScrollX(540, 80, 1080));
         assertEquals(0, MainActivity.centeredTabScrollX(10, 80, 1080));
-        assertTabCentered(activity, "Yahoo!・主要 ▾");
+        assertTabCentered(activity, "Yahoo!");
 
         // スポーツ/ライフ/地域 categories were removed.
         assertTrue("スポーツ tab should be gone",
@@ -113,7 +113,7 @@ public class MainActivityLayoutTest {
         assertOnScreen("bottom nav", home);
         assertTrue("bottom nav should be at the bottom",
                 bottomOf(home) > H * 3 / 4);
-        for (String service : new String[]{"Yahoo!・主要 ▾", "5chまとめ",
+        for (String service : new String[]{"Yahoo!", "5chまとめ",
                 "匿名", "Qiita", "Zenn", "Togetter", "Gigazine"}) {
             assertNotNull("news service " + service + " missing",
                     findText(activity, service));
@@ -145,11 +145,14 @@ public class MainActivityLayoutTest {
         // newspaper placeholder in both hero and row thumbnails.
         assertTrue("placeholder icons for image-less articles",
                 countByDescription(activity, "画像なし") >= 2);
-        // Yahoo! genres (IT removed, 科学 kept) live in the sheet.
-        assertEquals("[主要, 国内, 経済, 国際, 科学, エンタメ]",
-                java.util.Arrays.toString(MainActivity.CATEGORIES));
-        assertFalse(NewsStore.isSupportedCategory("IT"));
-        assertTrue(NewsStore.isSupportedCategory("科学"));
+        // Yahoo! is 主要 only; former genres are unsupported
+        // (their cache is pruned on upgrade).
+        assertTrue(NewsStore.isSupportedCategory("主要"));
+        for (String genre : new String[]{"国内", "経済", "国際",
+                "IT", "科学", "エンタメ"}) {
+            assertFalse("genre removed: " + genre,
+                    NewsStore.isSupportedCategory(genre));
+        }
         // Removed-category cache is pruned on launch.
         File store = new File(RuntimeEnvironment.getApplication()
                 .getFilesDir(), "news/articles.json");
@@ -158,44 +161,6 @@ public class MainActivityLayoutTest {
         assertTrue("removed category cache should be pruned",
                 !stored.contains("スポーツ")
                         && !stored.contains("化学"));
-        // Long-press Yahoo! opens the genre sheet; tap on the
-        // selected Yahoo! tab opens it too. Choosing a genre
-        // updates the tab label and persists across launches.
-        TextView yahooTab = findText(activity, "Yahoo!・主要 ▾");
-        assertTrue("long-press opens genre sheet",
-                yahooTab.performLongClick());
-        shadowOf(Looper.getMainLooper()).idle();
-        android.app.AlertDialog sheet =
-                org.robolectric.shadows.ShadowAlertDialog
-                        .getLatestAlertDialog();
-        assertNotNull("genre sheet missing", sheet);
-        assertEquals(6, sheet.getListView().getCount());
-        sheet.cancel();
-        shadowOf(Looper.getMainLooper()).idle();
-        yahooTab.performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-        sheet = org.robolectric.shadows.ShadowAlertDialog
-                .getLatestAlertDialog();
-        assertNotNull("genre sheet missing on tap", sheet);
-        sheet.getListView().performItemClick(
-                sheet.getListView().getChildAt(2), 2,
-                sheet.getListView().getAdapter().getItemId(2));
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        assertNotNull("genre label updated",
-                findText(activity, "Yahoo!・経済 ▾"));
-        assertEquals("経済", activity.getSharedPreferences(
-                "news-ui", android.content.Context.MODE_PRIVATE)
-                .getString("yahooCategory", ""));
-        // Restore 主要 for other tests sharing the sandbox.
-        findText(activity, "Yahoo!・経済 ▾").performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-        sheet = org.robolectric.shadows.ShadowAlertDialog
-                .getLatestAlertDialog();
-        sheet.getListView().performItemClick(
-                sheet.getListView().getChildAt(0), 0,
-                sheet.getListView().getAdapter().getItemId(0));
-        shadowOf(Looper.getMainLooper()).idle();
     }
 
     @Test
@@ -455,16 +420,15 @@ public class MainActivityLayoutTest {
     public void horizontalSwipeSwitchesCategory()
             throws Exception {
         // Tab order + clamping (no wrap at either end).
-        assertTrue("主要".equals(
-                MainActivity.categoryAfterSwipe("主要", -1)));
-        assertTrue("国内".equals(
-                MainActivity.categoryAfterSwipe("主要", 1)));
-        assertTrue("エンタメ".equals(
-                MainActivity.categoryAfterSwipe("エンタメ", 1)));
-        assertTrue("科学".equals(
-                MainActivity.categoryAfterSwipe("エンタメ", -1)));
-        assertTrue("エンタメ".equals(
-                MainActivity.categoryAfterSwipe("科学", 1)));
+        String[] labels = {"資産", "使った額", "支払い管理", "株価"};
+        assertTrue("資産".equals(
+                MainActivity.labelAfterSwipe(labels, "資産", -1)));
+        assertTrue("使った額".equals(
+                MainActivity.labelAfterSwipe(labels, "資産", 1)));
+        assertTrue("株価".equals(
+                MainActivity.labelAfterSwipe(labels, "株価", 1)));
+        assertTrue("支払い管理".equals(
+                MainActivity.labelAfterSwipe(labels, "株価", -1)));
         // Direction lock: decisive horizontal only.
         assertTrue(MainActivity.isHorizontalSwipe(-100, 10, 12));
         assertFalse(MainActivity.isHorizontalSwipe(-100, 100, 12));
@@ -519,7 +483,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("swipe right should select Yahoo!",
-                findText(activity, "Yahoo!・主要 ▾"));
+                findText(activity, "Yahoo!"));
         // Medium swipe (40dp: above the halved 36dp threshold,
         // below the old 72dp) switches Yahoo! -> 5chまとめ.
         assertTrue("swipe threshold halved to 36dp",
@@ -549,7 +513,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("40dp swipe back should select Yahoo!",
-                findText(activity, "Yahoo!・主要 ▾"));
+                findText(activity, "Yahoo!"));
         // Short horizontal wiggle: no switch (tap/scroll unaffected).
         list = findView(activity, android.widget.ListView.class);
         dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
@@ -561,7 +525,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("short swipe must not switch category",
-                findText(activity, "Yahoo!・主要 ▾"));
+                findText(activity, "Yahoo!"));
     }
 
     @Test
@@ -2408,17 +2372,20 @@ public class MainActivityLayoutTest {
         long hour = 60L * 60 * 1000;
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
-        // Yahoo 6 genres + one representative feed each for 5chまとめ /
-        // Gigazine / Qiita / Zenn / Togetter / 匿名 (6)
+        // Yahoo 主要 only + one representative feed each for
+        // 5chまとめ / Gigazine / Qiita / Zenn / Togetter / 匿名 (6)
         // + 資産 4 (株価含む) + メール 2 + 天気 1, no duplicates.
-        // Removed subcategories are no longer auto-refreshed.
+        // Removed genres/subcategories leave auto-refresh.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 19);
+                keys.size() == 14);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
-        assertTrue(keys.contains("科学"));
-        assertFalse(keys.contains("IT"));
+        for (String genre : new String[]{"国内", "経済", "国際",
+                "IT", "科学", "エンタメ"}) {
+            assertFalse("genre not auto-refreshed: " + genre,
+                    keys.contains(genre));
+        }
         assertFalse(keys.contains("はてブ:ゲーム"));
         assertFalse(keys.contains("note"));
         assertTrue(keys.contains("5chまとめ"));
@@ -2516,11 +2483,11 @@ public class MainActivityLayoutTest {
                 new java.util.HashMap<>();
         for (String key : keys) fetched.put(key, now - hour);
         fetched.put("主要", 0L);            // never opened
-        fetched.put("国内", now - 6 * hour); // stalest fetched
-        fetched.put("経済", now - 6 * hour);
-        errors.put("経済", now - 10 * 60 * 1000); // in backoff
-        fetched.put("国際", now - 6 * hour);
-        errors.put("国際", now - 2 * hour); // backoff expired
+        fetched.put("5chまとめ", now - 6 * hour); // stalest fetched
+        fetched.put("Gigazine", now - 6 * hour);
+        errors.put("Gigazine", now - 10 * 60 * 1000); // in backoff
+        fetched.put("Qiita", now - 6 * hour);
+        errors.put("Qiita", now - 2 * hour); // backoff expired
         java.util.List<String> due = NewsStore.dueAutoRefreshKeys(
                 now, fetched, errors,
                 NewsStore.BACKGROUND_MIN_AGE_MS);
@@ -2528,9 +2495,9 @@ public class MainActivityLayoutTest {
         assertTrue("never-fetched first",
                 "主要".equals(due.get(0)));
         assertTrue("failing category backed off",
-                !due.contains("経済"));
+                !due.contains("Gigazine"));
         assertTrue("expired backoff due again",
-                due.contains("国際"));
+                due.contains("Qiita"));
         assertTrue("fresh categories not due",
                 !due.contains("Zenn"));
     }
@@ -3051,19 +3018,15 @@ public class MainActivityLayoutTest {
         assertTrue(NewsStore.sourceCategoryLabels("資産").length > 1);
         assertTrue(NewsStore.sourceCategoryLabels("メール").length > 1);
         // ニュース swipe always moves between services; Yahoo!
-        // genres are sheet-only and re-enter remembered.
+        // re-enters at 主要 (its only feed).
         assertEquals("5chまとめ", MainActivity.newsSwipeTarget(
                 "Yahoo!", "主要", 1)[0]);
         assertEquals("総合", MainActivity.newsSwipeTarget(
                 "Yahoo!", "主要", 1)[1]);
-        String[] crossed = MainActivity.newsSwipeTarget(
-                "Yahoo!", "エンタメ", 1);
-        assertEquals("5chまとめ", crossed[0]);
-        assertEquals("総合", crossed[1]);
         String[] back = MainActivity.newsSwipeTarget(
-                "5chまとめ", "総合", -1, "経済");
+                "5chまとめ", "総合", -1);
         assertEquals("Yahoo!", back[0]);
-        assertEquals("経済", back[1]);
+        assertEquals("主要", back[1]);
         assertTrue("clamped at Yahoo! 主要",
                 MainActivity.newsSwipeTarget("Yahoo!", "主要", -1)
                         == null);

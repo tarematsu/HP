@@ -53,13 +53,11 @@ final class NewsStore {
      * into the candidate pool for every category. 主要 uses the
      * overall ranking (top-picks RSS carries only ~8 items).
      */
+    // Yahoo! is 主要 only; the former genre categories
+    // (国内/経済/国際/科学/エンタメ) were removed, so their
+    // cached articles are pruned and they leave auto-refresh.
     static final String[][] CATEGORIES = {
         {"主要", "topics/top-picks.xml", ""},
-        {"国内", "categories/domestic.xml", "domestic"},
-        {"国際", "categories/world.xml", "world"},
-        {"経済", "categories/business.xml", "business"},
-        {"科学", "categories/science.xml", "it-science"},
-        {"エンタメ", "categories/entertainment.xml", "entertainment"},
     };
     static final String DEFAULT_CATEGORY = "主要";
     /**
@@ -79,9 +77,9 @@ final class NewsStore {
      * Feed definitions per external source: {label, fetch parameter}.
      * The first entry keeps the legacy bare-source store key
      * (existing cache carries over); any further entries are stored
-     * under "source:label" keys. Inside ニュース no service keeps
-     * a subcategory row (Yahoo! genres live in a selection sheet):
-     * 5chまとめ (総合), Qiita (人気), Zenn (Tech),
+     * under "source:label" keys. Inside ニュース every service
+     * shows a single feed with no subcategory row (Yahoo! is
+     * 主要 only): 5chまとめ (総合), Qiita (人気), Zenn (Tech),
      * Togetter (注目), 匿名はてな (人気＋注目) and Gigazine (新着)
      * each expose their single representative feed. 資産/メール keep
      * their own category rows.
@@ -840,7 +838,7 @@ final class NewsStore {
     // The background job runs every 30 min and refreshes only the
     // stalest few, so all categories are covered within the cycle
     // without a burst: 12 runs x 2 = 24 slots for the current
-    // 19 keys. A category becomes due one job interval
+    // 14 keys. A category becomes due one job interval
     // before the cycle ends, so in steady state it is refreshed
     // roughly every 5.5-6h. Never-opened subcategories are included
     // (fetchedAt 0 = stalest), so their cache is ready offline.
