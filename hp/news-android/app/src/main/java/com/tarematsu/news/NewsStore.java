@@ -58,7 +58,6 @@ final class NewsStore {
         {"国内", "categories/domestic.xml", "domestic"},
         {"国際", "categories/world.xml", "world"},
         {"経済", "categories/business.xml", "business"},
-        {"IT", "categories/it.xml", "it-science"},
         {"科学", "categories/science.xml", "it-science"},
         {"エンタメ", "categories/entertainment.xml", "entertainment"},
     };
@@ -77,30 +76,23 @@ final class NewsStore {
     };
 
     /**
-     * Subcategories per external source: {label, fetch parameter}.
+     * Feed definitions per external source: {label, fetch parameter}.
      * The first entry keeps the legacy bare-source store key
-     * (existing cache carries over); the rest are stored under
-     * "source:label" keys. Qiita/Zenn/Togetter/匿名 use each
-     * site's own popular/latest feeds; 5chまとめ splits by site;
-     * Gigazine has no category feed, so its genres are keyword
-     * filters over the new-items RSS.
+     * (existing cache carries over); any further entries are stored
+     * under "source:label" keys. Inside ニュース no service keeps
+     * a subcategory row (Yahoo! genres live in a selection sheet):
+     * 5chまとめ (総合), Qiita (人気), Zenn (Tech),
+     * Togetter (注目), 匿名はてな (人気＋注目) and Gigazine (新着)
+     * each expose their single representative feed. 資産/メール keep
+     * their own category rows.
      */
     static final String[][][] SOURCE_CATEGORIES = {
-        {{"総合", ""}, {"オレ的ゲーム速報", "jin115"},
-         {"ハムスター速報", "hamusoku"}, {"痛いニュース", "itainews"}},
-        {{"新着", ""},
-         {"テクノロジー", "AI|スマホ|iPhone|Android|Google|Apple|Microsoft|アプリ|PC|CPU|半導体|ロボット|宇宙|科学|研究"},
-         {"エンタメ", "映画|アニメ|マンガ|ゲーム|音楽|ドラマ|声優|Netflix|YouTube"},
-         {"グルメ", "グルメ|食べ|飲み|バーガー|ラーメン|スイーツ|コーヒー|ビール|新商品|発売"},
-         {"社会", "事件|事故|裁判|政府|選挙|警察|災害|地震|天気"}},
-        {{"人気", "popular"}, {"新着", "latest"}},
-        {{"Tech", "tech"}, {"Idea", "idea"}, {"新着", "latest"}},
-        {{"注目", "hot"}, {"人気", "popular"}, {"ニュース", "news"},
-         {"アニメ", "アニメ"}, {"ゲーム", "ゲーム"},
-         {"テクノロジー", "テクノロジー"}, {"社会", "社会"},
-         {"ネタ", "ネタ"}},
-        {{"人気＋注目", ""}, {"人気", "popularentriesblock"},
-         {"注目", "hotentriesblock"}},
+        {{"総合", ""}},
+        {{"新着", ""}},
+        {{"人気", "popular"}},
+        {{"Tech", "tech"}},
+        {{"注目", "hot"}},
+        {{"人気＋注目", ""}},
         {{"資産", ""}, {"使った額", "spent"},
          {"支払い管理", "payments"}, {"株価", "market"}},
         {{"受信トレイ", ""}, {"未読", "unread"}},
@@ -158,10 +150,17 @@ final class NewsStore {
         String source = sourceOfKey(category);
         for (String external : EXTERNAL_SOURCES) {
             if (external.equals(source)) {
-                // Bare source or a defined subcategory key only.
-                return category.equals(source)
-                        || !sourceCategoryParam(category).isEmpty()
-                        || category.contains(":");
+                // Bare source or a defined subcategory key only;
+                // removed subcategory keys are no longer external
+                // feeds and get pruned from the cache.
+                if (category.equals(source)) return true;
+                for (String label : sourceCategoryLabels(source)) {
+                    if (sourceCategoryKey(source, label)
+                            .equals(category)) {
+                        return true;
+                    }
+                }
+                return false;
             }
         }
         return false;
@@ -585,7 +584,8 @@ final class NewsStore {
 
     /**
      * Drops cached articles / fetch stamps of removed categories
-     * (スポーツ/ライフ/地域/化学) and their images. No-op when none.
+     * (old Yahoo! genres and the former non-Yahoo! ニュース
+     * subcategories) and their images. No-op when none.
      */
     static synchronized void pruneRemovedCategories(Context context)
             throws Exception {
@@ -839,8 +839,8 @@ final class NewsStore {
     // (Wi-Fi/unmetered only; manual pull-to-refresh is unaffected).
     // The background job runs every 30 min and refreshes only the
     // stalest few, so all categories are covered within the cycle
-    // without a 45-category burst: 12 runs x 4 = 48 slots for the
-    // current 45 keys. A category becomes due one job interval
+    // without a burst: 12 runs x 2 = 24 slots for the current
+    // 19 keys. A category becomes due one job interval
     // before the cycle ends, so in steady state it is refreshed
     // roughly every 5.5-6h. Never-opened subcategories are included
     // (fetchedAt 0 = stalest), so their cache is ready offline.
@@ -1621,7 +1621,7 @@ final class NewsStore {
     }
 
     /**
-     * Zenn Tech/Idea are the daily trend list (mixed types in
+     * Zenn Tech is filtered from the daily trend list (mixed types in
      * one response, filtered locally by article_type); 新着 is
      * the latest list. Both come from the site's public JSON
      * endpoint with liked_count, so the 24h ranking uses likes

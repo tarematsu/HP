@@ -3,6 +3,7 @@ package com.tarematsu.news;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
@@ -105,9 +106,13 @@ public class MainActivity extends Activity {
     private static final int BLUE = Color.rgb(84, 150, 235);
     private static final int ORANGE = Color.rgb(245, 146, 0);
     // Original tab order.
-    private static final String[] CATEGORIES = {
-        "主要", "国内", "経済", "国際", "IT", "科学", "エンタメ",
+    // Yahoo! genres, chosen from a selection sheet (no permanent
+    // category row). IT/技術 was removed; 科学 stays.
+    static final String[] CATEGORIES = {
+        "主要", "国内", "経済", "国際", "科学", "エンタメ",
     };
+    private static final String PREF_YAHOO_CATEGORY =
+            "yahooCategory";
 
     private enum Screen { LIST, DETAIL, SETTINGS, XXX }
 
@@ -174,21 +179,23 @@ public class MainActivity extends Activity {
     private JSONObject currentArticle;
     private String selectedCategory = NewsStore.DEFAULT_CATEGORY;
     // Bottom tabs. Yahoo! / 5chまとめ / 匿名はてな / Qiita / Zenn /
-    // Togetter share the single ニュース tab: the service is the
-    // first category row inside it, each service's own categories
-    // are the second row. Internally selectedSource stays the
-    // service name, so store keys, cache and refresh machinery are
-    // unchanged. 資産 sits at the far left, but startup still
-    // defaults to ニュース > Yahoo! > 主要.
+    // Togetter / Gigazine share the single ニュース tab: the
+    // service row is the only row inside it. Yahoo! genres are
+    // picked from a selection sheet (tap the selected Yahoo!
+    // tab, or long-press it) and remembered across launches.
+    // Internally
+    // selectedSource stays the service name, so store keys, cache
+    // and refresh machinery are unchanged. 資産 sits at the far
+    // left, but startup still defaults to ニュース > Yahoo! > 主要.
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String NEWS_SOURCE = "ニュース";
     static final String XXX_SOURCE = "XXX";
     static final String[] SOURCES = {
-        "資産", "メール", "天気", NEWS_SOURCE, "Gigazine", XXX_SOURCE,
+        "資産", "メール", "天気", NEWS_SOURCE, XXX_SOURCE,
     };
     static final String[] NEWS_SERVICES = {
         YAHOO_SOURCE, "5chまとめ", "匿名はてな", "Qiita", "Zenn",
-        "Togetter",
+        "Togetter", "Gigazine",
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
@@ -250,7 +257,12 @@ public class MainActivity extends Activity {
         String[] labels = currentLabels();
         if (labels.length == 0) return selectedSource;
         String label = selectedSub.get(selectedSource);
-        return label != null ? label : labels[0];
+        if (label != null) {
+            for (String candidate : labels) {
+                if (candidate.equals(label)) return label;
+            }
+        }
+        return labels[0];
     }
 
     /** 資産 tab's 株価 category (moved from the bottom tab). */
@@ -298,6 +310,9 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
         fontScale = prefs().getFloat("fontScale", 1f);
+        selectedCategory = validYahooCategory(
+                prefs().getString(PREF_YAHOO_CATEGORY,
+                        NewsStore.DEFAULT_CATEGORY));
         schedulePeriodicRefresh();
         MailNotifier.ensureChannel(this);
         MailIdleService.start(this);
@@ -625,11 +640,13 @@ public class MainActivity extends Activity {
         } else {
             root.addView(topBar(), fixedRow(56));
             if (isNewsService(selectedSource)) {
-                // ニュース tab: service row, then the service's
-                // own category row below it.
+                // ニュース tab: service row only. Every service
+                // shows one feed; Yahoo! genres come from the
+                // selection sheet, not a permanent row.
                 root.addView(serviceTabs(), fixedRow(48));
+            } else if (currentLabels().length > 1) {
+                root.addView(categoryTabs(), fixedRow(54));
             }
-            root.addView(categoryTabs(), fixedRow(54));
         }
 
         statusView = tv(lastStatusText, 11, FAINT, false);
@@ -956,22 +973,94 @@ public class MainActivity extends Activity {
         return Math.max(0, tabLeft + tabWidth / 2 - viewportWidth / 2);
     }
 
-    /** ニュース service row: Yahoo! / 5chまとめ / 匿名 / Qiita /
-     * Zenn / Togetter, above the service's category row. */
+    /** Display label of a ニュース service tab. Yahoo! carries
+     * its current genre and a ▾ affordance for the sheet. */
+    String newsServiceTabLabel(String service) {
+        return YAHOO_SOURCE.equals(service)
+                ? "Yahoo!・" + selectedCategory + " ▾"
+                : newsServiceLabel(service);
+    }
+
+    private String serviceOfTabLabel(String label) {
+        for (String service : NEWS_SERVICES) {
+            if (newsServiceTabLabel(service).equals(label)) {
+                return service;
+            }
+        }
+        return null;
+    }
+
+    /** ニュース service row: Yahoo!・ジャンル ▾ / 5chまとめ /
+     * 匿名 / Qiita / Zenn / Togetter / Gigazine. No subcategory
+     * row for any service. Tapping the selected Yahoo! tab (or
+     * long-pressing Yahoo! from any service) opens the genre
+     * selection sheet; tapping another service switches to it. */
     private HorizontalScrollView serviceTabs() {
         String[] labels = new String[NEWS_SERVICES.length];
         for (int i = 0; i < NEWS_SERVICES.length; i++) {
-            labels[i] = newsServiceLabel(NEWS_SERVICES[i]);
+            labels[i] = newsServiceTabLabel(NEWS_SERVICES[i]);
         }
-        return tabRow(labels, newsServiceLabel(selectedSource),
+        return tabRow(labels, newsServiceTabLabel(selectedSource),
                 "news-services", false, label -> {
-                    for (String service : NEWS_SERVICES) {
-                        if (newsServiceLabel(service).equals(label)) {
-                            selectSource(service);
-                            return;
+                    String service = serviceOfTabLabel(label);
+                    if (service == null) return;
+                    if (service.equals(selectedSource)) {
+                        if (YAHOO_SOURCE.equals(service)) {
+                            showYahooGenreSheet();
                         }
+                        return;
                     }
+                    selectSource(service);
+                }, label -> {
+                    if (YAHOO_SOURCE.equals(
+                            serviceOfTabLabel(label))) {
+                        showYahooGenreSheet();
+                        return true;
+                    }
+                    return false;
                 });
+    }
+
+    /** Yahoo! genre selection sheet. The chosen genre is
+     * remembered (prefs) and reopened next time; picking from
+     * another service switches to Yahoo! in that genre. */
+    private void showYahooGenreSheet() {
+        int checked = 0;
+        for (int i = 0; i < CATEGORIES.length; i++) {
+            if (CATEGORIES[i].equals(selectedCategory)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Yahoo! ジャンル")
+                .setSingleChoiceItems(CATEGORIES, checked,
+                        (dialog, which) -> {
+                            dialog.dismiss();
+                            selectYahooGenre(CATEGORIES[which]);
+                        })
+                .show();
+    }
+
+    private void selectYahooGenre(String genre) {
+        selectedCategory = validYahooCategory(genre);
+        prefs().edit().putString(PREF_YAHOO_CATEGORY,
+                selectedCategory).apply();
+        if (YAHOO_SOURCE.equals(selectedSource)) {
+            beginCategorySwitch();
+            showList();
+            refreshList();
+            loadCategoryAsync(true);
+        } else {
+            selectSource(YAHOO_SOURCE);
+        }
+    }
+
+    /** A remembered genre that still exists (IT was removed). */
+    static String validYahooCategory(String genre) {
+        if (genre != null) {
+            for (String candidate : CATEGORIES) {
+                if (candidate.equals(genre)) return genre;
+            }
+        }
+        return NewsStore.DEFAULT_CATEGORY;
     }
 
     /**
@@ -1000,6 +1089,15 @@ public class MainActivity extends Activity {
             String selectedLabel, String carouselKey,
             boolean fixedCentered,
             java.util.function.Consumer<String> onSelect) {
+        return tabRow(labels, selectedLabel, carouselKey,
+                fixedCentered, onSelect, null);
+    }
+
+    private HorizontalScrollView tabRow(String[] labels,
+            String selectedLabel, String carouselKey,
+            boolean fixedCentered,
+            java.util.function.Consumer<String> onSelect,
+            java.util.function.Predicate<String> onLongSelect) {
         LinearLayout tabs = row();
         if (fixedCentered) tabs.setGravity(Gravity.CENTER);
         int sidePadding = fixedCentered ? dp(6) : Math.max(dp(6),
@@ -1017,8 +1115,12 @@ public class MainActivity extends Activity {
                     ? rounded(BG2, 6) : outline(BORDER, 6));
             LinearLayout.LayoutParams params = wrap();
             params.rightMargin = dp(4);
-            if (!selected) {
+            if (!selected || onLongSelect != null) {
                 tab.setOnClickListener(v -> onSelect.accept(label));
+            }
+            if (onLongSelect != null) {
+                tab.setOnLongClickListener(
+                        v -> onLongSelect.test(label));
             }
             tabs.addView(tab, params);
         }
@@ -1084,20 +1186,20 @@ public class MainActivity extends Activity {
     }
 
     /** Bottom tabs: 資産 (far left) / メール / 天気 / ニュース /
-     * Gigazine / XXX (far right). Yahoo! / 5chまとめ / 匿名 /
-     * Qiita / Zenn / Togetter live inside ニュース as services;
+     * XXX (far right). Yahoo! / 5chまとめ / 匿名 / Qiita / Zenn /
+     * Togetter / Gigazine live inside ニュース as services;
      * 株価 lives inside the 資産 tab categories. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "M", "天", "新", "G", "X"};
+        String[] icons = {"資", "M", "天", "新", "X"};
         // Optical sizes, not uniform sp: kanji fill the em box and
         // look oversized at the same sp as Latin capitals (cap height
         // is ~0.7em), while multi-char icons (Y! / 5ch) were shrunk
         // too far by glyph count. These sizes equalize the visible
         // glyph height/weight across tabs.
-        float[] iconSizes = {18f, 22f, 18f, 18f, 22f, 22f};
+        float[] iconSizes = {18f, 22f, 18f, 18f, 22f};
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(
                     bottomTabOf(selectedSource));
@@ -1239,7 +1341,9 @@ public class MainActivity extends Activity {
 
     private void selectCategory(String label) {
         if (YAHOO_SOURCE.equals(selectedSource)) {
-            selectedCategory = label;
+            selectedCategory = validYahooCategory(label);
+            prefs().edit().putString(PREF_YAHOO_CATEGORY,
+                    selectedCategory).apply();
         } else {
             selectedSub.put(selectedSource, label);
         }
@@ -1274,6 +1378,15 @@ public class MainActivity extends Activity {
         categoryLoading = true;
     }
 
+    private String currentVersionName() {
+        try {
+            return getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private void rememberAssetCategory(String key, JSONArray rows,
                                        long fetchedAt) {
         if (!"資産".equals(selectedSource)) return;
@@ -1290,11 +1403,14 @@ public class MainActivity extends Activity {
         final String category = currentKey();
         final int generation = ++loadGeneration;
         new Thread(() -> {
-            if (!prefs().getBoolean("prunedRemovedCategories", false)) {
+            // Prune once per app version: a plain boolean would
+            // skip cleaning categories removed by later updates.
+            String pruneKey = "prunedRemovedCategories:"
+                    + currentVersionName();
+            if (!prefs().getBoolean(pruneKey, false)) {
                 try {
                     NewsStore.pruneRemovedCategories(this);
-                    prefs().edit()
-                            .putBoolean("prunedRemovedCategories", true)
+                    prefs().edit().putBoolean(pruneKey, true)
                             .apply();
                 } catch (Throwable ignored) {
                 }
@@ -5767,9 +5883,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Category after a horizontal swipe: direction +1 (swipe left)
-     * moves to the next tab, -1 (swipe right) to the previous one,
-     * clamped at both ends (no wrap from エンタメ back to 主要).
+     * Genre after a step in the Yahoo! sheet order, clamped at
+     * both ends (no wrap from エンタメ back to 主要). ニュース
+     * swipe itself moves between services, not genres.
      */
     static String categoryAfterSwipe(String current, int direction) {
         return labelAfterSwipe(CATEGORIES, current, direction);
@@ -5795,22 +5911,19 @@ public class MainActivity extends Activity {
 
     /**
      * Swipe target inside the ニュース tab as {service, label}:
-     * moves within the service's categories, and at either end
-     * crosses into the neighbouring service (first category
-     * going forward, last going back). Null at the very ends
-     * (Yahoo! 主要 / Togetter ネタ), where the swipe clamps.
+     * horizontal swipe always moves between services (Yahoo!
+     * genres are sheet-only, never swipe targets). Yahoo!
+     * re-enters in its remembered genre. Null at the very ends
+     * (Yahoo! / Gigazine), where the swipe clamps.
      */
     static String[] newsSwipeTarget(String service, String label,
             int direction) {
-        String[] labels = newsServiceLabels(service);
-        int index = 0;
-        for (int i = 0; i < labels.length; i++) {
-            if (labels[i].equals(label)) index = i;
-        }
-        int next = index + direction;
-        if (next >= 0 && next < labels.length) {
-            return new String[]{service, labels[next]};
-        }
+        return newsSwipeTarget(service, label, direction,
+                NewsStore.DEFAULT_CATEGORY);
+    }
+
+    static String[] newsSwipeTarget(String service, String label,
+            int direction, String yahooCategory) {
         int serviceIndex = 0;
         for (int i = 0; i < NEWS_SERVICES.length; i++) {
             if (NEWS_SERVICES[i].equals(service)) serviceIndex = i;
@@ -5819,11 +5932,11 @@ public class MainActivity extends Activity {
         if (nextService < 0 || nextService >= NEWS_SERVICES.length) {
             return null;
         }
-        String[] nextLabels =
-                newsServiceLabels(NEWS_SERVICES[nextService]);
-        return new String[]{NEWS_SERVICES[nextService],
-                direction > 0 ? nextLabels[0]
-                        : nextLabels[nextLabels.length - 1]};
+        String target = NEWS_SERVICES[nextService];
+        String targetLabel = YAHOO_SOURCE.equals(target)
+                ? validYahooCategory(yahooCategory)
+                : newsServiceLabels(target)[0];
+        return new String[]{target, targetLabel};
     }
 
     /** True once a move is decisively horizontal, not a scroll. */
@@ -5843,7 +5956,7 @@ public class MainActivity extends Activity {
     private String[] swipeTarget(int direction) {
         if (isNewsService(selectedSource)) {
             return newsSwipeTarget(selectedSource, currentLabel(),
-                    direction);
+                    direction, selectedCategory);
         }
         String next = labelAfterSwipe(currentLabels(),
                 currentLabel(), direction);
