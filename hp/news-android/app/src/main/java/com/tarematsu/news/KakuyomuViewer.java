@@ -129,6 +129,10 @@ final class KakuyomuViewer {
         String status = "";
         String charCount = "";
         String updatedLabel = "";
+        // Work-level dates shown beside the 目次 episode
+        // count (per-episode dates are not displayed).
+        String startedDate = "";
+        String updatedDate = "";
         boolean following;
         long updatedAt;
         // Account-side 続きから読む position, when known.
@@ -211,7 +215,6 @@ final class KakuyomuViewer {
     static final int WORK_INTRO_SP = 14;
     static final int TOC_TAB_SP = 14;
     static final int EPISODE_TITLE_SP = 15;
-    static final int EPISODE_DATE_SP = 11;
 
     /** Swipe destination tab, or null when clamped at an end. */
     static String tabAfterSwipe(String current, int direction) {
@@ -387,8 +390,9 @@ final class KakuyomuViewer {
      * Split a trailing 公開日 off a 目次 row label
      * ("第1話 人類の救世主 2026年12月6日 公開" ->
      * {"第1話 人類の救世主", "2026年12月6日"}), so the row
-     * can show the title left and the date right in a
-     * smaller size. No trailing date: {title, ""}.
+     * can show the title alone, left-aligned, while the
+     * date feeds the 連載開始 / 更新 summary. No trailing
+     * date: {title, ""}.
      */
     static String[] splitEpisodeDate(String label) {
         if (label == null) return new String[]{"", ""};
@@ -402,6 +406,44 @@ final class KakuyomuViewer {
                     matcher.group(2)};
         }
         return new String[]{label.trim(), ""};
+    }
+
+    /** Normalise a date label to 2026年12月6日, or "". */
+    static String normalizeDateLabel(String text) {
+        if (text == null) return "";
+        Matcher matcher = Pattern.compile(
+                "(\\d{4})[年/](\\d{1,2})[月/](\\d{1,2})日?")
+                .matcher(text);
+        if (!matcher.find()) return "";
+        int year = Integer.parseInt(matcher.group(1));
+        int month = Integer.parseInt(matcher.group(2));
+        int day = Integer.parseInt(matcher.group(3));
+        if (month < 1 || month > 12 || day < 1 || day > 31) {
+            return "";
+        }
+        return year + "年" + month + "月" + day + "日";
+    }
+
+    /**
+     * 目次 header line: episode count plus the work-level
+     * 連載開始 / 更新 dates, e.g.
+     * "38話　連載開始 2026年12月8日　更新 2026年12月19日".
+     * Missing dates are omitted rather than guessed.
+     */
+    static String tocMetaLabel(int episodeCount,
+                               String startedDate,
+                               String updatedDate) {
+        StringBuilder label = new StringBuilder()
+                .append(episodeCount).append("話");
+        String started = normalizeDateLabel(startedDate);
+        String updated = normalizeDateLabel(updatedDate);
+        if (!started.isEmpty()) {
+            label.append("　連載開始 ").append(started);
+        }
+        if (!updated.isEmpty()) {
+            label.append("　更新 ").append(updated);
+        }
+        return label.toString();
     }
 
     // List gesture tuning. Stricter than the ニュース tab (lock
@@ -2020,6 +2062,12 @@ final class KakuyomuViewer {
         if (into.updatedLabel.isEmpty()) {
             into.updatedLabel = from.updatedLabel;
         }
+        if (into.startedDate.isEmpty()) {
+            into.startedDate = from.startedDate;
+        }
+        if (into.updatedDate.isEmpty()) {
+            into.updatedDate = from.updatedDate;
+        }
         if (into.continueEpisodeId.isEmpty()) {
             into.continueEpisodeId = from.continueEpisodeId;
             into.continueEpisodeTitle = from.continueEpisodeTitle;
@@ -2127,6 +2175,8 @@ final class KakuyomuViewer {
             o.put("status", work.status);
             o.put("charCount", work.charCount);
             o.put("updatedLabel", work.updatedLabel);
+            o.put("startedDate", work.startedDate);
+            o.put("updatedDate", work.updatedDate);
             o.put("following", work.following);
             o.put("updatedAt", work.updatedAt);
             o.put("continueEpisodeId", work.continueEpisodeId);
@@ -2151,6 +2201,8 @@ final class KakuyomuViewer {
         work.status = o.optString("status");
         work.charCount = o.optString("charCount");
         work.updatedLabel = o.optString("updatedLabel");
+        work.startedDate = o.optString("startedDate");
+        work.updatedDate = o.optString("updatedDate");
         work.following = o.optBoolean("following");
         work.updatedAt = o.optLong("updatedAt");
         work.continueEpisodeId = o.optString("continueEpisodeId");
@@ -2575,7 +2627,8 @@ final class KakuyomuViewer {
         content.addView(tabs);
         content.addView(divider());
 
-        TextView count = tv(work.episodes.size() + "話",
+        TextView count = tv(tocMetaLabel(work.episodes.size(),
+                        work.startedDate, work.updatedDate),
                 WORK_META_SP, GRAY, false);
         count.setGravity(Gravity.END);
         count.setPadding(0, dp(12), 0, dp(4));
@@ -2592,9 +2645,9 @@ final class KakuyomuViewer {
                     && i <= lastReadIdx;
             LinearLayout cell = col();
             cell.setPadding(0, dp(12), 0, dp(12));
-            // Title left, 公開日 right in a smaller size,
-            // on the same row (the date used to trail the
-            // title in one line at title size).
+            // Title only, left-aligned. Per-episode dates
+            // stay internal (they feed the 連載開始 / 更新
+            // summary beside the episode count above).
             LinearLayout titleRow = row();
             titleRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView episodeTitle = tv(episode.title, EPISODE_TITLE_SP,
@@ -2615,19 +2668,6 @@ final class KakuyomuViewer {
                                 dp(10), dp(10));
                 dotParams.leftMargin = dp(10);
                 titleRow.addView(dot, dotParams);
-            }
-            if (!episode.date.isEmpty()) {
-                TextView date = tv(episode.date,
-                        EPISODE_DATE_SP, FAINT, false);
-                date.setGravity(
-                        Gravity.END | Gravity.CENTER_VERTICAL);
-                date.setSingleLine(true);
-                LinearLayout.LayoutParams dateParams =
-                        new LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT);
-                dateParams.leftMargin = dp(10);
-                titleRow.addView(date, dateParams);
             }
             cell.addView(titleRow);
             cell.setOnClickListener(
@@ -4077,8 +4117,9 @@ final class KakuyomuViewer {
             Episode episode = new Episode();
             episode.id = episodeId;
             // The row label carries the 公開日 at its end;
-            // split it off so the row shows the title left
-            // and the date right in a smaller size.
+            // split it off so the row shows the title alone
+            // (the date is only used for the work-level
+            // 連載開始 / 更新 summary).
             String[] titleDate = splitEpisodeDate(label);
             episode.title = titleDate[0];
             episode.date = titleDate[1];
@@ -4130,19 +4171,77 @@ final class KakuyomuViewer {
         Map<String, Episode> episodes = tocEpisodes.isEmpty()
                 ? allEpisodes : tocEpisodes;
         work.episodes.addAll(episodes.values());
-        // Newest episode date doubles as the work's update time
-        // for 直近更新 ordering.
+        // Work-level 連載開始 / 更新 dates for the 目次
+        // header. Prefer the work page meta (the official
+        // "30話 2026/12/06 公開 2026/12/19 更新" line, or
+        // explicit 連載開始 / 更新 labels) and fall back to
+        // the earliest / latest episode dates, which are
+        // kept internal and no longer shown per episode.
+        // Only search before 関連小説 so a related work's
+        // dates can never be adopted as this work's.
+        String metaText = text;
+        int related = metaText.indexOf("関連小説");
+        if (related >= 0) metaText = metaText.substring(0, related);
+        String date = "(\\d{4}[年/]\\d{1,2}[月/]\\d{1,2}日?)";
+        Matcher combined = Pattern.compile(
+                date + "(?:\\s*\\d{1,2}:\\d{2})?\\s*(?:公開|連載開始)"
+                        + "\\s+" + date
+                        + "(?:\\s*\\d{1,2}:\\d{2})?\\s*(?:最終)?更新")
+                .matcher(metaText);
+        if (combined.find()) {
+            work.startedDate =
+                    normalizeDateLabel(combined.group(1));
+            work.updatedDate =
+                    normalizeDateLabel(combined.group(2));
+        }
+        if (work.startedDate.isEmpty()) {
+            Matcher started = Pattern.compile(
+                    "(?:連載開始(?:日)?|初回公開|公開開始)"
+                            + "\\s*[:：]?\\s*" + date)
+                    .matcher(metaText);
+            if (started.find()) {
+                work.startedDate =
+                        normalizeDateLabel(started.group(1));
+            }
+        }
+        if (work.updatedDate.isEmpty()) {
+            Matcher updated = Pattern.compile(
+                    date + "(?:\\s*\\d{1,2}:\\d{2})?"
+                            + "\\s*(?:最終)?更新")
+                    .matcher(metaText);
+            if (updated.find()) {
+                work.updatedDate =
+                        normalizeDateLabel(updated.group(1));
+            }
+        }
+        long earliest = Long.MAX_VALUE;
+        long latest = 0;
+        String earliestLabel = "";
+        String latestLabel = "";
         for (Episode episode : work.episodes) {
-            work.updatedAt = Math.max(work.updatedAt,
-                    parseDateEpoch(episode.date));
+            long at = parseDateEpoch(episode.date);
+            if (at <= 0) continue;
+            if (at < earliest) {
+                earliest = at;
+                earliestLabel = episode.date;
+            }
+            if (at > latest) {
+                latest = at;
+                latestLabel = episode.date;
+            }
         }
-        Matcher updated = Pattern.compile(
-                "(\\d{4}年\\d{1,2}月\\d{1,2}日[^<]{0,12}更新)")
-                .matcher(text);
-        if (updated.find()) {
-            work.updatedAt = Math.max(work.updatedAt,
-                    parseDateEpoch(updated.group(1)));
+        if (work.startedDate.isEmpty()) {
+            work.startedDate = normalizeDateLabel(earliestLabel);
         }
+        // An explicit 更新 date can be newer than the last
+        // episode (edits), but never older than it.
+        if (parseDateEpoch(work.updatedDate) < latest) {
+            work.updatedDate = normalizeDateLabel(latestLabel);
+        }
+        // Newest episode / meta update date doubles as the
+        // work's update time for 直近更新 ordering.
+        work.updatedAt = Math.max(latest,
+                parseDateEpoch(work.updatedDate));
         return work;
     }
 

@@ -3784,6 +3784,7 @@ public class MainActivityLayoutTest {
                 + "<p>作者 <a href=\"/users/haizuki17\">"
                 + "@haizuki17</a></p><span>★3,046</span>"
                 + "<span>現代ファンタジー 連載中 30話</span>"
+                + "<p>30話 2026/12/06 公開 2026/12/19 更新</p>"
                 + "<div class=\"introduction\">あらすじ "
                 + "もう誰も救さない。すべての人間に死を。"
                 + "魔物が出現し、世界が一変してから6年。</div>"
@@ -3800,6 +3801,15 @@ public class MainActivityLayoutTest {
                 work.episodes.get(0).title);
         assertTrue(work.intro.contains("もう誰も救さない"));
         assertFalse(work.following);
+        // 目次 header dates come from the work page meta.
+        assertEquals("2026年12月6日", work.startedDate);
+        assertEquals("2026年12月19日", work.updatedDate);
+        assertEquals("38話　連載開始 2026年12月8日"
+                        + "　更新 2026年12月19日",
+                KakuyomuViewer.tocMetaLabel(38,
+                        "2026/12/08", "2026年12月19日"));
+        assertEquals("38話",
+                KakuyomuViewer.tocMetaLabel(38, "", ""));
 
         String episodeHtml = "<h1>第27話 日本滅亡</h1>"
                 + "<p id=\"p1\">Side 雨宮直人</p>"
@@ -4112,6 +4122,10 @@ public class MainActivityLayoutTest {
                 cardWork.episodes.get(2).title);
         assertEquals("2026年12月19日",
                 cardWork.episodes.get(2).date);
+        // Without meta dates, 連載開始 / 更新 fall back to
+        // the earliest / latest episode dates.
+        assertEquals("2026年12月6日", cardWork.startedDate);
+        assertEquals("2026年12月19日", cardWork.updatedDate);
         assertEquals("1027", cardWork.continueEpisodeId);
         int cardIdx = KakuyomuViewer.continueIndex(
                 cardWork.episodes,
