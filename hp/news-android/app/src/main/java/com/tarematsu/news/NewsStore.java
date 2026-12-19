@@ -4292,10 +4292,22 @@ final class NewsStore {
         return sorted;
     }
 
-    /** Display name without the 通常未払 wording. */
+    /**
+     * Display name for a debt: 通常未払 wording is dropped and
+     * revolving rows merge into the card name itself
+     * (楽天カード リボ -> 楽天カード, 三井住友カード リボ ->
+     * 三井住友カード), so existing snapshot data is renamed
+     * at display time without changing the stored breakdown.
+     */
     private static String displayDebtName(String name) {
         return name == null ? ""
-                : name.replace(" 通常未払", "")
+                : name.replace("楽天カード リボ", "楽天カード")
+                        .replace("楽天カードリボ", "楽天カード")
+                        .replace("三井住友カード リボ",
+                                "三井住友カード")
+                        .replace("三井住友カードリボ",
+                                "三井住友カード")
+                        .replace(" 通常未払", "")
                         .replace("通常未払", "").trim();
     }
 
@@ -5711,13 +5723,23 @@ final class NewsStore {
         JSONArray debts = snapshot.optJSONArray("debts");
         if (debts != null && debts.length() > 0) {
             body.append("\n【借金】\n");
+            // Same display name (三井住友カード通常分＋リボ)
+            // merges into one summed line.
+            java.util.Map<String, Long> debtTotals =
+                    new java.util.LinkedHashMap<>();
             for (int i = 0; i < debts.length(); i++) {
                 JSONObject debt = debts.optJSONObject(i);
                 if (debt == null) continue;
-                body.append(displayDebtName(debt.optString("name")))
+                debtTotals.merge(
+                        displayDebtName(debt.optString("name")),
+                        -debt.optLong("balanceYen", 0),
+                        Long::sum);
+            }
+            for (java.util.Map.Entry<String, Long> entry
+                    : debtTotals.entrySet()) {
+                body.append(entry.getKey())
                         .append("　")
-                        .append(formatYen(
-                                -debt.optLong("balanceYen", 0)))
+                        .append(formatYen(entry.getValue()))
                         .append("\n");
             }
         }
@@ -5868,7 +5890,44 @@ final class NewsStore {
         // add any debt not already there so every debt has a
         // tappable row opening its repayment simulation.
         List<JSONObject> sortedDebtList = sortedDebts(debts);
+        // 三井住友カード通常分とリボは口座別一覧で1行に統合し
+        // 金額を合算する (内訳は debts 側に保持され、支払い
+        // 合計・逆算・返済シミュレーションは従来通り)。
+        JSONObject smbcNormalDebt = null;
+        JSONObject smbcRevolvingDebt = null;
         for (JSONObject debt : sortedDebtList) {
+            if ("smbc-normal".equals(debt.optString("kind"))) {
+                smbcNormalDebt = debt;
+            } else if ("smbc-revolving".equals(
+                    debt.optString("kind"))) {
+                smbcRevolvingDebt = debt;
+            }
+        }
+        boolean smbcPair = smbcNormalDebt != null
+                && smbcRevolvingDebt != null;
+        if (smbcPair) {
+            long combined = -(smbcNormalDebt.optLong(
+                    "balanceYen", 0)
+                    + smbcRevolvingDebt.optLong(
+                            "balanceYen", 0));
+            Long existing = accountTotals.get("三井住友カード");
+            if (existing == null) {
+                accountTotals.put("三井住友カード", combined);
+            } else if (existing > 0) {
+                accountTotals.merge("三井住友カード",
+                        combined, Long::sum);
+            } else if (existing.longValue() != combined) {
+                // Categories carried only one part (or a stale
+                // combined figure); the debts breakdown is
+                // authoritative for the combined row.
+                accountTotals.put("三井住友カード", combined);
+            }
+        }
+        for (JSONObject debt : sortedDebtList) {
+            if (smbcPair && (debt == smbcNormalDebt
+                    || debt == smbcRevolvingDebt)) {
+                continue;
+            }
             String debtName =
                     displayDebtName(debt.optString("name"));
             if (debtName.isEmpty()) continue;
@@ -6065,6 +6124,13 @@ final class NewsStore {
             // opened by tapping the debt row in 口座別一覧, not
             // listed as rows below it.
             List<JSONObject> sortedDebts = sortedDebtList;
+            JSONObject smbcNormalForDetail = null;
+            for (JSONObject debt : sortedDebts) {
+                if ("smbc-normal".equals(
+                        debt.optString("kind"))) {
+                    smbcNormalForDetail = debt;
+                }
+            }
             JSONArray debtDetails = new JSONArray();
             for (int i = 0; i < sortedDebts.size(); i++) {
                 JSONObject debt = sortedDebts.get(i);
@@ -6091,10 +6157,30 @@ final class NewsStore {
                         debt.optString("nextPaymentDate"),
                         updatedAt, months);
                 String change = debtChangeText(debt);
+                // The combined 三井住友カード row opens the
+                // revolving detail; show the combined balance
+                // with the breakdown, while the simulation
+                // below stays on the revolving balance only.
+                long displayBalance = balance
+                        + (smbcRevolving
+                                && smbcNormalForDetail != null
+                                ? smbcNormalForDetail.optLong(
+                                        "balanceYen", 0)
+                                : 0);
                 StringBuilder debtBody = new StringBuilder();
                 debtBody.append(displayDebtName(debt.optString("name")))
                         .append("\n\n残高　")
-                        .append(formatYen(balance)).append("\n");
+                        .append(formatYen(displayBalance))
+                        .append("\n");
+                if (displayBalance != balance) {
+                    debtBody.append("内訳　通常分 ")
+                            .append(formatYen(
+                                    smbcNormalForDetail.optLong(
+                                            "balanceYen", 0)))
+                            .append("＋リボ ")
+                            .append(formatYen(balance))
+                            .append("\n");
+                }
                 if (!change.isEmpty()) {
                     debtBody.append(change).append("\n");
                 }
@@ -6156,14 +6242,15 @@ final class NewsStore {
                 JSONObject item = externalItem("資産",
                         displayDebtName(debt.optString("name"))
                                 + "　"
-                                + formatYen(-balance),
+                                + formatYen(-displayBalance),
                         "https://moneyforward.com/#debt-" + i,
                         change, updatedAt);
                 item.put("marketOrder", 1000 + i);
                 item.put("marketName",
                         "借金：" + displayDebtName(
                                 debt.optString("name")));
-                item.put("marketPrice", formatYen(-balance));
+                item.put("marketPrice",
+                        formatYen(-displayBalance));
                 item.put("marketChange", change);
                 item.put("marketUp", false);
                 item.put("body", debtBody.toString());

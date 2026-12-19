@@ -1625,7 +1625,7 @@ public class MainActivityLayoutTest {
         // 家賃・楽天 are 先回り into 来月支払い too (Jan 27).
         assertTrue(payments != null && payments.length() == 4);
         org.json.JSONObject rakutenPay = payments.optJSONObject(1);
-        assertEquals("楽天カード リボ",
+        assertEquals("楽天カード",
                 rakutenPay.optString("name"));
         assertTrue(rakutenPay.optLong("amount") == 16080);
         assertEquals("2026-12-28", rakutenPay.optString("date"));
@@ -1660,7 +1660,7 @@ public class MainActivityLayoutTest {
         assertEquals("2027-01-27", rentJan.optString("date"));
         assertEquals("来月支払い (1月)", rentJan.optString("group"));
         org.json.JSONObject rakutenJan = payments.optJSONObject(3);
-        assertEquals("楽天カード リボ",
+        assertEquals("楽天カード",
                 rakutenJan.optString("name"));
         assertEquals("2027-01-27", rakutenJan.optString("date"));
         assertTrue(rakutenJan.optLong("amount") == 15948);
@@ -1711,14 +1711,14 @@ public class MainActivityLayoutTest {
         org.json.JSONObject debtAccount =
                 dashAccounts.optJSONObject(
                         dashAccounts.length() - 1);
-        assertEquals("楽天カード リボ",
+        assertEquals("楽天カード",
                 debtAccount.optString("name"));
         assertTrue(debtAccount.optLong("amount") == -481674);
         assertTrue(debtAccount.optInt("debtDetailIndex", -1) == 0);
         // No auxiliary notes anywhere in 口座別一覧.
         assertTrue("account note removed: " + debtAccount,
                 debtAccount.optString("note").isEmpty());
-        assertEquals("借金：楽天カード リボ",
+        assertEquals("借金：楽天カード",
                 debtRow.optString("marketName"));
         assertEquals("-¥481,674", debtRow.optString("marketPrice"));
         assertTrue(debtRow.optString("marketChange")
@@ -1968,7 +1968,7 @@ public class MainActivityLayoutTest {
                 accounts.optJSONObject(1).optString("name"));
         // Liabilities below assets, largest first: 楽天リボ
         // (-481,674) above Olive (-21,671).
-        assertEquals("楽天カード リボ",
+        assertEquals("楽天カード",
                 accounts.optJSONObject(2).optString("name"));
         assertEquals("Oliveカード",
                 accounts.optJSONObject(3).optString("name"));
@@ -2058,7 +2058,7 @@ public class MainActivityLayoutTest {
                 && smbcDetails.length() == 2);
         org.json.JSONObject smbcRow =
                 smbcDetails.optJSONObject(0);
-        assertEquals("-¥782,000", smbcRow.optString("marketPrice"));
+        assertEquals("-¥861,000", smbcRow.optString("marketPrice"));
         assertTrue(smbcRow.optString("marketChange")
                 .contains("今月支払 ¥20,000（元金¥10,225＋手数料¥9,775）"));
         assertTrue(smbcRow.optString("body").contains("55回"));
@@ -2077,33 +2077,30 @@ public class MainActivityLayoutTest {
                 .contains("通常未払"));
         assertEquals("借金：三井住友カード",
                 normalRow.optString("marketName"));
-        // 口座別一覧: 三井住友カード row has no auxiliary note,
-        // while the revolving row keeps its 今月支払 note.
+        // 口座別一覧: 通常分＋リボは「三井住友カード」1行に
+        // 統合され金額は合算、補助文なし。
         org.json.JSONArray smbcAccounts = debtRows.get(0)
                 .optJSONArray("assetAccounts");
-        org.json.JSONObject smbcNormalAccount = null;
-        org.json.JSONObject smbcRevolvingAccount = null;
+        org.json.JSONObject smbcAccount = null;
+        int smbcAccountCount = 0;
         for (int i = 0; i < smbcAccounts.length(); i++) {
             org.json.JSONObject account =
                     smbcAccounts.optJSONObject(i);
+            assertFalse("三井住友カード リボ".equals(
+                    account.optString("name")));
             if ("三井住友カード".equals(
                     account.optString("name"))) {
-                smbcNormalAccount = account;
-            }
-            if ("三井住友カード リボ".equals(
-                    account.optString("name"))) {
-                smbcRevolvingAccount = account;
+                smbcAccount = account;
+                smbcAccountCount++;
             }
         }
         assertTrue("smbc account: " + smbcAccounts,
-                smbcNormalAccount != null);
-        assertTrue("smbc note removed: " + smbcNormalAccount,
-                smbcNormalAccount.optString("note").isEmpty());
-        assertTrue("smbc revolving account: " + smbcAccounts,
-                smbcRevolvingAccount != null);
-        assertTrue("revolving note removed: "
-                + smbcRevolvingAccount,
-                smbcRevolvingAccount.optString("note").isEmpty());
+                smbcAccount != null && smbcAccountCount == 1);
+        assertTrue(smbcAccount.optLong("amount") == -861000);
+        assertTrue("smbc note removed: " + smbcAccount,
+                smbcAccount.optString("note").isEmpty());
+        assertTrue(smbcRow.optString("body").contains(
+                "内訳　通常分 ¥79,000＋リボ ¥782,000"));
         // Negative net assets: percent base is yesterday's gross,
         // never "+-8.90%", and a debt-inclusion cliff is labeled.
         org.json.JSONObject neg = new org.json.JSONObject(
@@ -2521,7 +2518,7 @@ public class MainActivityLayoutTest {
         assertEquals(R.drawable.service_smbc_card,
                 MainActivity.serviceIconResource("三井住友カード"));
         assertEquals(R.drawable.service_rakuten_card,
-                MainActivity.serviceIconResource("楽天カード リボ"));
+                MainActivity.serviceIconResource("楽天カード"));
         assertEquals(R.drawable.service_aeon,
                 MainActivity.serviceIconResource(
                         "イオンフィナンシャル"));
