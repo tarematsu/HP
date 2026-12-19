@@ -2784,6 +2784,18 @@ final class NewsStore {
         return detail.isEmpty() ? place : place + " (" + detail + ")";
     }
 
+    /**
+     * Second-line label for the spent-items list: the detail
+     * annotation alone in parentheses, e.g. "(イヤホン)", so the
+     * first line stays "date + merchant" and the product name
+     * is not squeezed into one ellipsized line. Empty when the
+     * item has no detail (single-line row).
+     */
+    static String cardDetailLabel(JSONObject item) {
+        String detail = item.optString("detail").trim();
+        return detail.isEmpty() ? "" : "(" + detail + ")";
+    }
+
     /** Remaining budget; negative means over. */
     static long cardRemainingYen(long monthTotalYen) {
         return CARD_BUDGET_YEN - monthTotalYen;

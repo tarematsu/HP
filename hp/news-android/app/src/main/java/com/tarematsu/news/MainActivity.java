@@ -2240,13 +2240,32 @@ public class MainActivity extends Activity {
             if (item == null) continue;
             LinearLayout line = row();
             line.setPadding(0, dp(6), 0, dp(6));
+            // Two-line style when a detail annotation exists
+            // (e.g. Amazon product): "2026-12-15 AMAZON CO JP"
+            // on the first line and "(買ったもの略)" below it,
+            // matching the payment-management rows. Items
+            // without detail stay on one line. The amount
+            // stays at the right either way.
+            LinearLayout labelCol = col();
             TextView label = tv(item.optString("date") + " "
-                    + NewsStore.cardPlaceLabel(item),
+                    + item.optString("place").trim(),
                     14, INK, false);
             label.setSingleLine(true);
             label.setEllipsize(
                     android.text.TextUtils.TruncateAt.END);
-            line.addView(label, weight(1f));
+            labelCol.addView(label);
+            String detailLabel =
+                    NewsStore.cardDetailLabel(item);
+            if (!detailLabel.isEmpty()) {
+                TextView detailView = tv(detailLabel,
+                        12, GRAY, false);
+                detailView.setMaxLines(2);
+                detailView.setEllipsize(
+                        android.text.TextUtils.TruncateAt.END);
+                detailView.setPadding(0, dp(2), 0, 0);
+                labelCol.addView(detailView);
+            }
+            line.addView(labelCol, weight(1f));
             TextView value = tv(NewsStore.formatYen(
                     item.optLong("amountYen", 0)), 14, INK, true);
             value.setGravity(Gravity.END);

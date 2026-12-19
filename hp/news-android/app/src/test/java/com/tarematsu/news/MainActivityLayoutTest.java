@@ -1445,6 +1445,12 @@ public class MainActivityLayoutTest {
         assertEquals("2026-11", dash.optString("cardPrevMonth"));
         assertEquals("AMAZON (イヤホン)", NewsStore.cardPlaceLabel(
                 dash.optJSONArray("cardRecent").optJSONObject(0)));
+        // 使った額明細: detail goes on its own second line;
+        // items without detail stay single-line (empty label).
+        assertEquals("(イヤホン)", NewsStore.cardDetailLabel(
+                dash.optJSONArray("cardItems").optJSONObject(0)));
+        assertEquals("", NewsStore.cardDetailLabel(
+                dash.optJSONArray("cardItems").optJSONObject(1)));
         assertTrue(dash.optString("body")
                 .contains("AMAZON (イヤホン)"));
         // 資産 tab far left, メール then 天気 left of Yahoo!;
