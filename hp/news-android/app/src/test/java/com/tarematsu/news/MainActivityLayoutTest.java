@@ -4428,6 +4428,49 @@ public class MainActivityLayoutTest {
         assertTrue(!KakuyomuViewer.listCacheFresh(
                 nowMs, nowMs + 60_000));
 
+        // ランキング (週間集計) / 直近更新 / 閲覧履歴 are
+        // daily: 24h foreground freshness, periodic due
+        // only at 23.5h even on a shorter sync rhythm, and
+        // sync off stays off. 検索 keeps 15 min.
+        assertEquals(KakuyomuViewer.DAILY_FRESH_MS,
+                KakuyomuViewer.foregroundFreshMs("ランキング"));
+        assertEquals(KakuyomuViewer.DAILY_FRESH_MS,
+                KakuyomuViewer.foregroundFreshMs("直近更新"));
+        assertEquals(KakuyomuViewer.DAILY_FRESH_MS,
+                KakuyomuViewer.foregroundFreshMs("閲覧履歴"));
+        assertEquals(KakuyomuViewer.FOREGROUND_FRESH_MS,
+                KakuyomuViewer.foregroundFreshMs("検索"));
+        assertTrue(KakuyomuViewer.listCacheFresh(nowMs,
+                nowMs - 23L * 60 * 60 * 1000,
+                KakuyomuViewer.DAILY_FRESH_MS));
+        assertTrue(!KakuyomuViewer.listCacheFresh(nowMs,
+                nowMs - KakuyomuViewer.DAILY_FRESH_MS,
+                KakuyomuViewer.DAILY_FRESH_MS));
+        assertEquals(KakuyomuViewer.DAILY_MIN_AGE_MS,
+                KakuyomuViewer.dailyMinAgeMs(
+                        NewsStore.BACKGROUND_MIN_AGE_MS));
+        assertEquals(KakuyomuViewer.DAILY_MIN_AGE_MS,
+                KakuyomuViewer.dailyMinAgeMs(oneHourMinAge));
+        assertEquals(Long.MAX_VALUE,
+                KakuyomuViewer.dailyMinAgeMs(Long.MAX_VALUE));
+        assertTrue(!KakuyomuViewer.accountCacheDue(
+                nowMs, nowMs - 3L * 60 * 60 * 1000, 0,
+                KakuyomuViewer.dailyMinAgeMs(
+                        NewsStore.BACKGROUND_MIN_AGE_MS)));
+        assertTrue(KakuyomuViewer.accountCacheDue(
+                nowMs,
+                nowMs - KakuyomuViewer.DAILY_MIN_AGE_MS, 0,
+                KakuyomuViewer.dailyMinAgeMs(
+                        NewsStore.BACKGROUND_MIN_AGE_MS)));
+
+        // Mail poll skips while IDLE proved alive within
+        // 35 min; dead/absent IDLE polls as before.
+        assertTrue(GmailImap.idleHealthy(
+                nowMs, nowMs - 34L * 60 * 1000));
+        assertTrue(!GmailImap.idleHealthy(
+                nowMs, nowMs - GmailImap.IDLE_HEALTHY_MS));
+        assertTrue(!GmailImap.idleHealthy(nowMs, 0));
+
         // Relative 更新 activity becomes the sort time, so
         // antenna cards need no work-page enrichment;
         // 閲覧 times never count as update times.

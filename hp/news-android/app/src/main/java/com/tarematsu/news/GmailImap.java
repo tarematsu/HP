@@ -649,6 +649,26 @@ final class GmailImap {
     // ---------- realtime IDLE ----------
 
     private static volatile Client activeIdleClient;
+    // Last moment the IDLE loop proved itself alive (entry
+    // and every 25-min re-IDLE cycle). The 15-min poll job
+    // skips its TLS+LOGIN+SEARCH while this is recent: IDLE
+    // already pushes new mail within seconds, so polling
+    // alongside a healthy IDLE was 96 redundant wakeups a
+    // day. Same-process only by design -- if the process
+    // died, this is 0 and the poll runs as before.
+    private static volatile long idleAliveAtMs;
+    static final long IDLE_HEALTHY_MS = 35L * 60 * 1000;
+
+    static boolean idleHealthy(long now, long aliveAtMs) {
+        return aliveAtMs > 0 && now >= aliveAtMs
+                && now - aliveAtMs < IDLE_HEALTHY_MS;
+    }
+
+    static boolean idleHealthy() {
+        return activeIdleClient != null
+                && idleHealthy(System.currentTimeMillis(),
+                        idleAliveAtMs);
+    }
 
     /** Untagged IDLE line that means the mailbox changed. */
     static boolean isIdleChangeLine(String line) {
@@ -682,9 +702,12 @@ final class GmailImap {
             try {
                 client.select("INBOX");
                 client.socket.setKeepAlive(true);
+                idleAliveAtMs = System.currentTimeMillis();
                 while (keepRunning.getAsBoolean()) {
                     boolean changed = client.idleOnce(
                             25L * 60 * 1000);
+                    idleAliveAtMs =
+                            System.currentTimeMillis();
                     if (!keepRunning.getAsBoolean()) break;
                     if (changed) onChanged.run();
                     // Every re-IDLE cycle (25 min) even without
@@ -695,6 +718,7 @@ final class GmailImap {
             } finally {
                 if (activeIdleClient == client) {
                     activeIdleClient = null;
+                    idleAliveAtMs = 0;
                 }
             }
         }

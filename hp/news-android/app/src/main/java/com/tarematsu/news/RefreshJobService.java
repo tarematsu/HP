@@ -11,7 +11,8 @@ import android.app.job.JobService;
  * selected in settings (同期リズム, default 3h, off cancels
  * this job) without a burst. See NewsStore.backgroundBatchSize.
  * The カクヨム 直近更新 / 閲覧履歴 account lists and ランキング
- * refresh on the same cycle. A one-off catch-up job (same
+ * ride this job but refresh only once a day. A one-off
+ * catch-up job (same
  * service) runs right after the rhythm is shortened. Mail
  * IDLE realtime and its poll fallback are separate. */
 public class RefreshJobService extends JobService {
@@ -21,9 +22,14 @@ public class RefreshJobService extends JobService {
     public boolean onStartJob(JobParameters params) {
         if (params.getJobId() == MainActivity.MAIL_JOB_ID) {
             // Mail notification poll (15 min, any network).
+            // Skipped while IMAP IDLE is healthy: IDLE pushes
+            // new mail within seconds, so the poll is only a
+            // fallback for a dead/absent IDLE connection.
             mailWorker = new Thread(() -> {
                 try {
-                    MailNotifier.check(this);
+                    if (!GmailImap.idleHealthy()) {
+                        MailNotifier.check(this);
+                    }
                 } finally {
                     jobFinished(params, false);
                 }
@@ -45,7 +51,7 @@ public class RefreshJobService extends JobService {
                         NewsStore.backgroundMinAgeMs(cycleMs),
                         NewsStore.backgroundBatchSize(cycleMs));
                 // カクヨム直近更新 / 閲覧履歴 / ランキング ride
-                // the same rotation: due on the same terms,
+                // this job but are due only once a day,
                 // cache kept on failure (see KakuyomuViewer).
                 if (!NewsStore.backgroundCancelled) {
                     KakuyomuViewer.refreshStaleAccountCache(this);

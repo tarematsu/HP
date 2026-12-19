@@ -193,7 +193,12 @@ final class NewsStore {
     // (verified live 2026-12-18, up to 10 embedded, newest first).
     // Prefetch replies for the top comments that have any, keeping
     // the most-empathized ones, so they expand offline.
-    private static final int PREFETCH_REPLY_COMMENTS = 20;
+    // Reply pages for the top comments only: each is a
+    // full permalink page fetch, and 20 per new article
+    // was over half the Yahoo enrich traffic. 10 keeps
+    // the most-recommended threads offline; expanding a
+    // later comment fetches on demand (fetchMoreComments).
+    private static final int PREFETCH_REPLY_COMMENTS = 10;
     private static final int PREFETCH_REPLIES = 10;
     private static final String UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
@@ -1071,10 +1076,20 @@ final class NewsStore {
                     "articles.json.bak."
                             + uniqueTmpSuffix() + ".tmp");
             try {
-                java.nio.file.Files.copy(file.toPath(),
-                        bakTmp.toPath(),
-                        java.nio.file.StandardCopyOption
-                                .REPLACE_EXISTING);
+                // Hard link first: the backup is the previous
+                // inode, replaced by rename below, so linking
+                // costs no copy of a multi-MB store on every
+                // category refresh. Fall back to a copy where
+                // links are unavailable.
+                try {
+                    java.nio.file.Files.createLink(
+                            bakTmp.toPath(), file.toPath());
+                } catch (Exception linkFailed) {
+                    java.nio.file.Files.copy(file.toPath(),
+                            bakTmp.toPath(),
+                            java.nio.file.StandardCopyOption
+                                    .REPLACE_EXISTING);
+                }
                 File bak = new File(dir(context),
                         "articles.json.bak");
                 if (!bakTmp.renameTo(bak)) bakTmp.delete();
@@ -1127,9 +1142,10 @@ final class NewsStore {
     // Wi-Fi/unmetered only, manual pull-to-refresh unaffected).
     // The whole app rides this one rotation: ニュース services,
     // 天気, 株価, 資産 / 使った額 / 支払い管理 (the 資産 keys) and
-    // メール categories are all keys below, and the カクヨム
-    // account lists + ランキング join from RefreshJobService on
-    // the same terms. (Mail IDLE realtime is separate and
+    // メール categories are all keys below. The カクヨム
+    // account lists + ランキング join from RefreshJobService
+    // but refresh only once a day. (Mail IDLE realtime is
+    // separate and
     // unchanged.) The background job runs every 30 min and
     // refreshes only the stalest few, sized so all categories
     // are covered within the selected cycle without fetching
@@ -2386,20 +2402,21 @@ final class NewsStore {
                     context.getSharedPreferences("news-ui",
                             Context.MODE_PRIVATE);
             long now = System.currentTimeMillis();
-            // No displayable line (first run / format change /
-            // expired) skips the throttle once so the line
-            // appears promptly instead of waiting it out.
-            if (environmentSummaryLine(context) != null
-                    && now - saneTimestamp(prefs.getLong(
-                            KEY_ENV_FETCH_AT, 0), now)
-                            < ENV_FETCH_MIN_INTERVAL_MS) {
+            // Throttle on attempts, not only successes: with
+            // no displayable line (first run / expired) a
+            // failing endpoint was retried on every IDLE
+            // change/reconnect. One attempt per interval is
+            // enough; the line appears within 20 min of the
+            // endpoint recovering.
+            if (now - saneTimestamp(prefs.getLong(
+                    KEY_ENV_FETCH_AT, 0), now)
+                    < ENV_FETCH_MIN_INTERVAL_MS) {
                 return;
             }
             String token = AssetsSecret.token();
             if (token == null || token.trim().isEmpty()) return;
-            // Stamp only after a successful fetch below, so a
-            // transient failure does not consume the throttle.
-            
+            prefs.edit().putLong(KEY_ENV_FETCH_AT, now).apply();
+
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(ENVIRONMENT_URL).openConnection();
             conn.setRequestProperty("User-Agent", UA);
@@ -9590,6 +9607,7 @@ final class NewsStore {
             conn.setReadTimeout(
                     (int) Math.min(15000, remaining));
             conn.setInstanceFollowRedirects(true);
+            boolean fullyRead = false;
             try {
                 int status = conn.getResponseCode();
                 if (status == 429) {
@@ -9620,6 +9638,7 @@ final class NewsStore {
                             + bytes.length + "/" + expected);
                     continue;
                 }
+                fullyRead = true;
                 return bytes;
             } catch (java.net.MalformedURLException e) {
                 throw e; // bad/relative URL: retrying cannot help
@@ -9634,7 +9653,13 @@ final class NewsStore {
                 }
                 last = e;
             } finally {
-                conn.disconnect();
+                // Fully-read body: keep the connection in
+                // the keep-alive pool (enrich fetches hit
+                // the same hosts hundreds of times per
+                // cycle; disconnect forced a TLS handshake
+                // per request). Errors/partial reads still
+                // disconnect so a poisoned socket is dropped.
+                if (!fullyRead) conn.disconnect();
             }
         }
         throw last != null ? last

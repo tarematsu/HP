@@ -40,6 +40,10 @@ public class MailIdleService extends Service {
     private volatile boolean running;
     private Thread thread;
     private static volatile MailIdleService instance;
+    // Last posted resident-notification title: re-posting
+    // an identical notification every IDLE cycle / mail
+    // change is pure IPC + shade churn.
+    private String lastPostedTitle;
 
     /**
      * Re-post the resident notification (e.g. after the weather
@@ -50,12 +54,15 @@ public class MailIdleService extends Service {
         MailIdleService service = instance;
         if (service == null) return;
         try {
+            String title = service.notificationTitle();
+            if (title.equals(service.lastPostedTitle)) return;
             NotificationManager manager =
                     context.getSystemService(
                             NotificationManager.class);
             if (manager != null) {
                 manager.notify(NOTIFICATION_ID,
-                        service.buildNotification());
+                        service.buildNotification(title));
+                service.lastPostedTitle = title;
             }
         } catch (Exception ignored) {
         }
@@ -96,7 +103,9 @@ public class MailIdleService extends Service {
         super.onCreate();
         instance = this;
         ensureChannel(this);
-        Notification notification = buildNotification();
+        String title = notificationTitle();
+        Notification notification = buildNotification(title);
+        lastPostedTitle = title;
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
@@ -180,7 +189,16 @@ public class MailIdleService extends Service {
         stopSelf();
     }
 
-    private Notification buildNotification() {
+    private String notificationTitle() {
+        String weather = NewsStore.weatherSummaryLine(this);
+        String room = NewsStore.environmentSummaryLine(this);
+        String line = weather == null ? room
+                : room == null ? weather
+                : weather + " " + room;
+        return line != null ? line : "新着メール待機中";
+    }
+
+    private Notification buildNotification(String title) {
         Intent open = new Intent(this, MainActivity.class);
         open.putExtra("openMail", true);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -194,17 +212,11 @@ public class MailIdleService extends Service {
         // "新着メール待機中" as the body text. Stale/missing
         // parts are omitted; with neither, the waiting text
         // stands alone as the title.
-        String weather = NewsStore.weatherSummaryLine(this);
-        String room = NewsStore.environmentSummaryLine(this);
-        String line = weather == null ? room
-                : room == null ? weather
-                : weather + " " + room;
         Notification.Builder builder =
                 new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_home)
-                .setContentTitle(line != null ? line
-                        : "新着メール待機中");
-        if (line != null) {
+                .setContentTitle(title);
+        if (!"新着メール待機中".equals(title)) {
             builder.setContentText("新着メール待機中")
                     .setStyle(new Notification.BigTextStyle()
                             .bigText("新着メール待機中"));

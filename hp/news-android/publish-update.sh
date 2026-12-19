@@ -42,7 +42,13 @@ javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d "$WORK/classes
   @"$WORK/sources.txt"
 
 mkdir -p "$WORK/dex"
-"$BT/d8" --lib "$ANDROID_JAR" --min-api 28 --output "$WORK/dex" \
+# R8 (bundled in d8.jar) instead of plain d8: tree-shaking
+# + optimization, no obfuscation (see app/proguard-rules.pro).
+# ~50KB off the APK, which is also the self-update download.
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
+  --release --lib "$ANDROID_JAR" --min-api 28 \
+  --pg-conf app/proguard-rules.pro \
+  --output "$WORK/dex" \
   $(find "$WORK/classes" -name '*.class')
 
 python3 - "$WORK/base.apk" "$WORK/dex/classes.dex" "$WORK/unsigned.apk" <<'PY'
@@ -54,8 +60,11 @@ PY
 
 "$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 mkdir -p dist
+# minSdk 28: v3 signature alone suffices; dropping the v1
+# (JAR) signature files saves ~3KB.
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android \
   --ks-key-alias androiddebugkey --key-pass pass:android \
+  --v1-signing-enabled false \
   --out dist/News.apk "$WORK/aligned.apk"
 "$BT/apksigner" verify dist/News.apk
 

@@ -508,11 +508,49 @@ final class KakuyomuViewer {
     // fresh cache was already on screen; pull-to-refresh
     // always forces a fetch.
     static final long FOREGROUND_FRESH_MS = 15 * 60_000L;
+    // ランキング is the 週間ランキング (直近1週間の★＋
+    // フォロー集計): ranks drift, but a weekly aggregate
+    // does not move materially within a day, and the user
+    // set 直近更新 to the same daily cadence (閲覧履歴
+    // aligned). All three are cache-first with a 24h
+    // foreground freshness window and a once-a-day
+    // periodic refresh; pull-to-refresh still forces, and
+    // reading an episode still dirties the account lists.
+    static final long DAILY_FRESH_MS = 24L * 60 * 60_000L;
+    // Periodic due age for the daily lists: one 30-min job
+    // interval early so the daily refresh lands roughly
+    // once a day instead of drifting later each day.
+    static final long DAILY_MIN_AGE_MS =
+            DAILY_FRESH_MS - 30L * 60_000L;
 
     /** Cache young enough to skip the foreground refetch. */
     static boolean listCacheFresh(long now, long fetchedAt) {
+        return listCacheFresh(now, fetchedAt,
+                FOREGROUND_FRESH_MS);
+    }
+
+    static boolean listCacheFresh(long now, long fetchedAt,
+                                  long freshMs) {
         return fetchedAt > 0 && now >= fetchedAt
-                && now - fetchedAt < FOREGROUND_FRESH_MS;
+                && now - fetchedAt < freshMs;
+    }
+
+    /** Foreground freshness window per tab. */
+    static long foregroundFreshMs(String tabName) {
+        return "検索".equals(tabName)
+                ? FOREGROUND_FRESH_MS : DAILY_FRESH_MS;
+    }
+
+    /**
+     * Periodic due age for ランキング / 直近更新 / 閲覧履歴:
+     * the selected sync cycle, but never more often than
+     * daily. Sync off (Long.MAX_VALUE) stays off.
+     */
+    static long dailyMinAgeMs(long cycleMinAgeMs) {
+        if (cycleMinAgeMs == Long.MAX_VALUE) {
+            return Long.MAX_VALUE;
+        }
+        return Math.max(cycleMinAgeMs, DAILY_MIN_AGE_MS);
     }
 
     /**
@@ -551,11 +589,13 @@ final class KakuyomuViewer {
     // only, ranks closing up. Card tag lists are judged
     // in place; works whose card carried no tag list get
     // one bounded parallel work-page check, and the verdict
-    // is cached for a day so the 3h sync does not refetch
-    // every work page each cycle.
+    // is cached for a week (tags rarely change; a late
+    // AI tag is excluded at most a week late) so the
+    // daily ranking refresh does not refetch every work
+    // page each cycle.
     static final long AI_TAG_BUDGET_MS = 20_000;
     static final long AI_TAG_VERDICT_TTL_MS =
-            24L * 60 * 60 * 1000;
+            7L * 24 * 60 * 60 * 1000;
     static final int AI_TAG_FETCH_THREADS = 6;
     static final int AI_TAG_PAGE_PREFIX_CHARS = 512_000;
     private static final String AI_TAG_VERDICTS_KEY =
@@ -614,6 +654,13 @@ final class KakuyomuViewer {
     // persisted), for the FOREGROUND_FRESH_MS skip above.
     private final Map<String, Long> listFetchedAt =
             new ConcurrentHashMap<>();
+    // Account lists dirtied by reading an episode: the
+    // next open refetches behind the cache even inside
+    // the daily freshness window. (Removing the
+    // listFetchedAt entry alone was not enough: the
+    // persisted :at stamp was re-read as fresh.)
+    private final java.util.Set<String> dirtyAccountTabs =
+            ConcurrentHashMap.newKeySet();
     private boolean lastListLoginRequired;
     // True when fetchList fell back to the on-device history:
     // that result must never overwrite the account cache.
@@ -1939,11 +1986,13 @@ final class KakuyomuViewer {
         if (!force) {
             List<Work> cached = listCache.get(requestedKey);
             if (cached != null && !cached.isEmpty()
+                    && !dirtyAccountTabs.contains(requestedTab)
                     && listCacheFresh(
                             System.currentTimeMillis(),
                             listFetchedAtMs(requestedTab,
                                     requestedKey,
-                                    requestedGenre))) {
+                                    requestedGenre),
+                            foregroundFreshMs(requestedTab))) {
                 if (onDone != null) onDone.run();
                 return;
             }
@@ -1995,6 +2044,10 @@ final class KakuyomuViewer {
                 List<Work> works = fetchList(requestedTab, gen);
                 listFetchedAt.put(requestedKey,
                         System.currentTimeMillis());
+                if (!lastListLocalFallback
+                        && !lastListLoginRequired) {
+                    dirtyAccountTabs.remove(requestedTab);
+                }
                 activity.runOnUiThread(() -> {
                     done[0] = true;
                     if (onDone != null) onDone.run();
@@ -2699,8 +2752,8 @@ final class KakuyomuViewer {
     /**
      * Periodic refresh of 直近更新 / 閲覧履歴 / ランキング,
      * called from the same 30-min Wi-Fi job that rotates the
-     * news categories (see RefreshJobService), so all three
-     * stay inside the selected sync cycle. The account
+     * news categories (see RefreshJobService), but due only
+     * once a day (see dailyMinAgeMs). The account
      * lists need the login cookie; ランキング (the selected
      * genre only, so one fetch per cycle) does not. Without
      * a session, or on any failure, the persisted cache is
@@ -2708,7 +2761,12 @@ final class KakuyomuViewer {
      * when attempted and everything failed, -1 when not due.
      */
     static int refreshStaleAccountCache(Context context) {
-        long minAgeMs = NewsStore.backgroundMinAgeMs(context);
+        // Daily cadence for all three lists (週間ランキング
+        // moves slowly; 直近更新 / 閲覧履歴 aligned by user
+        // request), even when the app-wide sync rhythm is
+        // shorter. Sync off still disables this entirely.
+        long minAgeMs = dailyMinAgeMs(
+                NewsStore.backgroundMinAgeMs(context));
         KakuyomuViewer viewer =
                 new KakuyomuViewer(context.getApplicationContext());
         long now = System.currentTimeMillis();
@@ -3220,11 +3278,11 @@ final class KakuyomuViewer {
         // The account cache stays on screen when returning to
         // 閲覧履歴 / 直近更新; mark both dirty so the next
         // open quietly re-fetches behind the cache (inside
-        // FOREGROUND_FRESH_MS it would otherwise skip) and
+        // the daily freshness window it would otherwise skip)
         // this view shows up from the account side without
         // a 読み込み中… gap.
-        listFetchedAt.remove("直近更新");
-        listFetchedAt.remove("閲覧履歴");
+        dirtyAccountTabs.add("直近更新");
+        dirtyAccountTabs.add("閲覧履歴");
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         root.addView(backBar(
@@ -3838,6 +3896,7 @@ final class KakuyomuViewer {
 
     private FetchResult fetch(String url) throws Exception {
         HttpURLConnection connection = open(url);
+        boolean fullyRead = false;
         try {
             connection.setRequestMethod("GET");
             FetchResult result = new FetchResult();
@@ -3847,12 +3906,17 @@ final class KakuyomuViewer {
                 throw new IllegalStateException("HTTP " + code);
             }
             result.html = readBody(connection);
+            fullyRead = true;
             if (result.finalUrl.contains("/login")) {
                 throw new LoginRequired();
             }
             return result;
         } finally {
-            connection.disconnect();
+            // Fully-read body: leave the connection in the
+            // keep-alive pool instead of paying a fresh TLS
+            // handshake for the next kakuyomu.jp fetch.
+            // Partial/error reads still disconnect.
+            if (!fullyRead) connection.disconnect();
         }
     }
 
