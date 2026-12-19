@@ -38,6 +38,7 @@ std::wstring NativeMediaTverCurrentEpisodeUrl(
     const std::shared_ptr<std::atomic<bool>>& alive) noexcept;
 void NativeMediaTverMarkNavigationStarted(std::wstring_view url) noexcept;
 void NativeMediaTverMarkMediaReady(std::wstring_view source) noexcept;
+void NativeMediaTverMarkStartupProgress(std::wstring_view source) noexcept;
 bool NativeMediaTverStartupExpired(
     std::wstring_view source, ULONGLONG now) noexcept;
 bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept;
@@ -415,6 +416,7 @@ void NativeMediaEnsureEventWakeBridge(
                 message == L"homepanel:youtube-wake" ||
                 message == L"homepanel:tver-fullscreen-key" ||
                 message == L"homepanel:tver-media-init" ||
+                message == L"homepanel:tver-startup-progress" ||
                 message == L"homepanel:tver-ended" ||
                 message == L"homepanel:tver-unplayable" ||
                 message == L"homepanel:tver-wake" ||
@@ -456,6 +458,9 @@ void NativeMediaEnsureEventWakeBridge(
               NativeMediaTrustedWake(hostWindow, sender, nullptr);
               PostMessageW(hostWindow, WM_TIMER,
                            kNativeMediaTverWatchdogTimer, 0);
+            } else if (message == L"homepanel:tver-startup-progress" &&
+                       sourceContains(L"tver.jp/episodes/")) {
+              NativeMediaTverMarkStartupProgress(source);
             } else if (message == L"homepanel:tver-ended" &&
                        sourceContains(L"tver.jp/episodes/")) {
               if (NativeMediaTverAdvanceEpisode(source))

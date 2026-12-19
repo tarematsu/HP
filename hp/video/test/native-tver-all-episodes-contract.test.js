@@ -48,9 +48,11 @@ test('TVer startup failures reload once, then skip the episode early', () => {
 
 test('TVer stale or redirected pages cannot consume the current queue item', () => {
   assert.match(queue, /!NativeMediaTverSourceMatchesEpisode\(source, state\.currentEpisodeId\)/);
+  // Redirects and feed churn are not instant reloads: they share the
+  // startup inactivity timeout so a progressing startup is not yanked.
   assert.match(
     queue,
-    /A redirect or stale page is a recovery condition[\s\S]*state\.startupReloadPending = true;\s*return true;/,
+    /A redirect or stale page[\s\S]*inactivity timeout/,
   );
   const recovery = queue.indexOf('if (state.startupReloadPending)');
   const staleGuard = queue.indexOf('if (!sourceMatches) return false;');
@@ -58,8 +60,34 @@ test('TVer stale or redirected pages cannot consume the current queue item', () 
   assert.match(queue, /if \(!sourceMatches\) return false;/);
 });
 
+test('TVer playing episodes are never yanked by the startup watchdog', () => {
+  // Once playback is reported the watchdog is disarmed before any
+  // redirect/feed-churn check, and a played episode is never rejected
+  // for dropping out of the latest feed.
+  assert.match(
+    queue,
+    /NativeMediaTverStartupExpired[\s\S]*if \(state\.mediaReady \|\| state\.navigationStartedAt == 0\) return false;/,
+  );
+  assert.match(queue, /if \(missingFromLatest && !state\.mediaReady\)/);
+  // Startup progress (questionnaire/poster/preroll/buffering) extends the
+  // inactivity window within a per-attempt cap instead of reloading a
+  // playable episode mid-startup.
+  assert.match(queue, /kNativeMediaTverStartupProgressCapMs = 60ULL \* 1000ULL/);
+  assert.match(queue, /NativeMediaTverMarkStartupProgress/);
+  assert.match(episodeRuntime, /homepanel:tver-startup-progress/);
+  assert.match(episodeRuntime, /reportStartupProgress\(\);/);
+  assert.match(wrapper, /message == L"homepanel:tver-startup-progress"/);
+  assert.match(wrapper, /NativeMediaTverMarkStartupProgress\(source\)/);
+  // A preroll-to-program element swap on the same episode must not
+  // re-arm the unplayable checks after playback started.
+  assert.match(
+    episodeRuntime,
+    /state\.mediaInitPath !== location\.pathname[\s\S]*state\.mediaInitSent = false/,
+  );
+});
+
 test('TVer rejected episodes stay out across phases, cycles and restarts', () => {
-  assert.match(queue, /if \(missingFromLatest\) \{/);
+  assert.match(queue, /if \(missingFromLatest && !state\.mediaReady\) \{/);
   assert.match(queue, /NativeMediaTverRejectEpisodeLocked\(state, state\.currentEpisodeId\)/);
   assert.match(queue, /kNativeMediaTverRejectedTtlMs =\s*24LL \* 60LL \* 60LL \* 1000LL/);
   assert.match(queue, /tver-rejected-episodes\.txt/);

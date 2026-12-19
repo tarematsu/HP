@@ -98,6 +98,18 @@ LR"JS(
     }
     return 'recovery';
   };
+  // Startup is visibly progressing (questionnaire autofill, poster,
+  // preroll, buffering) but actual playback has not been reported yet.
+  // Tell native to extend its inactivity window instead of reloading a
+  // playable episode mid-startup; native caps the total extension.
+  const reportStartupProgress = () => {
+    if (state.mediaInitSent) return;
+    if (state.startupProgressAt && now - state.startupProgressAt < 2000) {
+      return;
+    }
+    state.startupProgressAt = now;
+    post('homepanel:tver-startup-progress');
+  };
   if (!state.mediaInitSent && !questionnaire &&
       (!state.unplayableCheckedAt ||
        now - state.unplayableCheckedAt >= 1000)) {
@@ -113,8 +125,10 @@ LR"JS(
   }
   if (questionnaire) {
     // A questionnaire means playback has not started. Do not report
-    // media-init here: the native startup watchdog must stay armed so an
-    // episode that never becomes playable is eventually skipped.
+    // media-init here, but autofill is startup progress: report it so the
+    // native watchdog does not reload mid-questionnaire. Native caps the
+    // extension, so an unanswerable questionnaire still skips eventually.
+    reportStartupProgress();
     const form = questionnaire.querySelector('form[id^="questionnaire-"]');
     const storageKey = 'homepanel:tver:questionnaire:v1';
     const readFields = () => {
@@ -209,7 +223,9 @@ LR"JS(
 
   const posterPlay = document.getElementById?.('episode-play');
   if (visible(posterPlay)) {
-    // Poster visible = not playing yet; keep the startup watchdog armed.
+    // Poster visible = not playing yet, but the episode page loaded and
+    // is one click from playback; that is startup progress, not a hang.
+    reportStartupProgress();
     const rect = posterPlay.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
@@ -498,8 +514,13 @@ LR"JS(
     if (state.video === video) return;
     if (state.video) {
       state.mediaKey = null;
-      state.mediaInitSent = false;
-      state.unplayableReported = false;
+      // A video-element swap on the same episode (preroll to program) must
+      // not re-arm the unplayable checks or forget that playback started;
+      // only a different episode path resets those latches.
+      if (state.mediaInitPath !== location.pathname) {
+        state.mediaInitSent = false;
+        state.unplayableReported = false;
+      }
       state.programPlayedSeconds = 0;
     }
     state.videoAbort?.abort();
@@ -570,6 +591,7 @@ LR"JS(
   if (!state.mediaInitSent && !video.paused && !video.ended &&
       video.readyState >= 2) {
     state.mediaInitSent = true;
+    state.mediaInitPath = location.pathname;
     post('homepanel:tver-media-init');
   }
 
@@ -590,6 +612,13 @@ LR"JS(
   }
 
   const adActive = ad();
+  // Preroll in a separate element, buffering with data, or playing short
+  // of readyState 2 are all startup progress, not a dead player.
+  if (!state.mediaInitSent &&
+      (adActive || !video.paused || video.readyState >= 1 ||
+       video.networkState === 2)) {
+    reportStartupProgress();
+  }
   state.progressAdVideo = video;
   state.progressAdSource = key;
   state.progressAdCheckedAt = now;

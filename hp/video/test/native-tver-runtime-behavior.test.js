@@ -91,11 +91,12 @@ test('the episode poster receives a trusted click before fullscreen recovery', (
   const scene = playerScenario(1800, [], [], [], poster);
   assert.deepEqual(Array.from(scene.run()), [250, 125]);
   // Poster visible means not playing yet: media-init (which disarms the
-  // native startup watchdog) must not fire before actual playback.
-  assert.deepEqual(scene.messages, []);
+  // native startup watchdog) must not fire before actual playback, but
+  // startup progress extends the watchdog inactivity window.
+  assert.deepEqual(scene.messages, ['homepanel:tver-startup-progress']);
   scene.advance(1000);
   assert.equal(scene.run(), 'recovery');
-  assert.equal(scene.messages.length, 0);
+  assert.equal(scene.messages.length, 1);
   scene.advance(1200);
   assert.deepEqual(Array.from(scene.run()), [250, 125]);
 });
@@ -113,7 +114,8 @@ test('required questionnaire stays visible and playback waits for an answer', ()
   const action = scene.run();
   assert.equal(action, 'recovery');
   assert.equal(scene.video.playbackRate, 1);
-  assert.deepEqual(scene.messages, []);
+  // Questionnaire autofill reports startup progress, never media-init.
+  assert.deepEqual(scene.messages, ['homepanel:tver-startup-progress']);
   scene.removeDialog(dialog);
   assert.equal(scene.run(), 'recovery');
   assert.equal(scene.video.playbackRate, 1.75);

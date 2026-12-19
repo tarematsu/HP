@@ -13,12 +13,18 @@ constexpr ULONGLONG NativeMediaTverCloudRetryDelayMs(unsigned failures) noexcept
 }
 static_assert(NativeMediaTverCloudRetryDelayMs(1) == 30'000ULL);
 static_assert(NativeMediaTverCloudRetryDelayMs(4) == 300'000ULL);
-// Keep the startup watchdog short: a playable episode reaches actual
-// playback within a few seconds (poster click, questionnaire autofill and
-// preroll all count), so 10 seconds is already generous. One reload absorbs
-// a transient network/player failure; a second failure rejects the episode.
-// Worst case an unplayable episode is gone in ~20 seconds instead of ~90.
+// Keep the startup watchdog short, but measure inactivity rather than
+// time since navigation: page load, questionnaire autofill, the poster
+// click, a preroll in a separate element and plain buffering can keep a
+// playable episode short of actual playback for well over 10 seconds, and
+// reloading then restarts the whole sequence so the second attempt fails
+// the same way and a playable episode gets rejected. The page therefore
+// reports startup progress (questionnaire/poster/ad/buffering) and each
+// report extends the 10-second inactivity window, capped per attempt so a
+// stuck questionnaire still skips. A black/dead player reports nothing
+// and is still gone in ~20 seconds (one reload, then reject).
 constexpr ULONGLONG kNativeMediaTverStartupTimeoutMs = 10ULL * 1000ULL;
+constexpr ULONGLONG kNativeMediaTverStartupProgressCapMs = 60ULL * 1000ULL;
 constexpr unsigned kNativeMediaTverStartupFailureLimit = 2;
 // Rejected episodes stay out of the queue across phases, cycles and app
 // restarts for 24 hours. The cloud feed drops dead episodes on its own
@@ -57,6 +63,9 @@ struct NativeMediaTverNativeQueueState {
   std::wstring currentEpisodeId;
   std::wstring appliedGeneratedAt;
   ULONGLONG navigationStartedAt = 0;
+  // First navigation of the current startup attempt; progress reports may
+  // extend navigationStartedAt only within the cap measured from here.
+  ULONGLONG startupStartedAt = 0;
   bool startupReloadPending = false;
   bool mediaReady = false;
   unsigned startupFailureCount = 0;
@@ -283,6 +292,7 @@ void NativeMediaTverResetQueuePhaseLocked(
   state.currentEpisodeId.clear();
   state.appliedGeneratedAt.clear();
   state.navigationStartedAt = 0;
+  state.startupStartedAt = 0;
   state.startupReloadPending = false;
   state.mediaReady = false;
   state.startupFailureCount = 0;
@@ -385,6 +395,7 @@ std::wstring NativeMediaTverCurrentEpisodeUrl(
     if (state.queueEpisodeIds.empty()) return {};
     state.currentEpisodeId = state.queueEpisodeIds.front();
     state.navigationStartedAt = 0;
+    state.startupStartedAt = 0;
     state.startupReloadPending = false;
     state.mediaReady = false;
     state.startupFailureCount = 0;
@@ -400,22 +411,51 @@ void NativeMediaTverMarkNavigationStarted(std::wstring_view url) noexcept {
     return;
   }
   ULONGLONG now = GetTickCount64();
-  state.navigationStartedAt = now == 0 ? 1 : now;
+  if (now == 0) now = 1;
+  state.navigationStartedAt = now;
+  state.startupStartedAt = now;
   state.startupReloadPending = false;
   state.mediaReady = false;
 }
 
+// Actual playback on any TVer episode page disarms the watchdog, even if
+// TVer redirected to a URL that no longer matches the queue item exactly:
+// interrupting a playing episode to reload the queue item is worse than
+// the queue drifting from what is on screen. The message handler already
+// restricts this to tver.jp/episodes/ sources.
 void NativeMediaTverMarkMediaReady(std::wstring_view source) noexcept {
   auto& state = NativeMediaTverNativeQueue();
   std::lock_guard lock(state.mutex);
   if (!state.phaseActive || state.currentEpisodeId.empty() ||
-      !NativeMediaTverSourceMatchesEpisode(source, state.currentEpisodeId)) {
+      source.find(L"tver.jp/episodes/") == std::wstring_view::npos) {
     return;
   }
   state.mediaReady = true;
   state.navigationStartedAt = 0;
+  state.startupStartedAt = 0;
   state.startupReloadPending = false;
   state.startupFailureCount = 0;
+}
+
+// The page is visibly on its way to playback (questionnaire autofill,
+// poster, preroll, buffering). Extend the inactivity window so a playable
+// episode is not reloaded mid-startup, but only within the per-attempt
+// cap so a stuck startup still skips.
+void NativeMediaTverMarkStartupProgress(std::wstring_view source) noexcept {
+  auto& state = NativeMediaTverNativeQueue();
+  std::lock_guard lock(state.mutex);
+  if (!state.phaseActive || state.currentEpisodeId.empty() ||
+      state.mediaReady || state.navigationStartedAt == 0 ||
+      source.find(L"tver.jp/episodes/") == std::wstring_view::npos) {
+    return;
+  }
+  ULONGLONG now = GetTickCount64();
+  if (now == 0) now = 1;
+  if (state.startupStartedAt != 0 && now >= state.startupStartedAt &&
+      now - state.startupStartedAt >= kNativeMediaTverStartupProgressCapMs) {
+    return;
+  }
+  state.navigationStartedAt = now;
 }
 
 bool NativeMediaTverStartupExpired(
@@ -425,21 +465,17 @@ bool NativeMediaTverStartupExpired(
   if (!state.phaseActive || state.currentEpisodeId.empty() || source.empty()) {
     return false;
   }
-  if (!NativeMediaTverSourceMatchesEpisode(source, state.currentEpisodeId)) {
-    // A redirect or stale page is a recovery condition, not evidence that the
-    // current episode completed. Reload the current queue item in place.
-    state.startupReloadPending = true;
-    return true;
-  }
-  if (!state.mediaReady && !state.latestEpisodeIds.empty() &&
-      !NativeMediaTverContainsId(
-          state.latestEpisodeIds, state.currentEpisodeId)) {
-    // Cloud-feed churn must not silently consume the episode while playback is
-    // still unresolved. Keep the same current item until an explicit end.
-    state.startupReloadPending = true;
-    return true;
-  }
+  // Once actual playback was reported, the watchdog never yanks the
+  // episode: not for a redirect/stale URL, not for cloud-feed churn
+  // dropping the episode from the latest list mid-playback.
   if (state.mediaReady || state.navigationStartedAt == 0) return false;
+  // A redirect or stale page, and cloud-feed churn dropping the current
+  // episode, are recovery conditions rather than evidence of completion,
+  // but they are not instant reloads either: reloading on the first probe
+  // that sees them interrupts a startup that is still progressing (and
+  // loops when TVer keeps redirecting). They fall through to the same
+  // inactivity timeout as a black player; progress reports and actual
+  // playback disarm it, and the reload-then-reject path still applies.
   if (now < state.navigationStartedAt ||
       now - state.navigationStartedAt < kNativeMediaTverStartupTimeoutMs) {
     return false;
@@ -465,6 +501,7 @@ bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept {
   if (state.startupReloadPending) {
     state.startupReloadPending = false;
     state.navigationStartedAt = 0;
+    state.startupStartedAt = 0;
     state.mediaReady = false;
     if (state.startupFailureCount < kNativeMediaTverStartupFailureLimit) {
       // Transient failure: reload the same episode. The host navigates
@@ -483,7 +520,9 @@ bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept {
   // episode happens to be current now.
   if (!sourceMatches) return false;
 
-  if (missingFromLatest) {
+  if (missingFromLatest && !state.mediaReady) {
+    // Dropped from the feed before ever playing: keep it out. An episode
+    // that actually played to its end is only consumed, never rejected.
     NativeMediaTverRejectEpisodeLocked(state, state.currentEpisodeId);
     state.lastAttemptAt = 0;
   }
@@ -498,6 +537,7 @@ bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept {
   if (current != state.queueEpisodeIds.end()) state.queueEpisodeIds.erase(current);
   state.currentEpisodeId.clear();
   state.navigationStartedAt = 0;
+  state.startupStartedAt = 0;
   state.mediaReady = false;
   state.startupFailureCount = 0;
   NativeMediaTverRebuildQueueLocked(state);
@@ -519,6 +559,7 @@ bool NativeMediaTverRejectCurrentEpisode(std::wstring_view source) noexcept {
   NativeMediaTverRejectEpisodeLocked(state, state.currentEpisodeId);
   state.currentEpisodeId.clear();
   state.navigationStartedAt = 0;
+  state.startupStartedAt = 0;
   state.startupReloadPending = false;
   state.mediaReady = false;
   state.startupFailureCount = 0;
