@@ -2610,13 +2610,30 @@ public class MainActivity extends Activity {
                         && bankEnds.get(0).containsKey(bank);
                 if (rows.isEmpty() && !carryover) continue;
                 anyBank = true;
+                // Bank column header must not read as a
+                // payment row: full-width band with a
+                // lighter background, larger badge and
+                // bold white name, set off by top margin.
                 LinearLayout bankRow = row();
-                bankRow.setPadding(0, dp(10), 0, dp(0));
-                bankRow.addView(serviceBadge(bank),
-                        badgeParams());
-                bankRow.addView(tv(bank, 13, GRAY, true),
+                bankRow.setBackground(rounded(
+                        Color.rgb(32, 40, 52), 8));
+                bankRow.setPadding(dp(8), dp(6), dp(8), dp(6));
+                LinearLayout.LayoutParams bankParams =
+                        new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams
+                                        .MATCH_PARENT,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
+                bankParams.topMargin = dp(12);
+                bankParams.bottomMargin = dp(2);
+                LinearLayout.LayoutParams bankBadge =
+                        new LinearLayout.LayoutParams(
+                                dp(24), dp(24));
+                bankBadge.rightMargin = dp(8);
+                bankRow.addView(serviceBadge(bank), bankBadge);
+                bankRow.addView(tv(bank, 15, INK, true),
                         wrap());
-                root.addView(bankRow);
+                root.addView(bankRow, bankParams);
                 int shown = 0;
                 int rowTotal = rows.size()
                         + (carryover ? 1 : 0);
@@ -2669,34 +2686,36 @@ public class MainActivity extends Activity {
                     String tail;
                     int tailColor;
                     if (remaining != null) {
-                        tail = (estimated ? "（推定）" : "")
-                                + (remaining >= 0
+                        tail = (remaining >= 0
                                         ? "残り" : "不足")
                                 + NewsStore.formatYen(
-                                        Math.abs(remaining));
+                                        Math.abs(remaining))
+                                + (estimated ? " 推" : "");
                         tailColor = remaining >= 0 ? GRAY
                                 : Color.rgb(235, 90, 90);
                     } else if (paid) {
-                        // Settled transfers read 出金済み／
-                        // 入金済み（移動）, not 支払い済み.
-                        tail = transfer
-                                ? payment.optString("statusText")
-                                : "支払い済み";
+                        // Short status: 済 covers 支払い済み /
+                        // 入金済み / 出金済み（移動）; the sign
+                        // and bank column already say which.
+                        tail = estimated ? "済（推）" : "済";
                         tailColor = GRAY;
                     } else if (income) {
                         tail = payment.optBoolean("actual")
-                                ? "入金済み"
-                                : estimated ? "入金済み（推定）"
-                                : "入金予定";
+                                ? "済"
+                                : estimated ? "済（推）"
+                                : "予定";
                         tailColor = GRAY;
                     } else {
-                        tail = payment.optString("statusText");
+                        tail = shortPaymentStatus(
+                                payment.optString("statusText"));
                         tailColor = GRAY;
                     }
                     root.addView(paymentOneLine(
                             (dateText.isEmpty() ? ""
                                     : dateText + " ")
-                                    + payment.optString("name"),
+                                    + shortPaymentName(
+                                            payment.optString(
+                                                    "name")),
                             (income || transferIn ? "+" : "-")
                                     + NewsStore.formatYen(
                                             payment.optLong(
@@ -2706,7 +2725,8 @@ public class MainActivity extends Activity {
                                     ? MF_TEAL
                                     : Color.rgb(235, 90, 90),
                             tail, tailColor, paid || estimated,
-                            payment.optString("detail"),
+                            paymentDetailText(
+                                    payment.optString("detail")),
                             payment.optString("name")));
                     if (shown < rowTotal) root.addView(divider());
                 }
@@ -2765,11 +2785,13 @@ public class MainActivity extends Activity {
             int valueColor, String tail, int tailColor,
             boolean dimName, String detail, String iconName) {
         LinearLayout line = col();
-        line.setPadding(0, dp(7), 0, dp(7));
+        line.setPadding(0, dp(6), 0, dp(6));
         LinearLayout top = row();
-        top.addView(serviceBadge(iconName), badgeParams());
-        TextView nameView = tv(name, 14, dimName ? GRAY : INK,
-                false);
+        LinearLayout.LayoutParams badge = badgeParams();
+        badge.rightMargin = dp(5);
+        top.addView(serviceBadge(iconName), badge);
+        TextView nameView = tv(name, 13.5f,
+                dimName ? GRAY : INK, false);
         nameView.setSingleLine(true);
         nameView.setEllipsize(
                 android.text.TextUtils.TruncateAt.END);
@@ -2778,9 +2800,9 @@ public class MainActivity extends Activity {
         valueView.setSingleLine(true);
         valueView.setGravity(Gravity.END);
         LinearLayout.LayoutParams valueParams =
-                new LinearLayout.LayoutParams(dp(84),
+                new LinearLayout.LayoutParams(dp(76),
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-        valueParams.leftMargin = dp(8);
+        valueParams.leftMargin = dp(6);
         top.addView(valueView, valueParams);
         // Always present (even when empty, e.g. 前月余剰)
         // so the amount column never shifts.
@@ -2789,18 +2811,52 @@ public class MainActivity extends Activity {
         tailView.setSingleLine(true);
         tailView.setGravity(Gravity.END);
         LinearLayout.LayoutParams tailParams =
-                new LinearLayout.LayoutParams(dp(104),
+                new LinearLayout.LayoutParams(dp(80),
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-        tailParams.leftMargin = dp(8);
+        tailParams.leftMargin = dp(6);
         top.addView(tailView, tailParams);
         line.addView(top);
         if (detail != null && !detail.isEmpty()) {
-            TextView detailView = tv(detail, 12, GRAY, false);
+            TextView detailView = tv(detail, 11.5f, GRAY,
+                    false);
             detailView.setMaxLines(2);
-            detailView.setPadding(0, dp(2), 0, 0);
+            // Indent under the name, past the badge.
+            detailView.setPadding(dp(25), dp(1), 0, 0);
             line.addView(detailView);
         }
         return line;
+    }
+
+    /** Display name trimmed of redundant qualifiers. */
+    static String shortPaymentName(String name) {
+        if (name == null) return "";
+        return name.replace("（Olive）", "")
+                .replace("(Olive)", "").trim();
+    }
+
+    /** Short status label for the tail column. */
+    static String shortPaymentStatus(String status) {
+        if (status == null) return "";
+        if (status.contains("推定")
+                && status.contains("済")) return "済（推）";
+        if (status.contains("済")) return "済";
+        if (status.contains("予定")) return "予定";
+        return status;
+    }
+
+    /**
+     * Second-line detail, kept only for real breakdowns
+     * （通常分… / 元金…). Redundant notes such as
+     * 収入（実額） or ゆうちょ銀行→三井住友銀行（移動）
+     * are dropped: the bank column and sign already say it.
+     */
+    static String paymentDetailText(String detail) {
+        if (detail == null) return "";
+        String d = detail.trim();
+        if (d.startsWith("通常分") || d.startsWith("元金")) {
+            return d;
+        }
+        return "";
     }
 
     /** "1/1" for the 1st of next month (JST). */

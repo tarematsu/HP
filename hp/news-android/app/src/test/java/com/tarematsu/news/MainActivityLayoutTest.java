@@ -2139,6 +2139,38 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void paymentRowSimplification() {
+        // Redundant second-line details are dropped; real
+        // breakdowns stay.
+        assertEquals("", MainActivity.paymentDetailText(
+                "収入（実額）"));
+        assertEquals("", MainActivity.paymentDetailText(
+                "ゆうちょ銀行→三井住友銀行（移動）"));
+        assertEquals("", MainActivity.paymentDetailText(
+                "（推定）"));
+        assertEquals("通常分 ¥78,611＋リボ ¥20,000",
+                MainActivity.paymentDetailText(
+                        "通常分 ¥78,611＋リボ ¥20,000"));
+        assertEquals("元金 ¥9,000＋手数料 ¥6,948（推定）",
+                MainActivity.paymentDetailText(
+                        "元金 ¥9,000＋手数料 ¥6,948（推定）"));
+        // Short status labels.
+        assertEquals("済", MainActivity.shortPaymentStatus(
+                "支払い済み"));
+        assertEquals("済", MainActivity.shortPaymentStatus(
+                "出金済み（移動）"));
+        assertEquals("済（推）",
+                MainActivity.shortPaymentStatus(
+                        "入金済み（推定・移動）"));
+        assertEquals("予定", MainActivity.shortPaymentStatus(
+                "入金予定"));
+        // Redundant qualifier trimmed from the name.
+        assertEquals("定額自動入金",
+                MainActivity.shortPaymentName(
+                        "定額自動入金（Olive）"));
+    }
+
+    @Test
     public void allCategoriesAutoRefreshWithinSixHours() {
         long hour = 60L * 60 * 1000;
         java.util.List<String> keys =
