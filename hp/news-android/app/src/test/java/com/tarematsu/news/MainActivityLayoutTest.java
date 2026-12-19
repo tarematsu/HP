@@ -2553,11 +2553,11 @@ public class MainActivityLayoutTest {
             org.json.JSONObject env = new org.json.JSONObject();
             env.put("temperature", 23.46);
             env.put("co2", 812);
-            assertEquals("CO2 812ppm 室23.5℃",
+            assertEquals("室23.5℃ CO2 812ppm",
                     NewsStore.formatEnvironmentSummary(env));
             // High CO2 carries no ventilation alert.
             env.put("co2", 1200);
-            assertEquals("CO2 1200ppm 室23.5℃",
+            assertEquals("室23.5℃ CO2 1200ppm",
                     NewsStore.formatEnvironmentSummary(env));
             org.json.JSONObject envBare =
                     new org.json.JSONObject();

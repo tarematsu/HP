@@ -2247,9 +2247,9 @@ final class NewsStore {
     // network. Fetches are throttled and piggyback on the
     // mail IDLE reconnect cadence.
     private static final String KEY_ENV_SUMMARY =
-            "environmentSummaryTextV3";
+            "environmentSummaryTextV4";
     private static final String KEY_ENV_SUMMARY_AT =
-            "environmentSummaryAtV3";
+            "environmentSummaryAtV4";
     private static final String KEY_ENV_FETCH_AT =
             "environmentFetchAt";
     // The native telemetry source can pause for hours (PC off,
@@ -2266,19 +2266,19 @@ final class NewsStore {
             "https://homepanel-cloud.tarematsu.workers.dev"
                     + "/v1/environment";
 
-    /** "CO2 812ppm 室23.5℃" or null (no ventilation alert). */
+    /** "室23.5℃ CO2 812ppm" or null (no ventilation alert). */
     static String formatEnvironmentSummary(JSONObject env) {
         if (env == null) return null;
         StringBuilder out = new StringBuilder();
-        int co2 = env.optInt("co2", -1);
-        if (co2 >= 0) {
-            out.append("CO2 ").append(co2).append("ppm");
-        }
         double temp = env.optDouble("temperature", Double.NaN);
         if (!Double.isNaN(temp)) {
-            if (out.length() > 0) out.append(' ');
             out.append("室").append(String.format(
                     Locale.JAPAN, "%.1f", temp)).append("℃");
+        }
+        int co2 = env.optInt("co2", -1);
+        if (co2 >= 0) {
+            if (out.length() > 0) out.append(' ');
+            out.append("CO2 ").append(co2).append("ppm");
         }
         return out.length() == 0 ? null : out.toString();
     }

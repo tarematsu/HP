@@ -188,7 +188,7 @@ public class MailIdleService extends Service {
         PendingIntent pending = PendingIntent.getActivity(this, 4301,
                 open, PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
-        // The CO2 / room / outside-temperature line (user
+        // The outside / room temperature / CO2 line (user
         // request) is the
         // title so it stays visible when collapsed, with
         // "新着メール待機中" as the body text. Stale/missing
@@ -198,7 +198,7 @@ public class MailIdleService extends Service {
         String room = NewsStore.environmentSummaryLine(this);
         String line = weather == null ? room
                 : room == null ? weather
-                : room + " " + weather;
+                : weather + " " + room;
         Notification.Builder builder =
                 new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_home)
