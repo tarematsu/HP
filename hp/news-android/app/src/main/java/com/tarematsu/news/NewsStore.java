@@ -3460,19 +3460,59 @@ final class NewsStore {
     // v3: high/low dropped from the line (user request).
     // v4: weather mark / precipitation chance dropped too;
     // only the outside temperature remains (user request).
+    // v5: current-weather mark back between the outside and
+    // room temperatures (user request); precipitation
+    // chance / high-low stay dropped.
     private static final String KEY_WEATHER_SUMMARY =
-            "weatherSummaryTextV4";
+            "weatherSummaryTextV5";
     private static final String KEY_WEATHER_SUMMARY_AT =
-            "weatherSummaryAtV4";
+            "weatherSummaryAtV5";
     private static final long WEATHER_SUMMARY_MAX_AGE_MS =
             12L * 60 * 60 * 1000;
 
-    /** "外12℃" or null (outside temperature only). */
+    /**
+     * Monochrome current-weather mark for a WMO code
+     * (variation selector forces text presentation, so the
+     * resident notification stays black-and-white), or ""
+     * for an unknown code. Clear sky at night is the moon.
+     */
+    static String weatherMark(int code, int isDay) {
+        switch (code) {
+            case 0: case 1:
+                return isDay == 0 ? "\u263E\uFE0E"
+                        : "\u2600\uFE0E";
+            case 2: return "\u2600\uFE0E\u2601\uFE0E";
+            case 3: return "\u2601\uFE0E";
+            case 45: case 48: return "\u224B";
+            case 51: case 53: case 55: case 56: case 57:
+            case 61: case 63: case 65: case 66: case 67:
+            case 80: case 81: case 82:
+                return "\u2602\uFE0E";
+            case 71: case 73: case 75: case 77:
+            case 85: case 86:
+                return "\u2744\uFE0E";
+            case 95: case 96: case 99:
+                return "\u26A1\uFE0E";
+            default: return "";
+        }
+    }
+
+    /**
+     * "外12℃ ☀︎" or null. The mark sits right after the
+     * outside temperature so the resident notification
+     * reads 外○℃ <mark> 室○℃ CO2 ○ppm (user request);
+     * the panel code comes from the native-shared
+     * WeatherNews state (or the Open-Meteo fallback).
+     */
     static String formatWeatherSummary(JSONObject panel) {
         if (panel == null) return null;
         double temp = panel.optDouble("weatherTemp", Double.NaN);
         if (Double.isNaN(temp)) return null;
-        return "外" + Math.round(temp) + "℃";
+        String mark = weatherMark(
+                panel.optInt("weatherCode", -1),
+                panel.optInt("weatherIsDay", -1));
+        return "外" + Math.round(temp) + "℃"
+                + (mark.isEmpty() ? "" : " " + mark);
     }
 
     private static void saveWeatherSummary(Context context,
