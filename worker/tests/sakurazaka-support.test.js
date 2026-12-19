@@ -110,3 +110,17 @@ test('not-due cache expires at the next scheduled announcement and news check', 
   assert.equal(hourly.prepares(), 2);
   hourly.database.close();
 });
+
+test('a failed due read dispatches nothing instead of a root per minute', async () => {
+  const env = {
+    OTHER_DB: {
+      prepare() {
+        throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit.");
+      },
+    },
+  };
+  const now = Date.UTC(2026, 11, 19, 0, 20);
+  assert.deepEqual(await officialNewsDueState(env, now), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+});

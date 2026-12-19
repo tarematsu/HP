@@ -169,3 +169,17 @@ test('saving an announcement invalidates the cached not-due state', async () => 
   });
   database.close();
 });
+
+test('a failed due read dispatches nothing instead of a root per minute', async () => {
+  const env = {
+    OTHER_DB: {
+      prepare() {
+        throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit.");
+      },
+    },
+  };
+  const now = Date.UTC(2026, 11, 19, 0, 20);
+  assert.deepEqual(await nogizakaNewsDueState(env, now), {
+    newsCheckDue: false, stationProbeDue: false,
+  });
+});

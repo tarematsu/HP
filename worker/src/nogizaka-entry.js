@@ -2,9 +2,12 @@ import './fetch-guard.js';
 import { stationheadOperationalHealth } from '../../packages/sh-shared/stationhead-operational-state.mjs';
 import {
   OFFICIAL_NEWS_STAGE_MESSAGE,
+  isOfficialNewsDailyLimitFailure,
+  isStaleOfficialNewsStage,
   officialNewsQueueFailure,
   officialNewsStageTask,
   processOfficialNewsStage,
+  staleOfficialNewsStageResult,
 } from './other-official-news-stages.js';
 import { queueAttributedEnv } from './queue-attribution.js';
 import { ensureSakurazakaSession } from './sakurazaka-auth.js';
@@ -64,29 +67,49 @@ export async function runNogizakaScheduled(controller, env, dependencies = {}) {
       return { newsCheckDue: Boolean(check), stationProbeDue: Boolean(probe) };
     })();
 
-  if (stationProbeDue) {
-    await send(activeEnv.HOST_MONITOR_QUEUE, stageBody('station-auth', scheduledAt, {
-      after_news_check: newsCheckDue,
+  try {
+    if (stationProbeDue) {
+      await send(activeEnv.HOST_MONITOR_QUEUE, stageBody('station-auth', scheduledAt, {
+        after_news_check: newsCheckDue,
+      }));
+      return {
+        dispatched: true,
+        dispatched_stages: ['station-auth'],
+        scheduled_at: scheduledAt,
+        news_check_due: newsCheckDue,
+        station_probe_due: true,
+        news_check_after_collection: newsCheckDue,
+      };
+    }
+
+    if (newsCheckDue) {
+      await send(activeEnv.HOST_MONITOR_QUEUE, stageBody('probe', scheduledAt));
+      return {
+        dispatched: true,
+        dispatched_stages: ['probe'],
+        scheduled_at: scheduledAt,
+        news_check_due: true,
+        station_probe_due: false,
+        news_check_after_collection: false,
+      };
+    }
+  } catch (error) {
+    // A daily-limit rejection cannot succeed before the midnight-UTC
+    // reset, and the per-minute dispatch re-derives the same due work
+    // after it. Log and skip instead of failing every minute tick.
+    if (!isOfficialNewsDailyLimitFailure(error)) throw error;
+    console.warn(JSON.stringify({
+      event: 'nogizaka_dispatch_skipped_daily_limit',
+      scheduled_at: scheduledAt,
+      error: String(error?.message || error).slice(0, 300),
     }));
     return {
-      dispatched: true,
-      dispatched_stages: ['station-auth'],
+      dispatched: false,
+      skipped: true,
+      reason: 'queue-daily-limit',
       scheduled_at: scheduledAt,
       news_check_due: newsCheckDue,
-      station_probe_due: true,
-      news_check_after_collection: newsCheckDue,
-    };
-  }
-
-  if (newsCheckDue) {
-    await send(activeEnv.HOST_MONITOR_QUEUE, stageBody('probe', scheduledAt));
-    return {
-      dispatched: true,
-      dispatched_stages: ['probe'],
-      scheduled_at: scheduledAt,
-      news_check_due: true,
-      station_probe_due: false,
-      news_check_after_collection: false,
+      station_probe_due: stationProbeDue,
     };
   }
 
@@ -114,6 +137,10 @@ async function processMessage(message, env, dependencies = {}) {
     throw new Error(`unsupported Nogizaka task: ${String(body.message_type || 'unknown')}`);
   }
   const task = officialNewsStageTask(body);
+  const nowMs = Number(dependencies.nowMs) || Date.now();
+  if (isStaleOfficialNewsStage(task.scheduledAt, nowMs)) {
+    return staleOfficialNewsStageResult(task.stage, task.scheduledAt, nowMs);
+  }
   return processOfficialNewsStage(env, task, { ...stageDependencies(), ...dependencies });
 }
 
@@ -138,6 +165,7 @@ export async function runNogizakaQueue(batch, env, dependencies = {}) {
         attempts: Math.max(1, Math.trunc(Number(message?.attempts)) || 1),
         permanent: failure.permanent,
         d1_daily_limit: failure.d1DailyLimit,
+        queue_daily_limit: failure.queueDailyLimit,
         retry_delay_seconds: failure.retryDelaySeconds,
         error: String(error?.message || error).slice(0, 800),
       }));

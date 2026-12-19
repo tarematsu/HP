@@ -76,10 +76,13 @@ export async function officialNewsDueState(env, now = Date.now()) {
       event: 'sakurazaka_official_news_due_check_failed',
       error: String(error?.message || error).slice(0, 500),
     }));
-    // Preserve the former per-probe failure defaults: a failed check-state
-    // read dispatched a news check, a failed announcement probe did not
-    // dispatch a station probe.
-    return { newsCheckDue: true, stationProbeDue: false };
+    // Dispatch nothing on a failed due read. The stage chain needs the
+    // same D1 that just failed, so dispatching only enqueues one
+    // duplicated root per minute for the whole outage; those roots
+    // then expand into full detail chains when delivery resumes and
+    // can burn the Queue daily operation budget in minutes. The next
+    // minute tick re-evaluates due state from scratch.
+    return { newsCheckDue: false, stationProbeDue: false };
   }
 }
 

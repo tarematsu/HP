@@ -14,16 +14,18 @@ const PERMANENT_QUEUE_FAILURES = [
   /^collection test metadata is incomplete$/,
 ];
 
-// D1 free-tier daily row read/write limits reset at midnight UTC.
+// D1 and Queues free-tier daily limits reset at midnight UTC.
 // Retrying on the normal 60-900s backoff cannot succeed before the
 // reset and only burns Queue operations (and max_retries into the
 // DLQ), so park the message until just after the reset instead.
 const D1_DAILY_LIMIT_FAILURE =
   /exceeded D1's free tier daily row (?:read|write) limit/i;
-const D1_LIMIT_MAX_RETRY_DELAY_SECONDS = 6 * 60 * 60;
-const D1_LIMIT_RESET_BUFFER_SECONDS = 5 * 60;
+const QUEUE_DAILY_LIMIT_FAILURE =
+  /exceeded the daily (?:write )?operations limit in Queues free tier/i;
+const DAILY_LIMIT_MAX_RETRY_DELAY_SECONDS = 6 * 60 * 60;
+const DAILY_LIMIT_RESET_BUFFER_SECONDS = 5 * 60;
 
-export function d1DailyLimitRetryDelaySeconds(nowMs = Date.now()) {
+export function dailyLimitRetryDelaySeconds(nowMs = Date.now()) {
   const now = new Date(nowMs);
   const nextUtcMidnight = Date.UTC(
     now.getUTCFullYear(),
@@ -32,29 +34,66 @@ export function d1DailyLimitRetryDelaySeconds(nowMs = Date.now()) {
   );
   const untilResetSeconds = Math.ceil((nextUtcMidnight - nowMs) / 1000);
   return Math.min(
-    D1_LIMIT_MAX_RETRY_DELAY_SECONDS,
-    Math.max(60, untilResetSeconds + D1_LIMIT_RESET_BUFFER_SECONDS),
+    DAILY_LIMIT_MAX_RETRY_DELAY_SECONDS,
+    Math.max(60, untilResetSeconds + DAILY_LIMIT_RESET_BUFFER_SECONDS),
   );
+}
+
+export function isOfficialNewsDailyLimitFailure(error) {
+  const message = String(error?.message || error || '');
+  return D1_DAILY_LIMIT_FAILURE.test(message)
+    || QUEUE_DAILY_LIMIT_FAILURE.test(message);
 }
 
 export function officialNewsQueueFailure(error, attempts, nowMs = Date.now()) {
   const message = String(error?.message || error || '');
   const permanent = PERMANENT_QUEUE_FAILURES.some((pattern) => pattern.test(message));
   const d1DailyLimit = !permanent && D1_DAILY_LIMIT_FAILURE.test(message);
+  const queueDailyLimit = !permanent && QUEUE_DAILY_LIMIT_FAILURE.test(message);
   const attempt = Math.max(1, Math.trunc(Number(attempts)) || 1);
   return {
     permanent,
     d1DailyLimit,
-    // D1 daily-limit failures wait until after the midnight-UTC reset
+    queueDailyLimit,
+    // Daily-limit failures wait until after the midnight-UTC reset
     // (capped at 6h per attempt; max_retries spans the rest). Other
     // transient failures back off 60s, 120s, 240s, ... capped at
     // 15min, instead of a flat 60s retry hammering a down upstream
     // into the DLQ.
     retryDelaySeconds: permanent
       ? null
-      : d1DailyLimit
-        ? d1DailyLimitRetryDelaySeconds(nowMs)
+      : d1DailyLimit || queueDailyLimit
+        ? dailyLimitRetryDelaySeconds(nowMs)
         : Math.min(900, 60 * (2 ** (attempt - 1))),
+  };
+}
+
+// Every stage chain is re-derivable from the per-minute cron dispatch:
+// the news check is due-state driven and the station probe repeats
+// every minute while an announcement is active. A stage whose root
+// dispatch is older than this is therefore superseded work, not lost
+// work. Dropping it instead of processing it is what stops a backlog
+// accumulated during a delivery pause or an outage (one duplicated
+// root per minute, each expanding into a list -> detail x N ->
+// complete -> reconcile chain) from burning the whole Queue daily
+// operation budget in minutes when delivery resumes. Normal chains
+// finish in well under a minute; 20 minutes also covers the full
+// transient-retry backoff span of a single message.
+export const OFFICIAL_NEWS_STAGE_MAX_AGE_MS = 20 * 60_000;
+
+export function isStaleOfficialNewsStage(scheduledAt, nowMs = Date.now()) {
+  const scheduled = Number(scheduledAt);
+  return Number.isFinite(scheduled)
+    && nowMs - scheduled > OFFICIAL_NEWS_STAGE_MAX_AGE_MS;
+}
+
+export function staleOfficialNewsStageResult(stage, scheduledAt, nowMs = Date.now()) {
+  return {
+    stage,
+    pending: false,
+    skipped: true,
+    reason: 'stale-stage-dropped',
+    age_ms: Math.max(0, Math.trunc(nowMs - Number(scheduledAt))),
   };
 }
 

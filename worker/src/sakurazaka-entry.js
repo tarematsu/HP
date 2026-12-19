@@ -1,9 +1,12 @@
 import './fetch-guard.js';
 import {
   OFFICIAL_NEWS_STAGE_MESSAGE,
+  isOfficialNewsDailyLimitFailure,
+  isStaleOfficialNewsStage,
   officialNewsQueueFailure,
   officialNewsStageTask,
   processOfficialNewsStage,
+  staleOfficialNewsStageResult,
 } from './other-official-news-stages.js';
 import { queueAttributedEnv } from './queue-attribution.js';
 import { sakurazakaCollectionTestWindow } from './sakurazaka-collection-test.js';
@@ -102,35 +105,55 @@ export async function runSakurazakaScheduled(controller, env, dependencies = {})
     ? queueAttributedEnv(env, 'sh-sakurazaka46jp')
     : null;
 
-  if (collectionTest.active) {
-    const stages = await dispatchCollectionTest(activeEnv, currentAt, due, collectionTest);
+  try {
+    if (collectionTest.active) {
+      const stages = await dispatchCollectionTest(activeEnv, currentAt, due, collectionTest);
+      return {
+        dispatched: true,
+        dispatched_stages: stages,
+        scheduled_at: scheduledAt,
+        collection_test_observed_at: currentAt,
+        collection_test: true,
+        collection_test_id: collectionTest.testId,
+        collection_test_handle: collectionTest.targetHandle,
+        collection_test_ends_at: collectionTest.endsAt,
+        news_check_due: due.newsCheckDue,
+        station_probe_due: due.stationProbeDue,
+        news_check_after_collection: due.newsCheckDue,
+      };
+    }
+
+    if (!due.newsCheckDue && !due.stationProbeDue) {
+      return { skipped: true, reason: 'no-due-work', scheduled_at: scheduledAt };
+    }
+    const stages = await dispatchDueStages(activeEnv, scheduledAt, due);
     return {
       dispatched: true,
       dispatched_stages: stages,
       scheduled_at: scheduledAt,
-      collection_test_observed_at: currentAt,
-      collection_test: true,
-      collection_test_id: collectionTest.testId,
-      collection_test_handle: collectionTest.targetHandle,
-      collection_test_ends_at: collectionTest.endsAt,
       news_check_due: due.newsCheckDue,
       station_probe_due: due.stationProbeDue,
-      news_check_after_collection: due.newsCheckDue,
+      news_check_after_collection: due.newsCheckDue && due.stationProbeDue,
+    };
+  } catch (error) {
+    // A daily-limit rejection cannot succeed before the midnight-UTC
+    // reset, and the per-minute dispatch re-derives the same due work
+    // after it. Log and skip instead of failing every minute tick.
+    if (!isOfficialNewsDailyLimitFailure(error)) throw error;
+    console.warn(JSON.stringify({
+      event: 'sakurazaka_dispatch_skipped_daily_limit',
+      scheduled_at: scheduledAt,
+      error: String(error?.message || error).slice(0, 300),
+    }));
+    return {
+      dispatched: false,
+      skipped: true,
+      reason: 'queue-daily-limit',
+      scheduled_at: scheduledAt,
+      news_check_due: due.newsCheckDue,
+      station_probe_due: due.stationProbeDue,
     };
   }
-
-  if (!due.newsCheckDue && !due.stationProbeDue) {
-    return { skipped: true, reason: 'no-due-work', scheduled_at: scheduledAt };
-  }
-  const stages = await dispatchDueStages(activeEnv, scheduledAt, due);
-  return {
-    dispatched: true,
-    dispatched_stages: stages,
-    scheduled_at: scheduledAt,
-    news_check_due: due.newsCheckDue,
-    station_probe_due: due.stationProbeDue,
-    news_check_after_collection: due.newsCheckDue && due.stationProbeDue,
-  };
 }
 
 async function runCycle(env, body) {
@@ -202,12 +225,22 @@ async function processCollectionTestStage(env, body, task) {
   };
 }
 
-async function processMessage(message, env) {
+async function processMessage(message, env, dependencies = {}) {
   const body = message?.body || {};
   if (Number(body.message_version) !== 1) throw new Error('unsupported Sakurazaka task version');
+  const nowMs = Number(dependencies.nowMs) || Date.now();
   if (body.message_type === SAKURAZAKA_CYCLE_MESSAGE) {
     const scheduledAt = Number(body.scheduled_at);
     if (!Number.isFinite(scheduledAt)) throw new Error('Sakurazaka cycle timestamp is invalid');
+    if (isStaleOfficialNewsStage(scheduledAt, nowMs)) {
+      return {
+        task: 'dispatch',
+        stages: [],
+        skipped: true,
+        reason: 'stale-stage-dropped',
+        age_ms: Math.max(0, Math.trunc(nowMs - scheduledAt)),
+      };
+    }
     return runCycle(env, body);
   }
   if (body.message_type === OFFICIAL_NEWS_STAGE_MESSAGE) {
@@ -215,17 +248,23 @@ async function processMessage(message, env) {
     if (body.collection_test === true) {
       return { task: 'official-news', ...(await processCollectionTestStage(env, body, task)) };
     }
+    if (isStaleOfficialNewsStage(task.scheduledAt, nowMs)) {
+      return {
+        task: 'official-news',
+        ...staleOfficialNewsStageResult(task.stage, task.scheduledAt, nowMs),
+      };
+    }
     return { task: 'official-news', ...(await processOfficialNewsStage(env, task)) };
   }
   throw new Error(`unsupported Sakurazaka task: ${String(body.message_type || 'unknown')}`);
 }
 
-export async function runSakurazakaQueue(batch, env) {
+export async function runSakurazakaQueue(batch, env, dependencies = {}) {
   const messages = batch?.messages || [];
   const activeEnv = queueAttributedEnv(env, 'sh-sakurazaka46jp');
   for (const message of messages) {
     try {
-      const result = await processMessage(message, activeEnv);
+      const result = await processMessage(message, activeEnv, dependencies);
       console.log(JSON.stringify({
         event: 'sakurazaka_task_completed',
         message_type: message?.body?.message_type || null,
@@ -241,6 +280,7 @@ export async function runSakurazakaQueue(batch, env) {
         attempts: Math.max(1, Math.trunc(Number(message?.attempts)) || 1),
         permanent: failure.permanent,
         d1_daily_limit: failure.d1DailyLimit,
+        queue_daily_limit: failure.queueDailyLimit,
         retry_delay_seconds: failure.retryDelaySeconds,
         error: String(error?.message || error).slice(0, 800),
       }));

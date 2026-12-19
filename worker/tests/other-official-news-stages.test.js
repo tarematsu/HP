@@ -248,17 +248,20 @@ test('queue failure classification acks only deterministic message-shape errors'
     'collection test metadata is incomplete',
   ]) {
     assert.deepEqual(officialNewsQueueFailure(new Error(message), 1),
-      { permanent: true, retryDelaySeconds: null }, message);
+      {
+        permanent: true, d1DailyLimit: false, queueDailyLimit: false,
+        retryDelaySeconds: null,
+      }, message);
   }
   // Upstream/infra failures stay transient and back off exponentially.
   assert.deepEqual(officialNewsQueueFailure(new Error('official news list HTTP 503'), 1),
-    { permanent: false, retryDelaySeconds: 60 });
+    { permanent: false, d1DailyLimit: false, queueDailyLimit: false, retryDelaySeconds: 60 });
   assert.deepEqual(officialNewsQueueFailure(new Error('D1 unavailable'), 2),
-    { permanent: false, retryDelaySeconds: 120 });
+    { permanent: false, d1DailyLimit: false, queueDailyLimit: false, retryDelaySeconds: 120 });
   assert.deepEqual(officialNewsQueueFailure(new Error('HOST_MONITOR_QUEUE binding is missing'), 3),
-    { permanent: false, retryDelaySeconds: 240 });
+    { permanent: false, d1DailyLimit: false, queueDailyLimit: false, retryDelaySeconds: 240 });
   assert.deepEqual(officialNewsQueueFailure(new Error('auth failed'), 99),
-    { permanent: false, retryDelaySeconds: 900 });
+    { permanent: false, d1DailyLimit: false, queueDailyLimit: false, retryDelaySeconds: 900 });
 });
 
 function queueMessage(body, attempts = 1) {
@@ -301,6 +304,7 @@ test('nogizaka queue acks permanent failures and backs off transient ones with s
   logs = await captureFailureLogs(() => runNogizakaQueue(
     { messages: [transient.message] }, {},
     {
+      nowMs: BASE,
       config: () => ({}),
       list: async () => { throw new Error('upstream unavailable'); },
     },
@@ -323,7 +327,7 @@ test('sakurazaka queue acks permanent failures and backs off transient ones with
     candidate_index: 0,
   });
   let logs = await captureFailureLogs(() => runSakurazakaQueue(
-    { messages: [permanent.message] }, {},
+    { messages: [permanent.message] }, {}, { nowMs: BASE },
   ));
   assert.equal(permanent.settled.acked, true);
   assert.deepEqual(permanent.settled.retries, []);
@@ -334,10 +338,35 @@ test('sakurazaka queue acks permanent failures and backs off transient ones with
   // station-auth without OTHER_DB is an infra failure: retry, do not ack.
   const transient = queueMessage(messageStage('station-auth'), 3);
   logs = await captureFailureLogs(() => runSakurazakaQueue(
-    { messages: [transient.message] }, {},
+    { messages: [transient.message] }, {}, { nowMs: BASE },
   ));
   assert.equal(transient.settled.acked, false);
   assert.deepEqual(transient.settled.retries, [{ delaySeconds: 240 }]);
   assert.equal(logs[0].stage, 'station-auth');
   assert.equal(logs[0].permanent, false);
+});
+
+test('stale stage chains are acked and dropped without expanding', async () => {
+  // Roots queued during a delivery pause carry an old scheduled_at.
+  // Processing them would re-run the full list/detail chain per
+  // duplicated root; the per-minute cron dispatch re-derives the
+  // same due work fresh, so the consumer acks and drops them.
+  const staleAt = BASE - 6 * 60 * 60_000;
+  for (const run of [
+    (message) => runNogizakaQueue({ messages: [message] }, {}, { nowMs: BASE }),
+    (message) => runSakurazakaQueue({ messages: [message] }, {}, { nowMs: BASE }),
+  ]) {
+    const stale = queueMessage({ ...messageStage('probe'), scheduled_at: staleAt });
+    await run(stale.message);
+    assert.equal(stale.settled.acked, true);
+    assert.deepEqual(stale.settled.retries, []);
+
+    const staleDetail = queueMessage({
+      ...messageStage('news-detail', { candidates: CANDIDATES, candidate_index: 0 }),
+      scheduled_at: staleAt,
+    });
+    await run(staleDetail.message);
+    assert.equal(staleDetail.settled.acked, true);
+    assert.deepEqual(staleDetail.settled.retries, []);
+  }
 });
