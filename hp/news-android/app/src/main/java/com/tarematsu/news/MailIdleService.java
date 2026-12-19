@@ -178,24 +178,26 @@ public class MailIdleService extends Service {
         PendingIntent pending = PendingIntent.getActivity(this, 4301,
                 open, PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
-        // Weather (outside temperature etc. from the weather
-        // tab's cache) and room temperature/CO2 lines ride
-        // along (user request); stale/missing parts are
-        // omitted, and with neither the plain waiting title
-        // stands alone.
+        // The monochrome-symbol line (CO2 / room / outside
+        // temperature / weather mark, user request) is the
+        // title so it stays visible when collapsed, with
+        // "新着メール待機中" as the body text. Stale/missing
+        // parts are omitted; with neither, the waiting text
+        // stands alone as the title.
         String weather = NewsStore.weatherSummaryLine(this);
         String room = NewsStore.environmentSummaryLine(this);
         String line = weather == null ? room
                 : room == null ? weather
-                : weather + " / " + room;
+                : room + " " + weather;
         Notification.Builder builder =
                 new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_home)
-                .setContentTitle("新着メール待機中");
+                .setContentTitle(line != null ? line
+                        : "新着メール待機中");
         if (line != null) {
-            builder.setContentText(line)
+            builder.setContentText("新着メール待機中")
                     .setStyle(new Notification.BigTextStyle()
-                            .bigText(line));
+                            .bigText("新着メール待機中"));
         }
         return builder
                 .setOngoing(true)

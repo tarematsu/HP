@@ -1694,34 +1694,78 @@ final class NewsStore {
     // to parse the whole store file; the lazy cache read below
     // only covers caches written before this existed. No extra
     // network: it reuses the weather tab's auto-refresh cache.
+    // v2: monochrome-symbol format; the new key drops the
+    // old text format instead of showing it until next fetch.
     private static final String KEY_WEATHER_SUMMARY =
-            "weatherSummaryText";
+            "weatherSummaryTextV2";
     private static final String KEY_WEATHER_SUMMARY_AT =
-            "weatherSummaryAt";
+            "weatherSummaryAtV2";
     private static final long WEATHER_SUMMARY_MAX_AGE_MS =
             12L * 60 * 60 * 1000;
 
-    /** "晴れ 外12℃ 最高15℃/最低4℃ 降水確率20%" or null. */
+    /**
+     * Monochrome weather mark for a WMO code (text
+     * presentation forced with U+FE0E so it never renders
+     * as a color emoji), or "" when unknown.
+     */
+    static String weatherCodeMark(int code, boolean night) {
+        switch (code) {
+            case 0: case 1:
+                return night ? "☾︎" : "☀︎";
+            case 2:
+                return night ? "☾︎☁︎" : "☀︎☁︎";
+            case 3:
+                return "☁︎";
+            case 45: case 48:
+                return "≋";
+            case 51: case 53: case 55: case 56: case 57:
+            case 61: case 63: case 65: case 66: case 67:
+            case 80: case 81: case 82:
+                return "☂︎";
+            case 71: case 73: case 75: case 77:
+            case 85: case 86:
+                return "❄︎";
+            case 95: case 96: case 99:
+                return "⚡︎";
+            default:
+                return "";
+        }
+    }
+
+    /** "外12℃ ↑15° ↓4° ☀︎ ☂︎20%" or null. */
     static String formatWeatherSummary(JSONObject panel) {
         if (panel == null) return null;
-        StringBuilder out = new StringBuilder(
-                weatherCodeLabel(panel.optInt("weatherCode", -1)));
+        StringBuilder out = new StringBuilder();
         double temp = panel.optDouble("weatherTemp", Double.NaN);
         if (!Double.isNaN(temp)) {
-            out.append(" 外").append(Math.round(temp)).append("℃");
+            out.append("外").append(Math.round(temp)).append("℃");
         }
         double max = panel.optDouble("weatherMax", Double.NaN);
         double min = panel.optDouble("weatherMin", Double.NaN);
         if (!Double.isNaN(max) && !Double.isNaN(min)) {
-            out.append(" 最高").append(Math.round(max))
-                    .append("℃/最低").append(Math.round(min))
-                    .append("℃");
+            if (out.length() > 0) out.append(' ');
+            out.append("↑").append(Math.round(max))
+                    .append("° ↓").append(Math.round(min))
+                    .append('°');
+        }
+        String mark = weatherCodeMark(
+                panel.optInt("weatherCode", -1),
+                panel.optInt("weatherIsDay", 1) == 0);
+        if (!mark.isEmpty()) {
+            if (out.length() > 0) out.append(' ');
+            out.append(mark);
         }
         int pop = panel.optInt("weatherPopMax", -1);
         if (pop >= 0) {
-            out.append(" 降水確率").append(pop).append('%');
+            // Rain mark already says it: "☂︎80%", not doubled.
+            if ("☂︎".equals(mark)) {
+                out.append(pop).append('%');
+            } else {
+                if (out.length() > 0) out.append(' ');
+                out.append("☂︎").append(pop).append('%');
+            }
         }
-        return out.toString();
+        return out.length() == 0 ? null : out.toString();
     }
 
     private static void saveWeatherSummary(Context context,
@@ -1793,9 +1837,9 @@ final class NewsStore {
     // network. Fetches are throttled and piggyback on the
     // mail IDLE reconnect cadence.
     private static final String KEY_ENV_SUMMARY =
-            "environmentSummaryText";
+            "environmentSummaryTextV2";
     private static final String KEY_ENV_SUMMARY_AT =
-            "environmentSummaryAt";
+            "environmentSummaryAtV2";
     private static final String KEY_ENV_FETCH_AT =
             "environmentFetchAt";
     private static final long ENV_SUMMARY_MAX_AGE_MS =
@@ -1806,21 +1850,21 @@ final class NewsStore {
             "https://homepanel-cloud.tarematsu.workers.dev"
                     + "/v1/environment";
 
-    /** "室23.5℃ CO2 800ppm" (⚠換気 at >=1000ppm) or null. */
+    /** "CO2 812ppm 室23.5℃" (⚠換気 at >=1000ppm) or null. */
     static String formatEnvironmentSummary(JSONObject env) {
         if (env == null) return null;
         StringBuilder out = new StringBuilder();
+        int co2 = env.optInt("co2", -1);
+        if (co2 >= 0) {
+            out.append("CO2 ").append(co2).append("ppm");
+        }
         double temp = env.optDouble("temperature", Double.NaN);
         if (!Double.isNaN(temp)) {
+            if (out.length() > 0) out.append(' ');
             out.append("室").append(String.format(
                     Locale.JAPAN, "%.1f", temp)).append("℃");
         }
-        int co2 = env.optInt("co2", -1);
-        if (co2 >= 0) {
-            if (out.length() > 0) out.append(' ');
-            out.append("CO2 ").append(co2).append("ppm");
-            if (co2 >= 1000) out.append(" ⚠換気");
-        }
+        if (co2 >= 1000) out.append(" ⚠換気");
         return out.length() == 0 ? null : out.toString();
     }
 
@@ -1852,8 +1896,11 @@ final class NewsStore {
                     context.getSharedPreferences("news-ui",
                             Context.MODE_PRIVATE);
             long now = System.currentTimeMillis();
-            if (now - prefs.getLong(KEY_ENV_FETCH_AT, 0)
-                    < ENV_FETCH_MIN_INTERVAL_MS) {
+            // No cached line (first run / format change) skips
+            // the throttle once so the line appears promptly.
+            if (prefs.getString(KEY_ENV_SUMMARY, null) != null
+                    && now - prefs.getLong(KEY_ENV_FETCH_AT, 0)
+                            < ENV_FETCH_MIN_INTERVAL_MS) {
                 return;
             }
             prefs.edit().putLong(KEY_ENV_FETCH_AT, now).apply();

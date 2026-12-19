@@ -2226,21 +2226,37 @@ public class MainActivityLayoutTest {
             panel.put("weatherMax", 15.2);
             panel.put("weatherMin", 3.6);
             panel.put("weatherPopMax", 20);
-            assertEquals("晴れ 外12℃ 最高15℃/最低4℃ 降水確率20%",
+            assertEquals("外12℃ ↑15° ↓4° ☀︎ ☂︎20%",
                     NewsStore.formatWeatherSummary(panel));
             org.json.JSONObject bare = new org.json.JSONObject();
             bare.put("weatherCode", 3);
-            assertEquals("曇り",
+            assertEquals("☁︎",
                     NewsStore.formatWeatherSummary(bare));
+            // Rain mark merges with the precipitation chance;
+            // clear nights use the moon mark.
+            org.json.JSONObject rainy = new org.json.JSONObject();
+            rainy.put("weatherCode", 63);
+            rainy.put("weatherTemp", 9.0);
+            rainy.put("weatherMax", 11.0);
+            rainy.put("weatherMin", 6.0);
+            rainy.put("weatherPopMax", 80);
+            assertEquals("外9℃ ↑11° ↓6° ☂︎80%",
+                    NewsStore.formatWeatherSummary(rainy));
+            org.json.JSONObject night = new org.json.JSONObject();
+            night.put("weatherCode", 0);
+            night.put("weatherIsDay", 0);
+            night.put("weatherTemp", 5.0);
+            assertEquals("外5℃ ☾︎",
+                    NewsStore.formatWeatherSummary(night));
             // Room temperature / CO2 line for the same
             // resident notification.
             org.json.JSONObject env = new org.json.JSONObject();
             env.put("temperature", 23.46);
             env.put("co2", 812);
-            assertEquals("室23.5℃ CO2 812ppm",
+            assertEquals("CO2 812ppm 室23.5℃",
                     NewsStore.formatEnvironmentSummary(env));
             env.put("co2", 1200);
-            assertEquals("室23.5℃ CO2 1200ppm ⚠換気",
+            assertEquals("CO2 1200ppm 室23.5℃ ⚠換気",
                     NewsStore.formatEnvironmentSummary(env));
             org.json.JSONObject envBare =
                     new org.json.JSONObject();
