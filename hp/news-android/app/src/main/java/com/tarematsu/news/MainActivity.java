@@ -152,6 +152,14 @@ public class MainActivity extends Activity {
     private static final int GESTURE_HORIZONTAL = 2;
     private float touchStartX;
     private int gestureDirection = GESTURE_UNDECIDED;
+    // False until this gesture's ACTION_DOWN reaches the list:
+    // a drag starting on a clickable row child (資産 toggle,
+    // weather strip) only reaches the list listener mid-MOVE
+    // after intercept, and stale start coordinates from the
+    // previous gesture would misread it as a swipe/pull.
+    private boolean gestureDownSeen;
+    private boolean refreshJobRunning;
+    private int commentFetchGeneration;
     private TextView statusView;
     private boolean refreshing;
     private int refreshGeneration;
@@ -1332,6 +1340,18 @@ public class MainActivity extends Activity {
     private void loadCategoryAsync(boolean refreshIfStale) {
         final String category = currentKey();
         final int generation = ++loadGeneration;
+        // Watchdog: a load queued behind a long lock (mail
+        // INBOX_LOCK, prune) must not leave a blank list with
+        // the previous status forever. The load thread may
+        // still land later and repaint with real data.
+        autoHandler.postDelayed(() -> {
+            if (generation == loadGeneration
+                    && category.equals(currentKey())
+                    && categoryLoading) {
+                categoryLoading = false;
+                if (screen == Screen.LIST) refreshList();
+            }
+        }, 15_000);
         new Thread(() -> {
             // Prune once per app version: a plain boolean would
             // skip cleaning categories removed by later updates.
@@ -1867,7 +1887,10 @@ public class MainActivity extends Activity {
             deleteButton.setBackground(
                     outline(Color.rgb(235, 90, 90), 24));
             deleteButton.setOnClickListener(v -> {
-                GmailImap.clearCredentials(this);
+                // clearCredentials waits on INBOX_LOCK, which a
+                // slow mail fetch may hold; never block the UI.
+                new Thread(() -> GmailImap.clearCredentials(this),
+                        "gmail-clear").start();
                 MailIdleService.stop(this);
                 Toast.makeText(this, "Gmailアカウントを削除しました",
                         Toast.LENGTH_SHORT).show();
@@ -5521,22 +5544,43 @@ public class MainActivity extends Activity {
     private void fetchMore(JSONObject article, int scrollY) {
         if (fetchingComments) return;
         fetchingComments = true;
+        final int generation = ++commentFetchGeneration;
+        // Watchdog: 取得中… must always end. The fetch itself
+        // is deadline-bounded now, but a lock queue ahead of
+        // it must not pin the button for the session.
+        autoHandler.postDelayed(() -> {
+            if (fetchingComments
+                    && generation == commentFetchGeneration) {
+                fetchingComments = false;
+                if (screen == Screen.DETAIL
+                        && currentArticle != null) {
+                    showDetail(currentArticle, scrollY);
+                }
+            }
+        }, 90_000);
         if (screen == Screen.DETAIL) showDetail(article, scrollY);
         executor.execute(() -> {
             String message;
+            JSONArray loaded = new JSONArray();
             try {
                 int added = NewsStore.fetchMoreComments(this, article);
                 message = added > 0
                         ? "コメントを" + added + "件追加取得しました"
                         : "追加のコメントはありませんでした";
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 message = "取得に失敗しました（オンラインで再試行してください）";
             }
+            try {
+                loaded = NewsStore.load(this, currentKey());
+            } catch (Throwable ignored) {
+                // Flag release below must run regardless.
+            }
             String resultMessage = message;
-            JSONArray loaded = NewsStore.load(this, currentKey());
+            JSONArray loadedArticles = loaded;
             runOnUiThread(() -> {
+                if (generation != commentFetchGeneration) return;
                 fetchingComments = false;
-                setArticles(loaded);
+                setArticles(loadedArticles);
                 JSONObject updated = article;
                 for (int i = 0; i < articles.length(); i++) {
                     JSONObject o = articles.optJSONObject(i);
@@ -5852,8 +5896,10 @@ public class MainActivity extends Activity {
 
     /** True once a move is decisively horizontal, not a scroll. */
     static boolean isHorizontalSwipe(float dx, float dy, float slopPx) {
+        // Same strictness as the Kakuyomu tab (1.8.105): a
+        // diagonal scroll start must not lock horizontal.
         return Math.abs(dx) > slopPx
-                && Math.abs(dx) > Math.abs(dy) * 1.6f;
+                && Math.abs(dx) > Math.abs(dy) * 2.0f;
     }
 
     /** Pull distance (offset px in dp) that arms pull-to-refresh. */
@@ -5889,6 +5935,7 @@ public class MainActivity extends Activity {
                 touchStartX = event.getX();
                 pullStartY = event.getY();
                 gestureDirection = GESTURE_UNDECIDED;
+                gestureDownSeen = true;
                 pulling = false;
                 pullOffset = 0;
                 return false;
@@ -5899,6 +5946,18 @@ public class MainActivity extends Activity {
                 resetSwipe(true);
                 return false;
             case MotionEvent.ACTION_MOVE: {
+                if (!gestureDownSeen) {
+                    // Intercepted mid-gesture from a clickable
+                    // child: adopt this point as the start and
+                    // treat the gesture as vertical (the list
+                    // already decided to scroll), so no stale
+                    // coordinates can fire a swipe or pull.
+                    touchStartX = event.getX();
+                    pullStartY = event.getY();
+                    gestureDirection = GESTURE_VERTICAL;
+                    gestureDownSeen = true;
+                    return false;
+                }
                 float dx = event.getX() - touchStartX;
                 float dy = event.getY() - pullStartY;
                 if (gestureDirection == GESTURE_UNDECIDED) {
@@ -5914,7 +5973,7 @@ public class MainActivity extends Activity {
                         gestureDirection = GESTURE_VERTICAL;
                     } else if ((currentLabels().length > 1
                             || isNewsService(selectedSource))
-                            && isHorizontalSwipe(dx, dy, dp(18))) {
+                            && isHorizontalSwipe(dx, dy, dp(28))) {
                         // Category swipe inside every source tab
                         // that has subcategories.
                         gestureDirection = GESTURE_HORIZONTAL;
@@ -5927,7 +5986,12 @@ public class MainActivity extends Activity {
                             }
                         }
                     } else if (Math.abs(dy) > dp(12)
-                            && Math.abs(dy) >= Math.abs(dx)) {
+                            && Math.abs(dy)
+                                    >= Math.abs(dx) * 0.6f) {
+                        // Early vertical lock (either direction,
+                        // Kakuyomu parity): a diagonal scroll
+                        // must not be stolen by the swipe once
+                        // the finger drifts sideways later.
                         gestureDirection = GESTURE_VERTICAL;
                     } else {
                         return false;
@@ -5984,11 +6048,17 @@ public class MainActivity extends Activity {
             case MotionEvent.ACTION_CANCEL: {
                 boolean up = event.getActionMasked()
                         == MotionEvent.ACTION_UP;
+                gestureDownSeen = false;
                 if (gestureDirection == GESTURE_HORIZONTAL) {
                     float dx = event.getX() - touchStartX;
+                    float dy = event.getY() - pullStartY;
                     gestureDirection = GESTURE_UNDECIDED;
+                    // Release must still be sideways-dominant;
+                    // a swipe that flowed vertical at the end
+                    // falls back instead of switching.
                     String[] target = up && Math.abs(dx)
                             >= dp(SWIPE_SWITCH_THRESHOLD_DP)
+                            && Math.abs(dx) > Math.abs(dy) * 1.5f
                             ? swipeTarget(dx < 0 ? 1 : -1) : null;
                     if (target != null) {
                         // The switch rebuilds the list, so the
@@ -6105,8 +6175,13 @@ public class MainActivity extends Activity {
     }
 
     private void refresh(boolean silent) {
-        if (refreshing) return;
+        // Single-flight: after the 60s UI watchdog clears the
+        // spinner, a re-pull must join the still-running job
+        // instead of stacking another thread on the store
+        // lock that later re-fetches in full.
+        if (refreshing || refreshJobRunning) return;
         refreshing = true;
+        refreshJobRunning = true;
         final int generation = ++refreshGeneration;
         // Watchdog: never leave 更新中 stuck (a hung fetch used to
         // keep the spinner and block pull-to-refresh all session).
@@ -6154,9 +6229,9 @@ public class MainActivity extends Activity {
             final long loadedErrorAt = errorAt;
             final String loadedError = error;
             runOnUiThread(() -> {
-                if (generation == refreshGeneration) {
-                    refreshing = false;
-                }
+                refreshJobRunning = false;
+                if (generation != refreshGeneration) return;
+                refreshing = false;
                 if (pullRefreshActive) resetPull(true);
                 if (!category.equals(currentKey())) {
                     // Swiped to another category mid-refresh: do not

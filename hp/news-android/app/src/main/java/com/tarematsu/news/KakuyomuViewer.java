@@ -2304,6 +2304,33 @@ final class KakuyomuViewer {
         return "";
     }
 
+    /**
+     * Genre named in text: the earliest-occurring genre wins
+     * (array order used to let a genre word inside the title
+     * or synopsis beat the card's real genre), and ASCII
+     * "SF" needs word boundaries so letter sequences inside
+     * other words do not count.
+     */
+    static String genreIn(String text) {
+        String best = "";
+        int bestAt = Integer.MAX_VALUE;
+        for (String genre : GENRES) {
+            int at;
+            if (genre.equals("SF")) {
+                Matcher m = Pattern.compile("\\bSF\\b")
+                        .matcher(text);
+                at = m.find() ? m.start() : -1;
+            } else {
+                at = text.indexOf(genre);
+            }
+            if (at >= 0 && at < bestAt) {
+                bestAt = at;
+                best = genre;
+            }
+        }
+        return best;
+    }
+
     /** Fill the compact list-row fields from card text. */
     private static void extractListFields(Work work, String text) {
         Matcher stars = Pattern.compile("★\\s*([\\d,]+)")
@@ -2312,12 +2339,7 @@ final class KakuyomuViewer {
             work.stars = stars.group(1);
         }
         if (work.genre.isEmpty()) {
-            for (String genre : GENRES) {
-                if (text.contains(genre)) {
-                    work.genre = genre;
-                    break;
-                }
-            }
+            work.genre = genreIn(text);
         }
         Matcher status = Pattern.compile(
                 "(連載中|完結済|完結)\\s*([\\d,]+)\\s*話")
@@ -2576,13 +2598,35 @@ final class KakuyomuViewer {
                 work.catchphrase = "";
             }
             String text = stripTags(chunk);
-            Matcher author = Pattern.compile(
-                    "(?is)<a[^>]+href=\"/users/([^/\"]+)\"[^>]*>"
-                            + "(.*?)</a>").matcher(chunk);
-            if (author.find()) {
-                work.authorId = author.group(1);
-                work.author = cleanCardTitle(
-                        stripTags(author.group(2)));
+            // Author-label anchor first: the first /users/
+            // link in the chunk can be a reviewer or a
+            // related work's author. The label class sits on
+            // the anchor itself in real cards.
+            Matcher userAnchors = Pattern.compile(
+                    "(?is)<a([^>]+)>(.*?)</a>").matcher(chunk);
+            String fallbackId = "";
+            String fallbackName = "";
+            while (userAnchors.find()) {
+                Matcher href = Pattern.compile(
+                        "href=\"/users/([^/\"]+)\"")
+                        .matcher(userAnchors.group(1));
+                if (!href.find()) continue;
+                String name = cleanCardTitle(
+                        stripTags(userAnchors.group(2)));
+                if (userAnchors.group(1)
+                        .contains("widget-workCard-authorLabel")) {
+                    work.authorId = href.group(1);
+                    work.author = name;
+                    break;
+                }
+                if (fallbackId.isEmpty()) {
+                    fallbackId = href.group(1);
+                    fallbackName = name;
+                }
+            }
+            if (work.author.isEmpty() && !fallbackId.isEmpty()) {
+                work.authorId = fallbackId;
+                work.author = fallbackName;
             }
             stripAuthorSuffix(work);
             extractListFields(work, text);
@@ -2709,25 +2753,41 @@ final class KakuyomuViewer {
                     work.continueEpisodeTitle = label;
                 }
             }
-            Matcher unread = around < 0
-                    ? Pattern.compile("未読\\s*([\\d,]+)\\s*話")
-                            .matcher("")
-                    : Pattern.compile(
-                            "未読\\s*([\\d,]+)\\s*話")
-                            .matcher(stripTags(html.substring(
-                                    Math.max(0, around - 2000),
-                                    Math.min(html.length(),
-                                            around + 500))));
-            if (unread.find() && work.unread.isEmpty()) {
-                work.unread = "未読" + unread.group(1) + "話";
-            }
             if (around >= 0) {
-                extractListFields(work, stripTags(html.substring(
-                        Math.max(0, around - 2000),
-                        Math.min(html.length(), around + 500))));
+                // Bound the window to this work's own card:
+                // from its first work anchor (never the
+                // previous card, which a -2000 window mostly
+                // covered) to just past the continue link.
+                int cardAt = html.indexOf(
+                        "/works/" + work.id + "\"");
+                int from = cardAt >= 0 && cardAt < around
+                        ? cardAt
+                        : Math.max(0, around - 600);
+                String window = stripTags(html.substring(from,
+                        Math.min(html.length(), around + 500)));
+                Matcher unread = Pattern.compile(
+                        "未読\\s*([\\d,]+)\\s*話")
+                        .matcher(window);
+                if (unread.find() && work.unread.isEmpty()) {
+                    work.unread = "未読" + unread.group(1) + "話";
+                }
+                extractListFields(work, window);
             }
         }
         return works;
+    }
+
+    /** Button/navigation labels that link to an episode. */
+    static boolean isEpisodeNavLabel(String title) {
+        return title.equals("読む")
+                || title.contains("続きから読む")
+                || title.contains("新規で読む")
+                || title.contains("最初から読む")
+                || title.contains("最新話")
+                || title.contains("次のエピソード")
+                || title.contains("前のエピソード")
+                || title.equals("次へ")
+                || title.equals("前へ");
     }
 
     static Work parseWork(String html, String workId) {
@@ -2746,28 +2806,21 @@ final class KakuyomuViewer {
         Matcher author = Pattern.compile(
                 "(?is)作者\\s*<a[^>]+href=\"/users/([^/\"]+)\"[^>]*>"
                         + "(.*?)</a>").matcher(html);
-        if (!author.find()) {
+        boolean authorFound = author.find();
+        if (!authorFound) {
             author = Pattern.compile(
                     "(?is)<a[^>]+href=\"/users/([^/\"]+)\"[^>]*>"
                             + "(.*?)</a>").matcher(html);
-            author.find();
+            authorFound = author.find();
         }
-        if (author.groupCount() >= 2 && author.start() >= 0) {
-            try {
-                work.authorId = author.group(1);
-                work.author = stripTags(author.group(2)).trim();
-            } catch (IllegalStateException ignored) {
-            }
+        if (authorFound) {
+            work.authorId = author.group(1);
+            work.author = stripTags(author.group(2)).trim();
         }
         String text = stripTags(html);
         Matcher stars = Pattern.compile("★\\s*([\\d,]+)").matcher(text);
         if (stars.find()) work.stars = stars.group(1);
-        for (String genre : GENRES) {
-            if (text.contains(genre)) {
-                work.genre = genre;
-                break;
-            }
-        }
+        work.genre = genreIn(text);
         Matcher meta = Pattern.compile(
                 "(連載中|完結済|完結)\\s*([\\d,]+)\\s*話").matcher(text);
         if (meta.find()) {
@@ -2801,14 +2854,28 @@ final class KakuyomuViewer {
                 .matcher(html);
         while (anchors.find()) {
             String title = stripTags(anchors.group(2)).trim();
-            if (title.isEmpty()
+            // Navigation buttons pointing at an episode are
+            // not its title: 続きから読む / 最新話へ etc. used
+            // to win by appearing before the 目次 and then
+            // block the formal anchor for the same ID.
+            if (title.isEmpty() || isEpisodeNavLabel(title)
                     || episodes.containsKey(anchors.group(1))) {
                 continue;
             }
             Episode episode = new Episode();
             episode.id = anchors.group(1);
             episode.title = title;
-            int to = Math.min(html.length(), anchors.end() + 400);
+            // Date only from this row: stop at the next
+            // episode anchor so the next row's date cannot
+            // attach to this episode.
+            int nextAnchor = html.indexOf(
+                    "/works/" + workId + "/episodes/",
+                    anchors.end());
+            int to = Math.min(html.length(),
+                    anchors.end() + 400);
+            if (nextAnchor > anchors.end()) {
+                to = Math.min(to, nextAnchor);
+            }
             Matcher date = Pattern.compile(
                     "(\\d{4}/\\d{1,2}/\\d{1,2}|"
                             + "\\d{4}年\\d{1,2}月\\d{1,2}日)")
@@ -2897,13 +2964,18 @@ final class KakuyomuViewer {
                 .matcher(html);
         while (nav.find()) {
             String label = stripTags(nav.group(2)).trim();
-            if (label.contains("前のエピソード")
-                    || label.contains("前へ")) {
+            // First navigation link wins: a 目次 title later
+            // in the page containing 次へ must not replace
+            // the real prev/next link.
+            if (episode.prevId.isEmpty()
+                    && (label.contains("前のエピソード")
+                    || label.startsWith("前へ"))) {
                 episode.prevId = nav.group(1);
                 episode.prevTitle = label
                         .replace("前のエピソード", "").trim();
-            } else if (label.contains("次のエピソード")
-                    || label.contains("次へ")) {
+            } else if (episode.nextId.isEmpty()
+                    && (label.contains("次のエピソード")
+                    || label.startsWith("次へ"))) {
                 episode.nextId = nav.group(1);
                 episode.nextTitle = label
                         .replace("次のエピソード", "").trim();

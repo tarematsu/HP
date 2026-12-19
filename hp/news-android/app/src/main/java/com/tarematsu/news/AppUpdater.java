@@ -34,6 +34,8 @@ final class AppUpdater {
                     + "hp/news-android/update-manifest.json";
     static final String AUTHORITY = "com.tarematsu.news.apkprovider";
     private static boolean checked;
+    private static final java.util.concurrent.atomic.AtomicBoolean
+            RUNNING = new java.util.concurrent.atomic.AtomicBoolean();
 
     private AppUpdater() {
     }
@@ -47,14 +49,21 @@ final class AppUpdater {
     /** Manual check from the settings screen: always runs and
      *  reports the outcome (up to date / failure) by toast. */
     static void checkNow(Activity activity) {
+        if (RUNNING.get()) {
+            toast(activity, "アップデートを確認中…");
+            return;
+        }
         toast(activity, "アップデートを確認中…");
         new Thread(() -> check(activity, true), "app-update").start();
     }
 
     private static void check(Activity activity, boolean manual) {
+        if (!RUNNING.compareAndSet(false, true)) return;
         try {
             JSONObject manifest = new JSONObject(new String(
-                    fetch(MANIFEST_URL + "?t=" + System.currentTimeMillis()),
+                    fetch(MANIFEST_URL + "?t="
+                            + System.currentTimeMillis(),
+                            64 * 1024, 20_000),
                     "UTF-8"));
             long latest = manifest.getLong("versionCode");
             String versionName = manifest.optString("versionName", "");
@@ -72,7 +81,7 @@ final class AppUpdater {
 
             toast(activity, "アップデート " + versionName
                     + " をダウンロード中…");
-            byte[] apk = fetch(apkUrl);
+            byte[] apk = fetch(apkUrl, 64 * 1024 * 1024, 120_000);
             if (!sha256.isEmpty() && !sha256.equalsIgnoreCase(sha256Hex(apk))) {
                 toast(activity, "アップデートの検証に失敗しました");
                 return;
@@ -90,6 +99,8 @@ final class AppUpdater {
             if (manual) {
                 toast(activity, "アップデート確認に失敗しました");
             }
+        } finally {
+            RUNNING.set(false);
         }
     }
 
@@ -122,7 +133,9 @@ final class AppUpdater {
         }
     }
 
-    private static byte[] fetch(String url) throws Exception {
+    private static byte[] fetch(String url, int maxBytes,
+            long deadlineMs) throws Exception {
+        long deadline = System.currentTimeMillis() + deadlineMs;
         HttpURLConnection conn =
                 (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(10000);
@@ -132,7 +145,17 @@ final class AppUpdater {
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buf = new byte[8192];
             int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > maxBytes) {
+                    throw new java.io.IOException(
+                            "response over " + maxBytes + " bytes");
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    throw new java.io.IOException(
+                            "fetch deadline exceeded");
+                }
+            }
             return out.toByteArray();
         } finally {
             conn.disconnect();

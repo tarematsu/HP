@@ -1580,7 +1580,16 @@ final class GmailImap {
             out.flush();
             Response response = new Response();
             FetchPart currentFetch = null;
+            // Overall command deadline: SoTimeout resets per
+            // read, so untagged-line spam could otherwise
+            // hold INBOX_LOCK (and every mail refresh behind
+            // it) indefinitely.
+            long deadline = System.currentTimeMillis() + 90_000;
             while (true) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw new IOException(
+                            "Gmailコマンドが時間切れになりました");
+                }
                 Line line = readLineWithLiteral();
                 String text = line.text;
                 if (text.startsWith(tag + " ")) {
@@ -1642,6 +1651,10 @@ final class GmailImap {
                 }
                 text.append(segment, 0, m.start());
                 int length = Integer.parseInt(m.group(1));
+                if (length < 0 || length > 4 * 1024 * 1024) {
+                    throw new IOException(
+                            "Gmail応答が大きすぎます");
+                }
                 line.literal = readExactly(length);
             }
             line.text = text.toString();
@@ -1654,6 +1667,10 @@ final class GmailImap {
             while ((b = in.read()) >= 0) {
                 if (b == '\n') break;
                 if (b != '\r') buffer.write(b);
+                if (buffer.size() > 1024 * 1024) {
+                    throw new IOException(
+                            "Gmail応答が大きすぎます");
+                }
             }
             if (b < 0 && buffer.size() == 0) {
                 throw new IOException("Gmail接続が切断されました");

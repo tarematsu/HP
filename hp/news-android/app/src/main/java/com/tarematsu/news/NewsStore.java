@@ -2218,10 +2218,16 @@ final class NewsStore {
         int minTileY = Math.floorDiv(top, 256);
         int maxTileY = Math.floorDiv(top + height - 1, 256);
         // Base map first, rain overlay second (semi-transparent).
+        // Tile budget: a blackholed tile server must not hold
+        // the weather refresh for 24 sequential fetches; a
+        // partial radar still renders.
+        long tileDeadline = System.currentTimeMillis() + 20_000;
         for (int pass = 0; pass < 2; pass++) {
             paint.setAlpha(pass == 0 ? 255 : 200);
             for (int ty = minTileY; ty <= maxTileY; ty++) {
                 for (int tx = minTileX; tx <= maxTileX; tx++) {
+                    if (System.currentTimeMillis()
+                            > tileDeadline) break;
                     String tileUrl = pass == 0
                             ? "https://cyberjapandata.gsi.go.jp/xyz/"
                                     + "pale/" + zoom + "/" + tx + "/"
@@ -5589,13 +5595,17 @@ final class NewsStore {
             String path = m.group(1);
             String url = path.startsWith("http")
                     ? path : "https://news.web.nhk" + path;
-            if (!seen.add(url)) continue;
+            if (seen.contains(url)) continue;
             String text = stripTags(unescape(m.group(2)))
                     .replaceAll("\\s+", " ").trim();
             Matcher d = date.matcher(text);
             long pubEpoch = 0;
             String title = text;
-            if (d.find()) {
+            // Only a trailing date is the publish time; a
+            // date inside the headline itself stays in the
+            // title and does not become pubEpoch.
+            if (d.find() && d.end() >= text.length() - 2
+                    && d.start() > 0) {
                 pubEpoch = nhkPubEpoch(
                         Integer.parseInt(d.group(1)),
                         Integer.parseInt(d.group(2)),
@@ -5605,6 +5615,7 @@ final class NewsStore {
                         + text.substring(d.end())).trim();
             }
             if (title.length() < 4) continue;
+            seen.add(url);
             JSONObject item = externalItem("NHK特集", title, url,
                     "NHK", pubEpoch);
             item.put("commentsDisabled", true);
@@ -5917,18 +5928,36 @@ final class NewsStore {
     static String extractTogetterBody(String html) {
         if (html == null || html.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
-        Matcher m = Pattern.compile(
-                "list_box type_tweet[^>]*data-user='([^']*)'"
-                        + ".*?<p class='tweet[^']*'>(.*?)</p>",
-                Pattern.DOTALL).matcher(html);
-        while (m.find()) {
-            String text = cleanTogetterText(stripTags(m.group(2)
+        // Segment per post first (next list_box bounds it):
+        // a bare .*? to the next <p class='tweet'> crossed
+        // into the following post when this one had no text
+        // paragraph (image-only / deleted), attaching Bob's
+        // body to Alice and swallowing Bob's post.
+        Matcher blocks = Pattern.compile(
+                "list_box type_tweet[^>]*data-user='([^']*)'")
+                .matcher(html);
+        List<int[]> spans = new ArrayList<>();
+        List<String> handles = new ArrayList<>();
+        while (blocks.find()) {
+            spans.add(new int[]{blocks.start(), blocks.end()});
+            handles.add(blocks.group(1));
+        }
+        for (int i = 0; i < spans.size(); i++) {
+            int end = i + 1 < spans.size()
+                    ? spans.get(i + 1)[0] : html.length();
+            String segment = html.substring(spans.get(i)[1],
+                    Math.min(end, spans.get(i)[1] + 20000));
+            Matcher m = Pattern.compile(
+                    "<p class='tweet[^']*'>(.*?)</p>",
+                    Pattern.DOTALL).matcher(segment);
+            if (!m.find()) continue;
+            String text = cleanTogetterText(stripTags(m.group(1)
                     .replaceAll("(?i)<br[^>]*>", "\n")));
             if (text.isEmpty()) continue;
             if (sb.length() >= 20000) break;
             if (sb.length() > 0) sb.append("\n\n");
-            if (!m.group(1).isEmpty()) {
-                sb.append("@").append(m.group(1)).append("\n");
+            if (!handles.get(i).isEmpty()) {
+                sb.append("@").append(handles.get(i)).append("\n");
             }
             sb.append(text);
         }
@@ -6234,24 +6263,35 @@ final class NewsStore {
             int end = html.indexOf("</ul>", start);
             String block = end > start
                     ? html.substring(start, end) : html.substring(start);
+            // Title anchors only: folding the optional
+            // trackback link into this pattern let .*? cross
+            // intervening entries to a later same-ID link,
+            // consuming (dropping) everything between.
             Matcher m = Pattern.compile(
-                    "<a href=\"/(\\d{14})\">([^<]+)</a>"
-                            + "(?:.*?<a href=\"/\\1#tb\""
-                            + " class=\"trackback\">.*?</a>)?",
+                    "<a href=\"/(\\d{14})\">([^<]+)</a>",
                     Pattern.DOTALL).matcher(block);
             while (m.find()) {
                 String id = m.group(1);
                 String url = "https://anond.hatelabo.jp/" + id;
-                if (!seen.add(url)) continue;
                 String title = unescape(m.group(2)).trim()
                         .replaceAll("\\.\\.$", "");
-                if (title.isEmpty()) continue;
+                if (title.isEmpty() || !seen.add(url)) continue;
                 JSONObject item = externalItem("匿名はてな", title,
                         url, "はてな匿名ダイアリー",
                         parseAnondDate(id));
+                // Trackback count from this entry's own tail:
+                // up to the next entry anchor, capped short.
+                Matcher nextEntry = Pattern.compile(
+                        "<a href=\"/\\d{14}\">")
+                        .matcher(block);
+                int tailEnd = nextEntry.find(m.end())
+                        ? nextEntry.start() : block.length();
+                tailEnd = Math.min(tailEnd, m.end() + 600);
                 Matcher tb = Pattern.compile(
-                        "class=\"trackback\">.*?(\\d+)\\s*</a>",
-                        Pattern.DOTALL).matcher(m.group());
+                        "href=\"/" + id + "#tb\"[^>]*>"
+                                + ".*?(\\d+)\\s*</a>",
+                        Pattern.DOTALL).matcher(
+                                block.substring(m.end(), tailEnd));
                 if (tb.find()) {
                     item.put("commentCount",
                             Integer.parseInt(tb.group(1)));
@@ -6773,7 +6813,17 @@ final class NewsStore {
         item.put("commentsExhausted", true);
     }
 
-    /** Runs network tasks on the fetch pool and waits for all. */
+    /**
+     * Runs network tasks on the fetch pool and waits for all,
+     * bounded by an overall budget: enrich/probe work is
+     * best-effort (a missing body refetches next refresh), so
+     * one drip-fed task must not hold the caller -- often the
+     * store lock -- past the budget. Stragglers are cancelled;
+     * their fetches carry their own deadline, so they wind
+     * down instead of running forever.
+     */
+    static final long PARALLEL_BUDGET_MS = 90_000;
+
     private static void runParallel(List<Runnable> tasks)
             throws Exception {
         if (tasks.isEmpty()) return;
@@ -6784,9 +6834,26 @@ final class NewsStore {
             List<java.util.concurrent.Future<?>> futures =
                     new ArrayList<>();
             for (Runnable task : tasks) futures.add(pool.submit(task));
-            for (java.util.concurrent.Future<?> f : futures) f.get();
+            long deadline = System.currentTimeMillis()
+                    + PARALLEL_BUDGET_MS;
+            for (java.util.concurrent.Future<?> f : futures) {
+                long remaining = deadline
+                        - System.currentTimeMillis();
+                if (remaining <= 0) {
+                    f.cancel(true);
+                    continue;
+                }
+                try {
+                    f.get(remaining,
+                            java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    f.cancel(true);
+                    Log.w(TAG, "parallel task budget exceeded; "
+                            + "continuing with partial results");
+                }
+            }
         } finally {
-            pool.shutdown();
+            pool.shutdownNow();
         }
     }
 
@@ -7360,7 +7427,7 @@ final class NewsStore {
         long now = System.currentTimeMillis();
         while (m.find() && items.size() < 40) {
             String url = "https://news.yahoo.co.jp/articles/" + m.group(2);
-            if (!seen.add(url)) continue;
+            if (seen.contains(url)) continue;
             // Ranking rows are separate elements (rank / [video
             // duration] / title / publisher / date / velocity).
             // Parse the text segments so the rank, publisher and
@@ -7440,6 +7507,10 @@ final class NewsStore {
                 if (segment.length() > title.length()) title = segment;
             }
             if (title.isEmpty()) continue;
+            // Mark seen only for accepted ranking rows: a
+            // thumbnail/plain anchor to the same article
+            // earlier in the page must not swallow the row.
+            seen.add(url);
             JSONObject item = new JSONObject();
             item.put("title", title);
             item.put("category", category);
@@ -8350,16 +8421,31 @@ final class NewsStore {
      * 429, 5xx, truncated body) used to fail the whole refresh or
      * silently parse a cut-off page. Non-retryable 4xx fail fast.
      */
+    // Whole-fetch deadline (retries included), Kakuyomu parity:
+    // readTimeout alone resets on every chunk, so a slow-drip
+    // server could hold a refresh (and the store lock behind
+    // it) for hours under the byte cap.
+    static final long FETCH_DEADLINE_MS = 30_000;
+
     private static byte[] fetchBytes(String url, int maxBytes)
             throws Exception {
         Exception last = null;
+        long deadline = System.currentTimeMillis()
+                + FETCH_DEADLINE_MS;
         for (int attempt = 0; attempt < FETCH_ATTEMPTS; attempt++) {
-            if (attempt > 0) Thread.sleep(retryBackoffMs(attempt - 1));
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) break;
+            if (attempt > 0) {
+                Thread.sleep(Math.min(
+                        retryBackoffMs(attempt - 1), remaining));
+            }
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(url).openConnection();
             conn.setRequestProperty("User-Agent", UA);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
+            conn.setConnectTimeout(
+                    (int) Math.min(10000, remaining));
+            conn.setReadTimeout(
+                    (int) Math.min(15000, remaining));
             conn.setInstanceFollowRedirects(true);
             try {
                 int status = conn.getResponseCode();
@@ -8373,7 +8459,7 @@ final class NewsStore {
                 long expected = conn.getContentLengthLong();
                 byte[] bytes;
                 try (InputStream in = conn.getInputStream()) {
-                    bytes = readAll(in, maxBytes);
+                    bytes = readAll(in, maxBytes, deadline);
                 }
                 if (expected > 0 && bytes.length < expected) {
                     last = new java.io.IOException("truncated "
@@ -8402,6 +8488,12 @@ final class NewsStore {
     }
 
     static byte[] readAll(InputStream in, int maxBytes) throws Exception {
+        return readAll(in, maxBytes,
+                System.currentTimeMillis() + FETCH_DEADLINE_MS);
+    }
+
+    static byte[] readAll(InputStream in, int maxBytes,
+            long deadlineMs) throws Exception {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int read;
@@ -8412,6 +8504,10 @@ final class NewsStore {
                 // parsers would treat it as empty/garbled data.
                 throw new java.io.IOException(
                         "response over " + maxBytes + " bytes");
+            }
+            if (System.currentTimeMillis() > deadlineMs) {
+                throw new java.io.IOException(
+                        "fetch deadline exceeded");
             }
         }
         return out.toByteArray();

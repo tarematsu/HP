@@ -3964,6 +3964,115 @@ public class MainActivityLayoutTest {
                 == 1.65f);
     }
 
+
+    @Test
+    public void similarBugAuditRegressions() throws Exception {
+        // Togetter body: an image-only post must not steal the
+        // next post's text (boundary-crossing .*?).
+        String togetter =
+                "<div class='list_box type_tweet' data-user='alice'>"
+                + "<img src='x.jpg'></div>"
+                + "<div class='list_box type_tweet' data-user='bob'>"
+                + "<p class='tweet'>bobの本文です</p></div>";
+        String body = NewsStore.extractTogetterBody(togetter);
+        assertTrue(body.contains("@bob"));
+        assertTrue(body.contains("bobの本文です"));
+        assertFalse(body.contains("@alice"));
+
+        // 匿名はてな: entries between a title and a later
+        // same-ID trackback link must not be consumed.
+        String anond = "<div id=\"popularentriesblock\"><ul>"
+                + "<li><a href=\"/20261219010101\">一つ目の記事</a></li>"
+                + "<li><a href=\"/20261219020202\">二つ目の記事</a>"
+                + " <a href=\"/20261219020202#tb\""
+                + " class=\"trackback\">12</a></li>"
+                + "<li><a href=\"/20261219010101#tb\""
+                + " class=\"trackback\">34</a></li>"
+                + "</ul></div>";
+        java.util.List<org.json.JSONObject> anondItems =
+                NewsStore.parseAnondPopular(anond);
+        assertEquals(2, anondItems.size());
+        assertEquals("二つ目の記事",
+                anondItems.get(1).optString("title"));
+        assertEquals(12,
+                anondItems.get(1).optInt("commentCount"));
+
+        // NHK: a date inside the headline stays in the title;
+        // a short first anchor does not swallow the real one.
+        String nhk = "<a href=\"/newsweb/na/nd-abc\">速報</a>"
+                + "<a href=\"/newsweb/na/nd-abc\">"
+                + "12月25日に開幕する大会の見どころ</a>"
+                + "<a href=\"/newsweb/na/nd-def\">"
+                + "特集記事のタイトル 12月19日 10:30</a>";
+        java.util.List<org.json.JSONObject> nhkItems =
+                NewsStore.parseNhkEditorialPage(nhk);
+        assertEquals(2, nhkItems.size());
+        boolean nhkTitleKept = false;
+        for (org.json.JSONObject item : nhkItems) {
+            if (item.optString("title")
+                    .contains("12月25日に開幕")) {
+                nhkTitleKept = true;
+            }
+        }
+        assertTrue(nhkTitleKept);
+
+        // Yahoo ranking: a plain anchor to the same article
+        // before the ranking row must not swallow the row.
+        String ranking = "<a href=\"/articles/0123456789abcdef\">"
+                + "サムネイル</a>"
+                + "<a href=\"/articles/0123456789abcdef\">"
+                + "<span>1</span><span>ランキング見出しの記事</span>"
+                + "<span>共同通信</span><span>12/19(土) 11:59</span>"
+                + "<span>120件/時</span></a>";
+        java.util.List<org.json.JSONObject> ranked =
+                NewsStore.parseCommentRanking(ranking, "主要");
+        assertEquals(1, ranked.size());
+        assertEquals("ランキング見出しの記事",
+                ranked.get(0).optString("title"));
+
+        // Kakuyomu 目次: a 続きから読む button before the 目次
+        // is not the episode title, and the next row's date
+        // does not attach to a dateless row.
+        String workHtml = "<meta property=\"og:title\""
+                + " content=\"作品名 - カクヨム\">"
+                + "<a href=\"/works/111/episodes/1002\">"
+                + "続きから読む</a>"
+                + "<a href=\"/works/111/episodes/1001\">第1話</a>"
+                + "<a href=\"/works/111/episodes/1002\">第2話</a>"
+                + "<span>2026/12/06</span>";
+        KakuyomuViewer.Work work =
+                KakuyomuViewer.parseWork(workHtml, "111");
+        assertEquals(2, work.episodes.size());
+        assertEquals("第1話", work.episodes.get(0).title);
+        assertEquals("", work.episodes.get(0).date);
+        assertEquals("第2話", work.episodes.get(1).title);
+        assertEquals("2026/12/06", work.episodes.get(1).date);
+        assertEquals("1002", work.continueEpisodeId);
+
+        // Genre: earliest occurrence wins; SF needs boundaries.
+        assertEquals("恋愛", KakuyomuViewer.genreIn(
+                "恋愛とホラーの話"));
+        assertEquals("", KakuyomuViewer.genreIn("ASFの話"));
+        assertEquals("SF", KakuyomuViewer.genreIn("SF 恋愛"));
+
+        // Swipe lock strictness (Kakuyomu parity).
+        assertFalse(MainActivity.isHorizontalSwipe(100, 60, 28));
+        assertTrue(MainActivity.isHorizontalSwipe(100, 40, 28));
+        assertFalse(MainActivity.isHorizontalSwipe(20, 0, 28));
+
+        // readAll deadline: an already-expired deadline fails
+        // instead of drip-reading forever.
+        try {
+            NewsStore.readAll(new java.io.ByteArrayInputStream(
+                    new byte[100]), 1024,
+                    System.currentTimeMillis() - 1);
+            org.junit.Assert.fail("deadline must throw");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage()
+                    .contains("deadline"));
+        }
+    }
+
     private static GmailImap.Message mailMessage(String subject,
             String body) {
         GmailImap.Message message = new GmailImap.Message();
