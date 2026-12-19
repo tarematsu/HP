@@ -2645,6 +2645,8 @@ public class MainActivity extends Activity {
                             payment.optBoolean("income");
                     boolean transferIn =
                             payment.optBoolean("transferIn");
+                    boolean transfer =
+                            payment.optBoolean("transfer");
                     String date = payment.optString("date");
                     String dateText = date.length() >= 10
                             ? Integer.parseInt(
@@ -2675,7 +2677,11 @@ public class MainActivity extends Activity {
                         tailColor = remaining >= 0 ? GRAY
                                 : Color.rgb(235, 90, 90);
                     } else if (paid) {
-                        tail = "支払い済み";
+                        // Settled transfers read 出金済み／
+                        // 入金済み（移動）, not 支払い済み.
+                        tail = transfer
+                                ? payment.optString("statusText")
+                                : "支払い済み";
                         tailColor = GRAY;
                     } else if (income) {
                         tail = payment.optBoolean("actual")

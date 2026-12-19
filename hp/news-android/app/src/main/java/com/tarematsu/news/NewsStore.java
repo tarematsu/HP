@@ -4175,11 +4175,21 @@ final class NewsStore {
                         || debit.isEmpty() || credit.isEmpty()) {
                     continue;
                 }
+                // settled: already executed and inside both
+                // bank balances (臨時送金). Rows are display
+                // only — paid=true keeps them out of every
+                // cumulative / 残り / surplus calculation, so
+                // the movement is never counted twice.
+                boolean settled = entry.optBoolean("settled");
                 JSONObject out = new JSONObject();
                 out.put("name", name);
                 out.put("amount", amount);
                 out.put("transfer", true);
                 out.put("transferOut", true);
+                if (settled) {
+                    out.put("settled", true);
+                    out.put("paid", true);
+                }
                 out.put("date", debit);
                 out.put("bank", from);
                 out.put("detail", from + "→" + to + "（移動）");
@@ -4189,6 +4199,10 @@ final class NewsStore {
                 in.put("amount", amount);
                 in.put("transfer", true);
                 in.put("transferIn", true);
+                if (settled) {
+                    in.put("settled", true);
+                    in.put("paid", true);
+                }
                 in.put("date", credit);
                 in.put("bank", to);
                 in.put("detail", from + "→" + to + "（移動）");
@@ -4241,7 +4255,14 @@ final class NewsStore {
                             ? date.compareTo(refDay) <= 0
                             : date.compareTo(refDay) < 0);
             if (estimated) payment.put("estimated", true);
-            if (paid) {
+            if (transfer && payment.optBoolean("settled")) {
+                payment.put("hasBalance", true);
+                payment.put("sufficient", true);
+                payment.put("statusText",
+                        payment.optBoolean("transferIn")
+                                ? "入金済み（移動）"
+                                : "出金済み（移動）");
+            } else if (paid) {
                 payment.put("hasBalance", true);
                 payment.put("sufficient", true);
                 payment.put("statusText", "支払い済み");
@@ -4982,7 +5003,11 @@ final class NewsStore {
                                     .append(formatYen(
                                             Math.abs(remaining)));
                         } else if (payment.optBoolean("paid")) {
-                            paymentBody.append("　支払い済み");
+                            paymentBody.append("　")
+                                    .append(transfer
+                                            ? payment.optString(
+                                                    "statusText")
+                                            : "支払い済み");
                         }
                         String detail = payment
                                 .optString("detail");

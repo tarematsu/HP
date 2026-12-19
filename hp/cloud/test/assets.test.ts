@@ -36,6 +36,14 @@ describe("asset snapshot payload", () => {
         to_bank: "三井住友銀行",
         debit_date: "2026-12-28",
         credit_date: "2027-01-05",
+      }, {
+        name: "送金",
+        amount_yen: 4700,
+        from_bank: "ゆうちょ銀行",
+        to_bank: "三井住友銀行",
+        debit_date: "2026-12-19",
+        credit_date: "2026-12-19",
+        settled: true,
       }],
       incomes: [{
         name: "給料",
@@ -118,6 +126,15 @@ describe("asset snapshot payload", () => {
         toBank: "三井住友銀行",
         debitDate: "2026-12-28",
         creditDate: "2027-01-05",
+        settled: false,
+      }, {
+        name: "送金",
+        amountYen: 4700,
+        fromBank: "ゆうちょ銀行",
+        toBank: "三井住友銀行",
+        debitDate: "2026-12-19",
+        creditDate: "2026-12-19",
+        settled: true,
       }],
       incomes: [{
         name: "給料",

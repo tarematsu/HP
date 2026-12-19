@@ -1990,6 +1990,68 @@ public class MainActivityLayoutTest {
         assertTrue(transferBalances[0] == 116728 - 4648);
         assertTrue(transferBalances[1]
                 == 116728 - 4648 - 21520);
+        // Settled ad-hoc transfer (臨時送金, already inside
+        // both balances: ゆうちょ 112,028 / 三井住友 4,700
+        // after the ¥4,700 move): display rows only. They
+        // must not move surplus, per-bank month ends, or
+        // per-row 残り a second time.
+        org.json.JSONArray settledPayments =
+                NewsStore.buildAssetPayments(
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        new org.json.JSONObject(
+                                "{\"monthTotalYen\":21520,"
+                                + "\"prevMonthTotalYen\":4648}"),
+                        transferBanks, dec19,
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"送金\","
+                                + "\"amountYen\":4700,"
+                                + "\"fromBank\":\"ゆうちょ銀行\","
+                                + "\"toBank\":\"三井住友銀行\","
+                                + "\"debitDate\":\"2026-12-19\","
+                                + "\"creditDate\":\"2026-12-19\","
+                                + "\"settled\":true}]"));
+        // Dec: Olive 12/26 + settled out/in 12/19.
+        // Jan: Olive 1/26.
+        assertTrue(settledPayments.length() == 4);
+        int settledRows = 0;
+        for (int i = 0; i < settledPayments.length(); i++) {
+            org.json.JSONObject row =
+                    settledPayments.optJSONObject(i);
+            if (!row.optBoolean("settled")) continue;
+            settledRows++;
+            assertTrue(row.optBoolean("paid"));
+            assertTrue(row.optLong("cumulativeYen") == 0);
+            assertEquals(row.optBoolean("transferIn")
+                    ? "入金済み（移動）" : "出金済み（移動）",
+                    row.optString("statusText"));
+            assertTrue(NewsStore.paymentRowEffect(row)
+                    == null);
+        }
+        assertTrue(settledRows == 2);
+        long[] settledBalances =
+                NewsStore.paymentGroupBalances(
+                        settledPayments, 116728, dec19);
+        assertTrue(settledBalances[0] == 116728 - 4648);
+        assertTrue(settledBalances[1]
+                == 116728 - 4648 - 21520);
+        org.json.JSONObject settledCash =
+                new org.json.JSONObject(
+                "{\"ゆうちょ銀行\":112028,"
+                + "\"三井住友銀行\":4700}");
+        java.util.List<java.util.Map<String, Long>>
+                settledEnds = NewsStore.paymentBankMonthEnds(
+                        settledPayments, settledCash, dec19);
+        // Dec ends: ゆうちょ untouched 112,028 (settled out
+        // already in balance), 三井住友 4,700-4,648=52.
+        assertTrue(settledEnds.get(0).get("ゆうちょ銀行")
+                == 112028L);
+        assertTrue(settledEnds.get(0).get("三井住友銀行")
+                == 52L);
+        assertTrue(settledEnds.get(1).get("三井住友銀行")
+                == 52L - 21520L);
         // 月×口座 columns: per-bank month-end remaining and
         // per-row 残り, with an Olive 定額自動入金 transfer
         // (Dec 28 out of ゆうちょ, Jan 5 into 三井住友銀行).

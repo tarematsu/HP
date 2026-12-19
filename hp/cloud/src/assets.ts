@@ -78,6 +78,12 @@ export interface AssetTransfer {
   toBank: string;
   debitDate: string;
   creditDate: string;
+  // true: already executed and reflected in both bank
+  // balances (臨時送金など). Shown as 実施済み movement
+  // rows only; never adjusts cumulative balances again.
+  // false/absent: scheduled (定額自動入金), adjusts the
+  // per-bank projection on debit/credit dates.
+  settled: boolean;
 }
 export interface AssetIncome {
   name: string;
@@ -305,6 +311,7 @@ export function parseAssetSnapshot(
     transfers.push({
       name: transferName, amountYen, fromBank, toBank,
       debitDate, creditDate,
+      settled: entry.settled === true,
     });
   }
 
