@@ -89,10 +89,9 @@ LR"JS(
     state.questionnaireActive = Boolean(questionnaire);
   }
   if (questionnaire) {
-    if (!state.mediaInitSent) {
-      state.mediaInitSent = true;
-      post('homepanel:tver-media-init');
-    }
+    // A questionnaire means playback has not started. Do not report
+    // media-init here: the native startup watchdog must stay armed so an
+    // episode that never becomes playable is eventually skipped.
     const form = questionnaire.querySelector('form[id^="questionnaire-"]');
     const storageKey = 'homepanel:tver:questionnaire:v1';
     const readFields = () => {
@@ -161,7 +160,7 @@ LR"JS(
         recheck();
         return 'recovery';
       }
-      const submit = Array.from(questionnaire.querySelectorAll('button[type="submit"][form]'))
+)JS" LR"JS(      const submit = Array.from(questionnaire.querySelectorAll('button[type="submit"][form]'))
           .find(button => button.getAttribute('form') === form.id);
       const rect = submit?.getBoundingClientRect();
       const x = rect && rect.left + rect.width / 2;
@@ -187,10 +186,7 @@ LR"JS(
 
   const posterPlay = document.getElementById?.('episode-play');
   if (visible(posterPlay)) {
-    if (!state.mediaInitSent) {
-      state.mediaInitSent = true;
-      post('homepanel:tver-media-init');
-    }
+    // Poster visible = not playing yet; keep the startup watchdog armed.
     const rect = posterPlay.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
@@ -544,7 +540,11 @@ LR"JS(
   }
   bindVideo();
 
-  if (!state.mediaInitSent) {
+  // Only actual playback disarms the native startup watchdog. A black or
+  // paused player (login wall, questionnaire, dead stream) must keep the
+  // 30-second startup timeout so the queue can skip the episode.
+  if (!state.mediaInitSent && !video.paused && !video.ended &&
+      video.readyState >= 2) {
     state.mediaInitSent = true;
     post('homepanel:tver-media-init');
   }

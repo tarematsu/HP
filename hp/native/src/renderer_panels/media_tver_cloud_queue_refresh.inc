@@ -14,6 +14,10 @@ constexpr ULONGLONG NativeMediaTverCloudRetryDelayMs(unsigned failures) noexcept
 static_assert(NativeMediaTverCloudRetryDelayMs(1) == 30'000ULL);
 static_assert(NativeMediaTverCloudRetryDelayMs(4) == 300'000ULL);
 constexpr ULONGLONG kNativeMediaTverStartupTimeoutMs = 30ULL * 1000ULL;
+// Reload an unplayable episode a few times (transient network/player
+// failures), then reject it for this phase and move on. Reloading the same
+// black player for the whole phase is what left TVer stuck on one episode.
+constexpr unsigned kNativeMediaTverStartupFailureLimit = 3;
 // Retained as the neutral/default duration for legacy contracts. Runtime X
 // boundary checks use the duration drawn for the current TVer phase.
 constexpr ULONGLONG kNativeMediaTverContentPhaseMs = 50ULL * 60ULL * 1000ULL;
@@ -42,6 +46,7 @@ struct NativeMediaTverNativeQueueState {
   ULONGLONG navigationStartedAt = 0;
   bool startupReloadPending = false;
   bool mediaReady = false;
+  unsigned startupFailureCount = 0;
 };
 
 NativeMediaTverNativeQueueState& NativeMediaTverNativeQueue() {
@@ -147,6 +152,7 @@ void NativeMediaTverResetQueuePhaseLocked(
   state.navigationStartedAt = 0;
   state.startupReloadPending = false;
   state.mediaReady = false;
+  state.startupFailureCount = 0;
 }
 
 void NativeMediaTverPrepareCloudQueueRefresh(
@@ -248,6 +254,7 @@ std::wstring NativeMediaTverCurrentEpisodeUrl(
     state.navigationStartedAt = 0;
     state.startupReloadPending = false;
     state.mediaReady = false;
+    state.startupFailureCount = 0;
   }
   return NativeMediaTverEpisodeUrl(state.currentEpisodeId);
 }
@@ -275,6 +282,7 @@ void NativeMediaTverMarkMediaReady(std::wstring_view source) noexcept {
   state.mediaReady = true;
   state.navigationStartedAt = 0;
   state.startupReloadPending = false;
+  state.startupFailureCount = 0;
 }
 
 bool NativeMediaTverStartupExpired(
@@ -304,8 +312,7 @@ bool NativeMediaTverStartupExpired(
     return false;
   }
 
-  // Startup recovery is intentionally unbounded. A playback failure may reload
-  // the current episode, but it never acquires authority to advance the queue.
+  ++state.startupFailureCount;
   state.startupReloadPending = true;
   return true;
 }
@@ -322,14 +329,24 @@ bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept {
       !NativeMediaTverContainsId(
           state.latestEpisodeIds, state.currentEpisodeId);
 
-  // Startup failures and redirects may request navigation, but they never
-  // consume the current episode. The host will navigate CurrentEpisodeUrl(),
-  // which still resolves to this exact queue item.
   if (state.startupReloadPending) {
     state.startupReloadPending = false;
     state.navigationStartedAt = 0;
     state.mediaReady = false;
-    return true;
+    if (state.startupFailureCount < kNativeMediaTverStartupFailureLimit) {
+      // Transient failure: reload the same episode. The host navigates
+      // CurrentEpisodeUrl(), which still resolves to this queue item.
+      return true;
+    }
+    // The episode never became playable (login wall, questionnaire that
+    // cannot be answered, dead stream). Reject it for this phase and fall
+    // through to advance to the next episode instead of showing a black
+    // player for the rest of the phase.
+    if (!NativeMediaTverContainsId(
+            state.rejectedEpisodeIds, state.currentEpisodeId)) {
+      state.rejectedEpisodeIds.push_back(state.currentEpisodeId);
+    }
+    state.startupFailureCount = 0;
   }
 
   // A delayed end message from a previous document must not consume whichever
@@ -355,7 +372,15 @@ bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept {
   state.currentEpisodeId.clear();
   state.navigationStartedAt = 0;
   state.mediaReady = false;
+  state.startupFailureCount = 0;
   NativeMediaTverRebuildQueueLocked(state);
+  if (state.queueEpisodeIds.empty() && !state.latestEpisodeIds.empty()) {
+    // Every episode was consumed or rejected this phase; start a fresh
+    // cycle rather than leaving the pane black until the phase switches.
+    state.consumedEpisodeIds.clear();
+    state.rejectedEpisodeIds.clear();
+    NativeMediaTverRebuildQueueLocked(state);
+  }
   return !state.queueEpisodeIds.empty();
 }
 }  // namespace

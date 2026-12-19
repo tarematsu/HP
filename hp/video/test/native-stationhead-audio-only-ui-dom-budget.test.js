@@ -6,7 +6,8 @@ import test from 'node:test';
 const source = readFileSync(
   new URL('../../native/src/sh_polling_policy.h', import.meta.url), 'utf8');
 const script = source.match(
-  /inline std::wstring StationheadAudioOnlyUiScript\(\) \{[\s\S]*?LR"JS\(([\s\S]*?)\)JS"/)?.[1];
+  /inline std::wstring StationheadAudioOnlyUiScript\(\) \{[\s\S]*?LR"JS\(([\s\S]*?)\)JS";/)?.[1]
+  ?.replaceAll(')JS" LR"JS(', '');
 assert.ok(script, 'the injected Stationhead room suppression script must be present');
 
 function launchRoom({ text = 'Chat messages', hasCheapLabel = true } = {}) {

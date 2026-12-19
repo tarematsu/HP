@@ -27,8 +27,13 @@ test('TVer natural completion is captured from the active program media only', (
   );
 });
 
-test('TVer startup failures reload the same episode without a fail-forward limit', () => {
-  assert.doesNotMatch(queue, /kNativeMediaTverStartupTimeoutLimit|startupTimeoutCount/);
+test('TVer startup failures reload a few times, then skip the episode', () => {
+  assert.match(queue, /kNativeMediaTverStartupFailureLimit = 3/);
+  assert.match(queue, /\+\+state\.startupFailureCount/);
+  assert.match(
+    queue,
+    /startupFailureCount < kNativeMediaTverStartupFailureLimit[\s\S]*rejectedEpisodeIds\.push_back\(state\.currentEpisodeId\)/,
+  );
   assert.match(queue, /startupReloadPending = false/);
   assert.match(queue, /NativeMediaTverMarkNavigationStarted/);
   assert.match(queue, /NativeMediaTverMarkMediaReady/);

@@ -3,7 +3,7 @@
 
 namespace hp {
 namespace {
-constexpr size_t kWeatherIconBitmapCacheLimit = 12;
+constexpr size_t kWeatherIconBitmapCacheLimit = 28;
 constexpr int64_t kNativeImageDecodeRetryMs = 60'000;
 
 template <typename Cache, typename Loader>
@@ -83,6 +83,17 @@ HBITMAP Renderer::NativeWeatherIconBitmap(
       if (!bitmap && night) bitmap = decodeIcon(fallback + L"_day.png");
     }
     return bitmap;
+  });
+}
+
+HBITMAP Renderer::NativeServiceIconBitmap(
+    const std::wstring& fileName, int width, int height) {
+  const std::wstring key = L"service/" + fileName + L"#" +
+      std::to_wstring(width) + L"x" + std::to_wstring(height);
+  return CachedBitmap(nativeWeatherIconBitmaps_, nativeWeatherIconUseCounter_,
+                      kWeatherIconBitmapCacheLimit, key, [&] {
+    return DecodeImageFileToBitmap(
+        rootDir_ / L"ui" / L"service-icons" / fileName, width, height);
   });
 }
 

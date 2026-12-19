@@ -64,3 +64,24 @@ test('recent items show the optional detail annotation', () => {
   assert.match(sections, /item\.detail\.empty\(\)/);
   assert.match(sections, /L" \(" \+ item\.detail \+ L"\)"/);
 });
+
+test('card pie matches the Kurashi style: brand colors and official icons', () => {
+  // Slice colors come from the official icon brand colors (Kurashi parity),
+  // not the old fixed widget palette rotation.
+  assert.match(sections, /CardPieSliceColors\(slices\)/);
+  assert.match(sections, /RGB\(240, 85, 205\)/); // Octopus pink
+  assert.match(sections, /RGB\(0, 165, 75\)/); // FamilyMart green
+  assert.match(sections, /RGB\(245, 146, 0\)/); // Amazon orange
+  assert.match(sections, /RGB\(230, 35, 35\)/); // Yaoko red
+  assert.doesNotMatch(sections, /kSliceColors/);
+  // Legend marker is the bundled official icon framed in the slice color.
+  assert.match(sections, /NativeServiceIconBitmap\(style\.iconFile/);
+  assert.match(sections, /RoundRect\(dc, swatchRect\.left/);
+  // The same official icons are bundled into the native binary.
+  for (const name of ['octopus', 'familymart', 'amazon', 'yaoko']) {
+    const icon = readFileSync(new URL(
+      `../../native/scripts/ui/service-icons/service_${name}.png`,
+      import.meta.url));
+    assert.ok(icon.length > 1000, `service_${name}.png is bundled`);
+  }
+});

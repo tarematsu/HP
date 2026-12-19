@@ -181,6 +181,8 @@ class Renderer {
   void QueueAction(UiAction action);
   HBITMAP NativeWeatherIconBitmap(
       const std::wstring& icon, bool night, int width, int height);
+  HBITMAP NativeServiceIconBitmap(
+      const std::wstring& fileName, int width, int height);
   void StartRadarCompose();
   void StopRadarCompose() noexcept;
   void RadarComposeLoop();

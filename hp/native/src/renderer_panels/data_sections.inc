@@ -259,6 +259,108 @@ void Renderer::DrawEnergySectionUncached(HDC dc, const RECT& card) {
 }
 
 
+// Card pie merchant style, unified with the Kurashi app: the slice takes the
+// bundled official icon's brand color, and the legend marker is that icon
+// framed in the slice color. Merchants without an icon fall back to the
+// Kurashi palette rotation and a plain slice-color square.
+struct CardMerchantStyle {
+  const wchar_t* iconFile = nullptr;
+  COLORREF brandColor = 0;
+  bool hasBrandColor = false;
+};
+
+CardMerchantStyle CardMerchantStyleFor(const std::wstring& name) {
+  const auto contains = [&name](const wchar_t* needle) {
+    return name.find(needle) != std::wstring::npos;
+  };
+  std::wstring upper = name;
+  for (wchar_t& ch : upper) {
+    if (ch >= L'a' && ch <= L'z') ch = static_cast<wchar_t>(ch - L'a' + L'A');
+  }
+  const auto containsUpper = [&upper](const wchar_t* needle) {
+    return upper.find(needle) != std::wstring::npos;
+  };
+  if (contains(L"ゆうちょ")) return {L"service_yucho.png", RGB(80, 185, 70), true};
+  if (contains(L"Olive") || contains(L"定額自動入金")) {
+    return {L"service_olive.png", RGB(20, 175, 110), true};
+  }
+  if (contains(L"三井住友銀行")) return {L"service_smbc_bank.png", RGB(0, 135, 85), true};
+  if (contains(L"三井住友") || contains(L"Vpass")) {
+    return {L"service_smbc_card.png", RGB(20, 165, 140), true};
+  }
+  if (contains(L"楽天")) return {L"service_rakuten_card.png", RGB(215, 25, 30), true};
+  if (contains(L"エポス")) return {L"service_epos.png", RGB(190, 80, 110), true};
+  if (contains(L"イオン")) return {L"service_aeon.png", RGB(200, 0, 140), true};
+  if (contains(L"奨学金") || contains(L"日本学生支援機構") || contains(L"JASSO")) {
+    return {L"service_jasso.png", RGB(0, 175, 155), true};
+  }
+  if (contains(L"オクトパス") || contains(L"電気代")) {
+    return {L"service_octopus.png", RGB(240, 85, 205), true};
+  }
+  if (contains(L"SBI")) return {L"service_sbi.png", RGB(45, 115, 205), true};
+  if (contains(L"ファミリーマート") || containsUpper(L"FAMILYMART")) {
+    return {L"service_familymart.png", RGB(0, 165, 75), true};
+  }
+  if (containsUpper(L"AMAZON")) return {L"service_amazon.png", RGB(245, 146, 0), true};
+  if (contains(L"ヤオコー")) return {L"service_yaoko.png", RGB(230, 35, 35), true};
+  return {};
+}
+
+COLORREF ShiftCardColorLightness(COLORREF color, double amount) {
+  const double target = amount > 0 ? 255.0 : 0.0;
+  const double f = amount > 0 ? amount : -amount;
+  const auto mix = [target, f](int channel) {
+    return static_cast<int>(std::lround(channel + (target - channel) * f));
+  };
+  return RGB(mix(GetRValue(color)), mix(GetGValue(color)),
+             mix(GetBValue(color)));
+}
+
+std::vector<COLORREF> CardPieSliceColors(
+    const std::vector<std::pair<std::wstring, int64_t>>& slices) {
+  static constexpr COLORREF kPalette[] = {
+      RGB(0, 184, 169), RGB(84, 150, 235), RGB(245, 146, 0),
+      RGB(235, 90, 90), RGB(155, 109, 235), RGB(90, 200, 120),
+      RGB(235, 200, 80), RGB(120, 130, 145)};
+  std::vector<COLORREF> colors;
+  colors.reserve(slices.size());
+  for (size_t index = 0; index < slices.size(); ++index) {
+    const CardMerchantStyle style = CardMerchantStyleFor(slices[index].first);
+    const COLORREF base = style.hasBrandColor
+        ? style.brandColor
+        : kPalette[index % std::size(kPalette)];
+    std::vector<COLORREF> candidates = {
+        base, ShiftCardColorLightness(base, 0.4),
+        ShiftCardColorLightness(base, -0.4),
+        ShiftCardColorLightness(base, 0.65),
+        ShiftCardColorLightness(base, -0.6)};
+    if (!style.hasBrandColor) {
+      std::vector<COLORREF> paletteFirst;
+      for (size_t offset = 0; offset < std::size(kPalette); ++offset) {
+        paletteFirst.push_back(kPalette[(index + offset) % std::size(kPalette)]);
+      }
+      paletteFirst.insert(paletteFirst.end(), candidates.begin(), candidates.end());
+      candidates = std::move(paletteFirst);
+    }
+    COLORREF best = candidates.front();
+    double bestMin = -1.0;
+    for (const COLORREF candidate : candidates) {
+      double minDistance = 1e18;
+      for (const COLORREF used : colors) {
+        const double dr = static_cast<double>(GetRValue(candidate)) - GetRValue(used);
+        const double dg = static_cast<double>(GetGValue(candidate)) - GetGValue(used);
+        const double db = static_cast<double>(GetBValue(candidate)) - GetBValue(used);
+        minDistance = std::min(minDistance, std::sqrt(dr * dr + dg * dg + db * db));
+      }
+      if (minDistance >= 110.0) { best = candidate; break; }
+      if (minDistance > bestMin) { bestMin = minDistance; best = candidate; }
+    }
+    colors.push_back(best);
+  }
+  return colors;
+}
+
+
 void Renderer::DrawCardSection(HDC dc, const RECT& card) {
   DrawSectionCard(dc, card);
   const RECT body = CardContentRect(card);
@@ -320,7 +422,19 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
   for (size_t index = 0; index < rows; ++index) {
     const auto& item = nativeDashboard_.cardItems[index];
     const int top = listTop + static_cast<int>(index) * lineHeight;
-    RECT labelRect{body.left, top, body.right - amountWidth, top + lineHeight};
+    int labelLeft = body.left;
+    const CardMerchantStyle itemStyle = CardMerchantStyleFor(item.place);
+    if (itemStyle.iconFile) {
+      const int iconSize = std::clamp(lineHeight - 2, 12, 22);
+      const RECT iconRect{body.left, top + (lineHeight - iconSize) / 2,
+                          body.left + iconSize,
+                          top + (lineHeight + iconSize) / 2};
+      DrawPremultipliedBitmap(
+          dc, NativeServiceIconBitmap(itemStyle.iconFile, iconSize, iconSize),
+          iconRect);
+      labelLeft = iconRect.right + SpanX(body, 16);
+    }
+    RECT labelRect{labelLeft, top, body.right - amountWidth, top + lineHeight};
     RECT amountRect{body.right - amountWidth, top, body.right,
                     top + lineHeight};
     SetTextColor(dc, kWidgetMuted);
@@ -368,9 +482,7 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
                        SpanY(body, 30);
   const int chartHeight = static_cast<int>(body.bottom - chartTop);
   if (!slices.empty() && chartTotal > 0 && chartHeight >= 48) {
-    static constexpr COLORREF kSliceColors[] = {
-        kWidgetCyan, kWidgetOrange, kWidgetGreen, kWidgetBlueMuted,
-        kWidgetSubtle};
+    const std::vector<COLORREF> sliceColors = CardPieSliceColors(slices);
     const int diameter = std::min(chartHeight, SpanX(body, 300));
     const int pieTop = chartTop + std::max(0, (chartHeight - diameter) / 2);
     RECT pieRect{body.left, pieTop, body.left + diameter,
@@ -392,7 +504,7 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
           2.0 * kPi * static_cast<double>(slices[index].second) /
           static_cast<double>(chartDenominator);
       SelectObject(dc, CachedSolidBrush(
-          kSliceColors[index % std::size(kSliceColors)]));
+          sliceColors[index]));
       if (slices.size() == 1 && chartTotal >= chartDenominator) {
         Ellipse(dc, pieRect.left, pieRect.top, pieRect.right, pieRect.bottom);
       } else {
@@ -420,15 +532,30 @@ void Renderer::DrawCardSection(HDC dc, const RECT& card) {
     const int legendTop = chartTop + std::max(
         0, (chartHeight -
             legendLineHeight * static_cast<int>(slices.size())) / 2);
-    const int swatch = std::clamp(legendLineHeight * 55 / 100, 7, 14);
+    const int swatch = std::clamp(legendLineHeight - 2, 14, 24);
     for (size_t index = 0; index < slices.size(); ++index) {
       const int top = legendTop + static_cast<int>(index) * legendLineHeight;
       RECT swatchRect{legendLeft, top + (legendLineHeight - swatch) / 2,
                       legendLeft + swatch,
                       top + (legendLineHeight + swatch) / 2};
-      FillRect(dc, &swatchRect,
-               CachedSolidBrush(
-                   kSliceColors[index % std::size(kSliceColors)]));
+      const CardMerchantStyle style = CardMerchantStyleFor(slices[index].first);
+      HBITMAP icon = style.iconFile
+          ? NativeServiceIconBitmap(style.iconFile, swatch - 4, swatch - 4)
+          : nullptr;
+      if (icon) {
+        // Official icon framed in its slice color (Kurashi legend parity).
+        HGDIOBJ previousBrush = SelectObject(dc, CachedSolidBrush(sliceColors[index]));
+        HGDIOBJ previousMarkerPen = SelectObject(dc, CachedPen(PS_SOLID, 1, sliceColors[index]));
+        RoundRect(dc, swatchRect.left, swatchRect.top, swatchRect.right,
+                  swatchRect.bottom, 6, 6);
+        SelectObject(dc, previousMarkerPen);
+        SelectObject(dc, previousBrush);
+        const RECT iconRect{swatchRect.left + 2, swatchRect.top + 2,
+                            swatchRect.right - 2, swatchRect.bottom - 2};
+        DrawPremultipliedBitmap(dc, icon, iconRect);
+      } else {
+        FillRect(dc, &swatchRect, CachedSolidBrush(sliceColors[index]));
+      }
       RECT labelRect{swatchRect.right + SpanX(body, 20), top,
                      body.right - amountWidth, top + legendLineHeight};
       RECT amountRect{body.right - amountWidth, top, body.right,

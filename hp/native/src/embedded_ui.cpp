@@ -57,6 +57,7 @@ struct RuntimeAsset {
 };
 
 #include "weather_icon_assets.h"
+#include "service_icon_assets.h"
 
 void AppendAssetStamp(std::string& stamp, const RuntimeAsset& asset) {
   const ResourceView content = ReadResource(asset.id);
@@ -74,18 +75,22 @@ std::string ExecutableStamp(const fs::path& executable) {
   std::string stamp = WideToUtf8(kVersion);
   stamp.reserve(stamp.size() + 64 +
                 std::size(kWeatherIconAssets) * 40);
-  stamp += "|native-assets-v5";
+  stamp += "|native-assets-v6";
   if (!error) {
     stamp.push_back('|');
     AppendUnsigned(stamp, size);
   }
   for (const RuntimeAsset& asset : kWeatherIconAssets) AppendAssetStamp(stamp, asset);
+  for (const RuntimeAsset& asset : kServiceIconAssets) AppendAssetStamp(stamp, asset);
   return stamp;
 }
 
 bool RuntimeAssetsReady(const fs::path& folder, const std::string& stamp) {
   if (!file::MatchesText(folder / L"native-assets.signature", stamp)) return false;
   for (const RuntimeAsset& asset : kWeatherIconAssets) {
+    if (!file::NonEmpty(folder / asset.name)) return false;
+  }
+  for (const RuntimeAsset& asset : kServiceIconAssets) {
     if (!file::NonEmpty(folder / asset.name)) return false;
   }
   return true;
@@ -156,7 +161,13 @@ bool InstallRuntimeAssets() noexcept {
       bool installed = true;
       fs::create_directories(folder / L"weather-icons", error);
       if (error) installed = false;
+      error.clear();
+      fs::create_directories(folder / L"service-icons", error);
+      if (error) installed = false;
       for (const RuntimeAsset& asset : kWeatherIconAssets) {
+        installed = WriteContent(folder / asset.name, ReadResource(asset.id)) && installed;
+      }
+      for (const RuntimeAsset& asset : kServiceIconAssets) {
         installed = WriteContent(folder / asset.name, ReadResource(asset.id)) && installed;
       }
       if (!installed || !WriteContent(folder / L"native-assets.signature", signature)) return false;

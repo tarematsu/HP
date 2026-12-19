@@ -307,7 +307,7 @@ LR"JS(
             : null;
         const defaultRateSetter = mediaPrototype
             ? Object.getOwnPropertyDescriptor(mediaPrototype, 'defaultPlaybackRate')?.set
-            : null;
+)JS" LR"JS(            : null;
         if (video.defaultPlaybackRate !== 1.75) {
           if (defaultRateSetter) defaultRateSetter.call(video, 1.75);
           else video.defaultPlaybackRate = 1.75;

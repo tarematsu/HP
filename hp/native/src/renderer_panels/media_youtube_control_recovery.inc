@@ -216,7 +216,7 @@ constexpr wchar_t kNativeMediaYoutubeControlRecoveryScript[] = LR"JS(
     };
     function onClick(event) {
     // Only Play needs media state; ad, dialog and fullscreen clicks do not.
-    const playVideo = action === 'play' ? player.querySelector('video') : null;
+)JS" LR"JS(    const playVideo = action === 'play' ? player.querySelector('video') : null;
     const accepted = valid(element) && hitOwnControl(point) &&
         (action !== 'skip-ad' || ad()) &&
         (action !== 'play' || (!ad() && playVideo?.paused && !playVideo.ended)) &&

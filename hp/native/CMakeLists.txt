@@ -16,7 +16,8 @@ option(HOMEPANEL_CI_STATIC_ANALYSIS "Run MSVC native code analysis" OFF)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 # Radar base layers are composed server-side and waste notices are text;
-# no dashboard images are embedded except weather icons.
+# embedded dashboard images are the weather icons and the official service
+# icons used by the card-usage pie legend (same set as the Kurashi app).
 
 file(GLOB HOMEPANEL_WEATHER_ICON_FILES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ui/weather-icons/*.png")
@@ -37,13 +38,33 @@ foreach(icon_file IN LISTS HOMEPANEL_WEATHER_ICON_FILES)
 endforeach()
 string(APPEND HOMEPANEL_WEATHER_ICON_ASSETS "};\n")
 
+file(GLOB HOMEPANEL_SERVICE_ICON_FILES CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ui/service-icons/*.png")
+list(SORT HOMEPANEL_SERVICE_ICON_FILES)
+if(HOMEPANEL_SERVICE_ICON_FILES STREQUAL "")
+  message(FATAL_ERROR "Bundled service icons are missing from scripts/ui/service-icons")
+endif()
+
+set(HOMEPANEL_SERVICE_ICON_ASSETS "constexpr RuntimeAsset kServiceIconAssets[] = {\n")
+set(HOMEPANEL_SERVICE_ICON_ID 2100)
+foreach(icon_file IN LISTS HOMEPANEL_SERVICE_ICON_FILES)
+  get_filename_component(icon_name "${icon_file}" NAME)
+  file(TO_CMAKE_PATH "${icon_file}" icon_resource_path)
+  string(APPEND HOMEPANEL_WEATHER_ICON_RCDATA "${HOMEPANEL_SERVICE_ICON_ID} RCDATA \"${icon_resource_path}\"\n")
+  string(APPEND HOMEPANEL_SERVICE_ICON_ASSETS "    {${HOMEPANEL_SERVICE_ICON_ID}, L\"service-icons/${icon_name}\"},\n")
+  math(EXPR HOMEPANEL_SERVICE_ICON_ID "${HOMEPANEL_SERVICE_ICON_ID} + 1")
+endforeach()
+string(APPEND HOMEPANEL_SERVICE_ICON_ASSETS "};\n")
+
 set(HOMEPANEL_GENERATED_HOME_RC "${CMAKE_CURRENT_BINARY_DIR}/generated/HomePanel.rc")
 set(HOMEPANEL_GENERATED_UPDATER_RC "${CMAKE_CURRENT_BINARY_DIR}/generated/HomePanelUpdater.rc")
 set(HOMEPANEL_GENERATED_VERSION_H "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")
 set(HOMEPANEL_GENERATED_WEATHER_ICON_ASSETS_H "${CMAKE_CURRENT_BINARY_DIR}/generated/weather_icon_assets.h")
+set(HOMEPANEL_GENERATED_SERVICE_ICON_ASSETS_H "${CMAKE_CURRENT_BINARY_DIR}/generated/service_icon_assets.h")
 set(HOMEPANEL_GENERATED_WEATHER_ICON_RESOURCES_RC "${CMAKE_CURRENT_BINARY_DIR}/generated/weather_icon_resources.rc")
 file(TO_CMAKE_PATH "${HOMEPANEL_GENERATED_WEATHER_ICON_RESOURCES_RC}" HOMEPANEL_WEATHER_ICON_RC_INCLUDE)
 file(WRITE "${HOMEPANEL_GENERATED_WEATHER_ICON_ASSETS_H}" "${HOMEPANEL_WEATHER_ICON_ASSETS}")
+file(WRITE "${HOMEPANEL_GENERATED_SERVICE_ICON_ASSETS_H}" "${HOMEPANEL_SERVICE_ICON_ASSETS}")
 file(WRITE "${HOMEPANEL_GENERATED_WEATHER_ICON_RESOURCES_RC}" "${HOMEPANEL_WEATHER_ICON_RCDATA}")
 
 add_custom_target(homepanel_version_files ALL
@@ -62,6 +83,7 @@ add_custom_target(homepanel_version_files ALL
     "${HOMEPANEL_GENERATED_UPDATER_RC}"
     "${HOMEPANEL_GENERATED_VERSION_H}"
     "${HOMEPANEL_GENERATED_WEATHER_ICON_ASSETS_H}"
+    "${HOMEPANEL_GENERATED_SERVICE_ICON_ASSETS_H}"
     "${HOMEPANEL_GENERATED_WEATHER_ICON_RESOURCES_RC}"
   VERBATIM)
 
@@ -162,7 +184,7 @@ set(HOMEPANEL_RESOURCE_SOURCES
   "${HOMEPANEL_GENERATED_HOME_RC}"
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/HomePanel.manifest")
 set_source_files_properties("${HOMEPANEL_GENERATED_HOME_RC}" PROPERTIES
-  OBJECT_DEPENDS "${HOMEPANEL_WEATHER_ICON_FILES}")
+  OBJECT_DEPENDS "${HOMEPANEL_WEATHER_ICON_FILES};${HOMEPANEL_SERVICE_ICON_FILES}")
 
 add_executable(HomePanel WIN32
   ${HOMEPANEL_CORE_SOURCES}

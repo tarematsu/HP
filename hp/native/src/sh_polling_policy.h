@@ -274,7 +274,7 @@ inline std::wstring StationheadAudioOnlyUiScript() {
           schedule(record.target);
           continue;
         }
-        for (const node of record.addedNodes || []) {
+)JS" LR"JS(        for (const node of record.addedNodes || []) {
           if (node instanceof Element) schedule(node);
         }
       }

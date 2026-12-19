@@ -111,8 +111,9 @@ test('radar updates invalidate only the relocated radar section', () => {
   assert.doesNotMatch(radarUi, /CreateCompatibleDC/);
 });
 
-test('native bitmap caching keeps only weather icons plus the single radar frame', () => {
-  assert.match(bitmapCache, /kWeatherIconBitmapCacheLimit = 12;/);
+test('native bitmap caching keeps only weather/service icons plus the single radar frame', () => {
+  assert.match(bitmapCache, /kWeatherIconBitmapCacheLimit = 28;/);
+  assert.match(bitmapCache, /NativeServiceIconBitmap/);
   assert.match(rendererHeader, /HBITMAP radarFrameBitmap_ = nullptr;/);
 });
 

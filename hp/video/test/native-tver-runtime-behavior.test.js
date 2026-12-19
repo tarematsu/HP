@@ -20,7 +20,7 @@ function playerScenario(duration, controls = [], portalOptions = [], dialogs = [
   let video = {
     isConnected: true, disabled: false, currentSrc: 'program-or-ad',
     duration, currentTime: 0, playbackRate: 1.75, defaultPlaybackRate: 1,
-    muted: false, volume: 1, paused: false, ended: false,
+    muted: false, volume: 1, paused: false, ended: false, readyState: 4,
     closest: () => player, parentElement: player,
     getAttribute: () => null,
     getBoundingClientRect: () => ({
@@ -90,10 +90,12 @@ test('the episode poster receives a trusted click before fullscreen recovery', (
   };
   const scene = playerScenario(1800, [], [], [], poster);
   assert.deepEqual(Array.from(scene.run()), [250, 125]);
-  assert.deepEqual(scene.messages, ['homepanel:tver-media-init']);
+  // Poster visible means not playing yet: media-init (which disarms the
+  // native startup watchdog) must not fire before actual playback.
+  assert.deepEqual(scene.messages, []);
   scene.advance(1000);
   assert.equal(scene.run(), 'recovery');
-  assert.equal(scene.messages.length, 1);
+  assert.equal(scene.messages.length, 0);
   scene.advance(1200);
   assert.deepEqual(Array.from(scene.run()), [250, 125]);
 });
@@ -111,7 +113,7 @@ test('required questionnaire stays visible and playback waits for an answer', ()
   const action = scene.run();
   assert.equal(action, 'recovery');
   assert.equal(scene.video.playbackRate, 1);
-  assert.deepEqual(scene.messages, ['homepanel:tver-media-init']);
+  assert.deepEqual(scene.messages, []);
   scene.removeDialog(dialog);
   assert.equal(scene.run(), 'recovery');
   assert.equal(scene.video.playbackRate, 1.75);

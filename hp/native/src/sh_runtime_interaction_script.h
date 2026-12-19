@@ -163,7 +163,7 @@ inline std::wstring_view StationheadRuntimeInteractionFragment() noexcept {
         now < lastOnboardingScanAt || now - lastOnboardingScanAt >= 16000) {
       if (publishRecoverableOnboarding()) return;
     }
-    // Reuse one fresh control snapshot for both auth checks. Recoverable
+)JS" LR"JS(    // Reuse one fresh control snapshot for both auth checks. Recoverable
     // onboarding runs first and may update the page's playback-only CSS;
     // never cache controls across events or the delayed authorization check.
     const controls = document.querySelectorAll(controlSelector);
