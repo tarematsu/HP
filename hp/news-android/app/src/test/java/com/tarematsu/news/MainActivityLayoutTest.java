@@ -5889,6 +5889,101 @@ public class MainActivityLayoutTest {
         assertNotNull(getField(player, "novelViewer"));
     }
 
+    @Test
+    public void xxxJsBridgeRoutesMangaNovelAndOrientation()
+            throws Exception {
+        // The web menu reaches manga / novel / orientation
+        // lock only through the JS bridge. Regression
+        // (1.8.130-1.8.148): R8 stripped the
+        // @JavascriptInterface runtime annotation, so the
+        // bridge object existed in JS with no methods and
+        // every bridge action was a silent no-op while
+        // in-page tab switching kept working. The dex
+        // side is guarded in publish-update.sh; here the
+        // annotation presence and the native routing of
+        // every bridge entry point are pinned.
+        Class<?> bridgeClass = null;
+        for (Class<?> inner : XxxPlayer.class
+                .getDeclaredClasses()) {
+            if (inner.getSimpleName().equals("NativeBridge")) {
+                bridgeClass = inner;
+            }
+        }
+        assertNotNull("NativeBridge missing", bridgeClass);
+        String[] bridgeMethods = {
+                "isLandscape", "getDisplayRotationDegrees",
+                "usesPortraitFixedTouchAxes", "openManga",
+                "openMangaPage", "openNovel",
+                "lockOrientation" };
+        for (String name : bridgeMethods) {
+            boolean annotated = false;
+            for (java.lang.reflect.Method m : bridgeClass
+                    .getDeclaredMethods()) {
+                if (m.getName().equals(name)
+                        && m.isAnnotationPresent(
+                                android.webkit
+                                        .JavascriptInterface
+                                        .class)) {
+                    annotated = true;
+                }
+            }
+            assertTrue(name + " lacks @JavascriptInterface",
+                    annotated);
+        }
+
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        final int[] orientation = { -1 };
+        XxxPlayer player = new XxxPlayer(activity,
+                new XxxPlayer.Host() {
+                    @Override
+                    public void setXxxOrientation(int o) {
+                        orientation[0] = o;
+                    }
+                    @Override
+                    public void onXxxAuthCancelled() {}
+                });
+        android.widget.FrameLayout container =
+                new android.widget.FrameLayout(activity);
+        activity.setContentView(container);
+        player.attach(container);
+        setField(player, "authenticated", true);
+        java.lang.reflect.Constructor<?> ctor = bridgeClass
+                .getDeclaredConstructor(XxxPlayer.class);
+        ctor.setAccessible(true);
+        Object bridge = ctor.newInstance(player);
+
+        // 横 / アニメ lock landscape, 縦 locks portrait.
+        bridgeClass.getMethod("lockOrientation", String.class)
+                .invoke(bridge, "landscape");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(
+                android.content.pm.ActivityInfo
+                        .SCREEN_ORIENTATION_LANDSCAPE,
+                orientation[0]);
+        bridgeClass.getMethod("lockOrientation", String.class)
+                .invoke(bridge, "portrait");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(
+                android.content.pm.ActivityInfo
+                        .SCREEN_ORIENTATION_PORTRAIT,
+                orientation[0]);
+
+        // 漫画1-3 and 小説 open through the bridge.
+        for (int page = 1; page <= 3; page++) {
+            bridgeClass.getMethod("openMangaPage", int.class)
+                    .invoke(bridge, page);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(page,
+                    getIntField(player, "mangaPage"));
+            assertFalse(getBoolField(player, "novelOpen"));
+        }
+        bridgeClass.getMethod("openNovel").invoke(bridge);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(getBoolField(player, "novelOpen"));
+        assertEquals(0, getIntField(player, "mangaPage"));
+    }
+
     private static TextView tabView(Object player, String label)
             throws Exception {
         View bar = (View) getField(player, "mangaTabBar");

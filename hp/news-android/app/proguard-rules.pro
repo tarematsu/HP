@@ -21,12 +21,23 @@
 # (isLandscape / getDisplayRotationDegrees /
 # usesPortraitFixedTouchAxes / openManga /
 # openMangaPage / openNovel / lockOrientation).
+# Keeping the method names is NOT enough: WebView only
+# exposes methods carrying the @JavascriptInterface
+# annotation at runtime, and R8 strips runtime
+# annotations unless the attribute is kept. Without
+# -keepattributes the bridge object exists in JS but
+# has no methods, so manga / novel / orientation lock
+# silently die (1.8.130-1.8.148 regression).
+-keepattributes RuntimeVisibleAnnotations
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 # Enum values()/valueOf(String) are looked up by name
-# (KakuyomuViewer.Page state restore).
+# (KakuyomuViewer.Page state restore); keep the
+# constant names too so name()/valueOf() round-trips
+# survive obfuscation.
 -keepclassmembers enum * {
+    <fields>;
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }

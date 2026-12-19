@@ -49,6 +49,23 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
   --output "$WORK/dex" \
   $(find "$WORK/classes" -name '*.class')
 
+# Guard: the XXX JS bridge is only exposed to the page
+# when @JavascriptInterface survives R8 as a runtime
+# annotation. Method names alone in the dex proved
+# nothing in 1.8.130-1.8.148 (manga / novel /
+# orientation lock were dead while names were kept),
+# so fail the publish if the annotation type or any
+# bridge method name is missing from the dex.
+for needle in 'Landroid/webkit/JavascriptInterface;' \
+    'openMangaPage' 'openNovel' 'lockOrientation' \
+    'isLandscape'; do
+  if ! grep -aqF "$needle" "$WORK/dex/classes.dex"; then
+    echo "publish aborted: $needle missing from dex" \
+      "(XXX JS bridge would be dead)" >&2
+    exit 1
+  fi
+done
+
 python3 - "$WORK/base.apk" "$WORK/dex/classes.dex" "$WORK/unsigned.apk" <<'PY'
 import shutil, sys, zipfile
 shutil.copy(sys.argv[1], sys.argv[3])
