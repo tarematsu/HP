@@ -980,6 +980,11 @@ final class NewsStore {
             Log.i(TAG, "refresh " + category + " ok: " + count
                     + " articles in "
                     + (System.currentTimeMillis() - startedAt) + "ms");
+            if ("天気".equals(category)) {
+                // Keep the mail resident notification's weather
+                // line in step with the cache it came from.
+                MailIdleService.refreshNotification(context);
+            }
             return count;
         } catch (Exception e) {
             // Old cache stays untouched (writeStore is last and
@@ -1683,6 +1688,102 @@ final class NewsStore {
         }
     }
 
+    // One-line weather summary for the mail foreground-service
+    // notification (user request: show the forecast there too).
+    // Saved to prefs at fetch time so the notification never has
+    // to parse the whole store file; the lazy cache read below
+    // only covers caches written before this existed. No extra
+    // network: it reuses the weather tab's auto-refresh cache.
+    private static final String KEY_WEATHER_SUMMARY =
+            "weatherSummaryText";
+    private static final String KEY_WEATHER_SUMMARY_AT =
+            "weatherSummaryAt";
+    private static final long WEATHER_SUMMARY_MAX_AGE_MS =
+            12L * 60 * 60 * 1000;
+
+    /** "晴れ 12℃ 最高15℃/最低4℃ 降水確率20%" or null. */
+    static String formatWeatherSummary(JSONObject panel) {
+        if (panel == null) return null;
+        StringBuilder out = new StringBuilder(
+                weatherCodeLabel(panel.optInt("weatherCode", -1)));
+        double temp = panel.optDouble("weatherTemp", Double.NaN);
+        if (!Double.isNaN(temp)) {
+            out.append(' ').append(Math.round(temp)).append("℃");
+        }
+        double max = panel.optDouble("weatherMax", Double.NaN);
+        double min = panel.optDouble("weatherMin", Double.NaN);
+        if (!Double.isNaN(max) && !Double.isNaN(min)) {
+            out.append(" 最高").append(Math.round(max))
+                    .append("℃/最低").append(Math.round(min))
+                    .append("℃");
+        }
+        int pop = panel.optInt("weatherPopMax", -1);
+        if (pop >= 0) {
+            out.append(" 降水確率").append(pop).append('%');
+        }
+        return out.toString();
+    }
+
+    private static void saveWeatherSummary(Context context,
+            JSONObject panel, long at) {
+        String text = formatWeatherSummary(panel);
+        if (text == null) return;
+        context.getSharedPreferences("news-ui",
+                Context.MODE_PRIVATE).edit()
+                .putString(KEY_WEATHER_SUMMARY, text)
+                .putLong(KEY_WEATHER_SUMMARY_AT, at)
+                .apply();
+    }
+
+    /**
+     * Fresh-enough weather summary line, or null when the cache
+     * is missing/stale (notification falls back to its plain
+     * waiting text).
+     */
+    static String weatherSummaryLine(Context context) {
+        try {
+            android.content.SharedPreferences prefs =
+                    context.getSharedPreferences("news-ui",
+                            Context.MODE_PRIVATE);
+            String text = prefs.getString(KEY_WEATHER_SUMMARY,
+                    null);
+            long at = prefs.getLong(KEY_WEATHER_SUMMARY_AT, 0);
+            long now = System.currentTimeMillis();
+            if (text != null) {
+                return now - at <= WEATHER_SUMMARY_MAX_AGE_MS
+                        ? text : null;
+            }
+            // Cache written before summaries were saved: derive
+            // once from the weather panel and remember it (with
+            // the data's own fetch time, so staleness is honest).
+            JSONObject category = loadCategory(context, "天気");
+            long fetchedAt = category.optLong("fetchedAt", 0);
+            JSONArray articles = category.optJSONArray("articles");
+            JSONObject panel = null;
+            if (articles != null) {
+                for (int i = 0; i < articles.length(); i++) {
+                    JSONObject item = articles.optJSONObject(i);
+                    if (item != null && item.optBoolean(
+                            "weatherPanel", false)) {
+                        panel = item;
+                        break;
+                    }
+                }
+            }
+            if (panel == null) return null;
+            saveWeatherSummary(context, panel,
+                    fetchedAt > 0 ? fetchedAt : now);
+            if (fetchedAt > 0
+                    && now - fetchedAt
+                            > WEATHER_SUMMARY_MAX_AGE_MS) {
+                return null;
+            }
+            return formatWeatherSummary(panel);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static double[] weatherLocation(Context context) {
         try {
             if (context.checkSelfPermission(
@@ -1841,6 +1942,8 @@ final class NewsStore {
         panel.put("weatherHourly", strip);
         panel.put("body", place + " " + weatherCodeLabel(code)
                 + "\nデータ: Open-Meteo（時間別予報）");
+        saveWeatherSummary(context, panel,
+                System.currentTimeMillis());
         List<JSONObject> items = new ArrayList<>();
         items.add(panel);
         // Rain radar is best-effort: the hourly panel still shows

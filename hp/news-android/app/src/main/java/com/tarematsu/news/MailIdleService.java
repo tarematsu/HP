@@ -39,6 +39,27 @@ public class MailIdleService extends Service {
 
     private volatile boolean running;
     private Thread thread;
+    private static volatile MailIdleService instance;
+
+    /**
+     * Re-post the resident notification (e.g. after the weather
+     * cache refreshes) — only while the service is actually
+     * running, so this never creates a stray notification.
+     */
+    static void refreshNotification(Context context) {
+        MailIdleService service = instance;
+        if (service == null) return;
+        try {
+            NotificationManager manager =
+                    context.getSystemService(
+                            NotificationManager.class);
+            if (manager != null) {
+                manager.notify(NOTIFICATION_ID,
+                        service.buildNotification());
+            }
+        } catch (Exception ignored) {
+        }
+    }
 
     /** Start if Gmail is configured; safe to call repeatedly. */
     static void start(Context context) {
@@ -73,6 +94,7 @@ public class MailIdleService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        instance = this;
         ensureChannel(this);
         Notification notification = buildNotification();
         if (Build.VERSION.SDK_INT >= 29) {
@@ -96,11 +118,15 @@ public class MailIdleService extends Service {
             thread.setDaemon(true);
             thread.start();
         }
+        // Pick up a weather line that arrived since the service
+        // first posted its notification.
+        refreshNotification(this);
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        if (instance == this) instance = null;
         running = false;
         GmailImap.closeIdle();
         if (thread != null) thread.interrupt();
@@ -115,6 +141,9 @@ public class MailIdleService extends Service {
                 // Catch up on anything that arrived while the
                 // connection was down, then wait for pushes.
                 MailNotifier.check(this);
+                // Reconnect cadence doubles as the weather-line
+                // refresh (prefs read only, no extra traffic).
+                refreshNotification(this);
                 GmailImap.runIdle(this, () -> running,
                         () -> MailNotifier.check(this));
                 return; // running went false
@@ -146,10 +175,20 @@ public class MailIdleService extends Service {
         PendingIntent pending = PendingIntent.getActivity(this, 4301,
                 open, PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
+        // Weather line from the weather tab's cache rides along
+        // (user request); stale/missing cache keeps the plain
+        // waiting text.
+        String weather = NewsStore.weatherSummaryLine(this);
+        String text = weather == null
+                ? "新着メールを待機中"
+                : weather + "\n新着メールを待機中";
         return new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setSmallIcon(R.drawable.ic_stat_home)
                 .setContentTitle("メール受信（リアルタイム）")
-                .setContentText("新着メールを待機中")
+                .setContentText(weather == null
+                        ? text : weather)
+                .setStyle(new Notification.BigTextStyle()
+                        .bigText(text))
                 .setOngoing(true)
                 .setContentIntent(pending)
                 .build();

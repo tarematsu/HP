@@ -2217,6 +2217,27 @@ public class MainActivityLayoutTest {
         assertEquals("雷雨", NewsStore.weatherCodeLabel(95));
         assertEquals("雪", NewsStore.weatherCodeLabel(73));
         assertTrue(NewsStore.isSupportedCategory("天気"));
+        // Resident-notification weather line + house small icon
+        // (the generic sym_def_app_icon rendered as a square).
+        try {
+            org.json.JSONObject panel = new org.json.JSONObject();
+            panel.put("weatherCode", 1);
+            panel.put("weatherTemp", 12.4);
+            panel.put("weatherMax", 15.2);
+            panel.put("weatherMin", 3.6);
+            panel.put("weatherPopMax", 20);
+            assertEquals("晴れ 12℃ 最高15℃/最低4℃ 降水確率20%",
+                    NewsStore.formatWeatherSummary(panel));
+            org.json.JSONObject bare = new org.json.JSONObject();
+            bare.put("weatherCode", 3);
+            assertEquals("曇り",
+                    NewsStore.formatWeatherSummary(bare));
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        assertTrue(R.drawable.ic_stat_home != 0);
+        assertNotNull(RuntimeEnvironment.getApplication()
+                .getDrawable(R.drawable.ic_stat_home));
         // 30 min job x 12 runs per 6h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS

@@ -180,7 +180,7 @@ final class MailNotifier {
         }
         Notification notification = new Notification.Builder(
                 context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setSmallIcon(R.drawable.ic_stat_home)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle()
@@ -199,7 +199,7 @@ final class MailNotifier {
     private static void notifySummary(Context context, int rest) {
         Notification notification = new Notification.Builder(
                 context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setSmallIcon(R.drawable.ic_stat_home)
                 .setContentTitle("新着メールが他に" + rest + "件")
                 .setAutoCancel(true)
                 .setContentIntent(openMailIntent(context, 110))
