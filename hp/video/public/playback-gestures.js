@@ -10,7 +10,6 @@ import {
 const SEEK_THRESHOLD_PX = 12;
 const NEXT_EVENT_NAME = 'videoscraper:next';
 const BLOCK_ACTION_HEADER = 'x-videoscraper-action';
-const BLOCK_BUTTON_TEXT = 'NG';
 const PENDING_BLOCKS_KEY = 'video-scraper-pending-blocks-v1';
 const BLOCKED_KEYS_KEY = 'video-scraper-blocked-keys-v1';
 const MAX_PENDING_BLOCKS = 100;
@@ -75,16 +74,23 @@ async function parseJsonResponse(response) {
   return response.json().catch(() => ({}));
 }
 
-async function blockMediaUrl(mediaUrl) {
+// One request for the whole pending queue (chunked by the caller):
+// the server queues every item to R2 in parallel and answers before
+// the feed-snapshot rebuild, so a burst of NGs costs one round trip
+// instead of one sequential POST per video. keepalive lets the
+// registration finish even if the tab is locked or closed right
+// after tapping NG.
+async function blockMediaUrls(mediaUrls) {
   const init = {
     method: 'POST',
     cache: 'no-store',
     credentials: 'same-origin',
+    keepalive: true,
     headers: {
       'content-type': 'application/json',
       [BLOCK_ACTION_HEADER]: 'block'
     },
-    body: JSON.stringify({ mediaUrl })
+    body: JSON.stringify({ mediaUrls })
   };
 
   let response = await adminFetch('/api/videos/block', init, {
@@ -106,6 +112,15 @@ async function blockMediaUrl(mediaUrl) {
     result = await parseJsonResponse(response);
   }
 
+  // Partial success still reports which items landed (accepted) and
+  // which are permanently invalid (rejected); the rest stay queued.
+  if (Array.isArray(result.accepted) || Array.isArray(result.rejected)) {
+    return {
+      accepted: Array.isArray(result.accepted) ? result.accepted : [],
+      rejected: Array.isArray(result.rejected) ? result.rejected : []
+    };
+  }
+
   if (!response.ok || !result.ok || result.localOnly) {
     const error = new Error(result.error || `HTTP ${response.status}`);
     error.status = response.status;
@@ -113,8 +128,10 @@ async function blockMediaUrl(mediaUrl) {
     throw error;
   }
 
-  return result;
+  return { accepted: mediaUrls, rejected: [] };
 }
+
+const BLOCK_BATCH_SIZE = 20;
 
 function initialize() {
   const player = document.querySelector('#player');
@@ -128,23 +145,43 @@ function initialize() {
     writeStoredList(BLOCKED_KEYS_KEY, [...locallyBlocked], MAX_BLOCKED_KEYS);
   };
   let flushingPending = false;
+  let flushAgain = false;
   const flushPendingBlocks = async () => {
-    if (flushingPending) return;
+    // A NG tapped while a flush is running must not wait for the
+    // 5-minute interval: remember to run one more pass.
+    if (flushingPending) {
+      flushAgain = true;
+      return;
+    }
     flushingPending = true;
     try {
-      for (const mediaUrl of pendingBlocks()) {
-        try {
-          await blockMediaUrl(mediaUrl);
-          removePendingBlock(mediaUrl);
-        } catch (error) {
-          // 400/404 mean the video is gone/invalid: drop, do not retry.
-          if (error?.status === 400 || error?.status === 404) {
-            removePendingBlock(mediaUrl);
-            continue;
+      do {
+        flushAgain = false;
+        const pending = pendingBlocks();
+        if (!pending.length) break;
+        let stalled = false;
+        for (let offset = 0; offset < pending.length; offset += BLOCK_BATCH_SIZE) {
+          const chunk = pending.slice(offset, offset + BLOCK_BATCH_SIZE);
+          try {
+            const { accepted, rejected } = await blockMediaUrls(chunk);
+            for (const mediaUrl of [...accepted, ...rejected]) {
+              removePendingBlock(mediaUrl);
+            }
+            // Anything neither accepted nor rejected stays queued
+            // for the next interval / online retry.
+            if (accepted.length + rejected.length < chunk.length) stalled = true;
+          } catch (error) {
+            // 400/404 mean the videos are gone/invalid: drop, do not retry.
+            if (error?.status === 400 || error?.status === 404) {
+              for (const mediaUrl of chunk) removePendingBlock(mediaUrl);
+              continue;
+            }
+            stalled = true;
+            break;
           }
-          break;
         }
-      }
+        if (stalled) break;
+      } while (flushAgain);
     } finally {
       flushingPending = false;
     }
@@ -229,44 +266,40 @@ function initialize() {
 
   blockButton.addEventListener('pointerdown', (event) => event.stopPropagation());
   blockButton.addEventListener('pointerup', (event) => event.stopPropagation());
-  blockButton.addEventListener('click', async (event) => {
+  // NG is instant: record the block locally, move to the next video
+  // in the same tap, and register with the server in the background.
+  // The pending queue is durable (localStorage), so a failed or
+  // interrupted registration is retried by the flush triggers below
+  // and the video stays out of playback via the blocked-key record.
+  let lastBlockKey = '';
+  let lastBlockAt = 0;
+  blockButton.addEventListener('click', (event) => {
     event.stopPropagation();
     const video = activeVideo();
     const mediaUrl = video?.currentSrc || video?.src || player.dataset.activeMediaUrl || '';
-    if (!mediaUrl || blockButton.disabled) return;
+    if (!mediaUrl) return;
 
     const key = videoSessionKey(mediaUrl);
-    blockButton.disabled = true;
-    blockButton.textContent = '…';
+    const now = Date.now();
+    // The slide takes ~200ms before the next video becomes active;
+    // a second tap in that window would otherwise skip it too.
+    if (key === lastBlockKey && now - lastBlockAt < 1000) return;
+    lastBlockKey = key;
+    lastBlockAt = now;
 
-    try {
-      await blockMediaUrl(mediaUrl);
-      removePendingBlock(mediaUrl);
-      rememberBlocked(key);
-      blockButton.textContent = BLOCK_BUTTON_TEXT;
-      setTimeout(() => {
-        blockButton.textContent = BLOCK_BUTTON_TEXT;
-        blockButton.disabled = false;
-      }, 700);
-      advanceVideo();
-    } catch (error) {
-      const message = String(error?.message || error);
-      if (isRetryableBlockError(error) && !/auth|token|unauthorized/i.test(message)) {
-        // Server could not persist it now (e.g. D1 daily limit):
-        // queue locally, skip the video, and retry in the background.
-        queuePendingBlock(mediaUrl);
-        rememberBlocked(key);
-        blockButton.textContent = BLOCK_BUTTON_TEXT;
-        blockButton.disabled = false;
-        advanceVideo();
-        return;
-      }
-      blockButton.textContent = /auth|token|unauthorized/i.test(message) ? 'AUTH' : 'ERR';
-      setTimeout(() => {
-        blockButton.textContent = BLOCK_BUTTON_TEXT;
-        blockButton.disabled = false;
-      }, 1200);
-    }
+    queuePendingBlock(mediaUrl);
+    rememberBlocked(key);
+    advanceVideo();
+    // If the advance was swallowed (e.g. a swipe transition was
+    // already running), retry once the transition settles while
+    // the NG'd video is still the active one.
+    setTimeout(() => {
+      const current = activeVideo();
+      const currentUrl = current?.currentSrc || current?.src
+        || player.dataset.activeMediaUrl || '';
+      if (currentUrl && videoSessionKey(currentUrl) === key) advanceVideo();
+    }, 450);
+    void flushPendingBlocks();
   });
 
   for (const video of videos) {

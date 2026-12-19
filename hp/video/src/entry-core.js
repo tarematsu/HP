@@ -284,17 +284,22 @@ async function runOneAdminCollector(pathname, env, ctx) {
   else await task;
 }
 
-async function blockPlaybackVideo(request, env) {
+async function blockPlaybackVideo(request, env, ctx) {
   if (!authorized(request, env)) return unauthorized();
   const result = await blockPlaybackMedia(env, request);
   if (result.data?.blocked) {
-    // The NG is already persisted; a cache/snapshot refresh failure
-    // (e.g. D1 daily limit) must not turn it into a client error.
-    await invalidateCaches(env).catch((error) => {
+    // The NG is already persisted in R2; respond immediately and run
+    // the cache/snapshot refresh (which batch-applies pending NGs to
+    // D1) in the background. Awaiting it here made every NG tap wait
+    // for a feed-snapshot rebuild. A refresh failure (e.g. D1 daily
+    // limit) must not turn into a client error either.
+    const refresh = invalidateCaches(env).catch((error) => {
       console.error('blocked-video-cache-invalidate-failed', {
         error: String(error?.message || error)
       });
     });
+    if (ctx?.waitUntil) ctx.waitUntil(refresh);
+    else await refresh;
   }
   return json(result.data, { status: result.status });
 }
@@ -374,7 +379,7 @@ export default {
     }
 
     if (method === 'POST' && pathname === PLAYBACK_BLOCK_PATH) {
-      return blockPlaybackVideo(request, env);
+      return blockPlaybackVideo(request, env, ctx);
     }
 
     if (method === 'POST' && pathname === '/api/admin/refresh') {

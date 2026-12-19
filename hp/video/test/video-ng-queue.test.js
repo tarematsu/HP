@@ -158,3 +158,36 @@ test('poison pending objects are dropped instead of wedging the queue', async ()
   assert.equal(result.applied, 1);
   assert.equal(bucket.objects.size, 0);
 });
+
+test('batch NG registration queues every item in one request', async () => {
+  const bucket = createBucket();
+  const db = createDb();
+  const urls = [
+    event.mediaUrl,
+    'https://video.twimg.com/ext_tw_video/456/pu/vid/720x1280/other.mp4?tag=12',
+    'https://example.invalid/not-a-video.mp4'
+  ];
+  const request = new Request('https://app.example/api/videos/block', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer test-token',
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({ mediaUrls: urls })
+  });
+
+  const result = await blockPlaybackMedia({
+    ADMIN_TOKEN: 'test-token',
+    MEDIA_HOST: 'video.twimg.com',
+    DB: db,
+    DATA_BUCKET: bucket
+  }, request);
+
+  assert.equal(result.status, 200);
+  assert.equal(result.data.ok, true);
+  assert.deepEqual([...result.data.accepted].sort(), [urls[0], urls[1]].sort());
+  assert.deepEqual(result.data.rejected, [urls[2]]);
+  assert.deepEqual(result.data.failed, []);
+  assert.equal(bucket.objects.size, 2);
+  assert.equal(db.batchStatements.length, 0);
+});

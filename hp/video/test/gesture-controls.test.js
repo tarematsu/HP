@@ -73,3 +73,18 @@ test('NG retry classification queues transient failures only', async () => {
     delete globalThis.localStorage;
   }
 });
+
+test('NG tap advances immediately and registers in the background', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(
+    new URL('../public/playback-gestures.js', import.meta.url), 'utf8'
+  );
+  const click = source.slice(source.indexOf("blockButton.addEventListener('click'"));
+  // Local queue + advance happen synchronously in the tap; the
+  // server registration is a background flush, never awaited first.
+  assert.ok(click.indexOf('queuePendingBlock(mediaUrl)') < click.indexOf('advanceVideo()'));
+  assert.ok(click.indexOf('advanceVideo()') < click.indexOf('void flushPendingBlocks()'));
+  assert.doesNotMatch(click, /await blockMedia/);
+  assert.match(source, /keepalive: true/);
+  assert.match(source, /mediaUrls/);
+});
