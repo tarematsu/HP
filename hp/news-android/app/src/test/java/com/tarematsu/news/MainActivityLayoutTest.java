@@ -3731,6 +3731,101 @@ public class MainActivityLayoutTest {
         assertEquals("2026年12月19日更新",
                 ranked.get(0).updatedLabel);
 
+        // Real ranking card markup: catchphrase heading
+        // (widget-catchphrase-title, which itself contains
+        // "title"), a review link to another work, the title
+        // heading, and a long introduction anchor. The title
+        // must stay the work title, the review work must not
+        // become an entry, and the introduction must never
+        // demote the title to catchphrase.
+        String intro = "あらすじの長い文章。".repeat(40);
+        String realCard = "<div class=\"widget-work\">"
+                + "<p class=\"widget-work-rank\">1</p>"
+                + "<h4 class=\"widget-catchphrase-title\">"
+                + "<a href=\"/works/444\">"
+                + "もう誰も救さない。すべての人間に死を。</a></h4>"
+                + "<a class=\"widget-workCard-authorLabel\""
+                + " href=\"/users/haizuki17\">@haizuki17</a>"
+                + "<a href=\"/works/444/reviews/999\">"
+                + "おすすめレビューのタイトル</a>"
+                + "<a href=\"/users/reviewer\">@reviewer</a>"
+                + "<h3 class=\"widget-workCard-title\">"
+                + "<a class=\"widget-workCard-titleLabel\""
+                + " href=\"/works/444\">"
+                + "勇者は、人類の滅亡を願ふ。</a>"
+                + "<span>最新</span> ／"
+                + "<a class=\"widget-workCard-authorLabel\""
+                + " href=\"/users/haizuki17\">@haizuki17</a></h3>"
+                + "<p class=\"widget-workCard-introduction\">"
+                + "<a href=\"/works/444\">" + intro + "</a></p>"
+                + "<span>★3,163</span>"
+                + "<span>現代ファンタジー</span></div>"
+                // No catchphrase: title + introduction only.
+                + "<div class=\"widget-work\">"
+                + "<h3 class=\"widget-workCard-title\">"
+                + "<a class=\"widget-workCard-titleLabel\""
+                + " href=\"/works/555\">"
+                + "キャッチなし作品タイトル</a></h3>"
+                + "<p class=\"widget-workCard-introduction\">"
+                + "<a href=\"/works/555\">" + intro + "</a></p>"
+                + "</div>"
+                // Search-style order: title first, catchphrase
+                // after, introduction last.
+                + "<div class=\"widget-work\">"
+                + "<h3 class=\"widget-workCard-title\">"
+                + "<a class=\"widget-workCard-titleLabel\""
+                + " href=\"/works/666\">検索作品タイトル</a></h3>"
+                + "<h4 class=\"widget-catchphrase-title\">"
+                + "<a href=\"/works/666\">検索キャッチコピー</a>"
+                + "</h4>"
+                + "<p class=\"widget-workCard-introduction\">"
+                + "<a href=\"/works/666\">" + intro + "</a></p>"
+                + "</div>";
+        java.util.List<KakuyomuViewer.Work> real =
+                KakuyomuViewer.parseWorks(realCard);
+        assertEquals(3, real.size());
+        assertEquals("444", real.get(0).id);
+        assertEquals("勇者は、人類の滅亡を願ふ。",
+                real.get(0).title);
+        assertEquals("もう誰も救さない。すべての人間に死を。",
+                real.get(0).catchphrase);
+        assertEquals("@haizuki17", real.get(0).author);
+        assertEquals("キャッチなし作品タイトル",
+                real.get(1).title);
+        assertEquals("", real.get(1).catchphrase);
+        assertEquals("検索作品タイトル", real.get(2).title);
+        assertEquals("検索キャッチコピー",
+                real.get(2).catchphrase);
+        // Re-parsing the same page is deterministic.
+        java.util.List<KakuyomuViewer.Work> realAgain =
+                KakuyomuViewer.parseWorks(realCard);
+        for (int i = 0; i < real.size(); i++) {
+            assertEquals(real.get(i).title,
+                    realAgain.get(i).title);
+            assertEquals(real.get(i).catchphrase,
+                    realAgain.get(i).catchphrase);
+        }
+
+        // Cache vs fresh fetch: a swapped title/catchphrase
+        // pair is restored to the cached assignment.
+        KakuyomuViewer.Work cachedWork =
+                new KakuyomuViewer.Work();
+        cachedWork.id = "444";
+        cachedWork.title = "勇者は、人類の滅亡を願ふ。";
+        cachedWork.catchphrase =
+                "もう誰も救さない。すべての人間に死を。";
+        KakuyomuViewer.Work freshWork =
+                new KakuyomuViewer.Work();
+        freshWork.id = "444";
+        freshWork.title = cachedWork.catchphrase;
+        freshWork.catchphrase = cachedWork.title;
+        KakuyomuViewer.reconcileTitles(
+                java.util.List.of(cachedWork),
+                java.util.List.of(freshWork));
+        assertEquals(cachedWork.title, freshWork.title);
+        assertEquals(cachedWork.catchphrase,
+                freshWork.catchphrase);
+
         // Logged-in work page: 続きから読む link is the account
         // position.
         String workContinue = workHtml

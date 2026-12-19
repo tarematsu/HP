@@ -1212,6 +1212,11 @@ final class KakuyomuViewer {
                         return;
                     }
                     cancelListWatchdog();
+                    List<Work> cachedWorks =
+                            listCache.get(requestedKey);
+                    if (cachedWorks != null) {
+                        reconcileTitles(cachedWorks, works);
+                    }
                     listCache.put(requestedKey, works);
                     renderWorks(content, works);
                 });
@@ -1321,6 +1326,14 @@ final class KakuyomuViewer {
     }
 
     private static void mergeWork(Work into, Work from) {
+        // Authoritative title (work page / account list) found
+        // in the catchphrase slot means the two were swapped.
+        if (!from.title.isEmpty()
+                && from.title.equals(into.catchphrase)
+                && !from.title.equals(into.title)) {
+            into.catchphrase = into.title;
+            into.title = from.title;
+        }
         if (into.title.isEmpty()) into.title = from.title;
         if (into.author.isEmpty()) into.author = from.author;
         if (into.authorId.isEmpty()) into.authorId = from.authorId;
@@ -2373,81 +2386,195 @@ final class KakuyomuViewer {
         }
     }
 
+    // Anchor kinds for list cards. A ranking / search card
+    // links the same work several times: catchphrase heading
+    // (h4.widget-catchphrase-title), title heading
+    // (h3.widget-workCard-title > a.widget-workCard-titleLabel),
+    // introduction (p.widget-workCard-introduction), plus
+    // review links to other works. Classifying by a 200-char
+    // lookback let neighbouring markup bleed into the decision
+    // (the catchphrase class itself contains "title"), and a
+    // later introduction anchor could demote the real title to
+    // catchphrase, so the displayed title flipped between
+    // fetches depending on card composition. Classification is
+    // now structural: only the anchor's own class and its
+    // immediate parent tag count, introduction / review
+    // anchors never become title or catchphrase, and a work
+    // only becomes a list entry through its title or
+    // catchphrase anchor when the page uses structured cards.
+    private static final int ANCHOR_PLAIN = 0;
+    private static final int ANCHOR_CATCH = 1;
+    private static final int ANCHOR_TITLE = 2;
+    private static final int ANCHOR_IGNORE = 3;
+
+    private static String classAttr(String attrs) {
+        Matcher matcher = Pattern.compile(
+                "(?is)class\\s*=\\s*\"([^\"]*)\"").matcher(attrs);
+        return matcher.find()
+                ? matcher.group(1).toLowerCase() : "";
+    }
+
+    private static int anchorKind(String attrs, String parentTag,
+                                  int rawLength) {
+        String own = classAttr(attrs);
+        String parent = classAttr(parentTag);
+        String classes = own + " " + parent;
+        // Catchphrase first: widget-catchphrase-title also
+        // contains "title".
+        if (classes.contains("catchphrase")
+                || classes.contains("catch-phrase")) {
+            return ANCHOR_CATCH;
+        }
+        if (classes.contains("introduction")
+                || classes.contains("review")) {
+            return ANCHOR_IGNORE;
+        }
+        if (own.contains("titlelabel")
+                || parent.contains("workcard-title")
+                || parent.contains("work-title")
+                || (parentTag.matches("(?is)<h[234][\\s>].*")
+                        && parent.contains("title"))) {
+            return ANCHOR_TITLE;
+        }
+        if (parentTag.matches("(?is)<h3[\\s>].*")) {
+            return ANCHOR_TITLE;
+        }
+        // A long plain anchor is the introduction text, never
+        // a title or catchphrase.
+        if (rawLength > 240) return ANCHOR_IGNORE;
+        return ANCHOR_PLAIN;
+    }
+
     static List<Work> parseWorks(String html) {
-        // Collect every work anchor first: a card links the work
-        // twice (catchphrase + title), and the card body runs
-        // until the next work's first anchor.
         Pattern anchorPattern = Pattern.compile(
                 "(?is)<a([^>]+)>(.*?)</a>");
         Pattern hrefPattern = Pattern.compile(
                 "href=\"(?:https://kakuyomu\\.jp)?/works/(\\d+)\"");
+        // {id, text, kind, start}
         List<Object[]> anchors = new ArrayList<>();
+        boolean structured = false;
         Matcher matcher = anchorPattern.matcher(html);
         while (matcher.find()) {
             Matcher href = hrefPattern.matcher(matcher.group(1));
             if (!href.find()) continue;
-            String text = cleanCardTitle(
-                    stripTags(matcher.group(2)));
+            String raw = stripTags(matcher.group(2));
+            String text = cleanCardTitle(raw);
             if (text.length() < 2) continue;
-            anchors.add(new Object[]{href.group(1), text,
-                    matcher.group(1), matcher.start(),
-                    matcher.end()});
+            // Immediate parent tag only: the last tag that ends
+            // exactly where this anchor starts.
+            String before = html.substring(
+                    Math.max(0, matcher.start() - 300),
+                    matcher.start());
+            String parentTag = "";
+            int lt = before.lastIndexOf('<');
+            if (lt >= 0 && before.substring(lt).trim()
+                    .endsWith(">")) {
+                parentTag = before.substring(lt).toLowerCase();
+            }
+            int kind = anchorKind(matcher.group(1), parentTag,
+                    raw.length());
+            if (kind == ANCHOR_IGNORE) continue;
+            if (kind != ANCHOR_PLAIN) structured = true;
+            anchors.add(new Object[]{href.group(1), text, kind,
+                    matcher.start()});
         }
+        // Entry order follows each work's first title /
+        // catchphrase anchor; works with only plain anchors
+        // (cards without the structured classes) still become
+        // entries at their first anchor. Review links point at
+        // /works/<id>/reviews/<id> and never match the work
+        // href pattern, so they cannot create entries.
+        Map<String, Integer> firstEntry = new LinkedHashMap<>();
+        for (Object[] anchor : anchors) {
+            if ((Integer) anchor[2] != ANCHOR_PLAIN) {
+                firstEntry.putIfAbsent((String) anchor[0],
+                        (Integer) anchor[3]);
+            }
+        }
+        for (Object[] anchor : anchors) {
+            firstEntry.putIfAbsent((String) anchor[0],
+                    (Integer) anchor[3]);
+        }
+        List<String> order = new ArrayList<>(firstEntry.keySet());
+        order.sort((a, b) -> Integer.compare(
+                firstEntry.get(a), firstEntry.get(b)));
         Map<String, Work> works = new LinkedHashMap<>();
-        Map<String, Integer> firstAnchor = new LinkedHashMap<>();
-        for (int i = 0; i < anchors.size(); i++) {
-            firstAnchor.putIfAbsent(
-                    (String) anchors.get(i)[0], i);
-        }
-        List<String> order = new ArrayList<>(firstAnchor.keySet());
         for (int n = 0; n < order.size() && works.size() < 100;
                 n++) {
             String id = order.get(n);
-            int from = (Integer) anchors.get(
-                    firstAnchor.get(id))[3];
+            int from = firstEntry.get(id);
             int to = n + 1 < order.size()
-                    ? (Integer) anchors.get(
-                            firstAnchor.get(order.get(n + 1)))[3]
-                    : Math.min(html.length(), from + 6000);
-            // Include a little before the first anchor (rank /
-            // meta can precede it) without reaching the
-            // previous card's tail.
-            int chunkFrom = Math.max(0, from - 200);
-            String chunk = html.substring(chunkFrom, to);
+                    ? firstEntry.get(order.get(n + 1))
+                    : Math.min(html.length(), from + 8000);
+            String chunk = html.substring(from,
+                    Math.min(to, from + 8000));
             Work work = new Work();
             work.id = id;
-            // Classify this work's anchors: catchphrase vs
-            // title by class hints; unclassified duplicates
-            // keep the first as catchphrase (the order the
-            // genre-ranking / search cards use) and the next
-            // distinct text as the title.
+            List<String> plain = new ArrayList<>();
+            int titleAt = -1;
             for (Object[] anchor : anchors) {
                 if (!id.equals(anchor[0])) continue;
                 String text = (String) anchor[1];
-                String attrs = ((String) anchor[2])
-                        .toLowerCase();
-                int at = (Integer) anchor[3];
-                String before = html.substring(
-                        Math.max(0, at - 200), at).toLowerCase();
-                boolean catchHint = attrs.contains("catch")
-                        || before.contains("catchphrase")
-                        || before.contains("catch-phrase");
-                boolean titleHint = attrs.contains("title")
-                        || before.contains("work-title")
-                        || before.contains("rankingwork-title");
-                if (catchHint && work.catchphrase.isEmpty()) {
-                    work.catchphrase = text;
-                } else if (titleHint && work.title.isEmpty()) {
+                int kind = (Integer) anchor[2];
+                if (kind == ANCHOR_TITLE
+                        && work.title.isEmpty()) {
                     work.title = text;
-                } else if (work.title.isEmpty()) {
-                    work.title = text;
-                } else if (!text.equals(work.title)
+                    titleAt = (Integer) anchor[3];
+                } else if (kind == ANCHOR_CATCH
                         && work.catchphrase.isEmpty()) {
-                    work.catchphrase = work.title;
-                    work.title = text;
+                    work.catchphrase = text;
+                } else if (kind == ANCHOR_PLAIN
+                        && !plain.contains(text)) {
+                    plain.add(text);
                 }
             }
+            if (work.title.isEmpty() && !plain.isEmpty()) {
+                // No structured title: first plain anchor that
+                // is not the catchphrase is the title.
+                for (String text : plain) {
+                    if (!text.equals(work.catchphrase)) {
+                        work.title = text;
+                        break;
+                    }
+                }
+            }
+            if (work.title.isEmpty()
+                    && !work.catchphrase.isEmpty()) {
+                work.title = work.catchphrase;
+                work.catchphrase = "";
+            }
+            if (work.catchphrase.isEmpty() && titleAt >= 0) {
+                // Plain catchphrase anchor before the structured
+                // title (cards without the catchphrase class).
+                for (Object[] anchor : anchors) {
+                    if (!id.equals(anchor[0])
+                            || (Integer) anchor[2]
+                                    != ANCHOR_PLAIN
+                            || (Integer) anchor[3] >= titleAt) {
+                        continue;
+                    }
+                    String text = (String) anchor[1];
+                    if (text.length() >= 4
+                            && !text.equals(work.title)) {
+                        work.catchphrase = text;
+                        break;
+                    }
+                }
+            }
+            if (!structured && plain.size() == 2
+                    && work.catchphrase.isEmpty()) {
+                // Unstructured card with exactly two anchors:
+                // catchphrase first, title second (the order
+                // ranking / search cards use). With any other
+                // count the first anchor stays the title, so a
+                // later anchor can never demote it.
+                work.catchphrase = plain.get(0);
+                work.title = plain.get(1);
+            }
             if (work.title.isEmpty()) continue;
+            if (work.catchphrase.equals(work.title)) {
+                work.catchphrase = "";
+            }
             String text = stripTags(chunk);
             Matcher author = Pattern.compile(
                     "(?is)<a[^>]+href=\"/users/([^/\"]+)\"[^>]*>"
@@ -2462,6 +2589,30 @@ final class KakuyomuViewer {
             works.put(id, work);
         }
         return new ArrayList<>(works.values());
+    }
+
+    /**
+     * Cache vs fresh fetch: if a fresh parse ever swaps a
+     * work's title and catchphrase relative to the cached row,
+     * keep the cached assignment so the displayed title never
+     * flips between the cached render and the fresh render.
+     */
+    static void reconcileTitles(List<Work> cached,
+                                List<Work> fresh) {
+        Map<String, Work> byId = new LinkedHashMap<>();
+        for (Work work : cached) byId.put(work.id, work);
+        for (Work work : fresh) {
+            Work old = byId.get(work.id);
+            if (old == null || old.title.isEmpty()
+                    || old.catchphrase.isEmpty()) {
+                continue;
+            }
+            if (work.title.equals(old.catchphrase)
+                    && work.catchphrase.equals(old.title)) {
+                work.title = old.title;
+                work.catchphrase = old.catchphrase;
+            }
+        }
     }
 
     /**
