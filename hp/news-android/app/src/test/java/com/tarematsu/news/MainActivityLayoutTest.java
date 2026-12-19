@@ -39,6 +39,24 @@ public class MainActivityLayoutTest {
     private static final int H = 2200;
 
     @Test
+    public void sizedImageUrlCapsYahooCdnOnly() {
+        assertEquals(
+                "https://newsatcl-pctr.c.yimg.jp/t/amd-img/abc"
+                        + "?w=1080",
+                NewsStore.sizedImageUrl(
+                        "https://newsatcl-pctr.c.yimg.jp/t/amd-img/abc"));
+        assertEquals(
+                "https://newsatcl-pctr.c.yimg.jp/t/amd-img/abc"
+                        + "?pri=l&w=1080",
+                NewsStore.sizedImageUrl(
+                        "https://newsatcl-pctr.c.yimg.jp/t/amd-img/abc"
+                                + "?pri=l&w=1920"));
+        assertEquals("https://example.com/a.jpg",
+                NewsStore.sizedImageUrl(
+                        "https://example.com/a.jpg"));
+    }
+
+    @Test
     public void listScreenRendersChromeAndArticleRow() throws Exception {
         seedCache();
         MainActivity activity =

@@ -2587,14 +2587,20 @@ final class NewsStore {
                 if (copy.optString("source").isEmpty()) {
                     copy.put("source", item.optString("source"));
                 }
+                // Ranking-derived velocity already orders
+                // these; re-measuring the total every cycle
+                // cost a ~45KB comments page per article
+                // (the single largest refresh traffic).
+                // Velocity articles re-probe every 6h, the
+                // rest hourly; counts can lag that long.
+                long probeIntervalMs =
+                        item.optDouble("commentRate", 0) > 0
+                                ? 6L * 60 * 60 * 1000
+                                : 60L * 60 * 1000;
                 if (isRecent(copy, now)
                         && now - saneTimestamp(
                                 copy.optLong("probedAt", 0), now)
-                                > 60L * 60 * 1000) {
-                    // Comment counts move; re-measure so the score
-                    // ranking and displayed count stay current.
-                    // Skip if probed recently (auto-refresh cadence
-                    // already bounds this; manual pulls stay fast).
+                                > probeIntervalMs) {
                     double rate = item.optDouble("commentRate", 0);
                     probeTasks.add(() -> {
                         if (!refreshCommentCount(copy, rate)) {
@@ -2615,10 +2621,9 @@ final class NewsStore {
                             item.optDouble("commentRate", 0));
                 }
                 copy.put("fetchedAt", now);
-                if (isRecent(copy, now)
-                        || now - saneTimestamp(
+                if (now - saneTimestamp(
                                 copy.optLong("probedAt", 0), now)
-                                > 3L * 60 * 60 * 1000) {
+                        > 3L * 60 * 60 * 1000) {
                     copy.put("commentsExhausted", false);
                     double rate = item.optDouble("commentRate", 0);
                     probeTasks.add(() -> {
@@ -2674,10 +2679,10 @@ final class NewsStore {
             sortNewestFirst(tail);
             List<Runnable> tailTasks = new ArrayList<>();
             for (JSONObject old : tail) {
-                if (tailTasks.size() >= 15) break;
+                if (tailTasks.size() >= 8) break;
                 if (now - saneTimestamp(
                         old.optLong("probedAt", 0), now)
-                        <= 60L * 60 * 1000) continue;
+                        <= 3L * 60 * 60 * 1000) continue;
                 tailTasks.add(() -> {
                     if (!refreshCommentCount(old, 0)) {
                         failures.incrementAndGet();
@@ -3003,7 +3008,7 @@ final class NewsStore {
             // Headline RSS 2.0 (title/link/pubDate/dc:creator,
             // CDATA description with thumbnail + excerpt).
             items = parseDailyPortalRss(fetchText(
-                    "https://portal.nifty.com/rss/headline.rdf"));
+                    "https://dailyportalz.jp/feed/headline"));
         } else if ("NHK特集".equals(source)) {
             // 深掘りコンテンツ index: no RSS, so the article
             // links (title + date) are parsed from the page.
@@ -3379,6 +3384,7 @@ final class NewsStore {
                     "Bearer " + token);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
+            boolean envRead = false;
             try {
                 int status = conn.getResponseCode();
                 if (status < 200 || status >= 300) return;
@@ -3413,8 +3419,12 @@ final class NewsStore {
                         .putString(KEY_ENV_SUMMARY, text)
                         .putLong(KEY_ENV_SUMMARY_AT, summaryAt)
                         .apply();
+                envRead = true;
             } finally {
-                conn.disconnect();
+                // Fully-read body: keep the socket in the
+                // keep-alive pool (20-min cadence would
+                // otherwise pay a TLS handshake each time).
+                if (!envRead) conn.disconnect();
             }
         } catch (Exception ignored) {
             // Keep the previous cached line; staleness expiry
@@ -3478,7 +3488,8 @@ final class NewsStore {
                 + "&daily=weather_code,temperature_2m_max,"
                 + "temperature_2m_min,"
                 + "precipitation_probability_max"
-                + "&timezone=Asia%2FTokyo&forecast_days=8";
+                + "&timezone=Asia%2FTokyo&forecast_days=7"
+                + "&forecast_hours=48";
         JSONObject root = new JSONObject(fetchText(url));
         JSONObject current = root.optJSONObject("current");
         JSONObject hourly = root.optJSONObject("hourly");
@@ -4271,6 +4282,7 @@ final class NewsStore {
                 "Bearer " + token);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
+        boolean snapshotRead = false;
         try {
             int status = conn.getResponseCode();
             if (status == 401 || status == 403) {
@@ -4291,6 +4303,7 @@ final class NewsStore {
                         StandardCharsets.UTF_8);
             }
             JSONObject snapshot = new JSONObject(json);
+            snapshotRead = true;
             if ("market".equals(view)) {
                 // 株価 category (moved from the bottom tab):
                 // futures/FX instruments plus the NAV of each
@@ -4308,7 +4321,7 @@ final class NewsStore {
                     new JSONObject[] {snapshot, card});
             return parseAssetSnapshot(snapshot, card, view);
         } finally {
-            conn.disconnect();
+            if (!snapshotRead) conn.disconnect();
         }
     }
 
@@ -4708,6 +4721,7 @@ final class NewsStore {
 
     private static JSONObject fetchCardUsageCloud(String token) {
         HttpURLConnection conn = null;
+        boolean cardRead = false;
         try {
             conn = (HttpURLConnection)
                     new URL(CARD_USAGE_URL).openConnection();
@@ -4725,11 +4739,12 @@ final class NewsStore {
                         StandardCharsets.UTF_8);
             }
             JSONObject card = new JSONObject(json);
+            cardRead = true;
             return card.has("monthTotalYen") ? card : null;
         } catch (Exception ignored) {
             return null;
         } finally {
-            if (conn != null) conn.disconnect();
+            if (conn != null && !cardRead) conn.disconnect();
         }
     }
 
@@ -8611,10 +8626,42 @@ final class NewsStore {
     }
 
     /** Downloads one image into the shared cache; returns its name. */
+    /**
+     * Display-capped variant of an image URL where the CDN
+     * supports it (verified live 2026-12-20): Yahoo's
+     * newsatcl-pctr serves 1920px originals (~192KB) but
+     * honors w=1080 (~88KB), matching the detail view's
+     * max display width, so nothing visible is lost.
+     * Other hosts pass through unchanged.
+     */
+    static String sizedImageUrl(String image) {
+        if (image == null
+                || !image.contains("newsatcl-pctr.c.yimg.jp")) {
+            return image;
+        }
+        if (image.matches(".*[?&]w=\\d+.*")) {
+            return image.replaceFirst("([?&]w=)\\d+",
+                    "$11080");
+        }
+        return image + (image.contains("?") ? "&" : "?")
+                + "w=1080";
+    }
+
     private static String downloadImageFile(Context context,
             String image) throws Exception {
         checkParallelTaskLive();
-        String name = sha1(image) + ".img";
+        String sized = sizedImageUrl(image);
+        String name = sha1(sized) + ".img";
+        if (!sized.equals(image)) {
+            // Pre-sizing cache entry under the original
+            // URL's name: keep using it instead of
+            // re-downloading every Yahoo image once.
+            String legacyName = sha1(image) + ".img";
+            File legacy = imageFile(context, legacyName);
+            if (legacy.exists() && legacy.length() >= 1024) {
+                return legacyName;
+            }
+        }
         File file = imageFile(context, name);
         if (file.exists() && file.length() > 0
                 && (file.length() >= 1024
@@ -8637,7 +8684,18 @@ final class NewsStore {
         // is replaced atomically below, never deleted first,
         // so a failed refetch keeps the old bytes.
         file.getParentFile().mkdirs();
-        byte[] bytes = fetchBytes(image, 4 * 1024 * 1024);
+        byte[] bytes;
+        try {
+            bytes = fetchBytes(sized, 4 * 1024 * 1024);
+            if (!looksLikeImage(bytes)
+                    || !imageBytesDecodable(bytes)) {
+                throw new java.io.IOException("not an image");
+            }
+        } catch (Exception e) {
+            if (sized.equals(image)) throw e;
+            // Sized variant refused: fall back to original.
+            bytes = fetchBytes(image, 4 * 1024 * 1024);
+        }
         if (!looksLikeImage(bytes)
                 || !imageBytesDecodable(bytes)) {
             // Error pages / hotlink placeholders must not be
