@@ -28,6 +28,7 @@ import {
 import { getDeviceSync } from "./device_sync";
 import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readAssets, receiveAssets } from "./assets";
+import { readEnvironmentLatest } from "./environment_latest";
 import { readMail, receiveMail } from "./mail";
 import { proxyRadarTile } from "./radar_tile";
 import type { Env } from "./sources";
@@ -316,6 +317,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveAssets(request, env)
       : readAssets(env);
+  }
+
+  if (path === "/v1/environment") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    // The くらし app reads room temperature / CO2 for its
+    // resident notification with the embedded assets token.
+    if (!authorizedAssets(request, env)) return unauthorized();
+    return readEnvironmentLatest(env);
   }
 
   if (path === "/v1/mail") {

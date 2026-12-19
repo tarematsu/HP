@@ -2226,12 +2226,26 @@ public class MainActivityLayoutTest {
             panel.put("weatherMax", 15.2);
             panel.put("weatherMin", 3.6);
             panel.put("weatherPopMax", 20);
-            assertEquals("晴れ 12℃ 最高15℃/最低4℃ 降水確率20%",
+            assertEquals("晴れ 外12℃ 最高15℃/最低4℃ 降水確率20%",
                     NewsStore.formatWeatherSummary(panel));
             org.json.JSONObject bare = new org.json.JSONObject();
             bare.put("weatherCode", 3);
             assertEquals("曇り",
                     NewsStore.formatWeatherSummary(bare));
+            // Room temperature / CO2 line for the same
+            // resident notification.
+            org.json.JSONObject env = new org.json.JSONObject();
+            env.put("temperature", 23.46);
+            env.put("co2", 812);
+            assertEquals("室23.5℃ CO2 812ppm",
+                    NewsStore.formatEnvironmentSummary(env));
+            env.put("co2", 1200);
+            assertEquals("室23.5℃ CO2 1200ppm ⚠換気",
+                    NewsStore.formatEnvironmentSummary(env));
+            org.json.JSONObject envBare =
+                    new org.json.JSONObject();
+            assertEquals(null,
+                    NewsStore.formatEnvironmentSummary(envBare));
         } catch (Exception e) {
             throw new AssertionError(e);
         }

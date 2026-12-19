@@ -1701,14 +1701,14 @@ final class NewsStore {
     private static final long WEATHER_SUMMARY_MAX_AGE_MS =
             12L * 60 * 60 * 1000;
 
-    /** "晴れ 12℃ 最高15℃/最低4℃ 降水確率20%" or null. */
+    /** "晴れ 外12℃ 最高15℃/最低4℃ 降水確率20%" or null. */
     static String formatWeatherSummary(JSONObject panel) {
         if (panel == null) return null;
         StringBuilder out = new StringBuilder(
                 weatherCodeLabel(panel.optInt("weatherCode", -1)));
         double temp = panel.optDouble("weatherTemp", Double.NaN);
         if (!Double.isNaN(temp)) {
-            out.append(' ').append(Math.round(temp)).append("℃");
+            out.append(" 外").append(Math.round(temp)).append("℃");
         }
         double max = panel.optDouble("weatherMax", Double.NaN);
         double min = panel.optDouble("weatherMin", Double.NaN);
@@ -1781,6 +1781,114 @@ final class NewsStore {
             return formatWeatherSummary(panel);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    // Room temperature / CO2 for the same resident
+    // notification (user request). Values come from the
+    // homepanel-cloud environment state (native telemetry,
+    // 15-minute buckets) via a lightweight GET with the
+    // embedded assets token; the formatted line is cached in
+    // prefs so building the notification never touches the
+    // network. Fetches are throttled and piggyback on the
+    // mail IDLE reconnect cadence.
+    private static final String KEY_ENV_SUMMARY =
+            "environmentSummaryText";
+    private static final String KEY_ENV_SUMMARY_AT =
+            "environmentSummaryAt";
+    private static final String KEY_ENV_FETCH_AT =
+            "environmentFetchAt";
+    private static final long ENV_SUMMARY_MAX_AGE_MS =
+            2L * 60 * 60 * 1000;
+    private static final long ENV_FETCH_MIN_INTERVAL_MS =
+            20L * 60 * 1000;
+    static final String ENVIRONMENT_URL =
+            "https://homepanel-cloud.tarematsu.workers.dev"
+                    + "/v1/environment";
+
+    /** "室23.5℃ CO2 800ppm" (⚠換気 at >=1000ppm) or null. */
+    static String formatEnvironmentSummary(JSONObject env) {
+        if (env == null) return null;
+        StringBuilder out = new StringBuilder();
+        double temp = env.optDouble("temperature", Double.NaN);
+        if (!Double.isNaN(temp)) {
+            out.append("室").append(String.format(
+                    Locale.JAPAN, "%.1f", temp)).append("℃");
+        }
+        int co2 = env.optInt("co2", -1);
+        if (co2 >= 0) {
+            if (out.length() > 0) out.append(' ');
+            out.append("CO2 ").append(co2).append("ppm");
+            if (co2 >= 1000) out.append(" ⚠換気");
+        }
+        return out.length() == 0 ? null : out.toString();
+    }
+
+    /** Cached room line, or null when missing/stale. */
+    static String environmentSummaryLine(Context context) {
+        try {
+            android.content.SharedPreferences prefs =
+                    context.getSharedPreferences("news-ui",
+                            Context.MODE_PRIVATE);
+            String text = prefs.getString(KEY_ENV_SUMMARY, null);
+            long at = prefs.getLong(KEY_ENV_SUMMARY_AT, 0);
+            if (text == null) return null;
+            return System.currentTimeMillis() - at
+                    <= ENV_SUMMARY_MAX_AGE_MS ? text : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Refresh the cached room line from the cloud (throttled;
+     * failures keep the previous value). Call off the UI
+     * thread — the mail IDLE loop does, on its reconnect
+     * cadence, so no extra wakeups are added.
+     */
+    static void refreshEnvironmentSummary(Context context) {
+        try {
+            android.content.SharedPreferences prefs =
+                    context.getSharedPreferences("news-ui",
+                            Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            if (now - prefs.getLong(KEY_ENV_FETCH_AT, 0)
+                    < ENV_FETCH_MIN_INTERVAL_MS) {
+                return;
+            }
+            prefs.edit().putLong(KEY_ENV_FETCH_AT, now).apply();
+            String token = AssetsSecret.token();
+            if (token == null || token.trim().isEmpty()) return;
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(ENVIRONMENT_URL).openConnection();
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + token.trim());
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            try {
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) return;
+                String json;
+                try (InputStream in = conn.getInputStream()) {
+                    json = new String(readAll(in, 64 * 1024),
+                            StandardCharsets.UTF_8);
+                }
+                JSONObject env = new JSONObject(json);
+                String text = formatEnvironmentSummary(env);
+                if (text == null) return;
+                long observedAt = env.optLong("observedAt", 0);
+                prefs.edit()
+                        .putString(KEY_ENV_SUMMARY, text)
+                        .putLong(KEY_ENV_SUMMARY_AT,
+                                observedAt > 0 ? observedAt : now)
+                        .apply();
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception ignored) {
+            // Keep the previous cached line; staleness expiry
+            // in environmentSummaryLine drops it eventually.
         }
     }
 

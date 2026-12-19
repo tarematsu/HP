@@ -141,8 +141,11 @@ public class MailIdleService extends Service {
                 // Catch up on anything that arrived while the
                 // connection was down, then wait for pushes.
                 MailNotifier.check(this);
-                // Reconnect cadence doubles as the weather-line
-                // refresh (prefs read only, no extra traffic).
+                // Reconnect cadence doubles as the weather /
+                // room-line refresh (weather is a prefs read;
+                // room temperature/CO2 is one throttled
+                // lightweight GET, failures keep the cache).
+                NewsStore.refreshEnvironmentSummary(this);
                 refreshNotification(this);
                 GmailImap.runIdle(this, () -> running,
                         () -> MailNotifier.check(this));
@@ -175,18 +178,24 @@ public class MailIdleService extends Service {
         PendingIntent pending = PendingIntent.getActivity(this, 4301,
                 open, PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
-        // Weather line from the weather tab's cache rides along
-        // (user request); stale/missing cache keeps the plain
-        // waiting text.
+        // Weather (outside temperature etc. from the weather
+        // tab's cache) and room temperature/CO2 lines ride
+        // along (user request); stale/missing parts are
+        // omitted, and with neither the plain waiting title
+        // stands alone.
         String weather = NewsStore.weatherSummaryLine(this);
+        String room = NewsStore.environmentSummaryLine(this);
+        String line = weather == null ? room
+                : room == null ? weather
+                : weather + " / " + room;
         Notification.Builder builder =
                 new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_home)
                 .setContentTitle("新着メール待機中");
-        if (weather != null) {
-            builder.setContentText(weather)
+        if (line != null) {
+            builder.setContentText(line)
                     .setStyle(new Notification.BigTextStyle()
-                            .bigText(weather));
+                            .bigText(line));
         }
         return builder
                 .setOngoing(true)
