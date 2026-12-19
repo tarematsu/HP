@@ -2514,6 +2514,39 @@ public class MainActivityLayoutTest {
                 MainActivity.serviceIconResource("家賃"));
         assertEquals(0,
                 MainActivity.serviceIconResource("送金"));
+        // Card pie slices follow the icon brand colors;
+        // その他 falls back to the palette, and similar
+        // brand colors are lightness-shifted apart.
+        int[] pie = MainActivity.cardPieColors(new String[]{
+                "オクトパスエナジー", "ファミリーマート",
+                "Amazon", "ヤオコー川越今福店", "その他"});
+        assertEquals(android.graphics.Color.rgb(240, 85, 205),
+                pie[0]);
+        assertEquals(android.graphics.Color.rgb(0, 165, 75),
+                pie[1]);
+        assertEquals(android.graphics.Color.rgb(245, 146, 0),
+                pie[2]);
+        assertEquals(android.graphics.Color.rgb(230, 35, 35),
+                pie[3]);
+        for (int i = 0; i < pie.length; i++) {
+            for (int j = i + 1; j < pie.length; j++) {
+                int dr = android.graphics.Color.red(pie[i])
+                        - android.graphics.Color.red(pie[j]);
+                int dg = android.graphics.Color.green(pie[i])
+                        - android.graphics.Color.green(pie[j]);
+                int db = android.graphics.Color.blue(pie[i])
+                        - android.graphics.Color.blue(pie[j]);
+                assertTrue("pie colors distinct " + i + "/" + j,
+                        Math.sqrt(dr * dr + dg * dg + db * db)
+                                >= 110);
+            }
+        }
+        int[] reds = MainActivity.cardPieColors(new String[]{
+                "ヤオコー", "楽天カード"});
+        assertTrue("similar reds separated",
+                reds[0] != reds[1]);
+        assertEquals(0,
+                MainActivity.serviceBrandColor("その他"));
     }
 
     @Test

@@ -2884,6 +2884,138 @@ public class MainActivity extends Activity {
         return 0;
     }
 
+    /**
+     * Brand color of the bundled official icon, used for
+     * the card pie slice (and its legend frame) so the
+     * graph matches the icon. Representative colors were
+     * extracted from the bundled WebP icons and brightened
+     * where the icon color is too dark on the dark theme.
+     * Returns 0 for merchants without an official icon.
+     */
+    static int serviceBrandColor(String name) {
+        String n = name == null ? "" : name;
+        if (n.contains("ゆうちょ")) {
+            return Color.rgb(80, 185, 70);
+        }
+        if (n.contains("Olive") || n.contains("定額自動入金")) {
+            return Color.rgb(20, 175, 110);
+        }
+        if (n.contains("三井住友銀行")) {
+            return Color.rgb(0, 135, 85);
+        }
+        if (n.contains("三井住友") || n.contains("Vpass")) {
+            return Color.rgb(20, 165, 140);
+        }
+        if (n.contains("楽天")) {
+            return Color.rgb(215, 25, 30);
+        }
+        if (n.contains("エポス")) {
+            return Color.rgb(190, 80, 110);
+        }
+        if (n.contains("イオン")) {
+            return Color.rgb(200, 0, 140);
+        }
+        if (n.contains("奨学金") || n.contains("日本学生支援機構")
+                || n.contains("JASSO")) {
+            return Color.rgb(0, 175, 155);
+        }
+        if (n.contains("オクトパス") || n.contains("電気代")) {
+            return Color.rgb(240, 85, 205);
+        }
+        if (n.contains("SBI")) {
+            return Color.rgb(45, 115, 205);
+        }
+        if (n.contains("ファミリーマート")
+                || n.toUpperCase(java.util.Locale.ROOT)
+                        .contains("FAMILYMART")) {
+            return Color.rgb(0, 165, 75);
+        }
+        if (n.toUpperCase(java.util.Locale.ROOT)
+                .contains("AMAZON")) {
+            return Color.rgb(245, 146, 0);
+        }
+        if (n.contains("ヤオコー")) {
+            return Color.rgb(230, 35, 35);
+        }
+        return 0;
+    }
+
+    private static double colorDistance(int a, int b) {
+        int dr = Color.red(a) - Color.red(b);
+        int dg = Color.green(a) - Color.green(b);
+        int db = Color.blue(a) - Color.blue(b);
+        return Math.sqrt(dr * dr + dg * dg + db * db);
+    }
+
+    /** Mix toward white (amount > 0) or black (< 0). */
+    private static int shiftLightness(int color, float amount) {
+        float target = amount > 0 ? 255f : 0f;
+        float f = Math.abs(amount);
+        return Color.rgb(
+                Math.round(Color.red(color)
+                        + (target - Color.red(color)) * f),
+                Math.round(Color.green(color)
+                        + (target - Color.green(color)) * f),
+                Math.round(Color.blue(color)
+                        + (target - Color.blue(color)) * f));
+    }
+
+    /**
+     * Slice colors for the card pie: each merchant's icon
+     * brand color, falling back to the palette rotation
+     * for merchants without an icon (その他 etc.). When a
+     * color is too close to an already-used slice, its
+     * lightness is shifted until the slices stay distinct.
+     */
+    static int[] cardPieColors(String[] names) {
+        int[] colors = new int[names.length];
+        for (int i = 0; i < names.length; i++) {
+            int brand = serviceBrandColor(names[i]);
+            int base = brand != 0 ? brand
+                    : MF_PIE_COLORS[i % MF_PIE_COLORS.length];
+            int[] candidates = {
+                base,
+                shiftLightness(base, 0.4f),
+                shiftLightness(base, -0.4f),
+                shiftLightness(base, 0.65f),
+                shiftLightness(base, -0.6f),
+            };
+            if (brand == 0) {
+                // Rotation fallback: prefer an unused palette
+                // color before resorting to lightness shifts.
+                int[] paletteFirst = new int[
+                        MF_PIE_COLORS.length + candidates.length];
+                for (int j = 0; j < MF_PIE_COLORS.length; j++) {
+                    paletteFirst[j] = MF_PIE_COLORS[
+                            (i + j) % MF_PIE_COLORS.length];
+                }
+                System.arraycopy(candidates, 0, paletteFirst,
+                        MF_PIE_COLORS.length, candidates.length);
+                candidates = paletteFirst;
+            }
+            int best = candidates[0];
+            double bestMin = -1;
+            for (int candidate : candidates) {
+                double min = Double.MAX_VALUE;
+                for (int j = 0; j < i; j++) {
+                    min = Math.min(min,
+                            colorDistance(candidate, colors[j]));
+                }
+                if (min >= 110) {
+                    best = candidate;
+                    bestMin = min;
+                    break;
+                }
+                if (min > bestMin) {
+                    bestMin = min;
+                    best = candidate;
+                }
+            }
+            colors[i] = best;
+        }
+        return colors;
+    }
+
     private LinearLayout.LayoutParams badgeParams() {
         LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(dp(20), dp(20));
@@ -3188,7 +3320,15 @@ public class MainActivity extends Activity {
             LinearLayout pieRow = row();
             pieRow.setGravity(Gravity.CENTER_VERTICAL);
             pieRow.setPadding(0, dp(10), 0, 0);
-            pieRow.addView(cardPieChart(places, cardTotal),
+            String[] placeNames = new String[places.length()];
+            for (int i = 0; i < places.length(); i++) {
+                JSONObject place = places.optJSONObject(i);
+                placeNames[i] = place == null
+                        ? "" : place.optString("name");
+            }
+            int[] pieColors = cardPieColors(placeNames);
+            pieRow.addView(cardPieChart(places, cardTotal,
+                    pieColors),
                     new LinearLayout.LayoutParams(dp(140), dp(140)));
             LinearLayout legend = col();
             for (int i = 0; i < places.length(); i++) {
@@ -3198,7 +3338,7 @@ public class MainActivity extends Activity {
                 line.setPadding(dp(12), dp(3), 0, dp(3));
                 line.addView(pieLegendMarker(
                         place.optString("name"),
-                        MF_PIE_COLORS[i % MF_PIE_COLORS.length]),
+                        pieColors[i]),
                         new LinearLayout.LayoutParams(
                                 dp(20), dp(20)));
                 TextView label = tv(place.optString("name")
@@ -3789,7 +3929,8 @@ public class MainActivity extends Activity {
      * remainder is a dark empty track, over budget the slices fill
      * the whole circle in normal proportions.
      */
-    private View cardPieChart(JSONArray places, long cardTotal) {
+    private View cardPieChart(JSONArray places, long cardTotal,
+            int[] pieColors) {
         final long[] amounts = new long[places.length()];
         for (int i = 0; i < places.length(); i++) {
             JSONObject place = places.optJSONObject(i);
@@ -3815,8 +3956,7 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < amounts.length; i++) {
                     if (amounts[i] <= 0) continue;
                     float sweep = amounts[i] * 360f / denominator;
-                    paint.setColor(MF_PIE_COLORS[
-                            i % MF_PIE_COLORS.length]);
+                    paint.setColor(pieColors[i]);
                     canvas.drawArc(rect, start, sweep, false, paint);
                     start += sweep;
                 }
