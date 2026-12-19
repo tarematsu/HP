@@ -890,8 +890,8 @@ public class MainActivity extends Activity {
         sb.append("キャッシュ合計 ").append(formatBytes(store + images + cache));
         sb.append("\n記事データ ").append(formatBytes(store));
         sb.append("\n画像 ").append(formatBytes(images))
-                .append("（").append(stats.optInt("imageCount"))
-                .append("件）");
+                .append(" ").append(stats.optInt("imageCount"))
+                .append("件");
         sb.append("\nその他キャッシュ ").append(formatBytes(cache));
         sb.append("\nキャッシュ記事 ")
                 .append(stats.optInt("articleTotal")).append("件");
@@ -910,7 +910,7 @@ public class MainActivity extends Activity {
         long rx = android.net.TrafficStats.getUidRxBytes(uid);
         long tx = android.net.TrafficStats.getUidTxBytes(uid);
         if (rx >= 0 && tx >= 0) {
-            sb.append("\n通信量（起動後・このアプリ） 受信 ")
+            sb.append("\n通信量 受信 ")
                     .append(formatBytes(rx)).append(" / 送信 ")
                     .append(formatBytes(tx));
         }
