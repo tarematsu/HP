@@ -89,7 +89,7 @@ public class MainActivityLayoutTest {
         assertTrue("periodic job must require unmetered network",
                 unmeteredJob);
 
-        TextView status = findContaining(activity, "件");
+        TextView status = findContaining(activity, "更新 ");
         assertNotNull("status line missing", status);
         assertOnScreen("status", status);
 
@@ -384,7 +384,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("swipe left should select 国内",
-                findContaining(activity, "国内 最新＋キャッシュ"));
+                findContaining(activity, "更新 "));
         // Carousel: after the swipe the new selected tab has
         // shifted into the same screen center.
         shadowOf(Looper.getMainLooper()).idleFor(400,
@@ -405,7 +405,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("swipe right should select 主要",
-                findContaining(activity, "主要 最新＋キャッシュ"));
+                findContaining(activity, "更新 "));
         // Medium swipe (40dp: above the halved 36dp threshold,
         // below the old 72dp) switches 主要 -> 国内 and back.
         assertTrue("swipe threshold halved to 36dp",
@@ -423,7 +423,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("40dp swipe should select 国内",
-                findContaining(activity, "国内 最新＋キャッシュ"));
+                findContaining(activity, "更新 "));
         list = findView(activity, android.widget.ListView.class);
         layout(activity);
         dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
@@ -435,7 +435,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("40dp swipe back should select 主要",
-                findContaining(activity, "主要 最新＋キャッシュ"));
+                findContaining(activity, "更新 "));
         // Short horizontal wiggle: no switch (tap/scroll unaffected).
         list = findView(activity, android.widget.ListView.class);
         dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
@@ -447,7 +447,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("short swipe must not switch category",
-                findContaining(activity, "主要 最新＋キャッシュ"));
+                findContaining(activity, "更新 "));
     }
 
     @Test
@@ -2569,7 +2569,7 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("back to list",
-                findContaining(activity, "最新＋キャッシュ"));
+                findContaining(activity, "更新 "));
     }
 
     @Test

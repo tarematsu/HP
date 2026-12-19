@@ -717,10 +717,11 @@ public class MainActivity extends Activity {
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         logoMain.setGravity(Gravity.CENTER);
         logo.addView(logoMain);
-        TextView logoSub = tv(YAHOO_SOURCE.equals(selectedSource)
-                ? "J A P A N" : "オフライン閲覧可", 8, INK, false);
-        logoSub.setGravity(Gravity.CENTER);
-        logo.addView(logoSub);
+        if (YAHOO_SOURCE.equals(selectedSource)) {
+            TextView logoSub = tv("J A P A N", 8, INK, false);
+            logoSub.setGravity(Gravity.CENTER);
+            logo.addView(logoSub);
+        }
         bar.addView(logo, weight(1f));
         // Balance the settings button so the logo stays centered.
         // No refresh button: pull down at the list top to refresh.
@@ -1237,7 +1238,6 @@ public class MainActivity extends Activity {
         String when = fetched == 0 ? "未取得"
                 : new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
                         .format(new Date(fetched));
-        int shown = Math.min(visibleCount, articles.length());
         String tail = refreshing ? " ・ 更新中…"
                 : lastErrorAt >= fetched && lastErrorAt > 0
                         ? " ・ 更新失敗 "
@@ -1246,21 +1246,10 @@ public class MainActivity extends Activity {
                                         .format(new Date(lastErrorAt))
                                 + (lastError.isEmpty()
                                         ? "" : "（" + lastError + "）")
-                        : " ・ オフライン閲覧可";
-        if ("メール".equals(selectedSource)) {
-            int unread = 0;
-            for (int i = 0; i < mailAll.length(); i++) {
-                JSONObject mail = mailAll.optJSONObject(i);
-                if (mail != null && mail.optBoolean("unread", false)) {
-                    unread++;
-                }
-            }
-            statusView.setText(articles.length() + "件・未読"
-                    + unread + "件 ・ 最終同期 " + when + tail);
-            return;
-        }
-        if ("天気".equals(selectedSource)) {
-            statusView.setText("最終更新 " + when + tail);
+                        : "";
+        if ("メール".equals(selectedSource)
+                || "天気".equals(selectedSource)) {
+            statusView.setText("更新 " + when + tail);
             return;
         }
         if ("資産".equals(selectedSource)) {
@@ -1300,15 +1289,10 @@ public class MainActivity extends Activity {
                 }
                 return;
             }
-            statusView.setText("最終更新 " + when + tail);
+            statusView.setText("更新 " + when + tail);
             return;
         }
-        String where = YAHOO_SOURCE.equals(selectedSource)
-                ? selectedCategory
-                : selectedSource + " " + currentLabel();
-        statusView.setText(where + " 最新＋キャッシュ "
-                + articles.length() + "件（" + shown + "件表示中）"
-                + " ・ 最終更新 " + when + tail);
+        statusView.setText("更新 " + when + tail);
     }
 
     private void refreshList() {
