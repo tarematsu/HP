@@ -29,6 +29,14 @@ describe("asset snapshot payload", () => {
         bank: "ゆうちょ銀行",
         date: "2026-12-15",
       }],
+      transfers: [{
+        name: "定額自動入金（Olive）",
+        amount_yen: 30000,
+        from_bank: "ゆうちょ銀行",
+        to_bank: "三井住友銀行",
+        debit_date: "2026-12-28",
+        credit_date: "2027-01-05",
+      }],
       incomes: [{
         name: "給料",
         amount_yen: 263390,
@@ -102,6 +110,14 @@ describe("asset snapshot payload", () => {
         bank: "ゆうちょ銀行",
         date: "2026-12-15",
         detail: "",
+      }],
+      transfers: [{
+        name: "定額自動入金（Olive）",
+        amountYen: 30000,
+        fromBank: "ゆうちょ銀行",
+        toBank: "三井住友銀行",
+        debitDate: "2026-12-28",
+        creditDate: "2027-01-05",
       }],
       incomes: [{
         name: "給料",

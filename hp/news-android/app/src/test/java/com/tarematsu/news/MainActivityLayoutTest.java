@@ -1936,6 +1936,60 @@ public class MainActivityLayoutTest {
                 NewsStore.paymentBalanceText(balances[0]));
         assertEquals("差し引き不足 ¥1,000",
                 NewsStore.paymentBalanceText(-1000));
+        // Olive 定額自動入金 transfer: Dec 28 debit from
+        // ゆうちょ, Jan 5 credit to 三井住友銀行. Movement
+        // rows adjust per-bank cumulative only; surplus
+        // balances are unchanged, and the Jan 26 Olive
+        // payment becomes covered.
+        java.util.Map<String, Long> transferBanks =
+                new java.util.HashMap<>();
+        transferBanks.put("ゆうちょ銀行", 112028L);
+        transferBanks.put("三井住友銀行", 4700L);
+        org.json.JSONArray transferPayments =
+                NewsStore.buildAssetPayments(
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        new org.json.JSONObject(
+                                "{\"monthTotalYen\":21520,"
+                                + "\"prevMonthTotalYen\":4648}"),
+                        transferBanks, dec19,
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"定額自動入金（Olive）\","
+                                + "\"amountYen\":30000,"
+                                + "\"fromBank\":\"ゆうちょ銀行\","
+                                + "\"toBank\":\"三井住友銀行\","
+                                + "\"debitDate\":\"2026-12-28\","
+                                + "\"creditDate\":\"2027-01-05\"},"
+                                + "{\"name\":\"定額自動入金（Olive）\","
+                                + "\"amountYen\":30000,"
+                                + "\"fromBank\":\"ゆうちょ銀行\","
+                                + "\"toBank\":\"三井住友銀行\","
+                                + "\"debitDate\":\"2027-01-27\","
+                                + "\"creditDate\":\"2027-02-02\"}]"));
+        // Dec: Olive 12/26, transfer-out 12/28. Jan:
+        // transfer-in 1/5, Olive 1/26, transfer-out 1/27.
+        // Feb credit is beyond 来月 and dropped.
+        assertTrue(transferPayments.length() == 5);
+        org.json.JSONObject janOlive = null;
+        for (int i = 0; i < transferPayments.length(); i++) {
+            org.json.JSONObject row =
+                    transferPayments.optJSONObject(i);
+            if ("2027-01-26".equals(row.optString("date"))) {
+                janOlive = row;
+            }
+        }
+        assertTrue(janOlive != null);
+        // 4,648 - 30,000 + 21,520 = -3,832 <= 4,700: covered.
+        assertTrue(janOlive.optLong("cumulativeYen") == -3832);
+        assertTrue(janOlive.optBoolean("sufficient"));
+        long[] transferBalances =
+                NewsStore.paymentGroupBalances(
+                        transferPayments, 116728, dec19);
+        assertTrue(transferBalances[0] == 116728 - 4648);
+        assertTrue(transferBalances[1]
+                == 116728 - 4648 - 21520);
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);

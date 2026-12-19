@@ -2524,6 +2524,9 @@ public class MainActivity extends Activity {
                 shown++;
                 boolean paid = payment.optBoolean("paid");
                 boolean income = payment.optBoolean("income");
+                boolean transfer = payment.optBoolean("transfer");
+                boolean transferIn =
+                        payment.optBoolean("transferIn");
                 String date = payment.optString("date");
                 String dateText = date.length() >= 10
                         ? Integer.parseInt(date.substring(5, 7))
@@ -2552,9 +2555,12 @@ public class MainActivity extends Activity {
                         (dateText.isEmpty() ? ""
                                 : dateText + " ")
                                 + payment.optString("name"),
-                        (income ? "+" : "") + NewsStore.formatYen(
-                                payment.optLong("amount", 0)),
-                        paid ? GRAY
+                        (income || transferIn ? "+"
+                                : transfer ? "-" : "")
+                                + NewsStore.formatYen(
+                                        payment.optLong(
+                                                "amount", 0)),
+                        paid || transfer ? GRAY
                                 : income ? MF_TEAL
                                 : Color.rgb(235, 90, 90),
                         meta,

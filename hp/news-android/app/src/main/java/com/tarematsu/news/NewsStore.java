@@ -3328,6 +3328,9 @@ final class NewsStore {
                 String group = paymentGroup(
                         payment.optString("date"), updatedAt);
                 long amount = payment.optLong("amount", 0);
+                // Inter-account transfers move cash between
+                // banks; they never change the surplus total.
+                if (payment.optBoolean("transfer")) continue;
                 if (labels[0].equals(group)) {
                     if (payment.optBoolean("income")) {
                         if (payment.optBoolean("futureIncome")) {
@@ -3418,7 +3421,7 @@ final class NewsStore {
             java.util.Map<String, Long> accountTotals,
             long updatedAt) throws Exception {
         return buildAssetPayments(debts, recurring, card,
-                accountTotals, updatedAt, null, null);
+                accountTotals, updatedAt, null, null, null);
     }
 
     static JSONArray buildAssetPayments(JSONArray debts,
@@ -3428,7 +3431,7 @@ final class NewsStore {
             long updatedAt,
             JSONArray incomes) throws Exception {
         return buildAssetPayments(debts, recurring, card,
-                accountTotals, updatedAt, incomes, null);
+                accountTotals, updatedAt, incomes, null, null);
     }
 
     static JSONArray buildAssetPayments(JSONArray debts,
@@ -3438,6 +3441,19 @@ final class NewsStore {
             long updatedAt,
             JSONArray incomes,
             JSONArray paidPayments) throws Exception {
+        return buildAssetPayments(debts, recurring, card,
+                accountTotals, updatedAt, incomes, paidPayments,
+                null);
+    }
+
+    static JSONArray buildAssetPayments(JSONArray debts,
+            JSONArray recurring,
+            JSONObject card,
+            java.util.Map<String, Long> accountTotals,
+            long updatedAt,
+            JSONArray incomes,
+            JSONArray paidPayments,
+            JSONArray transfers) throws Exception {
         List<JSONObject> payments = new ArrayList<>();
         if (debts != null) {
             // 三井住友カード通常分とリボ払いは同じ引き落としなので
@@ -3697,6 +3713,46 @@ final class NewsStore {
                 payments.add(payment);
             }
         }
+        // Inter-account transfers (Olive 定額自動入金: debit
+        // the 27th, credit 4 business days later): movement,
+        // not payment/income. Two rows adjust each bank's
+        // cumulative balance on its own date; surplus totals
+        // skip them (paymentGroupBalances).
+        if (transfers != null) {
+            for (int i = 0; i < transfers.length(); i++) {
+                JSONObject entry = transfers.optJSONObject(i);
+                if (entry == null) continue;
+                long amount = entry.optLong("amountYen", 0);
+                String name = entry.optString("name").trim();
+                String from = entry.optString("fromBank");
+                String to = entry.optString("toBank");
+                String debit = entry.optString("debitDate");
+                String credit = entry.optString("creditDate");
+                if (amount <= 0 || name.isEmpty()
+                        || from.isEmpty() || to.isEmpty()
+                        || debit.isEmpty() || credit.isEmpty()) {
+                    continue;
+                }
+                JSONObject out = new JSONObject();
+                out.put("name", name);
+                out.put("amount", amount);
+                out.put("transfer", true);
+                out.put("transferOut", true);
+                out.put("date", debit);
+                out.put("bank", from);
+                out.put("detail", from + "→" + to + "（移動）");
+                payments.add(out);
+                JSONObject in = new JSONObject();
+                in.put("name", name);
+                in.put("amount", amount);
+                in.put("transfer", true);
+                in.put("transferIn", true);
+                in.put("date", credit);
+                in.put("bank", to);
+                in.put("detail", from + "→" + to + "（移動）");
+                payments.add(in);
+            }
+        }
         Collections.sort(payments, (a, b) -> {
             String da = a.optString("date");
             String db = b.optString("date");
@@ -3720,8 +3776,11 @@ final class NewsStore {
             long amount = payment.optLong("amount", 0);
             boolean income = payment.optBoolean("income");
             boolean paid = payment.optBoolean("paid");
+            boolean transfer = payment.optBoolean("transfer");
             long drawn = cumulative.getOrDefault(bank, 0L)
                     + (paid ? 0
+                            : payment.optBoolean("transferIn")
+                            ? -amount
                             : income
                             ? (payment.optBoolean("futureIncome")
                                     ? -amount : 0)
@@ -3733,6 +3792,19 @@ final class NewsStore {
                 payment.put("hasBalance", true);
                 payment.put("sufficient", true);
                 payment.put("statusText", "支払い済み");
+            } else if (transfer) {
+                payment.put("hasBalance", balance != null);
+                boolean sufficient = balance == null
+                        || drawn <= balance;
+                payment.put("sufficient", sufficient);
+                payment.put("statusText",
+                        payment.optBoolean("transferIn")
+                                ? "入金予定（移動）"
+                                : sufficient
+                                ? "出金予定（移動）"
+                                : "不足 " + formatYen(
+                                        drawn - balance)
+                                        + "（移動）");
             } else if (income) {
                 payment.put("hasBalance", balance != null);
                 payment.put("sufficient", true);
@@ -4315,7 +4387,8 @@ final class NewsStore {
                 debts, snapshot.optJSONArray("recurringPayments"),
                 card, accountTotals, updatedAt,
                 snapshot.optJSONArray("incomes"),
-                snapshot.optJSONArray("paidPayments"));
+                snapshot.optJSONArray("paidPayments"),
+                snapshot.optJSONArray("transfers"));
         // 現金 for the 差し引き余剰: bank deposits only.
         // SBI証券の現金（預り金・MRF）や投資信託は余剰に
         // 含めない (user request 2026-12-19).

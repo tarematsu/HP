@@ -71,6 +71,14 @@ export interface AssetPaidPayment {
   date: string;
   detail: string;
 }
+export interface AssetTransfer {
+  name: string;
+  amountYen: number;
+  fromBank: string;
+  toBank: string;
+  debitDate: string;
+  creditDate: string;
+}
 export interface AssetIncome {
   name: string;
   amountYen: number;
@@ -91,6 +99,10 @@ export interface AssetSnapshot {
   // the payment list and included in the group total, but not
   // in the surplus / sufficiency projection (already in cash).
   paidPayments: AssetPaidPayment[];
+  // Inter-account transfers (e.g. Olive 定額自動入金): shown
+  // as movement rows, adjust per-bank cumulative balances on
+  // debit/credit dates, never counted in surplus totals.
+  transfers: AssetTransfer[];
   incomes: AssetIncome[];
   history: AssetHistoryPoint[];
   updatedAt: string;
@@ -272,6 +284,30 @@ export function parseAssetSnapshot(
     paidPayments.push({ name: paymentName, amountYen, bank, date, detail });
   }
 
+  const transfers: AssetTransfer[] = [];
+  if (input.transfers !== undefined
+      && !Array.isArray(input.transfers)) {
+    return null;
+  }
+  for (const value of (input.transfers ?? [])
+      .slice(0, MAX_CATEGORIES)) {
+    const entry = record(value);
+    if (!entry) return null;
+    const transferName = name(entry.name);
+    const amountYen = yen(entry.amount_yen);
+    const fromBank = name(entry.from_bank);
+    const toBank = name(entry.to_bank);
+    const debitDate = validDate(entry.debit_date);
+    const creditDate = validDate(entry.credit_date);
+    if (!transferName || amountYen === null || amountYen <= 0
+        || !fromBank || !toBank || debitDate === null
+        || creditDate === null) return null;
+    transfers.push({
+      name: transferName, amountYen, fromBank, toBank,
+      debitDate, creditDate,
+    });
+  }
+
   const incomes: AssetIncome[] = [];
   if (input.incomes !== undefined && !Array.isArray(input.incomes)) {
     return null;
@@ -325,6 +361,7 @@ export function parseAssetSnapshot(
     debts,
     recurringPayments,
     paidPayments,
+    transfers,
     incomes,
     history,
     updatedAt: new Date(updatedAtMs).toISOString(),
