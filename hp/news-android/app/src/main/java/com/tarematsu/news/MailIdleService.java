@@ -179,16 +179,16 @@ public class MailIdleService extends Service {
         // (user request); stale/missing cache keeps the plain
         // waiting text.
         String weather = NewsStore.weatherSummaryLine(this);
-        String text = weather == null
-                ? "新着メールを待機中"
-                : weather + "\n新着メールを待機中";
-        return new Notification.Builder(this, CHANNEL_ID)
+        Notification.Builder builder =
+                new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_home)
-                .setContentTitle("メール受信（リアルタイム）")
-                .setContentText(weather == null
-                        ? text : weather)
-                .setStyle(new Notification.BigTextStyle()
-                        .bigText(text))
+                .setContentTitle("新着メール待機中");
+        if (weather != null) {
+            builder.setContentText(weather)
+                    .setStyle(new Notification.BigTextStyle()
+                            .bigText(weather));
+        }
+        return builder
                 .setOngoing(true)
                 .setContentIntent(pending)
                 .build();
@@ -198,13 +198,10 @@ public class MailIdleService extends Service {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
-        if (manager == null
-                || manager.getNotificationChannel(CHANNEL_ID)
-                        != null) {
-            return;
-        }
+        if (manager == null) return;
+        // Re-creating with the same id updates the visible name.
         NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "メール受信（リアルタイム）",
+                CHANNEL_ID, "新着メール待機中",
                 NotificationManager.IMPORTANCE_LOW);
         channel.setDescription(
                 "IMAP IDLEで新着メールを即時受信するための常駐表示");
