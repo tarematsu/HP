@@ -4,10 +4,26 @@ import test from 'node:test';
 
 const app = readFileSync(new URL('../public/app-resilient.js', import.meta.url), 'utf8');
 
-test('next video is fully preloaded, not metadata-only', () => {
-  assert.match(app, /findPlayable\(1 - state\.activeSlot, nextIndex\)/);
-  assert.doesNotMatch(app, /preloadOnly \? 'metadata'/);
+test('next video head is preloaded with a memory cap', () => {
+  // Preload is capped to a few seconds of head buffer (scaled by
+  // device memory) instead of holding a second full file, and it
+  // starts after a short delay so quick swipes do not spin up a
+  // throwaway download.
+  assert.match(app, /findPlayable\(1 - state\.activeSlot, nextIndex, true\)/);
+  assert.match(app, /PRELOAD_BUFFER_SECONDS/);
+  assert.match(app, /navigator\?\.deviceMemory/);
+  assert.match(app, /PRELOAD_DELAY_MS = 1200/);
+  assert.match(app, /enforcePreloadCap/);
   assert.match(app, /HAVE_FUTURE_DATA/);
+});
+
+test('memory pressure sheds the offscreen buffer', () => {
+  assert.match(app, /videoscraper:memory-pressure/);
+  assert.match(app, /MEMORY_PRESSURE_EVENT_NAME/);
+});
+
+test('feed items keep only id and mediaUrl', () => {
+  assert.match(app, /matches\.push\(\{ id, mediaUrl: item\.mediaUrl \}\)/);
 });
 
 test('swipe reuses the preloaded buffer instead of reloading', () => {

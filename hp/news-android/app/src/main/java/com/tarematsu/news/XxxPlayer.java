@@ -516,6 +516,15 @@ final class XxxPlayer {
             // Locked player (other tab / backgrounded):
             // its renderer is the biggest single holder.
             if (!authenticated) destroyPlayerView();
+        } else if (webView != null) {
+            // Foreground video playback under memory pressure:
+            // ask the player page to shed its offscreen preload
+            // buffer and stop fetching ahead on the active video.
+            // Playback itself continues; the next swipe reloads.
+            webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event("
+                            + "'videoscraper:memory-pressure'))",
+                    null);
         }
         if (webView != null) webView.clearCache(false);
         if (mangaView != null) mangaView.clearCache(false);

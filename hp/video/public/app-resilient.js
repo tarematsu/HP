@@ -31,6 +31,19 @@ const ORIENTATION_KEY = 'video-scraper-orientation';
 const NEXT_EVENT_NAME = 'videoscraper:next';
 const ADMIN_TOKEN_CHANGE_EVENT = 'videoscraper:admin-token-change';
 const FEED_PAGE_SIZE = 2000;
+// Memory care: the offscreen slot used to buffer the whole next
+// file (preload='auto' with no cap), so two full videos were held
+// at once. Cap the preloaded head to a few seconds -- enough for a
+// swipe to land on moving frames, after which playback buffering
+// takes over -- scaled by device memory. 0 means metadata only.
+const DEVICE_MEMORY_GB = Number(globalThis.navigator?.deviceMemory) || 4;
+const PRELOAD_BUFFER_SECONDS = DEVICE_MEMORY_GB <= 2 ? 0
+  : DEVICE_MEMORY_GB <= 4 ? 6 : 10;
+// Do not start preloading the instant a video activates: quick
+// swipes would otherwise spin up a second full download that is
+// thrown away, doubling peak buffer churn.
+const PRELOAD_DELAY_MS = 1200;
+const MEMORY_PRESSURE_EVENT_NAME = 'videoscraper:memory-pressure';
 
 function setMessage(text = '') {
   message.textContent = text;
@@ -70,7 +83,8 @@ const state = {
   moving: false,
   pointerStart: null,
   orientation: readOrientationPreference(),
-  feedGeneration: 0
+  feedGeneration: 0,
+  preloadTimer: null
 };
 
 function playbackBagStorageKey() {
@@ -182,7 +196,11 @@ async function fetchFeed(generation, seed) {
       const id = item?.id === undefined || item?.id === null ? '' : String(item.id);
       if (!id || seenIds.has(id)) continue;
       seenIds.add(id);
-      matches.push(item);
+      // Keep only what playback needs; 2000 full rows (with
+      // classification etc.) are dead weight for the session.
+      if (typeof item.mediaUrl === 'string' && item.mediaUrl) {
+        matches.push({ id, mediaUrl: item.mediaUrl });
+      }
     }
     cursor = typeof data.nextCursor === 'string' && data.nextCursor
       ? data.nextCursor
@@ -258,6 +276,29 @@ async function ensurePlaybackAuth() {
   return false;
 }
 
+function bufferedAheadSeconds(video) {
+  try {
+    let ahead = 0;
+    for (let i = 0; i < video.buffered.length; i += 1) {
+      ahead = Math.max(ahead, video.buffered.end(i) - video.currentTime);
+    }
+    return ahead;
+  } catch {
+    return 0;
+  }
+}
+
+// Stop the offscreen slot fetching once its head buffer reaches
+// the cap; switching preload to 'none' halts further download
+// while keeping what is already buffered for the swipe.
+function enforcePreloadCap(video, slot) {
+  if (slot === state.activeSlot) return;
+  if (PRELOAD_BUFFER_SECONDS > 0
+    && bufferedAheadSeconds(video) >= PRELOAD_BUFFER_SECONDS) {
+    video.preload = 'none';
+  }
+}
+
 function waitForVideo(video, url, token, slot, preloadOnly = false) {
   return new Promise((resolve) => {
     let settled = false;
@@ -266,6 +307,7 @@ function waitForVideo(video, url, token, slot, preloadOnly = false) {
       video.removeEventListener('loadeddata', onFrame);
       video.removeEventListener('canplay', onReady);
       video.removeEventListener('error', onError);
+      video.removeEventListener('progress', onProgress);
       video.removeEventListener('abort', onError);
     };
     const finish = (ok) => {
@@ -274,7 +316,15 @@ function waitForVideo(video, url, token, slot, preloadOnly = false) {
       cleanup();
       resolve(ok && token === state.slotTokens[slot]);
     };
-    const onReady = () => finish(true);
+    const onProgress = () => {
+      if (!preloadOnly) return;
+      enforcePreloadCap(video, slot);
+      if (video.preload === 'none'
+        && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        finish(true);
+      }
+    };
+    const onReady = () => { enforcePreloadCap(video, slot); finish(true); };
     const onError = () => finish(false);
     // First frame alone stalls as a still thumbnail; prefer canplay,
     // but do not block a slow network forever once a frame exists.
@@ -290,13 +340,16 @@ function waitForVideo(video, url, token, slot, preloadOnly = false) {
     cleanup = () => { clearTimeout(frameTimer); baseCleanup(); };
 
     video.addEventListener('loadeddata', onFrame);
+    video.addEventListener('progress', onProgress);
     video.addEventListener('canplay', onReady, { once: true });
     video.addEventListener('error', onError, { once: true });
     video.addEventListener('abort', onError, { once: true });
-    // The single offscreen slot fully buffers the next video so a
-    // swipe switches to moving frames; it is dropped on background
-    // or manga (memory care below), so at most one extra buffer.
-    video.preload = 'auto';
+    // The offscreen slot buffers only the head of the next video
+    // (PRELOAD_BUFFER_SECONDS, enforced on progress below and by
+    // the persistent progress handler) so a swipe switches to
+    // moving frames without holding a second full file.
+    video.preload = preloadOnly && PRELOAD_BUFFER_SECONDS === 0
+      ? 'metadata' : 'auto';
     video.muted = state.muted;
     if (video.getAttribute('src') !== url) {
       video.src = url;
@@ -380,6 +433,8 @@ async function startVideo(video) {
 
 function activateSlot(slot, index) {
   state.activeSlot = slot;
+  // The capped preload head is in hand; let normal playback
+  // buffering continue from there.
   videos[slot].preload = 'auto';
   setActiveItem(index);
   const video = videos[slot];
@@ -387,15 +442,30 @@ function activateSlot(slot, index) {
   video.classList.add('is-active');
 }
 
+function cancelPreloadTimer() {
+  if (state.preloadTimer !== null) {
+    clearTimeout(state.preloadTimer);
+    state.preloadTimer = null;
+  }
+}
+
 function preloadNext() {
+  cancelPreloadTimer();
   if (!state.items.length || state.activeIndex < 0) return;
   const nextIndex = state.activeIndex + 1;
   if (nextIndex >= state.items.length) return;
-  findPlayable(1 - state.activeSlot, nextIndex).catch(() => {});
+  const generation = state.feedGeneration;
+  state.preloadTimer = setTimeout(() => {
+    state.preloadTimer = null;
+    if (generation !== state.feedGeneration || state.moving) return;
+    if (document.visibilityState !== 'visible') return;
+    findPlayable(1 - state.activeSlot, nextIndex, true).catch(() => {});
+  }, PRELOAD_DELAY_MS);
 }
 
 async function showFirst() {
   if (!await ensurePlaybackAuth()) return;
+  cancelPreloadTimer();
   const generation = state.feedGeneration + 1;
   state.feedGeneration = generation;
   state.moving = true;
@@ -440,6 +510,7 @@ async function nextVideo(direction = -1) {
     return;
   }
   if (state.moving || !state.items.length) return;
+  cancelPreloadTimer();
   state.moving = true;
   setMessage('');
   const currentSlot = state.activeSlot;
@@ -478,6 +549,7 @@ async function nextVideo(direction = -1) {
     // Start the incoming video before it slides in so the transition
     // shows moving frames, not a still first-frame thumbnail; the
     // current video keeps playing until the slide finishes.
+    incoming.preload = 'auto';
     const playPromise = result.playable ? startVideo(incoming) : Promise.resolve(false);
     incoming.style.transform = transitionTransform(landscape, direction, true);
     incoming.classList.add('is-moving');
@@ -621,6 +693,7 @@ function resetSoundOff() {
   for (const item of videos) item.muted = true;
 }
 function pausePlaybackForManga() {
+  cancelPreloadTimer();
   resetSoundOff();
   videos.forEach((item, slot) => {
     item.pause();
@@ -633,9 +706,12 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') resetSoundOff();
   else {
     // Backgrounded: drop the offscreen preload buffer so parallel
-    // apps get the memory back; active video keeps its position.
+    // apps get the memory back; active video keeps its position
+    // but stops fetching ahead while hidden.
+    cancelPreloadTimer();
     videos.forEach((item, slot) => {
       if (slot !== state.activeSlot) resetSlot(slot);
+      else item.preload = 'none';
     });
   }
 });
@@ -649,6 +725,24 @@ for (const video of videos) {
 
 window.addEventListener('resize', refreshInactiveTransforms);
 screen.orientation?.addEventListener?.('change', refreshInactiveTransforms);
+
+// Keep enforcing the preload cap after waitForVideo settles:
+// canplay fires with only a second or two buffered, and without
+// this the offscreen slot would keep downloading the whole file.
+videos.forEach((video, slot) => {
+  video.addEventListener('progress', () => enforcePreloadCap(video, slot));
+});
+
+// Native onTrimMemory forwards here: shed the offscreen buffer
+// and stop the active video fetching ahead. The next swipe or
+// activation reloads / resumes buffering as usual.
+window.addEventListener(MEMORY_PRESSURE_EVENT_NAME, () => {
+  cancelPreloadTimer();
+  videos.forEach((video, slot) => {
+    if (slot !== state.activeSlot) resetSlot(slot);
+    else video.preload = 'none';
+  });
+});
 
 videos.forEach((video, slot) => {
   video.addEventListener('waiting', () => {
