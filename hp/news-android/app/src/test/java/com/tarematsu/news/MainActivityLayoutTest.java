@@ -3651,12 +3651,60 @@ public class MainActivityLayoutTest {
         assertEquals(2, account.size());
         assertEquals("111", account.get(0).id);
         assertEquals("@haizuki17", account.get(0).author);
-        assertTrue(account.get(0).meta.contains("未読3話"));
+        assertEquals("未読3話", account.get(0).unread);
         assertEquals("1027", account.get(0).continueEpisodeId);
         assertTrue(account.get(0).updatedAt > 0);
         assertEquals("2001", account.get(1).continueEpisodeId);
         assertEquals("第5話 つづき",
                 account.get(1).continueEpisodeTitle);
+
+        // Compact official-app rows: the account anchor wraps
+        // the whole card, so title/author/activity/unread/
+        // status must split into separate fields, not repeat
+        // as one huge title.
+        String cardBlob = "<li class=\"widget-antennaList-item\">"
+                + "<a href=\"/works/333\">時給1200円の魔物通訳士<br>"
+                + "心瑛タケハル<br><br>46分前閲覧<br><br>"
+                + "未読55話<br><br>連載中56話</a>"
+                + "<p class=\"widget-antennaList-author\">"
+                + "心瑛タケハル</p>"
+                + "<a href=\"/works/333/episodes/3001\">読む</a>"
+                + "</li>";
+        java.util.List<KakuyomuViewer.Work> blob =
+                KakuyomuViewer.parseAntennaWorks(cardBlob);
+        assertEquals(1, blob.size());
+        assertEquals("時給1200円の魔物通訳士", blob.get(0).title);
+        assertEquals("心瑛タケハル", blob.get(0).author);
+        assertEquals("46分前閲覧", blob.get(0).activity);
+        assertEquals("未読55話", blob.get(0).unread);
+        assertEquals("連載中 56話", blob.get(0).status);
+        assertEquals("3001", blob.get(0).continueEpisodeId);
+
+        // Ranking / search card: catchphrase anchor first, then
+        // the title anchor; meta carries stars, genre, status,
+        // character count and update date for one meta line.
+        String ranking = "<a href=\"/works/444\">"
+                + "もう誰も救さない。すべての人間に死を。</a>"
+                + "<h3><a href=\"/works/444\">"
+                + "勇者は、人類の滅亡を願ふ。 ／@haizuki17</a></h3>"
+                + "<a href=\"/users/haizuki17\">@haizuki17</a>"
+                + "<span>★3,163</span><span>現代ファンタジー</span>"
+                + "<span>連載中 30話</span>"
+                + "<span>223,841文字</span>"
+                + "<span>2026年12月19日更新</span>"
+                + "<a href=\"/works/555\">次の作品タイトル</a>";
+        java.util.List<KakuyomuViewer.Work> ranked =
+                KakuyomuViewer.parseWorks(ranking);
+        assertEquals(2, ranked.size());
+        assertEquals("勇者は、人類の滅亡を願ふ。",
+                ranked.get(0).title);
+        assertEquals("もう誰も救さない。すべての人間に死を。",
+                ranked.get(0).catchphrase);
+        assertEquals("@haizuki17", ranked.get(0).author);
+        assertEquals("連載中 30話", ranked.get(0).status);
+        assertEquals("223,841文字", ranked.get(0).charCount);
+        assertEquals("2026年12月19日更新",
+                ranked.get(0).updatedLabel);
 
         // Logged-in work page: 続きから読む link is the account
         // position.

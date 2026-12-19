@@ -11,6 +11,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -107,6 +111,16 @@ final class KakuyomuViewer {
         String stars = "";
         String meta = "";
         String intro = "";
+        // Compact list-row fields (official-app style). Kept
+        // separate so a row never has to render the raw card
+        // text (title + author + activity + unread + status)
+        // that list anchors sometimes wrap as one blob.
+        String catchphrase = "";
+        String activity = "";
+        String unread = "";
+        String status = "";
+        String charCount = "";
+        String updatedLabel = "";
         boolean following;
         long updatedAt;
         // Account-side 続きから読む position, when known.
@@ -834,67 +848,185 @@ final class KakuyomuViewer {
         }
     }
 
+    // Official-app accent colours for the list colour bar /
+    // catchphrase, picked deterministically per work.
+    private static final int[] ACCENTS = {
+        Color.rgb(66, 165, 245), Color.rgb(102, 187, 106),
+        Color.rgb(240, 98, 146), Color.rgb(239, 83, 80),
+        Color.rgb(255, 213, 79), Color.rgb(186, 104, 200),
+        Color.rgb(77, 208, 225), Color.rgb(242, 244, 247),
+    };
+
+    private int accentColor(Work work) {
+        return ACCENTS[Math.abs(work.id.hashCode())
+                % ACCENTS.length];
+    }
+
+    private TextView singleLine(String text, float sizeSp,
+                                int color, boolean bold) {
+        TextView view = tv(text, sizeSp, color, bold);
+        view.setSingleLine(true);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+        return view;
+    }
+
+    /** One meta line, parts joined with ・, duplicates dropped. */
+    private TextView metaLine(List<String[]> parts) {
+        SpannableStringBuilder builder =
+                new SpannableStringBuilder();
+        List<String> seen = new ArrayList<>();
+        for (String[] part : parts) {
+            String text = part[0] == null ? "" : part[0].trim();
+            if (text.isEmpty() || seen.contains(text)) continue;
+            boolean duplicate = false;
+            for (String kept : seen) {
+                if (kept.contains(text) || text.contains(kept)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (duplicate) continue;
+            seen.add(text);
+            if (builder.length() > 0) builder.append("・");
+            int from = builder.length();
+            builder.append(text);
+            int color = Integer.parseInt(part[1]);
+            if (color != GRAY) {
+                builder.setSpan(
+                        new ForegroundColorSpan(color), from,
+                        builder.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        if (builder.length() == 0) return null;
+        TextView view = tv("", 12, GRAY, false);
+        view.setText(builder);
+        view.setSingleLine(true);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+        return view;
+    }
+
+    private String[] part(String text) {
+        return new String[]{text, String.valueOf(GRAY)};
+    }
+
+    private String[] part(String text, int color) {
+        return new String[]{text, String.valueOf(color)};
+    }
+
+    /**
+     * Compact official-app style list row. List text sizes are
+     * fixed here; the Aa reading settings apply to the episode
+     * body only and never inflate rows.
+     *
+     * 閲覧履歴 / 直近更新: colour bar, title (1 line), author,
+     * meta 1 line (activity・unread・status), 読む button.
+     * ランキング / 検索: rank badge, catchphrase, title／author,
+     * meta 1 line (★・genre・status・chars・updated).
+     */
     private View workRow(Work work, int rank) {
-        LinearLayout cell = col();
-        cell.setPadding(dp(16), dp(14), dp(16), dp(14));
+        boolean accountTab = "閲覧履歴".equals(tab)
+                || "直近更新".equals(tab);
+        LinearLayout cell = row();
+        cell.setGravity(Gravity.CENTER_VERTICAL);
+        cell.setPadding(dp(12), dp(10), dp(12), dp(10));
+
         if (rank > 0) {
-            TextView rankView = tv(rank + "位", 12, FAINT, true);
-            cell.addView(rankView);
+            TextView badge = tv(String.valueOf(rank), 14,
+                    Color.rgb(20, 20, 22), true);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(rounded(
+                    Color.rgb(242, 244, 247), 2));
+            LinearLayout.LayoutParams badgeParams =
+                    new LinearLayout.LayoutParams(dp(30), dp(30));
+            badgeParams.rightMargin = dp(12);
+            badgeParams.gravity = Gravity.TOP;
+            cell.addView(badge, badgeParams);
+        } else if (accountTab) {
+            View bar = new View(activity);
+            bar.setBackgroundColor(accentColor(work));
+            LinearLayout.LayoutParams barParams =
+                    new LinearLayout.LayoutParams(dp(4), dp(44));
+            barParams.rightMargin = dp(12);
+            cell.addView(bar, barParams);
         }
-        TextView title = tv(work.title, 16, INK, true);
-        title.setLineSpacing(0, 1.25f);
-        cell.addView(title);
-        if (!work.author.isEmpty()) {
-            TextView author = tv(work.author, 13, GRAY, false);
-            author.setPadding(0, dp(4), 0, 0);
-            cell.addView(author);
+
+        LinearLayout main = col();
+        if (!accountTab && !work.catchphrase.isEmpty()
+                && !work.catchphrase.equals(work.title)) {
+            TextView catchView = tv(work.catchphrase, 16,
+                    accentColor(work), true);
+            catchView.setMaxLines(2);
+            catchView.setEllipsize(TextUtils.TruncateAt.END);
+            catchView.setLineSpacing(0, 1.2f);
+            main.addView(catchView);
         }
-        StringBuilder meta = new StringBuilder();
-        if (!work.stars.isEmpty()) {
-            meta.append("★").append(work.stars);
+        String titleText = work.title;
+        if (!accountTab && !work.author.isEmpty()) {
+            titleText = titleText + " ／" + work.author;
         }
-        if (!work.genre.isEmpty()) {
-            if (meta.length() > 0) meta.append("  ");
-            meta.append(work.genre);
+        TextView title = singleLine(titleText, 15, INK, true);
+        if (main.getChildCount() > 0) {
+            title.setPadding(0, dp(4), 0, 0);
         }
-        if (!work.meta.isEmpty()) {
-            if (meta.length() > 0) meta.append("  ");
-            meta.append(work.meta);
+        main.addView(title);
+        if (accountTab && !work.author.isEmpty()) {
+            TextView author = singleLine(work.author, 12,
+                    GRAY, false);
+            author.setPadding(0, dp(2), 0, 0);
+            main.addView(author);
         }
-        if (meta.length() > 0) {
-            TextView metaView = tv(meta.toString(), 12, GRAY, false);
-            metaView.setPadding(0, dp(6), 0, 0);
-            cell.addView(metaView);
-        }
-        if (!work.continueEpisodeId.isEmpty()) {
-            TextView next = tv("続き: "
-                    + (work.continueEpisodeTitle.isEmpty()
-                            ? "前回のエピソード"
-                            : work.continueEpisodeTitle),
-                    13, BLUE, false);
-            next.setPadding(0, dp(6), 0, 0);
-            cell.addView(next);
-        }
-        if (!work.intro.isEmpty()) {
-            TextView intro = tv(work.intro, 13, GRAY, false);
-            intro.setMaxLines(2);
-            intro.setEllipsize(
-                    android.text.TextUtils.TruncateAt.END);
-            intro.setLineSpacing(0, 1.3f);
-            intro.setPadding(0, dp(6), 0, 0);
-            cell.addView(intro);
-        }
-        if ("閲覧履歴".equals(tab)
-                && !work.continueEpisodeId.isEmpty()) {
-            TextView workPage = tv("作品ページ ›", 13, GRAY, false);
-            workPage.setPadding(0, dp(8), 0, 0);
-            workPage.setOnClickListener(v -> openWork(work.id));
-            cell.addView(workPage);
-            cell.setOnClickListener(v -> openEpisode(
-                    work.id, work.continueEpisodeId));
+        List<String[]> parts = new ArrayList<>();
+        if (accountTab) {
+            parts.add(part(work.activity));
+            parts.add(part(work.unread, BLUE));
+            parts.add(part(work.status));
+            if (parts.stream().allMatch(
+                    p -> p[0] == null || p[0].isEmpty())) {
+                parts.add(part(work.meta));
+            }
         } else {
-            cell.setOnClickListener(v -> openWork(work.id));
+            if (!work.stars.isEmpty()) {
+                parts.add(part("★" + work.stars));
+            }
+            parts.add(part(work.genre));
+            parts.add(part(work.status));
+            parts.add(part(work.charCount));
+            parts.add(part(work.updatedLabel));
+            if (work.status.isEmpty()
+                    && work.updatedLabel.isEmpty()) {
+                parts.add(part(work.meta));
+            }
         }
+        TextView meta = metaLine(parts);
+        if (meta != null) {
+            meta.setPadding(0, dp(3), 0, 0);
+            main.addView(meta);
+        }
+        cell.addView(main, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (accountTab) {
+            TextView read = tv("読む", 13, INK, false);
+            read.setGravity(Gravity.CENTER);
+            read.setBackground(rounded(BG2, 4));
+            read.setPadding(dp(14), dp(8), dp(14), dp(8));
+            LinearLayout.LayoutParams readParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            readParams.leftMargin = dp(10);
+            read.setOnClickListener(v -> {
+                if (!work.continueEpisodeId.isEmpty()) {
+                    openEpisode(work.id,
+                            work.continueEpisodeId);
+                } else {
+                    openWork(work.id);
+                }
+            });
+            cell.addView(read, readParams);
+        }
+        cell.setOnClickListener(v -> openWork(work.id));
         return cell;
     }
 
@@ -1107,6 +1239,18 @@ final class KakuyomuViewer {
         if (into.stars.isEmpty()) into.stars = from.stars;
         if (into.meta.isEmpty()) into.meta = from.meta;
         if (into.intro.isEmpty()) into.intro = from.intro;
+        if (into.catchphrase.isEmpty()) {
+            into.catchphrase = from.catchphrase;
+        }
+        if (into.activity.isEmpty()) into.activity = from.activity;
+        if (into.unread.isEmpty()) into.unread = from.unread;
+        if (into.status.isEmpty()) into.status = from.status;
+        if (into.charCount.isEmpty()) {
+            into.charCount = from.charCount;
+        }
+        if (into.updatedLabel.isEmpty()) {
+            into.updatedLabel = from.updatedLabel;
+        }
         if (into.continueEpisodeId.isEmpty()) {
             into.continueEpisodeId = from.continueEpisodeId;
             into.continueEpisodeTitle = from.continueEpisodeTitle;
@@ -1977,57 +2121,206 @@ final class KakuyomuViewer {
         "二次創作", "短編",
     };
 
-    static List<Work> parseWorks(String html) {
-        Map<String, Work> works = new LinkedHashMap<>();
-        Matcher anchors = Pattern.compile(
-                "(?is)<a[^>]+href=\"(?:https://kakuyomu\\.jp)?"
-                        + "/works/(\\d+)\"[^>]*>(.*?)</a>")
-                .matcher(html);
-        while (anchors.find()) {
-            String id = anchors.group(1);
-            String title = stripTags(anchors.group(2)).trim();
-            if (title.isEmpty() || works.containsKey(id)) continue;
-            // Skip navigation-ish short labels.
-            if (title.length() < 2) continue;
-            Work work = new Work();
-            work.id = id;
-            work.title = title;
-            int from = Math.max(0, anchors.start() - 200);
-            int to = Math.min(html.length(), anchors.end() + 2500);
-            String chunk = html.substring(from, to);
-            String text = stripTags(chunk);
-            Matcher stars = Pattern.compile("★\\s*([\\d,]+)")
-                    .matcher(text);
-            if (stars.find()) work.stars = stars.group(1);
+    /**
+     * First meaningful segment of a list anchor's text. Account
+     * list anchors wrap the whole card (title, author,
+     * activity, unread, status separated by line breaks), so
+     * taking the anchor text verbatim rendered every field
+     * again as one huge title.
+     */
+    static String cleanCardTitle(String raw) {
+        if (raw == null) return "";
+        for (String segment : raw.split("\\n")) {
+            String text = segment.trim();
+            if (text.length() < 2) continue;
+            if (text.matches(".*(分前|時間前|日前)"
+                    + "\\s*(閲覧|更新).*")
+                    || text.matches("未読\\s*[\\d,]+\\s*話")
+                    || text.matches("(連載中|完結済|完結)"
+                            + "\\s*[\\d,]+\\s*話")
+                    || "読む".equals(text)) {
+                continue;
+            }
+            // Cut any trailing card fields glued on one line.
+            text = text.replaceAll(
+                    "\\s+\\d+\\s*(分|時間|日)前\\s*(閲覧|更新).*$",
+                    "");
+            text = text.replaceAll(
+                    "\\s+未読\\s*[\\d,]+\\s*話.*$", "");
+            return text.trim();
+        }
+        return "";
+    }
+
+    /** Fill the compact list-row fields from card text. */
+    private static void extractListFields(Work work, String text) {
+        Matcher stars = Pattern.compile("★\\s*([\\d,]+)")
+                .matcher(text);
+        if (stars.find() && work.stars.isEmpty()) {
+            work.stars = stars.group(1);
+        }
+        if (work.genre.isEmpty()) {
             for (String genre : GENRES) {
                 if (text.contains(genre)) {
                     work.genre = genre;
                     break;
                 }
             }
+        }
+        Matcher status = Pattern.compile(
+                "(連載中|完結済|完結)\\s*([\\d,]+)\\s*話")
+                .matcher(text);
+        if (status.find() && work.status.isEmpty()) {
+            work.status = status.group(1) + " "
+                    + status.group(2) + "話";
+        }
+        Matcher chars = Pattern.compile("([\\d,]+)\\s*文字")
+                .matcher(text);
+        if (chars.find() && work.charCount.isEmpty()) {
+            work.charCount = chars.group(1) + "文字";
+        }
+        Matcher updated = Pattern.compile(
+                "(\\d{4}年\\d{1,2}月\\d{1,2}日"
+                        + "(?:\\s*\\d{1,2}:\\d{2})?\\s*更新)")
+                .matcher(text);
+        if (updated.find() && work.updatedLabel.isEmpty()) {
+            work.updatedLabel = updated.group(1)
+                    .replaceAll("\\s+", " ");
+            work.updatedAt = Math.max(work.updatedAt,
+                    parseDateEpoch(work.updatedLabel));
+        }
+        Matcher activity = Pattern.compile(
+                "(\\d+\\s*(?:分|時間|日)前\\s*(?:閲覧|更新)"
+                        + "|たった今\\s*(?:閲覧|更新)?"
+                        + "|昨日\\s*(?:閲覧|更新))")
+                .matcher(text);
+        if (activity.find() && work.activity.isEmpty()) {
+            work.activity = activity.group(1)
+                    .replaceAll("\\s+", "");
+        }
+        Matcher unread = Pattern.compile(
+                "未読\\s*([\\d,]+)\\s*話").matcher(text);
+        if (unread.find() && work.unread.isEmpty()) {
+            work.unread = "未読" + unread.group(1) + "話";
+        }
+        // Legacy combined meta (work page / fallbacks), built
+        // once from the split fields so nothing repeats.
+        if (work.meta.isEmpty()) {
+            StringBuilder meta = new StringBuilder();
+            if (!work.status.isEmpty()) meta.append(work.status);
+            if (!work.updatedLabel.isEmpty()) {
+                if (meta.length() > 0) meta.append("  ");
+                meta.append(work.updatedLabel);
+            }
+            work.meta = meta.toString();
+        }
+    }
+
+    private static void stripAuthorSuffix(Work work) {
+        if (work.author.isEmpty()) return;
+        for (String sep : new String[]{"／", "/"}) {
+            String suffix = sep + work.author;
+            if (work.title.endsWith(suffix)) {
+                work.title = work.title.substring(0,
+                        work.title.length() - suffix.length())
+                        .trim();
+            }
+            String spaced = sep + " " + work.author;
+            if (work.title.endsWith(spaced)) {
+                work.title = work.title.substring(0,
+                        work.title.length() - spaced.length())
+                        .trim();
+            }
+        }
+    }
+
+    static List<Work> parseWorks(String html) {
+        // Collect every work anchor first: a card links the work
+        // twice (catchphrase + title), and the card body runs
+        // until the next work's first anchor.
+        Pattern anchorPattern = Pattern.compile(
+                "(?is)<a([^>]+)>(.*?)</a>");
+        Pattern hrefPattern = Pattern.compile(
+                "href=\"(?:https://kakuyomu\\.jp)?/works/(\\d+)\"");
+        List<Object[]> anchors = new ArrayList<>();
+        Matcher matcher = anchorPattern.matcher(html);
+        while (matcher.find()) {
+            Matcher href = hrefPattern.matcher(matcher.group(1));
+            if (!href.find()) continue;
+            String text = cleanCardTitle(
+                    stripTags(matcher.group(2)));
+            if (text.length() < 2) continue;
+            anchors.add(new Object[]{href.group(1), text,
+                    matcher.group(1), matcher.start(),
+                    matcher.end()});
+        }
+        Map<String, Work> works = new LinkedHashMap<>();
+        Map<String, Integer> firstAnchor = new LinkedHashMap<>();
+        for (int i = 0; i < anchors.size(); i++) {
+            firstAnchor.putIfAbsent(
+                    (String) anchors.get(i)[0], i);
+        }
+        List<String> order = new ArrayList<>(firstAnchor.keySet());
+        for (int n = 0; n < order.size() && works.size() < 100;
+                n++) {
+            String id = order.get(n);
+            int from = (Integer) anchors.get(
+                    firstAnchor.get(id))[3];
+            int to = n + 1 < order.size()
+                    ? (Integer) anchors.get(
+                            firstAnchor.get(order.get(n + 1)))[3]
+                    : Math.min(html.length(), from + 6000);
+            // Include a little before the first anchor (rank /
+            // meta can precede it) without reaching the
+            // previous card's tail.
+            int chunkFrom = Math.max(0, from - 200);
+            String chunk = html.substring(chunkFrom, to);
+            Work work = new Work();
+            work.id = id;
+            // Classify this work's anchors: catchphrase vs
+            // title by class hints; unclassified duplicates
+            // keep the first as catchphrase (the order the
+            // genre-ranking / search cards use) and the next
+            // distinct text as the title.
+            for (Object[] anchor : anchors) {
+                if (!id.equals(anchor[0])) continue;
+                String text = (String) anchor[1];
+                String attrs = ((String) anchor[2])
+                        .toLowerCase();
+                int at = (Integer) anchor[3];
+                String before = html.substring(
+                        Math.max(0, at - 200), at).toLowerCase();
+                boolean catchHint = attrs.contains("catch")
+                        || before.contains("catchphrase")
+                        || before.contains("catch-phrase");
+                boolean titleHint = attrs.contains("title")
+                        || before.contains("work-title")
+                        || before.contains("rankingwork-title");
+                if (catchHint && work.catchphrase.isEmpty()) {
+                    work.catchphrase = text;
+                } else if (titleHint && work.title.isEmpty()) {
+                    work.title = text;
+                } else if (work.title.isEmpty()) {
+                    work.title = text;
+                } else if (!text.equals(work.title)
+                        && work.catchphrase.isEmpty()) {
+                    work.catchphrase = work.title;
+                    work.title = text;
+                }
+            }
+            if (work.title.isEmpty()) continue;
+            String text = stripTags(chunk);
             Matcher author = Pattern.compile(
                     "(?is)<a[^>]+href=\"/users/([^/\"]+)\"[^>]*>"
                             + "(.*?)</a>").matcher(chunk);
             if (author.find()) {
                 work.authorId = author.group(1);
-                work.author = stripTags(author.group(2)).trim();
+                work.author = cleanCardTitle(
+                        stripTags(author.group(2)));
             }
-            Matcher meta = Pattern.compile(
-                    "(連載中|完結済|完結)\\s*([\\d,]+)\\s*話")
-                    .matcher(text);
-            if (meta.find()) {
-                work.meta = meta.group(1) + " " + meta.group(2) + "話";
-            }
-            Matcher updated = Pattern.compile(
-                    "(\\d{4}年\\d{1,2}月\\d{1,2}日[^<]{0,12}更新)")
-                    .matcher(text);
-            if (updated.find()) {
-                work.meta = (work.meta.isEmpty() ? ""
-                        : work.meta + "  ") + updated.group(1);
-                work.updatedAt = parseDateEpoch(updated.group(1));
-            }
+            stripAuthorSuffix(work);
+            extractListFields(work, text);
             works.put(id, work);
-            if (works.size() >= 100) break;
         }
         return new ArrayList<>(works.values());
     }
@@ -2053,7 +2346,10 @@ final class KakuyomuViewer {
                     .matcher(chunk);
             Work work = null;
             while (title.find()) {
-                String text = stripTags(title.group(2)).trim();
+                // The anchor can wrap the whole card; keep only
+                // its first segment as the title.
+                String text = cleanCardTitle(
+                        stripTags(title.group(2)));
                 if (text.length() < 2
                         || "読む".equals(text)
                         || text.contains("続き")) {
@@ -2070,7 +2366,8 @@ final class KakuyomuViewer {
                     "(?is)widget-antennaList-author[^>]*>(.*?)</p>")
                     .matcher(chunk);
             if (author.find()) {
-                work.author = stripTags(author.group(1)).trim();
+                work.author = cleanCardTitle(
+                        stripTags(author.group(1)));
             }
             if (work.author.isEmpty()) {
                 Matcher user = Pattern.compile(
@@ -2078,31 +2375,12 @@ final class KakuyomuViewer {
                                 + "[^>]*>(.*?)</a>").matcher(chunk);
                 if (user.find()) {
                     work.authorId = user.group(1);
-                    work.author = stripTags(user.group(2)).trim();
+                    work.author = cleanCardTitle(
+                            stripTags(user.group(2)));
                 }
             }
-            Matcher unread = Pattern.compile(
-                    "未読\\s*([\\d,]+)\\s*話").matcher(text);
-            if (unread.find()) {
-                work.meta = "未読" + unread.group(1) + "話";
-            }
-            Matcher stars = Pattern.compile("★\\s*([\\d,]+)")
-                    .matcher(text);
-            if (stars.find()) work.stars = stars.group(1);
-            for (String genre : GENRES) {
-                if (text.contains(genre)) {
-                    work.genre = genre;
-                    break;
-                }
-            }
-            Matcher updated = Pattern.compile(
-                    "(\\d{4}年\\d{1,2}月\\d{1,2}日"
-                            + "[^<]{0,12}更新)").matcher(text);
-            if (updated.find()) {
-                work.meta = (work.meta.isEmpty() ? ""
-                        : work.meta + "  ") + updated.group(1);
-                work.updatedAt = parseDateEpoch(updated.group(1));
-            }
+            extractListFields(work, text);
+            stripAuthorSuffix(work);
             Matcher cont = Pattern.compile(
                     "(?is)<a[^>]+href=\"(?:https://kakuyomu\\.jp)?"
                             + "/works/" + Pattern.quote(work.id)
@@ -2150,10 +2428,13 @@ final class KakuyomuViewer {
                                     Math.max(0, around - 2000),
                                     Math.min(html.length(),
                                             around + 500))));
-            if (unread.find() && !work.meta.contains("未読")) {
-                work.meta = "未読" + unread.group(1) + "話"
-                        + (work.meta.isEmpty()
-                                ? "" : "  " + work.meta);
+            if (unread.find() && work.unread.isEmpty()) {
+                work.unread = "未読" + unread.group(1) + "話";
+            }
+            if (around >= 0) {
+                extractListFields(work, stripTags(html.substring(
+                        Math.max(0, around - 2000),
+                        Math.min(html.length(), around + 500))));
             }
         }
         return works;
