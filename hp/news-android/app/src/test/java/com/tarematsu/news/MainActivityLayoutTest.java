@@ -3874,6 +3874,15 @@ public class MainActivityLayoutTest {
                 KakuyomuViewer.workReadLabel(false));
         assertEquals("続きから読む",
                 KakuyomuViewer.workReadLabel(true));
+        // Work page shows both buttons only for a started
+        // work with a known first episode; a new work gets
+        // 最初から読む alone.
+        assertTrue(KakuyomuViewer.showFirstReadButton(
+                true, true));
+        assertTrue(!KakuyomuViewer.showFirstReadButton(
+                false, true));
+        assertTrue(!KakuyomuViewer.showFirstReadButton(
+                true, false));
 
         // 目次 greying: episodes before the furthest
         // continue position (account or device) are read,

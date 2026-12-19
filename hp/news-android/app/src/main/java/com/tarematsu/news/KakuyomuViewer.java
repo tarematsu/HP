@@ -240,6 +240,17 @@ final class KakuyomuViewer {
     }
 
     /**
+     * Whether the work page also shows a subdued
+     * 最初から読む button beside 続きから読む: only for a
+     * started work whose first episode is known. A new
+     * work shows 最初から読む alone as the primary button.
+     */
+    static boolean showFirstReadButton(boolean started,
+                                       boolean hasEpisodes) {
+        return started && hasEpisodes;
+    }
+
+    /**
      * Furthest continue position among the given episode ids
      * (account 続き位置 and on-device history), as an index
      * into the episode list, or -1 when none of them is in
@@ -1890,7 +1901,21 @@ final class KakuyomuViewer {
         if (!fresh) restoreScroll(scroll, workScrollY);
 
         LinearLayout actions = row();
+        actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.setPadding(dp(16), dp(12), dp(16), dp(16));
+        if (showFirstReadButton(started,
+                !work.episodes.isEmpty())) {
+            // Started work: 続きから読む is the star, so
+            // 最初から読む sits beside it small, faint and
+            // background-less to stay out of the way.
+            TextView first = tv("最初から読む", 13, FAINT,
+                    false);
+            first.setGravity(Gravity.CENTER);
+            first.setPadding(dp(4), dp(12), dp(12), dp(12));
+            first.setOnClickListener(v -> openEpisode(
+                    work.id, work.episodes.get(0).id));
+            actions.addView(first);
+        }
         TextView read = tv(workReadLabel(started),
                 16, Color.WHITE, true);
         read.setGravity(Gravity.CENTER);
@@ -1916,8 +1941,7 @@ final class KakuyomuViewer {
             }
         });
         actions.addView(read, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(actions);
         ((MainActivity) activity).setContentViewWithInsets(root);
     }
