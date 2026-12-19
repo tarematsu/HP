@@ -10,6 +10,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
@@ -24,6 +27,8 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -91,6 +96,12 @@ final class GmailImap {
 
     static void clearCredentials(Context context) {
         prefs(context).edit().clear().apply();
+        synchronized (INBOX_LOCK) {
+            closePooledLocked();
+            // Cached mail belongs to the old account; drop it.
+            new File(context.getFilesDir(),
+                    INBOX_CACHE_FILE).delete();
+        }
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -159,30 +170,185 @@ final class GmailImap {
         }
     }
 
+    // ---------- inbox snapshot (incremental) ----------
+    //
+    // Refresh used to SEARCH ALL and re-download the newest 100
+    // messages with bodies (BODY.PEEK[]<0.192KB> each) on every
+    // tap, which made the update button feel slow. Now the
+    // window is read with one lightweight sequence FETCH
+    // (UID FLAGS INTERNALDATE for the last 100), bodies are
+    // downloaded only for UIDs not already in the on-device
+    // cache, and the TLS+LOGIN connection is pooled for a few
+    // minutes so repeat refreshes skip the handshake. A refresh
+    // with no new mail is one SELECT + one small FETCH.
+
+    private static final String INBOX_CACHE_FILE =
+            "mail-inbox-cache.json";
+    private static final Object INBOX_LOCK = new Object();
+    private static Client pooledClient;
+    private static long pooledLastUsedMs;
+    private static final long POOLED_MAX_IDLE_MS = 4L * 60 * 1000;
+
+    /** First sequence number of the newest-INBOX_LIMIT window. */
+    static int windowStart(int exists) {
+        return Math.max(1, exists - INBOX_LIMIT + 1);
+    }
+
+    /** Window UIDs whose bodies are not cached yet, in order. */
+    static List<Long> missingUids(List<Long> windowUids,
+            Set<Long> cachedUids) {
+        List<Long> missing = new ArrayList<>();
+        for (Long uid : windowUids) {
+            if (!cachedUids.contains(uid)) missing.add(uid);
+        }
+        return missing;
+    }
+
+    private static void closePooledLocked() {
+        if (pooledClient != null) {
+            pooledClient.close();
+            pooledClient = null;
+        }
+    }
+
+    private static final class InboxCache {
+        long uidValidity;
+        final Map<Long, JSONObject> byUid = new HashMap<>();
+    }
+
+    private static InboxCache loadInboxCache(Context context) {
+        InboxCache cache = new InboxCache();
+        File file = new File(context.getFilesDir(),
+                INBOX_CACHE_FILE);
+        try (InputStream in = new BufferedInputStream(
+                new FileInputStream(file))) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = in.read(buffer)) >= 0) {
+                out.write(buffer, 0, read);
+                if (out.size() > 32 * 1024 * 1024) return cache;
+            }
+            JSONObject root = new JSONObject(
+                    out.toString(StandardCharsets.UTF_8.name()));
+            cache.uidValidity = root.optLong("uidValidity", 0);
+            JSONArray messages = root.optJSONArray("messages");
+            if (messages != null) {
+                for (int i = 0; i < messages.length(); i++) {
+                    JSONObject mail = messages.optJSONObject(i);
+                    if (mail == null) continue;
+                    long uid = mail.optLong("id", 0);
+                    if (uid > 0) cache.byUid.put(uid, mail);
+                }
+            }
+        } catch (Exception ignored) {
+            // Missing/corrupt cache: full fetch this once.
+            cache.byUid.clear();
+            cache.uidValidity = 0;
+        }
+        return cache;
+    }
+
+    private static void saveInboxCache(Context context,
+            long uidValidity, JSONArray messages) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("uidValidity", uidValidity);
+            root.put("messages", messages);
+            File file = new File(context.getFilesDir(),
+                    INBOX_CACHE_FILE);
+            File tmp = new File(context.getFilesDir(),
+                    INBOX_CACHE_FILE + ".tmp");
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                out.write(root.toString()
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            if (!tmp.renameTo(file)) tmp.delete();
+        } catch (Exception ignored) {
+            // Cache is an optimisation; refresh still succeeded.
+        }
+    }
+
     /**
      * Latest inbox messages in the snapshot shape NewsStore
      * already renders: {messages:[{id,from,subject,snippet,body,
-     * dateMs,unread,attachments}]} newest first.
+     * dateMs,unread,attachments}]} newest first. Incremental:
+     * only new UIDs download bodies (see above).
      */
     static JSONObject fetchInboxSnapshot(Context context)
             throws Exception {
-        try (Client client = connect(context)) {
-            client.select("INBOX");
-            List<Long> uids = client.search("ALL");
-            if (uids.size() > INBOX_LIMIT) {
-                uids = uids.subList(uids.size() - INBOX_LIMIT,
-                        uids.size());
+        synchronized (INBOX_LOCK) {
+            InboxCache cache = loadInboxCache(context);
+            boolean reused = pooledClient != null
+                    && System.currentTimeMillis() - pooledLastUsedMs
+                            < POOLED_MAX_IDLE_MS;
+            if (!reused) closePooledLocked();
+            try {
+                if (pooledClient == null) {
+                    pooledClient = connect(context);
+                } else {
+                    // Fail fast if the pooled socket died while
+                    // idle; restored after SELECT succeeds.
+                    pooledClient.setTimeout(10000);
+                }
+                JSONObject snapshot = fetchInboxWith(
+                        context, pooledClient, cache);
+                pooledLastUsedMs = System.currentTimeMillis();
+                return snapshot;
+            } catch (Exception e) {
+                closePooledLocked();
+                if (!reused) throw e;
+                // Stale pooled connection: one fresh retry.
+                pooledClient = connect(context);
+                try {
+                    JSONObject snapshot = fetchInboxWith(
+                            context, pooledClient, cache);
+                    pooledLastUsedMs =
+                            System.currentTimeMillis();
+                    return snapshot;
+                } catch (Exception retryError) {
+                    closePooledLocked();
+                    throw retryError;
+                }
             }
-            List<Message> messages = client.fetch(uids);
-            JSONArray array = new JSONArray();
-            for (Message message : messages) {
-                array.put(message.toJson());
-            }
-            JSONObject snapshot = new JSONObject();
-            snapshot.put("messages", array);
-            snapshot.put("uidValidity", client.uidValidity);
-            return snapshot;
         }
+    }
+
+    private static JSONObject fetchInboxWith(Context context,
+            Client client, InboxCache cache) throws Exception {
+        client.select("INBOX");
+        client.setTimeout(30000);
+        if (cache.uidValidity != client.uidValidity) {
+            cache.byUid.clear();
+        }
+        List<Client.FetchPart> window = client.fetchWindowMeta();
+        List<Long> windowUids = new ArrayList<>();
+        for (Client.FetchPart part : window) {
+            windowUids.add(part.uid);
+        }
+        List<Long> missing = missingUids(
+                windowUids, cache.byUid.keySet());
+        for (Message message : client.fetch(missing)) {
+            cache.byUid.put(message.uid, message.toJson());
+        }
+        List<JSONObject> messages = new ArrayList<>();
+        for (Client.FetchPart part : window) {
+            JSONObject mail = cache.byUid.get(part.uid);
+            if (mail == null) continue;
+            // Flags are authoritative from the window FETCH;
+            // on-device read state is applied by the caller.
+            mail.put("unread", !part.flags.contains("\\Seen"));
+            messages.add(mail);
+        }
+        messages.sort((a, b) -> Long.compare(
+                b.optLong("dateMs", 0), a.optLong("dateMs", 0)));
+        JSONArray array = new JSONArray();
+        for (JSONObject mail : messages) array.put(mail);
+        saveInboxCache(context, client.uidValidity, array);
+        JSONObject snapshot = new JSONObject();
+        snapshot.put("messages", array);
+        snapshot.put("uidValidity", client.uidValidity);
+        return snapshot;
     }
 
     /**
@@ -896,7 +1062,7 @@ final class GmailImap {
                     .createSocket(HOST, PORT);
             socket.setSoTimeout(30000);
             socket.startHandshake();
-            in = new BufferedInputStream(socket.getInputStream());
+            in = new BufferedInputStream(socket.getInputStream(), 65536);
             out = socket.getOutputStream();
             readLine(); // greeting
             Response login = command("LOGIN " + quote(email)
@@ -962,6 +1128,26 @@ final class GmailImap {
             }
             Collections.sort(uids);
             return uids;
+        }
+
+        void setTimeout(int ms) throws Exception {
+            if (socket != null) socket.setSoTimeout(ms);
+        }
+
+        /**
+         * UID/FLAGS/INTERNALDATE for the newest INBOX_LIMIT
+         * messages by sequence number: one small round trip,
+         * no SEARCH ALL over the whole mailbox, no bodies.
+         */
+        List<FetchPart> fetchWindowMeta() throws Exception {
+            if (exists <= 0) return new ArrayList<>();
+            Response response = command("FETCH "
+                    + windowStart(exists)
+                    + ":* (UID FLAGS INTERNALDATE)");
+            if (!response.ok) {
+                throw new IOException("メール一覧の取得に失敗しました");
+            }
+            return response.fetches;
         }
 
         List<Message> fetch(List<Long> uids) throws Exception {
@@ -1055,7 +1241,7 @@ final class GmailImap {
             }
         }
 
-        private static final class FetchPart {
+        static final class FetchPart {
             long uid;
             String flags = "";
             String internalDate;

@@ -2524,6 +2524,20 @@ public class MainActivityLayoutTest {
         assertTrue(!GmailImap.isIdleChangeLine("* OK Still here"));
         assertTrue(!GmailImap.isIdleChangeLine("+ idling"));
         assertTrue(!GmailImap.isIdleChangeLine(null));
+        // Incremental inbox refresh: sequence window + UID diff,
+        // so a no-new-mail refresh downloads no bodies.
+        assertEquals(1, GmailImap.windowStart(0));
+        assertEquals(1, GmailImap.windowStart(100));
+        assertEquals(51, GmailImap.windowStart(150));
+        assertEquals(java.util.Arrays.asList(103L),
+                GmailImap.missingUids(
+                        java.util.Arrays.asList(101L, 102L, 103L),
+                        new java.util.HashSet<>(
+                                java.util.Arrays.asList(101L, 102L))));
+        assertTrue(GmailImap.missingUids(
+                java.util.Arrays.asList(101L),
+                new java.util.HashSet<>(
+                        java.util.Arrays.asList(101L))).isEmpty());
 
         assertTrue("no code in plain mail",
                 MailNotifier.extractCode("請求書", "金額は 123456 円")

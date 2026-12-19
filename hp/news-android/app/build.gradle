@@ -10,8 +10,8 @@ android {
         applicationId 'com.tarematsu.news'
         minSdk 28
         targetSdk 35
-        versionCode 93
-        versionName '1.8.68'
+        versionCode 94
+        versionName '1.8.69'
     }
 
     compileOptions {
