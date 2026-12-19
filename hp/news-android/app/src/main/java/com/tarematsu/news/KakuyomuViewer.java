@@ -24,6 +24,7 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -3699,7 +3700,8 @@ final class KakuyomuViewer {
      * Reflect this episode view into the Kakuyomu account
      * (閲覧履歴 / 続きから読む position). The episode HTML was
      * already fetched with the session cookie; loading the same
-     * page once in a 1px WebView (images off) also runs the
+     * page once in a 1px WebView (image/CSS/font/media
+     * subresources blocked) also runs the
      * site's own recording scripts, exactly like viewing it in
      * a browser, so the account history moves even if the
      * record is made client-side. Destroyed shortly after load
@@ -3715,6 +3717,10 @@ final class KakuyomuViewer {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setLoadsImagesAutomatically(false);
+        // Stronger than loadsImagesAutomatically (which
+        // still lets CSS backgrounds through): no network
+        // image loads at all in the invisible view.
+        settings.setBlockNetworkImage(true);
         settings.setUserAgentString(UA);
         hardenWebSettings(settings);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -3727,6 +3733,28 @@ final class KakuyomuViewer {
             public boolean shouldOverrideUrlLoading(
                     WebView v, WebResourceRequest request) {
                 return !isKakuyomuUrl(request.getUrl());
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                    WebView v, WebResourceRequest request) {
+                // The 1px view exists only to run the
+                // site's recording scripts: HTML, JS and
+                // the recording XHR/beacon pass, while
+                // images / CSS / fonts / media (the bulk
+                // of an episode page's bytes) never leave
+                // the device. Empty 200, not an error, so
+                // page JS sees a loaded-but-empty resource.
+                if (blockReflectionSubresource(
+                        request.getUrl().toString(),
+                        request.isForMainFrame(),
+                        request.getRequestHeaders())) {
+                    return new WebResourceResponse(
+                            "text/plain", "utf-8",
+                            new java.io.ByteArrayInputStream(
+                                    new byte[0]));
+                }
+                return null;
             }
 
             @Override
@@ -3772,6 +3800,52 @@ final class KakuyomuViewer {
         }, 15000);
         view.loadUrl(episodeUrl(
                 episode.workId, episode.episodeId));
+    }
+
+    /**
+     * Whether the reflection WebView should refuse a
+     * subresource: images, stylesheets, fonts and media
+     * contribute nothing to recording the view, so they
+     * are blocked by extension or Accept type. The main
+     * frame, scripts, JSON and XHR/fetch/beacon traffic
+     * (Accept: * / * or application/json) always pass --
+     * the recording itself rides on those.
+     */
+    static boolean blockReflectionSubresource(String url,
+            boolean mainFrame,
+            java.util.Map<String, String> headers) {
+        if (mainFrame || url == null) return false;
+        String path = url.toLowerCase(java.util.Locale.ROOT);
+        int query = path.indexOf('?');
+        if (query >= 0) path = path.substring(0, query);
+        int hash = path.indexOf('#');
+        if (hash >= 0) path = path.substring(0, hash);
+        for (String ext : new String[]{
+                ".png", ".jpg", ".jpeg", ".gif", ".webp",
+                ".avif", ".svg", ".ico", ".bmp", ".css",
+                ".woff", ".woff2", ".ttf", ".otf", ".eot",
+                ".mp4", ".webm", ".mp3", ".wav", ".ogg",
+                ".m4a", ".m4v"}) {
+            if (path.endsWith(ext)) return true;
+        }
+        if (headers != null) {
+            for (java.util.Map.Entry<String, String> header
+                    : headers.entrySet()) {
+                if (!"accept".equalsIgnoreCase(
+                        header.getKey())
+                        || header.getValue() == null) {
+                    continue;
+                }
+                String accept = header.getValue()
+                        .toLowerCase(java.util.Locale.ROOT);
+                return accept.startsWith("image/")
+                        || accept.startsWith("font/")
+                        || accept.startsWith("video/")
+                        || accept.startsWith("audio/")
+                        || accept.startsWith("text/css");
+            }
+        }
+        return false;
     }
 
     private void destroyReflectionWebView() {

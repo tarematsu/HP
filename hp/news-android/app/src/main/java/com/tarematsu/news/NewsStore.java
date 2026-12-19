@@ -9,11 +9,13 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.location.Location;
 import android.location.LocationManager;
+import android.os.Build;
 import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -82,8 +84,10 @@ final class NewsStore {
      * 主要 only): 5chまとめ (総合), Qiita (人気), Zenn (Tech),
      * Togetter (注目), 匿名はてな (人気＋注目), Gigazine (新着),
      * デイリーポータルZ (新着) and NHK特集 (深掘りコンテンツ)
-     * each expose their single representative feed. 資産/メール keep
-     * their own category rows.
+     * each expose their single representative feed. 資産 keeps
+     * its own category row. メール is a single 受信トレイ store:
+     * 未読 is a display filter over it (MainActivity), not a
+     * second synced/encrypted copy of the same bodies.
      */
     static final String[][][] SOURCE_CATEGORIES = {
         {{"総合", ""}},
@@ -96,9 +100,18 @@ final class NewsStore {
         {{"深掘り", ""}},
         {{"資産", ""}, {"使った額", "spent"},
          {"支払い管理", "payments"}, {"株価", "market"}},
-        {{"受信トレイ", ""}, {"未読", "unread"}},
+        {{"受信トレイ", ""}},
         {{"天気", ""}},
     };
+
+    /**
+     * Store key of the former 未読 category. No longer a
+     * category: pruneRemovedCategories deletes its file/meta
+     * on upgrade, and clearMailArticles deletes it on account
+     * switch/delete even if that prune has not run yet, so
+     * the old account's bodies never survive either path.
+     */
+    static final String LEGACY_MAIL_UNREAD_KEY = "メール:未読";
 
     /** Category labels for a bottom-tab source (Yahoo! excluded). */
     static String[] sourceCategoryLabels(String source) {
@@ -206,6 +219,56 @@ final class NewsStore {
     // later comment fetches on demand (fetchMoreComments).
     private static final int PREFETCH_REPLY_COMMENTS = 10;
     private static final int PREFETCH_REPLIES = 10;
+    // Prefetch depth tiers: the ranked top 10 keep the full
+    // 50 comments + replies for 10 comment threads; ranks
+    // 11+ (still selected for body+image) prefetch only
+    // 20 comments + replies for 5 threads. Comment pages
+    // are ~45KB each, so the light tier saves 3 pages and
+    // up to 5 reply permalink pages per lower article.
+    // Articles already holding more keep everything (the
+    // targets only gate further fetching, never truncate),
+    // and promotion into the top 10 tops them up.
+    static final int PREFETCH_FULL_RANK = 10;
+    static final int PREFETCH_COMMENTS_LIGHT = 20;
+    private static final int PREFETCH_REPLY_COMMENTS_LIGHT = 5;
+    // External sources: the first 10 feed items enrich
+    // fully; the rest fetch the body only (no hero image,
+    // no Togetter extra pages / post images, no hatena
+    // bookmark comments). Promotion into the top 10 on a
+    // later refresh backfills the skipped pieces.
+    static final int EXTERNAL_FULL_ENRICH = 10;
+
+    /** Comment prefetch target for a 0-based display rank. */
+    static int yahooCommentTarget(int rank) {
+        return rank < PREFETCH_FULL_RANK
+                ? PREFETCH_COMMENTS : PREFETCH_COMMENTS_LIGHT;
+    }
+
+    /** Reply-thread prefetch target for a 0-based rank. */
+    static int yahooReplyTarget(int rank) {
+        return rank < PREFETCH_FULL_RANK
+                ? PREFETCH_REPLY_COMMENTS
+                : PREFETCH_REPLY_COMMENTS_LIGHT;
+    }
+
+    /** True when an external feed index enriches fully. */
+    static boolean externalFullEnrich(int index) {
+        return index < EXTERNAL_FULL_ENRICH;
+    }
+
+    /**
+     * True when a Togetter item fetched light (page 1 of a
+     * multi-page matome) still owes its extra pages.
+     * fetchedPages 0 = legacy cache from before tiering,
+     * which always fetched up to 4 pages: not incomplete,
+     * so no refetch storm on upgrade.
+     */
+    static boolean togetterPagesIncomplete(int fetchedPages,
+            int totalPages) {
+        return fetchedPages > 0
+                && fetchedPages < Math.min(
+                        Math.max(totalPages, 1), 4);
+    }
     static final String UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
@@ -410,7 +473,9 @@ final class NewsStore {
                 ensureMigratedLocked(context);
                 JSONObject meta = loadMeta(context);
                 boolean metaChanged = false;
-                for (String key : knownCategories()) {
+                List<String> mailKeys = knownCategories();
+                mailKeys.add(LEGACY_MAIL_UNREAD_KEY);
+                for (String key : mailKeys) {
                     if (!"メール".equals(sourceOfKey(key))) {
                         continue;
                     }
@@ -578,8 +643,7 @@ final class NewsStore {
                 // the store snapshot: union it in (cache wins)
                 // so a tapped notification shows its body with
                 // no refresh at all.
-                articles = mergeCachedMail(context, category,
-                        articles);
+                articles = mergeCachedMail(context, articles);
             }
             out.put("articles", articles);
             long at = fetchedAtByCategory(meta)
@@ -863,6 +927,19 @@ final class NewsStore {
             if (!isSupportedCategory(key)
                     && !removed.contains(key)) {
                 removed.add(key);
+            }
+        }
+        // The former 未読 store file may outlive its meta
+        // entry (interrupted write); delete it by name too.
+        if (!removed.contains(LEGACY_MAIL_UNREAD_KEY)) {
+            File legacyUnread = categoryFile(context,
+                    LEGACY_MAIL_UNREAD_KEY);
+            if (legacyUnread.exists()
+                    || new File(legacyUnread.getPath()
+                            + ".bak").exists()
+                    || new File(legacyUnread.getPath()
+                            + ".corrupt").exists()) {
+                removed.add(LEGACY_MAIL_UNREAD_KEY);
             }
         }
         for (String key : removed) {
@@ -2018,7 +2095,7 @@ final class NewsStore {
     // Wi-Fi/unmetered only, manual pull-to-refresh unaffected).
     // The whole app rides this one rotation: ニュース services,
     // 天気, 株価, 資産 / 使った額 / 支払い管理 (the 資産 keys) and
-    // メール categories are all keys below. The カクヨム
+    // メール is a key below. The カクヨム
     // account lists + ランキング join from RefreshJobService
     // but refresh only once a day. (Mail IDLE realtime is
     // separate and
@@ -2026,7 +2103,7 @@ final class NewsStore {
     // refreshes only the stalest few, sized so all categories
     // are covered within the selected cycle without fetching
     // everything at once (at the 3h default: 6 runs x 3 = 18
-    // slots for the current 16 keys). A category becomes due
+    // slots for the current 15 keys). A category becomes due
     // shortly before the cycle ends, so in steady state it is
     // refreshed roughly once per cycle. Never-opened
     // subcategories are included (fetchedAt 0 = stalest), so
@@ -2460,7 +2537,7 @@ final class NewsStore {
         List<JSONObject> items = new ArrayList<>();
         Exception sourceError = null;
         try {
-            items = parseRss(fetchText(
+            items = parseRss(fetchFeedText(context,
                     "https://news.yahoo.co.jp/rss/" + rssPath), category);
             if (items.isEmpty()) {
                 throw new java.io.IOException("RSS 0件");
@@ -2476,7 +2553,7 @@ final class NewsStore {
         // with and the newest-first RSS often lacks.
         List<JSONObject> rankedItems = new ArrayList<>();
         try {
-            rankedItems = parseCommentRanking(fetchText(
+            rankedItems = parseCommentRanking(fetchFeedText(context,
                     "https://news.yahoo.co.jp/ranking/comment"
                             + (rankingSlug.isEmpty()
                                     ? "" : "/" + rankingSlug)), category);
@@ -2511,7 +2588,7 @@ final class NewsStore {
         try {
             List<JSONObject> overallRanked = rankingSlug.isEmpty()
                     ? rankedItems
-                    : parseCommentRanking(fetchText(
+                    : parseCommentRanking(fetchFeedText(context,
                             "https://news.yahoo.co.jp"
                                     + "/ranking/comment"), category);
             if (!overallRanked.isEmpty()) {
@@ -2702,6 +2779,11 @@ final class NewsStore {
             if (selected.size() >= limit) break;
             selected.add(article.optString("url"));
         }
+        java.util.Map<JSONObject, Integer> rankByArticle =
+                new java.util.IdentityHashMap<>();
+        for (int i = 0; i < ranked.size(); i++) {
+            rankByArticle.put(ranked.get(i), i);
+        }
         List<Runnable> enrichTasks = new ArrayList<>();
         for (JSONObject article : candidates) {
             boolean hasBody = article.optString("body").length() > 0;
@@ -2709,10 +2791,15 @@ final class NewsStore {
                 out.put(hasBody ? article : stubOf(article));
                 continue;
             }
+            int rank = rankByArticle.getOrDefault(
+                    article, Integer.MAX_VALUE);
+            int commentTarget = yahooCommentTarget(rank);
+            int replyTarget = yahooReplyTarget(rank);
             if (!hasBody) {
                 enrichTasks.add(() -> {
                     try {
-                        enrich(context, article);
+                        enrich(context, article, commentTarget,
+                                replyTarget);
                     } catch (Exception e) {
                         // Headline-only entry; body retried next
                         // refresh. Counted for the status line.
@@ -2721,8 +2808,8 @@ final class NewsStore {
                                 + shortError(e));
                     }
                 });
-            } else if (needsCommentPrefetch(article)
-                    || needsReplyPrefetch(article)
+            } else if (needsCommentPrefetch(article, commentTarget)
+                    || needsReplyPrefetch(article, replyTarget)
                     || (!article.optString("rssImage").isEmpty()
                             && !articleImageUsable(
                                     context, article))) {
@@ -2745,21 +2832,29 @@ final class NewsStore {
                                 }
                             }
                         }
-                        if (needsCommentPrefetch(article)) {
-                            fetchComments(article, PREFETCH_COMMENTS);
-                        } else if (missingPermalinks(article)) {
+                        if (needsCommentPrefetch(article,
+                                commentTarget)) {
+                            fetchComments(article, commentTarget);
+                        } else if (missingPermalinks(article,
+                                replyTarget)) {
                             // Legacy cache: re-read fetched pages
-                            // to learn comment permalinks.
-                            fetchComments(article, PREFETCH_COMMENTS,
-                                    Math.min(article.optInt(
+                            // to learn comment permalinks (only
+                            // the pages this tier prefetches, so
+                            // a light article does not re-read
+                            // 5 pages every refresh).
+                            fetchComments(article, commentTarget,
+                                    Math.max(1, Math.min(article.optInt(
                                                     "commentPages", 0),
-                                            PREFETCH_COMMENTS
-                                                    / COMMENTS_PER_PAGE));
+                                            (commentTarget
+                                                    + COMMENTS_PER_PAGE
+                                                    - 1)
+                                                    / COMMENTS_PER_PAGE)));
                         }
-                        if (needsCommentPrefetch(article)
-                                || needsReplyPrefetch(article)) {
-                            fetchReplies(article,
-                                    PREFETCH_REPLY_COMMENTS);
+                        if (needsCommentPrefetch(article,
+                                        commentTarget)
+                                || needsReplyPrefetch(article,
+                                        replyTarget)) {
+                            fetchReplies(article, replyTarget);
                         }
                     } catch (Exception e) {
                         failures.incrementAndGet();
@@ -2849,7 +2944,9 @@ final class NewsStore {
         java.util.concurrent.atomic.AtomicInteger failures =
                 new java.util.concurrent.atomic.AtomicInteger();
         List<Runnable> tasks = new ArrayList<>();
-        for (JSONObject item : items) {
+        for (int index = 0; index < items.size(); index++) {
+            JSONObject item = items.get(index);
+            boolean fullEnrich = externalFullEnrich(index);
             item.put("fetchedAt", now);
             item.put("probedAt", now);
             JSONObject cached = findByUrlInCategory(
@@ -2900,6 +2997,14 @@ final class NewsStore {
                         cached.optJSONArray("comments") == null
                                 ? new JSONArray()
                                 : cached.optJSONArray("comments"));
+                // Togetter light-tier page markers ride along
+                // so promotion knows extra pages are owed.
+                if (cached.has("togetterPages")) {
+                    item.put("togetterPages",
+                            cached.optInt("togetterPages", 0));
+                    item.put("togetterPageTotal",
+                            cached.optInt("togetterPageTotal", 0));
+                }
                 if (item.optInt("commentCount", 0) == 0) {
                     item.put("commentCount",
                             cached.optInt("commentCount", 0));
@@ -2915,7 +3020,8 @@ final class NewsStore {
             }
             tasks.add(() -> {
                 try {
-                    enrichExternal(context, category, item);
+                    enrichExternal(context, category, item,
+                            fullEnrich);
                 } catch (Exception e) {
                     failures.incrementAndGet();
                     Log.w(TAG, "enrich " + category + " failed: "
@@ -2972,18 +3078,18 @@ final class NewsStore {
         String param = sourceCategoryParam(category);
         List<JSONObject> items;
         if ("匿名はてな".equals(source)) {
-            items = parseAnondPopular(fetchText(
+            items = parseAnondPopular(fetchFeedText(context,
                     "https://anond.hatelabo.jp/"),
                     param.isEmpty() ? null : param);
         } else if ("資産".equals(source)) {
             items = fetchAssetItems(context,
                     param.isEmpty() ? "assets" : param);
         } else if ("メール".equals(source)) {
-            items = fetchMailItems(context, param);
+            items = fetchMailItems(context);
         } else if ("天気".equals(source)) {
             items = fetchWeatherItems(context);
         } else if ("Gigazine".equals(source)) {
-            items = parseGigazineRss(fetchText(
+            items = parseGigazineRss(fetchFeedText(context,
                     "https://gigazine.net/news/rss_2.0/"));
             if (!param.isEmpty()) {
                 // No category feed: genre = keyword filter over
@@ -2999,20 +3105,20 @@ final class NewsStore {
                 items = filtered;
             }
         } else if ("Qiita".equals(source)) {
-            items = fetchQiitaItems(param);
+            items = fetchQiitaItems(context, param);
         } else if ("Zenn".equals(source)) {
-            items = fetchZennItems(param);
+            items = fetchZennItems(context, param);
         } else if ("Togetter".equals(source)) {
-            items = fetchTogetterItems(param);
+            items = fetchTogetterItems(context, param);
         } else if ("デイリーポータルZ".equals(source)) {
             // Headline RSS 2.0 (title/link/pubDate/dc:creator,
             // CDATA description with thumbnail + excerpt).
-            items = parseDailyPortalRss(fetchText(
+            items = parseDailyPortalRss(fetchFeedText(context,
                     "https://dailyportalz.jp/feed/headline"));
         } else if ("NHK特集".equals(source)) {
             // 深掘りコンテンツ index: no RSS, so the article
             // links (title + date) are parsed from the page.
-            items = parseNhkEditorialPage(fetchText(
+            items = parseNhkEditorialPage(fetchFeedText(context,
                     "https://news.web.nhk/newsweb/dk/"
                             + "editorial-nwa-news-0000000001"));
         } else {
@@ -3034,7 +3140,8 @@ final class NewsStore {
                 }
                 try {
                     items.addAll(parseRdf(
-                            fetchText(feed[1]), category, feed[0]));
+                            fetchFeedText(context, feed[1]),
+                            category, feed[0]));
                 } catch (Exception e) {
                     error = e;
                     Log.w(TAG, "matome " + feed[0] + " failed: "
@@ -3057,14 +3164,14 @@ final class NewsStore {
      * API use is capped at 60 requests/hour per IP, so bodies
      * are only fetched for articles not already cached.
      */
-    private static List<JSONObject> fetchQiitaItems(String param)
-            throws Exception {
+    private static List<JSONObject> fetchQiitaItems(Context context,
+            String param) throws Exception {
         if ("latest".equals(param)) {
-            return parseQiitaItemsJson(fetchText(
+            return parseQiitaItemsJson(fetchFeedText(context,
                     "https://qiita.com/api/v2/items"
                             + "?page=1&per_page=20"));
         }
-        return parseQiitaPopularFeed(fetchText(
+        return parseQiitaPopularFeed(fetchFeedText(context,
                 "https://qiita.com/popular-items/feed"));
     }
 
@@ -3076,20 +3183,20 @@ final class NewsStore {
      * exactly like comment counts elsewhere. Bodies are
      * prefetched from the article page in enrichExternal.
      */
-    private static List<JSONObject> fetchZennItems(String param)
-            throws Exception {
+    private static List<JSONObject> fetchZennItems(Context context,
+            String param) throws Exception {
         if ("latest".equals(param)) {
-            return parseZennArticlesJson(fetchText(
+            return parseZennArticlesJson(fetchFeedText(context,
                     "https://zenn.dev/api/articles"
                             + "?order=latest&count=30"), null);
         }
-        return parseZennArticlesJson(fetchText(
+        return parseZennArticlesJson(fetchFeedText(context,
                 "https://zenn.dev/api/articles"
                         + "?order=daily&count=48"), param);
     }
 
-    private static List<JSONObject> fetchTogetterItems(String param)
-            throws Exception {
+    private static List<JSONObject> fetchTogetterItems(
+            Context context, String param) throws Exception {
         if ("hot".equals(param) || "popular".equals(param)
                 || "news".equals(param)) {
             // 注目 is the legacy merged view (hot + popular);
@@ -3104,7 +3211,7 @@ final class NewsStore {
             for (String feed : feeds) {
                 try {
                     for (JSONObject item : parseTogetterRss(
-                            fetchText(feed))) {
+                            fetchFeedText(context, feed))) {
                         if (seen.add(item.optString("url"))) {
                             items.add(item);
                         }
@@ -3120,7 +3227,7 @@ final class NewsStore {
             return items;
         }
         // Tag pages have no RSS; parse the matome list links.
-        String html = fetchText("https://togetter.com/t/"
+        String html = fetchFeedText(context, "https://togetter.com/t/"
                 + java.net.URLEncoder.encode(param, "UTF-8"));
         return parseTogetterTagPage(html);
     }
@@ -4332,13 +4439,11 @@ final class NewsStore {
      * duplicate mailId; result newest-first.
      */
     static JSONArray mergeCachedMail(Context context,
-            String category, JSONArray stored) {
+            JSONArray stored) {
         try {
-            boolean unreadOnly =
-                    "unread".equals(sourceCategoryParam(category));
             List<JSONObject> cached = parseMailSnapshot(
                     GmailImap.cachedInboxSnapshot(context),
-                    unreadOnly);
+                    java.util.Collections.emptySet());
             if (cached.isEmpty()) return stored;
             java.util.Map<String, JSONObject> byId =
                     new java.util.LinkedHashMap<>();
@@ -4369,38 +4474,62 @@ final class NewsStore {
     // shape: title = subject, source = sender, description =
     // snippet, body = full text. Read-only: BODY.PEEK never
     // marks mail as read; send / archive stay in Gmail.
-    private static List<JSONObject> fetchMailItems(Context context,
-            String param) throws Exception {
+    private static List<JSONObject> fetchMailItems(Context context)
+            throws Exception {
         JSONObject snapshot = GmailImap.fetchInboxSnapshot(context);
         // Apply on-device read state (server stays BODY.PEEK).
-        java.util.Set<String> read = context.getSharedPreferences(
-                "news-ui", Context.MODE_PRIVATE).getStringSet(
-                "mailReadIds", java.util.Collections.emptySet());
-        JSONArray messages = snapshot.optJSONArray("messages");
-        if (messages != null && !read.isEmpty()) {
-            for (int i = 0; i < messages.length(); i++) {
-                JSONObject mail = messages.optJSONObject(i);
-                if (mail != null && read.contains(
-                        mail.optString("id"))) {
-                    mail.put("unread", false);
-                }
+        // Both the ordered id list MainActivity maintains and
+        // the legacy set count; reading only the legacy set
+        // left locally-read mail stored as unread.
+        java.util.Set<String> read;
+        try {
+            android.content.SharedPreferences prefs =
+                    context.getSharedPreferences(
+                            "news-ui", Context.MODE_PRIVATE);
+            read = parseMailReadIds(
+                    prefs.getString("mailReadIdsOrdered", ""),
+                    prefs.getStringSet("mailReadIds",
+                            java.util.Collections.emptySet()));
+        } catch (ClassCastException e) {
+            // Corrupt-typed prefs read as no local read state;
+            // the UI re-applies its own copy on display.
+            read = java.util.Collections.emptySet();
+        }
+        // Read state is applied while parsing, never by
+        // mutating the snapshot: its rows are the inbox
+        // cache's own objects, and flipping their unread
+        // flag here made every later refresh see a phantom
+        // flag change and rewrite the cache.
+        return parseMailSnapshot(snapshot, read);
+    }
+
+    /** Locally-read mail ids from the ordered list plus the
+     *  legacy set (either may be absent/corrupt-typed). */
+    static java.util.Set<String> parseMailReadIds(
+            String ordered, java.util.Set<String> legacy) {
+        java.util.Set<String> read = new HashSet<>();
+        if (ordered != null) {
+            for (String id : ordered.split("\n")) {
+                if (!id.isEmpty()) read.add(id);
             }
         }
-        return parseMailSnapshot(snapshot, "unread".equals(param));
+        if (legacy != null) read.addAll(legacy);
+        return read;
     }
 
     static List<JSONObject> parseMailSnapshot(JSONObject snapshot,
-            boolean unreadOnly) throws Exception {
+            java.util.Set<String> readIds) throws Exception {
         JSONArray messages = snapshot.optJSONArray("messages");
         List<JSONObject> items = new ArrayList<>();
         if (messages == null) return items;
         for (int i = 0; i < messages.length(); i++) {
             JSONObject mail = messages.optJSONObject(i);
             if (mail == null) continue;
-            boolean unread = mail.optBoolean("unread", false);
-            if (unreadOnly && !unread) continue;
-            JSONObject item = new JSONObject();
             String id = mail.optString("id");
+            boolean unread = mail.optBoolean("unread", false)
+                    && (readIds == null
+                            || !readIds.contains(id));
+            JSONObject item = new JSONObject();
             item.put("url", "mail:" + id);
             item.put("mailId", id);
             String subject = mail.optString("subject").trim();
@@ -8430,9 +8559,24 @@ final class NewsStore {
         return 0;
     }
 
-    /** Prefetches body/image/comments for one external article. */
+    /**
+     * Fills body (and, at the full tier, the incidental
+     * pieces) for one external item. Light-tier items
+     * (feed index {@link #EXTERNAL_FULL_ENRICH}+) fetch the
+     * body only: no hero image, no Togetter pages 2-4 or
+     * post avatars/photos, no hatena bookmark comments.
+     * Everything skipped is backfilled if the item reaches
+     * the top 10 on a later refresh (or the user taps the
+     * more-comments button): the image via the empty
+     * "image" check below, hatena comments via the empty
+     * comments check, Togetter pages via the
+     * togetterPages/togetterPageTotal markers. While an
+     * item stays light nothing is re-fetched for the
+     * skipped pieces, because the tier gate itself skips
+     * them every refresh.
+     */
     private static void enrichExternal(Context context, String category,
-            JSONObject item) throws Exception {
+            JSONObject item, boolean full) throws Exception {
         // 天気 items are complete at fetch time (hourly panel +
         // composited radar image); nothing to enrich.
         String source = sourceOfKey(category);
@@ -8449,7 +8593,15 @@ final class NewsStore {
             boolean togetterPostsMissing = "Togetter".equals(source)
                     && (item.optJSONArray("posts") == null
                             || item.optJSONArray("posts").length() == 0);
-            if ("Togetter".equals(source)
+            // Light-tier Togetter item promoted into the top
+            // 10: its extra matome pages were never fetched.
+            boolean togetterIncomplete = full
+                    && "Togetter".equals(source)
+                    && !togetterPostsMissing
+                    && togetterPagesIncomplete(
+                            item.optInt("togetterPages", 0),
+                            item.optInt("togetterPageTotal", 0));
+            if (full && "Togetter".equals(source)
                     && !togetterPostsMissing
                     && !item.optString("body").isEmpty()) {
                 // Cached posts: self-heal image downloads that
@@ -8459,7 +8611,9 @@ final class NewsStore {
                         item.optJSONArray("posts"));
             }
             if (item.optString("body").isEmpty()
-                    || togetterPostsMissing) {
+                    || togetterPostsMissing
+                    || togetterIncomplete) {
+                String previousBody = item.optString("body");
                 try {
                     String html = fetchText(item.optString("url"));
                     String body = "Togetter".equals(source)
@@ -8475,14 +8629,22 @@ final class NewsStore {
                     if (body.isEmpty()) {
                         body = item.optString("description");
                     }
+                    // Promotion refetch must not clobber a
+                    // cached body with an empty extraction.
+                    if (body.isEmpty()) body = previousBody;
                     item.put("body", body);
                     if ("Togetter".equals(source)) {
                         JSONArray posts = parseTogetterPosts(html);
                         // Matome paginate (~20 posts/page); page 1
                         // alone dropped later posts and their
-                        // photos. Follow up to 4 pages total.
+                        // photos. Full tier follows up to 4
+                        // pages total; light tier stops at
+                        // page 1 and records the debt.
                         int pages = togetterPageCount(html);
-                        for (int page = 2; page <= Math.min(pages, 4)
+                        int lastPage = full
+                                ? Math.min(pages, 4) : 1;
+                        int fetchedPages = 1;
+                        for (int page = 2; page <= lastPage
                                 && posts.length() < 160; page++) {
                             try {
                                 String sep = item.optString("url")
@@ -8503,12 +8665,30 @@ final class NewsStore {
                                     body = body + "\n\n" + extraBody;
                                     item.put("body", body);
                                 }
+                                fetchedPages = page;
                             } catch (Exception ignored) {
                                 break;
                             }
                         }
-                        downloadPostImages(context, posts);
-                        item.put("posts", posts);
+                        if (posts.length() >= 160) {
+                            // Post cap reached: remaining
+                            // pages are intentionally skipped,
+                            // not owed (else every full
+                            // refresh would refetch them).
+                            fetchedPages = lastPage;
+                        }
+                        item.put("togetterPages", fetchedPages);
+                        item.put("togetterPageTotal", pages);
+                        if (full) {
+                            downloadPostImages(context, posts);
+                        }
+                        JSONArray previousPosts =
+                                item.optJSONArray("posts");
+                        if (posts.length() > 0
+                                || previousPosts == null
+                                || previousPosts.length() == 0) {
+                            item.put("posts", posts);
+                        }
                     }
                     String ogImage = meta(html, "og:image");
                     if (!ogImage.isEmpty()
@@ -8521,11 +8701,18 @@ final class NewsStore {
                         item.put("rssImage", ogImage);
                     }
                 } catch (Exception e) {
-                    item.put("body", item.optString("description"));
+                    // Keep a cached body (promotion refetch
+                    // failure retries next refresh via the
+                    // page markers); only a body-less item
+                    // falls back to the feed description.
+                    if (previousBody.isEmpty()) {
+                        item.put("body",
+                                item.optString("description"));
+                    }
                     if (item.optString("body").isEmpty()) throw e;
                 }
             }
-            if ("匿名はてな".equals(source)) {
+            if (full && "匿名はてな".equals(source)) {
                 // Bookmark comments for a day-old entry barely
                 // move; refetching all 30 on every refresh was
                 // up to ~240 requests/day. Fresh entries and
@@ -8542,9 +8729,11 @@ final class NewsStore {
             }
         }
         // Only the image may still be missing after the body
-        // prefetch above.
+        // prefetch above. Light tier skips it (rssImage is
+        // kept, so promotion downloads it then).
         String image = item.optString("rssImage");
-        if (!image.isEmpty() && item.optString("image").isEmpty()) {
+        if (full && !image.isEmpty()
+                && item.optString("image").isEmpty()) {
             try {
                 downloadImage(context, item, image);
             } catch (Exception ignored) {
@@ -8625,25 +8814,182 @@ final class NewsStore {
     }
 
     /** Downloads one image into the shared cache; returns its name. */
+    // Detail / X-photo display decodes at most 1080px wide
+    // (MainActivity loadImage maxEdge), so no cached image
+    // ever needs to be wider. Height is capped far higher:
+    // a tall screenshot still shows full-width, but an
+    // unbounded height is a decode-memory hazard.
+    static final int MAX_IMAGE_WIDTH = 1080;
+    static final int MAX_IMAGE_HEIGHT = 4096;
+
     /**
      * Display-capped variant of an image URL where the CDN
-     * supports it (verified live 2026-12-20): Yahoo's
+     * supports it, matching the detail view's max display
+     * width so nothing visible is lost. Yahoo's
      * newsatcl-pctr serves 1920px originals (~192KB) but
-     * honors w=1080 (~88KB), matching the detail view's
-     * max display width, so nothing visible is lost.
-     * Other hosts pass through unchanged.
+     * honors w=1080 (~88KB, verified live 2026-12-20).
+     * The other rewrites only ever cap an explicit
+     * oversize variant down (never add a size to a URL
+     * that did not ask for one, which could upscale a
+     * small avatar), and signed URLs are left alone:
+     * Qiita's imgix profile URLs carry an s= signature
+     * over the query, and Zenn's Cloudinary fetch URLs an
+     * s--..-- signature over the transformation, so
+     * editing either would just buy a failed request
+     * before the original-URL fallback in
+     * downloadImageFile. NHK / Gigazine / デイリーポータルZ
+     * serve fixed files with no sizing parameter; those
+     * are capped on save by transcodeImage instead.
      */
     static String sizedImageUrl(String image) {
-        if (image == null
-                || !image.contains("newsatcl-pctr.c.yimg.jp")) {
+        if (image == null) return null;
+        String host = imageHost(image);
+        if (host.isEmpty()) return image;
+        if (host.equals("newsatcl-pctr.c.yimg.jp")) {
+            if (image.matches(".*[?&]w=\\d+.*")) {
+                return image.replaceFirst("([?&]w=)\\d+",
+                        "$11080");
+            }
+            return image + (image.contains("?") ? "&" : "?")
+                    + "w=1080";
+        }
+        if (host.equals("pbs.twimg.com")) {
+            // X media renditions: large = 2048px, orig =
+            // as uploaded; medium fits 1200px, still above
+            // the 1080 display cap. (upgradeTogetterImageUrl
+            // already raises thumb/small to medium; this
+            // caps the other direction for og:image etc.)
+            String sized = image
+                    .replaceFirst("([?&]name=)"
+                            + "(large|orig|4096x4096)\\b",
+                            "$1medium")
+                    .replaceFirst("\\.(jpg|jpeg|png|gif)"
+                            + ":(large|orig)(?=$|[?#])",
+                            ".$1:medium");
+            // Avatars render at 40dp (144px decode cap);
+            // _200x200 covers it, _400x400 is ~4x the bytes.
+            return sized.replaceFirst(
+                    "_400x400\\.(jpg|jpeg|png|gif)(?=$|[?#])",
+                    "_200x200.$1");
+        }
+        if (host.endsWith(".imgix.net")
+                || host.equals("images.microcms-assets.io")) {
+            // Signed (s=) URLs cannot be edited. Unsigned:
+            // cap an explicit w= only, never add one.
+            if (image.matches(".*[?&]s=[^&]+.*")) return image;
+            return capQueryWidth(image);
+        }
+        if (host.matches("i\\d+\\.wp\\.com")) {
+            // WordPress Photon (5chまとめ og:image):
+            // w=/h= or resize=w,h, scaled proportionally.
+            String sized = capQueryWidth(image);
+            Matcher resize = Pattern.compile(
+                    "([?&]resize=)(\\d+)(,|%2[cC])(\\d+)")
+                    .matcher(sized);
+            if (resize.find()) {
+                int w = Integer.parseInt(resize.group(2));
+                int h = Integer.parseInt(resize.group(4));
+                if (w > MAX_IMAGE_WIDTH) {
+                    int cappedH = Math.max(1, (int) Math.round(
+                            h * (double) MAX_IMAGE_WIDTH / w));
+                    sized = resize.replaceFirst(
+                            "$1" + MAX_IMAGE_WIDTH + "$3"
+                                    + cappedH);
+                }
+            }
+            return sized;
+        }
+        if (host.equals("cdn.image.st-hatena.com")) {
+            // はてな scale proxy: ;width=N;height=M; in the
+            // path, scaled proportionally or it distorts.
+            Matcher width = Pattern.compile(
+                    "(;width=)(\\d+)").matcher(image);
+            Matcher height = Pattern.compile(
+                    "(;height=)(\\d+)").matcher(image);
+            if (width.find()) {
+                int w = Integer.parseInt(width.group(2));
+                if (w > MAX_IMAGE_WIDTH) {
+                    String sized = width.replaceFirst(
+                            "$1" + MAX_IMAGE_WIDTH);
+                    if (height.find()) {
+                        int h = Integer.parseInt(
+                                height.group(2));
+                        int cappedH = Math.max(1,
+                                (int) Math.round(h
+                                        * (double) MAX_IMAGE_WIDTH
+                                        / w));
+                        sized = Pattern.compile(
+                                "(;height=)\\d+").matcher(sized)
+                                .replaceFirst("$1" + cappedH);
+                    }
+                    return sized;
+                }
+            }
             return image;
         }
-        if (image.matches(".*[?&]w=\\d+.*")) {
-            return image.replaceFirst("([?&]w=)\\d+",
-                    "$11080");
+        if (host.endsWith(".googleusercontent.com")
+                || host.endsWith(".ggpht.com")) {
+            // =s0 is the original; =sN / =wN-hM explicit
+            // sizes cap proportionally. No suffix = the
+            // size the page already chose; leave it.
+            String sized = image.replaceFirst(
+                    "=s0(?=$|[-?#])", "=w1080");
+            Matcher wh = Pattern.compile(
+                    "=w(\\d+)-h(\\d+)").matcher(sized);
+            if (wh.find()) {
+                int w = Integer.parseInt(wh.group(1));
+                int h = Integer.parseInt(wh.group(2));
+                if (w > MAX_IMAGE_WIDTH) {
+                    int cappedH = Math.max(1, (int) Math.round(
+                            h * (double) MAX_IMAGE_WIDTH / w));
+                    return wh.replaceFirst("=w" + MAX_IMAGE_WIDTH
+                            + "-h" + cappedH);
+                }
+                return sized;
+            }
+            Matcher s = Pattern.compile("=s(\\d+)")
+                    .matcher(sized);
+            if (s.find()
+                    && Integer.parseInt(s.group(1))
+                            > MAX_IMAGE_WIDTH) {
+                return s.replaceFirst("=s" + MAX_IMAGE_WIDTH);
+            }
+            return sized;
         }
-        return image + (image.contains("?") ? "&" : "?")
-                + "w=1080";
+        return image;
+    }
+
+    /** Lowercase host of an http(s) URL, or "" if none. */
+    private static String imageHost(String image) {
+        Matcher m = Pattern.compile(
+                "^https?://([^/?#:]+)", Pattern.CASE_INSENSITIVE)
+                .matcher(image);
+        return m.find() ? m.group(1).toLowerCase(Locale.ROOT)
+                : "";
+    }
+
+    /** Cap an explicit ?w=N / &w=N above the display width. */
+    private static String capQueryWidth(String image) {
+        Matcher w = Pattern.compile("([?&]w=)(\\d+)")
+                .matcher(image);
+        if (!w.find()
+                || Integer.parseInt(w.group(2))
+                        <= MAX_IMAGE_WIDTH) {
+            return image;
+        }
+        String sized = w.replaceFirst("$1" + MAX_IMAGE_WIDTH);
+        // A paired h= must scale with it or the CDN
+        // stretches the image into the old box.
+        Matcher h = Pattern.compile("([?&]h=)(\\d+)")
+                .matcher(sized);
+        if (h.find()) {
+            int oldW = Integer.parseInt(w.group(2));
+            int oldH = Integer.parseInt(h.group(2));
+            int cappedH = Math.max(1, (int) Math.round(
+                    oldH * (double) MAX_IMAGE_WIDTH / oldW));
+            sized = h.replaceFirst("$1" + cappedH);
+        }
+        return sized;
     }
 
     private static String downloadImageFile(Context context,
@@ -8702,6 +9048,7 @@ final class NewsStore {
             throw new java.io.IOException(
                     "not an image: " + image);
         }
+        bytes = transcodeImage(bytes);
         // A budget-expired straggler must not recreate a file
         // pruneImages may already have removed.
         checkParallelTaskLive();
@@ -8727,6 +9074,169 @@ final class NewsStore {
             if (tmp.exists()) tmp.delete();
         }
         return name;
+    }
+
+    /** Size an image is capped to on save (aspect kept). */
+    static int[] imageTargetSize(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            return new int[]{width, height};
+        }
+        double scale = Math.min(1.0, Math.min(
+                (double) MAX_IMAGE_WIDTH / width,
+                (double) MAX_IMAGE_HEIGHT / height));
+        if (scale >= 1.0) return new int[]{width, height};
+        return new int[]{
+                Math.max(1, (int) Math.round(width * scale)),
+                Math.max(1, (int) Math.round(height * scale))};
+    }
+
+    /**
+     * Whether saving should shrink / recompress: oversize
+     * dimensions, or a very heavy file at display size
+     * (PNG screenshots, quality-100 JPEGs). GIF is never
+     * touched (animation would freeze on frame one);
+     * same-size WebP is already efficient. Small files
+     * skip the decode+encode CPU entirely.
+     */
+    static boolean shouldTranscodeImage(int width, int height,
+            int byteCount, String mimeType) {
+        if (width <= 0 || height <= 0 || byteCount < 48 * 1024) {
+            return false;
+        }
+        if ("image/gif".equals(mimeType)) return false;
+        int[] target = imageTargetSize(width, height);
+        if (target[0] != width || target[1] != height) {
+            return true;
+        }
+        return byteCount >= 512 * 1024
+                && ("image/png".equals(mimeType)
+                        || "image/jpeg".equals(mimeType));
+    }
+
+    /**
+     * Power-of-two sample for the transcode decode: decoded
+     * pixels stay near the target (never a full 4K bitmap
+     * just to shrink it) and under ~4.5M px transient.
+     */
+    static int transcodeSampleSize(int width, int height,
+            int targetWidth, int targetHeight) {
+        int sample = 1;
+        while (width / (sample * 2) >= targetWidth
+                && height / (sample * 2) >= targetHeight) {
+            sample *= 2;
+        }
+        while ((long) (width / sample) * (height / sample)
+                > 4_500_000L) {
+            sample *= 2;
+        }
+        return sample;
+    }
+
+    /** True for APNG / animated WebP (chunk scan). */
+    private static boolean animatedImage(byte[] bytes,
+            String mimeType) {
+        String chunk = "image/png".equals(mimeType) ? "acTL"
+                : "image/webp".equals(mimeType) ? "ANIM" : null;
+        if (chunk == null) return false;
+        // Chunks sit near the head (before IDAT / image
+        // data); scanning the first 64KB is plenty and a
+        // false hit in compressed data only skips the
+        // transcode, keeping the original.
+        int limit = Math.min(bytes.length - 4, 64 * 1024);
+        for (int i = 0; i < limit; i++) {
+            if (bytes[i] == chunk.charAt(0)
+                    && bytes[i + 1] == chunk.charAt(1)
+                    && bytes[i + 2] == chunk.charAt(2)
+                    && bytes[i + 3] == chunk.charAt(3)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Cap a downloaded image to the display size before it
+     * enters the cache, so hosts with no sizing parameter
+     * (NHK / Gigazine og:image originals, Togetter medium
+     * photos) do not pin 1920px+ files that every decode
+     * then samples down. Same cache name as before, so
+     * existing entries stay valid and pruneImages' 256MB
+     * accounting just sees smaller files; old oversize
+     * entries age out through the normal prune instead of
+     * a mass re-download. The transcoded bytes are kept
+     * only when actually smaller; any failure keeps the
+     * original. EXIF orientation is dropped, which
+     * matches the display path (BitmapFactory decode with
+     * no EXIF handling), so what shows does not change.
+     */
+    static byte[] transcodeImage(byte[] bytes) {
+        Bitmap decoded = null;
+        Bitmap scaled = null;
+        try {
+            BitmapFactory.Options bounds =
+                    new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.length, bounds);
+            int width = bounds.outWidth;
+            int height = bounds.outHeight;
+            String mime = bounds.outMimeType;
+            if (!shouldTranscodeImage(
+                    width, height, bytes.length, mime)
+                    || animatedImage(bytes, mime)) {
+                return bytes;
+            }
+            int[] target = imageTargetSize(width, height);
+            BitmapFactory.Options options =
+                    new BitmapFactory.Options();
+            options.inSampleSize = transcodeSampleSize(
+                    width, height, target[0], target[1]);
+            options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            decoded = BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.length, options);
+            if (decoded == null) return bytes;
+            scaled = decoded;
+            if (decoded.getWidth() != target[0]
+                    || decoded.getHeight() != target[1]) {
+                scaled = Bitmap.createScaledBitmap(decoded,
+                        target[0], target[1], true);
+            }
+            // Alpha (and PNG line art / screenshots) goes
+            // WebP, which keeps text edges cleaner than
+            // JPEG at the same size; opaque photos JPEG.
+            boolean webp = scaled.hasAlpha()
+                    || "image/png".equals(mime)
+                    || "image/webp".equals(mime);
+            Bitmap.CompressFormat format = webp
+                    ? (Build.VERSION.SDK_INT
+                                    >= Build.VERSION_CODES.R
+                            ? Bitmap.CompressFormat.WEBP_LOSSY
+                            : Bitmap.CompressFormat.WEBP)
+                    : Bitmap.CompressFormat.JPEG;
+            ByteArrayOutputStream out =
+                    new ByteArrayOutputStream();
+            if (!scaled.compress(format, webp ? 90 : 88, out)) {
+                return bytes;
+            }
+            byte[] encoded = out.toByteArray();
+            boolean resized = target[0] != width
+                    || target[1] != height;
+            // Same-size recompression must win clearly to
+            // justify the generation loss; a resize only
+            // has to win at all.
+            int limit = resized ? bytes.length
+                    : bytes.length * 3 / 4;
+            return encoded.length < limit
+                    && imageBytesDecodable(encoded)
+                    ? encoded : bytes;
+        } catch (Throwable e) {
+            return bytes;
+        } finally {
+            if (scaled != null && scaled != decoded) {
+                scaled.recycle();
+            }
+            if (decoded != null) decoded.recycle();
+        }
     }
 
     private static boolean imageBytesDecodable(byte[] bytes) {
@@ -9081,7 +9591,17 @@ final class NewsStore {
         return null;
     }
 
-    private static boolean needsCommentPrefetch(JSONObject article) {
+    /**
+     * True when the article holds fewer than {@code target}
+     * comments and the pages that would carry them have not
+     * been read yet. Holding more than the target (fetched
+     * while ranked higher, or via the more-comments button)
+     * never triggers a refetch or a truncation; a light
+     * article that already read its 2 pages is done until
+     * promotion raises the target.
+     */
+    static boolean needsCommentPrefetch(JSONObject article,
+            int target) {
         if (article.optBoolean("commentsDisabled", false)) return false;
         JSONArray comments = article.optJSONArray("comments");
         int have = comments == null ? 0 : comments.length();
@@ -9090,9 +9610,10 @@ final class NewsStore {
         if (have == 0) return true;
         if (article.optBoolean("commentsExhausted", false)) return false;
         // Legacy cache entries have no commentPages field at all.
-        return have < PREFETCH_COMMENTS
+        return have < target
                 && article.optInt("commentPages", 0)
-                        < PREFETCH_COMMENTS / COMMENTS_PER_PAGE;
+                        < (target + COMMENTS_PER_PAGE - 1)
+                                / COMMENTS_PER_PAGE;
     }
 
     /**
@@ -9118,7 +9639,10 @@ final class NewsStore {
             // note comments API); re-fetch and persist the latest.
             JSONArray beforeArr = article.optJSONArray("comments");
             int beforeCount = beforeArr == null ? 0 : beforeArr.length();
-            enrichExternal(context, categoryOf(article), article);
+            // Explicit user tap: always the full enrich,
+            // even for an article cached at the light tier.
+            enrichExternal(context, categoryOf(article), article,
+                    true);
             synchronized (NewsStore.class) {
             JSONArray stored = loadCategoryArticles(
                     context, categoryOf(article));
@@ -9137,6 +9661,29 @@ final class NewsStore {
                     match.put("commentsExhausted",
                             article.optBoolean("commentsExhausted",
                                     false));
+                    // The tap ran a full enrich: persist any
+                    // light-tier backfill (body/posts/image/
+                    // Togetter pages) it produced, not just
+                    // the comments.
+                    if (!article.optString("body").isEmpty()) {
+                        match.put("body",
+                                article.optString("body"));
+                    }
+                    JSONArray posts = article.optJSONArray("posts");
+                    if (posts != null && posts.length() > 0) {
+                        match.put("posts", posts);
+                    }
+                    if (!article.optString("image").isEmpty()) {
+                        match.put("image",
+                                article.optString("image"));
+                    }
+                    if (article.has("togetterPages")) {
+                        match.put("togetterPages", article.optInt(
+                                "togetterPages", 0));
+                        match.put("togetterPageTotal",
+                                article.optInt(
+                                        "togetterPageTotal", 0));
+                    }
                 }
                 writeCategory(context, categoryOf(article),
                         stored, null);
@@ -9316,13 +9863,14 @@ final class NewsStore {
         }
     }
 
-    /** Top comments still missing prefetched replies? */
-    private static boolean needsReplyPrefetch(JSONObject article) {
+    /** Top {@code maxComments} reply threads still missing? */
+    static boolean needsReplyPrefetch(JSONObject article,
+            int maxComments) {
         JSONArray comments = article.optJSONArray("comments");
         if (comments == null) return false;
         int fetched = 0;
         for (int i = 0; i < comments.length()
-                && fetched < PREFETCH_REPLY_COMMENTS; i++) {
+                && fetched < maxComments; i++) {
             JSONObject c = comments.optJSONObject(i);
             if (c == null || c.optInt("reply", 0) == 0) continue;
             if (c.optBoolean("repliesFetched", false)) {
@@ -9334,13 +9882,25 @@ final class NewsStore {
         return false;
     }
 
-    private static boolean missingPermalinks(JSONObject article) {
+    /**
+     * True when one of the first {@code maxReplyComments}
+     * reply-bearing comments (the ones this tier prefetches
+     * replies for) lacks a permalink. Comments beyond the
+     * tier do not count: re-reading pages for them every
+     * refresh is exactly what the tier avoids, and
+     * promotion re-checks with the full target.
+     */
+    static boolean missingPermalinks(JSONObject article,
+            int maxReplyComments) {
         JSONArray comments = article.optJSONArray("comments");
         if (comments == null) return false;
+        int seen = 0;
         for (int i = 0; i < comments.length(); i++) {
             JSONObject c = comments.optJSONObject(i);
-            if (c != null && c.optInt("reply", 0) > 0
-                    && !c.optBoolean("repliesFetched", false)
+            if (c == null || c.optInt("reply", 0) == 0) continue;
+            if (seen >= maxReplyComments) break;
+            seen++;
+            if (!c.optBoolean("repliesFetched", false)
                     && c.optString("permalink").isEmpty()) {
                 return true;
             }
@@ -9831,7 +10391,8 @@ final class NewsStore {
         }
     }
 
-    private static void enrich(Context context, JSONObject item) throws Exception {
+    private static void enrich(Context context, JSONObject item,
+            int commentTarget, int replyTarget) throws Exception {
         String html = fetchText(item.optString("url"));
         String ogTitle = meta(html, "og:title");
         if (!ogTitle.isEmpty()) {
@@ -9873,8 +10434,8 @@ final class NewsStore {
         // Prefetch the most popular comments for offline reading,
         // plus top replies for the top comments that have any.
         try {
-            fetchComments(item, PREFETCH_COMMENTS);
-            fetchReplies(item, PREFETCH_REPLY_COMMENTS);
+            fetchComments(item, commentTarget);
+            fetchReplies(item, replyTarget);
         } catch (Exception ignored) {
         }
     }
@@ -10857,6 +11418,156 @@ final class NewsStore {
         return decodeText(fetchBytes(url, 4 * 1024 * 1024));
     }
 
+    // ---- conditional feed requests (ETag / Last-Modified) ----
+    // Feed/list endpoints (RSS, ranking and index pages,
+    // public JSON lists) are re-fetched every sync cycle
+    // even when unchanged; the NHK editorial index alone
+    // is ~107KB per cycle. The last response body plus its
+    // validators are kept in news/feedcache/<hash>.json
+    // (public feed content, same plaintext treatment as
+    // article bodies in the store; no auth or cookies are
+    // involved, so redirect following stays as fetchBytes
+    // always did and the authenticated helpers with their
+    // redirect guards are untouched). A 304 reuses the
+    // cached body and the refresh proceeds exactly as with
+    // a fresh download; servers without validators simply
+    // never store a cache and behave as before. Article,
+    // comment and image fetches stay unconditional.
+    private static File feedCacheFile(Context context,
+            String url) {
+        File dir = new File(dir(context), "feedcache");
+        return new File(dir,
+                sha256Hex(url).substring(0, 32) + ".json");
+    }
+
+    /** True when a stored feed cache may be revalidated. */
+    static boolean feedCacheUsable(String cachedUrl, String url,
+            String etag, String lastModified, String body) {
+        return url != null && url.equals(cachedUrl)
+                && body != null && !body.isEmpty()
+                && ((etag != null && !etag.isEmpty())
+                        || (lastModified != null
+                                && !lastModified.isEmpty()));
+    }
+
+    /**
+     * True when a feed response may be stored for later
+     * revalidation: it must carry a validator, and
+     * Cache-Control: no-store forbids storage outright.
+     * no-cache only demands revalidation before use, which
+     * the conditional request always does, so it stores.
+     */
+    static boolean shouldStoreFeedCache(String cacheControl,
+            String etag, String lastModified) {
+        if ((etag == null || etag.isEmpty())
+                && (lastModified == null
+                        || lastModified.isEmpty())) {
+            return false;
+        }
+        if (cacheControl != null) {
+            for (String token : cacheControl.toLowerCase(
+                    Locale.ROOT).split(",")) {
+                if (token.trim().equals("no-store")) return false;
+            }
+        }
+        return true;
+    }
+
+    /** 304 only counts when validators were actually sent. */
+    static boolean isNotModifiedResponse(int status,
+            boolean validatorsSent) {
+        return status == 304 && validatorsSent;
+    }
+
+    private static JSONObject loadFeedCache(Context context,
+            String url) {
+        try {
+            File file = feedCacheFile(context, url);
+            if (!file.exists() || file.length() == 0
+                    || file.length() > 8L * 1024 * 1024) {
+                return null;
+            }
+            JSONObject cached = new JSONObject(new String(
+                    readAll(new FileInputStream(file)),
+                    StandardCharsets.UTF_8));
+            return feedCacheUsable(cached.optString("url"), url,
+                    cached.optString("etag"),
+                    cached.optString("lastModified"),
+                    cached.optString("body")) ? cached : null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static void storeFeedCache(Context context,
+            String url, FetchResponse response, String body,
+            JSONObject previous) {
+        File file = feedCacheFile(context, url);
+        try {
+            if (!shouldStoreFeedCache(response.cacheControl,
+                    response.etag, response.lastModified)
+                    || body.isEmpty()) {
+                // No validator on the fresh copy: drop any
+                // older cache so its stale validators are
+                // never sent against this newer body.
+                file.delete();
+                new File(file.getPath() + ".bak").delete();
+                return;
+            }
+            if (previous != null
+                    && body.equals(previous.optString("body"))
+                    && (response.etag == null ? ""
+                            : response.etag).equals(
+                                    previous.optString("etag"))
+                    && (response.lastModified == null ? ""
+                            : response.lastModified).equals(
+                                    previous.optString(
+                                            "lastModified"))) {
+                return; // identical cache already on disk
+            }
+            JSONObject cached = new JSONObject();
+            cached.put("url", url);
+            cached.put("etag", response.etag == null
+                    ? "" : response.etag);
+            cached.put("lastModified",
+                    response.lastModified == null
+                            ? "" : response.lastModified);
+            cached.put("body", body);
+            atomicReplace(file, cached.toString()
+                    .getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+            // Cache is an optimization; a failed write just
+            // means the next cycle downloads in full.
+        }
+    }
+
+    /**
+     * Feed/list GET with ETag / Last-Modified revalidation:
+     * 304 returns the cached body without downloading it
+     * again. Any cache problem degrades to a plain fetch.
+     */
+    private static String fetchFeedText(Context context,
+            String url) throws Exception {
+        JSONObject cached = loadFeedCache(context, url);
+        String etag = cached == null ? ""
+                : cached.optString("etag");
+        String lastModified = cached == null ? ""
+                : cached.optString("lastModified");
+        FetchResponse response = fetchBytesConditional(url,
+                4 * 1024 * 1024, etag, lastModified);
+        if (response.notModified) {
+            if (cached != null) return cached.optString("body");
+            // 304 with nothing cached (validators were not
+            // sent, so this is a misbehaving server): fetch
+            // once more unconditionally.
+            response = fetchBytesConditional(url,
+                    4 * 1024 * 1024, "", "");
+        }
+        String text = decodeText(response.bytes);
+        storeFeedCache(context, url, response, text, cached);
+        return text;
+    }
+
     /**
      * Decodes a fetched page/feed honoring its declared charset.
      * livedoor-blog matome pages (jin115, itainews) are EUC-JP;
@@ -10923,7 +11634,22 @@ final class NewsStore {
     // it) for hours under the byte cap.
     static final long FETCH_DEADLINE_MS = 30_000;
 
+    /** One GET outcome: body + validators, or notModified. */
+    private static final class FetchResponse {
+        byte[] bytes;
+        String etag;
+        String lastModified;
+        String cacheControl;
+        boolean notModified;
+    }
+
     private static byte[] fetchBytes(String url, int maxBytes)
+            throws Exception {
+        return fetchBytesConditional(url, maxBytes, "", "").bytes;
+    }
+
+    private static FetchResponse fetchBytesConditional(String url,
+            int maxBytes, String etag, String lastModified)
             throws Exception {
         checkParallelTaskLive();
         // Cleartext is blocked by the manifest; upgrade so
@@ -10950,6 +11676,16 @@ final class NewsStore {
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(url).openConnection();
             conn.setRequestProperty("User-Agent", UA);
+            boolean validatorsSent = false;
+            if (etag != null && !etag.isEmpty()) {
+                conn.setRequestProperty("If-None-Match", etag);
+                validatorsSent = true;
+            }
+            if (lastModified != null && !lastModified.isEmpty()) {
+                conn.setRequestProperty("If-Modified-Since",
+                        lastModified);
+                validatorsSent = true;
+            }
             conn.setConnectTimeout(
                     (int) Math.min(10000, remaining));
             conn.setReadTimeout(
@@ -10969,6 +11705,15 @@ final class NewsStore {
                         retryAfterMs = 0;
                     }
                 }
+                if (isNotModifiedResponse(status,
+                        validatorsSent)) {
+                    // Unchanged: no body follows, and the
+                    // connection stays reusable.
+                    FetchResponse response = new FetchResponse();
+                    response.notModified = true;
+                    fullyRead = true;
+                    return response;
+                }
                 if (status < 200 || status >= 300) {
                     java.io.IOException e = new java.io.IOException(
                             "HTTP " + status + " " + url);
@@ -10987,7 +11732,14 @@ final class NewsStore {
                     continue;
                 }
                 fullyRead = true;
-                return bytes;
+                FetchResponse response = new FetchResponse();
+                response.bytes = bytes;
+                response.etag = conn.getHeaderField("ETag");
+                response.lastModified =
+                        conn.getHeaderField("Last-Modified");
+                response.cacheControl =
+                        conn.getHeaderField("Cache-Control");
+                return response;
             } catch (java.net.MalformedURLException e) {
                 throw e; // bad/relative URL: retrying cannot help
             } catch (java.io.IOException e) {

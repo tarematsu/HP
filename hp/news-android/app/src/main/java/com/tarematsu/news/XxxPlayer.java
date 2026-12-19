@@ -32,9 +32,11 @@ import java.util.concurrent.Executor;
  * 縦/横/アニメ/NG filter menu and swipe gestures, plus 漫画1-3)
  * embedded in くらし. Authentication is required only when entering
  * the tab; leaving it (or backgrounding the app while inside) locks
- * it again: playback pauses, sound mutes, manga closes, and a black
- * overlay covers the player. The host adds FLAG_SECURE while the
- * tab is selected.
+ * it again: the player WebView is destroyed (renderer memory
+ * freed, history gone), manga closes, and a black overlay covers
+ * the tab. Re-entry recreates the player and reloads it after
+ * authentication. The host adds FLAG_SECURE while the tab is
+ * selected.
  */
 @SuppressWarnings("deprecation")
 final class XxxPlayer {
@@ -148,6 +150,11 @@ final class XxxPlayer {
     /** Attaches (or re-attaches) the player into the tab container. */
     void attach(FrameLayout container) {
         if (root == null) build();
+        // lock() destroyed the player WebView to free its
+        // renderer while other tabs are in use; recreate it
+        // (unloaded, behind the black overlay) for this
+        // entry. It only loads after authentication.
+        ensurePlayerView();
         if (root.getParent() instanceof ViewGroup) {
             ((ViewGroup) root.getParent()).removeView(root);
         }
@@ -158,6 +165,28 @@ final class XxxPlayer {
     }
 
     private void build() {
+        root = new FrameLayout(activity);
+        root.setBackgroundColor(0xff000000);
+        createPlayerView();
+        privacyOverlay = new View(activity);
+        privacyOverlay.setBackgroundColor(0xff000000);
+        privacyOverlay.setClickable(true);
+        privacyOverlay.setFocusable(true);
+        root.addView(privacyOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Recreate the player view if lock/background freed it. */
+    private boolean ensurePlayerView() {
+        if (root != null && webView == null) {
+            createPlayerView();
+        }
+        return webView != null;
+    }
+
+    /** (Re)create the player WebView under the overlay. */
+    private void createPlayerView() {
         webView = new WebView(activity);
         if (timersPaused) {
             // A renderer crash left the global timer pause in
@@ -196,18 +225,36 @@ final class XxxPlayer {
                 "VideoPlayerNative");
         webView.setWebViewClient(new Client());
         webView.setWebChromeClient(new Chrome());
-        root = new FrameLayout(activity);
-        root.setBackgroundColor(0xff000000);
-        root.addView(webView, new FrameLayout.LayoutParams(
+        // Index 0: always under the privacy overlay (and
+        // under any manga / novel view added later).
+        root.addView(webView, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        privacyOverlay = new View(activity);
-        privacyOverlay.setBackgroundColor(0xff000000);
-        privacyOverlay.setClickable(true);
-        privacyOverlay.setFocusable(true);
-        root.addView(privacyOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /**
+     * Destroy the player WebView and forget the loaded
+     * page: leaving XXX must not keep a video renderer
+     * (tens of MB, decoded frames, JS heap) alive behind
+     * the other tabs. Re-entry recreates it in attach()
+     * and reloads after authentication, which also means
+     * playback / filter state resets on every entry --
+     * the same fresh start the manga views already had.
+     */
+    private void destroyPlayerView() {
+        if (webView == null) return;
+        WebView view = webView;
+        webView = null;
+        playerLoaded = false;
+        clearHistoryAfterLoad = false;
+        view.stopLoading();
+        view.loadUrl("about:blank");
+        view.clearHistory();
+        view.clearCache(true);
+        if (view.getParent() instanceof ViewGroup) {
+            ((ViewGroup) view.getParent()).removeView(view);
+        }
+        view.destroy();
     }
 
     private String playerUrl() {
@@ -227,6 +274,12 @@ final class XxxPlayer {
                 || activity.isFinishing() || activity.isDestroyed()) {
             return;
         }
+        // Backgrounding destroyed the player view; rebuild
+        // it (still unloaded, under the overlay) so the
+        // success callback has somewhere to load into,
+        // including the manga/novel restore paths that
+        // later close back to the player.
+        ensurePlayerView();
         setPrivacyOverlayVisible(true);
         authPromptActive = true;
         final int generation = ++authGeneration;
@@ -358,14 +411,12 @@ final class XxxPlayer {
             cancellationSignal = null;
         }
         hideCustomView();
-        muteAndPause();
-        if (webView != null) {
-            // Leaving the tab must stop page JS too, not only
-            // mute it: otherwise the bridge stays reachable
-            // and audio can restart behind other tabs.
-            webView.clearHistory();
-            webView.onPause();
-        }
+        // Leaving the tab destroys the player outright:
+        // page JS and the bridge die with it (no audio can
+        // restart behind other tabs), history is gone, and
+        // the renderer memory returns to the process.
+        // attach() recreates it on the next entry.
+        destroyPlayerView();
         mangaPage = 0;
         destroyMangaView();
         destroyNovel();
@@ -396,6 +447,12 @@ final class XxxPlayer {
             webView.pauseTimers();
             timersPaused = true;
         }
+        // Backgrounding locks XXX (re-auth on return), so
+        // free the player renderer the same way lock()
+        // does; authenticate() recreates it on return.
+        // Manga / novel stay paused for their restore
+        // paths, as before.
+        destroyPlayerView();
         if (mangaView != null) {
             mangaView.clearHistory();
             mangaView.onPause();
@@ -451,7 +508,12 @@ final class XxxPlayer {
     }
 
     void onTrimMemory(boolean foregroundNow) {
-        if (!foregroundNow) destroyMangaView();
+        if (!foregroundNow) {
+            destroyMangaView();
+            // Locked player (other tab / backgrounded):
+            // its renderer is the biggest single holder.
+            if (!authenticated) destroyPlayerView();
+        }
         if (webView != null) webView.clearCache(false);
         if (mangaView != null) mangaView.clearCache(false);
     }
@@ -501,16 +563,7 @@ final class XxxPlayer {
         resumeTimers();
         foreground = false;
         hideCustomView();
-        if (webView != null) {
-            webView.stopLoading();
-            webView.loadUrl("about:blank");
-            webView.clearHistory();
-            if (webView.getParent() instanceof ViewGroup) {
-                ((ViewGroup) webView.getParent()).removeView(webView);
-            }
-            webView.destroy();
-            webView = null;
-        }
+        destroyPlayerView();
         destroyMangaView();
         destroyNovel();
     }
@@ -844,9 +897,18 @@ final class XxxPlayer {
         destroyNovel();
         host.setXxxOrientation(playerOrientation);
         setPrivacyOverlayVisible(false);
-        if (webView != null) {
+        // The player may have been freed while manga /
+        // novel was open (background lock, then re-auth
+        // restored manga first): rebuild and load it
+        // instead of showing a blank view.
+        if (ensurePlayerView()) {
             webView.setVisibility(View.VISIBLE);
             webView.bringToFront();
+            if (authenticated && !playerLoaded) {
+                clearHistoryAfterLoad = true;
+                playerLoaded = true;
+                webView.loadUrl(playerUrl());
+            }
             webView.requestFocus();
         }
     }

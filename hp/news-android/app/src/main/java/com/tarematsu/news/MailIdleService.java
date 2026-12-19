@@ -147,9 +147,9 @@ public class MailIdleService extends Service {
         while (running && GmailImap.isConfigured(this)) {
             long startedAt = System.currentTimeMillis();
             try {
-                // Catch up on anything that arrived while the
-                // connection was down, then wait for pushes.
-                MailNotifier.check(this);
+                // Catch-up on anything that arrived while the
+                // connection was down runs inside runIdle on
+                // the IDLE connection itself (no second TLS).
                 // Reconnect cadence doubles as the weather /
                 // room-line refresh (weather is a prefs read;
                 // room temperature/CO2 is one throttled

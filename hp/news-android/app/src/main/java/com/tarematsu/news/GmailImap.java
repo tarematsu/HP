@@ -187,8 +187,14 @@ final class GmailImap {
         synchronized (INBOX_LOCK) {
             memoryCache = null;
             closePooledLocked();
-            new File(context.getFilesDir(),
-                    INBOX_CACHE_FILE).delete();
+            // Base snapshot, delta journal and their tmp
+            // files all hold the old account's bodies.
+            for (String name : new String[]{INBOX_CACHE_FILE,
+                    INBOX_CACHE_FILE + ".tmp",
+                    INBOX_JOURNAL_FILE,
+                    INBOX_JOURNAL_FILE + ".tmp"}) {
+                new File(context.getFilesDir(), name).delete();
+            }
         }
     }
 
@@ -292,6 +298,22 @@ final class GmailImap {
 
     private static final String INBOX_CACHE_FILE =
             "mail-inbox-cache.json";
+    // Delta journal beside the base snapshot: each change
+    // (new body / flag flip / window drop) appends one
+    // AES-GCM line instead of re-encrypting and rewriting
+    // the whole ~100-body cache on every IDLE push. The
+    // journal is compacted back into the base once it grows
+    // past the thresholds below, so the whole-file rewrite
+    // is amortized over dozens of changes. Every record is
+    // encrypted exactly like the base; there is no plaintext
+    // form at any point.
+    private static final String INBOX_JOURNAL_FILE =
+            "mail-inbox-cache.journal";
+    private static final long JOURNAL_COMPACT_BYTES =
+            512L * 1024;
+    private static final int JOURNAL_COMPACT_RECORDS = 64;
+    private static final long JOURNAL_MAX_BYTES =
+            16L * 1024 * 1024;
     private static final Object INBOX_LOCK = new Object();
     private static Client pooledClient;
     private static long pooledLastUsedMs;
@@ -329,6 +351,31 @@ final class GmailImap {
     private static final class InboxCache {
         long uidValidity;
         final Map<Long, JSONObject> byUid = new HashMap<>();
+        // Delta-journal size as last loaded/appended, for
+        // the compaction decision without stat-ing per mail.
+        long journalBytes;
+        int journalRecords;
+        // Generation stamped into the base snapshot and
+        // every delta record. A whole-base rewrite bumps
+        // it, so journal lines written against an older
+        // base (crash before the journal delete, or a
+        // downgrade rewriting the base without knowing the
+        // journal) are recognised as stale and dropped
+        // instead of resurrecting deleted mail.
+        long journalGen;
+    }
+
+    /** True when a delta belongs to the loaded base. */
+    static boolean deltaGenMatches(long baseGen,
+            JSONObject delta) {
+        return delta.optLong("gen", 0) == baseGen;
+    }
+
+    /** True when the delta journal should fold into the base. */
+    static boolean shouldCompactJournal(long journalBytes,
+            int journalRecords) {
+        return journalBytes > JOURNAL_COMPACT_BYTES
+                || journalRecords > JOURNAL_COMPACT_RECORDS;
     }
 
     /**
@@ -372,8 +419,7 @@ final class GmailImap {
                     // Oversized cache: delete it instead of
                     // re-reading and discarding it every process.
                     file.delete();
-                    memoryCache = cache;
-                    return cache;
+                    throw new IOException("inbox cache oversized");
                 }
             }
             String text = out.toString(
@@ -391,9 +437,11 @@ final class GmailImap {
                         root.optLong("uidValidity", 0),
                         root.optJSONArray("messages") == null
                                 ? new JSONArray()
-                                : root.optJSONArray("messages"));
+                                : root.optJSONArray("messages"),
+                        false, 0);
             }
             cache.uidValidity = root.optLong("uidValidity", 0);
+            cache.journalGen = root.optLong("journalGen", 0);
             JSONArray messages = root.optJSONArray("messages");
             if (messages != null) {
                 for (int i = 0; i < messages.length(); i++) {
@@ -405,12 +453,232 @@ final class GmailImap {
                 trimCacheLocked(cache);
             }
         } catch (Exception ignored) {
-            // Missing/corrupt cache: full fetch this once.
+            // Missing/corrupt base: the journal deltas below
+            // still apply onto an empty cache, and the next
+            // window refresh refetches whatever bodies are
+            // missing.
             cache.byUid.clear();
             cache.uidValidity = 0;
         }
+        replayJournalLocked(context, cache);
         memoryCache = cache;
         return cache;
+    }
+
+    /**
+     * Replay encrypted delta lines over the base snapshot.
+     * A torn final line (crash mid-append) stops the replay
+     * and is truncated away so later appends stay reachable;
+     * the mail it carried is refetched by the next refresh.
+     */
+    private static void replayJournalLocked(Context context,
+            InboxCache cache) {
+        File journal = new File(context.getFilesDir(),
+                INBOX_JOURNAL_FILE);
+        try {
+            if (!journal.exists() || journal.length() == 0) {
+                return;
+            }
+            if (journal.length() > JOURNAL_MAX_BYTES) {
+                // Compaction must have been failing for a long
+                // time; drop the journal rather than parsing
+                // it on every process start.
+                journal.delete();
+                return;
+            }
+            List<String> validLines = new ArrayList<>();
+            boolean torn = false;
+            try (java.io.BufferedReader reader =
+                    new java.io.BufferedReader(
+                            new java.io.InputStreamReader(
+                                    new FileInputStream(journal),
+                                    StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.trim().isEmpty()) continue;
+                    try {
+                        JSONObject delta = new JSONObject(
+                                decrypt(line.trim()));
+                        if (!deltaGenMatches(cache.journalGen,
+                                delta)) {
+                            torn = true;
+                            break;
+                        }
+                        cache.uidValidity = applyInboxDelta(
+                                cache.byUid, cache.uidValidity,
+                                delta);
+                        validLines.add(line);
+                    } catch (Exception e) {
+                        torn = true;
+                        break;
+                    }
+                }
+            }
+            trimCacheLocked(cache);
+            if (torn) {
+                truncateJournalLocked(context, validLines);
+                long bytes = 0;
+                for (String line : validLines) {
+                    bytes += line.length() + 1;
+                }
+                cache.journalBytes = bytes;
+            } else {
+                cache.journalBytes = journal.length();
+            }
+            cache.journalRecords = validLines.size();
+        } catch (Exception ignored) {
+            // Journal is an optimisation layer over the base;
+            // a read failure just means a fuller refetch.
+        }
+    }
+
+    /** Rewrite the journal with only its valid prefix lines
+     *  (ciphertext copied verbatim, never decrypted here). */
+    private static void truncateJournalLocked(Context context,
+            List<String> validLines) {
+        File journal = new File(context.getFilesDir(),
+                INBOX_JOURNAL_FILE);
+        File tmp = new File(context.getFilesDir(),
+                INBOX_JOURNAL_FILE + ".tmp");
+        try {
+            try (FileOutputStream out =
+                    new FileOutputStream(tmp)) {
+                for (String line : validLines) {
+                    out.write(line.getBytes(
+                            StandardCharsets.UTF_8));
+                    out.write('\n');
+                }
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(journal)) {
+                tmp.delete();
+                journal.delete();
+            }
+        } catch (Exception ignored) {
+            tmp.delete();
+            journal.delete();
+        }
+    }
+
+    /**
+     * Apply one delta record {uidValidity, upserts:[message],
+     * patches:[{id,unread}], deletes:[uid]} to the cache map;
+     * returns the resulting UIDVALIDITY. A delta from a new
+     * UIDVALIDITY resets the map first (the mailbox was
+     * recreated; old UIDs mean different mail).
+     */
+    static long applyInboxDelta(Map<Long, JSONObject> byUid,
+            long currentUidValidity, JSONObject delta) {
+        long validity = delta.optLong("uidValidity", 0);
+        if (validity != 0 && validity != currentUidValidity) {
+            byUid.clear();
+            currentUidValidity = validity;
+        }
+        JSONArray upserts = delta.optJSONArray("upserts");
+        if (upserts != null) {
+            for (int i = 0; i < upserts.length(); i++) {
+                JSONObject mail = upserts.optJSONObject(i);
+                if (mail == null) continue;
+                long uid = mail.optLong("id", 0);
+                if (uid > 0) byUid.put(uid, mail);
+            }
+        }
+        JSONArray patches = delta.optJSONArray("patches");
+        if (patches != null) {
+            for (int i = 0; i < patches.length(); i++) {
+                JSONObject patch = patches.optJSONObject(i);
+                if (patch == null) continue;
+                JSONObject mail =
+                        byUid.get(patch.optLong("id", 0));
+                if (mail == null) continue;
+                try {
+                    mail.put("unread",
+                            patch.optBoolean("unread", false));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        JSONArray deletes = delta.optJSONArray("deletes");
+        if (deletes != null) {
+            for (int i = 0; i < deletes.length(); i++) {
+                byUid.remove(deletes.optLong(i, 0));
+            }
+        }
+        return currentUidValidity;
+    }
+
+    /** Fresh message JSONs that differ from the cached copy
+     *  (or are not cached yet): only these need a delta. */
+    static List<JSONObject> changedUpserts(
+            Map<Long, JSONObject> cached,
+            List<JSONObject> fresh) {
+        List<JSONObject> changed = new ArrayList<>();
+        for (JSONObject mail : fresh) {
+            long uid = mail.optLong("id", 0);
+            if (uid <= 0) continue;
+            JSONObject existing = cached.get(uid);
+            if (existing == null
+                    || !existing.toString()
+                            .equals(mail.toString())) {
+                changed.add(mail);
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * Append one encrypted delta record and compact when the
+     * journal outgrows its thresholds. Caller holds
+     * INBOX_LOCK and has already applied the change to the
+     * in-memory cache. Failure only loses the on-disk copy;
+     * the next refresh refetches (no plaintext fallback).
+     */
+    private static void appendInboxDeltaLocked(Context context,
+            InboxCache cache, JSONObject delta) {
+        try {
+            String line = encrypt(delta.toString()) + "\n";
+            File journal = new File(context.getFilesDir(),
+                    INBOX_JOURNAL_FILE);
+            try (FileOutputStream out =
+                    new FileOutputStream(journal, true)) {
+                out.write(line.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            cache.journalBytes += line.length();
+            cache.journalRecords++;
+            if (shouldCompactJournal(cache.journalBytes,
+                    cache.journalRecords)
+                    && saveInboxCache(context,
+                            cache.uidValidity,
+                            cacheArrayLocked(cache), true,
+                            cache.journalGen + 1)) {
+                cache.journalGen++;
+                cache.journalBytes = 0;
+                cache.journalRecords = 0;
+            }
+        } catch (Exception ignored) {
+            // Cache persistence is an optimisation.
+        }
+    }
+
+    /** Delta record skeleton for one cache change. */
+    private static JSONObject inboxDelta(long uidValidity,
+            long gen, List<JSONObject> upserts,
+            JSONArray patches, List<Long> deletes)
+            throws Exception {
+        JSONObject delta = new JSONObject();
+        delta.put("uidValidity", uidValidity);
+        delta.put("gen", gen);
+        JSONArray upsertArray = new JSONArray();
+        for (JSONObject mail : upserts) upsertArray.put(mail);
+        delta.put("upserts", upsertArray);
+        if (patches != null && patches.length() > 0) {
+            delta.put("patches", patches);
+        }
+        JSONArray deleteArray = new JSONArray();
+        for (Long uid : deletes) deleteArray.put(uid.longValue());
+        delta.put("deletes", deleteArray);
+        return delta;
     }
 
     /**
@@ -448,33 +716,63 @@ final class GmailImap {
         if (fresh == null || fresh.isEmpty()) return 0;
         synchronized (INBOX_LOCK) {
             InboxCache cache = loadInboxCache(context);
-            if (cache.uidValidity != uidValidity) {
-                cache.byUid.clear();
-                cache.uidValidity = uidValidity;
-            }
-            int merged = 0;
+            List<JSONObject> freshJson = new ArrayList<>();
             for (Message message : fresh) {
                 try {
-                    cache.byUid.put(message.uid, message.toJson());
-                    merged++;
+                    freshJson.add(message.toJson());
                 } catch (Exception ignored) {
                 }
             }
-            trimCacheLocked(cache);
-            saveInboxCache(context, cache.uidValidity,
-                    cacheArrayLocked(cache));
+            int merged = freshJson.size();
+            if (cache.uidValidity != uidValidity) {
+                // Mailbox recreated: full base rewrite, the
+                // journal of the old validity is discarded.
+                cache.byUid.clear();
+                cache.uidValidity = uidValidity;
+                for (JSONObject mail : freshJson) {
+                    cache.byUid.put(mail.optLong("id", 0), mail);
+                }
+                trimCacheLocked(cache);
+                if (saveInboxCache(context, cache.uidValidity,
+                        cacheArrayLocked(cache), true,
+                        cache.journalGen + 1)) {
+                    cache.journalGen++;
+                    cache.journalBytes = 0;
+                    cache.journalRecords = 0;
+                }
+                return merged;
+            }
+            List<JSONObject> upserts =
+                    changedUpserts(cache.byUid, freshJson);
+            for (JSONObject mail : upserts) {
+                cache.byUid.put(mail.optLong("id", 0), mail);
+            }
+            List<Long> deletes = trimCacheLocked(cache);
+            if (!upserts.isEmpty() || !deletes.isEmpty()) {
+                try {
+                    appendInboxDeltaLocked(context, cache,
+                            inboxDelta(uidValidity,
+                                    cache.journalGen, upserts,
+                                    null, deletes));
+                } catch (Exception ignored) {
+                }
+            }
             return merged;
         }
     }
 
-    private static void trimCacheLocked(InboxCache cache) {
-        if (cache.byUid.size() <= INBOX_LIMIT) return;
+    /** Trim to the newest INBOX_LIMIT; returns removed UIDs. */
+    private static List<Long> trimCacheLocked(InboxCache cache) {
+        List<Long> removed = new ArrayList<>();
+        if (cache.byUid.size() <= INBOX_LIMIT) return removed;
         List<Long> uids = new ArrayList<>(cache.byUid.keySet());
         Collections.sort(uids);
         int excess = cache.byUid.size() - INBOX_LIMIT;
         for (int i = 0; i < excess; i++) {
             cache.byUid.remove(uids.get(i));
+            removed.add(uids.get(i));
         }
+        return removed;
     }
 
     private static JSONArray cacheArrayLocked(InboxCache cache) {
@@ -487,11 +785,20 @@ final class GmailImap {
         return array;
     }
 
-    private static void saveInboxCache(Context context,
-            long uidValidity, JSONArray messages) {
+    /**
+     * Whole-base rewrite (compaction / UIDVALIDITY reset /
+     * legacy migration only; per-change writes go through
+     * the delta journal). Returns whether the base landed;
+     * the journal is deleted only after a successful base
+     * write that already includes its deltas.
+     */
+    private static boolean saveInboxCache(Context context,
+            long uidValidity, JSONArray messages,
+            boolean clearJournal, long journalGen) {
         try {
             JSONObject root = new JSONObject();
             root.put("uidValidity", uidValidity);
+            root.put("journalGen", journalGen);
             root.put("messages", messages);
             File file = new File(context.getFilesDir(),
                     INBOX_CACHE_FILE);
@@ -507,9 +814,18 @@ final class GmailImap {
                         .getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
-            if (!tmp.renameTo(file)) tmp.delete();
+            if (!tmp.renameTo(file)) {
+                tmp.delete();
+                return false;
+            }
+            if (clearJournal) {
+                new File(context.getFilesDir(),
+                        INBOX_JOURNAL_FILE).delete();
+            }
+            return true;
         } catch (Exception ignored) {
             // Cache is an optimisation; refresh still succeeded.
+            return false;
         }
     }
 
@@ -562,31 +878,37 @@ final class GmailImap {
             Client client, InboxCache cache) throws Exception {
         client.select("INBOX");
         client.setTimeout(30000);
-        boolean dirty = false;
-        if (cache.uidValidity != client.uidValidity) {
+        List<Client.FetchPart> window = client.fetchWindowMeta();
+        boolean validityChanged =
+                cache.uidValidity != client.uidValidity;
+        if (validityChanged) {
             cache.byUid.clear();
             cache.uidValidity = client.uidValidity;
-            dirty = true;
         }
-        List<Client.FetchPart> window = client.fetchWindowMeta();
         List<Long> windowUids = new ArrayList<>();
         for (Client.FetchPart part : window) {
             windowUids.add(part.uid);
         }
         List<Long> missing = missingUids(
                 windowUids, cache.byUid.keySet());
+        List<JSONObject> upserts = new ArrayList<>();
         for (Message message : client.fetch(missing)) {
-            cache.byUid.put(message.uid, message.toJson());
-            dirty = true;
+            JSONObject json = message.toJson();
+            cache.byUid.put(message.uid, json);
+            upserts.add(json);
         }
-        // Drop messages that fell out of the newest-100 window
-        // so the cache file does not grow stale entries.
-        if (cache.byUid.size() > windowUids.size()) {
-            Set<Long> windowSet = new HashSet<>(windowUids);
-            if (cache.byUid.keySet().retainAll(windowSet)) {
-                dirty = true;
+        // Drop messages that fell out of the newest-100
+        // window (or were deleted/archived server-side) so
+        // the cache does not grow stale entries.
+        Set<Long> windowSet = new HashSet<>(windowUids);
+        List<Long> deletes = new ArrayList<>();
+        for (Long uid : new ArrayList<>(cache.byUid.keySet())) {
+            if (!windowSet.contains(uid)) {
+                cache.byUid.remove(uid);
+                deletes.add(uid);
             }
         }
+        JSONArray patches = new JSONArray();
         List<JSONObject> messages = new ArrayList<>();
         for (Client.FetchPart part : window) {
             JSONObject mail = cache.byUid.get(part.uid);
@@ -595,19 +917,41 @@ final class GmailImap {
             // on-device read state is applied by the caller.
             boolean unread = !part.flags.contains("\\Seen");
             if (mail.optBoolean("unread", false) != unread) {
-                dirty = true;
+                mail.put("unread", unread);
+                // A just-fetched body already rides in the
+                // upsert with its final flag; only cached
+                // rows need a (tiny) flag patch record.
+                if (!upserts.contains(mail)) {
+                    JSONObject patch = new JSONObject();
+                    patch.put("id", part.uid);
+                    patch.put("unread", unread);
+                    patches.put(patch);
+                }
             }
-            mail.put("unread", unread);
             messages.add(mail);
         }
         messages.sort((a, b) -> Long.compare(
                 b.optLong("dateMs", 0), a.optLong("dateMs", 0)));
         JSONArray array = new JSONArray();
         for (JSONObject mail : messages) array.put(mail);
-        // Rewriting the whole ~100-body cache file on a
-        // no-change refresh was visible latency; skip it.
-        if (dirty) {
-            saveInboxCache(context, client.uidValidity, array);
+        // Persist only the change: a flag flip or one new
+        // body appends one small encrypted delta instead of
+        // re-encrypting all ~100 bodies; a no-change refresh
+        // writes nothing. Only a UIDVALIDITY reset rewrites
+        // the whole base (and drops the old journal).
+        if (validityChanged) {
+            if (saveInboxCache(context, client.uidValidity,
+                    array, true, cache.journalGen + 1)) {
+                cache.journalGen++;
+                cache.journalBytes = 0;
+                cache.journalRecords = 0;
+            }
+        } else if (!upserts.isEmpty() || !deletes.isEmpty()
+                || patches.length() > 0) {
+            appendInboxDeltaLocked(context, cache,
+                    inboxDelta(client.uidValidity,
+                            cache.journalGen, upserts,
+                            patches, deletes));
         }
         JSONObject snapshot = new JSONObject();
         snapshot.put("messages", array);
@@ -625,44 +969,120 @@ final class GmailImap {
     static List<Message> fetchNewUnread(Context context,
             long uidValidity, long watermarkUid, long[] watermarkOut)
             throws Exception {
-        try (Client client = connect(context)) {
-            client.select("INBOX");
-            watermarkOut[1] = client.uidValidity;
-            if (watermarkUid <= 0
-                    || uidValidity != client.uidValidity) {
-                watermarkOut[0] =
-                        Math.max(0, client.uidNext - 1);
-                return Collections.emptyList();
+        // Called from the IDLE loop's change callback (same
+        // thread, between IDLE rounds): reuse that TLS
+        // connection for SELECT+SEARCH+FETCH instead of a
+        // fresh TLS+LOGIN per new mail. Any other caller
+        // (15-min poll fallback, permission grant) connects
+        // as before. A failure on the IDLE connection marks
+        // it broken so runIdle reconnects instead of idling
+        // on a dead socket.
+        IdleFetch idle = IDLE_FETCH.get();
+        if (idle != null && canReuseIdleClient(true,
+                idle.client == activeIdleClient,
+                idle.generation, accountGeneration())) {
+            try {
+                return fetchNewUnreadWith(context, idle.client,
+                        uidValidity, watermarkUid, watermarkOut);
+            } catch (Exception e) {
+                idle.broken = true;
+                throw e;
             }
-            List<Long> uids = client.search(
-                    "UID " + (watermarkUid + 1) + ":* UNSEEN");
-            // UID range search always matches the last message
-            // even when its UID is below the range start.
-            uids.removeIf(uid -> uid <= watermarkUid);
-            Collections.sort(uids);
-            if (uids.size() > 20) {
-                // Oldest first; the watermark advances only to
-                // the last fetched UID so the rest is notified
-                // on the next check instead of being dropped.
-                uids = uids.subList(0, 20);
-            }
-            watermarkOut[0] = uids.isEmpty()
-                    ? Math.max(watermarkUid, client.uidNext - 1)
-                    : uids.get(uids.size() - 1);
-            List<Message> fresh = client.fetch(uids);
-            // Bodies are already downloaded for the notification;
-            // keep them in the inbox cache so opening the mail
-            // (notification tap or tab) shows the body at once
-            // instead of waiting for a manual refresh.
-            mergeIntoInboxCache(context, client.uidValidity, fresh);
-            return fresh;
         }
+        try (Client client = connect(context)) {
+            return fetchNewUnreadWith(context, client,
+                    uidValidity, watermarkUid, watermarkOut);
+        }
+    }
+
+    /** IDLE-connection reuse is only for the IDLE thread's
+     *  own callback, on the still-active connection, under
+     *  the same account generation it connected with. */
+    static boolean canReuseIdleClient(boolean hasIdleFetch,
+            boolean sameAsActive, int idleGeneration,
+            int currentGeneration) {
+        return hasIdleFetch && sameAsActive
+                && idleGeneration == currentGeneration;
+    }
+
+    /**
+     * UIDs to notify from a UID-range UNSEEN search: strictly
+     * above the watermark (the range search always matches
+     * the last message even below the range start), oldest
+     * first, capped at 20 so the rest is notified on the
+     * next check instead of being dropped.
+     */
+    static List<Long> selectNewUnreadUids(List<Long> searched,
+            long watermarkUid) {
+        List<Long> uids = new ArrayList<>();
+        for (Long uid : searched) {
+            if (uid != null && uid > watermarkUid) uids.add(uid);
+        }
+        Collections.sort(uids);
+        return uids.size() > 20
+                ? new ArrayList<>(uids.subList(0, 20)) : uids;
+    }
+
+    /** Watermark after a check: last notified UID, or the
+     *  mailbox head when nothing was new. */
+    static long nextWatermark(List<Long> selected,
+            long watermarkUid, long uidNext) {
+        return selected.isEmpty()
+                ? Math.max(watermarkUid, uidNext - 1)
+                : selected.get(selected.size() - 1);
+    }
+
+    private static List<Message> fetchNewUnreadWith(
+            Context context, Client client, long uidValidity,
+            long watermarkUid, long[] watermarkOut)
+            throws Exception {
+        client.select("INBOX");
+        watermarkOut[1] = client.uidValidity;
+        if (watermarkUid <= 0
+                || uidValidity != client.uidValidity) {
+            watermarkOut[0] = Math.max(0, client.uidNext - 1);
+            return Collections.emptyList();
+        }
+        List<Long> uids = selectNewUnreadUids(client.search(
+                "UID " + (watermarkUid + 1) + ":* UNSEEN"),
+                watermarkUid);
+        watermarkOut[0] = nextWatermark(uids, watermarkUid,
+                client.uidNext);
+        List<Message> fresh = client.fetch(uids);
+        // Bodies are already downloaded for the notification;
+        // keep them in the inbox cache so opening the mail
+        // (notification tap or tab) shows the body at once
+        // instead of waiting for a manual refresh.
+        mergeIntoInboxCache(context, client.uidValidity, fresh);
+        return fresh;
     }
 
 
     // ---------- realtime IDLE ----------
 
     private static volatile Client activeIdleClient;
+
+    /**
+     * The IDLE connection offered to fetchNewUnread while
+     * the IDLE thread runs its change callback (ThreadLocal:
+     * only that thread, only between IDLE rounds, may reuse
+     * it; any other thread would corrupt the protocol).
+     * {@code broken} is set when a fetch on it fails, so
+     * runIdle reconnects instead of idling on a dead socket.
+     */
+    private static final class IdleFetch {
+        final Client client;
+        final int generation;
+        boolean broken;
+
+        IdleFetch(Client client, int generation) {
+            this.client = client;
+            this.generation = generation;
+        }
+    }
+
+    private static final ThreadLocal<IdleFetch> IDLE_FETCH =
+            new ThreadLocal<>();
     // Last moment the IDLE loop proved itself alive (entry
     // and every 25-min re-IDLE cycle). The 15-min poll job
     // skips its TLS+LOGIN+SEARCH while this is recent: IDLE
@@ -700,12 +1120,18 @@ final class GmailImap {
     /**
      * Hold one IMAP IDLE connection to INBOX and invoke
      * {@code onChanged} immediately when the server pushes a
-     * mailbox change (new mail). This is the realtime path:
-     * no polling, the socket sits idle and only wakes on push,
-     * so battery cost is one re-IDLE every 25 minutes (Gmail
-     * drops IDLE at ~29 min) plus a packet per new mail.
-     * Returns when {@code keepRunning} goes false; throws on
-     * connection failure so the caller can back off/reconnect.
+     * mailbox change (new mail), plus once at entry to catch
+     * up on anything that arrived while disconnected. The
+     * callback runs on this thread between IDLE rounds and
+     * fetchNewUnread reuses this connection (see IDLE_FETCH),
+     * so a new mail costs SELECT+SEARCH+FETCH on the open
+     * TLS socket, not a fresh TLS+LOGIN. This is the
+     * realtime path: no polling, the socket sits idle and
+     * only wakes on push, so battery cost is one re-IDLE
+     * every 25 minutes (Gmail drops IDLE at ~29 min) plus a
+     * packet per new mail. Returns when {@code keepRunning}
+     * goes false; throws on connection failure so the caller
+     * can back off/reconnect.
      */
     static void runIdle(Context context,
             java.util.function.BooleanSupplier keepRunning,
@@ -713,23 +1139,41 @@ final class GmailImap {
             throws Exception {
         try (Client client = connect(context)) {
             activeIdleClient = client;
+            IdleFetch idleFetch = new IdleFetch(client,
+                    accountGeneration());
+            IDLE_FETCH.set(idleFetch);
             try {
                 client.select("INBOX");
                 client.socket.setKeepAlive(true);
                 idleAliveAtMs = System.currentTimeMillis();
+                if (keepRunning.getAsBoolean()) {
+                    onChanged.run();
+                    if (idleFetch.broken) {
+                        throw new IOException(
+                                "IDLE接続での新着取得に失敗しました");
+                    }
+                }
                 while (keepRunning.getAsBoolean()) {
                     boolean changed = client.idleOnce(
                             25L * 60 * 1000);
                     idleAliveAtMs =
                             System.currentTimeMillis();
                     if (!keepRunning.getAsBoolean()) break;
-                    if (changed) onChanged.run();
+                    if (changed) {
+                        onChanged.run();
+                        if (idleFetch.broken) {
+                            throw new IOException(
+                                    "IDLE接続での新着取得に"
+                                            + "失敗しました");
+                        }
+                    }
                     // Every re-IDLE cycle (25 min) even without
                     // mail, so the persistent notification's
                     // room/CO2 line does not go stale for hours.
                     if (onCycle != null) onCycle.run();
                 }
             } finally {
+                IDLE_FETCH.remove();
                 if (activeIdleClient == client) {
                     activeIdleClient = null;
                     idleAliveAtMs = 0;

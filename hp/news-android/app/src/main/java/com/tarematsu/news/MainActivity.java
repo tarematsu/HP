@@ -267,6 +267,14 @@ public class MainActivity extends Activity {
     // メール tab local search over the IMAP inbox snapshot.
     private String mailQuery = "";
     private JSONArray mailAll = new JSONArray();
+    // 未読 is a display filter over the single 受信トレイ
+    // store (mailAll always holds the unfiltered inbox),
+    // not a second synced category. Scroll positions are
+    // kept per filter, like the old per-category scroll.
+    private boolean mailUnreadOnly;
+    private int[] mailInboxScroll;
+    private int[] mailUnreadScroll;
+    private TextView mailUnreadChip;
     // UID from a tapped new-mail notification: open that
     // message's body directly once the mail list loads (the
     // body was prefetched into the inbox cache at notify time).
@@ -305,6 +313,9 @@ public class MainActivity extends Activity {
     private String currentLabel() {
         if (YAHOO_SOURCE.equals(selectedSource))
                 return NewsStore.DEFAULT_CATEGORY;
+        if ("メール".equals(selectedSource)) {
+            return mailUnreadOnly ? "未読" : "受信トレイ";
+        }
         String[] labels = currentLabels();
         if (labels.length == 0) return selectedSource;
         String label = selectedSub.get(selectedSource);
@@ -323,10 +334,13 @@ public class MainActivity extends Activity {
     }
 
     private String currentKey() {
-        return YAHOO_SOURCE.equals(selectedSource)
-                ? NewsStore.DEFAULT_CATEGORY
-                : NewsStore.sourceCategoryKey(
-                        selectedSource, currentLabel());
+        if (YAHOO_SOURCE.equals(selectedSource)) {
+            return NewsStore.DEFAULT_CATEGORY;
+        }
+        // Both mail filters read the one inbox store.
+        if ("メール".equals(selectedSource)) return "メール";
+        return NewsStore.sourceCategoryKey(
+                selectedSource, currentLabel());
     }
     // Cached so updateStatus() never parses the whole store on the UI
     // thread (it runs on scroll); refreshed by the async loaders below.
@@ -462,6 +476,11 @@ public class MainActivity extends Activity {
             }
         }
         mailQuery = state.getString("mailQuery", "");
+        // Legacy bundles stored 未読 as the mail subcategory;
+        // it is a display filter now.
+        mailUnreadOnly = state.getBoolean("mailUnreadOnly", false)
+                || "未読".equals(selectedSub.get("メール"));
+        selectedSub.remove("メール");
         commentsNewest =
                 state.getBoolean("commentsNewest", false);
         spentPrevMonth =
@@ -483,6 +502,11 @@ public class MainActivity extends Activity {
                     state.getString("detailUrl", "");
             pendingDetailMailId =
                     state.getString("detailMailId", "");
+            if (NewsStore.LEGACY_MAIL_UNREAD_KEY
+                    .equals(pendingDetailKey)) {
+                pendingDetailKey = "メール";
+                mailUnreadOnly = true;
+            }
             pendingDetailScrollY =
                     state.getInt("detailScrollY", 0);
             if (pendingDetailUrl.isEmpty()
@@ -535,6 +559,7 @@ public class MainActivity extends Activity {
                     entry.getValue());
         }
         out.putString("mailQuery", mailQuery);
+        out.putBoolean("mailUnreadOnly", mailUnreadOnly);
         out.putBoolean("commentsNewest", commentsNewest);
         out.putBoolean("spentPrevMonth", spentPrevMonth);
         out.putInt("visibleCount", visibleCount);
@@ -1019,6 +1044,7 @@ public class MainActivity extends Activity {
         // off-screen; do not reintroduce either.
         LinearLayout root = col();
         root.setBackgroundColor(BG);
+        mailUnreadChip = null;
         boolean mailSource = "メール".equals(selectedSource);
         if (mailSource) {
             // Gmail-style chrome: hamburger + pill search bar +
@@ -1918,6 +1944,10 @@ public class MainActivity extends Activity {
     }
 
     private void selectCategory(String label) {
+        if ("メール".equals(selectedSource)) {
+            selectMailFilter("未読".equals(label));
+            return;
+        }
         pendingDetailKey = "";
         pendingDetailUrl = "";
         pendingDetailMailId = "";
@@ -1929,6 +1959,58 @@ public class MainActivity extends Activity {
         beginCategorySwitch();
         showList();
         loadCategoryAsync(true);
+    }
+
+    /**
+     * Switch the mail display filter （受信トレイ/未読） over the
+     * already-loaded inbox rows: no store load, no refresh,
+     * the search query keeps applying on top. Each filter
+     * restores its own scroll position.
+     */
+    private void selectMailFilter(boolean unreadOnly) {
+        if (unreadOnly == mailUnreadOnly) return;
+        pendingDetailKey = "";
+        pendingDetailUrl = "";
+        pendingDetailMailId = "";
+        int[] outgoing = captureListScroll();
+        if (outgoing != null) {
+            if (mailUnreadOnly) mailUnreadScroll = outgoing;
+            else mailInboxScroll = outgoing;
+        }
+        mailUnreadOnly = unreadOnly;
+        articles = filterMail(mailAll, mailQuery, mailUnreadOnly);
+        int[] restore = unreadOnly
+                ? mailUnreadScroll : mailInboxScroll;
+        if (restore != null
+                && restore[0] < articles.length()) {
+            visibleCount = Math.max(CHUNK,
+                    Math.max(restore[2], restore[0] + 1));
+            pendingListPosition = Math.max(0, restore[0]);
+            pendingListOffset = restore[1];
+            listPosition = pendingListPosition;
+        } else {
+            visibleCount = CHUNK;
+            pendingListPosition = -1;
+            pendingListOffset = 0;
+            listPosition = 0;
+        }
+        showList();
+    }
+
+    /** Current list scroll as {position, offset, chunk}. */
+    private int[] captureListScroll() {
+        if (screen != Screen.LIST || listView == null
+                || articles.length() == 0) {
+            return null;
+        }
+        if (pendingListPosition >= 0) {
+            return new int[]{pendingListPosition,
+                    pendingListOffset, visibleCount};
+        }
+        View first = listView.getChildAt(0);
+        return new int[]{listView.getFirstVisiblePosition(),
+                first == null ? 0 : first.getTop(),
+                visibleCount};
     }
 
     /**
@@ -1961,7 +2043,14 @@ public class MainActivity extends Activity {
             View first = listView.getChildAt(0);
             offset = first == null ? 0 : first.getTop();
         }
-        categoryScroll.put(displayedKey,
+        // Mail scroll is per display filter; the former
+        // 未読 category key serves as the unread scroll key
+        // (it holds no store rows any more).
+        String scrollKey = "メール".equals(displayedKey)
+                && mailUnreadOnly
+                ? NewsStore.LEGACY_MAIL_UNREAD_KEY
+                : displayedKey;
+        categoryScroll.put(scrollKey,
                 new int[]{position, offset, visibleCount});
     }
 
@@ -1992,13 +2081,17 @@ public class MainActivity extends Activity {
         // this one's status line; the load re-reads it.
         lastErrorAt = 0;
         lastError = "";
-        int[] scroll = categoryScroll.get(key);
+        int[] scroll = categoryScroll.get(
+                "メール".equals(key) && mailUnreadOnly
+                        ? NewsStore.LEGACY_MAIL_UNREAD_KEY
+                        : key);
         JSONArray cached = categoryCache.get(key);
         if (cached != null) {
             if ("メール".equals(selectedSource)) {
                 applyMailReadIds(cached);
                 mailAll = cached;
-                articles = filterMail(cached, mailQuery);
+                articles = filterMail(cached, mailQuery,
+                        mailUnreadOnly);
             } else {
                 articles = cached;
             }
@@ -2102,8 +2195,10 @@ public class MainActivity extends Activity {
      */
     private void forgetMailCategoryCache() {
         String inboxKey = "メール";
-        String unreadKey =
-                NewsStore.sourceCategoryKey("メール", "未読");
+        String unreadKey = NewsStore.LEGACY_MAIL_UNREAD_KEY;
+        mailUnreadOnly = false;
+        mailInboxScroll = null;
+        mailUnreadScroll = null;
         categoryCache.remove(inboxKey);
         categoryCache.remove(unreadKey);
         categoryFetchedAt.remove(inboxKey);
@@ -2433,6 +2528,15 @@ public class MainActivity extends Activity {
 
     private void refreshList() {
         updateStatus();
+        if ("メール".equals(selectedSource)
+                && mailUnreadChip != null) {
+            String text = unreadChipText(
+                    unreadMailCount(mailAll));
+            if (!text.equals(
+                    mailUnreadChip.getText().toString())) {
+                mailUnreadChip.setText(text);
+            }
+        }
         if (listView == null) return;
         if (emptyView != null) {
             emptyView.setVisibility(showEmptyState(
@@ -2523,7 +2627,8 @@ public class MainActivity extends Activity {
         if ("メール".equals(selectedSource)) {
             applyMailReadIds(all);
             mailAll = all;
-            articles = filterMail(all, mailQuery);
+            articles = filterMail(all, mailQuery,
+                    mailUnreadOnly);
         } else {
             articles = all;
         }
@@ -2542,9 +2647,10 @@ public class MainActivity extends Activity {
                 return;
             }
         }
-        // Not in the loaded list yet (e.g. 未読 filter): the
-        // background refresh kicked off by the caller will
-        // surface it in the list; keep the UID for that pass.
+        // Not loaded yet: the background refresh kicked off
+        // by the caller will surface it; keep the UID for
+        // that pass. (mailAll is unfiltered, so the 未読
+        // filter never hides a notified mail from this.)
     }
 
     /** Locally-read mail ids (IMAP stays BODY.PEEK read-only, so
@@ -2618,18 +2724,8 @@ public class MainActivity extends Activity {
         }
         if (mailAll != null) {
             applyMailReadIds(mailAll);
-            articles = filterMail(mailAll, mailQuery);
-            if ("未読".equals(currentLabel())) {
-                JSONArray unreadOnly = new JSONArray();
-                for (int i = 0; i < articles.length(); i++) {
-                    JSONObject mail = articles.optJSONObject(i);
-                    if (mail != null
-                            && mail.optBoolean("unread", false)) {
-                        unreadOnly.put(mail);
-                    }
-                }
-                articles = unreadOnly;
-            }
+            articles = filterMail(mailAll, mailQuery,
+                    mailUnreadOnly);
         }
     }
 
@@ -2645,12 +2741,32 @@ public class MainActivity extends Activity {
                             new java.util.WeakHashMap<>());
 
     static JSONArray filterMail(JSONArray all, String query) {
+        return filterMail(all, query, false);
+    }
+
+    /**
+     * Display filter over the unfiltered inbox rows: the
+     * 未読 filter and the local search query compose (both
+     * must match). Read state must already be applied to
+     * the rows (applyMailReadIds) so locally-read mail
+     * leaves the 未読 list at once.
+     */
+    static JSONArray filterMail(JSONArray all, String query,
+            boolean unreadOnly) {
         String q = query == null ? "" : query.trim().toLowerCase();
-        if (q.isEmpty()) return all;
+        if (q.isEmpty() && !unreadOnly) return all;
         JSONArray out = new JSONArray();
         for (int i = 0; i < all.length(); i++) {
             JSONObject mail = all.optJSONObject(i);
             if (mail == null) continue;
+            if (unreadOnly
+                    && !mail.optBoolean("unread", false)) {
+                continue;
+            }
+            if (q.isEmpty()) {
+                out.put(mail);
+                continue;
+            }
             String haystack = MAIL_HAYSTACKS.get(mail);
             if (haystack == null) {
                 haystack = (mail.optString("title") + "\n"
@@ -2665,6 +2781,26 @@ public class MainActivity extends Activity {
         return out;
     }
 
+
+    /** Unread rows in the loaded inbox window. */
+    static int unreadMailCount(JSONArray all) {
+        int count = 0;
+        if (all != null) {
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject mail = all.optJSONObject(i);
+                if (mail != null
+                        && mail.optBoolean("unread", false)) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** 未読 chip label with its count when any are unread. */
+    static String unreadChipText(int count) {
+        return count > 0 ? "未読 " + count : "未読";
+    }
 
     /**
      * Gmail-style mail header: pill search bar with a clear button.
@@ -2703,7 +2839,8 @@ public class MainActivity extends Activity {
                 mailQuery = s.toString();
                 clear.setVisibility(mailQuery.isEmpty()
                         ? View.INVISIBLE : View.VISIBLE);
-                articles = filterMail(mailAll, mailQuery);
+                articles = filterMail(mailAll, mailQuery,
+                        mailUnreadOnly);
                 visibleCount = CHUNK;
                 refreshList();
             }
@@ -2718,16 +2855,22 @@ public class MainActivity extends Activity {
         return bar;
     }
 
-    /** Inbox heading + 受信トレイ/未読 filter chips. */
+    /** Inbox heading + 受信トレイ/未読 filter chips. The
+     *  chips switch the display filter over the one inbox
+     *  store; the 未読 chip carries the unread count. */
     private LinearLayout mailFilterRow() {
         LinearLayout bar = row();
         bar.setPadding(dp(16), dp(4), dp(12), dp(4));
         TextView heading = tv(currentLabel(), 16, INK, false);
         bar.addView(heading, weight(1f));
-        for (String label : currentLabels()) {
+        for (String label : new String[]{"受信トレイ", "未読"}) {
             boolean selected = label.equals(currentLabel());
-            TextView chip = tv(label, 13,
-                    selected ? Color.WHITE : GRAY, selected);
+            boolean unread = "未読".equals(label);
+            TextView chip = tv(unread
+                            ? unreadChipText(
+                                    unreadMailCount(mailAll))
+                            : label,
+                    13, selected ? Color.WHITE : GRAY, selected);
             chip.setGravity(Gravity.CENTER);
             chip.setSingleLine(true);
             chip.setPadding(dp(14), dp(7), dp(14), dp(7));
@@ -2737,8 +2880,10 @@ public class MainActivity extends Activity {
                     : outline(BORDER, 18));
             LinearLayout.LayoutParams params = wrap();
             params.leftMargin = dp(8);
+            if (unread) mailUnreadChip = chip;
             if (!selected) {
-                chip.setOnClickListener(v -> selectCategory(label));
+                chip.setOnClickListener(
+                        v -> selectMailFilter(unread));
             }
             bar.addView(chip, params);
         }
@@ -7717,6 +7862,13 @@ public class MainActivity extends Activity {
             return newsSwipeTarget(selectedSource, currentLabel(),
                     direction);
         }
+        if ("メール".equals(selectedSource)) {
+            String next = labelAfterSwipe(
+                    new String[]{"受信トレイ", "未読"},
+                    currentLabel(), direction);
+            return next.equals(currentLabel())
+                    ? null : new String[]{selectedSource, next};
+        }
         String next = labelAfterSwipe(currentLabels(),
                 currentLabel(), direction);
         return next.equals(currentLabel())
@@ -7774,7 +7926,8 @@ public class MainActivity extends Activity {
                             && listAtTop()) {
                         gestureDirection = GESTURE_VERTICAL;
                     } else if ((currentLabels().length > 1
-                            || isNewsService(selectedSource))
+                            || isNewsService(selectedSource)
+                            || "メール".equals(selectedSource))
                             && isHorizontalSwipe(dx, dy, dp(28))) {
                         // Category swipe inside every source tab
                         // that has subcategories.

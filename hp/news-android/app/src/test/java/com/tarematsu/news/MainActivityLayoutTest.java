@@ -57,6 +57,328 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void sizedImageUrlCapsOtherCdnHosts() {
+        // X media: large/orig cap to medium (1200px);
+        // medium/small and avatars at display size stay.
+        assertEquals(
+                "https://pbs.twimg.com/media/ABC"
+                        + "?format=jpg&name=medium",
+                NewsStore.sizedImageUrl(
+                        "https://pbs.twimg.com/media/ABC"
+                                + "?format=jpg&name=large"));
+        assertEquals(
+                "https://pbs.twimg.com/media/ABC.jpg:medium",
+                NewsStore.sizedImageUrl(
+                        "https://pbs.twimg.com/media/ABC.jpg:orig"));
+        assertEquals(
+                "https://pbs.twimg.com/media/ABC"
+                        + "?format=jpg&name=medium",
+                NewsStore.sizedImageUrl(
+                        "https://pbs.twimg.com/media/ABC"
+                                + "?format=jpg&name=medium"));
+        assertEquals(
+                "https://pbs.twimg.com/profile_images/1"
+                        + "/x_200x200.jpg",
+                NewsStore.sizedImageUrl(
+                        "https://pbs.twimg.com/profile_images/1"
+                                + "/x_400x400.jpg"));
+        // imgix: unsigned explicit w caps (h scales with
+        // it); signed Qiita URLs are untouchable, and a
+        // w-less URL never gains one (upscale risk).
+        assertEquals(
+                "https://assets.imgix.net/a.jpg?w=1080&h=608",
+                NewsStore.sizedImageUrl(
+                        "https://assets.imgix.net/a.jpg"
+                                + "?w=1920&h=1080"));
+        assertEquals(
+                "https://qiita-user-contents.imgix.net/x.png"
+                        + "?auto=format&q=75&s=abc123",
+                NewsStore.sizedImageUrl(
+                        "https://qiita-user-contents.imgix.net"
+                                + "/x.png?auto=format&q=75"
+                                + "&s=abc123"));
+        assertEquals("https://assets.imgix.net/a.jpg",
+                NewsStore.sizedImageUrl(
+                        "https://assets.imgix.net/a.jpg"));
+        // WordPress Photon w= / resize= cap proportionally.
+        assertEquals(
+                "https://i0.wp.com/example.com/a.jpg"
+                        + "?w=1080&ssl=1",
+                NewsStore.sizedImageUrl(
+                        "https://i0.wp.com/example.com/a.jpg"
+                                + "?w=1600&ssl=1"));
+        assertEquals(
+                "https://i2.wp.com/example.com/a.jpg"
+                        + "?resize=1080%2C608&ssl=1",
+                NewsStore.sizedImageUrl(
+                        "https://i2.wp.com/example.com/a.jpg"
+                                + "?resize=1920%2C1080&ssl=1"));
+        // Hatena scale proxy width/height scale together.
+        assertEquals(
+                "https://cdn.image.st-hatena.com/image/scale"
+                        + "/abc/backend=imagemagick;height=608"
+                        + ";version=1;width=1080/x.jpg",
+                NewsStore.sizedImageUrl(
+                        "https://cdn.image.st-hatena.com/image"
+                                + "/scale/abc/backend=imagemagick"
+                                + ";height=1080;version=1"
+                                + ";width=1920/x.jpg"));
+        // Googleusercontent original / explicit sizes cap;
+        // a bare URL keeps the size the page chose.
+        assertEquals(
+                "https://lh3.googleusercontent.com/abc=w1080",
+                NewsStore.sizedImageUrl(
+                        "https://lh3.googleusercontent.com"
+                                + "/abc=s0"));
+        assertEquals(
+                "https://lh3.googleusercontent.com/abc"
+                        + "=w1080-h608-c",
+                NewsStore.sizedImageUrl(
+                        "https://lh3.googleusercontent.com/abc"
+                                + "=w1920-h1080-c"));
+        assertEquals(
+                "https://lh3.googleusercontent.com/abc",
+                NewsStore.sizedImageUrl(
+                        "https://lh3.googleusercontent.com/abc"));
+        // No sizing parameter exists (NHK / Gigazine /
+        // signed Cloudinary): unchanged, transcode caps
+        // these on save instead.
+        assertEquals(
+                "https://www3.nhk.or.jp/news/html/a.jpg",
+                NewsStore.sizedImageUrl(
+                        "https://www3.nhk.or.jp/news/html/a.jpg"));
+        assertEquals(
+                "https://res.cloudinary.com/zenn/image/fetch"
+                        + "/s--sig--/c_limit%2Cw_1200/x.png",
+                NewsStore.sizedImageUrl(
+                        "https://res.cloudinary.com/zenn/image"
+                                + "/fetch/s--sig--/c_limit%2Cw_1200"
+                                + "/x.png"));
+    }
+
+    @Test
+    public void imageTranscodeCapsToDisplaySize() {
+        assertEquals(1080, NewsStore.imageTargetSize(
+                1920, 1080)[0]);
+        assertEquals(608, NewsStore.imageTargetSize(
+                1920, 1080)[1]);
+        // Display-size and smaller pass through untouched.
+        assertEquals(800, NewsStore.imageTargetSize(800, 600)[0]);
+        assertEquals(600, NewsStore.imageTargetSize(800, 600)[1]);
+        // Tall screenshots cap by height, aspect kept.
+        assertEquals(4096, NewsStore.imageTargetSize(
+                1080, 8000)[1]);
+        assertTrue(NewsStore.imageTargetSize(1080, 8000)[0]
+                < 1080);
+        // Oversize heavy files transcode; GIF, tiny files
+        // and same-size WebP never do.
+        assertTrue(NewsStore.shouldTranscodeImage(
+                1920, 1080, 200 * 1024, "image/jpeg"));
+        assertFalse(NewsStore.shouldTranscodeImage(
+                1920, 1080, 200 * 1024, "image/gif"));
+        assertFalse(NewsStore.shouldTranscodeImage(
+                1920, 1080, 20 * 1024, "image/jpeg"));
+        assertFalse(NewsStore.shouldTranscodeImage(
+                800, 600, 200 * 1024, "image/jpeg"));
+        assertTrue(NewsStore.shouldTranscodeImage(
+                800, 600, 600 * 1024, "image/png"));
+        assertFalse(NewsStore.shouldTranscodeImage(
+                800, 600, 600 * 1024, "image/webp"));
+        // Sampled decode stays near the target.
+        assertEquals(2, NewsStore.transcodeSampleSize(
+                4000, 3000, 1080, 810));
+        assertEquals(1, NewsStore.transcodeSampleSize(
+                1200, 900, 1080, 810));
+        // Non-image / GIF bytes come back identical.
+        byte[] gif = new byte[]{
+                'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0};
+        assertTrue(NewsStore.transcodeImage(gif) == gif);
+    }
+
+    @Test
+    public void reflectionWebViewBlocksOnlySubresources() {
+        java.util.Map<String, String> none =
+                java.util.Collections.emptyMap();
+        // Images / CSS / fonts / media are refused...
+        assertTrue(KakuyomuViewer.blockReflectionSubresource(
+                "https://kakuyomu.jp/img/cover.jpg", false, none));
+        assertTrue(KakuyomuViewer.blockReflectionSubresource(
+                "https://cdn.example/app.css?v=3", false, none));
+        assertTrue(KakuyomuViewer.blockReflectionSubresource(
+                "https://cdn.example/font.woff2", false, none));
+        assertTrue(KakuyomuViewer.blockReflectionSubresource(
+                "https://cdn.example/noext", false,
+                java.util.Collections.singletonMap(
+                        "Accept", "image/webp,*/*")));
+        // ...while the page, its scripts and the recording
+        // traffic always pass.
+        assertFalse(KakuyomuViewer.blockReflectionSubresource(
+                "https://kakuyomu.jp/works/1/episodes/2",
+                true, none));
+        assertFalse(KakuyomuViewer.blockReflectionSubresource(
+                "https://kakuyomu.jp/assets/app.js", false, none));
+        assertFalse(KakuyomuViewer.blockReflectionSubresource(
+                "https://kakuyomu.jp/api/record", false,
+                java.util.Collections.singletonMap(
+                        "Accept", "application/json")));
+        assertFalse(KakuyomuViewer.blockReflectionSubresource(
+                "https://kakuyomu.jp/api/beacon", false,
+                java.util.Collections.singletonMap(
+                        "Accept", "*/*")));
+    }
+
+    @Test
+    public void xxxLockDestroysAndReattachRecreatesPlayer()
+            throws Exception {
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        XxxPlayer player = new XxxPlayer(activity,
+                new XxxPlayer.Host() {
+                    @Override
+                    public void setXxxOrientation(int o) {
+                    }
+
+                    @Override
+                    public void onXxxAuthCancelled() {
+                    }
+                });
+        android.widget.FrameLayout container =
+                new android.widget.FrameLayout(activity);
+        java.lang.reflect.Field webViewField =
+                XxxPlayer.class.getDeclaredField("webView");
+        webViewField.setAccessible(true);
+        player.attach(container);
+        assertNotNull(webViewField.get(player));
+        // Leaving XXX frees the player renderer...
+        player.lock();
+        assertNull(webViewField.get(player));
+        assertFalse(player.isAuthenticated());
+        // ...and the next entry rebuilds it (unloaded,
+        // behind the overlay) for the auth gate.
+        player.attach(container);
+        assertNotNull(webViewField.get(player));
+        player.lock();
+        assertNull(webViewField.get(player));
+        player.destroy();
+    }
+
+    @Test
+    public void prefetchTiersGateByRankAndNeverRefetchLight()
+            throws Exception {
+        // Yahoo: ranked top 10 full (50 comments / 10 reply
+        // threads), rank 11+ light (20 / 5).
+        assertEquals(50, NewsStore.yahooCommentTarget(0));
+        assertEquals(50, NewsStore.yahooCommentTarget(9));
+        assertEquals(20, NewsStore.yahooCommentTarget(10));
+        assertEquals(20, NewsStore.yahooCommentTarget(34));
+        assertEquals(10, NewsStore.yahooReplyTarget(9));
+        assertEquals(5, NewsStore.yahooReplyTarget(10));
+        // External: first 10 feed items enrich fully.
+        assertTrue(NewsStore.externalFullEnrich(0));
+        assertTrue(NewsStore.externalFullEnrich(9));
+        assertFalse(NewsStore.externalFullEnrich(10));
+        assertFalse(NewsStore.externalFullEnrich(29));
+
+        // Light article that read its 2 pages is done at
+        // the light target (no per-refresh refetch), but
+        // promotion to the full target tops it up.
+        org.json.JSONObject light = articleWithComments(
+                20, 2, 10, 5);
+        assertFalse(NewsStore.needsCommentPrefetch(light, 20));
+        assertTrue(NewsStore.needsCommentPrefetch(light, 50));
+        assertFalse(NewsStore.needsReplyPrefetch(light, 5));
+        assertTrue(NewsStore.needsReplyPrefetch(light, 10));
+        // Holding more than the light target (fetched while
+        // ranked higher) triggers neither refetch nor
+        // truncation at either tier.
+        org.json.JSONObject rich = articleWithComments(
+                50, 5, 10, 10);
+        assertFalse(NewsStore.needsCommentPrefetch(rich, 20));
+        assertFalse(NewsStore.needsCommentPrefetch(rich, 50));
+        assertFalse(NewsStore.needsReplyPrefetch(rich, 5));
+        assertFalse(NewsStore.needsReplyPrefetch(rich, 10));
+        // Partial light fetch still completes its 2 pages,
+        // and a page-capped shortfall does not loop.
+        org.json.JSONObject partial = articleWithComments(
+                10, 1, 0, 0);
+        assertTrue(NewsStore.needsCommentPrefetch(partial, 20));
+        org.json.JSONObject capped = articleWithComments(
+                15, 2, 0, 0);
+        assertFalse(NewsStore.needsCommentPrefetch(capped, 20));
+        // Permalinks are only owed for the tier's reply
+        // threads: missing ones beyond the light tier do
+        // not force page re-reads until promotion.
+        org.json.JSONObject noLinks = articleWithComments(
+                20, 2, 10, 0);
+        for (int i = 0; i < 5; i++) {
+            noLinks.getJSONArray("comments").getJSONObject(i)
+                    .put("permalink", "https://example.com/c" + i);
+        }
+        assertFalse(NewsStore.missingPermalinks(noLinks, 5));
+        assertTrue(NewsStore.missingPermalinks(noLinks, 10));
+        // Togetter page debt: light page 1 of 3 is owed,
+        // single-page and legacy (0) caches are not.
+        assertTrue(NewsStore.togetterPagesIncomplete(1, 3));
+        assertTrue(NewsStore.togetterPagesIncomplete(2, 3));
+        assertFalse(NewsStore.togetterPagesIncomplete(1, 1));
+        assertFalse(NewsStore.togetterPagesIncomplete(4, 9));
+        assertFalse(NewsStore.togetterPagesIncomplete(0, 3));
+    }
+
+    private static org.json.JSONObject articleWithComments(
+            int comments, int commentPages, int replyBearing,
+            int repliesFetched) throws Exception {
+        org.json.JSONObject article = new org.json.JSONObject();
+        org.json.JSONArray list = new org.json.JSONArray();
+        for (int i = 0; i < comments; i++) {
+            org.json.JSONObject c = new org.json.JSONObject();
+            c.put("text", "comment " + i);
+            c.put("reply", i < replyBearing ? 3 : 0);
+            c.put("repliesFetched", i < repliesFetched);
+            list.put(c);
+        }
+        article.put("comments", list);
+        article.put("commentPages", commentPages);
+        return article;
+    }
+
+    @Test
+    public void feedCacheValidatorsGateStorageAndReuse() {
+        // Storage needs a validator and no no-store;
+        // no-cache still stores (always revalidated).
+        assertTrue(NewsStore.shouldStoreFeedCache(
+                null, "\"abc\"", null));
+        assertTrue(NewsStore.shouldStoreFeedCache(
+                "no-cache", null,
+                "Wed, 01 Jan 2025 00:00:00 GMT"));
+        assertFalse(NewsStore.shouldStoreFeedCache(
+                "public, no-store", "\"abc\"", null));
+        assertFalse(NewsStore.shouldStoreFeedCache(
+                null, null, null));
+        assertFalse(NewsStore.shouldStoreFeedCache(
+                null, "", ""));
+        // Reuse needs the same URL, a body and a validator.
+        assertTrue(NewsStore.feedCacheUsable(
+                "https://example.com/feed",
+                "https://example.com/feed", "\"abc\"", "",
+                "<rss/>"));
+        assertFalse(NewsStore.feedCacheUsable(
+                "https://example.com/other",
+                "https://example.com/feed", "\"abc\"", "",
+                "<rss/>"));
+        assertFalse(NewsStore.feedCacheUsable(
+                "https://example.com/feed",
+                "https://example.com/feed", "", "", "<rss/>"));
+        assertFalse(NewsStore.feedCacheUsable(
+                "https://example.com/feed",
+                "https://example.com/feed", "\"abc\"", "", ""));
+        // 304 only counts when validators were sent.
+        assertTrue(NewsStore.isNotModifiedResponse(304, true));
+        assertFalse(NewsStore.isNotModifiedResponse(304, false));
+        assertFalse(NewsStore.isNotModifiedResponse(200, true));
+    }
+
+    @Test
     public void listScreenRendersChromeAndArticleRow() throws Exception {
         seedCache();
         MainActivity activity =
@@ -2687,10 +3009,11 @@ public class MainActivityLayoutTest {
         // Yahoo 主要 only + one representative feed each for
         // 5chまとめ / Gigazine / Qiita / Zenn / Togetter / 匿名 /
         // デイリーポータルZ / NHK特集 (8)
-        // + 資産 4 (株価含む) + メール 2 + 天気 1, no duplicates.
+        // + 資産 4 (株価含む) + メール 1 (未読は表示フィルタ)
+        // + 天気 1, no duplicates.
         // Removed genres/subcategories leave auto-refresh.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 16);
+                keys.size() == 15);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -2719,7 +3042,7 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("資産:支払い管理"));
         assertTrue(keys.contains("資産:株価"));
         assertTrue(keys.contains("メール"));
-        assertTrue(keys.contains("メール:未読"));
+        assertFalse(keys.contains("メール:未読"));
         assertTrue(keys.contains("天気"));
         // 天気: WMO code labels (pictograms are drawn vector
         // shapes in MainActivity, Yahoo!天気-equivalent).
@@ -3541,9 +3864,11 @@ public class MainActivityLayoutTest {
                     NewsStore.isSupportedCategory(
                             source + ":存在しない"));
         }
-        // 資産/メール keep their category rows.
+        // 資産 keeps its category row; メール is one inbox
+        // store with a 未読 display filter.
         assertTrue(NewsStore.sourceCategoryLabels("資産").length > 1);
-        assertTrue(NewsStore.sourceCategoryLabels("メール").length > 1);
+        assertEquals(1,
+                NewsStore.sourceCategoryLabels("メール").length);
         // ニュース swipe always moves between services; Yahoo!
         // re-enters at 主要 (its only feed).
         assertEquals("5chまとめ", MainActivity.newsSwipeTarget(
@@ -3594,13 +3919,16 @@ public class MainActivityLayoutTest {
                 NewsStore.parseAnondPopular(anond,
                         "hotentriesblock").get(0).optString("title")
                         .equals("注目タイトル"));
-        // メール tab: inbox/unread categories, IMAP snapshot parsing,
-        // local search, verification-code extraction.
+        // メール tab: one inbox store (未読 is a display
+        // filter), IMAP snapshot parsing, local search,
+        // verification-code extraction.
         assertEquals("メール", MainActivity.SOURCES[1]);
+        assertEquals(1,
+                NewsStore.sourceCategoryLabels("メール").length);
         assertEquals("受信トレイ",
                 NewsStore.sourceCategoryLabels("メール")[0]);
-        assertEquals("メール:未読",
-                NewsStore.sourceCategoryKey("メール", "未読"));
+        assertFalse(NewsStore.isSupportedCategory(
+                NewsStore.LEGACY_MAIL_UNREAD_KEY));
         org.json.JSONObject snapshot = new org.json.JSONObject(
                 "{\"messages\":["
                 + "{\"id\":\"1\",\"from\":\"a@example.com\","
@@ -3613,14 +3941,24 @@ public class MainActivityLayoutTest {
                 + "\"body\":\"本文2\",\"dateMs\":1000,"
                 + "\"unread\":false}]}");
         java.util.List<org.json.JSONObject> inbox =
-                NewsStore.parseMailSnapshot(snapshot, false);
+                NewsStore.parseMailSnapshot(snapshot,
+                        java.util.Collections.emptySet());
         assertEquals(2, inbox.size());
         assertEquals("認証コードのお知らせ",
                 inbox.get(0).optString("title"));
-        assertEquals(1,
-                NewsStore.parseMailSnapshot(snapshot, true).size());
         org.json.JSONArray all = new org.json.JSONArray();
         for (org.json.JSONObject mail : inbox) all.put(mail);
+        // 未読 display filter + search compose over the one
+        // inbox list; the unread count rides the chip.
+        assertEquals(1,
+                MainActivity.filterMail(all, "", true).length());
+        assertEquals(1, MainActivity.unreadMailCount(all));
+        assertEquals("未読 1", MainActivity.unreadChipText(1));
+        assertEquals("未読", MainActivity.unreadChipText(0));
+        assertEquals(0, MainActivity.filterMail(
+                all, "請求", true).length());
+        assertEquals(1, MainActivity.filterMail(
+                all, "認証", true).length());
         assertEquals(1, MainActivity.filterMail(all, "請求").length());
         assertEquals(1, MainActivity.filterMail(
                 all, "A@EXAMPLE").length());
@@ -3785,7 +4123,7 @@ public class MainActivityLayoutTest {
         assertEquals(1,
                 cachedSnap.optJSONArray("messages").length());
         org.json.JSONArray mergedMail = NewsStore.mergeCachedMail(
-                ctx, "メール", all);
+                ctx, all);
         boolean foundPrefetched = false;
         for (int i = 0; i < mergedMail.length(); i++) {
             org.json.JSONObject mail = mergedMail.optJSONObject(i);
@@ -5307,6 +5645,114 @@ public class MainActivityLayoutTest {
                 dropped.optJSONObject(0).optString("title"));
     }
 
+
+    @Test
+    public void mailUnreadFilterAndInboxDelta()
+            throws Exception {
+        // Locally-read ids: ordered list + legacy set union,
+        // and parseMailSnapshot applies them without
+        // mutating the snapshot rows (the inbox cache's own
+        // objects).
+        java.util.Set<String> read = NewsStore.parseMailReadIds(
+                "10\n11\n",
+                new java.util.HashSet<>(
+                        java.util.Collections.singletonList("12")));
+        assertEquals(3, read.size());
+        assertTrue(NewsStore.parseMailReadIds(null, null)
+                .isEmpty());
+        org.json.JSONObject snapshot = new org.json.JSONObject(
+                "{\"messages\":[{\"id\":\"10\","
+                + "\"from\":\"a@example.com\","
+                + "\"subject\":\"既読化済み\","
+                + "\"snippet\":\"s\",\"body\":\"b\","
+                + "\"dateMs\":1000,\"unread\":true}]}");
+        java.util.List<org.json.JSONObject> parsed =
+                NewsStore.parseMailSnapshot(snapshot, read);
+        assertFalse(parsed.get(0).optBoolean("unread", true));
+        assertTrue(snapshot.optJSONArray("messages")
+                .optJSONObject(0).optBoolean("unread", false));
+
+        // Inbox delta journal records: upsert / flag patch /
+        // delete apply in order; a new UIDVALIDITY resets.
+        java.util.Map<Long, org.json.JSONObject> byUid =
+                new java.util.HashMap<>();
+        byUid.put(1L, new org.json.JSONObject(
+                "{\"id\":\"1\",\"unread\":true,"
+                + "\"body\":\"old\"}"));
+        byUid.put(2L, new org.json.JSONObject(
+                "{\"id\":\"2\",\"unread\":true}"));
+        org.json.JSONObject delta = new org.json.JSONObject(
+                "{\"uidValidity\":42,"
+                + "\"upserts\":[{\"id\":\"3\","
+                + "\"unread\":true,\"body\":\"new\"}],"
+                + "\"patches\":[{\"id\":1,"
+                + "\"unread\":false}],"
+                + "\"deletes\":[2]}");
+        assertEquals(42L,
+                GmailImap.applyInboxDelta(byUid, 42, delta));
+        assertEquals(2, byUid.size());
+        assertFalse(byUid.get(1L).optBoolean("unread", true));
+        assertEquals("new", byUid.get(3L).optString("body"));
+        org.json.JSONObject reset = new org.json.JSONObject(
+                "{\"uidValidity\":43,\"upserts\":"
+                + "[{\"id\":\"9\",\"unread\":true}]}");
+        assertEquals(43L,
+                GmailImap.applyInboxDelta(byUid, 42, reset));
+        assertEquals(1, byUid.size());
+        assertTrue(byUid.containsKey(9L));
+
+        // Only changed bodies earn a delta record.
+        java.util.List<org.json.JSONObject> fresh =
+                java.util.Arrays.asList(
+                        new org.json.JSONObject(
+                                "{\"id\":\"9\","
+                                + "\"unread\":true}"),
+                        new org.json.JSONObject(
+                                "{\"id\":\"10\","
+                                + "\"unread\":true}"));
+        java.util.List<org.json.JSONObject> changed =
+                GmailImap.changedUpserts(byUid, fresh);
+        assertEquals(1, changed.size());
+        assertEquals("10", changed.get(0).optString("id"));
+
+        // Compaction thresholds fold the journal into the
+        // base only once it is worth a whole-file rewrite.
+        assertFalse(GmailImap.shouldCompactJournal(1024, 1));
+        assertTrue(GmailImap.shouldCompactJournal(
+                600L * 1024, 1));
+        assertTrue(GmailImap.shouldCompactJournal(1024, 65));
+        // Delta generation guard: lines from an older base
+        // generation never replay over a newer base.
+        assertTrue(GmailImap.deltaGenMatches(2,
+                new org.json.JSONObject("{\"gen\":2}")));
+        assertFalse(GmailImap.deltaGenMatches(2,
+                new org.json.JSONObject("{\"gen\":1}")));
+        assertTrue(GmailImap.deltaGenMatches(0,
+                new org.json.JSONObject("{}")));
+
+        // IDLE connection reuse guards + new-unread UID
+        // selection / watermark advance.
+        assertTrue(GmailImap.canReuseIdleClient(
+                true, true, 3, 3));
+        assertFalse(GmailImap.canReuseIdleClient(
+                true, true, 3, 4));
+        assertFalse(GmailImap.canReuseIdleClient(
+                true, false, 3, 3));
+        assertFalse(GmailImap.canReuseIdleClient(
+                false, true, 3, 3));
+        assertEquals(java.util.Arrays.asList(101L, 103L),
+                GmailImap.selectNewUnreadUids(
+                        java.util.Arrays.asList(
+                                103L, 99L, 101L), 100));
+        assertEquals(103L, GmailImap.nextWatermark(
+                java.util.Arrays.asList(101L, 103L), 100, 200));
+        assertEquals(199L, GmailImap.nextWatermark(
+                java.util.Collections.emptyList(), 100, 200));
+        java.util.List<Long> many = new java.util.ArrayList<>();
+        for (long uid = 1; uid <= 30; uid++) many.add(uid);
+        assertEquals(20,
+                GmailImap.selectNewUnreadUids(many, 0).size());
+    }
 
     @Test
     public void routesDecodeToConnectionDestinations() {
