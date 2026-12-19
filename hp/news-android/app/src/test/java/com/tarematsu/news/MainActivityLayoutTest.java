@@ -4570,6 +4570,17 @@ public class MainActivityLayoutTest {
         assertTrue(!KakuyomuViewer.listCacheFresh(
                 nowMs, nowMs + 60_000));
 
+        // Work/episode page cache TTL: revisits inside
+        // 30 min render the cache only (no refetch +
+        // full re-render); stale/never-fetched refetch.
+        assertTrue(KakuyomuViewer.pageCacheFresh(
+                nowMs, nowMs - 60_000));
+        assertTrue(KakuyomuViewer.pageCacheFresh(nowMs,
+                nowMs - KakuyomuViewer.PAGE_CACHE_TTL_MS + 1));
+        assertTrue(!KakuyomuViewer.pageCacheFresh(nowMs,
+                nowMs - KakuyomuViewer.PAGE_CACHE_TTL_MS));
+        assertTrue(!KakuyomuViewer.pageCacheFresh(nowMs, 0));
+
         // ランキング (週間集計) / 直近更新 / 閲覧履歴 are
         // daily: 24h foreground freshness, periodic due
         // only at 23.5h even on a shorter sync rhythm, and

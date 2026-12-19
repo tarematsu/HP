@@ -50,8 +50,16 @@ final class KeystoreCrypto {
 
     private static String stringPref(SharedPreferences prefs,
             String key) {
-        Object value = prefs.getAll().get(key);
-        return value instanceof String ? (String) value : "";
+        // getString, not getAll: some prefs files hold large
+        // encrypted caches (Kakuyomu rankings), and copying
+        // the whole map per read made row-by-row decrypts
+        // quadratic.
+        try {
+            String value = prefs.getString(key, "");
+            return value == null ? "" : value;
+        } catch (ClassCastException e) {
+            return "";
+        }
     }
 
     /**
@@ -119,6 +127,7 @@ final class KeystoreCrypto {
                     "AndroidKeyStore");
             store.load(null);
             store.deleteEntry(alias);
+            KEY_CACHE.remove(alias);
             cipher.init(Cipher.ENCRYPT_MODE, keystoreKey(alias));
         }
         byte[] iv = cipher.getIV();
@@ -140,24 +149,40 @@ final class KeystoreCrypto {
                 joined.length - 12), StandardCharsets.UTF_8);
     }
 
+    // SecretKey handles are cached per alias: resolving one
+    // is a KeyStore load + getEntry IPC to the keystore
+    // daemon, and bulk decrypts (mail/asset rows in the
+    // store parse, Kakuyomu caches) paid it per row. The
+    // handle itself never exposes key material.
+    private static final java.util.concurrent.ConcurrentHashMap<
+            String, SecretKey> KEY_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private static SecretKey keystoreKey(String alias)
             throws Exception {
+        SecretKey cached = KEY_CACHE.get(alias);
+        if (cached != null) return cached;
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
+        SecretKey key;
         if (store.containsAlias(alias)) {
-            return ((KeyStore.SecretKeyEntry) store.getEntry(
+            key = ((KeyStore.SecretKeyEntry) store.getEntry(
                     alias, null)).getSecretKey();
+        } else {
+            KeyGenerator generator = KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES,
+                    "AndroidKeyStore");
+            generator.init(new KeyGenParameterSpec.Builder(
+                    alias,
+                    KeyProperties.PURPOSE_ENCRYPT
+                            | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(
+                            KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .build());
+            key = generator.generateKey();
         }
-        KeyGenerator generator = KeyGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(
-                alias,
-                KeyProperties.PURPOSE_ENCRYPT
-                        | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(
-                        KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build());
-        return generator.generateKey();
+        KEY_CACHE.put(alias, key);
+        return key;
     }
 }

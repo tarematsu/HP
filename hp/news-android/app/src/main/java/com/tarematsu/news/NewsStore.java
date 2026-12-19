@@ -251,6 +251,17 @@ final class NewsStore {
         return new File(new File(dir(context), "img"), name);
     }
 
+    /** Cheap change stamp for the store file (mtime+size).
+     *  Lets the UI skip re-parsing the whole store on a
+     *  category switch when nothing was written since the
+     *  rows in memory were parsed. 0 when absent. */
+    static long storeStamp(Context context) {
+        File file = new File(dir(context), "articles.json");
+        long modified = file.lastModified();
+        if (modified == 0) return 0;
+        return modified * 31 + file.length();
+    }
+
     // Per-category refresh locks: fetch/enrich (network,
     // minutes) runs under only its own category's lock, so
     // a background news refresh no longer blocks a manual

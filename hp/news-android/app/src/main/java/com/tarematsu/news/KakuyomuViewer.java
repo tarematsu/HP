@@ -771,6 +771,29 @@ final class KakuyomuViewer {
     private boolean lastListLocalFallback;
     private String rankingGenre = "";
     private String searchQuery = "";
+    // Decrypted continue entries / AI-tag verdicts, held in
+    // memory after the first read: list rendering asks per
+    // row, and re-decrypting + re-parsing the whole blob
+    // per row froze entrance switches for 50-500ms. Writes
+    // below replace these copies, so they never go stale
+    // within the process.
+    private JSONArray continueCache;
+    private Map<String, long[]> aiVerdictsCache;
+    // When each cached work/episode page was fetched.
+    // Inside the TTL a revisit renders the cache only:
+    // refetching + rebuilding the whole page (目次 rows /
+    // body layout) on every open was the page-move lag.
+    // Pull-to-refresh passes force and always refetches.
+    static final long PAGE_CACHE_TTL_MS = 30L * 60 * 1000;
+    private final Map<String, Long> workFetchedAt =
+            new ConcurrentHashMap<>();
+    private final Map<String, Long> episodeFetchedAt =
+            new ConcurrentHashMap<>();
+
+    static boolean pageCacheFresh(long now, long fetchedAt) {
+        return fetchedAt > 0
+                && now - fetchedAt < PAGE_CACHE_TTL_MS;
+    }
     private volatile int generation;
     // Scroll positions kept per list tab and for the
     // work/episode screens, so returning from a work, an
@@ -2531,6 +2554,7 @@ final class KakuyomuViewer {
     }
 
     private Map<String, long[]> loadAiTagVerdicts() {
+        if (aiVerdictsCache != null) return aiVerdictsCache;
         Map<String, long[]> verdicts = new LinkedHashMap<>();
         try {
             String json = KeystoreCrypto.loadSecret(
@@ -2548,6 +2572,7 @@ final class KakuyomuViewer {
             }
         } catch (Exception ignored) {
         }
+        aiVerdictsCache = verdicts;
         return verdicts;
     }
 
@@ -2570,6 +2595,7 @@ final class KakuyomuViewer {
                         .put(entry.getValue()[0])
                         .put(entry.getValue()[1]));
             }
+            aiVerdictsCache = verdicts;
             KeystoreCrypto.saveSecret(prefs(),
                     AI_TAG_VERDICTS_KEY, stored.toString(),
                     CRYPTO);
@@ -2999,6 +3025,11 @@ final class KakuyomuViewer {
      * expose a recognisable continue link.
      */
     private void openWork(String workId, Work hint) {
+        openWork(workId, hint, false);
+    }
+
+    private void openWork(String workId, Work hint,
+            boolean force) {
         // Coming from the list is a fresh navigation (top
         // of the page); pull-to-refresh / Web return /
         // restored state keep the captured position.
@@ -3040,6 +3071,15 @@ final class KakuyomuViewer {
             ((MainActivity) activity)
                     .setContentViewWithInsets(root);
         }
+        if (hadCache && !force && pageCacheFresh(
+                System.currentTimeMillis(),
+                workFetchedAt.getOrDefault(workId, 0L))) {
+            // Fresh cache: record the view once (the
+            // cached display above used fresh=false) and
+            // skip the refetch + full re-render.
+            recordWorkHistory(cached);
+            return;
+        }
         final int gen = ++generation;
         executor.execute(() -> {
             if (gen != generation) return;
@@ -3073,6 +3113,8 @@ final class KakuyomuViewer {
                         captureScroll();
                         restoreWorkScrollOnce = true;
                     }
+                    workFetchedAt.put(workId,
+                            System.currentTimeMillis());
                     showWork(work, true);
                 });
             } catch (Exception e) {
@@ -3320,7 +3362,7 @@ final class KakuyomuViewer {
         scroll.pullRefresh = () -> {
             captureScroll();
             restoreWorkScrollOnce = true;
-            openWork(work.id, work);
+            openWork(work.id, work, true);
         };
         workScrollView = scroll;
         root.addView(pullWrap(scroll),
@@ -3393,6 +3435,11 @@ final class KakuyomuViewer {
     // ---------- episode screen ----------
 
     private void openEpisode(String workId, String episodeId) {
+        openEpisode(workId, episodeId, false);
+    }
+
+    private void openEpisode(String workId, String episodeId,
+            boolean force) {
         captureScroll();
         if (currentEpisode == null
                 || !workId.equals(currentEpisode.workId)
@@ -3434,6 +3481,15 @@ final class KakuyomuViewer {
             ((MainActivity) activity)
                     .setContentViewWithInsets(root);
         }
+        if (hadCache && !force && pageCacheFresh(
+                System.currentTimeMillis(),
+                episodeFetchedAt.getOrDefault(
+                        episodeCacheKey(workId, episodeId),
+                        0L))) {
+            // Fresh cache already recorded the view in
+            // showEpisode above; skip refetch + re-render.
+            return;
+        }
         final int gen = ++generation;
         executor.execute(() -> {
             if (gen != generation) return;
@@ -3463,6 +3519,9 @@ final class KakuyomuViewer {
                     if (gen != generation) return;
                     currentWork = resolvedWork;
                     cacheWork(resolvedWork);
+                    episodeFetchedAt.put(episodeCacheKey(
+                            workId, episodeId),
+                            System.currentTimeMillis());
                     if (hadCache) {
                         // Keep wherever the user scrolled to
                         // in the cached body while fetching,
@@ -3614,8 +3673,8 @@ final class KakuyomuViewer {
         // Pull-to-refresh refetches the episode; openEpisode
         // captures the scroll position and showEpisode
         // restores it for the same episode.
-        scroll.pullRefresh = () ->
-                openEpisode(episode.workId, episode.episodeId);
+        scroll.pullRefresh = () -> openEpisode(
+                episode.workId, episode.episodeId, true);
         episodeScrollView = scroll;
         root.addView(pullWrap(scroll),
                 new LinearLayout.LayoutParams(
@@ -4033,14 +4092,16 @@ final class KakuyomuViewer {
     }
 
     private JSONArray continueEntries() {
+        if (continueCache != null) return continueCache;
         try {
             String json = KeystoreCrypto.loadSecret(
                     prefs(), "continue", CRYPTO);
-            return new JSONArray(
+            continueCache = new JSONArray(
                     json.isEmpty() ? "[]" : json);
         } catch (Exception e) {
-            return new JSONArray();
+            continueCache = new JSONArray();
         }
+        return continueCache;
     }
 
     private String savedEpisodeId(String workId) {
@@ -4093,6 +4154,7 @@ final class KakuyomuViewer {
             }
         } catch (Exception ignored) {
         }
+        continueCache = next;
         KeystoreCrypto.saveSecret(prefs(), "continue",
                 next.toString(), CRYPTO);
     }
@@ -4137,6 +4199,7 @@ final class KakuyomuViewer {
             }
         } catch (Exception ignored) {
         }
+        continueCache = next;
         KeystoreCrypto.saveSecret(prefs(), "continue",
                 next.toString(), CRYPTO);
     }

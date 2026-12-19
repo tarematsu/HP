@@ -211,6 +211,19 @@ final class NovelViewer {
     private int screen; // 0 list, 1 work, 2 episode
     private int generation;
     private int contentGeneration;
+    // Fetch stamps for the 目次/body caches: inside the
+    // TTL a revisit renders the cache only instead of
+    // refetching and rebuilding the whole page. ↻ passes
+    // force and always refetches.
+    private final Map<String, Long> tocFetchedAt =
+            new java.util.HashMap<>();
+    private final Map<String, Long> episodeFetchedAt =
+            new java.util.HashMap<>();
+    // Decrypted history, held after the first read:
+    // entrance renders asked for it repeatedly and each
+    // ask re-decrypted + re-parsed up to 200 entries on
+    // the UI thread. recordHistory replaces the copy.
+    private List<JSONObject> historyCache;
     private boolean destroyed;
 
     NovelViewer(Activity activity) {
@@ -352,7 +365,8 @@ final class NovelViewer {
             else if (screen == 1 && currentWork != null) {
                 openWork(currentWork, true);
             } else if (screen == 2 && currentWork != null) {
-                openEpisode(currentWork, currentEpisodeNo);
+                openEpisode(currentWork, currentEpisodeNo,
+                        true);
             }
         });
         header.addView(refresh);
@@ -1007,7 +1021,14 @@ final class NovelViewer {
             loading.setPadding(0, dp(24), 0, 0);
             content.addView(loading);
         }
+        if (shownCache && !force
+                && KakuyomuViewer.pageCacheFresh(
+                        System.currentTimeMillis(),
+                        tocFetchedAt.getOrDefault(key, 0L))) {
+            return;
+        }
         io.execute(() -> {
+            if (gen != generation && !shownCache) return;
             try {
                 // Refresh metadata + fetch 目次 HTML in parallel
                 // would need two threads; sequential is fine:
@@ -1040,6 +1061,8 @@ final class NovelViewer {
                     if (key != null && !emptyParseOverCache) {
                         tocCache.put(key,
                                 new ArrayList<>(parsed));
+                        tocFetchedAt.put(key,
+                                System.currentTimeMillis());
                     }
                     if (gen != generation
                             || screen != 1
@@ -1241,6 +1264,11 @@ final class NovelViewer {
     // ---- episode page ----
 
     private void openEpisode(Work work, int episodeNo) {
+        openEpisode(work, episodeNo, false);
+    }
+
+    private void openEpisode(Work work, int episodeNo,
+            boolean force) {
         if (work == null || episodeNo < 1) return;
         pendingEpisodeNo = 0;
         // Re-opening the episode already on screen (↻ or a
@@ -1276,10 +1304,17 @@ final class NovelViewer {
         } else {
             showMessage("読み込み中…");
         }
+        if (shownCache && !force
+                && KakuyomuViewer.pageCacheFresh(
+                        System.currentTimeMillis(),
+                        episodeFetchedAt.getOrDefault(key, 0L))) {
+            return;
+        }
         int gen = ++generation;
         String url = WORK_BASE + work.ncode.toLowerCase(Locale.ROOT)
                 + "/" + episodeNo + "/";
         io.execute(() -> {
+            if (gen != generation) return;
             try {
                 String html = fetchHtml(url);
                 String[] parsed = parseEpisode(html);
@@ -1288,6 +1323,8 @@ final class NovelViewer {
                     if (key != null && !parsed[1].isEmpty()) {
                         episodeCache.put(key, new EpisodeText(
                                 parsed[0], parsed[1]));
+                        episodeFetchedAt.put(key,
+                                System.currentTimeMillis());
                     }
                     if (gen != generation || screen != 2
                             || currentWork == null
@@ -1468,6 +1505,9 @@ final class NovelViewer {
     // ---- history (device-local しおり) ----
 
     private List<JSONObject> historyEntries() {
+        if (historyCache != null) {
+            return new ArrayList<>(historyCache);
+        }
         List<JSONObject> list = new ArrayList<>();
         try {
             String stored = loadSecret(prefs, "history", CRYPTO);
@@ -1478,7 +1518,8 @@ final class NovelViewer {
             }
         } catch (Exception ignored) {
         }
-        return list;
+        historyCache = list;
+        return new ArrayList<>(list);
     }
 
     private Map<String, JSONObject> historyByNcode() {
@@ -1521,6 +1562,7 @@ final class NovelViewer {
             }
             JSONArray array = new JSONArray();
             for (JSONObject entry : entries) array.put(entry);
+            historyCache = entries;
             saveSecret(prefs, "history", array.toString(),
                     CRYPTO);
         } catch (Exception ignored) {

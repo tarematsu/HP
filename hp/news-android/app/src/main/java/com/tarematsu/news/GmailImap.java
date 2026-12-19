@@ -68,9 +68,22 @@ final class GmailImap {
 
     // ---------- credentials ----------
 
+    // isConfigured decrypts both credentials; it runs on
+    // every mail-tab switch (twice), so cache the answer
+    // until the account generation moves (save/delete).
+    private static volatile int configuredGeneration = -1;
+    private static volatile boolean configuredCache;
+
     static boolean isConfigured(Context context) {
-        return !email(context).isEmpty()
+        int generation = ACCOUNT_GENERATION.get();
+        if (generation == configuredGeneration) {
+            return configuredCache;
+        }
+        boolean configured = !email(context).isEmpty()
                 && password(context) != null;
+        configuredCache = configured;
+        configuredGeneration = generation;
+        return configured;
     }
 
     /**
@@ -84,8 +97,12 @@ final class GmailImap {
      * would deadlock the two.
      */
     private static String stringPref(Context context, String key) {
-        Object value = prefs(context).getAll().get(key);
-        return value instanceof String ? (String) value : "";
+        try {
+            String value = prefs(context).getString(key, "");
+            return value == null ? "" : value;
+        } catch (ClassCastException e) {
+            return "";
+        }
     }
 
     static String email(Context context) {

@@ -137,6 +137,13 @@ public class MainActivity extends Activity {
     private static final int CATEGORY_CACHE_MAX = 24;
     private final java.util.Map<String, Long> categoryFetchedAt =
             new java.util.HashMap<>();
+    // Store file stamp (mtime+size) captured when each
+    // category's rows were parsed. On switch-back, an
+    // unchanged stamp means the in-memory rows are still
+    // the store's contents, so the full-store re-parse
+    // (and the re-render it triggered) is skipped entirely.
+    private final java.util.Map<String, Long> categoryStoreStamps =
+            new java.util.HashMap<>();
     // [firstVisiblePosition, topOffset, visibleCount] per
     // category, restored on switch-back so the list reopens
     // where it was left instead of at the top.
@@ -646,14 +653,19 @@ public class MainActivity extends Activity {
         if (xxxPlayer != null && level >= TRIM_MEMORY_RUNNING_LOW) {
             xxxPlayer.onTrimMemory(screen == Screen.XXX);
         }
-        if (level >= TRIM_MEMORY_BACKGROUND
-                || level >= TRIM_MEMORY_UI_HIDDEN) {
+        if (level >= TRIM_MEMORY_BACKGROUND) {
             // Parsed category rows for every visited tab can
-            // pin tens of MB; under memory pressure drop them
-            // (the displayed rows survive via articles/mailAll,
-            // scroll positions stay for the reload restore).
+            // pin tens of MB; under real memory pressure drop
+            // them (the displayed rows survive via
+            // articles/mailAll, scroll positions stay for the
+            // reload restore). TRIM_MEMORY_UI_HIDDEN (20) is
+            // below BACKGROUND (40) and fires on every
+            // backgrounding; clearing there made every return
+            // a cold switch with full store re-parse and
+            // thumbnail re-decode.
             categoryCache.clear();
             categoryFetchedAt.clear();
+            categoryStoreStamps.clear();
             thumbCache.evictAll();
             placeholderBitmap = null;
             avatarBitmap = null;
@@ -1192,7 +1204,6 @@ public class MainActivity extends Activity {
         }
         settingsReturnToKakuyomu = false;
         showList();
-        refreshList();
     }
 
     /**
@@ -1801,7 +1812,6 @@ public class MainActivity extends Activity {
         }
         beginCategorySwitch();
         showList();
-        refreshList();
         loadCategoryAsync(true);
     }
 
@@ -1898,7 +1908,6 @@ public class MainActivity extends Activity {
         }
         beginCategorySwitch();
         showList();
-        refreshList();
         loadCategoryAsync(true);
     }
 
@@ -2079,6 +2088,8 @@ public class MainActivity extends Activity {
         categoryCache.remove(unreadKey);
         categoryFetchedAt.remove(inboxKey);
         categoryFetchedAt.remove(unreadKey);
+        categoryStoreStamps.remove(inboxKey);
+        categoryStoreStamps.remove(unreadKey);
         categoryScroll.remove(inboxKey);
         categoryScroll.remove(unreadKey);
         if (inboxKey.equals(displayedKey)
@@ -2102,6 +2113,27 @@ public class MainActivity extends Activity {
         // elsewhere): articles/mailAll belong to it now.
         displayedKey = category;
         final int generation = ++loadGeneration;
+        // Switch-back with rows already in memory and an
+        // unchanged store file: the displayed rows ARE the
+        // store contents, so skip the full-store re-parse
+        // (5-20MB JSON + sensitive-row decrypts) and the
+        // re-render it used to trigger a few hundred ms
+        // after every switch. Stale-refresh checks still
+        // run from the cached fetch stamp.
+        JSONArray cachedRows = categoryCache.get(category);
+        Long cachedStamp = categoryStoreStamps.get(category);
+        if (cachedRows != null && cachedStamp != null
+                && cachedStamp != 0
+                && cachedStamp == NewsStore.storeStamp(this)
+                && pendingDetailKey.isEmpty()
+                && !openMailRefresh) {
+            categoryLoading = false;
+            Long fetchedAt = categoryFetchedAt.get(category);
+            maybeAutoRefresh(refreshIfStale,
+                    cachedRows.length(),
+                    fetchedAt == null ? 0 : fetchedAt);
+            return;
+        }
         // Watchdog: a load queued behind a long lock (mail
         // INBOX_LOCK, prune) must not leave a blank list with
         // the previous status forever. The load thread may
@@ -2131,6 +2163,11 @@ public class MainActivity extends Activity {
             long fetched = 0;
             long errorAt = 0;
             String error = "";
+            // Stamp before parsing: if a refresh writes the
+            // store mid-parse, the stamp stays behind and
+            // the next switch re-parses instead of trusting
+            // rows that may predate that write.
+            final long stampAtParse = NewsStore.storeStamp(this);
             try {
                 JSONObject meta = NewsStore.loadCategory(this, category);
                 loaded = meta.optJSONArray("articles");
@@ -2154,6 +2191,10 @@ public class MainActivity extends Activity {
                 // caching them makes the switch back instant.
                 // Mail rows are the raw unfiltered array.
                 rememberCategory(category, result, resultFetched);
+                if (result.length() > 0) {
+                    categoryStoreStamps.put(category,
+                            stampAtParse);
+                }
                 if (generation != loadGeneration
                         || !category.equals(currentKey())) return;
                 categoryLoading = false;
@@ -2210,28 +2251,37 @@ public class MainActivity extends Activity {
                             System.currentTimeMillis();
                     openPendingMail();
                     refresh(true);
-                } else if ("メール".equals(selectedSource)
-                        && refreshIfStale
-                        && System.currentTimeMillis()
-                                - lastMailAutoSyncAt > 120_000) {
-                    // Opening the mail tab syncs by itself
-                    // (throttled): the incremental refresh is
-                    // one small FETCH when nothing is new, so
-                    // the list is current without the user
-                    // ever pressing update.
-                    lastMailAutoSyncAt =
-                            System.currentTimeMillis();
-                    refresh(true);
-                } else if (refreshIfStale && isUnmetered(this)
-                        && (result.length() == 0
-                        || System.currentTimeMillis() - resultFetched
-                                > AUTO_REFRESH_AGE_MS)) {
-                    lastAutoRefreshAttemptAt =
-                            System.currentTimeMillis();
-                    refresh(true);
+                } else {
+                    maybeAutoRefresh(refreshIfStale,
+                            result.length(), resultFetched);
                 }
             });
         }, "news-load").start();
+    }
+
+    /** Stale checks shared by the store-load completion and
+     *  the unchanged-store fast path above. */
+    private void maybeAutoRefresh(boolean refreshIfStale,
+            int rowCount, long fetchedAt) {
+        if ("メール".equals(selectedSource)
+                && refreshIfStale
+                && System.currentTimeMillis()
+                        - lastMailAutoSyncAt > 120_000) {
+            // Opening the mail tab syncs by itself
+            // (throttled): the incremental refresh is
+            // one small FETCH when nothing is new, so
+            // the list is current without the user
+            // ever pressing update.
+            lastMailAutoSyncAt = System.currentTimeMillis();
+            refresh(true);
+        } else if (refreshIfStale && isUnmetered(this)
+                && (rowCount == 0
+                || System.currentTimeMillis() - fetchedAt
+                        > AUTO_REFRESH_AGE_MS)) {
+            lastAutoRefreshAttemptAt =
+                    System.currentTimeMillis();
+            refresh(true);
+        }
     }
 
     private void setStatusText(String text) {
@@ -5024,10 +5074,9 @@ public class MainActivity extends Activity {
         titleRow.addView(tv(article.optString("weatherRadarTime")
                 + " 時点", 12, GRAY, false));
         card.addView(titleRow);
-        Bitmap bitmap = loadImage(article, 1080);
-        if (bitmap != null) {
-            ImageView image = new ImageView(this);
-            image.setImageBitmap(bitmap);
+        ImageView image = new ImageView(this);
+        if (bindImageAsync(image, article, 1080,
+                ImageView.ScaleType.FIT_CENTER)) {
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             image.setAdjustViewBounds(true);
             image.setContentDescription("雨雲レーダー");
@@ -5524,14 +5573,18 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(216)));
         if (article == null) return frame;
 
-        Bitmap bitmap = loadImage(article, 720);
-        if (bitmap != null) {
-            ImageView image = new ImageView(this);
-            image.setImageBitmap(bitmap);
-            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            frame.addView(image, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
+        ImageView heroImage = new ImageView(this);
+        heroImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (bindImageAsync(heroImage, article, 720)) {
+            if (thumbCache.get(article.optString("image")
+                    + "@720") == null) {
+                heroImage.setScaleType(
+                        ImageView.ScaleType.FIT_CENTER);
+            }
+            frame.addView(heroImage,
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
             ImageView placeholder = placeholderImage();
             FrameLayout.LayoutParams params =
@@ -5597,15 +5650,24 @@ public class MainActivity extends Activity {
         row.setBackgroundColor(BG);
         if (article == null) return row;
 
-        Bitmap bitmap = loadImage(article, 204);
-        ImageView thumb = bitmap != null
-                ? new ImageView(this) : placeholderImage();
-        thumb.setScaleType(bitmap != null
-                ? ImageView.ScaleType.CENTER_CROP
-                : ImageView.ScaleType.FIT_CENTER);
+        ImageView thumb = new ImageView(this);
         thumb.setBackgroundColor(BG2);
-        if (bitmap != null) thumb.setImageBitmap(bitmap);
-        else thumb.setPadding(dp(7), dp(7), dp(7), dp(7));
+        if (bindImageAsync(thumb, article, 204)) {
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            if (thumb.getDrawable() != null
+                    && thumbCache.get(article.optString("image")
+                            + "@204") == null) {
+                // Placeholder while decoding.
+                thumb.setScaleType(
+                        ImageView.ScaleType.FIT_CENTER);
+                thumb.setPadding(dp(7), dp(7), dp(7), dp(7));
+            }
+        } else {
+            thumb.setImageBitmap(placeholderBitmap());
+            thumb.setContentDescription("画像なし");
+            thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            thumb.setPadding(dp(7), dp(7), dp(7), dp(7));
+        }
         LinearLayout.LayoutParams thumbParams =
                 new LinearLayout.LayoutParams(dp(68), dp(68));
         thumbParams.rightMargin = dp(12);
@@ -5701,6 +5763,56 @@ public class MainActivity extends Activity {
         return bitmap;
     }
 
+    // Thumbnail decode pool: list rows used to decode on
+    // the UI thread inside getView, so a switch after the
+    // thumb cache was trimmed paid 8-10 synchronous
+    // decodeFile calls in the switch frame.
+    private static final java.util.concurrent.ExecutorService
+            THUMB_DECODE_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(2);
+
+    /**
+     * Bind a list image without blocking the switch frame:
+     * cache hit sets at once, miss shows the placeholder
+     * and swaps the decoded bitmap in when ready (tag
+     * check drops results for rows already replaced).
+     * Returns false when the article has no image name.
+     */
+    private boolean bindImageAsync(ImageView view,
+            JSONObject article, int maxEdge) {
+        return bindImageAsync(view, article, maxEdge,
+                ImageView.ScaleType.CENTER_CROP);
+    }
+
+    private boolean bindImageAsync(ImageView view,
+            JSONObject article, int maxEdge,
+            ImageView.ScaleType loadedScaleType) {
+        String name = article == null ? ""
+                : article.optString("image");
+        if (name.isEmpty()) return false;
+        String key = name + "@" + maxEdge;
+        Bitmap cached = thumbCache.get(key);
+        if (cached != null) {
+            view.setTag(key);
+            view.setImageBitmap(cached);
+            return true;
+        }
+        view.setTag(key);
+        view.setImageBitmap(placeholderBitmap());
+        THUMB_DECODE_POOL.execute(() -> {
+            Bitmap bitmap = loadImageByName(name, maxEdge);
+            if (bitmap == null) return;
+            view.post(() -> {
+                if (key.equals(view.getTag())) {
+                    view.setPadding(0, 0, 0, 0);
+                    view.setScaleType(loadedScaleType);
+                    view.setImageBitmap(bitmap);
+                }
+            });
+        });
+        return true;
+    }
+
     private static Bitmap placeholderBitmap;
 
     /** Monochrome newspaper placeholder for image-less articles. */
@@ -5780,7 +5892,6 @@ public class MainActivity extends Activity {
         back.setContentDescription("戻る");
         back.setOnClickListener(v -> {
             showList();
-            refreshList();
         });
         topBar.addView(back);
         topBar.addView(spacer());
@@ -5938,7 +6049,6 @@ public class MainActivity extends Activity {
         back.setGravity(Gravity.CENTER);
         back.setOnClickListener(v -> {
             showList();
-            refreshList();
         });
         topBar.addView(back);
         topBar.addView(spacer());
@@ -7690,7 +7800,6 @@ public class MainActivity extends Activity {
             leaveSettings();
         } else if (screen == Screen.DETAIL) {
             showList();
-            refreshList();
         } else {
             finish();
         }
