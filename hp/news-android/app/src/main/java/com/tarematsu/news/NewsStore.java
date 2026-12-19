@@ -71,7 +71,7 @@ final class NewsStore {
      * inside the Yahoo! tab.
      */
     static final String[] EXTERNAL_SOURCES = {
-        "5chまとめ", "Gigazine", "Togetter", "匿名はてな",
+        "5chまとめ", "Gigazine", "Qiita", "Zenn", "匿名はてな",
         "資産", "メール", "天気",
     };
 
@@ -79,8 +79,8 @@ final class NewsStore {
      * Subcategories per external source: {label, fetch parameter}.
      * The first entry keeps the legacy bare-source store key
      * (existing cache carries over); the rest are stored under
-     * "source:label" keys. Togetter/匿名 use each
-     * site's own category/popular pages; 5chまとめ splits by site;
+     * "source:label" keys. Qiita/Zenn/匿名 use each
+     * site's own popular/latest feeds; 5chまとめ splits by site;
      * Gigazine has no category feed, so its genres are keyword
      * filters over the new-items RSS.
      */
@@ -92,10 +92,8 @@ final class NewsStore {
          {"エンタメ", "映画|アニメ|マンガ|ゲーム|音楽|ドラマ|声優|Netflix|YouTube"},
          {"グルメ", "グルメ|食べ|飲み|バーガー|ラーメン|スイーツ|コーヒー|ビール|新商品|発売"},
          {"社会", "事件|事故|裁判|政府|選挙|警察|災害|地震|天気"}},
-        {{"注目", "hot"}, {"人気", "popular"}, {"ニュース", "news"},
-         {"アニメ", "アニメ"}, {"ゲーム", "ゲーム"},
-         {"テクノロジー", "テクノロジー"}, {"社会", "社会"},
-         {"ネタ", "ネタ"}},
+        {{"人気", "popular"}, {"新着", "latest"}},
+        {{"Tech", "tech"}, {"Idea", "idea"}, {"新着", "latest"}},
         {{"人気＋注目", ""}, {"人気", "popularentriesblock"},
          {"注目", "hotentriesblock"}},
         {{"資産", ""}, {"使った額", "spent"},
@@ -273,28 +271,6 @@ final class NewsStore {
                     ? body : cleanBody(body);
             if ("5chまとめ".equals(sourceOfKey(category))) {
                 cleaned = cleanMatomeText(cleaned);
-            }
-            if ("Togetter".equals(sourceOfKey(category))) {
-                // Cached Togetter posts/body from before pic /
-                // status link stripping: hide the URL text now;
-                // the photo itself arrives on the next refresh
-                // (togetterPostsStale forces a refetch).
-                cleaned = cleanTogetterText(cleaned);
-                JSONArray posts = article.optJSONArray("posts");
-                if (posts != null) {
-                    for (int k = 0; k < posts.length(); k++) {
-                        JSONObject post = posts.optJSONObject(k);
-                        if (post == null) continue;
-                        String text = post.optString("text");
-                        String clean = cleanTogetterText(text);
-                        if (!clean.equals(text)) {
-                            try {
-                                post.put("text", clean);
-                            } catch (Exception ignored) {
-                            }
-                        }
-                    }
-                }
             }
             if (!cleaned.equals(body)) {
                 try {
@@ -1364,7 +1340,7 @@ final class NewsStore {
         return categoryCount;
     }
 
-    // ---- External sources (5chまとめ / Gigazine / Togetter / 匿名) ----
+    // ---- External sources (5chまとめ / Gigazine / Qiita / Zenn / 匿名) ----
 
     private static final int EXTERNAL_FETCH_ARTICLES = 30;
 
@@ -1412,30 +1388,20 @@ final class NewsStore {
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
                 // counts so ranking and display stay current.
-                // Togetter caches from before the X-style post
-                // layout have no posts: leave the body empty so
-                // enrichExternal refetches and parses them. The
-                // same applies to posts parsed before multi-photo
-                // imageUrls (only the first :thumb photo was
-                // kept): refetch once so all photos at :medium
-                // resolution land in the cache.
-                JSONArray cachedPosts = cached.optJSONArray("posts");
-                if (cachedPosts != null && cachedPosts.length() > 0
-                        && !togetterPostsStale(cachedPosts)) {
-                    item.put("posts", cachedPosts);
-                }
                 // 5chまとめ caches from when the feed teaser
                 // (image + 続きを読む) was stored as the body:
                 // leave it empty so enrichExternal fetches the
                 // article page and extracts the thread.
                 boolean matomeStale = "5chまとめ".equals(sourceOfKey(category))
                         && matomeBodyStale(cached.optString("body"));
-                if (!matomeStale
-                        && (!"Togetter".equals(sourceOfKey(category))
-                                || item.optJSONArray("posts") != null)) {
+                if (!matomeStale) {
                     item.put("body", cached.optString("body"));
                 }
                 item.put("image", cached.optString("image"));
+                if (item.optString("rssImage").isEmpty()) {
+                    item.put("rssImage",
+                            cached.optString("rssImage"));
+                }
                 item.put("comments",
                         cached.optJSONArray("comments") == null
                                 ? new JSONArray()
@@ -1554,8 +1520,10 @@ final class NewsStore {
                 }
                 items = filtered;
             }
-        } else if ("Togetter".equals(source)) {
-            items = fetchTogetterItems(param);
+        } else if ("Qiita".equals(source)) {
+            items = fetchQiitaItems(param);
+        } else if ("Zenn".equals(source)) {
+            items = fetchZennItems(param);
         } else {
             // 5chまとめ: 総合 merges the sites, subcategories are
             // one site each.
@@ -1589,64 +1557,45 @@ final class NewsStore {
         return items;
     }
 
-    private static List<JSONObject> fetchTogetterItems(String param)
+    /**
+     * Qiita 人気 is the official popular-items Atom feed (the
+     * trend list; no likes/body in the feed, both are filled
+     * per article from the official API in enrichExternal).
+     * 新着 is the official API v2 item list, which carries
+     * likes and the rendered body in one request. Unauthenticated
+     * API use is capped at 60 requests/hour per IP, so bodies
+     * are only fetched for articles not already cached.
+     */
+    private static List<JSONObject> fetchQiitaItems(String param)
             throws Exception {
-        if ("hot".equals(param) || "popular".equals(param)
-                || "news".equals(param)) {
-            // 注目 is the legacy merged view (hot + popular);
-            // 人気/ニュース are single feeds.
-            String[] feeds = "hot".equals(param)
-                    ? new String[] {"https://togetter.com/rss/hot",
-                            "https://togetter.com/rss/popular"}
-                    : new String[] {"https://togetter.com/rss/" + param};
-            List<JSONObject> items = new ArrayList<>();
-            Set<String> seen = new HashSet<>();
-            Exception error = null;
-            for (String feed : feeds) {
-                try {
-                    for (JSONObject item : parseTogetterRss(
-                            fetchText(feed))) {
-                        if (seen.add(item.optString("url"))) {
-                            items.add(item);
-                        }
-                    }
-                } catch (Exception e) {
-                    error = e;
-                    Log.w(TAG, "togetter " + feed + " failed: "
-                            + shortError(e));
-                }
-            }
-            if (items.isEmpty() && error != null) throw error;
-            sortNewestFirst(items);
-            return items;
+        if ("latest".equals(param)) {
+            return parseQiitaItemsJson(fetchText(
+                    "https://qiita.com/api/v2/items"
+                            + "?page=1&per_page=20"));
         }
-        // Tag pages have no RSS; parse the matome list links.
-        String html = fetchText("https://togetter.com/t/"
-                + java.net.URLEncoder.encode(param, "UTF-8"));
-        return parseTogetterTagPage(html);
+        return parseQiitaPopularFeed(fetchText(
+                "https://qiita.com/popular-items/feed"));
     }
 
-    /** Togetter tag page: /li/<id> links with their titles. */
-    static List<JSONObject> parseTogetterTagPage(String html)
+    /**
+     * Zenn Tech/Idea are the daily trend list (mixed types in
+     * one response, filtered locally by article_type); 新着 is
+     * the latest list. Both come from the site's public JSON
+     * endpoint with liked_count, so the 24h ranking uses likes
+     * exactly like comment counts elsewhere. Bodies are
+     * prefetched from the article page in enrichExternal.
+     */
+    private static List<JSONObject> fetchZennItems(String param)
             throws Exception {
-        List<JSONObject> items = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        Matcher m = Pattern.compile(
-                "href=\"(?:https://togetter\\.com)?(/li/(\\d+))\""
-                        + "[^>]*>(?:<[^>]+>)*([^<]{4,120})<",
-                Pattern.DOTALL).matcher(html);
-        while (m.find() && items.size() < 30) {
-            String url = "https://togetter.com" + m.group(1);
-            String title = unescape(m.group(3)).trim();
-            if (title.isEmpty() || !seen.add(url)) continue;
-            JSONObject item = externalItem("Togetter", title, url,
-                    "Togetter", 0);
-            item.put("commentsDisabled", true);
-            items.add(item);
+        if ("latest".equals(param)) {
+            return parseZennArticlesJson(fetchText(
+                    "https://zenn.dev/api/articles"
+                            + "?order=latest&count=30"), null);
         }
-        return items;
+        return parseZennArticlesJson(fetchText(
+                "https://zenn.dev/api/articles"
+                        + "?order=daily&count=48"), param);
     }
-
 
     // ---- 天気 (Yahoo!天気-style hourly strip + rain radar) ----
     // Standalone on-device fetch, like news/mail/株価: hourly
@@ -5471,30 +5420,31 @@ final class NewsStore {
     }
 
     /**
-     * Togetter RSS 2.0 (注目のまとめ / 人気のまとめ): plain <item>
-     * with CDATA description and RFC822 pubDate, no image or
-     * counts in the feed. Bodies (the collected X posts) and the
-     * og:image are prefetched in enrichExternal; there is no
-     * comment section to prefetch, so the 24h ranking falls back
-     * to newest-first (all counts 0).
+     * Qiita popular-items Atom feed: entry title/link/published/
+     * author and a body excerpt in summary. Likes and the full
+     * body arrive via the API in enrichExternal; until then the
+     * excerpt is the fallback description.
      */
-    static List<JSONObject> parseTogetterRss(String rss)
+    static List<JSONObject> parseQiitaPopularFeed(String atom)
             throws Exception {
         List<JSONObject> items = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         Matcher m = Pattern.compile(
-                "<item>(.*?)</item>", Pattern.DOTALL).matcher(rss);
+                "<entry>(.*?)</entry>", Pattern.DOTALL).matcher(atom);
         while (m.find()) {
             String block = m.group(1);
             String title = unescape(tag(block, "title")).trim();
-            String url = unescape(tag(block, "link")).trim();
+            Matcher link = Pattern.compile(
+                    "<link[^>]+href=\"([^\"]+)\"").matcher(block);
+            String url = link.find() ? unescape(link.group(1)) : "";
             if (title.isEmpty() || url.isEmpty()
                     || !seen.add(url)) continue;
-            JSONObject item = externalItem("Togetter", title, url,
-                    "Togetter",
-                    parseRfc822Date(tag(block, "pubDate")));
+            String author = unescape(tag(block, "name")).trim();
+            JSONObject item = externalItem("Qiita", title, url,
+                    author.isEmpty() ? "Qiita" : "@" + author,
+                    parseIsoDate(tag(block, "published")));
             item.put("description", stripTags(
-                    unescape(tag(block, "description"))).trim());
+                    unescape(tag(block, "summary"))).trim());
             item.put("commentsDisabled", true);
             item.put("commentsExhausted", true);
             items.add(item);
@@ -5502,336 +5452,180 @@ final class NewsStore {
         return items;
     }
 
-    private static long parseRfc822Date(String text) {
-        if (text == null || text.trim().isEmpty()) return 0;
-        try {
-            return new SimpleDateFormat(
-                    "EEE, dd MMM yyyy HH:mm:ss Z", Locale.US)
-                    .parse(text.trim()).getTime();
-        } catch (Exception ignored) {
-            return 0;
+    /** Qiita API v2 item list (新着): likes + rendered body. */
+    static List<JSONObject> parseQiitaItemsJson(String json)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        JSONArray array = new JSONArray(json);
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject entry = array.optJSONObject(i);
+            if (entry == null) continue;
+            JSONObject item = qiitaItem(entry);
+            if (item != null) items.add(item);
         }
+        return items;
+    }
+
+    /** One Qiita API item -> store item, or null when unusable. */
+    private static JSONObject qiitaItem(JSONObject entry)
+            throws Exception {
+        String title = entry.optString("title").trim();
+        String url = entry.optString("url").trim();
+        if (title.isEmpty() || url.isEmpty()) return null;
+        JSONObject user = entry.optJSONObject("user");
+        String author = user == null ? "" : user.optString("id");
+        JSONObject item = externalItem("Qiita", title, url,
+                author.isEmpty() ? "Qiita" : "@" + author,
+                parseIsoDate(entry.optString("created_at")));
+        // Likes drive the 24h popularity ranking, in the same
+        // commentCount slot every other source uses.
+        item.put("commentCount", entry.optInt("likes_count", 0));
+        item.put("commentsDisabled", true);
+        item.put("commentsExhausted", true);
+        if (user != null) {
+            item.put("rssImage",
+                    user.optString("profile_image_url"));
+        }
+        StringBuilder tags = new StringBuilder();
+        JSONArray tagArray = entry.optJSONArray("tags");
+        if (tagArray != null) {
+            for (int i = 0; i < tagArray.length(); i++) {
+                JSONObject tag = tagArray.optJSONObject(i);
+                if (tag == null) continue;
+                if (tags.length() > 0) tags.append(" ");
+                tags.append('#').append(tag.optString("name"));
+            }
+        }
+        item.put("description", tags.toString());
+        String rendered = entry.optString("rendered_body");
+        String body = rendered.isEmpty() ? ""
+                : extractTechBody(rendered);
+        if (body.isEmpty()) {
+            body = markdownToText(entry.optString("body"));
+        }
+        item.put("body", body);
+        return item;
     }
 
     /**
-     * Removes X media/status link text from a Togetter post:
-     * pic.twitter.com/<code> (the photo itself is extracted as
-     * an image), twitter.com/<user>/status/<id> links (incl.
-     * the truncated "twitter.com/<user>/st..." display form),
-     * and raw pbs.twimg.com media URLs. Other URLs stay.
+     * Zenn article list JSON. When typeFilter is "tech"/"idea"
+     * only that article_type is kept (daily trend mixes both).
      */
-    static String cleanTogetterText(String text) {
-        if (text == null) return "";
-        String out = text
-                .replaceAll("(?i)(?:https?://)?pic\\.(?:twitter|x)"
-                        + "\\.com/[A-Za-z0-9]+", "")
-                .replaceAll("(?i)(?:https?://)?(?:www\\.)?"
-                        + "(?:twitter|x)\\.com/[A-Za-z0-9_]+"
-                        + "/(?:status|statuses|st)(?:/\\d+)?"
-                        + "(?:/photo/\\d+)?(?:\\.\\.\\.|…)?", "")
-                .replaceAll("(?i)(?:https?://)?pbs\\.twimg\\.com"
-                        + "/media/\\S+", "");
-        return out.replaceAll("[ \\t]+\\n", "\n")
-                .replaceAll("\\n[ \\t]+", "\n")
-                .replaceAll("[ \\t]{2,}", " ")
-                .replaceAll("\n{3,}", "\n\n").trim();
+    static List<JSONObject> parseZennArticlesJson(String json,
+            String typeFilter) throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        JSONArray array = new JSONObject(json)
+                .optJSONArray("articles");
+        if (array == null) return items;
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject entry = array.optJSONObject(i);
+            if (entry == null) continue;
+            if (typeFilter != null && !typeFilter.equals(
+                    entry.optString("article_type"))) {
+                continue;
+            }
+            String title = entry.optString("title").trim();
+            String path = entry.optString("path").trim();
+            if (title.isEmpty() || path.isEmpty()) continue;
+            String url = path.startsWith("http")
+                    ? path : "https://zenn.dev" + path;
+            if (!seen.add(url)) continue;
+            JSONObject user = entry.optJSONObject("user");
+            String author = user == null
+                    ? "" : user.optString("username");
+            JSONObject item = externalItem("Zenn", title, url,
+                    author.isEmpty() ? "Zenn" : "@" + author,
+                    parseIsoDate(entry.optString("published_at")));
+            item.put("commentCount",
+                    entry.optInt("liked_count", 0));
+            item.put("commentsDisabled", true);
+            item.put("commentsExhausted", true);
+            if (user != null) {
+                item.put("rssImage",
+                        user.optString("avatar_small_url"));
+            }
+            String emoji = entry.optString("emoji");
+            item.put("description", emoji);
+            items.add(item);
+        }
+        return items;
     }
 
     /**
-     * Togetter matome body: the collected X posts in order, each
-     * prefixed with its author handle. Generic extraction would
-     * mix in related-matome links and promos around the posts.
+     * Tech-article body (Qiita rendered_body / Zenn article
+     * page) as plain text that keeps the structure the generic
+     * paragraph extractor drops: headings become ■ lines, list
+     * items ・ lines, code blocks keep their lines verbatim.
+     * Zenn wraps the body in a .znc container; Qiita's
+     * rendered_body is the fragment itself.
      */
-    static String extractTogetterBody(String html) {
+    static String extractTechBody(String html) {
         if (html == null || html.isEmpty()) return "";
+        String scope = html.replaceAll(
+                "(?is)<(script|style|noscript|iframe|svg|form|"
+                        + "button|select|textarea)[^>]*>.*?</\\1>",
+                " ");
+        Matcher znc = Pattern.compile(
+                "<div\\b[^>]*class=\"[^\"]*\\bznc\\b[^\"]*\"[^>]*>",
+                Pattern.CASE_INSENSITIVE).matcher(scope);
+        if (znc.find()) {
+            int end = blockEnd(scope, "div", znc.end());
+            if (end > znc.end()) {
+                scope = scope.substring(znc.end(), end);
+            }
+        }
+        // Code blocks first: keep lines, drop highlight spans.
+        StringBuffer buf = new StringBuffer();
+        Matcher pre = Pattern.compile(
+                "(?is)<pre\\b[^>]*>(.*?)</pre>").matcher(scope);
+        while (pre.find()) {
+            String code = unescape(pre.group(1)
+                    .replaceAll("<[^>]+>", ""));
+            pre.appendReplacement(buf, Matcher.quoteReplacement(
+                    "\n\n" + code.trim() + "\n\n"));
+        }
+        pre.appendTail(buf);
+        String text = buf.toString()
+                .replaceAll("(?is)<h[1-6]\\b[^>]*>", "\n\n■ ")
+                .replaceAll("(?i)</h[1-6]>", "\n")
+                .replaceAll("(?is)<li\\b[^>]*>", "\n・")
+                .replaceAll("(?i)</(p|div|blockquote|tr|table|"
+                        + "ul|ol|figure|figcaption|details|summary)>",
+                        "\n")
+                .replaceAll("(?i)<br[^>]*>", "\n")
+                .replaceAll("(?is)<img\\b[^>]*>", " ");
+        text = stripTags(text);
         StringBuilder sb = new StringBuilder();
-        Matcher m = Pattern.compile(
-                "list_box type_tweet[^>]*data-user='([^']*)'"
-                        + ".*?<p class='tweet[^']*'>(.*?)</p>",
-                Pattern.DOTALL).matcher(html);
-        while (m.find()) {
-            String text = cleanTogetterText(stripTags(m.group(2)
-                    .replaceAll("(?i)<br[^>]*>", "\n")));
-            if (text.isEmpty()) continue;
-            if (sb.length() >= 20000) break;
-            if (sb.length() > 0) sb.append("\n\n");
-            if (!m.group(1).isEmpty()) {
-                sb.append("@").append(m.group(1)).append("\n");
-            }
-            sb.append(text);
-        }
-        return sb.toString();
-    }
-
-    /**
-     * Togetter matome as structured X posts for the X-style
-     * layout: display name, handle, post time, text, avatar and
-     * attached photo, with the editor's markdown headings kept
-     * as heading entries in order. Avatar/photo URLs are not in
-     * the img tags (lazy placeholders); they live in the page's
-     * usedImages array, indexed by each img's data-s attribute.
-     * Entries are packed: "p<id>/<file>" is a profile image,
-     * "m<file>" a media image, anything else a full URL.
-     */
-    static JSONArray parseTogetterPosts(String html) throws Exception {
-        JSONArray posts = new JSONArray();
-        if (html == null || html.isEmpty()) return posts;
-        List<String> usedImages = new ArrayList<>();
-        Matcher pack = Pattern.compile(
-                "var usedImages = \\[(.*?)]", Pattern.DOTALL)
-                .matcher(html);
-        if (pack.find()) {
-            Matcher entry = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"")
-                    .matcher(pack.group(1));
-            while (entry.find()) {
-                usedImages.add(decodeJsonString(entry.group(1)));
-            }
-        }
-        // Tweet blocks and markdown headings in document order;
-        // each segment runs to the next block start.
-        Matcher blocks = Pattern.compile(
-                "<div class='list_box type_tweet[^']*'"
-                        + " data-index='\\d+' data-id='\\d+'"
-                        + " data-user='([^']*)'"
-                        + "|<div class=\"type_markdown\">(.*?)</div>",
-                Pattern.DOTALL).matcher(html);
-        List<int[]> spans = new ArrayList<>();
-        List<String> handles = new ArrayList<>();
-        List<String> headings = new ArrayList<>();
-        while (blocks.find()) {
-            spans.add(new int[] {blocks.start(), blocks.end()});
-            handles.add(blocks.group(1));
-            headings.add(blocks.group(2));
-        }
-        for (int i = 0; i < spans.size() && posts.length() < 160; i++) {
-            if (headings.get(i) != null) {
-                String heading = stripTags(headings.get(i)
-                        .replaceAll("(?s)<button.*?</button>", ""))
-                        .trim();
-                if (!heading.isEmpty()) {
-                    JSONObject entry = new JSONObject();
-                    entry.put("heading", heading);
-                    posts.put(entry);
+        for (String raw : text.split("\n")) {
+            String line = raw.replaceAll("[ \t　]+$", "");
+            if (line.trim().isEmpty()) {
+                if (sb.length() > 0
+                        && !sb.toString().endsWith("\n\n")) {
+                    sb.append('\n');
                 }
                 continue;
             }
-            int end = i + 1 < spans.size()
-                    ? spans.get(i + 1)[0] : html.length();
-            String segment = html.substring(spans.get(i)[0],
-                    Math.min(end, spans.get(i)[0] + 20000));
-            Matcher text = Pattern.compile(
-                    "<p class='tweet[^']*'>(.*?)</p>", Pattern.DOTALL)
-                    .matcher(segment);
-            if (!text.find()) continue;
-            // pic.twitter.com / status link text is dropped;
-            // the photo is extracted as an image below. A post
-            // that is only a pic link keeps an empty text and
-            // still renders (image-only), so emptiness is only
-            // rejected after image extraction.
-            String body = cleanTogetterText(stripTags(text.group(1)
-                    .replaceAll("(?i)<br[^>]*>", "\n")));
-            JSONObject post = new JSONObject();
-            post.put("handle", handles.get(i));
-            Matcher name = Pattern.compile(
-                    "<strong[^>]*>(.*?)</strong>", Pattern.DOTALL)
-                    .matcher(segment);
-            post.put("name", name.find()
-                    ? stripTags(name.group(1)).trim()
-                    : handles.get(i));
-            Matcher time = Pattern.compile(
-                    "class=\"link\"[^>]*>"
-                            + "(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2})</a>")
-                    .matcher(segment);
-            if (time.find()) {
-                post.put("timeEpoch", parseTogetterTime(time.group(1)));
-            }
-            post.put("text", body);
-            // First lazy img is the avatar; attached media
-            // (keep up to 4, X-style grid) may sit in a
-            // list_photo_box, another container on old matome,
-            // or only as a pbs.twimg.com/media URL. Photo imgs
-            // come as lzpk pack index (data-s=<n>), lazy
-            // data-s/data-original/data-src=<url> (video
-            // thumbnails), or plain src=<url>, with single or
-            // double quotes and protocol-relative URLs on old
-            // pages. A type_url link card in the segment
-            // contributes its thumbnail when the post has no
-            // attached photo; other list_box figures (amazon
-            // ads etc.) between posts are not this post's.
-            JSONArray imageUrls = new JSONArray();
-            int photoAt = segment.indexOf("list_photo_box");
-            int textAt = segment.indexOf("<p class='tweet");
-            Matcher imgs = Pattern.compile("<img[^>]*>",
-                    Pattern.CASE_INSENSITIVE).matcher(segment);
-            while (imgs.find()) {
-                String tag = imgs.group();
-                String ref = imgAttr(tag, "data-s");
-                if (ref.isEmpty()) ref = imgAttr(tag, "data-original");
-                if (ref.isEmpty()) ref = imgAttr(tag, "data-src");
-                if (ref.isEmpty()) ref = imgAttr(tag, "src");
-                ref = unescape(ref);
-                if (ref.startsWith("//")) ref = "https:" + ref;
-                String url = ref.matches("\\d+")
-                        ? resolveUsedImage(usedImages,
-                                Integer.parseInt(ref))
-                        : upgradeTogetterImageUrl(ref);
-                if (url.isEmpty() || url.contains("p.gif")
-                        || url.contains("noimage")
-                        || url.contains("noicon")
-                        || url.contains("placeholder")) {
-                    continue;
-                }
-                String before = segment.substring(0, imgs.start());
-                int boxAt = before.lastIndexOf("list_box type_");
-                String boxType = boxAt >= 0
-                        ? before.substring(boxAt + 14,
-                                Math.min(before.length(),
-                                        boxAt + 30))
-                        : "";
-                boolean mediaUrl = url.contains("pbs.twimg.com/media/")
-                        || url.contains("ext_tw_video_thumb")
-                        || url.contains("video_thumb");
-                if (boxType.startsWith("url")) {
-                    if (post.optString("cardImageUrl").isEmpty()) {
-                        post.put("cardImageUrl", url);
-                        Matcher card = Pattern.compile(
-                                "class=[\"']title[\"'][^>]*>(.*?)</a>",
-                                Pattern.DOTALL).matcher(segment);
-                        if (card.find()) {
-                            post.put("cardTitle", stripTags(
-                                    card.group(1)).trim());
-                        }
-                    }
-                } else if (!boxType.isEmpty()
-                        && !boxType.startsWith("tweet")
-                        && !mediaUrl) {
-                    continue; // ad/other figure between posts
-                } else if ((photoAt >= 0 && imgs.start() > photoAt)
-                        || mediaUrl
-                        || (textAt >= 0 && imgs.start() > textAt
-                                && !post.optString("avatarUrl")
-                                        .isEmpty())) {
-                    addTogetterPhoto(imageUrls, url);
-                } else if (post.optString("avatarUrl").isEmpty()
-                        && (textAt < 0 || imgs.start() < textAt)) {
-                    post.put("avatarUrl", url);
-                } else if (textAt >= 0 && imgs.start() > textAt) {
-                    addTogetterPhoto(imageUrls, url);
-                }
-            }
-            // Photo link anchors (old matome wrap the photo in
-            // a pbs.twimg.com/media href, or link it directly).
-            Matcher links = Pattern.compile(
-                    "href=[\"']((?:https?:)?//pbs\\.twimg\\.com"
-                            + "/media/[^\"']+)[\"']",
-                    Pattern.CASE_INSENSITIVE).matcher(segment);
-            while (links.find()) {
-                String url = unescape(links.group(1));
-                if (url.startsWith("//")) url = "https:" + url;
-                addTogetterPhoto(imageUrls,
-                        upgradeTogetterImageUrl(url));
-            }
-            if (segment.contains("video_wrap")) {
-                post.put("video", true);
-            }
-            if (body.isEmpty() && imageUrls.length() == 0
-                    && post.optString("cardImageUrl").isEmpty()) {
-                continue;
-            }
-            post.put("imageUrls", imageUrls);
-            if (imageUrls.length() > 0) {
-                post.put("imageUrl", imageUrls.optString(0));
-            }
-            posts.put(post);
+            if (sb.length() >= 30000) break;
+            sb.append(line).append('\n');
         }
-        return posts;
+        return sb.toString().trim();
     }
 
-    /** Attribute value from an img tag (either quote style). */
-    private static String imgAttr(String tag, String name) {
-        Matcher m = Pattern.compile(
-                "(?i)(?:^|\\s)" + Pattern.quote(name)
-                        + "\\s*=\\s*[\"']([^\"']*)[\"']")
-                .matcher(tag);
-        return m.find() ? m.group(1).trim() : "";
-    }
-
-    private static void addTogetterPhoto(JSONArray imageUrls,
-            String url) {
-        if (url == null || url.isEmpty()
-                || imageUrls.length() >= 4) {
-            return;
-        }
-        for (int k = 0; k < imageUrls.length(); k++) {
-            if (url.equals(imageUrls.optString(k))) return;
-        }
-        imageUrls.put(url);
-    }
-
-    private static String resolveUsedImage(List<String> usedImages,
-            int index) {
-        if (index < 0 || index >= usedImages.size()) return "";
-        String entry = usedImages.get(index);
-        if (entry.contains("noicon") || entry.contains("noimage")
-                || entry.contains("placeholder")) {
-            return "";
-        }
-        if (entry.startsWith("p")) {
-            return upgradeTogetterImageUrl(
-                    "https://pbs.twimg.com/profile_images/"
-                            + entry.substring(1));
-        }
-        if (entry.startsWith("m")) {
-            return upgradeTogetterImageUrl(
-                    "https://pbs.twimg.com/media/"
-                            + entry.substring(1));
-        }
-        if (entry.startsWith("//")) {
-            return upgradeTogetterImageUrl("https:" + entry);
-        }
-        if (entry.startsWith("/media/")
-                || entry.startsWith("/profile_images/")) {
-            return upgradeTogetterImageUrl(
-                    "https://pbs.twimg.com" + entry);
-        }
-        return entry.startsWith("http")
-                ? upgradeTogetterImageUrl(entry) : "";
-    }
-
-    /**
-     * Togetter's usedImages pack points at tiny variants:
-     * media ":thumb" is 150x150 (blurry stretched full-width)
-     * and avatars "_normal" are 48x48. X serves larger sizes
-     * from the same URL by swapping the suffix: media
-     * ":medium" (~900-1200px) and avatar "_bigger" (73px).
-     */
-    static String upgradeTogetterImageUrl(String url) {
-        if (url == null) return "";
-        if (url.contains("pbs.twimg.com/media/")) {
-            return url.replaceFirst(
-                    "\\.(jpg|jpeg|png|gif):(thumb|small)$",
-                    ".$1:medium")
-                    .replaceFirst("((?:[?&]|&amp;)name=)"
-                            + "(thumb|small)\\b", "$1medium");
-        }
-        if (url.contains("pbs.twimg.com/profile_images/")) {
-            return url.replaceFirst(
-                    "_normal\\.(jpg|jpeg|png|gif)$",
-                    "_bigger.$1");
-        }
-        return url;
-    }
-
-    private static long parseTogetterTime(String text) {
-        try {
-            SimpleDateFormat format = new SimpleDateFormat(
-                    "yyyy-MM-dd HH:mm:ss", Locale.JAPAN);
-            format.setTimeZone(java.util.TimeZone.getTimeZone(
-                    "Asia/Tokyo"));
-            return format.parse(text).getTime();
-        } catch (Exception ignored) {
-            return 0;
-        }
+    /** Markdown fallback when no rendered body is available. */
+    static String markdownToText(String markdown) {
+        if (markdown == null || markdown.isEmpty()) return "";
+        String text = markdown
+                .replaceAll("(?m)^#{1,6}\\s+", "■ ")
+                .replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", " ")
+                .replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1")
+                .replaceAll("(?m)^\\s*[-*+]\\s+", "・")
+                .replaceAll("(?m)^>\\s?", "")
+                .replaceAll("\\*\\*([^*]+)\\*\\*", "$1")
+                .replaceAll("`([^`]+)`", "$1")
+                .replaceAll("(?m)^```[^\\n]*$", "")
+                .replaceAll("<[^>]+>", " ");
+        return text.replaceAll("\n{3,}", "\n\n").trim();
     }
 
     /**
@@ -6077,93 +5871,92 @@ final class NewsStore {
             JSONObject item) throws Exception {
         // 天気 items are complete at fetch time (hourly panel +
         // composited radar image); nothing to enrich.
-        if ("天気".equals(sourceOfKey(category))) return;
-        if ("Gigazine".equals(sourceOfKey(category))
-                || "Togetter".equals(sourceOfKey(category))
-                || "5chまとめ".equals(sourceOfKey(category))
-                || "匿名はてな".equals(sourceOfKey(category))) {
-            boolean togetterPostsMissing = "Togetter".equals(sourceOfKey(category))
-                    && (item.optJSONArray("posts") == null
-                            || item.optJSONArray("posts").length() == 0);
-            if ("Togetter".equals(sourceOfKey(category))
-                    && !togetterPostsMissing
-                    && !item.optString("body").isEmpty()) {
-                // Cached posts: self-heal image downloads that
-                // failed (or were pruned) on an earlier refresh
-                // instead of showing no photo forever.
-                downloadPostImages(context,
-                        item.optJSONArray("posts"));
-            }
-            if (item.optString("body").isEmpty()
-                    || togetterPostsMissing) {
+        String source = sourceOfKey(category);
+        if ("天気".equals(source)) return;
+        if ("Qiita".equals(source)) {
+            enrichQiita(item);
+        } else if ("Gigazine".equals(source)
+                || "Zenn".equals(source)
+                || "5chまとめ".equals(source)
+                || "匿名はてな".equals(source)) {
+            if (item.optString("body").isEmpty()) {
                 try {
                     String html = fetchText(item.optString("url"));
-                    String body = "Togetter".equals(sourceOfKey(category))
-                            ? extractTogetterBody(html)
-                            : "匿名はてな".equals(sourceOfKey(category))
-                                    ? extractAnondBody(html)
-                                    : "5chまとめ".equals(sourceOfKey(category))
-                                            ? extractMatomeBody(html)
+                    String body = "匿名はてな".equals(source)
+                            ? extractAnondBody(html)
+                            : "5chまとめ".equals(source)
+                                    ? extractMatomeBody(html)
+                                    : "Zenn".equals(source)
+                                            ? extractTechBody(html)
                                             : "";
                     if (body.isEmpty()) body = extractBody(html);
                     if (body.isEmpty()) {
                         body = item.optString("description");
                     }
                     item.put("body", body);
-                    if ("Togetter".equals(sourceOfKey(category))) {
-                        JSONArray posts = parseTogetterPosts(html);
-                        // Matome paginate (~20 posts/page); page 1
-                        // alone dropped later posts and their
-                        // photos. Follow up to 4 pages total.
-                        int pages = togetterPageCount(html);
-                        for (int page = 2; page <= Math.min(pages, 4)
-                                && posts.length() < 160; page++) {
-                            try {
-                                String sep = item.optString("url")
-                                        .contains("?") ? "&" : "?";
-                                String more = fetchText(
-                                        item.optString("url")
-                                                + sep + "page=" + page);
-                                JSONArray extra =
-                                        parseTogetterPosts(more);
-                                for (int i = 0; i < extra.length()
-                                        && posts.length() < 160; i++) {
-                                    posts.put(extra.optJSONObject(i));
-                                }
-                                String extraBody =
-                                        extractTogetterBody(more);
-                                if (!extraBody.isEmpty()
-                                        && body.length() < 40000) {
-                                    body = body + "\n\n" + extraBody;
-                                    item.put("body", body);
-                                }
-                            } catch (Exception ignored) {
-                                break;
-                            }
-                        }
-                        downloadPostImages(context, posts);
-                        item.put("posts", posts);
-                    }
-                    if (item.optString("rssImage").isEmpty()) {
-                        item.put("rssImage", meta(html, "og:image"));
+                    String ogImage = meta(html, "og:image");
+                    if (!ogImage.isEmpty()
+                            && ("Zenn".equals(source)
+                                    || item.optString("rssImage")
+                                            .isEmpty())) {
+                        // Zenn's og:image is a generated title
+                        // card, better than the author avatar
+                        // seeded from the list JSON.
+                        item.put("rssImage", ogImage);
                     }
                 } catch (Exception e) {
                     item.put("body", item.optString("description"));
                     if (item.optString("body").isEmpty()) throw e;
                 }
             }
-            if ("匿名はてな".equals(sourceOfKey(category))) {
+            if ("匿名はてな".equals(source)) {
                 fetchHatenaComments(item);
             }
         }
-        // The thread itself is the comments; only the image may
-        // still be missing after the body prefetch above.
+        // Only the image may still be missing after the body
+        // prefetch above.
         String image = item.optString("rssImage");
         if (!image.isEmpty() && item.optString("image").isEmpty()) {
             try {
                 downloadImage(context, item, image);
             } catch (Exception ignored) {
             }
+        }
+    }
+
+    /**
+     * Qiita 人気 items arrive body-less from the Atom feed:
+     * fill body/likes/tags/avatar from the official API item
+     * endpoint (id is the last URL segment). 新着 items and
+     * cached bodies already carry everything, so no request is
+     * made for them (unauthenticated API cap is 60/hour/IP).
+     */
+    private static void enrichQiita(JSONObject item)
+            throws Exception {
+        if (!item.optString("body").isEmpty()) return;
+        String url = item.optString("url");
+        String id = url.substring(url.lastIndexOf('/') + 1);
+        try {
+            JSONObject entry = new JSONObject(fetchText(
+                    "https://qiita.com/api/v2/items/" + id));
+            JSONObject full = qiitaItem(entry);
+            if (full == null) throw new java.io.IOException("qiita");
+            item.put("body", full.optString("body"));
+            item.put("commentCount",
+                    full.optInt("commentCount", 0));
+            if (item.optString("rssImage").isEmpty()) {
+                item.put("rssImage", full.optString("rssImage"));
+            }
+            if (!full.optString("description").isEmpty()) {
+                item.put("description",
+                        full.optString("description"));
+            }
+            if (item.optLong("pubEpoch", 0) == 0) {
+                item.put("pubEpoch", full.optLong("pubEpoch", 0));
+            }
+        } catch (Exception e) {
+            item.put("body", item.optString("description"));
+            if (item.optString("body").isEmpty()) throw e;
         }
     }
 
@@ -6215,106 +6008,6 @@ final class NewsStore {
         return b[0] == 'R' && b[1] == 'I' && b[2] == 'F'
                 && b[3] == 'F' && b[8] == 'W' && b[9] == 'E'
                 && b[10] == 'B' && b[11] == 'P'; // WebP
-    }
-
-    /** Total matome pages from the pager label ("1/3"). */
-    static int togetterPageCount(String html) {
-        if (html == null) return 1;
-        Matcher m = Pattern.compile(
-                "class=\"label\">\\d+/(\\d+)<").matcher(html);
-        return m.find() ? Integer.parseInt(m.group(1)) : 1;
-    }
-
-    /**
-     * Posts cached before multi-photo parsing have no imageUrls
-     * array; they are refetched once on the next refresh.
-     */
-    static boolean togetterPostsStale(JSONArray posts) {
-        if (posts == null) return true;
-        for (int i = 0; i < posts.length(); i++) {
-            JSONObject post = posts.optJSONObject(i);
-            if (post == null
-                    || !post.optString("heading").isEmpty()) {
-                continue;
-            }
-            if (post.optJSONArray("imageUrls") == null) return true;
-            // Posts cached before pic.twitter.com / status
-            // link text was stripped (and their photos were
-            // dropped by the narrower extraction): refetch
-            // once so the image lands and the URL goes away.
-            String text = post.optString("text");
-            if (!cleanTogetterText(text).equals(text)) return true;
-        }
-        return false;
-    }
-
-    /**
-     * Prefetches Togetter post avatars/photos for offline X-style
-     * rendering. Deduped by URL (repeat authors share one file);
-     * failures just leave the placeholder avatar / no photo.
-     * Also repairs cached posts: tiny-variant URLs are upgraded
-     * and missing files are retried.
-     */
-    private static void downloadPostImages(Context context,
-            JSONArray posts) {
-        if (posts == null) return;
-        java.util.Map<String, String> byUrl =
-                new java.util.HashMap<>();
-        for (int i = 0; i < posts.length(); i++) {
-            JSONObject post = posts.optJSONObject(i);
-            if (post == null) continue;
-            try {
-                String avatarUrl = upgradeTogetterImageUrl(
-                        post.optString("avatarUrl"));
-                if (!avatarUrl.isEmpty()) {
-                    post.put("avatarUrl", avatarUrl);
-                    post.put("avatar", downloadCachedImage(
-                            context, byUrl, avatarUrl));
-                }
-                JSONArray urls = post.optJSONArray("imageUrls");
-                if (urls == null) {
-                    urls = new JSONArray();
-                    if (!post.optString("imageUrl").isEmpty()) {
-                        urls.put(post.optString("imageUrl"));
-                    }
-                    post.put("imageUrls", urls);
-                }
-                JSONArray files = new JSONArray();
-                for (int k = 0; k < urls.length(); k++) {
-                    String url = upgradeTogetterImageUrl(
-                            urls.optString(k));
-                    urls.put(k, url);
-                    try {
-                        files.put(downloadCachedImage(
-                                context, byUrl, url));
-                    } catch (Exception ignored) {
-                        files.put("");
-                    }
-                }
-                post.put("images", files);
-                if (urls.length() > 0) {
-                    post.put("imageUrl", urls.optString(0));
-                    post.put("image", files.optString(0));
-                }
-                String cardUrl = post.optString("cardImageUrl");
-                if (!cardUrl.isEmpty()) {
-                    post.put("cardImage", downloadCachedImage(
-                            context, byUrl, cardUrl));
-                }
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private static String downloadCachedImage(Context context,
-            java.util.Map<String, String> byUrl, String url)
-            throws Exception {
-        String name = byUrl.get(url);
-        if (name == null) {
-            name = downloadImageFile(context, url);
-            byUrl.put(url, name);
-        }
-        return name;
     }
 
     /** Bookmark comments via the はてな entry JSON endpoint. */
@@ -7763,30 +7456,6 @@ final class NewsStore {
             if (o == null) continue;
             if (!o.optString("image").isEmpty()) {
                 keep.add(o.optString("image"));
-            }
-            // Togetter post avatars/photos share the image cache.
-            JSONArray posts = o.optJSONArray("posts");
-            if (posts == null) continue;
-            for (int j = 0; j < posts.length(); j++) {
-                JSONObject post = posts.optJSONObject(j);
-                if (post == null) continue;
-                if (!post.optString("avatar").isEmpty()) {
-                    keep.add(post.optString("avatar"));
-                }
-                if (!post.optString("image").isEmpty()) {
-                    keep.add(post.optString("image"));
-                }
-                if (!post.optString("cardImage").isEmpty()) {
-                    keep.add(post.optString("cardImage"));
-                }
-                JSONArray images = post.optJSONArray("images");
-                if (images != null) {
-                    for (int k = 0; k < images.length(); k++) {
-                        if (!images.optString(k).isEmpty()) {
-                            keep.add(images.optString(k));
-                        }
-                    }
-                }
             }
         }
         for (File file : files) {
