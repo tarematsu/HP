@@ -25,6 +25,10 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Handler;
 import android.net.Uri;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
+import android.text.style.URLSpan;
 import android.os.Bundle;
 import android.os.Looper;
 import android.view.Gravity;
@@ -62,6 +66,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.Executors;
 
 /**
@@ -4055,6 +4061,11 @@ public class MainActivity extends Activity {
                 15 * fontScale, INK, false);
         text.setLineSpacing(0, 1.6f);
         text.setTextIsSelectable(true);
+        // URLs in the body become tappable links (opened in the
+        // browser / external app); selection stays enabled.
+        text.setText(linkifyUrls(text.getText().toString()));
+        text.setLinkTextColor(BLUE);
+        text.setMovementMethod(LinkMovementMethod.getInstance());
         card.addView(text);
         body.addView(card);
         scroll.addView(body);
@@ -4973,6 +4984,57 @@ public class MainActivity extends Activity {
                         .show();
             });
         });
+    }
+
+    // ASCII URL characters only, so a URL glued to Japanese text
+    // (…/pathです) stops at the Japanese boundary instead of
+    // swallowing the rest of the sentence.
+    private static final Pattern URL_PATTERN = Pattern.compile(
+            "https?://[A-Za-z0-9]"
+                    + "[A-Za-z0-9\\-._~:/?#\\[\\]@!$&()*+,;=%]*");
+
+    /**
+     * Wraps http(s) URLs in URLSpans so mail bodies get tappable
+     * links. Trailing sentence punctuation and unbalanced closing
+     * brackets are trimmed from each match.
+     */
+    static SpannableString linkifyUrls(String text) {
+        SpannableString result = new SpannableString(text);
+        Matcher matcher = URL_PATTERN.matcher(text);
+        while (matcher.find()) {
+            int start = matcher.start();
+            int end = matcher.end();
+            while (end > start) {
+                char last = text.charAt(end - 1);
+                if (".,;:!?、。・…".indexOf(last) >= 0) {
+                    end--;
+                } else if (last == ')' || last == ']' || last == '}') {
+                    char open = last == ')' ? '('
+                            : last == ']' ? '[' : '{';
+                    String url = text.substring(start, end);
+                    long opens = url.chars()
+                            .filter(c -> c == open).count();
+                    long closes = url.chars()
+                            .filter(c -> c == last).count();
+                    if (closes <= opens) break;
+                    end--;
+                } else {
+                    break;
+                }
+            }
+            // Require something host-like after the scheme.
+            String url = text.substring(start, end);
+            String afterScheme = url.substring(
+                    url.indexOf("://") + 3);
+            if (afterScheme.isEmpty()
+                    || !Character.isLetterOrDigit(
+                            afterScheme.charAt(0))) {
+                continue;
+            }
+            result.setSpan(new URLSpan(url), start, end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return result;
     }
 
     private void openUrl(String url) {

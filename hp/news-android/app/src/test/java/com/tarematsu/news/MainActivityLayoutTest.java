@@ -2512,6 +2512,31 @@ public class MainActivityLayoutTest {
                 noon - 24L * 3600 * 1000, noon));
         assertEquals("認証", MainActivity.mailLabel(inbox.get(0)));
         assertEquals("支払い", MainActivity.mailLabel(inbox.get(1)));
+        // Mail body URL linkification: trailing punctuation and
+        // unbalanced brackets are trimmed, Japanese text glued to
+        // a URL is not swallowed, balanced parens stay.
+        android.text.SpannableString linked =
+                MainActivity.linkifyUrls(
+                        "詳細は https://example.com/a?b=1。次に"
+                        + "（https://example.jp/x_(y)）と"
+                        + "https://example.net/pathです。");
+        android.text.style.URLSpan[] spans = linked.getSpans(
+                0, linked.length(),
+                android.text.style.URLSpan.class);
+        assertEquals(3, spans.length);
+        java.util.List<String> urls = new java.util.ArrayList<>();
+        for (android.text.style.URLSpan span : spans) {
+            urls.add(span.getURL());
+            assertEquals(span.getURL(), linked.subSequence(
+                    linked.getSpanStart(span),
+                    linked.getSpanEnd(span)).toString());
+        }
+        assertTrue(urls.contains("https://example.com/a?b=1"));
+        assertTrue(urls.contains("https://example.jp/x_(y)"));
+        assertTrue(urls.contains("https://example.net/path"));
+        assertEquals(0, MainActivity.linkifyUrls("URLなし本文")
+                .getSpans(0, 7,
+                        android.text.style.URLSpan.class).length);
         assertEquals("123456", MailNotifier.extractCode(
                 "認証コードのお知らせ", "認証番号は 123456 です"));
         assertEquals("9876", MailNotifier.extractCode(
