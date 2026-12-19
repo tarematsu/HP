@@ -7,7 +7,8 @@ import android.app.job.JobService;
  * Each run refreshes the stalest few categories (5.5h+ old, never
  * opened ones included), staggered so every category of every
  * source is covered within the 6h auto-refresh cycle without a
- * burst. See NewsStore.backgroundBatchSize. */
+ * burst. See NewsStore.backgroundBatchSize. The カクヨム
+ * 直近更新 / 閲覧履歴 account lists refresh on the same cycle. */
 public class RefreshJobService extends JobService {
     private volatile Thread worker;
     private volatile Thread mailWorker;
@@ -32,6 +33,13 @@ public class RefreshJobService extends JobService {
                 int done = NewsStore.refreshStale(this,
                         NewsStore.BACKGROUND_MIN_AGE_MS,
                         NewsStore.backgroundBatchSize());
+                // カクヨム直近更新 / 閲覧履歴 ride the same
+                // rotation: due on the same 5.5h/6h terms,
+                // login cookie required, cache kept on
+                // failure (see KakuyomuViewer).
+                if (!NewsStore.backgroundCancelled) {
+                    KakuyomuViewer.refreshStaleAccountCache(this);
+                }
                 // Due categories existed but every attempt failed:
                 // ask JobScheduler to retry with backoff instead of
                 // waiting for the next 30 min period. (Nothing due

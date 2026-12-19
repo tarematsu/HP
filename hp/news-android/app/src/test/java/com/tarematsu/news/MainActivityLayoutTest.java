@@ -4003,6 +4003,59 @@ public class MainActivityLayoutTest {
                 .startsWith("https://kakuyomu.jp/search?q="));
         assertEquals(13, KakuyomuViewer.RANKING_GENRES.length);
 
+        // List / work text sizes match the official app and
+        // stay below the old oversized values; the Aa size
+        // (default 17) must not leak into these screens.
+        assertTrue(KakuyomuViewer.WORK_TITLE_SP < 21);
+        assertTrue(KakuyomuViewer.WORK_INTRO_SP < 15);
+        assertTrue(KakuyomuViewer.EPISODE_TITLE_SP < 16);
+        assertTrue(KakuyomuViewer.LIST_CATCH_SP < 16);
+        assertTrue(KakuyomuViewer.LIST_TITLE_SP < 15);
+        assertTrue(KakuyomuViewer.LIST_META_SP
+                < KakuyomuViewer.LIST_TITLE_SP);
+        assertTrue(KakuyomuViewer.WORK_TITLE_SP
+                > KakuyomuViewer.DEFAULT_TEXT_SIZE_SP);
+
+        // Account cache round-trip: list-row fields survive
+        // serialisation so 直近更新 / 閲覧履歴 can render from
+        // the persisted cache before refreshing behind it.
+        KakuyomuViewer.Work cacheWork = new KakuyomuViewer.Work();
+        cacheWork.id = "123";
+        cacheWork.title = "作品名";
+        cacheWork.author = "作者名";
+        cacheWork.unread = "未読3話";
+        cacheWork.status = "連載中 10話";
+        cacheWork.continueEpisodeId = "456";
+        cacheWork.updatedAt = 123456789L;
+        KakuyomuViewer.Work restored = KakuyomuViewer.workFromJson(
+                KakuyomuViewer.workToJson(cacheWork));
+        assertEquals("123", restored.id);
+        assertEquals("作品名", restored.title);
+        assertEquals("作者名", restored.author);
+        assertEquals("未読3話", restored.unread);
+        assertEquals("連載中 10話", restored.status);
+        assertEquals("456", restored.continueEpisodeId);
+        assertEquals(123456789L, restored.updatedAt);
+        assertTrue(KakuyomuViewer.isAccountTab("直近更新"));
+        assertTrue(KakuyomuViewer.isAccountTab("閲覧履歴"));
+        assertTrue(!KakuyomuViewer.isAccountTab("ランキング"));
+
+        // Periodic refresh due terms match the news rotation:
+        // fresh cache not due, 5.5h+ old due, failure backs
+        // off for an hour, never-fetched due.
+        long nowMs = 100L * 60 * 60 * 1000;
+        assertTrue(!KakuyomuViewer.accountCacheDue(
+                nowMs, nowMs - 60_000, 0));
+        assertTrue(KakuyomuViewer.accountCacheDue(
+                nowMs,
+                nowMs - NewsStore.BACKGROUND_MIN_AGE_MS, 0));
+        assertTrue(KakuyomuViewer.accountCacheDue(nowMs, 0, 0));
+        assertTrue(!KakuyomuViewer.accountCacheDue(
+                nowMs, 0, nowMs - 60_000));
+        assertTrue(KakuyomuViewer.accountCacheDue(
+                nowMs, 0,
+                nowMs - NewsStore.BACKGROUND_FAILURE_BACKOFF_MS));
+
         // Reading settings clamp to their slider ranges.
         assertEquals(KakuyomuViewer.MIN_TEXT_SIZE_SP,
                 KakuyomuViewer.clampTextSize(5));

@@ -185,6 +185,27 @@ final class KakuyomuViewer {
     static final float MAX_LINE_SPACING = 2.2f;
     static final float DEFAULT_LINE_SPACING = 1.65f;
 
+    // Fixed text sizes for the list and work screens, matched
+    // to the official app (the previous sizes rendered a step
+    // larger everywhere: work title 21sp, intro 15sp, episode
+    // rows 16sp, list catchphrase 16sp / title 15sp). The Aa
+    // reading settings above apply to the episode body only
+    // and never reach these screens.
+    static final int TAB_TEXT_SP = 14;
+    static final int LIST_CATCH_SP = 15;
+    static final int LIST_TITLE_SP = 14;
+    static final int LIST_AUTHOR_SP = 12;
+    static final int LIST_META_SP = 11;
+    static final int LIST_READ_SP = 12;
+    static final int WORK_TITLE_SP = 18;
+    static final int WORK_AUTHOR_SP = 13;
+    static final int WORK_STARS_SP = 20;
+    static final int WORK_META_SP = 12;
+    static final int WORK_INTRO_SP = 14;
+    static final int TOC_TAB_SP = 14;
+    static final int EPISODE_TITLE_SP = 15;
+    static final int EPISODE_DATE_SP = 11;
+
     /** Swipe destination tab, or null when clamped at an end. */
     static String tabAfterSwipe(String current, int direction) {
         int index = 0;
@@ -340,6 +361,7 @@ final class KakuyomuViewer {
     }
 
     private final Activity activity;
+    private final Context context;
     private final Supplier<View> bottomNav;
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
@@ -370,6 +392,9 @@ final class KakuyomuViewer {
     private WebView webView;
     private WebView reflectionWebView;
     private boolean lastListLoginRequired;
+    // True when fetchList fell back to the on-device history:
+    // that result must never overwrite the account cache.
+    private boolean lastListLocalFallback;
     private String rankingGenre = "";
     private String searchQuery = "";
     private volatile int generation;
@@ -537,8 +562,17 @@ final class KakuyomuViewer {
 
     KakuyomuViewer(Activity activity, Supplier<View> bottomNav) {
         this.activity = activity;
+        this.context = activity;
         this.bottomNav = bottomNav;
         rankingGenre = prefs().getString("rankingGenre", "");
+    }
+
+    /** Headless instance for the background refresh job: only
+     *  the account-cache fetch/persist path is used, never UI. */
+    private KakuyomuViewer(Context context) {
+        this.activity = null;
+        this.context = context;
+        this.bottomNav = null;
     }
 
     /** Leaving the tab: pending async completions must not
@@ -951,7 +985,7 @@ final class KakuyomuViewer {
             LinearLayout cell = col();
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             boolean selected = name.equals(tab);
-            TextView label = tv(name, 15,
+            TextView label = tv(name, TAB_TEXT_SP,
                     selected ? INK : GRAY, selected);
             label.setGravity(Gravity.CENTER);
             label.setPadding(0, dp(10), 0, dp(8));
@@ -994,6 +1028,17 @@ final class KakuyomuViewer {
         root.addView(bottomNav.get(), fixedRow(62));
         ((MainActivity) activity).setContentViewWithInsets(root);
 
+        if (isAccountTab(tab)
+                && !listCache.containsKey(cacheKey(tab))) {
+            // Cache-first: the persisted 直近更新 / 閲覧履歴
+            // renders immediately (even after a process
+            // restart) while loadList refreshes behind it,
+            // the same shape as the news categories.
+            List<Work> persisted = loadPersistedAccountCache(tab);
+            if (persisted != null) {
+                listCache.put(cacheKey(tab), persisted);
+            }
+        }
         List<Work> cached = listCache.get(cacheKey(tab));
         if (cached != null) {
             renderWorks(content, cached);
@@ -1017,7 +1062,7 @@ final class KakuyomuViewer {
         row.setPadding(dp(12), dp(8), dp(12), dp(8));
         for (String[] genre : RANKING_GENRES) {
             boolean selected = genre[1].equals(rankingGenre);
-            TextView chip = tv(genre[0], 13,
+            TextView chip = tv(genre[0], 12,
                     selected ? Color.WHITE : GRAY, selected);
             chip.setBackground(rounded(
                     selected ? BLUE_DARK : BG2, 16));
@@ -1053,14 +1098,14 @@ final class KakuyomuViewer {
         input.setHint("キーワードで作品を検索");
         input.setHintTextColor(FAINT);
         input.setTextColor(INK);
-        input.setTextSize(15);
+        input.setTextSize(14);
         input.setSingleLine(true);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         input.setBackground(rounded(BG2, 20));
         input.setPadding(dp(16), dp(10), dp(16), dp(10));
         bar.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView button = tv("検索", 15, BLUE, true);
+        TextView button = tv("検索", 14, BLUE, true);
         button.setPadding(dp(16), dp(10), dp(4), dp(10));
         button.setMinHeight(dp(48));
         button.setGravity(Gravity.CENTER);
@@ -1174,7 +1219,7 @@ final class KakuyomuViewer {
             }
         }
         if (builder.length() == 0) return null;
-        TextView view = tv("", 12, GRAY, false);
+        TextView view = tv("", LIST_META_SP, GRAY, false);
         view.setText(builder);
         view.setSingleLine(true);
         view.setEllipsize(TextUtils.TruncateAt.END);
@@ -1229,7 +1274,7 @@ final class KakuyomuViewer {
         LinearLayout main = col();
         if (!accountTab && !work.catchphrase.isEmpty()
                 && !work.catchphrase.equals(work.title)) {
-            TextView catchView = tv(work.catchphrase, 16,
+            TextView catchView = tv(work.catchphrase, LIST_CATCH_SP,
                     accentColor(work), true);
             catchView.setMaxLines(2);
             catchView.setEllipsize(TextUtils.TruncateAt.END);
@@ -1240,13 +1285,13 @@ final class KakuyomuViewer {
         if (!accountTab && !work.author.isEmpty()) {
             titleText = titleText + " ／" + work.author;
         }
-        TextView title = singleLine(titleText, 15, INK, true);
+        TextView title = singleLine(titleText, LIST_TITLE_SP, INK, true);
         if (main.getChildCount() > 0) {
             title.setPadding(0, dp(4), 0, 0);
         }
         main.addView(title);
         if (accountTab && !work.author.isEmpty()) {
-            TextView author = singleLine(work.author, 12,
+            TextView author = singleLine(work.author, LIST_AUTHOR_SP,
                     GRAY, false);
             author.setPadding(0, dp(2), 0, 0);
             main.addView(author);
@@ -1294,7 +1339,7 @@ final class KakuyomuViewer {
                             || !deviceEpisodeId.isEmpty(),
                     "閲覧履歴".equals(tab));
             TextView read = tv(listReadLabel(started),
-                    13, INK, false);
+                    LIST_READ_SP, INK, false);
             read.setGravity(Gravity.CENTER);
             read.setSingleLine(true);
             read.setBackground(rounded(BG2, 4));
@@ -1430,12 +1475,25 @@ final class KakuyomuViewer {
                         return;
                     }
                     cancelListWatchdog();
+                    boolean accountTab = isAccountTab(requestedTab);
+                    if (accountTab && hadCache
+                            && (works.isEmpty()
+                                    || lastListLocalFallback)) {
+                        // Login expired / fetch degraded: keep
+                        // showing the cache instead of swapping
+                        // in an empty or on-device-only list.
+                        return;
+                    }
                     List<Work> cachedWorks =
                             listCache.get(requestedKey);
                     if (cachedWorks != null) {
                         reconcileTitles(cachedWorks, works);
                     }
                     listCache.put(requestedKey, works);
+                    if (accountTab && !works.isEmpty()
+                            && !lastListLocalFallback) {
+                        persistAccountCache(requestedTab, works);
+                    }
                     int keepY = listScrollView == null ? 0
                             : listScrollView.getScrollY();
                     renderWorks(content, works);
@@ -1466,6 +1524,7 @@ final class KakuyomuViewer {
     private List<Work> fetchList(String requestedTab, int gen)
             throws Exception {
         lastListLoginRequired = false;
+        lastListLocalFallback = false;
         if ("ランキング".equals(requestedTab)) {
             return parseWorks(fetchHtml(rankingUrl(rankingGenre)));
         }
@@ -1482,7 +1541,10 @@ final class KakuyomuViewer {
             } catch (Exception e) {
                 // Fallback only: on-device history.
                 List<Work> local = localHistoryWorks();
-                if (!local.isEmpty()) return local;
+                if (!local.isEmpty()) {
+                    lastListLocalFallback = true;
+                    return local;
+                }
                 throw e;
             }
         }
@@ -1520,7 +1582,10 @@ final class KakuyomuViewer {
                 return new ArrayList<>();
             }
             List<Work> local = localHistoryWorks();
-            if (!local.isEmpty()) return local;
+            if (!local.isEmpty()) {
+                lastListLocalFallback = true;
+                return local;
+            }
             throw new IllegalStateException("no recent works");
         }
         // Fill update times the antenna/history pages did not
@@ -1649,6 +1714,195 @@ final class KakuyomuViewer {
                 BASE + "/users/" + userId + "/following_works"));
     }
 
+    // ---------- account list cache (直近更新 / 閲覧履歴) ----------
+
+    static boolean isAccountTab(String tabName) {
+        return "直近更新".equals(tabName)
+                || "閲覧履歴".equals(tabName);
+    }
+
+    private static String accountCacheKey(String tabName) {
+        return "accountCache:" + tabName;
+    }
+
+    /** Serialise the list-row fields of a work (no episodes). */
+    static JSONObject workToJson(Work work) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("id", work.id);
+            o.put("title", work.title);
+            o.put("author", work.author);
+            o.put("authorId", work.authorId);
+            o.put("genre", work.genre);
+            o.put("stars", work.stars);
+            o.put("meta", work.meta);
+            o.put("catchphrase", work.catchphrase);
+            o.put("activity", work.activity);
+            o.put("unread", work.unread);
+            o.put("status", work.status);
+            o.put("charCount", work.charCount);
+            o.put("updatedLabel", work.updatedLabel);
+            o.put("following", work.following);
+            o.put("updatedAt", work.updatedAt);
+            o.put("continueEpisodeId", work.continueEpisodeId);
+            o.put("continueEpisodeTitle", work.continueEpisodeTitle);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    static Work workFromJson(JSONObject o) {
+        Work work = new Work();
+        work.id = o.optString("id");
+        work.title = o.optString("title");
+        work.author = o.optString("author");
+        work.authorId = o.optString("authorId");
+        work.genre = o.optString("genre");
+        work.stars = o.optString("stars");
+        work.meta = o.optString("meta");
+        work.catchphrase = o.optString("catchphrase");
+        work.activity = o.optString("activity");
+        work.unread = o.optString("unread");
+        work.status = o.optString("status");
+        work.charCount = o.optString("charCount");
+        work.updatedLabel = o.optString("updatedLabel");
+        work.following = o.optBoolean("following");
+        work.updatedAt = o.optLong("updatedAt");
+        work.continueEpisodeId = o.optString("continueEpisodeId");
+        work.continueEpisodeTitle =
+                o.optString("continueEpisodeTitle");
+        return work;
+    }
+
+    /** Persist an account list so the next open (or process
+     *  restart) renders it first and refreshes behind it. */
+    private void persistAccountCache(String tabName,
+                                     List<Work> works) {
+        if (works == null || works.isEmpty()) return;
+        try {
+            JSONArray array = new JSONArray();
+            for (Work work : works) {
+                if (array.length() >= 100) break;
+                if (work.id == null || work.id.isEmpty()) continue;
+                array.put(workToJson(work));
+            }
+            if (array.length() == 0) return;
+            prefs().edit()
+                    .putString(accountCacheKey(tabName),
+                            array.toString())
+                    .putLong(accountCacheKey(tabName) + ":at",
+                            System.currentTimeMillis())
+                    .remove(accountCacheKey(tabName) + ":errorAt")
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private List<Work> loadPersistedAccountCache(String tabName) {
+        try {
+            String json = prefs().getString(
+                    accountCacheKey(tabName), "");
+            if (json.isEmpty()) return null;
+            JSONArray array = new JSONArray(json);
+            List<Work> works = new ArrayList<>();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject o = array.optJSONObject(i);
+                if (o == null) continue;
+                Work work = workFromJson(o);
+                if (!work.id.isEmpty()) works.add(work);
+            }
+            return works.isEmpty() ? null : works;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void clearPersistedAccountCache() {
+        SharedPreferences.Editor editor = prefs().edit();
+        for (String tabName : new String[]{"直近更新", "閲覧履歴"}) {
+            editor.remove(accountCacheKey(tabName));
+            editor.remove(accountCacheKey(tabName) + ":at");
+            editor.remove(accountCacheKey(tabName) + ":errorAt");
+        }
+        editor.apply();
+    }
+
+    /**
+     * Due for the periodic refresh, on the same terms as the
+     * news categories: cache at least BACKGROUND_MIN_AGE_MS
+     * (5.5h, so it lands inside the 6h cycle) old, with a 1h
+     * backoff after a failure. Never fetched counts as due.
+     */
+    static boolean accountCacheDue(long now, long fetchedAt,
+                                   long errorAt) {
+        if (now - fetchedAt < NewsStore.BACKGROUND_MIN_AGE_MS) {
+            return false;
+        }
+        return !(errorAt > fetchedAt
+                && now - errorAt
+                        < NewsStore.BACKGROUND_FAILURE_BACKOFF_MS);
+    }
+
+    /**
+     * Periodic refresh of 直近更新 / 閲覧履歴, called from the
+     * same 30-min Wi-Fi job that rotates the news categories
+     * (see RefreshJobService), so both account lists stay
+     * inside the 6h auto-refresh cycle. Needs the login
+     * cookie; without a session, or on any failure, the
+     * persisted cache is kept untouched. Returns 1 when
+     * refreshed, 0 when attempted and failed, -1 when not due.
+     */
+    static int refreshStaleAccountCache(Context context) {
+        KakuyomuViewer viewer =
+                new KakuyomuViewer(context.getApplicationContext());
+        if (!viewer.hasSession()) return -1;
+        long now = System.currentTimeMillis();
+        boolean due = false;
+        for (String tabName : new String[]{"直近更新", "閲覧履歴"}) {
+            long fetchedAt = viewer.prefs().getLong(
+                    accountCacheKey(tabName) + ":at", 0);
+            long errorAt = viewer.prefs().getLong(
+                    accountCacheKey(tabName) + ":errorAt", 0);
+            if (accountCacheDue(now, fetchedAt, errorAt)) {
+                due = true;
+            }
+        }
+        if (!due) return -1;
+        try {
+            // Both lists in one run: 直近更新 already merges
+            // the history, and the pair shares the cookie.
+            viewer.fetchDeadlineMs = System.currentTimeMillis()
+                    + LIST_DEADLINE_MS;
+            List<Work> history = viewer.fetchHistory();
+            if (NewsStore.backgroundCancelled) return 0;
+            viewer.fetchDeadlineMs = System.currentTimeMillis()
+                    + LIST_DEADLINE_MS;
+            List<Work> recent =
+                    viewer.fetchList("直近更新", viewer.generation);
+            if (viewer.lastListLoginRequired
+                    || viewer.lastListLocalFallback) {
+                throw new LoginRequired();
+            }
+            viewer.persistAccountCache("閲覧履歴", history);
+            viewer.persistAccountCache("直近更新", recent);
+            return 1;
+        } catch (Exception e) {
+            // Keep the cache; back off like a failing news
+            // category instead of retrying every 30 min.
+            SharedPreferences.Editor editor = viewer.prefs().edit();
+            for (String tabName
+                    : new String[]{"直近更新", "閲覧履歴"}) {
+                editor.putLong(
+                        accountCacheKey(tabName) + ":errorAt",
+                        System.currentTimeMillis());
+            }
+            editor.apply();
+            return 0;
+        } finally {
+            viewer.executor.shutdownNow();
+        }
+    }
+
     // ---------- work screen ----------
 
     private void openWork(String workId) {
@@ -1763,12 +2017,12 @@ final class KakuyomuViewer {
 
         LinearLayout content = col();
         content.setPadding(dp(16), dp(16), dp(16), dp(24));
-        TextView title = tv(work.title, 21, INK, true);
-        title.setLineSpacing(0, 1.3f);
+        TextView title = tv(work.title, WORK_TITLE_SP, INK, true);
+        title.setLineSpacing(0, 1.25f);
         content.addView(title);
         if (!work.author.isEmpty()) {
             TextView author = tv("作者 " + work.author + " ›",
-                    14, GRAY, false);
+                    WORK_AUTHOR_SP, GRAY, false);
             author.setPadding(0, dp(10), 0, 0);
             author.setMinHeight(dp(48));
             author.setGravity(Gravity.CENTER_VERTICAL);
@@ -1781,29 +2035,29 @@ final class KakuyomuViewer {
         content.addView(spacedDivider());
         LinearLayout stats = row();
         if (!work.stars.isEmpty()) {
-            TextView stars = tv("★" + work.stars, 22, BLUE, true);
+            TextView stars = tv("★" + work.stars, WORK_STARS_SP, BLUE, true);
             stats.addView(stars);
         }
         LinearLayout statMeta = col();
         statMeta.setPadding(dp(16), 0, 0, 0);
         if (!work.genre.isEmpty()) {
-            statMeta.addView(tv(work.genre, 13, GRAY, false));
+            statMeta.addView(tv(work.genre, WORK_META_SP, GRAY, false));
         }
         if (!work.meta.isEmpty()) {
-            statMeta.addView(tv(work.meta, 13, GRAY, false));
+            statMeta.addView(tv(work.meta, WORK_META_SP, GRAY, false));
         }
         stats.addView(statMeta);
         content.addView(stats);
         content.addView(spacedDivider());
 
         if (!work.intro.isEmpty()) {
-            TextView intro = tv(work.intro, 15, INK, false);
-            intro.setLineSpacing(0, 1.45f);
+            TextView intro = tv(work.intro, WORK_INTRO_SP, INK, false);
+            intro.setLineSpacing(0, 1.4f);
             intro.setMaxLines(6);
             intro.setEllipsize(
                     android.text.TextUtils.TruncateAt.END);
             content.addView(intro);
-            TextView expand = tv("すべて表示", 14, BLUE, true);
+            TextView expand = tv("すべて表示", 13, BLUE, true);
             expand.setGravity(Gravity.END);
             expand.setPadding(0, dp(8), 0, 0);
             expand.setMinHeight(dp(48));
@@ -1819,7 +2073,7 @@ final class KakuyomuViewer {
         tabs.setPadding(0, dp(20), 0, 0);
         LinearLayout tocCell = col();
         tocCell.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView toc = tv("目次", 15, INK, true);
+        TextView toc = tv("目次", TOC_TAB_SP, INK, true);
         toc.setGravity(Gravity.CENTER);
         toc.setPadding(0, dp(10), 0, dp(8));
         tocCell.addView(toc);
@@ -1831,7 +2085,7 @@ final class KakuyomuViewer {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout reviewCell = col();
         reviewCell.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView review = tv("レビュー", 15, GRAY, false);
+        TextView review = tv("レビュー", TOC_TAB_SP, GRAY, false);
         review.setGravity(Gravity.CENTER);
         review.setPadding(0, dp(10), 0, dp(8));
         reviewCell.addView(review);
@@ -1847,7 +2101,7 @@ final class KakuyomuViewer {
         content.addView(divider());
 
         TextView count = tv(work.episodes.size() + "話",
-                13, GRAY, false);
+                WORK_META_SP, GRAY, false);
         count.setGravity(Gravity.END);
         count.setPadding(0, dp(12), 0, dp(4));
         content.addView(count);
@@ -1862,10 +2116,10 @@ final class KakuyomuViewer {
             boolean readEpisode = continueIdx > 0
                     && i < continueIdx;
             LinearLayout cell = col();
-            cell.setPadding(0, dp(14), 0, dp(14));
+            cell.setPadding(0, dp(12), 0, dp(12));
             LinearLayout titleRow = row();
             titleRow.setGravity(Gravity.CENTER_VERTICAL);
-            TextView episodeTitle = tv(episode.title, 16,
+            TextView episodeTitle = tv(episode.title, EPISODE_TITLE_SP,
                     readEpisode ? FAINT : INK, false);
             titleRow.addView(episodeTitle,
                     new LinearLayout.LayoutParams(
@@ -1884,7 +2138,7 @@ final class KakuyomuViewer {
             }
             cell.addView(titleRow);
             if (!episode.date.isEmpty()) {
-                TextView date = tv(episode.date, 12, FAINT, false);
+                TextView date = tv(episode.date, EPISODE_DATE_SP, FAINT, false);
                 date.setPadding(0, dp(4), 0, 0);
                 cell.addView(date);
             }
@@ -1917,7 +2171,7 @@ final class KakuyomuViewer {
             actions.addView(first);
         }
         TextView read = tv(workReadLabel(started),
-                16, Color.WHITE, true);
+                15, Color.WHITE, true);
         read.setGravity(Gravity.CENTER);
         read.setBackground(rounded(BLUE_DARK, 28));
         read.setPadding(0, dp(16), 0, dp(16));
@@ -2015,10 +2269,10 @@ final class KakuyomuViewer {
         destroyWebView();
         destroyReflectionWebView();
         saveContinue(episode);
-        // Account lists must re-fetch so this view shows up in
-        // 閲覧履歴 / 直近更新 from the account side.
-        listCache.remove("閲覧履歴");
-        listCache.remove("直近更新");
+        // The account cache stays on screen when returning to
+        // 閲覧履歴 / 直近更新; showList always re-fetches behind
+        // it, so this view still shows up from the account
+        // side without a 読み込み中… gap.
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         root.addView(backBar(
@@ -2283,15 +2537,26 @@ final class KakuyomuViewer {
     }
 
     private boolean hasSession() {
-        String cookie = CookieManager.getInstance().getCookie(BASE);
-        return cookie != null && cookie.contains("=");
+        try {
+            String cookie =
+                    CookieManager.getInstance().getCookie(BASE);
+            return cookie != null && cookie.contains("=");
+        } catch (Exception e) {
+            // Cookie store not initialised (background process
+            // before any WebView): treat as no session so the
+            // periodic refresh skips instead of crashing.
+            return false;
+        }
     }
 
     /** After login: back to the opening page, or the
      *  直近更新 list when login started from the list. */
     private void finishLogin() {
+        // A (possibly different) account just logged in: the
+        // previous account's cached lists must not render.
         listCache.remove("直近更新");
         listCache.remove("閲覧履歴");
+        clearPersistedAccountCache();
         if (webReturnPage == Page.LIST) {
             tab = "直近更新";
             showList();
@@ -2417,7 +2682,7 @@ final class KakuyomuViewer {
     // ---------- continue reading ----------
 
     private SharedPreferences prefs() {
-        return activity.getSharedPreferences(
+        return context.getSharedPreferences(
                 "kakuyomu", Context.MODE_PRIVATE);
     }
 
