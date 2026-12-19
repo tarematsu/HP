@@ -1122,16 +1122,23 @@ final class NewsStore {
         return refresh(context, DEFAULT_CATEGORY);
     }
 
-    // Every category of every source auto-refreshes on a 6h cycle
+    // Every category of every source auto-refreshes on a 3h cycle
     // (Wi-Fi/unmetered only; manual pull-to-refresh is unaffected).
-    // The background job runs every 30 min and refreshes only the
-    // stalest few, so all categories are covered within the cycle
-    // without a burst: 12 runs x 2 = 24 slots for the current
-    // 16 keys. A category becomes due one job interval
-    // before the cycle ends, so in steady state it is refreshed
-    // roughly every 5.5-6h. Never-opened subcategories are included
-    // (fetchedAt 0 = stalest), so their cache is ready offline.
-    static final long AUTO_REFRESH_CYCLE_MS = 6L * 60 * 60 * 1000;
+    // The whole app rides this one rotation: ニュース services,
+    // 天気, 株価, 資産 / 使った額 / 支払い管理 (the 資産 keys) and
+    // メール categories are all keys below, and the カクヨム
+    // account lists + ランキング join from RefreshJobService on
+    // the same terms. (Mail IDLE realtime is separate and
+    // unchanged.) The background job runs every 30 min and
+    // refreshes only the stalest few, so all categories are
+    // covered within the cycle without a burst: 6 runs x 3 = 18
+    // slots for the current 16 keys, i.e. at most 3 categories
+    // per run instead of fetching everything at once. A category
+    // becomes due one job interval before the cycle ends, so in
+    // steady state it is refreshed roughly every 2.5-3h.
+    // Never-opened subcategories are included (fetchedAt 0 =
+    // stalest), so their cache is ready offline.
+    static final long AUTO_REFRESH_CYCLE_MS = 3L * 60 * 60 * 1000;
     static final long BACKGROUND_JOB_INTERVAL_MS = 30L * 60 * 1000;
     static final long BACKGROUND_MIN_AGE_MS =
             AUTO_REFRESH_CYCLE_MS - BACKGROUND_JOB_INTERVAL_MS;
@@ -1139,7 +1146,7 @@ final class NewsStore {
     // block the rotation behind it.
     static final long BACKGROUND_FAILURE_BACKOFF_MS = 60L * 60 * 1000;
 
-    /** Every store key covered by the 6h auto-refresh cycle. */
+    /** Every store key covered by the 3h auto-refresh cycle. */
     static List<String> allAutoRefreshKeys() {
         List<String> keys = new ArrayList<>();
         for (String[] entry : CATEGORIES) keys.add(entry[0]);
@@ -1197,7 +1204,7 @@ final class NewsStore {
     /**
      * Refreshes up to {@code maxCategories} due categories, stalest
      * first. Used by the periodic Wi-Fi job so all categories
-     * rotate through the 6h cycle instead of all being refetched
+     * rotate through the 3h cycle instead of all being refetched
      * every run. Each refresh also re-measures recent articles'
      * comment counts. Attempts are capped at twice the batch so a
      * run full of failures still ends quickly; failed categories

@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
     static final long AUTO_MIN_ATTEMPT_INTERVAL_MS = 30L * 60 * 1000;
     // Background job cadence: every 30 min it refreshes the stalest
     // few categories, covering every category of every source
-    // within the 6h cycle (see NewsStore.backgroundBatchSize).
+    // within the 3h cycle (see NewsStore.backgroundBatchSize).
     static final long PERIODIC_JOB_INTERVAL_MS =
             NewsStore.BACKGROUND_JOB_INTERVAL_MS;
 
@@ -243,6 +243,10 @@ public class MainActivity extends Activity {
     // XXX tab (former video-player APK): auth on entry, lock on exit.
     private XxxPlayer xxxPlayer;
     private KakuyomuViewer kakuyomuViewer;
+    // Settings opened from the カクヨム header gear (or
+    // returned to after a settings login): back goes to the
+    // カクヨム list instead of the news list.
+    private boolean settingsReturnToKakuyomu;
     private String sourceBeforeXxx = DEFAULT_SOURCE;
 
     /** Category labels of the current bottom-tab source. */
@@ -1063,6 +1067,26 @@ public class MainActivity extends Activity {
         return bar;
     }
 
+    /** Settings from the カクヨム header gear. */
+    void showSettingsFromKakuyomu() {
+        settingsReturnToKakuyomu = true;
+        showSettings();
+    }
+
+    private void leaveSettings() {
+        if (settingsReturnToKakuyomu
+                && kakuyomuViewer != null) {
+            settingsReturnToKakuyomu = false;
+            selectedSource = KakuyomuViewer.SOURCE;
+            screen = Screen.KAKUYOMU;
+            kakuyomuViewer.showList();
+            return;
+        }
+        settingsReturnToKakuyomu = false;
+        showList();
+        refreshList();
+    }
+
     /**
      * Settings screen (top-left ⚙): a manual app-update check
      * button above current data usage (cache storage, cached
@@ -1078,10 +1102,7 @@ public class MainActivity extends Activity {
         TextView back = tv("←", 24, INK, false);
         back.setGravity(Gravity.CENTER);
         back.setContentDescription("戻る");
-        back.setOnClickListener(v -> {
-            showList();
-            refreshList();
-        });
+        back.setOnClickListener(v -> leaveSettings());
         bar.addView(back, new LinearLayout.LayoutParams(
                 dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         TextView title = tv("設定", 19, INK, true);
@@ -1157,6 +1178,11 @@ public class MainActivity extends Activity {
         mailPanel.setBackgroundColor(BG);
         body.addView(mailPanel);
 
+        TextView kakuyomuTitle = tv("カクヨム", 16, INK, true);
+        kakuyomuTitle.setPadding(0, dp(20), 0, 0);
+        body.addView(kakuyomuTitle);
+        body.addView(kakuyomuAccountPanel());
+
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
         scroll.addView(body);
@@ -1185,6 +1211,58 @@ public class MainActivity extends Activity {
                 }
             });
         }, "news-usage").start();
+    }
+
+    /**
+     * カクヨム login state + login / logout, moved here from
+     * the カクヨム list header. Only the state is shown; the
+     * session cookie itself never appears.
+     */
+    private LinearLayout kakuyomuAccountPanel() {
+        if (kakuyomuViewer == null) {
+            kakuyomuViewer =
+                    new KakuyomuViewer(this, this::bottomNav);
+        }
+        LinearLayout panel = col();
+        panel.setPadding(0, dp(8), 0, 0);
+        boolean loggedIn = kakuyomuViewer.hasSession();
+        TextView state = tv(loggedIn
+                        ? "ログイン中（閲覧履歴・直近更新は"
+                                + "アカウントのデータを表示します）"
+                        : "未ログイン（閲覧履歴・直近更新は"
+                                + "ログイン後に表示されます）",
+                14, GRAY, false);
+        state.setLineSpacing(0, 1.35f);
+        state.setPadding(0, 0, 0, dp(12));
+        panel.addView(state);
+        LinearLayout buttons = row();
+        TextView login = tv(loggedIn ? "再ログイン" : "ログイン",
+                15, BLUE, true);
+        login.setGravity(Gravity.CENTER);
+        login.setPadding(dp(16), dp(12), dp(16), dp(12));
+        login.setBackground(outline(BLUE, 24));
+        login.setOnClickListener(v -> {
+            settingsReturnToKakuyomu = true;
+            selectedSource = KakuyomuViewer.SOURCE;
+            screen = Screen.KAKUYOMU;
+            kakuyomuViewer.showLoginFromSettings();
+        });
+        buttons.addView(login, wrap());
+        if (loggedIn) {
+            TextView logout = tv("ログアウト", 15, GRAY, true);
+            logout.setGravity(Gravity.CENTER);
+            logout.setPadding(dp(16), dp(12), dp(16), dp(12));
+            logout.setBackground(outline(GRAY, 24));
+            LinearLayout.LayoutParams logoutParams = wrap();
+            logoutParams.leftMargin = dp(12);
+            logout.setOnClickListener(v -> {
+                kakuyomuViewer.logout();
+                showSettings();
+            });
+            buttons.addView(logout, logoutParams);
+        }
+        panel.addView(buttons);
+        return panel;
     }
 
     private String formatUsage(JSONObject stats) {
@@ -6916,8 +6994,9 @@ public class MainActivity extends Activity {
                 && kakuyomuViewer != null
                 && kakuyomuViewer.onBackPressed()) {
             // Internal Kakuyomu navigation consumed the press.
-        } else if (screen == Screen.DETAIL
-                || screen == Screen.SETTINGS) {
+        } else if (screen == Screen.SETTINGS) {
+            leaveSettings();
+        } else if (screen == Screen.DETAIL) {
             showList();
             refreshList();
         } else {

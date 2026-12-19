@@ -1,5 +1,7 @@
 package com.tarematsu.news;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
@@ -25,9 +27,11 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -61,7 +65,10 @@ import java.util.regex.Pattern;
  *
  * Login happens in an in-app WebView; the session cookie stays in
  * the WebView cookie store on device and is only attached to
- * kakuyomu.jp requests. No login information is shown in settings.
+ * kakuyomu.jp requests. The login / logout controls live in the
+ * app settings screen (reached from the list header gear, like
+ * the other tabs); only the logged-in state is shown there,
+ * never the cookie itself.
  * 閲覧履歴 / 直近更新 come from the account pages
  * (/my/antenna/reading_histories, /my/antenna/works) fetched
  * with the login cookie; on-device history is fallback only.
@@ -372,6 +379,9 @@ final class KakuyomuViewer {
     // scroll must not drift into a tab switch.
     static final int SWIPE_LOCK_SLOP_DP = 28;
     static final int SWIPE_SWITCH_DP = 56;
+    // Pull distance (offset px in dp) that arms
+    // pull-to-refresh; same as the ニュース list.
+    static final int PULL_ARM_DP = 52;
     static final int GESTURE_UNDECIDED = 0;
     static final int GESTURE_HORIZONTAL = 1;
     static final int GESTURE_VERTICAL = 2;
@@ -479,6 +489,13 @@ final class KakuyomuViewer {
     private Page webReturnPage = Page.LIST;
     private String webUrl = "";
     private boolean webLogin;
+    // Login opened from the settings screen: finishing (or
+    // backing out of) it returns to settings instead of the
+    // list, so the ログイン状態 there updates in place.
+    private boolean loginFromSettings;
+    // Pull-to-refresh on the work page keeps the scroll
+    // position across the refetch.
+    private boolean restoreWorkScrollOnce;
     private final Handler uiHandler =
             new Handler(Looper.getMainLooper());
     private Runnable listWatchdog;
@@ -730,13 +747,47 @@ final class KakuyomuViewer {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp));
     }
 
-    private ScrollView scrollOf(View content) {
-        ScrollView scroll = new ScrollView(activity);
+    private SwipeScrollView scrollOf(View content) {
+        SwipeScrollView scroll = new SwipeScrollView(activity);
         scroll.setBackgroundColor(BG);
         scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         return scroll;
+    }
+
+    /**
+     * Wrap a pull-capable scroll view with the pull-to-refresh
+     * indicator overlay (same look as the ニュース list: ↻ +
+     * 引っ張って更新 / 離して更新 / 更新中…, revealed above the
+     * content as the user drags down from the top).
+     */
+    private FrameLayout pullWrap(SwipeScrollView scroll) {
+        FrameLayout area = new FrameLayout(activity);
+        area.setBackgroundColor(BG);
+        area.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout indicator = row();
+        indicator.setGravity(Gravity.CENTER);
+        indicator.setBackgroundColor(BG2);
+        TextView spinner = tv("↻", 20, BLUE, true);
+        spinner.setGravity(Gravity.CENTER);
+        spinner.setContentDescription("更新アニメーション");
+        indicator.addView(spinner,
+                new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView label = tv("引っ張って更新", 13, BLUE, true);
+        label.setGravity(Gravity.CENTER);
+        indicator.addView(label);
+        indicator.setVisibility(View.GONE);
+        indicator.setTranslationY(-dp(48));
+        FrameLayout.LayoutParams params =
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        params.gravity = Gravity.TOP;
+        area.addView(indicator, params);
+        scroll.attachPullIndicator(indicator, spinner, label);
+        return area;
     }
 
     private void toast(String message) {
@@ -761,9 +812,142 @@ final class KakuyomuViewer {
         private float startY;
         private boolean horizontal;
         private boolean vertical;
+        // Tab swipe only on the list screen; the work /
+        // episode screens use the same view for
+        // pull-to-refresh alone.
+        boolean tabSwipe;
+        Runnable pullRefresh;
+        private View pullIndicator;
+        private TextView pullSpinner;
+        private TextView pullLabel;
+        private ObjectAnimator pullSpinAnimator;
+        private boolean pulling;
+        private boolean pullRefreshing;
+        private float pullOffset;
 
         SwipeScrollView(Context context) {
             super(context);
+        }
+
+        void attachPullIndicator(View indicator,
+                                 TextView spinner,
+                                 TextView label) {
+            pullIndicator = indicator;
+            pullSpinner = spinner;
+            pullLabel = label;
+        }
+
+        private float density() {
+            return activity.getResources()
+                    .getDisplayMetrics().density;
+        }
+
+        /** Dragging down from the very top arms the pull. */
+        private boolean pullCandidate(float dx, float dy) {
+            return pullRefresh != null && getScrollY() <= 0
+                    && dy > 10 * density()
+                    && dy >= Math.abs(dx) * 0.6f;
+        }
+
+        private void updatePull(float dy) {
+            pulling = true;
+            pullOffset = Math.min(dp(96), dy * 0.6f);
+            animate().cancel();
+            setTranslationY(pullOffset);
+            if (pullIndicator == null) return;
+            pullIndicator.animate().cancel();
+            pullIndicator.setVisibility(View.VISIBLE);
+            pullIndicator.setTranslationY(pullOffset - dp(48));
+            boolean armed = pullOffset >= dp(PULL_ARM_DP);
+            pullLabel.setText(pullRefreshing ? "更新中…"
+                    : armed ? "離して更新" : "引っ張って更新");
+            float progress = Math.min(1f,
+                    pullOffset / (float) dp(PULL_ARM_DP));
+            stopPullSpin();
+            pullSpinner.setRotation(progress * 270f);
+            float scale = 0.7f + 0.45f * progress;
+            pullSpinner.setScaleX(scale);
+            pullSpinner.setScaleY(scale);
+            pullSpinner.setAlpha(0.45f + 0.55f * progress);
+        }
+
+        private void stopPullSpin() {
+            if (pullSpinAnimator != null) {
+                pullSpinAnimator.cancel();
+                pullSpinAnimator = null;
+            }
+        }
+
+        private void showPullRefreshing() {
+            if (pullIndicator != null) {
+                pullIndicator.setVisibility(View.VISIBLE);
+                pullLabel.setText("更新中…");
+                pullIndicator.animate().translationY(0)
+                        .setDuration(180).start();
+                stopPullSpin();
+                pullSpinner.setAlpha(1f);
+                pullSpinner.setScaleX(1.15f);
+                pullSpinner.setScaleY(1.15f);
+                pullSpinAnimator = ObjectAnimator.ofFloat(
+                        pullSpinner, "rotation",
+                        pullSpinner.getRotation(),
+                        pullSpinner.getRotation() + 360f);
+                pullSpinAnimator.setDuration(750);
+                pullSpinAnimator.setInterpolator(
+                        new LinearInterpolator());
+                pullSpinAnimator.setRepeatCount(
+                        ValueAnimator.INFINITE);
+                pullSpinAnimator.start();
+            }
+            animate().translationY(dp(48))
+                    .setDuration(180).start();
+        }
+
+        /** Refresh finished (or never armed): slide back. */
+        void finishPullRefresh() {
+            pullRefreshing = false;
+            pulling = false;
+            pullOffset = 0;
+            stopPullSpin();
+            if (pullSpinner != null) {
+                pullSpinner.setRotation(0f);
+                pullSpinner.setScaleX(1f);
+                pullSpinner.setScaleY(1f);
+                pullSpinner.setAlpha(1f);
+            }
+            animate().translationY(0).setDuration(180).start();
+            if (pullIndicator != null) {
+                pullIndicator.animate()
+                        .translationY(-dp(48))
+                        .setDuration(180)
+                        .withEndAction(() -> {
+                            if (!pullRefreshing) {
+                                pullIndicator.setVisibility(
+                                        View.GONE);
+                            }
+                        }).start();
+            }
+        }
+
+        private boolean releasePull(boolean up) {
+            boolean trigger = up && !pullRefreshing
+                    && pullOffset >= dp(PULL_ARM_DP);
+            pulling = false;
+            if (trigger) {
+                pullRefreshing = true;
+                showPullRefreshing();
+                // List refresh reports completion through
+                // finishPullRefresh; work / episode refresh
+                // rebuilds the screen (loading state), which
+                // drops this indicator with the old root.
+                pullRefresh.run();
+            } else if (!pullRefreshing) {
+                finishPullRefresh();
+            } else {
+                // Already refreshing: keep the spinner up.
+                showPullRefreshing();
+            }
+            return true;
         }
 
         @Override
@@ -777,20 +961,38 @@ final class KakuyomuViewer {
                     super.onInterceptTouchEvent(event);
                     return false;
                 case MotionEvent.ACTION_POINTER_DOWN:
-                    // Second finger: abandon the tab swipe and
-                    // leave the gesture to plain scrolling.
+                    // Second finger: abandon the tab swipe /
+                    // pull and leave the gesture to plain
+                    // scrolling.
                     if (!horizontal) vertical = true;
+                    if (pulling && !pullRefreshing) {
+                        finishPullRefresh();
+                    }
                     return super.onInterceptTouchEvent(event);
                 case MotionEvent.ACTION_MOVE: {
-                    if (horizontal) return true;
+                    if (horizontal || pulling) return true;
                     if (vertical) {
                         return super.onInterceptTouchEvent(event);
                     }
                     float dx = event.getX() - startX;
                     float dy = event.getY() - startY;
-                    float dpPx = activity.getResources()
-                            .getDisplayMetrics().density;
-                    int decision = gestureDecision(dx, dy, dpPx);
+                    // A downward drag at the top is a pull,
+                    // even drifting sideways at the start;
+                    // it must win over the tab swipe (same
+                    // rule as the ニュース list).
+                    if (pullCandidate(dx, dy)) {
+                        vertical = true;
+                        return true;
+                    }
+                    if (!tabSwipe) {
+                        if (gestureDecision(dx, dy, density())
+                                == GESTURE_VERTICAL) {
+                            vertical = true;
+                        }
+                        return super.onInterceptTouchEvent(event);
+                    }
+                    int decision =
+                            gestureDecision(dx, dy, density());
                     if (decision == GESTURE_HORIZONTAL) {
                         horizontal = true;
                         return true;
@@ -808,6 +1010,31 @@ final class KakuyomuViewer {
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
+            if (pulling) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_MOVE: {
+                        float dy = event.getY() - startY;
+                        if (dy <= dp(8)) {
+                            // Dragged back up: cancel the
+                            // pull, keep the gesture.
+                            pulling = false;
+                            if (!pullRefreshing) {
+                                finishPullRefresh();
+                            }
+                            return true;
+                        }
+                        updatePull(dy);
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        return releasePull(
+                                event.getActionMasked()
+                                        == MotionEvent.ACTION_UP);
+                    default:
+                        return true;
+                }
+            }
             if (!horizontal) {
                 // Touches on the empty area below a short list
                 // (読み込み中 / error / empty screens, 検索 with
@@ -816,7 +1043,8 @@ final class KakuyomuViewer {
                 // and the swipe decision never ran there --
                 // ランキング (full of rows) swiped fine while
                 // 直近更新 / 閲覧履歴 did not. Run the same
-                // direction lock here.
+                // direction lock here. The pull check runs
+                // first for the same reason.
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         startX = event.getX();
@@ -824,15 +1052,26 @@ final class KakuyomuViewer {
                         vertical = false;
                         return super.onTouchEvent(event);
                     case MotionEvent.ACTION_MOVE: {
+                        float dx = event.getX() - startX;
+                        float dy = event.getY() - startY;
+                        if (pullCandidate(dx, dy)) {
+                            vertical = true;
+                            updatePull(dy);
+                            return true;
+                        }
                         if (vertical) {
                             return super.onTouchEvent(event);
                         }
-                        float dx = event.getX() - startX;
-                        float dy = event.getY() - startY;
-                        float dpPx = activity.getResources()
-                                .getDisplayMetrics().density;
-                        int decision =
-                                gestureDecision(dx, dy, dpPx);
+                        if (!tabSwipe) {
+                            if (gestureDecision(
+                                    dx, dy, density())
+                                    == GESTURE_VERTICAL) {
+                                vertical = true;
+                            }
+                            return super.onTouchEvent(event);
+                        }
+                        int decision = gestureDecision(
+                                dx, dy, density());
                         if (decision == GESTURE_VERTICAL) {
                             vertical = true;
                             return super.onTouchEvent(event);
@@ -1025,24 +1264,31 @@ final class KakuyomuViewer {
         destroyReflectionWebView();
         LinearLayout root = col();
         root.setBackgroundColor(BG);
+        // Same header as the other tabs: settings gear
+        // top-left, title centered. The login controls that
+        // used to sit top-right moved into the settings
+        // screen; Aa (reading settings) stays top-right.
         LinearLayout bar = row();
-        bar.setPadding(dp(16), dp(8), dp(8), dp(8));
+        bar.setPadding(dp(10), dp(8), dp(10), dp(8));
+        TextView settings = tv("⚙", 22, GRAY, false);
+        settings.setGravity(Gravity.CENTER);
+        settings.setContentDescription("設定");
+        settings.setOnClickListener(v ->
+                ((MainActivity) activity)
+                        .showSettingsFromKakuyomu());
+        bar.addView(settings, new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         TextView title = tv("カクヨム", 19, INK, true);
         title.setTypeface(Typeface.create(
                 Typeface.SERIF, Typeface.BOLD));
+        title.setGravity(Gravity.CENTER);
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // Same width as the gear so the title stays centered.
         bar.addView(textSettingsButton(),
                 new LinearLayout.LayoutParams(
-                        dp(44),
+                        dp(48),
                         ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView login = tv(hasSession() ? "再ログイン" : "ログイン",
-                13, BLUE, true);
-        login.setPadding(dp(12), dp(10), dp(12), dp(10));
-        login.setMinHeight(dp(48));
-        login.setGravity(Gravity.CENTER);
-        login.setOnClickListener(v -> showLogin());
-        bar.addView(login);
         root.addView(bar, fixedRow(56));
 
         LinearLayout tabs = row();
@@ -1079,7 +1325,13 @@ final class KakuyomuViewer {
         }
 
         LinearLayout content = col();
-        ScrollView scroll = new SwipeScrollView(activity);
+        SwipeScrollView scroll = new SwipeScrollView(activity);
+        scroll.tabSwipe = true;
+        // Pull-to-refresh on every カクヨム tab (検索 /
+        // ランキング / 直近更新 / 閲覧履歴): refetch behind
+        // the cache-first list, spinner until it lands.
+        scroll.pullRefresh = () ->
+                loadList(content, scroll::finishPullRefresh);
         listScrollView = scroll;
         // Short content (loading / error / empty) still fills
         // the viewport so the whole area takes the tab swipe.
@@ -1088,18 +1340,24 @@ final class KakuyomuViewer {
         scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(pullWrap(scroll),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        0, 1f));
         root.addView(bottomNav.get(), fixedRow(62));
         ((MainActivity) activity).setContentViewWithInsets(root);
 
-        if (isAccountTab(tab)
+        if ((isAccountTab(tab) || "ランキング".equals(tab))
                 && !listCache.containsKey(cacheKey(tab))) {
-            // Cache-first: the persisted 直近更新 / 閲覧履歴
-            // renders immediately (even after a process
-            // restart) while loadList refreshes behind it,
-            // the same shape as the news categories.
-            List<Work> persisted = loadPersistedAccountCache(tab);
+            // Cache-first: the persisted 直近更新 / 閲覧履歴 /
+            // ランキング (per genre) renders immediately
+            // (even after a process restart) while loadList
+            // refreshes behind it, the same shape as the
+            // news categories.
+            List<Work> persisted = "ランキング".equals(tab)
+                    ? loadPersistedListCache(
+                            rankingCacheKey(rankingGenre))
+                    : loadPersistedAccountCache(tab);
             if (persisted != null) {
                 listCache.put(cacheKey(tab), persisted);
             }
@@ -1482,11 +1740,19 @@ final class KakuyomuViewer {
     }
 
     private void loadList(LinearLayout content) {
+        loadList(content, null);
+    }
+
+    /** onDone (pull-to-refresh spinner) runs on the UI thread
+     *  whichever way the load ends. */
+    private void loadList(LinearLayout content, Runnable onDone) {
         final String requestedTab = tab;
         final String requestedKey = cacheKey(tab);
+        final String requestedGenre = rankingGenre;
         cancelListWatchdog();
         if ("検索".equals(tab) && searchQuery.isEmpty()) {
             renderWorks(content, new ArrayList<>());
+            if (onDone != null) onDone.run();
             return;
         }
         final int gen = ++generation;
@@ -1526,6 +1792,7 @@ final class KakuyomuViewer {
                         }
                         generation++;
                         renderListError(content, requestedTab);
+                        if (onDone != null) onDone.run();
                     };
                     uiHandler.postDelayed(listWatchdog,
                             LIST_WATCHDOG_MS);
@@ -1535,18 +1802,26 @@ final class KakuyomuViewer {
                 List<Work> works = fetchList(requestedTab, gen);
                 activity.runOnUiThread(() -> {
                     done[0] = true;
+                    if (onDone != null) onDone.run();
                     if (gen != generation || page != Page.LIST
                             || !requestedKey.equals(cacheKey(tab))) {
                         return;
                     }
                     cancelListWatchdog();
                     boolean accountTab = isAccountTab(requestedTab);
-                    if (accountTab && hadCache
-                            && (works.isEmpty()
-                                    || lastListLocalFallback)) {
+                    if (hadCache && works.isEmpty()
+                            && (accountTab
+                                    || "ランキング".equals(
+                                            requestedTab))) {
                         // Login expired / fetch degraded: keep
                         // showing the cache instead of swapping
-                        // in an empty or on-device-only list.
+                        // in an empty list.
+                        return;
+                    }
+                    if (accountTab && hadCache
+                            && lastListLocalFallback) {
+                        // On-device-only fallback must not
+                        // replace the account cache on screen.
                         return;
                     }
                     List<Work> cachedWorks =
@@ -1559,6 +1834,12 @@ final class KakuyomuViewer {
                             && !lastListLocalFallback) {
                         persistAccountCache(requestedTab, works);
                     }
+                    if ("ランキング".equals(requestedTab)
+                            && !works.isEmpty()) {
+                        persistListCache(
+                                rankingCacheKey(requestedGenre),
+                                works);
+                    }
                     int keepY = listScrollView == null ? 0
                             : listScrollView.getScrollY();
                     renderWorks(content, works);
@@ -1570,6 +1851,7 @@ final class KakuyomuViewer {
             } catch (Exception e) {
                 activity.runOnUiThread(() -> {
                     done[0] = true;
+                    if (onDone != null) onDone.run();
                     if (gen != generation || page != Page.LIST
                             || !requestedKey.equals(cacheKey(tab))) {
                         return;
@@ -1779,7 +2061,8 @@ final class KakuyomuViewer {
                 BASE + "/users/" + userId + "/following_works"));
     }
 
-    // ---------- account list cache (直近更新 / 閲覧履歴) ----------
+    // ---------- persisted list cache (直近更新 / 閲覧履歴 /
+    // ランキング) ----------
 
     static boolean isAccountTab(String tabName) {
         return "直近更新".equals(tabName)
@@ -1788,6 +2071,12 @@ final class KakuyomuViewer {
 
     private static String accountCacheKey(String tabName) {
         return "accountCache:" + tabName;
+    }
+
+    /** Persisted ランキング cache, one entry per genre. */
+    static String rankingCacheKey(String genreCode) {
+        return "rankingCache:"
+                + (genreCode == null ? "" : genreCode);
     }
 
     /** Serialise the list-row fields of a work (no episodes). */
@@ -1839,10 +2128,14 @@ final class KakuyomuViewer {
         return work;
     }
 
-    /** Persist an account list so the next open (or process
-     *  restart) renders it first and refreshes behind it. */
     private void persistAccountCache(String tabName,
                                      List<Work> works) {
+        persistListCache(accountCacheKey(tabName), works);
+    }
+
+    /** Persist a list so the next open (or process restart)
+     *  renders it first and refreshes behind it. */
+    private void persistListCache(String key, List<Work> works) {
         if (works == null || works.isEmpty()) return;
         try {
             JSONArray array = new JSONArray();
@@ -1853,20 +2146,22 @@ final class KakuyomuViewer {
             }
             if (array.length() == 0) return;
             prefs().edit()
-                    .putString(accountCacheKey(tabName),
-                            array.toString())
-                    .putLong(accountCacheKey(tabName) + ":at",
+                    .putString(key, array.toString())
+                    .putLong(key + ":at",
                             System.currentTimeMillis())
-                    .remove(accountCacheKey(tabName) + ":errorAt")
+                    .remove(key + ":errorAt")
                     .apply();
         } catch (Exception ignored) {
         }
     }
 
     private List<Work> loadPersistedAccountCache(String tabName) {
+        return loadPersistedListCache(accountCacheKey(tabName));
+    }
+
+    private List<Work> loadPersistedListCache(String key) {
         try {
-            String json = prefs().getString(
-                    accountCacheKey(tabName), "");
+            String json = prefs().getString(key, "");
             if (json.isEmpty()) return null;
             JSONArray array = new JSONArray(json);
             List<Work> works = new ArrayList<>();
@@ -1895,7 +2190,7 @@ final class KakuyomuViewer {
     /**
      * Due for the periodic refresh, on the same terms as the
      * news categories: cache at least BACKGROUND_MIN_AGE_MS
-     * (5.5h, so it lands inside the 6h cycle) old, with a 1h
+     * (2.5h, so it lands inside the 3h cycle) old, with a 1h
      * backoff after a failure. Never fetched counts as due.
      */
     static boolean accountCacheDue(long now, long fetchedAt,
@@ -1909,63 +2204,115 @@ final class KakuyomuViewer {
     }
 
     /**
-     * Periodic refresh of 直近更新 / 閲覧履歴, called from the
-     * same 30-min Wi-Fi job that rotates the news categories
-     * (see RefreshJobService), so both account lists stay
-     * inside the 6h auto-refresh cycle. Needs the login
-     * cookie; without a session, or on any failure, the
-     * persisted cache is kept untouched. Returns 1 when
-     * refreshed, 0 when attempted and failed, -1 when not due.
+     * Periodic refresh of 直近更新 / 閲覧履歴 / ランキング,
+     * called from the same 30-min Wi-Fi job that rotates the
+     * news categories (see RefreshJobService), so all three
+     * stay inside the 3h auto-refresh cycle. The account
+     * lists need the login cookie; ランキング (the selected
+     * genre only, so one fetch per cycle) does not. Without
+     * a session, or on any failure, the persisted cache is
+     * kept untouched. Returns 1 when anything refreshed, 0
+     * when attempted and everything failed, -1 when not due.
      */
     static int refreshStaleAccountCache(Context context) {
         KakuyomuViewer viewer =
                 new KakuyomuViewer(context.getApplicationContext());
-        if (!viewer.hasSession()) return -1;
         long now = System.currentTimeMillis();
-        boolean due = false;
-        for (String tabName : new String[]{"直近更新", "閲覧履歴"}) {
-            long fetchedAt = viewer.prefs().getLong(
-                    accountCacheKey(tabName) + ":at", 0);
-            long errorAt = viewer.prefs().getLong(
-                    accountCacheKey(tabName) + ":errorAt", 0);
-            if (accountCacheDue(now, fetchedAt, errorAt)) {
-                due = true;
-            }
-        }
-        if (!due) return -1;
-        try {
-            // Both lists in one run: 直近更新 already merges
-            // the history, and the pair shares the cookie.
-            viewer.fetchDeadlineMs = System.currentTimeMillis()
-                    + LIST_DEADLINE_MS;
-            List<Work> history = viewer.fetchHistory();
-            if (NewsStore.backgroundCancelled) return 0;
-            viewer.fetchDeadlineMs = System.currentTimeMillis()
-                    + LIST_DEADLINE_MS;
-            List<Work> recent =
-                    viewer.fetchList("直近更新", viewer.generation);
-            if (viewer.lastListLoginRequired
-                    || viewer.lastListLocalFallback) {
-                throw new LoginRequired();
-            }
-            viewer.persistAccountCache("閲覧履歴", history);
-            viewer.persistAccountCache("直近更新", recent);
-            return 1;
-        } catch (Exception e) {
-            // Keep the cache; back off like a failing news
-            // category instead of retrying every 30 min.
-            SharedPreferences.Editor editor = viewer.prefs().edit();
+        boolean accountDue = false;
+        if (viewer.hasSession()) {
             for (String tabName
                     : new String[]{"直近更新", "閲覧履歴"}) {
-                editor.putLong(
-                        accountCacheKey(tabName) + ":errorAt",
-                        System.currentTimeMillis());
+                long fetchedAt = viewer.prefs().getLong(
+                        accountCacheKey(tabName) + ":at", 0);
+                long errorAt = viewer.prefs().getLong(
+                        accountCacheKey(tabName) + ":errorAt", 0);
+                if (accountCacheDue(now, fetchedAt, errorAt)) {
+                    accountDue = true;
+                }
             }
-            editor.apply();
-            return 0;
+        }
+        String genre = viewer.prefs()
+                .getString("rankingGenre", "");
+        String rankingKey = rankingCacheKey(genre);
+        boolean rankingDue = accountCacheDue(now,
+                viewer.prefs().getLong(rankingKey + ":at", 0),
+                viewer.prefs().getLong(
+                        rankingKey + ":errorAt", 0));
+        if (!accountDue && !rankingDue) {
+            viewer.executor.shutdownNow();
+            return -1;
+        }
+        boolean refreshed = false;
+        boolean attempted = false;
+        try {
+            if (accountDue) {
+                attempted = true;
+                try {
+                    // Both lists in one run: 直近更新 already
+                    // merges the history, and the pair shares
+                    // the cookie.
+                    viewer.fetchDeadlineMs =
+                            System.currentTimeMillis()
+                                    + LIST_DEADLINE_MS;
+                    List<Work> history = viewer.fetchHistory();
+                    if (!NewsStore.backgroundCancelled) {
+                        viewer.fetchDeadlineMs =
+                                System.currentTimeMillis()
+                                        + LIST_DEADLINE_MS;
+                        List<Work> recent = viewer.fetchList(
+                                "直近更新", viewer.generation);
+                        if (viewer.lastListLoginRequired
+                                || viewer.lastListLocalFallback) {
+                            throw new LoginRequired();
+                        }
+                        viewer.persistAccountCache(
+                                "閲覧履歴", history);
+                        viewer.persistAccountCache(
+                                "直近更新", recent);
+                        refreshed = true;
+                    }
+                } catch (Exception e) {
+                    // Keep the cache; back off like a failing
+                    // news category instead of retrying every
+                    // 30 min.
+                    SharedPreferences.Editor editor =
+                            viewer.prefs().edit();
+                    for (String tabName : new String[]{
+                            "直近更新", "閲覧履歴"}) {
+                        editor.putLong(
+                                accountCacheKey(tabName)
+                                        + ":errorAt",
+                                System.currentTimeMillis());
+                    }
+                    editor.apply();
+                }
+            }
+            if (rankingDue
+                    && !NewsStore.backgroundCancelled) {
+                attempted = true;
+                try {
+                    viewer.fetchDeadlineMs =
+                            System.currentTimeMillis()
+                                    + LIST_DEADLINE_MS;
+                    List<Work> ranked = parseWorks(
+                            viewer.fetchHtml(rankingUrl(genre)));
+                    if (ranked.isEmpty()) {
+                        throw new IllegalStateException(
+                                "empty ranking");
+                    }
+                    viewer.persistListCache(rankingKey, ranked);
+                    refreshed = true;
+                } catch (Exception e) {
+                    viewer.prefs().edit()
+                            .putLong(rankingKey + ":errorAt",
+                                    System.currentTimeMillis())
+                            .apply();
+                }
+            }
         } finally {
             viewer.executor.shutdownNow();
         }
+        return refreshed ? 1 : attempted ? 0 : -1;
     }
 
     // ---------- work screen ----------
@@ -2241,11 +2588,23 @@ final class KakuyomuViewer {
             content.addView(divider());
         }
 
-        ScrollView scroll = scrollOf(content);
+        SwipeScrollView scroll = scrollOf(content);
+        // Pull-to-refresh refetches the work page, keeping
+        // the scroll position across the reload.
+        scroll.pullRefresh = () -> {
+            captureScroll();
+            restoreWorkScrollOnce = true;
+            openWork(work.id, work);
+        };
         workScrollView = scroll;
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        if (!fresh) restoreScroll(scroll, workScrollY);
+        root.addView(pullWrap(scroll),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        0, 1f));
+        if (!fresh || restoreWorkScrollOnce) {
+            restoreScroll(scroll, workScrollY);
+        }
+        restoreWorkScrollOnce = false;
 
         LinearLayout actions = row();
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -2457,10 +2816,17 @@ final class KakuyomuViewer {
             content.addView(next, nextParams);
         }
 
-        ScrollView scroll = scrollOf(content);
+        SwipeScrollView scroll = scrollOf(content);
+        // Pull-to-refresh refetches the episode; openEpisode
+        // captures the scroll position and showEpisode
+        // restores it for the same episode.
+        scroll.pullRefresh = () ->
+                openEpisode(episode.workId, episode.episodeId);
         episodeScrollView = scroll;
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(pullWrap(scroll),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        0, 1f));
         restoreScroll(scroll, episodeScrollY);
         reflectViewToAccount(root, episode);
         ((MainActivity) activity).setContentViewWithInsets(root);
@@ -2602,6 +2968,12 @@ final class KakuyomuViewer {
 
     /** Web fallback back: return to the opening page. */
     private void returnFromWeb() {
+        if (loginFromSettings) {
+            loginFromSettings = false;
+            ((MainActivity) activity)
+                    .showSettingsFromKakuyomu();
+            return;
+        }
         switch (webReturnPage) {
             case WORK:
                 if (currentWork != null
@@ -2634,7 +3006,9 @@ final class KakuyomuViewer {
         showList();
     }
 
-    private boolean hasSession() {
+    /** Logged-in state for the settings screen (the cookie
+     *  itself is never shown anywhere). */
+    boolean hasSession() {
         try {
             String cookie =
                     CookieManager.getInstance().getCookie(BASE);
@@ -2655,6 +3029,12 @@ final class KakuyomuViewer {
         listCache.remove("直近更新");
         listCache.remove("閲覧履歴");
         clearPersistedAccountCache();
+        if (loginFromSettings) {
+            loginFromSettings = false;
+            ((MainActivity) activity)
+                    .showSettingsFromKakuyomu();
+            return;
+        }
         if (webReturnPage == Page.LIST) {
             tab = "直近更新";
             showList();
@@ -2664,7 +3044,48 @@ final class KakuyomuViewer {
     }
 
     private void showLogin() {
+        loginFromSettings = false;
         showWeb(LOGIN_URL, true);
+    }
+
+    /** Login from the settings screen; finishing or backing
+     *  out returns to settings. */
+    void showLoginFromSettings() {
+        loginFromSettings = true;
+        webReturnPage = Page.LIST;
+        showWeb(LOGIN_URL, true);
+    }
+
+    /**
+     * Log out from the settings screen: expire only the
+     * kakuyomu.jp cookies (other tabs' WebView cookies --
+     * XXX / manga -- must survive, so removeAllCookies is
+     * not an option) and drop the account list caches.
+     */
+    void logout() {
+        try {
+            CookieManager cookies = CookieManager.getInstance();
+            String header = cookies.getCookie(BASE);
+            if (header != null) {
+                for (String pair : header.split(";")) {
+                    String name = pair.trim()
+                            .split("=", 2)[0].trim();
+                    if (name.isEmpty()) continue;
+                    String expired = name
+                            + "=; Expires=Thu, 01 Jan 1970"
+                            + " 00:00:00 GMT; Path=/";
+                    cookies.setCookie(BASE, expired);
+                    cookies.setCookie(BASE, expired
+                            + "; Domain=.kakuyomu.jp");
+                }
+            }
+            cookies.flush();
+        } catch (Exception ignored) {
+        }
+        listCache.remove("直近更新");
+        listCache.remove("閲覧履歴");
+        clearPersistedAccountCache();
+        toast("ログアウトしました");
     }
 
     private void showWeb(String url) {

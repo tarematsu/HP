@@ -1484,12 +1484,18 @@ public class MainActivityLayoutTest {
         assertFalse(MainActivity.shouldAutoRefresh(
                 now, now - 600 * min, 0, true, true, true));
         // Cadence stays rough: 30 min checks, 30 min background job
-        // staggering every category through a 6 h cycle.
+        // staggering every category through a 3 h cycle.
         assertTrue(MainActivity.AUTO_CHECK_INTERVAL_MS == 30 * min);
         assertTrue(MainActivity.PERIODIC_JOB_INTERVAL_MS
                 == 30 * min);
         assertTrue(NewsStore.AUTO_REFRESH_CYCLE_MS
-                == 6L * 60 * min);
+                == 3L * 60 * min);
+        // Due one job interval before the cycle ends (2.5 h),
+        // failure backoff stays 1 h.
+        assertTrue(NewsStore.BACKGROUND_MIN_AGE_MS
+                == 150 * min);
+        assertTrue(NewsStore.BACKGROUND_FAILURE_BACKOFF_MS
+                == 60 * min);
     }
 
     @Test
@@ -2581,7 +2587,7 @@ public class MainActivityLayoutTest {
         assertTrue(R.drawable.ic_stat_home != 0);
         assertNotNull(RuntimeEnvironment.getApplication()
                 .getDrawable(R.drawable.ic_stat_home));
-        // 30 min job x 12 runs per 6h cycle must cover all keys.
+        // 30 min job x 6 runs per 3h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS
                 / NewsStore.BACKGROUND_JOB_INTERVAL_MS;
@@ -4138,8 +4144,8 @@ public class MainActivityLayoutTest {
         assertTrue(!KakuyomuViewer.isAccountTab("ランキング"));
 
         // Periodic refresh due terms match the news rotation:
-        // fresh cache not due, 5.5h+ old due, failure backs
-        // off for an hour, never-fetched due.
+        // fresh cache not due, 2.5h+ old due (3h cycle),
+        // failure backs off for an hour, never-fetched due.
         long nowMs = 100L * 60 * 60 * 1000;
         assertTrue(!KakuyomuViewer.accountCacheDue(
                 nowMs, nowMs - 60_000, 0));
@@ -4152,6 +4158,15 @@ public class MainActivityLayoutTest {
         assertTrue(KakuyomuViewer.accountCacheDue(
                 nowMs, 0,
                 nowMs - NewsStore.BACKGROUND_FAILURE_BACKOFF_MS));
+
+        // ランキング persisted cache is per genre, and the
+        // pull-to-refresh arm distance matches the news list.
+        assertEquals("rankingCache:",
+                KakuyomuViewer.rankingCacheKey(""));
+        assertEquals("rankingCache:fantasy",
+                KakuyomuViewer.rankingCacheKey("fantasy"));
+        assertEquals(MainActivity.PULL_ARM_DP,
+                KakuyomuViewer.PULL_ARM_DP);
 
         // Reading settings clamp to their slider ranges.
         assertEquals(KakuyomuViewer.MIN_TEXT_SIZE_SP,

@@ -4,11 +4,13 @@ import android.app.job.JobParameters;
 import android.app.job.JobService;
 
 /** Periodic (30 min, unmetered/Wi-Fi only) background refresh.
- * Each run refreshes the stalest few categories (5.5h+ old, never
+ * Each run refreshes the stalest few categories (2.5h+ old, never
  * opened ones included), staggered so every category of every
- * source is covered within the 6h auto-refresh cycle without a
- * burst. See NewsStore.backgroundBatchSize. The カクヨム
- * 直近更新 / 閲覧履歴 account lists refresh on the same cycle. */
+ * source -- ニュース services, 天気, 株価, 資産 / 使った額 /
+ * 支払い管理, メール -- is covered within the 3h auto-refresh
+ * cycle without a burst. See NewsStore.backgroundBatchSize. The
+ * カクヨム 直近更新 / 閲覧履歴 account lists and ランキング
+ * refresh on the same cycle. Mail IDLE realtime is separate. */
 public class RefreshJobService extends JobService {
     private volatile Thread worker;
     private volatile Thread mailWorker;
@@ -33,10 +35,10 @@ public class RefreshJobService extends JobService {
                 int done = NewsStore.refreshStale(this,
                         NewsStore.BACKGROUND_MIN_AGE_MS,
                         NewsStore.backgroundBatchSize());
-                // カクヨム直近更新 / 閲覧履歴 ride the same
-                // rotation: due on the same 5.5h/6h terms,
-                // login cookie required, cache kept on
-                // failure (see KakuyomuViewer).
+                // カクヨム直近更新 / 閲覧履歴 / ランキング ride
+                // the same rotation: due on the same 2.5h/3h
+                // terms, cache kept on failure (see
+                // KakuyomuViewer).
                 if (!NewsStore.backgroundCancelled) {
                     KakuyomuViewer.refreshStaleAccountCache(this);
                 }
