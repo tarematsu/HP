@@ -27,12 +27,13 @@ test('TVer natural completion is captured from the active program media only', (
   );
 });
 
-test('TVer startup failures reload a few times, then skip the episode', () => {
-  assert.match(queue, /kNativeMediaTverStartupFailureLimit = 3/);
+test('TVer startup failures reload once, then skip the episode early', () => {
+  assert.match(queue, /kNativeMediaTverStartupTimeoutMs = 10ULL \* 1000ULL/);
+  assert.match(queue, /kNativeMediaTverStartupFailureLimit = 2/);
   assert.match(queue, /\+\+state\.startupFailureCount/);
   assert.match(
     queue,
-    /startupFailureCount < kNativeMediaTverStartupFailureLimit[\s\S]*rejectedEpisodeIds\.push_back\(state\.currentEpisodeId\)/,
+    /startupFailureCount < kNativeMediaTverStartupFailureLimit[\s\S]*NativeMediaTverRejectEpisodeLocked\(state, state\.currentEpisodeId\)/,
   );
   assert.match(queue, /startupReloadPending = false/);
   assert.match(queue, /NativeMediaTverMarkNavigationStarted/);
@@ -57,15 +58,23 @@ test('TVer stale or redirected pages cannot consume the current queue item', () 
   assert.match(queue, /if \(!sourceMatches\) return false;/);
 });
 
-test('TVer only rejects a removed current item when an explicit matching end advances it', () => {
+test('TVer rejected episodes stay out across phases, cycles and restarts', () => {
   assert.match(queue, /if \(missingFromLatest\) \{/);
-  assert.match(queue, /state\.rejectedEpisodeIds\.push_back\(state\.currentEpisodeId\)/);
-  assert.match(queue, /NativeMediaTverContainsId\(state\.rejectedEpisodeIds, id\)/);
+  assert.match(queue, /NativeMediaTverRejectEpisodeLocked\(state, state\.currentEpisodeId\)/);
+  assert.match(queue, /kNativeMediaTverRejectedTtlMs =\s*24LL \* 60LL \* 60LL \* 1000LL/);
+  assert.match(queue, /tver-rejected-episodes\.txt/);
+  assert.match(queue, /NativeMediaTverLoadRejectedLocked/);
+  assert.match(queue, /NativeMediaTverSaveRejectedLocked/);
   assert.match(
     queue,
-    /if \(!NativeMediaTverContainsId\(state\.rejectedEpisodeIds, id\)\) \{\s*rebuilt\.push_back\(id\);/,
+    /if \(!NativeMediaTverIsRejectedLocked\(state, id\)\) \{\s*rebuilt\.push_back\(id\);/,
   );
-  assert.match(queue, /state\.rejectedEpisodeIds\.clear\(\)/);
+  // Phase resets and fresh cycles must not resurrect rejected episodes.
+  assert.doesNotMatch(queue, /state\.rejectedEpisodeIds\.clear\(\)/);
+  // A mass rejection must not leave the pane black: the oldest rejection
+  // is revived, but never the episode that was just rejected.
+  assert.match(queue, /id == state\.lastRejectedEpisodeId/);
+  assert.match(queue, /state\.rejectedEpisodeIds\.erase\(\*revive\)/);
   assert.doesNotMatch(
     queue,
     /ExecuteScript\s*\(|sessionStorage\s*\.|location\.replace\s*\(/,
@@ -74,4 +83,19 @@ test('TVer only rejects a removed current item when an explicit matching end adv
 
 test('TVer observation stays player-scoped and event-driven', () => {
   assert.doesNotMatch(runtime, /observe\(document\.documentElement/);
+});
+
+test('TVer definite unplayable signals reject immediately, never after playback', () => {
+  assert.match(episodeRuntime, /homepanel:tver-unplayable/);
+  assert.match(episodeRuntime, /配信\(は\|が\)\?終了\|視聴できません\|再生できません/);
+  assert.match(
+    episodeRuntime,
+    /!adActive && !state\.mediaInitSent && \(code === 3 \|\| code === 4\)/,
+  );
+  assert.match(wrapper, /message == L"homepanel:tver-unplayable"/);
+  assert.match(wrapper, /NativeMediaTverRejectCurrentEpisode\(source\)/);
+  assert.match(
+    queue,
+    /NativeMediaTverRejectCurrentEpisode[\s\S]*state\.mediaReady[\s\S]*NativeMediaTverRejectEpisodeLocked/,
+  );
 });

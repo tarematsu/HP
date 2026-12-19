@@ -91,7 +91,7 @@ test('native TVer refresh preserves valid state but rejects stale or redirected 
   assert.match(cloudQueueRefresh, /!force && state\.retryAfterAt > now/);
   assert.match(cloudQueueRefresh, /NativeMediaTverRecordRefreshFailureLocked\(shared\)/);
   assert.match(cloudQueueRefresh, /shared\.consecutiveRefreshFailures = 0/);
-  assert.match(cloudQueueRefresh, /kNativeMediaTverStartupTimeoutMs = 30ULL \* 1000ULL/);
+  assert.match(cloudQueueRefresh, /kNativeMediaTverStartupTimeoutMs = 10ULL \* 1000ULL/);
   assert.match(cloudQueueRefresh, /NativeMediaTverFetchCloudFeed\(\)/);
   assert.match(cloudQueueRefresh, /NativeMediaTverParseCloudFeed/);
   assert.match(cloudQueueRefresh, /GetNamedString\(L"generatedAt"/);

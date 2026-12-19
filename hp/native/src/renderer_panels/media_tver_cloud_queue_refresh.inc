@@ -13,11 +13,20 @@ constexpr ULONGLONG NativeMediaTverCloudRetryDelayMs(unsigned failures) noexcept
 }
 static_assert(NativeMediaTverCloudRetryDelayMs(1) == 30'000ULL);
 static_assert(NativeMediaTverCloudRetryDelayMs(4) == 300'000ULL);
-constexpr ULONGLONG kNativeMediaTverStartupTimeoutMs = 30ULL * 1000ULL;
-// Reload an unplayable episode a few times (transient network/player
-// failures), then reject it for this phase and move on. Reloading the same
-// black player for the whole phase is what left TVer stuck on one episode.
-constexpr unsigned kNativeMediaTverStartupFailureLimit = 3;
+// Keep the startup watchdog short: a playable episode reaches actual
+// playback within a few seconds (poster click, questionnaire autofill and
+// preroll all count), so 10 seconds is already generous. One reload absorbs
+// a transient network/player failure; a second failure rejects the episode.
+// Worst case an unplayable episode is gone in ~20 seconds instead of ~90.
+constexpr ULONGLONG kNativeMediaTverStartupTimeoutMs = 10ULL * 1000ULL;
+constexpr unsigned kNativeMediaTverStartupFailureLimit = 2;
+// Rejected episodes stay out of the queue across phases, cycles and app
+// restarts for 24 hours. The cloud feed drops dead episodes on its own
+// cycle; the TTL only guards against a transient outage rejecting a
+// playable episode forever.
+constexpr int64_t kNativeMediaTverRejectedTtlMs =
+    24LL * 60LL * 60LL * 1000LL;
+constexpr size_t kNativeMediaTverRejectedLimit = 500;
 // Retained as the neutral/default duration for legacy contracts. Runtime X
 // boundary checks use the duration drawn for the current TVer phase.
 constexpr ULONGLONG kNativeMediaTverContentPhaseMs = 50ULL * 60ULL * 1000ULL;
@@ -40,7 +49,11 @@ struct NativeMediaTverNativeQueueState {
   std::vector<std::wstring> latestEpisodeIds;
   std::vector<std::wstring> queueEpisodeIds;
   std::vector<std::wstring> consumedEpisodeIds;
-  std::vector<std::wstring> rejectedEpisodeIds;
+  // Episode id -> rejection expiry (unix ms). Persisted to disk so an
+  // unplayable episode does not come back on the next phase or restart.
+  std::map<std::wstring, int64_t> rejectedEpisodeIds;
+  bool rejectedLoaded = false;
+  std::wstring lastRejectedEpisodeId;
   std::wstring currentEpisodeId;
   std::wstring appliedGeneratedAt;
   ULONGLONG navigationStartedAt = 0;
@@ -74,6 +87,100 @@ bool NativeMediaTverContainsId(
              }) != values.end();
 }
 
+hp::fs::path NativeMediaTverRejectedPath() {
+  wchar_t executable[MAX_PATH * 4]{};
+  if (GetModuleFileNameW(nullptr, executable, _countof(executable)) == 0) {
+    return hp::fs::path(L"data") / L"tver-rejected-episodes.txt";
+  }
+  return hp::fs::path(executable).parent_path() / L"data" /
+      L"tver-rejected-episodes.txt";
+}
+
+void NativeMediaTverPruneRejectedLocked(
+    NativeMediaTverNativeQueueState& state, int64_t nowMs) noexcept {
+  try {
+    for (auto it = state.rejectedEpisodeIds.begin();
+         it != state.rejectedEpisodeIds.end();) {
+      if (it->second <= nowMs) {
+        it = state.rejectedEpisodeIds.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    while (state.rejectedEpisodeIds.size() > kNativeMediaTverRejectedLimit) {
+      auto oldest = std::min_element(
+          state.rejectedEpisodeIds.begin(), state.rejectedEpisodeIds.end(),
+          [](const auto& a, const auto& b) { return a.second < b.second; });
+      state.rejectedEpisodeIds.erase(oldest);
+    }
+  } catch (...) {}
+}
+
+void NativeMediaTverSaveRejectedLocked(
+    NativeMediaTverNativeQueueState& state) noexcept {
+  try {
+    std::string text;
+    for (const auto& [id, expiry] : state.rejectedEpisodeIds) {
+      text += hp::WideToUtf8(id);
+      text += ' ';
+      text += std::to_string(expiry);
+      text += '\n';
+    }
+    hp::AtomicWriteText(NativeMediaTverRejectedPath(), text);
+  } catch (...) {}
+}
+
+void NativeMediaTverLoadRejectedLocked(
+    NativeMediaTverNativeQueueState& state) noexcept {
+  if (state.rejectedLoaded) return;
+  state.rejectedLoaded = true;
+  try {
+    std::ifstream input(NativeMediaTverRejectedPath(), std::ios::binary);
+    if (!input) return;
+    const int64_t nowMs = hp::UnixMillis();
+    std::string line;
+    while (std::getline(input, line) &&
+           state.rejectedEpisodeIds.size() < kNativeMediaTverRejectedLimit) {
+      std::istringstream parser(line);
+      std::string id;
+      int64_t expiry = 0;
+      if (!(parser >> id >> expiry)) continue;
+      const std::wstring wideId = hp::Utf8ToWide(id);
+      // Ignore corrupt or implausible entries instead of trusting the file.
+      if (!NativeMediaTverIdIsSafe(wideId) || expiry <= nowMs ||
+          expiry > nowMs + 7LL * 24LL * 60LL * 60LL * 1000LL) {
+        continue;
+      }
+      state.rejectedEpisodeIds[wideId] = expiry;
+    }
+  } catch (...) {}
+}
+
+bool NativeMediaTverIsRejectedLocked(
+    NativeMediaTverNativeQueueState& state, std::wstring_view id) noexcept {
+  NativeMediaTverLoadRejectedLocked(state);
+  const auto found = state.rejectedEpisodeIds.find(std::wstring(id));
+  if (found == state.rejectedEpisodeIds.end()) return false;
+  if (found->second <= hp::UnixMillis()) {
+    state.rejectedEpisodeIds.erase(found);
+    NativeMediaTverSaveRejectedLocked(state);
+    return false;
+  }
+  return true;
+}
+
+void NativeMediaTverRejectEpisodeLocked(
+    NativeMediaTverNativeQueueState& state, std::wstring_view id) noexcept {
+  if (id.empty()) return;
+  NativeMediaTverLoadRejectedLocked(state);
+  const int64_t nowMs = hp::UnixMillis();
+  state.rejectedEpisodeIds[std::wstring(id)] =
+      nowMs + kNativeMediaTverRejectedTtlMs;
+  state.lastRejectedEpisodeId = std::wstring(id);
+  NativeMediaTverPruneRejectedLocked(state, nowMs);
+  NativeMediaTverSaveRejectedLocked(state);
+}
+
 std::wstring NativeMediaTverEpisodeUrl(std::wstring_view id) {
   if (!NativeMediaTverIdIsSafe(id)) return {};
   return L"https://tver.jp/episodes/" + std::wstring(id);
@@ -91,28 +198,51 @@ bool NativeMediaTverSourceMatchesEpisode(
 
 void NativeMediaTverRebuildQueueLocked(
     NativeMediaTverNativeQueueState& state) {
+  NativeMediaTverLoadRejectedLocked(state);
+  NativeMediaTverPruneRejectedLocked(state, hp::UnixMillis());
   std::vector<std::wstring> rebuilt;
   if (!state.currentEpisodeId.empty() &&
-      !NativeMediaTverContainsId(
-          state.rejectedEpisodeIds, state.currentEpisodeId)) {
+      !NativeMediaTverIsRejectedLocked(state, state.currentEpisodeId)) {
     rebuilt.push_back(state.currentEpisodeId);
   }
   for (const auto& id : state.latestEpisodeIds) {
     if (id == state.currentEpisodeId ||
         NativeMediaTverContainsId(state.consumedEpisodeIds, id) ||
-        NativeMediaTverContainsId(state.rejectedEpisodeIds, id)) {
+        NativeMediaTverIsRejectedLocked(state, id)) {
       continue;
     }
     rebuilt.push_back(id);
   }
 
-  // Queue exhaustion starts a fresh cycle, excluding bad redirects for this phase.
+  // Queue exhaustion starts a fresh cycle. Rejected episodes stay out:
+  // bringing a dead episode back every cycle is what kept it on screen.
   if (rebuilt.empty() && !state.latestEpisodeIds.empty()) {
     state.consumedEpisodeIds.clear();
     for (const auto& id : state.latestEpisodeIds) {
-      if (!NativeMediaTverContainsId(state.rejectedEpisodeIds, id)) {
+      if (!NativeMediaTverIsRejectedLocked(state, id)) {
         rebuilt.push_back(id);
       }
+    }
+  }
+  if (rebuilt.empty() && !state.latestEpisodeIds.empty()) {
+    // Every listed episode is rejected (e.g. a network outage rejected
+    // playable episodes). Revive the oldest rejection instead of leaving
+    // the pane black, but never the episode that was just rejected.
+    const std::wstring* revive = nullptr;
+    int64_t reviveExpiry = 0;
+    for (const auto& id : state.latestEpisodeIds) {
+      if (id == state.lastRejectedEpisodeId) continue;
+      const auto found = state.rejectedEpisodeIds.find(id);
+      if (found == state.rejectedEpisodeIds.end()) continue;
+      if (!revive || found->second < reviveExpiry) {
+        revive = &id;
+        reviveExpiry = found->second;
+      }
+    }
+    if (revive) {
+      state.rejectedEpisodeIds.erase(*revive);
+      NativeMediaTverSaveRejectedLocked(state);
+      rebuilt.push_back(*revive);
     }
   }
   state.queueEpisodeIds = std::move(rebuilt);
@@ -146,7 +276,10 @@ void NativeMediaTverResetQueuePhaseLocked(
   state.latestEpisodeIds.clear();
   state.queueEpisodeIds.clear();
   state.consumedEpisodeIds.clear();
-  state.rejectedEpisodeIds.clear();
+  // Rejected episodes intentionally survive phase changes (24h TTL,
+  // persisted); clearing them here brought dead episodes back every phase.
+  NativeMediaTverLoadRejectedLocked(state);
+  NativeMediaTverPruneRejectedLocked(state, hp::UnixMillis());
   state.currentEpisodeId.clear();
   state.appliedGeneratedAt.clear();
   state.navigationStartedAt = 0;
@@ -339,13 +472,10 @@ bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept {
       return true;
     }
     // The episode never became playable (login wall, questionnaire that
-    // cannot be answered, dead stream). Reject it for this phase and fall
+    // cannot be answered, dead stream). Reject it for 24 hours and fall
     // through to advance to the next episode instead of showing a black
     // player for the rest of the phase.
-    if (!NativeMediaTverContainsId(
-            state.rejectedEpisodeIds, state.currentEpisodeId)) {
-      state.rejectedEpisodeIds.push_back(state.currentEpisodeId);
-    }
+    NativeMediaTverRejectEpisodeLocked(state, state.currentEpisodeId);
     state.startupFailureCount = 0;
   }
 
@@ -354,10 +484,7 @@ bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept {
   if (!sourceMatches) return false;
 
   if (missingFromLatest) {
-    if (!NativeMediaTverContainsId(
-            state.rejectedEpisodeIds, state.currentEpisodeId)) {
-      state.rejectedEpisodeIds.push_back(state.currentEpisodeId);
-    }
+    NativeMediaTverRejectEpisodeLocked(state, state.currentEpisodeId);
     state.lastAttemptAt = 0;
   }
 
@@ -374,13 +501,28 @@ bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept {
   state.mediaReady = false;
   state.startupFailureCount = 0;
   NativeMediaTverRebuildQueueLocked(state);
-  if (state.queueEpisodeIds.empty() && !state.latestEpisodeIds.empty()) {
-    // Every episode was consumed or rejected this phase; start a fresh
-    // cycle rather than leaving the pane black until the phase switches.
-    state.consumedEpisodeIds.clear();
-    state.rejectedEpisodeIds.clear();
-    NativeMediaTverRebuildQueueLocked(state);
+  return !state.queueEpisodeIds.empty();
+}
+
+// The page reported a definite unplayable signal (media error that cannot
+// recover, distribution-ended notice). Reject immediately instead of
+// waiting out the startup watchdog. Episodes that already reached actual
+// playback are never rejected from here.
+bool NativeMediaTverRejectCurrentEpisode(std::wstring_view source) noexcept {
+  auto& state = NativeMediaTverNativeQueue();
+  std::lock_guard lock(state.mutex);
+  if (!state.phaseActive || state.currentEpisodeId.empty() ||
+      state.mediaReady ||
+      !NativeMediaTverSourceMatchesEpisode(source, state.currentEpisodeId)) {
+    return false;
   }
+  NativeMediaTverRejectEpisodeLocked(state, state.currentEpisodeId);
+  state.currentEpisodeId.clear();
+  state.navigationStartedAt = 0;
+  state.startupReloadPending = false;
+  state.mediaReady = false;
+  state.startupFailureCount = 0;
+  NativeMediaTverRebuildQueueLocked(state);
   return !state.queueEpisodeIds.empty();
 }
 }  // namespace

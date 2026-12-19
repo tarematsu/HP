@@ -88,6 +88,29 @@ LR"JS(
     }
     state.questionnaireActive = Boolean(questionnaire);
   }
+)JS" LR"JS(  // Definite unplayable signals skip the episode immediately instead of
+  // waiting out the startup watchdog. Only dialog/overlay text counts:
+  // the same words in related-episode listings must not reject this one.
+  const reportUnplayable = () => {
+    if (!state.unplayableReported && !state.mediaInitSent) {
+      state.unplayableReported = true;
+      post('homepanel:tver-unplayable');
+    }
+    return 'recovery';
+  };
+  if (!state.mediaInitSent && !questionnaire &&
+      (!state.unplayableCheckedAt ||
+       now - state.unplayableCheckedAt >= 1000)) {
+    state.unplayableCheckedAt = now;
+    for (const dialog of document.querySelectorAll(
+        '[role="dialog"],[aria-modal="true"]')) {
+      if (!visible(dialog)) continue;
+      if (/配信(は|が)?終了|視聴できません|再生できません|この番組は現在/.test(
+              dialog.textContent || '')) {
+        return reportUnplayable();
+      }
+    }
+  }
   if (questionnaire) {
     // A questionnaire means playback has not started. Do not report
     // media-init here: the native startup watchdog must stay armed so an
@@ -476,6 +499,7 @@ LR"JS(
     if (state.video) {
       state.mediaKey = null;
       state.mediaInitSent = false;
+      state.unplayableReported = false;
       state.programPlayedSeconds = 0;
     }
     state.videoAbort?.abort();
@@ -542,7 +566,7 @@ LR"JS(
 
   // Only actual playback disarms the native startup watchdog. A black or
   // paused player (login wall, questionnaire, dead stream) must keep the
-  // 30-second startup timeout so the queue can skip the episode.
+  // startup timeout so the queue can skip the episode.
   if (!state.mediaInitSent && !video.paused && !video.ended &&
       video.readyState >= 2) {
     state.mediaInitSent = true;
@@ -637,7 +661,16 @@ LR"JS(
     if (video.volume !== 1.0) video.volume = 1.0;
   } catch (_) {}
 
-  if (video.error) return 'restart';
+)JS" LR"JS(  if (video.error) {
+    // Decode / unsupported-source errors before playback starts cannot
+    // recover by reloading; reject now. Network errors and ad errors keep
+    // the reload path, and errors after playback started only restart.
+    const code = Number(video.error.code || 0);
+    if (!adActive && !state.mediaInitSent && (code === 3 || code === 4)) {
+      return reportUnplayable();
+    }
+    return 'restart';
+  }
   if (video.paused && !video.ended) {
     try { video.play()?.catch?.(() => {}); }
     catch (_) {}

@@ -41,6 +41,7 @@ void NativeMediaTverMarkMediaReady(std::wstring_view source) noexcept;
 bool NativeMediaTverStartupExpired(
     std::wstring_view source, ULONGLONG now) noexcept;
 bool NativeMediaTverAdvanceEpisode(std::wstring_view source) noexcept;
+bool NativeMediaTverRejectCurrentEpisode(std::wstring_view source) noexcept;
 
 const wchar_t* ResolveNativeMediaPolicyScript(
     const wchar_t* script, ICoreWebView2* webview, HWND hostWindow,
@@ -415,6 +416,7 @@ void NativeMediaEnsureEventWakeBridge(
                 message == L"homepanel:tver-fullscreen-key" ||
                 message == L"homepanel:tver-media-init" ||
                 message == L"homepanel:tver-ended" ||
+                message == L"homepanel:tver-unplayable" ||
                 message == L"homepanel:tver-wake" ||
                 message.starts_with(L"homepanel:x-like:");
             if (!mediaMessage) return S_OK;
@@ -457,6 +459,11 @@ void NativeMediaEnsureEventWakeBridge(
             } else if (message == L"homepanel:tver-ended" &&
                        sourceContains(L"tver.jp/episodes/")) {
               if (NativeMediaTverAdvanceEpisode(source))
+                PostMessageW(hostWindow, WM_TIMER,
+                             kNativeMediaNavigationRetryTimer, 0);
+            } else if (message == L"homepanel:tver-unplayable" &&
+                       sourceContains(L"tver.jp/episodes/")) {
+              if (NativeMediaTverRejectCurrentEpisode(source))
                 PostMessageW(hostWindow, WM_TIMER,
                              kNativeMediaNavigationRetryTimer, 0);
             } else if (message == L"homepanel:tver-wake" &&

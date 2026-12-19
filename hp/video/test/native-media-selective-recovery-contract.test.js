@@ -23,8 +23,10 @@ test('TVer uses the same single wake timer for stalled, waiting and paused recov
   assert.doesNotMatch(tver, /recoveryPending|recoveryWakeTimer|armRecoveryWake|setInterval\s*\(/);
 });
 
-test('TVer recovery is one action per pass and escalates only hard media errors to restart', () => {
-  assert.match(tver, /if \(video\.error\) return 'restart'/);
+test('TVer recovery is one action per pass and escalates only hard media errors', () => {
+  assert.match(tver, /if \(video\.error\) \{/);
+  assert.match(tver, /code === 3 \|\| code === 4[\s\S]*reportUnplayable\(\)/);
+  assert.match(tver, /return 'restart';/);
   assert.match(tver, /video\.play\(\)\?\.catch/);
   assert.match(tver, /arm\(play, 'play', 1200\)/);
   assert.match(tver, /return 'recovery'/);
