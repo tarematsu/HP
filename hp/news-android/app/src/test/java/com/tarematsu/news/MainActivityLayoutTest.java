@@ -1990,6 +1990,69 @@ public class MainActivityLayoutTest {
         assertTrue(transferBalances[0] == 116728 - 4648);
         assertTrue(transferBalances[1]
                 == 116728 - 4648 - 21520);
+        // 月×口座 columns: per-bank month-end remaining and
+        // per-row 残り, with an Olive 定額自動入金 transfer
+        // (Dec 28 out of ゆうちょ, Jan 5 into 三井住友銀行).
+        org.json.JSONArray columnPayments =
+                new org.json.JSONArray(
+                "[{\"name\":\"Oliveカード\",\"amount\":4648,"
+                + "\"date\":\"2026-12-26\","
+                + "\"bank\":\"三井住友銀行\"},"
+                + "{\"name\":\"家賃\",\"amount\":35330,"
+                + "\"date\":\"2026-12-28\","
+                + "\"bank\":\"ゆうちょ銀行\"},"
+                + "{\"name\":\"定額自動入金（Olive）\","
+                + "\"amount\":30000,\"transfer\":true,"
+                + "\"transferOut\":true,"
+                + "\"date\":\"2026-12-28\","
+                + "\"bank\":\"ゆうちょ銀行\"},"
+                + "{\"name\":\"定額自動入金（Olive）\","
+                + "\"amount\":30000,\"transfer\":true,"
+                + "\"transferIn\":true,"
+                + "\"date\":\"2027-01-05\","
+                + "\"bank\":\"三井住友銀行\"},"
+                + "{\"name\":\"給料\",\"amount\":200000,"
+                + "\"income\":true,\"futureIncome\":true,"
+                + "\"date\":\"2027-01-08\","
+                + "\"bank\":\"ゆうちょ銀行\"},"
+                + "{\"name\":\"Oliveカード\",\"amount\":21520,"
+                + "\"date\":\"2027-01-26\","
+                + "\"bank\":\"三井住友銀行\"}]");
+        org.json.JSONObject columnCash =
+                new org.json.JSONObject(
+                "{\"ゆうちょ銀行\":112028,"
+                + "\"三井住友銀行\":4700}");
+        assertEquals("[ゆうちょ銀行, 三井住友銀行]",
+                NewsStore.paymentBanks(columnPayments,
+                        columnCash).toString());
+        java.util.List<java.util.Map<String, Long>> bankEnds =
+                NewsStore.paymentBankMonthEnds(columnPayments,
+                        columnCash, dec19);
+        // Dec: ゆうちょ 112,028-35,330-30,000=46,698;
+        // 三井住友 4,700-4,648=52 (30,000 in transit).
+        assertTrue(bankEnds.get(0).get("ゆうちょ銀行")
+                == 46698L);
+        assertTrue(bankEnds.get(0).get("三井住友銀行")
+                == 52L);
+        // Jan: ゆうちょ 46,698+200,000=246,698;
+        // 三井住友 52+30,000-21,520=8,532 (covered).
+        assertTrue(bankEnds.get(1).get("ゆうちょ銀行")
+                == 246698L);
+        assertTrue(bankEnds.get(1).get("三井住友銀行")
+                == 8532L);
+        java.util.Map<Integer, Long> remainings =
+                NewsStore.paymentRowRemainings(columnPayments,
+                        columnCash);
+        assertTrue(remainings.get(0) == 52L);
+        assertTrue(remainings.get(1) == 76698L);
+        assertTrue(remainings.get(2) == 46698L);
+        assertTrue(remainings.get(3) == 30052L);
+        assertTrue(remainings.get(5) == 8532L);
+        // No bank cash (old cache): no remainings, no ends.
+        assertTrue(NewsStore.paymentRowRemainings(
+                columnPayments, null).isEmpty());
+        assertTrue(NewsStore.paymentBankMonthEnds(
+                columnPayments, null, dec19).get(0).isEmpty());
         // Sliding minimum principal table.
         assertTrue(NewsStore.revolvingPrincipal(200000) == 3000);
         assertTrue(NewsStore.revolvingPrincipal(200001) == 4000);

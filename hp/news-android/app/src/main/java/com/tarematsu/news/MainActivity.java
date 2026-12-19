@@ -2471,6 +2471,23 @@ public class MainActivity extends Activity {
                 ? NewsStore.paymentGroupBalances(payments,
                         article.optLong("assetCashYen", 0), now)
                 : null;
+        // 月×口座 columns: each month splits into per-bank
+        // columns （ゆうちょ銀行 / 三井住友銀行 ...), each
+        // with its own month-end remaining at the bottom
+        // right; the overall 差し引き余剰 stays one line at
+        // the month's end. Older cached rows may lack
+        // assetBankCash; columns still split, remainings
+        // just stay hidden until the next refresh.
+        JSONObject bankCash =
+                article.optJSONObject("assetBankCash");
+        java.util.List<String> banks = NewsStore.paymentBanks(
+                payments, bankCash);
+        java.util.List<java.util.Map<String, Long>> bankEnds =
+                NewsStore.paymentBankMonthEnds(payments,
+                        bankCash, now);
+        java.util.Map<Integer, Long> remainings =
+                NewsStore.paymentRowRemainings(payments,
+                        bankCash);
         for (int groupIndex = 0;
                 groupIndex < paymentGroups.length; groupIndex++) {
             String group = paymentGroups[groupIndex];
@@ -2482,97 +2499,131 @@ public class MainActivity extends Activity {
                         dp(20)));
                 root.addView(spacer);
             }
-            int groupCount = 0;
-            for (int i = 0; i < payments.length(); i++) {
-                JSONObject payment = payments.optJSONObject(i);
-                if (payment != null && group.equals(
-                        paymentGroupOf(payment))) {
-                    groupCount++;
-                }
-            }
             // Heading is the group name only: no 総額 / 余剰
             // beside it (差し引き余剰 is at the list bottom).
             TextView groupTitle = tv(group, 14, INK, true);
             groupTitle.setPadding(0, dp(12), 0, dp(2));
             root.addView(groupTitle);
-            // 前月余剰 arrives on the 1st of next month, shown
-            // like salary income at the top of 来月支払い.
-            boolean carryover = groupIndex == 1
-                    && balances != null;
-            if (carryover) {
-                // Same two-line style as payments:
-                // "1/1 前月余剰" / "繰越".
-                root.addView(paymentLine(
-                        nextMonthFirstText(now) + " 前月余剰",
-                        NewsStore.formatSignedYen(balances[0]),
-                        balances[0] >= 0 ? MF_TEAL
-                                : Color.rgb(235, 90, 90),
-                        "繰越",
-                        MF_TEAL));
-                if (groupCount > 0) root.addView(divider());
+            boolean anyBank = false;
+            for (String bank : banks) {
+                java.util.List<Integer> rows =
+                        new java.util.ArrayList<>();
+                for (int i = 0; i < payments.length(); i++) {
+                    JSONObject payment =
+                            payments.optJSONObject(i);
+                    if (payment != null
+                            && bank.equals(
+                                    payment.optString("bank"))
+                            && group.equals(
+                                    paymentGroupOf(payment))) {
+                        rows.add(i);
+                    }
+                }
+                // 前月余剰 per bank, shown like income on the
+                // 1st at the top of each 来月 column.
+                boolean carryover = groupIndex == 1
+                        && bankEnds.get(0).containsKey(bank);
+                if (rows.isEmpty() && !carryover) continue;
+                anyBank = true;
+                TextView bankTitle = tv(bank, 13, GRAY, true);
+                bankTitle.setPadding(0, dp(10), 0, dp(0));
+                root.addView(bankTitle);
+                int shown = 0;
+                int rowTotal = rows.size()
+                        + (carryover ? 1 : 0);
+                if (carryover) {
+                    long carry = bankEnds.get(0).get(bank);
+                    root.addView(paymentOneLine(
+                            nextMonthFirstText(now)
+                                    + " 前月余剰",
+                            NewsStore.formatSignedYen(carry),
+                            carry >= 0 ? MF_TEAL
+                                    : Color.rgb(235, 90, 90),
+                            "",
+                            MF_TEAL,
+                            false, ""));
+                    shown++;
+                    if (shown < rowTotal) root.addView(divider());
+                }
+                for (int i : rows) {
+                    JSONObject payment =
+                            payments.optJSONObject(i);
+                    shown++;
+                    boolean paid = payment.optBoolean("paid");
+                    boolean income =
+                            payment.optBoolean("income");
+                    boolean transfer =
+                            payment.optBoolean("transfer");
+                    boolean transferIn =
+                            payment.optBoolean("transferIn");
+                    String date = payment.optString("date");
+                    String dateText = date.length() >= 10
+                            ? Integer.parseInt(
+                                    date.substring(5, 7))
+                                    + "/" + Integer.parseInt(
+                                            date.substring(8, 10))
+                            : date;
+                    // One line: "12/28 家賃 ¥35,330 残り¥55,714".
+                    // The name ellipsizes first; amount and
+                    // remaining always stay visible. Paid /
+                    // already-received rows show their status
+                    // instead of a remaining (already in cash).
+                    Long remaining = remainings.get(i);
+                    String tail;
+                    int tailColor;
+                    if (remaining != null) {
+                        tail = (remaining >= 0 ? "残り" : "不足")
+                                + NewsStore.formatYen(
+                                        Math.abs(remaining));
+                        tailColor = remaining >= 0 ? GRAY
+                                : Color.rgb(235, 90, 90);
+                    } else if (paid) {
+                        tail = "支払い済み";
+                        tailColor = GRAY;
+                    } else if (income) {
+                        tail = payment.optBoolean("actual")
+                                ? "入金済み" : "入金予定";
+                        tailColor = GRAY;
+                    } else {
+                        tail = payment.optString("statusText");
+                        tailColor = GRAY;
+                    }
+                    root.addView(paymentOneLine(
+                            (dateText.isEmpty() ? ""
+                                    : dateText + " ")
+                                    + payment.optString("name"),
+                            (income || transferIn ? "+"
+                                    : transfer ? "-" : "")
+                                    + NewsStore.formatYen(
+                                            payment.optLong(
+                                                    "amount", 0)),
+                            paid || transfer ? GRAY
+                                    : income ? MF_TEAL
+                                    : Color.rgb(235, 90, 90),
+                            tail, tailColor, paid,
+                            payment.optString("detail")));
+                    if (shown < rowTotal) root.addView(divider());
+                }
+                // This bank's month-end remaining, bottom
+                // right of its column.
+                Long end = bankEnds.get(groupIndex).get(bank);
+                if (end != null) {
+                    TextView endView = tv("月末残り "
+                            + NewsStore.formatSignedYen(end),
+                            13, end >= 0 ? MF_TEAL
+                                    : Color.rgb(235, 90, 90),
+                            true);
+                    endView.setGravity(Gravity.END);
+                    endView.setPadding(0, dp(6), 0, dp(2));
+                    root.addView(endView);
+                }
             }
-            if (groupCount == 0 && !carryover) {
+            if (!anyBank) {
                 TextView none = tv("なし", 13, GRAY, false);
                 none.setPadding(0, dp(4), 0, dp(8));
                 root.addView(none);
             }
-            int shown = 0;
-            for (int i = 0; i < payments.length(); i++) {
-                JSONObject payment = payments.optJSONObject(i);
-                if (payment == null || !group.equals(
-                        paymentGroupOf(payment))) continue;
-                shown++;
-                boolean paid = payment.optBoolean("paid");
-                boolean income = payment.optBoolean("income");
-                boolean transfer = payment.optBoolean("transfer");
-                boolean transferIn =
-                        payment.optBoolean("transferIn");
-                String date = payment.optString("date");
-                String dateText = date.length() >= 10
-                        ? Integer.parseInt(date.substring(5, 7))
-                                + "/" + Integer.parseInt(
-                                        date.substring(8, 10))
-                        : date;
-                boolean hasBalance =
-                        payment.optBoolean("hasBalance");
-                boolean sufficient =
-                        payment.optBoolean("sufficient");
-                String detail = payment.optString("detail");
-                // Two-line style: "10/1 三井住友カード" on the
-                // first line (amount stays at the right), the
-                // debit bank on the second line, with the
-                // status （支払い済み / 残高不明 / 不足…) after
-                // it and any breakdown detail below that.
-                String bank = payment.optString("bank");
-                String status = payment.optString("statusText");
-                String meta = bank
-                        + (status.isEmpty() ? ""
-                                : (bank.isEmpty() ? "" : "　")
-                                        + status)
-                        + (detail.isEmpty() ? ""
-                                : "\n" + detail);
-                root.addView(paymentLine(
-                        (dateText.isEmpty() ? ""
-                                : dateText + " ")
-                                + payment.optString("name"),
-                        (income || transferIn ? "+"
-                                : transfer ? "-" : "")
-                                + NewsStore.formatYen(
-                                        payment.optLong(
-                                                "amount", 0)),
-                        paid || transfer ? GRAY
-                                : income ? MF_TEAL
-                                : Color.rgb(235, 90, 90),
-                        meta,
-                        paid ? GRAY
-                                : !hasBalance ? GRAY
-                                : sufficient ? MF_TEAL
-                                : Color.rgb(235, 90, 90),
-                        paid));
-                if (shown < groupCount) root.addView(divider());
-            }
-            // 差し引き余剰 at the bottom right of the month's
-            // list.
+            // 差し引き余剰 at the bottom right of the month.
             if (balances != null) {
                 long balance = balances[groupIndex];
                 TextView balanceView = tv(
@@ -2587,6 +2638,45 @@ public class MainActivity extends Activity {
         return root;
     }
 
+    /**
+     * One-line payment row: "12/28 家賃 ¥35,330 残り¥55,714".
+     * The name takes the flexible width and ellipsizes;
+     * amount and tail （残り/不足/状態) never shrink. A
+     * breakdown detail, when present, goes on a small
+     * second line.
+     */
+    private View paymentOneLine(String name, String value,
+            int valueColor, String tail, int tailColor,
+            boolean dimName, String detail) {
+        LinearLayout line = col();
+        line.setPadding(0, dp(7), 0, dp(7));
+        LinearLayout top = row();
+        TextView nameView = tv(name, 14, dimName ? GRAY : INK,
+                false);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        top.addView(nameView, weight(1f));
+        TextView valueView = tv(value, 14, valueColor, true);
+        valueView.setSingleLine(true);
+        valueView.setPadding(dp(8), 0, 0, 0);
+        top.addView(valueView, wrap());
+        if (tail != null && !tail.isEmpty()) {
+            TextView tailView = tv(tail, 12, tailColor, false);
+            tailView.setSingleLine(true);
+            tailView.setPadding(dp(8), 0, 0, 0);
+            top.addView(tailView, wrap());
+        }
+        line.addView(top);
+        if (detail != null && !detail.isEmpty()) {
+            TextView detailView = tv(detail, 12, GRAY, false);
+            detailView.setMaxLines(2);
+            detailView.setPadding(0, dp(2), 0, 0);
+            line.addView(detailView);
+        }
+        return line;
+    }
+
     /** "1/1" for the 1st of next month (JST). */
     private String nextMonthFirstText(long now) {
         java.util.Calendar cal = java.util.Calendar.getInstance(
@@ -2594,38 +2684,6 @@ public class MainActivity extends Activity {
         cal.setTimeInMillis(now);
         cal.add(java.util.Calendar.MONTH, 1);
         return (cal.get(java.util.Calendar.MONTH) + 1) + "/1";
-    }
-
-    private View paymentLine(String name, String value,
-            int valueColor, String meta, int metaColor) {
-        return paymentLine(name, value, valueColor, meta,
-                metaColor, false);
-    }
-
-    private View paymentLine(String name, String value,
-            int valueColor, String meta, int metaColor,
-            boolean dimName) {
-        LinearLayout line = col();
-        line.setPadding(0, dp(8), 0, dp(8));
-        LinearLayout top = row();
-        TextView nameView = tv(name, 15, dimName ? GRAY : INK,
-                false);
-        nameView.setMaxLines(2);
-        nameView.setEllipsize(
-                android.text.TextUtils.TruncateAt.END);
-        top.addView(nameView, weight(1f));
-        TextView valueView = tv(value, 15, valueColor, true);
-        valueView.setGravity(Gravity.END);
-        valueView.setSingleLine(true);
-        top.addView(valueView, wrap());
-        line.addView(top);
-        if (meta != null && !meta.isEmpty()) {
-            TextView metaView = tv(meta, 12, metaColor, false);
-            metaView.setMaxLines(2);
-            metaView.setPadding(0, dp(2), 0, 0);
-            line.addView(metaView);
-        }
-        return line;
     }
 
     /**

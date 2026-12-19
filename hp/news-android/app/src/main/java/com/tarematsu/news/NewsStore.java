@@ -3361,9 +3361,25 @@ final class NewsStore {
      * Returns null when no bank deposit category is present.
      */
     static Long bankCashYen(JSONArray categories) {
-        if (categories == null) return null;
+        java.util.Map<String, Long> byBank =
+                bankCashByBank(categories);
+        if (byBank.isEmpty()) return null;
         long cashYen = 0;
-        boolean hasCash = false;
+        for (long amount : byBank.values()) cashYen += amount;
+        return cashYen;
+    }
+
+    /**
+     * Bank cash per bank (ゆうちょ銀行 / 三井住友銀行 ...),
+     * same deposit-only rule as bankCashYen. A deposit
+     * category without an account breakdown is keyed by the
+     * category name. Empty when no bank deposit is present.
+     */
+    static java.util.Map<String, Long> bankCashByBank(
+            JSONArray categories) {
+        java.util.Map<String, Long> byBank =
+                new java.util.LinkedHashMap<>();
+        if (categories == null) return byBank;
         for (int i = 0; i < categories.length(); i++) {
             JSONObject category = categories.optJSONObject(i);
             if (category == null) continue;
@@ -3374,8 +3390,9 @@ final class NewsStore {
             }
             JSONArray accounts = category.optJSONArray("accounts");
             if (accounts == null || accounts.length() == 0) {
-                cashYen += category.optLong("amountYen", 0);
-                hasCash = true;
+                byBank.merge(name,
+                        category.optLong("amountYen", 0),
+                        Long::sum);
                 continue;
             }
             for (int j = 0; j < accounts.length(); j++) {
@@ -3388,11 +3405,168 @@ final class NewsStore {
                         || accountName.contains("SBI")) {
                     continue;
                 }
-                cashYen += account.optLong("amountYen", 0);
-                hasCash = true;
+                byBank.merge(accountName,
+                        account.optLong("amountYen", 0),
+                        Long::sum);
             }
         }
-        return hasCash ? cashYen : null;
+        return byBank;
+    }
+
+    /** Banks shown as 支払い管理 columns, in display order:
+     *  ゆうちょ銀行, 三井住友銀行, then any other bank that
+     *  has a payment row or known cash, in encounter order. */
+    static List<String> paymentBanks(JSONArray payments,
+            JSONObject bankCash) {
+        List<String> banks = new ArrayList<>();
+        java.util.function.Consumer<String> add = bank -> {
+            if (bank != null && !bank.isEmpty()
+                    && !banks.contains(bank)) {
+                banks.add(bank);
+            }
+        };
+        // Preferred order first when present at all.
+        java.util.Set<String> present =
+                new java.util.HashSet<>();
+        if (payments != null) {
+            for (int i = 0; i < payments.length(); i++) {
+                JSONObject payment = payments.optJSONObject(i);
+                if (payment != null) {
+                    present.add(payment.optString("bank"));
+                }
+            }
+        }
+        if (bankCash != null) {
+            java.util.Iterator<String> keys = bankCash.keys();
+            while (keys.hasNext()) present.add(keys.next());
+        }
+        for (String preferred : new String[] {
+                "ゆうちょ銀行", "三井住友銀行"}) {
+            if (present.contains(preferred)) add.accept(preferred);
+        }
+        if (payments != null) {
+            for (int i = 0; i < payments.length(); i++) {
+                JSONObject payment = payments.optJSONObject(i);
+                if (payment != null) {
+                    add.accept(payment.optString("bank"));
+                }
+            }
+        }
+        if (bankCash != null) {
+            java.util.Iterator<String> keys = bankCash.keys();
+            while (keys.hasNext()) add.accept(keys.next());
+        }
+        return banks;
+    }
+
+    /**
+     * Signed effect of one payment row on its bank's cash:
+     * unpaid payment / transfer-out subtract, future income /
+     * transfer-in add. 支払い済み and already-received income
+     * are inside the current cash balance, so they move
+     * nothing. Returns null for rows with no cash effect.
+     */
+    static Long paymentRowEffect(JSONObject payment) {
+        if (payment == null) return null;
+        long amount = payment.optLong("amount", 0);
+        if (payment.optBoolean("paid")) return null;
+        if (payment.optBoolean("transferIn")) return amount;
+        if (payment.optBoolean("transfer")) return -amount;
+        if (payment.optBoolean("income")) {
+            return payment.optBoolean("futureIncome")
+                    ? amount : null;
+        }
+        return -amount;
+    }
+
+    /**
+     * Per-bank projected month-end remaining for 支払い管理
+     * columns: [今月, 来月] maps of bank -> remaining yen,
+     * starting from each bank's current cash and applying
+     * that bank's rows (payments, future income, transfers)
+     * in date order. Banks without known cash are absent.
+     * Transfer cash in transit between months makes the
+     * column sum differ from the overall 差し引き余剰 by
+     * the in-transit amount; that is the real cash position.
+     */
+    static List<java.util.Map<String, Long>>
+            paymentBankMonthEnds(JSONArray payments,
+                    JSONObject bankCash, long updatedAt) {
+        List<java.util.Map<String, Long>> ends =
+                new ArrayList<>();
+        ends.add(new java.util.LinkedHashMap<>());
+        ends.add(new java.util.LinkedHashMap<>());
+        if (bankCash == null) return ends;
+        String[] labels = paymentGroupLabels(updatedAt);
+        java.util.Map<String, Long> running =
+                new java.util.LinkedHashMap<>();
+        java.util.Iterator<String> keys = bankCash.keys();
+        while (keys.hasNext()) {
+            String bank = keys.next();
+            running.put(bank, bankCash.optLong(bank, 0));
+        }
+        for (int groupIndex = 0; groupIndex < 2; groupIndex++) {
+            if (payments != null) {
+                for (int i = 0; i < payments.length(); i++) {
+                    JSONObject payment =
+                            payments.optJSONObject(i);
+                    if (payment == null) continue;
+                    if (!labels[groupIndex].equals(paymentGroup(
+                            payment.optString("date"),
+                            updatedAt))) {
+                        continue;
+                    }
+                    String bank = payment.optString("bank");
+                    Long effect = paymentRowEffect(payment);
+                    if (effect == null
+                            || !running.containsKey(bank)) {
+                        continue;
+                    }
+                    running.put(bank,
+                            running.get(bank) + effect);
+                }
+            }
+            ends.get(groupIndex).putAll(running);
+        }
+        return ends;
+    }
+
+    /**
+     * Projected bank remaining right after each payment row
+     * (for the one-line "残り○○円" display), keyed by row
+     * index in the payments array. Rows with no cash effect
+     * （支払い済み・入金済み) or unknown bank cash are absent.
+     * Rows are applied in array order, which
+     * buildAssetPayments keeps date-sorted across both
+     * months, so 来月 rows continue from 今月's remaining.
+     */
+    static java.util.Map<Integer, Long> paymentRowRemainings(
+            JSONArray payments, JSONObject bankCash) {
+        java.util.Map<Integer, Long> remainings =
+                new java.util.HashMap<>();
+        if (payments == null || bankCash == null) {
+            return remainings;
+        }
+        java.util.Map<String, Long> running =
+                new java.util.HashMap<>();
+        java.util.Iterator<String> keys = bankCash.keys();
+        while (keys.hasNext()) {
+            String bank = keys.next();
+            running.put(bank, bankCash.optLong(bank, 0));
+        }
+        for (int i = 0; i < payments.length(); i++) {
+            JSONObject payment = payments.optJSONObject(i);
+            if (payment == null) continue;
+            String bank = payment.optString("bank");
+            Long effect = paymentRowEffect(payment);
+            if (effect == null || !running.containsKey(bank)) {
+                continue;
+            }
+            long remaining = running.get(bank) + effect;
+            running.put(bank, remaining);
+            remainings.put(i, remaining);
+        }
+        return remainings;
     }
 
     /** "差し引き余剰 ¥61,656" / "差し引き不足 ¥1,000". */
@@ -4402,30 +4576,49 @@ final class NewsStore {
                     ? paymentGroupBalances(payments, cashYen,
                             updatedAt)
                     : null;
-            String lastGroup = "";
-            for (int i = 0; i < payments.length(); i++) {
-                JSONObject payment = payments.optJSONObject(i);
-                if (payment == null) continue;
-                String group = payment.optString("group");
-                if (!group.equals(lastGroup)) {
-                    if (!lastGroup.isEmpty()
-                            && groupBalances != null) {
-                        paymentBody.append(paymentBalanceText(
-                                groupBalances[
-                                        groupLabels[0].equals(
-                                                lastGroup)
-                                                ? 0 : 1]))
-                                .append("\n");
+            JSONObject bankCashJson = new JSONObject();
+            for (java.util.Map.Entry<String, Long> entry
+                    : bankCashByBank(categories).entrySet()) {
+                bankCashJson.put(entry.getKey(),
+                        entry.getValue().longValue());
+            }
+            List<String> banks = paymentBanks(payments,
+                    hasCash ? bankCashJson : null);
+            List<java.util.Map<String, Long>> bankEnds =
+                    paymentBankMonthEnds(payments,
+                            hasCash ? bankCashJson : null,
+                            updatedAt);
+            java.util.Map<Integer, Long> remainings =
+                    paymentRowRemainings(payments,
+                            hasCash ? bankCashJson : null);
+            // 月×口座 columns, one line per row:
+            // "12/28 家賃 ¥35,330 残り¥55,714".
+            for (int groupIndex = 0; groupIndex < 2;
+                    groupIndex++) {
+                paymentBody.append(groupLabels[groupIndex])
+                        .append("\n");
+                for (String bank : banks) {
+                    List<Integer> rows = new ArrayList<>();
+                    for (int i = 0; i < payments.length(); i++) {
+                        JSONObject payment =
+                                payments.optJSONObject(i);
+                        if (payment != null
+                                && bank.equals(payment
+                                        .optString("bank"))
+                                && groupLabels[groupIndex]
+                                        .equals(paymentGroup(
+                                                payment.optString(
+                                                        "date"),
+                                                updatedAt))) {
+                            rows.add(i);
+                        }
                     }
-                    lastGroup = group;
-                    // Heading is the group name only (no 総額 /
-                    // 余剰 beside it); the 差し引き余剰 sits at
-                    // the bottom of each month's list.
-                    paymentBody.append(group).append("\n");
-                    if (groupLabels[1].equals(group)
-                            && groupBalances != null) {
-                        // 前月余剰 arrives on the 1st, like
-                        // salary income.
+                    boolean carryover = groupIndex == 1
+                            && bankEnds.get(0).containsKey(bank);
+                    if (rows.isEmpty() && !carryover) continue;
+                    paymentBody.append("【").append(bank)
+                            .append("】\n");
+                    if (carryover) {
                         java.util.Calendar cal =
                                 java.util.Calendar.getInstance(
                                         java.util.TimeZone
@@ -4442,31 +4635,61 @@ final class NewsStore {
                                                 .MONTH) + 1))
                                 .append("　前月余剰　")
                                 .append(formatSignedYen(
-                                        groupBalances[0]))
-                                .append("\n　繰越\n");
+                                        bankEnds.get(0)
+                                                .get(bank)))
+                                .append("\n");
+                    }
+                    for (int i : rows) {
+                        JSONObject payment =
+                                payments.optJSONObject(i);
+                        boolean income = payment
+                                .optBoolean("income");
+                        boolean transferIn = payment
+                                .optBoolean("transferIn");
+                        boolean transfer = payment
+                                .optBoolean("transfer");
+                        paymentBody.append(payment
+                                        .optString("date"))
+                                .append("　")
+                                .append(payment.optString("name"))
+                                .append("　")
+                                .append(income || transferIn
+                                        ? "+" : transfer
+                                        ? "-" : "")
+                                .append(formatYen(payment
+                                        .optLong("amount", 0)));
+                        Long remaining = remainings.get(i);
+                        if (remaining != null) {
+                            paymentBody.append("　")
+                                    .append(remaining >= 0
+                                            ? "残り"
+                                            : "不足")
+                                    .append(formatYen(
+                                            Math.abs(remaining)));
+                        } else if (payment.optBoolean("paid")) {
+                            paymentBody.append("　支払い済み");
+                        }
+                        String detail = payment
+                                .optString("detail");
+                        if (!detail.isEmpty()) {
+                            paymentBody.append("\n　")
+                                    .append(detail);
+                        }
+                        paymentBody.append("\n");
+                    }
+                    Long end = bankEnds.get(groupIndex)
+                            .get(bank);
+                    if (end != null) {
+                        paymentBody.append("月末残り ")
+                                .append(formatSignedYen(end))
+                                .append("\n");
                     }
                 }
-                paymentBody.append(payment.optString("date"))
-                        .append("　")
-                        .append(payment.optString("name"))
-                        .append(payment.optString("detail").isEmpty()
-                                ? "" : "（"
-                                        + payment.optString("detail")
-                                        + "）")
-                        .append("　")
-                        .append(formatYen(
-                                payment.optLong("amount", 0)))
-                        .append("\n　")
-                        .append(payment.optString("bank"))
-                        .append("　")
-                        .append(payment.optString("statusText"))
-                        .append("\n");
-            }
-            if (!lastGroup.isEmpty() && groupBalances != null) {
-                paymentBody.append(paymentBalanceText(
-                        groupBalances[groupLabels[0].equals(
-                                lastGroup) ? 0 : 1]))
-                        .append("\n");
+                if (groupBalances != null) {
+                    paymentBody.append(paymentBalanceText(
+                            groupBalances[groupIndex]))
+                            .append("\n");
+                }
             }
             JSONObject paymentItem = externalItem("資産",
                     "支払いリスト",
@@ -4477,6 +4700,9 @@ final class NewsStore {
             paymentItem.put("assetPayments", payments);
             if (hasCash) {
                 paymentItem.put("assetCashYen", cashYen);
+                // Per-bank cash for the 月×口座 columns and
+                // each row's 残り display.
+                paymentItem.put("assetBankCash", bankCashJson);
             }
             paymentItem.put("body", paymentBody.toString());
             paymentItem.put("commentsDisabled", true);
