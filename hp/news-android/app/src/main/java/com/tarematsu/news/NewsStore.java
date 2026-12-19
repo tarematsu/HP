@@ -1747,10 +1747,11 @@ final class NewsStore {
     // network: it reuses the weather tab's auto-refresh cache.
     // v2: monochrome-symbol format; the new key drops the
     // old text format instead of showing it until next fetch.
+    // v3: high/low dropped from the line (user request).
     private static final String KEY_WEATHER_SUMMARY =
-            "weatherSummaryTextV2";
+            "weatherSummaryTextV3";
     private static final String KEY_WEATHER_SUMMARY_AT =
-            "weatherSummaryAtV2";
+            "weatherSummaryAtV3";
     private static final long WEATHER_SUMMARY_MAX_AGE_MS =
             12L * 60 * 60 * 1000;
 
@@ -1783,21 +1784,13 @@ final class NewsStore {
         }
     }
 
-    /** "外12℃ ↑15° ↓4° ☀︎ ☂︎20%" or null. */
+    /** "外12℃ ☀︎ ☂︎20%" or null (no high/low). */
     static String formatWeatherSummary(JSONObject panel) {
         if (panel == null) return null;
         StringBuilder out = new StringBuilder();
         double temp = panel.optDouble("weatherTemp", Double.NaN);
         if (!Double.isNaN(temp)) {
             out.append("外").append(Math.round(temp)).append("℃");
-        }
-        double max = panel.optDouble("weatherMax", Double.NaN);
-        double min = panel.optDouble("weatherMin", Double.NaN);
-        if (!Double.isNaN(max) && !Double.isNaN(min)) {
-            if (out.length() > 0) out.append(' ');
-            out.append("↑").append(Math.round(max))
-                    .append("° ↓").append(Math.round(min))
-                    .append('°');
         }
         String mark = weatherCodeMark(
                 panel.optInt("weatherCode", -1),

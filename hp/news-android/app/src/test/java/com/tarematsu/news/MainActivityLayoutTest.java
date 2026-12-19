@@ -2457,7 +2457,7 @@ public class MainActivityLayoutTest {
             panel.put("weatherMax", 15.2);
             panel.put("weatherMin", 3.6);
             panel.put("weatherPopMax", 20);
-            assertEquals("外12℃ ↑15° ↓4° ☀︎ ☂︎20%",
+            assertEquals("外12℃ ☀︎ ☂︎20%",
                     NewsStore.formatWeatherSummary(panel));
             org.json.JSONObject bare = new org.json.JSONObject();
             bare.put("weatherCode", 3);
@@ -2471,7 +2471,7 @@ public class MainActivityLayoutTest {
             rainy.put("weatherMax", 11.0);
             rainy.put("weatherMin", 6.0);
             rainy.put("weatherPopMax", 80);
-            assertEquals("外9℃ ↑11° ↓6° ☂︎80%",
+            assertEquals("外9℃ ☂︎80%",
                     NewsStore.formatWeatherSummary(rainy));
             org.json.JSONObject night = new org.json.JSONObject();
             night.put("weatherCode", 0);
