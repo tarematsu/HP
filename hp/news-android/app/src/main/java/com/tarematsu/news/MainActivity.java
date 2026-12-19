@@ -337,6 +337,21 @@ public class MainActivity extends Activity {
     private static final int CHUNK = 30;
     private int visibleCount = CHUNK;
     private BaseAdapter listAdapter;
+    // List row view types: separating them makes ListView hand
+    // back a convertView built for the same kind of row, so
+    // article / mail rows can be rebound through a holder and
+    // the giant single rows can be returned as-is (see
+    // refreshList). Hero / market rows are still rebuilt, but
+    // their scrap never mixes into other row kinds.
+    private static final int ROW_ASSET_DASHBOARD = 0;
+    private static final int ROW_PAYMENT_LIST = 1;
+    private static final int ROW_WEATHER_PANEL = 2;
+    private static final int ROW_WEATHER_RADAR = 3;
+    private static final int ROW_MARKET = 4;
+    private static final int ROW_MAIL = 5;
+    private static final int ROW_HERO = 6;
+    private static final int ROW_ARTICLE = 7;
+    private static final int ROW_TYPE_COUNT = 8;
     private int listPosition;
     // Process-restart restore pendings: applied once the
     // cached category lands, discarded on any user
@@ -2124,7 +2139,7 @@ public class MainActivity extends Activity {
         Long cachedStamp = categoryStoreStamps.get(category);
         if (cachedRows != null && cachedStamp != null
                 && cachedStamp != 0
-                && cachedStamp == NewsStore.storeStamp(this)
+                && cachedStamp == NewsStore.storeStamp(this, category)
                 && pendingDetailKey.isEmpty()
                 && !openMailRefresh) {
             categoryLoading = false;
@@ -2167,7 +2182,8 @@ public class MainActivity extends Activity {
             // store mid-parse, the stamp stays behind and
             // the next switch re-parses instead of trusting
             // rows that may predate that write.
-            final long stampAtParse = NewsStore.storeStamp(this);
+            final long stampAtParse =
+                    NewsStore.storeStamp(this, category);
             try {
                 JSONObject meta = NewsStore.loadCategory(this, category);
                 loaded = meta.optJSONArray("articles");
@@ -2359,6 +2375,57 @@ public class MainActivity extends Activity {
         setStatusText("更新 " + when + tail);
     }
 
+    /**
+     * Row kind for a list position, in the same precedence the
+     * adapter's getView always used. getItemViewType and
+     * getView share this so a convertView can only ever be a
+     * row of the kind being bound.
+     */
+    private int listRowType(int i, JSONObject article) {
+        if (article != null) {
+            if (article.optBoolean("assetDashboard")) {
+                return ROW_ASSET_DASHBOARD;
+            }
+            if (article.optJSONArray("assetPayments") != null) {
+                return ROW_PAYMENT_LIST;
+            }
+            if (article.optBoolean("weatherPanel")) {
+                return ROW_WEATHER_PANEL;
+            }
+            if (article.optBoolean("weatherRadar")) {
+                return ROW_WEATHER_RADAR;
+            }
+            if (article.optInt("marketOrder", 0) > 0) {
+                return ROW_MARKET;
+            }
+            if (!article.optString("mailId").isEmpty()) {
+                return ROW_MAIL;
+            }
+        }
+        return i == 0 ? ROW_HERO : ROW_ARTICLE;
+    }
+
+    /**
+     * Giant single rows (asset dashboard / payment list /
+     * weather panel / radar) are far too stateful to rebind
+     * field by field, so they are cached whole: the convert
+     * view comes back untouched while it still shows the very
+     * same article object (identity, tagged on the root), and
+     * is rebuilt from scratch for any other object. A rebuilt
+     * row therefore always reflects fresh data, while scroll /
+     * notify passes over unchanged data skip the rebuild (and
+     * keep in-row state such as the 今月/先月 toggle).
+     */
+    private View bigRow(View convert, JSONObject article,
+                        java.util.function.Supplier<View> builder) {
+        if (convert != null && convert.getTag() == article) {
+            return convert;
+        }
+        View row = builder.get();
+        row.setTag(article);
+        return row;
+    }
+
     private void refreshList() {
         updateStatus();
         if (listView == null) return;
@@ -2376,36 +2443,38 @@ public class MainActivity extends Activity {
                     return articles.optJSONObject(i);
                 }
                 @Override public long getItemId(int i) { return i; }
+                @Override public int getViewTypeCount() {
+                    return ROW_TYPE_COUNT;
+                }
+                @Override public int getItemViewType(int i) {
+                    return listRowType(i,
+                            articles.optJSONObject(i));
+                }
                 @Override public View getView(int i, View convert,
                                               ViewGroup parent) {
                     JSONObject article = articles.optJSONObject(i);
-                    if (article != null
-                            && article.optBoolean("assetDashboard")) {
-                        return assetDashboardRow(article);
+                    switch (listRowType(i, article)) {
+                        case ROW_ASSET_DASHBOARD:
+                            return bigRow(convert, article,
+                                    () -> assetDashboardRow(article));
+                        case ROW_PAYMENT_LIST:
+                            return bigRow(convert, article,
+                                    () -> paymentListRow(article));
+                        case ROW_WEATHER_PANEL:
+                            return bigRow(convert, article,
+                                    () -> weatherPanelRow(article));
+                        case ROW_WEATHER_RADAR:
+                            return bigRow(convert, article,
+                                    () -> weatherRadarRow(article));
+                        case ROW_MARKET:
+                            return marketRow(article);
+                        case ROW_MAIL:
+                            return mailRow(article, convert);
+                        case ROW_HERO:
+                            return heroRow(article);
+                        default:
+                            return articleRow(article, convert);
                     }
-                    if (article != null
-                            && article.optJSONArray("assetPayments")
-                                    != null) {
-                        return paymentListRow(article);
-                    }
-                    if (article != null
-                            && article.optBoolean("weatherPanel")) {
-                        return weatherPanelRow(article);
-                    }
-                    if (article != null
-                            && article.optBoolean("weatherRadar")) {
-                        return weatherRadarRow(article);
-                    }
-                    if (article != null
-                            && article.optInt("marketOrder", 0) > 0) {
-                        return marketRow(article);
-                    }
-                    if (article != null
-                            && !article.optString("mailId").isEmpty()) {
-                        return mailRow(article);
-                    }
-                    return i == 0 ? heroRow(article)
-                            : articleRow(article);
                 }
             };
         }
@@ -3091,16 +3160,37 @@ public class MainActivity extends Activity {
      * deterministic color disc.
      */
     private View mailAvatar(String from, int sizeDp) {
+        ImageView image = new ImageView(this);
+        TextView text = new TextView(this);
+        bindMailAvatar(image, text, from, sizeDp);
+        return image.getVisibility() == View.VISIBLE
+                ? image : text;
+    }
+
+    /**
+     * Bind a sender avatar onto a reusable ImageView/TextView
+     * pair: official-icon senders show the image, everyone
+     * else the initial-letter disc. Exactly one of the pair
+     * is visible afterwards and the hidden one is cleared, so
+     * a recycled mail row can switch between the two forms
+     * without leaking the previous sender.
+     */
+    private void bindMailAvatar(ImageView image, TextView text,
+                                String from, int sizeDp) {
         String name = mailSenderName(from);
         int icon = mailSenderIconResource(from);
         if (icon != 0) {
-            ImageView avatar = new ImageView(this);
-            avatar.setImageResource(icon);
-            avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            avatar.setBackground(rounded(Color.WHITE, sizeDp / 2));
-            avatar.setClipToOutline(true);
-            avatar.setContentDescription("差出人アイコン " + name);
-            return avatar;
+            text.setVisibility(View.GONE);
+            text.setText("");
+            text.setContentDescription(null);
+            image.setVisibility(View.VISIBLE);
+            image.setPadding(0, 0, 0, 0);
+            image.setImageResource(icon);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(rounded(Color.WHITE, sizeDp / 2));
+            image.setClipToOutline(true);
+            image.setContentDescription("差出人アイコン " + name);
+            return;
         }
         String lower = (name + " " + mailSenderEmail(from))
                 .toLowerCase(Locale.ROOT);
@@ -3131,82 +3221,155 @@ public class MainActivity extends Activity {
             bg = palette[Math.floorMod(lower.hashCode(),
                     palette.length)];
         }
-        TextView avatar = tv(label, label.length() > 2 ? 11 : 17,
-                fg, true);
-        avatar.setGravity(Gravity.CENTER);
-        avatar.setSingleLine(true);
-        avatar.setBackground(rounded(bg, sizeDp / 2));
-        avatar.setContentDescription("差出人アイコン " + name);
-        return avatar;
+        image.setVisibility(View.GONE);
+        image.setImageDrawable(null);
+        image.setContentDescription(null);
+        text.setVisibility(View.VISIBLE);
+        text.setText(label);
+        text.setTextSize(label.length() > 2 ? 11 : 17);
+        text.setTextColor(fg);
+        text.setTypeface(Typeface.DEFAULT_BOLD);
+        text.setPadding(0, 0, 0, 0);
+        text.setGravity(Gravity.CENTER);
+        text.setSingleLine(true);
+        text.setBackground(rounded(bg, sizeDp / 2));
+        text.setContentDescription("差出人アイコン " + name);
+    }
+
+    /** Reusable views of one mail row; see mailRow. */
+    private static final class MailHolder {
+        LinearLayout card;
+        ImageView avatarImage;
+        TextView avatarText;
+        TextView from;
+        TextView date;
+        TextView dot;
+        TextView subject;
+        TextView snip;
+        TextView chip;
     }
 
     /**
      * Gmail-style mail card row: sender avatar, name + time +
-     * unread dot, subject, snippet + label chip.
+     * unread dot, subject, snippet + label chip. Recycled
+     * through a holder: the view tree (including both avatar
+     * forms, the unread dot and the label chip) is built once
+     * and every bind resets text, color, typeface and
+     * visibility, so no state from the previous mail leaks.
      */
-    private View mailRow(JSONObject mail) {
-        boolean unread = mail.optBoolean("unread", false);
-        LinearLayout outer = col();
-        outer.setPadding(dp(10), dp(4), dp(10), dp(4));
-        outer.setBackgroundColor(BG);
-        LinearLayout card = row();
-        card.setGravity(Gravity.TOP);
-        card.setPadding(dp(12), dp(12), dp(12), dp(12));
-        card.setBackground(rounded(
-                unread ? Color.rgb(32, 38, 48) : BG2, 18));
-        card.addView(mailAvatar(mail.optString("source"), 44),
-                new LinearLayout.LayoutParams(dp(44), dp(44)));
+    private View mailRow(JSONObject mail, View convert) {
+        MailHolder holder;
+        LinearLayout outer;
+        if (convert != null
+                && convert.getTag() instanceof MailHolder) {
+            outer = (LinearLayout) convert;
+            holder = (MailHolder) convert.getTag();
+        } else {
+            holder = new MailHolder();
+            outer = col();
+            outer.setPadding(dp(10), dp(4), dp(10), dp(4));
+            outer.setBackgroundColor(BG);
+            holder.card = row();
+            holder.card.setGravity(Gravity.TOP);
+            holder.card.setPadding(dp(12), dp(12), dp(12), dp(12));
+            // Both avatar forms live in one 44dp frame;
+            // bindMailAvatar shows exactly one of them.
+            FrameLayout avatar = new FrameLayout(this);
+            holder.avatarImage = new ImageView(this);
+            avatar.addView(holder.avatarImage,
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+            holder.avatarText = new TextView(this);
+            avatar.addView(holder.avatarText,
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+            holder.card.addView(avatar,
+                    new LinearLayout.LayoutParams(dp(44), dp(44)));
 
-        LinearLayout middle = col();
-        LinearLayout.LayoutParams middleParams = weight(1f);
-        middleParams.leftMargin = dp(12);
-        LinearLayout head = row();
-        TextView from = tv(mailSenderName(mail.optString("source")),
-                16, unread ? INK : GRAY, unread);
-        from.setSingleLine(true);
-        from.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        head.addView(from, weight(1f));
-        TextView date = tv(mailTimeText(
-                mail.optLong("pubEpoch", 0),
-                System.currentTimeMillis()),
-                13, unread ? INK : GRAY, unread);
-        date.setSingleLine(true);
-        head.addView(date);
-        if (unread) {
-            TextView dot = tv(" ●", 10, BLUE, true);
-            dot.setContentDescription("未読");
-            head.addView(dot);
-        }
-        middle.addView(head);
-        TextView subject = tv(mail.optString("title"), 15,
-                unread ? INK : GRAY, unread);
-        subject.setSingleLine(true);
-        subject.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        subject.setPadding(0, dp(2), 0, 0);
-        middle.addView(subject);
-        LinearLayout snippetRow = row();
-        String snippet = mail.optString("description")
-                .replaceAll("\\s+", " ").trim();
-        TextView snip = tv(snippet, 14, FAINT, false);
-        snip.setSingleLine(true);
-        snip.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        snip.setPadding(0, dp(2), 0, 0);
-        snippetRow.addView(snip, weight(1f));
-        String label = mailLabel(mail);
-        if (!label.isEmpty()) {
-            TextView chip = tv(label, 11, Color.WHITE, false);
-            chip.setSingleLine(true);
-            chip.setPadding(dp(8), dp(2), dp(8), dp(2));
-            chip.setBackground(rounded(
+            LinearLayout middle = col();
+            LinearLayout.LayoutParams middleParams = weight(1f);
+            middleParams.leftMargin = dp(12);
+            LinearLayout head = row();
+            holder.from = tv("", 16, GRAY, false);
+            holder.from.setSingleLine(true);
+            holder.from.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            head.addView(holder.from, weight(1f));
+            holder.date = tv("", 13, GRAY, false);
+            holder.date.setSingleLine(true);
+            head.addView(holder.date);
+            holder.dot = tv(" ●", 10, BLUE, true);
+            holder.dot.setContentDescription("未読");
+            head.addView(holder.dot);
+            middle.addView(head);
+            holder.subject = tv("", 15, GRAY, false);
+            holder.subject.setSingleLine(true);
+            holder.subject.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            holder.subject.setPadding(0, dp(2), 0, 0);
+            middle.addView(holder.subject);
+            LinearLayout snippetRow = row();
+            holder.snip = tv("", 14, FAINT, false);
+            holder.snip.setSingleLine(true);
+            holder.snip.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            holder.snip.setPadding(0, dp(2), 0, 0);
+            snippetRow.addView(holder.snip, weight(1f));
+            holder.chip = tv("", 11, Color.WHITE, false);
+            holder.chip.setSingleLine(true);
+            holder.chip.setPadding(dp(8), dp(2), dp(8), dp(2));
+            holder.chip.setBackground(rounded(
                     Color.rgb(37, 84, 160), 6));
             LinearLayout.LayoutParams chipParams = wrap();
             chipParams.leftMargin = dp(8);
-            snippetRow.addView(chip, chipParams);
-        }
-        middle.addView(snippetRow);
-        card.addView(middle, middleParams);
+            snippetRow.addView(holder.chip, chipParams);
+            middle.addView(snippetRow);
+            holder.card.addView(middle, middleParams);
 
-        outer.addView(card);
+            outer.addView(holder.card);
+            outer.setTag(holder);
+        }
+
+        boolean unread = mail.optBoolean("unread", false);
+        int textColor = unread ? INK : GRAY;
+        int style = unread ? Typeface.BOLD : Typeface.NORMAL;
+        holder.card.setVisibility(View.VISIBLE);
+        holder.card.setBackground(rounded(
+                unread ? Color.rgb(32, 38, 48) : BG2, 18));
+        bindMailAvatar(holder.avatarImage, holder.avatarText,
+                mail.optString("source"), 44);
+        holder.from.setVisibility(View.VISIBLE);
+        holder.from.setText(
+                mailSenderName(mail.optString("source")));
+        holder.from.setTextSize(16);
+        holder.from.setTextColor(textColor);
+        holder.from.setTypeface(Typeface.DEFAULT, style);
+        holder.date.setVisibility(View.VISIBLE);
+        holder.date.setText(mailTimeText(
+                mail.optLong("pubEpoch", 0),
+                System.currentTimeMillis()));
+        holder.date.setTextSize(13);
+        holder.date.setTextColor(textColor);
+        holder.date.setTypeface(Typeface.DEFAULT, style);
+        holder.dot.setVisibility(
+                unread ? View.VISIBLE : View.GONE);
+        holder.subject.setVisibility(View.VISIBLE);
+        holder.subject.setText(mail.optString("title"));
+        holder.subject.setTextSize(15);
+        holder.subject.setTextColor(textColor);
+        holder.subject.setTypeface(Typeface.DEFAULT, style);
+        holder.snip.setVisibility(View.VISIBLE);
+        holder.snip.setText(mail.optString("description")
+                .replaceAll("\\s+", " ").trim());
+        holder.snip.setTextSize(14);
+        holder.snip.setTextColor(FAINT);
+        holder.snip.setTypeface(Typeface.DEFAULT);
+        String label = mailLabel(mail);
+        holder.chip.setText(label);
+        holder.chip.setVisibility(label.isEmpty()
+                ? View.GONE : View.VISIBLE);
         return outer;
     }
 
@@ -5642,16 +5805,104 @@ public class MainActivity extends Activity {
         return frame;
     }
 
-    /** Thumbnail LEFT, bold title, comment count + date + NEW below. */
-    private View articleRow(JSONObject article) {
-        LinearLayout row = row();
-        row.setGravity(Gravity.TOP);
-        row.setPadding(dp(12), dp(10), dp(14), dp(10));
-        row.setBackgroundColor(BG);
-        if (article == null) return row;
+    /** Reusable views of one article row; see articleRow. */
+    private static final class ArticleHolder {
+        ImageView thumb;
+        LinearLayout texts;
+        TextView title;
+        LinearLayout comment;
+        ImageView commentIcon;
+        TextView commentText;
+        TextView commentSpacer;
+        TextView date;
+        TextView newLabel;
+    }
 
-        ImageView thumb = new ImageView(this);
-        thumb.setBackgroundColor(BG2);
+    /**
+     * Thumbnail LEFT, bold title, comment count + date + NEW
+     * below. Recycled through a holder: the view tree is
+     * built once (comment count and NEW label included, shown
+     * or GONE per bind) and every bind resets thumbnail,
+     * title and meta, so no state from the previous article
+     * leaks into the reused row.
+     */
+    private View articleRow(JSONObject article, View convert) {
+        ArticleHolder holder;
+        LinearLayout row;
+        if (convert != null
+                && convert.getTag() instanceof ArticleHolder) {
+            row = (LinearLayout) convert;
+            holder = (ArticleHolder) convert.getTag();
+        } else {
+            holder = new ArticleHolder();
+            row = row();
+            row.setGravity(Gravity.TOP);
+            row.setPadding(dp(12), dp(10), dp(14), dp(10));
+            row.setBackgroundColor(BG);
+
+            holder.thumb = new ImageView(this);
+            holder.thumb.setBackgroundColor(BG2);
+            LinearLayout.LayoutParams thumbParams =
+                    new LinearLayout.LayoutParams(dp(68), dp(68));
+            thumbParams.rightMargin = dp(12);
+            row.addView(holder.thumb, thumbParams);
+
+            holder.texts = col();
+            holder.title = tv("", 15, INK, true);
+            holder.title.setLineSpacing(0, 1.25f);
+            holder.title.setMaxLines(2);
+            holder.title.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            holder.texts.addView(holder.title);
+
+            LinearLayout meta = row();
+            meta.setPadding(0, dp(5), 0, 0);
+            holder.comment = row();
+            holder.commentIcon = new ImageView(this);
+            holder.comment.addView(holder.commentIcon);
+            holder.commentText = new TextView(this);
+            holder.comment.addView(holder.commentText);
+            meta.addView(holder.comment);
+            holder.commentSpacer = tv("   ", 12, GRAY, false);
+            meta.addView(holder.commentSpacer);
+            holder.date = tv("", 12, GRAY, false);
+            holder.date.setSingleLine(true);
+            meta.addView(holder.date);
+            holder.newLabel = tv("NEW", 10, Color.WHITE, true);
+            holder.newLabel.setBackground(rounded(ORANGE, 8));
+            holder.newLabel.setPadding(dp(6), dp(1), dp(6), dp(1));
+            LinearLayout.LayoutParams params = wrap();
+            params.leftMargin = dp(8);
+            meta.addView(holder.newLabel, params);
+            holder.texts.addView(meta);
+            row.addView(holder.texts, weight(1f));
+            row.setTag(holder);
+        }
+
+        if (article == null) {
+            // Same empty row as before recycling: padding and
+            // background only. Clearing the thumb tag also
+            // drops any pending async decode for the old row.
+            holder.thumb.setTag(null);
+            holder.thumb.setImageDrawable(null);
+            holder.thumb.setContentDescription(null);
+            holder.thumb.setVisibility(View.GONE);
+            holder.texts.setVisibility(View.GONE);
+            return row;
+        }
+        holder.thumb.setVisibility(View.VISIBLE);
+        holder.texts.setVisibility(View.VISIBLE);
+
+        // Reset the thumb before binding: padding / scale /
+        // description from a placeholder bind must not carry
+        // over, and clearing the tag first makes a late async
+        // decode for the previous article miss its tag check
+        // in bindImageAsync instead of painting over this row.
+        ImageView thumb = holder.thumb;
+        thumb.setTag(null);
+        thumb.setContentDescription(null);
+        thumb.setPadding(0, 0, 0, 0);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if (bindImageAsync(thumb, article, 204)) {
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
             if (thumb.getDrawable() != null
@@ -5668,38 +5919,30 @@ public class MainActivity extends Activity {
             thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
             thumb.setPadding(dp(7), dp(7), dp(7), dp(7));
         }
-        LinearLayout.LayoutParams thumbParams =
-                new LinearLayout.LayoutParams(dp(68), dp(68));
-        thumbParams.rightMargin = dp(12);
-        row.addView(thumb, thumbParams);
 
-        LinearLayout texts = col();
-        TextView title = tv(article.optString("title"), 15, INK, true);
-        title.setLineSpacing(0, 1.25f);
-        title.setMaxLines(2);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        texts.addView(title);
+        holder.title.setVisibility(View.VISIBLE);
+        holder.title.setText(article.optString("title"));
+        holder.title.setTextSize(15);
+        holder.title.setTextColor(INK);
+        holder.title.setTypeface(Typeface.DEFAULT_BOLD);
 
-        LinearLayout meta = row();
-        meta.setPadding(0, dp(5), 0, 0);
         int count = commentTotal(article);
         if (count > 0) {
-            meta.addView(commentCountView(article, count, 12, BLUE));
-            meta.addView(tv("   ", 12, GRAY, false));
+            holder.comment.setVisibility(View.VISIBLE);
+            bindCommentCount(holder.commentIcon,
+                    holder.commentText, article, count, 12, BLUE);
+            holder.commentSpacer.setVisibility(View.VISIBLE);
+        } else {
+            holder.comment.setVisibility(View.GONE);
+            holder.commentSpacer.setVisibility(View.GONE);
         }
-        TextView date = tv(dateText(article), 12, GRAY, false);
-        date.setSingleLine(true);
-        meta.addView(date);
-        if (isNew(article)) {
-            TextView newLabel = tv("NEW", 10, Color.WHITE, true);
-            newLabel.setBackground(rounded(ORANGE, 8));
-            newLabel.setPadding(dp(6), dp(1), dp(6), dp(1));
-            LinearLayout.LayoutParams params = wrap();
-            params.leftMargin = dp(8);
-            meta.addView(newLabel, params);
-        }
-        texts.addView(meta);
-        row.addView(texts, weight(1f));
+        holder.date.setVisibility(View.VISIBLE);
+        holder.date.setText(dateText(article));
+        holder.date.setTextSize(12);
+        holder.date.setTextColor(GRAY);
+        holder.date.setTypeface(Typeface.DEFAULT);
+        holder.newLabel.setVisibility(isNew(article)
+                ? View.VISIBLE : View.GONE);
         return row;
     }
 
@@ -6599,20 +6842,46 @@ public class MainActivity extends Activity {
     private LinearLayout commentCountView(JSONObject article,
                                           int count, float sizeSp,
                                           int color) {
+        LinearLayout view = row();
+        ImageView icon = new ImageView(this);
+        view.addView(icon);
+        TextView text = new TextView(this);
+        view.addView(text);
+        bindCommentCount(icon, text, article, count, sizeSp,
+                color);
+        return view;
+    }
+
+    /**
+     * Bind a comment/like count onto a reusable icon+text
+     * pair (bubble for comments, heart for Qiita/Zenn likes),
+     * resetting icon, description, size and text so a
+     * recycled article row never shows the previous count.
+     */
+    private void bindCommentCount(ImageView icon, TextView text,
+                                  JSONObject article, int count,
+                                  float sizeSp, int color) {
         String source = NewsStore.sourceOfKey(
                 article.optString("category"));
         boolean likes = "Qiita".equals(source)
                 || "Zenn".equals(source);
-        LinearLayout view = row();
-        view.addView(monoIcon(likes ? ICON_HEART : ICON_BUBBLE,
-                Math.round(sizeSp) + 4,
-                likes ? "いいね数" : "コメント数"));
-        TextView text = tv(NumberFormat.getInstance(Locale.JAPAN)
-                .format(count), sizeSp, color, false);
+        int iconSize = Math.round(sizeSp) + 4;
+        icon.setVisibility(View.VISIBLE);
+        icon.setImageBitmap(iconBitmap(
+                likes ? ICON_HEART : ICON_BUBBLE));
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setContentDescription(
+                likes ? "いいね数" : "コメント数");
+        icon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(iconSize), dp(iconSize)));
+        text.setVisibility(View.VISIBLE);
+        text.setText(NumberFormat.getInstance(Locale.JAPAN)
+                .format(count));
+        text.setTextSize(sizeSp);
+        text.setTextColor(color);
+        text.setTypeface(Typeface.DEFAULT);
         text.setSingleLine(true);
         text.setPadding(dp(3), 0, 0, 0);
-        view.addView(text);
-        return view;
     }
 
     private static Paint iconPaint(int color, float width) {

@@ -171,7 +171,13 @@ final class NewsStore {
     // and 50 comments each makes a store file too large to parse
     // reliably on device, which left the list blank. Keep the newest.
     private static final int MAX_ARTICLES_TOTAL = 1200;
-    private static final int SCHEMA_VERSION = 2;
+    // Schema 3 splits the store per category (store/meta.json
+    // + one file per category) so a cold start parses and
+    // decrypts only the category being opened instead of the
+    // whole 5-20MB articles.json. Schema 2 was that single
+    // file; it is migrated on first use and then deleted.
+    private static final int SCHEMA_VERSION = 3;
+    private static final int LEGACY_SCHEMA_VERSION = 2;
     private static final long MAX_STORE_BYTES = 40L * 1024 * 1024;
     private static final int FETCH_ARTICLES = 35;
     private static final int FETCH_CATEGORY_ARTICLES = 25;
@@ -251,15 +257,105 @@ final class NewsStore {
         return new File(new File(dir(context), "img"), name);
     }
 
-    /** Cheap change stamp for the store file (mtime+size).
-     *  Lets the UI skip re-parsing the whole store on a
-     *  category switch when nothing was written since the
-     *  rows in memory were parsed. 0 when absent. */
-    static long storeStamp(Context context) {
-        File file = new File(dir(context), "articles.json");
+    // ---- split store layout (schema 3) ----
+    // news/store/meta.json        fetchedAt + per-category
+    //                              counts/comments/bytes/hash
+    // news/store/cat-<hash>.json  one category's articles
+    //                              (sensitive rows encrypted
+    //                              wrappers, as in schema 2)
+    // Each file keeps a .bak hard link of its previous good
+    // copy and a .corrupt quarantine slot, mirroring the old
+    // single-file guarantees per category: one category's
+    // torn write can no longer blank the others.
+    private static File storeDir(Context context) {
+        File dir = new File(dir(context), "store");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private static File metaFile(Context context) {
+        return new File(storeDir(context), "meta.json");
+    }
+
+    private static File legacyStoreFile(Context context) {
+        return new File(dir(context), "articles.json");
+    }
+
+    /** Deterministic per-category file (hash of the key, so
+     *  Japanese names and ':' never reach the filesystem). */
+    private static File categoryFile(Context context,
+            String category) {
+        return new File(storeDir(context),
+                "cat-" + sha256Hex(category).substring(0, 32)
+                        + ".json");
+    }
+
+    private static String sha256Hex(String text) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(
+                            StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (byte b : digest) {
+                out.append(String.format(Locale.ROOT,
+                        "%02x", b & 0xff));
+            }
+            return out.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(text.hashCode());
+        }
+    }
+
+    /** Hash of the plaintext articles JSON, retrying while
+     *  a straggler mutates shared article objects. */
+    private static String plainHash(JSONArray articles) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return sha256Hex(articles.toString());
+            } catch (RuntimeException e) {
+                if (attempt >= 4) return "";
+                try {
+                    Thread.sleep(50L * (attempt + 1));
+                } catch (InterruptedException ignored) {
+                }
+            }
+        }
+    }
+
+    /** Every store key this version knows (主要 + external
+     *  source categories). */
+    private static List<String> knownCategories() {
+        List<String> keys = new ArrayList<>();
+        keys.add(DEFAULT_CATEGORY);
+        for (String source : EXTERNAL_SOURCES) {
+            for (String label : sourceCategoryLabels(source)) {
+                keys.add(sourceCategoryKey(source, label));
+            }
+        }
+        return keys;
+    }
+
+    private static long fileStamp(File file) {
         long modified = file.lastModified();
         if (modified == 0) return 0;
         return modified * 31 + file.length();
+    }
+
+    /** Cheap change stamp for one category's store file
+     *  (mtime+size, plus meta for the fetch stamp). Lets the
+     *  UI skip re-parsing on a category switch when nothing
+     *  was written since the rows in memory were parsed, and
+     *  a write to another category no longer invalidates
+     *  this one. 0 when absent. */
+    static long storeStamp(Context context, String category) {
+        long stamp = fileStamp(categoryFile(context, category));
+        if (stamp == 0) {
+            // Not migrated yet: the legacy file is the store.
+            return fileStamp(legacyStoreFile(context));
+        }
+        // Category file only: meta changes on every category
+        // write and would invalidate every cached category.
+        return stamp;
     }
 
     // Per-category refresh locks: fetch/enrich (network,
@@ -293,44 +389,78 @@ final class NewsStore {
     }
 
     /** Remove every cached mail row (account switch/delete:
-     *  bodies must not survive the account). */
+     *  bodies must not survive the account). With the split
+     *  store this is just deleting the mail category files
+     *  (main + .bak + .corrupt) and their meta entries; no
+     *  other category is parsed or rewritten. */
     static void clearMailArticles(Context context) {
         mailClearGeneration++;
         synchronized (NewsStore.class) {
             try {
-                JSONObject root = loadRoot(context);
-                JSONArray all = root.optJSONArray("articles");
-                JSONArray kept = new JSONArray();
-                if (all != null) {
-                    for (int i = 0; i < all.length(); i++) {
-                        JSONObject article = all.optJSONObject(i);
-                        if (article == null) continue;
-                        if ("メール".equals(sourceOfKey(
-                                categoryOf(article)))) {
-                            continue;
+                ensureMigratedLocked(context);
+                JSONObject meta = loadMeta(context);
+                boolean metaChanged = false;
+                for (String key : knownCategories()) {
+                    if (!"メール".equals(sourceOfKey(key))) {
+                        continue;
+                    }
+                    File file = categoryFile(context, key);
+                    file.delete();
+                    new File(file.getPath() + ".bak").delete();
+                    new File(file.getPath() + ".corrupt")
+                            .delete();
+                    if (metaCategories(meta).remove(key)
+                            != null) {
+                        metaChanged = true;
+                    }
+                    if (fetchedAtByCategory(meta).remove(key)
+                            != null) {
+                        metaChanged = true;
+                    }
+                }
+                if (metaChanged) writeMeta(context, meta);
+                // A legacy single file that could not be
+                // migrated yet may still hold the old
+                // account's mail: strip it the old way.
+                if (legacyStoreFile(context).exists()) {
+                    JSONObject root = parseLegacyStore(
+                            legacyStoreFile(context));
+                    if (root != null) {
+                        JSONArray all =
+                                root.optJSONArray("articles");
+                        JSONArray kept = new JSONArray();
+                        if (all != null) {
+                            for (int i = 0; i < all.length();
+                                    i++) {
+                                JSONObject article =
+                                        all.optJSONObject(i);
+                                if (article == null) continue;
+                                if ("メール".equals(sourceOfKey(
+                                        categoryOf(article)))) {
+                                    continue;
+                                }
+                                kept.put(article);
+                            }
                         }
-                        kept.put(article);
+                        JSONObject fetched =
+                                fetchedAtByCategory(root);
+                        List<String> keys = new ArrayList<>();
+                        Iterator<String> it = fetched.keys();
+                        while (it.hasNext()) keys.add(it.next());
+                        for (String key : keys) {
+                            if ("メール".equals(
+                                    sourceOfKey(key))) {
+                                fetched.remove(key);
+                            }
+                        }
+                        writeLegacyStore(context, kept, fetched);
+                        File dir = dir(context);
+                        new File(dir, "articles.json.bak")
+                                .delete();
+                        new File(dir, "articles.json.corrupt")
+                                .delete();
                     }
                 }
-                JSONObject fetched =
-                        fetchedAtByCategory(root);
-                java.util.List<String> keys =
-                        new ArrayList<>();
-                java.util.Iterator<String> it = fetched.keys();
-                while (it.hasNext()) keys.add(it.next());
-                for (String key : keys) {
-                    if ("メール".equals(sourceOfKey(key))) {
-                        fetched.remove(key);
-                    }
-                }
-                writeStore(context, kept, fetched);
-                // writeStoreReplace kept the pre-clear file
-                // (with the old account's mail) as the backup;
-                // account deletion must not leave bodies in
-                // .bak / .corrupt until the next refresh.
-                File dir = dir(context);
-                new File(dir, "articles.json.bak").delete();
-                new File(dir, "articles.json.corrupt").delete();
             } catch (Exception ignored) {
             }
         }
@@ -338,11 +468,13 @@ final class NewsStore {
 
     /** Cached articles for one category (legacy entries count as 主要). */
     static JSONArray load(Context context, String category) {
-        return loadFromRoot(loadRoot(context), category);
+        return loadFromArticles(
+                loadCategoryArticles(context, category),
+                category);
     }
 
-    private static JSONArray loadFromRoot(JSONObject root, String category) {
-        JSONArray all = root.optJSONArray("articles");
+    private static JSONArray loadFromArticles(JSONArray all,
+            String category) {
         if (all == null) return new JSONArray();
         // Latest first, then the cached tail continuing below:
         // dedupe by URL and sort newest-first regardless of store order.
@@ -418,15 +550,18 @@ final class NewsStore {
     }
 
     /**
-     * Articles + last-fetch time for one category from a single store
-     * parse. load() + lastFetch() used to parse the whole (potentially
-     * tens-of-MB) file twice per category tap.
+     * Articles + last-fetch time for one category. Only that
+     * category's file is parsed (and, for 資産/メール, only
+     * its rows decrypted); the fetch stamp comes from the
+     * tiny meta file.
      */
     static JSONObject loadCategory(Context context, String category) {
-        JSONObject root = loadRoot(context);
+        JSONObject meta = loadMeta(context);
         JSONObject out = new JSONObject();
         try {
-            JSONArray articles = loadFromRoot(root, category);
+            JSONArray articles = loadFromArticles(
+                    loadCategoryArticles(context, category),
+                    category);
             if ("メール".equals(sourceOfKey(category))) {
                 // Mail prefetched at notification time lives in
                 // the IMAP inbox cache, which can be newer than
@@ -437,10 +572,8 @@ final class NewsStore {
                         articles);
             }
             out.put("articles", articles);
-            long at = fetchedAtByCategory(root).optLong(category, 0);
-            if (at == 0 && DEFAULT_CATEGORY.equals(category)) {
-                at = root.optLong("fetchedAt", 0); // legacy store
-            }
+            long at = fetchedAtByCategory(meta)
+                    .optLong(category, 0);
             // Future stamps clamp to now for display/freshness.
             out.put("fetchedAt", clampFutureTimestamp(
                     at, System.currentTimeMillis()));
@@ -698,50 +831,78 @@ final class NewsStore {
     /**
      * Drops cached articles / fetch stamps of removed categories
      * (old Yahoo! genres and the former non-Yahoo! ニュース
-     * subcategories) and their images. No-op when none.
+     * subcategories) and their images. With the split store
+     * this only deletes the removed categories' files and
+     * meta entries; nothing is parsed. No-op when none.
      */
     static synchronized void pruneRemovedCategories(Context context)
             throws Exception {
-        JSONObject root = loadRoot(context);
-        JSONArray all = root.optJSONArray("articles");
-        if (all == null) return;
-        JSONArray kept = new JSONArray();
+        ensureMigratedLocked(context);
+        JSONObject meta = loadMeta(context);
         boolean changed = false;
-        for (int i = 0; i < all.length(); i++) {
-            JSONObject article = all.optJSONObject(i);
-            if (article == null) continue;
-            if (!isSupportedCategory(categoryOf(article))) {
-                changed = true;
-                continue;
-            }
-            kept.put(article);
-        }
-        JSONObject fetchedAt = fetchedAtByCategory(root);
-        Iterator<String> keys = fetchedAt.keys();
+        List<String> removed = new ArrayList<>();
+        Iterator<String> keys = metaCategories(meta).keys();
         while (keys.hasNext()) {
-            if (!isSupportedCategory(keys.next())) {
-                keys.remove();
-                changed = true;
+            String key = keys.next();
+            if (!isSupportedCategory(key)) removed.add(key);
+        }
+        Iterator<String> stamps =
+                fetchedAtByCategory(meta).keys();
+        while (stamps.hasNext()) {
+            String key = stamps.next();
+            if (!isSupportedCategory(key)
+                    && !removed.contains(key)) {
+                removed.add(key);
             }
+        }
+        for (String key : removed) {
+            File file = categoryFile(context, key);
+            file.delete();
+            new File(file.getPath() + ".bak").delete();
+            new File(file.getPath() + ".corrupt").delete();
+            metaCategories(meta).remove(key);
+            fetchedAtByCategory(meta).remove(key);
+            changed = true;
         }
         if (!changed) return;
-        writeStore(context, kept, fetchedAt);
-        pruneImages(context, kept);
+        writeMeta(context, meta);
+        // Images only the removed categories referenced are
+        // now unreferenced; pruneImages scans the remaining
+        // category files for references.
+        pruneImages(context, new JSONArray());
     }
 
     /**
      * Storage usage for the settings screen: store/image bytes and
-     * cached article counts per category. Read-only; safe unlocked
-     * (atomic store replace), but parses the whole store, so call
-     * it off the UI thread.
+     * cached article counts per category. Counts and comment
+     * totals come from meta (recorded at write time), so this
+     * no longer parses the store at all.
      */
     static JSONObject usageStats(Context context) throws Exception {
+        ensureMigrated(context);
         JSONObject stats = new JSONObject();
         File newsDir = dir(context);
-        File store = new File(newsDir, "articles.json");
-        stats.put("storeBytes", store.length());
-        File bak = new File(newsDir, "articles.json.bak");
-        stats.put("backupBytes", bak.length());
+        long storeBytes = metaFile(context).length();
+        long backupBytes = new File(
+                metaFile(context).getPath() + ".bak").length();
+        File[] storeFiles = storeDir(context).listFiles();
+        if (storeFiles != null) {
+            for (File file : storeFiles) {
+                String name = file.getName();
+                if (!name.startsWith("cat-")) continue;
+                if (name.endsWith(".json")) {
+                    storeBytes += file.length();
+                } else if (name.endsWith(".json.bak")) {
+                    backupBytes += file.length();
+                }
+            }
+        }
+        // An unmigrated legacy file still counts as store.
+        storeBytes += legacyStoreFile(context).length();
+        backupBytes += new File(newsDir,
+                "articles.json.bak").length();
+        stats.put("storeBytes", storeBytes);
+        stats.put("backupBytes", backupBytes);
         long imageBytes = 0;
         int imageCount = 0;
         File[] images = new File(newsDir, "img").listFiles();
@@ -759,17 +920,16 @@ final class NewsStore {
         JSONObject counts = new JSONObject();
         int total = 0;
         int comments = 0;
-        JSONArray all = loadRoot(context).optJSONArray("articles");
-        if (all != null) {
-            for (int i = 0; i < all.length(); i++) {
-                JSONObject article = all.optJSONObject(i);
-                if (article == null) continue;
-                String category = categoryOf(article);
-                counts.put(category, counts.optInt(category, 0) + 1);
-                total++;
-                JSONArray cached = article.optJSONArray("comments");
-                if (cached != null) comments += cached.length();
-            }
+        JSONObject categories = metaCategories(loadMeta(context));
+        Iterator<String> keys = categories.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            JSONObject entry = categories.optJSONObject(key);
+            if (entry == null) continue;
+            int count = entry.optInt("count", 0);
+            counts.put(key, count);
+            total += count;
+            comments += entry.optInt("comments", 0);
         }
         stats.put("articleCounts", counts);
         stats.put("articleTotal", total);
@@ -793,68 +953,467 @@ final class NewsStore {
     }
 
     static long lastFetch(Context context, String category) {
-        JSONObject root = loadRoot(context);
-        long at = fetchedAtByCategory(root).optLong(category, 0);
-        if (at == 0 && DEFAULT_CATEGORY.equals(category)) {
-            at = root.optLong("fetchedAt", 0); // legacy store
-        }
-        return at;
+        return fetchedAtByCategory(loadMeta(context))
+                .optLong(category, 0);
     }
 
     private static JSONObject fetchedAtByCategory(JSONObject root) {
         JSONObject map = root.optJSONObject("fetchedAtByCategory");
-        return map == null ? new JSONObject() : map;
-    }
-
-    private static JSONObject loadRoot(Context context) {
-        File file = new File(dir(context), "articles.json");
-        JSONObject root = parseStore(file);
-        if (root != null) return root;
-        synchronized (NewsStore.class) {
-            return loadRootLocked(context, file);
-        }
-    }
-
-    private static JSONObject loadRootLocked(Context context,
-            File file) {
-        JSONObject again = parseStore(file);
-        if (again != null) return again;
-        if (isNewerSchemaStore(file)) {
-            newerSchemaStore = true;
-            // Written by a newer app version (downgrade): keep
-            // it byte-for-byte for the re-upgrade. Restoring
-            // the backup over it, quarantining it, or letting
-            // a refresh overwrite it would all destroy the
-            // newer cache; this version just sees an empty one.
-            Log.w(TAG, "store schema newer than this version; "
-                    + "preserving it untouched");
-            return new JSONObject();
-        }
-        // Main store unreadable (partial write, oversized, corrupt):
-        // fall back to the previous good copy instead of blanking
-        // the whole cache, and restore it as the main store.
-        File bak = new File(dir(context), "articles.json.bak");
-        JSONObject backup = parseStore(bak);
-        if (backup != null) {
-            Log.w(TAG, "store unreadable; restored backup");
+        if (map == null) {
+            map = new JSONObject();
             try {
-                // Restore via tmp+rename under the class lock:
-                // a non-atomic copy let a concurrent reader see
-                // a torn main store and quarantine the good bak.
-                File tmp = new File(dir(context),
-                        "articles.json.restore."
-                                + uniqueTmpSuffix() + ".tmp");
-                java.nio.file.Files.copy(bak.toPath(),
-                        tmp.toPath(),
-                        java.nio.file.StandardCopyOption
-                                .REPLACE_EXISTING);
-                if (!tmp.renameTo(file)) tmp.delete();
+                root.put("fetchedAtByCategory", map);
             } catch (Exception ignored) {
+            }
+        }
+        return map;
+    }
+
+    private static JSONObject metaCategories(JSONObject meta) {
+        JSONObject map = meta.optJSONObject("categories");
+        if (map == null) {
+            map = new JSONObject();
+            try {
+                meta.put("categories", map);
+            } catch (Exception ignored) {
+            }
+        }
+        return map;
+    }
+
+    private static JSONObject emptyMeta() {
+        JSONObject meta = new JSONObject();
+        try {
+            meta.put("schemaVersion", SCHEMA_VERSION);
+            meta.put("fetchedAtByCategory", new JSONObject());
+            meta.put("categories", new JSONObject());
+        } catch (Exception ignored) {
+        }
+        return meta;
+    }
+
+    /** Parsed meta, or null when missing/corrupt/newer. */
+    private static JSONObject parseMetaFile(File file) {
+        try {
+            if (!file.exists() || file.length() == 0
+                    || file.length() > 4L * 1024 * 1024) {
+                return null;
+            }
+            JSONObject meta = new JSONObject(new String(
+                    readAll(new FileInputStream(file)),
+                    StandardCharsets.UTF_8));
+            if (meta.optInt("schemaVersion", 0)
+                    > SCHEMA_VERSION) {
+                newerSchemaStore = true;
+                return null;
+            }
+            fetchedAtByCategory(meta);
+            metaCategories(meta);
+            return meta;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** Meta without triggering legacy migration (internal). */
+    private static JSONObject loadMetaRaw(Context context) {
+        JSONObject meta = parseMetaFile(metaFile(context));
+        if (meta != null) return meta;
+        File bak = new File(metaFile(context).getPath() + ".bak");
+        JSONObject backup = parseMetaFile(bak);
+        if (backup != null) {
+            synchronized (NewsStore.class) {
+                // Restore the previous good meta atomically.
+                try {
+                    File tmp = new File(storeDir(context),
+                            "meta.json.restore."
+                                    + uniqueTmpSuffix() + ".tmp");
+                    java.nio.file.Files.copy(bak.toPath(),
+                            tmp.toPath(),
+                            java.nio.file.StandardCopyOption
+                                    .REPLACE_EXISTING);
+                    if (!tmp.renameTo(metaFile(context))) {
+                        tmp.delete();
+                    }
+                } catch (Exception ignored) {
+                }
             }
             return backup;
         }
-        if (file.exists()) quarantine(file);
-        return new JSONObject();
+        return emptyMeta();
+    }
+
+    /** Meta (fetch stamps + per-category counts). Migrates a
+     *  legacy single-file store first when one is present. */
+    private static JSONObject loadMeta(Context context) {
+        ensureMigrated(context);
+        return loadMetaRaw(context);
+    }
+
+    private static void writeMeta(Context context,
+            JSONObject meta) throws Exception {
+        try {
+            meta.put("schemaVersion", SCHEMA_VERSION);
+        } catch (Exception ignored) {
+        }
+        atomicReplace(metaFile(context),
+                serializeStore(meta));
+    }
+
+    /**
+     * One category's stored articles (plaintext shape;
+     * sensitive rows decrypted). Only this category's file
+     * is read. Corrupt/missing main file restores its .bak;
+     * a newer-schema file is preserved and reads empty.
+     */
+    private static JSONArray loadCategoryArticles(
+            Context context, String category) {
+        ensureMigrated(context);
+        if (isNewerSchemaStore(legacyStoreFile(context))) {
+            newerSchemaStore = true;
+            return new JSONArray();
+        }
+        File file = categoryFile(context, category);
+        JSONArray articles = parseCategoryFile(file);
+        if (articles != null) return articles;
+        if (isNewerSchemaStore(file)) {
+            newerSchemaStore = true;
+            Log.w(TAG, "category store schema newer than "
+                    + "this version; preserving it untouched");
+            return new JSONArray();
+        }
+        synchronized (NewsStore.class) {
+            JSONArray again = parseCategoryFile(file);
+            if (again != null) return again;
+            File bak = new File(file.getPath() + ".bak");
+            JSONArray backup = parseCategoryFile(bak);
+            if (backup != null) {
+                Log.w(TAG, "category store unreadable; "
+                        + "restored backup for " + category);
+                try {
+                    File tmp = new File(storeDir(context),
+                            file.getName() + ".restore."
+                                    + uniqueTmpSuffix() + ".tmp");
+                    java.nio.file.Files.copy(bak.toPath(),
+                            tmp.toPath(),
+                            java.nio.file.StandardCopyOption
+                                    .REPLACE_EXISTING);
+                    if (!tmp.renameTo(file)) tmp.delete();
+                } catch (Exception ignored) {
+                }
+                return backup;
+            }
+            if (file.exists()) quarantine(file);
+            // Unmigrated legacy store (migration aborted,
+            // e.g. encryption unavailable): serve from it
+            // rather than blanking the cache.
+            JSONObject legacy = parseLegacyStore(
+                    legacyStoreFile(context));
+            if (legacy != null) {
+                JSONArray all = legacy.optJSONArray("articles");
+                JSONArray out = new JSONArray();
+                if (all != null) {
+                    for (int i = 0; i < all.length(); i++) {
+                        JSONObject article =
+                                all.optJSONObject(i);
+                        if (article != null && category.equals(
+                                categoryOf(article))) {
+                            out.put(article);
+                        }
+                    }
+                }
+                return out;
+            }
+            return new JSONArray();
+        }
+    }
+
+    /** Parsed+decrypted articles of a category file, or
+     *  null when missing/oversized/corrupt/newer-schema. */
+    private static JSONArray parseCategoryFile(File file) {
+        try {
+            if (!file.exists() || file.length() == 0
+                    || file.length() > MAX_STORE_BYTES) {
+                return null;
+            }
+            JSONObject root = new JSONObject(new String(
+                    readAll(new FileInputStream(file)),
+                    StandardCharsets.UTF_8));
+            if (root.optInt("schemaVersion", 0)
+                    > SCHEMA_VERSION) {
+                newerSchemaStore = true;
+                return null;
+            }
+            JSONArray articles = root.optJSONArray("articles");
+            if (articles == null) return null;
+            return decryptAssetArticles(articles,
+                    ASSETS_CRYPTO);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whole-store root assembled from the split files.
+     * Only for rare background paths (full rewrite, image
+     * reference clearing); display paths load one category.
+     */
+    private static JSONObject loadRoot(Context context) {
+        ensureMigrated(context);
+        JSONObject meta = loadMetaRaw(context);
+        JSONArray all = new JSONArray();
+        Iterator<String> keys = metaCategories(meta).keys();
+        while (keys.hasNext()) {
+            JSONArray articles = loadCategoryArticles(
+                    context, keys.next());
+            for (int i = 0; i < articles.length(); i++) {
+                all.put(articles.opt(i));
+            }
+        }
+        if (all.length() == 0) {
+            JSONObject legacy = parseLegacyStore(
+                    legacyStoreFile(context));
+            if (legacy != null) return legacy;
+        }
+        JSONObject root = new JSONObject();
+        try {
+            root.put("schemaVersion", SCHEMA_VERSION);
+            root.put("fetchedAt", fetchedAtByCategory(meta)
+                    .optLong(DEFAULT_CATEGORY, 0));
+            root.put("fetchedAtByCategory",
+                    fetchedAtByCategory(meta));
+            root.put("articles", all);
+        } catch (Exception ignored) {
+        }
+        return root;
+    }
+
+    /** Parsed legacy single-file store (decrypted), or null. */
+    private static JSONObject parseLegacyStore(File file) {
+        try {
+            if (!file.exists() || file.length() == 0
+                    || file.length() > MAX_STORE_BYTES) {
+                return null;
+            }
+            JSONObject root = new JSONObject(new String(
+                    readAll(new FileInputStream(file)),
+                    StandardCharsets.UTF_8));
+            if (root.optInt("schemaVersion", 0)
+                    > SCHEMA_VERSION) {
+                newerSchemaStore = true;
+                return null;
+            }
+            JSONArray articles = root.optJSONArray("articles");
+            if (articles == null) return null;
+            root.put("articles", decryptAssetArticles(
+                    articles, ASSETS_CRYPTO));
+            if (!root.has("fetchedAtByCategory")) {
+                JSONObject fetched = new JSONObject();
+                long at = root.optLong("fetchedAt", 0);
+                if (at > 0) fetched.put(DEFAULT_CATEGORY, at);
+                root.put("fetchedAtByCategory", fetched);
+            }
+            return root;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static void ensureMigrated(Context context) {
+        if (!legacyStoreFile(context).exists()
+                && (metaFile(context).exists()
+                        || !new File(dir(context),
+                                "articles.json.bak").exists())) {
+            return;
+        }
+        synchronized (NewsStore.class) {
+            ensureMigratedLocked(context);
+        }
+    }
+
+    /**
+     * Split a legacy articles.json into per-category files.
+     * Sensitive rows already stored as encrypted wrappers
+     * keep their ciphertext (no decrypt/re-encrypt);
+     * plaintext sensitive rows are encrypted now, and if
+     * encryption is unavailable the migration aborts with
+     * the legacy file untouched for a later retry (never a
+     * plaintext split file). When a split store already
+     * exists (downgrade wrote a legacy file meanwhile), a
+     * category is replaced only when the legacy fetch stamp
+     * is at least as new. The legacy files are deleted only
+     * after the split files and meta are written.
+     */
+    private static void ensureMigratedLocked(Context context) {
+        File legacy = legacyStoreFile(context);
+        File legacyBak = new File(dir(context),
+                "articles.json.bak");
+        File source = legacy.exists() ? legacy
+                : (!metaFile(context).exists()
+                        && legacyBak.exists() ? legacyBak
+                        : null);
+        if (source == null) return;
+        if (isNewerSchemaStore(source)
+                || isNewerSchemaStore(legacyBak)) {
+            newerSchemaStore = true;
+            Log.w(TAG, "legacy store schema newer than this "
+                    + "version; preserving it untouched");
+            return;
+        }
+        JSONObject root = null;
+        try {
+            if (source.length() > 0
+                    && source.length() <= MAX_STORE_BYTES) {
+                root = new JSONObject(new String(
+                        readAll(new FileInputStream(source)),
+                        StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) {
+        }
+        if (root == null
+                || root.optJSONArray("articles") == null) {
+            // Corrupt main: fall back to the backup copy.
+            if (source == legacy && legacyBak.exists()
+                    && !isNewerSchemaStore(legacyBak)) {
+                try {
+                    root = new JSONObject(new String(
+                            readAll(new FileInputStream(
+                                    legacyBak)),
+                            StandardCharsets.UTF_8));
+                } catch (Throwable ignored) {
+                    root = null;
+                }
+            }
+            if (root == null
+                    || root.optJSONArray("articles") == null) {
+                if (legacy.exists()) quarantine(legacy);
+                return;
+            }
+        }
+        if (root.optInt("schemaVersion", 0)
+                > SCHEMA_VERSION) {
+            newerSchemaStore = true;
+            return;
+        }
+        JSONArray all = root.optJSONArray("articles");
+        java.util.Map<String, JSONArray> byCategory =
+                new java.util.LinkedHashMap<>();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject article = all.optJSONObject(i);
+            if (article == null) continue;
+            byCategory.computeIfAbsent(categoryOf(article),
+                    k -> new JSONArray()).put(article);
+        }
+        JSONObject legacyFetched = fetchedAtByCategory(root);
+        if (!root.has("fetchedAtByCategory")
+                && root.optLong("fetchedAt", 0) > 0) {
+            try {
+                legacyFetched.put(DEFAULT_CATEGORY,
+                        root.optLong("fetchedAt", 0));
+            } catch (Exception ignored) {
+            }
+        }
+        JSONObject meta = loadMetaRaw(context);
+        JSONObject metaFetched = fetchedAtByCategory(meta);
+        // Encrypt plaintext sensitive rows up front: any
+        // failure aborts before a single split file is
+        // written, leaving the legacy store as-is.
+        java.util.Map<String, JSONArray> storedByCategory =
+                new java.util.LinkedHashMap<>();
+        try {
+            for (java.util.Map.Entry<String, JSONArray> e
+                    : byCategory.entrySet()) {
+                storedByCategory.put(e.getKey(),
+                        encryptAssetArticles(e.getValue(),
+                                ASSETS_CRYPTO));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "legacy store migration deferred: "
+                    + "encryption unavailable");
+            return;
+        }
+        try {
+            for (java.util.Map.Entry<String, JSONArray> e
+                    : storedByCategory.entrySet()) {
+                String category = e.getKey();
+                long legacyAt = legacyFetched
+                        .optLong(category, 0);
+                long metaAt = metaFetched
+                        .optLong(category, 0);
+                boolean present = metaCategories(meta)
+                        .has(category)
+                        && categoryFile(context, category)
+                                .exists();
+                if (present && legacyAt < metaAt) continue;
+                JSONArray plain = byCategory.get(category);
+                JSONArray stored = e.getValue();
+                writeCategoryFile(context, category, stored);
+                // Fresh migration has no previous file to
+                // keep as backup; link the new file so a
+                // later torn write still has a good copy.
+                File file = categoryFile(context, category);
+                File bak = new File(file.getPath() + ".bak");
+                if (!bak.exists()) {
+                    try {
+                        java.nio.file.Files.createLink(
+                                bak.toPath(), file.toPath());
+                    } catch (Exception ignored) {
+                    }
+                }
+                JSONObject entry = new JSONObject();
+                entry.put("count", stored.length());
+                entry.put("comments",
+                        commentCountOf(plain));
+                entry.put("bytes", file.length());
+                // Plaintext hash only when the stored form
+                // is the plaintext form (non-sensitive, or
+                // sensitive rows we just encrypted from
+                // plaintext); wrapper-carrying sensitive
+                // categories get an empty hash so the next
+                // full write rewrites them once.
+                entry.put("hash", isSensitiveCategory(category)
+                        && hasEncryptedWrapper(plain)
+                        ? "" : plainHash(plain));
+                metaCategories(meta).put(category, entry);
+                if (legacyAt > metaAt) {
+                    metaFetched.put(category, legacyAt);
+                }
+            }
+            writeMeta(context, meta);
+        } catch (Exception e) {
+            Log.w(TAG, "legacy store migration failed: "
+                    + shortError(e));
+            return;
+        }
+        legacy.delete();
+        legacyBak.delete();
+        new File(dir(context), "articles.json.corrupt")
+                .delete();
+        Log.i(TAG, "legacy store split into "
+                + storedByCategory.size() + " categories");
+    }
+
+    private static boolean hasEncryptedWrapper(
+            JSONArray articles) {
+        for (int i = 0; i < articles.length(); i++) {
+            JSONObject article = articles.optJSONObject(i);
+            if (article != null && article.has("enc")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int commentCountOf(JSONArray articles) {
+        int comments = 0;
+        for (int i = 0; i < articles.length(); i++) {
+            JSONObject article = articles.optJSONObject(i);
+            if (article == null) continue;
+            JSONArray cached =
+                    article.optJSONArray("comments");
+            if (cached != null) comments += cached.length();
+        }
+        return comments;
     }
 
     // Set once a store/backup written by a newer app version
@@ -864,9 +1423,9 @@ final class NewsStore {
 
     /**
      * True when the file is a newer-schema store. Cheap head
-     * check first (writeStore puts schemaVersion first, and
-     * this runs before every write/prune); full parse only
-     * when the head carries no version.
+     * check first (writers put schemaVersion first, and this
+     * runs before writes/prunes); full parse only when the
+     * head carries no version.
      */
     private static boolean isNewerSchemaStore(File file) {
         try {
@@ -894,16 +1453,17 @@ final class NewsStore {
                     StandardCharsets.UTF_8));
             return root.optInt("schemaVersion", 0)
                     > SCHEMA_VERSION
-                    && root.optJSONArray("articles") != null;
+                    && (root.optJSONArray("articles") != null
+                            || root.optJSONObject(
+                                    "categories") != null);
         } catch (Throwable e) {
             return false;
         }
     }
 
     /**
-     * True when main store or backup belongs to a newer app
-     * version; checked before any write/prune that could
-     * destroy it.
+     * True when a store file belongs to a newer app version;
+     * checked before any write/prune that could destroy it.
      */
     private static boolean newerSchemaStorePresent(
             Context context) {
@@ -911,7 +1471,10 @@ final class NewsStore {
         boolean present = isNewerSchemaStore(
                 new File(dir, "articles.json"))
                 || isNewerSchemaStore(
-                        new File(dir, "articles.json.bak"));
+                        new File(dir, "articles.json.bak"))
+                || isNewerSchemaStore(metaFile(context))
+                || isNewerSchemaStore(new File(
+                        metaFile(context).getPath() + ".bak"));
         if (present) newerSchemaStore = true;
         return present;
     }
@@ -920,14 +1483,14 @@ final class NewsStore {
     // ---- assets cache encryption ----
     // 資産 / 使った額 / 支払い管理 / 株価 rows hold balances,
     // debts, payment schedules and card details, and メール
-    // rows hold subjects/senders/bodies, so inside
-    // articles.json each such article is stored only as
+    // rows hold subjects/senders/bodies, so inside the
+    // split store each such article is stored only as
     // {category, pubEpoch, enc}: the full article JSON
     // AES-GCM encrypted under a Keystore key (KeystoreCrypto,
     // same scheme as the XXX novel / Kakuyomu caches,
     // separate alias). Category and timestamps stay
     // plaintext, like the other caches' fetch stamps.
-    // parseStore decrypts transparently, so display and
+    // Category loads decrypt transparently, so display and
     // sync behaviour are unchanged. The card-usage buffer
     // prefs use the same alias via loadSecret/saveSecret.
     private static final String ASSETS_KEYSTORE_ALIAS =
@@ -939,7 +1502,7 @@ final class NewsStore {
         return "資産".equals(sourceOfKey(category));
     }
 
-    /** Categories encrypted at rest inside articles.json:
+    /** Categories encrypted at rest inside the store:
      *  資産 (balances/debts/payments/card details) and
      *  メール (subjects/senders/bodies). */
     static boolean isSensitiveCategory(String category) {
@@ -1003,42 +1566,17 @@ final class NewsStore {
         return out;
     }
 
-    private static boolean hasPlaintextSensitiveArticles(
-            JSONArray articles) {
-        for (int i = 0; i < articles.length(); i++) {
-            JSONObject article = articles.optJSONObject(i);
-            if (article != null
-                    && isSensitiveCategory(categoryOf(article))
-                    && !article.has("enc")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean storeFileHasPlaintextSensitive(File file) {
-        try {
-            if (!file.exists() || file.length() == 0
-                    || file.length() > MAX_STORE_BYTES) {
-                return false;
-            }
-            JSONObject root = new JSONObject(new String(
-                    readAll(new FileInputStream(file)),
-                    StandardCharsets.UTF_8));
-            JSONArray all = root.optJSONArray("articles");
-            return all != null && hasPlaintextSensitiveArticles(all);
-        } catch (Throwable e) {
-            return false;
-        }
-    }
-
     /**
      * Erase pre-encryption plaintext sensitive data at app
-     * launch: the card-usage buffer prefs, and 資産/メール rows in
-     * articles.json / its backup / the quarantined corrupt
-     * copy. If encryption is unavailable the plaintext is
-     * left untouched for the next launch instead of losing
-     * the cache. No-op when nothing legacy is stored.
+     * launch. Called on the UI thread from onCreate, so it
+     * must stay cheap: the old implementation fully parsed
+     * articles.json AND its backup on every cold start just
+     * to check for plaintext rows. Now the split migration
+     * (which encrypts any plaintext sensitive rows and
+     * deletes the legacy files) runs on a background thread;
+     * the first category load joins it via ensureMigrated.
+     * Once migrated, write paths always encrypt, so no
+     * per-launch scan is needed at all.
      */
     static void migrateLegacyAssetStorage(Context context) {
         try {
@@ -1050,93 +1588,12 @@ final class NewsStore {
                 KeystoreCrypto.loadSecret(buffer, "json",
                         ASSETS_CRYPTO);
             }
-            File dir = dir(context);
-            File file = new File(dir, "articles.json");
-            File bak = new File(dir, "articles.json.bak");
-            File corrupt = new File(dir, "articles.json.corrupt");
-            boolean mainPlain =
-                    storeFileHasPlaintextSensitive(file);
-            boolean bakPlain = storeFileHasPlaintextSensitive(bak);
-            boolean corruptPlain =
-                    storeFileHasPlaintextSensitive(corrupt);
-            if (!mainPlain && !bakPlain && !corruptPlain) {
-                return;
-            }
-            if (mainPlain || (!file.exists() && bakPlain)) {
-                JSONObject root = loadRoot(context);
-                JSONArray all = root.optJSONArray("articles");
-                if (all == null) return;
-                // Probe first: unavailable encryption keeps
-                // the plaintext cache for a later retry.
-                try {
-                    encryptAssetArticles(all, ASSETS_CRYPTO);
-                } catch (Exception e) {
-                    return;
-                }
-                writeStore(context, all,
-                        fetchedAtByCategory(root));
-                // writeStoreReplace kept the previous
-                // plaintext file as the backup; it is
-                // replaced with the encrypted store below.
-                bakPlain = true;
-            }
-            if (bakPlain
-                    && !storeFileHasPlaintextSensitive(file)) {
-                if (file.exists()) {
-                    File tmp = new File(dir,
-                            "articles.json.bak."
-                                    + uniqueTmpSuffix() + ".tmp");
-                    try {
-                        java.nio.file.Files.copy(file.toPath(),
-                                tmp.toPath(),
-                                java.nio.file.StandardCopyOption
-                                        .REPLACE_EXISTING);
-                        if (!tmp.renameTo(bak)) tmp.delete();
-                    } catch (Exception ignored) {
-                        if (tmp.exists()) tmp.delete();
-                    }
-                } else {
-                    bak.delete();
-                }
-            }
-            if (corruptPlain
-                    && !storeFileHasPlaintextSensitive(file)) {
-                corrupt.delete();
+            if (legacyStoreFile(context).exists()) {
+                Context app = context.getApplicationContext();
+                new Thread(() -> ensureMigrated(app),
+                        "news-store-migrate").start();
             }
         } catch (Exception ignored) {
-        }
-    }
-
-    /** Parsed store root, or null if missing/oversized/corrupt. */
-    private static JSONObject parseStore(File file) {
-        try {
-            if (!file.exists() || file.length() > MAX_STORE_BYTES) {
-                return null;
-            }
-            String text = new String(readAll(new FileInputStream(file)),
-                    StandardCharsets.UTF_8);
-            JSONObject root = new JSONObject(text);
-            if (root.optInt("schemaVersion", 0)
-                    > SCHEMA_VERSION) {
-                // Written by a newer app version: not corrupt,
-                // never quarantine it (see loadRootLocked).
-                if (root.optJSONArray("articles") != null) {
-                    newerSchemaStore = true;
-                }
-                return null;
-            }
-            if (!(root.optJSONArray("articles")
-                    instanceof JSONArray)) {
-                return null; // missing/incompatible schema
-            }
-            // Sensitive rows are encrypted at rest; callers always
-            // see the plaintext article shape.
-            root.put("articles", decryptAssetArticles(
-                    root.optJSONArray("articles"),
-                    ASSETS_CRYPTO));
-            return root;
-        } catch (Throwable e) {
-            return null;
         }
     }
 
@@ -1205,55 +1662,268 @@ final class NewsStore {
         }
         try {
             // Never delete the backup here: move the corrupt
-            // main store aside under its own name.
-            File aside = new File(file.getParentFile(),
-                    "articles.json.corrupt");
+            // main file aside under its own name.
+            File aside = new File(file.getPath() + ".corrupt");
             if (aside.exists()) aside.delete();
             if (!file.renameTo(aside)) file.delete();
         } catch (Exception ignored) {
         }
     }
 
-    private static void writeStore(Context context, JSONArray articles,
-                                   JSONObject fetchedAtByCategory)
+    /**
+     * Atomically replace a store file, keeping the previous
+     * good copy as <name>.bak (hard link when possible, so
+     * no multi-MB copy per refresh). Unlocked readers never
+     * see a partial file; a failed rename keeps the old
+     * file untouched.
+     */
+    private static void atomicReplace(File file, byte[] payload)
             throws Exception {
-        if (newerSchemaStorePresent(context)) {
-            // Downgrade: keep the newer store untouched; this
-            // version's refresh results simply do not persist.
-            Log.w(TAG, "writeStore skipped: newer-schema store");
-            return;
+        File parent = file.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
         }
-        // A runParallel straggler may still be mutating the
-        // shared article objects; serializing concurrently
-        // can tear the JSON or throw. Give stragglers a
-        // bounded chance to finish first (they are already
-        // batch-invalidated, so they wind down at their
-        // next fetch/file operation).
-        awaitParallelStragglers(WRITE_STRAGGLER_WAIT_MS);
-        // Serialize whole writes: concurrent writeStore calls
-        // shared one tmp name and could rename an older
-        // snapshot over a newer one. Reentrant for callers
-        // already holding the class lock.
-        synchronized (NewsStore.class) {
-            writeStoreLocked(context, articles,
-                    fetchedAtByCategory);
+        if (file.exists() && file.length() <= MAX_STORE_BYTES) {
+            File bakTmp = new File(parent,
+                    file.getName() + ".bak."
+                            + uniqueTmpSuffix() + ".tmp");
+            try {
+                try {
+                    java.nio.file.Files.createLink(
+                            bakTmp.toPath(), file.toPath());
+                } catch (Exception linkFailed) {
+                    java.nio.file.Files.copy(file.toPath(),
+                            bakTmp.toPath(),
+                            java.nio.file.StandardCopyOption
+                                    .REPLACE_EXISTING);
+                }
+                File bak = new File(file.getPath() + ".bak");
+                if (!bakTmp.renameTo(bak)) bakTmp.delete();
+            } catch (Exception ignored) {
+            } finally {
+                if (bakTmp.exists()) bakTmp.delete();
+            }
+        }
+        File tmp = new File(parent,
+                file.getName() + "." + uniqueTmpSuffix()
+                        + ".tmp");
+        try {
+            try (FileOutputStream os =
+                    new FileOutputStream(tmp)) {
+                os.write(payload);
+                os.getFD().sync();
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.delete();
+                throw new java.io.IOException(
+                        "store rename failed: "
+                                + file.getName());
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete();
         }
     }
 
-    private static void writeStoreLocked(Context context,
+    /** Serialize one category file from its stored-form
+     *  articles (sensitive rows already encrypted wrappers). */
+    private static void writeCategoryFile(Context context,
+            String category, JSONArray storedArticles)
+            throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("schemaVersion", SCHEMA_VERSION);
+        root.put("category", category);
+        root.put("articles", storedArticles);
+        atomicReplace(categoryFile(context, category),
+                serializeStore(root));
+    }
+
+    /**
+     * Persist one category (plaintext articles in, sensitive
+     * rows encrypted at rest) and its meta entry. Only this
+     * category's file is rewritten. fetchedAt null keeps the
+     * recorded stamp. Returns false when a newer-schema
+     * store blocks the write (downgrade preservation).
+     */
+    private static boolean writeCategory(Context context,
+            String category, JSONArray articles, Long fetchedAt)
+            throws Exception {
+        if (newerSchemaStorePresent(context)
+                || isNewerSchemaStore(
+                        categoryFile(context, category))) {
+            Log.w(TAG, "writeCategory skipped: "
+                    + "newer-schema store");
+            return false;
+        }
+        // A runParallel straggler may still be mutating the
+        // shared article objects; serializing concurrently
+        // can tear the JSON or throw.
+        awaitParallelStragglers(WRITE_STRAGGLER_WAIT_MS);
+        synchronized (NewsStore.class) {
+            ensureMigratedLocked(context);
+            JSONObject meta = loadMetaRaw(context);
+            writeCategoryLocked(context, category, articles,
+                    fetchedAt, meta);
+            writeMeta(context, meta);
+            return true;
+        }
+    }
+
+    /** writeCategory body under the class lock; updates the
+     *  passed meta in place (caller writes it). */
+    private static void writeCategoryLocked(Context context,
+            String category, JSONArray articles, Long fetchedAt,
+            JSONObject meta) throws Exception {
+        JSONArray plain = articles;
+        JSONArray stored;
+        try {
+            stored = encryptAssetArticles(plain, ASSETS_CRYPTO);
+        } catch (Exception e) {
+            // Never fall back to plaintext sensitive rows:
+            // persist the rest without them (display keeps
+            // the in-memory copy, next refresh retries).
+            Log.w(TAG, "sensitive cache encryption failed; "
+                    + "persisting without sensitive rows");
+            plain = new JSONArray();
+            for (int i = 0; i < articles.length(); i++) {
+                JSONObject article = articles.optJSONObject(i);
+                if (article != null && isSensitiveCategory(
+                        categoryOf(article))) {
+                    continue;
+                }
+                plain.put(articles.opt(i));
+            }
+            stored = plain;
+        }
+        // Never write a file the loader would reject as
+        // oversized: drop the tail until it fits.
+        while (true) {
+            JSONObject root = new JSONObject();
+            root.put("schemaVersion", SCHEMA_VERSION);
+            root.put("category", category);
+            root.put("articles", stored);
+            byte[] payload = serializeStore(root);
+            if (payload.length <= MAX_STORE_BYTES
+                    || stored.length() == 0) {
+                atomicReplace(
+                        categoryFile(context, category),
+                        payload);
+                break;
+            }
+            int drop = Math.max(1, stored.length() / 10);
+            JSONArray trimmedStored = new JSONArray();
+            JSONArray trimmedPlain = new JSONArray();
+            for (int i = 0; i < stored.length() - drop; i++) {
+                trimmedStored.put(stored.opt(i));
+                if (i < plain.length()) {
+                    trimmedPlain.put(plain.opt(i));
+                }
+            }
+            stored = trimmedStored;
+            plain = trimmedPlain;
+        }
+        JSONObject entry = new JSONObject();
+        entry.put("count", stored.length());
+        entry.put("comments", commentCountOf(plain));
+        entry.put("bytes",
+                categoryFile(context, category).length());
+        entry.put("hash", plainHash(plain));
+        metaCategories(meta).put(category, entry);
+        if (fetchedAt != null) {
+            fetchedAtByCategory(meta).put(category,
+                    fetchedAt.longValue());
+        }
+    }
+
+    /**
+     * Full-store rewrite (rare background paths): group by
+     * category and rewrite only the category files whose
+     * plaintext hash changed; categories absent from the
+     * list are removed. This keeps the old writeStore
+     * contract without rewriting every file.
+     */
+    private static void writeStore(Context context,
             JSONArray articles,
-            JSONObject fetchedAtByCategory) throws Exception {
-        // Never write a store parseStore would reject as
-        // oversized: drop oldest articles (tail of the
-        // newest-first list) until it fits, instead of the
-        // write->reject->restore->rewrite loop.
+            JSONObject fetchedAtByCategory)
+            throws Exception {
+        if (newerSchemaStorePresent(context)) {
+            Log.w(TAG, "writeStore skipped: newer-schema store");
+            return;
+        }
+        awaitParallelStragglers(WRITE_STRAGGLER_WAIT_MS);
+        synchronized (NewsStore.class) {
+            ensureMigratedLocked(context);
+            if (legacyStoreFile(context).exists()) {
+                // Migration could not complete (encryption
+                // unavailable): keep the legacy contract.
+                writeLegacyStore(context, articles,
+                        fetchedAtByCategory);
+                return;
+            }
+            java.util.Map<String, JSONArray> byCategory =
+                    new java.util.LinkedHashMap<>();
+            for (int i = 0; i < articles.length(); i++) {
+                JSONObject article = articles.optJSONObject(i);
+                if (article == null) continue;
+                byCategory.computeIfAbsent(
+                        categoryOf(article),
+                        k -> new JSONArray()).put(article);
+            }
+            JSONObject meta = loadMetaRaw(context);
+            JSONObject categories = metaCategories(meta);
+            List<String> existing = new ArrayList<>();
+            Iterator<String> keys = categories.keys();
+            while (keys.hasNext()) existing.add(keys.next());
+            for (String key : existing) {
+                if (!byCategory.containsKey(key)) {
+                    // Keep .bak/.corrupt: if this category was
+                    // absent because its file was corrupt at
+                    // load time, the backup can still restore
+                    // it on the next category load.
+                    categoryFile(context, key).delete();
+                    categories.remove(key);
+                }
+            }
+            for (java.util.Map.Entry<String, JSONArray> e
+                    : byCategory.entrySet()) {
+                String category = e.getKey();
+                JSONArray plain = e.getValue();
+                JSONObject entry =
+                        categories.optJSONObject(category);
+                String hash = plainHash(plain);
+                if (entry != null
+                        && hash.equals(entry.optString("hash"))
+                        && categoryFile(context, category)
+                                .exists()) {
+                    continue; // unchanged: keep file + bak
+                }
+                writeCategoryLocked(context, category, plain,
+                        null, meta);
+            }
+            // Fetch stamps are the caller's full map.
+            JSONObject fetched = new JSONObject();
+            Iterator<String> stampKeys =
+                    fetchedAtByCategory.keys();
+            while (stampKeys.hasNext()) {
+                String key = stampKeys.next();
+                fetched.put(key,
+                        fetchedAtByCategory.optLong(key, 0));
+            }
+            meta.put("fetchedAtByCategory", fetched);
+            writeMeta(context, meta);
+        }
+    }
+
+    /** Legacy single-file write, only while migration is
+     *  blocked (encryption unavailable). Schema 2 shape,
+     *  sensitive rows encrypted, never plaintext fallback. */
+    private static void writeLegacyStore(Context context,
+            JSONArray articles,
+            JSONObject fetchedAtByCategory)
+            throws Exception {
         JSONArray kept;
         try {
             kept = encryptAssetArticles(articles, ASSETS_CRYPTO);
         } catch (Exception e) {
-            // Never fall back to plaintext sensitive rows: persist
-            // the rest of the store without them (display
-            // keeps the in-memory copy, next refresh retries).
             Log.w(TAG, "sensitive cache encryption failed; "
                     + "persisting without sensitive rows");
             kept = new JSONArray();
@@ -1269,7 +1939,7 @@ final class NewsStore {
         byte[] payload;
         while (true) {
             JSONObject root = new JSONObject();
-            root.put("schemaVersion", SCHEMA_VERSION);
+            root.put("schemaVersion", LEGACY_SCHEMA_VERSION);
             root.put("fetchedAt",
                     fetchedAtByCategory.optLong(
                             DEFAULT_CATEGORY, 0));
@@ -1287,61 +1957,7 @@ final class NewsStore {
             }
             kept = trimmed;
         }
-        File file = new File(dir(context), "articles.json");
-        File tmp = new File(dir(context),
-                "articles.json." + uniqueTmpSuffix() + ".tmp");
-        try {
-            try (FileOutputStream os =
-                    new FileOutputStream(tmp)) {
-                os.write(payload);
-                os.getFD().sync();
-            }
-            writeStoreReplace(context, file, tmp);
-        } finally {
-            if (tmp.exists()) tmp.delete();
-        }
-    }
-
-    private static void writeStoreReplace(Context context,
-            File file, File tmp) throws Exception {
-        // Keep the previous good store as backup before replacing,
-        // so a torn write never blanks the cache (loadRoot
-        // restores). Copy via tmp+rename so a crash mid-copy
-        // cannot tear the backup itself.
-        if (file.exists() && file.length() <= MAX_STORE_BYTES) {
-            File bakTmp = new File(dir(context),
-                    "articles.json.bak."
-                            + uniqueTmpSuffix() + ".tmp");
-            try {
-                // Hard link first: the backup is the previous
-                // inode, replaced by rename below, so linking
-                // costs no copy of a multi-MB store on every
-                // category refresh. Fall back to a copy where
-                // links are unavailable.
-                try {
-                    java.nio.file.Files.createLink(
-                            bakTmp.toPath(), file.toPath());
-                } catch (Exception linkFailed) {
-                    java.nio.file.Files.copy(file.toPath(),
-                            bakTmp.toPath(),
-                            java.nio.file.StandardCopyOption
-                                    .REPLACE_EXISTING);
-                }
-                File bak = new File(dir(context),
-                        "articles.json.bak");
-                if (!bakTmp.renameTo(bak)) bakTmp.delete();
-            } catch (Exception ignored) {
-            } finally {
-                if (bakTmp.exists()) bakTmp.delete();
-            }
-        }
-        // Atomic replace so unlocked UI reads never see a partial
-        // file. If the rename fails, keep the old store untouched
-        // (the previous direct-overwrite fallback could corrupt it).
-        if (!tmp.renameTo(file)) {
-            tmp.delete();
-            throw new java.io.IOException("store rename failed");
-        }
+        atomicReplace(legacyStoreFile(context), payload);
     }
 
     /** Unique suffix so concurrent writers never share a tmp. */
@@ -1351,7 +1967,7 @@ final class NewsStore {
     }
 
     /**
-     * Serializes the store root, retrying briefly when a
+     * Serializes a store object, retrying briefly when a
      * straggler task mutates a shared article object mid-walk
      * (JSONObject is not thread-safe; a concurrent put can
      * throw ConcurrentModificationException or tear output).
@@ -1558,7 +2174,7 @@ final class NewsStore {
     private static int refreshStaleScoped(Context context,
             long minAgeMs, int maxCategories) {
         JSONObject fetchedJson =
-                fetchedAtByCategory(loadRoot(context));
+                fetchedAtByCategory(loadMeta(context));
         JSONObject errorsJson = refreshErrors(context);
         java.util.Map<String, Long> fetchedAt =
                 new java.util.HashMap<>();
@@ -1596,14 +2212,12 @@ final class NewsStore {
     }
 
     /**
-     * Final merge+write of one refreshed category, under
-     * the class lock. The store is reloaded here (not the
-     * copy read before the network fetch), so categories
-     * refreshed/cleared while this one was enriching are
-     * preserved instead of being overwritten by the stale
-     * snapshot. Returns the written article array, or
-     * null when a mail clear during the fetch vetoed the
-     * write.
+     * Final write of one refreshed category, under the class
+     * lock. Only this category's file is rewritten; other
+     * categories refreshed/cleared while this one was
+     * enriching are untouched by construction. Returns the
+     * written article array, or null when a mail clear
+     * during the fetch vetoed the write.
      */
     private static JSONArray writeCategoryMerged(
             Context context, String category,
@@ -1615,68 +2229,110 @@ final class NewsStore {
                             != mailClearGeneration) {
                 return null;
             }
-            JSONObject root = loadRoot(context);
-            JSONArray previous = root.optJSONArray("articles");
             List<JSONObject> merged = new ArrayList<>();
-            Set<String> seenKeys = new HashSet<>();
+            Set<String> seenUrls = new HashSet<>();
             for (int i = 0; i < categoryArticles.length(); i++) {
                 JSONObject o = categoryArticles.optJSONObject(i);
                 if (o == null
                         || !category.equals(categoryOf(o))) {
                     continue;
                 }
-                String key = category + "\n"
-                        + o.optString("url");
-                if (!o.optString("url").isEmpty()
-                        && !seenKeys.add(key)) continue;
-                merged.add(o);
-            }
-            if (previous != null) {
-                for (int i = 0; i < previous.length(); i++) {
-                    JSONObject old = previous.optJSONObject(i);
-                    if (old == null) continue;
-                    String oldCategory = categoryOf(old);
-                    if (category.equals(oldCategory)) continue;
-                    if (!isSupportedCategory(oldCategory)) {
-                        continue;
-                    }
-                    if (now - old.optLong("fetchedAt", 0)
-                            > MAX_AGE_MS) continue;
-                    if (old.optBoolean("stub", false)
-                            && now - old.optLong("fetchedAt", 0)
-                                    > 2L * 24 * 60 * 60 * 1000) {
-                        continue;
-                    }
-                    String key = oldCategory + "\n"
-                            + old.optString("url");
-                    if (!old.optString("url").isEmpty()
-                            && !seenKeys.add(key)) continue;
-                    merged.add(old);
+                long fetchedAt = o.optLong("fetchedAt", 0);
+                if (fetchedAt > 0
+                        && now - fetchedAt > MAX_AGE_MS) {
+                    continue;
                 }
+                if (o.optBoolean("stub", false)
+                        && fetchedAt > 0
+                        && now - fetchedAt
+                                > 2L * 24 * 60 * 60 * 1000) {
+                    continue;
+                }
+                if (!o.optString("url").isEmpty()
+                        && !seenUrls.add(o.optString("url"))) {
+                    continue;
+                }
+                merged.add(o);
             }
             sortNewestFirst(merged);
             JSONArray out = new JSONArray();
-            for (int pass = 0; pass < 2; pass++) {
-                for (JSONObject o : merged) {
-                    if (out.length() >= MAX_ARTICLES_TOTAL) {
-                        break;
-                    }
-                    boolean stub =
-                            o.optBoolean("stub", false);
-                    if ((pass == 0) == stub) continue;
-                    out.put(o);
-                }
+            for (JSONObject o : merged) out.put(o);
+            if (!writeCategory(context, category, out, now)) {
+                return out;
             }
-            JSONObject fetchedAt = fetchedAtByCategory(root);
-            Iterator<String> stampKeys = fetchedAt.keys();
-            while (stampKeys.hasNext()) {
-                if (!isSupportedCategory(stampKeys.next())) {
-                    stampKeys.remove();
-                }
-            }
-            fetchedAt.put(category, now);
-            writeStore(context, out, fetchedAt);
+            enforceTotalCapLocked(context, category);
             return out;
+        }
+    }
+
+    /**
+     * Keep the whole cache within MAX_ARTICLES_TOTAL using
+     * meta counts (no parsing in the common case). When a
+     * refresh pushes the total over, trim the largest other
+     * categories' tails (stubs first, then oldest) in this
+     * background path; the just-refreshed category and
+     * snapshot categories (資産/メール/天気, whose rows are
+     * a complete snapshot, not an accumulating feed) are
+     * never trimmed here.
+     */
+    private static void enforceTotalCapLocked(Context context,
+            String keepCategory) {
+        try {
+            for (int guard = 0; guard < 32; guard++) {
+                JSONObject meta = loadMetaRaw(context);
+                JSONObject categories = metaCategories(meta);
+                int total = 0;
+                String largest = null;
+                int largestCount = 100;
+                Iterator<String> keys = categories.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    JSONObject entry =
+                            categories.optJSONObject(key);
+                    if (entry == null) continue;
+                    int count = entry.optInt("count", 0);
+                    total += count;
+                    String source = sourceOfKey(key);
+                    if (!key.equals(keepCategory)
+                            && !"資産".equals(source)
+                            && !"メール".equals(source)
+                            && !"天気".equals(source)
+                            && count > largestCount) {
+                        largest = key;
+                        largestCount = count;
+                    }
+                }
+                if (total <= MAX_ARTICLES_TOTAL
+                        || largest == null) {
+                    return;
+                }
+                int excess = total - MAX_ARTICLES_TOTAL;
+                int target = Math.max(100,
+                        largestCount - excess);
+                JSONArray articles = loadCategoryArticles(
+                        context, largest);
+                List<JSONObject> sorted = new ArrayList<>();
+                for (int i = 0; i < articles.length(); i++) {
+                    JSONObject o = articles.optJSONObject(i);
+                    if (o != null) sorted.add(o);
+                }
+                sortNewestFirst(sorted);
+                JSONArray kept = new JSONArray();
+                for (int pass = 0; pass < 2; pass++) {
+                    for (JSONObject o : sorted) {
+                        if (kept.length() >= target) break;
+                        boolean stub =
+                                o.optBoolean("stub", false);
+                        if ((pass == 0) == stub) continue;
+                        kept.put(o);
+                    }
+                }
+                if (kept.length() >= articles.length()) {
+                    return; // no progress; avoid spinning
+                }
+                writeCategory(context, largest, kept, null);
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -1804,9 +2460,11 @@ final class NewsStore {
         } catch (Exception e) {
             Log.w(TAG, "overall ranking failed: " + shortError(e));
         }
-        JSONObject root = loadRoot(context);
-        JSONArray previous = root.optJSONArray("articles");
-        if (previous == null) previous = new JSONArray();
+        // Only this category's file is parsed; the enriched
+        // copy reuse below is same-category (Yahoo! is 主要
+        // only, so cross-category reuse no longer exists).
+        JSONArray previous =
+                loadCategoryArticles(context, category);
         // Correct any misattributed comments in the existing cache:
         // only comments verified to belong to their article (by
         // article id) survive; legacy unverified ones are dropped
@@ -2120,9 +2778,8 @@ final class NewsStore {
             items = new ArrayList<>(
                     items.subList(0, EXTERNAL_FETCH_ARTICLES));
         }
-        JSONObject root = loadRoot(context);
-        JSONArray previous = root.optJSONArray("articles");
-        if (previous == null) previous = new JSONArray();
+        JSONArray previous =
+                loadCategoryArticles(context, category);
         long now = System.currentTimeMillis();
         java.util.concurrent.atomic.AtomicInteger failures =
                 new java.util.concurrent.atomic.AtomicInteger();
@@ -8184,8 +8841,8 @@ final class NewsStore {
             int beforeCount = beforeArr == null ? 0 : beforeArr.length();
             enrichExternal(context, categoryOf(article), article);
             synchronized (NewsStore.class) {
-            JSONObject root = loadRoot(context);
-            JSONArray stored = root.optJSONArray("articles");
+            JSONArray stored = loadCategoryArticles(
+                    context, categoryOf(article));
             if (stored != null) {
                 for (int i = 0; i < stored.length(); i++) {
                     JSONObject match = stored.optJSONObject(i);
@@ -8202,8 +8859,8 @@ final class NewsStore {
                             article.optBoolean("commentsExhausted",
                                     false));
                 }
-                writeStore(context, stored,
-                        fetchedAtByCategory(root));
+                writeCategory(context, categoryOf(article),
+                        stored, null);
             }
             }
             JSONArray afterArr = article.optJSONArray("comments");
@@ -8228,8 +8885,8 @@ final class NewsStore {
         int added = (after == null ? 0 : after.length()) - before;
         // Persist into the stored list (matched by URL).
         synchronized (NewsStore.class) {
-        JSONObject root = loadRoot(context);
-        JSONArray stored = root.optJSONArray("articles");
+        JSONArray stored = loadCategoryArticles(
+                context, categoryOf(article));
         if (stored != null) {
             for (int i = 0; i < stored.length(); i++) {
                 JSONObject match = stored.optJSONObject(i);
@@ -8246,7 +8903,8 @@ final class NewsStore {
                 match.put("commentsExhausted",
                         article.optBoolean("commentsExhausted", false));
             }
-            writeStore(context, stored, fetchedAtByCategory(root));
+            writeCategory(context, categoryOf(article),
+                    stored, null);
         }
         }
         return added;
@@ -9603,6 +10261,52 @@ final class NewsStore {
                                     recoverable, (a, b) -> a || b);
                         }
                     }
+                }
+            }
+        }
+        // The caller passes only the just-refreshed category
+        // now, so references from other categories are found
+        // by scanning their store files' raw bytes for image
+        // file names (sha1 names, unique; no JSON parse or
+        // decrypt). Scanned references count as
+        // non-recoverable, so the cap deletes them last.
+        java.util.Set<String> unreferenced = new HashSet<>();
+        for (File file : files) {
+            if (file.isFile()
+                    && !keep.containsKey(file.getName())) {
+                unreferenced.add(file.getName());
+            }
+        }
+        if (!unreferenced.isEmpty()) {
+            List<File> scan = new ArrayList<>();
+            File[] storeFiles = storeDir(context).listFiles();
+            if (storeFiles != null) {
+                for (File file : storeFiles) {
+                    if (file.getName().startsWith("cat-")
+                            && file.getName().endsWith(".json")) {
+                        scan.add(file);
+                    }
+                }
+            }
+            if (legacyStoreFile(context).exists()) {
+                scan.add(legacyStoreFile(context));
+            }
+            for (File file : scan) {
+                if (unreferenced.isEmpty()) break;
+                try {
+                    String text = new String(
+                            readAll(new FileInputStream(file)),
+                            StandardCharsets.ISO_8859_1);
+                    Iterator<String> it =
+                            unreferenced.iterator();
+                    while (it.hasNext()) {
+                        String name = it.next();
+                        if (text.contains(name)) {
+                            keep.put(name, false);
+                            it.remove();
+                        }
+                    }
+                } catch (Exception ignored) {
                 }
             }
         }

@@ -155,14 +155,27 @@ public class MainActivityLayoutTest {
             assertFalse("genre removed: " + genre,
                     NewsStore.isSupportedCategory(genre));
         }
-        // Removed-category cache is pruned on launch.
-        File store = new File(RuntimeEnvironment.getApplication()
-                .getFilesDir(), "news/articles.json");
-        String stored = new String(java.nio.file.Files
-                .readAllBytes(store.toPath()), StandardCharsets.UTF_8);
+        // Removed-category cache is pruned on launch, and
+        // the legacy single file is split per category.
+        File newsDir = new File(RuntimeEnvironment
+                .getApplication().getFilesDir(), "news");
+        assertTrue("legacy store should be migrated away",
+                !new File(newsDir, "articles.json").exists());
+        StringBuilder stored = new StringBuilder();
+        File[] split = new File(newsDir, "store").listFiles();
+        assertNotNull("split store missing", split);
+        for (File file : split) {
+            if (file.getName().endsWith(".json")) {
+                stored.append(new String(java.nio.file.Files
+                        .readAllBytes(file.toPath()),
+                        StandardCharsets.UTF_8));
+            }
+        }
         assertTrue("removed category cache should be pruned",
-                !stored.contains("スポーツ")
-                        && !stored.contains("化学"));
+                !stored.toString().contains("スポーツ")
+                        && !stored.toString().contains("化学"));
+        assertTrue("kept category cache should remain",
+                stored.toString().contains("テスト見出し"));
     }
 
     @Test
@@ -2838,6 +2851,111 @@ public class MainActivityLayoutTest {
                 RuntimeEnvironment.getApplication(), "主要");
         assertTrue(meta.optLong("errorAt", 0) > 0);
         assertTrue("HTTP 503".equals(meta.optString("error")));
+    }
+
+    @Test
+    public void splitStoreMigrationAndCategoryIsolation()
+            throws Exception {
+        // Legacy schema-2 single file with two news
+        // categories and an encrypted 資産 wrapper row.
+        File dir = new File(RuntimeEnvironment.getApplication()
+                .getFilesDir(), "news");
+        dir.mkdirs();
+        long now = System.currentTimeMillis();
+        String json = "{\"schemaVersion\":2,\"fetchedAt\":" + now
+                + ",\"fetchedAtByCategory\":{\"主要\":" + now
+                + ",\"Qiita\":" + now + ",\"資産\":" + now + "}"
+                + ",\"articles\":[{"
+                + "\"title\":\"分割テスト主要\",\"category\":\"主要\","
+                + "\"url\":\"https://example.com/a\",\"body\":\"本文\","
+                + "\"source\":\"共同通信\",\"image\":\"\","
+                + "\"commentCount\":1,\"comments\":[],"
+                + "\"fetchedAt\":" + now
+                + ",\"pubEpoch\":" + (now - 60000)
+                + "},{"
+                + "\"title\":\"分割テストQiita\",\"category\":\"Qiita\","
+                + "\"url\":\"https://qiita.com/x/items/1\","
+                + "\"body\":\"本文\",\"source\":\"@x\",\"image\":\"\","
+                + "\"commentCount\":2,\"comments\":[],"
+                + "\"fetchedAt\":" + now
+                + ",\"pubEpoch\":" + (now - 60000)
+                + "},{"
+                + "\"category\":\"資産\",\"pubEpoch\":" + now
+                + ",\"enc\":\"ZmFrZS1jaXBoZXJ0ZXh0\"}]}";
+        try (FileOutputStream os = new FileOutputStream(
+                new File(dir, "articles.json"))) {
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+        }
+        android.content.Context app =
+                RuntimeEnvironment.getApplication();
+        // Loading one category migrates the whole legacy file
+        // into per-category files and deletes it.
+        org.json.JSONArray main = NewsStore.load(app, "主要");
+        assertEquals(1, main.length());
+        assertTrue("legacy file migrated away",
+                !new File(dir, "articles.json").exists());
+        File storeDir = new File(dir, "store");
+        assertTrue("meta exists",
+                new File(storeDir, "meta.json").exists());
+        // The 資産 wrapper stays encrypted in its split file:
+        // no plaintext sensitive fields anywhere.
+        StringBuilder all = new StringBuilder();
+        File qiitaFile = null;
+        for (File file : storeDir.listFiles()) {
+            if (!file.getName().endsWith(".json")) continue;
+            String text = new String(java.nio.file.Files
+                    .readAllBytes(file.toPath()),
+                    StandardCharsets.UTF_8);
+            all.append(text);
+            if (text.contains("分割テストQiita")) {
+                qiitaFile = file;
+            }
+        }
+        assertTrue("encrypted wrapper preserved",
+                all.toString().contains("ZmFrZS1jaXBoZXJ0ZXh0"));
+        assertNotNull("qiita category file", qiitaFile);
+        assertEquals(now, NewsStore.lastFetch(app, "Qiita"));
+        // Corrupting one category file neither breaks other
+        // categories nor loses its own backup copy.
+        // Replace (not truncate in place: the .bak is a hard
+        // link to the previous inode, as with atomic writes).
+        qiitaFile.delete();
+        try (FileOutputStream os =
+                new FileOutputStream(qiitaFile)) {
+            os.write("{corrupt".getBytes(StandardCharsets.UTF_8));
+        }
+        assertEquals(1, NewsStore.load(app, "主要").length());
+        org.json.JSONArray qiita = NewsStore.load(app, "Qiita");
+        assertEquals("backup restored", 1, qiita.length());
+        // A legacy file written meanwhile (downgrade) with a
+        // newer fetch stamp replaces that category on the
+        // next load and is deleted again.
+        String downgrade = "{\"schemaVersion\":2,\"fetchedAt\":"
+                + (now + 60000)
+                + ",\"fetchedAtByCategory\":{\"主要\":"
+                + (now + 60000) + "}"
+                + ",\"articles\":[{"
+                + "\"title\":\"ダウングレード主要\","
+                + "\"category\":\"主要\","
+                + "\"url\":\"https://example.com/b\","
+                + "\"body\":\"本文\",\"source\":\"共同通信\","
+                + "\"image\":\"\",\"commentCount\":0,"
+                + "\"comments\":[],\"fetchedAt\":" + (now + 60000)
+                + ",\"pubEpoch\":" + now + "}]}";
+        try (FileOutputStream os = new FileOutputStream(
+                new File(dir, "articles.json"))) {
+            os.write(downgrade.getBytes(StandardCharsets.UTF_8));
+        }
+        org.json.JSONArray merged = NewsStore.load(app, "主要");
+        assertEquals(1, merged.length());
+        assertTrue("downgrade category merged",
+                "ダウングレード主要".equals(
+                        merged.optJSONObject(0)
+                                .optString("title")));
+        assertTrue("legacy file deleted after merge",
+                !new File(dir, "articles.json").exists());
+        // Other categories survive the downgrade merge.
+        assertEquals(1, NewsStore.load(app, "Qiita").length());
     }
 
     private void seedMailCache() throws Exception {
