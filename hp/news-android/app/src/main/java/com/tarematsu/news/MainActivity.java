@@ -2664,6 +2664,18 @@ public class MainActivity extends Activity {
         if (n.contains("SBI")) {
             return R.drawable.service_sbi;
         }
+        if (n.contains("ファミリーマート")
+                || n.toUpperCase(java.util.Locale.ROOT)
+                        .contains("FAMILYMART")) {
+            return R.drawable.service_familymart;
+        }
+        if (n.toUpperCase(java.util.Locale.ROOT)
+                .contains("AMAZON")) {
+            return R.drawable.service_amazon;
+        }
+        if (n.contains("ヤオコー")) {
+            return R.drawable.service_yaoko;
+        }
         return 0;
     }
 
@@ -2672,6 +2684,31 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(20), dp(20));
         params.rightMargin = dp(6);
         return params;
+    }
+
+    /**
+     * Legend marker for the card pie: the merchant's
+     * bundled official icon framed in its pie-slice
+     * color, so icon and slice stay matched. Merchants
+     * without an official icon (その他 etc.) keep a
+     * plain slice-color square of the same size.
+     */
+    private View pieLegendMarker(String name, int color) {
+        int icon = serviceIconResource(name);
+        if (icon != 0) {
+            ImageView marker = new ImageView(this);
+            marker.setImageResource(icon);
+            marker.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            marker.setPadding(dp(2), dp(2), dp(2), dp(2));
+            marker.setBackground(rounded(color, 6));
+            marker.setClipToOutline(true);
+            marker.setContentDescription(name + " アイコン");
+            return marker;
+        }
+        View marker = new View(this);
+        marker.setBackground(rounded(color, 6));
+        marker.setContentDescription(name);
+        return marker;
     }
 
     /**
@@ -2954,16 +2991,18 @@ public class MainActivity extends Activity {
                 if (place == null) continue;
                 LinearLayout line = row();
                 line.setPadding(dp(12), dp(3), 0, dp(3));
-                View dot = new View(this);
-                dot.setBackground(rounded(
-                        MF_PIE_COLORS[i % MF_PIE_COLORS.length], 4));
-                line.addView(dot, new LinearLayout.LayoutParams(
-                        dp(10), dp(10)));
+                line.addView(pieLegendMarker(
+                        place.optString("name"),
+                        MF_PIE_COLORS[i % MF_PIE_COLORS.length]),
+                        new LinearLayout.LayoutParams(
+                                dp(20), dp(20)));
                 TextView label = tv(place.optString("name")
                         + " " + NewsStore.formatYen(
                                 place.optLong("amount", 0)),
                         13, INK, false);
                 label.setSingleLine(true);
+                label.setEllipsize(
+                        android.text.TextUtils.TruncateAt.END);
                 label.setPadding(dp(8), 0, 0, 0);
                 line.addView(label);
                 legend.addView(line);
@@ -2997,6 +3036,15 @@ public class MainActivity extends Activity {
             if (item == null) continue;
             LinearLayout line = row();
             line.setPadding(0, dp(6), 0, dp(6));
+            // Official merchant icon when bundled (same
+            // set as the pie legend); unknown merchants
+            // keep the plain text row.
+            if (serviceIconResource(
+                    item.optString("place")) != 0) {
+                line.addView(serviceBadge(
+                        item.optString("place").trim()),
+                        badgeParams());
+            }
             // Two-line style when a detail annotation exists
             // (e.g. Amazon product): "2026-12-15 AMAZON CO JP"
             // on the first line and "(買ったもの略)" below it,

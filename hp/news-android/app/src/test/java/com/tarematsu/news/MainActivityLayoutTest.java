@@ -2444,6 +2444,23 @@ public class MainActivityLayoutTest {
                 MainActivity.serviceIconResource("電気代"));
         assertEquals(R.drawable.service_sbi,
                 MainActivity.serviceIconResource("SBI証券"));
+        // Card-pie merchants (使った額 legend / 明細).
+        assertEquals(R.drawable.service_octopus,
+                MainActivity.serviceIconResource(
+                        "オクトパスエナジー"));
+        assertEquals(R.drawable.service_familymart,
+                MainActivity.serviceIconResource(
+                        "ファミリーマート"));
+        assertEquals(R.drawable.service_amazon,
+                MainActivity.serviceIconResource("Amazon"));
+        assertEquals(R.drawable.service_amazon,
+                MainActivity.serviceIconResource(
+                        "AMAZON CO JP"));
+        assertEquals(R.drawable.service_yaoko,
+                MainActivity.serviceIconResource(
+                        "ヤオコー川越今福店"));
+        assertEquals(0,
+                MainActivity.serviceIconResource("その他"));
         assertEquals(0,
                 MainActivity.serviceIconResource("家賃"));
         assertEquals(0,
