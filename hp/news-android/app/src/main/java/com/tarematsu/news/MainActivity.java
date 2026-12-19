@@ -5022,19 +5022,211 @@ public class MainActivity extends Activity {
                     break;
                 }
             }
-            // Require something host-like after the scheme.
+            // Require something host-like after the scheme, and
+            // censor unnatural / phishing-looking URLs: they stay
+            // as plain text instead of becoming tappable links.
             String url = text.substring(start, end);
             String afterScheme = url.substring(
                     url.indexOf("://") + 3);
             if (afterScheme.isEmpty()
                     || !Character.isLetterOrDigit(
-                            afterScheme.charAt(0))) {
+                            afterScheme.charAt(0))
+                    || !isSafeLinkUrl(url)) {
                 continue;
             }
             result.setSpan(new URLSpan(url), start, end,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return result;
+    }
+
+    // Brand name -> official domain suffixes. A host that merely
+    // contains a well-known brand name (amazon-secure.example,
+    // amazon.co.jp.evil.example, amaz0n.example) without being
+    // under an official domain is treated as phishing.
+    private static final String[][] BRAND_DOMAINS = {
+            {"amazon", "amazon.co.jp", "amazon.com", "amazon.co.uk",
+                    "amazon.de", "amazon.fr", "amazon.it", "amazon.es",
+                    "amazon.ca", "amazon.com.au", "amazon.in",
+                    "amazonaws.com"},
+            {"rakuten", "rakuten.co.jp", "rakuten.com",
+                    "rakuten-card.co.jp", "rakuten-bank.co.jp",
+                    "rakuten-sec.co.jp"},
+            {"smbc", "smbc.co.jp", "smbc-card.com", "smbcnikko.co.jp",
+                    "smbc-gold.co.jp"},
+            {"vpass", "vpass.ne.jp"},
+            {"yahoo", "yahoo.co.jp", "yahoo.com", "yahoo.co.uk",
+                    "yahoo.co.nz", "yahoo.ca"},
+            {"google", "google.com", "google.co.jp",
+                    "googleusercontent.com", "googleapis.com"},
+            {"apple", "apple.com", "apple.co.jp"},
+            {"microsoft", "microsoft.com", "microsoft.co.jp",
+                    "microsoftonline.com", "microsoft365.com"},
+            {"paypal", "paypal.com", "paypal.co.jp",
+                    "paypalobjects.com"},
+            {"mercari", "mercari.com", "mercari.jp"},
+            {"paypay", "paypay.ne.jp", "paypay-bank.co.jp",
+                    "paypay-card.co.jp"},
+            {"mufg", "mufg.jp", "mufg.com"},
+            {"mizuho", "mizuhobank.co.jp", "mizuho-fg.co.jp"},
+            {"japanpost", "japanpost.jp"},
+            {"jp-bank", "jp-bank.japanpost.jp"},
+            {"aeon", "aeon.co.jp", "aeonbank.co.jp",
+                    "aeonfinancial.co.jp", "aeoncard.co.jp"},
+            {"epos", "eposcard.co.jp"},
+            {"docomo", "docomo.ne.jp", "nttdocomo.co.jp"},
+            {"softbank", "softbank.jp", "softbank.co.jp"},
+            {"kddi", "kddi.com", "kddi.co.jp"},
+            {"netflix", "netflix.com"},
+            {"instagram", "instagram.com"},
+            {"facebook", "facebook.com"},
+            {"sbi", "sbisec.co.jp", "sbigroup.co.jp",
+                    "sbishinseibank.co.jp", "sbi.co.jp"},
+    };
+
+    // Generic URL shorteners hide the destination, so they are not
+    // linkified. Official brand shorteners (amzn.to, youtu.be)
+    // are not in this list.
+    private static final java.util.Set<String> SHORTENER_HOSTS =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "bit.ly", "tinyurl.com", "t.co", "goo.gl",
+                    "ow.ly", "is.gd", "v.gd", "buff.ly", "cutt.ly",
+                    "rb.gy", "tiny.cc", "rebrand.ly", "bl.ink",
+                    "shorturl.at", "x.co", "s.id", "t.ly", "u.to",
+                    "qr.ae", "adf.ly", "bc.vc", "po.st", "soo.gd"));
+
+    // TLDs heavily abused by phishing / free-domain schemes.
+    private static final java.util.Set<String> SUSPICIOUS_TLDS =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "tk", "ml", "ga", "cf", "gq", "pw", "su",
+                    "xyz", "top", "click", "icu", "buzz", "quest",
+                    "cfd", "sbs", "lol", "bond", "cam", "rest",
+                    "uno", "monster", "zip", "mov", "country",
+                    "kim", "men", "party", "science", "trade",
+                    "date", "faith", "loan", "download", "win",
+                    "bid", "stream", "review", "accounting",
+                    "cricket", "work", "support", "help",
+                    "website", "space", "online", "site", "live",
+                    "fun", "today", "world", "life", "club"));
+
+    /**
+     * Censors unnatural URLs before linkification. Rejected URLs
+     * stay as plain text. Rules: IP-literal hosts, embedded
+     * credentials, non-standard ports, punycode, malformed or
+     * over-long hosts, excessive hyphens/digits/labels, abused
+     * TLDs, generic shorteners, hosts stuffed with
+     * login/verify-style keywords, and well-known brand names
+     * appearing outside their official domains (including
+     * digit-substituted spellings like amaz0n).
+     */
+    static boolean isSafeLinkUrl(String url) {
+        int schemeEnd = url.indexOf("://");
+        if (schemeEnd < 0) return false;
+        boolean https = url.startsWith("https://");
+        String rest = url.substring(schemeEnd + 3);
+        int authorityEnd = rest.length();
+        for (char sep : new char[]{'/', '?', '#'}) {
+            int i = rest.indexOf(sep);
+            if (i >= 0) authorityEnd = Math.min(authorityEnd, i);
+        }
+        String authority = rest.substring(0, authorityEnd);
+        // Embedded credentials (user:pass@host) hide the real host.
+        if (authority.contains("@")) return false;
+        if (authority.startsWith("[")) return false; // IPv6 literal
+        String host = authority;
+        int colon = authority.lastIndexOf(':');
+        if (colon >= 0) {
+            String port = authority.substring(colon + 1);
+            host = authority.substring(0, colon);
+            if (!port.matches("[0-9]{1,5}")) return false;
+            int portNumber = Integer.parseInt(port);
+            if (portNumber != (https ? 443 : 80)) return false;
+        }
+        host = host.toLowerCase(java.util.Locale.ROOT);
+        if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+        if (host.length() < 4 || host.length() > 90) return false;
+        if (host.contains("%") || host.contains("_")) return false;
+        String[] labels = host.split("\\.", -1);
+        if (labels.length < 2 || labels.length > 6) return false;
+        int hyphens = 0;
+        int digits = 0;
+        int alnum = 0;
+        boolean allNumeric = true;
+        for (String label : labels) {
+            if (label.isEmpty() || label.length() > 50) return false;
+            if (label.startsWith("-") || label.endsWith("-")) {
+                return false;
+            }
+            if (label.startsWith("xn--")) return false; // punycode
+            int labelHyphens = 0;
+            boolean labelNumeric = true;
+            for (int i = 0; i < label.length(); i++) {
+                char c = label.charAt(i);
+                if (c == '-') {
+                    labelHyphens++;
+                } else if (c >= '0' && c <= '9') {
+                    digits++;
+                    alnum++;
+                } else if (c >= 'a' && c <= 'z') {
+                    alnum++;
+                    labelNumeric = false;
+                } else {
+                    return false;
+                }
+            }
+            if (!labelNumeric) allNumeric = false;
+            if (labelHyphens >= 4) return false;
+            hyphens += labelHyphens;
+        }
+        if (allNumeric) return false; // IPv4 / numeric host
+        if (hyphens >= 6) return false;
+        if (digits >= 10 && digits * 5 > alnum * 2) return false;
+        String tld = labels[labels.length - 1];
+        if (tld.length() < 2 || tld.length() > 24
+                || !tld.matches("[a-z]+")) {
+            return false;
+        }
+        if (SUSPICIOUS_TLDS.contains(tld)) return false;
+        if (SHORTENER_HOSTS.contains(host)) return false;
+        // Keyword-stuffed hosts (secure-login-verify-...).
+        int keywords = 0;
+        for (String label : labels) {
+            for (String segment : label.split("-")) {
+                switch (segment) {
+                    case "login": case "signin": case "verify":
+                    case "verification": case "secure":
+                    case "account": case "accounts": case "update":
+                    case "confirm": case "auth": case "password":
+                    case "wallet": case "recover": case "suspended":
+                        keywords++;
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+        if (keywords >= 3 || (keywords >= 2 && hyphens >= 2)) {
+            return false;
+        }
+        // Brand impersonation, including digit-substituted
+        // spellings (amaz0n, g00gle, paypa1).
+        String normalized = host
+                .replace('0', 'o').replace('1', 'l')
+                .replace('3', 'e').replace('4', 'a')
+                .replace('5', 's').replace('7', 't');
+        for (String[] brand : BRAND_DOMAINS) {
+            if (!normalized.contains(brand[0])) continue;
+            boolean official = false;
+            for (int i = 1; i < brand.length; i++) {
+                if (host.equals(brand[i])
+                        || host.endsWith("." + brand[i])) {
+                    official = true;
+                    break;
+                }
+            }
+            if (!official) return false;
+        }
+        return true;
     }
 
     private void openUrl(String url) {

@@ -2537,6 +2537,63 @@ public class MainActivityLayoutTest {
         assertEquals(0, MainActivity.linkifyUrls("URLなし本文")
                 .getSpans(0, 7,
                         android.text.style.URLSpan.class).length);
+        // URL censor: legitimate official / ordinary URLs linkify,
+        // unnatural / phishing-looking ones stay plain text.
+        String[] safeUrls = {
+                "https://www.amazon.co.jp/dp/B000000000",
+                "https://statement.vpass.ne.jp/login",
+                "https://www.smbc-card.com/mem/index.jsp",
+                "https://accounts.google.com/signin",
+                "https://login.microsoftonline.com/common/oauth2",
+                "https://www.city.kawagoe.saitama.jp/info/",
+                "https://news.yahoo.co.jp/articles/abc123",
+                "https://www.rakuten-card.co.jp/e-navi/",
+                "https://example.co.jp/a-b-c",
+                "http://www.example.com:80/path",
+        };
+        for (String safe : safeUrls) {
+            assertTrue("safe: " + safe,
+                    MainActivity.isSafeLinkUrl(safe));
+            assertEquals("linkified: " + safe, 1,
+                    MainActivity.linkifyUrls("x " + safe + " y")
+                            .getSpans(0, safe.length() + 4,
+                                    android.text.style.URLSpan.class)
+                            .length);
+        }
+        String[] censoredUrls = {
+                "https://192.168.1.1/login",
+                "https://[2001:db8::1]/login",
+                "https://amazon.co.jp@evil.example.com/",
+                "https://user:pass@example.com/",
+                "https://amazon-secure.example.com/login",
+                "https://amazon.co.jp.evil.example.com/",
+                "https://amaz0n.example.com/",
+                "https://secure-rakuten-verify.example.net/",
+                "https://vpass.ne.jp.evil.example.com/",
+                "https://xn--amazon-9ua.example.jp/",
+                "https://bit.ly/3abcXYZ",
+                "https://tinyurl.com/abc123",
+                "https://example.xyz/login",
+                "https://example.tk/login",
+                "https://secure-login-verify-account.example.com/",
+                "https://a.b.c.d.e.f.g.example.com/",
+                "https://example.com:8080/login",
+                "https://123456789012.example.com/",
+                "https://very-long-host-name-with-many-hyphens-here.example.com/",
+                "https://localhost/admin",
+                "https://example.123/",
+        };
+        for (String censored : censoredUrls) {
+            assertTrue("censored: " + censored,
+                    !MainActivity.isSafeLinkUrl(censored));
+            android.text.SpannableString plain =
+                    MainActivity.linkifyUrls("x " + censored + " y");
+            assertEquals("not linkified: " + censored, 0,
+                    plain.getSpans(0, plain.length(),
+                            android.text.style.URLSpan.class).length);
+            assertTrue("text kept: " + censored,
+                    plain.toString().contains(censored));
+        }
         assertEquals("123456", MailNotifier.extractCode(
                 "認証コードのお知らせ", "認証番号は 123456 です"));
         assertEquals("9876", MailNotifier.extractCode(
