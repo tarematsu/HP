@@ -2591,43 +2591,35 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Small self-drawn service badge (brand color circle +
-     * initial) shown before bank / payment names. Official
-     * logos are not bundled (copyright / size); this is
-     * drawn in-app with no external image fetch.
+     * Service badge shown before bank / payment names.
+     * Official service icons are bundled as small WebP
+     * resources (no runtime fetch); generic rows without
+     * an official image keep the brand-color initial.
      */
-    private TextView serviceBadge(String name) {
+    private View serviceBadge(String name) {
+        String n = name == null ? "" : name;
+        int icon = serviceIconResource(n);
+        if (icon != 0) {
+            ImageView badge = new ImageView(this);
+            badge.setImageResource(icon);
+            badge.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            badge.setBackground(rounded(Color.WHITE, 5));
+            badge.setClipToOutline(true);
+            badge.setContentDescription(n + " アイコン");
+            return badge;
+        }
         String label = "?";
         int color = Color.rgb(120, 130, 145);
-        String n = name == null ? "" : name;
-        if (n.contains("ゆうちょ")) {
-            label = "ゆ"; color = Color.rgb(0, 153, 68);
-        } else if (n.contains("Olive")) {
-            label = "O"; color = Color.rgb(107, 142, 35);
-        } else if (n.contains("三井住友銀行")) {
-            label = "三"; color = Color.rgb(0, 82, 52);
-        } else if (n.contains("三井住友")) {
-            label = "三"; color = Color.rgb(0, 105, 92);
-        } else if (n.contains("楽天")) {
-            label = "楽"; color = Color.rgb(191, 0, 0);
-        } else if (n.contains("エポス")) {
-            label = "E"; color = Color.rgb(200, 16, 46);
-        } else if (n.contains("イオン")) {
-            label = "イ"; color = Color.rgb(214, 0, 110);
-        } else if (n.contains("家賃")) {
+        if (n.contains("家賃")) {
             label = "家"; color = Color.rgb(180, 110, 40);
-        } else if (n.contains("奨学金")) {
-            label = "奨"; color = Color.rgb(60, 110, 190);
         } else if (n.contains("水道")) {
             label = "水"; color = Color.rgb(30, 150, 200);
         } else if (n.contains("給料")) {
             label = "給"; color = Color.rgb(0, 160, 120);
-        } else if (n.contains("定額自動入金")) {
-            label = "定"; color = Color.rgb(130, 90, 200);
+        } else if (n.contains("送金")) {
+            label = "送"; color = Color.rgb(120, 130, 145);
         } else if (n.contains("前月余剰")) {
             label = "余"; color = MF_TEAL;
-        } else if (n.contains("SBI")) {
-            label = "S"; color = Color.rgb(0, 70, 160);
         } else if (!n.isEmpty()) {
             label = n.substring(0, 1);
         }
@@ -2636,6 +2628,43 @@ public class MainActivity extends Activity {
         badge.setBackground(rounded(color, 10));
         badge.setContentDescription(n + " アイコン");
         return badge;
+    }
+
+    /** Bundled official icon for a bank / payment name. */
+    static int serviceIconResource(String name) {
+        String n = name == null ? "" : name;
+        if (n.contains("ゆうちょ")) {
+            return R.drawable.service_yucho;
+        }
+        if (n.contains("Olive") || n.contains("定額自動入金")) {
+            return R.drawable.service_olive;
+        }
+        if (n.contains("三井住友銀行")) {
+            return R.drawable.service_smbc_bank;
+        }
+        if (n.contains("三井住友") || n.contains("Vpass")) {
+            return R.drawable.service_smbc_card;
+        }
+        if (n.contains("楽天")) {
+            return R.drawable.service_rakuten_card;
+        }
+        if (n.contains("エポス")) {
+            return R.drawable.service_epos;
+        }
+        if (n.contains("イオン")) {
+            return R.drawable.service_aeon;
+        }
+        if (n.contains("奨学金") || n.contains("日本学生支援機構")
+                || n.contains("JASSO")) {
+            return R.drawable.service_jasso;
+        }
+        if (n.contains("オクトパス") || n.contains("電気代")) {
+            return R.drawable.service_octopus;
+        }
+        if (n.contains("SBI")) {
+            return R.drawable.service_sbi;
+        }
+        return 0;
     }
 
     private LinearLayout.LayoutParams badgeParams() {

@@ -2419,6 +2419,35 @@ public class MainActivityLayoutTest {
         assertEquals("定額自動入金",
                 MainActivity.shortPaymentName(
                         "定額自動入金（Olive）"));
+        // Bundled official icons; generic rows fall back
+        // to the initial badge (resource 0).
+        assertEquals(R.drawable.service_yucho,
+                MainActivity.serviceIconResource("ゆうちょ銀行"));
+        assertEquals(R.drawable.service_smbc_bank,
+                MainActivity.serviceIconResource("三井住友銀行"));
+        assertEquals(R.drawable.service_olive,
+                MainActivity.serviceIconResource("Oliveカード"));
+        assertEquals(R.drawable.service_olive,
+                MainActivity.serviceIconResource("定額自動入金"));
+        assertEquals(R.drawable.service_smbc_card,
+                MainActivity.serviceIconResource("三井住友カード"));
+        assertEquals(R.drawable.service_rakuten_card,
+                MainActivity.serviceIconResource("楽天カード リボ"));
+        assertEquals(R.drawable.service_aeon,
+                MainActivity.serviceIconResource(
+                        "イオンフィナンシャル"));
+        assertEquals(R.drawable.service_epos,
+                MainActivity.serviceIconResource("エポスカード"));
+        assertEquals(R.drawable.service_jasso,
+                MainActivity.serviceIconResource("奨学金返済"));
+        assertEquals(R.drawable.service_octopus,
+                MainActivity.serviceIconResource("電気代"));
+        assertEquals(R.drawable.service_sbi,
+                MainActivity.serviceIconResource("SBI証券"));
+        assertEquals(0,
+                MainActivity.serviceIconResource("家賃"));
+        assertEquals(0,
+                MainActivity.serviceIconResource("送金"));
     }
 
     @Test
