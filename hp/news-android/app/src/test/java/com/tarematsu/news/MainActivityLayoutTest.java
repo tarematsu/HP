@@ -100,16 +100,23 @@ public class MainActivityLayoutTest {
                 findByDescription(activity, "設定"));
         assertTrue("search icon should be gone",
                 findText(activity, "🔍") == null);
-        TextView home = findText(activity, "Yahoo!");
-        assertNotNull("bottom nav Yahoo! missing", home);
+        // ニュース is the bottom tab; Yahoo! / 5chまとめ etc. are
+        // services in the row under the top bar.
+        TextView home = findLastText(activity, "ニュース");
+        assertNotNull("bottom nav ニュース missing", home);
         assertOnScreen("bottom nav", home);
         assertTrue("bottom nav should be at the bottom",
                 bottomOf(home) > H * 3 / 4);
-        for (String source : new String[]{"5chまとめ", "Gigazine"}) {
-            TextView sourceTab = findText(activity, source);
-            assertNotNull("bottom nav " + source + " missing", sourceTab);
-            assertOnScreen("bottom nav " + source, sourceTab);
+        for (String service : new String[]{"Yahoo!", "5chまとめ",
+                "匿名", "Qiita", "Zenn", "Togetter"}) {
+            assertNotNull("news service " + service + " missing",
+                    findText(activity, service));
         }
+        TextView gigazine = findText(activity, "Gigazine");
+        assertNotNull("bottom nav Gigazine missing", gigazine);
+        assertOnScreen("bottom nav Gigazine", gigazine);
+        assertTrue("Gigazine stays a bottom tab",
+                bottomOf(gigazine) > H * 3 / 4);
 
         assertTrue("note tab removed", findText(activity, "note") == null);
         assertTrue("はてブ tab removed",
@@ -252,11 +259,13 @@ public class MainActivityLayoutTest {
         seedQiitaZennCache();
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
-        // Togetter tab is gone; Qiita/Zenn sit where it was.
-        assertFalse(java.util.Arrays.asList(MainActivity.SOURCES)
-                .contains("Togetter"));
-        assertEquals("Qiita", MainActivity.SOURCES[5]);
-        assertEquals("Zenn", MainActivity.SOURCES[6]);
+        // Qiita/Zenn/Togetter are services inside ニュース.
+        assertEquals("ニュース", MainActivity.SOURCES[3]);
+        assertEquals(6, MainActivity.SOURCES.length);
+        assertEquals("[Yahoo!, 5chまとめ, 匿名はてな, Qiita, Zenn,"
+                + " Togetter]",
+                java.util.Arrays.toString(
+                        MainActivity.NEWS_SERVICES));
         TextView tab = null;
         for (int i = 0; i < 100 && tab == null; i++) {
             shadowOf(Looper.getMainLooper()).idle();
@@ -264,8 +273,8 @@ public class MainActivityLayoutTest {
             tab = findText(activity, "Qiita");
             if (tab == null) Thread.sleep(50);
         }
-        assertNotNull("Qiita tab missing", tab);
-        ((View) tab.getParent()).performClick();
+        assertNotNull("Qiita service missing", tab);
+        tab.performClick();
         android.widget.ListView list = null;
         for (int i = 0; i < 100; i++) {
             shadowOf(Looper.getMainLooper()).idle();
@@ -289,8 +298,8 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         TextView zennTab = findText(activity, "Zenn");
-        assertNotNull("Zenn tab missing", zennTab);
-        ((View) zennTab.getParent()).performClick();
+        assertNotNull("Zenn service missing", zennTab);
+        zennTab.performClick();
         for (int i = 0; i < 100; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
@@ -299,6 +308,48 @@ public class MainActivityLayoutTest {
         }
         assertNotNull("zenn row missing",
                 findText(activity, "Zennトレンド記事"));
+    }
+
+    @Test
+    public void togetterPostHeaderIsLeftAligned() throws Exception {
+        seedTogetterCache();
+        MainActivity activity =
+                Robolectric.buildActivity(MainActivity.class).create().get();
+        TextView tab = null;
+        for (int i = 0; i < 100 && tab == null; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            tab = findText(activity, "Togetter");
+            if (tab == null) Thread.sleep(50);
+        }
+        assertNotNull("Togetter tab missing", tab);
+        tab.performClick();
+        android.widget.ListView list = null;
+        for (int i = 0; i < 100; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            list = findView(activity, android.widget.ListView.class);
+            if (list != null && list.getChildCount() > 0
+                    && findText(activity, "まとめ見出し") != null) break;
+            Thread.sleep(50);
+        }
+        assertNotNull("togetter list missing", list);
+        assertTrue("togetter row missing", list.getChildCount() > 0);
+        list.performItemClick(list.getChildAt(0), 0,
+                list.getAdapter().getItemId(0));
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        TextView name = findText(activity, "具志堅 用高");
+        TextView meta = findContaining(activity, "@Real_Gushiken");
+        assertNotNull("post name missing", name);
+        assertNotNull("post handle/time missing", meta);
+        // X layout: @handle · time immediately right of the
+        // name (left-aligned run), not pushed to the right edge.
+        int gap = meta.getLeft() - (name.getLeft() + name.getWidth());
+        assertTrue("handle should sit right after name, gap=" + gap,
+                gap >= 0 && gap <= 40);
+        assertTrue("handle should not be at the right edge",
+                meta.getLeft() + meta.getWidth() < W - 40);
     }
 
     @Test
@@ -790,7 +841,8 @@ public class MainActivityLayoutTest {
                         && NewsStore.isSupportedCategory("Qiita:新着")
                         && NewsStore.isSupportedCategory("Zenn")
                         && NewsStore.isSupportedCategory("Zenn:Idea")
-                        && !NewsStore.isSupportedCategory("Togetter")
+                        && NewsStore.isSupportedCategory("Togetter")
+                        && NewsStore.isSupportedCategory("Togetter:人気")
                         && NewsStore.isSupportedCategory("匿名はてな")
                         && NewsStore.isSupportedCategory("資産:株価")
                         && NewsStore.isSupportedCategory("資産"));
@@ -898,6 +950,215 @@ public class MainActivityLayoutTest {
                 && body.contains("Zenn本文の段落です。")
                 && body.contains("val y = 2")
                 && !body.contains("関連記事リンク"));
+        assertTrue("image magic checked",
+                NewsStore.looksLikeImage(new byte[] {
+                        (byte) 0xFF, (byte) 0xD8, 0, 0, 0, 0, 0, 0,
+                        0, 0, 0, 0})
+                && !NewsStore.looksLikeImage(
+                        "<html>error</html>".getBytes("UTF-8")));
+    }
+
+    @Test
+    public void togetterRssAndBodyParsed() throws Exception {
+        String rss = "<rss version=\"2.0\"><channel>"
+                + "<item><guid>https://togetter.com/li/123</guid>"
+                + "<title>話題のまとめタイトル</title>"
+                + "<link>https://togetter.com/li/123</link>"
+                + "<description><![CDATA[まとめの概要です]]>"
+                + "</description>"
+                + "<pubDate>Fri, 18 Dec 2026 16:26:50 +0900</pubDate>"
+                + "</item></channel></rss>";
+        java.util.List<org.json.JSONObject> items =
+                NewsStore.parseTogetterRss(rss);
+        assertTrue("togetter rss parsed", items.size() == 1
+                && items.get(0).optString("title")
+                        .equals("話題のまとめタイトル")
+                && items.get(0).optString("category")
+                        .equals("Togetter")
+                && items.get(0).optLong("pubEpoch") > 0
+                && items.get(0).optBoolean("commentsDisabled"));
+        String html = "<section class=\"entry_main tweet_box\">"
+                + "<div class='list_box type_tweet impl_profile '"
+                + " data-index='0' data-id='1' data-user='alice'>"
+                + "<p class='tweet emj'><span>最初のポスト本文です。"
+                + "</span></p></div>"
+                + "<figure class=\"list_box type_amazon\"><p>"
+                + "<a href=\"https://example.com\">広告商品リンク</a>"
+                + "</p></figure>"
+                + "<div class='list_box type_tweet ' data-index='1'"
+                + " data-id='2' data-user='bob'>"
+                + "<p class='tweet emj'><span>二つ目のポスト<br>続き"
+                + "</span></p></div></section>";
+        String body = NewsStore.extractTogetterBody(html);
+        assertTrue("togetter posts extracted in order",
+                body.contains("@alice\n最初のポスト本文です。")
+                        && body.contains("@bob\n二つ目のポスト\n続き")
+                        && !body.contains("広告商品リンク"));
+        // X-style structured posts: name/handle/time/avatar/photo
+        // via the usedImages pack, editor heading kept in order.
+        String page = "<script>var usedImages = ["
+                + "\"p111/aaa_normal.jpg\","
+                + "\"https:\\/\\/s.tgstc.com\\/static\\/web\\/img"
+                + "\\/noicon.png\","
+                + "\"mXYZ123.jpg:medium\"];</script>"
+                + "<div class='list_box type_tweet impl_profile '"
+                + " data-index='0' data-id='1' data-user='alice'>"
+                + "<span class=\"name\"><a class=\"user_link\">"
+                + "<img class=\"lzpk \" data-s=\"0\" data-e=\"1\" />"
+                + "<strong class=\"emj\">アリス</strong>"
+                + "<span class=\"status_name\">@alice</span></a></span>"
+                + "<p class='tweet emj'><span>写真付きポスト</span></p>"
+                + "<span class='status'><a class=\"link\" href=\"#\">"
+                + "2026-12-18 13:46:13</a></span>"
+                + "<div class=\"list_photo_box\"><figure>"
+                + "<img class=\"lzpk \" data-s=\"2\" data-e=\"1\" />"
+                + "</figure></div></div>"
+                + "<div data-index=\"1\"><div class=\"type_markdown\">"
+                + "<h2>見出しです<button>目次</button></h2></div></div>"
+                + "<div class='list_box type_tweet ' data-index='2'"
+                + " data-id='2' data-user='bob'>"
+                + "<p class='tweet emj'><span>二つ目</span></p></div>";
+        org.json.JSONArray posts = NewsStore.parseTogetterPosts(page);
+        assertTrue("togetter posts structured", posts.length() == 3
+                && posts.getJSONObject(0).optString("name")
+                        .equals("アリス")
+                && posts.getJSONObject(0).optString("handle")
+                        .equals("alice")
+                && posts.getJSONObject(0).optLong("timeEpoch") > 0
+                && posts.getJSONObject(0).optString("avatarUrl")
+                        .equals("https://pbs.twimg.com/profile_images/"
+                                + "111/aaa_bigger.jpg")
+                && posts.getJSONObject(0).optString("imageUrl")
+                        .equals("https://pbs.twimg.com/media/"
+                                + "XYZ123.jpg:medium")
+                && posts.getJSONObject(0)
+                        .optJSONArray("imageUrls").length() == 1
+                && posts.getJSONObject(1).optString("heading")
+                        .equals("見出しです")
+                && posts.getJSONObject(2).optString("text")
+                        .equals("二つ目"));
+        // Tiny variants upgrade: :thumb (150px) -> :medium,
+        // avatar _normal (48px) -> _bigger.
+        assertTrue("togetter image urls upgraded",
+                NewsStore.upgradeTogetterImageUrl(
+                        "https://pbs.twimg.com/media/ABC.jpg:thumb")
+                        .equals("https://pbs.twimg.com/media/"
+                                + "ABC.jpg:medium")
+                && NewsStore.upgradeTogetterImageUrl(
+                        "https://pbs.twimg.com/media/ABC.png:small")
+                        .equals("https://pbs.twimg.com/media/"
+                                + "ABC.png:medium")
+                && NewsStore.upgradeTogetterImageUrl(
+                        "https://pbs.twimg.com/profile_images/"
+                                + "1/x_normal.jpg")
+                        .equals("https://pbs.twimg.com/profile_images/"
+                                + "1/x_bigger.jpg"));
+        // Multi-photo post, video thumbnail (lazy data-s=url),
+        // link-card thumbnail, pager count, stale-cache check.
+        String page2 = "<div class=\"pager\"><span class=\"label\">"
+                + "1/3</span></div>"
+                + "<script>var usedImages = ["
+                + "\"mAAA.jpg:thumb\",\"mBBB.jpg:medium\","
+                + "\"https:\\/\\/s.tgstc.com\\/static\\/web\\/img"
+                + "\\/noimage200.png\","
+                + "\"https:\\/\\/example.com\\/card.jpg\"];</script>"
+                + "<div class='list_box type_tweet ' data-index='0'"
+                + " data-id='1' data-user='alice'>"
+                + "<p class='tweet'><span>写真2枚</span></p>"
+                + "<div class=\"list_photo_box\">"
+                + "<figure><img class=\"lzpk \" data-s=\"0\" /></figure>"
+                + "<figure><img class=\"lzpk \" data-s=\"1\" /></figure>"
+                + "</div></div>"
+                + "<div class='list_box type_tweet ' data-index='1'"
+                + " data-id='2' data-user='bob'>"
+                + "<p class='tweet'><span>動画</span></p>"
+                + "<div class=\"list_photo_box\">"
+                + "<a class=\"video_wrap\" data-src=\"https://x/v.mp4\">"
+                + "<img class=\"lazy \" data-s=\"https://pbs.twimg.com"
+                + "/ext_tw_video_thumb/9/pu/img/t.jpg\" />"
+                + "</a></div></div>"
+                + "<div class='list_box type_tweet ' data-index='2'"
+                + " data-id='3' data-user='carol'>"
+                + "<p class='tweet'><span>リンク</span></p></div>"
+                + "<figure class='list_box type_url clearfix'>"
+                + "<a class=\"thumb\"><img class=\"lzpk \""
+                + " data-s=\"3\" /></a>"
+                + "<a class=\"title\">記事タイトル</a></figure>";
+        org.json.JSONArray posts2 =
+                NewsStore.parseTogetterPosts(page2);
+        assertTrue("togetter multi-photo/video/card parsed",
+                posts2.length() == 3
+                && posts2.getJSONObject(0)
+                        .optJSONArray("imageUrls").length() == 2
+                && posts2.getJSONObject(0)
+                        .optJSONArray("imageUrls").optString(0)
+                        .endsWith("AAA.jpg:medium")
+                && posts2.getJSONObject(1).optBoolean("video")
+                && posts2.getJSONObject(1)
+                        .optJSONArray("imageUrls").optString(0)
+                        .contains("ext_tw_video_thumb")
+                && posts2.getJSONObject(2)
+                        .optString("cardImageUrl")
+                        .equals("https://example.com/card.jpg")
+                && posts2.getJSONObject(2)
+                        .optString("cardTitle").equals("記事タイトル")
+                && NewsStore.togetterPageCount(page2) == 3
+                && !NewsStore.togetterPostsStale(posts2)
+                && NewsStore.togetterPostsStale(
+                        new org.json.JSONArray(
+                                "[{\"text\":\"old\"}]")));
+        // Old matome: pic.twitter.com link text with the photo
+        // outside list_photo_box, single-quoted attrs and a
+        // protocol-relative media src. The URL text goes away,
+        // the photo is kept; a pic-only post still renders.
+        String page3 = "<script>var usedImages = ["
+                + "\"p222/bbb_normal.jpg\"];</script>"
+                + "<div class='list_box type_tweet ' data-index='0'"
+                + " data-id='1' data-user='mouy'>"
+                + "<span class=\"name\"><img class='lzpk' data-s='0' />"
+                + "<strong>mouy</strong></span>"
+                + "<p class='tweet'><span>SF映画さながらの映像"
+                + "<br>pic.twitter.com/IOE0rtzm7q</span></p>"
+                + "<div class='photo'><a href='https://twitter.com"
+                + "/mouy/status/123/photo/1'>"
+                + "<img src='//pbs.twimg.com/media/OLD1.jpg:small' />"
+                + "</a></div></div>"
+                + "<div class='list_box type_tweet ' data-index='1'"
+                + " data-id='2' data-user='bob'>"
+                + "<p class='tweet'><span>監視細かすぎ"
+                + " twitter.com/InteNationa/st...</span></p></div>"
+                + "<div class='list_box type_tweet ' data-index='2'"
+                + " data-id='3' data-user='carol'>"
+                + "<p class='tweet'><span>"
+                + "pic.twitter.com/AbC123</span></p>"
+                + "<img data-original=\"https://pbs.twimg.com/media"
+                + "/OLD2?format=jpg&amp;name=small\" /></div>";
+        org.json.JSONArray posts3 =
+                NewsStore.parseTogetterPosts(page3);
+        assertTrue("togetter pic url becomes image, text cleaned",
+                posts3.length() == 3
+                && posts3.getJSONObject(0).optString("text")
+                        .equals("SF映画さながらの映像")
+                && posts3.getJSONObject(0)
+                        .optJSONArray("imageUrls").length() == 1
+                && posts3.getJSONObject(0).optString("imageUrl")
+                        .equals("https://pbs.twimg.com/media/"
+                                + "OLD1.jpg:medium")
+                && posts3.getJSONObject(0).optString("avatarUrl")
+                        .contains("bbb_bigger.jpg")
+                && posts3.getJSONObject(1).optString("text")
+                        .equals("監視細かすぎ")
+                && posts3.getJSONObject(2).optString("text")
+                        .isEmpty()
+                && posts3.getJSONObject(2).optString("imageUrl")
+                        .contains("name=medium")
+                && !NewsStore.extractTogetterBody(page3)
+                        .contains("pic.twitter.com")
+                && NewsStore.togetterPostsStale(
+                        new org.json.JSONArray(
+                                "[{\"text\":\"x pic.twitter.com/Ab1\","
+                                + "\"imageUrls\":[]}]"))
+                && !NewsStore.togetterPostsStale(posts3));
         assertTrue("image magic checked",
                 NewsStore.looksLikeImage(new byte[] {
                         (byte) 0xFF, (byte) 0xD8, 0, 0, 0, 0, 0, 0,
@@ -1116,8 +1377,9 @@ public class MainActivityLayoutTest {
         }
         layout(activity);
         assertNotNull("bottom nav missing on empty cache",
-                findText(activity, "Yahoo!"));
-        assertOnScreen("bottom nav", findText(activity, "Yahoo!"));
+                findLastText(activity, "ニュース"));
+        assertOnScreen("bottom nav",
+                findLastText(activity, "ニュース"));
         // Either the empty-state text or (if a refresh landed) a status
         // line must be visible; the screen must never be blank.
         boolean hasEmpty = findContaining(activity, "記事がありません") != null;
@@ -1364,13 +1626,19 @@ public class MainActivityLayoutTest {
                 dash.optJSONArray("cardItems").optJSONObject(1)));
         assertTrue(dash.optString("body")
                 .contains("AMAZON (イヤホン)"));
-        // 資産 tab far left, メール then 天気 left of Yahoo!;
-        // startup default stays Yahoo!.
+        // 資産 tab far left, メール then 天気 left of ニュース;
+        // startup default is ニュース > Yahoo! > 主要.
         assertEquals("資産", MainActivity.SOURCES[0]);
         assertEquals("メール", MainActivity.SOURCES[1]);
         assertEquals("天気", MainActivity.SOURCES[2]);
-        assertEquals("Yahoo!", MainActivity.SOURCES[3]);
+        assertEquals("ニュース", MainActivity.SOURCES[3]);
+        assertEquals("Gigazine", MainActivity.SOURCES[4]);
         assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
+        assertTrue(MainActivity.isNewsService("Togetter"));
+        assertEquals("ニュース",
+                MainActivity.bottomTabOf("Qiita"));
+        assertEquals("Gigazine",
+                MainActivity.bottomTabOf("Gigazine"));
         // Olive normal unpaid appears in 口座別一覧 as a negative
         // estimate from the mail aggregation (electricity incl.),
         // and is reflected in debt/net.
@@ -2087,12 +2355,12 @@ public class MainActivityLayoutTest {
         java.util.List<String> keys =
                 NewsStore.allAutoRefreshKeys();
         // Yahoo 7 + 5ch 4 + Gigazine 5
-        // + Qiita 2 + Zenn 3 + 匿名 3 + 資産 4 (株価含む) + メール 2
-        // + 天気 1,
+        // + Qiita 2 + Zenn 3 + Togetter 8 + 匿名 3 + 資産 4
+        // (株価含む) + メール 2 + 天気 1,
         // no duplicates, and
         // subcategories are included even if never opened.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 31);
+                keys.size() == 39);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -2102,7 +2370,8 @@ public class MainActivityLayoutTest {
         assertTrue(keys.contains("Gigazine:社会"));
         assertTrue(keys.contains("Qiita:新着"));
         assertTrue(keys.contains("Zenn:Idea"));
-        assertFalse(keys.contains("Togetter"));
+        assertTrue(keys.contains("Togetter"));
+        assertTrue(keys.contains("Togetter:ネタ"));
         assertTrue(keys.contains("匿名はてな:注目"));
         assertTrue(keys.contains("資産:株価"));
         assertTrue(keys.contains("資産"));
@@ -2281,6 +2550,32 @@ public class MainActivityLayoutTest {
         }
     }
 
+    private void seedTogetterCache() throws Exception {
+        File dir = new File(RuntimeEnvironment.getApplication()
+                .getFilesDir(), "news");
+        dir.mkdirs();
+        long now = System.currentTimeMillis();
+        String json = "{\"schemaVersion\":2,\"fetchedAt\":" + now
+                + ",\"fetchedAtByCategory\":{\"Togetter\":" + now + "}"
+                + ",\"articles\":[{"
+                + "\"title\":\"まとめ見出し\",\"category\":\"Togetter\","
+                + "\"url\":\"https://togetter.com/li/1\","
+                + "\"body\":\"@Real_Gushiken\\nポスト本文です。\","
+                + "\"source\":\"Togetter\",\"image\":\"\","
+                + "\"commentCount\":1,\"comments\":[],"
+                + "\"posts\":[{\"name\":\"具志堅 用高\","
+                + "\"handle\":\"Real_Gushiken\","
+                + "\"text\":\"ポスト本文です。\","
+                + "\"timeEpoch\":" + (now - 7 * 3600000) + "}],"
+                + "\"fetchedAt\":" + now
+                + ",\"pubEpoch\":" + (now - 3600000)
+                + "}]}";
+        try (FileOutputStream os = new FileOutputStream(
+                new File(dir, "articles.json"))) {
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
     private void seedCache() throws Exception {
         File dir = new File(RuntimeEnvironment.getApplication()
                 .getFilesDir(), "news");
@@ -2360,6 +2655,16 @@ public class MainActivityLayoutTest {
                     && tv.getVisibility() == View.VISIBLE) return tv;
         }
         return null;
+    }
+
+    /** Last match in tree order (bottom nav below top chrome). */
+    private TextView findLastText(MainActivity activity, String text) {
+        TextView found = null;
+        for (TextView tv : allText(activity)) {
+            if (text.equals(String.valueOf(tv.getText()))
+                    && tv.getVisibility() == View.VISIBLE) found = tv;
+        }
+        return found;
     }
 
     private TextView findContaining(MainActivity activity, String part) {
@@ -2451,8 +2756,18 @@ public class MainActivityLayoutTest {
         }
         TextView tab = findText(activity, label);
         assertNotNull("category tab " + label + " missing", tab);
-        android.widget.HorizontalScrollView scroll = findView(activity,
-                android.widget.HorizontalScrollView.class);
+        // The tab's own row (ニュース has a service row above the
+        // category row, so the first scroll view is not it).
+        android.widget.HorizontalScrollView scroll = null;
+        for (View v = tab; v.getParent() instanceof View;
+                v = (View) v.getParent()) {
+            if (v.getParent() instanceof
+                    android.widget.HorizontalScrollView) {
+                scroll = (android.widget.HorizontalScrollView)
+                        v.getParent();
+                break;
+            }
+        }
         assertNotNull("category tab row missing", scroll);
         int center = tab.getLeft() - scroll.getScrollX()
                 + tab.getWidth() / 2;
@@ -2654,7 +2969,7 @@ public class MainActivityLayoutTest {
         // first label keeps the legacy bare-source store key.
         for (String source : new String[]{
                 "5chまとめ", "Gigazine", "Qiita", "Zenn",
-                "匿名はてな"}) {
+                "Togetter", "匿名はてな"}) {
             String[] labels = NewsStore.sourceCategoryLabels(source);
             assertTrue(source + " has categories", labels.length >= 2);
             assertEquals(source,
@@ -2676,6 +2991,27 @@ public class MainActivityLayoutTest {
                 MainActivity.labelAfterSwipe(labels, labels[0], 1));
         assertEquals(labels[0],
                 MainActivity.labelAfterSwipe(labels, labels[0], -1));
+        // ニュース swipe chains services at category ends.
+        assertEquals("国内", MainActivity.newsSwipeTarget(
+                "Yahoo!", "主要", 1)[1]);
+        String[] crossed = MainActivity.newsSwipeTarget(
+                "Yahoo!", "エンタメ", 1);
+        assertEquals("5chまとめ", crossed[0]);
+        assertEquals("総合", crossed[1]);
+        String[] back = MainActivity.newsSwipeTarget(
+                "5chまとめ", "総合", -1);
+        assertEquals("Yahoo!", back[0]);
+        assertEquals("エンタメ", back[1]);
+        assertTrue("clamped at Yahoo! 主要",
+                MainActivity.newsSwipeTarget("Yahoo!", "主要", -1)
+                        == null);
+        assertTrue("clamped at Togetter ネタ",
+                MainActivity.newsSwipeTarget("Togetter", "ネタ", 1)
+                        == null);
+        String[] toTogetter = MainActivity.newsSwipeTarget(
+                "Zenn", "新着", 1);
+        assertEquals("Togetter", toTogetter[0]);
+        assertEquals("注目", toTogetter[1]);
         // 匿名 block filter.
         String anond = "<div id=\"popularentriesblock\"><ul>"
                 + "<li><a href=\"/20261217203138\">人気タイトル</a>"

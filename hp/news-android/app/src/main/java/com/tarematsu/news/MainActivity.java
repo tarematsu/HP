@@ -173,17 +173,45 @@ public class MainActivity extends Activity {
     private Screen screen = Screen.LIST;
     private JSONObject currentArticle;
     private String selectedCategory = NewsStore.DEFAULT_CATEGORY;
-    // Bottom tab sources; Yahoo categories live inside the Yahoo tab,
-    // the other sources are their own store category keys. 資産 sits
-    // at the far left, but startup still defaults to Yahoo! news.
+    // Bottom tabs. Yahoo! / 5chまとめ / 匿名はてな / Qiita / Zenn /
+    // Togetter share the single ニュース tab: the service is the
+    // first category row inside it, each service's own categories
+    // are the second row. Internally selectedSource stays the
+    // service name, so store keys, cache and refresh machinery are
+    // unchanged. 資産 sits at the far left, but startup still
+    // defaults to ニュース > Yahoo! > 主要.
     static final String YAHOO_SOURCE = "Yahoo!";
+    static final String NEWS_SOURCE = "ニュース";
     static final String XXX_SOURCE = "XXX";
     static final String[] SOURCES = {
-        "資産", "メール", "天気", YAHOO_SOURCE, "5chまとめ",
-        "Qiita", "Zenn", "匿名はてな", "Gigazine", XXX_SOURCE,
+        "資産", "メール", "天気", NEWS_SOURCE, "Gigazine", XXX_SOURCE,
+    };
+    static final String[] NEWS_SERVICES = {
+        YAHOO_SOURCE, "5chまとめ", "匿名はてな", "Qiita", "Zenn",
+        "Togetter",
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
+    // Last service shown inside the ニュース tab (remembered while
+    // visiting other bottom tabs).
+    private String selectedNewsService = DEFAULT_SOURCE;
+
+    static boolean isNewsService(String source) {
+        for (String service : NEWS_SERVICES) {
+            if (service.equals(source)) return true;
+        }
+        return false;
+    }
+
+    /** Bottom tab owning an internal source. */
+    static String bottomTabOf(String source) {
+        return isNewsService(source) ? NEWS_SOURCE : source;
+    }
+
+    /** Display label of a ニュース service in the service row. */
+    static String newsServiceLabel(String service) {
+        return "匿名はてな".equals(service) ? "匿名" : service;
+    }
     // メール tab local search over the IMAP inbox snapshot.
     private String mailQuery = "";
     private JSONArray mailAll = new JSONArray();
@@ -202,11 +230,13 @@ public class MainActivity extends Activity {
     // position per source so a category switch (swipe or tap) can
     // animate the tab row sideways from the previous center instead
     // of jumping; the center itself never moves, the names shift.
-    private String tabCarouselSource;
+    // Per-row carousel scroll positions (service row and
+    // category row animate independently).
+    private final java.util.Map<String, Integer>
+            tabCarouselScrollByKey = new java.util.HashMap<>();
     // XXX tab (former video-player APK): auth on entry, lock on exit.
     private XxxPlayer xxxPlayer;
     private String sourceBeforeXxx = DEFAULT_SOURCE;
-    private int tabCarouselScrollX = -1;
 
     /** Category labels of the current bottom-tab source. */
     private String[] currentLabels() {
@@ -594,6 +624,11 @@ public class MainActivity extends Activity {
             root.addView(topBar(), fixedRow(56));
         } else {
             root.addView(topBar(), fixedRow(56));
+            if (isNewsService(selectedSource)) {
+                // ニュース tab: service row, then the service's
+                // own category row below it.
+                root.addView(serviceTabs(), fixedRow(48));
+            }
             root.addView(categoryTabs(), fixedRow(54));
         }
 
@@ -723,32 +758,19 @@ public class MainActivity extends Activity {
 
         LinearLayout logo = col();
         logo.setGravity(Gravity.CENTER_HORIZONTAL);
-        String logoText = YAHOO_SOURCE.equals(selectedSource)
-                ? "YAHOO!ニュース"
+        String logoText = isNewsService(selectedSource)
+                ? NEWS_SOURCE
                 : "Gigazine".equals(selectedSource)
                         ? "GIGAZINE"
-                        : "Qiita".equals(selectedSource)
-                                ? "Qiita"
-                        : "Zenn".equals(selectedSource)
-                                ? "Zenn"
-                                : "匿名はてな".equals(selectedSource)
-                                        ? "はてな匿名ダイアリー"
-                                        : "資産".equals(selectedSource)
-                                                ? "資産"
-                                                : "メール".equals(selectedSource)
-                                                        ? "メール"
-                                                        : "天気".equals(selectedSource)
-                                                                ? "天気"
-                                                                : "5chまとめ";
+                        : "資産".equals(selectedSource)
+                                ? "資産"
+                                : "メール".equals(selectedSource)
+                                        ? "メール"
+                                        : "天気";
         TextView logoMain = tv(logoText, 19, INK, true);
         logoMain.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         logoMain.setGravity(Gravity.CENTER);
         logo.addView(logoMain);
-        if (YAHOO_SOURCE.equals(selectedSource)) {
-            TextView logoSub = tv("J A P A N", 8, INK, false);
-            logoSub.setGravity(Gravity.CENTER);
-            logo.addView(logoSub);
-        }
         bar.addView(logo, weight(1f));
         // Balance the settings button so the logo stays centered.
         // No refresh button: pull down at the list top to refresh.
@@ -934,26 +956,58 @@ public class MainActivity extends Activity {
         return Math.max(0, tabLeft + tabWidth / 2 - viewportWidth / 2);
     }
 
+    /** ニュース service row: Yahoo! / 5chまとめ / 匿名 / Qiita /
+     * Zenn / Togetter, above the service's category row. */
+    private HorizontalScrollView serviceTabs() {
+        String[] labels = new String[NEWS_SERVICES.length];
+        for (int i = 0; i < NEWS_SERVICES.length; i++) {
+            labels[i] = newsServiceLabel(NEWS_SERVICES[i]);
+        }
+        return tabRow(labels, newsServiceLabel(selectedSource),
+                "news-services", false, label -> {
+                    for (String service : NEWS_SERVICES) {
+                        if (newsServiceLabel(service).equals(label)) {
+                            selectSource(service);
+                            return;
+                        }
+                    }
+                });
+    }
+
     /**
      * Boxed category tabs for every source (Yahoo categories and
      * each external source's subcategories); selected is blue.
-     * Carousel layout: half-viewport padding on both ends lets even
-     * the first/last tab reach the screen center, and the selected
-     * tab is always centered there. Switching category animates the
-     * row sideways so the names shift past the fixed center.
      */
     private HorizontalScrollView categoryTabs() {
-        LinearLayout tabs = row();
         // 資産 categories (4 tabs) stay fixed and centered;
         // no carousel sliding for them.
-        boolean fixedCentered = "資産".equals(selectedSource);
+        return tabRow(currentLabels(), currentLabel(),
+                "category:" + selectedSource,
+                "資産".equals(selectedSource),
+                this::selectCategory);
+    }
+
+    /**
+     * Boxed tab row with the carousel layout: half-viewport
+     * padding on both ends lets even the first/last tab reach
+     * the screen center, and the selected tab is always centered
+     * there. Switching animates the row sideways so the names
+     * shift past the fixed center. fixedCentered rows (資産)
+     * stay put instead. carouselKey identifies the row so the
+     * slide animation only runs within the same row.
+     */
+    private HorizontalScrollView tabRow(String[] labels,
+            String selectedLabel, String carouselKey,
+            boolean fixedCentered,
+            java.util.function.Consumer<String> onSelect) {
+        LinearLayout tabs = row();
         if (fixedCentered) tabs.setGravity(Gravity.CENTER);
         int sidePadding = fixedCentered ? dp(6) : Math.max(dp(6),
                 getResources().getDisplayMetrics().widthPixels / 2);
         tabs.setPadding(sidePadding, dp(4), sidePadding, dp(6));
         TextView selectedTab = null;
-        for (String label : currentLabels()) {
-            boolean selected = label.equals(currentLabel());
+        for (String label : labels) {
+            boolean selected = label.equals(selectedLabel);
             TextView tab = tv(label, 14, selected ? BLUE : INK, selected);
             if (selected) selectedTab = tab;
             tab.setGravity(Gravity.CENTER);
@@ -964,7 +1018,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams params = wrap();
             params.rightMargin = dp(4);
             if (!selected) {
-                tab.setOnClickListener(v -> selectCategory(label));
+                tab.setOnClickListener(v -> onSelect.accept(label));
             }
             tabs.addView(tab, params);
         }
@@ -976,11 +1030,11 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         if (selectedTab != null && !fixedCentered) {
             TextView tab = selectedTab;
-            String source = selectedSource;
-            // Animate only within the same source's tab row; a
-            // source switch replaces the labels, so jump centered.
-            int animateFrom = source.equals(tabCarouselSource)
-                    ? tabCarouselScrollX : -1;
+            String source = carouselKey;
+            // Animate only within the same tab row; a row switch
+            // replaces the labels, so jump centered.
+            Integer previous = tabCarouselScrollByKey.get(source);
+            int animateFrom = previous == null ? -1 : previous;
             int[] positionedViewport = {0};
             tabs.addOnLayoutChangeListener(
                     (v, left, top, right, bottom,
@@ -1004,8 +1058,7 @@ public class MainActivity extends Activity {
                         positionedViewport[0] = viewport;
                         int target = centeredTabScrollX(
                                 tab.getLeft(), tab.getWidth(), viewport);
-                        tabCarouselSource = source;
-                        tabCarouselScrollX = target;
+                        tabCarouselScrollByKey.put(source, target);
                         if (firstPosition && animateFrom >= 0
                                 && animateFrom != target) {
                             // Start where the previous selected tab
@@ -1030,24 +1083,24 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs: 資産 (far left) / メール / 天気 / Yahoo! /
-     * 5chまとめ / Qiita / Zenn / 匿名 / Gigazine / XXX (far right).
-     * 株価 lives inside the 資産 tab categories now. */
+    /** Bottom tabs: 資産 (far left) / メール / 天気 / ニュース /
+     * Gigazine / XXX (far right). Yahoo! / 5chまとめ / 匿名 /
+     * Qiita / Zenn / Togetter live inside ニュース as services;
+     * 株価 lives inside the 資産 tab categories. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "M", "天", "Y!", "5ch", "Q", "Z",
-                "匿", "G", "X"};
+        String[] icons = {"資", "M", "天", "新", "G", "X"};
         // Optical sizes, not uniform sp: kanji fill the em box and
         // look oversized at the same sp as Latin capitals (cap height
         // is ~0.7em), while multi-char icons (Y! / 5ch) were shrunk
         // too far by glyph count. These sizes equalize the visible
         // glyph height/weight across tabs.
-        float[] iconSizes = {18f, 22f, 18f, 20f, 17f, 22f, 22f,
-                18f, 22f, 22f};
+        float[] iconSizes = {18f, 22f, 18f, 18f, 22f, 22f};
         for (int i = 0; i < SOURCES.length; i++) {
-            boolean selected = SOURCES[i].equals(selectedSource);
+            boolean selected = SOURCES[i].equals(
+                    bottomTabOf(selectedSource));
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
             TextView icon = tv(icons[i], iconSizes[i],
@@ -1057,8 +1110,7 @@ public class MainActivity extends Activity {
             icon.setIncludeFontPadding(false);
             item.addView(icon, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
-            TextView label = tv("匿名はてな".equals(SOURCES[i])
-                    ? "匿名" : SOURCES[i], 10,
+            TextView label = tv(SOURCES[i], 10,
                     selected ? BLUE : GRAY, selected);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
@@ -1078,6 +1130,9 @@ public class MainActivity extends Activity {
             return;
         }
         if (screen == Screen.XXX) exitXxx();
+        // The ニュース bottom tab reopens the last service shown.
+        if (NEWS_SOURCE.equals(source)) source = selectedNewsService;
+        if (isNewsService(source)) selectedNewsService = source;
         selectedSource = source;
         if ("メール".equals(source)) requestMailNotificationPermission();
         if ("天気".equals(source)
@@ -4591,7 +4646,14 @@ public class MainActivity extends Activity {
         body.addView(date);
 
         String source = article.optString("source");
-        Bitmap bitmap = loadImage(article, 1080);
+        // Togetter renders as an X timeline of its posts instead
+        // of a plain text body (no hero image, no comment section).
+        JSONArray posts = article.optJSONArray("posts");
+        boolean xPosts = "Togetter".equals(NewsStore.sourceOfKey(
+                article.optString("category")))
+                && posts != null && posts.length() > 0;
+
+        Bitmap bitmap = xPosts ? null : loadImage(article, 1080);
         if (bitmap != null) {
             ImageView image = new ImageView(this);
             image.setImageBitmap(bitmap);
@@ -4650,13 +4712,17 @@ public class MainActivity extends Activity {
             }
         }
 
-        TextView text = tv(article.optString("body").isEmpty()
-                ? "本文を取得できませんでした。更新してみてください。"
-                : article.optString("body"),
-                16 * fontScale, INK, false);
-        text.setLineSpacing(0, 1.65f);
-        text.setPadding(0, dp(16), 0, dp(8));
-        body.addView(text);
+        if (xPosts) {
+            body.addView(togetterPostsView(posts));
+        } else {
+            TextView text = tv(article.optString("body").isEmpty()
+                    ? "本文を取得できませんでした。更新してみてください。"
+                    : article.optString("body"),
+                    16 * fontScale, INK, false);
+            text.setLineSpacing(0, 1.65f);
+            text.setPadding(0, dp(16), 0, dp(8));
+            body.addView(text);
+        }
 
         String videoUrl = article.optString("videoUrl");
         if (!videoUrl.isEmpty()) {
@@ -4669,9 +4735,10 @@ public class MainActivity extends Activity {
         }
         // One-screen scroll: full body, then the comment list directly
         // below it (no tap-to-expand, no separate comments screen).
+        // Togetter posts are the content; no comment section.
         boolean noComments =
                 article.optBoolean("commentsDisabled", false);
-        if (!noComments) {
+        if (!xPosts && !noComments) {
             body.addView(inlineComments(article, scroll));
         }
         scroll.addView(body);
@@ -4683,6 +4750,286 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // ---------- Togetter X-style posts ----------
+
+    private LinearLayout togetterPostsView(JSONArray posts) {
+        LinearLayout list = col();
+        list.setPadding(0, dp(8), 0, 0);
+        for (int i = 0; i < posts.length(); i++) {
+            JSONObject post = posts.optJSONObject(i);
+            if (post == null) continue;
+            String heading = post.optString("heading");
+            if (!heading.isEmpty()) {
+                TextView head = tv(heading, 17 * fontScale, INK, true);
+                head.setLineSpacing(0, 1.4f);
+                head.setPadding(0, dp(18), 0, dp(4));
+                list.addView(head);
+                continue;
+            }
+            list.addView(xPostRow(post));
+            list.addView(divider());
+        }
+        return list;
+    }
+
+    /** One X post: avatar, name/@handle/time, text, photo, actions. */
+    private View xPostRow(JSONObject post) {
+        LinearLayout row = row();
+        // Avatar at the very top, beside the name/handle line,
+        // not vertically centered against the whole post.
+        row.setGravity(Gravity.TOP);
+        row.setPadding(0, dp(12), 0, dp(10));
+        row.setContentDescription("Xポスト @"
+                + post.optString("handle"));
+
+        Bitmap avatar = loadImageByName(post.optString("avatar"), 144);
+        ImageView avatarView = new ImageView(this);
+        avatarView.setImageBitmap(avatar != null
+                ? circleBitmap(avatar) : avatarBitmap());
+        avatarView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        avatarView.setContentDescription("アバター");
+        row.addView(avatarView, new LinearLayout.LayoutParams(
+                dp(40), dp(40)));
+
+        LinearLayout right = col();
+        LinearLayout.LayoutParams rightParams = weight(1f);
+        rightParams.leftMargin = dp(10);
+        // X-style header, left-aligned as one run:
+        // "名前 @handle · 7時間". The name must NOT take the
+        // remaining width (weight), or @handle/time get pushed
+        // to the right edge. Long names ellipsize instead so
+        // the handle and time stay visible right after it.
+        LinearLayout head = row();
+        String name = post.optString("name");
+        TextView nameView = tv(name.isEmpty()
+                ? post.optString("handle") : name, 15, INK, true);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        String meta = "@" + post.optString("handle");
+        String when = relativeTime(post.optLong("timeEpoch", 0));
+        if (!when.isEmpty()) meta += " · " + when;
+        TextView metaView = tv(meta, 13, GRAY, false);
+        metaView.setSingleLine(true);
+        metaView.setPadding(dp(6), 0, 0, 0);
+        int metaWidth = (int) Math.ceil(
+                metaView.getPaint().measureText(meta)) + dp(6);
+        int available = getResources().getDisplayMetrics().widthPixels
+                - dp(32 + 40 + 10);
+        nameView.setMaxWidth(Math.max(dp(80),
+                available - metaWidth));
+        head.addView(nameView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        head.addView(metaView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        right.addView(head);
+
+        TextView text = tv(post.optString("text"),
+                15 * fontScale, INK, false);
+        text.setLineSpacing(0, 1.45f);
+        text.setPadding(0, dp(2), 0, 0);
+        right.addView(text);
+
+        // Attached photos: one full-width (height-capped so a
+        // tall screenshot does not dominate the scroll), 2-4 as
+        // an X-style 2-column grid. Link-card thumbnail when
+        // the post has no photo of its own.
+        java.util.List<Bitmap> photos = new java.util.ArrayList<>();
+        JSONArray imageFiles = post.optJSONArray("images");
+        if (imageFiles != null) {
+            for (int k = 0; k < imageFiles.length(); k++) {
+                Bitmap bmp = loadImageByName(
+                        imageFiles.optString(k), 1080);
+                if (bmp != null) photos.add(bmp);
+            }
+        }
+        if (photos.isEmpty()) {
+            Bitmap single = loadImageByName(
+                    post.optString("image"), 1080);
+            if (single != null) photos.add(single);
+        }
+        boolean card = false;
+        if (photos.isEmpty()) {
+            Bitmap cardBmp = loadImageByName(
+                    post.optString("cardImage"), 1080);
+            if (cardBmp != null) {
+                photos.add(cardBmp);
+                card = true;
+            }
+        }
+        if (photos.size() == 1) {
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(photos.get(0));
+            image.setAdjustViewBounds(true);
+            image.setMaxHeight(dp(520));
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setContentDescription(card ? "リンク画像"
+                    : post.optBoolean("video") ? "動画サムネイル"
+                            : "添付画像");
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.topMargin = dp(10);
+            right.addView(image, params);
+        } else if (photos.size() > 1) {
+            LinearLayout grid = col();
+            grid.setPadding(0, dp(10), 0, 0);
+            for (int k = 0; k < photos.size(); k += 2) {
+                LinearLayout gridRow = row();
+                for (int j = k; j < Math.min(k + 2,
+                        photos.size()); j++) {
+                    ImageView image = new ImageView(this);
+                    image.setImageBitmap(photos.get(j));
+                    image.setScaleType(
+                            ImageView.ScaleType.CENTER_CROP);
+                    image.setContentDescription("添付画像");
+                    LinearLayout.LayoutParams cell =
+                            new LinearLayout.LayoutParams(0,
+                                    dp(180), 1f);
+                    if (j > k) cell.leftMargin = dp(4);
+                    gridRow.addView(image, cell);
+                }
+                if (k + 2 < photos.size()) {
+                    gridRow.setPadding(0, 0, 0, dp(4));
+                }
+                grid.addView(gridRow);
+            }
+            right.addView(grid);
+        }
+        if (post.optBoolean("video") && !photos.isEmpty()) {
+            TextView videoLabel = tv("▶ 動画", 12, GRAY, false);
+            videoLabel.setPadding(0, dp(4), 0, 0);
+            right.addView(videoLabel);
+        }
+        if (card && !post.optString("cardTitle").isEmpty()) {
+            TextView cardTitle = tv(post.optString("cardTitle"),
+                    13, GRAY, false);
+            cardTitle.setPadding(0, dp(4), 0, 0);
+            right.addView(cardTitle);
+        }
+
+        // Muted action row, X order: reply / repost / like /
+        // bookmark / share. Decorative (posts are read-only).
+        LinearLayout actions = row();
+        actions.setPadding(0, dp(10), dp(24), 0);
+        String[] labels = {"返信", "リポスト", "いいね",
+                "ブックマーク", "共有"};
+        for (int i = 0; i < labels.length; i++) {
+            ImageView icon = new ImageView(this);
+            icon.setImageBitmap(xActionBitmap(i));
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            icon.setContentDescription(labels[i]);
+            actions.addView(icon, new LinearLayout.LayoutParams(
+                    dp(18), dp(18)));
+            if (i < labels.length - 1) actions.addView(spacer());
+        }
+        right.addView(actions);
+        row.addView(right, rightParams);
+        return row;
+    }
+
+    private static String relativeTime(long epoch) {
+        if (epoch <= 0) return "";
+        long diff = System.currentTimeMillis() - epoch;
+        if (diff < 60_000) return "今";
+        if (diff < 3_600_000) return (diff / 60_000) + "分";
+        if (diff < 86_400_000) return (diff / 3_600_000) + "時間";
+        if (diff < 7L * 86_400_000) return (diff / 86_400_000) + "日";
+        return new SimpleDateFormat("M/d", Locale.JAPAN)
+                .format(new Date(epoch));
+    }
+
+    private static Bitmap circleBitmap(Bitmap source) {
+        int size = Math.min(source.getWidth(), source.getHeight());
+        Bitmap out = Bitmap.createBitmap(size, size,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        Path clip = new Path();
+        clip.addCircle(size / 2f, size / 2f, size / 2f,
+                Path.Direction.CW);
+        canvas.clipPath(clip);
+        canvas.drawBitmap(source,
+                (size - source.getWidth()) / 2f,
+                (size - source.getHeight()) / 2f,
+                new Paint(Paint.ANTI_ALIAS_FLAG));
+        return out;
+    }
+
+    private static final Bitmap[] xActionBitmaps = new Bitmap[5];
+
+    /** Muted gray X action icons, drawn (no emoji). */
+    private static Bitmap xActionBitmap(int kind) {
+        if (xActionBitmaps[kind] != null) return xActionBitmaps[kind];
+        int size = 144;
+        Bitmap bitmap = Bitmap.createBitmap(size, size,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint line = iconPaint(Color.rgb(110, 119, 130), 9);
+        if (kind == 0) {
+            // Reply: speech bubble outline.
+            Path bubble = new Path();
+            bubble.moveTo(38, 28);
+            bubble.lineTo(106, 28);
+            bubble.quadTo(120, 28, 120, 42);
+            bubble.lineTo(120, 84);
+            bubble.quadTo(120, 98, 106, 98);
+            bubble.lineTo(64, 98);
+            bubble.lineTo(40, 120);
+            bubble.lineTo(42, 98);
+            bubble.lineTo(38, 98);
+            bubble.quadTo(24, 98, 24, 84);
+            bubble.lineTo(24, 42);
+            bubble.quadTo(24, 28, 38, 28);
+            bubble.close();
+            canvas.drawPath(bubble, line);
+        } else if (kind == 1) {
+            // Repost: two opposing arrows.
+            canvas.drawLine(36, 52, 96, 52, line);
+            canvas.drawLine(96, 52, 82, 36, line);
+            canvas.drawLine(96, 52, 82, 68, line);
+            canvas.drawLine(108, 92, 48, 92, line);
+            canvas.drawLine(48, 92, 62, 76, line);
+            canvas.drawLine(48, 92, 62, 108, line);
+        } else if (kind == 2) {
+            // Like: heart outline.
+            Path heart = new Path();
+            heart.moveTo(72, 118);
+            heart.cubicTo(30, 88, 22, 62, 34, 42);
+            heart.cubicTo(44, 26, 66, 28, 72, 46);
+            heart.cubicTo(78, 28, 100, 26, 110, 42);
+            heart.cubicTo(122, 62, 114, 88, 72, 118);
+            heart.close();
+            canvas.drawPath(heart, line);
+        } else if (kind == 3) {
+            // Bookmark outline.
+            Path mark = new Path();
+            mark.moveTo(44, 24);
+            mark.lineTo(100, 24);
+            mark.lineTo(100, 120);
+            mark.lineTo(72, 96);
+            mark.lineTo(44, 120);
+            mark.close();
+            canvas.drawPath(mark, line);
+        } else {
+            // Share: tray with up arrow.
+            canvas.drawLine(72, 22, 72, 86, line);
+            canvas.drawLine(72, 22, 50, 44, line);
+            canvas.drawLine(72, 22, 94, 44, line);
+            Path tray = new Path();
+            tray.moveTo(36, 74);
+            tray.lineTo(36, 116);
+            tray.quadTo(36, 124, 44, 124);
+            tray.lineTo(100, 124);
+            tray.quadTo(108, 124, 108, 116);
+            tray.lineTo(108, 74);
+            canvas.drawPath(tray, line);
+        }
+        xActionBitmaps[kind] = bitmap;
+        return bitmap;
+    }
 
     private void shareArticle(JSONObject article) {
         if (article == null) return;
@@ -5439,6 +5786,46 @@ public class MainActivity extends Activity {
         return labels[next];
     }
 
+    /** Category labels of a ニュース service. */
+    static String[] newsServiceLabels(String service) {
+        return YAHOO_SOURCE.equals(service)
+                ? CATEGORIES
+                : NewsStore.sourceCategoryLabels(service);
+    }
+
+    /**
+     * Swipe target inside the ニュース tab as {service, label}:
+     * moves within the service's categories, and at either end
+     * crosses into the neighbouring service (first category
+     * going forward, last going back). Null at the very ends
+     * (Yahoo! 主要 / Togetter ネタ), where the swipe clamps.
+     */
+    static String[] newsSwipeTarget(String service, String label,
+            int direction) {
+        String[] labels = newsServiceLabels(service);
+        int index = 0;
+        for (int i = 0; i < labels.length; i++) {
+            if (labels[i].equals(label)) index = i;
+        }
+        int next = index + direction;
+        if (next >= 0 && next < labels.length) {
+            return new String[]{service, labels[next]};
+        }
+        int serviceIndex = 0;
+        for (int i = 0; i < NEWS_SERVICES.length; i++) {
+            if (NEWS_SERVICES[i].equals(service)) serviceIndex = i;
+        }
+        int nextService = serviceIndex + direction;
+        if (nextService < 0 || nextService >= NEWS_SERVICES.length) {
+            return null;
+        }
+        String[] nextLabels =
+                newsServiceLabels(NEWS_SERVICES[nextService]);
+        return new String[]{NEWS_SERVICES[nextService],
+                direction > 0 ? nextLabels[0]
+                        : nextLabels[nextLabels.length - 1]};
+    }
+
     /** True once a move is decisively horizontal, not a scroll. */
     static boolean isHorizontalSwipe(float dx, float dy, float slopPx) {
         return Math.abs(dx) > slopPx
@@ -5447,6 +5834,22 @@ public class MainActivity extends Activity {
 
     /** Pull distance (offset px in dp) that arms pull-to-refresh. */
     static final int PULL_ARM_DP = 52;
+
+    /**
+     * Horizontal-swipe destination as {source, label}, or null
+     * when clamped at an end. ニュース services chain into each
+     * other; other tabs clamp within their own categories.
+     */
+    private String[] swipeTarget(int direction) {
+        if (isNewsService(selectedSource)) {
+            return newsSwipeTarget(selectedSource, currentLabel(),
+                    direction);
+        }
+        String next = labelAfterSwipe(currentLabels(),
+                currentLabel(), direction);
+        return next.equals(currentLabel())
+                ? null : new String[]{selectedSource, next};
+    }
 
     /**
      * List touches: pull-to-refresh (drag down at the top) and
@@ -5485,7 +5888,8 @@ public class MainActivity extends Activity {
                     if (dy > dp(10) && dy >= Math.abs(dx) * 0.6f
                             && listAtTop()) {
                         gestureDirection = GESTURE_VERTICAL;
-                    } else if (currentLabels().length > 1
+                    } else if ((currentLabels().length > 1
+                            || isNewsService(selectedSource))
                             && isHorizontalSwipe(dx, dy, dp(18))) {
                         // Category swipe inside every source tab
                         // that has subcategories.
@@ -5508,9 +5912,8 @@ public class MainActivity extends Activity {
                 if (gestureDirection == GESTURE_HORIZONTAL) {
                     // Follow the finger with damping; extra damping
                     // at the clamped ends signals no further tab.
-                    boolean atEdge = labelAfterSwipe(currentLabels(),
-                            currentLabel(),
-                            dx < 0 ? 1 : -1).equals(currentLabel());
+                    boolean atEdge = swipeTarget(dx < 0 ? 1 : -1)
+                            == null;
                     float damped = dx * (atEdge ? 0.15f : 0.35f);
                     float shift = Math.max(-dp(96),
                             Math.min(dp(96), damped));
@@ -5560,15 +5963,24 @@ public class MainActivity extends Activity {
                 if (gestureDirection == GESTURE_HORIZONTAL) {
                     float dx = event.getX() - touchStartX;
                     gestureDirection = GESTURE_UNDECIDED;
-                    String next = up && Math.abs(dx) >= dp(SWIPE_SWITCH_THRESHOLD_DP)
-                            ? labelAfterSwipe(currentLabels(),
-                                    currentLabel(),
-                                    dx < 0 ? 1 : -1)
-                            : currentLabel();
-                    if (!next.equals(currentLabel())) {
-                        // selectCategory rebuilds the list, so the
+                    String[] target = up && Math.abs(dx)
+                            >= dp(SWIPE_SWITCH_THRESHOLD_DP)
+                            ? swipeTarget(dx < 0 ? 1 : -1) : null;
+                    if (target != null) {
+                        // The switch rebuilds the list, so the
                         // swipe translation goes away with it.
-                        selectCategory(next);
+                        if (target[0].equals(selectedSource)) {
+                            selectCategory(target[1]);
+                        } else {
+                            // Crossed into the next ニュース
+                            // service at its edge category.
+                            if (YAHOO_SOURCE.equals(target[0])) {
+                                selectedCategory = target[1];
+                            } else {
+                                selectedSub.put(target[0], target[1]);
+                            }
+                            selectSource(target[0]);
+                        }
                     } else {
                         resetSwipe(true);
                     }
