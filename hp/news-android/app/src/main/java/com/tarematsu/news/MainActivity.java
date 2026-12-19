@@ -82,6 +82,10 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     static final int SYNC_JOB_ID = 4201;
     static final int MAIL_JOB_ID = 4202;
+    // One-off MailIdleService revival (task swipe / idle
+    // thread death): same RefreshJobService, runs once after
+    // a short delay and only re-attempts the IDLE start.
+    static final int MAIL_REVIVE_JOB_ID = 4204;
     // One-off catch-up run scheduled when the sync rhythm is
     // shortened (or turned back on) in settings, so the new
     // rhythm takes effect immediately instead of at the next

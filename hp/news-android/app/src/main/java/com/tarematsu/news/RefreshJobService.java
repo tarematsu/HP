@@ -13,23 +13,47 @@ import android.app.job.JobService;
  * The カクヨム 直近更新 / 閲覧履歴 account lists and ランキング
  * ride this job but refresh only once a day. A one-off
  * catch-up job (same
- * service) runs right after the rhythm is shortened. Mail
- * IDLE realtime and its poll fallback are separate. */
+ * service) runs right after the rhythm is shortened. The
+ * 15-min mail poll and the one-off mail IDLE revival job
+ * also run here (see mailJobTick). */
 public class RefreshJobService extends JobService {
     private volatile Thread worker;
     private volatile Thread mailWorker;
+    private static boolean isMailJob(int jobId) {
+        return jobId == MainActivity.MAIL_JOB_ID
+                || jobId == MainActivity.MAIL_REVIVE_JOB_ID;
+    }
+
+    /**
+     * One mail-job tick: while IMAP IDLE is healthy do
+     * nothing (it pushes new mail within seconds). When it
+     * is not -- process killed by LMK/MIUI with the sticky
+     * restart delayed or suppressed, idle thread dead, or
+     * simply reconnecting -- first re-attempt the IDLE
+     * service start, then poll once so mail is covered even
+     * if the background start is refused. start() is
+     * idempotent: onStartCommand only spawns the idle thread
+     * when none is alive, so a service that is merely in
+     * reconnect backoff never gets a second connection.
+     */
+    static void mailJobTick(boolean idleHealthy,
+            Runnable reviveIdle, Runnable poll) {
+        if (idleHealthy) return;
+        reviveIdle.run();
+        poll.run();
+    }
+
     @Override
     public boolean onStartJob(JobParameters params) {
-        if (params.getJobId() == MainActivity.MAIL_JOB_ID) {
-            // Mail notification poll (15 min, any network).
-            // Skipped while IMAP IDLE is healthy: IDLE pushes
-            // new mail within seconds, so the poll is only a
-            // fallback for a dead/absent IDLE connection.
+        if (isMailJob(params.getJobId())) {
+            // Mail notification poll (15 min, any network)
+            // and the one-off IDLE revival job share this
+            // path; both are no-ops while IDLE is healthy.
             mailWorker = new Thread(() -> {
                 try {
-                    if (!GmailImap.idleHealthy()) {
-                        MailNotifier.check(this);
-                    }
+                    mailJobTick(GmailImap.idleHealthy(),
+                            () -> MailIdleService.start(this),
+                            () -> MailNotifier.check(this));
                 } finally {
                     jobFinished(params, false);
                 }
@@ -73,7 +97,7 @@ public class RefreshJobService extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
-        if (params.getJobId() == MainActivity.MAIL_JOB_ID) {
+        if (isMailJob(params.getJobId())) {
             Thread thread = mailWorker;
             if (thread != null) thread.interrupt();
             return true;

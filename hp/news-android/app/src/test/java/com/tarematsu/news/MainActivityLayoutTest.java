@@ -6102,6 +6102,73 @@ public class MainActivityLayoutTest {
         return field(target, name).get(target);
     }
 
+    @Test
+    public void mailJobTickRevivesThenPollsOnlyWhenUnhealthy() {
+        java.util.List<String> calls = new ArrayList<>();
+        // Healthy IDLE: neither revival nor poll (no waste).
+        RefreshJobService.mailJobTick(true,
+                () -> calls.add("revive"),
+                () -> calls.add("poll"));
+        assertTrue(calls.isEmpty());
+        // Unhealthy (killed / dead thread / reconnecting):
+        // revive first, then one poll to cover a refused
+        // background start.
+        RefreshJobService.mailJobTick(false,
+                () -> calls.add("revive"),
+                () -> calls.add("poll"));
+        assertEquals(java.util.Arrays.asList("revive", "poll"),
+                calls);
+    }
+
+    @Test
+    public void mailRevivalJobIsOneOffAndNotPersisted() {
+        android.content.Context app =
+                RuntimeEnvironment.getApplication();
+        android.app.job.JobInfo job =
+                MailIdleService.revivalJob(app, 10_000);
+        assertEquals(MainActivity.MAIL_REVIVE_JOB_ID, job.getId());
+        assertTrue(job.getId() != MainActivity.MAIL_JOB_ID
+                && job.getId() != MainActivity.SYNC_JOB_ID
+                && job.getId() != MainActivity.SYNC_NOW_JOB_ID);
+        assertEquals(10_000, job.getMinLatencyMillis());
+        assertFalse(job.isPeriodic());
+        // BootReceiver already re-arms after reboot, so the
+        // revival job must not also persist across it.
+        assertFalse(job.isPersisted());
+        assertEquals(RefreshJobService.class.getName(),
+                job.getService().getClassName());
+    }
+
+    @Test
+    public void mailRevivalNotScheduledWhenUnconfigured() {
+        android.content.Context app =
+                RuntimeEnvironment.getApplication();
+        android.app.job.JobScheduler scheduler = app
+                .getSystemService(
+                        android.app.job.JobScheduler.class);
+        // No Gmail account in the test app: neither a direct
+        // schedule nor a task swipe may queue a revival, so
+        // an explicit account delete never resurrects IDLE.
+        MailIdleService.scheduleRevival(app, 10_000);
+        assertNull(scheduler.getPendingJob(
+                MainActivity.MAIL_REVIVE_JOB_ID));
+        MailIdleService service = Robolectric
+                .buildService(MailIdleService.class)
+                .create().get();
+        service.onTaskRemoved(new android.content.Intent());
+        assertNull(scheduler.getPendingJob(
+                MainActivity.MAIL_REVIVE_JOB_ID));
+        service.onDestroy();
+        // Explicit stop cancels a revival queued earlier.
+        scheduler.schedule(
+                MailIdleService.revivalJob(app, 10_000));
+        assertNotNull(scheduler.getPendingJob(
+                MainActivity.MAIL_REVIVE_JOB_ID));
+        MailIdleService.stop(app);
+        assertNull(scheduler.getPendingJob(
+                MainActivity.MAIL_REVIVE_JOB_ID));
+    }
+
     private static int getIntField(Object target, String name)
             throws Exception {
         return field(target, name).getInt(target);

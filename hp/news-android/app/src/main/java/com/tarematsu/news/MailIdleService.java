@@ -5,6 +5,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
@@ -19,6 +22,20 @@ import android.os.IBinder;
  * instead of on the 15-minute poll (which remains as a
  * fallback for when this service is not running, e.g. after
  * reboot before the app is opened).
+ *
+ * Revival after the process is killed (LMK / MIUI task
+ * swipe): START_STICKY alone can be delayed or suppressed
+ * by OEM task killers, so three cheap re-entry points all
+ * funnel into the idempotent start() -- the 15-minute mail
+ * job re-attempts the start whenever IDLE is unhealthy, a
+ * one-off revival job is queued from onTaskRemoved and on
+ * idle-thread death, and BootReceiver covers reboot /
+ * package replace. A background foreground-service start
+ * can still be refused (start() swallows it and the poll
+ * covers); the battery-optimization exemption offered in
+ * the mail setup panel is what makes these revivals
+ * reliable, and force-stop / OEM autostart denial cannot
+ * be worked around from inside the app at all.
  *
  * Battery: IDLE is not polling — the socket sits idle, the
  * CPU sleeps, and the only periodic traffic is re-issuing
@@ -86,11 +103,55 @@ public class MailIdleService extends Service {
     }
 
     static void stop(Context context) {
+        // Explicit stop (account delete / re-save) must not
+        // be undone by a revival job queued earlier.
+        try {
+            JobScheduler scheduler =
+                    context.getSystemService(JobScheduler.class);
+            if (scheduler != null) {
+                scheduler.cancel(MainActivity.MAIL_REVIVE_JOB_ID);
+            }
+        } catch (Exception ignored) {
+        }
         try {
             context.stopService(new Intent(context,
                     MailIdleService.class));
         } catch (Exception ignored) {
         }
+    }
+
+    /**
+     * Queue a one-off revival attempt after delayMs. The job
+     * lives in the system server, so it survives this
+     * process being killed right after queueing (the MIUI
+     * task-swipe case); re-queueing replaces any pending
+     * attempt, so it can never accumulate. Not persisted:
+     * reboot / package replace already re-arm via
+     * BootReceiver. No network constraint: the start attempt
+     * itself needs none, and the idle loop's backoff covers
+     * a dead network. No-op when Gmail is not configured,
+     * so an explicit account delete never resurrects it
+     * (the job also re-checks via start() when it runs).
+     */
+    static void scheduleRevival(Context context, long delayMs) {
+        if (!GmailImap.isConfigured(context)) return;
+        try {
+            JobScheduler scheduler =
+                    context.getSystemService(JobScheduler.class);
+            if (scheduler != null) {
+                scheduler.schedule(revivalJob(context, delayMs));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    static JobInfo revivalJob(Context context, long delayMs) {
+        return new JobInfo.Builder(
+                MainActivity.MAIL_REVIVE_JOB_ID,
+                new ComponentName(context,
+                        RefreshJobService.class))
+                .setMinimumLatency(delayMs)
+                .build();
     }
 
     @Override
@@ -134,6 +195,17 @@ public class MailIdleService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Task swipe: stock Android keeps this foreground
+        // service running, but MIUI may kill the process
+        // right after. Queue one revival attempt 10s out --
+        // long enough for the kill to land; if the service
+        // survived and IDLE is healthy, the job no-ops.
+        scheduleRevival(this, 10_000);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         if (instance == this) instance = null;
         running = false;
@@ -165,8 +237,12 @@ public class MailIdleService extends Service {
                 return; // running went false
             } catch (Error e) {
                 // A dead idle thread must not leave a zombie
-                // foreground service; stop so the next start
-                // (boot / package replace / app launch) revives.
+                // foreground service; stop and queue one
+                // revival attempt a minute out (the delay and
+                // the single replaceable job keep a repeated
+                // crash from turning into a restart loop; the
+                // 15-minute mail job remains the backstop).
+                scheduleRevival(this, 60_000);
                 stopSelf();
                 return;
             } catch (Exception e) {
