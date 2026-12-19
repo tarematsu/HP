@@ -4836,6 +4836,87 @@ public class MainActivityLayoutTest {
         assertTrue(parsed[1].contains("二行目。"));
     }
 
+    @Test
+    public void novelSecretStorageMigratesPlaintext() {
+        // Fake reversible transform stands in for the Keystore
+        // AES-GCM (unavailable on the JVM); the migration and
+        // no-plaintext-fallback logic is what is under test.
+        NovelViewer.Encryptor fake = new NovelViewer.Encryptor() {
+            @Override
+            public String encrypt(String plain) {
+                return "enc:" + new StringBuilder(plain)
+                        .reverse();
+            }
+
+            @Override
+            public String decrypt(String encoded) {
+                if (!encoded.startsWith("enc:")) {
+                    throw new IllegalArgumentException();
+                }
+                return new StringBuilder(
+                        encoded.substring(4)).reverse().toString();
+            }
+        };
+        android.content.SharedPreferences prefs =
+                RuntimeEnvironment.getApplication()
+                        .getSharedPreferences("novel-test",
+                                android.content.Context.MODE_PRIVATE);
+        prefs.edit().clear()
+                .putString("history", "[{\"title\":\"作品A\"}]")
+                .commit();
+
+        // First read returns the data and migrates it: the
+        // plaintext key is gone, only ciphertext remains.
+        assertEquals("[{\"title\":\"作品A\"}]",
+                NovelViewer.loadSecret(prefs, "history", fake));
+        assertFalse(prefs.contains("history"));
+        assertTrue(prefs.getString("historyEnc", "")
+                .startsWith("enc:"));
+        assertFalse(prefs.getString("historyEnc", "")
+                .contains("作品A"));
+
+        // Subsequent reads decrypt; saves overwrite encrypted
+        // and never write plaintext.
+        assertEquals("[{\"title\":\"作品A\"}]",
+                NovelViewer.loadSecret(prefs, "history", fake));
+        assertTrue(NovelViewer.saveSecret(prefs, "history",
+                "[{\"title\":\"作品B\"}]", fake));
+        assertFalse(prefs.contains("history"));
+        assertEquals("[{\"title\":\"作品B\"}]",
+                NovelViewer.loadSecret(prefs, "history", fake));
+
+        // Encryption failure must not fall back to plaintext.
+        NovelViewer.Encryptor broken =
+                new NovelViewer.Encryptor() {
+                    @Override
+                    public String encrypt(String plain)
+                            throws Exception {
+                        throw new Exception("no key");
+                    }
+
+                    @Override
+                    public String decrypt(String encoded)
+                            throws Exception {
+                        throw new Exception("no key");
+                    }
+                };
+        prefs.edit().clear()
+                .putString("ranking_weeklypoint", "[]")
+                .commit();
+        assertFalse(NovelViewer.saveSecret(prefs,
+                "ranking_weeklypoint", "[{\"title\":\"作品C\"}]",
+                broken));
+        assertEquals("[]",
+                prefs.getString("ranking_weeklypoint", ""));
+        // Undecryptable ciphertext reads as empty, not crash.
+        prefs.edit().clear()
+                .putString("historyEnc", "garbage")
+                .commit();
+        assertEquals("",
+                NovelViewer.loadSecret(prefs, "history", fake));
+        prefs.edit().clear().commit();
+    }
+
     private static GmailImap.Message mailMessage(String subject,
             String body) {
         GmailImap.Message message = new GmailImap.Message();

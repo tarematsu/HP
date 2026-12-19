@@ -2,9 +2,6 @@ package com.tarematsu.news;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -20,7 +17,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -36,10 +32,6 @@ import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
@@ -230,57 +222,12 @@ final class GmailImap {
         }
     }
 
-    private static SecretKey keystoreKey() throws Exception {
-        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-        store.load(null);
-        if (store.containsAlias(KEYSTORE_ALIAS)) {
-            return ((KeyStore.SecretKeyEntry) store.getEntry(
-                    KEYSTORE_ALIAS, null)).getSecretKey();
-        }
-        KeyGenerator generator = KeyGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(
-                KEYSTORE_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT
-                        | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(
-                        KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build());
-        return generator.generateKey();
-    }
-
     private static String encrypt(String plain) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        try {
-            cipher.init(Cipher.ENCRYPT_MODE, keystoreKey());
-        } catch (Exception e) {
-            // Key permanently invalidated (lock-screen change
-            // etc.): drop the alias and generate a fresh key so
-            // re-saving credentials can recover without wiping
-            // app data.
-            KeyStore store = KeyStore.getInstance(
-                    "AndroidKeyStore");
-            store.load(null);
-            store.deleteEntry(KEYSTORE_ALIAS);
-            cipher.init(Cipher.ENCRYPT_MODE, keystoreKey());
-        }
-        byte[] iv = cipher.getIV();
-        byte[] body = cipher.doFinal(
-                plain.getBytes(StandardCharsets.UTF_8));
-        byte[] joined = new byte[iv.length + body.length];
-        System.arraycopy(iv, 0, joined, 0, iv.length);
-        System.arraycopy(body, 0, joined, iv.length, body.length);
-        return Base64.encodeToString(joined, Base64.NO_WRAP);
+        return KeystoreCrypto.encrypt(KEYSTORE_ALIAS, plain);
     }
 
     private static String decrypt(String encoded) throws Exception {
-        byte[] joined = Base64.decode(encoded, Base64.NO_WRAP);
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, keystoreKey(),
-                new GCMParameterSpec(128, joined, 0, 12));
-        return new String(cipher.doFinal(joined, 12,
-                joined.length - 12), StandardCharsets.UTF_8);
+        return KeystoreCrypto.decrypt(KEYSTORE_ALIAS, encoded);
     }
 
     // ---------- public fetches ----------

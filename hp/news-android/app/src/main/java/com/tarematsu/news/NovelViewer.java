@@ -2,6 +2,7 @@ package com.tarematsu.news;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -61,8 +62,12 @@ import java.util.zip.GZIPInputStream;
  * fallback (↗) covers layout changes and any login the user
  * wants to do themselves; navigation there is restricted to
  * syosetu domains and nothing is shown in settings.
- * History (しおり) is device-local: read episodes are gray
- * in the 目次 with a blue dot on the bookmark episode.
+ * History (しおり) and the ranking cache are device-local
+ * and stored AES-GCM encrypted with an Android Keystore key
+ * (same scheme as the mail app password, separate alias);
+ * read episodes are gray in the 目次 with a blue dot on the
+ * bookmark episode. Only the over18 flag, text settings and
+ * cache timestamps stay plaintext.
  */
 final class NovelViewer {
     private static final String API =
@@ -73,6 +78,7 @@ final class NovelViewer {
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
     private static final String PREFS = "novel_viewer";
+    private static final String KEYSTORE_ALIAS = "kurashi-novel";
     private static final long RANKING_FRESH_MS = 3L * 60 * 60 * 1000;
 
     private static final int BG = Color.rgb(18, 18, 20);
@@ -161,6 +167,94 @@ final class NovelViewer {
         this.activity = activity;
         this.prefs = activity.getSharedPreferences(
                 PREFS, Activity.MODE_PRIVATE);
+    }
+
+    // ---- encrypted device-local storage ----
+    // History and ranking cache hold work titles/keywords, so
+    // they are stored AES-GCM encrypted under a Keystore key
+    // (KeystoreCrypto, same scheme as the mail app password)
+    // as "<key>Enc". Pre-encryption plaintext under "<key>"
+    // is migrated on first read and removed; new writes never
+    // fall back to plaintext.
+
+    interface Encryptor {
+        String encrypt(String plain) throws Exception;
+        String decrypt(String encoded) throws Exception;
+    }
+
+    private static final Encryptor CRYPTO = new Encryptor() {
+        @Override
+        public String encrypt(String plain) throws Exception {
+            return KeystoreCrypto.encrypt(KEYSTORE_ALIAS, plain);
+        }
+
+        @Override
+        public String decrypt(String encoded) throws Exception {
+            return KeystoreCrypto.decrypt(KEYSTORE_ALIAS, encoded);
+        }
+    };
+
+    private static String stringPref(SharedPreferences prefs,
+            String key) {
+        Object value = prefs.getAll().get(key);
+        return value instanceof String ? (String) value : "";
+    }
+
+    static String loadSecret(SharedPreferences prefs, String key,
+            Encryptor crypto) {
+        String encoded = stringPref(prefs, key + "Enc");
+        if (!encoded.isEmpty()) {
+            try {
+                return crypto.decrypt(encoded);
+            } catch (Exception e) {
+                // Key invalidated: ciphertext is unrecoverable.
+                // Read as empty; the next save replaces it.
+                return "";
+            }
+        }
+        String legacy = stringPref(prefs, key);
+        if (!legacy.isEmpty()) {
+            // Migrate plaintext left by older versions. If
+            // encryption fails the plaintext stays for a retry
+            // on the next launch instead of losing the data.
+            saveSecret(prefs, key, legacy, crypto);
+        }
+        return legacy;
+    }
+
+    static boolean saveSecret(SharedPreferences prefs, String key,
+            String plain, Encryptor crypto) {
+        try {
+            String encoded = crypto.encrypt(plain);
+            prefs.edit()
+                    .putString(key + "Enc", encoded)
+                    .remove(key)
+                    .apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Erase pre-encryption plaintext at app launch, even if
+     * the novel viewer is never opened again. No-op when
+     * nothing legacy is stored.
+     */
+    static void migrateLegacyStorage(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(
+                PREFS, Context.MODE_PRIVATE);
+        if (!prefs.contains("history")
+                && !prefs.contains("ranking_" + PERIOD_ORDERS[0])
+                && !prefs.contains("ranking_" + PERIOD_ORDERS[1])
+                && !prefs.contains("ranking_" + PERIOD_ORDERS[2])
+                && !prefs.contains("ranking_" + PERIOD_ORDERS[3])) {
+            return;
+        }
+        loadSecret(prefs, "history", CRYPTO);
+        for (String order : PERIOD_ORDERS) {
+            loadSecret(prefs, "ranking_" + order, CRYPTO);
+        }
     }
 
     View root() {
@@ -470,7 +564,7 @@ final class NovelViewer {
         String cacheKey = "ranking_" + order;
         long cachedAt = prefs.getLong(cacheKey + "_at", 0);
         List<Work> cached = parseWorksJson(
-                prefs.getString(cacheKey, ""));
+                loadSecret(prefs, cacheKey, CRYPTO));
         if (!cached.isEmpty()) {
             works = cached;
             renderWorkList(true);
@@ -486,11 +580,13 @@ final class NovelViewer {
             try {
                 List<Work> fetched = fetchWorks(
                         "order=" + order + "&lim=100");
-                prefs.edit()
-                        .putString(cacheKey, worksToJson(fetched))
-                        .putLong(cacheKey + "_at",
-                                System.currentTimeMillis())
-                        .apply();
+                if (saveSecret(prefs, cacheKey,
+                        worksToJson(fetched), CRYPTO)) {
+                    prefs.edit()
+                            .putLong(cacheKey + "_at",
+                                    System.currentTimeMillis())
+                            .apply();
+                }
                 main.post(() -> {
                     if (destroyed || gen != generation
                             || screen != 0 || entrance != 0
@@ -1156,8 +1252,9 @@ final class NovelViewer {
     private List<JSONObject> historyEntries() {
         List<JSONObject> list = new ArrayList<>();
         try {
+            String stored = loadSecret(prefs, "history", CRYPTO);
             JSONArray array = new JSONArray(
-                    prefs.getString("history", "[]"));
+                    stored.isEmpty() ? "[]" : stored);
             for (int i = 0; i < array.length(); i++) {
                 list.add(array.getJSONObject(i));
             }
@@ -1206,8 +1303,8 @@ final class NovelViewer {
             }
             JSONArray array = new JSONArray();
             for (JSONObject entry : entries) array.put(entry);
-            prefs.edit().putString("history", array.toString())
-                    .apply();
+            saveSecret(prefs, "history", array.toString(),
+                    CRYPTO);
         } catch (Exception ignored) {
         }
     }

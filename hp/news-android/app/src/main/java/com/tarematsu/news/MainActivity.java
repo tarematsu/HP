@@ -334,6 +334,10 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
         fontScale = safeFontScale();
+        // Erase any pre-encryption XXX novel plaintext
+        // (history / ranking cache) even if the viewer is
+        // never opened again.
+        NovelViewer.migrateLegacyStorage(this);
         schedulePeriodicRefresh();
         MailNotifier.ensureChannel(this);
         MailIdleService.start(this);
