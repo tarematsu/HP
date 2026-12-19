@@ -43,19 +43,15 @@ final class XxxPlayer {
         void onXxxAuthCancelled();
     }
 
-    static final String DEFAULT_URL =
-            "https://homepanel-cloud.tarematsu.workers.dev/";
+    // Obfuscated in Routes (XXX destination).
+    static final String DEFAULT_URL = Routes.xxxUrl();
 
     // Manga tabs: 1=nhentai, 2=mangalear, 3=log-lio. Only one manga
     // WebView exists at a time; opening a tab destroys the previous one.
-    private static final String[] MANGA_URLS = {
-            "https://nhentai.net/language/japanese/?sort=popular-week",
-            "https://www.mangalear.blog/",
-            "https://log-lio.com/rannkinngu/"
-    };
-    private static final String[] MANGA_HOSTS = {
-            "nhentai.net", "mangalear.blog", "log-lio.com"
-    };
+    private static final String[] MANGA_URLS =
+            Routes.mangaUrls();
+    private static final String[] MANGA_HOSTS =
+            Routes.mangaHosts();
     // Injected into manga2 (mangalear): scrolling after load triggers an
     // unwanted ad redirect. Neutralise popups/meta-refresh and remove
     // full-screen click overlays; navigation interception in the client
@@ -237,7 +233,8 @@ final class XxxPlayer {
         cancellationSignal = new CancellationSignal();
         Executor executor = activity.getMainExecutor();
         BiometricPrompt.Builder b = new BiometricPrompt.Builder(activity)
-                .setTitle("認証");
+                .setTitle("認証")
+                .setConfirmationRequired(true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             b.setDeviceCredentialAllowed(true);
         } else {
@@ -303,6 +300,7 @@ final class XxxPlayer {
                 restoreMangaAfterAuth();
             } else {
                 setPrivacyOverlayVisible(false);
+                webView.onResume();
                 if (!playerLoaded) {
                     clearHistoryAfterLoad = true;
                     playerLoaded = true;
@@ -361,6 +359,13 @@ final class XxxPlayer {
         }
         hideCustomView();
         muteAndPause();
+        if (webView != null) {
+            // Leaving the tab must stop page JS too, not only
+            // mute it: otherwise the bridge stays reachable
+            // and audio can restart behind other tabs.
+            webView.clearHistory();
+            webView.onPause();
+        }
         mangaPage = 0;
         destroyMangaView();
         destroyNovel();
@@ -517,12 +522,14 @@ final class XxxPlayer {
         view.setBackgroundColor(0xff111111);
         WebSettings s = view.getSettings();
         s.setJavaScriptEnabled(true);
-        // Cache/cookies may persist; only history is wiped.
+        // No disk cache: browsing traces must not outlive
+        // the tab. Cookies/DOM storage stay for site login
+        // state the reader itself manages.
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(false);
         s.setSaveFormData(false);
         s.setSupportMultipleWindows(false);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(true);
@@ -533,7 +540,7 @@ final class XxxPlayer {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSafeBrowsingEnabled(true);
         CookieManager.getInstance()
-                .setAcceptThirdPartyCookies(view, true);
+                .setAcceptThirdPartyCookies(view, false);
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v,
@@ -547,6 +554,17 @@ final class XxxPlayer {
             public boolean shouldOverrideUrlLoading(WebView v,
                     String url) {
                 return !isMangaNavigation(page, url);
+            }
+
+            @Override
+            public void onPageStarted(WebView v, String url,
+                    android.graphics.Bitmap favicon) {
+                // POST navigations never reach
+                // shouldOverrideUrlLoading; stop them here.
+                if (!isMangaNavigation(page, url)) {
+                    v.stopLoading();
+                    v.loadUrl("about:blank");
+                }
             }
 
             @Override
@@ -812,6 +830,7 @@ final class XxxPlayer {
         view.stopLoading();
         view.loadUrl("about:blank");
         view.clearHistory();
+        view.clearCache(true);
         if (view.getParent() instanceof ViewGroup) {
             ((ViewGroup) view.getParent()).removeView(view);
         }
@@ -941,30 +960,42 @@ final class XxxPlayer {
             return true;
         }
 
+        // The bridge is reachable from every frame, so
+        // actions re-check authentication + foreground
+        // instead of trusting the calling page.
+        private boolean bridgeAllowed() {
+            return authenticated && foreground;
+        }
+
         @JavascriptInterface
         public void openManga() {
+            if (!bridgeAllowed()) return;
             activity.runOnUiThread(() -> showManga(1));
         }
 
         @JavascriptInterface
         public void openMangaPage(int page) {
+            if (!bridgeAllowed()) return;
             int target = page < 1 || page > MANGA_URLS.length ? 1 : page;
             activity.runOnUiThread(() -> showManga(target));
         }
 
         @JavascriptInterface
         public void openNovel() {
+            if (!bridgeAllowed()) return;
             activity.runOnUiThread(() -> showNovel());
         }
 
         @JavascriptInterface
         public void lockOrientation(String orientation) {
+            if (!bridgeAllowed()) return;
             int requested = "landscape".equals(orientation)
                     ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
             playerOrientation = requested;
             activity.runOnUiThread(() -> {
-                if (!activity.isFinishing() && !activity.isDestroyed()
+                if (bridgeAllowed()
+                        && !activity.isFinishing() && !activity.isDestroyed()
                         && mangaView == null) {
                     host.setXxxOrientation(requested);
                 }
@@ -983,6 +1014,17 @@ final class XxxPlayer {
         public boolean shouldOverrideUrlLoading(WebView view,
                 String url) {
             return !isAllowedNavigation(url);
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url,
+                android.graphics.Bitmap favicon) {
+            // POST navigations bypass shouldOverrideUrlLoading;
+            // the bridge must never end up on a foreign origin.
+            if (!isAllowedNavigation(url)) {
+                view.stopLoading();
+                view.loadUrl("about:blank");
+            }
         }
 
         @Override

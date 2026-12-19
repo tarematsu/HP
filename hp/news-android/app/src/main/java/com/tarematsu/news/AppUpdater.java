@@ -29,9 +29,10 @@ import java.security.MessageDigest;
  * then push. Installed apps pick it up on next launch.
  */
 final class AppUpdater {
+    // Obfuscated in Routes: the update route must not sit
+    // in the APK as a plaintext string.
     private static final String MANIFEST_URL =
-            "https://raw.githubusercontent.com/tarematsu/HP/main/"
-                    + "hp/news-android/update-manifest.json";
+            Routes.manifestUrl();
     static final String AUTHORITY = "com.tarematsu.news.apkprovider";
     // Set only once the outcome is settled for this process:
     // already up to date, or a verified APK handed to the
@@ -152,6 +153,18 @@ final class AppUpdater {
             String versionName = manifest.optString("versionName", "");
             String apkUrl = manifest.getString("apkUrl");
             String sha256 = manifest.optString("sha256", "");
+            // The manifest is unsigned, so its claims are
+            // pinned down: the APK must come from the same
+            // fixed location as the manifest itself, and a
+            // sha256 must always be present and match.
+            if (!isAllowedApkUrl(apkUrl, MANIFEST_URL)
+                    || !isSha256Hex(sha256)) {
+                if (manual) {
+                    toast(activity,
+                            "アップデートの検証に失敗しました");
+                }
+                return;
+            }
             long current = activity.getPackageManager()
                     .getPackageInfo(activity.getPackageName(), 0)
                     .getLongVersionCode();
@@ -172,7 +185,7 @@ final class AppUpdater {
             File file = new File(dir, "News-" + latest + ".apk");
             // Reuse an already-downloaded APK (install was
             // cancelled last time) when it verifies.
-            if (!file.exists() || sha256.isEmpty()
+            if (!file.exists()
                     || !sha256.equalsIgnoreCase(
                             sha256Hex(file))) {
                 toast(activity, "アップデート " + versionName
@@ -182,9 +195,8 @@ final class AppUpdater {
                 try {
                     fetchToFile(apkUrl, tmp,
                             64 * 1024 * 1024, 120_000);
-                    if (!sha256.isEmpty()
-                            && !sha256.equalsIgnoreCase(
-                                    sha256Hex(tmp))) {
+                    if (!sha256.equalsIgnoreCase(
+                            sha256Hex(tmp))) {
                         tmp.delete();
                         toast(activity,
                                 "アップデートの検証に失敗しました");
@@ -202,6 +214,15 @@ final class AppUpdater {
                 }
             }
             cleanupOldApks(dir, current, latest);
+            // The APK itself must be this app, at the claimed
+            // version, signed with the installed app's key --
+            // never trust the manifest's word alone.
+            if (!verifyArchive(activity, file, latest)) {
+                file.delete();
+                toast(activity,
+                        "アップデートの検証に失敗しました");
+                return;
+            }
             // Verified APK is on disk: from here the installer
             // prompt (or resumePendingInstall after the
             // permission setting) owns the outcome, so launch
@@ -222,6 +243,76 @@ final class AppUpdater {
         } finally {
             RUNNING.set(false);
         }
+    }
+
+    /** APK must sit beside the manifest at dist/News.apk. */
+    static boolean isAllowedApkUrl(String apkUrl,
+            String manifestUrl) {
+        if (apkUrl == null || manifestUrl == null) return false;
+        int slash = manifestUrl.lastIndexOf('/');
+        if (slash < 0) return false;
+        return apkUrl.equals(manifestUrl.substring(0, slash + 1)
+                + "dist/News.apk");
+    }
+
+    static boolean isSha256Hex(String value) {
+        return value != null
+                && value.matches("[0-9a-fA-F]{64}");
+    }
+
+    private static boolean verifyArchive(Activity activity,
+            File file, long expectedVersionCode) {
+        try {
+            android.content.pm.PackageManager pm =
+                    activity.getPackageManager();
+            int flags = android.content.pm.PackageManager
+                    .GET_SIGNING_CERTIFICATES;
+            android.content.pm.PackageInfo archive =
+                    pm.getPackageArchiveInfo(
+                            file.getAbsolutePath(), flags);
+            if (archive == null
+                    || !activity.getPackageName().equals(
+                            archive.packageName)
+                    || archive.getLongVersionCode()
+                            != expectedVersionCode) {
+                return false;
+            }
+            android.content.pm.PackageInfo installed =
+                    pm.getPackageInfo(
+                            activity.getPackageName(), flags);
+            android.content.pm.Signature[] a = archive
+                    .signingInfo.getApkContentsSigners();
+            android.content.pm.Signature[] b = installed
+                    .signingInfo.getApkContentsSigners();
+            if (a == null || b == null || a.length != b.length) {
+                return false;
+            }
+            java.util.Set<String> digests =
+                    new java.util.HashSet<>();
+            for (android.content.pm.Signature sig : b) {
+                digests.add(sha256Hex(sig.toByteArray()));
+            }
+            for (android.content.pm.Signature sig : a) {
+                if (!digests.contains(
+                        sha256Hex(sig.toByteArray()))) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String sha256Hex(byte[] data)
+            throws Exception {
+        byte[] digest = java.security.MessageDigest
+                .getInstance("SHA-256").digest(data);
+        StringBuilder out = new StringBuilder();
+        for (byte value : digest) {
+            out.append(String.format("%02x", value & 0xff));
+        }
+        return out.toString();
     }
 
     private static void promptInstall(Activity activity, File file) {

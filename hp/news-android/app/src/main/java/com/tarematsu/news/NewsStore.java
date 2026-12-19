@@ -313,6 +313,13 @@ final class NewsStore {
                     }
                 }
                 writeStore(context, kept, fetched);
+                // writeStoreReplace kept the pre-clear file
+                // (with the old account's mail) as the backup;
+                // account deletion must not leave bodies in
+                // .bak / .corrupt until the next refresh.
+                File dir = dir(context);
+                new File(dir, "articles.json.bak").delete();
+                new File(dir, "articles.json.corrupt").delete();
             } catch (Exception ignored) {
             }
         }
@@ -898,6 +905,197 @@ final class NewsStore {
         return present;
     }
 
+
+    // ---- assets cache encryption ----
+    // 資産 / 使った額 / 支払い管理 / 株価 rows hold balances,
+    // debts, payment schedules and card details, and メール
+    // rows hold subjects/senders/bodies, so inside
+    // articles.json each such article is stored only as
+    // {category, pubEpoch, enc}: the full article JSON
+    // AES-GCM encrypted under a Keystore key (KeystoreCrypto,
+    // same scheme as the XXX novel / Kakuyomu caches,
+    // separate alias). Category and timestamps stay
+    // plaintext, like the other caches' fetch stamps.
+    // parseStore decrypts transparently, so display and
+    // sync behaviour are unchanged. The card-usage buffer
+    // prefs use the same alias via loadSecret/saveSecret.
+    private static final String ASSETS_KEYSTORE_ALIAS =
+            "kurashi-assets";
+    private static final KeystoreCrypto.Encryptor ASSETS_CRYPTO =
+            KeystoreCrypto.forAlias(ASSETS_KEYSTORE_ALIAS);
+
+    static boolean isAssetCategory(String category) {
+        return "資産".equals(sourceOfKey(category));
+    }
+
+    /** Categories encrypted at rest inside articles.json:
+     *  資産 (balances/debts/payments/card details) and
+     *  メール (subjects/senders/bodies). */
+    static boolean isSensitiveCategory(String category) {
+        String source = sourceOfKey(category);
+        return "資産".equals(source) || "メール".equals(source);
+    }
+
+    /**
+     * Copy of the article list with every sensitive article
+     * replaced by its encrypted wrapper. The caller's
+     * objects are never mutated (they stay plaintext in
+     * memory for display). Throws when encryption fails so
+     * the caller can decide; never returns plaintext
+     * sensitive rows as a fallback.
+     */
+    static JSONArray encryptAssetArticles(JSONArray articles,
+            KeystoreCrypto.Encryptor crypto) throws Exception {
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < articles.length(); i++) {
+            JSONObject article = articles.optJSONObject(i);
+            if (article == null
+                    || !isSensitiveCategory(categoryOf(article))
+                    || article.has("enc")) {
+                out.put(articles.opt(i));
+                continue;
+            }
+            JSONObject wrapped = new JSONObject();
+            wrapped.put("category", categoryOf(article));
+            wrapped.put("pubEpoch",
+                    article.optLong("pubEpoch", 0));
+            wrapped.put("enc", crypto.encrypt(article.toString()));
+            out.put(wrapped);
+        }
+        return out;
+    }
+
+    /**
+     * Inverse of encryptAssetArticles. Rows whose
+     * ciphertext no longer decrypts (key invalidated) are
+     * dropped: they are unrecoverable and the next refresh
+     * refetches the snapshot from the cloud.
+     */
+    static JSONArray decryptAssetArticles(JSONArray articles,
+            KeystoreCrypto.Encryptor crypto) {
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < articles.length(); i++) {
+            JSONObject article = articles.optJSONObject(i);
+            if (article == null || !article.has("enc")
+                    || !isSensitiveCategory(categoryOf(article))) {
+                out.put(articles.opt(i));
+                continue;
+            }
+            try {
+                out.put(new JSONObject(crypto.decrypt(
+                        article.optString("enc"))));
+            } catch (Exception e) {
+                Log.w(TAG, "sensitive cache row undecryptable; "
+                        + "dropping it");
+            }
+        }
+        return out;
+    }
+
+    private static boolean hasPlaintextSensitiveArticles(
+            JSONArray articles) {
+        for (int i = 0; i < articles.length(); i++) {
+            JSONObject article = articles.optJSONObject(i);
+            if (article != null
+                    && isSensitiveCategory(categoryOf(article))
+                    && !article.has("enc")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean storeFileHasPlaintextSensitive(File file) {
+        try {
+            if (!file.exists() || file.length() == 0
+                    || file.length() > MAX_STORE_BYTES) {
+                return false;
+            }
+            JSONObject root = new JSONObject(new String(
+                    readAll(new FileInputStream(file)),
+                    StandardCharsets.UTF_8));
+            JSONArray all = root.optJSONArray("articles");
+            return all != null && hasPlaintextSensitiveArticles(all);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /**
+     * Erase pre-encryption plaintext sensitive data at app
+     * launch: the card-usage buffer prefs, and 資産/メール rows in
+     * articles.json / its backup / the quarantined corrupt
+     * copy. If encryption is unavailable the plaintext is
+     * left untouched for the next launch instead of losing
+     * the cache. No-op when nothing legacy is stored.
+     */
+    static void migrateLegacyAssetStorage(Context context) {
+        try {
+            android.content.SharedPreferences buffer =
+                    context.getSharedPreferences(
+                            "card-usage-buffer",
+                            Context.MODE_PRIVATE);
+            if (buffer.contains("json")) {
+                KeystoreCrypto.loadSecret(buffer, "json",
+                        ASSETS_CRYPTO);
+            }
+            File dir = dir(context);
+            File file = new File(dir, "articles.json");
+            File bak = new File(dir, "articles.json.bak");
+            File corrupt = new File(dir, "articles.json.corrupt");
+            boolean mainPlain =
+                    storeFileHasPlaintextSensitive(file);
+            boolean bakPlain = storeFileHasPlaintextSensitive(bak);
+            boolean corruptPlain =
+                    storeFileHasPlaintextSensitive(corrupt);
+            if (!mainPlain && !bakPlain && !corruptPlain) {
+                return;
+            }
+            if (mainPlain || (!file.exists() && bakPlain)) {
+                JSONObject root = loadRoot(context);
+                JSONArray all = root.optJSONArray("articles");
+                if (all == null) return;
+                // Probe first: unavailable encryption keeps
+                // the plaintext cache for a later retry.
+                try {
+                    encryptAssetArticles(all, ASSETS_CRYPTO);
+                } catch (Exception e) {
+                    return;
+                }
+                writeStore(context, all,
+                        fetchedAtByCategory(root));
+                // writeStoreReplace kept the previous
+                // plaintext file as the backup; it is
+                // replaced with the encrypted store below.
+                bakPlain = true;
+            }
+            if (bakPlain
+                    && !storeFileHasPlaintextSensitive(file)) {
+                if (file.exists()) {
+                    File tmp = new File(dir,
+                            "articles.json.bak."
+                                    + uniqueTmpSuffix() + ".tmp");
+                    try {
+                        java.nio.file.Files.copy(file.toPath(),
+                                tmp.toPath(),
+                                java.nio.file.StandardCopyOption
+                                        .REPLACE_EXISTING);
+                        if (!tmp.renameTo(bak)) tmp.delete();
+                    } catch (Exception ignored) {
+                        if (tmp.exists()) tmp.delete();
+                    }
+                } else {
+                    bak.delete();
+                }
+            }
+            if (corruptPlain
+                    && !storeFileHasPlaintextSensitive(file)) {
+                corrupt.delete();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     /** Parsed store root, or null if missing/oversized/corrupt. */
     private static JSONObject parseStore(File file) {
         try {
@@ -920,6 +1118,11 @@ final class NewsStore {
                     instanceof JSONArray)) {
                 return null; // missing/incompatible schema
             }
+            // Sensitive rows are encrypted at rest; callers always
+            // see the plaintext article shape.
+            root.put("articles", decryptAssetArticles(
+                    root.optJSONArray("articles"),
+                    ASSETS_CRYPTO));
             return root;
         } catch (Throwable e) {
             return null;
@@ -974,6 +1177,11 @@ final class NewsStore {
         if (message == null || message.isEmpty()) {
             message = e.getClass().getSimpleName();
         }
+        // Exception messages can embed full URLs (the weather
+        // URL carries coordinates); logs and the persisted
+        // refresh-errors file keep only scheme + host.
+        message = message.replaceAll(
+                "https?://([^/\\s]+)[^\\s]*", "https://$1/…");
         return message.length() > 80
                 ? message.substring(0, 80) : message;
     }
@@ -1028,7 +1236,25 @@ final class NewsStore {
         // oversized: drop oldest articles (tail of the
         // newest-first list) until it fits, instead of the
         // write->reject->restore->rewrite loop.
-        JSONArray kept = articles;
+        JSONArray kept;
+        try {
+            kept = encryptAssetArticles(articles, ASSETS_CRYPTO);
+        } catch (Exception e) {
+            // Never fall back to plaintext sensitive rows: persist
+            // the rest of the store without them (display
+            // keeps the in-memory copy, next refresh retries).
+            Log.w(TAG, "sensitive cache encryption failed; "
+                    + "persisting without sensitive rows");
+            kept = new JSONArray();
+            for (int i = 0; i < articles.length(); i++) {
+                JSONObject article = articles.optJSONObject(i);
+                if (article != null && isSensitiveCategory(
+                        categoryOf(article))) {
+                    continue;
+                }
+                kept.put(articles.opt(i));
+            }
+        }
         byte[] payload;
         while (true) {
             JSONObject root = new JSONObject();
@@ -2348,9 +2574,9 @@ final class NewsStore {
             24L * 60 * 60 * 1000;
     private static final long ENV_FETCH_MIN_INTERVAL_MS =
             20L * 60 * 1000;
+    // Obfuscated in Routes (cloud endpoints).
     static final String ENVIRONMENT_URL =
-            "https://homepanel-cloud.tarematsu.workers.dev"
-                    + "/v1/environment";
+            Routes.environmentUrl();
 
     /** "室23.5℃ CO2 812ppm" or null (no ventilation alert). */
     static String formatEnvironmentSummary(JSONObject env) {
@@ -2419,6 +2645,7 @@ final class NewsStore {
 
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(ENVIRONMENT_URL).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("User-Agent", UA);
             conn.setRequestProperty("Authorization",
                     "Bearer " + token.trim());
@@ -3114,10 +3341,8 @@ final class NewsStore {
     // 総資産 (with history series for the graph), 内訳 categories,
     // then holdings by value. Offline display / pull refresh /
     // Wi-Fi auto-refresh work unchanged.
-    static final String ASSETS_URL =
-            "https://homepanel-cloud.tarematsu.workers.dev/v1/assets";
-    static final String CARD_USAGE_URL =
-            "https://homepanel-cloud.tarematsu.workers.dev/v1/card-usage";
+    static final String ASSETS_URL = Routes.assetsUrl();
+    static final String CARD_USAGE_URL = Routes.cardUsageUrl();
     /** Monthly card budget scale, same as the native panel. */
     static final long CARD_BUDGET_YEN = 30_000;
     /** Aggregation runs 08:00/20:00 JST; past 13h a run was
@@ -3214,6 +3439,7 @@ final class NewsStore {
         }
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(ASSETS_URL).openConnection();
+        conn.setInstanceFollowRedirects(false);
         conn.setRequestProperty("User-Agent", UA);
         conn.setRequestProperty("Authorization",
                 "Bearer " + token.trim());
@@ -3616,6 +3842,7 @@ final class NewsStore {
         try {
             conn = (HttpURLConnection)
                     new URL(CARD_USAGE_URL).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("User-Agent", UA);
             conn.setRequestProperty("Authorization",
                     "Bearer " + token);
@@ -3697,9 +3924,10 @@ final class NewsStore {
         dayFormat.setTimeZone(
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));
         String today = dayFormat.format(new java.util.Date());
-        String cachedJson = prefs.getString("json", null);
+        String cachedJson = KeystoreCrypto.loadSecret(
+                prefs, "json", ASSETS_CRYPTO);
         JSONObject cached = null;
-        if (cachedJson != null) {
+        if (!cachedJson.isEmpty()) {
             try {
                 JSONObject parsed = new JSONObject(cachedJson);
                 if (parsed.has("monthTotalYen")) cached = parsed;
@@ -3725,7 +3953,12 @@ final class NewsStore {
                             GmailImap.email(context)))) {
                 return null;
             }
-            prefs.edit().putString("json", fresh.toString())
+            // Encrypted at rest; on encryption failure the
+            // fresh totals are still shown, just not cached
+            // (never a plaintext fallback).
+            KeystoreCrypto.saveSecret(prefs, "json",
+                    fresh.toString(), ASSETS_CRYPTO);
+            prefs.edit()
                     .putString("accountHash", accountHash)
                     .apply();
             return fresh;

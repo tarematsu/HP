@@ -601,6 +601,49 @@ final class KakuyomuViewer {
     private static final String AI_TAG_VERDICTS_KEY =
             "rankingAiTagVerdicts";
 
+    // Reading position / history / list caches hold work
+    // titles and authors, so they are stored AES-GCM
+    // encrypted under a Keystore key (KeystoreCrypto, same
+    // scheme as the XXX novel viewer, separate alias) as
+    // "<key>Enc". Genre choice, text settings and cache
+    // timestamps stay plaintext. Pre-encryption plaintext
+    // is migrated on first read and at app launch; new
+    // writes never fall back to plaintext.
+    private static final String KEYSTORE_ALIAS =
+            "kurashi-kakuyomu";
+    private static final KeystoreCrypto.Encryptor CRYPTO =
+            KeystoreCrypto.forAlias(KEYSTORE_ALIAS);
+
+    /** Prefs keys holding reading data (encrypted at rest). */
+    private static java.util.List<String> secretKeys() {
+        java.util.List<String> keys = new ArrayList<>();
+        keys.add("continue");
+        keys.add(accountCacheKey("直近更新"));
+        keys.add(accountCacheKey("閲覧履歴"));
+        for (String[] genre : RANKING_GENRES) {
+            keys.add(rankingCacheKey(genre[1]));
+        }
+        keys.add(AI_TAG_VERDICTS_KEY);
+        return keys;
+    }
+
+    /**
+     * Erase pre-encryption plaintext at app launch, even if
+     * the Kakuyomu tab is never opened again. No-op when
+     * nothing legacy is stored; a failed encryption leaves
+     * the plaintext for the next launch instead of losing
+     * the reading position.
+     */
+    static void migrateLegacyStorage(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(
+                "kakuyomu", Context.MODE_PRIVATE);
+        for (String key : secretKeys()) {
+            if (prefs.contains(key)) {
+                KeystoreCrypto.loadSecret(prefs, key, CRYPTO);
+            }
+        }
+    }
+
     /** Timeout for one fetch stage, capped by the deadline. */
     static int cappedTimeoutMs(long deadlineMs, long nowMs,
                                int capMs) {
@@ -857,6 +900,9 @@ final class KakuyomuViewer {
     void invalidateAsync() {
         generation++;
         cancelListWatchdog();
+        // The invisible reflection WebView must not keep
+        // running (or hold the session) after leaving.
+        destroyReflectionWebView();
     }
 
     void destroy() {
@@ -2426,8 +2472,10 @@ final class KakuyomuViewer {
     private Map<String, long[]> loadAiTagVerdicts() {
         Map<String, long[]> verdicts = new LinkedHashMap<>();
         try {
+            String json = KeystoreCrypto.loadSecret(
+                    prefs(), AI_TAG_VERDICTS_KEY, CRYPTO);
             JSONObject stored = new JSONObject(
-                    prefs().getString(AI_TAG_VERDICTS_KEY, "{}"));
+                    json.isEmpty() ? "{}" : json);
             java.util.Iterator<String> keys = stored.keys();
             while (keys.hasNext()) {
                 String id = keys.next();
@@ -2461,10 +2509,9 @@ final class KakuyomuViewer {
                         .put(entry.getValue()[0])
                         .put(entry.getValue()[1]));
             }
-            prefs().edit()
-                    .putString(AI_TAG_VERDICTS_KEY,
-                            stored.toString())
-                    .apply();
+            KeystoreCrypto.saveSecret(prefs(),
+                    AI_TAG_VERDICTS_KEY, stored.toString(),
+                    CRYPTO);
         } catch (Exception ignored) {
         }
     }
@@ -2684,8 +2731,15 @@ final class KakuyomuViewer {
                 array.put(workToJson(work));
             }
             if (array.length() == 0) return;
+            // Encrypted at rest; only stamp freshness when
+            // the cache actually persisted (an encryption
+            // failure must not mark a stale cache fresh, and
+            // never falls back to plaintext).
+            if (!KeystoreCrypto.saveSecret(prefs(), key,
+                    array.toString(), CRYPTO)) {
+                return;
+            }
             prefs().edit()
-                    .putString(key, array.toString())
                     .putLong(key + ":at",
                             System.currentTimeMillis())
                     .remove(key + ":errorAt")
@@ -2700,7 +2754,8 @@ final class KakuyomuViewer {
 
     private List<Work> loadPersistedListCache(String key) {
         try {
-            String json = prefs().getString(key, "");
+            String json = KeystoreCrypto.loadSecret(
+                    prefs(), key, CRYPTO);
             if (json.isEmpty()) return null;
             JSONArray array = new JSONArray(json);
             List<Work> works = new ArrayList<>();
@@ -2720,6 +2775,7 @@ final class KakuyomuViewer {
         SharedPreferences.Editor editor = prefs().edit();
         for (String tabName : new String[]{"直近更新", "閲覧履歴"}) {
             editor.remove(accountCacheKey(tabName));
+            editor.remove(accountCacheKey(tabName) + "Enc");
             editor.remove(accountCacheKey(tabName) + ":at");
             editor.remove(accountCacheKey(tabName) + ":errorAt");
         }
@@ -3398,6 +3454,7 @@ final class KakuyomuViewer {
     private void reflectViewToAccount(LinearLayout root,
                                       EpisodePage episode) {
         if (!hasSession()) return;
+        destroyReflectionWebView();
         WebView view = new WebView(activity);
         reflectionWebView = view;
         WebSettings settings = view.getSettings();
@@ -3405,17 +3462,27 @@ final class KakuyomuViewer {
         settings.setDomStorageEnabled(true);
         settings.setLoadsImagesAutomatically(false);
         settings.setUserAgentString(UA);
+        hardenWebSettings(settings);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance()
-                .setAcceptThirdPartyCookies(view, true);
+                .setAcceptThirdPartyCookies(view, false);
         view.setAlpha(0f);
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(
                     WebView v, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                return uri == null
-                        || !"kakuyomu.jp".equals(uri.getHost());
+                return !isKakuyomuUrl(request.getUrl());
+            }
+
+            @Override
+            public void onPageStarted(WebView v, String url,
+                    android.graphics.Bitmap favicon) {
+                if (!"about:blank".equalsIgnoreCase(url)
+                        && !isKakuyomuUrl(Uri.parse(url))) {
+                    v.stopLoading();
+                    v.loadUrl("about:blank");
+                }
             }
 
             @Override
@@ -3442,6 +3509,13 @@ final class KakuyomuViewer {
             }
         });
         root.addView(view, new LinearLayout.LayoutParams(1, 1));
+        // Hard lifetime cap: a load that never finishes must
+        // not leave an invisible JS view running forever.
+        view.postDelayed(() -> {
+            if (reflectionWebView == view) {
+                destroyReflectionWebView();
+            }
+        }, 15000);
         view.loadUrl(episodeUrl(
                 episode.workId, episode.episodeId));
     }
@@ -3681,16 +3755,29 @@ final class KakuyomuViewer {
         // pages stay image-light.
         settings.setLoadsImagesAutomatically(login);
         settings.setUserAgentString(UA);
+        hardenWebSettings(settings);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance()
-                .setAcceptThirdPartyCookies(webView, true);
+                .setAcceptThirdPartyCookies(webView, login);
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(
                     WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                return uri == null
-                        || !"kakuyomu.jp".equals(uri.getHost());
+                return !isKakuyomuUrl(request.getUrl());
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url,
+                    android.graphics.Bitmap favicon) {
+                // POST navigations bypass
+                // shouldOverrideUrlLoading; a foreign page
+                // under the カクヨム title would be
+                // indistinguishable phishing.
+                if (!"about:blank".equalsIgnoreCase(url)
+                        && !isKakuyomuUrl(Uri.parse(url))) {
+                    view.stopLoading();
+                    view.loadUrl("about:blank");
+                }
             }
 
             @Override
@@ -3760,8 +3847,10 @@ final class KakuyomuViewer {
 
     private JSONArray continueEntries() {
         try {
+            String json = KeystoreCrypto.loadSecret(
+                    prefs(), "continue", CRYPTO);
             return new JSONArray(
-                    prefs().getString("continue", "[]"));
+                    json.isEmpty() ? "[]" : json);
         } catch (Exception e) {
             return new JSONArray();
         }
@@ -3817,7 +3906,8 @@ final class KakuyomuViewer {
             }
         } catch (Exception ignored) {
         }
-        prefs().edit().putString("continue", next.toString()).apply();
+        KeystoreCrypto.saveSecret(prefs(), "continue",
+                next.toString(), CRYPTO);
     }
 
     private void saveContinue(EpisodePage episode) {
@@ -3842,7 +3932,8 @@ final class KakuyomuViewer {
             }
         } catch (Exception ignored) {
         }
-        prefs().edit().putString("continue", next.toString()).apply();
+        KeystoreCrypto.saveSecret(prefs(), "continue",
+                next.toString(), CRYPTO);
     }
 
     // ---------- network ----------
@@ -3850,6 +3941,24 @@ final class KakuyomuViewer {
     private static final class FetchResult {
         String html = "";
         String finalUrl = "";
+    }
+
+    private static void hardenWebSettings(WebSettings s) {
+        s.setSaveFormData(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setMixedContentMode(
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setSafeBrowsingEnabled(true);
+    }
+
+    static boolean isKakuyomuUrl(Uri uri) {
+        return uri != null
+                && "https".equalsIgnoreCase(uri.getScheme())
+                && "kakuyomu.jp".equals(uri.getHost())
+                && (uri.getPort() < 0 || uri.getPort() == 443);
     }
 
     private String fetchHtml(String url) throws Exception {
@@ -3895,29 +4004,53 @@ final class KakuyomuViewer {
     }
 
     private FetchResult fetch(String url) throws Exception {
-        HttpURLConnection connection = open(url);
-        boolean fullyRead = false;
-        try {
-            connection.setRequestMethod("GET");
-            FetchResult result = new FetchResult();
-            int code = connection.getResponseCode();
-            result.finalUrl = connection.getURL().toString();
+        // Redirects are followed manually, same-host https
+        // only: the session Cookie is a manual header and
+        // would otherwise ride along cross-host.
+        for (int hop = 0; hop <= 3; hop++) {
+            HttpURLConnection connection = open(url);
+            boolean fullyRead = false;
+            try {
+                connection.setRequestMethod("GET");
+                FetchResult result = new FetchResult();
+                int code = connection.getResponseCode();
+                if (code == 301 || code == 302 || code == 303
+                        || code == 307 || code == 308) {
+                    String location = connection
+                            .getHeaderField("Location");
+                    if (location == null || hop == 3) {
+                        throw new IllegalStateException(
+                                "HTTP " + code);
+                    }
+                    java.net.URL resolved = new java.net.URL(
+                            new java.net.URL(url), location);
+                    if (!isKakuyomuUrl(Uri.parse(
+                            resolved.toString()))) {
+                        throw new IllegalStateException(
+                                "redirect off kakuyomu.jp");
+                    }
+                    url = resolved.toString();
+                    continue;
+                }
+                result.finalUrl = url;
             if (code >= 400) {
                 throw new IllegalStateException("HTTP " + code);
             }
-            result.html = readBody(connection);
-            fullyRead = true;
-            if (result.finalUrl.contains("/login")) {
-                throw new LoginRequired();
+                result.html = readBody(connection);
+                fullyRead = true;
+                if (result.finalUrl.contains("/login")) {
+                    throw new LoginRequired();
+                }
+                return result;
+            } finally {
+                // Fully-read body: leave the connection in
+                // the keep-alive pool instead of paying a
+                // fresh TLS handshake for the next fetch.
+                // Partial/error reads still disconnect.
+                if (!fullyRead) connection.disconnect();
             }
-            return result;
-        } finally {
-            // Fully-read body: leave the connection in the
-            // keep-alive pool instead of paying a fresh TLS
-            // handshake for the next kakuyomu.jp fetch.
-            // Partial/error reads still disconnect.
-            if (!fullyRead) connection.disconnect();
         }
+        throw new IllegalStateException("too many redirects");
     }
 
     private HttpURLConnection open(String url) throws Exception {
@@ -3937,11 +4070,15 @@ final class KakuyomuViewer {
         }
         connection.setConnectTimeout(connectMs);
         connection.setReadTimeout(readMs);
+        connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("User-Agent", UA);
         connection.setRequestProperty("Accept-Language", "ja");
-        String cookie = CookieManager.getInstance().getCookie(url);
-        if (cookie != null && !cookie.isEmpty()) {
-            connection.setRequestProperty("Cookie", cookie);
+        if (isKakuyomuUrl(Uri.parse(url))) {
+            String cookie = CookieManager.getInstance()
+                    .getCookie(url);
+            if (cookie != null && !cookie.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookie);
+            }
         }
         return connection;
     }
@@ -3985,6 +4122,9 @@ final class KakuyomuViewer {
             if (!form.find()) return false;
             String action = form.group(1);
             if (action.startsWith("/")) action = BASE + action;
+            // CSRF tokens + session cookie must never be
+            // posted off kakuyomu.jp.
+            if (!isKakuyomuUrl(Uri.parse(action))) return false;
             StringBuilder params = new StringBuilder();
             Matcher inputs = Pattern.compile(
                     "(?is)<input[^>]+name=\"([^\"]+)\""

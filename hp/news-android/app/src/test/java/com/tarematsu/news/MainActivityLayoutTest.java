@@ -3514,7 +3514,6 @@ public class MainActivityLayoutTest {
                 "https://news.yahoo.co.jp/articles/abc123",
                 "https://www.rakuten-card.co.jp/e-navi/",
                 "https://example.co.jp/a-b-c",
-                "http://www.example.com:80/path",
         };
         for (String safe : safeUrls) {
             assertTrue("safe: " + safe,
@@ -3526,6 +3525,12 @@ public class MainActivityLayoutTest {
                             .length);
         }
         String[] censoredUrls = {
+                "http://www.example.com:80/path",
+                "https://amazon-secure.s3.amazonaws.com/",
+                "https://olive-secure.example.com/",
+                "https://ama-zon.example.com/",
+                "https://a.mazon.example.com/",
+                "https://evil.example.com/amazon.co.jp/login",
                 "https://192.168.1.1/login",
                 "https://[2001:db8::1]/login",
                 "https://amazon.co.jp@evil.example.com/",
@@ -5023,6 +5028,166 @@ public class MainActivityLayoutTest {
         assertEquals("",
                 NovelViewer.loadSecret(prefs, "history", fake));
         prefs.edit().clear().commit();
+    }
+
+
+    @Test
+    public void kakuyomuAndAssetsSecretStorage() throws Exception {
+        // Same fake transform as the novel test: migration
+        // and no-plaintext-fallback logic is under test.
+        KeystoreCrypto.Encryptor fake =
+                new KeystoreCrypto.Encryptor() {
+            @Override
+            public String encrypt(String plain) {
+                return "enc:" + new StringBuilder(plain)
+                        .reverse();
+            }
+
+            @Override
+            public String decrypt(String encoded) {
+                if (!encoded.startsWith("enc:")) {
+                    throw new IllegalArgumentException();
+                }
+                return new StringBuilder(
+                        encoded.substring(4)).reverse().toString();
+            }
+        };
+        android.content.SharedPreferences prefs =
+                RuntimeEnvironment.getApplication()
+                        .getSharedPreferences("kakuyomu-test",
+                                android.content.Context.MODE_PRIVATE);
+        prefs.edit().clear()
+                .putString("continue",
+                        "[{\"workTitle\":\"作品A\"}]")
+                .commit();
+        assertEquals("[{\"workTitle\":\"作品A\"}]",
+                KeystoreCrypto.loadSecret(prefs, "continue",
+                        fake));
+        assertFalse(prefs.contains("continue"));
+        assertFalse(prefs.getString("continueEnc", "")
+                .contains("作品A"));
+        assertEquals("[{\"workTitle\":\"作品A\"}]",
+                KeystoreCrypto.loadSecret(prefs, "continue",
+                        fake));
+        prefs.edit().clear().commit();
+
+        // 資産 rows are wrapped encrypted inside the store;
+        // other categories pass through untouched and the
+        // caller's objects stay plaintext for display.
+        org.json.JSONArray articles = new org.json.JSONArray();
+        org.json.JSONObject asset = new org.json.JSONObject();
+        asset.put("category", "資産:支払い管理");
+        asset.put("title", "家賃 -¥35,330");
+        asset.put("pubEpoch", 123L);
+        articles.put(asset);
+        org.json.JSONObject news = new org.json.JSONObject();
+        news.put("category", "主要");
+        news.put("title", "ニュース見出し");
+        articles.put(news);
+
+        org.json.JSONArray stored =
+                NewsStore.encryptAssetArticles(articles, fake);
+        assertFalse(stored.toString().contains("家賃"));
+        assertTrue(stored.toString().contains("ニュース見出し"));
+        assertEquals("家賃 -¥35,330", asset.optString("title"));
+        org.json.JSONObject wrapped = stored.optJSONObject(0);
+        assertEquals("資産:支払い管理",
+                wrapped.optString("category"));
+        assertFalse(wrapped.has("title"));
+
+        org.json.JSONArray restored =
+                NewsStore.decryptAssetArticles(stored, fake);
+        assertEquals("家賃 -¥35,330",
+                restored.optJSONObject(0).optString("title"));
+        assertEquals("ニュース見出し",
+                restored.optJSONObject(1).optString("title"));
+
+        // Encryption failure throws (writeStore then persists
+        // without 資産 rows instead of plaintext); a row that
+        // no longer decrypts is dropped, not crashed on.
+        KeystoreCrypto.Encryptor broken =
+                new KeystoreCrypto.Encryptor() {
+            @Override
+            public String encrypt(String plain) throws Exception {
+                throw new Exception("no key");
+            }
+
+            @Override
+            public String decrypt(String encoded)
+                    throws Exception {
+                throw new Exception("no key");
+            }
+        };
+        boolean threw = false;
+        try {
+            NewsStore.encryptAssetArticles(articles, broken);
+        } catch (Exception e) {
+            threw = true;
+        }
+        assertTrue(threw);
+        org.json.JSONArray dropped =
+                NewsStore.decryptAssetArticles(stored, broken);
+        assertEquals(1, dropped.length());
+        assertEquals("ニュース見出し",
+                dropped.optJSONObject(0).optString("title"));
+    }
+
+
+    @Test
+    public void routesDecodeToConnectionDestinations() {
+        // Obfuscated at rest in the APK; runtime values must
+        // stay exactly the routes the app has always used.
+        assertTrue(Routes.cloudBase().startsWith("https://"));
+        assertTrue(Routes.xxxUrl().equals(Routes.cloudBase() + "/"));
+        assertTrue(Routes.assetsUrl()
+                .endsWith("/v1/assets"));
+        assertTrue(Routes.cardUsageUrl()
+                .endsWith("/v1/card-usage"));
+        assertTrue(Routes.environmentUrl()
+                .endsWith("/v1/environment"));
+        assertTrue(Routes.manifestUrl()
+                .endsWith("/hp/news-android/update-manifest.json"));
+        assertEquals(3, Routes.mangaUrls().length);
+        assertEquals(3, Routes.mangaHosts().length);
+        for (int i = 0; i < 3; i++) {
+            assertTrue(Routes.mangaUrls()[i].contains(
+                    Routes.mangaHosts()[i]));
+        }
+        assertTrue(Routes.novelApi().contains("nocgenre")
+                || Routes.novelApi().contains("novel18api"));
+        assertEquals(2, Routes.novelFallbackOrigins().length);
+        assertTrue(Routes.isNovelHost(
+                Routes.novelFallbackOrigins()[0]
+                        .replace("https://", "")));
+        assertFalse(Routes.isNovelHost("example.com"));
+        assertFalse(Routes.isNovelHost(null));
+        // Self-update pinning + Kakuyomu URL gate + mail rows
+        // are sensitive-category encrypted like assets.
+        assertTrue(AppUpdater.isAllowedApkUrl(
+                "https://example.com/a/dist/News.apk",
+                "https://example.com/a/update-manifest.json"));
+        assertFalse(AppUpdater.isAllowedApkUrl(
+                "https://evil.example.com/dist/News.apk",
+                "https://example.com/a/update-manifest.json"));
+        assertTrue(AppUpdater.isSha256Hex(
+                "0123456789abcdef0123456789abcdef"
+                        + "0123456789abcdef0123456789abcdef"));
+        assertFalse(AppUpdater.isSha256Hex(""));
+        assertFalse(AppUpdater.isSha256Hex("xyz"));
+        assertTrue(KakuyomuViewer.isKakuyomuUrl(
+                android.net.Uri.parse(
+                        "https://kakuyomu.jp/works/1")));
+        assertFalse(KakuyomuViewer.isKakuyomuUrl(
+                android.net.Uri.parse(
+                        "http://kakuyomu.jp/works/1")));
+        assertFalse(KakuyomuViewer.isKakuyomuUrl(
+                android.net.Uri.parse(
+                        "https://kakuyomu.jp.evil.example/")));
+        assertTrue(NewsStore.isSensitiveCategory("メール"));
+        assertTrue(NewsStore.isSensitiveCategory("資産:株価"));
+        assertFalse(NewsStore.isSensitiveCategory("主要"));
+        assertEquals("ab", GmailImap.stripInvisibleControls(
+                "a\u202eb\u200b"));
     }
 
     private static GmailImap.Message mailMessage(String subject,

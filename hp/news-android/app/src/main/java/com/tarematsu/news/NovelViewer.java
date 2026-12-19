@@ -71,9 +71,9 @@ import java.util.zip.GZIPInputStream;
  */
 final class NovelViewer {
     private static final String API =
-            "https://api.syosetu.com/novel18api/api/";
+            Routes.novelApi();
     private static final String WORK_BASE =
-            "https://novel18.syosetu.com/";
+            Routes.novelWorkBase();
     private static final String UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
@@ -177,10 +177,7 @@ final class NovelViewer {
     // is migrated on first read and removed; new writes never
     // fall back to plaintext.
 
-    interface Encryptor {
-        String encrypt(String plain) throws Exception;
-        String decrypt(String encoded) throws Exception;
-    }
+    interface Encryptor extends KeystoreCrypto.Encryptor {}
 
     private static final Encryptor CRYPTO = new Encryptor() {
         @Override
@@ -194,46 +191,14 @@ final class NovelViewer {
         }
     };
 
-    private static String stringPref(SharedPreferences prefs,
-            String key) {
-        Object value = prefs.getAll().get(key);
-        return value instanceof String ? (String) value : "";
-    }
-
     static String loadSecret(SharedPreferences prefs, String key,
             Encryptor crypto) {
-        String encoded = stringPref(prefs, key + "Enc");
-        if (!encoded.isEmpty()) {
-            try {
-                return crypto.decrypt(encoded);
-            } catch (Exception e) {
-                // Key invalidated: ciphertext is unrecoverable.
-                // Read as empty; the next save replaces it.
-                return "";
-            }
-        }
-        String legacy = stringPref(prefs, key);
-        if (!legacy.isEmpty()) {
-            // Migrate plaintext left by older versions. If
-            // encryption fails the plaintext stays for a retry
-            // on the next launch instead of losing the data.
-            saveSecret(prefs, key, legacy, crypto);
-        }
-        return legacy;
+        return KeystoreCrypto.loadSecret(prefs, key, crypto);
     }
 
     static boolean saveSecret(SharedPreferences prefs, String key,
             String plain, Encryptor crypto) {
-        try {
-            String encoded = crypto.encrypt(plain);
-            prefs.edit()
-                    .putString(key + "Enc", encoded)
-                    .remove(key)
-                    .apply();
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+        return KeystoreCrypto.saveSecret(prefs, key, plain, crypto);
     }
 
     /**
@@ -520,9 +485,7 @@ final class NovelViewer {
         try {
             CookieManager cm = CookieManager.getInstance();
             cm.setAcceptCookie(true);
-            for (String domain : new String[]{
-                    "https://novel18.syosetu.com",
-                    "https://noc.syosetu.com"}) {
+            for (String domain : Routes.novelFallbackOrigins()) {
                 cm.setCookie(domain, "over18=yes; Path=/");
             }
             cm.flush();
@@ -1325,6 +1288,7 @@ final class NovelViewer {
         settings.setMixedContentMode(
                 WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSafeBrowsingEnabled(true);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         CookieManager.getInstance()
                 .setAcceptThirdPartyCookies(view, false);
         view.setWebViewClient(new WebViewClient() {
@@ -1339,6 +1303,23 @@ final class NovelViewer {
                     String target) {
                 return !isSyosetu(target);
             }
+
+            @Override
+            public void onPageStarted(WebView v, String url,
+                    android.graphics.Bitmap favicon) {
+                if (!isSyosetu(url)) {
+                    v.stopLoading();
+                    v.loadUrl("about:blank");
+                }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v,
+                    android.webkit.RenderProcessGoneDetail d) {
+                // Renderer crash must not kill the app.
+                if (v == webFallback) closeWebFallback();
+                return true;
+            }
         });
         webFallback = view;
         root.addView(view, match());
@@ -1350,9 +1331,7 @@ final class NovelViewer {
         Uri uri = Uri.parse(value);
         String host = uri.getHost();
         return "https".equalsIgnoreCase(uri.getScheme())
-                && host != null
-                && (host.equals("syosetu.com")
-                        || host.endsWith(".syosetu.com"));
+                && Routes.isNovelHost(host);
     }
 
     private void closeWebFallback() {
@@ -1362,6 +1341,7 @@ final class NovelViewer {
         view.stopLoading();
         view.loadUrl("about:blank");
         view.clearHistory();
+        view.clearCache(true);
         if (view.getParent() instanceof ViewGroup) {
             ((ViewGroup) view.getParent()).removeView(view);
         }

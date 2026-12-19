@@ -223,6 +223,13 @@ public class MailIdleService extends Service {
         }
         return builder
                 .setOngoing(true)
+                .setVisibility(
+                        Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(new Notification.Builder(
+                        this, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setContentTitle("新着メール待機中")
+                        .build())
                 .setContentIntent(pending)
                 .build();
     }

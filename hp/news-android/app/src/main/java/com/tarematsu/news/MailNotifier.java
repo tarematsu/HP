@@ -252,7 +252,7 @@ final class MailNotifier {
             text = (sender.isEmpty() ? "" : sender + "\n")
                     + snippet;
         }
-        Notification notification = new Notification.Builder(
+        Notification.Builder builder = new Notification.Builder(
                 context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_home)
                 .setContentTitle(title)
@@ -267,8 +267,13 @@ final class MailNotifier {
                         .setContentTitle("新着メール")
                         .build())
                 .setContentIntent(openMailIntent(context,
-                        notificationId(mail.uid), mail.uid))
-                .build();
+                        notificationId(mail.uid), mail.uid));
+        if (code != null) {
+            // The code sits in the title by design; it must
+            // not linger in the shade / on wearables.
+            builder.setTimeoutAfter(10 * 60 * 1000L);
+        }
+        Notification notification = builder.build();
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager != null) {

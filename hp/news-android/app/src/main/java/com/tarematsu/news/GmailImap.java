@@ -89,7 +89,11 @@ final class GmailImap {
     }
 
     static String email(Context context) {
-        return stringPref(context, KEY_EMAIL).trim();
+        // Encrypted at rest like the app password; a legacy
+        // plaintext address is migrated on first read.
+        return KeystoreCrypto.loadSecret(prefs(context),
+                KEY_EMAIL,
+                KeystoreCrypto.forAlias(KEYSTORE_ALIAS)).trim();
     }
 
     // Bumped on every account save/delete so a slow delete
@@ -138,6 +142,7 @@ final class GmailImap {
         // Keystore work outside the lock; only the state
         // transition itself is serialized.
         String encrypted = encrypt(cleaned);
+        String encryptedEmail = encrypt(email.trim());
         synchronized (ACCOUNT_LOCK) {
             if (accountGeneration() != expectedGeneration) {
                 return false;
@@ -145,7 +150,8 @@ final class GmailImap {
             boolean changed = !email(context).equalsIgnoreCase(
                     email.trim());
             prefs(context).edit()
-                    .putString(KEY_EMAIL, email.trim())
+                    .putString(KEY_EMAIL + "Enc", encryptedEmail)
+                    .remove(KEY_EMAIL)
                     .putString(KEY_PASSWORD_ENC, encrypted)
                     .apply();
             ACCOUNT_GENERATION.incrementAndGet();
@@ -308,6 +314,31 @@ final class GmailImap {
         final Map<Long, JSONObject> byUid = new HashMap<>();
     }
 
+    /**
+     * Erase pre-encryption plaintext at app launch: the
+     * stored address and the inbox cache file, even if the
+     * mail tab is never opened again.
+     */
+    static void migrateLegacyStorage(Context context) {
+        try {
+            if (prefs(context).contains(KEY_EMAIL)) {
+                email(context);
+            }
+            File file = new File(context.getFilesDir(),
+                    INBOX_CACHE_FILE);
+            if (file.exists() && file.length() > 0) {
+                try (InputStream in = new FileInputStream(file)) {
+                    if (in.read() == '{') {
+                        synchronized (INBOX_LOCK) {
+                            loadInboxCache(context);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private static InboxCache loadInboxCache(Context context) {
         if (memoryCache != null) return memoryCache;
         InboxCache cache = new InboxCache();
@@ -328,8 +359,23 @@ final class GmailImap {
                     return cache;
                 }
             }
-            JSONObject root = new JSONObject(
-                    out.toString(StandardCharsets.UTF_8.name()));
+            String text = out.toString(
+                    StandardCharsets.UTF_8.name());
+            boolean legacyPlaintext = text.startsWith("{");
+            if (!legacyPlaintext) {
+                text = decrypt(text.trim());
+            }
+            JSONObject root = new JSONObject(text);
+            if (legacyPlaintext) {
+                // Pre-encryption cache: rewrite encrypted now
+                // (a failed encryption keeps the plaintext
+                // for the next launch instead of losing it).
+                saveInboxCache(context,
+                        root.optLong("uidValidity", 0),
+                        root.optJSONArray("messages") == null
+                                ? new JSONArray()
+                                : root.optJSONArray("messages"));
+            }
             cache.uidValidity = root.optLong("uidValidity", 0);
             JSONArray messages = root.optJSONArray("messages");
             if (messages != null) {
@@ -434,9 +480,13 @@ final class GmailImap {
                     INBOX_CACHE_FILE);
             File tmp = new File(context.getFilesDir(),
                     INBOX_CACHE_FILE + ".tmp");
+            // Whole-file AES-GCM: bodies/subjects/senders are
+            // never plaintext on disk. Encryption failure
+            // skips the cache write (no plaintext fallback).
+            String encoded = encrypt(root.toString());
             try (FileOutputStream out =
                     new FileOutputStream(tmp)) {
-                out.write(root.toString()
+                out.write(encoded
                         .getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
@@ -1146,7 +1196,18 @@ final class GmailImap {
      * extremely short, or an "HTML mail" placeholder notice)
      * while the HTML part carries the real body.
      */
+    /** Bidi overrides / zero-width chars can visually
+     *  disguise sender, subject and link text. */
+    static String stripInvisibleControls(String text) {
+        if (text == null) return null;
+        return text.replaceAll(
+                "[\u200b-\u200f\u202a-\u202e"
+                        + "\u2066-\u2069\ufeff]", "");
+    }
+
     static String chooseBody(String plain, String html) {
+        plain = stripInvisibleControls(plain);
+        html = stripInvisibleControls(html);
         if (html == null || html.trim().isEmpty()) return plain;
         if (plain == null) return html;
         String trimmed = plain.trim();
@@ -1691,7 +1752,10 @@ final class GmailImap {
         }
 
         private static String quote(String value) {
-            return "\"" + value.replace("\\", "\\\\")
+            // CR/LF can never be part of a credential; strip
+            // them so input cannot inject IMAP commands.
+            return "\"" + value.replaceAll("[\\r\\n]", "")
+                    .replace("\\", "\\\\")
                     .replace("\"", "\\\"") + "\"";
         }
 

@@ -334,10 +334,15 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
         fontScale = safeFontScale();
-        // Erase any pre-encryption XXX novel plaintext
-        // (history / ranking cache) even if the viewer is
+        // Erase any pre-encryption plaintext (XXX novel
+        // history / ranking cache) even if the viewer is
         // never opened again.
         NovelViewer.migrateLegacyStorage(this);
+        // Same for the Kakuyomu reading position/history/
+        // caches and the 資産 snapshot cache.
+        KakuyomuViewer.migrateLegacyStorage(this);
+        NewsStore.migrateLegacyAssetStorage(this);
+        GmailImap.migrateLegacyStorage(this);
         schedulePeriodicRefresh();
         MailNotifier.ensureChannel(this);
         MailIdleService.start(this);
@@ -5652,7 +5657,12 @@ public class MainActivity extends Activity {
         share.setMinHeight(dp(48));
         share.setGravity(Gravity.CENTER);
         share.setOnClickListener(v -> shareArticle(article));
-        topBar.addView(share);
+        // No share affordance on 資産 / メール details: the
+        // title alone carries balances / subjects.
+        if (!NewsStore.isSensitiveCategory(
+                article.optString("category"))) {
+            topBar.addView(share);
+        }
         root.addView(topBar, fixedRow(56));
 
         ScrollView scroll = new ScrollView(this);
@@ -6121,7 +6131,10 @@ public class MainActivity extends Activity {
     }
 
     private void shareArticle(JSONObject article) {
-        if (article == null) return;
+        if (article == null || NewsStore.isSensitiveCategory(
+                article.optString("category"))) {
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("text/plain");
         intent.putExtra(Intent.EXTRA_TEXT, article.optString("title")
@@ -6694,8 +6707,7 @@ public class MainActivity extends Activity {
     private static final String[][] BRAND_DOMAINS = {
             {"amazon", "amazon.co.jp", "amazon.com", "amazon.co.uk",
                     "amazon.de", "amazon.fr", "amazon.it", "amazon.es",
-                    "amazon.ca", "amazon.com.au", "amazon.in",
-                    "amazonaws.com"},
+                    "amazon.ca", "amazon.com.au", "amazon.in"},
             {"rakuten", "rakuten.co.jp", "rakuten.com",
                     "rakuten-card.co.jp", "rakuten-bank.co.jp",
                     "rakuten-sec.co.jp"},
@@ -6704,8 +6716,7 @@ public class MainActivity extends Activity {
             {"vpass", "vpass.ne.jp"},
             {"yahoo", "yahoo.co.jp", "yahoo.com", "yahoo.co.uk",
                     "yahoo.co.nz", "yahoo.ca"},
-            {"google", "google.com", "google.co.jp",
-                    "googleusercontent.com", "googleapis.com"},
+            {"google", "google.com", "google.co.jp"},
             {"apple", "apple.com", "apple.co.jp"},
             {"microsoft", "microsoft.com", "microsoft.co.jp",
                     "microsoftonline.com", "microsoft365.com"},
@@ -6734,6 +6745,14 @@ public class MainActivity extends Activity {
             {"facebook", "facebook.com"},
             {"sbi", "sbisec.co.jp", "sbigroup.co.jp",
                     "sbishinseibank.co.jp", "sbi.co.jp"},
+            {"olive", "smbc-card.com", "smbc.co.jp"},
+            {"yucho", "jp-bank.japanpost.jp",
+                    "japanpost.jp"},
+            {"familymart", "family.co.jp"},
+            {"octopus", "octopusenergy.co.jp",
+                    "octopus.energy"},
+            {"dmm", "dmm.com", "dmm.co.jp"},
+            {"nhk", "nhk.or.jp", "nhk.jp"},
     };
 
     // Generic URL shorteners hide the destination, so they are not
@@ -6775,6 +6794,9 @@ public class MainActivity extends Activity {
         int schemeEnd = url.indexOf("://");
         if (schemeEnd < 0) return false;
         boolean https = url.startsWith("https://");
+        // Plain http mail links are a MITM/downgrade entry
+        // point; they stay as text.
+        if (!https) return false;
         String rest = url.substring(schemeEnd + 3);
         int authorityEnd = rest.length();
         for (char sep : new char[]{'/', '?', '#'}) {
@@ -6876,9 +6898,23 @@ public class MainActivity extends Activity {
         String normalized = host
                 .replace('0', 'o').replace('1', 'l')
                 .replace('3', 'e').replace('4', 'a')
-                .replace('5', 's').replace('7', 't');
+                .replace('5', 's').replace('7', 't')
+                // ama-zon / a.mazon separator tricks.
+                .replace("-", "").replace(".", "");
+        String path = rest.substring(authorityEnd)
+                .toLowerCase(java.util.Locale.ROOT);
         for (String[] brand : BRAND_DOMAINS) {
-            if (!normalized.contains(brand[0])) continue;
+            boolean inPath = false;
+            for (int i = 1; i < brand.length; i++) {
+                if (path.contains(brand[i])) {
+                    inPath = true;
+                    break;
+                }
+            }
+            if (!normalized.contains(
+                    brand[0].replace("-", "")) && !inPath) {
+                continue;
+            }
             boolean official = false;
             for (int i = 1; i < brand.length; i++) {
                 if (host.equals(brand[i])
