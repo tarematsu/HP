@@ -1001,8 +1001,14 @@ public class MainActivity extends Activity {
                 NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
     }
 
+    private float cachedDensity = 0f;
+
     private int dp(float value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        if (cachedDensity == 0f) {
+            cachedDensity =
+                    getResources().getDisplayMetrics().density;
+        }
+        return Math.round(value * cachedDensity);
     }
 
     // ---------- small view helpers ----------
@@ -2327,7 +2333,7 @@ public class MainActivity extends Activity {
                     && category.equals(currentKey())
                     && categoryLoading) {
                 categoryLoading = false;
-                if (screen == Screen.LIST) refreshList();
+                if (screen == Screen.LIST) refreshList(false);
             }
         }, 15_000);
         new Thread(() -> {
@@ -2481,9 +2487,22 @@ public class MainActivity extends Activity {
     }
 
     private void setStatusText(String text) {
+        if (text.equals(lastStatusText) && statusView != null
+                && text.equals(statusView.getText().toString())) {
+            return;
+        }
         lastStatusText = text;
         if (statusView != null) statusView.setText(text);
     }
+
+    // UI-thread-only formatters: constructing SimpleDateFormat
+    // / NumberFormat per bind was pure allocation churn.
+    private static final SimpleDateFormat STATUS_TIME_FORMAT =
+            new SimpleDateFormat("M/d HH:mm", Locale.JAPAN);
+    private static final SimpleDateFormat DATE_TEXT_FORMAT =
+            new SimpleDateFormat("M/d(E) H:mm", Locale.JAPAN);
+    private static final NumberFormat COUNT_FORMAT =
+            NumberFormat.getInstance(Locale.JAPAN);
 
     private void updateStatus() {
         if (statusView == null) return;
@@ -2496,13 +2515,11 @@ public class MainActivity extends Activity {
         statusView.setTextColor(FAINT);
         long fetched = lastFetchAt;
         String when = fetched == 0 ? "未取得"
-                : new SimpleDateFormat("M/d HH:mm", Locale.JAPAN)
-                        .format(new Date(fetched));
+                : STATUS_TIME_FORMAT.format(new Date(fetched));
         String tail = refreshing ? " ・ 更新中…"
                 : lastErrorAt >= fetched && lastErrorAt > 0
                         ? " ・ 更新失敗 "
-                                + new SimpleDateFormat("M/d HH:mm",
-                                        Locale.JAPAN)
+                                + STATUS_TIME_FORMAT
                                         .format(new Date(lastErrorAt))
                                 + (lastError.isEmpty()
                                         ? "" : "（" + lastError + "）")
@@ -2519,10 +2536,11 @@ public class MainActivity extends Activity {
             // aggregation time (device buffer when it won).
             long aggregatedAt = 0;
             boolean buffer = false;
+            boolean spentLabel = "使った額".equals(currentLabel());
             for (int i = 0; i < articles.length(); i++) {
                 JSONObject item = articles.optJSONObject(i);
                 if (item == null) continue;
-                if ("使った額".equals(currentLabel())
+                if (spentLabel
                         && item.optLong("cardUpdatedAt", 0) > 0) {
                     aggregatedAt = item.optLong("cardUpdatedAt");
                     buffer = item.optBoolean("cardBuffer");
@@ -2530,7 +2548,7 @@ public class MainActivity extends Activity {
                 }
                 if (item.optLong("assetUpdatedAt", 0) > 0) {
                     aggregatedAt = item.optLong("assetUpdatedAt");
-                    if (!"使った額".equals(currentLabel())) break;
+                    if (!spentLabel) break;
                 }
             }
             if (aggregatedAt > 0) {
@@ -2667,11 +2685,13 @@ public class MainActivity extends Activity {
                             return bigRow(convert, article,
                                     () -> weatherRadarRow(article));
                         case ROW_MARKET:
-                            return marketRow(article);
+                            return bigRow(convert, article,
+                                    () -> marketRow(article));
                         case ROW_MAIL:
                             return mailRow(article, convert);
                         case ROW_HERO:
-                            return heroRow(article);
+                            return bigRow(convert, article,
+                                    () -> heroRow(article));
                         default:
                             return articleRow(article, convert);
                     }
@@ -6394,8 +6414,7 @@ public class MainActivity extends Activity {
     private String dateText(JSONObject article) {
         long pub = article.optLong("pubEpoch", 0);
         if (pub <= 0) return "";
-        return new SimpleDateFormat("M/d(E) H:mm", Locale.JAPAN)
-                .format(new Date(pub));
+        return DATE_TEXT_FORMAT.format(new Date(pub));
     }
 
     private int commentTotal(JSONObject article) {
@@ -6453,6 +6472,10 @@ public class MainActivity extends Activity {
             THUMB_DECODE_POOL =
             java.util.concurrent.Executors.newFixedThreadPool(2);
 
+    private static final java.util.Map<String,
+            java.util.List<ImageView>> THUMB_IN_FLIGHT =
+            new java.util.HashMap<>();
+
     /**
      * Bind a list image without blocking the switch frame:
      * cache hit sets at once, miss shows the placeholder
@@ -6481,16 +6504,42 @@ public class MainActivity extends Activity {
         }
         view.setTag(key);
         view.setImageBitmap(placeholderBitmap());
+        // Scrolling back and forth / notify rebinds used to
+        // queue the same decode several times on the
+        // 2-thread pool, delaying the decodes that matter.
+        // One decode per key; later binds just wait on it.
+        java.util.List<ImageView> waiters;
+        synchronized (THUMB_IN_FLIGHT) {
+            waiters = THUMB_IN_FLIGHT.get(key);
+            if (waiters != null) {
+                waiters.add(view);
+                return true;
+            }
+            waiters = new java.util.ArrayList<>();
+            waiters.add(view);
+            THUMB_IN_FLIGHT.put(key, waiters);
+        }
+        final java.util.List<ImageView> pending = waiters;
         THUMB_DECODE_POOL.execute(() -> {
-            Bitmap bitmap = loadImageByName(name, maxEdge);
-            if (bitmap == null) return;
-            view.post(() -> {
-                if (key.equals(view.getTag())) {
-                    view.setPadding(0, 0, 0, 0);
-                    view.setScaleType(loadedScaleType);
-                    view.setImageBitmap(bitmap);
+            Bitmap bitmap = null;
+            try {
+                bitmap = loadImageByName(name, maxEdge);
+            } finally {
+                synchronized (THUMB_IN_FLIGHT) {
+                    THUMB_IN_FLIGHT.remove(key);
                 }
-            });
+            }
+            if (bitmap == null) return;
+            final Bitmap decoded = bitmap;
+            for (ImageView waiter : pending) {
+                waiter.post(() -> {
+                    if (key.equals(waiter.getTag())) {
+                        waiter.setPadding(0, 0, 0, 0);
+                        waiter.setScaleType(loadedScaleType);
+                        waiter.setImageBitmap(decoded);
+                    }
+                });
+            }
         });
         return true;
     }
@@ -7314,8 +7363,7 @@ public class MainActivity extends Activity {
         icon.setLayoutParams(new LinearLayout.LayoutParams(
                 dp(iconSize), dp(iconSize)));
         text.setVisibility(View.VISIBLE);
-        text.setText(NumberFormat.getInstance(Locale.JAPAN)
-                .format(count));
+        text.setText(COUNT_FORMAT.format(count));
         text.setTextSize(sizeSp);
         text.setTextColor(color);
         text.setTypeface(Typeface.DEFAULT);
@@ -7480,12 +7528,11 @@ public class MainActivity extends Activity {
             fillCommentList(commentList, article);
         });
 
-        List<JSONObject> comments = sortedComments(article);
-
-        int have = comments.size();
+        JSONArray commentRows = article.optJSONArray("comments");
+        int have = commentRows == null ? 0 : commentRows.length();
         TextView fetched = tv("取得済み " + have + "件"
-                + (total > have ? " / 全" + NumberFormat
-                        .getInstance(Locale.JAPAN).format(total) + "件" : ""),
+                + (total > have ? " / 全"
+                        + COUNT_FORMAT.format(total) + "件" : ""),
                 12, FAINT, false);
         fetched.setGravity(Gravity.CENTER);
         fetched.setPadding(0, dp(14), 0, dp(8));
@@ -8417,11 +8464,13 @@ public class MainActivity extends Activity {
             if (refreshing && generation == refreshGeneration) {
                 refreshing = false;
                 if (pullRefreshActive) resetPull(true);
-                if (screen == Screen.LIST) refreshList();
+                if (screen == Screen.LIST) refreshList(false);
             }
         }, 60_000);
         String category = currentKey();
-        if (screen == Screen.LIST) refreshList();
+        // Only the status line changes to 更新中… here; the
+        // rows themselves are unchanged until the fetch lands.
+        if (screen == Screen.LIST) refreshList(false);
         // Dedicated thread: the single-thread executor also runs
         // comment fetches, and a manual mail refresh used to
         // queue behind them. The refreshing flag already

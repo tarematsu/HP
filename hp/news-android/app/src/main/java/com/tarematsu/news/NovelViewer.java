@@ -206,6 +206,13 @@ final class NovelViewer {
     private boolean searchHasResults;
     private String displayedListKey;
     private List<Work> works = new ArrayList<>();
+    // Ranking lists already decrypted+parsed this session:
+    // entrance switches used to redo the UI-thread decrypt
+    // and JSON parse of 100 works every time.
+    private final java.util.Map<String, List<Work>>
+            rankingMemory = new java.util.HashMap<>();
+    private long recentFetchedAt = 0;
+    private String recentNcodesKey = "";
     private Work currentWork;
     private List<Episode> episodes = new ArrayList<>();
     private int currentEpisodeNo;
@@ -627,8 +634,14 @@ final class NovelViewer {
         String order = PERIOD_ORDERS[period];
         String cacheKey = "ranking_" + order;
         long cachedAt = prefs.getLong(cacheKey + "_at", 0);
-        List<Work> cached = parseWorksJson(
-                loadSecret(prefs, cacheKey, CRYPTO));
+        List<Work> cached = rankingMemory.get(order);
+        if (cached == null) {
+            cached = parseWorksJson(
+                    loadSecret(prefs, cacheKey, CRYPTO));
+            if (!cached.isEmpty()) {
+                rankingMemory.put(order, cached);
+            }
+        }
         boolean shownCache = !cached.isEmpty();
         if (shownCache) {
             works = cached;
@@ -649,6 +662,7 @@ final class NovelViewer {
                     throw new IllegalStateException(
                             "empty ranking");
                 }
+                rankingMemory.put(order, fetched);
                 if (saveSecret(prefs, cacheKey,
                         worksToJson(fetched), CRYPTO)) {
                     prefs.edit()
@@ -777,12 +791,22 @@ final class NovelViewer {
         // refresh metadata (unread counts) in the background.
         works = worksFromHistory(history);
         renderWorkList(false, preserveScroll);
-        int gen = ++generation;
         List<String> ncodes = new ArrayList<>();
         for (JSONObject entry : history) {
             ncodes.add(entry.optString("ncode"));
             if (ncodes.size() >= 50) break;
         }
+        // Opening the entrance used to refetch metadata for
+        // up to 50 works every single time. Unread counts
+        // do not move that fast: reuse the last fetch for
+        // 30 minutes (pull-to-refresh passes force).
+        String ncodesKey = String.join("-", ncodes);
+        if (!force && ncodesKey.equals(recentNcodesKey)
+                && System.currentTimeMillis() - recentFetchedAt
+                        < 30L * 60 * 1000) {
+            return;
+        }
+        int gen = ++generation;
         io.execute(() -> {
             try {
                 List<Work> fetched = fetchWorks("lim=50&ncode="
@@ -801,6 +825,13 @@ final class NovelViewer {
                 main.post(() -> {
                     if (destroyed || gen != generation
                             || screen != 0 || entrance != 2) return;
+                    recentFetchedAt =
+                            System.currentTimeMillis();
+                    recentNcodesKey = ncodesKey;
+                    // Same works, same unread counts: the
+                    // history rows already on screen are
+                    // identical, skip the full re-render.
+                    if (sameWorkList(works, merged)) return;
                     works = merged;
                     renderWorkList(false, true);
                 });
@@ -817,6 +848,21 @@ final class NovelViewer {
             return;
         }
         renderWorkList(false, preserveScroll);
+    }
+
+    private static boolean sameWorkList(List<Work> a,
+            List<Work> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            Work x = a.get(i);
+            Work y = b.get(i);
+            if (!x.ncode.equals(y.ncode) || x.allNo != y.allNo
+                    || !x.lastup.equals(y.lastup)
+                    || !x.title.equals(y.title)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private List<Work> worksFromHistory(List<JSONObject> history) {

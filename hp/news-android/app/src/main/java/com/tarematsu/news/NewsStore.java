@@ -346,11 +346,17 @@ final class NewsStore {
 
     /** Deterministic per-category file (hash of the key, so
      *  Japanese names and ':' never reach the filesystem). */
+    private static final java.util.Map<String, String>
+            CATEGORY_FILE_NAMES =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private static File categoryFile(Context context,
             String category) {
-        return new File(storeDir(context),
-                "cat-" + sha256Hex(category).substring(0, 32)
+        String name = CATEGORY_FILE_NAMES.computeIfAbsent(
+                category, key -> "cat-"
+                        + sha256Hex(key).substring(0, 32)
                         + ".json");
+        return new File(storeDir(context), name);
     }
 
     private static String sha256Hex(String text) {
@@ -2310,9 +2316,9 @@ final class NewsStore {
                 errorAt.put(key, error.optLong("at", 0));
             }
         }
+        long batchStart = System.currentTimeMillis();
         List<String> due = dueAutoRefreshKeys(
-                System.currentTimeMillis(), fetchedAt, errorAt,
-                minAgeMs);
+                batchStart, fetchedAt, errorAt, minAgeMs);
         if (due.isEmpty()) return -1;
         int done = 0;
         int attempts = 0;
@@ -2322,6 +2328,17 @@ final class NewsStore {
                     || attempts >= maxCategories * 2) {
                 break;
             }
+            // One refresh can stamp sibling categories too
+            // (資産/使った額/支払い管理 share one snapshot
+            // fetch and write all three). Without this
+            // recheck the batch fetched the same snapshot
+            // up to three times and rewrote the siblings
+            // each time. A key stamped after the batch
+            // started is already fresh: skip it without
+            // spending an attempt.
+            long stamped = fetchedAtByCategory(loadMeta(context))
+                    .optLong(key, 0);
+            if (stamped > batchStart) continue;
             attempts++;
             try {
                 refresh(context, key);
@@ -8848,6 +8865,12 @@ final class NewsStore {
                     || file.length() == 0) {
                 return false;
             }
+            // Downloads land via tmp+rename and are only
+            // accepted at >=1KB, so a file that size is a
+            // complete image; bounds-decoding every cached
+            // image on every refresh (30+ opens) bought
+            // nothing. Tiny files still get verified.
+            if (file.length() >= 1024) return true;
             BitmapFactory.Options options =
                     new BitmapFactory.Options();
             options.inJustDecodeBounds = true;
@@ -11098,29 +11121,27 @@ final class NewsStore {
         // this directory; give it a bounded chance to land
         // (batch-invalidated stragglers abort before rename,
         // so they cannot recreate files after this prune).
+        // Throttle check first: listing + stat-ing every
+        // cached image (thousands) on every refresh just to
+        // decide "not yet" was the waste. The stamp is a
+        // file mtime so it survives process death between
+        // background job runs. Cap enforcement can lag by
+        // up to the throttle window; per-refresh downloads
+        // are a few MB at most against a 256MB soft cap.
+        File pruneStamp = new File(dir(context), "prune-stamp");
+        long pruneNow = System.currentTimeMillis();
+        if (pruneNow - saneTimestamp(
+                        pruneStamp.lastModified(), pruneNow)
+                < 6L * 60 * 60 * 1000) {
+            return;
+        }
         awaitParallelStragglers(5_000);
         File imgDir = new File(dir(context), "img");
         File[] files = imgDir.listFiles();
         if (files == null) return;
-        // Full prune scans every category file's raw bytes
-        // for image references; running it on every news
-        // refresh (up to ~72x/day) re-read the whole store
-        // each time for a deletion that can wait. Throttle
-        // to once per 6h unless the cache is over its cap
-        // (cap enforcement stays immediate). The stamp is
-        // a file mtime so it survives process death between
-        // background job runs.
         long totalBytes = 0;
         for (File file : files) {
             if (file.isFile()) totalBytes += file.length();
-        }
-        File pruneStamp = new File(dir(context), "prune-stamp");
-        long pruneNow = System.currentTimeMillis();
-        if (totalBytes <= 256L * 1024 * 1024
-                && pruneNow - saneTimestamp(
-                        pruneStamp.lastModified(), pruneNow)
-                        < 6L * 60 * 60 * 1000) {
-            return;
         }
         // Referenced name -> re-downloadable from a stored URL
         // (rssImage / post URLs / regenerated radar). The cap

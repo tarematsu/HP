@@ -1617,7 +1617,16 @@ final class GmailImap {
         List<String[]> attachments = new ArrayList<>();
 
         String snippet() {
-            String flat = body.replaceAll("\\s+", " ").trim();
+            // Only the head matters: flattening a 20k-char
+            // body to keep 140 chars was pure waste. Fall
+            // back to the full body only when the head is
+            // mostly whitespace and yields too little.
+            int head = Math.min(body.length(), 4000);
+            String flat = body.substring(0, head)
+                    .replaceAll("\\s+", " ").trim();
+            if (flat.length() < 140 && head < body.length()) {
+                flat = body.replaceAll("\\s+", " ").trim();
+            }
             return flat.length() <= 140
                     ? flat : flat.substring(0, 140);
         }
@@ -1665,6 +1674,16 @@ final class GmailImap {
         String plainText;
         /** Formatted text extracted from a text/html part. */
         String htmlText;
+        // Deferred HTML: range into the raw message, decoded
+        // only when the plain part is missing or a stub.
+        // Most multipart mail has a sufficient plain part,
+        // and htmlToText runs ~15 regex passes over the
+        // whole HTML just to be discarded by chooseBody.
+        byte[] htmlRaw;
+        int htmlStart;
+        int htmlEnd;
+        String htmlEncoding;
+        String htmlCharset;
         List<String[]> attachments = new ArrayList<>();
     }
 
@@ -1698,6 +1717,32 @@ final class GmailImap {
                         .contains("html version");
         return stub && html.trim().length() > trimmed.length()
                 ? html : plain;
+    }
+
+    /** True when chooseBody would keep plain over any HTML. */
+    private static boolean plainSufficient(String plain) {
+        if (plain == null) return false;
+        String trimmed = stripInvisibleControls(plain).trim();
+        return trimmed.length() >= 30
+                && !trimmed.contains("HTML形式")
+                && !trimmed.contains("HTMLメール")
+                && !trimmed.toLowerCase(Locale.ROOT)
+                        .contains("view this email in your browser")
+                && !trimmed.toLowerCase(Locale.ROOT)
+                        .contains("html version");
+    }
+
+    private static String materializeHtml(MimePart part) {
+        if (part.htmlText != null) return part.htmlText;
+        if (part.htmlRaw == null) return null;
+        part.htmlText = htmlToText(decodeCharset(
+                decodeTransfer(part.htmlRaw, part.htmlStart,
+                        part.htmlEnd,
+                        part.htmlEncoding == null
+                                ? "" : part.htmlEncoding),
+                part.htmlCharset));
+        part.htmlRaw = null;
+        return part.htmlText;
     }
 
     private static MimePart parsePart(byte[] raw, int start,
@@ -1736,7 +1781,7 @@ final class GmailImap {
         if (type.startsWith("multipart/") && boundary != null
                 && depth < 12) {
             String plain = null;
-            String html = null;
+            MimePart htmlChild = null;
             for (int[] range : splitBoundary(raw, bodyStart, end,
                     boundary)) {
                 MimePart child = parsePart(raw, range[0],
@@ -1745,13 +1790,27 @@ final class GmailImap {
                 if (plain == null && child.plainText != null) {
                     plain = child.plainText;
                 }
-                if (html == null && child.htmlText != null) {
-                    html = child.htmlText;
+                if (htmlChild == null
+                        && (child.htmlText != null
+                            || child.htmlRaw != null)) {
+                    htmlChild = child;
                 }
             }
             part.plainText = plain;
-            part.htmlText = html;
-            part.text = chooseBody(plain, html);
+            if (htmlChild != null) {
+                part.htmlText = htmlChild.htmlText;
+                part.htmlRaw = htmlChild.htmlRaw;
+                part.htmlStart = htmlChild.htmlStart;
+                part.htmlEnd = htmlChild.htmlEnd;
+                part.htmlEncoding = htmlChild.htmlEncoding;
+                part.htmlCharset = htmlChild.htmlCharset;
+            }
+            // Skip the HTML decode entirely when the plain
+            // part is sufficient (chooseBody would discard
+            // the HTML anyway).
+            part.text = plainSufficient(plain)
+                    ? stripInvisibleControls(plain)
+                    : chooseBody(plain, materializeHtml(part));
             return part;
         }
         String disposition = part.headers.getOrDefault(
@@ -1760,26 +1819,36 @@ final class GmailImap {
         if (filename == null) {
             filename = headerParam(contentType, "name");
         }
-        byte[] decoded = decodeTransfer(raw, bodyStart, end,
-                part.headers.getOrDefault(
-                        "content-transfer-encoding", ""));
+        String encoding = part.headers.getOrDefault(
+                "content-transfer-encoding", "");
         if (filename != null
                 || disposition.toLowerCase(Locale.ROOT)
                         .startsWith("attachment")) {
+            // Only the size is shown; decoding a whole
+            // attachment just to measure it was waste.
             part.attachments.add(new String[] {
                 decodeHeader(filename == null
                         ? "添付ファイル" : filename),
-                String.valueOf(decoded.length)});
+                String.valueOf(decodedLength(raw, bodyStart,
+                        end, encoding))});
             return part;
         }
         if (type.equals("text/plain") || type.isEmpty()) {
-            part.plainText = decodeCharset(decoded,
+            part.plainText = decodeCharset(
+                    decodeTransfer(raw, bodyStart, end, encoding),
                     headerParam(contentType, "charset"));
             part.text = part.plainText;
         } else if (type.equals("text/html")) {
-            part.htmlText = htmlToText(decodeCharset(decoded,
-                    headerParam(contentType, "charset")));
-            part.text = part.htmlText;
+            part.htmlRaw = raw;
+            part.htmlStart = bodyStart;
+            part.htmlEnd = end;
+            part.htmlEncoding = encoding;
+            part.htmlCharset = headerParam(contentType, "charset");
+            // A lone HTML part is the body; multipart
+            // parents decide via plainSufficient instead.
+            if (depth == 0) {
+                part.text = materializeHtml(part);
+            }
         }
         return part;
     }
@@ -1847,6 +1916,56 @@ final class GmailImap {
         if (!matcher.find()) return null;
         return matcher.group(1) != null
                 ? matcher.group(1) : matcher.group(2);
+    }
+
+    /** Exact decoded size without materializing the bytes. */
+    static long decodedLength(byte[] raw, int start, int end,
+            String encoding) {
+        String enc = encoding.trim().toLowerCase(Locale.ROOT);
+        if (enc.equals("base64")) {
+            long chars = 0;
+            long padding = 0;
+            for (int i = start; i < end; i++) {
+                byte b = raw[i];
+                if (b == '=') {
+                    padding++;
+                    chars++;
+                } else if ((b >= 'A' && b <= 'Z')
+                        || (b >= 'a' && b <= 'z')
+                        || (b >= '0' && b <= '9')
+                        || b == '+' || b == '/') {
+                    chars++;
+                }
+            }
+            if (chars == 0) return 0;
+            long full = (chars / 4) * 3;
+            long rem = chars % 4;
+            long tail = rem == 0 ? 0 : rem - 1;
+            return Math.max(0, full + tail
+                    - (rem == 0 ? padding : 0));
+        }
+        if (enc.equals("quoted-printable")) {
+            long length = 0;
+            for (int i = start; i < end; i++) {
+                if (raw[i] == '=' && i + 2 < end
+                        && isHex(raw[i + 1])
+                        && isHex(raw[i + 2])) {
+                    length++;
+                    i += 2;
+                } else if (raw[i] == '=' && i + 1 < end
+                        && (raw[i + 1] == '\r'
+                            || raw[i + 1] == '\n')) {
+                    while (i + 1 < end && (raw[i + 1] == '\r'
+                            || raw[i + 1] == '\n')) {
+                        i++;
+                    }
+                } else {
+                    length++;
+                }
+            }
+            return length;
+        }
+        return Math.max(0, end - start);
     }
 
     private static byte[] decodeTransfer(byte[] raw, int start,

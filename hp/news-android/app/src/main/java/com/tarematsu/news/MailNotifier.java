@@ -162,10 +162,15 @@ final class MailNotifier {
             }
             // Advance only after posting, with commit so a
             // process kill cannot replay or lose the batch.
-            prefs.edit()
-                    .putLong(KEY_WATERMARK, out[0])
-                    .putLong(KEY_UID_VALIDITY, out[1])
-                    .commit();
+            // Flag-change IDLE pushes land here with no new
+            // mail and an unchanged watermark: skip the
+            // synchronous disk write then.
+            if (out[0] != watermark || out[1] != uidValidity) {
+                prefs.edit()
+                        .putLong(KEY_WATERMARK, out[0])
+                        .putLong(KEY_UID_VALIDITY, out[1])
+                        .commit();
+            }
         } catch (Exception ignored) {
             // Next periodic run retries; mail tab cache is unaffected.
         }

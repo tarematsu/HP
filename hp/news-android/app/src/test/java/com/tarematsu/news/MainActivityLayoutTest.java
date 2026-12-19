@@ -4203,6 +4203,41 @@ public class MainActivityLayoutTest {
         assertEquals("こんにちは本文です", parsed.body.trim());
         assertEquals(1, parsed.attachments.size());
         assertEquals("a.pdf", parsed.attachments.get(0)[0]);
+        // Attachment size is measured without decoding.
+        assertEquals("5", parsed.attachments.get(0)[1]);
+        assertEquals(5, GmailImap.decodedLength(
+                "aGVsbG8=".getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8),
+                0, 8, "base64"));
+        assertEquals(4, GmailImap.decodedLength(
+                "=E3=81=82x".getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8),
+                0, 10, "quoted-printable"));
+
+        // Multipart alternative: a sufficient plain part
+        // wins and the HTML part is never decoded; a stub
+        // plain part still falls back to formatted HTML.
+        String alt = "From: a@example.com\r\n"
+                + "Subject: alt\r\n"
+                + "Content-Type: multipart/alternative;"
+                + " boundary=\"AA\"\r\n\r\n"
+                + "--AA\r\n"
+                + "Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+                + "これは十分な長さのプレーンテキスト本文です。"
+                + "HTML側は読まれません。\r\n"
+                + "--AA\r\n"
+                + "Content-Type: text/html; charset=UTF-8\r\n\r\n"
+                + "<p>HTML側の本文</p>\r\n--AA--\r\n";
+        GmailImap.Message altParsed = GmailImap.parseMessage(
+                alt.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(altParsed.body.contains("プレーンテキスト"));
+        assertTrue(!altParsed.body.contains("HTML側の本文"));
+        String stub = alt.replace(
+                "これは十分な長さのプレーンテキスト本文です。"
+                        + "HTML側は読まれません。", "短い");
+        GmailImap.Message stubParsed = GmailImap.parseMessage(
+                stub.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(stubParsed.body.contains("HTML側の本文"));
 
         // HTML mail: formatted text extraction (headings,
         // table rows, bullets, links), hidden preheader and

@@ -2459,9 +2459,21 @@ final class KakuyomuViewer {
         List<Work> unknown = new ArrayList<>();
         for (Work work : works) {
             if (work.tagsKnown) {
-                verdicts.put(work.id, new long[]{
-                        hasAiTag(work.tags) ? 1 : 0, now});
-                verdictsChanged = true;
+                // Rewriting the whole verdict map (JSON +
+                // encryption) on every daily ranking fetch
+                // just to refresh timestamps was waste: only
+                // persist a changed verdict, a new work, or
+                // an entry old enough to need its TTL renewed.
+                long value = hasAiTag(work.tags) ? 1 : 0;
+                long[] existing = verdicts.get(work.id);
+                if (existing == null || existing.length < 2
+                        || existing[0] != value
+                        || now - existing[1]
+                                > AI_TAG_VERDICT_TTL_MS / 2) {
+                    verdicts.put(work.id,
+                            new long[]{value, now});
+                    verdictsChanged = true;
+                }
             } else if (aiTagVerdict(verdicts, work.id, now)
                     == null) {
                 unknown.add(work);
