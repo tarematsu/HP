@@ -3631,18 +3631,68 @@ public class MainActivityLayoutTest {
                 > KakuyomuViewer.parseDateEpoch("2026/12/06"));
         assertEquals(0, KakuyomuViewer.parseDateEpoch(""));
 
-        // Horizontal swipe switches ランキング/閲覧履歴/直近更新,
-        // clamped at both ends.
-        assertEquals("閲覧履歴",
-                KakuyomuViewer.tabAfterSwipe("ランキング", 1));
-        assertEquals("直近更新",
-                KakuyomuViewer.tabAfterSwipe("閲覧履歴", 1));
+        // Account antenna / 閲覧履歴 items: unread count and the
+        // 続きから読む episode come from the account page.
+        String antenna = "<li class=\"widget-antennaList-item\">"
+                + "<a href=\"/works/111\">勇者は、滅亡を願ふ。</a>"
+                + "<p class=\"widget-antennaList-author\">"
+                + "@haizuki17</p>"
+                + "<li class=\"widget-antennaList-unreadEpisodeCount\">"
+                + "未読 3話</li>"
+                + "<span>2026年12月19日 10:00更新</span>"
+                + "<a class=\"widget-antennaList-continueReading\""
+                + " href=\"/works/111/episodes/1027\">読む</a></li>"
+                + "<li class=\"widget-antennaList-item\">"
+                + "<a href=\"/works/222\">別の作品タイトル</a>"
+                + "<a href=\"/works/222/episodes/2001\">"
+                + "第5話 つづき</a></li>";
+        java.util.List<KakuyomuViewer.Work> account =
+                KakuyomuViewer.parseAntennaWorks(antenna);
+        assertEquals(2, account.size());
+        assertEquals("111", account.get(0).id);
+        assertEquals("@haizuki17", account.get(0).author);
+        assertTrue(account.get(0).meta.contains("未読3話"));
+        assertEquals("1027", account.get(0).continueEpisodeId);
+        assertTrue(account.get(0).updatedAt > 0);
+        assertEquals("2001", account.get(1).continueEpisodeId);
+        assertEquals("第5話 つづき",
+                account.get(1).continueEpisodeTitle);
+
+        // Logged-in work page: 続きから読む link is the account
+        // position.
+        String workContinue = workHtml
+                + "<a href=\"/works/111/episodes/1002\">"
+                + "続きから読む</a>";
+        assertEquals("1002", KakuyomuViewer
+                .parseWork(workContinue, "111").continueEpisodeId);
+
+        // Horizontal swipe switches 検索/ランキング/直近更新/
+        // 閲覧履歴, clamped at both ends.
         assertEquals("ランキング",
-                KakuyomuViewer.tabAfterSwipe("閲覧履歴", -1));
-        assertEquals(null,
+                KakuyomuViewer.tabAfterSwipe("検索", 1));
+        assertEquals("直近更新",
+                KakuyomuViewer.tabAfterSwipe("ランキング", 1));
+        assertEquals("閲覧履歴",
+                KakuyomuViewer.tabAfterSwipe("直近更新", 1));
+        assertEquals("ランキング",
+                KakuyomuViewer.tabAfterSwipe("直近更新", -1));
+        assertEquals("検索",
                 KakuyomuViewer.tabAfterSwipe("ランキング", -1));
         assertEquals(null,
-                KakuyomuViewer.tabAfterSwipe("直近更新", 1));
+                KakuyomuViewer.tabAfterSwipe("検索", -1));
+        assertEquals(null,
+                KakuyomuViewer.tabAfterSwipe("閲覧履歴", 1));
+
+        // Genre ranking / keyword search URLs.
+        assertTrue(KakuyomuViewer.rankingUrl("")
+                .endsWith("/rankings/all/weekly"));
+        assertTrue(KakuyomuViewer.rankingUrl("fantasy")
+                .contains("genre_name=fantasy"));
+        assertTrue(KakuyomuViewer.rankingUrl("fantasy")
+                .contains("order=weekly_ranking"));
+        assertTrue(KakuyomuViewer.searchUrl("勇者")
+                .startsWith("https://kakuyomu.jp/search?q="));
+        assertEquals(13, KakuyomuViewer.RANKING_GENRES.length);
 
         // Reading settings clamp to their slider ranges.
         assertEquals(KakuyomuViewer.MIN_TEXT_SIZE_SP,

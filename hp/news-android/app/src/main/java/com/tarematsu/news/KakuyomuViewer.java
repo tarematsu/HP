@@ -18,6 +18,10 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -50,6 +54,11 @@ import java.util.regex.Pattern;
  * Login happens in an in-app WebView; the session cookie stays in
  * the WebView cookie store on device and is only attached to
  * kakuyomu.jp requests. No login information is shown in settings.
+ * 閲覧履歴 / 直近更新 come from the account pages
+ * (/my/antenna/reading_histories, /my/antenna/works) fetched
+ * with the login cookie; on-device history is fallback only.
+ * Episode views are reflected back to the account (cookie GET
+ * plus a 1px WebView load running the site's recording).
  * Pages are parsed from the public HTML with the login cookie;
  * when parsing fails the page falls back to a WebView so a site
  * layout change never leaves the tab unusable.
@@ -60,6 +69,13 @@ final class KakuyomuViewer {
     private static final String RANKING_URL =
             BASE + "/rankings/all/weekly";
     private static final String LOGIN_URL = BASE + "/login";
+    // Account (login) pages: 閲覧履歴 and the フォロー作品 antenna.
+    // Both lists are account-derived; the on-device history is
+    // only a fallback when the account fetch fails.
+    private static final String HISTORY_URL =
+            BASE + "/my/antenna/reading_histories";
+    private static final String ANTENNA_URL =
+            BASE + "/my/antenna/works";
     private static final String UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
@@ -90,6 +106,9 @@ final class KakuyomuViewer {
         String intro = "";
         boolean following;
         long updatedAt;
+        // Account-side 続きから読む position, when known.
+        String continueEpisodeId = "";
+        String continueEpisodeTitle = "";
         final List<Episode> episodes = new ArrayList<>();
     }
 
@@ -109,7 +128,37 @@ final class KakuyomuViewer {
     private enum Page { LIST, WORK, EPISODE, WEB }
 
     static final String[] TABS =
-            {"ランキング", "閲覧履歴", "直近更新"};
+            {"検索", "ランキング", "直近更新", "閲覧履歴"};
+    // Official genres for the ランキング selector (name, code).
+    // 総合 (empty code) uses the overall weekly ranking page;
+    // a genre uses search ordered by weekly ranking.
+    static final String[][] RANKING_GENRES = {
+        {"総合", ""},
+        {"異世界ファンタジー", "fantasy"},
+        {"現代ファンタジー", "action"},
+        {"SF", "sf"},
+        {"恋愛", "love_story"},
+        {"ラブコメ", "romance"},
+        {"現代ドラマ", "drama"},
+        {"ホラー", "horror"},
+        {"ミステリー", "mystery"},
+        {"エッセイ・ノンフィクション", "nonfiction"},
+        {"歴史・時代・伝奇", "history"},
+        {"創作論・評論", "criticism"},
+        {"詩・童話・その他", "others"},
+    };
+
+    static String rankingUrl(String genreCode) {
+        return genreCode == null || genreCode.isEmpty()
+                ? RANKING_URL
+                : BASE + "/search?genre_name=" + genreCode
+                        + "&order=weekly_ranking";
+    }
+
+    static String searchUrl(String query) {
+        return BASE + "/search?q=" + Uri.encode(query.trim())
+                + "&order=popular";
+    }
     // Kakuyomu-only reading settings (persisted in prefs).
     static final int MIN_TEXT_SIZE_SP = 13;
     static final int MAX_TEXT_SIZE_SP = 24;
@@ -151,16 +200,32 @@ final class KakuyomuViewer {
     private EpisodePage currentEpisode;
     private TextView bodyView;
     private WebView webView;
+    private WebView reflectionWebView;
+    private boolean lastListLoginRequired;
+    private String rankingGenre = "";
+    private String searchQuery = "";
     private int generation;
+
+    private String cacheKey(String forTab) {
+        if ("ランキング".equals(forTab)) {
+            return forTab + ":" + rankingGenre;
+        }
+        if ("検索".equals(forTab)) {
+            return forTab + ":" + searchQuery;
+        }
+        return forTab;
+    }
 
     KakuyomuViewer(Activity activity, Supplier<View> bottomNav) {
         this.activity = activity;
         this.bottomNav = bottomNav;
+        rankingGenre = prefs().getString("rankingGenre", "");
     }
 
     void destroy() {
         executor.shutdownNow();
         destroyWebView();
+        destroyReflectionWebView();
     }
 
     /** Back inside the viewer; false = leave the tab. */
@@ -247,7 +312,7 @@ final class KakuyomuViewer {
 
     /**
      * List scroll view whose horizontal swipe switches the
-     * ランキング / 閲覧履歴 / 直近更新 tab (same gesture rules as
+     * 検索 / ランキング / 直近更新 / 閲覧履歴 tab (same gesture rules as
      * the ニュース tab: direction locks on the first decisive
      * move, finger-follow with damping, extra damping and no
      * switch at the clamped ends). Vertical scrolling and row
@@ -465,6 +530,7 @@ final class KakuyomuViewer {
         page = Page.LIST;
         bodyView = null;
         destroyWebView();
+        destroyReflectionWebView();
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         LinearLayout bar = row();
@@ -509,6 +575,13 @@ final class KakuyomuViewer {
         }
         root.addView(tabs);
         root.addView(divider());
+        if ("ランキング".equals(tab)) {
+            root.addView(genreBar());
+            root.addView(divider());
+        } else if ("検索".equals(tab)) {
+            root.addView(searchBar());
+            root.addView(divider());
+        }
 
         LinearLayout content = col();
         ScrollView scroll = new SwipeScrollView(activity);
@@ -521,11 +594,7 @@ final class KakuyomuViewer {
         root.addView(bottomNav.get(), fixedRow(62));
         activity.setContentView(root);
 
-        if ("閲覧履歴".equals(tab)) {
-            renderHistory(content);
-            return;
-        }
-        List<Work> cached = listCache.get(tab);
+        List<Work> cached = listCache.get(cacheKey(tab));
         if (cached != null) {
             renderWorks(content, cached);
         } else {
@@ -537,18 +606,100 @@ final class KakuyomuViewer {
         loadList(content);
     }
 
+    /** Horizontally scrollable genre chips for ランキング. */
+    private View genreBar() {
+        HorizontalScrollView scroll =
+                new HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = row();
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        for (String[] genre : RANKING_GENRES) {
+            boolean selected = genre[1].equals(rankingGenre);
+            TextView chip = tv(genre[0], 13,
+                    selected ? Color.WHITE : GRAY, selected);
+            chip.setBackground(rounded(
+                    selected ? BLUE_DARK : BG2, 16));
+            chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.rightMargin = dp(8);
+            chip.setOnClickListener(v -> {
+                rankingGenre = genre[1];
+                prefs().edit()
+                        .putString("rankingGenre", rankingGenre)
+                        .apply();
+                showList();
+            });
+            row.addView(chip, params);
+        }
+        scroll.addView(row);
+        return scroll;
+    }
+
+    /** Keyword search box for the 検索 tab. */
+    private View searchBar() {
+        LinearLayout bar = row();
+        bar.setPadding(dp(16), dp(10), dp(16), dp(10));
+        EditText input = new EditText(activity);
+        input.setText(searchQuery);
+        input.setSelection(input.getText().length());
+        input.setHint("キーワードで作品を検索");
+        input.setHintTextColor(FAINT);
+        input.setTextColor(INK);
+        input.setTextSize(15);
+        input.setSingleLine(true);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        input.setBackground(rounded(BG2, 20));
+        input.setPadding(dp(16), dp(10), dp(16), dp(10));
+        bar.addView(input, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView button = tv("検索", 15, BLUE, true);
+        button.setPadding(dp(16), dp(10), dp(4), dp(10));
+        Runnable run = () -> {
+            searchQuery = input.getText().toString().trim();
+            InputMethodManager imm = (InputMethodManager)
+                    activity.getSystemService(
+                            Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(
+                        input.getWindowToken(), 0);
+            }
+            showList();
+        };
+        button.setOnClickListener(v -> run.run());
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                run.run();
+                return true;
+            }
+            return false;
+        });
+        bar.addView(button);
+        return bar;
+    }
+
     private void renderWorks(LinearLayout content, List<Work> works) {
         content.removeAllViews();
         if (works.isEmpty()) {
+            boolean accountTab = "閲覧履歴".equals(tab)
+                    || "直近更新".equals(tab);
+            boolean needLogin = accountTab
+                    && (lastListLoginRequired || !hasSession());
             TextView empty = tv(
-                    "直近更新".equals(tab) && !hasSession()
-                            ? "ログインするとフォロー作品の直近更新が表示されます。"
-                            : "作品がありません。",
+                    needLogin
+                            ? "ログインするとアカウントの"
+                                    + tab + "が表示されます。"
+                            : "検索".equals(tab)
+                                    && searchQuery.isEmpty()
+                                    ? "キーワードを入力して検索してください。"
+                                    : "作品がありません。",
                     14, GRAY, false);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(24), dp(48), dp(24), dp(24));
             content.addView(empty);
-            if ("直近更新".equals(tab) && !hasSession()) {
+            if (needLogin) {
                 TextView login = tv("ログインする", 15, BLUE, true);
                 login.setGravity(Gravity.CENTER);
                 login.setPadding(dp(24), dp(12), dp(24), dp(24));
@@ -597,6 +748,15 @@ final class KakuyomuViewer {
             metaView.setPadding(0, dp(6), 0, 0);
             cell.addView(metaView);
         }
+        if (!work.continueEpisodeId.isEmpty()) {
+            TextView next = tv("続き: "
+                    + (work.continueEpisodeTitle.isEmpty()
+                            ? "前回のエピソード"
+                            : work.continueEpisodeTitle),
+                    13, BLUE, false);
+            next.setPadding(0, dp(6), 0, 0);
+            cell.addView(next);
+        }
         if (!work.intro.isEmpty()) {
             TextView intro = tv(work.intro, 13, GRAY, false);
             intro.setMaxLines(2);
@@ -606,66 +766,43 @@ final class KakuyomuViewer {
             intro.setPadding(0, dp(6), 0, 0);
             cell.addView(intro);
         }
-        cell.setOnClickListener(v -> openWork(work.id));
+        if ("閲覧履歴".equals(tab)
+                && !work.continueEpisodeId.isEmpty()) {
+            TextView workPage = tv("作品ページ ›", 13, GRAY, false);
+            workPage.setPadding(0, dp(8), 0, 0);
+            workPage.setOnClickListener(v -> openWork(work.id));
+            cell.addView(workPage);
+            cell.setOnClickListener(v -> openEpisode(
+                    work.id, work.continueEpisodeId));
+        } else {
+            cell.setOnClickListener(v -> openWork(work.id));
+        }
         return cell;
-    }
-
-    private void renderHistory(LinearLayout content) {
-        content.removeAllViews();
-        JSONArray entries = continueEntries();
-        if (entries.length() == 0) {
-            TextView empty = tv(
-                    "閲覧履歴はまだありません。",
-                    14, GRAY, false);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(dp(24), dp(48), dp(24), dp(24));
-            content.addView(empty);
-            return;
-        }
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject entry = entries.optJSONObject(i);
-            if (entry == null) continue;
-            Work work = new Work();
-            work.id = entry.optString("workId");
-            work.title = entry.optString("workTitle");
-            work.meta = entry.optString("episodeTitle");
-            LinearLayout cell = col();
-            cell.setPadding(dp(16), dp(14), dp(16), dp(14));
-            cell.addView(tv(work.title, 16, INK, true));
-            TextView next = tv(work.meta.isEmpty() ? "作品ページへ" : "続き: " + work.meta, 13, BLUE, false);
-            next.setPadding(0, dp(6), 0, 0);
-            cell.addView(next);
-            String episodeId = entry.optString("episodeId");
-            cell.setOnClickListener(v -> {
-                if (episodeId.isEmpty()) {
-                    openWork(work.id);
-                } else {
-                    openEpisode(work.id, episodeId);
-                }
-            });
-            content.addView(cell);
-            content.addView(divider());
-        }
     }
 
     private void loadList(LinearLayout content) {
         final String requestedTab = tab;
+        final String requestedKey = cacheKey(tab);
+        if ("検索".equals(tab) && searchQuery.isEmpty()) {
+            renderWorks(content, new ArrayList<>());
+            return;
+        }
         final int gen = ++generation;
         executor.execute(() -> {
             try {
                 List<Work> works = fetchList(requestedTab);
                 activity.runOnUiThread(() -> {
                     if (gen != generation || page != Page.LIST
-                            || !requestedTab.equals(tab)) {
+                            || !requestedKey.equals(cacheKey(tab))) {
                         return;
                     }
-                    listCache.put(requestedTab, works);
+                    listCache.put(requestedKey, works);
                     renderWorks(content, works);
                 });
             } catch (Exception e) {
                 activity.runOnUiThread(() -> {
                     if (gen != generation || page != Page.LIST) return;
-                    if (listCache.containsKey(requestedTab)) return;
+                    if (listCache.containsKey(requestedKey)) return;
                     content.removeAllViews();
                     TextView error = tv(
                             "取得できませんでした。ログイン状態を確認してください。",
@@ -683,76 +820,161 @@ final class KakuyomuViewer {
         });
     }
 
+    /** Account page needs a login (redirect or sign-up prompt). */
+    private static final class LoginRequired extends Exception {
+    }
+
     private List<Work> fetchList(String requestedTab) throws Exception {
+        lastListLoginRequired = false;
         if ("ランキング".equals(requestedTab)) {
-            return parseWorks(fetchHtml(RANKING_URL));
+            return parseWorks(fetchHtml(rankingUrl(rankingGenre)));
         }
-        // 直近更新: merge followed works (login) with viewed works
-        // (閲覧履歴), newest update first.
+        if ("検索".equals(requestedTab)) {
+            if (searchQuery.isEmpty()) return new ArrayList<>();
+            return parseWorks(fetchHtml(searchUrl(searchQuery)));
+        }
+        if ("閲覧履歴".equals(requestedTab)) {
+            try {
+                return fetchHistory();
+            } catch (LoginRequired e) {
+                lastListLoginRequired = true;
+                return new ArrayList<>();
+            } catch (Exception e) {
+                // Fallback only: on-device history.
+                List<Work> local = localHistoryWorks();
+                if (!local.isEmpty()) return local;
+                throw e;
+            }
+        }
+        // 直近更新: account-derived merge of フォロー作品 antenna
+        // and 閲覧履歴, newest update first.
         Map<String, Work> merged = new LinkedHashMap<>();
+        boolean loginRequired = false;
+        boolean fetchedAny = false;
         try {
             for (Work work : fetchFollowing()) {
                 merged.put(work.id, work);
             }
+            fetchedAny = true;
+        } catch (LoginRequired e) {
+            loginRequired = true;
         } catch (Exception ignored) {
-            // Not logged in: history alone still works.
         }
-        JSONArray entries = continueEntries();
-        int fetched = 0;
-        for (int i = 0; i < entries.length() && fetched < 20; i++) {
-            JSONObject entry = entries.optJSONObject(i);
-            if (entry == null) continue;
-            String workId = entry.optString("workId");
-            if (workId.isEmpty()) continue;
-            fetched++;
-            try {
-                Work viewed = parseWork(
-                        fetchHtml(workUrl(workId)), workId);
-                Work existing = merged.get(workId);
+        try {
+            for (Work work : fetchHistory()) {
+                Work existing = merged.get(work.id);
                 if (existing == null) {
-                    if (viewed.title.isEmpty()) {
-                        viewed.title = entry.optString("workTitle");
-                    }
-                    merged.put(workId, viewed);
+                    merged.put(work.id, work);
                 } else {
-                    if (existing.updatedAt == 0) {
-                        existing.updatedAt = viewed.updatedAt;
-                    }
-                    if (existing.meta.isEmpty()) {
-                        existing.meta = viewed.meta;
-                    }
-                    if (existing.intro.isEmpty()) {
-                        existing.intro = viewed.intro;
-                    }
+                    mergeWork(existing, work);
                 }
+            }
+            fetchedAny = true;
+        } catch (LoginRequired e) {
+            loginRequired = true;
+        } catch (Exception ignored) {
+        }
+        if (!fetchedAny) {
+            if (loginRequired) {
+                lastListLoginRequired = true;
+                return new ArrayList<>();
+            }
+            List<Work> local = localHistoryWorks();
+            if (!local.isEmpty()) return local;
+            throw new IllegalStateException("no recent works");
+        }
+        // Fill update times the antenna/history pages did not
+        // carry, bounded so the list stays light.
+        int enriched = 0;
+        for (Work work : merged.values()) {
+            if (work.updatedAt != 0 || enriched >= 20) continue;
+            enriched++;
+            try {
+                mergeWork(work, parseWork(
+                        fetchHtml(workUrl(work.id)), work.id));
             } catch (Exception ignored) {
-                if (!merged.containsKey(workId)) {
-                    Work viewed = new Work();
-                    viewed.id = workId;
-                    viewed.title = entry.optString("workTitle");
-                    viewed.updatedAt = entry.optLong("updatedAt");
-                    merged.put(workId, viewed);
-                }
             }
         }
         List<Work> works = new ArrayList<>(merged.values());
         works.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
-        if (works.isEmpty()) {
-            throw new IllegalStateException("no recent works");
+        return works;
+    }
+
+    private static void mergeWork(Work into, Work from) {
+        if (into.title.isEmpty()) into.title = from.title;
+        if (into.author.isEmpty()) into.author = from.author;
+        if (into.authorId.isEmpty()) into.authorId = from.authorId;
+        if (into.genre.isEmpty()) into.genre = from.genre;
+        if (into.stars.isEmpty()) into.stars = from.stars;
+        if (into.meta.isEmpty()) into.meta = from.meta;
+        if (into.intro.isEmpty()) into.intro = from.intro;
+        if (into.continueEpisodeId.isEmpty()) {
+            into.continueEpisodeId = from.continueEpisodeId;
+            into.continueEpisodeTitle = from.continueEpisodeTitle;
+        }
+        into.updatedAt = Math.max(into.updatedAt, from.updatedAt);
+    }
+
+    /** On-device history as Work rows (fallback display only). */
+    private List<Work> localHistoryWorks() {
+        List<Work> works = new ArrayList<>();
+        JSONArray entries = continueEntries();
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry == null) continue;
+            Work work = new Work();
+            work.id = entry.optString("workId");
+            work.title = entry.optString("workTitle");
+            work.continueEpisodeId = entry.optString("episodeId");
+            work.continueEpisodeTitle =
+                    entry.optString("episodeTitle");
+            work.meta = "端末内の履歴";
+            work.updatedAt = entry.optLong("updatedAt");
+            if (!work.id.isEmpty()) works.add(work);
         }
         return works;
     }
 
+    /** Account 閲覧履歴 (login cookie), in viewed order. */
+    private List<Work> fetchHistory() throws Exception {
+        FetchResult result = fetch(HISTORY_URL);
+        List<Work> works = parseAntennaWorks(result.html);
+        if (works.isEmpty() && isLoginPrompt(result.html)) {
+            throw new LoginRequired();
+        }
+        return works;
+    }
+
+    private static boolean isLoginPrompt(String html) {
+        return html.contains("ユーザー登録して閲覧履歴を全件チェック")
+                || html.contains("新規ユーザー登録（無料）")
+                        && html.contains("/login");
+    }
+
     private List<Work> fetchFollowing() throws Exception {
-        // Resolve the logged-in user via /my, then read their
-        // following-works page with the session cookie.
+        // Account antenna: followed works with unread counts and
+        // 続きから読む positions, newest activity first.
+        try {
+            FetchResult result = fetch(ANTENNA_URL);
+            List<Work> works = parseAntennaWorks(result.html);
+            if (!works.isEmpty()) return works;
+            if (isLoginPrompt(result.html)) {
+                throw new LoginRequired();
+            }
+        } catch (LoginRequired e) {
+            throw e;
+        } catch (Exception ignored) {
+            // Fall through to the public following page.
+        }
+        // Fallback: resolve the logged-in user via /my, then read
+        // their public following-works page with the cookie.
         FetchResult my = fetch(BASE + "/my");
         String userId = "";
         Matcher matcher = Pattern.compile("/users/([^/?#]+)")
                 .matcher(my.finalUrl);
         if (matcher.find()) userId = matcher.group(1);
         if (userId.isEmpty()) {
-            throw new IllegalStateException("not logged in");
+            throw new LoginRequired();
         }
         return parseWorks(fetchHtml(
                 BASE + "/users/" + userId + "/following_works"));
@@ -845,6 +1067,7 @@ final class KakuyomuViewer {
         currentWork = work;
         if (fresh) recordWorkHistory(work);
         destroyWebView();
+        destroyReflectionWebView();
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         root.addView(backBar(workUrl(work.id)), fixedRow(52));
@@ -962,7 +1185,10 @@ final class KakuyomuViewer {
         read.setBackground(rounded(BLUE_DARK, 28));
         read.setPadding(0, dp(16), 0, dp(16));
         read.setOnClickListener(v -> {
-            String episodeId = savedEpisodeId(work.id);
+            String episodeId = work.continueEpisodeId;
+            if (episodeId.isEmpty()) {
+                episodeId = savedEpisodeId(work.id);
+            }
             if (episodeId.isEmpty() && !work.episodes.isEmpty()) {
                 episodeId = work.episodes.get(0).id;
             }
@@ -1036,7 +1262,12 @@ final class KakuyomuViewer {
         page = Page.EPISODE;
         currentEpisode = episode;
         destroyWebView();
+        destroyReflectionWebView();
         saveContinue(episode);
+        // Account lists must re-fetch so this view shows up in
+        // 閲覧履歴 / 直近更新 from the account side.
+        listCache.remove("閲覧履歴");
+        listCache.remove("直近更新");
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         root.addView(backBar(
@@ -1123,7 +1354,64 @@ final class KakuyomuViewer {
         ScrollView scroll = scrollOf(content);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        reflectViewToAccount(root, episode);
         activity.setContentView(root);
+    }
+
+    /**
+     * Reflect this episode view into the Kakuyomu account
+     * (閲覧履歴 / 続きから読む position). The episode HTML was
+     * already fetched with the session cookie; loading the same
+     * page once in a 1px WebView (images off) also runs the
+     * site's own recording scripts, exactly like viewing it in
+     * a browser, so the account history moves even if the
+     * record is made client-side. Destroyed shortly after load
+     * or when leaving the episode.
+     */
+    private void reflectViewToAccount(LinearLayout root,
+                                      EpisodePage episode) {
+        if (!hasSession()) return;
+        WebView view = new WebView(activity);
+        reflectionWebView = view;
+        WebSettings settings = view.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setLoadsImagesAutomatically(false);
+        settings.setUserAgentString(UA);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance()
+                .setAcceptThirdPartyCookies(view, true);
+        view.setAlpha(0f);
+        view.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                    WebView v, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                return uri == null
+                        || !"kakuyomu.jp".equals(uri.getHost());
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                CookieManager.getInstance().flush();
+                v.postDelayed(() -> {
+                    if (reflectionWebView == v) {
+                        destroyReflectionWebView();
+                    }
+                }, 3000);
+            }
+        });
+        root.addView(view, new LinearLayout.LayoutParams(1, 1));
+        view.loadUrl(episodeUrl(
+                episode.workId, episode.episodeId));
+    }
+
+    private void destroyReflectionWebView() {
+        if (reflectionWebView != null) {
+            reflectionWebView.stopLoading();
+            reflectionWebView.destroy();
+            reflectionWebView = null;
+        }
     }
 
     private View actionCell(String glyph, String label,
@@ -1198,6 +1486,7 @@ final class KakuyomuViewer {
             done.setPadding(dp(12), dp(10), dp(12), dp(10));
             done.setOnClickListener(v -> {
                 listCache.remove("直近更新");
+                listCache.remove("閲覧履歴");
                 tab = "直近更新";
                 showList();
             });
@@ -1232,6 +1521,7 @@ final class KakuyomuViewer {
                         && url.startsWith(BASE)
                         && !url.contains("/login")) {
                     listCache.remove("直近更新");
+                    listCache.remove("閲覧履歴");
                     tab = "直近更新";
                     toast("ログインしました");
                     showList();
@@ -1368,7 +1658,7 @@ final class KakuyomuViewer {
         }
         result.html = readBody(connection);
         if (result.finalUrl.contains("/login")) {
-            throw new IllegalStateException("login required");
+            throw new LoginRequired();
         }
         return result;
     }
@@ -1514,6 +1804,133 @@ final class KakuyomuViewer {
         return new ArrayList<>(works.values());
     }
 
+    /**
+     * Account antenna / 閲覧履歴 list items
+     * (li.widget-antennaList-item): title, author, unread count,
+     * update date and the 続きから読む episode link. Falls back
+     * to the generic work-list parser when the widget markup is
+     * absent, enriching continue positions from episode links
+     * that follow each work anchor.
+     */
+    static List<Work> parseAntennaWorks(String html) {
+        List<Work> works = new ArrayList<>();
+        String[] chunks = html.split(
+                "(?i)(?=<li[^>]+class=\"[^\"]*"
+                        + "widget-antennaList-item)");
+        for (String chunk : chunks) {
+            if (!chunk.contains("widget-antennaList-item")) continue;
+            Matcher title = Pattern.compile(
+                    "(?is)<a[^>]+href=\"(?:https://kakuyomu\\.jp)?"
+                            + "/works/(\\d+)\"[^>]*>(.*?)</a>")
+                    .matcher(chunk);
+            Work work = null;
+            while (title.find()) {
+                String text = stripTags(title.group(2)).trim();
+                if (text.length() < 2
+                        || "読む".equals(text)
+                        || text.contains("続き")) {
+                    continue;
+                }
+                work = new Work();
+                work.id = title.group(1);
+                work.title = text;
+                break;
+            }
+            if (work == null) continue;
+            String text = stripTags(chunk);
+            Matcher author = Pattern.compile(
+                    "(?is)widget-antennaList-author[^>]*>(.*?)</p>")
+                    .matcher(chunk);
+            if (author.find()) {
+                work.author = stripTags(author.group(1)).trim();
+            }
+            if (work.author.isEmpty()) {
+                Matcher user = Pattern.compile(
+                        "(?is)<a[^>]+href=\"/users/([^/\"]+)\""
+                                + "[^>]*>(.*?)</a>").matcher(chunk);
+                if (user.find()) {
+                    work.authorId = user.group(1);
+                    work.author = stripTags(user.group(2)).trim();
+                }
+            }
+            Matcher unread = Pattern.compile(
+                    "未読\\s*([\\d,]+)\\s*話").matcher(text);
+            if (unread.find()) {
+                work.meta = "未読" + unread.group(1) + "話";
+            }
+            Matcher stars = Pattern.compile("★\\s*([\\d,]+)")
+                    .matcher(text);
+            if (stars.find()) work.stars = stars.group(1);
+            for (String genre : GENRES) {
+                if (text.contains(genre)) {
+                    work.genre = genre;
+                    break;
+                }
+            }
+            Matcher updated = Pattern.compile(
+                    "(\\d{4}年\\d{1,2}月\\d{1,2}日"
+                            + "[^<]{0,12}更新)").matcher(text);
+            if (updated.find()) {
+                work.meta = (work.meta.isEmpty() ? ""
+                        : work.meta + "  ") + updated.group(1);
+                work.updatedAt = parseDateEpoch(updated.group(1));
+            }
+            Matcher cont = Pattern.compile(
+                    "(?is)<a[^>]+href=\"(?:https://kakuyomu\\.jp)?"
+                            + "/works/" + Pattern.quote(work.id)
+                            + "/episodes/(\\d+)\"[^>]*>(.*?)</a>")
+                    .matcher(chunk);
+            while (cont.find()) {
+                String label = stripTags(cont.group(2)).trim();
+                work.continueEpisodeId = cont.group(1);
+                if (!label.isEmpty()
+                        && !"読む".equals(label)
+                        && !label.contains("続き")) {
+                    work.continueEpisodeTitle = label;
+                }
+                break;
+            }
+            works.add(work);
+            if (works.size() >= 100) break;
+        }
+        if (!works.isEmpty()) return works;
+        // Generic fallback: enrich continue positions.
+        works = parseWorks(html);
+        for (Work work : works) {
+            Matcher cont = Pattern.compile(
+                    "(?is)<a[^>]+href=\"(?:https://kakuyomu\\.jp)?"
+                            + "/works/" + Pattern.quote(work.id)
+                            + "/episodes/(\\d+)\"[^>]*>(.*?)</a>")
+                    .matcher(html);
+            int around = -1;
+            if (cont.find()) {
+                around = cont.start();
+                work.continueEpisodeId = cont.group(1);
+                String label = stripTags(cont.group(2)).trim();
+                if (!label.isEmpty()
+                        && !"読む".equals(label)
+                        && !label.contains("続き")) {
+                    work.continueEpisodeTitle = label;
+                }
+            }
+            Matcher unread = around < 0
+                    ? Pattern.compile("未読\\s*([\\d,]+)\\s*話")
+                            .matcher("")
+                    : Pattern.compile(
+                            "未読\\s*([\\d,]+)\\s*話")
+                            .matcher(stripTags(html.substring(
+                                    Math.max(0, around - 2000),
+                                    Math.min(html.length(),
+                                            around + 500))));
+            if (unread.find() && !work.meta.contains("未読")) {
+                work.meta = "未読" + unread.group(1) + "話"
+                        + (work.meta.isEmpty()
+                                ? "" : "  " + work.meta);
+            }
+        }
+        return works;
+    }
+
     static Work parseWork(String html, String workId) {
         Work work = new Work();
         work.id = workId;
@@ -1559,6 +1976,20 @@ final class KakuyomuViewer {
         }
         work.following = text.contains("フォロー中")
                 && !text.contains("フォローする");
+        // Logged-in work pages link 続きから読む straight to the
+        // account's saved episode.
+        Matcher continueLink = Pattern.compile(
+                "(?is)<a[^>]+href=\"(?:https://kakuyomu\\.jp)?/works/"
+                        + Pattern.quote(workId)
+                        + "/episodes/(\\d+)\"[^>]*>(.*?)</a>")
+                .matcher(html);
+        while (continueLink.find()) {
+            if (stripTags(continueLink.group(2))
+                    .contains("続きから読む")) {
+                work.continueEpisodeId = continueLink.group(1);
+                break;
+            }
+        }
         work.intro = introduction(html);
         if (work.intro.isEmpty()) {
             work.intro = metaContent(html, "og:description");
