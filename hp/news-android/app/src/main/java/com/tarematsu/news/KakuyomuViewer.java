@@ -489,6 +489,29 @@ final class KakuyomuViewer {
         return GESTURE_UNDECIDED;
     }
 
+    // Episode overscroll: at the very bottom (次のエピソード
+    // panel on screen) a further scroll-down drag (finger
+    // up) goes to the next episode; at the very top a
+    // scroll-up drag (finger down, the pull gesture) goes
+    // to the previous one. Both need a deliberate long
+    // drag that started at the edge, so a fast scroll that
+    // merely lands on the edge never skips an episode.
+    static final int EPISODE_SWIPE_ARM_DP = 64;
+
+    /** Bottom overscroll release that arms 次の話. */
+    static boolean episodeSwipeNext(float dx, float dy,
+                                    float dpPx) {
+        return dy < -EPISODE_SWIPE_ARM_DP * dpPx
+                && -dy > Math.abs(dx) * 1.5f;
+    }
+
+    /** Top overscroll release that arms 前の話. */
+    static boolean episodeSwipePrev(float dx, float dy,
+                                    float dpPx) {
+        return dy > EPISODE_SWIPE_ARM_DP * dpPx
+                && dy > Math.abs(dx) * 1.5f;
+    }
+
     // List loading must always finish: a single-thread executor
     // plus per-read timeouts alone let a slow account page (or
     // the 直近更新 enrichment fetches) keep 読み込み中… up for
@@ -1147,6 +1170,14 @@ final class KakuyomuViewer {
         // pull-to-refresh alone.
         boolean tabSwipe;
         Runnable pullRefresh;
+        // Episode screen only: pull-down at the top goes to
+        // the previous episode instead of refreshing (when
+        // there is one), and a scroll-down drag that starts
+        // at the very bottom goes to the next episode.
+        Runnable pullPrevEpisode;
+        Runnable overscrollNext;
+        private boolean startedAtBottom;
+        private boolean bottomPulling;
         private View pullIndicator;
         private TextView pullSpinner;
         private TextView pullLabel;
@@ -1189,7 +1220,10 @@ final class KakuyomuViewer {
             pullIndicator.setVisibility(View.VISIBLE);
             pullIndicator.setTranslationY(pullOffset - dp(48));
             boolean armed = pullOffset >= dp(PULL_ARM_DP);
-            pullLabel.setText(pullRefreshing ? "更新中…"
+            pullLabel.setText(pullPrevEpisode != null
+                    ? (armed ? "離して前のエピソード"
+                            : "引っ張って前のエピソード")
+                    : pullRefreshing ? "更新中…"
                     : armed ? "離して更新" : "引っ張って更新");
             float progress = Math.min(1f,
                     pullOffset / (float) dp(PULL_ARM_DP));
@@ -1259,11 +1293,49 @@ final class KakuyomuViewer {
             }
         }
 
+        /** Scroll-down drag starting at the very bottom. */
+        private boolean bottomCandidate(float dx, float dy) {
+            return overscrollNext != null && startedAtBottom
+                    && !canScrollVertically(1)
+                    && dy < -10 * density()
+                    && -dy >= Math.abs(dx) * 0.6f;
+        }
+
+        private void updateBottomPull(float dy) {
+            bottomPulling = true;
+            View content = getChildAt(0);
+            if (content == null) return;
+            content.animate().cancel();
+            content.setTranslationY(
+                    Math.max(-dp(96), dy * 0.6f));
+        }
+
+        private boolean releaseBottomPull(
+                boolean up, float dx, float dy) {
+            bottomPulling = false;
+            if (up && episodeSwipeNext(dx, dy, density())) {
+                // Navigating rebuilds the screen; the
+                // translation drops with the old view.
+                overscrollNext.run();
+            } else {
+                View content = getChildAt(0);
+                if (content != null) {
+                    content.animate().translationY(0)
+                            .setDuration(180).start();
+                }
+            }
+            return true;
+        }
+
         private boolean releasePull(boolean up) {
             boolean trigger = up && !pullRefreshing
                     && pullOffset >= dp(PULL_ARM_DP);
             pulling = false;
-            if (trigger) {
+            if (trigger && pullPrevEpisode != null) {
+                // Previous episode instead of refresh; the
+                // rebuild drops the pull indicator.
+                pullPrevEpisode.run();
+            } else if (trigger) {
                 pullRefreshing = true;
                 showPullRefreshing();
                 // List refresh reports completion through
@@ -1288,6 +1360,8 @@ final class KakuyomuViewer {
                     startY = event.getY();
                     horizontal = false;
                     vertical = false;
+                    startedAtBottom = !canScrollVertically(1);
+                    bottomPulling = false;
                     super.onInterceptTouchEvent(event);
                     return false;
                 case MotionEvent.ACTION_POINTER_DOWN:
@@ -1298,14 +1372,24 @@ final class KakuyomuViewer {
                     if (pulling && !pullRefreshing) {
                         finishPullRefresh();
                     }
+                    if (bottomPulling) {
+                        releaseBottomPull(false, 0, 0);
+                    }
                     return super.onInterceptTouchEvent(event);
                 case MotionEvent.ACTION_MOVE: {
-                    if (horizontal || pulling) return true;
+                    if (horizontal || pulling || bottomPulling) {
+                        return true;
+                    }
                     if (vertical) {
                         return super.onInterceptTouchEvent(event);
                     }
                     float dx = event.getX() - startX;
                     float dy = event.getY() - startY;
+                    if (bottomCandidate(dx, dy)) {
+                        vertical = true;
+                        updateBottomPull(dy);
+                        return true;
+                    }
                     // A downward drag at the top is a pull,
                     // even drifting sideways at the start;
                     // it must win over the tab swipe (same
@@ -1340,6 +1424,29 @@ final class KakuyomuViewer {
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
+            if (bottomPulling) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_MOVE: {
+                        float dy = event.getY() - startY;
+                        if (dy >= -dp(8)) {
+                            // Dragged back down: cancel.
+                            return releaseBottomPull(
+                                    false, 0, 0);
+                        }
+                        updateBottomPull(dy);
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        return releaseBottomPull(
+                                event.getActionMasked()
+                                        == MotionEvent.ACTION_UP,
+                                event.getX() - startX,
+                                event.getY() - startY);
+                    default:
+                        return true;
+                }
+            }
             if (pulling) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_MOVE: {
@@ -1380,10 +1487,18 @@ final class KakuyomuViewer {
                         startX = event.getX();
                         startY = event.getY();
                         vertical = false;
+                        startedAtBottom =
+                                !canScrollVertically(1);
+                        bottomPulling = false;
                         return super.onTouchEvent(event);
                     case MotionEvent.ACTION_MOVE: {
                         float dx = event.getX() - startX;
                         float dy = event.getY() - startY;
+                        if (bottomCandidate(dx, dy)) {
+                            vertical = true;
+                            updateBottomPull(dy);
+                            return true;
+                        }
                         if (pullCandidate(dx, dy)) {
                             vertical = true;
                             updatePull(dy);
@@ -3698,6 +3813,18 @@ final class KakuyomuViewer {
         // restores it for the same episode.
         scroll.pullRefresh = () -> openEpisode(
                 episode.workId, episode.episodeId, true);
+        // Overscroll navigation: pull down at the top for
+        // the previous episode (instead of refresh when
+        // there is one), scroll-down drag at the bottom
+        // (次のエピソード panel) for the next episode.
+        scroll.pullPrevEpisode = episode.prevId.isEmpty()
+                ? null
+                : () -> openEpisode(
+                        episode.workId, episode.prevId);
+        scroll.overscrollNext = episode.nextId.isEmpty()
+                ? null
+                : () -> openEpisode(
+                        episode.workId, episode.nextId);
         episodeScrollView = scroll;
         root.addView(pullWrap(scroll),
                 new LinearLayout.LayoutParams(

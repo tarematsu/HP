@@ -6468,6 +6468,36 @@ public class MainActivityLayoutTest {
                 .contains("MutationObserver(sweep)"));
     }
 
+    @Test
+    public void episodeOverscrollAndNovelEntranceSwipe() {
+        // Bottom overscroll (finger up, scroll-down drag):
+        // only a long, clearly vertical release arms 次の話.
+        assertTrue(KakuyomuViewer.episodeSwipeNext(
+                0, -200, 2f));
+        assertFalse(KakuyomuViewer.episodeSwipeNext(
+                0, -100, 2f)); // 50dp: too short
+        assertFalse(KakuyomuViewer.episodeSwipeNext(
+                -150, -200, 2f)); // diagonal
+        assertFalse(KakuyomuViewer.episodeSwipeNext(
+                0, 200, 2f)); // wrong direction
+        // Top overscroll (finger down) arms 前の話.
+        assertTrue(KakuyomuViewer.episodeSwipePrev(
+                0, 200, 2f));
+        assertFalse(KakuyomuViewer.episodeSwipePrev(
+                0, 100, 2f));
+        assertFalse(KakuyomuViewer.episodeSwipePrev(
+                150, 200, 2f));
+        assertFalse(KakuyomuViewer.episodeSwipePrev(
+                0, -200, 2f));
+        // Novel entrances: ランキング(0) / 検索(1) /
+        // 直近更新(2) / 閲覧履歴(3), clamped at both ends.
+        assertEquals(1, NovelViewer.entranceAfterSwipe(0, 1));
+        assertEquals(0, NovelViewer.entranceAfterSwipe(1, -1));
+        assertEquals(3, NovelViewer.entranceAfterSwipe(2, 1));
+        assertEquals(-1, NovelViewer.entranceAfterSwipe(0, -1));
+        assertEquals(-1, NovelViewer.entranceAfterSwipe(3, 1));
+    }
+
     private static int getIntField(Object target, String name)
             throws Exception {
         return field(target, name).getInt(target);

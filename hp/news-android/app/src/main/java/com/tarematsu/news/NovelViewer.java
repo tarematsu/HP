@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -92,8 +93,18 @@ final class NovelViewer {
     private static final int BLUE_DARK = Color.rgb(33, 120, 200);
     private static final int ACCENT = Color.rgb(236, 64, 122);
 
+    // ランキング leftmost (the axis), then 検索 / 直近更新 /
+    // 閲覧履歴; horizontal swipe walks this order and
+    // clamps at both ends, same manners as カクヨム.
     private static final String[] ENTRANCES =
             {"ランキング", "検索", "直近更新", "閲覧履歴"};
+
+    /** Swipe destination entrance, or -1 when clamped. */
+    static int entranceAfterSwipe(int current, int direction) {
+        int target = current + direction;
+        return target < 0 || target >= ENTRANCES.length
+                ? -1 : target;
+    }
     private static final String[] PERIOD_LABELS =
             {"日間", "週間", "月間", "総合"};
     private static final String[] PERIOD_ORDERS =
@@ -195,7 +206,7 @@ final class NovelViewer {
     private LinearLayout entranceRow;
     private HorizontalScrollView periodScroll;
     private LinearLayout periodRow;
-    private ScrollView scroll;
+    private SwipeScrollView scroll;
     private LinearLayout content;
     private WebView webFallback;
 
@@ -392,7 +403,7 @@ final class NovelViewer {
         periodScroll.addView(periodRow);
         column.addView(periodScroll);
 
-        scroll = new ScrollView(activity);
+        scroll = new SwipeScrollView(activity);
         scroll.setFillViewport(true);
         content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -482,6 +493,284 @@ final class NovelViewer {
         }
     }
 
+    /**
+     * Scroll view with the カクヨム manners: on the list
+     * screen a horizontal swipe switches the entrance
+     * (ランキング / 検索 / 直近更新 / 閲覧履歴, direction
+     * lock, finger-follow with damping, clamped ends);
+     * on the episode screen an overscroll drag that
+     * started at the very top / bottom goes to the
+     * previous / next episode. Vertical scrolling always
+     * delegates to ScrollView's own intercept so rows
+     * stay tappable and 上下スワイプ keeps working.
+     */
+    private final class SwipeScrollView extends ScrollView {
+        Runnable overscrollPrev;
+        Runnable overscrollNext;
+        private float startX;
+        private float startY;
+        private boolean horizontal;
+        private boolean vertical;
+        private boolean startedAtTop;
+        private boolean startedAtBottom;
+        // -1 top pull (previous), 1 bottom drag (next).
+        private int overscroll;
+
+        SwipeScrollView(Context context) {
+            super(context);
+        }
+
+        private float density() {
+            return activity.getResources()
+                    .getDisplayMetrics().density;
+        }
+
+        private boolean tabSwipe() {
+            return screen == 0
+                    && prefs.getBoolean("over18", false);
+        }
+
+        private boolean prevCandidate(float dx, float dy) {
+            return overscrollPrev != null && startedAtTop
+                    && getScrollY() <= 0
+                    && dy > 10 * density()
+                    && dy >= Math.abs(dx) * 0.6f;
+        }
+
+        private boolean nextCandidate(float dx, float dy) {
+            return overscrollNext != null && startedAtBottom
+                    && !canScrollVertically(1)
+                    && dy < -10 * density()
+                    && -dy >= Math.abs(dx) * 0.6f;
+        }
+
+        private void updateOverscroll(float dy) {
+            content.animate().cancel();
+            content.setTranslationY(Math.max(-dp(96),
+                    Math.min(dp(96), dy * 0.6f)));
+        }
+
+        private boolean releaseOverscroll(
+                boolean up, float dx, float dy) {
+            int direction = overscroll;
+            overscroll = 0;
+            boolean trigger = up && (direction < 0
+                    ? KakuyomuViewer.episodeSwipePrev(
+                            dx, dy, density())
+                    : KakuyomuViewer.episodeSwipeNext(
+                            dx, dy, density()));
+            if (trigger) {
+                // Navigating rebuilds the content, which
+                // resets the translation in clearContent.
+                if (direction < 0) overscrollPrev.run();
+                else overscrollNext.run();
+            } else {
+                content.animate().translationY(0)
+                        .setDuration(180).start();
+            }
+            return true;
+        }
+
+        private void recordStart(MotionEvent event) {
+            startX = event.getX();
+            startY = event.getY();
+            horizontal = false;
+            vertical = false;
+            startedAtTop = getScrollY() <= 0;
+            startedAtBottom = !canScrollVertically(1);
+            overscroll = 0;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(
+                MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    recordStart(event);
+                    super.onInterceptTouchEvent(event);
+                    return false;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (!horizontal) vertical = true;
+                    if (overscroll != 0) {
+                        releaseOverscroll(false, 0, 0);
+                    }
+                    return super.onInterceptTouchEvent(event);
+                case MotionEvent.ACTION_MOVE: {
+                    if (horizontal || overscroll != 0) {
+                        return true;
+                    }
+                    if (vertical) {
+                        return super.onInterceptTouchEvent(
+                                event);
+                    }
+                    float dx = event.getX() - startX;
+                    float dy = event.getY() - startY;
+                    if (prevCandidate(dx, dy)) {
+                        vertical = true;
+                        overscroll = -1;
+                        updateOverscroll(dy);
+                        return true;
+                    }
+                    if (nextCandidate(dx, dy)) {
+                        vertical = true;
+                        overscroll = 1;
+                        updateOverscroll(dy);
+                        return true;
+                    }
+                    if (!tabSwipe()) {
+                        if (KakuyomuViewer.gestureDecision(
+                                dx, dy, density())
+                                == KakuyomuViewer
+                                        .GESTURE_VERTICAL) {
+                            vertical = true;
+                        }
+                        return super.onInterceptTouchEvent(
+                                event);
+                    }
+                    int decision = KakuyomuViewer
+                            .gestureDecision(dx, dy, density());
+                    if (decision == KakuyomuViewer
+                            .GESTURE_HORIZONTAL) {
+                        horizontal = true;
+                        return true;
+                    }
+                    if (decision == KakuyomuViewer
+                            .GESTURE_VERTICAL) {
+                        vertical = true;
+                        return super.onInterceptTouchEvent(
+                                event);
+                    }
+                    return false;
+                }
+                default:
+                    return super.onInterceptTouchEvent(event);
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (overscroll != 0) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_MOVE: {
+                        float dy = event.getY() - startY;
+                        if ((overscroll < 0 && dy <= dp(8))
+                                || (overscroll > 0
+                                        && dy >= -dp(8))) {
+                            return releaseOverscroll(
+                                    false, 0, 0);
+                        }
+                        updateOverscroll(dy);
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        return releaseOverscroll(
+                                event.getActionMasked()
+                                        == MotionEvent
+                                                .ACTION_UP,
+                                event.getX() - startX,
+                                event.getY() - startY);
+                    default:
+                        return true;
+                }
+            }
+            if (!horizontal) {
+                // Short lists (検索 with no query, empty /
+                // loading screens) never reach a child row,
+                // so run the same direction lock here.
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        recordStart(event);
+                        return super.onTouchEvent(event);
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = event.getX() - startX;
+                        float dy = event.getY() - startY;
+                        if (prevCandidate(dx, dy)) {
+                            vertical = true;
+                            overscroll = -1;
+                            updateOverscroll(dy);
+                            return true;
+                        }
+                        if (nextCandidate(dx, dy)) {
+                            vertical = true;
+                            overscroll = 1;
+                            updateOverscroll(dy);
+                            return true;
+                        }
+                        if (vertical) {
+                            return super.onTouchEvent(event);
+                        }
+                        if (!tabSwipe()) {
+                            if (KakuyomuViewer
+                                    .gestureDecision(
+                                            dx, dy, density())
+                                    == KakuyomuViewer
+                                            .GESTURE_VERTICAL) {
+                                vertical = true;
+                            }
+                            return super.onTouchEvent(event);
+                        }
+                        int decision = KakuyomuViewer
+                                .gestureDecision(
+                                        dx, dy, density());
+                        if (decision == KakuyomuViewer
+                                .GESTURE_VERTICAL) {
+                            vertical = true;
+                            return super.onTouchEvent(event);
+                        }
+                        if (decision != KakuyomuViewer
+                                .GESTURE_HORIZONTAL) {
+                            return true;
+                        }
+                        horizontal = true;
+                        break;
+                    }
+                    default:
+                        return super.onTouchEvent(event);
+                }
+            }
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = event.getX() - startX;
+                    boolean atEdge = entranceAfterSwipe(
+                            entrance, dx < 0 ? 1 : -1) < 0;
+                    float damped = dx * (atEdge ? 0.15f : 0.35f);
+                    content.animate().cancel();
+                    content.setTranslationX(Math.max(-dp(96),
+                            Math.min(dp(96), damped)));
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    float dx = event.getX() - startX;
+                    float dy = event.getY() - startY;
+                    horizontal = false;
+                    int target = event.getActionMasked()
+                            == MotionEvent.ACTION_UP
+                            && Math.abs(dx) >= dp(
+                                    KakuyomuViewer
+                                            .SWIPE_SWITCH_DP)
+                            && Math.abs(dx)
+                                    > Math.abs(dy) * 1.5f
+                            ? entranceAfterSwipe(entrance,
+                                    dx < 0 ? 1 : -1)
+                            : -1;
+                    if (target >= 0) {
+                        entrance = target;
+                        renderChrome();
+                        loadEntrance(false);
+                    } else {
+                        content.animate().translationX(0)
+                                .setDuration(180).start();
+                    }
+                    return true;
+                }
+                default:
+                    return true;
+            }
+        }
+    }
+
     private GradientDrawable rounded(int color, int radius) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
@@ -505,6 +794,13 @@ final class NovelViewer {
     private void clearContent() {
         contentGeneration++;
         content.removeAllViews();
+        content.animate().cancel();
+        content.setTranslationX(0);
+        content.setTranslationY(0);
+        // Episode overscroll targets belong to the page
+        // being replaced; renderEpisode re-arms them.
+        scroll.overscrollPrev = null;
+        scroll.overscrollNext = null;
         scroll.scrollTo(0, 0);
     }
 
@@ -1471,6 +1767,7 @@ final class NovelViewer {
 
         int total = episodes.isEmpty() ? work.allNo
                 : episodes.size();
+        boolean hasNext = total == 0 || episodeNo < total;
         LinearLayout nav = new LinearLayout(activity);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setPadding(0, dp(32), 0, dp(8));
@@ -1481,23 +1778,65 @@ final class NovelViewer {
             nav.addView(prev, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
-        if (total == 0 || episodeNo < total) {
-            TextView next = actionButton("次の話", true);
+        TextView toc = actionButton("目次に戻る", false);
+        toc.setOnClickListener(v -> openWork(work, false));
+        LinearLayout.LayoutParams tocLp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (episodeNo > 1) tocLp.setMargins(dp(10), 0, 0, 0);
+        nav.addView(toc, tocLp);
+        content.addView(nav);
+        if (hasNext) {
+            // Next-episode guide panel, same style as
+            // カクヨム: full-bleed gray panel with the next
+            // title and a ↓ arrow; tap or the bottom
+            // overscroll swipe both go to the next episode.
+            String nextTitle = "";
+            for (Episode episode : episodes) {
+                if (episode.no == episodeNo + 1) {
+                    nextTitle = episode.title;
+                    break;
+                }
+            }
+            if (nextTitle.isEmpty()) {
+                nextTitle = "第" + (episodeNo + 1) + "話";
+            }
+            LinearLayout next = new LinearLayout(activity);
+            next.setOrientation(LinearLayout.VERTICAL);
+            next.setBackgroundColor(BG2);
+            next.setGravity(Gravity.CENTER_HORIZONTAL);
+            next.setPadding(dp(16), dp(20), dp(16), dp(20));
+            LinearLayout.LayoutParams nextParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            nextParams.topMargin = dp(28);
+            nextParams.leftMargin = -dp(12);
+            nextParams.rightMargin = -dp(12);
+            TextView nextLabel = text("次のエピソード", 14, GRAY);
+            nextLabel.setGravity(Gravity.CENTER);
+            next.addView(nextLabel);
+            TextView nextTitleView = text(nextTitle, 16, GRAY);
+            nextTitleView.setGravity(Gravity.CENTER);
+            nextTitleView.setPadding(0, dp(6), 0, dp(10));
+            next.addView(nextTitleView);
+            TextView arrow = text("↓", 20, GRAY);
+            arrow.setGravity(Gravity.CENTER);
+            next.addView(arrow);
+            next.setClickable(true);
             next.setOnClickListener(
                     v -> openEpisode(work, episodeNo + 1));
-            LinearLayout.LayoutParams lp =
-                    new LinearLayout.LayoutParams(0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (episodeNo > 1) lp.setMargins(dp(10), 0, 0, 0);
-            nav.addView(next, lp);
+            content.addView(next, nextParams);
         }
-        content.addView(nav);
-        TextView toc = text("目次に戻る", 13, BLUE);
-        toc.setGravity(Gravity.CENTER);
-        toc.setPadding(0, dp(10), 0, dp(10));
-        toc.setClickable(true);
-        toc.setOnClickListener(v -> openWork(work, false));
-        content.addView(toc);
+        // Overscroll navigation, same as カクヨム: pull
+        // down at the very top for the previous episode,
+        // scroll-down drag at the very bottom for the next.
+        scroll.overscrollPrev = episodeNo > 1
+                ? () -> openEpisode(work, episodeNo - 1)
+                : null;
+        scroll.overscrollNext = hasNext
+                ? () -> openEpisode(work, episodeNo + 1)
+                : null;
     }
 
     private float fontSize() {
