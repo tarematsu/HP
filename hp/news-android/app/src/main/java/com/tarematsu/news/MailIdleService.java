@@ -188,8 +188,8 @@ public class MailIdleService extends Service {
         PendingIntent pending = PendingIntent.getActivity(this, 4301,
                 open, PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
-        // The monochrome-symbol line (CO2 / room / outside
-        // temperature / weather mark, user request) is the
+        // The CO2 / room / outside-temperature line (user
+        // request) is the
         // title so it stays visible when collapsed, with
         // "新着メール待機中" as the body text. Stale/missing
         // parts are omitted; with neither, the waiting text

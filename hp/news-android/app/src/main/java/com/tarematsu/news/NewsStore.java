@@ -2151,68 +2151,21 @@ final class NewsStore {
     // v2: monochrome-symbol format; the new key drops the
     // old text format instead of showing it until next fetch.
     // v3: high/low dropped from the line (user request).
+    // v4: weather mark / precipitation chance dropped too;
+    // only the outside temperature remains (user request).
     private static final String KEY_WEATHER_SUMMARY =
-            "weatherSummaryTextV3";
+            "weatherSummaryTextV4";
     private static final String KEY_WEATHER_SUMMARY_AT =
-            "weatherSummaryAtV3";
+            "weatherSummaryAtV4";
     private static final long WEATHER_SUMMARY_MAX_AGE_MS =
             12L * 60 * 60 * 1000;
 
-    /**
-     * Monochrome weather mark for a WMO code (text
-     * presentation forced with U+FE0E so it never renders
-     * as a color emoji), or "" when unknown.
-     */
-    static String weatherCodeMark(int code, boolean night) {
-        switch (code) {
-            case 0: case 1:
-                return night ? "☾︎" : "☀︎";
-            case 2:
-                return night ? "☾︎☁︎" : "☀︎☁︎";
-            case 3:
-                return "☁︎";
-            case 45: case 48:
-                return "≋";
-            case 51: case 53: case 55: case 56: case 57:
-            case 61: case 63: case 65: case 66: case 67:
-            case 80: case 81: case 82:
-                return "☂︎";
-            case 71: case 73: case 75: case 77:
-            case 85: case 86:
-                return "❄︎";
-            case 95: case 96: case 99:
-                return "⚡︎";
-            default:
-                return "";
-        }
-    }
-
-    /** "外12℃ ☀︎ ☂︎20%" or null (no high/low). */
+    /** "外12℃" or null (outside temperature only). */
     static String formatWeatherSummary(JSONObject panel) {
         if (panel == null) return null;
-        StringBuilder out = new StringBuilder();
         double temp = panel.optDouble("weatherTemp", Double.NaN);
-        if (!Double.isNaN(temp)) {
-            out.append("外").append(Math.round(temp)).append("℃");
-        }
-        String mark = weatherCodeMark(
-                panel.optInt("weatherCode", -1),
-                panel.optInt("weatherIsDay", 1) == 0);
-        if (!mark.isEmpty()) {
-            if (out.length() > 0) out.append(' ');
-            out.append(mark);
-        }
-        int pop = panel.optInt("weatherPopMax", -1);
-        if (pop >= 0) {
-            // Rain mark already says it: "☂︎80%", not doubled.
-            if ("☂︎".equals(mark)) {
-                out.append(pop).append('%');
-            } else {
-                if (out.length() > 0) out.append(' ');
-                out.append("☂︎").append(pop).append('%');
-            }
-        }
-        return out.length() == 0 ? null : out.toString();
+        if (Double.isNaN(temp)) return null;
+        return "外" + Math.round(temp) + "℃";
     }
 
     private static void saveWeatherSummary(Context context,
@@ -2294,9 +2247,9 @@ final class NewsStore {
     // network. Fetches are throttled and piggyback on the
     // mail IDLE reconnect cadence.
     private static final String KEY_ENV_SUMMARY =
-            "environmentSummaryTextV2";
+            "environmentSummaryTextV3";
     private static final String KEY_ENV_SUMMARY_AT =
-            "environmentSummaryAtV2";
+            "environmentSummaryAtV3";
     private static final String KEY_ENV_FETCH_AT =
             "environmentFetchAt";
     // The native telemetry source can pause for hours (PC off,
@@ -2313,7 +2266,7 @@ final class NewsStore {
             "https://homepanel-cloud.tarematsu.workers.dev"
                     + "/v1/environment";
 
-    /** "CO2 812ppm 室23.5℃" (⚠換気 at >=1000ppm) or null. */
+    /** "CO2 812ppm 室23.5℃" or null (no ventilation alert). */
     static String formatEnvironmentSummary(JSONObject env) {
         if (env == null) return null;
         StringBuilder out = new StringBuilder();
@@ -2327,7 +2280,6 @@ final class NewsStore {
             out.append("室").append(String.format(
                     Locale.JAPAN, "%.1f", temp)).append("℃");
         }
-        if (co2 >= 1000) out.append(" ⚠換気");
         return out.length() == 0 ? null : out.toString();
     }
 
