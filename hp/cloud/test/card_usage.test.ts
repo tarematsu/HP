@@ -121,7 +121,7 @@ describe("card usage read for the app", () => {
       },
       DB: { prepare: () => { d1Touched = true; throw new Error("d1"); } },
     } as unknown as Env;
-    const response = await readCardUsage(env);
+    const response = await readCardUsage(new Request("https://example.test/v1/card-usage"), env);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(payload);
     expect(d1Touched).toBe(false);
@@ -142,7 +142,7 @@ describe("card usage read for the app", () => {
         }),
       },
     } as unknown as Env;
-    const response = await readCardUsage(env);
+    const response = await readCardUsage(new Request("https://example.test/v1/card-usage"), env);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(payload);
     expect(puts).toEqual(["card-usage/latest.json"]);
@@ -153,7 +153,26 @@ describe("card usage read for the app", () => {
       DATA_BUCKET: { get: async () => null, put: async () => undefined },
       DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) },
     } as unknown as Env;
-    expect((await readCardUsage(env)).status).toBe(404);
+    expect((await readCardUsage(new Request("https://example.test/v1/card-usage"), env)).status).toBe(404);
+  });
+
+  it("answers 304 when the device revalidates its cache", async () => {
+    const env = {
+      DATA_BUCKET: {
+        get: async () => ({ text: async () => JSON.stringify(payload) }),
+        put: async () => undefined,
+      },
+      DB: { prepare: () => { throw new Error("d1"); } },
+    } as unknown as Env;
+    const first = await readCardUsage(
+      new Request("https://example.test/v1/card-usage"), env);
+    const etag = first.headers.get("ETag");
+    expect(etag).toBeTruthy();
+    const second = await readCardUsage(
+      new Request("https://example.test/v1/card-usage",
+        { headers: { "If-None-Match": etag! } }), env);
+    expect(second.status).toBe(304);
+    expect(await second.text()).toBe("");
   });
 });
 

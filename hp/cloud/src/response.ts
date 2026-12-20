@@ -33,6 +33,23 @@ function suppliedEtagMatches(request: Request, tag: string): boolean {
   return false;
 }
 
+/** JSON response with a content-hash ETag: a paired device
+ *  revalidating its cached copy gets 304 instead of the full
+ *  payload when nothing changed (assets / card-usage reads). */
+export async function etagJsonResponse(
+  request: Request,
+  value: unknown,
+): Promise<Response> {
+  const body = JSON.stringify(value);
+  const digest = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(body));
+  const etag = [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return etagResponse(
+    request, body, "application/json; charset=utf-8", etag);
+}
+
 export function etagResponse(
   request: Request,
   body: BodyInit,

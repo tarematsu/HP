@@ -79,6 +79,14 @@ public class RefreshJobService extends JobService {
         worker = new Thread(() -> {
             boolean reschedule = false;
             try {
+                // Bulk sync defers while a private viewing
+                // session is open: its traffic is excluded
+                // from the settings figure, and a large
+                // fetch inside the window would be excluded
+                // with it. The next periodic window retries.
+                if (NewsStore.privateTrafficSessionOpen(this)) {
+                    return;
+                }
                 int done = NewsStore.refreshStale(this,
                         NewsStore.backgroundMinAgeMs(cycleMs),
                         NewsStore.backgroundBatchSize(cycleMs));

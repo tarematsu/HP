@@ -558,6 +558,7 @@ public class MainActivity extends Activity {
         // caches and the 資産 snapshot cache.
         KakuyomuViewer.migrateLegacyStorage(this);
         NewsStore.migrateLegacyAssetStorage(this);
+        NewsStore.ensureTrafficBaseline(this);
         GmailImap.migrateLegacyStorage(this);
         schedulePeriodicRefresh();
         MailNotifier.ensureChannel(this);
@@ -895,6 +896,7 @@ public class MainActivity extends Activity {
         AppUpdater.resumePendingInstall(this);
         if (screen == Screen.XXX && xxxPlayer != null) {
             xxxPlayer.onResume();
+            NewsStore.notePrivateTrafficStart(this);
         }
         if (screen == Screen.AI_SEARCH
                 && aiSearchWebView != null) {
@@ -909,6 +911,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         if (screen == Screen.XXX && xxxPlayer != null) {
+            NewsStore.notePrivateTrafficEnd(this);
             xxxPlayer.onPause();
         }
         if (screen == Screen.AI_SEARCH
@@ -1043,9 +1046,54 @@ public class MainActivity extends Activity {
         return now - lastFetchAt >= AUTO_REFRESH_AGE_MS;
     }
 
+    /** Aggregation time of the displayed 家計簿 rows (the
+     *  older of the asset/card stamps), or 0 when unknown. */
+    private long assetAggregatedAt() {
+        long at = 0;
+        for (int i = 0; i < articles.length(); i++) {
+            JSONObject item = articles.optJSONObject(i);
+            if (item == null) continue;
+            for (String key : new String[] {
+                    "assetUpdatedAt", "cardUpdatedAt"}) {
+                long value = item.optLong(key, 0);
+                if (value > 0 && (at == 0 || value < at)) {
+                    at = value;
+                }
+            }
+        }
+        return at;
+    }
+
+    /**
+     * 家計簿 revalidation aligned to the 08:00/20:00
+     * aggregation: when the displayed payload predates the
+     * latest scheduled run, opening the tab (or returning
+     * to the app) revalidates once instead of waiting for
+     * the 3h sync rotation, whose anchor drifts from the
+     * aggregation times. Wi-Fi/unmetered only, like every
+     * automatic refresh; manual pull works on any network.
+     * Attempt-throttled so a genuinely delayed aggregation
+     * is retried at most every 30 min, and the conditional
+     * (ETag) fetch makes an unchanged answer nearly free.
+     */
+    private boolean maybeAssetSlotRefresh(long now) {
+        if (!"資産".equals(selectedSource) || refreshing
+                || !isUnmetered(this)
+                || now - lastAutoRefreshAttemptAt
+                        < AUTO_MIN_ATTEMPT_INTERVAL_MS
+                || !NewsStore.aggregationSlotDue(
+                        assetAggregatedAt(), now)) {
+            return false;
+        }
+        lastAutoRefreshAttemptAt = now;
+        refresh(true);
+        return true;
+    }
+
     private void maybeAutoRefresh() {
         if (screen != Screen.LIST) return;
         long now = System.currentTimeMillis();
+        if (maybeAssetSlotRefresh(now)) return;
         // 株価 moves fast: on Wi-Fi refresh it every ~5 min while
         // visible (still attempt-throttled, never excessive).
         if (isStockCategory() && isUnmetered(this)
@@ -2116,8 +2164,13 @@ public class MainActivity extends Activity {
         // the full multi-line result (layout flicker). The
         // fresh value is computed in the background below and
         // swapped in only when it actually changed.
-        String cachedUsage = prefs().getString(
+        String storedUsage = prefs().getString(
                 "settings-usage-text", "");
+        // Pre-reset label from an older version; the
+        // recomputation below replaces it.
+        final String cachedUsage = storedUsage.contains("通信量")
+                && !storedUsage.contains("リセット後")
+                ? "" : storedUsage;
         TextView usage = tv(cachedUsage.isEmpty()
                 ? "集計中…" : cachedUsage, 13, GRAY, false);
         usage.setPadding(0, dp(6), 0, 0);
@@ -2128,6 +2181,31 @@ public class MainActivity extends Activity {
                 : Math.min(6,
                         cachedUsage.split("\n").length));
         body.addView(usage);
+        TextView usageReset = tv("通信量をリセット", 13, BLUE,
+                false);
+        usageReset.setPadding(0, dp(6), 0, 0);
+        usageReset.setOnClickListener(v -> {
+            NewsStore.resetTraffic(this);
+            new Thread(() -> {
+                String text;
+                try {
+                    text = formatUsage(
+                            NewsStore.usageStats(this));
+                } catch (Throwable e) {
+                    text = "集計に失敗しました";
+                }
+                String result = text;
+                prefs().edit()
+                        .putString("settings-usage-text", result)
+                        .apply();
+                runOnUiThread(() -> {
+                    if (screen == Screen.SETTINGS) {
+                        usage.setText(result);
+                    }
+                });
+            }, "news-usage-reset").start();
+        });
+        body.addView(usageReset);
 
         TextView syncTitle = tv("同期リズム", 15, INK, true);
         syncTitle.setPadding(0, dp(14), 0, 0);
@@ -2529,13 +2607,19 @@ public class MainActivity extends Activity {
                         .append(counts.optInt(key));
             }
         }
-        int uid = android.os.Process.myUid();
-        long rx = android.net.TrafficStats.getUidRxBytes(uid);
-        long tx = android.net.TrafficStats.getUidTxBytes(uid);
-        if (rx >= 0 && tx >= 0) {
-            sb.append("\n通信量 受信 ")
-                    .append(formatBytes(rx)).append(" / 送信 ")
-                    .append(formatBytes(tx));
+        long[] traffic = NewsStore.trafficDisplay(this);
+        if (traffic != null) {
+            SimpleDateFormat day = new SimpleDateFormat(
+                    "M/d", Locale.JAPAN);
+            day.setTimeZone(java.util.TimeZone
+                    .getTimeZone("Asia/Tokyo"));
+            sb.append("\n通信量（")
+                    .append(day.format(
+                            new java.util.Date(traffic[2])))
+                    .append("リセット後）受信 ")
+                    .append(formatBytes(traffic[0]))
+                    .append(" / 送信 ")
+                    .append(formatBytes(traffic[1]));
         }
         return sb.toString();
     }
@@ -2865,6 +2949,7 @@ public class MainActivity extends Activity {
         // Sleep material: XXX playback span (the span itself
         // carries no content; it only marks video time).
         SleepMaterial.noteXxxActive(this, true);
+        NewsStore.notePrivateTrafficStart(this);
         xxxPlayer.attach(container);
         xxxPlayer.authenticate();
     }
@@ -2899,6 +2984,7 @@ public class MainActivity extends Activity {
 
     /** XXX exit: lock the player and drop the secure flag. */
     private void exitXxx() {
+        NewsStore.notePrivateTrafficEnd(this);
         SleepMaterial.noteXxxActive(this, false);
         setStatusBarHidden(false);
         if (xxxPlayer != null) xxxPlayer.lock();
@@ -3401,6 +3487,10 @@ public class MainActivity extends Activity {
             // ever pressing update.
             lastMailAutoSyncAt = System.currentTimeMillis();
             refresh(true);
+        } else if (refreshIfStale
+                && maybeAssetSlotRefresh(
+                        System.currentTimeMillis())) {
+            // Aggregation-slot revalidation already started.
         } else if (refreshIfStale && isUnmetered(this)
                 && (rowCount == 0
                 || System.currentTimeMillis() - fetchedAt
@@ -3458,10 +3548,9 @@ public class MainActivity extends Activity {
         if ("資産".equals(selectedSource)) {
             // Show the aggregation time, not when the app
             // fetched it: a stale snapshot must not look fresh
-            // after pull-to-refresh. 使った額 uses the card
-            // aggregation time (device buffer when it won).
+            // after pull-to-refresh. 支出 uses the card
+            // aggregation time.
             long aggregatedAt = 0;
-            boolean buffer = false;
             boolean spentLabel = "支出".equals(currentLabel());
             for (int i = 0; i < articles.length(); i++) {
                 JSONObject item = articles.optJSONObject(i);
@@ -3469,7 +3558,6 @@ public class MainActivity extends Activity {
                 if (spentLabel
                         && item.optLong("cardUpdatedAt", 0) > 0) {
                     aggregatedAt = item.optLong("cardUpdatedAt");
-                    buffer = item.optBoolean("cardBuffer");
                     break;
                 }
                 if (item.optLong("assetUpdatedAt", 0) > 0) {
@@ -3481,7 +3569,6 @@ public class MainActivity extends Activity {
                 long now = System.currentTimeMillis();
                 String text = NewsStore.freshnessText(
                         aggregatedAt, now)
-                        + (buffer ? "（端末集計）" : "")
                         + (refreshing ? " ・ 更新中…"
                                 : lastErrorAt >= fetched
                                         && lastErrorAt > 0
@@ -4264,7 +4351,6 @@ public class MainActivity extends Activity {
                                         .remove("mailReadIdsOrdered")
                                         .apply();
                                 NewsStore.clearMailArticles(this);
-                                NewsStore.clearCardUsageBuffer(this);
                                 // In-memory mail rows of the old
                                 // account must not render again.
                                 runOnUiThread(
@@ -4339,7 +4425,6 @@ public class MainActivity extends Activity {
                                         .remove("mailReadIdsOrdered")
                                         .apply();
                                 NewsStore.clearMailArticles(this);
-                                NewsStore.clearCardUsageBuffer(this);
                                 // In-memory mail rows must not
                                 // render again after deletion.
                                 runOnUiThread(
@@ -5748,13 +5833,6 @@ public class MainActivity extends Activity {
         LinearLayout root = col();
         root.setPadding(dp(16), dp(8), dp(16), dp(16));
         root.setBackgroundColor(BG);
-        if (article.optBoolean("rollForward")) {
-            TextView note = tv("集計が遅れているため、"
-                    + "日付経過分は推定で表示しています",
-                    12, ORANGE, false);
-            note.setPadding(0, dp(2), 0, dp(4));
-            root.addView(note);
-        }
         JSONArray payments = article.optJSONArray("assetPayments");
         if (payments == null) payments = new JSONArray();
         long now = article.optLong("assetRefAt", 0);

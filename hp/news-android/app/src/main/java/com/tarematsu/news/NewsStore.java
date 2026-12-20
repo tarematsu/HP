@@ -684,6 +684,9 @@ final class NewsStore {
      * tiny meta file.
      */
     static JSONObject loadCategory(Context context, String category) {
+        if (isAssetCategory(category)) {
+            ensureAssetCacheGeneration(context);
+        }
         JSONObject meta = loadMeta(context);
         JSONObject out = new JSONObject();
         try {
@@ -1041,6 +1044,238 @@ final class NewsStore {
      * totals come from meta (recorded at write time), so this
      * no longer parses the store at all.
      */
+    // ---- traffic accounting (settings データ使用量) ----
+    // TrafficStats counters are per-uid since device boot
+    // and cannot be reset, so the displayed 通信量 is a
+    // baseline offset: current - baseline - excluded,
+    // where excluded accumulates the private-viewing
+    // sessions (entry/exit snapshots) so their traffic
+    // never counts. First launch of this version baselines
+    // at the then-current counters (a reset: everything
+    // before, private traffic included, drops out). A
+    // device reboot resets the counters, detected via
+    // BOOT_COUNT (or counters moving backwards), and the
+    // baseline/excluded are rebased then; traffic across
+    // the reboot itself is not counted. Nothing here polls:
+    // snapshots happen only on entry/exit, settings display,
+    // reset, and launch.
+    private static final String TRAFFIC_PREFS =
+            "traffic-accounting";
+    private static volatile boolean trafficSessionOpen;
+
+    static int bootCount(Context context) {
+        try {
+            return android.provider.Settings.Global.getInt(
+                    context.getContentResolver(),
+                    android.provider.Settings.Global.BOOT_COUNT,
+                    -1);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static long[] uidTraffic() {
+        int uid = android.os.Process.myUid();
+        return new long[] {
+                android.net.TrafficStats.getUidRxBytes(uid),
+                android.net.TrafficStats.getUidTxBytes(uid)};
+    }
+
+    /** Pure display math: never negative. */
+    static long[] trafficDisplayValues(long rx, long tx,
+            long baseRx, long baseTx,
+            long excludedRx, long excludedTx) {
+        return new long[] {
+                Math.max(0, rx - baseRx - excludedRx),
+                Math.max(0, tx - baseTx - excludedTx)};
+    }
+
+    /** True when the stored baseline cannot describe the
+     *  current counters (first run, reboot, counter reset). */
+    static boolean trafficNeedsRebase(long baseAt, int boot,
+            int storedBoot, long rx, long tx,
+            long baseRx, long baseTx) {
+        if (baseAt <= 0) return true;
+        if (boot >= 0 && storedBoot >= 0
+                && boot != storedBoot) {
+            return true;
+        }
+        return rx < baseRx || tx < baseTx;
+    }
+
+    private static android.content.SharedPreferences
+            trafficPrefs(Context context) {
+        return context.getSharedPreferences(TRAFFIC_PREFS,
+                Context.MODE_PRIVATE);
+    }
+
+    private static void rebaseTraffic(Context context,
+            long rx, long tx, int boot, long now) {
+        trafficPrefs(context).edit()
+                .putLong("baseRx", Math.max(0, rx))
+                .putLong("baseTx", Math.max(0, tx))
+                .putLong("baseAt", now)
+                .putInt("boot", boot)
+                .putLong("excludedRx", 0)
+                .putLong("excludedTx", 0)
+                .putLong("openRx", -1)
+                .putLong("openTx", -1)
+                .putLong("openAt", 0)
+                .apply();
+        trafficSessionOpen = false;
+    }
+
+    /**
+     * Launch/display-time housekeeping: baseline on first
+     * run, rebase after a reboot, and close a private
+     * session left open by process death (its traffic up
+     * to now stays excluded; the small non-private traffic
+     * in between is the accepted error).
+     */
+    static void ensureTrafficBaseline(Context context) {
+        long[] now = uidTraffic();
+        if (now[0] < 0 || now[1] < 0) return;
+        ensureTrafficBaseline(context, now[0], now[1],
+                bootCount(context),
+                System.currentTimeMillis());
+    }
+
+    static void ensureTrafficBaseline(Context context,
+            long rx, long tx, int boot, long now) {
+        android.content.SharedPreferences prefs =
+                trafficPrefs(context);
+        if (trafficNeedsRebase(prefs.getLong("baseAt", 0),
+                boot, prefs.getInt("boot", -1), rx, tx,
+                prefs.getLong("baseRx", 0),
+                prefs.getLong("baseTx", 0))) {
+            rebaseTraffic(context, rx, tx, boot, now);
+            return;
+        }
+        long openRx = prefs.getLong("openRx", -1);
+        if (openRx >= 0 && !trafficSessionOpen) {
+            long openTx = prefs.getLong("openTx", -1);
+            prefs.edit()
+                    .putLong("excludedRx",
+                            prefs.getLong("excludedRx", 0)
+                                    + Math.max(0, rx - openRx))
+                    .putLong("excludedTx",
+                            prefs.getLong("excludedTx", 0)
+                                    + Math.max(0, tx - openTx))
+                    .putLong("openRx", -1)
+                    .putLong("openTx", -1)
+                    .putLong("openAt", 0)
+                    .apply();
+        }
+    }
+
+    static void notePrivateTrafficStart(Context context) {
+        long[] now = uidTraffic();
+        if (now[0] < 0 || now[1] < 0) return;
+        notePrivateTrafficStart(context, now[0], now[1],
+                bootCount(context),
+                System.currentTimeMillis());
+    }
+
+    static void notePrivateTrafficStart(Context context,
+            long rx, long tx, int boot, long now) {
+        ensureTrafficBaseline(context, rx, tx, boot, now);
+        trafficPrefs(context).edit()
+                .putLong("openRx", rx)
+                .putLong("openTx", tx)
+                .putLong("openAt", now)
+                .apply();
+        trafficSessionOpen = true;
+    }
+
+    static void notePrivateTrafficEnd(Context context) {
+        long[] now = uidTraffic();
+        if (now[0] < 0 || now[1] < 0) {
+            trafficSessionOpen = false;
+            return;
+        }
+        notePrivateTrafficEnd(context, now[0], now[1]);
+    }
+
+    static void notePrivateTrafficEnd(Context context,
+            long rx, long tx) {
+        android.content.SharedPreferences prefs =
+                trafficPrefs(context);
+        long openRx = prefs.getLong("openRx", -1);
+        trafficSessionOpen = false;
+        if (openRx < 0) return;
+        long openTx = prefs.getLong("openTx", -1);
+        prefs.edit()
+                .putLong("excludedRx",
+                        prefs.getLong("excludedRx", 0)
+                                + Math.max(0, rx - openRx))
+                .putLong("excludedTx",
+                        prefs.getLong("excludedTx", 0)
+                                + Math.max(0, tx - openTx))
+                .putLong("openRx", -1)
+                .putLong("openTx", -1)
+                .putLong("openAt", 0)
+                .apply();
+    }
+
+    /** True while a private session is open in this
+     *  process (background sync defers to it). A session
+     *  left open by process death older than 6h is stale
+     *  and does not block sync. */
+    static boolean privateTrafficSessionOpen(
+            Context context) {
+        if (trafficSessionOpen) return true;
+        android.content.SharedPreferences prefs =
+                trafficPrefs(context);
+        long openAt = prefs.getLong("openAt", 0);
+        return prefs.getLong("openRx", -1) >= 0
+                && openAt > 0
+                && System.currentTimeMillis() - openAt
+                        < 6L * 3600_000;
+    }
+
+    static void resetTraffic(Context context) {
+        long[] now = uidTraffic();
+        if (now[0] < 0 || now[1] < 0) return;
+        rebaseTraffic(context, now[0], now[1],
+                bootCount(context),
+                System.currentTimeMillis());
+    }
+
+    /**
+     * Display values {rx, tx, baseAt} for the settings
+     * line, or null when TrafficStats is unsupported.
+     * A session still open counts as excluded up to now,
+     * so the figure never jumps when it closes.
+     */
+    static long[] trafficDisplay(Context context) {
+        long[] now = uidTraffic();
+        if (now[0] < 0 || now[1] < 0) return null;
+        return trafficDisplay(context, now[0], now[1],
+                bootCount(context),
+                System.currentTimeMillis());
+    }
+
+    static long[] trafficDisplay(Context context,
+            long rx, long tx, int boot, long now) {
+        ensureTrafficBaseline(context, rx, tx, boot, now);
+        android.content.SharedPreferences prefs =
+                trafficPrefs(context);
+        long excludedRx = prefs.getLong("excludedRx", 0);
+        long excludedTx = prefs.getLong("excludedTx", 0);
+        long openRx = prefs.getLong("openRx", -1);
+        if (openRx >= 0) {
+            excludedRx += Math.max(0, rx - openRx);
+            excludedTx += Math.max(0,
+                    tx - prefs.getLong("openTx", -1));
+        }
+        long[] values = trafficDisplayValues(rx, tx,
+                prefs.getLong("baseRx", 0),
+                prefs.getLong("baseTx", 0),
+                excludedRx, excludedTx);
+        return new long[] {values[0], values[1],
+                prefs.getLong("baseAt", now)};
+    }
+
     static JSONObject usageStats(Context context) throws Exception {
         ensureMigrated(context);
         JSONObject stats = new JSONObject();
@@ -1654,8 +1889,9 @@ final class NewsStore {
     // separate alias). Category and timestamps stay
     // plaintext, like the other caches' fetch stamps.
     // Category loads decrypt transparently, so display and
-    // sync behaviour are unchanged. The card-usage buffer
-    // prefs use the same alias via loadSecret/saveSecret.
+    // sync behaviour are unchanged. The received cloud
+    // payload cache uses the same alias via
+    // loadSecret/saveSecret.
     private static final String ASSETS_KEYSTORE_ALIAS =
             "kurashi-assets";
     private static final KeystoreCrypto.Encryptor ASSETS_CRYPTO =
@@ -1744,20 +1980,52 @@ final class NewsStore {
      */
     static void migrateLegacyAssetStorage(Context context) {
         try {
-            android.content.SharedPreferences buffer =
-                    context.getSharedPreferences(
-                            "card-usage-buffer",
-                            Context.MODE_PRIVATE);
-            if (buffer.contains("json")) {
-                KeystoreCrypto.loadSecret(buffer, "json",
-                        ASSETS_CRYPTO);
-            }
+            ensureAssetCacheGeneration(context);
             if (legacyStoreFile(context).exists()) {
                 Context app = context.getApplicationContext();
                 new Thread(() -> ensureMigrated(app),
                         "news-store-migrate").start();
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * One-time invalidation of derived 家計簿 rows written
+     * by versions with the on-device aggregation fallback
+     * (card IMAP buffer / payment roll-forward, abolished
+     * 2026-12-20): those rows mix device-computed amounts
+     * into what looks like cloud data, and the payments
+     * category carries no flag to tell them apart, so all
+     * three asset views restart empty and refill from the
+     * next cloud fetch (empty only until then). The old
+     * buffer prefs (totals + parsed-mail cache) are wiped
+     * with them.
+     */
+    static void ensureAssetCacheGeneration(Context context) {
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences("asset-cache",
+                        Context.MODE_PRIVATE);
+        if (prefs.getInt("generation", 0) >= 2) return;
+        synchronized (NewsStore.class) {
+            if (prefs.getInt("generation", 0) >= 2) return;
+            context.getSharedPreferences("card-usage-buffer",
+                    Context.MODE_PRIVATE).edit().clear().apply();
+            boolean cleared = true;
+            for (String key : new String[] {
+                    "資産", "資産:spent", "資産:payments"}) {
+                try {
+                    cleared &= writeCategory(context, key,
+                            new JSONArray(), 0L);
+                } catch (Exception e) {
+                    cleared = false;
+                }
+            }
+            // A newer-schema store blocks writes; retry on
+            // the next launch instead of marking it done.
+            if (cleared) {
+                prefs.edit().putInt("generation", 2).apply();
+            }
         }
     }
 
@@ -2556,6 +2824,9 @@ final class NewsStore {
             // the class lock covers just merge+write inside
             // writeCategoryMerged.
             long mailGeneration = mailClearGeneration;
+            if ("資産".equals(sourceOfKey(category))) {
+                ensureAssetCacheGeneration(context);
+            }
             ASSET_SNAPSHOT_HOLDER.remove();
             synchronized (refreshLock(category)) {
                 if (isExternalSource(category)) {
@@ -5088,12 +5359,12 @@ final class NewsStore {
      *  missed (Muse outage), past 26h both runs were missed. */
     static final long AGGREGATION_STALE_MS = 13L * 3600_000;
     static final long AGGREGATION_WARN_MS = 26L * 3600_000;
-    /** Card cloud value older than this lets the on-device
-     *  IMAP buffer run (still at most once per day). */
-    static final long CARD_BUFFER_STALE_MS = 14L * 3600_000;
+    /** Grace after a scheduled 08:00/20:00 aggregation before
+     *  the app revalidates its cached copy on tab display. */
+    static final long AGGREGATION_SLOT_GRACE_MS = 15L * 60_000;
 
-    /** Aggregation timestamp of a card-usage record (cloud
-     *  sends ISO updatedAt, the device buffer epoch ms). */
+    /** Aggregation timestamp of a card-usage record (the
+     *  cloud sends ISO updatedAt). */
     static long cardUpdatedAtMs(JSONObject card) {
         if (card == null) return 0;
         long epoch = card.optLong("updatedAt", 0);
@@ -5130,42 +5401,95 @@ final class NewsStore {
         return text;
     }
 
-    /** True when the snapshot is old enough that a scheduled
-     *  aggregation was missed and 支払い管理 rolls forward. */
-    static boolean aggregationStale(long updatedAt, long now) {
-        // A future-dated snapshot is not fresh either: roll
-        // forward from now instead of grouping by a future
-        // month. Missing stamp keeps the legacy behavior.
-        if (isFutureTimestamp(updatedAt, now)) return true;
-        return updatedAt > 0
-                && now - updatedAt > AGGREGATION_STALE_MS;
+    /**
+     * True when the cached aggregation predates the latest
+     * scheduled 08:00/20:00 JST run (plus a grace for the run
+     * itself): the cloud may already hold a newer payload
+     * that the 3h sync rotation has not picked up yet, so
+     * showing the 家計簿 tab revalidates once (ETag) instead
+     * of waiting for the rotation. The numbers themselves
+     * are never recomputed on-device (2026-12-20: the old
+     * on-device fallback was abolished; the last received
+     * cloud payload is shown as-is, however old).
+     */
+    static boolean aggregationSlotDue(long updatedAt, long now) {
+        if (updatedAt <= 0) return true;
+        if (isFutureTimestamp(updatedAt, now)) return false;
+        java.util.Calendar cal = java.util.Calendar
+                .getInstance(java.util.TimeZone
+                        .getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(now);
+        int hour = cal.get(java.util.Calendar.HOUR_OF_DAY);
+        // Latest scheduled slot at or before now.
+        cal.set(java.util.Calendar.MINUTE, 0);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        if (hour >= 20) {
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 20);
+        } else if (hour >= 8) {
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 8);
+        } else {
+            cal.add(java.util.Calendar.DAY_OF_MONTH, -1);
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 20);
+        }
+        long slot = cal.getTimeInMillis();
+        return now >= slot + AGGREGATION_SLOT_GRACE_MS
+                && updatedAt < slot;
     }
 
-    /**
-     * Card value choice: Muse aggregation is the base; the
-     * device buffer only wins when the cloud value is stale
-     * (>=14h) and the buffer is newer. Either may be null.
-     */
-    static JSONObject chooseCardUsage(JSONObject cloud,
-            JSONObject buffer, long now) {
-        if (cloud == null) return buffer;
-        if (buffer == null) return cloud;
-        // Future-dated stamps read as invalid, so a bad clock
-        // cannot pin the cloud value fresh (or the buffer
-        // permanently newer) forever.
-        long cloudAt = saneTimestamp(cardUpdatedAtMs(cloud), now);
-        long bufferAt = saneTimestamp(
-                cardUpdatedAtMs(buffer), now);
-        boolean cloudStale = cloudAt <= 0
-                || now - cloudAt >= CARD_BUFFER_STALE_MS;
-        if (cloudStale && bufferAt > cloudAt) {
-            try {
-                buffer.put("buffer", true);
-            } catch (Exception ignored) {
-            }
-            return buffer;
+    // ---- last received cloud payloads (assets / card) ----
+    // The raw JSON exactly as received, encrypted at rest,
+    // with its ETag for conditional revalidation. Display
+    // always derives from these payloads (or the derived-row
+    // store cache); amounts are never recomputed on-device,
+    // so a delayed aggregation simply shows the previous
+    // payload with its aggregation time.
+    private static final String CLOUD_CACHE_PREFS =
+            "cloud-asset-cache";
+
+    private static JSONObject cachedCloudPayload(
+            Context context, String key) {
+        try {
+            String json = KeystoreCrypto.loadSecret(
+                    context.getSharedPreferences(
+                            CLOUD_CACHE_PREFS,
+                            Context.MODE_PRIVATE),
+                    key, ASSETS_CRYPTO);
+            return json.isEmpty() ? null : new JSONObject(json);
+        } catch (Exception e) {
+            return null;
         }
-        return cloud;
+    }
+
+    private static void saveCloudPayload(Context context,
+            String key, String etagKey, JSONObject payload,
+            String etag) {
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences(CLOUD_CACHE_PREFS,
+                        Context.MODE_PRIVATE);
+        // Encrypted at rest; on encryption failure the
+        // payload still displays, it just is not cached
+        // (never a plaintext fallback). The ETag is only
+        // kept alongside a cached body it can revalidate.
+        boolean saved = KeystoreCrypto.saveSecret(prefs, key,
+                payload.toString(), ASSETS_CRYPTO);
+        prefs.edit().putString(etagKey,
+                saved && etag != null ? etag : "").apply();
+    }
+
+    private static String cachedCloudEtag(Context context,
+            String etagKey, String key) {
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences(CLOUD_CACHE_PREFS,
+                        Context.MODE_PRIVATE);
+        String etag = prefs.getString(etagKey, "");
+        // An ETag without its cached body cannot answer a
+        // 304; revalidate unconditionally instead.
+        if (etag == null || etag.isEmpty()
+                || cachedCloudPayload(context, key) == null) {
+            return "";
+        }
+        return etag;
     }
 
     private static List<JSONObject> fetchAssetItems(Context context,
@@ -5177,17 +5501,59 @@ final class NewsStore {
                     "資産データを取得できません"
                             + "（設定の端末ペアリングを確認）");
         }
+        JSONObject snapshot = fetchAssetsCloud(context, token);
+        if ("market".equals(view)) {
+            // 株価 category (moved from the bottom tab):
+            // futures/FX instruments plus the NAV of each
+            // 投資信託 currently held (from the MF snapshot,
+            // so fund kinds follow buys/sells automatically).
+            // Own assets (held funds) at the very top,
+            // then futures/FX instruments.
+            List<JSONObject> market =
+                    fetchFundNavItems(context, snapshot);
+            market.addAll(fetchMarketItems(context));
+            return market;
+        }
+        JSONObject card = fetchCardUsage(context, token);
+        ASSET_SNAPSHOT_HOLDER.set(
+                new JSONObject[] {snapshot, card});
+        return parseAssetSnapshot(snapshot, card, view);
+    }
+
+    /**
+     * Asset snapshot from the cloud, conditional on the
+     * cached copy's ETag: unchanged payloads answer 304 and
+     * the received copy is reused. Any failure throws, so
+     * the derived-row cache stays on screen untouched.
+     */
+    private static JSONObject fetchAssetsCloud(Context context,
+            String token) throws Exception {
+        String etag = cachedCloudEtag(
+                context, "assetsEtag", "assetsJson");
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(ASSETS_URL).openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setRequestProperty("User-Agent", UA);
         conn.setRequestProperty("Authorization",
                 "Bearer " + token);
+        if (!etag.isEmpty()) {
+            conn.setRequestProperty("If-None-Match", etag);
+        }
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         boolean snapshotRead = false;
         try {
             int status = conn.getResponseCode();
+            if (status == 304) {
+                JSONObject cached = cachedCloudPayload(
+                        context, "assetsJson");
+                if (cached != null) {
+                    snapshotRead = true;
+                    return cached;
+                }
+                throw new java.io.IOException(
+                        "資産データを取得できません");
+            }
             if (status == 401 || status == 403) {
                 throw new java.io.IOException(
                         "資産データの認証に失敗しました"
@@ -5207,28 +5573,14 @@ final class NewsStore {
             }
             JSONObject snapshot = new JSONObject(json);
             snapshotRead = true;
-            if ("market".equals(view)) {
-                // 株価 category (moved from the bottom tab):
-                // futures/FX instruments plus the NAV of each
-                // 投資信託 currently held (from the MF snapshot,
-                // so fund kinds follow buys/sells automatically).
-                // Own assets (held funds) at the very top,
-                // then futures/FX instruments.
-                List<JSONObject> market =
-                        fetchFundNavItems(context, snapshot);
-                market.addAll(fetchMarketItems(context));
-                return market;
-            }
-            JSONObject card = fetchCardUsage(context, token);
-            ASSET_SNAPSHOT_HOLDER.set(
-                    new JSONObject[] {snapshot, card});
-            return parseAssetSnapshot(snapshot, card, view);
+            saveCloudPayload(context, "assetsJson",
+                    "assetsEtag", snapshot,
+                    conn.getHeaderField("ETag"));
+            return snapshot;
         } finally {
             if (!snapshotRead) conn.disconnect();
         }
     }
-
-
 
     /**
      * Union store mail rows with the IMAP inbox cache (which
@@ -5642,34 +5994,25 @@ final class NewsStore {
     }
 
     /**
-     * Credit-card usage （使った額）: the Muse aggregation served
-     * from the cloud snapshot is the primary source. On-device
-     * IMAP aggregation is only a buffer for when the cloud value
-     * is unavailable or stale (>=14h, missed aggregation), and
-     * it runs at most once per day (JST);
-     * the buffered result is cached in SharedPreferences.
-     * Mail reception itself stays standalone via IMAP. Any
-     * failure returns null so the 資産 tab still shows without
-     * the card section.
+     * Credit-card usage （使った額）: only the Muse
+     * aggregation served from the cloud, conditional on
+     * the cached copy's ETag. A failed fetch keeps the
+     * last received payload (never an on-device
+     * re-aggregation; abolished 2026-12-20), and null only
+     * when nothing has ever been received, so the 資産 tab
+     * still shows without the card section.
      */
     private static JSONObject fetchCardUsage(Context context,
             String token) {
-        JSONObject cloud = fetchCardUsageCloud(token);
-        long now = System.currentTimeMillis();
-        long cloudAt = saneTimestamp(cardUpdatedAtMs(cloud), now);
-        // Fresh cloud value: Muse aggregation stays the base
-        // and the device buffer does not run. Stale cloud
-        // value (missed aggregation, e.g. Muse outage): let
-        // the once-a-day IMAP buffer try and take the newer.
-        if (cloud != null && cloudAt > 0
-                && now - cloudAt < CARD_BUFFER_STALE_MS) {
-            return cloud;
-        }
-        return chooseCardUsage(cloud,
-                fetchCardUsageBuffer(context), now);
+        JSONObject cloud = fetchCardUsageCloud(context, token);
+        if (cloud != null) return cloud;
+        return cachedCloudPayload(context, "cardJson");
     }
 
-    private static JSONObject fetchCardUsageCloud(String token) {
+    private static JSONObject fetchCardUsageCloud(
+            Context context, String token) {
+        String etag = cachedCloudEtag(
+                context, "cardEtag", "cardJson");
         HttpURLConnection conn = null;
         boolean cardRead = false;
         try {
@@ -5679,9 +6022,16 @@ final class NewsStore {
             conn.setRequestProperty("User-Agent", UA);
             conn.setRequestProperty("Authorization",
                     "Bearer " + token);
+            if (!etag.isEmpty()) {
+                conn.setRequestProperty("If-None-Match", etag);
+            }
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             int status = conn.getResponseCode();
+            if (status == 304) {
+                cardRead = true;
+                return cachedCloudPayload(context, "cardJson");
+            }
             if (status < 200 || status >= 300) return null;
             String json;
             try (InputStream in = conn.getInputStream()) {
@@ -5690,116 +6040,14 @@ final class NewsStore {
             }
             JSONObject card = new JSONObject(json);
             cardRead = true;
-            return card.has("monthTotalYen") ? card : null;
+            if (!card.has("monthTotalYen")) return null;
+            saveCloudPayload(context, "cardJson", "cardEtag",
+                    card, conn.getHeaderField("ETag"));
+            return card;
         } catch (Exception ignored) {
             return null;
         } finally {
             if (conn != null && !cardRead) conn.disconnect();
-        }
-    }
-
-    /** True when the on-device buffer may run again today. */
-    static boolean shouldRefreshCardBuffer(String lastAttemptDate,
-            String today) {
-        // A future attempt stamp (clock moved back) must not
-        // block the buffer until that date arrives.
-        return lastAttemptDate == null
-                || lastAttemptDate.compareTo(today) != 0;
-    }
-
-    /**
-     * Account identity for the card-usage buffer: a hash of
-     * the configured mail address (never the address itself).
-     * Empty when no account is configured.
-     */
-    static String cardBufferAccountHash(String email) {
-        if (email == null || email.trim().isEmpty()) return "";
-        try {
-            return sha1(email.trim().toLowerCase(Locale.ROOT));
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    /**
-     * Drops the on-device card-usage buffer. Call on account
-     * delete/switch (alongside clearMailArticles) so the
-     * previous account's card totals never surface under the
-     * new account; fetchCardUsageBuffer also self-checks the
-     * account hash on every read.
-     */
-    static void clearCardUsageBuffer(Context context) {
-        context.getSharedPreferences("card-usage-buffer",
-                Context.MODE_PRIVATE).edit().clear().apply();
-    }
-
-    private static JSONObject fetchCardUsageBuffer(Context context) {
-        android.content.SharedPreferences prefs =
-                context.getSharedPreferences(
-                        "card-usage-buffer", Context.MODE_PRIVATE);
-        String accountHash =
-                cardBufferAccountHash(GmailImap.email(context));
-        if (accountHash.isEmpty()
-                || !GmailImap.isConfigured(context)) {
-            // No account: a leftover buffer belongs to a
-            // deleted account and must not be shown.
-            clearCardUsageBuffer(context);
-            return null;
-        }
-        if (!accountHash.equals(
-                prefs.getString("accountHash", null))) {
-            // Account switched (or a legacy buffer with no
-            // identity): discard totals and the attempt stamp
-            // so the new account can aggregate today.
-            clearCardUsageBuffer(context);
-        }
-        SimpleDateFormat dayFormat = new SimpleDateFormat(
-                "yyyy-MM-dd", Locale.JAPAN);
-        dayFormat.setTimeZone(
-                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
-        String today = dayFormat.format(new java.util.Date());
-        String cachedJson = KeystoreCrypto.loadSecret(
-                prefs, "json", ASSETS_CRYPTO);
-        JSONObject cached = null;
-        if (!cachedJson.isEmpty()) {
-            try {
-                JSONObject parsed = new JSONObject(cachedJson);
-                if (parsed.has("monthTotalYen")) cached = parsed;
-            } catch (Exception ignored) {
-            }
-        }
-        if (!shouldRefreshCardBuffer(
-                prefs.getString("attemptDate", null), today)) {
-            return cached;
-        }
-        int generationAtStart = GmailImap.accountGeneration();
-        // Record the attempt first so the buffer runs at most
-        // once per day even when IMAP fails.
-        prefs.edit().putString("attemptDate", today)
-                .putString("accountHash", accountHash).apply();
-        try {
-            JSONObject fresh = GmailImap.fetchCardUsage(context);
-            // Account switched/deleted mid-fetch: the result
-            // belongs to the old account; never store or show
-            // it under the new one.
-            if (GmailImap.accountGeneration() != generationAtStart
-                    || !accountHash.equals(cardBufferAccountHash(
-                            GmailImap.email(context)))) {
-                return null;
-            }
-            // Encrypted at rest; on encryption failure the
-            // fresh totals are still shown, just not cached
-            // (never a plaintext fallback).
-            KeystoreCrypto.saveSecret(prefs, "json",
-                    fresh.toString(), ASSETS_CRYPTO);
-            prefs.edit()
-                    .putString("accountHash", accountHash)
-                    .apply();
-            return fresh;
-        } catch (Exception e) {
-            Log.w(TAG, "card usage buffer via IMAP failed: "
-                    + shortError(e));
-            return cached;
         }
     }
 
@@ -5842,22 +6090,16 @@ final class NewsStore {
      * asset snapshot, so it is added to debt/net here rather
      * than double-counted.
      */
-    static long oliveNormalUnpaidYen(JSONObject card) {
-        return oliveNormalUnpaidYen(card,
-                System.currentTimeMillis());
-    }
-
     /**
-     * Olive unpaid balance judged at {@code now}: this
+     * Olive unpaid balance judged at {@code now} (the
+     * aggregation time of the payload being shown): this
      * month's usage so far (drawn on the 26th of next month)
      * plus last month's usage total (prevMonthTotalYen from
      * last month's notification mail + that month's Octopus
      * bill; 月末締め・翌月26日払い) while its debit day is
-     * still ahead. Judging by the snapshot's updatedAt kept
-     * a settled month unpaid whenever aggregation lagged
-     * past the 26th, so the reference is the current time;
-     * an invalid reference (or a card record with no valid
-     * updatedAt) never counts the previous month as unpaid.
+     * still ahead. An invalid reference (or a card record
+     * with no valid updatedAt) never counts the previous
+     * month as unpaid.
      */
     static long oliveNormalUnpaidYen(JSONObject card, long now) {
         if (card == null) return 0;
@@ -6853,17 +7095,14 @@ final class NewsStore {
             JSONArray transfers) throws Exception {
         return buildAssetPayments(debts, recurring, card,
                 accountTotals, updatedAt, incomes, paidPayments,
-                transfers, updatedAt);
+                transfers, "");
     }
 
     /**
-     * Roll-forward form: updatedAt is the reference "now"
-     * (grouping / estimated transitions), snapshotAt is when
-     * the aggregation actually ran. Balances stay anchored to
-     * the snapshot cash: a payment whose date passed since
-     * the snapshot is shown 支払い済み（推定） but still counts
-     * as drawn, and income that arrived since still counts,
-     * because the snapshot cash reflects neither yet.
+     * Payment rows for the received snapshot, grouped and
+     * judged at its aggregation time (updatedAt). Nothing
+     * is rolled forward to today on-device: a delayed
+     * aggregation shows this payload as-is (2026-12-20).
      */
     static JSONArray buildAssetPayments(JSONArray debts,
             JSONArray recurring,
@@ -6873,33 +7112,13 @@ final class NewsStore {
             JSONArray incomes,
             JSONArray paidPayments,
             JSONArray transfers,
-            long snapshotAt) throws Exception {
-        return buildAssetPayments(debts, recurring, card,
-                accountTotals, updatedAt, incomes, paidPayments,
-                transfers, snapshotAt, "");
-    }
-
-    static JSONArray buildAssetPayments(JSONArray debts,
-            JSONArray recurring,
-            JSONObject card,
-            java.util.Map<String, Long> accountTotals,
-            long updatedAt,
-            JSONArray incomes,
-            JSONArray paidPayments,
-            JSONArray transfers,
-            long snapshotAt,
             String balanceAsOf) throws Exception {
-        boolean rollForward = snapshotAt < updatedAt;
         SimpleDateFormat dayFmt = new SimpleDateFormat(
                 "yyyy-MM-dd", Locale.JAPAN);
         dayFmt.setTimeZone(
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));
         String refDay = dayFmt.format(new java.util.Date(updatedAt));
-        String snapshotDay = dayFmt.format(
-                new java.util.Date(snapshotAt));
-        boolean monthCrossed = rollForward
-                && !refDay.substring(0, 7)
-                        .equals(snapshotDay.substring(0, 7));
+        String snapshotDay = refDay;
         List<JSONObject> payments = new ArrayList<>();
         if (debts != null) {
             // 三井住友カード通常分とリボ払いは同じ引き落としなので
@@ -6940,29 +7159,6 @@ final class NewsStore {
                     payment.put("bank", normalizeBankName(
                             paymentBankForDebt(smbcNormal)));
                     payments.add(payment);
-                    // Month crossed while stale: next month's
-                    // debit is the same shape (normal part is
-                    // an estimate until re-aggregation).
-                    if (monthCrossed && !date.isEmpty()) {
-                        String nextDate = addMonthsPaymentDate(
-                                date, 1, 26);
-                        if (!nextDate.isEmpty()) {
-                            JSONObject next = new JSONObject();
-                            next.put("name", "三井住友カード");
-                            next.put("amount",
-                                    normal + revolving);
-                            next.put("detail", "通常分 "
-                                    + formatYen(normal)
-                                    + "＋リボ "
-                                    + formatYen(revolving)
-                                    + "（推定）");
-                            next.put("date", nextDate);
-                            next.put("bank", normalizeBankName(
-                                    paymentBankForDebt(
-                                            smbcNormal)));
-                            payments.add(next);
-                        }
-                    }
                 }
             }
             for (int i = 0; i < debts.length(); i++) {
@@ -6983,26 +7179,6 @@ final class NewsStore {
                 payment.put("bank", normalizeBankName(
                         paymentBankForDebt(debt)));
                 payments.add(payment);
-                if (monthCrossed
-                        && !"rakuten-sliding".equals(
-                                debt.optString("kind"))
-                        && !debt.optString("nextPaymentDate")
-                                .isEmpty()) {
-                    String nextDate = addMonthsPaymentDate(
-                            debt.optString("nextPaymentDate"),
-                            1, 0);
-                    if (!nextDate.isEmpty()) {
-                        JSONObject next = new JSONObject();
-                        next.put("name", displayDebtName(
-                                debt.optString("name")));
-                        next.put("amount", amount);
-                        next.put("detail", "（推定）");
-                        next.put("date", nextDate);
-                        next.put("bank", normalizeBankName(
-                                paymentBankForDebt(debt)));
-                        payments.add(next);
-                    }
-                }
                 // 楽天カード リボ (残高スライド): next month's
                 // payment is calculable now (balance after this
                 // month's principal, sliding principal + fee),
@@ -7040,43 +7216,6 @@ final class NewsStore {
                         next.put("bank", normalizeBankName(
                                 paymentBankForDebt(debt)));
                         payments.add(next);
-                        if (monthCrossed) {
-                            long balanceAfter2 = balanceAfter
-                                    - principalNext;
-                            String nextDate2 =
-                                    addMonthsPaymentDate(
-                                            nextDate, 1, 27);
-                            if (balanceAfter2 > 0
-                                    && !nextDate2.isEmpty()) {
-                                long principal2 = Math.min(
-                                        revolvingPrincipal(
-                                                balanceAfter2),
-                                        balanceAfter2);
-                                long fee2 = balanceAfter2
-                                        * debt.optLong(
-                                                "rateBps", 1764)
-                                        / 10_000 / 12;
-                                JSONObject next2 =
-                                        new JSONObject();
-                                next2.put("name",
-                                        displayDebtName(debt
-                                                .optString(
-                                                        "name")));
-                                next2.put("amount",
-                                        principal2 + fee2);
-                                next2.put("detail", "元金 "
-                                        + formatYen(principal2)
-                                        + "＋手数料 "
-                                        + formatYen(fee2)
-                                        + "（推定）");
-                                next2.put("date", nextDate2);
-                                next2.put("bank",
-                                        normalizeBankName(
-                                                paymentBankForDebt(
-                                                        debt)));
-                                payments.add(next2);
-                            }
-                        }
                     }
                 }
             }
@@ -7145,13 +7284,11 @@ final class NewsStore {
             long prevAmount = Math.max(0,
                     card.optLong("prevMonthTotalYen", 0));
             // Due dates derive from the card months (月末締め・
-            // 翌月26日), not the reference day, so a stale
-            // snapshot rolled past the 26th keeps the debit
-            // (shown 支払い済み（推定）) instead of dropping it.
+            // 翌月26日), not the reference day.
             String prevDue = cardDueDate(
                     card.optString("prevMonth"));
             if (prevDue.isEmpty()) {
-                prevDue = thisMonthPaymentDate(snapshotAt, 26);
+                prevDue = thisMonthPaymentDate(updatedAt, 26);
             }
             String cardBalanceDay = balanceAsOf != null
                     && balanceAsOf.length() == 10
@@ -7170,7 +7307,7 @@ final class NewsStore {
             if (oliveAmount > 0) {
                 String due = cardDueDate(card.optString("month"));
                 if (due.isEmpty()) {
-                    due = nextMonthPaymentDate(snapshotAt, 26);
+                    due = nextMonthPaymentDate(updatedAt, 26);
                 }
                 // Stale card month whose debit already passed
                 // the balance date: already in cash, never
@@ -7182,7 +7319,7 @@ final class NewsStore {
             if (oliveAmount > 0) {
                 String due = cardDueDate(card.optString("month"));
                 if (due.isEmpty()) {
-                    due = nextMonthPaymentDate(snapshotAt, 26);
+                    due = nextMonthPaymentDate(updatedAt, 26);
                 }
                 JSONObject payment = new JSONObject();
                 payment.put("name", "Oliveカード");
@@ -7267,61 +7404,15 @@ final class NewsStore {
                 payment.put("actual", actual);
                 payment.put("futureIncome",
                         date.compareTo(today) > 0);
-                boolean arrivedEstimated = rollForward
-                        && !actual
-                        && date.compareTo(snapshotDay) > 0
-                        && date.compareTo(refDay) <= 0;
                 payment.put("detail", actual
                         ? "収入（実額）"
                         : nextMonthSalary
                         ? "収入（200,000円仮定）"
-                        : arrivedEstimated
-                        ? "収入（推定・入金済み）"
                         : "収入（前年実績の参考値）");
                 payment.put("date", date);
                 payment.put("bank", normalizeBankName(
                         entry.optString(
                                 "bank", "ゆうちょ銀行")));
-                payments.add(payment);
-            }
-        }
-        // Month crossed while stale and no salary row for
-        // next month: 来月給料 is always assumed ¥200,000, so
-        // synthesize it (推定) on the deterministic payday.
-        if (monthCrossed) {
-            java.util.Calendar cal = java.util.Calendar
-                    .getInstance(java.util.TimeZone
-                            .getTimeZone("Asia/Tokyo"));
-            cal.setTimeInMillis(updatedAt);
-            cal.add(java.util.Calendar.MONTH, 1);
-            String nextMonth = String.format(Locale.JAPAN,
-                    "%04d-%02d", cal.get(java.util.Calendar.YEAR),
-                    cal.get(java.util.Calendar.MONTH) + 1);
-            boolean hasNextSalary = false;
-            String salaryBank = "ゆうちょ銀行";
-            for (JSONObject payment : payments) {
-                if (payment.optBoolean("income")) {
-                    salaryBank = payment.optString("bank",
-                            salaryBank);
-                    if (payment.optString("date")
-                            .startsWith(nextMonth)) {
-                        hasNextSalary = true;
-                    }
-                }
-            }
-            if (!hasNextSalary) {
-                JSONObject payment = new JSONObject();
-                payment.put("name", "給料");
-                payment.put("amount", 200_000);
-                payment.put("income", true);
-                payment.put("actual", false);
-                payment.put("futureIncome", true);
-                payment.put("detail", "収入（200,000円仮定・推定）");
-                payment.put("date", salaryPaymentDate(
-                        cal.get(java.util.Calendar.YEAR),
-                        cal.get(java.util.Calendar.MONTH) + 1));
-                payment.put("bank",
-                        normalizeBankName(salaryBank));
                 payments.add(payment);
             }
         }
@@ -7447,9 +7538,7 @@ final class NewsStore {
         // rows from a partial/retry aggregation must not
         // double-count, and a debit dated before the balance
         // date is already reflected in cash (mark paid so the
-        // projection never subtracts it twice). Roll-forward
-        // estimates are dated after the balance date, so they
-        // are untouched.
+        // projection never subtracts it twice).
         {
             String repairBalanceDay = balanceAsOf != null
                     && balanceAsOf.length() == 10
@@ -7515,17 +7604,6 @@ final class NewsStore {
             cumulative.put(bank, drawn);
             Long balance = bankBalanceYen(accountTotals, bank);
             payment.put("cumulativeYen", drawn);
-            // Deterministic date passed since the snapshot:
-            // show the transition as 推定. Math above stays
-            // anchored to the snapshot cash (paid flag and
-            // futureIncome are untouched).
-            String date = payment.optString("date");
-            boolean estimated = rollForward && !paid
-                    && date.compareTo(snapshotDay) > 0
-                    && (income
-                            ? date.compareTo(refDay) <= 0
-                            : date.compareTo(refDay) < 0);
-            if (estimated) payment.put("estimated", true);
             if (transfer && payment.optBoolean("settled")) {
                 payment.put("hasBalance", true);
                 payment.put("sufficient", true);
@@ -7542,11 +7620,8 @@ final class NewsStore {
                 boolean sufficient = balance == null
                         || drawn <= balance;
                 payment.put("sufficient", sufficient);
-                payment.put("statusText", estimated
-                        ? (payment.optBoolean("transferIn")
-                                ? "入金済み（推定・移動）"
-                                : "出金済み（推定・移動）")
-                        : payment.optBoolean("transferIn")
+                payment.put("statusText",
+                        payment.optBoolean("transferIn")
                                 ? "入金予定（移動）"
                                 : sufficient
                                 ? "出金予定（移動）"
@@ -7558,22 +7633,7 @@ final class NewsStore {
                 payment.put("sufficient", true);
                 payment.put("statusText",
                         payment.optBoolean("actual")
-                                ? "入金済み"
-                                : estimated
-                                ? "入金済み（推定）" : "入金予定");
-            } else if (estimated) {
-                payment.put("hasBalance", balance != null);
-                if (balance != null) {
-                    payment.put("balanceYen",
-                            balance.longValue());
-                }
-                boolean sufficient = balance == null
-                        || drawn <= balance;
-                payment.put("sufficient", sufficient);
-                payment.put("statusText", sufficient
-                        ? "支払い済み（推定）"
-                        : "不足 " + formatYen(drawn - balance)
-                                + "（推定）");
+                                ? "入金済み" : "入金予定");
             } else if (balance == null) {
                 payment.put("hasBalance", false);
                 payment.put("sufficient", false);
@@ -7624,12 +7684,13 @@ final class NewsStore {
         long updatedAt = parseIsoDate(snapshot.optString("updatedAt"));
         // Missing updatedAt must not look freshly aggregated.
         if (updatedAt <= 0) updatedAt = 0;
-        // Missed aggregation (Muse outage): 支払い管理 rolls
-        // forward to today with 推定 transitions; balances
-        // stay anchored to the snapshot cash.
-        long nowMs = System.currentTimeMillis();
-        boolean stale = aggregationStale(updatedAt, nowMs);
-        long refAt = stale ? nowMs : updatedAt;
+        // The received payload is shown exactly as aggregated:
+        // grouping and transitions anchor to its aggregation
+        // time, never to today. A delayed aggregation shows
+        // the previous payload with its 集計 time instead of
+        // rolling payments forward on-device (abolished
+        // 2026-12-20).
+        long refAt = updatedAt;
         boolean hasChange = !snapshot.isNull("dayChangeYen");
         long dayChange = snapshot.optLong("dayChangeYen", 0);
         JSONArray categories = snapshot.optJSONArray("categories");
@@ -7869,12 +7930,11 @@ final class NewsStore {
                 }
             }
         }
-        // Judged at the current time, not the snapshot stamp
-        // (a lagging aggregation must not keep a settled
-        // month unpaid); an invalid snapshot stamp drops the
-        // previous month instead of guessing.
+        // Judged at the aggregation time, like every other
+        // figure from this payload; an invalid snapshot
+        // stamp drops the previous month instead of guessing.
         long oliveUnpaid = oliveNormalUnpaidYen(card,
-                updatedAt > 0 ? nowMs : 0);
+                updatedAt > 0 ? updatedAt : 0);
         if (card != null) {
             accountTotals.merge("Oliveカード",
                     oliveUnpaid, Long::sum);
@@ -7980,12 +8040,9 @@ final class NewsStore {
         }
         totalItem.put("assetDashboard", true);
         totalItem.put("assetUpdatedAt", updatedAt);
-        totalItem.put("assetStale", stale);
         if (card != null) {
             totalItem.put("cardUpdatedAt",
                     cardUpdatedAtMs(card));
-            totalItem.put("cardBuffer",
-                    card.optBoolean("buffer"));
         }
         totalItem.put("assetView", view == null ? "" : view);
         totalItem.put("assetGross", gross);
@@ -8214,7 +8271,7 @@ final class NewsStore {
                 card, accountTotals, refAt,
                 snapshot.optJSONArray("incomes"),
                 snapshot.optJSONArray("paidPayments"),
-                snapshot.optJSONArray("transfers"), updatedAt,
+                snapshot.optJSONArray("transfers"),
                 snapshot.optString("balanceAsOf"));
         // 現金 for the surplus: bank deposits only.
         // SBI証券の現金（預り金・MRF）や投資信託は余剰に
@@ -8225,10 +8282,6 @@ final class NewsStore {
         boolean hasCash = bankCashYen(categories) != null;
         if (payments.length() > 0) {
             StringBuilder paymentBody = new StringBuilder();
-            if (stale) {
-                paymentBody.append("集計が遅れているため、"
-                        + "日付経過分は推定で表示しています\n");
-            }
             String[] groupLabels = paymentGroupLabels(refAt);
             JSONObject bankCashJson = new JSONObject();
             for (java.util.Map.Entry<String, Long> entry
@@ -8380,8 +8433,6 @@ final class NewsStore {
             // boundary regroups them wrongly until the next
             // aggregation.
             paymentItem.put("assetRefAt", refAt);
-            paymentItem.put("assetStale", stale);
-            paymentItem.put("rollForward", stale);
             if (hasCash) {
                 // Per-bank cash for the 月×口座 columns and
                 // each row's 残り display.

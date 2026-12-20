@@ -1,4 +1,5 @@
 import { json } from "./http";
+import { etagJsonResponse } from "./response";
 import type { Env } from "./sources";
 
 // Asset snapshot pushed once a day by the Muse job that reads Money
@@ -529,7 +530,10 @@ export async function receiveAssets(
   });
 }
 
-export async function readAssets(env: Env): Promise<Response> {
+export async function readAssets(
+  request: Request,
+  env: Env,
+): Promise<Response> {
   const snapshot = await readSnapshot(env);
   if (!snapshot) return json({ error: "no asset snapshot" }, { status: 404 });
   snapshot.history = mergeHistory(snapshot.history ?? [], []);
@@ -569,5 +573,5 @@ export async function readAssets(env: Env): Promise<Response> {
       t.settled = true;
     }
   }
-  return json(snapshot);
+  return etagJsonResponse(request, snapshot);
 }

@@ -1,4 +1,5 @@
 import { json } from "./http";
+import { etagJsonResponse } from "./response";
 import { readState, updateState } from "./snapshot";
 import type { Env } from "./sources";
 
@@ -302,7 +303,10 @@ function validStoredPayload(value: unknown): CardUsagePayload | null {
   };
 }
 
-export async function readCardUsage(env: Env): Promise<Response> {
+export async function readCardUsage(
+  request: Request,
+  env: Env,
+): Promise<Response> {
   if (env.DATA_BUCKET) {
     try {
       const object = await env.DATA_BUCKET.get(R2_KEY);
@@ -310,7 +314,7 @@ export async function readCardUsage(env: Env): Promise<Response> {
         const payload = validStoredPayload(
           JSON.parse(await object.text()) as unknown,
         );
-        if (payload) return json(payload);
+        if (payload) return etagJsonResponse(request, payload);
       }
     } catch {
       // Fall through to the D1 state row.
@@ -333,5 +337,5 @@ export async function readCardUsage(env: Env): Promise<Response> {
   }
   if (!payload) return json({ error: "no card usage" }, { status: 404 });
   await mirrorToR2(env, payload);
-  return json(payload);
+  return etagJsonResponse(request, payload);
 }

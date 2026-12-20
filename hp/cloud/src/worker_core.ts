@@ -344,7 +344,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         : !await authorizedAssetsRead(request, env)) return unauthorized();
     return request.method === "POST"
       ? receiveAssets(request, env)
-      : readAssets(env);
+      : readAssets(request, env);
   }
 
   if (path === "/v1/environment/history") {
@@ -430,7 +430,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // token may read too. No broader secret is accepted.
     if (!await authorizedAssetsRead(request, env)
         && !authorizedCardUsage(request, env)) return unauthorized();
-    return readCardUsage(env);
+    return readCardUsage(request, env);
   }
 
   if (path === "/v1/refresh") {

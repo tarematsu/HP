@@ -2976,7 +2976,7 @@ public class MainActivityLayoutTest {
                                 + "\"actual\":false}]"),
                         new org.json.JSONArray(),
                         new org.json.JSONArray(),
-                        dec19, "2026-12-19");
+                        "2026-12-19");
         int salaryRows = 0;
         org.json.JSONObject pastRent = null;
         for (int i = 0; i < repairPayments.length(); i++) {
@@ -3098,7 +3098,7 @@ public class MainActivityLayoutTest {
                                 + "\"debitDate\":\"2026-12-19\","
                                 + "\"creditDate\":\"2026-12-19\","
                                 + "\"settled\":false}]"),
-                        dec19, "2026-12-19");
+                        "2026-12-19");
         assertTrue(brokenPayments.length() == 4);
         int brokenSettled = 0;
         for (int i = 0; i < brokenPayments.length(); i++) {
@@ -3156,7 +3156,7 @@ public class MainActivityLayoutTest {
                                 + "\"creditDate\":\"2027-01-05\","
                                 + "\"debitSettled\":true,"
                                 + "\"creditSettled\":false}]"),
-                        jan2, "2027-01-02");
+                        "2027-01-02");
         for (int i = 0; i < transitPayments.length(); i++) {
             org.json.JSONObject row =
                     transitPayments.optJSONObject(i);
@@ -4648,17 +4648,6 @@ public class MainActivityLayoutTest {
                 "認証コードのお知らせ", "認証番号は 123456 です"));
         assertEquals("9876", MailNotifier.extractCode(
                 "ワンタイムパスワード", "コード: ９８７６"));
-        // Card merchant names: romanized notice names become the
-        // readable store names confirmed on Money Forward.
-        assertEquals("Amazon",
-                GmailImap.normalizePlace("AMAZON CO JP"));
-        assertEquals("ドラッグエース 岸町南店",
-                GmailImap.normalizePlace(
-                        "DRUG ACE KISHIMACHIMINAMI"));
-        assertEquals("ファミリーマート",
-                GmailImap.normalizePlace("ファミリーマート"));
-        assertEquals("ヤオコー",
-                GmailImap.normalizePlace("ヤオコー"));
         // Realtime IMAP IDLE: pushed-change line classification.
         assertTrue(GmailImap.isIdleChangeLine("* 123 EXISTS"));
         assertTrue(GmailImap.isIdleChangeLine("* 1 RECENT"));
@@ -4861,61 +4850,11 @@ public class MainActivityLayoutTest {
         assertEquals(longPlain,
                 GmailImap.chooseBody(longPlain, ""));
 
-        // Card aggregation on-device: usage notices, a paired
-        // cancellation, Octopus bill, Amazon detail annotation.
-        java.util.List<GmailImap.Message> notices =
-                new java.util.ArrayList<>();
-        notices.add(mailMessage("ご利用のお知らせ",
-                "ご利用日時：2026/12/02 12:00 DRUG ACE（買物）"
-                        + " 700円"));
-        notices.add(mailMessage("ご利用のお知らせ",
-                "ご利用日時：2026/12/03 12:00 AMAZON.CO.JP（買物）"
-                        + " 2,350円"));
-        notices.add(mailMessage("ご利用のお知らせ",
-                "ご利用日時：2026/12/04 12:00 SHOP（買物）"
-                        + " 1,000円"));
-        notices.add(mailMessage("ご利用のお知らせ",
-                "ご利用日時：2026/12/05 12:00 SHOP（取消）"
-                        + " 1000.00 JPY"));
-        notices.add(mailMessage("ご利用のお知らせ",
-                "ご利用日時：2026/11/10 12:00 STORE（買物）"
-                        + " 500円"));
-        java.util.List<GmailImap.Message> bills =
-                new java.util.ArrayList<>();
-        GmailImap.Message bill = mailMessage("電気料金のお知らせ",
-                "今回のご請求金額合計 7,632円");
-        bill.dateMs = epoch(2026, 12, 2);
-        bills.add(bill);
-        java.util.List<GmailImap.Message> orders =
-                new java.util.ArrayList<>();
-        GmailImap.Message order = mailMessage("ご注文の確認",
-                "ワイヤレスイヤホン Bluetooth\n数量: 1\n"
-                        + "注文合計： ￥ 2,350");
-        order.dateMs = epoch(2026, 12, 2);
-        orders.add(order);
-        org.json.JSONObject card = GmailImap.aggregateCardUsage(
-                notices, bills, orders, 2026, 12);
-        assertEquals(700 + 2350 + 7632,
-                card.optLong("monthTotalYen"));
-        assertEquals(500, card.optLong("prevMonthTotalYen"));
-        assertEquals("2026-12", card.optString("month"));
-        boolean detailFound = false;
-        org.json.JSONArray cardItems = card.optJSONArray("items");
-        for (int i = 0; i < cardItems.length(); i++) {
-            if (cardItems.optJSONObject(i).optString("detail")
-                    .contains("イヤホン")) {
-                detailFound = true;
-            }
-        }
-        assertTrue("amazon detail annotated", detailFound);
-        // On-device card aggregation is a once-per-day buffer;
-        // the Muse cloud aggregation is primary.
-        assertTrue(NewsStore.shouldRefreshCardBuffer(
-                null, "2026-12-19"));
-        assertTrue(NewsStore.shouldRefreshCardBuffer(
-                "2026-12-18", "2026-12-19"));
-        assertFalse(NewsStore.shouldRefreshCardBuffer(
-                "2026-12-19", "2026-12-19"));
+        // 家計簿 shows the last received cloud payload as-is:
+        // no on-device re-aggregation, no roll-forward
+        // (abolished 2026-12-20 after an unchanged-payload
+        // skip left the cloud timestamp at the morning run
+        // and the device fallback fired in the evening).
         // Freshness: aggregation time shown, delay note only
         // after a missed 08:00/20:00 run (>13h).
         long aggAt = epoch(2026, 12, 19);
@@ -4925,149 +4864,172 @@ public class MainActivityLayoutTest {
         assertTrue(NewsStore.freshnessText(
                 aggAt, aggAt + 14 * hourMs)
                 .contains("集計が遅れています"));
-        assertFalse(NewsStore.aggregationStale(
-                aggAt, aggAt + 12 * hourMs));
-        assertTrue(NewsStore.aggregationStale(
-                aggAt, aggAt + 14 * hourMs));
-        // Card buffer choice: fresh cloud wins; stale cloud
-        // (>=14h) loses to a newer device buffer.
-        org.json.JSONObject cloudFresh = new org.json.JSONObject(
-                "{\"monthTotalYen\":100,\"updatedAt\":"
-                + (aggAt) + "}");
-        org.json.JSONObject bufferNewer = new org.json.JSONObject(
-                "{\"monthTotalYen\":200,\"updatedAt\":"
-                + (aggAt + 20 * hourMs) + "}");
-        assertTrue(NewsStore.chooseCardUsage(cloudFresh,
-                bufferNewer, aggAt + 2 * hourMs) == cloudFresh);
-        org.json.JSONObject chosen = NewsStore.chooseCardUsage(
-                cloudFresh, bufferNewer, aggAt + 20 * hourMs);
-        assertTrue(chosen == bufferNewer);
-        assertTrue(chosen.optBoolean("buffer"));
+        // Slot revalidation: a 07:59 payload is due once the
+        // 20:00 run plus grace has passed, not before; a
+        // 20:03 payload stays current until the next slot.
+        long morning = aggAt - 4 * hourMs - 60_000L;
+        assertFalse(NewsStore.aggregationSlotDue(
+                morning, aggAt + 8 * hourMs + 10 * 60_000L));
+        assertTrue(NewsStore.aggregationSlotDue(
+                morning, aggAt + 8 * hourMs + 16 * 60_000L));
+        long evening = aggAt + 8 * hourMs + 3 * 60_000L;
+        assertFalse(NewsStore.aggregationSlotDue(
+                evening, aggAt + 11 * hourMs));
+        assertFalse(NewsStore.aggregationSlotDue(
+                evening, aggAt + 20 * hourMs + 10 * 60_000L));
+        assertTrue(NewsStore.aggregationSlotDue(
+                evening, aggAt + 20 * hourMs + 16 * 60_000L));
+        assertTrue(NewsStore.aggregationSlotDue(
+                0, aggAt + 11 * hourMs));
         assertEquals("2027-01-26",
                 NewsStore.cardDueDate("2026-12"));
         assertEquals("", NewsStore.cardDueDate(""));
-        // Roll-forward: snapshot 2026-12-19, reference
-        // 2027-01-10 (Muse down over the month turn). Olive
-        // 12/26 debit and rent 12/28 show 支払い済み（推定）,
-        // salary 1/8 入金済み（推定）, groups advance to
-        // 1月/2月, Feb salary ¥200,000 synthesized, and the
-        // surplus stays anchored to the snapshot cash.
-        java.util.Map<String, Long> banks =
-                new java.util.HashMap<>();
-        banks.put("ゆうちょ銀行", 112028L);
-        banks.put("三井住友銀行", 4700L);
-        org.json.JSONArray rolled =
-                NewsStore.buildAssetPayments(
-                        new org.json.JSONArray(),
-                        new org.json.JSONArray(
-                                "[{\"name\":\"家賃\","
-                                + "\"amountYen\":35330,"
-                                + "\"bank\":\"ゆうちょ銀行\","
-                                + "\"nextPaymentDate\":"
-                                + "\"2026-12-28\","
-                                + "\"intervalMonths\":1,"
-                                + "\"dayOfMonth\":27}]"),
-                        new org.json.JSONObject(
-                                "{\"monthTotalYen\":21520,"
-                                + "\"month\":\"2026-12\","
-                                + "\"prevMonthTotalYen\":4648,"
-                                + "\"prevMonth\":\"2026-11\"}"),
-                        banks, epoch(2027, 1, 10),
-                        new org.json.JSONArray(
-                                "[{\"name\":\"給料\","
-                                + "\"amountYen\":200000,"
-                                + "\"bank\":\"ゆうちょ銀行\","
-                                + "\"date\":\"2027-01-08\","
-                                + "\"actual\":false}]"),
-                        new org.json.JSONArray(),
-                        new org.json.JSONArray(),
-                        epoch(2026, 12, 19));
+        // An old payload renders anchored to its own
+        // aggregation month: December payments stay December
+        // groups with no 推定 transitions, however late it is
+        // viewed, and amounts are the payload's own.
+        org.json.JSONObject oldSnapshot = new org.json.JSONObject(
+                "{\"totalYen\":116728,\"categories\":[],"
+                + "\"debts\":[],\"holdings\":[],\"history\":[],"
+                + "\"recurringPayments\":[{\"name\":\"家賃\","
+                + "\"amountYen\":35330,\"bank\":\"ゆうちょ銀行\","
+                + "\"nextPaymentDate\":\"2026-12-28\","
+                + "\"intervalMonths\":1,\"dayOfMonth\":27}],"
+                + "\"incomes\":[{\"name\":\"給料\","
+                + "\"amountYen\":200000,\"bank\":\"ゆうちょ銀行\","
+                + "\"date\":\"2027-01-08\",\"actual\":false}],"
+                + "\"paidPayments\":[],\"transfers\":[],"
+                + "\"updatedAt\":\"2026-12-19T03:00:00.000Z\"}");
+        org.json.JSONObject oldCard = new org.json.JSONObject(
+                "{\"monthTotalYen\":21520,\"month\":\"2026-12\","
+                + "\"prevMonthTotalYen\":4648,"
+                + "\"prevMonth\":\"2026-11\",\"items\":[],"
+                + "\"updatedAt\":\"2026-12-19T03:00:00.000Z\"}");
+        java.util.List<org.json.JSONObject> oldRows =
+                NewsStore.parseAssetSnapshot(
+                        oldSnapshot, oldCard, "payments");
+        org.json.JSONArray oldPayments = oldRows.get(0)
+                .optJSONArray("assetPayments");
         java.util.Map<String, org.json.JSONObject> byKey =
                 new java.util.HashMap<>();
-        for (int i = 0; i < rolled.length(); i++) {
-            org.json.JSONObject row = rolled.optJSONObject(i);
+        for (int i = 0; i < oldPayments.length(); i++) {
+            org.json.JSONObject row =
+                    oldPayments.optJSONObject(i);
             byKey.put(row.optString("date") + "|"
                     + row.optString("name"), row);
+            assertFalse("no estimated transition: " + row,
+                    row.optString("statusText")
+                            .contains("推定"));
+            assertFalse(row.has("estimated"));
         }
-        org.json.JSONObject oliveDec =
-                byKey.get("2026-12-28|Oliveカード");
-        assertTrue(oliveDec != null);
-        assertEquals("支払い済み（推定）",
-                oliveDec.optString("statusText"));
-        assertEquals("今月支払い (1月)",
-                oliveDec.optString("group"));
-        assertEquals("支払い済み（推定）",
+        assertEquals("今月支払い (12月)",
                 byKey.get("2026-12-28|家賃")
-                        .optString("statusText"));
-        assertEquals("入金済み（推定）",
+                        .optString("group"));
+        assertEquals("今月支払い (12月)",
+                byKey.get("2026-12-28|Oliveカード")
+                        .optString("group"));
+        assertTrue(byKey.get("2026-12-28|Oliveカード")
+                .optLong("amount") == 4648);
+        assertEquals("来月支払い (1月)",
                 byKey.get("2027-01-08|給料")
-                        .optString("statusText"));
-        assertTrue(byKey.get("2027-01-08|給料")
-                .optBoolean("futureIncome"));
-        // Feb: synthesized salary (Feb rent nominal 2/27 is
-        // Sat, debited 3/1, beyond 来月 so dropped as usual);
-        // Olive Jan usage unknown, no fabricated Feb debit.
-        assertTrue(byKey.containsKey("2027-01-27|家賃"));
-        org.json.JSONObject febSalary =
-                byKey.get("2027-02-10|給料");
-        assertTrue(febSalary != null);
-        assertTrue(febSalary.optLong("amount") == 200000);
-        assertEquals("来月支払い (2月)",
-                febSalary.optString("group"));
-        // Jan-end surplus anchored to snapshot cash:
-        // 116,728 + 200,000 - 4,648 - 21,520 - 35,330*2.
-        long[] rolledBalances = NewsStore.paymentGroupBalances(
-                rolled, 116728, epoch(2027, 1, 10));
-        assertTrue(rolledBalances[0]
-                == 116728 + 200000 - 4648 - 21520 - 70660);
-        assertTrue(rolledBalances[1]
-                == rolledBalances[0] + 200000);
+                        .optString("group"));
+        assertFalse("no synthesized Feb salary",
+                byKey.containsKey("2027-02-10|給料"));
+        // Migration: derived rows from fallback versions are
+        // invalidated once and the buffer prefs wiped.
+        android.content.Context assetGenCtx =
+                RuntimeEnvironment.getApplication();
+        assetGenCtx.getSharedPreferences("asset-cache",
+                android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        assetGenCtx.getSharedPreferences("card-usage-buffer",
+                android.content.Context.MODE_PRIVATE)
+                .edit().putString("json", "{}").commit();
+        NewsStore.ensureAssetCacheGeneration(assetGenCtx);
+        assertFalse(assetGenCtx.getSharedPreferences(
+                "card-usage-buffer",
+                android.content.Context.MODE_PRIVATE)
+                .contains("json"));
+        assertEquals(0, NewsStore.loadCategory(
+                assetGenCtx, "資産:payments")
+                .optJSONArray("articles").length());
+        // Traffic accounting: baseline offset + private
+        // session exclusion, never negative, rebased on
+        // reboot. Counters are injected, so this is exact.
+        android.content.Context trafficCtx =
+                RuntimeEnvironment.getApplication();
+        trafficCtx.getSharedPreferences("traffic-accounting",
+                android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        long t0 = epoch(2026, 12, 20);
+        // First run baselines at current counters: display 0
+        // however large the since-boot totals already are.
+        long[] shown = NewsStore.trafficDisplay(trafficCtx,
+                1_580_000_000L, 27_900_000L, 7, t0);
+        assertTrue(shown[0] == 0 && shown[1] == 0);
+        assertTrue(shown[2] == t0);
+        // Ordinary traffic counts from the baseline.
+        shown = NewsStore.trafficDisplay(trafficCtx,
+                1_590_000_000L, 28_400_000L, 7, t0 + 3600_000L);
+        assertTrue(shown[0] == 10_000_000L);
+        assertTrue(shown[1] == 500_000L);
+        // A private session's traffic is excluded, including
+        // while it is still open.
+        NewsStore.notePrivateTrafficStart(trafficCtx,
+                1_590_000_000L, 28_400_000L, 7, t0 + 3600_000L);
+        shown = NewsStore.trafficDisplay(trafficCtx,
+                1_900_000_000L, 28_600_000L, 7,
+                t0 + 2 * 3600_000L);
+        assertTrue(shown[0] == 10_000_000L);
+        assertTrue(shown[1] == 500_000L);
+        NewsStore.notePrivateTrafficEnd(trafficCtx,
+                1_900_000_000L, 28_600_000L);
+        shown = NewsStore.trafficDisplay(trafficCtx,
+                1_905_000_000L, 28_700_000L, 7,
+                t0 + 3 * 3600_000L);
+        assertTrue(shown[0] == 15_000_000L);
+        assertTrue(shown[1] == 600_000L);
+        // Reset rebaselines and clears the exclusion.
+        NewsStore.resetTraffic(trafficCtx);
+        // (resetTraffic reads live counters, so re-baseline
+        // deterministically for the assertions below)
+        trafficCtx.getSharedPreferences("traffic-accounting",
+                android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        shown = NewsStore.trafficDisplay(trafficCtx,
+                1_905_000_000L, 28_700_000L, 7,
+                t0 + 4 * 3600_000L);
+        assertTrue(shown[0] == 0 && shown[1] == 0);
+        // Reboot: counters restart near zero and BOOT_COUNT
+        // moves; the baseline is rebased instead of going
+        // negative or huge.
+        shown = NewsStore.trafficDisplay(trafficCtx,
+                2_000_000L, 100_000L, 8, t0 + 5 * 3600_000L);
+        assertTrue(shown[0] == 0 && shown[1] == 0);
+        shown = NewsStore.trafficDisplay(trafficCtx,
+                3_000_000L, 150_000L, 8, t0 + 6 * 3600_000L);
+        assertTrue(shown[0] == 1_000_000L);
+        assertTrue(shown[1] == 50_000L);
+        // Pure math floor.
+        long[] floored = NewsStore.trafficDisplayValues(
+                100, 100, 1000, 1000, 500, 500);
+        assertTrue(floored[0] == 0 && floored[1] == 0);
+        assertTrue(NewsStore.trafficNeedsRebase(
+                0, 7, 7, 0, 0, 0, 0));
+        assertTrue(NewsStore.trafficNeedsRebase(
+                t0, 8, 7, 0, 0, 0, 0));
+        assertFalse(NewsStore.trafficNeedsRebase(
+                t0, 7, 7, 2000, 2000, 1000, 1000));
+        // Second run is a no-op (generation recorded).
+        NewsStore.ensureAssetCacheGeneration(assetGenCtx);
+        assertTrue(assetGenCtx.getSharedPreferences("asset-cache",
+                android.content.Context.MODE_PRIVATE)
+                .getInt("generation", 0) >= 2);
     }
 
     @Test
-    public void cardDifferentialAndListRetention()
+    public void listRetention()
             throws Exception {
-        // Differential card aggregation: only UIDs with
-        // no parsed-cache entry need a body fetch, and
-        // skip/cancel entries round-trip without mutating
-        // the cache when aggregation annotates detail.
-        org.json.JSONObject parsed = new org.json.JSONObject(
-                "{\"10\":{\"date\":\"2026-12-03\","
-                + "\"place\":\"Amazon\",\"amountYen\":2350,"
-                + "\"epochMs\":" + epoch(2026, 12, 3) + "},"
-                + "\"11\":{\"skip\":true},"
-                + "\"12\":{\"date\":\"2026-12-05\","
-                + "\"place\":\"SHOP\",\"amountYen\":1000,"
-                + "\"epochMs\":" + epoch(2026, 12, 5)
-                + ",\"cancel\":true}}");
-        assertEquals(java.util.Collections.singletonList(13L),
-                GmailImap.missingUids(
-                        java.util.Arrays.asList(10L, 11L, 12L, 13L),
-                        parsed));
-        assertEquals(1, GmailImap.cardItemsFromParsed(
-                parsed, false).size());
-        assertEquals(1, GmailImap.cardItemsFromParsed(
-                parsed, true).size());
-        GmailImap.CardItem order = new GmailImap.CardItem();
-        order.amountYen = 2350;
-        order.epochMs = epoch(2026, 12, 2);
-        order.detail = "イヤホン";
-        org.json.JSONObject card =
-                GmailImap.aggregateParsedCardUsage(
-                        GmailImap.cardItemsFromParsed(
-                                parsed, false),
-                        GmailImap.cardItemsFromParsed(
-                                parsed, true),
-                        new java.util.ArrayList<>(),
-                        java.util.Collections.singletonList(order),
-                        2026, 12);
-        assertEquals(2350, card.optLong("monthTotalYen"));
-        assertTrue(card.optJSONArray("items")
-                .optJSONObject(0).optString("detail")
-                .contains("イヤホン"));
-        assertFalse("cache entry not annotated",
-                parsed.optJSONObject("10").has("detail"));
-
         // ListView retention: showList() re-attaches the
         // same ListView (scrap pool survives tab switches)
         // instead of building a fresh one each time.
