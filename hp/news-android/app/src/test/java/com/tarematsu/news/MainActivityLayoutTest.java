@@ -5642,6 +5642,54 @@ public class MainActivityLayoutTest {
         assertEquals(300, works.get(0).pointFor("weeklypoint"));
         assertEquals("連載中", works.get(0).statusLabel());
 
+        // BL exclusion: tag / description carrying the
+        // word BL erases the work at parse time (ranking,
+        // search, recent and the ranking cache all share
+        // this path), ranks close up, and Latin words
+        // merely containing the letters stay.
+        String blJson = "[{\"allcount\":6},"
+                + "{\"title\":\"通常\",\"ncode\":\"N0001AA\","
+                + "\"story\":\"あらすじ\",\"keyword\":\"恋愛\"},"
+                + "{\"title\":\"タグBL\",\"ncode\":\"N0002AA\","
+                + "\"story\":\"あらすじ\","
+                + "\"keyword\":\"BL R18\"},"
+                + "{\"title\":\"説明BL\",\"ncode\":\"N0003AA\","
+                + "\"story\":\"※BL要素があります\","
+                + "\"keyword\":\"恋愛\"},"
+                + "{\"title\":\"全角\",\"ncode\":\"N0004AA\","
+                + "\"story\":\"あらすじ\","
+                + "\"keyword\":\"ＢＬ\"},"
+                + "{\"title\":\"英語\",\"ncode\":\"N0005AA\","
+                + "\"story\":\"BLUEな空とBLACKな服\","
+                + "\"keyword\":\"problem\"},"
+                + "{\"title\":\"展開\",\"ncode\":\"N0006AA\","
+                + "\"story\":\"ボーイズラブです\","
+                + "\"keyword\":\"恋愛\"}]";
+        List<NovelViewer.Work> blWorks =
+                NovelViewer.parseWorksJson(blJson);
+        assertEquals(2, blWorks.size());
+        assertEquals("n0001aa", blWorks.get(0).ncode);
+        assertEquals("n0005aa", blWorks.get(1).ncode);
+        assertTrue(NovelViewer.containsBlWord("bl注意"));
+        assertTrue(NovelViewer.containsBlWord("[BL]"));
+        assertFalse(NovelViewer.containsBlWord("BLUE"));
+        assertFalse(NovelViewer.containsBlWord(""));
+        assertFalse(NovelViewer.containsBlWord(null));
+
+        // History rows carry no keyword / story, so the
+        // recorded blNg verdict erases them there too.
+        List<org.json.JSONObject> history =
+                new java.util.ArrayList<>();
+        history.add(new org.json.JSONObject(
+                "{\"ncode\":\"n0001aa\",\"title\":\"通常\"}"));
+        history.add(new org.json.JSONObject(
+                "{\"ncode\":\"n0002aa\",\"title\":\"BL\","
+                        + "\"blNg\":true}"));
+        List<NovelViewer.Work> historyWorks =
+                NovelViewer.worksFromHistory(history);
+        assertEquals(1, historyWorks.size());
+        assertEquals("n0001aa", historyWorks.get(0).ncode);
+
         // The R18 API answers gzip=5 as application/x-gzip
         // with no Content-Encoding header; the body must be
         // inflated by magic bytes or ranking/search parse as

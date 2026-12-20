@@ -790,9 +790,14 @@ final class NovelViewer {
         // Cache-first: show history rows immediately, then
         // refresh metadata (unread counts) in the background.
         works = worksFromHistory(history);
+        if (works.isEmpty()) {
+            showMessage("閲覧履歴がまだありません");
+            return;
+        }
         renderWorkList(false, preserveScroll);
         List<String> ncodes = new ArrayList<>();
         for (JSONObject entry : history) {
+            if (entry.optBoolean("blNg")) continue;
             ncodes.add(entry.optString("ncode"));
             if (ncodes.size() >= 50) break;
         }
@@ -865,9 +870,23 @@ final class NovelViewer {
         return true;
     }
 
-    private List<Work> worksFromHistory(List<JSONObject> history) {
+    static List<Work> worksFromHistory(
+            List<JSONObject> history) {
         List<Work> list = new ArrayList<>();
         for (JSONObject entry : history) {
+            // BL works are erased from every entrance,
+            // history included. Entries recorded before
+            // the blNg flag existed carry no keyword /
+            // story either, so they stay until the
+            // recent-updates metadata fetch (filtered in
+            // parseWorksJson) or a re-read stamps them.
+            if (entry.optBoolean("blNg")
+                    || containsBlWord(
+                            entry.optString("keyword"))
+                    || containsBlWord(
+                            entry.optString("story"))) {
+                continue;
+            }
             Work work = new Work();
             work.ncode = entry.optString("ncode");
             work.title = entry.optString("title");
@@ -1600,6 +1619,15 @@ final class NovelViewer {
             }
             existing.put("title", work.title);
             existing.put("writer", work.writer);
+            // Stamp the BL verdict so history / recent
+            // rows (which carry no keyword / story) can
+            // erase the work too. A row reopened from
+            // history has no metadata: keep the old
+            // verdict instead of clearing it.
+            if (!work.keyword.isEmpty()
+                    || !work.story.isEmpty()) {
+                existing.put("blNg", isBlExcluded(work));
+            }
             existing.put("allNo", Math.max(work.allNo,
                     episodes.size()));
             existing.put("lastup", work.lastup);
@@ -1704,6 +1732,53 @@ final class NovelViewer {
         return parseWorksJson(fetchText(url, false));
     }
 
+    /**
+     * BL exclusion (user instruction): a work whose tags
+     * (keyword) or description (story) carry the word BL
+     * is treated as if it did not exist, in every
+     * entrance and in cached displays. Title / writer are
+     * not judged.
+     */
+    static boolean isBlExcluded(Work work) {
+        return work != null
+                && (containsBlWord(work.keyword)
+                        || containsBlWord(work.story));
+    }
+
+    static boolean containsBlWord(String text) {
+        if (text == null || text.isEmpty()) return false;
+        if (text.contains("ボーイズラブ")) return true;
+        // Normalize full-width Latin to half-width and
+        // upper-case, then require BL to stand as its own
+        // word: not flanked by Latin letters, so BLUE /
+        // BLACK / problem stay, while BL要素 / ※BL /
+        // [BL] / BL・GL are caught.
+        StringBuilder normalized = new StringBuilder(
+                text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 'Ａ' && c <= 'Ｚ') c += 'A' - 'Ａ';
+            else if (c >= 'ａ' && c <= 'ｚ') c += 'A' - 'ａ';
+            else if (c >= 'a' && c <= 'z') c += 'A' - 'a';
+            normalized.append(c);
+        }
+        String upper = normalized.toString();
+        for (int i = upper.indexOf("BL"); i >= 0;
+                i = upper.indexOf("BL", i + 1)) {
+            boolean beforeOk = i == 0
+                    || !isLatinLetter(upper.charAt(i - 1));
+            int after = i + 2;
+            boolean afterOk = after >= upper.length()
+                    || !isLatinLetter(upper.charAt(after));
+            if (beforeOk && afterOk) return true;
+        }
+        return false;
+    }
+
+    private static boolean isLatinLetter(char c) {
+        return c >= 'A' && c <= 'Z';
+    }
+
     static List<Work> parseWorksJson(String json) {
         List<Work> list = new ArrayList<>();
         if (json == null || json.isEmpty()) return list;
@@ -1731,6 +1806,11 @@ final class NovelViewer {
                 work.weeklyPoint = obj.optLong("weekly_point");
                 work.monthlyPoint = obj.optLong("monthly_point");
                 work.fav = obj.optLong("fav_novel_cnt");
+                // BL works are erased at parse time, so
+                // ranking / search / recent fetches and
+                // the ranking cache display all exclude
+                // them and ranks close up.
+                if (isBlExcluded(work)) continue;
                 list.add(work);
             }
         } catch (Exception ignored) {
