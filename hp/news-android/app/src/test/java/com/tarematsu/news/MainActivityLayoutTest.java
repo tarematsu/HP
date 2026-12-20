@@ -2746,6 +2746,17 @@ public class MainActivityLayoutTest {
                 janOlive = row;
             }
         }
+        // 定額自動入金 sides read 定額自動出金 (debit bank)
+        // / 定額自動入金 (credit bank).
+        for (int i = 0; i < transferPayments.length(); i++) {
+            org.json.JSONObject row =
+                    transferPayments.optJSONObject(i);
+            if (!row.optBoolean("transfer")) continue;
+            assertEquals(row.optBoolean("transferIn")
+                    ? "定額自動入金（Olive）"
+                    : "定額自動出金（Olive）",
+                    row.optString("name"));
+        }
         assertTrue(janOlive != null);
         // 4,648 - 30,000 + 21,520 = -3,832 <= 4,700: covered.
         assertTrue(janOlive.optLong("cumulativeYen") == -3832);
@@ -2845,6 +2856,15 @@ public class MainActivityLayoutTest {
             assertEquals(row.optBoolean("transferIn")
                     ? "入金済み（移動）" : "出金済み（移動）",
                     row.optString("statusText"));
+            // Each bank column reads from its own side:
+            // ゆうちょ 出金 / 三井住友銀行 入金, never the
+            // shared entry name 送金 (2026-12-20).
+            assertEquals(row.optBoolean("transferIn")
+                    ? "入金" : "出金",
+                    row.optString("name"));
+            assertEquals(row.optBoolean("transferIn")
+                    ? "三井住友銀行" : "ゆうちょ銀行",
+                    row.optString("bank"));
             assertTrue(NewsStore.paymentRowEffect(row)
                     == null);
         }
@@ -2907,7 +2927,7 @@ public class MainActivityLayoutTest {
         for (int i = 0; i < brokenPayments.length(); i++) {
             org.json.JSONObject row =
                     brokenPayments.optJSONObject(i);
-            if (!"送金".equals(row.optString("name"))) {
+            if (!row.optBoolean("transfer")) {
                 continue;
             }
             brokenSettled++;

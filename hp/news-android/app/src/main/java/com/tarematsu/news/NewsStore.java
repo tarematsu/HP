@@ -6551,6 +6551,34 @@ final class NewsStore {
     }
 
     /**
+     * Display name of one side of an account transfer.
+     * A transfer entry carries one name for both banks
+     * （送金 / 定額自動入金（Olive）), but each bank column
+     * must read from that bank's side: the debit side is
+     * 出金, the credit side is 入金 (user request
+     * 2026-12-20; ゆうちょことら出金 / 三井住友CT入金).
+     * Names already carrying 入金/出金 flip that word;
+     * anything else gains it as a suffix.
+     */
+    static String transferRowName(String name,
+            boolean transferIn) {
+        String base = name == null ? "" : name.trim();
+        if (base.isEmpty() || "送金".equals(base)) {
+            return transferIn ? "入金" : "出金";
+        }
+        if (transferIn) {
+            return base.contains("出金")
+                    ? base.replace("出金", "入金")
+                    : base.contains("入金") ? base
+                    : base + " 入金";
+        }
+        return base.contains("入金")
+                ? base.replace("入金", "出金")
+                : base.contains("出金") ? base
+                : base + " 出金";
+    }
+
+    /**
      * Upcoming payments (支払いリスト), split
      * into 今月支払い / 来月支払い groups: each debt's monthly
      * payment plus Olive's month-to-date card total, with
@@ -7160,7 +7188,8 @@ final class NewsStore {
                         && debit.substring(0, 7)
                                 .compareTo(snapshotMonth) < 0)) {
                     JSONObject out = new JSONObject();
-                    out.put("name", name);
+                    out.put("name",
+                            transferRowName(name, false));
                     out.put("amount", amount);
                     out.put("transfer", true);
                     out.put("transferOut", true);
@@ -7177,7 +7206,8 @@ final class NewsStore {
                         && credit.substring(0, 7)
                                 .compareTo(snapshotMonth) < 0)) {
                     JSONObject in = new JSONObject();
-                    in.put("name", name);
+                    in.put("name",
+                            transferRowName(name, true));
                     in.put("amount", amount);
                     in.put("transfer", true);
                     in.put("transferIn", true);

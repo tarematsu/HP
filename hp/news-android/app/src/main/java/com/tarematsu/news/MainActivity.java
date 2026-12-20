@@ -4327,8 +4327,10 @@ public class MainActivity extends Activity {
             label = "水"; color = Color.rgb(30, 150, 200);
         } else if (n.contains("給料")) {
             label = "給"; color = Color.rgb(0, 160, 120);
-        } else if (n.contains("送金")) {
-            label = "送"; color = Color.rgb(120, 130, 145);
+        } else if (n.contains("入金")) {
+            label = "入"; color = MF_TEAL;
+        } else if (n.contains("出金") || n.contains("送金")) {
+            label = "出"; color = Color.rgb(120, 130, 145);
         } else if (n.contains("翌月繰越")) {
             label = "繰"; color = MF_TEAL;
         } else if (!n.isEmpty()) {
@@ -5278,12 +5280,21 @@ public class MainActivity extends Activity {
                                 payment.optString("statusText"));
                         tailColor = GRAY;
                     }
+                    // Transfer rows read from their own
+                    // bank's side: 出金 on the debit bank,
+                    // 入金 on the credit bank. Rows cached
+                    // by older versions still carry the
+                    // shared entry name （送金 etc.), so
+                    // derive the side name at display too.
+                    String rowName = transfer
+                            ? NewsStore.transferRowName(
+                                    payment.optString("name"),
+                                    transferIn)
+                            : payment.optString("name");
                     root.addView(paymentOneLine(
                             (dateText.isEmpty() ? ""
                                     : dateText + " ")
-                                    + shortPaymentName(
-                                            payment.optString(
-                                                    "name")),
+                                    + shortPaymentName(rowName),
                             (income || transferIn ? "+" : "-")
                                     + NewsStore.formatYen(
                                             payment.optLong(
@@ -5293,7 +5304,7 @@ public class MainActivity extends Activity {
                                     ? MF_TEAL
                                     : Color.rgb(235, 90, 90),
                             tail, tailColor, paid || estimated,
-                            payment.optString("name")));
+                            rowName));
                     if (shown < rowTotal) root.addView(divider());
                 }
                 // 翌月繰越: this bank's month-end balance as
