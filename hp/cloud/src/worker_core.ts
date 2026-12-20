@@ -18,7 +18,8 @@ import { queueSchedulerWake } from "./scheduler_coordinator";
 import { readState, sha256Hex, updateState, WORKER_VERSION } from "./snapshot";
 import { constantTimeEqual } from "./crypto_cache";
 import { updateFileResponse, updateManifestResponse } from "./update_proxy";
-import { handleSwitchBotWebhook, webhookToken } from "./switchbot";
+import { handleSwitchBotWebhook, registerMotionWebhook, webhookToken } from "./switchbot";
+import { readMotionHistory } from "./motion_archive";
 import {
   acknowledgeDeviceCommand,
   createDeviceCommand,
@@ -403,6 +404,24 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveSleepScreen(request, env)
       : readSleepScreen(env);
+  }
+
+  if (path === "/v1/sleep/motion") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    // Motion-sensor detected spans for the sleep judgment;
+    // only the aggregation job reads them.
+    if (!authorizedAssetsWrite(request, env)) return unauthorized();
+    const days = Number(url.searchParams.get("days") ?? "62");
+    return readMotionHistory(env,
+      Number.isFinite(days) ? days : 62);
+  }
+
+  if (path === "/v1/switchbot/motion-webhook/register") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    // Idempotent Motion Sensor webhook registration using the
+    // Worker-held SwitchBot credentials; job token only.
+    if (!authorizedAssetsWrite(request, env)) return unauthorized();
+    return registerMotionWebhook(request, env);
   }
 
   if (path === "/v1/mail") {
