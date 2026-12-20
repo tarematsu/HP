@@ -4,8 +4,17 @@ import type { Env } from "./sources";
 import type { TelemetrySample } from "./telemetry_bucket";
 
 const ENVIRONMENT_STATE_KEY = "environment/v2/latest.json";
+const ENVIRONMENT_ARCHIVE_PREFIX = "environment/v2/archive/";
 const ENVIRONMENT_BUCKET_MS = 15 * 60_000;
+// latest.json stays a rolling 24h window so dashboard / notification
+// payloads never grow. Long-term history lives in per-day archive
+// objects (environment/v2/archive/<deviceId>/<YYYY-MM-DD>.json, JST
+// dates) that are rewritten from the rolling window on every merge
+// and never expire, so sleep reports can read months of CO2 /
+// temperature history. One archive object is ~96 buckets (~7KB),
+// roughly 2.5MB per device-year; D1 writes are unchanged.
 const ENVIRONMENT_HISTORY_MS = 24 * 60 * 60_000;
+const JST_OFFSET_MS = 9 * 60 * 60_000;
 const MAX_CAS_ATTEMPTS = 4;
 const MAX_RECENT_RECEIPTS = 64;
 const CACHE_TTL_MS = 30_000;
@@ -354,6 +363,59 @@ async function nextDocument(
   };
 }
 
+export function environmentArchiveKey(deviceId: string, bucketAt: number): string {
+  const date = new Date(bucketAt + JST_OFFSET_MS).toISOString().slice(0, 10);
+  return `${ENVIRONMENT_ARCHIVE_PREFIX}${deviceId}/${date}.json`;
+}
+
+/**
+ * Rewrite the per-day archive objects for every JST date still in
+ * the rolling window. Derived from the authoritative bucket sums,
+ * so rewrites are idempotent and late samples within the window
+ * still land in the archive; once a date leaves the window its
+ * archive object is final and kept indefinitely. Failures are
+ * logged, not thrown: the next accepted merge re-archives the
+ * whole window, so a transient R2 error self-heals.
+ */
+async function archiveEnvironmentDays(
+  bucket: R2Bucket,
+  document: EnvironmentDocument,
+  now: number,
+): Promise<void> {
+  const writes: Promise<unknown>[] = [];
+  for (const device of Object.values(document.devices)) {
+    const byDate = new Map<string, StoredBucket[]>();
+    for (const stored of device.buckets) {
+      const key = environmentArchiveKey(device.deviceId, stored.bucketAt);
+      const group = byDate.get(key);
+      if (group) group.push(stored);
+      else byDate.set(key, [stored]);
+    }
+    for (const [key, buckets] of byDate) {
+      const body = JSON.stringify({
+        schemaVersion: 1,
+        deviceId: device.deviceId,
+        date: key.slice(-15, -5),
+        bucketMinutes: ENVIRONMENT_BUCKET_MS / 60_000,
+        history: buckets.map(historyPoint),
+      });
+      writes.push(bucket.put(key, body, {
+        httpMetadata: { contentType: "application/json" },
+        customMetadata: { schemaVersion: "1", updatedAt: String(now) },
+      }));
+    }
+  }
+  const results = await Promise.allSettled(writes);
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error(
+        "R2 environment archive write failed",
+        result.reason instanceof Error ? result.reason.message : String(result.reason),
+      );
+    }
+  }
+}
+
 async function readDocument(
   bucket: R2Bucket,
 ): Promise<{ document: EnvironmentDocument | null; etag: string | null }> {
@@ -410,6 +472,9 @@ export async function mergeR2EnvironmentTelemetry(
       if (unique.at(-1)?.sequence !== sample.sequence) unique.push(sample);
     }
     if (!unique.length) {
+      // Retried batch: still re-archive the window so an earlier
+      // archive write failure heals without new samples.
+      if (document) await archiveEnvironmentDays(bucket, document, now);
       return {
         accepted: 0,
         acknowledgedSequences: [...acknowledged].sort((left, right) => left - right),
@@ -428,6 +493,7 @@ export async function mergeR2EnvironmentTelemetry(
     });
     if (!stored) continue;
 
+    await archiveEnvironmentDays(bucket, next, now);
     ENVIRONMENT_CACHE.set(bucket as unknown as object, {
       expiresAt: now + CACHE_TTL_MS,
       row: next.row,
