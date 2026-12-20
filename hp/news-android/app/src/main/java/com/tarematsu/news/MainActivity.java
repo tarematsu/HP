@@ -52,7 +52,15 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.ProgressBar;
 import android.widget.Toast;
+import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -119,7 +127,8 @@ public class MainActivity extends Activity {
     private static final int YELLOW = Color.rgb(255, 213, 79);
     // Original tab order.
 
-    private enum Screen { LIST, DETAIL, SETTINGS, XXX, KAKUYOMU }
+    private enum Screen { LIST, DETAIL, SETTINGS, XXX, KAKUYOMU,
+            AI_SEARCH }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -403,6 +412,15 @@ public class MainActivity extends Activity {
     // XXX tab (former video-player APK): auth on entry, lock on exit.
     private XxxPlayer xxxPlayer;
     private KakuyomuViewer kakuyomuViewer;
+    // Google AI Mode (AI検索) shown in an in-app WebView from
+    // the ニュース header search button; destroyed on exit so
+    // it never pins memory behind the list.
+    static final String GOOGLE_AI_SEARCH_URL =
+            "https://www.google.com/search?udm=50&hl=ja";
+    private WebView aiSearchWebView;
+    private long aiSearchRendererGoneAt;
+    private android.webkit.ValueCallback<Uri[]>
+            aiSearchFileCallback;
     // Settings opened from the カクヨム header gear (or
     // returned to after a settings login): back goes to the
     // カクヨム list instead of the news list.
@@ -798,6 +816,19 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode,
+            int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 4205
+                && aiSearchFileCallback != null) {
+            aiSearchFileCallback.onReceiveValue(
+                    WebChromeClient.FileChooserParams
+                            .parseResult(resultCode, data));
+            aiSearchFileCallback = null;
+        }
+    }
+
+    @Override
     public void onRequestPermissionsResult(int requestCode,
             String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions,
@@ -841,6 +872,10 @@ public class MainActivity extends Activity {
         if (screen == Screen.XXX && xxxPlayer != null) {
             xxxPlayer.onResume();
         }
+        if (screen == Screen.AI_SEARCH
+                && aiSearchWebView != null) {
+            aiSearchWebView.onResume();
+        }
         autoHandler.removeCallbacks(autoCheck);
         autoHandler.postDelayed(autoCheck, AUTO_CHECK_INTERVAL_MS);
         registerUnmeteredCallback();
@@ -851,6 +886,10 @@ public class MainActivity extends Activity {
     protected void onPause() {
         if (screen == Screen.XXX && xxxPlayer != null) {
             xxxPlayer.onPause();
+        }
+        if (screen == Screen.AI_SEARCH
+                && aiSearchWebView != null) {
+            aiSearchWebView.onPause();
         }
         autoHandler.removeCallbacks(autoCheck);
         unregisterUnmeteredCallback();
@@ -902,6 +941,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (xxxPlayer != null) xxxPlayer.destroy();
         if (kakuyomuViewer != null) kakuyomuViewer.destroy();
+        destroyAiSearchWebView();
         autoHandler.removeCallbacksAndMessages(null);
         if (pullSpinAnimator != null) pullSpinAnimator.cancel();
         thumbCache.evictAll();
@@ -1217,6 +1257,7 @@ public class MainActivity extends Activity {
     // ---------- List ----------
 
     private void showList() {
+        destroyAiSearchWebView();
         screen = Screen.LIST;
         // Fixed heights for every chrome row and a fresh LayoutParams
         // per child. The previous wrap-content rows (with one shared
@@ -1415,7 +1456,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp));
     }
 
-    /** Settings button top-left, centered source logo. */
+    /** Settings top-left, centered logo, and on ニュース
+     * a Google AI検索 button at the top right. */
     private LinearLayout topBar() {
         LinearLayout bar = row();
         bar.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -1443,12 +1485,254 @@ public class MainActivity extends Activity {
         logoMain.setGravity(Gravity.CENTER);
         logo.addView(logoMain);
         bar.addView(logo, weight(1f));
-        // Balance the settings button so the logo stays centered.
-        // No refresh button: pull down at the list top to refresh.
-        View balance = new View(this);
-        bar.addView(balance, new LinearLayout.LayoutParams(
-                dp(44), dp(1)));
+        if (isNewsService(selectedSource)) {
+            // ニュース header right: Google AI検索, opened
+            // in-app (results stay inside くらし).
+            ImageView search = new ImageView(this);
+            search.setImageResource(R.drawable.ic_search);
+            search.setColorFilter(GRAY);
+            search.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            search.setPadding(dp(12), dp(12), dp(12), dp(12));
+            search.setContentDescription("Google AI検索");
+            search.setOnClickListener(
+                    v -> showGoogleAiSearch());
+            pressable(search);
+            bar.addView(search, new LinearLayout.LayoutParams(
+                    dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            // Balance the settings button so the logo stays
+            // centered. No refresh button: pull down at the
+            // list top to refresh.
+            View balance = new View(this);
+            bar.addView(balance, new LinearLayout.LayoutParams(
+                    dp(44), dp(1)));
+        }
         return bar;
+    }
+
+
+    /** Web pages stay inside the AI検索 WebView; only
+     * non-web schemes (tel:, mailto:, intent:, ...) leave. */
+    static boolean isAiSearchInAppUrl(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        return "https".equalsIgnoreCase(scheme)
+                || "http".equalsIgnoreCase(scheme)
+                || "about".equalsIgnoreCase(scheme)
+                || "blob".equalsIgnoreCase(scheme)
+                || "data".equalsIgnoreCase(scheme);
+    }
+
+    /**
+     * Google AI検索 (AI Mode) in an in-app WebView: the
+     * question, the AI answer and source links all stay
+     * inside くらし. AI Mode works signed out, so no Google
+     * login is required; first-party cookies persist on
+     * device if the user signs in there anyway.
+     */
+    private void showGoogleAiSearch() {
+        showGoogleAiSearch(GOOGLE_AI_SEARCH_URL);
+    }
+
+    private void showGoogleAiSearch(String url) {
+        saveDisplayedScroll();
+        destroyAiSearchWebView();
+        pendingTransition = TRANSITION_FORWARD;
+        screen = Screen.AI_SEARCH;
+        LinearLayout root = col();
+        root.setBackgroundColor(BG);
+        LinearLayout bar = row();
+        bar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        TextView back = tv("←", 24, INK, false);
+        back.setGravity(Gravity.CENTER);
+        back.setContentDescription("ニュースに戻る");
+        back.setOnClickListener(v -> closeGoogleAiSearch());
+        pressable(back);
+        bar.addView(back, new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView title = tv("Google AI検索", 16, INK, true);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(title, weight(1f));
+        TextView reload = tv("↻", 22, GRAY, false);
+        reload.setGravity(Gravity.CENTER);
+        reload.setContentDescription("再読み込み");
+        reload.setOnClickListener(v -> {
+            if (aiSearchWebView != null) {
+                aiSearchWebView.reload();
+            }
+        });
+        pressable(reload);
+        bar.addView(reload, new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(bar, fixedRow(52));
+
+        ProgressBar progress = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
+        progress.setContentDescription("読み込み中");
+        root.addView(progress, fixedRow(2));
+
+        WebView webView = new WebView(this);
+        aiSearchWebView = webView;
+        webView.setBackgroundColor(Color.WHITE);
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setLoadsImagesAutomatically(true);
+        // Same mobile-Chrome UA as the other in-app pages:
+        // the default WebView UA gets a reduced Google page.
+        settings.setUserAgentString(NewsStore.UA);
+        settings.setSaveFormData(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSafeBrowsingEnabled(true);
+        // Source links often target a new window; route them
+        // back into this same WebView instead of dropping
+        // them or leaving the app.
+        settings.setSupportMultipleWindows(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance()
+                .setAcceptThirdPartyCookies(webView, false);
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view,
+                    int newProgress) {
+                progress.setVisibility(newProgress >= 100
+                        ? View.GONE : View.VISIBLE);
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView view,
+                    android.webkit.ValueCallback<Uri[]>
+                            filePathCallback,
+                    FileChooserParams fileChooserParams) {
+                // AI Mode image/file attachment: hand the
+                // system picker result back to the page.
+                if (aiSearchFileCallback != null) {
+                    aiSearchFileCallback.onReceiveValue(null);
+                }
+                aiSearchFileCallback = filePathCallback;
+                try {
+                    startActivityForResult(
+                            fileChooserParams.createIntent(),
+                            4205);
+                    return true;
+                } catch (Exception e) {
+                    aiSearchFileCallback = null;
+                    return false;
+                }
+            }
+
+            @Override
+            public boolean onCreateWindow(WebView view,
+                    boolean isDialog, boolean isUserGesture,
+                    android.os.Message resultMsg) {
+                WebView popup = new WebView(
+                        MainActivity.this);
+                popup.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(
+                            WebView v,
+                            WebResourceRequest request) {
+                        if (aiSearchWebView != null
+                                && isAiSearchInAppUrl(
+                                        request.getUrl())) {
+                            aiSearchWebView.loadUrl(request
+                                    .getUrl().toString());
+                        } else {
+                            openUrl(request.getUrl()
+                                    .toString());
+                        }
+                        v.post(() -> v.destroy());
+                        return true;
+                    }
+                });
+                WebView.WebViewTransport transport =
+                        (WebView.WebViewTransport)
+                                resultMsg.obj;
+                transport.setWebView(popup);
+                resultMsg.sendToTarget();
+                return true;
+            }
+        });
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                    WebView view, WebResourceRequest request) {
+                if (isAiSearchInAppUrl(request.getUrl())) {
+                    return false;
+                }
+                openUrl(request.getUrl().toString());
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view,
+                    String finishedUrl) {
+                progress.setVisibility(View.GONE);
+                CookieManager.getInstance().flush();
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view,
+                    RenderProcessGoneDetail detail) {
+                if (view != aiSearchWebView) return true;
+                String retryUrl = view.getUrl();
+                destroyAiSearchWebView();
+                if (screen != Screen.AI_SEARCH || isFinishing()
+                        || isDestroyed()) {
+                    return true;
+                }
+                long now = System.currentTimeMillis();
+                if (retryUrl != null && !retryUrl.isEmpty()
+                        && now - aiSearchRendererGoneAt
+                                > 10000) {
+                    aiSearchRendererGoneAt = now;
+                    showGoogleAiSearch(retryUrl);
+                } else {
+                    Toast.makeText(MainActivity.this,
+                            "ページを表示できませんでした",
+                            Toast.LENGTH_SHORT).show();
+                    closeGoogleAiSearch();
+                }
+                return true;
+            }
+        });
+        webView.setDownloadListener(
+                (downloadUrl, userAgent, contentDisposition,
+                        mimeType, contentLength) ->
+                        openUrl(downloadUrl));
+        webView.loadUrl(url);
+        root.addView(webView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentViewWithInsets(root);
+    }
+
+    private void closeGoogleAiSearch() {
+        destroyAiSearchWebView();
+        pendingTransition = TRANSITION_BACK;
+        showList();
+    }
+
+    private void destroyAiSearchWebView() {
+        if (aiSearchFileCallback != null) {
+            aiSearchFileCallback.onReceiveValue(null);
+            aiSearchFileCallback = null;
+        }
+        if (aiSearchWebView != null) {
+            WebView view = aiSearchWebView;
+            aiSearchWebView = null;
+            view.stopLoading();
+            if (view.getParent() instanceof ViewGroup) {
+                ((ViewGroup) view.getParent()).removeView(view);
+            }
+            view.destroy();
+        }
     }
 
     /** Settings from the カクヨム header gear. */
@@ -2178,6 +2462,7 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
+        destroyAiSearchWebView();
         if (!XXX_SOURCE.equals(source)
                 && screen != Screen.XXX) {
             pendingTransition = TRANSITION_TAB;
@@ -9409,6 +9694,13 @@ public class MainActivity extends Activity {
                 && kakuyomuViewer != null
                 && kakuyomuViewer.onBackPressed()) {
             // Internal Kakuyomu navigation consumed the press.
+        } else if (screen == Screen.AI_SEARCH) {
+            if (aiSearchWebView != null
+                    && aiSearchWebView.canGoBack()) {
+                aiSearchWebView.goBack();
+            } else {
+                closeGoogleAiSearch();
+            }
         } else if (screen == Screen.SETTINGS) {
             leaveSettings();
         } else if (screen == Screen.DETAIL) {

@@ -442,11 +442,19 @@ public class MainActivityLayoutTest {
         assertNotNull("status line missing", status);
         assertOnScreen("status", status);
 
-        // Bottom tab bar switches sources; settings gear top-left,
-        // no search icon in header.
+        // Bottom tab bar switches sources; settings gear
+        // top-left, Google AI検索 search button top-right
+        // (monochrome icon, not an emoji glyph).
         assertNotNull("settings gear missing",
                 findByDescription(activity, "設定"));
-        assertTrue("search icon should be gone",
+        View aiSearch = findByDescription(activity,
+                "Google AI検索");
+        assertNotNull("AI search button missing", aiSearch);
+        assertOnScreen("AI search button", aiSearch);
+        assertTrue("AI search button should be top-right",
+                topOf(aiSearch) < H / 4
+                        && aiSearch.getLeft() > W / 2);
+        assertTrue("search emoji should not be used",
                 findText(activity, "🔍") == null);
         // ニュース is the bottom tab; Yahoo! / 5chまとめ etc. are
         // services in the row under the top bar.
@@ -525,6 +533,71 @@ public class MainActivityLayoutTest {
                         && !stored.toString().contains("化学"));
         assertTrue("kept category cache should remain",
                 stored.toString().contains("テスト見出し"));
+    }
+
+
+    @Test
+    public void googleAiSearchOpensInAppWebView()
+            throws Exception {
+        // URL contract: AI Mode (udm=50), Japanese UI; web
+        // pages stay in-app, non-web schemes leave.
+        assertTrue(MainActivity.GOOGLE_AI_SEARCH_URL
+                .contains("google.com/search?udm=50"));
+        assertTrue(MainActivity.isAiSearchInAppUrl(
+                android.net.Uri.parse(
+                        "https://example.com/article")));
+        assertFalse(MainActivity.isAiSearchInAppUrl(
+                android.net.Uri.parse("tel:09000000000")));
+        seedCache();
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        View button = null;
+        for (int i = 0; i < 100 && button == null; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            button = findByDescription(activity,
+                    "Google AI検索");
+            if (button == null) Thread.sleep(50);
+        }
+        assertNotNull("AI search button missing", button);
+        button.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        // Results render inside the app: title bar plus a
+        // WebView filling most of the screen, no bottom nav.
+        assertNotNull("AI search title missing",
+                findText(activity, "Google AI検索"));
+        android.webkit.WebView webView = findView(activity,
+                android.webkit.WebView.class);
+        assertNotNull("AI search WebView missing", webView);
+        // Robolectric's WebView measures at 0px (no native
+        // peer), so assert the fill-remaining layout params
+        // that give it the whole area under the title bar
+        // on device instead of a pixel height.
+        android.widget.LinearLayout.LayoutParams webParams =
+                (android.widget.LinearLayout.LayoutParams)
+                        webView.getLayoutParams();
+        assertTrue("WebView should fill remaining height",
+                webParams.height == 0
+                        && webParams.weight == 1f
+                        && webParams.width
+                                == ViewGroup.LayoutParams
+                                        .MATCH_PARENT);
+        assertEquals(MainActivity.GOOGLE_AI_SEARCH_URL,
+                org.robolectric.Shadows.shadowOf(webView)
+                        .getLastLoadedUrl());
+        // Back arrow returns to the news list.
+        View back = findByDescription(activity,
+                "ニュースに戻る");
+        assertNotNull("back button missing", back);
+        back.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNull("WebView should be gone after back",
+                findView(activity,
+                        android.webkit.WebView.class));
+        assertNotNull("news list should return",
+                findByDescription(activity, "Google AI検索"));
     }
 
     @Test
