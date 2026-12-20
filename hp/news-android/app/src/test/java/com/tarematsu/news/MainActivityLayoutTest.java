@@ -6895,6 +6895,33 @@ public class MainActivityLayoutTest {
                 NewsStore.sourceCategoryLabels("睡眠")[0]);
     }
 
+    /**
+     * Sleep material: in-app touch spans and XXX playback
+     * spans are recorded encrypted on device; foreground
+     * app intervals stay empty until usage access is
+     * granted (settings special access).
+     */
+    @Test
+    public void sleepMaterialRecordsTouchAndXxxSpans() {
+        android.content.Context context =
+                org.robolectric.RuntimeEnvironment
+                        .getApplication();
+        long now = System.currentTimeMillis();
+        SleepMaterial.noteInteraction(context);
+        assertFalse(SleepMaterial.touchSpans(context, now + 1000)
+                .isEmpty());
+        SleepMaterial.noteXxxActive(context, true);
+        assertFalse(SleepMaterial.xxxSpans(context, now + 1000)
+                .isEmpty());
+        SleepMaterial.noteXxxActive(context, false);
+        // Usage access is a settings special access; under
+        // Robolectric the app-op reads as allowed, so only
+        // assert the read path never throws.
+        SleepMaterial.hasUsageAccess(context);
+        assertNotNull(SleepMaterial
+                .foregroundAppIntervals(context, now));
+    }
+
     private static void setField(Object target, String name,
             Object value) throws Exception {
         field(target, name).set(target, value);

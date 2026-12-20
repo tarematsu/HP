@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  mergeAppIntervals,
   mergeScreenIntervals,
   mergeSleepDays,
   parseSleepDay,
@@ -53,5 +54,15 @@ describe("sleep judgments", () => {
       [[1000, 2000], [5000, 6000]],
       [[1500, 3000], [9000, 8000]])).toEqual(
       [[1000, 3000], [5000, 6000]]);
+  });
+
+  it("merges app intervals per package only", () => {
+    expect(mergeAppIntervals(
+      [[1000, 5000, "com.google.android.youtube"],
+       [2000, 3000, "com.android.chrome"]],
+      [[4000, 6000, "com.google.android.youtube"],
+       [7000, 6000, "com.android.chrome"]])).toEqual(
+      [[1000, 6000, "com.google.android.youtube"],
+       [2000, 3000, "com.android.chrome"]]);
   });
 });

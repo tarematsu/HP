@@ -505,6 +505,15 @@ public class MainActivity extends Activity {
             };
 
     @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        // Sleep judgment material: an in-app operation span
+        // (touch / scroll / key), so フェリス can tell real
+        // in-bed use from a video left playing untouched.
+        SleepMaterial.noteInteraction(this);
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
@@ -1563,6 +1572,11 @@ public class MainActivity extends Activity {
         body.addView(pairingTitle);
         body.addView(pairingPanel());
 
+        TextView sleepTitle = tv("睡眠", 15, INK, true);
+        sleepTitle.setPadding(0, dp(14), 0, 0);
+        body.addView(sleepTitle);
+        body.addView(sleepUsagePanel());
+
         TextView mailTitle = tv("メール", 15, INK, true);
         mailTitle.setPadding(0, dp(14), 0, 0);
         body.addView(mailTitle);
@@ -1758,6 +1772,43 @@ public class MainActivity extends Activity {
                 line.addView(remove, wrap());
                 panel.addView(line);
             }
+        }
+        return panel;
+    }
+
+    /**
+     * 睡眠: usage access lets フェリス see which app was in
+     * the foreground when, so a video left playing in bed
+     * is not counted as phone use trimming the sleep span.
+     * Read once at sleep refresh, never polled. The grant
+     * itself is a system special-access screen.
+     */
+    private LinearLayout sleepUsagePanel() {
+        LinearLayout panel = col();
+        panel.setPadding(0, dp(6), 0, 0);
+        boolean granted = SleepMaterial.hasUsageAccess(this);
+        TextView state = tv(granted
+                        ? "アプリ使用状況：許可済み"
+                        : "アプリ使用状況：未許可（睡眠判定に使用）",
+                13, GRAY, false);
+        panel.addView(state);
+        if (!granted) {
+            TextView button = tv("使用状況へのアクセスを許可",
+                    14, BLUE, true);
+            button.setGravity(Gravity.CENTER);
+            button.setPadding(dp(16), dp(8), dp(16), dp(8));
+            button.setBackground(outline(BLUE, 24));
+            button.setOnClickListener(v -> {
+                try {
+                    startActivity(new Intent(
+                            android.provider.Settings
+                                    .ACTION_USAGE_ACCESS_SETTINGS));
+                } catch (Exception ignored) {
+                }
+            });
+            LinearLayout.LayoutParams params = wrap();
+            params.topMargin = dp(8);
+            panel.addView(button, params);
         }
         return panel;
     }
@@ -2224,6 +2275,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         setStatusBarHidden(true);
+        // Sleep material: XXX playback span (the span itself
+        // carries no content; it only marks video time).
+        SleepMaterial.noteXxxActive(this, true);
         xxxPlayer.attach(container);
         xxxPlayer.authenticate();
     }
@@ -2258,6 +2312,7 @@ public class MainActivity extends Activity {
 
     /** XXX exit: lock the player and drop the secure flag. */
     private void exitXxx() {
+        SleepMaterial.noteXxxActive(this, false);
         setStatusBarHidden(false);
         if (xxxPlayer != null) xxxPlayer.lock();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);

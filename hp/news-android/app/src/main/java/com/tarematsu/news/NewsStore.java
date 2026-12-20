@@ -4827,20 +4827,37 @@ final class NewsStore {
         return items;
     }
 
-    /** Best-effort upload of screen on/off intervals. */
+    /**
+     * Best-effort upload of judgment material: screen
+     * on/off intervals, in-app touch spans, XXX playback
+     * spans, and foreground-app intervals (UsageStats,
+     * read once here -- never polled; empty until the user
+     * grants usage access in settings). The app names let
+     * フェリス tell 動画流しっぱなし from in-bed phone use.
+     */
     private static void uploadSleepScreenMaterial(
             Context context, String token, long now) {
         try {
             List<long[]> intervals =
                     SleepMaterial.screenOnIntervals(context, now);
-            if (intervals.isEmpty()) return;
-            JSONArray rows = new JSONArray();
-            for (long[] interval : intervals) {
-                rows.put(new JSONArray()
-                        .put(interval[0]).put(interval[1]));
-            }
+            List<long[]> touch =
+                    SleepMaterial.touchSpans(context, now);
+            List<long[]> xxx =
+                    SleepMaterial.xxxSpans(context, now);
+            List<Object[]> apps = SleepMaterial
+                    .foregroundAppIntervals(context, now);
+            if (intervals.isEmpty() && touch.isEmpty()
+                    && xxx.isEmpty() && apps.isEmpty()) return;
             JSONObject body = new JSONObject();
-            body.put("intervals", rows);
+            body.put("intervals", spanRows(intervals));
+            body.put("touch", spanRows(touch));
+            body.put("xxx", spanRows(xxx));
+            JSONArray appRows = new JSONArray();
+            for (Object[] app : apps) {
+                appRows.put(new JSONArray()
+                        .put(app[0]).put(app[1]).put(app[2]));
+            }
+            body.put("apps", appRows);
             HttpURLConnection conn = (HttpURLConnection) new URL(
                     Routes.sleepScreenUrl()).openConnection();
             conn.setInstanceFollowRedirects(false);
@@ -4867,6 +4884,15 @@ final class NewsStore {
             // Material upload must never block the display;
             // the next refresh retries with the full set.
         }
+    }
+
+    private static JSONArray spanRows(List<long[]> spans)
+            throws Exception {
+        JSONArray rows = new JSONArray();
+        for (long[] span : spans) {
+            rows.put(new JSONArray().put(span[0]).put(span[1]));
+        }
+        return rows;
     }
 
     // ---- 資産 (Money Forward ME via homepanel-cloud) ----

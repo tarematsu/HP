@@ -39,6 +39,15 @@
         android:usesPermissionFlags="neverForLocation" />
     <!-- XXX tab entry authentication only. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Sleep judgment material: which app was in the
+         foreground when, read once at sleep-tab refresh
+         (never polled). Special access the user grants
+         from settings; without it the material is simply
+         absent. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions"
+        xmlns:tools="http://schemas.android.com/tools" />
 
     <application
         android:allowBackup="false"
