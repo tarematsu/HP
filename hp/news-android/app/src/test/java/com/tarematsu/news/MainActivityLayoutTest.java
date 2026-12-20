@@ -1994,12 +1994,13 @@ public class MainActivityLayoutTest {
                 + "\"updatedAt\":\"2026-12-18T23:00:00.000Z\"}");
         java.util.List<org.json.JSONObject> rows =
                 NewsStore.parseAssetSnapshot(snapshot);
-        // Dashboard + 保有2 (value-descending) + 支払いリスト:
-        // debts are not listed below the dashboard (they live
-        // in 口座別一覧). Category rows are not duplicated.
-        assertTrue("asset rows: " + rows.size(), rows.size() == 4);
-        // 支払いリスト is the trailing row, below 保有資産.
-        org.json.JSONObject paymentRow = rows.get(3);
+        // Dashboard + 支払いリスト only: the 保有資産 holdings
+        // list was removed (口座別一覧 already lists every
+        // account), debts live in 口座別一覧, and category
+        // rows are not duplicated.
+        assertTrue("asset rows: " + rows.size(), rows.size() == 2);
+        // 支払いリスト is the trailing row.
+        org.json.JSONObject paymentRow = rows.get(1);
         assertEquals("支払いリスト",
                 paymentRow.optString("marketName"));
         org.json.JSONArray payments =
@@ -2071,10 +2072,13 @@ public class MainActivityLayoutTest {
         assertEquals("SBI証券", rows.get(0)
                 .optJSONArray("assetAccounts").optJSONObject(0)
                 .optString("name"));
-        assertEquals("ファンドA", rows.get(1).optString("marketName"));
-        assertEquals("普通預金", rows.get(2).optString("marketName"));
-        assertTrue(rows.get(0).optInt("marketOrder")
-                < rows.get(1).optInt("marketOrder"));
+        // No holdings rows below the dashboard.
+        for (org.json.JSONObject row : rows) {
+            assertFalse("ファンドA".equals(
+                    row.optString("marketName")));
+            assertFalse("普通預金".equals(
+                    row.optString("marketName")));
+        }
         // Debt detail rides on the dashboard for the 口座別一覧
         // debt-row tap; no debt row in the bottom list.
         for (org.json.JSONObject row : rows) {
@@ -2341,7 +2345,7 @@ public class MainActivityLayoutTest {
         assertTrue(payRows.size() == 1);
         assertTrue(payRows.get(0)
                 .optJSONArray("assetPayments") != null);
-        // 資産: dashboard + holdings, no payment list.
+        // 資産: dashboard only, no payment list.
         java.util.List<org.json.JSONObject> assetRows =
                 NewsStore.parseAssetSnapshot(
                         snapshot, card, "assets");
@@ -2350,6 +2354,7 @@ public class MainActivityLayoutTest {
         }
         assertEquals("assets",
                 assetRows.get(0).optString("assetView"));
+        assertTrue(assetRows.size() == 1);
         // Assets above, liabilities below, even when the liability
         // is larger than a small asset account.
         assertEquals("SBI証券",
@@ -2421,11 +2426,11 @@ public class MainActivityLayoutTest {
                 + "\"nextPaymentDate\":\"2027-01-10\"}]"));
         java.util.List<org.json.JSONObject> debtRows =
                 NewsStore.parseAssetSnapshot(snapshot2);
-        // Bottom list stays holdings-only even with two debts
-        // (plus the trailing 支払いリスト row).
+        // Dashboard + trailing 支払いリスト row even with two
+        // debts; no holdings rows.
         assertTrue("debt rows listed: " + debtRows.size(),
-                debtRows.size() == 4);
-        org.json.JSONArray smbcPayments = debtRows.get(3)
+                debtRows.size() == 2);
+        org.json.JSONArray smbcPayments = debtRows.get(1)
                 .optJSONArray("assetPayments");
         // 通常分＋リボは合計1行（内訳併記）: 家賃 + 三井住友合計.
         // 家賃 Dec + Jan (先回り) + 三井住友合計.
@@ -2976,6 +2981,20 @@ public class MainActivityLayoutTest {
         assertEquals(R.drawable.service_sbi,
                 MainActivity.mailSenderIconResource(
                         "SBI証券 <info@sbisec.co.jp>"));
+        // Morning icon collection (2026-12-20): ヤマト運輸 /
+        // GitHub / DoorDash / カクヨム bundled official icons.
+        assertEquals(R.drawable.service_yamato,
+                MainActivity.mailSenderIconResource(
+                        "ヤマト運輸 <info@kuronekoyamato.co.jp>"));
+        assertEquals(R.drawable.service_github,
+                MainActivity.mailSenderIconResource(
+                        "GitHub <notifications@github.com>"));
+        assertEquals(R.drawable.service_doordash,
+                MainActivity.mailSenderIconResource(
+                        "DoorDash <no-reply@doordash.com>"));
+        assertEquals(R.drawable.service_kakuyomu,
+                MainActivity.mailSenderIconResource(
+                        "カクヨム <info@kakuyomu.jp>"));
         assertEquals(0,
                 MainActivity.mailSenderIconResource(
                         "山田太郎 <taro@example.com>"));

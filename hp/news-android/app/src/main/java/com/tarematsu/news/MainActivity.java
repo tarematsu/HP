@@ -3898,6 +3898,20 @@ public class MainActivity extends Activity {
         if (domain.contains("yaoko")) {
             return R.drawable.service_yaoko;
         }
+        if (domain.contains("kuronekoyamato")
+                || domain.contains("yamato-hd")) {
+            return R.drawable.service_yamato;
+        }
+        if (domain.equals("github.com")
+                || domain.endsWith(".github.com")) {
+            return R.drawable.service_github;
+        }
+        if (domain.contains("doordash")) {
+            return R.drawable.service_doordash;
+        }
+        if (domain.contains("kakuyomu")) {
+            return R.drawable.service_kakuyomu;
+        }
         // Display-name matches for senders whose address
         // domain does not carry the brand.
         if (lowerName.contains("dmm")) {
@@ -4543,14 +4557,14 @@ public class MainActivity extends Activity {
      * 資産 dashboard header in Money Forward style: 総資産 with
      * 前日比, 純資産, 資産推移 graph, 内訳 pie chart with legend,
      * and 口座別一覧 (debts live there; tapping a debt row opens
-     * its repayment simulation). Holdings/assets only follow
-     * as ordinary rows below.
+     * its repayment simulation). No holdings list follows:
+     * 口座別一覧 already covers it.
      */
     private View assetDashboardRow(JSONObject article) {
         LinearLayout root = col();
         root.setPadding(dp(16), dp(16), dp(16), dp(8));
         root.setBackgroundColor(BG);
-        // Asset tab categories: 資産 (dashboard + holdings),
+        // Asset tab categories: 資産 (dashboard only),
         // 使った額 (card usage only), 支払い (separate row).
         // Legacy cached rows have no assetView: show everything.
         String assetView = article.optString("assetView");
@@ -4702,8 +4716,8 @@ public class MainActivity extends Activity {
                         android.text.TextUtils.TruncateAt.END);
                 nameCol.addView(name);
                 // No auxiliary notes in 口座別一覧 (all removed
-                // by user request); payments are listed below
-                // 保有資産 instead.
+                // by user request); payments live in the
+                // 口座引き落とし category instead.
                 line.addView(nameCol, weight(1f));
                 TextView value = tv(NewsStore.formatYen(amount), 15,
                         amount < 0 ? Color.rgb(235, 90, 90) : INK,
@@ -4744,9 +4758,9 @@ public class MainActivity extends Activity {
             renderSpentSection(spentBox, article,
                     spentPrevMonth);
         }
-        if (showAssets) {
-            root.addView(assetSectionTitle("保有資産"));
-        }
+        // No 保有資産 section: 口座別一覧 already lists every
+        // account/holding, so the duplicate list was removed
+        // (user request 2026-12-20).
         return root;
     }
 
@@ -5054,7 +5068,7 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 支払いリスト below 保有資産, in exactly two groups
+     * 支払いリスト in the 口座引き落とし category, in exactly two groups
      * （今月支払い / 来月支払い, each with its total): each
      * upcoming payment with date, amount, debit bank
      * （三井住友カード・楽天はゆうちょ、Oliveは三井住友銀行）

@@ -162,7 +162,7 @@ test('publish writes the snapshot body before the checkpoint marker', async () =
   const puts = [];
   const bucket = {
     async head() { return null; },
-    async put(key, body, options) { puts.push({ key, customMetadata: options?.customMetadata }); },
+    async put(key, body, options) { puts.push({ key, body, customMetadata: options?.customMetadata }); },
   };
   const published = await publishFeedSnapshot({ DATA_BUCKET: bucket }, [
     {
@@ -194,6 +194,14 @@ test('publish writes the snapshot body before the checkpoint marker', async () =
     'video/active-playback/v1-anime.json',
   ]);
   assert.deepEqual(published.categoryCounts, { vertical: 1, horizontal: 1, anime: 1 });
+  // The horizontal anime-classified row (id 3) must not leak into
+  // the horizontal feed; anime lives in the anime feed only
+  // (user check 2026-12-20). Bodies are v5 tuples
+  // [id, mediaUrl, firstSeenMs, flag].
+  const categoryIds = (put) => JSON.parse(put.body).items.map((item) => item[0]);
+  assert.deepEqual(categoryIds(puts[2]), [2]);
+  assert.deepEqual(categoryIds(puts[3]), [1]);
+  assert.deepEqual(categoryIds(puts[4]), [3]);
   assert.equal(puts[4].customMetadata.category, 'anime');
   assert.equal(puts[4].customMetadata.rowCount, '1');
   assert.equal(puts[1].customMetadata.feedVersion, '42');

@@ -3076,9 +3076,9 @@ final class NewsStore {
                 && !"メール".equals(sourceOfKey(category))) {
             throw new java.io.IOException(category + " 取得0件");
         }
-        // 資産 is a snapshot (total + breakdown + holdings), not a
+        // 資産 is a snapshot (dashboard + payment list), not a
         // feed: keep every row and drop the previous snapshot
-        // wholesale below so sold holdings do not linger.
+        // wholesale below so stale rows do not linger.
         boolean assetSnapshot = "資産".equals(sourceOfKey(category))
                 || "メール".equals(sourceOfKey(category))
                 || "天気".equals(sourceOfKey(category))
@@ -4856,8 +4856,8 @@ final class NewsStore {
     // POSTs a snapshot to the cloud (R2); this app only reads it
     // back as a paired device (see Pairing).
     // Rows reuse the 株価 market-row shape:
-    // 総資産 (with history series for the graph), 内訳 categories,
-    // then holdings by value. Offline display / pull refresh /
+    // 総資産 (with history series for the graph) and 内訳 /
+    // 口座別一覧 in the dashboard header. Offline display / pull refresh /
     // Wi-Fi auto-refresh work unchanged.
     static final String ASSETS_URL = Routes.assetsUrl();
     static final String CARD_USAGE_URL = Routes.cardUsageUrl();
@@ -5769,8 +5769,8 @@ final class NewsStore {
     }
 
     /**
-     * Asset/liability ordering used everywhere (口座別一覧・内訳・
-     * 保有資産): assets (non-negative) first, liabilities below,
+     * Asset/liability ordering used everywhere (口座別一覧・内訳):
+     * assets (non-negative) first, liabilities below,
      * each group by absolute amount descending.
      */
     static int compareAssetAmounts(long a, long b) {
@@ -6540,7 +6540,7 @@ final class NewsStore {
     }
 
     /**
-     * Upcoming payments (支払いリスト below 保有資産), split
+     * Upcoming payments (支払いリスト), split
      * into 今月支払い / 来月支払い groups: each debt's monthly
      * payment plus Olive's month-to-date card total, with
      * payment date, debit bank, and whether that bank's
@@ -7224,7 +7224,7 @@ final class NewsStore {
     }
 
     /**
-     * Asset tab categories: 資産 (dashboard + holdings),
+     * Asset tab categories: 資産 (dashboard only),
      * 使った額 (card usage only), 支払い管理 (payment list only).
      * Empty view keeps the legacy combined layout (old cache /
      * tests). All three read the same snapshot + card usage.
@@ -7275,7 +7275,6 @@ final class NewsStore {
                                     + ")"
                             : "");
         }
-        JSONArray holdings = snapshot.optJSONArray("holdings");
         JSONArray history = snapshot.optJSONArray("history");
 
         StringBuilder body = new StringBuilder();
@@ -7492,8 +7491,7 @@ final class NewsStore {
             accountTotals.merge("Oliveカード",
                     oliveUnpaid, Long::sum);
         }
-        // Debts are shown only in 口座別一覧 (the list below the
-        // dashboard is holdings/assets only). The snapshot
+        // Debts are shown only in 口座別一覧. The snapshot
         // categories usually carry them as liability accounts;
         // add any debt not already there so every debt has a
         // tappable row opening its repayment simulation.
@@ -7586,8 +7584,8 @@ final class NewsStore {
                     sortedDebtList, entry.getKey());
             if (debtIndex >= 0 && entry.getValue() < 0) {
                 // No auxiliary note in 口座別一覧 (user request);
-                // payment details live in 支払いリスト below
-                // 保有資産 and in the repayment detail.
+                // payment details live in 支払いリスト and in
+                // the repayment detail.
                 account.put("debtDetailIndex", debtIndex);
             }
             dashAccounts.put(account);
@@ -7671,61 +7669,12 @@ final class NewsStore {
         // Category rows are not listed separately: the dashboard
         // header already shows 内訳 (donut) and 口座別一覧, and
         // duplicate rows only added clutter (and a share percent
-        // against negative net assets).
-
-        if (holdings != null) {
-            List<JSONObject> sorted = new ArrayList<>();
-            for (int i = 0; i < holdings.length(); i++) {
-                JSONObject holding = holdings.optJSONObject(i);
-                // Bottom list is holdings/assets only; a negative
-                // holding is a liability and belongs in 口座別一覧.
-                if (holding != null
-                        && holding.optLong("valueYen", 0) >= 0) {
-                    sorted.add(holding);
-                }
-            }
-            Collections.sort(sorted, (a, b) ->
-                    compareAssetAmounts(a.optLong("valueYen", 0),
-                            b.optLong("valueYen", 0)));
-            for (int i = 0; i < sorted.size(); i++) {
-                JSONObject holding = sorted.get(i);
-                long value = holding.optLong("valueYen", 0);
-                String meta = holding.optString("category");
-                String institution =
-                        holding.optString("institution");
-                if (!institution.isEmpty()) {
-                    meta = meta.isEmpty() ? institution
-                            : meta + "・" + institution;
-                }
-                StringBuilder holdingBody = new StringBuilder();
-                holdingBody.append(holding.optString("name"))
-                        .append("\n\n評価額　")
-                        .append(formatYen(value)).append("\n");
-                if (!meta.isEmpty()) {
-                    holdingBody.append("区分　").append(meta)
-                            .append("\n");
-                }
-                String account = holding.optString("account");
-                if (!account.isEmpty()) {
-                    holdingBody.append("口座　").append(account)
-                            .append("\n");
-                }
-                JSONObject item = externalItem("資産",
-                        holding.optString("name") + "　"
-                                + formatYen(value),
-                        "https://moneyforward.com/#holding-" + i,
-                        meta, updatedAt);
-                item.put("marketOrder", 100 + i);
-                item.put("marketName", holding.optString("name"));
-                item.put("marketPrice", formatYen(value));
-                item.put("marketChange", meta);
-                item.put("marketUp", value >= 0);
-                item.put("body", holdingBody.toString());
-                item.put("commentsDisabled", true);
-                item.put("commentsExhausted", true);
-                items.add(item);
-            }
-        }
+        // against negative net assets). The 保有資産 holdings
+        // list was removed for the same reason (user request
+        // 2026-12-20): 口座別一覧 already lists every account,
+        // so holdings are no longer emitted as rows. Snapshot
+        // holdings still feed the 株価 category's owned-fund
+        // selection elsewhere.
 
         if (debts != null) {
             // Debt details ride on the dashboard item; they are
@@ -7869,8 +7818,8 @@ final class NewsStore {
             totalItem.put("assetDebtDetails", debtDetails);
         }
 
-        // 支払いリスト below 保有資産: a trailing row (after the
-        // holdings, marketOrder 900) listing each upcoming
+        // 支払いリスト: a trailing row (marketOrder 900)
+        // listing each upcoming
         // payment with its date, debit bank and balance check.
         JSONArray payments = buildAssetPayments(
                 debts, snapshot.optJSONArray("recurringPayments"),
@@ -8048,7 +7997,7 @@ final class NewsStore {
             return only;
         }
         if ("assets".equals(view)) {
-            // 資産: dashboard + holdings, no payment list
+            // 資産: dashboard only, no payment list
             // (that is the 支払い管理 category now).
             List<JSONObject> only = new ArrayList<>();
             for (JSONObject item : items) {
