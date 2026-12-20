@@ -4226,8 +4226,8 @@ public class MainActivity extends Activity {
             label = "給"; color = Color.rgb(0, 160, 120);
         } else if (n.contains("送金")) {
             label = "送"; color = Color.rgb(120, 130, 145);
-        } else if (n.contains("前月余剰")) {
-            label = "余"; color = MF_TEAL;
+        } else if (n.contains("前月繰越")) {
+            label = "繰"; color = MF_TEAL;
         } else if (!n.isEmpty()) {
             label = n.substring(0, 1);
         }
@@ -5002,16 +5002,12 @@ public class MainActivity extends Activity {
         if (now <= 0) now = System.currentTimeMillis();
         String[] paymentGroups =
                 NewsStore.paymentGroupLabels(now);
-        boolean hasCash = article.has("assetCashYen");
-        long[] balances = hasCash
-                ? NewsStore.paymentGroupBalances(payments,
-                        article.optLong("assetCashYen", 0), now)
-                : null;
         // 月×口座 columns: each month splits into per-bank
         // columns （ゆうちょ銀行 / 三井住友銀行 ...), each
         // with its own month-end remaining at the bottom
-        // right; the overall 差し引き余剰 stays one line at
-        // the month's end. Older cached rows may lack
+        // right. No overall 差し引き余剰 line: next month's
+        // 前月繰越 row carries the same figure (user request
+        // 2026-12-20). Older cached rows may lack
         // assetBankCash; columns still split, remainings
         // just stay hidden until the next refresh.
         JSONObject bankCash =
@@ -5036,7 +5032,6 @@ public class MainActivity extends Activity {
                 root.addView(spacer);
             }
             // Heading is the group name only: no 総額 / 余剰
-            // beside it (差し引き余剰 is at the list bottom).
             TextView groupTitle = tv(group, 14, INK, true);
             groupTitle.setPadding(0, dp(12), 0, dp(2));
             root.addView(groupTitle);
@@ -5055,7 +5050,7 @@ public class MainActivity extends Activity {
                         rows.add(i);
                     }
                 }
-                // 前月余剰 per bank, shown like income on the
+                // 前月繰越 per bank, shown like income on the
                 // 1st at the top of each 来月 column.
                 boolean carryover = groupIndex == 1
                         && bankEnds.get(0).containsKey(bank);
@@ -5092,7 +5087,7 @@ public class MainActivity extends Activity {
                     long carry = bankEnds.get(0).get(bank);
                     root.addView(paymentOneLine(
                             nextMonthFirstText(now)
-                                    + " 前月余剰",
+                                    + " 前月繰越",
                             NewsStore.formatSignedYen(carry),
                             carry >= 0 ? MF_TEAL
                                     : Color.rgb(235, 90, 90),
@@ -5207,17 +5202,6 @@ public class MainActivity extends Activity {
                 none.setPadding(0, dp(4), 0, dp(8));
                 root.addView(none);
             }
-            // 差し引き余剰 at the bottom right of the month.
-            if (balances != null) {
-                long balance = balances[groupIndex];
-                TextView balanceView = tv(
-                        NewsStore.paymentBalanceText(balance),
-                        14, balance >= 0 ? MF_TEAL
-                                : Color.rgb(235, 90, 90), true);
-                balanceView.setGravity(Gravity.END);
-                balanceView.setPadding(0, dp(8), 0, dp(4));
-                root.addView(balanceView);
-            }
         }
         return root;
     }
@@ -5227,7 +5211,7 @@ public class MainActivity extends Activity {
      * The right two columns (amount, then 残り/不足/状態)
      * are fixed-width and right-aligned so digits and
      * column starts line up across rows; the tail column's
-     * right edge matches 月末残り / 差し引き余剰 below.
+     * right edge matches 月末残り below.
      * The name takes the flexible width and ellipsizes
      * first. A breakdown detail, when present, goes on a
      * small second line.
@@ -5262,7 +5246,7 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         valueParams.leftMargin = dp(6);
         top.addView(valueView, valueParams);
-        // Always present (even when empty, e.g. 前月余剰)
+        // Always present (even when empty, e.g. 前月繰越)
         // so the amount column never shifts.
         TextView tailView = tv(tail == null ? "" : tail, 12,
                 tailColor, false);

@@ -6131,11 +6131,13 @@ final class NewsStore {
     }
 
     /**
-     * 差し引き余剰 per payment group [今月, 来月]: this month
-     * ends at 現金 + future income − unpaid payments (支払い済み
-     * already reflected in 現金); next month starts from that
-     * balance as 前月余剰 (shown like salary arriving on the
-     * 1st), adds its income and subtracts all its payments.
+     * Month-end surplus per payment group [今月, 来月]: this
+     * month ends at 現金 + future income − unpaid payments
+     * (支払い済み already reflected in 現金); next month starts
+     * from that balance as 前月繰越 (shown like salary arriving
+     * on the 1st), adds its income and subtracts all its
+     * payments. Display shows only the per-bank 前月繰越 /
+     * 月末残り; no overall 差し引き余剰 line (2026-12-20).
      */
     static long[] paymentGroupBalances(JSONArray payments,
             long cashYen, long updatedAt) {
@@ -6176,7 +6178,7 @@ final class NewsStore {
     }
 
     /**
-     * Bank cash backing the 差し引き余剰: ordinary/current
+     * Bank cash backing the surplus: ordinary/current
      * bank deposits only (ゆうちょ銀行・三井住友銀行など).
      * Securities-account assets — SBI証券の預り金・MRF・現金残高
      * や投資信託 — never count toward the surplus (user
@@ -6325,7 +6327,7 @@ final class NewsStore {
      * that bank's rows (payments, future income, transfers)
      * in date order. Banks without known cash are absent.
      * Transfer cash in transit between months makes the
-     * column sum differ from the overall 差し引き余剰 by
+     * column sum differ from the overall surplus by
      * the in-transit amount; that is the real cash position.
      */
     static List<java.util.Map<String, Long>>
@@ -6410,13 +6412,6 @@ final class NewsStore {
             remainings.put(i, remaining);
         }
         return remainings;
-    }
-
-    /** "差し引き余剰 ¥61,656" / "差し引き不足 ¥1,000". */
-    static String paymentBalanceText(long balance) {
-        return balance >= 0
-                ? "差し引き余剰 " + formatYen(balance)
-                : "差し引き不足 " + formatYen(-balance);
     }
 
     /** Olive due date for a usage month "yyyy-MM": the 26th
@@ -7780,15 +7775,13 @@ final class NewsStore {
                 snapshot.optJSONArray("incomes"),
                 snapshot.optJSONArray("paidPayments"),
                 snapshot.optJSONArray("transfers"), updatedAt);
-        // 現金 for the 差し引き余剰: bank deposits only.
+        // 現金 for the surplus: bank deposits only.
         // SBI証券の現金（預り金・MRF）や投資信託は余剰に
         // 含めない (user request 2026-12-19).
         // Bank names were normalized at ingestion inside
         // buildAssetPayments, so cumulative/balance math and
         // the display columns already agree (empty -> 未設定).
-        Long bankCash = bankCashYen(categories);
-        long cashYen = bankCash == null ? 0 : bankCash;
-        boolean hasCash = bankCash != null;
+        boolean hasCash = bankCashYen(categories) != null;
         if (payments.length() > 0) {
             StringBuilder paymentBody = new StringBuilder();
             if (stale) {
@@ -7796,10 +7789,6 @@ final class NewsStore {
                         + "日付経過分は推定で表示しています\n");
             }
             String[] groupLabels = paymentGroupLabels(refAt);
-            long[] groupBalances = hasCash
-                    ? paymentGroupBalances(payments, cashYen,
-                            refAt)
-                    : null;
             JSONObject bankCashJson = new JSONObject();
             for (java.util.Map.Entry<String, Long> entry
                     : bankCashByBank(categories).entrySet()) {
@@ -7857,7 +7846,7 @@ final class NewsStore {
                                         "%02d-01",
                                         cal.get(java.util.Calendar
                                                 .MONTH) + 1))
-                                .append("　前月余剰　")
+                                .append("　前月繰越　")
                                 .append(formatSignedYen(
                                         bankEnds.get(0)
                                                 .get(bank)))
@@ -7913,11 +7902,6 @@ final class NewsStore {
                                 .append("\n");
                     }
                 }
-                if (groupBalances != null) {
-                    paymentBody.append(paymentBalanceText(
-                            groupBalances[groupIndex]))
-                            .append("\n");
-                }
             }
             JSONObject paymentItem = externalItem("資産",
                     "支払いリスト",
@@ -7935,7 +7919,6 @@ final class NewsStore {
             paymentItem.put("assetStale", stale);
             paymentItem.put("rollForward", stale);
             if (hasCash) {
-                paymentItem.put("assetCashYen", cashYen);
                 // Per-bank cash for the 月×口座 columns and
                 // each row's 残り display.
                 paymentItem.put("assetBankCash", bankCashJson);

@@ -2376,7 +2376,7 @@ public class MainActivityLayoutTest {
                 NewsStore.cashSurplusText(122618, 57298));
         assertEquals("不足 ¥10,000",
                 NewsStore.cashSurplusText(40000, 50000));
-        // 差し引き余剰の原資は銀行預金のみ: SBI証券の
+        // 余剰の原資は銀行預金のみ: SBI証券の
         // 預り金・MRFや投資信託は含めない。
         org.json.JSONArray surplusCategories =
                 new org.json.JSONArray(
@@ -2644,17 +2644,13 @@ public class MainActivityLayoutTest {
         assertEquals("今月支払い (12月) 総額116,787",
                 NewsStore.paymentGroupHeading(
                         "今月支払い (12月)", decTotal));
-        // 差し引き余剰: Dec ends at cash 100,000 - unpaid rent
+        // Month-end surplus: Dec ends at cash 100,000 - unpaid rent
         // 35,330 (paid ¥81,457 already in cash); Jan starts
-        // from that 前月余剰 and subtracts Jan rent.
+        // from that 前月繰越 and subtracts Jan rent.
         long[] balances = NewsStore.paymentGroupBalances(
                 paidPayments, 100000, dec19);
         assertTrue(balances[0] == 64670);
         assertTrue(balances[1] == 64670 - 35330);
-        assertEquals("差し引き余剰 ¥64,670",
-                NewsStore.paymentBalanceText(balances[0]));
-        assertEquals("差し引き不足 ¥1,000",
-                NewsStore.paymentBalanceText(-1000));
         // Olive 定額自動入金 transfer: Dec 28 debit from
         // ゆうちょ, Jan 5 credit to 三井住友銀行. Movement
         // rows adjust per-bank cumulative only; surplus
@@ -2829,7 +2825,7 @@ public class MainActivityLayoutTest {
         assertTrue(remainings.get(2) == 46698L);
         assertTrue(remainings.get(3) == 30052L);
         assertTrue(remainings.get(5) == 8532L);
-        // Overall 差し引き余剰 ignores the transfer (movement,
+        // Overall surplus ignores the transfer (movement,
         // not payment/income): Dec 116,728-4,648-35,330.
         // While the 30,000 is in transit (debited Dec 28,
         // credited Jan 5) the bank-column sum sits exactly
