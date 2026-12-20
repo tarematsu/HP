@@ -4652,6 +4652,12 @@ public class MainActivity extends Activity {
         if (domain.contains("kakuyomu")) {
             return R.drawable.service_kakuyomu;
         }
+        if (domain.contains("mercari")) {
+            return R.drawable.service_mercari;
+        }
+        if (domain.contains("steampowered")) {
+            return R.drawable.service_steam;
+        }
         // Display-name matches for senders whose address
         // domain does not carry the brand.
         if (lowerName.contains("dmm")) {
