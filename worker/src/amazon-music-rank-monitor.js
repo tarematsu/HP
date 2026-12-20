@@ -12,22 +12,28 @@ const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const RETRY_ATTEMPTS = 6;
 export const AMAZON_MUSIC_TOP_SCAN_RANK = 500;
 export const AMAZON_MUSIC_TOP_STATE_KEY = 'amazon-music/rank-monitor/top-500.json';
+// Returning true from visit stops the traversal; chart documents are
+// large and both callers can decide long before the last node.
 function deepValues(value, visit, depth = 0) {
-  if (depth > 20 || value === null || value === undefined) return;
+  if (depth > 20 || value === null || value === undefined) return false;
   if (Array.isArray(value)) {
-    for (const child of value) deepValues(child, visit, depth + 1);
-    return;
+    for (const child of value) {
+      if (deepValues(child, visit, depth + 1)) return true;
+    }
+    return false;
   }
   const entry = object(value);
-  if (!entry) return;
-  visit(entry);
-  for (const child of Object.values(entry)) deepValues(child, visit, depth + 1);
+  if (!entry) return false;
+  if (visit(entry)) return true;
+  for (const child of Object.values(entry)) {
+    if (deepValues(child, visit, depth + 1)) return true;
+  }
+  return false;
 }
 
 function nextChartsWidgetUrl(document) {
   let found = null;
   deepValues(document, (node) => {
-    if (found) return;
     for (const value of Object.values(node)) {
       if (typeof value !== 'string'
         || !value.includes('/api/showChartsWidget?')
@@ -35,25 +41,28 @@ function nextChartsWidgetUrl(document) {
         || !value.includes('next=')) continue;
       try {
         found = new URL(value, CATALOG_SKILL_BASE).toString();
-        return;
+        return true;
       } catch {
         // Ignore malformed pagination actions.
       }
     }
+    return false;
   });
   return found;
 }
 
 function isErrorOnlyPayload(document) {
-  let hasContent = false;
   let hasError = false;
-  deepValues(document, (node) => {
+  // Any content template settles the answer (not error-only), so stop
+  // there instead of walking the whole chart document on every page.
+  const hasContent = deepValues(document, (node) => {
     const iface = text(node?.interface) || '';
     if (iface.includes('DetailTemplateInterface')
       || iface.includes('VerticalListTemplateInterface')
-      || iface.includes('TrackListTemplateInterface')) hasContent = true;
+      || iface.includes('TrackListTemplateInterface')) return true;
     const message = text(node?.message);
     if (message && /アクションを完了できません|unable to complete|service error/i.test(message)) hasError = true;
+    return false;
   });
   return hasError && !hasContent;
 }
@@ -140,7 +149,10 @@ async function primeWebPlayer(fetchImpl, configuration) {
       headers: JSON.stringify(amazonHeaders(configuration, pageUrl)),
     }),
   });
-  await responseJson(response, 'Amazon Music /showHome');
+  // Priming only needs the request to land; parsing the full home
+  // payload on every scan slice was pure CPU overhead.
+  if (!response.ok) throw new Error(`Amazon Music /showHome failed with HTTP ${response.status}`);
+  await response.body?.cancel?.().catch(() => {});
 }
 
 async function fetchChartPage(fetchImpl, configuration, url) {

@@ -13,3 +13,17 @@ test('long scans are enqueued and a failed consumer retries without acknowledgin
   await consumeAmazonMusicScans({ messages: [entry] }, {}, async (_env, time, options) => { assert.equal(time, 1000); assert.equal(options.start, true); });
   assert.equal(ack, 1);
 });
+
+test('chained slices skip the Top500 check except every tenth slice', async () => {
+  const seen = [];
+  const runScan = async (_env, _time, options) => { seen.push(options); return { complete: true }; };
+  for (const chain of [0, 1, 9, 10, 11, 20]) {
+    const entry = {
+      body: { message_type: 'amazon-daily-50k', message_version: 1, scheduled_time: 1000 + chain, start: false, chain },
+      ack: () => {},
+      retry: () => assert.fail('must not retry'),
+    };
+    await consumeAmazonMusicScans({ messages: [entry] }, {}, runScan);
+  }
+  assert.deepEqual(seen.map((options) => options.skipTop500Check), [false, true, true, false, true, false]);
+});

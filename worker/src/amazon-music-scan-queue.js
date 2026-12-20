@@ -1,5 +1,13 @@
 export const AMAZON_SCAN_MESSAGE_TYPE = 'amazon-daily-50k';
-export const AMAZON_SCAN_MAX_CHAIN = 100;
+// 50,000 ranks at 10 pages x 20 tracks per slice need ~250 chained
+// slices; cron-triggered continues (chain 0) can also fork a chain, so
+// the cap keeps generous headroom without allowing an unbounded loop.
+export const AMAZON_SCAN_MAX_CHAIN = 400;
+// The Top500 restart check costs 25 chart pages, more than a whole scan
+// slice. Cron continues always check; chained slices check every tenth
+// slice (~2,000 ranks), so a chart update still restarts the sweep
+// promptly without stacking the check onto every invocation.
+export const AMAZON_SCAN_TOP500_CHECK_EVERY = 10;
 
 export async function enqueueAmazonMusicScan(env, scheduledTime, start = false, chain = 0) {
   if (!env?.MUSIC_PLAYLIST_QUEUE?.send) throw new Error('Amazon scan Queue binding is missing');
@@ -18,7 +26,11 @@ export async function consumeAmazonMusicScans(batch, env, runScan) {
       continue;
     }
     try {
-      const result = await runScan(env, message.scheduled_time, { start: message.start });
+      const result = await runScan(env, message.scheduled_time, {
+        start: message.start,
+        chain,
+        skipTop500Check: chain > 0 && chain % AMAZON_SCAN_TOP500_CHECK_EVERY !== 0,
+      });
       // Each invocation scans a bounded page count to stay within Worker
       // subrequest/CPU limits; chain the next slice until the scan completes.
       if (result && !result.skipped && result.complete === false && chain < AMAZON_SCAN_MAX_CHAIN) {

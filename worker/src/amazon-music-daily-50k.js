@@ -15,8 +15,16 @@ import { pagesR2ResponseKey } from './pages-response-r2.js';
 import { getJson, jstDate, PUBLIC_HEADERS, putJson, text, safeIntegerOrNull as integer } from './shared-utils.js';
 
 export const AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK = 50_000;
-export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 20;
-export const AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS = 12_000;
+// Chart pages carry 20 tracks, so a slice is 200 tracks and a full sweep
+// chains ~250 queue invocations. The previous 20-page slice also re-ran
+// the 25-page Top500 check on every invocation (45 pages of JSON parse
+// and deep traversal per slice), which exceeded the queue consumer CPU
+// cap on roughly half of the 2026-12-21 slices; the chain kept dying to
+// the DLQ and the scan never completed. Slices stay small and the
+// Top500 restart check runs only on cron-triggered continues and every
+// tenth chained slice (see amazon-music-scan-queue.js).
+export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 10;
+export const AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS = 6_000;
 export const AMAZON_MUSIC_DAILY_SCAN_STATE_KEY = 'amazon-music/rank-monitor/daily-50k.json';
 export const AMAZON_MUSIC_DAILY_SCAN_HISTORY_KEY = 'amazon-music/rank-monitor/daily-50k-history.json';
 

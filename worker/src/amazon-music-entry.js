@@ -68,11 +68,11 @@ async function collectAppleMusic(env, scheduledTime) {
   return result;
 }
 
-async function runAmazon50k(env, scheduledTime, { start = false } = {}) {
+async function runAmazon50k(env, scheduledTime, { start = false, skipTop500Check = false } = {}) {
   const serviceEnv = amazonMusicServiceEnv(env);
   const result = start
     ? await startAmazonDaily50kScan(serviceEnv, scheduledTime)
-    : await continueAmazonDaily50kScan(serviceEnv, scheduledTime);
+    : await continueAmazonDaily50kScan(serviceEnv, scheduledTime, fetch, { skipTop500Check });
   if (result?.complete) result.other_db = await persistAmazonMusicModelToOther(env, scheduledTime);
   return result;
 }
