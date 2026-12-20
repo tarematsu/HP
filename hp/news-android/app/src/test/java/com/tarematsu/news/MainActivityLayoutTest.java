@@ -543,6 +543,8 @@ public class MainActivityLayoutTest {
         // pages stay in-app, non-web schemes leave.
         assertTrue(MainActivity.GOOGLE_AI_SEARCH_URL
                 .contains("google.com/search?udm=50"));
+        assertTrue(MainActivity.googleAiSearchUrl("天気 は")
+                .contains("&q=%E5%A4%A9%E6%B0%97%20%E3%81%AF"));
         assertTrue(MainActivity.isAiSearchInAppUrl(
                 android.net.Uri.parse(
                         "https://example.com/article")));
@@ -563,13 +565,33 @@ public class MainActivityLayoutTest {
         button.performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        // Results render inside the app: title bar plus a
-        // WebView filling most of the screen, no bottom nav.
-        assertNotNull("AI search title missing",
-                findText(activity, "Google AI検索"));
+        // Seamless entry: native input first (no Google top
+        // page to tap through), WebView pre-warming hidden.
+        android.widget.EditText input =
+                (android.widget.EditText) findByDescription(
+                        activity, "AI検索の質問");
+        assertNotNull("AI search input missing", input);
+        assertNotNull("voice button missing",
+                findByDescription(activity, "音声で聞く"));
         android.webkit.WebView webView = findView(activity,
                 android.webkit.WebView.class);
+        assertNotNull("pre-warm WebView missing", webView);
+        assertEquals(View.GONE, webView.getVisibility());
+        assertEquals(MainActivity.GOOGLE_AI_SEARCH_URL,
+                org.robolectric.Shadows.shadowOf(webView)
+                        .getLastLoadedUrl());
+        // Submit goes straight to the AI answer in-app.
+        input.setText("今日の天気は");
+        input.onEditorAction(android.view.inputmethod
+                .EditorInfo.IME_ACTION_SEARCH);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("AI search title missing",
+                findText(activity, "Google AI検索"));
+        webView = findView(activity,
+                android.webkit.WebView.class);
         assertNotNull("AI search WebView missing", webView);
+        assertEquals(View.VISIBLE, webView.getVisibility());
         // Robolectric's WebView measures at 0px (no native
         // peer), so assert the fill-remaining layout params
         // that give it the whole area under the title bar
@@ -583,21 +605,96 @@ public class MainActivityLayoutTest {
                         && webParams.width
                                 == ViewGroup.LayoutParams
                                         .MATCH_PARENT);
-        assertEquals(MainActivity.GOOGLE_AI_SEARCH_URL,
+        assertEquals(MainActivity.googleAiSearchUrl(
+                        "今日の天気は"),
                 org.robolectric.Shadows.shadowOf(webView)
                         .getLastLoadedUrl());
-        // Back arrow returns to the news list.
-        View back = findByDescription(activity,
-                "ニュースに戻る");
-        assertNotNull("back button missing", back);
-        back.performClick();
+        android.webkit.WebView conversation = webView;
+        // Back to the list, then re-entry restores the same
+        // conversation WebView without reloading.
+        findByDescription(activity, "戻る").performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        assertNull("WebView should be gone after back",
+        assertNull("WebView detached on list",
                 findView(activity,
                         android.webkit.WebView.class));
-        assertNotNull("news list should return",
-                findByDescription(activity, "Google AI検索"));
+        findByDescription(activity, "Google AI検索")
+                .performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("restored title missing",
+                findText(activity, "Google AI検索"));
+        assertTrue("same conversation restored",
+                findView(activity,
+                        android.webkit.WebView.class)
+                        == conversation);
+        assertEquals(MainActivity.googleAiSearchUrl(
+                        "今日の天気は"),
+                org.robolectric.Shadows
+                        .shadowOf(conversation)
+                        .getLastLoadedUrl());
+        // New question: input with the recent query chip;
+        // back from there returns to the conversation.
+        findByDescription(activity, "新しい質問")
+                .performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("recent query chip missing",
+                findText(activity, "今日の天気は"));
+        findByDescription(activity, "戻る").performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("conversation should return",
+                findText(activity, "Google AI検索"));
+        findByDescription(activity, "戻る").performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+
+        // Article entry: headline prefilled, one-tap angle
+        // chip, back returns to the article.
+        android.widget.ListView list = null;
+        for (int i = 0; i < 100; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            list = findView(activity,
+                    android.widget.ListView.class);
+            if (list != null && list.getChildCount() > 0
+                    && findText(activity, "テスト見出し")
+                            != null) break;
+            Thread.sleep(50);
+        }
+        assertNotNull("list missing", list);
+        assertTrue(list.performItemClick(list.getChildAt(0),
+                0, list.getAdapter().getItemId(0)));
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        View aiButton = findByDescription(activity,
+                "この記事をAIに聞く");
+        assertNotNull("article AI button missing", aiButton);
+        aiButton.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        input = (android.widget.EditText) findByDescription(
+                activity, "AI検索の質問");
+        assertNotNull("article AI input missing", input);
+        assertTrue("headline prefilled",
+                input.getText().toString()
+                        .contains("テスト見出し"));
+        findText(activity, "要約して").performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        String loaded = org.robolectric.Shadows
+                .shadowOf(conversation).getLastLoadedUrl();
+        assertTrue("article question submitted: " + loaded,
+                loaded.contains("udm=50")
+                        && loaded.contains(android.net.Uri
+                                .encode("テスト見出し")));
+        findByDescription(activity, "戻る").performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("article should return",
+                findContaining(activity,
+                        "十分な長さの本文です"));
     }
 
     @Test

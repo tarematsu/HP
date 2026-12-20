@@ -412,15 +412,27 @@ public class MainActivity extends Activity {
     // XXX tab (former video-player APK): auth on entry, lock on exit.
     private XxxPlayer xxxPlayer;
     private KakuyomuViewer kakuyomuViewer;
-    // Google AI Mode (AI検索) shown in an in-app WebView from
-    // the ニュース header search button; destroyed on exit so
-    // it never pins memory behind the list.
+    // Google AI Mode (AI検索) in an in-app WebView, entered
+    // from the ニュース header button or an article. The
+    // conversation WebView is kept while in ニュース so
+    // re-entry restores it; leaving ニュース or memory
+    // pressure destroys it.
     static final String GOOGLE_AI_SEARCH_URL =
             "https://www.google.com/search?udm=50&hl=ja";
     private WebView aiSearchWebView;
+    private ProgressBar aiSearchProgress;
+    private boolean aiSearchHasResults;
+    private boolean aiSearchShowingInput;
+    private boolean aiSearchInputFromArticle;
+    private boolean aiSearchClearHistoryOnFinish;
+    private JSONObject aiSearchReturnArticle;
+    private int aiSearchReturnScrollY;
     private long aiSearchRendererGoneAt;
     private android.webkit.ValueCallback<Uri[]>
             aiSearchFileCallback;
+    // This session only; never persisted.
+    private final java.util.List<String> aiSearchRecentQueries =
+            new java.util.ArrayList<>();
     // Settings opened from the カクヨム header gear (or
     // returned to after a settings login): back goes to the
     // カクヨム list instead of the news list.
@@ -819,6 +831,16 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode,
             int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 4206
+                && resultCode == RESULT_OK && data != null) {
+            java.util.ArrayList<String> heard = data
+                    .getStringArrayListExtra(
+                            android.speech.RecognizerIntent
+                                    .EXTRA_RESULTS);
+            if (heard != null && !heard.isEmpty()) {
+                submitAiSearch(heard.get(0));
+            }
+        }
         if (requestCode == 4205
                 && aiSearchFileCallback != null) {
             aiSearchFileCallback.onReceiveValue(
@@ -914,6 +936,10 @@ public class MainActivity extends Activity {
         super.onTrimMemory(level);
         if (xxxPlayer != null && level >= TRIM_MEMORY_RUNNING_LOW) {
             xxxPlayer.onTrimMemory(screen == Screen.XXX);
+        }
+        if (level >= TRIM_MEMORY_RUNNING_LOW
+                && screen != Screen.AI_SEARCH) {
+            destroyAiSearchWebView();
         }
         if (level >= TRIM_MEMORY_BACKGROUND) {
             // Parsed category rows for every visited tab can
@@ -1257,7 +1283,6 @@ public class MainActivity extends Activity {
     // ---------- List ----------
 
     private void showList() {
-        destroyAiSearchWebView();
         screen = Screen.LIST;
         // Fixed heights for every chrome row and a fresh LayoutParams
         // per child. The previous wrap-content rows (with one shared
@@ -1511,6 +1536,7 @@ public class MainActivity extends Activity {
     }
 
 
+
     /** Web pages stay inside the AI検索 WebView; only
      * non-web schemes (tel:, mailto:, intent:, ...) leave. */
     static boolean isAiSearchInAppUrl(Uri uri) {
@@ -1523,29 +1549,238 @@ public class MainActivity extends Activity {
                 || "data".equalsIgnoreCase(scheme);
     }
 
-    /**
-     * Google AI検索 (AI Mode) in an in-app WebView: the
-     * question, the AI answer and source links all stay
-     * inside くらし. AI Mode works signed out, so no Google
-     * login is required; first-party cookies persist on
-     * device if the user signs in there anyway.
-     */
-    private void showGoogleAiSearch() {
-        showGoogleAiSearch(GOOGLE_AI_SEARCH_URL);
+    /** AI Mode results URL for one question. */
+    static String googleAiSearchUrl(String query) {
+        return GOOGLE_AI_SEARCH_URL + "&q="
+                + Uri.encode(query.trim());
     }
 
-    private void showGoogleAiSearch(String url) {
+    /**
+     * Google AI検索, seamless from ニュース: tapping the
+     * header button lands on a native dark input with the
+     * keyboard already up (the Google page pre-warms in a
+     * hidden WebView while typing), submitting goes
+     * straight to the AI answer, and leaving and re-entering
+     * restores the same conversation instead of starting
+     * over. The kept WebView is dropped when leaving
+     * ニュース for another tab or under memory pressure.
+     * AI Mode works signed out; first-party cookies persist
+     * on device if the user signs in there anyway.
+     */
+    private void showGoogleAiSearch() {
+        aiSearchReturnArticle = null;
+        if (aiSearchHasResults && aiSearchWebView != null) {
+            showAiSearchResults(null);
+        } else {
+            showAiSearchInput("", null);
+        }
+    }
+
+    /** Article detail entry: question prefilled with the
+     * headline, one-tap prompt chips, back to the article. */
+    private void showGoogleAiSearchForArticle(
+            JSONObject article) {
+        aiSearchReturnArticle = article;
+        aiSearchReturnScrollY = detailScroll == null
+                ? 0 : detailScroll.getScrollY();
+        showAiSearchInput(article.optString("title"),
+                article.optString("title"));
+    }
+
+    private void showAiSearchInput(String prefill,
+            String articleTitle) {
         saveDisplayedScroll();
-        destroyAiSearchWebView();
         pendingTransition = TRANSITION_FORWARD;
         screen = Screen.AI_SEARCH;
+        aiSearchShowingInput = true;
+        aiSearchInputFromArticle = articleTitle != null;
+        aiSearchProgress = null;
+        LinearLayout root = col();
+        root.setBackgroundColor(BG);
+        LinearLayout bar = row();
+        bar.setPadding(dp(8), dp(6), dp(12), dp(6));
+        TextView back = tv("←", 24, INK, false);
+        back.setGravity(Gravity.CENTER);
+        back.setContentDescription("戻る");
+        back.setOnClickListener(v -> {
+            if (aiSearchHasResults
+                    && aiSearchWebView != null
+                    && !aiSearchInputFromArticle) {
+                // New-question input over an existing
+                // conversation: back returns to it.
+                showAiSearchResults(null);
+            } else {
+                closeGoogleAiSearch();
+            }
+        });
+        pressable(back);
+        bar.addView(back, new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout pill = row();
+        pill.setBackground(rounded(BG2, 28));
+        pill.setPadding(dp(18), 0, dp(4), 0);
+        EditText input = new EditText(this);
+        input.setHint("AIに聞く");
+        input.setTextColor(INK);
+        input.setHintTextColor(GRAY);
+        input.setTextSize(16);
+        input.setSingleLine(true);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setPadding(0, dp(12), 0, dp(12));
+        input.setImeOptions(android.view.inputmethod
+                .EditorInfo.IME_ACTION_SEARCH);
+        input.setContentDescription("AI検索の質問");
+        input.setText(prefill);
+        input.setSelection(prefill.length());
+        input.setOnEditorActionListener((v, actionId,
+                event) -> {
+            submitAiSearch(input.getText().toString());
+            return true;
+        });
+        pill.addView(input, weight(1f));
+        ImageView mic = new ImageView(this);
+        mic.setImageResource(R.drawable.ic_mic);
+        mic.setColorFilter(GRAY);
+        mic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mic.setPadding(dp(12), dp(12), dp(12), dp(12));
+        mic.setContentDescription("音声で聞く");
+        mic.setOnClickListener(v -> startAiVoiceInput());
+        pressable(mic);
+        pill.addView(mic, new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+        bar.addView(pill, weight(1f));
+        root.addView(bar, fixedRow(60));
+
+        // One-tap prompts: for an article, headline + angle;
+        // otherwise this session's recent questions.
+        LinearLayout chips = col();
+        chips.setPadding(dp(16), dp(10), dp(16), dp(10));
+        if (articleTitle != null && !articleTitle.isEmpty()) {
+            for (String angle : new String[]{
+                    "要約して", "背景を教えて",
+                    "今後の影響は？"}) {
+                chips.addView(aiSearchChip(angle, () ->
+                        submitAiSearch(articleTitle + " "
+                                + angle)));
+            }
+        } else {
+            for (String recent : aiSearchRecentQueries) {
+                chips.addView(aiSearchChip(recent, () ->
+                        submitAiSearch(recent)));
+            }
+        }
+        root.addView(chips);
+
+        // Pre-warm the Google page behind the input so the
+        // answer starts loading the moment the question is
+        // submitted; an existing conversation stays as-is.
+        WebView webView = ensureAiSearchWebView();
+        detachFromParent(webView);
+        webView.setVisibility(View.GONE);
+        root.addView(webView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        if (!aiSearchHasResults
+                && webView.getUrl() == null) {
+            webView.loadUrl(GOOGLE_AI_SEARCH_URL);
+        }
+        setContentViewWithInsets(root);
+        input.requestFocus();
+        input.post(() -> {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod
+                            .InputMethodManager)
+                            getSystemService(
+                                    INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(input,
+                        android.view.inputmethod
+                                .InputMethodManager
+                                .SHOW_IMPLICIT);
+            }
+        });
+    }
+
+    private TextView aiSearchChip(String label,
+            Runnable action) {
+        TextView chip = tv(label, 14, INK, false);
+        chip.setSingleLine(true);
+        chip.setEllipsize(android.text.TextUtils
+                .TruncateAt.END);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setPadding(dp(16), dp(10), dp(16), dp(10));
+        chip.setMinHeight(dp(48));
+        chip.setBackground(outline(BORDER, 24));
+        chip.setOnClickListener(v -> action.run());
+        pressable(chip);
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(10);
+        chip.setLayoutParams(params);
+        return chip;
+    }
+
+    private void startAiVoiceInput() {
+        Intent intent = new Intent(
+                android.speech.RecognizerIntent
+                        .ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent
+                        .LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_LANGUAGE, "ja-JP");
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_PROMPT, "AIに聞く");
+        try {
+            startActivityForResult(intent, 4206);
+        } catch (Exception e) {
+            Toast.makeText(this, "音声入力を使えませんでした",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void submitAiSearch(String query) {
+        String trimmed = query == null ? "" : query.trim();
+        if (trimmed.isEmpty()) return;
+        aiSearchRecentQueries.remove(trimmed);
+        aiSearchRecentQueries.add(0, trimmed);
+        while (aiSearchRecentQueries.size() > 5) {
+            aiSearchRecentQueries.remove(
+                    aiSearchRecentQueries.size() - 1);
+        }
+        hideKeyboard();
+        aiSearchClearHistoryOnFinish = true;
+        showAiSearchResults(googleAiSearchUrl(trimmed));
+    }
+
+    private void hideKeyboard() {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE);
+        View focus = getCurrentFocus();
+        if (imm != null && focus != null) {
+            imm.hideSoftInputFromWindow(
+                    focus.getWindowToken(), 0);
+        }
+    }
+
+    /** Results phase; url == null restores the kept
+     * conversation without reloading it. */
+    private void showAiSearchResults(String url) {
+        hideKeyboard();
+        pendingTransition = TRANSITION_FORWARD;
+        screen = Screen.AI_SEARCH;
+        aiSearchShowingInput = false;
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         LinearLayout bar = row();
         bar.setPadding(dp(8), dp(6), dp(8), dp(6));
         TextView back = tv("←", 24, INK, false);
         back.setGravity(Gravity.CENTER);
-        back.setContentDescription("ニュースに戻る");
+        back.setContentDescription("戻る");
         back.setOnClickListener(v -> closeGoogleAiSearch());
         pressable(back);
         bar.addView(back, new LinearLayout.LayoutParams(
@@ -1553,6 +1788,17 @@ public class MainActivity extends Activity {
         TextView title = tv("Google AI検索", 16, INK, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(title, weight(1f));
+        ImageView fresh = new ImageView(this);
+        fresh.setImageResource(R.drawable.ic_search);
+        fresh.setColorFilter(GRAY);
+        fresh.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        fresh.setPadding(dp(12), dp(12), dp(12), dp(12));
+        fresh.setContentDescription("新しい質問");
+        fresh.setOnClickListener(
+                v -> showAiSearchInput("", null));
+        pressable(fresh);
+        bar.addView(fresh, new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         TextView reload = tv("↻", 22, GRAY, false);
         reload.setGravity(Gravity.CENTER);
         reload.setContentDescription("再読み込み");
@@ -1570,8 +1816,26 @@ public class MainActivity extends Activity {
                 android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         progress.setContentDescription("読み込み中");
+        progress.setVisibility(url == null
+                ? View.GONE : View.VISIBLE);
+        aiSearchProgress = progress;
         root.addView(progress, fixedRow(2));
 
+        WebView webView = ensureAiSearchWebView();
+        detachFromParent(webView);
+        webView.setVisibility(View.VISIBLE);
+        webView.onResume();
+        root.addView(webView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentViewWithInsets(root);
+        if (url != null) {
+            aiSearchHasResults = true;
+            webView.loadUrl(url);
+        }
+    }
+
+    private WebView ensureAiSearchWebView() {
+        if (aiSearchWebView != null) return aiSearchWebView;
         WebView webView = new WebView(this);
         aiSearchWebView = webView;
         webView.setBackgroundColor(Color.WHITE);
@@ -1602,8 +1866,12 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(WebView view,
                     int newProgress) {
-                progress.setVisibility(newProgress >= 100
-                        ? View.GONE : View.VISIBLE);
+                if (aiSearchProgress != null) {
+                    aiSearchProgress.setVisibility(
+                            newProgress >= 100
+                                    ? View.GONE
+                                    : View.VISIBLE);
+                }
             }
 
             @Override
@@ -1674,7 +1942,17 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view,
                     String finishedUrl) {
-                progress.setVisibility(View.GONE);
+                if (aiSearchProgress != null) {
+                    aiSearchProgress.setVisibility(View.GONE);
+                }
+                if (aiSearchClearHistoryOnFinish
+                        && finishedUrl != null
+                        && finishedUrl.contains("udm=50")) {
+                    // The pre-warmed top page must not sit
+                    // in back history under the answer.
+                    view.clearHistory();
+                    aiSearchClearHistoryOnFinish = false;
+                }
                 CookieManager.getInstance().flush();
             }
 
@@ -1683,9 +1961,15 @@ public class MainActivity extends Activity {
                     RenderProcessGoneDetail detail) {
                 if (view != aiSearchWebView) return true;
                 String retryUrl = view.getUrl();
+                boolean wasInput = aiSearchShowingInput;
                 destroyAiSearchWebView();
                 if (screen != Screen.AI_SEARCH || isFinishing()
                         || isDestroyed()) {
+                    return true;
+                }
+                if (wasInput) {
+                    // Pre-warm died behind the input; the
+                    // next submit recreates the WebView.
                     return true;
                 }
                 long now = System.currentTimeMillis();
@@ -1693,7 +1977,7 @@ public class MainActivity extends Activity {
                         && now - aiSearchRendererGoneAt
                                 > 10000) {
                     aiSearchRendererGoneAt = now;
-                    showGoogleAiSearch(retryUrl);
+                    showAiSearchResults(retryUrl);
                 } else {
                     Toast.makeText(MainActivity.this,
                             "ページを表示できませんでした",
@@ -1707,19 +1991,31 @@ public class MainActivity extends Activity {
                 (downloadUrl, userAgent, contentDisposition,
                         mimeType, contentLength) ->
                         openUrl(downloadUrl));
-        webView.loadUrl(url);
-        root.addView(webView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentViewWithInsets(root);
+        return webView;
     }
 
+    /** Leave AI検索 for the list or the article it came
+     * from, keeping the conversation for re-entry. */
     private void closeGoogleAiSearch() {
-        destroyAiSearchWebView();
+        hideKeyboard();
+        if (aiSearchWebView != null) {
+            aiSearchWebView.onPause();
+            detachFromParent(aiSearchWebView);
+        }
+        aiSearchProgress = null;
         pendingTransition = TRANSITION_BACK;
-        showList();
+        JSONObject article = aiSearchReturnArticle;
+        aiSearchReturnArticle = null;
+        if (article != null) {
+            showDetail(article, aiSearchReturnScrollY);
+        } else {
+            showList();
+        }
     }
 
     private void destroyAiSearchWebView() {
+        aiSearchHasResults = false;
+        aiSearchClearHistoryOnFinish = false;
         if (aiSearchFileCallback != null) {
             aiSearchFileCallback.onReceiveValue(null);
             aiSearchFileCallback = null;
@@ -1728,12 +2024,11 @@ public class MainActivity extends Activity {
             WebView view = aiSearchWebView;
             aiSearchWebView = null;
             view.stopLoading();
-            if (view.getParent() instanceof ViewGroup) {
-                ((ViewGroup) view.getParent()).removeView(view);
-            }
+            detachFromParent(view);
             view.destroy();
         }
     }
+
 
     /** Settings from the カクヨム header gear. */
     void showSettingsFromKakuyomu() {
@@ -2462,7 +2757,10 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
-        destroyAiSearchWebView();
+        if (!NEWS_SOURCE.equals(source)
+                && !isNewsService(source)) {
+            destroyAiSearchWebView();
+        }
         if (!XXX_SOURCE.equals(source)
                 && screen != Screen.XXX) {
             pendingTransition = TRANSITION_TAB;
@@ -7873,6 +8171,24 @@ public class MainActivity extends Activity {
         pressable(back);
         topBar.addView(back);
         topBar.addView(spacer());
+        if (isNewsService(selectedSource)
+                && !NewsStore.isSensitiveCategory(
+                        article.optString("category"))) {
+            // Ask AI about this article without leaving it:
+            // headline prefilled, back returns here.
+            ImageView ai = new ImageView(this);
+            ai.setImageResource(R.drawable.ic_search);
+            ai.setColorFilter(INK);
+            ai.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            ai.setPadding(dp(12), dp(12), dp(12), dp(12));
+            ai.setContentDescription("この記事をAIに聞く");
+            ai.setOnClickListener(v ->
+                    showGoogleAiSearchForArticle(article));
+            pressable(ai);
+            topBar.addView(ai, new LinearLayout.LayoutParams(
+                    dp(48), ViewGroup.LayoutParams
+                            .MATCH_PARENT));
+        }
         TextView font = tv("あ↕", 19, INK, true);
         font.setPadding(dp(10), dp(4), dp(10), dp(4));
         font.setMinWidth(dp(48));
@@ -9695,7 +10011,15 @@ public class MainActivity extends Activity {
                 && kakuyomuViewer.onBackPressed()) {
             // Internal Kakuyomu navigation consumed the press.
         } else if (screen == Screen.AI_SEARCH) {
-            if (aiSearchWebView != null
+            if (aiSearchShowingInput) {
+                if (aiSearchHasResults
+                        && aiSearchWebView != null
+                        && !aiSearchInputFromArticle) {
+                    showAiSearchResults(null);
+                } else {
+                    closeGoogleAiSearch();
+                }
+            } else if (aiSearchWebView != null
                     && aiSearchWebView.canGoBack()) {
                 aiSearchWebView.goBack();
             } else {
