@@ -6846,76 +6846,37 @@ public class MainActivityLayoutTest {
     }
 
     /**
-     * Sleep estimation composite: activity CO2 slope in the
-     * morning, quiet rise in bed, a ventilation dip inside
-     * the run, and phone-in-bed trimming at both ends.
+     * Sleep is judged by フェリス, not on device: the panel
+     * is built from judged days read back from the cloud,
+     * with unjudged days keeping their graph slots.
      */
     @Test
-    public void sleepEstimatorSeparatesBedAndSleep()
-            throws Exception {
-        long day = SleepEstimator.jstMidnight(epoch(2026, 12, 19));
-        List<SleepEstimator.Point> points = new ArrayList<>();
-        // 09:00-12:30 activity: +240ppm/h from 520.
-        // 12:30-20:15 in bed: +70ppm/h, with a 30-min
-        // ventilation dip at 16:00 (-400ppm/h, temp falls).
-        // 20:15-22:00 activity again: +200ppm/h.
-        double co2 = 520;
-        for (int slot = 0; slot <= 52; slot++) {
-            long at = day + (9 * 60 + slot * 15) * 60_000L;
-            double temp = 16.5;
-            if (slot > 0) {
-                int minute = 9 * 60 + slot * 15;
-                if (minute <= 12 * 60 + 30) co2 += 60;
-                else if (minute >= 16 * 60
-                        && minute <= 16 * 60 + 30) {
-                    co2 -= 100;
-                    temp = 15.8;
-                } else if (minute <= 20 * 60 + 15) co2 += 17.5;
-                else co2 += 50;
-            }
-            points.add(new SleepEstimator.Point(
-                    at, co2, temp, 65));
-        }
-        // Phone in bed 12:35-14:00 and 19:20-20:10.
-        List<long[]> screenOn = new ArrayList<>();
-        screenOn.add(new long[]{
-                day + (12 * 60 + 35) * 60_000L,
-                day + 14 * 60 * 60_000L});
-        screenOn.add(new long[]{
-                day + (19 * 60 + 20) * 60_000L,
-                day + (20 * 60 + 10) * 60_000L});
+    public void sleepPanelUsesJudgedDays() throws Exception {
+        long day = SleepMaterial.jstMidnight(epoch(2026, 12, 19));
+        org.json.JSONObject payload = new org.json.JSONObject();
+        org.json.JSONArray judged = new org.json.JSONArray();
+        org.json.JSONObject judgedDay = new org.json.JSONObject();
+        judgedDay.put("date", "2026-12-19");
+        judgedDay.put("found", true);
+        judgedDay.put("inBedStart", day + (12 * 60 + 30) * 60_000L);
+        judgedDay.put("inBedEnd", day + (20 * 60 + 15) * 60_000L);
+        judgedDay.put("sleepStart", day + 14 * 3600_000L);
+        judgedDay.put("sleepEnd", day + (19 * 60 + 20) * 60_000L);
+        judgedDay.put("ventMinutes", 30);
+        judgedDay.put("confidence", "中");
+        judgedDay.put("note", "画面記録なし・布団時間から縮小推定");
+        judged.put(judgedDay);
+        payload.put("days", judged);
         long now = day + 23 * 3600_000L;
-        SleepEstimator.DayEstimate estimate =
-                SleepEstimator.estimateDay(
-                        points, screenOn, day, now);
-        assertTrue(estimate.found);
-        long inBedStartMin =
-                (estimate.inBedStart - day) / 60_000;
-        long inBedEndMin = (estimate.inBedEnd - day) / 60_000;
-        assertTrue("inBedStart " + inBedStartMin,
-                inBedStartMin >= 12 * 60
-                        && inBedStartMin <= 13 * 60 + 15);
-        assertTrue("inBedEnd " + inBedEndMin,
-                inBedEndMin >= 19 * 60 + 45
-                        && inBedEndMin <= 20 * 60 + 45);
-        // Screen trimming separates sleep from 布団スマホ.
-        assertTrue(estimate.screenTrimmed);
-        assertEquals(day + 14 * 3600_000L, estimate.sleepStart);
-        assertEquals(day + (19 * 60 + 20) * 60_000L,
-                estimate.sleepEnd);
-        assertTrue("vent " + estimate.ventMinutes,
-                estimate.ventMinutes > 0);
-        assertEquals("高", estimate.confidence);
-
-        // Without screen evidence the in-bed span is shrunk,
-        // not reported whole as sleep.
-        SleepEstimator.DayEstimate noScreen =
-                SleepEstimator.estimateDay(
-                        points, new ArrayList<>(), day, now);
-        assertTrue(noScreen.found);
-        assertFalse(noScreen.screenTrimmed);
-        assertTrue(noScreen.sleepMinutes()
-                < noScreen.inBedMinutes() - 60);
+        org.json.JSONArray days =
+                SleepMaterial.panelDays(payload, now, 14);
+        assertEquals(14, days.length());
+        org.json.JSONObject latest = days.getJSONObject(13);
+        assertTrue(latest.optBoolean("found"));
+        assertEquals(day + 14 * 3600_000L,
+                latest.optLong("sleepStart"));
+        assertEquals("中", latest.optString("confidence"));
+        assertFalse(days.getJSONObject(12).optBoolean("found"));
     }
 
     @Test

@@ -519,7 +519,7 @@ public class MainActivity extends Activity {
         schedulePeriodicRefresh();
         MailNotifier.ensureChannel(this);
         MailIdleService.start(this);
-        SleepEstimator.ensureScreenTracking(this);
+        SleepMaterial.ensureScreenTracking(this);
         AppUpdater.checkOnLaunch(this);
         // Only a fresh record from the non-exported
         // MailNotificationActivity trampoline counts as a
@@ -3642,7 +3642,7 @@ public class MainActivity extends Activity {
                     if (success && GmailImap.accountGeneration()
                             == generation + 1) {
                         MailIdleService.start(this);
-        SleepEstimator.ensureScreenTracking(this);
+        SleepMaterial.ensureScreenTracking(this);
                         // Never steal the screen (above all
                         // XXX, which must lock on exit) when
                         // the user moved on during the check.
@@ -5792,7 +5792,7 @@ public class MainActivity extends Activity {
     private static String sleepTimeText(long at) {
         SimpleDateFormat format = new SimpleDateFormat(
                 "HH:mm", Locale.JAPAN);
-        format.setTimeZone(SleepEstimator.JST);
+        format.setTimeZone(SleepMaterial.JST);
         return format.format(new Date(at));
     }
 
@@ -5803,11 +5803,11 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 睡眠 tab panel: latest estimate (布団時間 vs 睡眠時間),
+     * 睡眠 tab panel: latest judgment (布団時間 vs 睡眠時間),
      * a 14-day bar graph (light = in bed, blue = sleep) and
-     * the per-day list. Estimation is on-device composite
-     * (CO2 rise rate / ventilation / temperature / humidity /
-     * screen on-off / night-shift prior); see SleepEstimator.
+     * the per-day list. Sleep is judged compositely by
+     * フェリス from environment history + screen on/off
+     * material; the app only displays it (see SleepMaterial).
      */
     private View sleepPanelRow(JSONObject article) {
         LinearLayout card = col();
@@ -5840,9 +5840,9 @@ public class MainActivity extends Activity {
         header.addView(tv("睡眠", 16, Color.WHITE, true));
         if (latest == null) {
             TextView none = tv(
-                    "まだ推定できる日がありません。\n"
-                            + "環境データが溜まると、ここに"
-                            + "毎日の推定が出ます。",
+                    "まだ判断できる日がありません。\n"
+                            + "環境データが溜まると、フェリスの"
+                            + "判断がここに出ます。",
                     14, Color.argb(220, 255, 255, 255), false);
             none.setPadding(0, dp(8), 0, 0);
             header.addView(none);
@@ -5857,7 +5857,7 @@ public class MainActivity extends Activity {
             header.addView(big);
             SimpleDateFormat dateFormat = new SimpleDateFormat(
                     "M月d日", Locale.JAPAN);
-            dateFormat.setTimeZone(SleepEstimator.JST);
+            dateFormat.setTimeZone(SleepMaterial.JST);
             String detail = dateFormat.format(new Date(
                     latest.optLong("dateStart")))
                     + (latest.optBoolean("provisional")
@@ -5875,9 +5875,8 @@ public class MainActivity extends Activity {
                 detail += "　換気 約"
                         + latest.optInt("ventMinutes") + "分";
             }
-            if (!latest.optBoolean("screenTrimmed")) {
-                detail += "\nスマホ使用の記録がまだ無いため"
-                        + "布団時間から推定";
+            if (!latest.optString("note").isEmpty()) {
+                detail += "\n" + latest.optString("note");
             }
             TextView detailView = tv(detail, 13,
                     Color.argb(225, 255, 255, 255), false);
@@ -5917,7 +5916,7 @@ public class MainActivity extends Activity {
                     SimpleDateFormat dayFormat =
                             new SimpleDateFormat("d",
                                     Locale.JAPAN);
-                    dayFormat.setTimeZone(SleepEstimator.JST);
+                    dayFormat.setTimeZone(SleepMaterial.JST);
                     for (int i = 0; i < graphDays.length(); i++) {
                         JSONObject day =
                                 graphDays.optJSONObject(i);
@@ -5980,7 +5979,7 @@ public class MainActivity extends Activity {
             // Per-day list, newest first.
             SimpleDateFormat rowDate = new SimpleDateFormat(
                     "M/d（E）", Locale.JAPAN);
-            rowDate.setTimeZone(SleepEstimator.JST);
+            rowDate.setTimeZone(SleepMaterial.JST);
             for (int i = days.length() - 1; i >= 0; i--) {
                 JSONObject day = days.optJSONObject(i);
                 if (day == null) continue;
@@ -6025,8 +6024,9 @@ public class MainActivity extends Activity {
         }
         TextView note = tv(
                 "CO2の上がり方・換気・室温・湿度・スマホの"
-                        + "画面オン/オフから端末内で推定。"
-                        + "誤差は±30分程度。",
+                        + "画面オン/オフを材料にフェリスが判断。"
+                        + "誤差は±30分程度。過去の日も、データが"
+                        + "増えれば修正されます。",
                 11, FAINT, false);
         note.setPadding(0, dp(10), 0, 0);
         card.addView(note);

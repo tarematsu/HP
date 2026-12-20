@@ -35,6 +35,9 @@ import {
 } from "./environment_latest";
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
+import {
+  readSleep, readSleepScreen, receiveSleep, receiveSleepScreen,
+} from "./sleep";
 import { proxyRadarTile } from "./radar_tile";
 import type { Env } from "./sources";
 import { fetchStationhead } from "./spotify_source";
@@ -368,6 +371,38 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // dashboard shows, as a paired device. Read-only.
     if (!await authorizedAssetsRead(request, env)) return unauthorized();
     return readWeatherLatest(env);
+  }
+
+  if (path === "/v1/sleep") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // Sleep judgments are Muse's composite call (2026-12-20):
+    // writes need the job-only token, reads a paired device.
+    if (request.method === "POST"
+        ? !authorizedAssetsWrite(request, env)
+        : !await authorizedAssetsRead(request, env)) {
+      return unauthorized();
+    }
+    return request.method === "POST"
+      ? receiveSleep(request, env)
+      : readSleep(env);
+  }
+
+  if (path === "/v1/sleep/screen") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // Phone screen on/off intervals: the paired device
+    // uploads them as judgment material; only the job reads.
+    if (request.method === "POST"
+        ? !await authorizedAssetsRead(request, env)
+        : !authorizedAssetsWrite(request, env)) {
+      return unauthorized();
+    }
+    return request.method === "POST"
+      ? receiveSleepScreen(request, env)
+      : readSleepScreen(env);
   }
 
   if (path === "/v1/mail") {

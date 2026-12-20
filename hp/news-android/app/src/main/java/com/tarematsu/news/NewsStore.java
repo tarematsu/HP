@@ -4767,14 +4767,16 @@ final class NewsStore {
         return item;
     }
 
-    // ---- 睡眠 (on-device estimation from environment history) ----
-    // CO2 / temperature / humidity history (15-min buckets,
-    // archive kept indefinitely in the cloud) is read as a
-    // paired device and sleep is estimated on device by
-    // SleepEstimator from composite materials: CO2 rise
-    // rate, ventilation dips, temperature/humidity slopes,
-    // phone screen on/off, and the night-shift time prior.
-    // One snapshot panel row carries the last 14 days.
+    // ---- 睡眠 (フェリスの複合判断を表示) ----
+    // Sleep time is judged compositely by フェリス (Muse)
+    // from the cloud environment history + phone screen
+    // on/off material, never estimated on device (user
+    // instruction 2026-12-20). This fetch uploads the
+    // recorded screen intervals as material (best effort),
+    // then reads the judged days back as a paired device.
+    // Past days are revised in the cloud as data grows.
+    // One snapshot panel row carries the last 14 days;
+    // cache-first display works unchanged.
 
     private static List<JSONObject> fetchSleepItems(
             Context context) throws Exception {
@@ -4784,9 +4786,10 @@ final class NewsStore {
                     "睡眠データを取得できません"
                             + "（設定の端末ペアリングを確認）");
         }
+        long now = System.currentTimeMillis();
+        uploadSleepScreenMaterial(context, token, now);
         HttpURLConnection conn = (HttpURLConnection) new URL(
-                Routes.environmentHistoryUrl() + "?days=14")
-                .openConnection();
+                Routes.sleepUrl()).openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setRequestProperty("User-Agent", UA);
         conn.setRequestProperty("Authorization",
@@ -4812,43 +4815,58 @@ final class NewsStore {
         } finally {
             conn.disconnect();
         }
-        long now = System.currentTimeMillis();
-        List<SleepEstimator.Point> points =
-                SleepEstimator.parseHistory(payload);
-        List<long[]> screenOn =
-                SleepEstimator.screenOnIntervals(context, now);
-        JSONArray days = new JSONArray();
-        long today = SleepEstimator.jstMidnight(now);
-        for (int offset = 13; offset >= 0; offset--) {
-            long dateStart = today - offset * 24L * 3600_000;
-            SleepEstimator.DayEstimate estimate =
-                    SleepEstimator.estimateDay(points, screenOn,
-                            dateStart, now);
-            JSONObject day = new JSONObject();
-            day.put("dateStart", dateStart);
-            day.put("found", estimate.found);
-            if (estimate.found) {
-                day.put("inBedStart", estimate.inBedStart);
-                day.put("inBedEnd", estimate.inBedEnd);
-                day.put("sleepStart", estimate.sleepStart);
-                day.put("sleepEnd", estimate.sleepEnd);
-                day.put("ventMinutes", estimate.ventMinutes);
-                day.put("coverage", estimate.coveragePercent);
-                day.put("screenTrimmed",
-                        estimate.screenTrimmed);
-                day.put("provisional", estimate.provisional);
-                day.put("confidence", estimate.confidence);
-            }
-            days.put(day);
-        }
         JSONObject panel = externalItem("睡眠", "睡眠", "",
                 "睡眠", now);
         panel.put("sleepPanel", true);
-        panel.put("sleepDays", days);
-        panel.put("sleepPointCount", points.size());
+        panel.put("sleepDays",
+                SleepMaterial.panelDays(payload, now, 14));
+        panel.put("sleepJudgedAt",
+                payload.optString("updatedAt"));
         List<JSONObject> items = new ArrayList<>();
         items.add(panel);
         return items;
+    }
+
+    /** Best-effort upload of screen on/off intervals. */
+    private static void uploadSleepScreenMaterial(
+            Context context, String token, long now) {
+        try {
+            List<long[]> intervals =
+                    SleepMaterial.screenOnIntervals(context, now);
+            if (intervals.isEmpty()) return;
+            JSONArray rows = new JSONArray();
+            for (long[] interval : intervals) {
+                rows.put(new JSONArray()
+                        .put(interval[0]).put(interval[1]));
+            }
+            JSONObject body = new JSONObject();
+            body.put("intervals", rows);
+            HttpURLConnection conn = (HttpURLConnection) new URL(
+                    Routes.sleepScreenUrl()).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + token);
+            conn.setRequestProperty("Content-Type",
+                    "application/json");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            try {
+                try (java.io.OutputStream out =
+                        conn.getOutputStream()) {
+                    out.write(body.toString().getBytes(
+                            StandardCharsets.UTF_8));
+                }
+                conn.getResponseCode();
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception ignored) {
+            // Material upload must never block the display;
+            // the next refresh retries with the full set.
+        }
     }
 
     // ---- 資産 (Money Forward ME via homepanel-cloud) ----
