@@ -476,6 +476,13 @@ public class MainActivityLayoutTest {
         assertNotNull("bottom nav カクヨム missing",
                 findText(activity, "カクヨム"));
         assertNotNull("bottom nav XXX missing", findText(activity, "XXX"));
+        // Every bottom tab except XXX uses a monochrome image
+        // icon (content description = tab label), not a glyph.
+        for (String label : new String[]{"家計簿", "睡眠", "天気",
+                "ニュース", "メール", "カクヨム"}) {
+            assertTrue("bottom tab icon missing: " + label,
+                    countByDescription(activity, label) >= 1);
+        }
         assertNotNull("cached article row missing", title);
         assertOnScreen("article row", title);
         // Last-24h comment-count ranking: the 1h-old
@@ -664,7 +671,7 @@ public class MainActivityLayoutTest {
                 Robolectric.buildActivity(MainActivity.class).create().get();
         // Qiita/Zenn/Togetter/Gigazine are services inside
         // ニュース; the bottom nav has seven tabs.
-        assertEquals("ニュース", MainActivity.SOURCES[4]);
+        assertEquals("ニュース", MainActivity.SOURCES[3]);
         assertEquals(7, MainActivity.SOURCES.length);
         assertEquals("[Yahoo!, 5chまとめ, 匿名はてな, Qiita, Zenn,"
                 + " Togetter, Gigazine, デイリーポータルZ, NHK特集]",
@@ -2167,7 +2174,7 @@ public class MainActivityLayoutTest {
                 dash.optJSONArray("cardItems").optJSONObject(1)));
         assertTrue(dash.optString("body")
                 .contains("AMAZON (イヤホン)"));
-        // 資産 tab far left, メール/天気/睡眠 left of ニュース;
+        // Bottom order: 家計簿/睡眠/天気/ニュース/メール/カクヨム/XXX;
         // startup default is ニュース > Yahoo! > 主要.
         assertEquals("資産", MainActivity.SOURCES[0]);
         // Tab shows as 家計簿; internal key and the 資産
@@ -2176,10 +2183,10 @@ public class MainActivityLayoutTest {
                 MainActivity.bottomTabLabel("資産"));
         assertEquals("メール",
                 MainActivity.bottomTabLabel("メール"));
-        assertEquals("メール", MainActivity.SOURCES[1]);
+        assertEquals("睡眠", MainActivity.SOURCES[1]);
         assertEquals("天気", MainActivity.SOURCES[2]);
-        assertEquals("睡眠", MainActivity.SOURCES[3]);
-        assertEquals("ニュース", MainActivity.SOURCES[4]);
+        assertEquals("ニュース", MainActivity.SOURCES[3]);
+        assertEquals("メール", MainActivity.SOURCES[4]);
         assertEquals("カクヨム", MainActivity.SOURCES[5]);
         assertEquals("XXX", MainActivity.SOURCES[6]);
         assertEquals(7, MainActivity.SOURCES.length);
@@ -4311,7 +4318,7 @@ public class MainActivityLayoutTest {
         // メール tab: one inbox store (未読 is a display
         // filter), IMAP snapshot parsing, local search,
         // verification-code extraction.
-        assertEquals("メール", MainActivity.SOURCES[1]);
+        assertEquals("メール", MainActivity.SOURCES[4]);
         assertEquals(1,
                 NewsStore.sourceCategoryLabels("メール").length);
         assertEquals("受信トレイ",

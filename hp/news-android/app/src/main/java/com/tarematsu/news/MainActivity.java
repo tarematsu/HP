@@ -325,8 +325,10 @@ public class MainActivity extends Activity {
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String NEWS_SOURCE = "ニュース";
     static final String XXX_SOURCE = "XXX";
+    // Bottom-tab order: 家計簿 / 睡眠 / 天気 / ニュース / メール /
+    // カクヨム / XXX (2026-12-20 user instruction).
     static final String[] SOURCES = {
-        "資産", "メール", "天気", "睡眠", NEWS_SOURCE,
+        "資産", "睡眠", "天気", NEWS_SOURCE, "メール",
         KakuyomuViewer.SOURCE, XXX_SOURCE,
     };
     static final String[] NEWS_SERVICES = {
@@ -2068,36 +2070,46 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs: 資産 (far left) / メール / 天気 / ニュース /
-     * カクヨム / XXX (far right). Yahoo! / 5chまとめ / 匿名 / Qiita / Zenn /
-     * Togetter / Gigazine / デイリーポータルZ / NHK特集 live
-     * inside ニュース as services;
-     * 株価 lives inside the 資産 tab categories. */
+    /** Bottom tabs, left to right: 家計簿 / 睡眠 / 天気 /
+     * ニュース / メール / カクヨム / XXX. Every tab except XXX
+     * uses a bundled monochrome (white) vector icon, tinted
+     * white when selected and gray otherwise; XXX keeps its
+     * plain "X" glyph. News services live inside ニュース. */
     private LinearLayout bottomNav() {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"家", "M", "天", "睡", "新", "カ", "X"};
-        // Optical sizes, not uniform sp: kanji fill the em box and
-        // look oversized at the same sp as Latin capitals (cap height
-        // is ~0.7em), while multi-char icons (Y! / 5ch) were shrunk
-        // too far by glyph count. These sizes equalize the visible
-        // glyph height/weight across tabs.
-        float[] iconSizes = {18f, 22f, 18f, 18f, 18f, 18f, 22f};
+        int[] icons = {
+            R.drawable.ic_tab_ledger, R.drawable.ic_tab_sleep,
+            R.drawable.ic_tab_weather, R.drawable.ic_tab_news,
+            R.drawable.ic_tab_mail, R.drawable.ic_tab_book, 0,
+        };
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(
                     bottomTabOf(selectedSource));
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            TextView icon = tv(icons[i], iconSizes[i],
-                    selected ? BLUE : GRAY, true);
-            icon.setGravity(Gravity.CENTER);
-            icon.setSingleLine(true);
-            icon.setIncludeFontPadding(false);
+            View icon;
+            if (icons[i] != 0) {
+                ImageView image = new ImageView(this);
+                image.setImageResource(icons[i]);
+                image.setColorFilter(selected ? INK : GRAY);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                image.setContentDescription(
+                        bottomTabLabel(SOURCES[i]));
+                icon = image;
+            } else {
+                TextView glyph = tv("X", 22,
+                        selected ? INK : GRAY, true);
+                glyph.setGravity(Gravity.CENTER);
+                glyph.setSingleLine(true);
+                glyph.setIncludeFontPadding(false);
+                icon = glyph;
+            }
             item.addView(icon, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
+                    dp(26), dp(28)));
             TextView label = tv(bottomTabLabel(SOURCES[i]), 10,
-                    selected ? BLUE : GRAY, selected);
+                    selected ? INK : GRAY, selected);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
             item.addView(label);
