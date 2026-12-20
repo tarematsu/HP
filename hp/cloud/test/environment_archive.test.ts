@@ -121,3 +121,26 @@ describe("environment archive", () => {
     ]);
   });
 });
+
+describe("environment history read", () => {
+  it("merges archive days with the rolling window", async () => {
+    const { readR2EnvironmentHistory } = await import(
+      "../src/environment_r2");
+    const { bucket } = fakeBucket();
+    const env = { DATA_BUCKET: bucket, DB: {} } as unknown as Env;
+    await mergeR2EnvironmentTelemetry(env, "dev", [
+      sample(1, BEFORE_MIDNIGHT, 800),
+      sample(2, AFTER_MIDNIGHT, 900),
+    ], AFTER_MIDNIGHT + 60_000);
+    // Three days later only the newest sample stays in the
+    // rolling window; the archive still serves the old day.
+    const later = AFTER_MIDNIGHT + 3 * 24 * 60 * 60_000;
+    await mergeR2EnvironmentTelemetry(env, "dev", [
+      sample(3, later, 700),
+    ], later + 60_000);
+    const history = await readR2EnvironmentHistory(env, 14, later + 60_000);
+    expect(history?.map(point => point.co2)).toEqual([800, 900, 700]);
+    const oneDay = await readR2EnvironmentHistory(env, 1, later + 60_000);
+    expect(oneDay?.map(point => point.co2)).toEqual([700]);
+  });
+});

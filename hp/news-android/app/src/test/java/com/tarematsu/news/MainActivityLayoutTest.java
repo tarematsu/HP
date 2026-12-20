@@ -663,9 +663,9 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         // Qiita/Zenn/Togetter/Gigazine are services inside
-        // ニュース; the bottom nav has six tabs.
-        assertEquals("ニュース", MainActivity.SOURCES[3]);
-        assertEquals(6, MainActivity.SOURCES.length);
+        // ニュース; the bottom nav has seven tabs.
+        assertEquals("ニュース", MainActivity.SOURCES[4]);
+        assertEquals(7, MainActivity.SOURCES.length);
         assertEquals("[Yahoo!, 5chまとめ, 匿名はてな, Qiita, Zenn,"
                 + " Togetter, Gigazine, デイリーポータルZ, NHK特集]",
                 java.util.Arrays.toString(
@@ -1953,11 +1953,11 @@ public class MainActivityLayoutTest {
         }
         assertEquals(8, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(1)));
-        assertEquals(5, NewsStore.backgroundBatchSize(
+        assertEquals(6, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(3)));
-        assertEquals(5, NewsStore.backgroundBatchSize(
+        assertEquals(6, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(6)));
-        assertEquals(5, NewsStore.backgroundBatchSize(
+        assertEquals(6, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(12)));
         assertEquals(0, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(0)));
@@ -2163,15 +2163,16 @@ public class MainActivityLayoutTest {
                 dash.optJSONArray("cardItems").optJSONObject(1)));
         assertTrue(dash.optString("body")
                 .contains("AMAZON (イヤホン)"));
-        // 資産 tab far left, メール then 天気 left of ニュース;
+        // 資産 tab far left, メール/天気/睡眠 left of ニュース;
         // startup default is ニュース > Yahoo! > 主要.
         assertEquals("資産", MainActivity.SOURCES[0]);
         assertEquals("メール", MainActivity.SOURCES[1]);
         assertEquals("天気", MainActivity.SOURCES[2]);
-        assertEquals("ニュース", MainActivity.SOURCES[3]);
-        assertEquals("カクヨム", MainActivity.SOURCES[4]);
-        assertEquals("XXX", MainActivity.SOURCES[5]);
-        assertEquals(6, MainActivity.SOURCES.length);
+        assertEquals("睡眠", MainActivity.SOURCES[3]);
+        assertEquals("ニュース", MainActivity.SOURCES[4]);
+        assertEquals("カクヨム", MainActivity.SOURCES[5]);
+        assertEquals("XXX", MainActivity.SOURCES[6]);
+        assertEquals(7, MainActivity.SOURCES.length);
         assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
         assertTrue(MainActivity.isNewsService("Togetter"));
         assertTrue(MainActivity.isNewsService("Gigazine"));
@@ -3017,10 +3018,10 @@ public class MainActivityLayoutTest {
         // 5chまとめ / Gigazine / Qiita / Zenn / Togetter / 匿名 /
         // デイリーポータルZ / NHK特集 (8)
         // + 資産 4 (株価含む) + メール 1 (未読は表示フィルタ)
-        // + 天気 1, no duplicates.
+        // + 天気 1 + 睡眠 1, no duplicates.
         // Removed genres/subcategories leave auto-refresh.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 15);
+                keys.size() == 16);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -3208,7 +3209,7 @@ public class MainActivityLayoutTest {
                         NewsStore.AUTO_REFRESH_CYCLE_MS);
         assertTrue("batch covers cycle: " + batch,
                 batch * runs >= keys.size());
-        assertTrue("batch stays small: " + batch, batch <= 5);
+        assertTrue("batch stays small: " + batch, batch <= 6);
         // Due selection: never-fetched first, then stalest; fresh
         // categories wait, recent failures back off for an hour
         // without blocking the rest.
@@ -6607,6 +6608,88 @@ public class MainActivityLayoutTest {
         activity.setContentViewWithInsets(still);
         assertEquals(1f, still.getAlpha(), 0.001f);
         assertEquals(0f, still.getTranslationY(), 0.001f);
+    }
+
+    /**
+     * Sleep estimation composite: activity CO2 slope in the
+     * morning, quiet rise in bed, a ventilation dip inside
+     * the run, and phone-in-bed trimming at both ends.
+     */
+    @Test
+    public void sleepEstimatorSeparatesBedAndSleep()
+            throws Exception {
+        long day = SleepEstimator.jstMidnight(epoch(2026, 12, 19));
+        List<SleepEstimator.Point> points = new ArrayList<>();
+        // 09:00-12:30 activity: +240ppm/h from 520.
+        // 12:30-20:15 in bed: +70ppm/h, with a 30-min
+        // ventilation dip at 16:00 (-400ppm/h, temp falls).
+        // 20:15-22:00 activity again: +200ppm/h.
+        double co2 = 520;
+        for (int slot = 0; slot <= 52; slot++) {
+            long at = day + (9 * 60 + slot * 15) * 60_000L;
+            double temp = 16.5;
+            if (slot > 0) {
+                int minute = 9 * 60 + slot * 15;
+                if (minute <= 12 * 60 + 30) co2 += 60;
+                else if (minute >= 16 * 60
+                        && minute <= 16 * 60 + 30) {
+                    co2 -= 100;
+                    temp = 15.8;
+                } else if (minute <= 20 * 60 + 15) co2 += 17.5;
+                else co2 += 50;
+            }
+            points.add(new SleepEstimator.Point(
+                    at, co2, temp, 65));
+        }
+        // Phone in bed 12:35-14:00 and 19:20-20:10.
+        List<long[]> screenOn = new ArrayList<>();
+        screenOn.add(new long[]{
+                day + (12 * 60 + 35) * 60_000L,
+                day + 14 * 60 * 60_000L});
+        screenOn.add(new long[]{
+                day + (19 * 60 + 20) * 60_000L,
+                day + (20 * 60 + 10) * 60_000L});
+        long now = day + 23 * 3600_000L;
+        SleepEstimator.DayEstimate estimate =
+                SleepEstimator.estimateDay(
+                        points, screenOn, day, now);
+        assertTrue(estimate.found);
+        long inBedStartMin =
+                (estimate.inBedStart - day) / 60_000;
+        long inBedEndMin = (estimate.inBedEnd - day) / 60_000;
+        assertTrue("inBedStart " + inBedStartMin,
+                inBedStartMin >= 12 * 60
+                        && inBedStartMin <= 13 * 60 + 15);
+        assertTrue("inBedEnd " + inBedEndMin,
+                inBedEndMin >= 19 * 60 + 45
+                        && inBedEndMin <= 20 * 60 + 45);
+        // Screen trimming separates sleep from 布団スマホ.
+        assertTrue(estimate.screenTrimmed);
+        assertEquals(day + 14 * 3600_000L, estimate.sleepStart);
+        assertEquals(day + (19 * 60 + 20) * 60_000L,
+                estimate.sleepEnd);
+        assertTrue("vent " + estimate.ventMinutes,
+                estimate.ventMinutes > 0);
+        assertEquals("高", estimate.confidence);
+
+        // Without screen evidence the in-bed span is shrunk,
+        // not reported whole as sleep.
+        SleepEstimator.DayEstimate noScreen =
+                SleepEstimator.estimateDay(
+                        points, new ArrayList<>(), day, now);
+        assertTrue(noScreen.found);
+        assertFalse(noScreen.screenTrimmed);
+        assertTrue(noScreen.sleepMinutes()
+                < noScreen.inBedMinutes() - 60);
+    }
+
+    @Test
+    public void sleepTabIsSensitiveAndAutoRefreshed() {
+        assertTrue(NewsStore.isSensitiveCategory("睡眠"));
+        assertTrue(NewsStore.allAutoRefreshKeys()
+                .contains("睡眠"));
+        assertEquals("睡眠",
+                NewsStore.sourceCategoryLabels("睡眠")[0]);
     }
 
     private static void setField(Object target, String name,

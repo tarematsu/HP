@@ -72,7 +72,7 @@ final class NewsStore {
     static final String[] EXTERNAL_SOURCES = {
         "5chまとめ", "Gigazine", "Qiita", "Zenn", "Togetter",
         "匿名はてな", "デイリーポータルZ", "NHK特集",
-        "資産", "メール", "天気",
+        "資産", "メール", "天気", "睡眠",
     };
 
     /**
@@ -102,6 +102,7 @@ final class NewsStore {
          {"支払い管理", "payments"}, {"株価", "market"}},
         {{"受信トレイ", ""}},
         {{"天気", ""}},
+        {{"睡眠", ""}},
     };
 
     /**
@@ -611,6 +612,7 @@ final class NewsStore {
             String category) {
         String source = sourceOfKey(category);
         if ("資産".equals(source) || "天気".equals(source)
+                || "睡眠".equals(source)
                 || "メール".equals(source)) {
             return false;
         }
@@ -1658,7 +1660,8 @@ final class NewsStore {
      *  メール (subjects/senders/bodies). */
     static boolean isSensitiveCategory(String category) {
         String source = sourceOfKey(category);
-        return "資産".equals(source) || "メール".equals(source);
+        return "資産".equals(source) || "メール".equals(source)
+                || "睡眠".equals(source);
     }
 
     /**
@@ -2488,6 +2491,7 @@ final class NewsStore {
                             && !"資産".equals(source)
                             && !"メール".equals(source)
                             && !"天気".equals(source)
+                            && !"睡眠".equals(source)
                             && count > largestCount) {
                         largest = key;
                         largestCount = count;
@@ -3067,7 +3071,8 @@ final class NewsStore {
         // wholesale below so sold holdings do not linger.
         boolean assetSnapshot = "資産".equals(sourceOfKey(category))
                 || "メール".equals(sourceOfKey(category))
-                || "天気".equals(sourceOfKey(category));
+                || "天気".equals(sourceOfKey(category))
+                || "睡眠".equals(sourceOfKey(category));
         if (!assetSnapshot && items.size() > EXTERNAL_FETCH_ARTICLES) {
             items = new ArrayList<>(
                     items.subList(0, EXTERNAL_FETCH_ARTICLES));
@@ -3095,6 +3100,7 @@ final class NewsStore {
                     && !"資産".equals(sourceOfKey(category))
                     && !"メール".equals(sourceOfKey(category))
                     && !"天気".equals(sourceOfKey(category))
+                    && !"睡眠".equals(sourceOfKey(category))
                     && cached != null
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
@@ -3152,7 +3158,8 @@ final class NewsStore {
             }
             if ("メール".equals(sourceOfKey(category))
                     || "資産".equals(sourceOfKey(category))
-                    || "天気".equals(sourceOfKey(category))) {
+                    || "天気".equals(sourceOfKey(category))
+                    || "睡眠".equals(sourceOfKey(category))) {
                 // Snapshot rows are complete at fetch time;
                 // enrichExternal is a no-op for them, and 100
                 // pool tasks per mail refresh was pure overhead.
@@ -3243,6 +3250,8 @@ final class NewsStore {
             items = fetchMailItems(context);
         } else if ("天気".equals(source)) {
             items = fetchWeatherItems(context);
+        } else if ("睡眠".equals(source)) {
+            items = fetchSleepItems(context);
         } else if ("Gigazine".equals(source)) {
             items = parseGigazineRss(fetchFeedText(context,
                     "https://gigazine.net/news/rss_2.0/"));
@@ -4746,6 +4755,90 @@ final class NewsStore {
                 + "参考: nikkei225jp.com");
         item.put("body", body.toString());
         return item;
+    }
+
+    // ---- 睡眠 (on-device estimation from environment history) ----
+    // CO2 / temperature / humidity history (15-min buckets,
+    // archive kept indefinitely in the cloud) is read as a
+    // paired device and sleep is estimated on device by
+    // SleepEstimator from composite materials: CO2 rise
+    // rate, ventilation dips, temperature/humidity slopes,
+    // phone screen on/off, and the night-shift time prior.
+    // One snapshot panel row carries the last 14 days.
+
+    private static List<JSONObject> fetchSleepItems(
+            Context context) throws Exception {
+        String token = Pairing.bearer(context);
+        if (token.isEmpty()) {
+            throw new java.io.IOException(
+                    "睡眠データを取得できません"
+                            + "（設定の端末ペアリングを確認）");
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(
+                Routes.environmentHistoryUrl() + "?days=14")
+                .openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestProperty("User-Agent", UA);
+        conn.setRequestProperty("Authorization",
+                "Bearer " + token);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        JSONObject payload;
+        try {
+            int status = conn.getResponseCode();
+            if (status == 401 || status == 403) {
+                throw new java.io.IOException(
+                        "睡眠データの認証に失敗しました"
+                                + "（設定の端末ペアリングを確認）");
+            }
+            if (status < 200 || status >= 300) {
+                throw new java.io.IOException("HTTP " + status);
+            }
+            try (InputStream in = conn.getInputStream()) {
+                payload = new JSONObject(new String(
+                        readAll(in, 2 * 1024 * 1024),
+                        StandardCharsets.UTF_8));
+            }
+        } finally {
+            conn.disconnect();
+        }
+        long now = System.currentTimeMillis();
+        List<SleepEstimator.Point> points =
+                SleepEstimator.parseHistory(payload);
+        List<long[]> screenOn =
+                SleepEstimator.screenOnIntervals(context, now);
+        JSONArray days = new JSONArray();
+        long today = SleepEstimator.jstMidnight(now);
+        for (int offset = 13; offset >= 0; offset--) {
+            long dateStart = today - offset * 24L * 3600_000;
+            SleepEstimator.DayEstimate estimate =
+                    SleepEstimator.estimateDay(points, screenOn,
+                            dateStart, now);
+            JSONObject day = new JSONObject();
+            day.put("dateStart", dateStart);
+            day.put("found", estimate.found);
+            if (estimate.found) {
+                day.put("inBedStart", estimate.inBedStart);
+                day.put("inBedEnd", estimate.inBedEnd);
+                day.put("sleepStart", estimate.sleepStart);
+                day.put("sleepEnd", estimate.sleepEnd);
+                day.put("ventMinutes", estimate.ventMinutes);
+                day.put("coverage", estimate.coveragePercent);
+                day.put("screenTrimmed",
+                        estimate.screenTrimmed);
+                day.put("provisional", estimate.provisional);
+                day.put("confidence", estimate.confidence);
+            }
+            days.put(day);
+        }
+        JSONObject panel = externalItem("睡眠", "睡眠", "",
+                "睡眠", now);
+        panel.put("sleepPanel", true);
+        panel.put("sleepDays", days);
+        panel.put("sleepPointCount", points.size());
+        List<JSONObject> items = new ArrayList<>();
+        items.add(panel);
+        return items;
     }
 
     // ---- 資産 (Money Forward ME via homepanel-cloud) ----
@@ -9061,7 +9154,7 @@ final class NewsStore {
         // 天気 items are complete at fetch time (hourly panel +
         // composited radar image); nothing to enrich.
         String source = sourceOfKey(category);
-        if ("天気".equals(source)) return;
+        if ("天気".equals(source) || "睡眠".equals(source)) return;
         if ("Qiita".equals(source)) {
             enrichQiita(item);
         } else if ("Gigazine".equals(source)

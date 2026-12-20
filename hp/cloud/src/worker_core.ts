@@ -29,7 +29,10 @@ import {
 import { getDeviceSync } from "./device_sync";
 import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readAssets, receiveAssets } from "./assets";
-import { readEnvironmentLatest } from "./environment_latest";
+import {
+  readEnvironmentHistory,
+  readEnvironmentLatest,
+} from "./environment_latest";
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
 import { proxyRadarTile } from "./radar_tile";
@@ -339,6 +342,16 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveAssets(request, env)
       : readAssets(env);
+  }
+
+  if (path === "/v1/environment/history") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    // Multi-day CO2/temperature history for the くらし sleep
+    // tab's on-device sleep estimation, as a paired device.
+    if (!await authorizedAssetsRead(request, env)) return unauthorized();
+    const days = Number(url.searchParams.get("days") ?? "14");
+    return readEnvironmentHistory(env,
+      Number.isFinite(days) ? days : 14);
   }
 
   if (path === "/v1/environment") {

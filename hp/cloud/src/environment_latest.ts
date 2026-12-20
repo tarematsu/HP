@@ -1,4 +1,7 @@
-import { readR2EnvironmentState } from "./environment_r2";
+import {
+  readR2EnvironmentHistory,
+  readR2EnvironmentState,
+} from "./environment_r2";
 import { json } from "./http";
 import { readState } from "./snapshot";
 import type { Env } from "./sources";
@@ -71,4 +74,21 @@ export async function readEnvironmentLatest(
   if (!latest) return json({ error: "environment unavailable" },
     { status: 503 });
   return json(latest);
+}
+
+/**
+ * Multi-day environment history (CO2 / temperature / humidity
+ * 15-minute buckets) for the くらし sleep tab, which estimates
+ * sleep on-device from the composite signals. Paired-device
+ * read only; the archive behind it is kept indefinitely.
+ */
+export async function readEnvironmentHistory(
+  env: Env,
+  days: number,
+): Promise<Response> {
+  const history = await readR2EnvironmentHistory(
+    env, days, Date.now());
+  if (!history) return json({ error: "environment unavailable" },
+    { status: 503 });
+  return json({ bucketMinutes: 15, history });
 }

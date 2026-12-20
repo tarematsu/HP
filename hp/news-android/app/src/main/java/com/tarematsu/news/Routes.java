@@ -19,6 +19,7 @@ final class Routes {
     private static final int[] ASSETS_PATH = {68,3,67,78,18,27,26,72,6,28};
     private static final int[] CARD_USAGE_PATH = {68,3,67,78,16,9,27,73,95,26,6,21,2,22};
     private static final int[] ENVIRONMENT_PATH = {68,3,67,78,22,6,31,68,0,0,27,25,0,29,89};
+    private static final int[] ENVIRONMENT_HISTORY_PATH = {68,3,67,78,22,6,31,68,0,0,27,25,0,29,89,89,89,2,6,6,14,1,17};
     private static final int[] WEATHER_PATH = {68,3,67,78,4,13,8,89,26,10,7};
     private static final int[] PAIRING_REGISTER_PATH = {68,3,67,78,3,9,0,95,27,1,18,91,23,22,74,31,66,31,16,0};
     private static final int[] MANIFEST_URL = {3,1,6,17,0,82,70,2,0,14,2,90,2,26,89,30,68,9,0,1,4,1,11,6,67,6,10,27,0,75,16,66,27,30,31,20,0,4,30,9,29,94,7,64,61,36,74,30,76,31,95,68,29,2,78,29,13,30,94,95,14,27,16,23,28,68,18,30,30,5,22,0,7,13,68,64,19,1,28,18,0,0,89,88,91,24,26,28};
@@ -65,6 +66,10 @@ final class Routes {
 
     static String environmentUrl() {
         return cloudBase() + decode(ENVIRONMENT_PATH);
+    }
+
+    static String environmentHistoryUrl() {
+        return cloudBase() + decode(ENVIRONMENT_HISTORY_PATH);
     }
 
     static String weatherUrl() {

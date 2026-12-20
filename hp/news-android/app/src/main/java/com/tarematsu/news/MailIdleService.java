@@ -163,6 +163,9 @@ public class MailIdleService extends Service {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        // The resident process also records phone screen
+        // on/off for the sleep tab's estimation.
+        SleepEstimator.ensureScreenTracking(this);
         ensureChannel(this);
         String title = notificationTitle();
         Notification notification = buildNotification(title);

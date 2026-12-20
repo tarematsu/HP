@@ -509,3 +509,78 @@ export async function mergeR2EnvironmentTelemetry(
   }
   throw new Error("R2 environment update conflicted repeatedly");
 }
+
+export interface EnvironmentHistoryPoint {
+  t: number;
+  co2: number | null;
+  temperature: number | null;
+  humidity: number | null;
+}
+
+/**
+ * Long-term environment history for the くらし sleep tab:
+ * merges the per-day archive objects (kept indefinitely)
+ * with the rolling 24h window, deduplicated by bucket.
+ * Read-only R2 gets (one per day in range); no D1 access.
+ */
+export async function readR2EnvironmentHistory(
+  env: Env,
+  days: number,
+  now: number,
+): Promise<EnvironmentHistoryPoint[] | null> {
+  const bucket = env.DATA_BUCKET;
+  if (!bucket) return null;
+  const boundedDays = Math.max(1, Math.min(62, Math.floor(days) || 14));
+  let document: EnvironmentDocument | null;
+  try {
+    ({ document } = await readDocument(bucket));
+  } catch (error) {
+    console.error("R2 environment history read failed",
+      error instanceof Error ? error.message : String(error));
+    return null;
+  }
+  if (!document) return null;
+  const deviceId = document.selectedDeviceId;
+  const cutoff = now - boundedDays * 24 * 60 * 60_000;
+  const byTime = new Map<number, EnvironmentHistoryPoint>();
+  const addPoint = (value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    const row = value as Record<string, unknown>;
+    const t = finiteNumber(row.t) ? row.t : null;
+    if (t === null || t < cutoff || t > now + ENVIRONMENT_BUCKET_MS) return;
+    byTime.set(t, {
+      t,
+      co2: finiteNumber(row.co2) ? Math.round(row.co2) : null,
+      temperature: finiteNumber(row.temperature) ? row.temperature : null,
+      humidity: finiteNumber(row.humidity) ? row.humidity : null,
+    });
+  };
+  // Archive objects for each JST date in range (missing dates
+  // before archiving started are simply absent).
+  const keys: string[] = [];
+  for (let offset = boundedDays; offset >= 0; offset -= 1) {
+    keys.push(environmentArchiveKey(
+      deviceId, now - offset * 24 * 60 * 60_000));
+  }
+  const objects = await Promise.all(
+    [...new Set(keys)].map(key => bucket.get(key).catch(() => null)));
+  for (const object of objects) {
+    if (!object) continue;
+    try {
+      const parsed = await object.json<unknown>() as
+        Record<string, unknown> | null;
+      if (parsed && Array.isArray(parsed.history)) {
+        for (const point of parsed.history) addPoint(point);
+      }
+    } catch {
+      // A corrupt archive day must not sink the whole range.
+    }
+  }
+  // The rolling window is authoritative for the last 24h
+  // (archive rewrites lag a merge behind at most).
+  const device = document.devices[deviceId];
+  if (device) {
+    for (const stored of device.buckets) addPoint(historyPoint(stored));
+  }
+  return [...byTime.values()].sort((a, b) => a.t - b.t);
+}
