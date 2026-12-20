@@ -2445,6 +2445,37 @@ public class MainActivityLayoutTest {
         assertTrue(smbcCombined.optLong("amount") == 99000);
         assertEquals("通常分 ¥79,000＋リボ ¥20,000",
                 smbcCombined.optString("detail"));
+        // 口座引き落とし body: one item per line, no
+        // breakdown explanation (user request 2026-12-20).
+        assertTrue(!debtRows.get(1).optString("body")
+                .contains("通常分"));
+        assertTrue(!debtRows.get(1).optString("body")
+                .contains("リボ"));
+        // 月末繰越 dated the month's last day replaces the
+        // 月末残り line and the next-month 前月繰越 row.
+        // (snapshot2 has no bank cash, so use a cash-bearing
+        // clone for the body check.)
+        org.json.JSONObject snapshot3 = new org.json.JSONObject(
+                snapshot2.toString());
+        snapshot3.put("categories", new org.json.JSONArray(
+                "[{\"name\":\"普通預金\",\"amountYen\":200000,"
+                + "\"accounts\":[{\"name\":\"ゆうちょ銀行\","
+                + "\"amountYen\":200000}]}]"));
+        String carryBody = NewsStore.parseAssetSnapshot(
+                snapshot3).get(1).optString("body");
+        assertTrue(carryBody.contains(
+                "2026-12-31　月末繰越　-¥164,670"));
+        assertTrue(carryBody.contains(
+                "2027-01-31　月末繰越　-¥30,340"));
+        assertTrue(!debtRows.get(1).optString("body")
+                .contains("月末残り"));
+        assertTrue(!debtRows.get(1).optString("body")
+                .contains("前月繰越"));
+        long dec19b = 1797634800000L; // 2026-12-19 JST
+        assertEquals("12/31",
+                MainActivity.monthEndText(dec19b, 0));
+        assertEquals("1/31",
+                MainActivity.monthEndText(dec19b, 1));
         assertTrue(smbcCombined.optLong("cumulativeYen")
                 == 134330);
         org.json.JSONArray smbcDetails = debtRows.get(0)
@@ -2868,20 +2899,10 @@ public class MainActivityLayoutTest {
 
     @Test
     public void paymentRowSimplification() {
-        // Redundant second-line details are dropped; real
-        // breakdowns stay.
-        assertEquals("", MainActivity.paymentDetailText(
-                "収入（実額）"));
-        assertEquals("", MainActivity.paymentDetailText(
-                "ゆうちょ銀行→三井住友銀行（移動）"));
-        assertEquals("", MainActivity.paymentDetailText(
-                "（推定）"));
-        assertEquals("通常分 ¥78,611＋リボ ¥20,000",
-                MainActivity.paymentDetailText(
-                        "通常分 ¥78,611＋リボ ¥20,000"));
-        assertEquals("元金 ¥9,000＋手数料 ¥6,948（推定）",
-                MainActivity.paymentDetailText(
-                        "元金 ¥9,000＋手数料 ¥6,948（推定）"));
+        // 口座引き落とし is one item per line with no
+        // breakdown explanation second line (user request
+        // 2026-12-20); paymentDetailText is gone and the
+        // row renderer takes no detail.
         // Short status labels.
         assertEquals("済", MainActivity.shortPaymentStatus(
                 "支払い済み"));

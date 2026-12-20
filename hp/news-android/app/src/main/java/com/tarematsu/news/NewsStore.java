@@ -6237,10 +6237,10 @@ final class NewsStore {
      * Month-end surplus per payment group [今月, 来月]: this
      * month ends at 現金 + future income − unpaid payments
      * (支払い済み already reflected in 現金); next month starts
-     * from that balance as 前月繰越 (shown like salary arriving
-     * on the 1st), adds its income and subtracts all its
-     * payments. Display shows only the per-bank 前月繰越 /
-     * 月末残り; no overall 差し引き余剰 line (2026-12-20).
+     * from that balance, adds its income and subtracts all
+     * its payments. Display shows only the per-bank
+     * 月末繰越 row dated the month's last day; no 月末残り /
+     * 前月繰越 / 差し引き余剰 lines (2026-12-20).
      */
     static long[] paymentGroupBalances(JSONArray payments,
             long cashYen, long updatedAt) {
@@ -7878,32 +7878,11 @@ final class NewsStore {
                             rows.add(i);
                         }
                     }
-                    boolean carryover = groupIndex == 1
-                            && bankEnds.get(0).containsKey(bank);
-                    if (rows.isEmpty() && !carryover) continue;
+                    Long end = bankEnds.get(groupIndex)
+                            .get(bank);
+                    if (rows.isEmpty() && end == null) continue;
                     paymentBody.append("【").append(bank)
                             .append("】\n");
-                    if (carryover) {
-                        java.util.Calendar cal =
-                                java.util.Calendar.getInstance(
-                                        java.util.TimeZone
-                                                .getTimeZone(
-                                                        "Asia/Tokyo"));
-                        cal.setTimeInMillis(refAt);
-                        cal.add(java.util.Calendar.MONTH, 1);
-                        paymentBody.append(cal.get(
-                                        java.util.Calendar.YEAR))
-                                .append("-")
-                                .append(String.format(Locale.JAPAN,
-                                        "%02d-01",
-                                        cal.get(java.util.Calendar
-                                                .MONTH) + 1))
-                                .append("　前月繰越　")
-                                .append(formatSignedYen(
-                                        bankEnds.get(0)
-                                                .get(bank)))
-                                .append("\n");
-                    }
                     for (int i : rows) {
                         JSONObject payment =
                                 payments.optJSONObject(i);
@@ -7938,19 +7917,35 @@ final class NewsStore {
                                                     "statusText")
                                             : "支払い済み");
                         }
-                        String detail = payment
-                                .optString("detail");
-                        if (!detail.isEmpty()) {
-                            paymentBody.append("\n　")
-                                    .append(detail);
-                        }
+                        // One item, one line: no breakdown
+                        // explanation line (user request
+                        // 2026-12-20).
                         paymentBody.append("\n");
                     }
-                    Long end = bankEnds.get(groupIndex)
-                            .get(bank);
+                    // 月末繰越 dated the month's last day;
+                    // no 月末残り line (2026-12-20).
                     if (end != null) {
-                        paymentBody.append("月末残り ")
-                                .append(formatSignedYen(end))
+                        java.util.Calendar cal =
+                                java.util.Calendar.getInstance(
+                                        java.util.TimeZone
+                                                .getTimeZone(
+                                                        "Asia/Tokyo"));
+                        cal.setTimeInMillis(refAt);
+                        cal.add(java.util.Calendar.MONTH,
+                                groupIndex);
+                        paymentBody.append(cal.get(
+                                        java.util.Calendar.YEAR))
+                                .append("-")
+                                .append(String.format(Locale.JAPAN,
+                                        "%02d-%02d",
+                                        cal.get(java.util.Calendar
+                                                .MONTH) + 1,
+                                        cal.getActualMaximum(
+                                                java.util.Calendar
+                                                        .DAY_OF_MONTH)))
+                                .append("　月末繰越　-")
+                                .append(formatYen(
+                                        Math.abs(end)))
                                 .append("\n");
                     }
                 }

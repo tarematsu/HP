@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
     private static final int BORDER = Color.rgb(44, 50, 59);
     private static final int BLUE = Color.rgb(84, 150, 235);
     private static final int ORANGE = Color.rgb(245, 146, 0);
+    private static final int YELLOW = Color.rgb(255, 213, 79);
     // Original tab order.
 
     private enum Screen { LIST, DETAIL, SETTINGS, XXX, KAKUYOMU }
@@ -4328,7 +4329,7 @@ public class MainActivity extends Activity {
             label = "給"; color = Color.rgb(0, 160, 120);
         } else if (n.contains("送金")) {
             label = "送"; color = Color.rgb(120, 130, 145);
-        } else if (n.contains("前月繰越")) {
+        } else if (n.contains("月末繰越")) {
             label = "繰"; color = MF_TEAL;
         } else if (!n.isEmpty()) {
             label = n.substring(0, 1);
@@ -5106,10 +5107,9 @@ public class MainActivity extends Activity {
                 NewsStore.paymentGroupLabels(now);
         // 月×口座 columns: each month splits into per-bank
         // columns （ゆうちょ銀行 / 三井住友銀行 ...), each
-        // with its own month-end remaining at the bottom
-        // right. No overall 差し引き余剰 line: next month's
-        // 前月繰越 row carries the same figure (user request
-        // 2026-12-20). Older cached rows may lack
+        // ending with a 月末繰越 row dated the month's last
+        // day (no 月末残り line, no next-month 前月繰越 row:
+        // user request 2026-12-20). Older cached rows may lack
         // assetBankCash; columns still split, remainings
         // just stay hidden until the next refresh.
         JSONObject bankCash =
@@ -5152,11 +5152,10 @@ public class MainActivity extends Activity {
                         rows.add(i);
                     }
                 }
-                // 前月繰越 per bank, shown like income on the
-                // 1st at the top of each 来月 column.
-                boolean carryover = groupIndex == 1
-                        && bankEnds.get(0).containsKey(bank);
-                if (rows.isEmpty() && !carryover) continue;
+                // 月末繰越 per bank at the column end, dated
+                // the month's last day.
+                Long end = bankEnds.get(groupIndex).get(bank);
+                if (rows.isEmpty() && end == null) continue;
                 anyBank = true;
                 // Bank column header must not read as a
                 // payment row: full-width band with a
@@ -5184,21 +5183,7 @@ public class MainActivity extends Activity {
                 root.addView(bankRow, bankParams);
                 int shown = 0;
                 int rowTotal = rows.size()
-                        + (carryover ? 1 : 0);
-                if (carryover) {
-                    long carry = bankEnds.get(0).get(bank);
-                    root.addView(paymentOneLine(
-                            nextMonthFirstText(now)
-                                    + " 前月繰越",
-                            NewsStore.formatSignedYen(carry),
-                            carry >= 0 ? MF_TEAL
-                                    : Color.rgb(235, 90, 90),
-                            "",
-                            MF_TEAL,
-                            false, ""));
-                    shown++;
-                    if (shown < rowTotal) root.addView(divider());
-                }
+                        + (end != null ? 1 : 0);
                 for (int i : rows) {
                     JSONObject payment =
                             payments.optJSONObject(i);
@@ -5280,23 +5265,22 @@ public class MainActivity extends Activity {
                                     ? MF_TEAL
                                     : Color.rgb(235, 90, 90),
                             tail, tailColor, paid || estimated,
-                            paymentDetailText(
-                                    payment.optString("detail")),
                             payment.optString("name")));
                     if (shown < rowTotal) root.addView(divider());
                 }
-                // This bank's month-end remaining, bottom
-                // right of its column.
-                Long end = bankEnds.get(groupIndex).get(bank);
+                // 月末繰越: this bank's month-end balance as
+                // a one-line row dated the month's last day,
+                // amount in "-¥xxxxx" yellow (2026-12-20).
                 if (end != null) {
-                    TextView endView = tv("月末残り "
-                            + NewsStore.formatSignedYen(end),
-                            13, end >= 0 ? MF_TEAL
-                                    : Color.rgb(235, 90, 90),
-                            true);
-                    endView.setGravity(Gravity.END);
-                    endView.setPadding(0, dp(6), 0, dp(2));
-                    root.addView(endView);
+                    root.addView(paymentOneLine(
+                            monthEndText(now, groupIndex)
+                                    + " 月末繰越",
+                            "-" + NewsStore.formatYen(
+                                    Math.abs(end)),
+                            YELLOW,
+                            "",
+                            MF_TEAL,
+                            false));
                 }
             }
             if (!anyBank) {
@@ -5313,21 +5297,22 @@ public class MainActivity extends Activity {
      * The right two columns (amount, then 残り/不足/状態)
      * are fixed-width and right-aligned so digits and
      * column starts line up across rows; the tail column's
-     * right edge matches 月末残り below.
+     * right edge lines up across rows.
      * The name takes the flexible width and ellipsizes
-     * first. A breakdown detail, when present, goes on a
-     * small second line.
+     * first. One item is always exactly one line: no
+     * breakdown / explanation second line (user request
+     * 2026-12-20).
      */
     private View paymentOneLine(String name, String value,
             int valueColor, String tail, int tailColor,
-            boolean dimName, String detail) {
+            boolean dimName) {
         return paymentOneLine(name, value, valueColor, tail,
-                tailColor, dimName, detail, name);
+                tailColor, dimName, name);
     }
 
     private View paymentOneLine(String name, String value,
             int valueColor, String tail, int tailColor,
-            boolean dimName, String detail, String iconName) {
+            boolean dimName, String iconName) {
         LinearLayout line = col();
         line.setPadding(0, dp(6), 0, dp(6));
         LinearLayout top = row();
@@ -5348,7 +5333,7 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         valueParams.leftMargin = dp(6);
         top.addView(valueView, valueParams);
-        // Always present (even when empty, e.g. 前月繰越)
+        // Always present (even when empty, e.g. 月末繰越)
         // so the amount column never shifts.
         TextView tailView = tv(tail == null ? "" : tail, 12,
                 tailColor, false);
@@ -5360,14 +5345,6 @@ public class MainActivity extends Activity {
         tailParams.leftMargin = dp(6);
         top.addView(tailView, tailParams);
         line.addView(top);
-        if (detail != null && !detail.isEmpty()) {
-            TextView detailView = tv(detail, 11.5f, GRAY,
-                    false);
-            detailView.setMaxLines(2);
-            // Indent under the name, past the badge.
-            detailView.setPadding(dp(25), dp(1), 0, 0);
-            line.addView(detailView);
-        }
         return line;
     }
 
@@ -5388,28 +5365,17 @@ public class MainActivity extends Activity {
         return status;
     }
 
-    /**
-     * Second-line detail, kept only for real breakdowns
-     * （通常分… / 元金…). Redundant notes such as
-     * 収入（実額） or ゆうちょ銀行→三井住友銀行（移動）
-     * are dropped: the bank column and sign already say it.
-     */
-    static String paymentDetailText(String detail) {
-        if (detail == null) return "";
-        String d = detail.trim();
-        if (d.startsWith("通常分") || d.startsWith("元金")) {
-            return d;
-        }
-        return "";
-    }
-
-    /** "1/1" for the 1st of next month (JST). */
-    private String nextMonthFirstText(long now) {
+    /** "12/31" for the last day of the group month
+     *  (groupIndex 0 = this month, 1 = next month, JST). */
+    static String monthEndText(long now, int groupIndex) {
         java.util.Calendar cal = java.util.Calendar.getInstance(
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));
         cal.setTimeInMillis(now);
-        cal.add(java.util.Calendar.MONTH, 1);
-        return (cal.get(java.util.Calendar.MONTH) + 1) + "/1";
+        cal.add(java.util.Calendar.MONTH, groupIndex);
+        int lastDay = cal.getActualMaximum(
+                java.util.Calendar.DAY_OF_MONTH);
+        return (cal.get(java.util.Calendar.MONTH) + 1)
+                + "/" + lastDay;
     }
 
     /**
