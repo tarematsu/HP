@@ -6239,7 +6239,7 @@ final class NewsStore {
      * (支払い済み already reflected in 現金); next month starts
      * from that balance, adds its income and subtracts all
      * its payments. Display shows only the per-bank
-     * 月末繰越 row dated the month's last day; no 月末残り /
+     * 翌月繰越 row dated the month's last day; no 月末残り /
      * 前月繰越 / 差し引き余剰 lines (2026-12-20).
      */
     static long[] paymentGroupBalances(JSONArray payments,
@@ -6614,6 +6614,21 @@ final class NewsStore {
             JSONArray paidPayments,
             JSONArray transfers,
             long snapshotAt) throws Exception {
+        return buildAssetPayments(debts, recurring, card,
+                accountTotals, updatedAt, incomes, paidPayments,
+                transfers, snapshotAt, "");
+    }
+
+    static JSONArray buildAssetPayments(JSONArray debts,
+            JSONArray recurring,
+            JSONObject card,
+            java.util.Map<String, Long> accountTotals,
+            long updatedAt,
+            JSONArray incomes,
+            JSONArray paidPayments,
+            JSONArray transfers,
+            long snapshotAt,
+            String balanceAsOf) throws Exception {
         boolean rollForward = snapshotAt < updatedAt;
         SimpleDateFormat dayFmt = new SimpleDateFormat(
                 "yyyy-MM-dd", Locale.JAPAN);
@@ -7036,14 +7051,57 @@ final class NewsStore {
             }
         }
         // Inter-account transfers (Olive 定額自動入金: debit
-        // the 27th, credit 4 business days later): movement,
-        // not payment/income. Two rows adjust each bank's
-        // cumulative balance on its own date; surplus totals
-        // skip them (paymentGroupBalances).
+        // the 27th, credit 4 business days later; 臨時送金):
+        // movement, not payment/income. Two rows adjust each
+        // bank's cumulative balance on its own date; surplus
+        // totals skip them (paymentGroupBalances).
+        // Self-repair (2026-12-20 double-count): the settled
+        // flag was once dropped by aggregation, so an executed
+        // ¥4,700 送金 already inside both balances was added
+        // again as 入金予定 (SMBC looked double-funded, no 済).
+        // Defenses here: per-side debit/credit settled flags,
+        // duplicate entries merged, and an ad-hoc 送金 whose
+        // both dates are on/before the balance date is forced
+        // settled (it only exists because it was executed).
+        // Scheduled 定額自動入金 is never inferred from dates:
+        // a stale snapshot's balances predate it.
         if (transfers != null) {
+            String balanceDay = balanceAsOf != null
+                    && balanceAsOf.length() == 10
+                    ? balanceAsOf : snapshotDay;
+            String snapshotMonth = snapshotDay.substring(0, 7);
+            java.util.Map<String, JSONObject> merged =
+                    new java.util.LinkedHashMap<>();
             for (int i = 0; i < transfers.length(); i++) {
                 JSONObject entry = transfers.optJSONObject(i);
                 if (entry == null) continue;
+                String key = entry.optString("name") + "|"
+                        + entry.optLong("amountYen", 0) + "|"
+                        + entry.optString("fromBank") + "|"
+                        + entry.optString("toBank") + "|"
+                        + entry.optString("debitDate") + "|"
+                        + entry.optString("creditDate");
+                JSONObject prevEntry = merged.get(key);
+                if (prevEntry == null) {
+                    merged.put(key, new JSONObject(
+                            entry.toString()));
+                } else {
+                    // Duplicate: keep the stronger settled
+                    // evidence, never double-list the move.
+                    prevEntry.put("debitSettled",
+                            prevEntry.optBoolean("debitSettled")
+                            || entry.optBoolean("debitSettled")
+                            || entry.optBoolean("settled"));
+                    prevEntry.put("creditSettled",
+                            prevEntry.optBoolean("creditSettled")
+                            || entry.optBoolean("creditSettled")
+                            || entry.optBoolean("settled"));
+                    prevEntry.put("settled",
+                            prevEntry.optBoolean("settled")
+                            || entry.optBoolean("settled"));
+                }
+            }
+            for (JSONObject entry : merged.values()) {
                 long amount = entry.optLong("amountYen", 0);
                 String name = entry.optString("name").trim();
                 String from = normalizeBankName(
@@ -7053,41 +7111,59 @@ final class NewsStore {
                 String debit = entry.optString("debitDate");
                 String credit = entry.optString("creditDate");
                 if (amount <= 0 || name.isEmpty()
-                        || debit.isEmpty() || credit.isEmpty()) {
+                        || debit.isEmpty() || credit.isEmpty()
+                        || from.equals(to)) {
                     continue;
                 }
-                // settled: already executed and inside both
-                // bank balances (臨時送金). Rows are display
-                // only — paid=true keeps them out of every
-                // cumulative / 残り / surplus calculation, so
-                // the movement is never counted twice.
-                boolean settled = entry.optBoolean("settled");
-                JSONObject out = new JSONObject();
-                out.put("name", name);
-                out.put("amount", amount);
-                out.put("transfer", true);
-                out.put("transferOut", true);
-                if (settled) {
-                    out.put("settled", true);
-                    out.put("paid", true);
+                boolean debitSettled =
+                        entry.optBoolean("debitSettled")
+                        || entry.optBoolean("settled");
+                boolean creditSettled =
+                        entry.optBoolean("creditSettled")
+                        || entry.optBoolean("settled");
+                if ("送金".equals(name)
+                        && debit.compareTo(balanceDay) <= 0
+                        && credit.compareTo(balanceDay) <= 0) {
+                    debitSettled = true;
+                    creditSettled = true;
                 }
-                out.put("date", debit);
-                out.put("bank", from);
-                out.put("detail", from + "→" + to + "（移動）");
-                payments.add(out);
-                JSONObject in = new JSONObject();
-                in.put("name", name);
-                in.put("amount", amount);
-                in.put("transfer", true);
-                in.put("transferIn", true);
-                if (settled) {
-                    in.put("settled", true);
-                    in.put("paid", true);
+                // A settled side dated before the snapshot
+                // month is history: no row, no effect. An
+                // unsettled overdue side stays as projection.
+                if (!(debitSettled
+                        && debit.substring(0, 7)
+                                .compareTo(snapshotMonth) < 0)) {
+                    JSONObject out = new JSONObject();
+                    out.put("name", name);
+                    out.put("amount", amount);
+                    out.put("transfer", true);
+                    out.put("transferOut", true);
+                    if (debitSettled) {
+                        out.put("settled", true);
+                        out.put("paid", true);
+                    }
+                    out.put("date", debit);
+                    out.put("bank", from);
+                    out.put("detail", from + "→" + to + "（移動）");
+                    payments.add(out);
                 }
-                in.put("date", credit);
-                in.put("bank", to);
-                in.put("detail", from + "→" + to + "（移動）");
-                payments.add(in);
+                if (!(creditSettled
+                        && credit.substring(0, 7)
+                                .compareTo(snapshotMonth) < 0)) {
+                    JSONObject in = new JSONObject();
+                    in.put("name", name);
+                    in.put("amount", amount);
+                    in.put("transfer", true);
+                    in.put("transferIn", true);
+                    if (creditSettled) {
+                        in.put("settled", true);
+                        in.put("paid", true);
+                    }
+                    in.put("date", credit);
+                    in.put("bank", to);
+                    in.put("detail", from + "→" + to + "（移動）");
+                    payments.add(in);
+                }
             }
         }
         Collections.sort(payments, (a, b) -> {
@@ -7826,7 +7902,8 @@ final class NewsStore {
                 card, accountTotals, refAt,
                 snapshot.optJSONArray("incomes"),
                 snapshot.optJSONArray("paidPayments"),
-                snapshot.optJSONArray("transfers"), updatedAt);
+                snapshot.optJSONArray("transfers"), updatedAt,
+                snapshot.optString("balanceAsOf"));
         // 現金 for the surplus: bank deposits only.
         // SBI証券の現金（預り金・MRF）や投資信託は余剰に
         // 含めない (user request 2026-12-19).
@@ -7922,7 +7999,7 @@ final class NewsStore {
                         // 2026-12-20).
                         paymentBody.append("\n");
                     }
-                    // 月末繰越 dated the month's last day;
+                    // 翌月繰越 dated the month's last day;
                     // no 月末残り line (2026-12-20).
                     if (end != null) {
                         java.util.Calendar cal =
@@ -7943,7 +8020,7 @@ final class NewsStore {
                                         cal.getActualMaximum(
                                                 java.util.Calendar
                                                         .DAY_OF_MONTH)))
-                                .append("　月末繰越　-")
+                                .append("　翌月繰越　")
                                 .append(formatYen(
                                         Math.abs(end)))
                                 .append("\n");

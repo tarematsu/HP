@@ -83,6 +83,11 @@ export interface AssetTransfer {
   // false/absent: scheduled (定額自動入金), adjusts the
   // per-bank projection on debit/credit dates.
   settled: boolean;
+  // Per-side execution: a 定額自動入金 debited in December
+  // and credited in January is debitSettled only while in
+  // transit. settled === debitSettled && creditSettled.
+  debitSettled: boolean;
+  creditSettled: boolean;
 }
 export interface AssetIncome {
   name: string;
@@ -110,6 +115,11 @@ export interface AssetSnapshot {
   transfers: AssetTransfer[];
   incomes: AssetIncome[];
   history: AssetHistoryPoint[];
+  // Date the bank balances are as of (yyyy-MM-dd, "" if the
+  // aggregation did not send it). Transfer repair compares
+  // debit/credit dates against this, never against today:
+  // a stale snapshot's balances do not include later moves.
+  balanceAsOf: string;
   updatedAt: string;
 }
 
@@ -307,10 +317,40 @@ export function parseAssetSnapshot(
     if (!transferName || amountYen === null || amountYen <= 0
         || !fromBank || !toBank || debitDate === null
         || creditDate === null) return null;
+    // Legacy settled:true meant both sides executed.
+    let debitSettled = entry.debit_settled === true
+      || entry.settled === true;
+    let creditSettled = entry.credit_settled === true
+      || entry.settled === true;
+    // Self-repair (2026-12-20 double-count): an ad-hoc 送金
+    // only exists because it was executed, so when both
+    // dates are on/before the balance date it is already
+    // inside both balances. An unsettled flag here would
+    // count the money a second time; force settled.
+    const balanceAsOf = validDate(input.balance_as_of) ?? "";
+    if (transferName === "送金" && balanceAsOf
+        && debitDate <= balanceAsOf
+        && creditDate <= balanceAsOf) {
+      debitSettled = true;
+      creditSettled = true;
+    }
+    const key = [transferName, amountYen, fromBank, toBank,
+      debitDate, creditDate].join("|");
+    const existing = transfers.find((t) =>
+      [t.name, t.amountYen, t.fromBank, t.toBank,
+        t.debitDate, t.creditDate].join("|") === key);
+    if (existing) {
+      existing.debitSettled ||= debitSettled;
+      existing.creditSettled ||= creditSettled;
+      existing.settled = existing.debitSettled
+        && existing.creditSettled;
+      continue;
+    }
     transfers.push({
       name: transferName, amountYen, fromBank, toBank,
       debitDate, creditDate,
-      settled: entry.settled === true,
+      settled: debitSettled && creditSettled,
+      debitSettled, creditSettled,
     });
   }
 
@@ -370,6 +410,7 @@ export function parseAssetSnapshot(
     transfers,
     incomes,
     history,
+    balanceAsOf: validDate(input.balance_as_of) ?? "",
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
 }

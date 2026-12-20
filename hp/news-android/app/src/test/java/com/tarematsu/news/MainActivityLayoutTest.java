@@ -2451,7 +2451,7 @@ public class MainActivityLayoutTest {
                 .contains("通常分"));
         assertTrue(!debtRows.get(1).optString("body")
                 .contains("リボ"));
-        // 月末繰越 dated the month's last day replaces the
+        // 翌月繰越 dated the month's last day replaces the
         // 月末残り line and the next-month 前月繰越 row.
         // (snapshot2 has no bank cash, so use a cash-bearing
         // clone for the body check.)
@@ -2464,9 +2464,9 @@ public class MainActivityLayoutTest {
         String carryBody = NewsStore.parseAssetSnapshot(
                 snapshot3).get(1).optString("body");
         assertTrue(carryBody.contains(
-                "2026-12-31　月末繰越　-¥164,670"));
+                "2026-12-31　翌月繰越　¥164,670"));
         assertTrue(carryBody.contains(
-                "2027-01-31　月末繰越　-¥30,340"));
+                "2027-01-31　翌月繰越　¥30,340"));
         assertTrue(!debtRows.get(1).optString("body")
                 .contains("月末残り"));
         assertTrue(!debtRows.get(1).optString("body")
@@ -2811,6 +2811,114 @@ public class MainActivityLayoutTest {
                 == 52L);
         assertTrue(settledEnds.get(1).get("三井住友銀行")
                 == 52L - 21520L);
+        // Regression 2026-12-20: aggregation dropped the
+        // settled flag (and duplicated the entry), so the
+        // executed ¥4,700 was added again as 入金予定 and
+        // SMBC looked double-funded. The app must repair:
+        // ad-hoc 送金 dated on/before the balance date is
+        // settled, duplicates merge, Dec SMBC end is ¥52.
+        org.json.JSONArray brokenPayments =
+                NewsStore.buildAssetPayments(
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        new org.json.JSONObject(
+                                "{\"monthTotalYen\":21520,"
+                                + "\"prevMonthTotalYen\":4648}"),
+                        transferBanks, dec19,
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"送金\","
+                                + "\"amountYen\":4700,"
+                                + "\"fromBank\":\"ゆうちょ銀行\","
+                                + "\"toBank\":\"三井住友銀行\","
+                                + "\"debitDate\":\"2026-12-19\","
+                                + "\"creditDate\":\"2026-12-19\","
+                                + "\"settled\":false},"
+                                + "{\"name\":\"送金\","
+                                + "\"amountYen\":4700,"
+                                + "\"fromBank\":\"ゆうちょ銀行\","
+                                + "\"toBank\":\"三井住友銀行\","
+                                + "\"debitDate\":\"2026-12-19\","
+                                + "\"creditDate\":\"2026-12-19\","
+                                + "\"settled\":false}]"),
+                        dec19, "2026-12-19");
+        assertTrue(brokenPayments.length() == 4);
+        int brokenSettled = 0;
+        for (int i = 0; i < brokenPayments.length(); i++) {
+            org.json.JSONObject row =
+                    brokenPayments.optJSONObject(i);
+            if (!"送金".equals(row.optString("name"))) {
+                continue;
+            }
+            brokenSettled++;
+            assertTrue(row.optBoolean("settled"));
+            assertTrue(row.optBoolean("paid"));
+            assertTrue(NewsStore.paymentRowEffect(row)
+                    == null);
+        }
+        assertTrue(brokenSettled == 2);
+        java.util.List<java.util.Map<String, Long>>
+                brokenEnds = NewsStore.paymentBankMonthEnds(
+                        brokenPayments, settledCash, dec19);
+        assertTrue(brokenEnds.get(0).get("ゆうちょ銀行")
+                == 112028L);
+        assertTrue(brokenEnds.get(0).get("三井住友銀行")
+                == 52L);
+        // Per-side settled: 定額自動入金 debited Dec 28
+        // (already in ゆうちょ balance) credited Jan 5
+        // (not yet in SMBC). Dec ゆうちょ must not be
+        // debited twice; Jan SMBC still receives ¥30,000.
+        // The December debit row is history in January and
+        // must not reappear in the January group.
+        long jan2 = java.time.LocalDate.of(2027, 1, 2)
+                .atStartOfDay(java.time.ZoneId.of(
+                        "Asia/Tokyo")).toInstant()
+                .toEpochMilli();
+        java.util.Map<String, Long> janBanks =
+                new java.util.HashMap<>();
+        janBanks.put("ゆうちょ銀行", 25714L);
+        janBanks.put("三井住友銀行", 52L);
+        org.json.JSONArray transitPayments =
+                NewsStore.buildAssetPayments(
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        new org.json.JSONObject(
+                                "{\"monthTotalYen\":0,"
+                                + "\"prevMonthTotalYen\":21520,"
+                                + "\"month\":\"2027-01\","
+                                + "\"prevMonth\":\"2026-12\"}"),
+                        janBanks, jan2,
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"定額自動入金（Olive）\","
+                                + "\"amountYen\":30000,"
+                                + "\"fromBank\":\"ゆうちょ銀行\","
+                                + "\"toBank\":\"三井住友銀行\","
+                                + "\"debitDate\":\"2026-12-28\","
+                                + "\"creditDate\":\"2027-01-05\","
+                                + "\"debitSettled\":true,"
+                                + "\"creditSettled\":false}]"),
+                        jan2, "2027-01-02");
+        for (int i = 0; i < transitPayments.length(); i++) {
+            org.json.JSONObject row =
+                    transitPayments.optJSONObject(i);
+            assertTrue(!"2026-12-28".equals(
+                    row.optString("date")));
+        }
+        org.json.JSONObject janCash = new org.json.JSONObject(
+                "{\"ゆうちょ銀行\":25714,"
+                + "\"三井住友銀行\":52}");
+        java.util.List<java.util.Map<String, Long>>
+                transitEnds = NewsStore.paymentBankMonthEnds(
+                        transitPayments, janCash, jan2);
+        // Jan: ゆうちょ untouched 25,714; SMBC
+        // 52+30,000-21,520=8,532.
+        assertTrue(transitEnds.get(0).get("ゆうちょ銀行")
+                == 25714L);
+        assertTrue(transitEnds.get(0).get("三井住友銀行")
+                == 8532L);
         // 月×口座 columns: per-bank month-end remaining and
         // per-row 残り, with an Olive 定額自動入金 transfer
         // (Dec 28 out of ゆうちょ, Jan 5 into 三井住友銀行).

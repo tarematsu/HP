@@ -128,6 +128,8 @@ describe("asset snapshot payload", () => {
         debitDate: "2026-12-28",
         creditDate: "2027-01-05",
         settled: false,
+        debitSettled: false,
+        creditSettled: false,
       }, {
         name: "送金",
         amountYen: 4700,
@@ -136,6 +138,8 @@ describe("asset snapshot payload", () => {
         debitDate: "2026-12-19",
         creditDate: "2026-12-19",
         settled: true,
+        debitSettled: true,
+        creditSettled: true,
       }],
       incomes: [{
         name: "給料",
@@ -154,8 +158,48 @@ describe("asset snapshot payload", () => {
         { date: "2026-12-18", totalYen: 1243468 },
         { date: "2026-12-19", totalYen: 1234567 },
       ],
+      balanceAsOf: "",
       updatedAt: "2026-12-18T23:00:00.000Z",
     });
+  });
+
+  it("repairs an unsettled executed ad-hoc transfer and dedupes", () => {
+    // 2026-12-20 double-count: settled flag dropped for an
+    // executed ¥4,700 送金 already inside both balances.
+    const parsed = parseAssetSnapshot({
+      total_yen: 100,
+      categories: [],
+      holdings: [],
+      balance_as_of: "2026-12-20",
+      transfers: [{
+        name: "送金", amount_yen: 4700,
+        from_bank: "ゆうちょ銀行", to_bank: "三井住友銀行",
+        debit_date: "2026-12-19", credit_date: "2026-12-19",
+        settled: false,
+      }, {
+        name: "送金", amount_yen: 4700,
+        from_bank: "ゆうちょ銀行", to_bank: "三井住友銀行",
+        debit_date: "2026-12-19", credit_date: "2026-12-19",
+        settled: false,
+      }, {
+        name: "定額自動入金（Olive）", amount_yen: 30000,
+        from_bank: "ゆうちょ銀行", to_bank: "三井住友銀行",
+        debit_date: "2026-12-28", credit_date: "2027-01-05",
+        debit_settled: true, credit_settled: false,
+      }],
+    }, NOW);
+    expect(parsed?.balanceAsOf).toBe("2026-12-20");
+    expect(parsed?.transfers).toEqual([{
+      name: "送金", amountYen: 4700,
+      fromBank: "ゆうちょ銀行", toBank: "三井住友銀行",
+      debitDate: "2026-12-19", creditDate: "2026-12-19",
+      settled: true, debitSettled: true, creditSettled: true,
+    }, {
+      name: "定額自動入金（Olive）", amountYen: 30000,
+      fromBank: "ゆうちょ銀行", toBank: "三井住友銀行",
+      debitDate: "2026-12-28", creditDate: "2027-01-05",
+      settled: false, debitSettled: true, creditSettled: false,
+    }]);
   });
 
   it("allows negative liability amounts and omitted day change", () => {

@@ -4329,7 +4329,7 @@ public class MainActivity extends Activity {
             label = "給"; color = Color.rgb(0, 160, 120);
         } else if (n.contains("送金")) {
             label = "送"; color = Color.rgb(120, 130, 145);
-        } else if (n.contains("月末繰越")) {
+        } else if (n.contains("翌月繰越")) {
             label = "繰"; color = MF_TEAL;
         } else if (!n.isEmpty()) {
             label = n.substring(0, 1);
@@ -5107,7 +5107,7 @@ public class MainActivity extends Activity {
                 NewsStore.paymentGroupLabels(now);
         // 月×口座 columns: each month splits into per-bank
         // columns （ゆうちょ銀行 / 三井住友銀行 ...), each
-        // ending with a 月末繰越 row dated the month's last
+        // ending with a 翌月繰越 row dated the month's last
         // day (no 月末残り line, no next-month 前月繰越 row:
         // user request 2026-12-20). Older cached rows may lack
         // assetBankCash; columns still split, remainings
@@ -5152,7 +5152,7 @@ public class MainActivity extends Activity {
                         rows.add(i);
                     }
                 }
-                // 月末繰越 per bank at the column end, dated
+                // 翌月繰越 per bank at the column end, dated
                 // the month's last day.
                 Long end = bankEnds.get(groupIndex).get(bank);
                 if (rows.isEmpty() && end == null) continue;
@@ -5268,14 +5268,14 @@ public class MainActivity extends Activity {
                             payment.optString("name")));
                     if (shown < rowTotal) root.addView(divider());
                 }
-                // 月末繰越: this bank's month-end balance as
+                // 翌月繰越: this bank's month-end balance as
                 // a one-line row dated the month's last day,
-                // amount in "-¥xxxxx" yellow (2026-12-20).
+                // amount unsigned in yellow (2026-12-20).
                 if (end != null) {
                     root.addView(paymentOneLine(
                             monthEndText(now, groupIndex)
-                                    + " 月末繰越",
-                            "-" + NewsStore.formatYen(
+                                    + " 翌月繰越",
+                            NewsStore.formatYen(
                                     Math.abs(end)),
                             YELLOW,
                             "",
@@ -5333,7 +5333,7 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         valueParams.leftMargin = dp(6);
         top.addView(valueView, valueParams);
-        // Always present (even when empty, e.g. 月末繰越)
+        // Always present (even when empty, e.g. 翌月繰越)
         // so the amount column never shifts.
         TextView tailView = tv(tail == null ? "" : tail, 12,
                 tailColor, false);
