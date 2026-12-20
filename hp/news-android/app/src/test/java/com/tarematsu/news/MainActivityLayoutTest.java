@@ -817,14 +817,14 @@ public class MainActivityLayoutTest {
     public void horizontalSwipeSwitchesCategory()
             throws Exception {
         // Tab order + clamping (no wrap at either end).
-        String[] labels = {"資産", "使った額", "支払い管理", "株価"};
+        String[] labels = {"資産", "支出", "口座引き落とし", "株価"};
         assertTrue("資産".equals(
                 MainActivity.labelAfterSwipe(labels, "資産", -1)));
-        assertTrue("使った額".equals(
+        assertTrue("支出".equals(
                 MainActivity.labelAfterSwipe(labels, "資産", 1)));
         assertTrue("株価".equals(
                 MainActivity.labelAfterSwipe(labels, "株価", 1)));
-        assertTrue("支払い管理".equals(
+        assertTrue("口座引き落とし".equals(
                 MainActivity.labelAfterSwipe(labels, "株価", -1)));
         // Direction lock: decisive horizontal only.
         assertTrue(MainActivity.isHorizontalSwipe(-100, 10, 12));
@@ -2166,6 +2166,12 @@ public class MainActivityLayoutTest {
         // 資産 tab far left, メール/天気/睡眠 left of ニュース;
         // startup default is ニュース > Yahoo! > 主要.
         assertEquals("資産", MainActivity.SOURCES[0]);
+        // Tab shows as 家計簿; internal key and the 資産
+        // category stay 資産.
+        assertEquals("家計簿",
+                MainActivity.bottomTabLabel("資産"));
+        assertEquals("メール",
+                MainActivity.bottomTabLabel("メール"));
         assertEquals("メール", MainActivity.SOURCES[1]);
         assertEquals("天気", MainActivity.SOURCES[2]);
         assertEquals("睡眠", MainActivity.SOURCES[3]);
@@ -2244,17 +2250,18 @@ public class MainActivityLayoutTest {
         assertTrue(olivePay.optLong("amount") == 21671);
         assertFalse(olivePay.optBoolean("hasBalance"));
         assertEquals("残高不明", olivePay.optString("statusText"));
-        // Asset tab categories: 資産 / 使った額 / 支払い管理.
+        // 家計簿 tab categories: 資産 / 支出 / 口座引き落とし.
         org.json.JSONArray assetLabels = new org.json.JSONArray(
                 NewsStore.sourceCategoryLabels("資産"));
-        assertEquals("[\"資産\",\"使った額\",\"支払い管理\",\"株価\"]",
+        assertEquals("[\"資産\",\"支出\",\"口座引き落とし\",\"株価\"]",
                 assetLabels.toString());
         assertEquals("資産",
                 NewsStore.sourceCategoryKey("資産", "資産"));
+        // Renamed categories keep their pre-rename store keys.
         assertEquals("資産:使った額",
-                NewsStore.sourceCategoryKey("資産", "使った額"));
+                NewsStore.sourceCategoryKey("資産", "支出"));
         assertEquals("資産:支払い管理",
-                NewsStore.sourceCategoryKey("資産", "支払い管理"));
+                NewsStore.sourceCategoryKey("資産", "口座引き落とし"));
         assertEquals("資産:株価",
                 NewsStore.sourceCategoryKey("資産", "株価"));
         // 株価 is no longer a bottom tab.
@@ -5646,8 +5653,9 @@ public class MainActivityLayoutTest {
                 .buildActivity(MainActivity.class)
                 .create(bundle).get();
         shadowOf(Looper.getMainLooper()).idle();
-        assertNotNull("支払い管理 restored",
-                findText(restored, "支払い管理"));
+        // Legacy 支払い管理 label restores as 口座引き落とし.
+        assertNotNull("口座引き落とし restored",
+                findText(restored, "口座引き落とし"));
 
         android.os.Bundle xxxBundle = new android.os.Bundle();
         xxxBundle.putString("source", "XXX");

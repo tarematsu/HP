@@ -350,6 +350,13 @@ public class MainActivity extends Activity {
         return isNewsService(source) ? NEWS_SOURCE : source;
     }
 
+    /** Display label of a bottom tab. The 資産 source keeps its
+     * internal key (store keys and the 資産 category
+     * unchanged) but shows as 家計簿. */
+    static String bottomTabLabel(String source) {
+        return "資産".equals(source) ? "家計簿" : source;
+    }
+
     /** Display label of a ニュース service in the service row. */
     static String newsServiceLabel(String service) {
         return "匿名はてな".equals(service) ? "匿名" : service;
@@ -615,6 +622,14 @@ public class MainActivity extends Activity {
             if (key.startsWith("sub:")) {
                 String subSource = key.substring(4);
                 String label = state.getString(key, "");
+                // Pre-rename 家計簿 category labels.
+                if ("資産".equals(subSource)
+                        && "使った額".equals(label)) {
+                    label = "支出";
+                } else if ("資産".equals(subSource)
+                        && "支払い管理".equals(label)) {
+                    label = "口座引き落とし";
+                }
                 if (!label.isEmpty()) {
                     selectedSub.put(subSource, label);
                 }
@@ -1407,7 +1422,7 @@ public class MainActivity extends Activity {
                 : "Gigazine".equals(selectedSource)
                         ? "GIGAZINE"
                         : "資産".equals(selectedSource)
-                                ? "資産"
+                                ? "家計簿"
                                 : "メール".equals(selectedSource)
                                         ? "メール"
                                         : selectedSource;
@@ -1531,7 +1546,7 @@ public class MainActivity extends Activity {
         body.addView(wifiTitle);
         body.addView(trustedWifiPanel());
 
-        TextView assetsTitle = tv("資産タブ", 15, INK, true);
+        TextView assetsTitle = tv("家計簿タブ", 15, INK, true);
         assetsTitle.setPadding(0, dp(14), 0, 0);
         body.addView(assetsTitle);
         TextView assetsNote = tv(
@@ -2061,7 +2076,7 @@ public class MainActivity extends Activity {
         LinearLayout nav = row();
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
-        String[] icons = {"資", "M", "天", "睡", "新", "カ", "X"};
+        String[] icons = {"家", "M", "天", "睡", "新", "カ", "X"};
         // Optical sizes, not uniform sp: kanji fill the em box and
         // look oversized at the same sp as Latin capitals (cap height
         // is ~0.7em), while multi-char icons (Y! / 5ch) were shrunk
@@ -2080,7 +2095,7 @@ public class MainActivity extends Activity {
             icon.setIncludeFontPadding(false);
             item.addView(icon, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
-            TextView label = tv(SOURCES[i], 10,
+            TextView label = tv(bottomTabLabel(SOURCES[i]), 10,
                     selected ? BLUE : GRAY, selected);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
@@ -2148,9 +2163,9 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{
                     "android.permission.ACCESS_COARSE_LOCATION"}, 4204);
         }
-        // Opening the 資産 tab defaults to 使った額.
+        // Opening the 家計簿 tab defaults to 支出.
         if ("資産".equals(source)) {
-            selectedSub.put(source, "使った額");
+            selectedSub.put(source, "支出");
         }
         beginCategorySwitch();
         showList();
@@ -2792,7 +2807,7 @@ public class MainActivity extends Activity {
             // aggregation time (device buffer when it won).
             long aggregatedAt = 0;
             boolean buffer = false;
-            boolean spentLabel = "使った額".equals(currentLabel());
+            boolean spentLabel = "支出".equals(currentLabel());
             for (int i = 0; i < articles.length(); i++) {
                 JSONObject item = articles.optJSONObject(i);
                 if (item == null) continue;

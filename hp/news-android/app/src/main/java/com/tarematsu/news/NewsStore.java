@@ -98,8 +98,8 @@ final class NewsStore {
         {{"人気＋注目", ""}},
         {{"新着", ""}},
         {{"深掘り", ""}},
-        {{"資産", ""}, {"使った額", "spent"},
-         {"支払い管理", "payments"}, {"株価", "market"}},
+        {{"資産", ""}, {"支出", "spent"},
+         {"口座引き落とし", "payments"}, {"株価", "market"}},
         {{"受信トレイ", ""}},
         {{"天気", ""}},
         {{"睡眠", ""}},
@@ -129,11 +129,21 @@ final class NewsStore {
         return new String[0];
     }
 
-    /** Store key for a source subcategory (first = legacy key). */
+    /** Store key for a source subcategory (first = legacy key).
+     * 家計簿 categories 支出 / 口座引き落とし keep their
+     * pre-rename keys (資産:使った額 / 資産:支払い管理) so
+     * the encrypted cache survives the rename. */
     static String sourceCategoryKey(String source, String label) {
         String[] labels = sourceCategoryLabels(source);
         if (labels.length == 0 || labels[0].equals(label)) {
             return source;
+        }
+        if ("資産".equals(source) && "支出".equals(label)) {
+            return "資産:使った額";
+        }
+        if ("資産".equals(source)
+                && "口座引き落とし".equals(label)) {
+            return "資産:支払い管理";
         }
         return source + ":" + label;
     }
