@@ -2451,8 +2451,9 @@ public class MainActivityLayoutTest {
                 .contains("通常分"));
         assertTrue(!debtRows.get(1).optString("body")
                 .contains("リボ"));
-        // 翌月繰越 dated the month's last day replaces the
-        // 月末残り line and the next-month 前月繰越 row.
+        // 翌月繰越 dated the month's last day (unsigned);
+        // 前月繰越 dated the month's first day, income-style
+        // with "+" (user request 2026-12-20).
         // (snapshot2 has no bank cash, so use a cash-bearing
         // clone for the body check.)
         org.json.JSONObject snapshot3 = new org.json.JSONObject(
@@ -2469,13 +2470,19 @@ public class MainActivityLayoutTest {
                 "2027-01-31　翌月繰越　¥30,340"));
         assertTrue(!debtRows.get(1).optString("body")
                 .contains("月末残り"));
-        assertTrue(!debtRows.get(1).optString("body")
-                .contains("前月繰越"));
+        assertTrue(carryBody.contains(
+                "2026-12-01　前月繰越　+¥200,000"));
+        assertTrue(carryBody.contains(
+                "2027-01-01　前月繰越　+¥164,670"));
         long dec19b = 1797634800000L; // 2026-12-19 JST
         assertEquals("12/31",
                 MainActivity.monthEndText(dec19b, 0));
         assertEquals("1/31",
                 MainActivity.monthEndText(dec19b, 1));
+        assertEquals("12/1",
+                MainActivity.monthStartText(dec19b, 0));
+        assertEquals("1/1",
+                MainActivity.monthStartText(dec19b, 1));
         assertTrue(smbcCombined.optLong("cumulativeYen")
                 == 134330);
         org.json.JSONArray smbcDetails = debtRows.get(0)
@@ -2749,6 +2756,58 @@ public class MainActivityLayoutTest {
         assertTrue(transferBalances[0] == 116728 - 4648);
         assertTrue(transferBalances[1]
                 == 116728 - 4648 - 21520);
+        // Self-repair (2026-12-20 error patterns): duplicate
+        // income rows dedupe, and a debit dated before the
+        // balance date is already in cash (paid, cumulative 0)
+        // instead of being subtracted a second time.
+        org.json.JSONArray repairPayments =
+                NewsStore.buildAssetPayments(
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(
+                                "[{\"name\":\"家賃\","
+                                + "\"amountYen\":35330,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"nextPaymentDate\":"
+                                + "\"2026-12-15\","
+                                + "\"intervalMonths\":0,"
+                                + "\"dayOfMonth\":0}]"),
+                        null,
+                        java.util.Collections.singletonMap(
+                                "ゆうちょ銀行", 100000L),
+                        dec19,
+                        new org.json.JSONArray(
+                                "[{\"name\":\"給料\","
+                                + "\"amountYen\":200000,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"date\":\"2027-01-08\","
+                                + "\"actual\":false},"
+                                + "{\"name\":\"給料\","
+                                + "\"amountYen\":200000,"
+                                + "\"bank\":\"ゆうちょ銀行\","
+                                + "\"date\":\"2027-01-08\","
+                                + "\"actual\":false}]"),
+                        new org.json.JSONArray(),
+                        new org.json.JSONArray(),
+                        dec19, "2026-12-19");
+        int salaryRows = 0;
+        org.json.JSONObject pastRent = null;
+        for (int i = 0; i < repairPayments.length(); i++) {
+            org.json.JSONObject row =
+                    repairPayments.optJSONObject(i);
+            if (row.optBoolean("income")) salaryRows++;
+            if ("家賃".equals(row.optString("name"))) {
+                pastRent = row;
+            }
+        }
+        assertTrue(salaryRows == 1);
+        assertTrue(pastRent != null
+                && pastRent.optBoolean("paid"));
+        assertTrue(pastRent.optLong("cumulativeYen") == 0);
+        long[] repairBalances =
+                NewsStore.paymentGroupBalances(
+                        repairPayments, 100000, dec19);
+        assertTrue(repairBalances[0] == 100000);
+        assertTrue(repairBalances[1] == 300000);
         // Settled ad-hoc transfer (臨時送金, already inside
         // both balances: ゆうちょ 112,028 / 三井住友 4,700
         // after the ¥4,700 move): display rows only. They

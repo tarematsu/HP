@@ -6269,8 +6269,11 @@ final class NewsStore {
                     }
                 } else if (labels[1].equals(group)) {
                     if (payment.optBoolean("income")) {
-                        income1 += amount;
-                    } else {
+                        // Actual income is already in cash.
+                        if (!payment.optBoolean("actual")) {
+                            income1 += amount;
+                        }
+                    } else if (!payment.optBoolean("paid")) {
                         total1 += amount;
                     }
                 }
@@ -6295,7 +6298,15 @@ final class NewsStore {
         if (bank == null || bank.trim().isEmpty()) return "未設定";
         String name = bank.trim();
         if (name.contains("ゆうちょ")) return "ゆうちょ銀行";
-        if (name.contains("三井住友")) return "三井住友銀行";
+        if (name.contains("Olive") || name.contains("オリーブ")) {
+            return "三井住友銀行";
+        }
+        // 三井住友カード is a card, not the bank account:
+        // mapping it to the bank would merge card liabilities
+        // into bank cash.
+        if (name.contains("三井住友") && !name.contains("カード")) {
+            return "三井住友銀行";
+        }
         return name;
     }
 
@@ -6893,8 +6904,11 @@ final class NewsStore {
             if (prevDue.isEmpty()) {
                 prevDue = thisMonthPaymentDate(snapshotAt, 26);
             }
+            String cardBalanceDay = balanceAsOf != null
+                    && balanceAsOf.length() == 10
+                    ? balanceAsOf : snapshotDay;
             if (prevAmount > 0
-                    && prevDue.compareTo(snapshotDay) >= 0) {
+                    && prevDue.compareTo(cardBalanceDay) >= 0) {
                 JSONObject payment = new JSONObject();
                 payment.put("name", "Oliveカード");
                 payment.put("amount", prevAmount);
@@ -6904,6 +6918,18 @@ final class NewsStore {
             }
             long oliveAmount =
                     Math.max(0, card.optLong("monthTotalYen", 0));
+            if (oliveAmount > 0) {
+                String due = cardDueDate(card.optString("month"));
+                if (due.isEmpty()) {
+                    due = nextMonthPaymentDate(snapshotAt, 26);
+                }
+                // Stale card month whose debit already passed
+                // the balance date: already in cash, never
+                // project it a second time.
+                if (due.compareTo(cardBalanceDay) < 0) {
+                    oliveAmount = 0;
+                }
+            }
             if (oliveAmount > 0) {
                 String due = cardDueDate(card.optString("month"));
                 if (due.isEmpty()) {
@@ -7165,6 +7191,41 @@ final class NewsStore {
                     payments.add(in);
                 }
             }
+        }
+        // Self-repair (2026-12-20 error patterns): duplicate
+        // rows from a partial/retry aggregation must not
+        // double-count, and a debit dated before the balance
+        // date is already reflected in cash (mark paid so the
+        // projection never subtracts it twice). Roll-forward
+        // estimates are dated after the balance date, so they
+        // are untouched.
+        {
+            String repairBalanceDay = balanceAsOf != null
+                    && balanceAsOf.length() == 10
+                    ? balanceAsOf : snapshotDay;
+            java.util.Set<String> seenRows =
+                    new java.util.HashSet<>();
+            List<JSONObject> repaired = new ArrayList<>();
+            for (JSONObject payment : payments) {
+                String key = payment.optString("name") + "|"
+                        + payment.optString("date") + "|"
+                        + payment.optLong("amount", 0) + "|"
+                        + payment.optString("bank") + "|"
+                        + payment.optBoolean("income") + "|"
+                        + payment.optBoolean("transfer") + "|"
+                        + payment.optBoolean("transferIn");
+                if (!seenRows.add(key)) continue;
+                String date = payment.optString("date");
+                if (!payment.optBoolean("income")
+                        && !payment.optBoolean("transfer")
+                        && !payment.optBoolean("paid")
+                        && date.length() == 10
+                        && date.compareTo(repairBalanceDay) < 0) {
+                    payment.put("paid", true);
+                }
+                repaired.add(payment);
+            }
+            payments = repaired;
         }
         Collections.sort(payments, (a, b) -> {
             String da = a.optString("date");
@@ -7957,9 +8018,37 @@ final class NewsStore {
                     }
                     Long end = bankEnds.get(groupIndex)
                             .get(bank);
-                    if (rows.isEmpty() && end == null) continue;
+                    Long opening = groupIndex == 0
+                            ? (hasCash && bankCashJson.has(bank)
+                                    ? bankCashJson.optLong(bank)
+                                    : null)
+                            : bankEnds.get(0).get(bank);
+                    if (rows.isEmpty() && end == null
+                            && opening == null) continue;
                     paymentBody.append("【").append(bank)
                             .append("】\n");
+                    if (opening != null) {
+                        java.util.Calendar cal =
+                                java.util.Calendar.getInstance(
+                                        java.util.TimeZone
+                                                .getTimeZone(
+                                                        "Asia/Tokyo"));
+                        cal.setTimeInMillis(refAt);
+                        cal.add(java.util.Calendar.MONTH,
+                                groupIndex);
+                        paymentBody.append(cal.get(
+                                        java.util.Calendar.YEAR))
+                                .append("-")
+                                .append(String.format(Locale.JAPAN,
+                                        "%02d-01",
+                                        cal.get(java.util.Calendar
+                                                .MONTH) + 1))
+                                .append("　前月繰越　")
+                                .append(opening >= 0 ? "+" : "-")
+                                .append(formatYen(
+                                        Math.abs(opening)))
+                                .append("\n");
+                    }
                     for (int i : rows) {
                         JSONObject payment =
                                 payments.optJSONObject(i);

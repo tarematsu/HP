@@ -156,3 +156,22 @@ describe("card usage read for the app", () => {
     expect((await readCardUsage(env)).status).toBe(404);
   });
 });
+
+describe("card usage self-repair (2026-12-20 error patterns)", () => {
+  it("repairs impossible total and stale prev month", () => {
+    const parsed = parseCardUsage({
+      month: "2026-12", month_total_yen: 100,
+      prev_month: "2026-10", prev_month_total_yen: 9999,
+      items: [
+        { date: "2026-12-18", place: "A", amount_yen: 500 },
+        { date: "2026-11-30", place: "B", amount_yen: 700 },
+      ],
+    }, NOW);
+    // Out-of-month item dropped; total raised to item sum;
+    // prev month not month-1 is dropped entirely.
+    expect(parsed?.items).toHaveLength(1);
+    expect(parsed?.monthTotalYen).toBe(500);
+    expect(parsed?.prevMonth).toBeUndefined();
+    expect(parsed?.prevMonthTotalYen).toBeUndefined();
+  });
+});

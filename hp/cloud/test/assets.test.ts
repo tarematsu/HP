@@ -292,3 +292,45 @@ describe("assets auth", () => {
     expect(await authorizedAssetsRead(request("assets-write"), unset)).toBe(false);
   });
 });
+
+describe("asset snapshot self-repair (2026-12-20 error patterns)", () => {
+  it("dedupes duplicate rows and drops invalid transfers", () => {
+    const parsed = parseAssetSnapshot({
+      total_yen: 100, categories: [], holdings: [],
+      balance_as_of: "2026-12-19",
+      recurring_payments: [
+        { name: "家賃", amount_yen: 35330, bank: "ゆうちょ銀行",
+          next_payment_date: "2026-12-28", interval_months: 1, day_of_month: 27 },
+        { name: "家賃", amount_yen: 35330, bank: "ゆうちょ銀行",
+          next_payment_date: "2026-12-28", interval_months: 1, day_of_month: 27 },
+      ],
+      incomes: [
+        { name: "給料", amount_yen: 200000, bank: "ゆうちょ銀行",
+          date: "2027-01-08", actual: false },
+        { name: "給料", amount_yen: 200000, bank: "ゆうちょ銀行",
+          date: "2027-01-08", actual: false },
+      ],
+      transfers: [
+        { name: "送金", amount_yen: 1000, from_bank: "ゆうちょ銀行",
+          to_bank: "ゆうちょ銀行", debit_date: "2026-12-19",
+          credit_date: "2026-12-19" },
+        { name: "定額自動入金（Olive）", amount_yen: 30000,
+          from_bank: "ゆうちょ銀行", to_bank: "三井住友銀行",
+          debit_date: "2026-12-28", credit_date: "2027-01-05",
+          debit_settled: false, credit_settled: true },
+      ],
+    }, NOW);
+    expect(parsed?.recurringPayments).toHaveLength(1);
+    expect(parsed?.incomes).toHaveLength(1);
+    expect(parsed?.transfers).toHaveLength(1);
+    expect(parsed?.transfers[0]?.debitSettled).toBe(true);
+  });
+
+  it("rejects impossible calendar dates", () => {
+    expect(parseAssetSnapshot({
+      total_yen: 100, categories: [], holdings: [],
+      recurring_payments: [{ name: "x", amount_yen: 1, bank: "b",
+        next_payment_date: "2027-02-31" }],
+    }, NOW)).toBeNull();
+  });
+});

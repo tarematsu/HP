@@ -140,9 +140,13 @@ function validDate(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return null;
+  const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  return month >= 1 && month <= 12 && day >= 1 && day <= 31
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return probe.getUTCFullYear() === year
+      && probe.getUTCMonth() === month - 1
+      && probe.getUTCDate() === day
     ? value.trim()
     : null;
 }
@@ -390,6 +394,38 @@ export function parseAssetSnapshot(
     history.push({ date, totalYen: pointTotal });
   }
 
+  // Self-repair: duplicate rows (aggregation retry / partial
+  // update) must never double-count in the app projection.
+  const dedupe = <T,>(rows: T[], key: (row: T) => string): T[] => {
+    const seen = new Set<string>();
+    return rows.filter((row) => {
+      const k = key(row);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
+  const debtsDeduped = dedupe(debts,
+    (d) => `${d.kind}|${d.name}|${d.nextPaymentDate}`);
+  const recurringDeduped = dedupe(recurringPayments,
+    (r) => `${r.name}|${r.bank}|${r.nextPaymentDate}|${r.amountYen}`);
+  const paidDeduped = dedupe(paidPayments,
+    (r) => `${r.name}|${r.bank}|${r.date}|${r.amountYen}`);
+  const incomesDeduped = dedupe(incomes,
+    (r) => `${r.name}|${r.bank}|${r.date}|${r.amountYen}`);
+  // Invalid transfers are dropped, not stored: same-bank or
+  // credit-before-debit moves cannot be real and would distort
+  // per-bank projections. Credit settled without debit is
+  // impossible in transit order; repair debit to settled.
+  const transfersRepaired = transfers.filter((t) =>
+    t.fromBank !== t.toBank && t.creditDate >= t.debitDate);
+  for (const t of transfersRepaired) {
+    if (t.creditSettled && !t.debitSettled) {
+      t.debitSettled = true;
+      t.settled = true;
+    }
+  }
+
   let updatedAtMs = now;
   if (input.updated_at !== undefined && input.updated_at !== null) {
     const parsed = typeof input.updated_at === "number"
@@ -404,13 +440,23 @@ export function parseAssetSnapshot(
     dayChangeYen,
     categories,
     holdings,
-    debts,
-    recurringPayments,
-    paidPayments,
-    transfers,
-    incomes,
+    debts: debtsDeduped,
+    recurringPayments: recurringDeduped,
+    paidPayments: paidDeduped,
+    transfers: transfersRepaired,
+    incomes: incomesDeduped,
     history,
-    balanceAsOf: validDate(input.balance_as_of) ?? "",
+    balanceAsOf: (() => {
+      const raw = validDate(input.balance_as_of) ?? "";
+      const updatedDay = new Date(updatedAtMs + 9 * 3_600_000)
+        .toISOString().slice(0, 10); // JST
+      // A balance date after the aggregation itself is a clock
+      // or format error; trusting it would force-settle moves
+      // the balances do not contain yet.
+      const graceDay = new Date(updatedAtMs + 33 * 3_600_000)
+        .toISOString().slice(0, 10); // JST + 1 day grace
+      return raw && raw <= graceDay ? raw : (raw ? updatedDay : "");
+    })(),
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
 }
@@ -464,6 +510,13 @@ export async function receiveAssets(
   const snapshot = parseAssetSnapshot(body, Date.now());
   if (!snapshot) return json({ error: "invalid asset payload" }, { status: 400 });
   const previous = await readSnapshot(env);
+  // Stale-overwrite guard: a delayed retry of an older payload
+  // must not replace newer balances/payments.
+  if (previous && Date.parse(previous.updatedAt)
+      > Date.parse(snapshot.updatedAt)) {
+    return json({ ok: true, stale: true,
+      totalYen: previous.totalYen });
+  }
   snapshot.history = mergeHistory(previous?.history ?? [], snapshot.history);
   await env.DATA_BUCKET.put(KEY, JSON.stringify(snapshot), {
     httpMetadata: { contentType: "application/json" },
@@ -480,5 +533,41 @@ export async function readAssets(env: Env): Promise<Response> {
   const snapshot = await readSnapshot(env);
   if (!snapshot) return json({ error: "no asset snapshot" }, { status: 404 });
   snapshot.history = mergeHistory(snapshot.history ?? [], []);
+  // Repair-on-read: snapshots stored before a repair rule
+  // existed get the same dedupe/transfer fixes on the way out,
+  // so a broken stored payload heals without a re-aggregation.
+  const dedupe = <T,>(rows: T[] | undefined,
+      key: (row: T) => string): T[] => {
+    const seen = new Set<string>();
+    return (rows ?? []).filter((row) => {
+      const k = key(row);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
+  snapshot.debts = dedupe(snapshot.debts,
+    (d) => `${d.kind}|${d.name}|${d.nextPaymentDate}`);
+  snapshot.recurringPayments = dedupe(snapshot.recurringPayments,
+    (r) => `${r.name}|${r.bank}|${r.nextPaymentDate}|${r.amountYen}`);
+  snapshot.paidPayments = dedupe(snapshot.paidPayments,
+    (r) => `${r.name}|${r.bank}|${r.date}|${r.amountYen}`);
+  snapshot.incomes = dedupe(snapshot.incomes,
+    (r) => `${r.name}|${r.bank}|${r.date}|${r.amountYen}`);
+  snapshot.transfers = (snapshot.transfers ?? []).filter((t) =>
+    t.fromBank !== t.toBank && t.creditDate >= t.debitDate);
+  for (const t of snapshot.transfers) {
+    if (t.creditSettled && !t.debitSettled) {
+      t.debitSettled = true;
+      t.settled = true;
+    }
+    if (t.name === "送金" && snapshot.balanceAsOf
+        && t.debitDate <= snapshot.balanceAsOf
+        && t.creditDate <= snapshot.balanceAsOf) {
+      t.debitSettled = true;
+      t.creditSettled = true;
+      t.settled = true;
+    }
+  }
   return json(snapshot);
 }

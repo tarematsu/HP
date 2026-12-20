@@ -5107,8 +5107,9 @@ public class MainActivity extends Activity {
                 NewsStore.paymentGroupLabels(now);
         // 月×口座 columns: each month splits into per-bank
         // columns （ゆうちょ銀行 / 三井住友銀行 ...), each
-        // ending with a 翌月繰越 row dated the month's last
-        // day (no 月末残り line, no next-month 前月繰越 row:
+        // opening with a 前月繰越 row dated the month's first
+        // day (income-style, "+") and ending with a 翌月繰越
+        // row dated the month's last day (unsigned, yellow;
         // user request 2026-12-20). Older cached rows may lack
         // assetBankCash; columns still split, remainings
         // just stay hidden until the next refresh.
@@ -5155,7 +5156,15 @@ public class MainActivity extends Activity {
                 // 翌月繰越 per bank at the column end, dated
                 // the month's last day.
                 Long end = bankEnds.get(groupIndex).get(bank);
-                if (rows.isEmpty() && end == null) continue;
+                // 前月繰越: opening balance of this month.
+                // 今月 opens at current bank cash; 来月 opens
+                // at this month's 翌月繰越.
+                Long opening = groupIndex == 0
+                        ? (bankCash != null && bankCash.has(bank)
+                                ? bankCash.optLong(bank) : null)
+                        : bankEnds.get(0).get(bank);
+                if (rows.isEmpty() && end == null
+                        && opening == null) continue;
                 anyBank = true;
                 // Bank column header must not read as a
                 // payment row: full-width band with a
@@ -5183,7 +5192,26 @@ public class MainActivity extends Activity {
                 root.addView(bankRow, bankParams);
                 int shown = 0;
                 int rowTotal = rows.size()
+                        + (opening != null ? 1 : 0)
                         + (end != null ? 1 : 0);
+                if (opening != null) {
+                    shown++;
+                    root.addView(paymentOneLine(
+                            monthStartText(now, groupIndex)
+                                    + " 前月繰越",
+                            (opening >= 0 ? "+" : "-")
+                                    + NewsStore.formatYen(
+                                            Math.abs(opening)),
+                            opening >= 0 ? MF_TEAL
+                                    : Color.rgb(235, 90, 90),
+                            "",
+                            MF_TEAL,
+                            false,
+                            "前月繰越"));
+                    if (shown < rowTotal) {
+                        root.addView(divider());
+                    }
+                }
                 for (int i : rows) {
                     JSONObject payment =
                             payments.optJSONObject(i);
@@ -5367,6 +5395,14 @@ public class MainActivity extends Activity {
 
     /** "12/31" for the last day of the group month
      *  (groupIndex 0 = this month, 1 = next month, JST). */
+    static String monthStartText(long now, int groupIndex) {
+        java.util.Calendar cal = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(now);
+        cal.add(java.util.Calendar.MONTH, groupIndex);
+        return (cal.get(java.util.Calendar.MONTH) + 1) + "/1";
+    }
+
     static String monthEndText(long now, int groupIndex) {
         java.util.Calendar cal = java.util.Calendar.getInstance(
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));

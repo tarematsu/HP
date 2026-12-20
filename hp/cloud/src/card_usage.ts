@@ -67,9 +67,13 @@ function validDate(value: unknown): string | null {
   const text = value.trim();
   const full = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (full) {
+    const year = Number(full[1]);
     const month = Number(full[2]);
     const day = Number(full[3]);
-    return month >= 1 && month <= 12 && day >= 1 && day <= 31 ? text : null;
+    const probe = new Date(Date.UTC(year, month - 1, day));
+    return probe.getUTCFullYear() === year
+        && probe.getUTCMonth() === month - 1
+        && probe.getUTCDate() === day ? text : null;
   }
   const short = text.match(/^(\d{1,2})\/(\d{1,2})$/);
   if (short) {
@@ -147,6 +151,39 @@ export function parseCardUsage(body: unknown, now: number): CardUsagePayload | n
     prevItems = parsed;
   }
 
+  // Self-repair: items are authoritative when the full month
+  // fits under the cap. A total that disagrees with its items
+  // (partial update, double count) is recomputed from items;
+  // items dated outside their month are dropped first.
+  const inMonth = (list: CardUsageItem[], m?: string) =>
+    m ? list.filter((it) => it.date.length < 10
+        || it.date.startsWith(m)) : list;
+  const itemsFixed = inMonth(items, month);
+  const prevItemsFixed = prevItems
+    ? inMonth(prevItems, prevMonth) : undefined;
+  const sum = (list: CardUsageItem[]) =>
+    list.reduce((acc, it) => acc + it.amountYen, 0);
+  // Items may be a partial list, so only an impossible total
+  // (smaller than its own items) is repaired upward.
+  const monthTotalFixed = Math.max(monthTotalYen, sum(itemsFixed));
+  // prevMonth must be exactly month-1; otherwise the app would
+  // draw a stale month's total as this month's Olive debit.
+  let prevMonthFixed = prevMonth;
+  let prevTotalFixed = prevMonthTotalYen;
+  if (month && prevMonth) {
+    const y = Number(month.slice(0, 4));
+    const m = Number(month.slice(5, 7));
+    const expected = m === 1
+      ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+    if (prevMonth !== expected) {
+      prevMonthFixed = undefined;
+      prevTotalFixed = undefined;
+    }
+  }
+  if (prevItemsFixed && prevTotalFixed !== undefined) {
+    prevTotalFixed = Math.max(prevTotalFixed, sum(prevItemsFixed));
+  }
+
   let updatedAtMs = now;
   if (record.updated_at !== undefined && record.updated_at !== null) {
     const parsed = typeof record.updated_at === "number"
@@ -159,11 +196,14 @@ export function parseCardUsage(body: unknown, now: number): CardUsagePayload | n
   }
   return {
     ...(month !== undefined ? { month } : {}),
-    monthTotalYen,
-    ...(prevMonthTotalYen !== undefined ? { prevMonthTotalYen } : {}),
-    ...(prevMonth !== undefined ? { prevMonth } : {}),
-    items,
-    ...(prevItems !== undefined ? { prevItems } : {}),
+    monthTotalYen: monthTotalFixed,
+    ...(prevTotalFixed !== undefined
+      ? { prevMonthTotalYen: prevTotalFixed } : {}),
+    ...(prevMonthFixed !== undefined
+      ? { prevMonth: prevMonthFixed } : {}),
+    items: itemsFixed,
+    ...(prevItemsFixed !== undefined
+      ? { prevItems: prevItemsFixed } : {}),
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
 }
@@ -178,6 +218,22 @@ export async function receiveCardUsage(request: Request, env: Env): Promise<Resp
   const now = Date.now();
   const payload = parseCardUsage(body, now);
   if (!payload) return json({ error: "invalid card usage payload" }, { status: 400 });
+  // Stale-overwrite guard against the R2 mirror.
+  if (env.DATA_BUCKET) {
+    try {
+      const existing = await env.DATA_BUCKET.get(R2_KEY);
+      if (existing) {
+        const prev = validStoredPayload(
+          JSON.parse(await existing.text()) as unknown);
+        if (prev && Date.parse(prev.updatedAt)
+            > Date.parse(payload.updatedAt)) {
+          return json({ ok: true, stale: true,
+            monthTotalYen: prev.monthTotalYen,
+            items: prev.items.length });
+        }
+      }
+    } catch { /* mirror unreadable: proceed */ }
+  }
   // Mirror to R2 first: if the D1 state write fails (daily
   // row limit), the app still gets the fresh payload from R2
   // and the native panel catches up on the next POST.
@@ -230,10 +286,15 @@ function validStoredPayload(value: unknown): CardUsagePayload | null {
       && Number.isFinite(Date.parse(record.updatedAt))
     ? record.updatedAt
     : new Date(0).toISOString();
+  const sum = (list: CardUsageItem[]) =>
+    list.reduce((acc, it) => acc + it.amountYen, 0);
   return {
     ...(month !== undefined ? { month } : {}),
-    monthTotalYen,
-    ...(prevMonthTotalYen !== null ? { prevMonthTotalYen } : {}),
+    monthTotalYen: Math.max(monthTotalYen, sum(items)),
+    ...(prevMonthTotalYen !== null ? {
+      prevMonthTotalYen: Math.max(prevMonthTotalYen,
+        sum(prevItems)),
+    } : {}),
     ...(prevMonth !== undefined ? { prevMonth } : {}),
     items,
     ...(prevItems.length > 0 ? { prevItems } : {}),
