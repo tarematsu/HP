@@ -7092,6 +7092,199 @@ public class MainActivityLayoutTest {
                 .foregroundAppIntervals(context, now));
     }
 
+    /**
+     * Correction labels: overlay wins over judgment (even
+     * for an unjudged day), storage is encrypted with a
+     * pending-upload queue, and a stale fix never replaces
+     * a newer one.
+     */
+    @Test
+    public void sleepCorrectionOverlayAndPendingQueue()
+            throws Exception {
+        android.content.Context context =
+                RuntimeEnvironment.getApplication();
+        SleepMaterial.cryptoOverride =
+                new KeystoreCrypto.Encryptor() {
+                    @Override public String encrypt(String plain) {
+                        return "enc:" + plain;
+                    }
+                    @Override public String decrypt(
+                            String encoded) {
+                        return encoded.substring(4);
+                    }
+                };
+        try {
+        long day = SleepMaterial.jstMidnight(epoch(2026, 12, 19));
+        org.json.JSONObject correction =
+                new org.json.JSONObject();
+        correction.put("date", "2026-12-19");
+        correction.put("confirmed", false);
+        correction.put("inBedStart", day + (12 * 60 + 30) * 60_000L);
+        correction.put("inBedEnd", day + (20 * 60 + 15) * 60_000L);
+        correction.put("sleepStart", day + 14 * 3600_000L);
+        correction.put("sleepEnd", day + (19 * 60 + 20) * 60_000L);
+        correction.put("judgedSleepStart", day + 13 * 3600_000L);
+        correction.put("judgedSleepEnd", day + 20 * 3600_000L);
+        correction.put("updatedAt", day + 23 * 3600_000L);
+        correction.put("uploadedAt", 0);
+        assertTrue(SleepMaterial.validCorrection(correction));
+        assertTrue(SleepMaterial.saveCorrection(
+                context, correction));
+        assertEquals(1, SleepMaterial
+                .pendingCorrections(context).length());
+        // A stale re-save must not undo the newer fix.
+        org.json.JSONObject stale =
+                new org.json.JSONObject(correction.toString());
+        stale.put("sleepStart", day + 13 * 3600_000L);
+        stale.put("updatedAt", day + 22 * 3600_000L);
+        assertFalse(SleepMaterial.saveCorrection(context, stale));
+        // Overlay on an empty judgment payload: the day
+        // appears from the correction alone.
+        org.json.JSONArray days = SleepMaterial.panelDays(
+                new org.json.JSONObject(), day + 23 * 3600_000L,
+                14, SleepMaterial.corrections(context));
+        org.json.JSONObject latest = days.getJSONObject(13);
+        assertTrue(latest.optBoolean("found"));
+        assertTrue(latest.optBoolean("corrected"));
+        assertEquals(day + 14 * 3600_000L,
+                latest.optLong("sleepStart"));
+        // Upload marking clears pending; editing again
+        // re-queues it.
+        SleepMaterial.markCorrectionsUploaded(context,
+                SleepMaterial.pendingCorrections(context));
+        assertEquals(0, SleepMaterial
+                .pendingCorrections(context).length());
+        // Impossible order is rejected.
+        org.json.JSONObject bad =
+                new org.json.JSONObject(correction.toString());
+        bad.put("sleepEnd", bad.optLong("sleepStart"));
+        assertFalse(SleepMaterial.validCorrection(bad));
+        } finally {
+            SleepMaterial.cryptoOverride = null;
+        }
+    }
+
+    /**
+     * Operation strength + category conversion: package
+     * names become categories on device, dense interaction
+     * is strong, a lone tap is weak, and unchanged material
+     * is hash-skipped.
+     */
+    @Test
+    public void sleepOperationStrengthAndCategories() {
+        android.content.Context context =
+                RuntimeEnvironment.getApplication();
+        assertEquals("video", SleepMaterial.appCategory(
+                context, "com.google.android.youtube"));
+        assertEquals("reading", SleepMaterial.appCategory(
+                context, "com.amazon.kindle"));
+        assertEquals("sns", SleepMaterial.appCategory(
+                context, "com.twitter.android"));
+        assertEquals("kurashi", SleepMaterial.appCategory(
+                context, context.getPackageName()));
+        assertEquals("other", SleepMaterial.appCategory(
+                context, "com.example.unknown"));
+        long t = epoch(2026, 12, 19);
+        assertFalse(SleepMaterial.isStrongSpan(t, t + 60_000, 1));
+        assertTrue(SleepMaterial.isStrongSpan(
+                t, t + 10 * 60_000, 12));
+        assertTrue(SleepMaterial.isStrongSpan(
+                t, t + 3 * 60_000, 3));
+        assertFalse(SleepMaterial.isStrongSpan(
+                t, t + 60_000, 3));
+        assertTrue(NewsStore.sleepUploadUnchanged(
+                "abc", "abc", false, 0));
+        assertFalse(NewsStore.sleepUploadUnchanged(
+                "abc", "abc", true, 0));
+        assertFalse(NewsStore.sleepUploadUnchanged(
+                "abc", "abc", false, 1));
+        assertFalse(NewsStore.sleepUploadUnchanged(
+                "abc", "def", false, 0));
+    }
+
+    private java.util.List<String> sleepPanelTexts(
+            MainActivity activity, org.json.JSONObject article)
+            throws Exception {
+        java.lang.reflect.Method m = MainActivity.class
+                .getDeclaredMethod("sleepPanelRow",
+                        org.json.JSONObject.class);
+        m.setAccessible(true);
+        View panel = (View) m.invoke(activity, article);
+        java.util.List<String> texts = new ArrayList<>();
+        java.util.ArrayDeque<View> stack =
+                new java.util.ArrayDeque<>();
+        stack.push(panel);
+        while (!stack.isEmpty()) {
+            View view = stack.pop();
+            if (view instanceof TextView) {
+                texts.add(((TextView) view).getText()
+                        .toString());
+            }
+            if (view instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) view;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    stack.push(group.getChildAt(i));
+                }
+            }
+        }
+        return texts;
+    }
+
+    /**
+     * Sleep tab states: ungranted (with grant button),
+     * granted-but-empty, low-confidence prompt, corrected
+     * mark, and error stats -- all from the cached panel.
+     */
+    @Test
+    public void sleepPanelStates() throws Exception {
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        long day = SleepMaterial.jstMidnight(epoch(2026, 12, 19));
+        org.json.JSONObject judgedDay = new org.json.JSONObject();
+        judgedDay.put("date", "2026-12-19");
+        judgedDay.put("found", true);
+        judgedDay.put("inBedStart", day + (12 * 60 + 30) * 60_000L);
+        judgedDay.put("inBedEnd", day + (20 * 60 + 15) * 60_000L);
+        judgedDay.put("sleepStart", day + 14 * 3600_000L);
+        judgedDay.put("sleepEnd", day + (19 * 60 + 20) * 60_000L);
+        judgedDay.put("confidence", "低");
+        org.json.JSONObject payload = new org.json.JSONObject();
+        payload.put("days", new org.json.JSONArray()
+                .put(judgedDay));
+        org.json.JSONObject article = new org.json.JSONObject();
+        article.put("sleepPanel", true);
+        article.put("sleepDays", SleepMaterial.panelDays(
+                payload, day + 23 * 3600_000L, 14));
+        article.put("sleepUsageAccess", false);
+        java.util.List<String> texts =
+                sleepPanelTexts(activity, article);
+        assertTrue(texts.toString(),
+                texts.contains("アプリ使用状況：未許可"));
+        assertTrue(texts.contains("許可する"));
+        assertTrue(texts.toString().contains(
+                "この日はどうだった？"));
+        // Granted but no material yet, with error stats.
+        article.put("sleepUsageAccess", true);
+        article.put("sleepAppIntervals", 0);
+        org.json.JSONObject stats = new org.json.JSONObject();
+        stats.put("count", 2);
+        stats.put("startMaeMinutes", 45);
+        stats.put("endMaeMinutes", 30);
+        article.put("sleepErrorStats", stats);
+        texts = sleepPanelTexts(activity, article);
+        assertTrue(texts.contains(
+                "アプリ使用状況：許可済み（材料なし）"));
+        assertTrue(texts.toString().contains(
+                "修正2件　開始誤差 平均45分　終了誤差 平均30分"));
+        // Corrected day shows the mark and stops asking.
+        org.json.JSONObject correctedDay = article
+                .getJSONArray("sleepDays").getJSONObject(13);
+        correctedDay.put("corrected", true);
+        correctedDay.put("confidence", "高");
+        texts = sleepPanelTexts(activity, article);
+        assertTrue(texts.toString().contains("修正済み"));
+    }
+
     private static void setField(Object target, String name,
             Object value) throws Exception {
         field(target, name).set(target, value);

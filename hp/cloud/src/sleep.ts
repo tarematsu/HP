@@ -14,19 +14,33 @@ import type { Env } from "./sources";
 //    Days merge by date, incoming wins, so a later run with
 //    more data revises past days in place (long-term
 //    re-judgment). A stale updated_at never overwrites.
+//    Days the user corrected/confirmed in the app are
+//    protected: the correction always wins over a judgment.
 //  GET  /v1/sleep        paired device (or job token).
+//    Corrections overlay the judged days; errorStats carries
+//    the mean absolute start/end error over corrected days.
 //  POST /v1/sleep/screen paired device; body
-//    { intervals, touch, xxx, apps } judgment material:
-//    screen on/off intervals, in-app touch spans, XXX
-//    playback spans (all [startMs, endMs]), and foreground
-//    app intervals [startMs, endMs, packageName] from
-//    UsageStats. Each set merges/dedupes independently and
-//    is kept long-term; missing keys keep the stored set,
-//    so an old app version cannot erase newer material.
-//    The app names are what let フェリス tell 動画
-//    流しっぱなし from in-bed phone use.
+//    { intervals, touch, strong, xxx, apps, corrections,
+//      meta } judgment material: screen on/off intervals,
+//    in-app touch spans, strong-operation spans (repeated
+//    touch / page turns / typing density), XXX playback
+//    spans (all [startMs, endMs]), foreground-app intervals
+//    [startMs, endMs, category] converted on device from
+//    UsageStats (video / reading / sns / game / browser /
+//    kurashi / other; old builds sent package names and
+//    those rows stay readable), the user's own corrections
+//    (ground-truth labels), and meta { usageAccess,
+//    appIntervals, generatedAt } so a granted-but-empty
+//    material set is distinguishable from no grant. Each
+//    set merges/dedupes independently and is kept
+//    long-term; missing keys keep the stored set, so an
+//    old app version cannot erase newer material.
+//    Corrections merge by date and only a newer updatedAt
+//    replaces an older correction.
 //  GET  /v1/sleep/screen job token only (Muse reads it).
-// Times are epoch milliseconds.
+// Times are epoch milliseconds. Only intervals, categories
+// and correction times are stored -- never titles, URLs,
+// input text or work names.
 
 const SLEEP_KEY = "sleep/latest.json";
 const SCREEN_KEY = "sleep/screen.json";
@@ -35,6 +49,7 @@ const MAX_INTERVALS = 20000;
 const MAX_APP_INTERVALS = 60000;
 const MAX_PACKAGE_CHARS = 128;
 const MAX_NOTE_CHARS = 200;
+const MAX_SPAN_MS = 18 * 3_600_000;
 
 export interface SleepDay {
   date: string;
@@ -47,11 +62,33 @@ export interface SleepDay {
   confidence: string;
   provisional: boolean;
   note: string;
+  /** User corrected or confirmed this day in the app. */
+  corrected: boolean;
 }
 
 export interface SleepSnapshot {
   days: SleepDay[];
   updatedAt: string;
+}
+
+/** Ground-truth label from the user (修正 / 合ってる). */
+export interface SleepCorrection {
+  date: string;
+  confirmed: boolean;
+  inBedStart: number;
+  inBedEnd: number;
+  sleepStart: number;
+  sleepEnd: number;
+  /** Judgment shown when corrected (0 = was unjudged). */
+  judgedSleepStart: number;
+  judgedSleepEnd: number;
+  updatedAt: number;
+}
+
+export interface SleepErrorStats {
+  count: number;
+  startMaeMinutes: number;
+  endMaeMinutes: number;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -83,6 +120,14 @@ function epochMs(value: unknown): number | null {
     : null;
 }
 
+function validSpan(inBedStart: number, inBedEnd: number,
+    sleepStart: number, sleepEnd: number): boolean {
+  return inBedStart > 0 && inBedEnd > inBedStart
+    && sleepStart >= inBedStart && sleepEnd <= inBedEnd
+    && sleepEnd > sleepStart
+    && inBedEnd - inBedStart <= MAX_SPAN_MS;
+}
+
 export function parseSleepDay(value: unknown): SleepDay | null {
   const entry = record(value);
   if (!entry) return null;
@@ -93,10 +138,8 @@ export function parseSleepDay(value: unknown): SleepDay | null {
   const inBedEnd = epochMs(entry.in_bed_end) ?? 0;
   const sleepStart = epochMs(entry.sleep_start) ?? 0;
   const sleepEnd = epochMs(entry.sleep_end) ?? 0;
-  if (found && !(inBedStart > 0 && inBedEnd > inBedStart
-      && sleepStart >= inBedStart && sleepEnd <= inBedEnd
-      && sleepEnd > sleepStart
-      && inBedEnd - inBedStart <= 18 * 3_600_000)) {
+  if (found && !validSpan(inBedStart, inBedEnd,
+      sleepStart, sleepEnd)) {
     return null;
   }
   const vent = Number(entry.vent_minutes ?? 0);
@@ -119,6 +162,7 @@ export function parseSleepDay(value: unknown): SleepDay | null {
     confidence,
     provisional: entry.provisional === true,
     note,
+    corrected: entry.corrected === true,
   };
 }
 
@@ -135,6 +179,111 @@ export function mergeSleepDays(
     .slice(-MAX_DAYS);
 }
 
+export function parseSleepCorrection(
+  value: unknown,
+  now: number,
+): SleepCorrection | null {
+  const entry = record(value);
+  if (!entry) return null;
+  const date = validDate(entry.date);
+  if (!date) return null;
+  const inBedStart = epochMs(entry.inBedStart) ?? 0;
+  const inBedEnd = epochMs(entry.inBedEnd) ?? 0;
+  const sleepStart = epochMs(entry.sleepStart) ?? 0;
+  const sleepEnd = epochMs(entry.sleepEnd) ?? 0;
+  if (!validSpan(inBedStart, inBedEnd, sleepStart, sleepEnd)) {
+    return null;
+  }
+  const updatedAt = epochMs(entry.updatedAt) ?? 0;
+  // A correction stamped far in the future would freeze the
+  // day against every later fix; reject it instead.
+  if (updatedAt <= 0 || updatedAt > now + 86_400_000) {
+    return null;
+  }
+  return {
+    date,
+    confirmed: entry.confirmed === true,
+    inBedStart,
+    inBedEnd,
+    sleepStart,
+    sleepEnd,
+    judgedSleepStart: epochMs(entry.judgedSleepStart) ?? 0,
+    judgedSleepEnd: epochMs(entry.judgedSleepEnd) ?? 0,
+    updatedAt,
+  };
+}
+
+/**
+ * Merge corrections by date; only a newer updatedAt wins,
+ * so a stale device payload cannot undo a fresher fix.
+ */
+export function mergeSleepCorrections(
+  previous: SleepCorrection[],
+  incoming: SleepCorrection[],
+): SleepCorrection[] {
+  const byDate = new Map<string, SleepCorrection>();
+  for (const correction of [...previous, ...incoming]) {
+    const kept = byDate.get(correction.date);
+    if (!kept || correction.updatedAt >= kept.updatedAt) {
+      byDate.set(correction.date, correction);
+    }
+  }
+  return [...byDate.values()]
+    .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
+    .slice(-MAX_DAYS);
+}
+
+/**
+ * Overlay user corrections on judged days. A corrected day
+ * is final: re-judgment never overwrites it, and a day the
+ * judgment missed entirely appears from the correction.
+ */
+export function applySleepCorrections(
+  days: SleepDay[],
+  corrections: SleepCorrection[],
+): SleepDay[] {
+  if (corrections.length === 0) return days;
+  const byDate = new Map(days.map((day) => [day.date, day]));
+  for (const correction of corrections) {
+    const judged = byDate.get(correction.date);
+    byDate.set(correction.date, {
+      date: correction.date,
+      found: true,
+      inBedStart: correction.inBedStart,
+      inBedEnd: correction.inBedEnd,
+      sleepStart: correction.sleepStart,
+      sleepEnd: correction.sleepEnd,
+      ventMinutes: judged?.ventMinutes ?? 0,
+      confidence: "高",
+      provisional: false,
+      note: correction.confirmed ? "本人確認済み" : "本人修正",
+      corrected: true,
+    });
+  }
+  return mergeSleepDays([...byDate.values()], []);
+}
+
+/** Mean absolute start/end error over labeled days. */
+export function sleepErrorStats(
+  corrections: SleepCorrection[],
+): SleepErrorStats {
+  const labeled = corrections.filter(
+    (c) => c.judgedSleepStart > 0 && c.judgedSleepEnd > 0);
+  if (labeled.length === 0) {
+    return { count: 0, startMaeMinutes: 0, endMaeMinutes: 0 };
+  }
+  const mae = (pick: (c: SleepCorrection) => number) =>
+    Math.round(labeled.reduce(
+      (sum, c) => sum + Math.abs(pick(c)), 0)
+      / labeled.length / 60_000);
+  return {
+    count: labeled.length,
+    startMaeMinutes: mae(
+      (c) => c.sleepStart - c.judgedSleepStart),
+    endMaeMinutes: mae((c) => c.sleepEnd - c.judgedSleepEnd),
+  };
+}
+
 async function readJson<T>(env: Env, key: string): Promise<T | null> {
   if (!env.DATA_BUCKET) return null;
   try {
@@ -144,6 +293,20 @@ async function readJson<T>(env: Env, key: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+async function readCorrections(
+  env: Env,
+): Promise<SleepCorrection[]> {
+  const material = await readJson<Partial<SleepMaterial>>(
+    env, SCREEN_KEY);
+  const now = Date.now();
+  const parsed: SleepCorrection[] = [];
+  for (const value of material?.corrections ?? []) {
+    const correction = parseSleepCorrection(value, now);
+    if (correction) parsed.push(correction);
+  }
+  return mergeSleepCorrections([], parsed);
 }
 
 export async function receiveSleep(
@@ -189,8 +352,12 @@ export async function receiveSleep(
     return json({ ok: true, stale: true,
       days: previous.days?.length ?? 0 });
   }
+  // User corrections are ground truth: even if a judgment
+  // run sends the day again, the corrected times stay.
+  const corrections = await readCorrections(env);
   const snapshot: SleepSnapshot = {
-    days: mergeSleepDays(previous?.days ?? [], days),
+    days: applySleepCorrections(
+      mergeSleepDays(previous?.days ?? [], days), corrections),
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
   await env.DATA_BUCKET.put(SLEEP_KEY, JSON.stringify(snapshot), {
@@ -201,13 +368,17 @@ export async function receiveSleep(
 }
 
 export async function readSleep(env: Env): Promise<Response> {
-  const snapshot = await readJson<SleepSnapshot>(env, SLEEP_KEY);
-  if (!snapshot) {
-    return json({ days: [], updatedAt: "" });
-  }
+  const [snapshot, corrections] = await Promise.all([
+    readJson<SleepSnapshot>(env, SLEEP_KEY),
+    readCorrections(env),
+  ]);
+  const days = applySleepCorrections(
+    mergeSleepDays(snapshot?.days ?? [], []), corrections);
   return json({
-    days: mergeSleepDays(snapshot.days ?? [], []),
-    updatedAt: snapshot.updatedAt ?? "",
+    days,
+    updatedAt: snapshot?.updatedAt ?? "",
+    errorStats: sleepErrorStats(corrections),
+    corrections: corrections.length,
   });
 }
 
@@ -217,7 +388,7 @@ export function mergeScreenIntervals(
 ): [number, number][] {
   const all = [...previous, ...incoming]
     .filter(([start, end]) => end > start
-      && end - start <= 18 * 3_600_000)
+      && end - start <= MAX_SPAN_MS)
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const merged: [number, number][] = [];
   for (const interval of all) {
@@ -233,18 +404,28 @@ export function mergeScreenIntervals(
 
 export type AppInterval = [number, number, string];
 
+export interface SleepMaterialMeta {
+  usageAccess: boolean;
+  appIntervals: number;
+  generatedAt: number;
+}
+
 export interface SleepMaterial {
   intervals: [number, number][];
   touch: [number, number][];
+  strong: [number, number][];
   xxx: [number, number][];
   apps: AppInterval[];
+  corrections: SleepCorrection[];
+  meta: SleepMaterialMeta | null;
   updatedAt: string;
 }
 
 /**
- * Merge foreground-app intervals: same package overlapping
- * or touching spans fold into one, different packages stay
- * separate even when they overlap (multi-window).
+ * Merge foreground-app intervals: same category (or legacy
+ * package) overlapping or touching spans fold into one,
+ * different categories stay separate even when they
+ * overlap (multi-window).
  */
 export function mergeAppIntervals(
   previous: AppInterval[],
@@ -252,7 +433,7 @@ export function mergeAppIntervals(
 ): AppInterval[] {
   const all = [...previous, ...incoming]
     .filter(([start, end, pkg]) => end > start
-      && end - start <= 18 * 3_600_000
+      && end - start <= MAX_SPAN_MS
       && typeof pkg === "string" && pkg.length > 0
       && pkg.length <= MAX_PACKAGE_CHARS)
     .sort((a, b) => a[2] < b[2] ? -1 : a[2] > b[2] ? 1
@@ -306,6 +487,21 @@ function parseAppSet(value: unknown): AppInterval[] | null {
   return apps;
 }
 
+function parseMeta(value: unknown): SleepMaterialMeta | null {
+  const entry = record(value);
+  if (!entry) return null;
+  const generatedAt = epochMs(entry.generatedAt) ?? 0;
+  if (generatedAt <= 0) return null;
+  const appIntervals = Number(entry.appIntervals ?? 0);
+  return {
+    usageAccess: entry.usageAccess === true,
+    appIntervals: Number.isFinite(appIntervals)
+      ? Math.max(0, Math.min(MAX_APP_INTERVALS,
+          Math.round(appIntervals))) : 0,
+    generatedAt,
+  };
+}
+
 export async function receiveSleepScreen(
   request: Request,
   env: Env,
@@ -321,12 +517,34 @@ export async function receiveSleepScreen(
     return json({ error: "invalid json" }, { status: 400 });
   }
   const input = record(body);
-  if (!input || !Array.isArray(input.intervals)) {
+  const knownKeys = ["intervals", "touch", "strong", "xxx",
+    "apps", "corrections", "meta"];
+  if (!input || !knownKeys.some((key) => key in input)) {
     return json({ error: "invalid screen payload" },
       { status: 400 });
   }
   const previous = await readJson<Partial<SleepMaterial>>(
     env, SCREEN_KEY);
+  const now = Date.now();
+  const incomingCorrections: SleepCorrection[] = [];
+  if (Array.isArray(input.corrections)) {
+    for (const value of input.corrections.slice(0, MAX_DAYS)) {
+      const correction = parseSleepCorrection(value, now);
+      if (correction) incomingCorrections.push(correction);
+    }
+  }
+  const previousCorrections: SleepCorrection[] = [];
+  for (const value of previous?.corrections ?? []) {
+    const correction = parseSleepCorrection(value, now);
+    if (correction) previousCorrections.push(correction);
+  }
+  // Meta only moves forward: a stale payload must not make
+  // a granted material set look ungranted (or vice versa).
+  const incomingMeta = parseMeta(input.meta);
+  const previousMeta = parseMeta(previous?.meta);
+  const meta = incomingMeta && (!previousMeta
+      || incomingMeta.generatedAt >= previousMeta.generatedAt)
+    ? incomingMeta : previousMeta;
   // Each material set merges independently; a key the
   // sender did not include keeps the stored set, so an old
   // app version cannot erase touch / XXX / app material.
@@ -336,10 +554,15 @@ export async function receiveSleepScreen(
       parseSpanSet(input.intervals) ?? []),
     touch: mergeScreenIntervals(previous?.touch ?? [],
       parseSpanSet(input.touch) ?? []),
+    strong: mergeScreenIntervals(previous?.strong ?? [],
+      parseSpanSet(input.strong) ?? []),
     xxx: mergeScreenIntervals(previous?.xxx ?? [],
       parseSpanSet(input.xxx) ?? []),
     apps: mergeAppIntervals(previous?.apps ?? [],
       parseAppSet(input.apps) ?? []),
+    corrections: mergeSleepCorrections(
+      previousCorrections, incomingCorrections),
+    meta,
     updatedAt: new Date().toISOString(),
   };
   await env.DATA_BUCKET.put(SCREEN_KEY,
@@ -348,8 +571,10 @@ export async function receiveSleepScreen(
   return json({ ok: true,
     intervals: material.intervals.length,
     touch: material.touch.length,
+    strong: material.strong.length,
     xxx: material.xxx.length,
-    apps: material.apps.length });
+    apps: material.apps.length,
+    corrections: material.corrections.length });
 }
 
 export async function readSleepScreen(env: Env): Promise<Response> {
@@ -358,8 +583,11 @@ export async function readSleepScreen(env: Env): Promise<Response> {
   return json({
     intervals: stored?.intervals ?? [],
     touch: stored?.touch ?? [],
+    strong: stored?.strong ?? [],
     xxx: stored?.xxx ?? [],
     apps: stored?.apps ?? [],
+    corrections: stored?.corrections ?? [],
+    meta: stored?.meta ?? null,
     updatedAt: stored?.updatedAt ?? "",
   });
 }

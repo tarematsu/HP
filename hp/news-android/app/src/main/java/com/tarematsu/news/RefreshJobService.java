@@ -82,6 +82,14 @@ public class RefreshJobService extends JobService {
                 int done = NewsStore.refreshStale(this,
                         NewsStore.backgroundMinAgeMs(cycleMs),
                         NewsStore.backgroundBatchSize(cycleMs));
+                // Sleep judgment material rides this existing
+                // sync wakeup too (throttled/hash-skipped), so
+                // it lands before the 21:48 judgment even when
+                // the sleep category was not in this batch.
+                if (!NewsStore.backgroundCancelled) {
+                    NewsStore.uploadSleepMaterialIfDue(
+                            this, false);
+                }
                 // カクヨム直近更新 / 閲覧履歴 / ランキング ride
                 // this job but are due only once a day,
                 // cache kept on failure (see KakuyomuViewer).
