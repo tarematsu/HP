@@ -1419,7 +1419,7 @@ public class MainActivity extends Activity {
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         LinearLayout bar = row();
-        bar.setPadding(dp(8), dp(6), dp(12), dp(6));
+        bar.setPadding(dp(8), dp(2), dp(12), dp(2));
         TextView back = tv("←", 24, INK, false);
         back.setGravity(Gravity.CENTER);
         back.setContentDescription("戻る");
@@ -1427,35 +1427,39 @@ public class MainActivity extends Activity {
         pressable(back);
         bar.addView(back, new LinearLayout.LayoutParams(
                 dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView title = tv("設定", 19, INK, true);
+        TextView title = tv("設定", 17, INK, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(title, weight(1f));
-        root.addView(bar, fixedRow(56));
+        root.addView(bar, fixedRow(48));
         root.addView(divider());
 
         LinearLayout body = col();
-        body.setPadding(dp(16), dp(12), dp(16), dp(16));
-        TextView updateTitle = tv("アプリ更新", 16, INK, true);
-        body.addView(updateTitle);
+        body.setPadding(dp(16), dp(8), dp(16), dp(12));
         String version = "";
         try {
             version = getPackageManager()
                     .getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {
         }
-        TextView versionView = tv("くらし　現在のバージョン " + version,
-                14, GRAY, false);
-        versionView.setPadding(0, dp(8), 0, dp(12));
-        body.addView(versionView);
-        TextView updateButton = tv("アップデートを確認", 15, BLUE, true);
+        LinearLayout updateRow = row();
+        updateRow.addView(tv("アプリ更新", 15, INK, true),
+                weight(1f));
+        TextView versionView = tv("くらし " + version, 13, GRAY,
+                false);
+        versionView.setGravity(Gravity.CENTER_VERTICAL);
+        updateRow.addView(versionView);
+        body.addView(updateRow);
+        TextView updateButton = tv("アップデートを確認", 14, BLUE, true);
         updateButton.setGravity(Gravity.CENTER);
-        updateButton.setPadding(dp(16), dp(12), dp(16), dp(12));
+        updateButton.setPadding(dp(16), dp(8), dp(16), dp(8));
         updateButton.setBackground(outline(BLUE, 24));
         updateButton.setOnClickListener(v -> AppUpdater.checkNow(this));
-        body.addView(updateButton, wrap());
+        LinearLayout.LayoutParams updateParams = wrap();
+        updateParams.topMargin = dp(8);
+        body.addView(updateButton, updateParams);
 
-        TextView usageTitle = tv("データ使用量", 16, INK, true);
-        usageTitle.setPadding(0, dp(20), 0, 0);
+        TextView usageTitle = tv("データ使用量", 15, INK, true);
+        usageTitle.setPadding(0, dp(14), 0, 0);
         body.addView(usageTitle);
         // Show the previous computation immediately so the
         // section does not jump from a one-line "集計中…" to
@@ -1465,58 +1469,50 @@ public class MainActivity extends Activity {
         String cachedUsage = prefs().getString(
                 "settings-usage-text", "");
         TextView usage = tv(cachedUsage.isEmpty()
-                ? "集計中…" : cachedUsage, 14, GRAY, false);
-        usage.setPadding(0, dp(8), 0, dp(16));
-        usage.setLineSpacing(0, 1.35f);
+                ? "集計中…" : cachedUsage, 13, GRAY, false);
+        usage.setPadding(0, dp(6), 0, 0);
+        usage.setLineSpacing(0, 1.25f);
         // Reserve the result height even before the first
         // computation ever finishes.
-        usage.setMinLines(cachedUsage.isEmpty() ? 12
-                : cachedUsage.split("\n").length);
+        usage.setMinLines(cachedUsage.isEmpty() ? 4
+                : Math.min(6,
+                        cachedUsage.split("\n").length));
         body.addView(usage);
 
-        TextView syncTitle = tv("同期リズム", 16, INK, true);
-        syncTitle.setPadding(0, dp(4), 0, 0);
+        TextView syncTitle = tv("同期リズム", 15, INK, true);
+        syncTitle.setPadding(0, dp(14), 0, 0);
         body.addView(syncTitle);
         body.addView(syncCyclePanel());
 
-        TextView wifiTitle = tv("信頼するWi-Fi", 16, INK, true);
-        wifiTitle.setPadding(0, dp(20), 0, 0);
+        TextView wifiTitle = tv("信頼するWi-Fi", 15, INK, true);
+        wifiTitle.setPadding(0, dp(14), 0, 0);
         body.addView(wifiTitle);
         body.addView(trustedWifiPanel());
 
-        TextView assetsTitle = tv("資産タブ", 16, INK, true);
-        assetsTitle.setPadding(0, dp(20), 0, 0);
+        TextView assetsTitle = tv("資産タブ", 15, INK, true);
+        assetsTitle.setPadding(0, dp(14), 0, 0);
         body.addView(assetsTitle);
         TextView assetsNote = tv(
-                "マネーフォワード MEの資産を毎朝8時・夜8時に取得して"
-                        + "表示します。設定は不要です。"
-                        + "\n※マネーフォワードには個人向けAPIがないため、"
-                        + "資産はアプリ単体化できず、Muse経由の"
-                        + "集計を使っています。クレカ利用額も"
-                        + "Muse経由集計が基本で、端末集計は"
-                        + "1日1回のバッファです。ニュース・"
-                        + "メール・株価はアプリ単体で取得します。",
-                14, GRAY, false);
-        assetsNote.setPadding(0, dp(8), 0, dp(12));
-        assetsNote.setLineSpacing(0, 1.35f);
+                "毎朝8時・夜8時に集計して表示。設定不要。",
+                13, GRAY, false);
+        assetsNote.setPadding(0, dp(6), 0, 0);
         body.addView(assetsNote);
 
-        TextView pairingTitle = tv("端末ペアリング", 16, INK, true);
-        pairingTitle.setPadding(0, dp(8), 0, 0);
+        TextView pairingTitle = tv("端末ペアリング", 15, INK, true);
+        pairingTitle.setPadding(0, dp(14), 0, 0);
         body.addView(pairingTitle);
         body.addView(pairingPanel());
 
-        TextView mailTitle = tv("メール（Gmail単体受信）", 16,
-                INK, true);
-        mailTitle.setPadding(0, dp(20), 0, 0);
+        TextView mailTitle = tv("メール", 15, INK, true);
+        mailTitle.setPadding(0, dp(14), 0, 0);
         body.addView(mailTitle);
         LinearLayout mailPanel = mailSetupPanel();
-        mailPanel.setPadding(0, dp(8), 0, 0);
+        mailPanel.setPadding(0, dp(6), 0, 0);
         mailPanel.setBackgroundColor(BG);
         body.addView(mailPanel);
 
-        TextView kakuyomuTitle = tv("カクヨム", 16, INK, true);
-        kakuyomuTitle.setPadding(0, dp(20), 0, 0);
+        TextView kakuyomuTitle = tv("カクヨム", 15, INK, true);
+        kakuyomuTitle.setPadding(0, dp(14), 0, 0);
         body.addView(kakuyomuTitle);
         body.addView(kakuyomuAccountPanel());
 
@@ -1559,14 +1555,10 @@ public class MainActivity extends Activity {
      */
     private LinearLayout syncCyclePanel() {
         LinearLayout panel = col();
-        panel.setPadding(0, dp(8), 0, 0);
-        TextView note = tv(
-                "ニュース・天気・株価・資産・カクヨム等を"
-                        + "信頼するWi-Fi接続時に定期同期します。"
-                        + "メール新着通知は対象外です。",
-                14, GRAY, false);
-        note.setLineSpacing(0, 1.35f);
-        note.setPadding(0, 0, 0, dp(12));
+        panel.setPadding(0, dp(6), 0, 0);
+        TextView note = tv("信頼Wi-Fi接続時に定期同期（メール通知は対象外）",
+                13, GRAY, false);
+        note.setPadding(0, 0, 0, dp(8));
         panel.addView(note);
         LinearLayout chips = row();
         int[] options = NewsStore.SYNC_CYCLE_OPTIONS_HOURS;
@@ -1577,8 +1569,8 @@ public class MainActivity extends Activity {
             TextView chip = tv(label, 14, INK, false);
             chip.setGravity(Gravity.CENTER);
             chip.setSingleLine(true);
-            chip.setPadding(dp(4), dp(7), dp(4), dp(7));
-            chip.setMinHeight(dp(48));
+            chip.setPadding(dp(4), dp(5), dp(4), dp(5));
+            chip.setMinHeight(dp(40));
             chip.setContentDescription("同期リズム " + label);
             chip.setOnClickListener(v -> {
                 int applied = applySyncCycleHours(this, hours);
@@ -1627,16 +1619,11 @@ public class MainActivity extends Activity {
      */
     private LinearLayout trustedWifiPanel() {
         LinearLayout panel = col();
-        panel.setPadding(0, dp(8), 0, 0);
+        panel.setPadding(0, dp(6), 0, 0);
         TextView note = tv(
-                "登録したWi-Fiでのみ自動更新・定期同期します。"
-                        + "公衆Wi-Fiなど登録外のWi-Fiは"
-                        + "モバイル扱いです（手動更新は"
-                        + "いつでも可）。未登録の間は従来通り"
-                        + "全てのWi-Fiで自動更新します。",
-                14, GRAY, false);
-        note.setLineSpacing(0, 1.35f);
-        note.setPadding(0, 0, 0, dp(12));
+                "登録したWi-Fiでのみ自動更新（登録外はモバイル扱い）。",
+                13, GRAY, false);
+        note.setPadding(0, 0, 0, dp(8));
         panel.addView(note);
         boolean onWifi = TrustedWifi.isOnWifi(this);
         String ssid = onWifi ? TrustedWifi.currentSsid(this)
@@ -1650,19 +1637,15 @@ public class MainActivity extends Activity {
                                         + (trusted.contains(ssid)
                                                 ? "（信頼済み）"
                                                 : "（未登録）")
-                                : "接続中: SSIDを取得できません"
-                                        + "（権限の許可と、"
-                                        + "端末の位置情報ONが"
-                                        + "必要な場合があります）",
-                14, GRAY, false);
-        current.setLineSpacing(0, 1.35f);
-        current.setPadding(0, 0, 0, dp(12));
+                                : "接続中: SSIDを取得できません",
+                13, GRAY, false);
+        current.setPadding(0, 0, 0, dp(8));
         panel.addView(current);
         if (ssid != null && !trusted.contains(ssid)) {
             TextView register = tv("このWi-Fiを信頼する",
-                    15, BLUE, true);
+                    14, BLUE, true);
             register.setGravity(Gravity.CENTER);
-            register.setPadding(dp(16), dp(12), dp(16), dp(12));
+            register.setPadding(dp(16), dp(8), dp(16), dp(8));
             register.setBackground(outline(BLUE, 24));
             register.setContentDescription("このWi-Fiを信頼する");
             register.setOnClickListener(v -> {
@@ -1678,9 +1661,9 @@ public class MainActivity extends Activity {
         } else if (onWifi && ssid == null
                 && !TrustedWifi.hasSsidPermission(this)) {
             TextView grant = tv("権限を許可してSSIDを表示",
-                    15, BLUE, true);
+                    14, BLUE, true);
             grant.setGravity(Gravity.CENTER);
-            grant.setPadding(dp(16), dp(12), dp(16), dp(12));
+            grant.setPadding(dp(16), dp(8), dp(16), dp(8));
             grant.setBackground(outline(BLUE, 24));
             grant.setContentDescription("権限を許可してSSIDを表示");
             grant.setOnClickListener(v -> requestPermissions(
@@ -1690,19 +1673,19 @@ public class MainActivity extends Activity {
             panel.addView(grant, wrap());
         }
         if (trusted.isEmpty()) {
-            TextView empty = tv("登録済み: なし", 14, GRAY,
+            TextView empty = tv("登録済み: なし", 13, GRAY,
                     false);
-            empty.setPadding(0, dp(12), 0, 0);
+            empty.setPadding(0, dp(8), 0, 0);
             panel.addView(empty);
         } else {
             for (String entry : trusted) {
                 LinearLayout line = row();
-                line.setPadding(0, dp(8), 0, 0);
-                TextView name = tv(entry, 14, INK, false);
+                line.setPadding(0, dp(6), 0, 0);
+                TextView name = tv(entry, 13, INK, false);
                 line.addView(name, weight(1f));
-                TextView remove = tv("解除", 14, BLUE, true);
+                TextView remove = tv("解除", 13, BLUE, true);
                 remove.setGravity(Gravity.CENTER);
-                remove.setPadding(dp(16), dp(8), dp(16), dp(8));
+                remove.setPadding(dp(12), dp(6), dp(12), dp(6));
                 remove.setBackground(outline(BORDER, 18));
                 remove.setContentDescription(
                         "信頼Wi-Fi解除 " + entry);
@@ -1727,18 +1710,13 @@ public class MainActivity extends Activity {
      */
     private LinearLayout pairingPanel() {
         LinearLayout panel = col();
-        panel.setPadding(0, dp(8), 0, 0);
+        panel.setPadding(0, dp(6), 0, 0);
         boolean paired = Pairing.isPaired(this);
         TextView state = tv(paired
-                        ? "ペアリング済み（この端末だけが資産・"
-                                + "クレカ・室温CO2を読めます）"
-                        : "未ペアリング。フェリスからもらった"
-                                + "コードを入力すると、この端末"
-                                + "だけが資産・クレカ・室温CO2を"
-                                + "読めるようになります",
-                14, GRAY, false);
-        state.setLineSpacing(0, 1.35f);
-        state.setPadding(0, 0, 0, dp(12));
+                        ? "ペアリング済み"
+                        : "未ペアリング。コードを入力してください。",
+                13, GRAY, false);
+        state.setPadding(0, 0, 0, dp(8));
         panel.addView(state);
         EditText codeInput = new EditText(this);
         codeInput.setHint("XXXX-XXXX");
@@ -1747,12 +1725,12 @@ public class MainActivity extends Activity {
         codeInput.setContentDescription("ペアリングコード");
         panel.addView(codeInput);
         TextView button = tv(paired ? "再ペアリングする"
-                : "ペアリングする", 15, BLUE, true);
+                : "ペアリングする", 14, BLUE, true);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(16), dp(12), dp(16), dp(12));
+        button.setPadding(dp(16), dp(8), dp(16), dp(8));
         button.setBackground(outline(BLUE, 24));
         LinearLayout.LayoutParams buttonParams = wrap();
-        buttonParams.topMargin = dp(12);
+        buttonParams.topMargin = dp(8);
         button.setOnClickListener(v -> {
             String code = codeInput.getText().toString();
             button.setEnabled(false);
@@ -1792,22 +1770,17 @@ public class MainActivity extends Activity {
                     new KakuyomuViewer(this, this::bottomNav);
         }
         LinearLayout panel = col();
-        panel.setPadding(0, dp(8), 0, 0);
+        panel.setPadding(0, dp(6), 0, 0);
         boolean loggedIn = kakuyomuViewer.hasSession();
-        TextView state = tv(loggedIn
-                        ? "ログイン中（閲覧履歴・直近更新は"
-                                + "アカウントのデータを表示します）"
-                        : "未ログイン（閲覧履歴・直近更新は"
-                                + "ログイン後に表示されます）",
-                14, GRAY, false);
-        state.setLineSpacing(0, 1.35f);
-        state.setPadding(0, 0, 0, dp(12));
+        TextView state = tv(loggedIn ? "ログイン中" : "未ログイン",
+                13, GRAY, false);
+        state.setPadding(0, 0, 0, dp(8));
         panel.addView(state);
         LinearLayout buttons = row();
         TextView login = tv(loggedIn ? "再ログイン" : "ログイン",
-                15, BLUE, true);
+                14, BLUE, true);
         login.setGravity(Gravity.CENTER);
-        login.setPadding(dp(16), dp(12), dp(16), dp(12));
+        login.setPadding(dp(16), dp(8), dp(16), dp(8));
         login.setBackground(outline(BLUE, 24));
         login.setOnClickListener(v -> {
             settingsReturnToKakuyomu = true;
@@ -1817,9 +1790,9 @@ public class MainActivity extends Activity {
         });
         buttons.addView(login, wrap());
         if (loggedIn) {
-            TextView logout = tv("ログアウト", 15, GRAY, true);
+            TextView logout = tv("ログアウト", 14, GRAY, true);
             logout.setGravity(Gravity.CENTER);
-            logout.setPadding(dp(16), dp(12), dp(16), dp(12));
+            logout.setPadding(dp(16), dp(8), dp(16), dp(8));
             logout.setBackground(outline(GRAY, 24));
             LinearLayout.LayoutParams logoutParams = wrap();
             logoutParams.leftMargin = dp(12);
@@ -1839,25 +1812,29 @@ public class MainActivity extends Activity {
         long images = stats.optLong("imageBytes");
         long cache = stats.optLong("cacheDirBytes");
         StringBuilder sb = new StringBuilder();
-        sb.append("キャッシュ合計 ").append(formatBytes(store + images + cache));
-        sb.append("\n記事データ ").append(formatBytes(store));
-        sb.append("\n画像 ").append(formatBytes(images))
+        sb.append("キャッシュ合計 ")
+                .append(formatBytes(store + images + cache))
+                .append("（記事 ").append(formatBytes(store))
+                .append("・画像 ").append(formatBytes(images))
                 .append(" ").append(stats.optInt("imageCount"))
-                .append("件");
-        sb.append("\nその他キャッシュ ").append(formatBytes(cache));
-        sb.append("\nキャッシュ記事 ")
-                .append(stats.optInt("articleTotal")).append("件");
+                .append("件・その他 ").append(formatBytes(cache))
+                .append("）");
+        sb.append("\n記事 ").append(stats.optInt("articleTotal"))
+                .append("件・コメント ")
+                .append(stats.optInt("commentTotal")).append("件");
         JSONObject counts = stats.optJSONObject("articleCounts");
-        if (counts != null) {
+        if (counts != null && counts.length() > 0) {
+            sb.append("\n");
             java.util.Iterator<String> keys = counts.keys();
+            boolean first = true;
             while (keys.hasNext()) {
                 String key = keys.next();
-                sb.append("\n　").append(key).append(" ")
-                        .append(counts.optInt(key)).append("件");
+                if (!first) sb.append(" / ");
+                first = false;
+                sb.append(key).append(" ")
+                        .append(counts.optInt(key));
             }
         }
-        sb.append("\nキャッシュコメント ")
-                .append(stats.optInt("commentTotal")).append("件");
         int uid = android.os.Process.myUid();
         long rx = android.net.TrafficStats.getUidRxBytes(uid);
         long tx = android.net.TrafficStats.getUidTxBytes(uid);
@@ -3436,27 +3413,19 @@ public class MainActivity extends Activity {
      */
     private LinearLayout mailSetupPanel() {
         LinearLayout panel = col();
-        panel.setPadding(dp(16), dp(12), dp(16), dp(12));
+        panel.setPadding(dp(12), dp(10), dp(12), dp(10));
         panel.setBackgroundColor(BG2);
         boolean configured = GmailImap.isConfigured(this);
         TextView note = tv(configured
-                ? "Gmail（単体受信・リアルタイム通知）: "
-                        + GmailImap.email(this)
-                        + "\n新着・認証番号はIMAP IDLEで即時通知します。"
-                        + "\n変更する場合は新しいアプリパスワードを"
-                        + "入力してください。"
-                : "Gmailをこのアプリ単体で受信します。"
-                        + "\n1. 下のボタンでGoogleのアプリパスワードを"
-                        + "発行（2段階認証が必要です）"
-                        + "\n2. Gmailアドレスと16桁のアプリパスワードを"
-                        + "貼り付けて保存",
+                ? "Gmail: " + GmailImap.email(this)
+                : "アプリパスワードを発行し、アドレスと"
+                        + "16桁を入力して保存。",
                 13, GRAY, false);
-        note.setLineSpacing(0, 1.35f);
         panel.addView(note);
         TextView openButton = tv("アプリパスワードを発行する", 14,
                 BLUE, true);
         openButton.setGravity(Gravity.CENTER);
-        openButton.setPadding(dp(16), dp(10), dp(16), dp(10));
+        openButton.setPadding(dp(16), dp(8), dp(16), dp(8));
         openButton.setBackground(outline(BLUE, 24));
         openButton.setOnClickListener(v -> {
             try {
@@ -3467,7 +3436,7 @@ public class MainActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams openParams = wrap();
-        openParams.topMargin = dp(10);
+        openParams.topMargin = dp(8);
         panel.addView(openButton, openParams);
 
         EditText emailInput = new EditText(this);
@@ -3486,7 +3455,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams emailParams = new LinearLayout
                 .LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-        emailParams.topMargin = dp(10);
+        emailParams.topMargin = dp(8);
         panel.addView(emailInput, emailParams);
 
         EditText passwordInput = new EditText(this);
@@ -3508,10 +3477,10 @@ public class MainActivity extends Activity {
         panel.addView(passwordInput, passwordParams);
 
         LinearLayout buttons = row();
-        buttons.setPadding(0, dp(10), 0, 0);
+        buttons.setPadding(0, dp(8), 0, 0);
         TextView saveButton = tv("保存して接続確認", 14, BLUE, true);
         saveButton.setGravity(Gravity.CENTER);
-        saveButton.setPadding(dp(16), dp(10), dp(16), dp(10));
+        saveButton.setPadding(dp(16), dp(8), dp(16), dp(8));
         saveButton.setBackground(outline(BLUE, 24));
         saveButton.setOnClickListener(v -> {
             String email = emailInput.getText().toString().trim();
@@ -3606,7 +3575,7 @@ public class MainActivity extends Activity {
             TextView deleteButton = tv("アカウント削除", 14,
                     Color.rgb(235, 90, 90), true);
             deleteButton.setGravity(Gravity.CENTER);
-            deleteButton.setPadding(dp(16), dp(10), dp(16), dp(10));
+            deleteButton.setPadding(dp(16), dp(8), dp(16), dp(8));
             deleteButton.setBackground(
                     outline(Color.rgb(235, 90, 90), 24));
             deleteButton.setOnClickListener(v -> {
@@ -3651,12 +3620,11 @@ public class MainActivity extends Activity {
                     .isIgnoringBatteryOptimizations(
                             getPackageName());
             if (!exempt) {
-                TextView batteryButton = tv(
-                        "電池最適化を外してリアルタイム受信を安定させる",
+                TextView batteryButton = tv("電池最適化を外す",
                         13, BLUE, true);
                 batteryButton.setGravity(Gravity.CENTER);
-                batteryButton.setPadding(dp(16), dp(10), dp(16),
-                        dp(10));
+                batteryButton.setPadding(dp(16), dp(8), dp(16),
+                        dp(8));
                 batteryButton.setBackground(outline(BLUE, 24));
                 batteryButton.setOnClickListener(v -> {
                     try {
@@ -3669,7 +3637,7 @@ public class MainActivity extends Activity {
                     }
                 });
                 LinearLayout.LayoutParams batteryParams = wrap();
-                batteryParams.topMargin = dp(10);
+                batteryParams.topMargin = dp(8);
                 panel.addView(batteryButton, batteryParams);
             }
         }

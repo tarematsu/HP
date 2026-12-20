@@ -3900,7 +3900,7 @@ public class MainActivityLayoutTest {
         }
         assertNotNull("usage stats missing", usage);
         assertTrue("article counts shown",
-                findContaining(activity, "キャッシュ記事") != null);
+                findContaining(activity, "件・コメント") != null);
         assertNotNull("update button missing",
                 findText(activity, "アップデートを確認"));
         // 端末ペアリング section: state, code input, button.
@@ -3917,7 +3917,7 @@ public class MainActivityLayoutTest {
                 Pairing.isPaired(activity));
         assertEquals("", Pairing.bearer(activity));
         assertNotNull("current version shown",
-                findContaining(activity, "現在のバージョン"));
+                findContaining(activity, "くらし "));
         assertTrue("app update above data usage",
                 topOf(findText(activity, "アプリ更新"))
                         < topOf(findText(activity, "データ使用量")));
