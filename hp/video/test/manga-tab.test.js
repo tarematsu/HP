@@ -45,7 +45,7 @@ test('opening a manga page destroys the previous manga WebView', () => {
 test('playback memory care: one next video buffered, offscreen release', () => {
   assert.match(html, /preload="none"/);
   assert.doesNotMatch(html, /preload="auto"/);
-  assert.match(app, /video\.preload = 'auto';/);
+  assert.match(app, /video\.preload = preloadOnly && PRELOAD_BUFFER_SECONDS === 0\s*\? 'metadata' : 'auto';/);
   assert.match(app, /slot !== state\.activeSlot\) resetSlot\(slot\)/);
 });
 
@@ -84,7 +84,7 @@ test('bridge openManga does not recurse into itself', () => {
 
 test('opening manga pauses playback and mutes sound', () => {
   assert.match(app, /pausePlaybackForManga\(\);\s*if \(typeof bridge\?\.openMangaPage/);
-  assert.match(app, /function pausePlaybackForManga\(\) \{\s*resetSoundOff\(\);/);
+  assert.match(app, /function pausePlaybackForManga\(\) \{\s*cancelPreloadTimer\(\);\s*resetSoundOff\(\);/);
   assert.match(activity, /querySelectorAll\('video,audio'\)\.forEach\(v=>\{v\.muted=true;v\.pause\(\)\}\)/);
 });
 
