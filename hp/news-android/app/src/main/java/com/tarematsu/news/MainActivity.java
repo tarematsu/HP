@@ -4468,6 +4468,51 @@ public class MainActivity extends Activity {
                 batteryParams.topMargin = dp(8);
                 panel.addView(batteryButton, batteryParams);
             }
+            // MIUI/HyperOS gate: without the per-app autostart
+            // permission the boot broadcast and background
+            // starts are swallowed, so the resident mail
+            // service never revives after a reboot no matter
+            // what the app does. There is no API to read or
+            // grant it; the button opens MIUI's autostart
+            // manager (falling back to app details) so the
+            // user can flip くらし on once. Shown only on
+            // Xiaomi-family devices, where the gate exists.
+            String maker = android.os.Build.MANUFACTURER
+                    == null ? "" : android.os.Build.MANUFACTURER
+                    .toLowerCase(java.util.Locale.ROOT);
+            if (maker.contains("xiaomi")
+                    || maker.contains("redmi")
+                    || maker.contains("poco")) {
+                TextView autostartButton = tv("自動起動を許可",
+                        13, BLUE, true);
+                autostartButton.setGravity(Gravity.CENTER);
+                autostartButton.setPadding(dp(16), dp(8),
+                        dp(16), dp(8));
+                autostartButton.setBackground(outline(BLUE, 24));
+                autostartButton.setOnClickListener(v -> {
+                    try {
+                        Intent intent = new Intent();
+                        intent.setComponent(
+                                new android.content.ComponentName(
+                                "com.miui.securitycenter",
+                                "com.miui.permcenter.autostart"
+                                + ".AutoStartManagementActivity"));
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        try {
+                            startActivity(new Intent(
+                                    android.provider.Settings
+                                    .ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:"
+                                            + getPackageName())));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                });
+                LinearLayout.LayoutParams autostartParams = wrap();
+                autostartParams.topMargin = dp(8);
+                panel.addView(autostartButton, autostartParams);
+            }
         }
         return panel;
     }

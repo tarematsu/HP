@@ -125,9 +125,11 @@ public class MailIdleService extends Service {
      * lives in the system server, so it survives this
      * process being killed right after queueing (the MIUI
      * task-swipe case); re-queueing replaces any pending
-     * attempt, so it can never accumulate. Not persisted:
-     * reboot / package replace already re-arm via
-     * BootReceiver. No network constraint: the start attempt
+     * attempt, so it can never accumulate. Persisted, so a
+     * queued revival also survives reboot when an OEM
+     * autostart gate swallows the boot broadcast (the
+     * RECEIVE_BOOT_COMPLETED permission covers persisted
+     * jobs). No network constraint: the start attempt
      * itself needs none, and the idle loop's backoff covers
      * a dead network. No-op when Gmail is not configured,
      * so an explicit account delete never resurrects it
@@ -151,6 +153,7 @@ public class MailIdleService extends Service {
                 new ComponentName(context,
                         RefreshJobService.class))
                 .setMinimumLatency(delayMs)
+                .setPersisted(true)
                 .build();
     }
 
