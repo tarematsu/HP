@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0b0f14">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <link rel="stylesheet" href="/panel.css">
+  <title>HomePanel</title>
+</head>
+<body>
+  <section id="pairing" hidden>
+    <h1>HomePanel</h1>
+    <form id="pairingForm" autocomplete="off">
+      <label for="pairingCode">ペアリングコード</label>
+      <input id="pairingCode" name="code" type="text" autocomplete="off"
+             autocapitalize="characters" spellcheck="false" required>
+      <button type="submit">接続</button>
+      <p id="pairingMessage" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <main id="panel" hidden>
+    <header>
+      <div id="clock">--:--</div>
+      <div id="dateLine"></div>
+      <div id="freshness" role="status"></div>
+    </header>
+    <div id="grid">
+      <section class="card" id="weatherCard" aria-label="天気"></section>
+      <section class="card" id="roomCard" aria-label="室内"></section>
+      <section class="card" id="cardCard" aria-label="クレカ利用額"></section>
+      <section class="card" id="energyCard" aria-label="電気"></section>
+      <section class="card" id="stationheadCard" aria-label="Stationhead"></section>
+      <section class="card" id="newsCard" aria-label="ニュース"></section>
+    </div>
+    <footer>
+      <button id="unpair" type="button">ペアリング解除</button>
+    </footer>
+  </main>
+  <script type="module" src="/panel.js"></script>
+</body>
+</html>

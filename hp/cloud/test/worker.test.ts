@@ -66,6 +66,32 @@ describe("HomePanel Worker", () => {
     expect(second.status).toBe(304);
   });
 
+  it("lets a paired device (Web panel) read dashboard JSON", async () => {
+    await updateState(env, { source: "news", observedAt: Date.now(), payload: { headlines: [] } });
+    const secret = "web-panel-secret-0123456789";
+    const digest = await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(secret));
+    const secretHash = [...new Uint8Array(digest)]
+      .map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const bucket = (env as TestEnv & { DATA_BUCKET: R2Bucket }).DATA_BUCKET;
+    await bucket.put("pairing/state.json", JSON.stringify({
+      devices: [{
+        id: "webpaneldevice", secretHash,
+        label: "HomePanel Web", createdAt: Date.now(),
+      }],
+      codes: [],
+    }));
+    const paired = await SELF.fetch("https://example.test/v1/dashboard.json", {
+      headers: { Authorization: `Bearer pair.webpaneldevice.${secret}` },
+    });
+    expect(paired.status).toBe(200);
+    const wrong = await SELF.fetch("https://example.test/v1/dashboard.json", {
+      headers: { Authorization: "Bearer pair.webpaneldevice.wrongsecretwrongsecret" },
+    });
+    expect(wrong.status).toBe(401);
+    await bucket.delete("pairing/state.json");
+  });
+
   it("preserves the last successful payload when a source becomes stale", async () => {
     await updateState(env, { source: "weather", observedAt: Date.now(), payload: { temperature: 20 } });
     const initialDashboard = await ensureDashboard(env);

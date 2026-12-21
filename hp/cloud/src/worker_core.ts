@@ -1,6 +1,6 @@
 import { adminPage } from "./admin";
 import { authorizedAction, authorizedAnyDevice, authorizedAssetsWrite, authorizedCardUsage, authorizedDevice, authorizedReadiness, deviceIdFromRequest } from "./auth";
-import { authorizedAssetsRead, issuePairingCode, pairingStatus, registerPairedDevice, revokePairedDevice } from "./pairing";
+import { authorizedAssetsRead, authorizedPairedDevice, issuePairingCode, pairingStatus, registerPairedDevice, revokePairedDevice } from "./pairing";
 import {
   cachedDashboard,
   cachedDashboardEtag,
@@ -218,7 +218,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (signedUpdateAsset) return updateFileResponse(request, env, path.slice(UPDATE_FILE_PREFIX.length));
 
   if (request.method === "GET" && (path === "/v1/dashboard.json" || path === "/v1/meta")) {
-    if (!authorizedAnyDevice(request, env)) return unauthorized();
+    // Native device token, or a paired device (the Web panel
+    // on the Debian Surface Go pairs like the くらし app; no
+    // secret is embedded in the page). Same cached snapshot
+    // either way, so D1 reads do not grow.
+    if (!authorizedAnyDevice(request, env)
+        && !await authorizedPairedDevice(request, env)) return unauthorized();
     const supplied = suppliedEtags(request);
     const cachedEtag = path === "/v1/dashboard.json" ? cachedDashboardEtag(env) : cachedMetaEtag(env);
     if (cachedEtag && supplied.includes(cachedEtag)) return notModified(cachedEtag);
