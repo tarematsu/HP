@@ -13,8 +13,14 @@ by measured cross-sections (bust/hip height, width and
 front/back depth), then depth-projected onto the base skin
 surface (the bra cups follow the bust instead of sitting on
 it as flat slabs; the bra is also stretched down so its
-lower edge sits under the bust, not at the apex), and its
-skin weights are remapped onto the Felis bones
+lower edge sits under the bust, not at the apex). Projection
+alone still read as one smooth cloth slab, so the cups get
+their own shaping on top -- lobe volume, a centre valley,
+an underbust crease, band/top edges hugging closer -- plus
+baked COLOR_0 cloth shading (valley/underband shadow, seam
+line, apex sheen) and a lifted, grained cloth texture,
+since the pack texture is near-flat black. Skin weights are
+remapped onto the Felis bones
 (Chest/Spine/Hips/UpperLeg). The outfit
 carries a `hideBase:UnderWear` marker node so the renderer
 hides the base model's underwear instead of layering the
@@ -222,9 +228,13 @@ def wrap_to_skin(meshes, surface):
                         max(abs(pt[0]) for pt in near))
         return None
 
+    def gauss(v):
+        return math.exp(-v * v)
+
     out = []
     for name, positions, _n, uvs, skins, indices in meshes:
         wrapped = []
+        colors = []
         for x, y, z in positions:
             if name == "Bra":
                 # Stretch the cups down under the bust: the
@@ -247,6 +257,33 @@ def wrap_to_skin(meshes, surface):
                     z += max(-limit, min(limit, want - z))
                 elif abs(x) > half:
                     x = math.copysign(half + 0.005, x)
+            # Cup shaping + baked cloth shading. Without this
+            # the projected bra is a smooth black slab fused
+            # to the chest: no cup separation, no band, no
+            # fabric response to the form underneath.
+            shade = 0.92
+            if name == "Bra" and z > 0.02:
+                ax = abs(x)
+                lobe = gauss((ax - 0.043) / 0.030) \
+                    * gauss((y - 0.795) / 0.055)
+                valley = gauss(x / 0.016) * gauss((y - 0.80) / 0.08)
+                crease = gauss((y - 0.748) / 0.016) \
+                    * gauss((ax - 0.043) / 0.055)
+                band = gauss((y - 0.752) / 0.014)
+                top = gauss((y - 0.872) / 0.014)
+                z += 0.007 * lobe - 0.009 * valley \
+                    - 0.005 * crease - 0.004 * band - 0.003 * top
+                seam = gauss((y - 0.764) / 0.006)
+                shade = 0.86 + 0.14 * lobe - 0.22 * valley \
+                    - 0.14 * crease - 0.20 * seam \
+                    + 0.08 * band + 0.06 * top
+            elif name == "Bra":
+                shade = 0.82
+            else:
+                shade = 0.88 + 0.12 * gauss((y - 0.62) / 0.05) \
+                    - 0.10 * gauss((abs(x) - 0.10) / 0.03)
+            shade = max(0.55, min(1.0, shade))
+            colors.append((round(255 * shade),) * 3)
             wrapped.append((x, y, z))
         # Recompute smooth normals from the wrapped faces.
         normals = [[0.0, 0.0, 0.0] for _ in wrapped]
@@ -264,7 +301,8 @@ def wrap_to_skin(meshes, surface):
                     normals[idx][k] += n[k]
         normals = [tuple(v / (math.sqrt(sum(t * t for t in n))
                               or 1) for v in n) for n in normals]
-        out.append((name, wrapped, normals, uvs, skins, indices))
+        out.append((name, wrapped, normals, uvs, skins, indices,
+                    colors))
     return out
 
 def append_meshes(gltf, binary, meshes, texture_png):
@@ -304,7 +342,8 @@ def append_meshes(gltf, binary, meshes, texture_png):
     gltf["textures"].append({"source": len(gltf["images"]) - 1})
     texture = len(gltf["textures"]) - 1
 
-    for name, positions, normals, uvs, skins, indices in meshes:
+    for name, positions, normals, uvs, skins, indices, colors \
+            in meshes:
         # Authored facing +z; bind space faces -z, x mirrored.
         pos = [(-p[0], p[1], -p[2]) for p in positions]
         nrm = [(-n[0], n[1], -n[2]) for n in normals]
@@ -327,11 +366,14 @@ def append_meshes(gltf, binary, meshes, texture_png):
                     "NORMAL": add_accessor(nrm, "f", "VEC3"),
                     "TEXCOORD_0": add_accessor(uvs, "f", "VEC2"),
                     "JOINTS_0": add_accessor(joints, "B", "VEC4"),
-                    "WEIGHTS_0": add_accessor(weights, "B", "VEC4")},
+                    "WEIGHTS_0": add_accessor(weights, "B", "VEC4"),
+                    "COLOR_0": add_accessor(colors, "B", "VEC3")},
                 "indices": add_accessor(
                     [(i,) for i in indices], "H", "SCALAR"),
                 "material": len(gltf["materials"]) - 1}
         gltf["accessors"][prim["attributes"]["WEIGHTS_0"]][
+            "normalized"] = True
+        gltf["accessors"][prim["attributes"]["COLOR_0"]][
             "normalized"] = True
         gltf["meshes"].append({"name": f"evies{name}",
                                "primitives": [prim]})
@@ -362,8 +404,13 @@ def main():
     tmp.mkdir(exist_ok=True)
     fbx, texture = extract_pack(sys.argv[3], tmp)
     img = Image.open(io.BytesIO(texture)).convert("RGB")
-    img = img.point([min(255, 16 + int(v * 0.92))
+    # The pack cloth is near-flat black; lift it and add a
+    # fine weave grain so the fabric catches the toon steps
+    # instead of reading as a solid silhouette.
+    img = img.point([min(255, 30 + int(v * 0.98))
                      for v in range(256)] * 3)
+    grain = Image.effect_noise(img.size, 22).convert("RGB")
+    img = Image.blend(img, grain, 0.07)
     img.thumbnail((1024, 1024))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=88)

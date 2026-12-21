@@ -476,4 +476,20 @@ test('booth felis base is bundled, evies outfit device-local', async () => {
   // figure instead of tipping below the frame.
   assert.match(felis3dJs, /0\.60 \+ Math\.sin\(s\.t \* tailRate\)/);
   assert.match(felis3dJs, /1\.38 \* s\.lie/);
+  // Baked AO/cloth shading rides COLOR_0 into the shader,
+  // and the gait uses the measured mirrored leg axes
+  // (thigh forward z+ left / z- right, knee flexion
+  // opposite) with a blended stride and centre-of-mass
+  // bob -- single-joint renders caught both legs swinging
+  // together and the sit splitting front/back before.
+  assert.match(felis3dJs, /aColor/);
+  assert.match(felis3dJs, /COLOR_0/);
+  assert.match(felis3dJs, /moveBlend/);
+  assert.match(felis3dJs, /UpperLeg\.L[\s\S]{0,80}swing \* 0\.55 \+ 1\.35/);
+  assert.match(felis3dJs, /LowerLeg\.L[\s\S]{0,80}-kneeL - 1\.30/);
+  const skin = gltf.nodes.find((n) => n.name === 'Skin');
+  const skinPrim = gltf.meshes[skin.mesh].primitives[0];
+  assert.ok(skinPrim.attributes.COLOR_0 !== undefined,
+    'skin carries baked AO');
+  assert.equal(gltf.extras?.bustShaped, true);
 });

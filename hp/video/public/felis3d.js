@@ -238,6 +238,10 @@ function parseGlb(buffer) {
         : new Float32Array(count * 3).map((_, i) => (i % 3 === 2 ? 1 : 0)),
       uv: p.attributes.TEXCOORD_0 !== undefined
         ? readAccessor(p.attributes.TEXCOORD_0) : null,
+      // Baked AO / cloth shading (bust valley, underband);
+      // absent on most meshes, treated as white.
+      color: p.attributes.COLOR_0 !== undefined
+        ? readAccessor(p.attributes.COLOR_0) : null,
       // Imported avatars may be non-indexed; synthesise indices.
       index: p.indices !== undefined ? readAccessor(p.indices)
         : (count > 65535
@@ -269,11 +273,12 @@ function parseGlb(buffer) {
 const VERT = `
 attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUv;
 attribute vec4 aJoint; attribute vec4 aWeight;
-attribute vec3 aBlink; attribute vec3 aMouth;
+attribute vec3 aBlink; attribute vec3 aMouth; attribute vec3 aColor;
 uniform mat4 uMvp; uniform mat4 uModel; uniform float uOutline;
 uniform mat4 uJoints[24]; uniform float uSkin;
 uniform float uBlink; uniform float uMouth;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
+varying vec3 vColor;
 void main() {
   vec3 p = aPos + aBlink * uBlink + aMouth * uMouth;
   vec3 n = aNorm;
@@ -290,6 +295,7 @@ void main() {
   vWorld = w.xyz;
   vNorm = normalize(mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz) * n);
   vUv = aUv;
+  vColor = aColor;
   gl_Position = uMvp * vec4(p, 1.0);
 }`;
 const FRAG = `
@@ -297,25 +303,33 @@ precision mediump float;
 uniform sampler2D uTex; uniform vec4 uColor; uniform float uUseTex;
 uniform vec3 uCam; uniform float uOutlinePass; uniform float uAlphaTest;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
+varying vec3 vColor;
 void main() {
   if (uOutlinePass > 0.5) { gl_FragColor = vec4(0.30, 0.20, 0.16, 1.0); return; }
   vec4 base = uColor;
   if (uUseTex > 0.5) base *= texture2D(uTex, vUv);
   else base.rgb = pow(base.rgb, vec3(0.4545));
+  base.rgb *= vColor;
   if (uAlphaTest > 0.5 && base.a < 0.5) discard;
   // lilToon stand-in: half-lambert wrapped light, two cel
-  // steps, shadows tinted warm pink (lilToon skin shadows
-  // lean pink; lavender turned her grey), plus a soft warm
-  // rim so hair and frills separate from the panel.
+  // steps blended with a continuous term (steps alone made
+  // curved forms -- the bust especially -- read as flat
+  // cloth), shadows tinted warm pink (lilToon skin shadows
+  // lean pink; lavender turned her grey), a soft warm rim
+  // so hair and frills separate from the panel, and a faint
+  // specular so skin and fabric answer the light.
   vec3 n = normalize(vNorm);
   vec3 light = normalize(vec3(0.45, 0.8, 0.65));
   float diff = dot(n, light) * 0.5 + 0.5;
   float stepShade = diff > 0.68 ? 1.0 : diff > 0.42 ? 0.88 : 0.74;
+  float shade = stepShade * 0.55 + (0.68 + 0.34 * diff) * 0.45;
   vec3 shadowTint = mix(vec3(1.02, 0.86, 0.92), vec3(1.0), stepShade);
   vec3 viewDir = normalize(uCam - vWorld);
   float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.22;
-  vec3 col = base.rgb * stepShade * shadowTint
-    + rim * vec3(1.0, 0.92, 0.85);
+  vec3 halfVec = normalize(light + viewDir);
+  float spec = pow(max(dot(n, halfVec), 0.0), 42.0) * 0.14;
+  vec3 col = base.rgb * shade * shadowTint
+    + (rim + spec) * vec3(1.0, 0.92, 0.85);
   gl_FragColor = vec4(col, base.a);
 }`;
 
@@ -357,7 +371,7 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
   gl.useProgram(prog);
   const loc = {};
   for (const name of ['aPos', 'aNorm', 'aUv', 'aJoint', 'aWeight',
-    'aBlink', 'aMouth']) loc[name] = gl.getAttribLocation(prog, name);
+    'aBlink', 'aMouth', 'aColor']) loc[name] = gl.getAttribLocation(prog, name);
   for (const name of ['uMvp', 'uModel', 'uOutline', 'uTex', 'uColor',
     'uUseTex', 'uCam', 'uOutlinePass', 'uAlphaTest', 'uSkin',
     'uBlink', 'uMouth']) loc[name] = gl.getUniformLocation(prog, name);
@@ -418,6 +432,11 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
             pos: mk(prim.position, 3),
             norm: mk(prim.normal, 3),
             uv: mk(prim.uv || new Float32Array(verts * 2), 2),
+            color: mk(prim.color
+              ? Float32Array.from({ length: verts * 3 }, (_, i) =>
+                  prim.color[Math.floor(i / 3)
+                    * (prim.color.length / verts) + i % 3])
+              : new Float32Array(verts * 3).fill(1), 3),
             joint: mk(prim.joint || new Float32Array(verts * 4), 4),
             weight: mk(prim.weight || new Float32Array(verts * 4), 4),
             blink: mk(prim.blink || new Float32Array(verts * 3), 3),
@@ -506,7 +525,8 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
     sitT: 0, lieT: 0, sleepyT: 0,
     mouth: 0, mouthTarget: 0, talking: false, listening: false,
     blinkPhase: 9, gazeX: 0, gazeY: 0, gazeTX: 0, gazeTY: 0, tilt: 0, tiltT: 0,
-    moving: 0, walkPhase: 0, hopT: 9,
+    moving: 0, walkPhase: 0, moveBlend: 0, hopT: 9,
+    breathPhase: 0, rootX: 0, rootY: 0, headLagX: 0, headLagY: 0,
     gesture: null, gestureT: 9,
     yaw: 0, yawTarget: 0, pitch: 0, pitchTarget: 0,
     orbitYaw: null, orbitPitch: null, nextTurnAt: 18, turnUntil: 0,
@@ -548,8 +568,8 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
 
   function pose(dt) {
     const ease = (cur, target, rate) => lerp(cur, target, 1 - Math.exp(-rate * dt));
-    s.sit = ease(s.sit, s.sitT, 3.2);
-    s.lie = ease(s.lie, s.lieT, 2.6);
+    s.sit = ease(s.sit, s.sitT, 2.3);
+    s.lie = ease(s.lie, s.lieT, 1.9);
     s.sleepy = ease(s.sleepy, s.sleepyT, 2.6);
     s.mouth = ease(s.mouth, s.mouthTarget, 18);
     s.gazeX = ease(s.gazeX, s.gazeTX, 6);
@@ -558,7 +578,7 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
     if (s.moving) s.walkPhase += dt * 7.5;
     s.hopT += dt;
     s.gestureT += dt;
-    s.blinkPhase += dt * 6;
+    s.blinkPhase += dt * 4;
 
     // Occasional slow turn to show her back/side while idle, and
     // a gentle camera pitch so above/below angles show too.
@@ -588,106 +608,211 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
       s.pitch = ease(s.pitch, s.pitchTarget, 1.6);
     }
 
+    // Blink closes faster than it opens, like a real lid.
     const blink = s.sleepy > 0.5 ? 1
-      : s.blinkPhase < 1 ? Math.sin(s.blinkPhase * Math.PI) : 0;
+      : s.blinkPhase < 0.35
+        ? Math.sin(s.blinkPhase / 0.35 * Math.PI / 2)
+        : s.blinkPhase < 1
+          ? Math.cos((s.blinkPhase - 0.35) / 0.65 * Math.PI / 2)
+          : 0;
     s.blinkVal = blink;
     if (imported) {
-      // BOOTH rig: drive the real bones. Axes measured from
-      // the model: arms lower with UpperArm z (+L/-R) and
-      // raise overhead the other way, swing forward with x-,
-      // elbows bend x-; thighs swing forward with z-, knees
-      // bend z+; head looks down x+, turns y- toward gaze.
-      const swing = s.moving ? Math.sin(s.walkPhase) : 0;
+      // BOOTH rig: drive the real bones. Axes measured by
+      // rendering single-joint poses: arms lower with
+      // UpperArm z (+L/-R), overhead at z ~-/+1.45 (further
+      // wraps behind her back), swing forward with x-,
+      // elbows bend x-; thigh forward is z+ on the left and
+      // z- on the right (mirrored bones), knee flexion z-
+      // left / z+ right, foot plantarflexion likewise
+      // mirrored; head looks down
+      // x+, turns y- toward gaze. Centre of mass rides in
+      // s.rootX/rootY: weight shifts over the stance leg,
+      // bobbing twice per stride, lowest at double support.
+      const bump = (t, a, b) => {
+        const u = clamp((t - a) / (b - a), 0, 1);
+        return Math.sin(u * Math.PI) ** 2;
+      };
+      const smooth = (t) => {
+        const u = clamp(t, 0, 1);
+        return u * u * (3 - 2 * u);
+      };
+      s.moveBlend = ease(s.moveBlend, s.moving ? 1 : 0, 4.5);
+      if (s.moveBlend > 0.01 && !s.moving) s.walkPhase += dt * 7.5;
+      const mb = s.moveBlend * (1 - s.sit) * (1 - s.lie);
+      const p = s.walkPhase;
+      const swing = Math.sin(p) * mb;
+      s.breathPhase += dt * (s.sleepy > 0.5 ? 0.72
+        : s.talking ? 1.45 : 1.12);
+      const breath = Math.sin(s.breathPhase);
+      const breathAmp = s.sleepy > 0.5 ? 1.7 : 1;
+      // Slow idle weight shift, countered up the spine so
+      // her head stays near still while her hips wander.
+      const shift = (Math.sin(s.t * 0.42) * 0.6
+        + Math.sin(s.t * 0.17 + 1.3) * 0.4)
+        * (1 - mb) * (1 - s.sit) * (1 - s.lie);
+      s.headLagX = ease(s.headLagX, s.gazeX, 4.5);
+      s.headLagY = ease(s.headLagY, s.gazeY, 4.5);
+
+      // Hop: crouch in anticipation, launch, tuck, land and
+      // absorb -- not a sine bounce with straight legs.
+      const hopCrouch = bump(s.hopT, 0, 0.26);
+      const hopAir = bump(s.hopT, 0.20, 0.66);
+      const hopLand = bump(s.hopT, 0.60, 0.92);
+      s.rootX = shift * 0.011 + Math.sin(p) * 0.017 * mb;
+      s.rootY = (0.002 - 0.012 * (0.5 - 0.5 * Math.cos(2 * p))
+          - 0.004) * mb
+        - 0.045 * hopCrouch + 0.095 * hopAir - 0.038 * hopLand
+        + breath * 0.0022 * breathAmp * (1 - mb);
+
       const idle = Math.sin(s.t * 1.15) * 0.03;
-      const hopK = s.hopT < 0.55
-        ? Math.sin(s.hopT / 0.55 * Math.PI) : 0;
-      let armLX = -swing * 0.5 + idle - 0.22 * s.sit;
-      let armRX = swing * 0.5 - idle - 0.22 * s.sit;
+      let armLX = -swing * 0.48 + idle - 0.34 * s.sit
+        + 0.30 * hopCrouch - 0.80 * hopAir - 0.30 * hopLand;
+      let armRX = swing * 0.48 - idle - 0.34 * s.sit
+        + 0.30 * hopCrouch - 0.80 * hopAir - 0.30 * hopLand;
       // Lying rolls her sideways (below), so arms tuck along
       // the body instead of spreading -- a spread arm would
       // stick straight up once rolled.
-      let armLZ = 1.22 + 0.15 * s.lie - 0.55 * hopK;
-      let armRZ = -1.22 - 0.15 * s.lie + 0.55 * hopK;
-      let foreLX = -0.28 - 0.25 * s.sit;
-      let foreRX = -0.28 - 0.25 * s.sit;
+      let armLZ = 1.22 + 0.15 * s.lie - 0.78 * hopAir
+        + breath * 0.018 * breathAmp;
+      let armRZ = -1.22 - 0.15 * s.lie + 0.78 * hopAir
+        - breath * 0.018 * breathAmp;
+      // Elbows bend more as the arm swings forward, and
+      // hands rest toward her thighs when sitting.
+      let foreLX = -0.30 - 0.28 * Math.max(0, -swing)
+        - 0.42 * s.sit - 0.25 * hopAir;
+      let foreRX = -0.30 - 0.28 * Math.max(0, swing)
+        - 0.42 * s.sit - 0.25 * hopAir;
       let foreLZ = 0;
       let foreRZ = 0;
-      if (s.gesture === 'wave' && s.gestureT < 2.4) {
-        const k = Math.min(1, s.gestureT * 4, (2.4 - s.gestureT) * 3);
-        armLZ = lerp(armLZ, -2.05, k);
-        foreLX = lerp(foreLX, -0.2, k);
-        foreLZ = Math.sin(s.t * 9) * 0.35 * k;
+      let stretchK = 0;
+      if (s.gesture === 'wave' && s.gestureT < 2.6) {
+        // Raise with a slight overshoot, wave from the
+        // forearm, sway toward the raised hand, then lower.
+        const up = smooth(s.gestureT / 0.45);
+        const down = smooth((s.gestureT - 2.0) / 0.55);
+        const k = up * (1 - down);
+        const over = Math.sin(Math.min(1, s.gestureT / 0.45)
+          * Math.PI) * 0.10 * (1 - down);
+        armLZ = lerp(armLZ, -1.42 - over, k);
+        foreLX = lerp(foreLX, -0.18, k);
+        foreLZ = Math.sin(s.gestureT * 10.5) * 0.38 * k
+          * smooth((s.gestureT - 0.3) / 0.3);
+        s.rootX += 0.012 * k;
       }
-      if (s.gesture === 'stretch' && s.gestureT < 2.2) {
-        const k = Math.sin(Math.min(1, s.gestureT / 2.2) * Math.PI);
-        armLZ = lerp(armLZ, -2.25, k);
-        armRZ = lerp(armRZ, 2.25, k);
-        foreLX = lerp(foreLX, -0.12, k);
-        foreRX = lerp(foreRX, -0.12, k);
+      if (s.gesture === 'stretch' && s.gestureT < 2.8) {
+        stretchK = smooth(s.gestureT / 0.7)
+          * (1 - smooth((s.gestureT - 2.0) / 0.75));
+        armLZ = lerp(armLZ, -1.52, stretchK);
+        armRZ = lerp(armRZ, 1.52, stretchK);
+        foreLX = lerp(foreLX, -0.10, stretchK);
+        foreRX = lerp(foreRX, -0.10, stretchK);
+        s.rootY += 0.016 * stretchK;
       }
       if (s.listening) {
-        armLX = armRX = -0.38;
-        foreLX = foreRX = -0.95;
+        // Lean in, hands clasped in front, small nods.
+        armLX = armRX = -0.40;
+        foreLX = foreRX = -1.02;
+        armLZ -= 0.22;
+        armRZ += 0.22;
       }
       if (s.talking) {
-        armLX += Math.sin(s.t * 3.1) * 0.07;
-        armRX += Math.sin(s.t * 3.1 + 1.4) * 0.07;
-        foreLX += Math.sin(s.t * 4.3) * 0.10;
-        foreRX += Math.sin(s.t * 4.3 + 0.9) * 0.10;
+        // Layered-sine gestures: hands rise and fall out of
+        // phase, with an occasional one-hand emphasis.
+        const emph = Math.max(0, Math.sin(s.t * 0.85)) ** 3;
+        armLX += Math.sin(s.t * 2.3) * 0.09 - emph * 0.22;
+        armRX += Math.sin(s.t * 2.3 + 1.7) * 0.09;
+        foreLX += Math.sin(s.t * 3.7 + 0.6) * 0.16 - emph * 0.35;
+        foreRX += Math.sin(s.t * 3.1 + 2.0) * 0.16;
       }
       setAnim('UpperArm.L', null, [armLX, 0, armLZ], null);
       setAnim('UpperArm.R', null, [armRX, 0, armRZ], null);
       setAnim('LowerArm.L', null, [foreLX, 0, foreLZ], null);
       setAnim('LowerArm.R', null, [foreRX, 0, foreRZ], null);
       setAnim('Hand.L', null,
-        [s.gesture === 'wave' ? Math.sin(s.t * 9) * 0.3
+        [s.gesture === 'wave'
+          ? Math.sin(s.gestureT * 10.5 + 0.7) * 0.35
           : Math.sin(s.t * 1.3) * 0.06, 0, 0], null);
       setAnim('Hand.R', null,
         [Math.sin(s.t * 1.3 + 1) * 0.06, 0, 0], null);
       setAnim('Shoulder.L', null,
-        [0, 0, 0.05 + (s.listening ? 0.10 : 0)], null);
+        [0, 0, 0.05 + (s.listening ? 0.10 : 0)
+          + breath * 0.02 * breathAmp
+          - Math.max(0, -swing) * 0.05], null);
       setAnim('Shoulder.R', null,
-        [0, 0, -0.05 - (s.listening ? 0.10 : 0)], null);
+        [0, 0, -0.05 - (s.listening ? 0.10 : 0)
+          - breath * 0.02 * breathAmp
+          + Math.max(0, swing) * 0.05], null);
 
-      const kneeL = s.moving
-        ? Math.max(0, Math.sin(s.walkPhase - 0.7)) * 0.75 : 0;
-      const kneeR = s.moving
-        ? Math.max(0, Math.sin(s.walkPhase + Math.PI - 0.7)) * 0.75 : 0;
+      // Gait: knee flexion peaks mid-swing as the leg
+      // passes under her, with a small loading bend after
+      // heel strike; feet dorsiflex for clearance and
+      // plantarflex at toe-off. Phase p: left heel strike
+      // at p=pi/2, left mid-swing at p=0.
+      const knee = (phase) =>
+        Math.pow(Math.max(0, Math.cos(phase - 0.15)), 1.8) * 0.95
+        + 0.13 * Math.exp(-((phase - 2.1) ** 2) / 0.18);
+      const kneeL = knee(p) * mb;
+      const kneeR = knee(p + Math.PI) * mb;
+      const footL = (-0.25 * Math.sin(p) + 0.04) * mb;
+      const footR = (-0.25 * Math.sin(p + Math.PI) + 0.04) * mb;
+      const crouch = hopCrouch + hopLand;
       setAnim('UpperLeg.L', null,
-        [0, 0, -swing * 0.55 - 1.35 * s.sit - 0.06 * s.lie
-          - 0.35 * hopK], null);
+        [0, 0, swing * 0.55 + 1.35 * s.sit + 0.10 * s.lie
+          + 0.34 * crouch + 0.28 * hopAir], null);
       setAnim('UpperLeg.R', null,
-        [0, 0, swing * 0.55 - 1.35 * s.sit + 0.04 * s.lie
-          - 0.35 * hopK], null);
+        [0, 0, swing * 0.55 - 1.35 * s.sit - 0.04 * s.lie
+          - 0.34 * crouch - 0.28 * hopAir], null);
       setAnim('LowerLeg.L', null,
-        [0, 0, kneeL + 1.32 * s.sit + 0.12 * s.sleepy
-          + 0.45 * hopK], null);
+        [0, 0, -kneeL - 1.30 * s.sit - 0.16 * s.sleepy
+          - 0.62 * crouch - 0.55 * hopAir], null);
       setAnim('LowerLeg.R', null,
-        [0, 0, kneeR + 1.32 * s.sit + 0.18 * s.sleepy
-          + 0.45 * hopK], null);
-      setAnim('Foot.L', null, [0, 0, -0.08 * s.sit], null);
-      setAnim('Foot.R', null, [0, 0, -0.08 * s.sit], null);
+        [0, 0, kneeR + 1.30 * s.sit + 0.24 * s.sleepy
+          + 0.62 * crouch + 0.55 * hopAir], null);
+      setAnim('Foot.L', null,
+        [0, 0, footL + 0.12 * s.sit + 0.30 * hopAir
+          + 0.22 * stretchK - 0.18 * crouch], null);
+      setAnim('Foot.R', null,
+        [0, 0, -footR - 0.12 * s.sit - 0.30 * hopAir
+          - 0.22 * stretchK + 0.18 * crouch], null);
 
+      // Hips yaw/roll with the stride; chest counter-rotates
+      // and the head stabilises against both.
       setAnim('Hips', null,
-        [0, swing * 0.07, Math.sin(s.walkPhase) * 0.05 * (s.moving ? 1 : 0)
-          + Math.sin(s.t * 0.6) * 0.012], null);
+        [0.10 * s.sit + 0.16 * crouch - 0.05 * hopAir,
+          swing * 0.10,
+          Math.sin(p) * 0.055 * mb + shift * 0.035
+            + Math.sin(s.t * 0.6) * 0.010], null);
       setAnim('Spine', null,
-        [0.05 * s.sit + Math.sin(s.t * 1.15) * 0.012, 0, 0], null);
+        [0.07 * s.sit + breath * 0.010 * breathAmp
+          + 0.10 * crouch - 0.06 * stretchK,
+          -swing * 0.05, -shift * 0.018], null);
       setAnim('Chest', null,
-        [0.08 * s.sit + (s.listening ? 0.14 : 0)
-          + (s.talking ? Math.sin(s.t * 5.2) * 0.025 : 0)
-          + Math.sin(s.t * 1.15) * 0.018,
-          -s.gazeX * 0.16, s.tilt * 0.6], null);
+        [0.06 * s.sit + (s.listening ? 0.13 : 0)
+          + (s.talking ? Math.sin(s.t * 5.2) * 0.022 : 0)
+          + breath * 0.016 * breathAmp
+          + 0.12 * crouch - 0.10 * stretchK,
+          -s.gazeX * 0.14 - swing * 0.08,
+          s.tilt * 0.6 - shift * 0.022
+            - Math.sin(p) * 0.030 * mb],
+        [1 + breath * 0.014 * breathAmp, 1,
+          1 + breath * 0.024 * breathAmp]);
       setAnim('Neck', null,
-        [-s.gazeY * 0.10 + 0.05 * s.sleepy, -s.gazeX * 0.18, 0], null);
+        [-s.gazeY * 0.10 + 0.05 * s.sleepy
+          - breath * 0.008 * breathAmp,
+          -s.headLagX * 0.16, shift * 0.012], null);
       setAnim('Head', null,
-        [-s.gazeY * 0.30 + 0.20 * s.sleepy
-          + (s.talking ? Math.sin(s.t * 5.2 + 0.6) * 0.04 : 0)
-          + Math.sin(s.t * 0.45) * 0.015,
-          -s.gazeX * 0.55, -s.tilt * 1.5
-          + Math.sin(s.t * 0.45) * 0.02], null);
+        [-s.headLagY * 0.28 + 0.20 * s.sleepy
+          - 0.20 * stretchK
+          + (s.talking ? Math.sin(s.t * 5.2 + 0.6) * 0.035 : 0)
+          + (s.listening ? Math.sin(s.t * 1.9) * 0.030 : 0)
+          + Math.sin(s.t * 0.45) * 0.015
+          + Math.sin(2 * p) * 0.012 * mb,
+          -s.headLagX * 0.52 - swing * 0.03,
+          -s.tilt * 1.5 + Math.sin(s.t * 0.45) * 0.02
+            - shift * 0.016 - Math.sin(p) * 0.020 * mb], null);
       // Ear twitch every few seconds, alternating sides;
-      // tail sways, slower and smaller while sleeping.
+      // tail sways with a stride bounce while walking,
+      // slower and smaller while sleeping.
       const twitchCycle = s.t % 7;
       const twitch = !s.reduced && twitchCycle < 0.32
         ? Math.sin(twitchCycle / 0.32 * Math.PI) * 0.32 : 0;
@@ -696,16 +821,20 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
       setAnim('Ear.R', null, [0, 0, twitchLeft ? 0 : -twitch], null);
       const tailAmp = s.sleepy > 0.5 ? 0.05 : 0.16;
       const tailRate = s.sleepy > 0.5 ? 0.7 : 1.7;
+      const tailBounce = Math.sin(2 * p - 0.8) * 0.07 * mb
+        + hopAir * 0.18;
       // A constant sideways curl under the sway: without it
       // the tail hangs dead-straight between her legs from
       // the front; biased, it flows out beside one leg and
       // the tip hooks, cat-like, in every pose.
       setAnim('Tail_001', null,
-        [0, 0.60 + Math.sin(s.t * tailRate) * tailAmp, 0], null);
+        [tailBounce, 0.60 + Math.sin(s.t * tailRate) * tailAmp, 0], null);
       setAnim('Tail_003', null,
-        [0, 0.46 + Math.sin(s.t * tailRate - 0.7) * tailAmp, 0], null);
+        [tailBounce * 0.8,
+          0.46 + Math.sin(s.t * tailRate - 0.7) * tailAmp, 0], null);
       setAnim('Tail_005', null,
-        [0, 0.42 + Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2, 0], null);
+        [tailBounce * 0.6,
+          0.42 + Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2, 0], null);
       return;
     }
     const breathe = Math.sin(s.t * 1.15) * 0.006;
@@ -832,16 +961,15 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
           // Whole-figure placement (sit drops, lie/sleep tip
           // back, yaw follows walk/turns); limbs, head, ears
           // and tail move on the real bones via skinning.
-          const hop = s.hopT < 0.55
-            ? Math.sin(s.hopT / 0.55 * Math.PI) * 0.07 : 0;
+          const hop = 0; // rootY carries hop/walk CoM motion
           // Lying/sleeping rolls her sideways like the 2D
           // figure (head left, feet right, shrunk to fit the
           // tall canvas); tipping her back around the feet
           // origin dropped the whole body below the frame.
           const lieScale = 1 - 0.36 * s.lie;
           const rootPose = compose(
-            [0.52 * s.lie, -0.38 * s.sit - 0.02 * s.lie + hop
-              + (s.moving ? Math.abs(Math.sin(s.walkPhase)) * 0.022 : 0), 0],
+            [0.46 * s.lie + s.rootX,
+              -0.38 * s.sit + 0.10 * s.lie + s.rootY, 0],
             quatEuler(0, s.yaw, 1.38 * s.lie + s.tilt),
             [lieScale,
               lieScale * (1 + Math.sin(s.t * 1.15) * 0.006),
@@ -866,7 +994,7 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
         for (const [name, attr] of [['aPos', item.pos], ['aNorm', item.norm],
           ['aUv', item.uv], ['aJoint', item.joint],
           ['aWeight', item.weight], ['aBlink', item.blink],
-          ['aMouth', item.mouth]]) {
+          ['aMouth', item.mouth], ['aColor', item.color]]) {
           gl.bindBuffer(gl.ARRAY_BUFFER, attr.buf);
           gl.enableVertexAttribArray(loc[name]);
           gl.vertexAttribPointer(loc[name], attr.itemSize, gl.FLOAT, false, 0, 0);
@@ -953,7 +1081,7 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
         const tex = makeTextures(bm);
         for (const item of outfitItems) {
           for (const attr of [item.pos, item.norm, item.uv, item.joint,
-            item.weight, item.blink, item.mouth]) {
+            item.weight, item.blink, item.mouth, item.color]) {
             gl.deleteBuffer(attr.buf);
           }
           gl.deleteBuffer(item.idx);

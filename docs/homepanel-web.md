@@ -135,8 +135,34 @@ Toon-step shading with a warm pink
 shadow tint, rim light and an inverted-hull outline stand
 in for lilToon; `scripts/retone-felis-base.py` bakes warm
 skin tones into the lilToon-authored body texture (it read
-almost white, skin median RGB 253,242,224, without it). Bounds are normalised to the panel figure;
-talk/listen/voice switching stay shared. The outfit is Hyacinth's "Evies Bra and Thong" pack (credit: hyacinth; personal/public/free-model use permitted, resale of the item itself prohibited), built by `scripts/build-evies-outfit.py`: fitted to the base model's measured bust/hip cross-sections, depth-projected onto the skin surface so the cups follow the bust (the fitted lower edge sat at the bust apex; it is stretched down under the bust), weights remapped to the Felis bones. It is not bundled: settings load it once from a user-picked file into the device's IndexedDB, and it is the default (only) outfit; until loaded she wears the base underwear. Outfit GLBs may carry `hideBase:<nodeName>` marker nodes; the renderer hides those base meshes (the Evies outfit hides the base underwear) so replaced parts do not layer. 
+almost white, skin median RGB 253,242,224, without it).
+The enlarged bust still read as one smooth slab (front
+depth nearly flat across the chest), so
+`scripts/shape-felis-bust.py` shapes two lobes, a cleavage
+valley and an underbust crease into the skin and bakes
+COLOR_0 AO (valley/underband/armpit shadow); the renderer
+multiplies vertex colour in and blends the cel steps with
+a continuous term plus a faint specular so curved forms
+keep their modelling. Animation was reworked from
+recorded single-joint and full-motion renders, which
+caught mirrored leg axes (thigh forward z+ left / z-
+right, knee flexion opposite) that had both legs swinging
+together and the sit splitting front/back, and arm raises
+overshooting behind her back: now a blended gait with
+mid-swing knee flexion, heel-strike/toe-off feet, hips
+yaw/roll with chest counter-rotation and head
+stabilisation, centre-of-mass bob (twice per stride,
+lowest at double support) and weight shift over the
+stance leg, idle weight wandering countered up the spine,
+breathing (slower/deeper asleep), hop with anticipation
+crouch, tuck and landing absorption, wave/stretch
+envelopes with overshoot and hold, sitting hands toward
+thighs, layered talking gestures, listening lean, and
+asymmetric blink. Verified by software-rendering
+base+outfit bind pose from eight angles and recording
+idle/walk/wave/stretch/hop/sit/lie/talk motion; real-device
+display is unconfirmed. Bounds are normalised to the panel figure;
+talk/listen/voice switching stay shared. The outfit is Hyacinth's "Evies Bra and Thong" pack (credit: hyacinth; personal/public/free-model use permitted, resale of the item itself prohibited), built by `scripts/build-evies-outfit.py`: fitted to the base model's measured bust/hip cross-sections, depth-projected onto the skin surface so the cups follow the bust (the fitted lower edge sat at the bust apex; it is stretched down under the bust), then cup-shaped (lobe volume, centre valley, underbust crease, hugging band/top edges) with baked COLOR_0 cloth shading and a lifted, grained cloth texture so it stops reading as a smooth black slab fused to the chest, weights remapped to the Felis bones. It is not bundled: settings load it once from a user-picked file into the device's IndexedDB, and it is the default (only) outfit; until loaded she wears the base underwear. Outfit GLBs may carry `hideBase:<nodeName>` marker nodes; the renderer hides those base meshes (the Evies outfit hides the base underwear) so replaced parts do not layer. 
 Verified by
 software-rendering base+outfit GLBs in idle/walk/sit/wave/
 stretch poses from front/side/back; real-device display is
