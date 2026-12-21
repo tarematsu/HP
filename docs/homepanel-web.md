@@ -94,7 +94,29 @@ in the sleep window). The bust-up WebP (`felis/felis.webp`,
 eyelid/mouth
 overlays) remains the fallback when canvas 2D is unavailable.
 (The earlier chibi 3D figure was removed 2026-12-22; the 2D
-full body is the base for further motion work.)
+full body is the base for further motion work.) Settings also
+offer an illustration-based 3D figure: modelled in Blender
+(`hp/video/scripts/build-felis3d.py`, run with a bpy Python;
+the official Blender tarball was 403 in this VM and apt was
+unreachable, so bpy 4.2.0 from PyPI under Python 3.11 is the
+build path) from the turnaround sprites — same ~6-head
+proportions and colours, face/hair/dress textures cropped
+from the illustration — as a jointed GLB
+(`public/felis/felis3d.glb`, ~450KB, embedded textures)
+rendered by a small self-contained WebGL1 toon renderer
+(`felis3d.js`, inverted-hull outline, no library). It holds
+up from the front, side, back, above and below; dragging her
+orbits the view, she occasionally turns around while idle,
+and poses/gestures/blink/mouth/walk swing share the 2D state
+API. The renderer and GLB lazy-load only when 3D is picked
+in settings (default stays 2D), so the panel pays nothing
+otherwise and D1 reads/writes do not grow. Known limits:
+hair volume is boxier from the side/back than the
+illustration, ribbon bows read as discs from the front, and
+sitting thighs still cross the skirt cloth. Verified by
+software-rendering the GLB from six angles (headless Chrome
+is unavailable in this VM); real-device display is
+unconfirmed.
 
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally

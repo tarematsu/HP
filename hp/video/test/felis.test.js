@@ -231,11 +231,11 @@ test('settings gear sits top-left and switches voice engine live', () => {
   assert.match(html, /id="panelSettings"/);
   assert.match(html, /data-engine="chibi"/);
   assert.match(html, /data-engine="irodori"/);
-  // The 2D full-body figure is the only figure: no 3D/2D
-  // switch remains in settings.
-  assert.doesNotMatch(html, /felisView|data-view=/);
-  assert.doesNotMatch(html, /class="felisCanvas"/);
-  assert.doesNotMatch(felisJs, /felis3d|createFelis3D/);
+  // The figure switch offers the 2D illustration (default)
+  // and the illustration-based 3D model.
+  assert.match(html, /data-figure="2d"/);
+  assert.match(html, /data-figure="3d"/);
+  assert.match(felisJs, /hp-felis-figure/);
   // Gear is fixed to the top-left corner.
   assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
   // Both engines are pre-generated clip banks; no model,
@@ -320,7 +320,7 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   // Behaviour hooks wired from felis.js.
   for (const hook of ['setMouth', 'blink', 'gaze', 'setMoving',
     'setTalking', 'setListening', 'hop']) {
-    assert.match(felisJs, new RegExp(`felis2d\\??\\.${hook}\\(`), hook);
+    assert.match(felisJs, new RegExp(`figureApi\\.${hook}\\(`), hook);
   }
   assert.match(felisJs, /createFelis2D/);
   assert.match(felisJs, /mode2d/);
@@ -366,4 +366,39 @@ test('2d felis changes pose freely, following context', () => {
   assert.match(felis2dJs, /gesture\(name\)/);
   assert.match(css, /#felis\.pose-lie \.felisBubble/);
   assert.doesNotMatch(felis2dJs, /fetch\(/);
+});
+
+test('illustration-based 3d felis is lazy, light and jointed', async () => {
+  const felis3dJs = await readFile(
+    new URL('../public/felis3d.js', import.meta.url), 'utf8');
+  const { FELIS3D_MODEL, FELIS3D_POSES, FELIS3D_GESTURES } =
+    await import('../public/felis3d.js');
+  assert.equal(FELIS3D_MODEL, '/felis/felis3d.glb');
+  assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'lie', 'sleep']);
+  assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
+  assert.match(html, /<canvas class="felisCanvas3d"/);
+  assert.match(css, /#felis\.mode3d \.felisCanvas3d \{ display: block;/);
+  // Lazy: felis.js dynamic-imports the renderer only when the
+  // 3D figure is picked; the GLB is same-origin, no library.
+  assert.match(felisJs, /import\('\..felis3d\.js'\)/);
+  assert.doesNotMatch(felis3dJs, /https?:\/\//);
+  assert.match(felis3dJs, /getContext\('webgl'/);
+  // Drag orbits her so front/side/back/above/below can be
+  // checked; a plain tap still talks (consumeDrag gate).
+  assert.match(felis3dJs, /orbitYaw/);
+  assert.match(felisJs, /consumeDrag/);
+  const glb = await readFile(
+    new URL('../public/felis/felis3d.glb', import.meta.url));
+  assert.ok(glb.length < 600_000, `felis3d.glb is ${glb.length} bytes`);
+  assert.equal(glb.readUInt32LE(0), 0x46546c67); // 'glTF'
+  const jsonLen = glb.readUInt32LE(12);
+  const gltf = JSON.parse(glb.subarray(20, 20 + jsonLen).toString('utf8'));
+  const names = gltf.nodes.map((n) => n.name);
+  for (const joint of ['root', 'hips', 'torso', 'head', 'armL', 'foreL',
+    'armR', 'foreR', 'legL', 'shinL', 'legR', 'shinR',
+    'faceShell', 'hairCap', 'backHair', 'skirt', 'bodice']) {
+    assert.ok(names.includes(joint), `missing node ${joint}`);
+  }
+  // Illustration textures ride inside the GLB.
+  assert.ok(gltf.images.length >= 3);
 });

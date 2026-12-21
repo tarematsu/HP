@@ -236,7 +236,7 @@ footer { text-align: right; margin-top: .8rem; }
 /* 2D full body (felis2d.js): Live2D-style part animation on
    a 2D canvas, same stage box. The bust-up WebP and its
    eyelid/mouth overlays stay as the no-canvas fallback. */
-.felisCanvas2d {
+.felisCanvas2d, .felisCanvas3d {
   display: none;
   width: 100%;
   height: auto;
@@ -244,10 +244,16 @@ footer { text-align: right; margin-top: .8rem; }
   filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
 }
 #felis.mode2d .felisCanvas2d { display: block; }
+#felis.mode3d .felisCanvas3d { display: block; touch-action: none; }
 #felis.mode2d .felisStage img,
 #felis.mode2d .felisLid,
-#felis.mode2d .felisMouth { display: none; }
-#felis.mode2d .felisStage { animation: none; }
+#felis.mode2d .felisMouth,
+#felis.mode3d .felisStage img,
+#felis.mode3d .felisLid,
+#felis.mode3d .felisMouth { display: none; }
+#felis.mode2d .felisStage, #felis.mode3d .felisStage { animation: none; }
+/* The 3D figure turns herself; the 2D mirror flip would double it. */
+#felis.mode3d.flip .felisFlip { transform: none; }
 @keyframes felis-breathe {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.009); }
