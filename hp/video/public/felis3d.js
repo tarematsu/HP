@@ -18,15 +18,16 @@
 // the view so every angle can be checked by hand.
 
 export const FELIS3D_MODEL = '/felis/felis3d.glb';
-// BOOTH "Felis" (Ryuku Labo) base, user-imported locally: the
-// model data is never bundled or redistributed by the panel
-// (typical BOOTH/VN3 terms allow personal modification but
-// prohibit redistribution, including modified data). The user
-// downloads it from BOOTH themselves and the panel keeps the
-// file only in this device's IndexedDB. Hair and cat-ear
-// materials are tinted gold at load so she matches Felis's
-// blonde illustration; white hair textures take the tint
-// cleanly, already-coloured ones are multiplied toward gold.
+// BOOTH "Felis" (Ryuku Labo, item 5385176) base, bundled with
+// the panel: its VN3 licence (ver.20250426) explicitly permits
+// modification, redistribution of modified data, and embedding
+// in software. scripts/build-felis-booth.py shapes the bust,
+// repaints the outfit as a maid dress, and flattens textures
+// to anime cel bands. Hair and cat-ear materials are tinted
+// gold so she matches Felis's blonde illustration; white hair
+// textures take the tint cleanly, already-coloured ones are
+// multiplied toward gold.
+export const FELIS_BOOTH_MODEL = '/felis/felis-booth.glb';
 export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
@@ -202,20 +203,16 @@ void main() {
 
 const NO_OUTLINE = /^(faceShell|lid|mouth|headBase)/;
 
-export async function createFelis3D(canvas, importedBuffer = null) {
-  const imported = Boolean(importedBuffer);
+export async function createFelis3D(canvas, kind = 'illustration') {
+  const imported = kind === 'booth';
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true })
     || canvas.getContext('experimental-webgl');
   if (!gl) return null;
   let model;
   try {
-    if (imported) {
-      model = parseGlb(importedBuffer);
-    } else {
-      const res = await fetch(FELIS3D_MODEL);
-      if (!res.ok) return null;
-      model = parseGlb(await res.arrayBuffer());
-    }
+    const res = await fetch(imported ? FELIS_BOOTH_MODEL : FELIS3D_MODEL);
+    if (!res.ok) return null;
+    model = parseGlb(await res.arrayBuffer());
   } catch {
     return null;
   }
@@ -300,9 +297,9 @@ export async function createFelis3D(canvas, importedBuffer = null) {
   if (gl.getExtension('OES_element_index_uint') === null
       && drawItems.some((d) => d.indexType === gl.UNSIGNED_INT)) return null;
 
-  // Imported avatars arrive at arbitrary scale/origin (and
-  // usually skinned, baked to bind pose by the conversion
-  // script). Normalise bind-pose bounds to the panel figure:
+  // The BOOTH avatar arrives at its own scale/origin (skinned,
+  // baked to bind pose by the conversion script). Normalise
+  // bind-pose bounds to the panel figure:
   // feet at y=0, height ~1.64, centred on x/z.
   let normalizeMat = identity();
   if (imported) {
@@ -527,7 +524,7 @@ export async function createFelis3D(canvas, importedBuffer = null) {
         if (pass && !item.outline) continue;
         let world = nodeWorld(item.node);
         if (imported) {
-          // No named joints on an imported avatar: poses move
+          // No named joints on the BOOTH avatar: poses move
           // the whole figure (sit drops, lie/sleep tip back,
           // yaw follows walk/turns) instead of limbs.
           const hop = s.hopT < 0.55

@@ -404,11 +404,12 @@ test('illustration-based 3d felis is lazy, light and jointed', async () => {
   assert.ok(gltf.images.length >= 3);
 });
 
-test('booth felis is local-import only with gold hair and ears', async () => {
+test('booth felis is bundled maid with gold hair and ears', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
-  const { FELIS_GOLD_TINT, isHairOrEarMaterial } =
+  const { FELIS_BOOTH_MODEL, FELIS_GOLD_TINT, isHairOrEarMaterial } =
     await import('../public/felis3d.js');
+  assert.equal(FELIS_BOOTH_MODEL, '/felis/felis-booth.glb');
   assert.deepEqual(FELIS_GOLD_TINT, [1.0, 0.76, 0.32, 1]);
   for (const name of ['Hair', 'hair_front', 'Ear_L', 'cat ears',
     'Kami', 'Mimi', 'nekomimi']) {
@@ -417,16 +418,30 @@ test('booth felis is local-import only with gold hair and ears', async () => {
   for (const name of ['Face', 'Dress', 'heart', 'Skin', '']) {
     assert.ok(!isHairOrEarMaterial(name), name);
   }
-  // Model data is never bundled/served: the user imports a
-  // GLB/VRM they downloaded from BOOTH, kept in IndexedDB.
-  assert.match(html, /id="boothModelFile" type="file" accept="\.glb,\.vrm"/);
-  assert.match(felisJs, /indexedDB\.open\('hp-felis'/);
-  assert.match(felisJs, /boothModelStore/);
-  assert.doesNotMatch(felisJs, /booth[^'"]*\.glb/);
+  // VN3 licence permits modification/redistribution/embedding,
+  // so the model is bundled and lazy-loaded same-origin; no
+  // per-device import step remains.
+  assert.doesNotMatch(html, /boothModelFile|boothModelImport/);
+  assert.doesNotMatch(felisJs, /boothModelStore|indexedDB/);
+  assert.match(felisJs, /mode === 'booth' \? 'booth' : 'illustration'/);
   assert.doesNotMatch(felis3dJs, /booth\.pm|https?:\/\//);
-  // Imported avatars: normalised bounds, whole-figure poses,
-  // NPOT-safe textures, no outline pass on dense meshes.
+  // Normalised bounds, whole-figure poses, NPOT-safe textures,
+  // no outline pass on the dense avatar mesh.
   assert.match(felis3dJs, /normalizeMat/);
   assert.match(felis3dJs, /CLAMP_TO_EDGE/);
   assert.match(felis3dJs, /outline: !imported/);
+  const glb = await readFile(
+    new URL('../public/felis/felis-booth.glb', import.meta.url));
+  assert.ok(glb.length < 1_200_000, `felis-booth.glb is ${glb.length} bytes`);
+  assert.equal(glb.readUInt32LE(0), 0x46546c67); // 'glTF'
+  const jsonLen = glb.readUInt32LE(12);
+  const gltf = JSON.parse(glb.subarray(20, 20 + jsonLen).toString('utf8'));
+  const names = gltf.nodes.map((n) => n.name);
+  for (const node of ['Skin', 'UnderCloth', 'Hair', 'Ear', 'Tail']) {
+    assert.ok(names.includes(node), `missing node ${node}`);
+  }
+  assert.ok(gltf.images.length >= 3);
+  const hair = gltf.materials.find((m) => m.name === 'Hair');
+  assert.deepEqual(
+    hair.pbrMetallicRoughness.baseColorFactor, [1.0, 0.76, 0.32, 1]);
 });

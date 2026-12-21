@@ -451,8 +451,6 @@ function initFelis() {
   const settingsPanel = document.getElementById('panelSettings');
   const engineButtons = [...document.querySelectorAll('.voiceEngine')];
   const figureButtons = [...document.querySelectorAll('.figureMode')];
-  const boothFileInput = document.getElementById('boothModelFile');
-  const boothImportButton = document.getElementById('boothModelImport');
   const figureStatus = document.getElementById('figureModeStatus');
   const engineStatus = document.getElementById('voiceEngineStatus');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -567,36 +565,6 @@ function initFelis() {
   const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
   let felis3d = null;
   let felis3dKind = null; // 'illustration' | 'booth'
-  // BOOTH Felis model data stays on this device only
-  // (IndexedDB); it is never uploaded or redistributed.
-  const boothModelStore = {
-    open() {
-      return new Promise((resolve, reject) => {
-        const req = indexedDB.open('hp-felis', 1);
-        req.onupgradeneeded = () => req.result.createObjectStore('models');
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-    },
-    async get() {
-      const db = await this.open();
-      return new Promise((resolve, reject) => {
-        const req = db.transaction('models').objectStore('models')
-          .get('booth-felis');
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-    },
-    async put(buffer) {
-      const db = await this.open();
-      return new Promise((resolve, reject) => {
-        const req = db.transaction('models', 'readwrite')
-          .objectStore('models').put(buffer, 'booth-felis');
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
-    },
-  };
   let figureMode = FIGURE_MODES.includes(localStorage.getItem(FIGURE_KEY))
     ? localStorage.getItem(FIGURE_KEY) : '2d';
   const activeFigure = () =>
@@ -618,7 +586,7 @@ function initFelis() {
       figureStatus.textContent = figureMode === '3d'
         ? 'イラストベースの3Dだよ。ドラッグで回して見られるよ。'
         : figureMode === 'booth'
-          ? 'BOOTHのFelisだよ。髪と猫耳は金色にしたよ。'
+          ? 'BOOTHのFelisだよ。金髪の猫耳メイドだよ。'
           : 'イラストの2D全身だよ。';
     }
   }
@@ -627,21 +595,10 @@ function initFelis() {
         && felis3dKind !== (mode === 'booth' ? 'booth' : 'illustration')) {
       try {
         const { createFelis3D } = await import('./felis3d.js');
-        let buffer = null;
-        if (mode === 'booth') {
-          buffer = await boothModelStore.get().catch(() => null);
-          if (!buffer) {
-            if (figureStatus) {
-              figureStatus.textContent =
-                'BOOTHで入手したFelisのGLB/VRMを「モデル読み込み」から選んでね。端末内だけで使うよ。';
-            }
-            boothFileInput?.click();
-            return;
-          }
-        }
         felis3d?.setEnabled(false);
         felis3d = await createFelis3D(
-          root.querySelector('.felisCanvas3d'), buffer);
+          root.querySelector('.felisCanvas3d'),
+          mode === 'booth' ? 'booth' : 'illustration');
         felis3dKind = felis3d
           ? (mode === 'booth' ? 'booth' : 'illustration') : null;
       } catch {
@@ -684,26 +641,6 @@ function initFelis() {
   if (figureMode === '3d' || figureMode === 'booth') {
     applyFigureMode(figureMode);
   }
-  boothImportButton?.addEventListener('click', () => {
-    boothFileInput?.click();
-  });
-  boothFileInput?.addEventListener('change', async () => {
-    const file = boothFileInput.files?.[0];
-    boothFileInput.value = '';
-    if (!file) return;
-    const buffer = await file.arrayBuffer().catch(() => null);
-    const magic = buffer && new DataView(buffer).getUint32(0, true);
-    if (magic !== 0x46546c67) { // 'glTF' (GLB / VRM)
-      if (figureStatus) {
-        figureStatus.textContent =
-          'GLB/VRM形式のファイルを選んでね（FBXは変換スクリプトでGLBにしてね）。';
-      }
-      return;
-    }
-    await boothModelStore.put(buffer).catch(() => {});
-    felis3dKind = null; // force reload with the new model
-    applyFigureMode('booth');
-  });
   function setPose(pose, { holdMs = 0 } = {}) {
     currentPose = pose;
     if (holdMs) poseHoldUntil = Date.now() + holdMs;

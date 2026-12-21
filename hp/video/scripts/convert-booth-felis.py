@@ -2,11 +2,10 @@
 """Convert the BOOTH "Felis" avatar (Ryuku Labo, item 5385176)
 to a panel-ready GLB, locally.
 
-The model data is NOT bundled with the panel and must not be
-redistributed: download it from BOOTH yourself, convert it on
-your own machine, and load the resulting GLB via the panel
-settings ("3D Felis" -> model import). The panel keeps it in
-the device's IndexedDB only.
+The model's VN3 licence (ver.20250426) permits modification,
+redistribution of modified data, and embedding in software,
+so the converted GLB feeds build-felis-booth.py, whose output
+is bundled with the panel as public/felis/felis-booth.glb.
 
 Usage (Blender's Python, e.g. the bpy wheel):
   python convert-booth-felis.py Felis.fbx felis-booth.glb
