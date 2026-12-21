@@ -112,8 +112,9 @@ test('Amazon and Apple dispatcher window preserves 05:00 and 06:00 JST schedules
 test('regional and Stationhead collection schedules are dispatched to target Workers', async () => {
   const calls = [];
   // Thursday 18:30 JST: QQ toplist poll, staggered after the 18:00 base collection.
+  // The Amazon daily-50k continue also dispatches at :30 all day.
   await runCronDispatcher({ scheduledTime: Date.UTC(2026, 9, 8, 9, 30) }, env(calls));
-  assert.deepEqual(calls.map(({ name }) => name), ['nogizaka', 'regional']);
+  assert.deepEqual(calls.map(({ name }) => name), ['nogizaka', 'amazon', 'regional']);
   assert.equal(calls.at(-1).body.cron, '30 9-21 * * 4');
 
   calls.length = 0;
