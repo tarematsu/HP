@@ -36,7 +36,10 @@ export const FELIS3D_MODEL = '/felis/felis3d.glb';
 // licence forbids redistribution (e.g. the VRoid dirndl pack,
 // built by scripts/build-dirndl-outfit.py) are never bundled
 // -- the panel loads those GLBs from the device's own storage
-// via setOutfit(arrayBuffer). This renderer skins her on the
+// via setOutfit(arrayBuffer). An outfit GLB may carry empty
+// `hideBase:<nodeName>` marker nodes to hide base meshes it
+// replaces (e.g. the base underwear under a simple outfit),
+// so the two do not layer or z-fight. This renderer skins her on the
 // GPU and drives the real bones (walk, poses, wave, stretch,
 // head/ears/tail, blink and mouth morphs); toon-step shading
 // with a lavender shadow tint, rim light and an inverted-hull
@@ -453,8 +456,18 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
     };
     for (const rootIndex of source.roots) walk(rootIndex, null);
   };
+  const applyOutfitVisibility = (source) => {
+    const hidden = new Set((source?.nodes || [])
+      .map((n) => n.name || '')
+      .filter((name) => name.startsWith('hideBase:'))
+      .map((name) => name.slice('hideBase:'.length)));
+    for (const item of drawItems) {
+      item.hidden = hidden.has(item.node.name);
+    }
+  };
   addItems(model, textures, drawItems, true);
   if (outfitModel) addItems(outfitModel, outfitTextures, outfitItems, false);
+  applyOutfitVisibility(outfitModel);
   if (gl.getExtension('OES_element_index_uint') === null
       && [...drawItems, ...outfitItems].some((d) => d.indexType === gl.UNSIGNED_INT)) return null;
 
@@ -828,6 +841,7 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
         gl.disable(gl.CULL_FACE);
       }
       for (const item of [...drawItems, ...outfitItems]) {
+        if (item.hidden) continue;
         if (pass && !item.outline) continue;
         let world = nodeWorld(item.node);
         if (imported) {
@@ -967,6 +981,7 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
         outfitItems = [];
         outfitTextures = tex;
         addItems(parsed, tex, outfitItems, false);
+        applyOutfitVisibility(parsed);
         for (const item of outfitItems) delete item.posData;
         draw();
         return outfitItems.length > 0;

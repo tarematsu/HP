@@ -168,7 +168,16 @@ separate outfit GLB on the same skeleton. That pack permits
 modification and game/video use but prohibits redistribution,
 so the dirndl GLB is NOT committed or bundled: settings load
 it from a user-picked file into the device's IndexedDB only
-(衣装: メイド服/ディアンドル/衣装読込). Verified by
+(衣装: メイド服/ディアンドル/衣装読込). A simple black
+outfit from Hyacinth's "Evies Bra and Thong" pack (credit:
+hyacinth; personal/public/free-model use permitted, resale
+of the item itself prohibited) is built the same way by
+`scripts/build-evies-outfit.py`, fitted to the base model's
+measured bust/hip cross-sections with weights remapped to
+the Felis bones, and likewise kept as a device-local file.
+Outfit GLBs may carry `hideBase:<nodeName>` marker nodes;
+the renderer hides those base meshes (the simple outfit
+hides the base underwear) so replaced parts do not layer. Verified by
 software-rendering base+outfit GLBs in idle/walk/sit/wave/
 stretch poses from front/side/back; real-device display is
 unconfirmed.

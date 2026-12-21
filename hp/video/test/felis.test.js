@@ -436,6 +436,9 @@ test('booth felis base and outfits are separate GLBs', async () => {
   assert.match(felisJs, /indexedDB\.open\('hp-felis-outfits'/);
   assert.doesNotMatch(felis3dJs, /felis-outfit-dirndl/);
   assert.match(felis3dJs, /async setOutfit\(buffer\)/);
+  // Outfits may hide base meshes they replace (hideBase:).
+  assert.match(felis3dJs, /hideBase:/);
+  assert.match(felis3dJs, /applyOutfitVisibility/);
   assert.match(felisJs, /mode === 'booth' \? 'booth' : 'illustration'/);
   assert.doesNotMatch(felis3dJs, /booth\.pm|https?:\/\//);
   // Normalised bounds, GPU skinning on the real bones with
