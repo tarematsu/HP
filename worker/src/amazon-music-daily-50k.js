@@ -15,16 +15,16 @@ import { pagesR2ResponseKey } from './pages-response-r2.js';
 import { getJson, jstDate, PUBLIC_HEADERS, putJson, text, safeIntegerOrNull as integer } from './shared-utils.js';
 
 export const AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK = 50_000;
-// Chart pages carry 20 tracks, so a slice is 200 tracks and a full sweep
-// chains ~250 queue invocations. The previous 20-page slice also re-ran
-// the 25-page Top500 check on every invocation (45 pages of JSON parse
-// and deep traversal per slice), which exceeded the queue consumer CPU
-// cap on roughly half of the 2026-12-21 slices; the chain kept dying to
-// the DLQ and the scan never completed. Slices stay small and the
-// Top500 restart check runs only on cron-triggered continues and every
-// tenth chained slice (see amazon-music-scan-queue.js).
-export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 10;
-export const AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS = 6_000;
+// Chart pages carry 20 tracks but are parse-heavy (~12ms CPU per page
+// measured 2026-12-21): the old 20-page slice plus a 25-page Top500
+// check on every invocation exceeded the queue consumer CPU cap on
+// roughly half of its slices, the chain kept dying to the DLQ, and the
+// scan never completed. A 3-page slice (60 tracks, ~40ms) chains ~830
+// invocations per sweep; the Top500 restart check runs in full only on
+// cron-triggered continues, and chained slices use a one-page Top20
+// signature check every tenth slice (see amazon-music-scan-queue.js).
+export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 3;
+export const AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS = 1_800;
 export const AMAZON_MUSIC_DAILY_SCAN_STATE_KEY = 'amazon-music/rank-monitor/daily-50k.json';
 export const AMAZON_MUSIC_DAILY_SCAN_HISTORY_KEY = 'amazon-music/rank-monitor/daily-50k-history.json';
 
@@ -86,11 +86,27 @@ export function shouldRestartAmazonDaily50k(state, currentTop500Hash) {
   return Boolean(state?.status === 'active' && baseline && current && baseline !== current);
 }
 
+function top20Signature(tracks) {
+  const ids = (Array.isArray(tracks) ? tracks : [])
+    .slice(0, 20)
+    .map((track) => text(track?.amazon_music_id))
+    .filter(Boolean);
+  return ids.length === 20 ? ids.join('|') : null;
+}
+
 async function observeTop500(env, observedAt, fetchImpl) {
   const result = await monitorAmazonTop500(env, observedAt, fetchImpl);
   await recordAmazonTop500Check(env, observedAt, result);
   const snapshot = await getJson(env?.PAGES_RESPONSE_R2, AMAZON_MUSIC_TOP_STATE_KEY);
-  return { ...result, hash: text(snapshot?.hash) };
+  return { ...result, hash: text(snapshot?.hash), top20: top20Signature(snapshot?.tracks) };
+}
+
+// One chart page instead of the 25-page Top500 scan: a daily chart
+// update reshuffles hundreds of positions, so the Top20 signature is a
+// reliable restart trigger for chained slices.
+async function observeTop20(fetchImpl) {
+  const scan = await scanAmazonChart(fetchImpl, { startRank: 0, stopRank: 20, maxPages: 1 });
+  return top20Signature(scan.tracks);
 }
 
 async function resolveTrackIds(db, observedTracks, previousTracks, observedAt) {
@@ -225,7 +241,7 @@ async function publishCompletedScan(env, state, observedAt) {
   return { published: true, tracks: tracks.length, ranked_tracks: tracks.filter((track) => integer(track?.amazon_rank) != null).length };
 }
 
-function freshState({ observedAt, topHash, previous, reason }) {
+function freshState({ observedAt, topHash, top20 = null, previous, reason }) {
   const restarts = reason === 'top-500-update'
     ? Math.max(0, integer(previous?.restarts) || 0) + 1
     : 0;
@@ -237,6 +253,7 @@ function freshState({ observedAt, topHash, previous, reason }) {
     started_at: observedAt,
     updated_at: observedAt,
     baseline_top500_hash: text(topHash),
+    baseline_top20: text(top20),
     scanned_tracks: 0,
     next_url: null,
     complete: false,
@@ -255,7 +272,7 @@ export async function startAmazonDaily50kScan(env, observedAt = Date.now(), fetc
   if (Number(previous?.started_at) === Number(observedAt)) return continueAmazonDaily50kScan(env, observedAt, fetchImpl);
   if (previous?.publication_pending) await continueAmazonDaily50kScan(env, observedAt, fetchImpl);
   const top = await observeTop500(env, observedAt, fetchImpl);
-  const state = freshState({ observedAt, topHash: top.hash, previous, reason: 'daily-05-jst' });
+  const state = freshState({ observedAt, topHash: top.hash, top20: top.top20, previous, reason: 'daily-05-jst' });
   await putJson(r2, AMAZON_MUSIC_DAILY_SCAN_STATE_KEY, state);
   await recordScanEvent(r2, {
     event: 'started',
@@ -267,14 +284,14 @@ export async function startAmazonDaily50kScan(env, observedAt = Date.now(), fetc
     replaced_scan_id: previous?.status === 'active' ? text(previous?.scan_id) : null,
     replaced_scanned_tracks: previous?.status === 'active' ? integer(previous?.scanned_tracks) : null,
   });
-  return continueAmazonDaily50kScan(env, observedAt, fetchImpl, { skipTop500Check: true });
+  return continueAmazonDaily50kScan(env, observedAt, fetchImpl, { checkMode: 'none' });
 }
 
 export async function continueAmazonDaily50kScan(
   env,
   observedAt = Date.now(),
   fetchImpl = fetch,
-  { skipTop500Check = false } = {},
+  { checkMode = 'full' } = {},
 ) {
   const r2 = env?.PAGES_RESPONSE_R2;
   if (!r2?.put) throw new Error('PAGES_RESPONSE_R2 binding is required');
@@ -296,18 +313,42 @@ export async function continueAmazonDaily50kScan(
     return { ok: true, skipped: true, reason: 'no-active-daily-50k-scan' };
   }
 
-  if (!skipTop500Check) {
-    const top = await observeTop500(env, observedAt, fetchImpl);
-    if (shouldRestartAmazonDaily50k(state, top.hash)) {
+  if (checkMode !== 'none') {
+    // 'full' (cron continues) re-scans the Top500; 'top20' (chained
+    // slices) compares a one-page signature against the baseline taken
+    // at scan start. A state without a baseline signature (started by
+    // older code) simply skips the lightweight check.
+    let restart = null;
+    if (checkMode === 'top20') {
+      const baseline = text(state.baseline_top20);
+      if (baseline) {
+        const current = await observeTop20(fetchImpl);
+        if (current && current !== baseline) restart = { topHash: null, top20: current, changedPositions: 0 };
+      }
+    } else {
+      const top = await observeTop500(env, observedAt, fetchImpl);
+      if (shouldRestartAmazonDaily50k(state, top.hash)) {
+        restart = { topHash: top.hash, top20: top.top20, changedPositions: Number(top.changed_positions) || 0 };
+      } else if (!text(state.baseline_top20) && top.top20) {
+        state = { ...state, baseline_top20: top.top20 };
+      }
+    }
+    if (restart) {
       const abandoned = state;
-      state = freshState({ observedAt, topHash: top.hash, previous: state, reason: 'top-500-update' });
+      state = freshState({
+        observedAt,
+        topHash: restart.topHash,
+        top20: restart.top20,
+        previous: state,
+        reason: 'top-500-update',
+      });
       await putJson(r2, AMAZON_MUSIC_DAILY_SCAN_STATE_KEY, state);
       await recordScanEvent(r2, {
         event: 'restarted',
         observed_at: observedAt,
         scan_id: state.scan_id,
         reason: 'top-500-update',
-        changed_positions: Number(top.changed_positions) || 0,
+        changed_positions: restart.changedPositions,
         abandoned_scan_id: text(abandoned?.scan_id),
         abandoned_scanned_tracks: integer(abandoned?.scanned_tracks) || 0,
         target_rank: AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK,

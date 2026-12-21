@@ -14,7 +14,7 @@ test('long scans are enqueued and a failed consumer retries without acknowledgin
   assert.equal(ack, 1);
 });
 
-test('chained slices skip the Top500 check except every tenth slice', async () => {
+test('cron continues check the Top500 in full, chained slices use Top20 every tenth', async () => {
   const seen = [];
   const runScan = async (_env, _time, options) => { seen.push(options); return { complete: true }; };
   for (const chain of [0, 1, 9, 10, 11, 20]) {
@@ -25,5 +25,5 @@ test('chained slices skip the Top500 check except every tenth slice', async () =
     };
     await consumeAmazonMusicScans({ messages: [entry] }, {}, runScan);
   }
-  assert.deepEqual(seen.map((options) => options.skipTop500Check), [false, true, true, false, true, false]);
+  assert.deepEqual(seen.map((options) => options.checkMode), ['full', 'none', 'none', 'top20', 'none', 'top20']);
 });

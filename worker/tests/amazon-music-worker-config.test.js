@@ -47,10 +47,11 @@ test('music collector receives schedules from the generic dispatcher', () => {
 
 test('Amazon ranking scan is limited to rank 50,000 in small queue slices', () => {
   assert.equal(AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK, 50_000);
-  // 10 pages x 20 tracks per slice: the old 20-page slice plus a 25-page
-  // Top500 check on every invocation exceeded the queue CPU cap.
-  assert.equal(AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN, 10);
-  assert.equal(AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS, 6_000);
+  // 3 pages x 20 tracks per slice (~12ms CPU per chart page): the old
+  // 20-page slice plus a 25-page Top500 check on every invocation
+  // exceeded the queue CPU cap and the chain never completed.
+  assert.equal(AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN, 3);
+  assert.equal(AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS, 1_800);
   assert.match(daily50kSource(), /stopRank:\s*AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK/);
 });
 

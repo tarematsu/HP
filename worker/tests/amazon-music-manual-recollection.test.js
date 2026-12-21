@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { refreshAmazonModel } from '../scripts/refresh-amazon-music-actions.mjs';
 import { continueAmazonDaily50kScan, AMAZON_MUSIC_DAILY_SCAN_STATE_KEY } from '../src/amazon-music-daily-50k.js';
+import { amazonFetch, chartDocument, track } from './helpers/amazon-music-fixtures.js';
+import { FakeR2 } from './helpers/fake-r2.js';
 test('late continuation retries cannot rewind a newer scan or its progress', async () => {
   const state = { status: 'active', started_at: 1500, updated_at: 2000, scanned_tracks: 20_000 };
   const original = JSON.stringify(state);
@@ -110,4 +112,37 @@ test('large completed scans publish without write-only group rank history', asyn
   assert.equal(result.published.published, true);
   assert.equal(batches.flat().some(statement => statement.sql.includes('amazon_music_group_rank_history')), false);
   assert.equal(JSON.parse(objects.get('amazon-music/read-model/latest.json')).observed_at, 1000);
+});
+
+test('chained Top20 check restarts the sweep only when the chart head changed', async () => {
+  const baselineIds = Array.from({ length: 20 }, (_, i) => `OLD${i + 1}`);
+  const page = (ids, next = null) => chartDocument(ids.map((id) => track(id)), next);
+  const seed = () => new FakeR2(new Map([[AMAZON_MUSIC_DAILY_SCAN_STATE_KEY, JSON.stringify({
+    status: 'active', started_at: 1000, updated_at: 1000, scanned_tracks: 1000,
+    next_url: 'https://fe.mesk.skill.music.a2z.com/api/showChartsWidget?genreTitle=browsePanel&genreId=popularTracks&widgetId=top-songs&next=abc',
+    baseline_top20: baselineIds.join('|'), cycle_tracks: [], restarts: 0,
+  })]]));
+
+  // Unchanged head: the slice continues from the saved cursor.
+  const kept = seed();
+  const keptResult = await continueAmazonDaily50kScan(
+    { PAGES_RESPONSE_R2: kept }, 2000,
+    amazonFetch([page(baselineIds), page(Array.from({ length: 20 }, (_, i) => `MID${i + 1}`))]),
+    { checkMode: 'top20' },
+  );
+  assert.equal(keptResult.scanned_tracks, 1020);
+  assert.equal(keptResult.restarts, 0);
+
+  // Changed head: the sweep restarts from rank 1 with the new baseline.
+  const restarted = seed();
+  const newIds = Array.from({ length: 20 }, (_, i) => `NEW${i + 1}`);
+  const restartedResult = await continueAmazonDaily50kScan(
+    { PAGES_RESPONSE_R2: restarted }, 2000,
+    amazonFetch([page(newIds), page(newIds)]),
+    { checkMode: 'top20' },
+  );
+  assert.equal(restartedResult.scanned_tracks, 20);
+  assert.equal(restartedResult.restarts, 1);
+  const state = JSON.parse(restarted.values.get(AMAZON_MUSIC_DAILY_SCAN_STATE_KEY));
+  assert.equal(state.baseline_top20, newIds.join('|'));
 });
