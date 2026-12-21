@@ -21,17 +21,35 @@ export const FELIS3D_MODEL = '/felis/felis3d.glb';
 // BOOTH "Felis" (Ryuku Labo, item 5385176) base, bundled with
 // the panel: its VN3 licence (ver.20250426) explicitly permits
 // modification, redistribution of modified data, and embedding
-// in software. scripts/build-felis-booth.py shapes the bust,
-// repaints the outfit as a maid dress, and flattens textures
-// to anime cel bands. Hair and cat-ear materials are tinted
-// gold so she matches Felis's blonde illustration; white hair
-// textures take the tint cleanly, already-coloured ones are
-// multiplied toward gold.
+// in software. scripts/convert-booth-felis.py keeps the FBX
+// armature, skin weights and blink/mouth morphs, and
+// scripts/build-felis-booth.py shapes the bust, repaints the
+// outfit as a maid dress, adds 3D maid parts (headdress,
+// apron panel, frills, bows, cuffs) skinned to the bones,
+// and flattens textures to soft anime cel bands. This
+// renderer skins her on the GPU and drives the real bones
+// (walk, poses, wave, stretch, head/ears/tail, blink and
+// mouth morphs); toon-step shading with a lavender shadow
+// tint, rim light and an inverted-hull outline stand in for
+// lilToon. Hair and cat-ear materials are tinted gold so she
+// matches Felis's blonde illustration.
 export const FELIS_BOOTH_MODEL = '/felis/felis-booth.glb';
 export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
 export const FELIS3D_POSES = ['stand', 'sit', 'lie', 'sleep'];
+// Bones the panel actually animates. Skin weights pointing
+// at finer bones (fingers, hair strands, toes...) are
+// remapped to their nearest animated ancestor at load, so
+// 24 joint matrices fit a WebGL1 uniform array.
+export const FELIS_BOOTH_JOINTS = [
+  'Hips', 'Spine', 'Chest', 'Neck', 'Head', 'Ear.L', 'Ear.R',
+  'Shoulder.L', 'UpperArm.L', 'LowerArm.L', 'Hand.L',
+  'Shoulder.R', 'UpperArm.R', 'LowerArm.R', 'Hand.R',
+  'UpperLeg.L', 'LowerLeg.L', 'Foot.L',
+  'UpperLeg.R', 'LowerLeg.R', 'Foot.R',
+  'Tail_001', 'Tail_003', 'Tail_005',
+];
 export const FELIS3D_GESTURES = ['stretch', 'wave'];
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -101,13 +119,41 @@ function parseGlb(buffer) {
   }
   const readAccessor = (index) => {
     const acc = json.accessors[index];
+    if (acc.bufferView === undefined) {
+      // Sparse-only accessor (morph deltas): zeros plus the
+      // listed overrides.
+      const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+      const out = new Float32Array(acc.count * n);
+      const sparse = acc.sparse;
+      const idxView = json.bufferViews[sparse.indices.bufferView];
+      const idxComp = { 5123: Uint16Array, 5125: Uint32Array,
+        5121: Uint8Array }[sparse.indices.componentType];
+      const indices = new idxComp(bin.buffer,
+        bin.byteOffset + (idxView.byteOffset || 0), sparse.count);
+      const valView = json.bufferViews[sparse.values.bufferView];
+      const values = new Float32Array(bin.buffer,
+        bin.byteOffset + (valView.byteOffset || 0),
+        sparse.count * n);
+      for (let i = 0; i < sparse.count; i++) {
+        for (let k = 0; k < n; k++) {
+          out[indices[i] * n + k] = values[i * n + k];
+        }
+      }
+      return out;
+    }
     const bv = json.bufferViews[acc.bufferView];
     const comp = { 5126: Float32Array, 5123: Uint16Array,
       5125: Uint32Array, 5121: Uint8Array }[acc.componentType];
     const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
     const start = (bv.byteOffset || 0) + (acc.byteOffset || 0);
     if (!bv.byteStride || bv.byteStride === comp.BYTES_PER_ELEMENT * n) {
-      return new comp(bin.buffer, bin.byteOffset + start, acc.count * n);
+      const raw = new comp(bin.buffer, bin.byteOffset + start,
+        acc.count * n);
+      if (acc.normalized) {
+        const scale = comp === Uint8Array ? 255 : 65535;
+        return Float32Array.from(raw, (v) => v / scale);
+      }
+      return raw;
     }
     const out = new comp(acc.count * n);
     const src = new comp(bin.buffer, bin.byteOffset);
@@ -131,14 +177,57 @@ function parseGlb(buffer) {
     return {
       name: m.name || '',
       // Gold hair / cat ears, per the user's Felis design.
-      color: gold
+      // A baked factor (the bundled model's pale gold) wins;
+      // the tint is the fallback for untinted hair.
+      color: gold && base[0] === 1 && base[1] === 1 && base[2] === 1
         ? [FELIS_GOLD_TINT[0], FELIS_GOLD_TINT[1], FELIS_GOLD_TINT[2], base[3]]
         : base,
       texture: pbr.baseColorTexture
         ? json.textures[pbr.baseColorTexture.index].source : -1,
+      alphaTest: m.alphaMode === 'MASK',
     };
   });
+  const parentOf = new Map();
+  (json.nodes || []).forEach((node, i) => {
+    for (const child of node.children || []) parentOf.set(child, i);
+  });
+  // Remap every skin joint to its nearest animated ancestor.
+  let skin = null;
+  if (json.skins && json.skins.length) {
+    const joints = json.skins[0].joints;
+    const essential = FELIS_BOOTH_JOINTS
+      .map((name) => (json.nodes || [])
+        .findIndex((node) => node.name === name))
+      .filter((i) => i >= 0);
+    const essentialIndex = new Map(essential.map((node, i) => [node, i]));
+    const remap = joints.map((node) => {
+      let cur = node;
+      while (!essentialIndex.has(cur) && parentOf.has(cur)) {
+        cur = parentOf.get(cur);
+      }
+      return essentialIndex.get(cur) ?? 0;
+    });
+    const ibmAcc = json.accessors[json.skins[0].inverseBindMatrices];
+    const ibmView = json.bufferViews[ibmAcc.bufferView];
+    const ibmAll = new Float32Array(bin.buffer,
+      bin.byteOffset + (ibmView.byteOffset || 0)
+      + (ibmAcc.byteOffset || 0), ibmAcc.count * 16);
+    const jointOfNode = new Map(joints.map((node, i) => [node, i]));
+    skin = {
+      nodes: essential,
+      inverseBind: essential.map((node) => Array.from(
+        ibmAll.subarray(jointOfNode.get(node) * 16,
+          jointOfNode.get(node) * 16 + 16))),
+      remap,
+    };
+  }
   const meshes = (json.meshes || []).map((mesh) => mesh.primitives.map((p) => {
+    const targetNames = mesh.extras?.targetNames || [];
+    const morph = (pattern) => {
+      const ti = targetNames.findIndex((name) => pattern.test(name));
+      return ti >= 0 && p.targets && p.targets[ti]
+        ? readAccessor(p.targets[ti].POSITION) : null;
+    };
     const position = readAccessor(p.attributes.POSITION);
     const count = position.length / 3;
     return {
@@ -154,6 +243,13 @@ function parseGlb(buffer) {
           ? Uint32Array.from({ length: count }, (_, i) => i)
           : Uint16Array.from({ length: count }, (_, i) => i)),
       material: materials[p.material] || { color: [1, 1, 1, 1], texture: -1 },
+      joint: p.attributes.JOINTS_0 !== undefined && skin
+        ? Float32Array.from(readAccessor(p.attributes.JOINTS_0),
+          (j) => skin.remap[j] ?? 0) : null,
+      weight: p.attributes.WEIGHTS_0 !== undefined
+        ? readAccessor(p.attributes.WEIGHTS_0) : null,
+      blink: morph(/blink/i),
+      mouth: morph(/v_aa|mouth/i),
     };
   }));
   const nodes = (json.nodes || []).map((n) => ({
@@ -165,39 +261,59 @@ function parseGlb(buffer) {
     s: n.scale || [1, 1, 1],
   }));
   const roots = json.scenes[json.scene || 0].nodes;
-  return { nodes, roots, meshes, images };
+  return { nodes, roots, meshes, images, skin };
 }
 
 // --- renderer -----------------------------------------------------
 const VERT = `
 attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUv;
+attribute vec4 aJoint; attribute vec4 aWeight;
+attribute vec3 aBlink; attribute vec3 aMouth;
 uniform mat4 uMvp; uniform mat4 uModel; uniform float uOutline;
+uniform mat4 uJoints[24]; uniform float uSkin;
+uniform float uBlink; uniform float uMouth;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 void main() {
-  vec3 p = aPos + aNorm * uOutline;
+  vec3 p = aPos + aBlink * uBlink + aMouth * uMouth;
+  vec3 n = aNorm;
+  if (uSkin > 0.5) {
+    mat4 skinMat = aWeight.x * uJoints[int(aJoint.x)]
+      + aWeight.y * uJoints[int(aJoint.y)]
+      + aWeight.z * uJoints[int(aJoint.z)]
+      + aWeight.w * uJoints[int(aJoint.w)];
+    p = (skinMat * vec4(p, 1.0)).xyz;
+    n = mat3(skinMat[0].xyz, skinMat[1].xyz, skinMat[2].xyz) * n;
+  }
+  p += normalize(n) * uOutline;
   vec4 w = uModel * vec4(p, 1.0);
   vWorld = w.xyz;
-  vNorm = normalize(mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz) * aNorm);
+  vNorm = normalize(mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz) * n);
   vUv = aUv;
   gl_Position = uMvp * vec4(p, 1.0);
 }`;
 const FRAG = `
 precision mediump float;
 uniform sampler2D uTex; uniform vec4 uColor; uniform float uUseTex;
-uniform vec3 uCam; uniform float uOutlinePass;
+uniform vec3 uCam; uniform float uOutlinePass; uniform float uAlphaTest;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 void main() {
-  if (uOutlinePass > 0.5) { gl_FragColor = vec4(0.23, 0.16, 0.12, 1.0); return; }
+  if (uOutlinePass > 0.5) { gl_FragColor = vec4(0.30, 0.20, 0.16, 1.0); return; }
   vec4 base = uColor;
   if (uUseTex > 0.5) base *= texture2D(uTex, vUv);
   else base.rgb = pow(base.rgb, vec3(0.4545));
+  if (uAlphaTest > 0.5 && base.a < 0.5) discard;
+  // lilToon stand-in: half-lambert wrapped light, two cel
+  // steps, shadows tinted lavender instead of grey, plus a
+  // soft warm rim so hair and frills separate from the panel.
   vec3 n = normalize(vNorm);
   vec3 light = normalize(vec3(0.45, 0.8, 0.65));
   float diff = dot(n, light) * 0.5 + 0.5;
-  float stepShade = diff > 0.72 ? 1.0 : diff > 0.45 ? 0.86 : 0.70;
+  float stepShade = diff > 0.68 ? 1.0 : diff > 0.42 ? 0.90 : 0.78;
+  vec3 shadowTint = mix(vec3(0.84, 0.82, 0.98), vec3(1.0), stepShade);
   vec3 viewDir = normalize(uCam - vWorld);
-  float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.18;
-  vec3 col = base.rgb * stepShade + rim * vec3(1.0, 0.95, 0.85);
+  float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.22;
+  vec3 col = base.rgb * stepShade * shadowTint
+    + rim * vec3(1.0, 0.92, 0.85);
   gl_FragColor = vec4(col, base.a);
 }`;
 
@@ -231,9 +347,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   gl.useProgram(prog);
   const loc = {};
-  for (const name of ['aPos', 'aNorm', 'aUv']) loc[name] = gl.getAttribLocation(prog, name);
+  for (const name of ['aPos', 'aNorm', 'aUv', 'aJoint', 'aWeight',
+    'aBlink', 'aMouth']) loc[name] = gl.getAttribLocation(prog, name);
   for (const name of ['uMvp', 'uModel', 'uOutline', 'uTex', 'uColor',
-    'uUseTex', 'uCam', 'uOutlinePass']) loc[name] = gl.getUniformLocation(prog, name);
+    'uUseTex', 'uCam', 'uOutlinePass', 'uAlphaTest', 'uSkin',
+    'uBlink', 'uMouth']) loc[name] = gl.getUniformLocation(prog, name);
+  loc.uJoints = gl.getUniformLocation(prog, 'uJoints[0]');
 
   const textures = bitmaps.map((bmp) => {
     if (!bmp) return null;
@@ -276,18 +395,26 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         const idx = gl.createBuffer();
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idx);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, prim.index, gl.STATIC_DRAW);
+        const verts = prim.position.length / 3;
         drawItems.push({
           node,
           posData: prim.position,
           pos: mk(prim.position, 3),
           norm: mk(prim.normal, 3),
-          uv: mk(prim.uv || new Float32Array(prim.position.length / 3 * 2), 2),
+          uv: mk(prim.uv || new Float32Array(verts * 2), 2),
+          joint: mk(prim.joint || new Float32Array(verts * 4), 4),
+          weight: mk(prim.weight || new Float32Array(verts * 4), 4),
+          blink: mk(prim.blink || new Float32Array(verts * 3), 3),
+          mouth: mk(prim.mouth || new Float32Array(verts * 3), 3),
+          skinned: Boolean(prim.joint && prim.weight),
           idx,
           count: prim.index.length,
           indexType: prim.index instanceof Uint32Array
             ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
           material: prim.material,
-          outline: !imported && !NO_OUTLINE.test(node.name),
+          // Outline on both figures now (lilToon stand-in);
+          // the illustration keeps its face-shell exceptions.
+          outline: imported || !NO_OUTLINE.test(node.name),
         });
       }
     }
@@ -297,9 +424,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   if (gl.getExtension('OES_element_index_uint') === null
       && drawItems.some((d) => d.indexType === gl.UNSIGNED_INT)) return null;
 
-  // The BOOTH avatar arrives at its own scale/origin (skinned,
-  // baked to bind pose by the conversion script). Normalise
-  // bind-pose bounds to the panel figure:
+  // The BOOTH avatar arrives at its own scale/origin, skinned
+  // in bind space (front -z; skinning turns her to face +z).
+  // Normalise bind-pose bounds to the panel figure:
   // feet at y=0, height ~1.64, centred on x/z.
   let normalizeMat = identity();
   if (imported) {
@@ -316,9 +443,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     }
     const height = Math.max(0.001, max[1] - min[1]);
     const sc = 1.64 / height;
+    // Skinned bind space is x/z-mirrored against the scene.
+    const flip = model.skin ? -1 : 1;
     normalizeMat = compose(
-      [-(min[0] + max[0]) / 2 * sc, -min[1] * sc,
-        -(min[2] + max[2]) / 2 * sc],
+      [flip * -(min[0] + max[0]) / 2 * sc, -min[1] * sc,
+        flip * -(min[2] + max[2]) / 2 * sc],
       [0, 0, 0, 1], [sc, sc, sc]);
     for (const item of drawItems) delete item.posData;
   }
@@ -428,6 +557,119 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       s.pitch = ease(s.pitch, s.pitchTarget, 1.6);
     }
 
+    const blink = s.sleepy > 0.5 ? 1
+      : s.blinkPhase < 1 ? Math.sin(s.blinkPhase * Math.PI) : 0;
+    s.blinkVal = blink;
+    if (imported) {
+      // BOOTH rig: drive the real bones. Axes measured from
+      // the model: arms lower with UpperArm z (+L/-R) and
+      // raise overhead the other way, swing forward with x-,
+      // elbows bend x-; thighs swing forward with z-, knees
+      // bend z+; head looks down x+, turns y- toward gaze.
+      const swing = s.moving ? Math.sin(s.walkPhase) : 0;
+      const idle = Math.sin(s.t * 1.15) * 0.03;
+      const hopK = s.hopT < 0.55
+        ? Math.sin(s.hopT / 0.55 * Math.PI) : 0;
+      let armLX = -swing * 0.5 + idle - 0.22 * s.sit;
+      let armRX = swing * 0.5 - idle - 0.22 * s.sit;
+      let armLZ = 1.22 - 0.45 * s.lie - 0.55 * hopK;
+      let armRZ = -1.22 + 0.45 * s.lie + 0.55 * hopK;
+      let foreLX = -0.28 - 0.25 * s.sit;
+      let foreRX = -0.28 - 0.25 * s.sit;
+      let foreLZ = 0;
+      let foreRZ = 0;
+      if (s.gesture === 'wave' && s.gestureT < 2.4) {
+        const k = Math.min(1, s.gestureT * 4, (2.4 - s.gestureT) * 3);
+        armLZ = lerp(armLZ, -2.05, k);
+        foreLX = lerp(foreLX, -0.2, k);
+        foreLZ = Math.sin(s.t * 9) * 0.35 * k;
+      }
+      if (s.gesture === 'stretch' && s.gestureT < 2.2) {
+        const k = Math.sin(Math.min(1, s.gestureT / 2.2) * Math.PI);
+        armLZ = lerp(armLZ, -2.25, k);
+        armRZ = lerp(armRZ, 2.25, k);
+        foreLX = lerp(foreLX, -0.12, k);
+        foreRX = lerp(foreRX, -0.12, k);
+      }
+      if (s.listening) {
+        armLX = armRX = -0.38;
+        foreLX = foreRX = -0.95;
+      }
+      if (s.talking) {
+        armLX += Math.sin(s.t * 3.1) * 0.07;
+        armRX += Math.sin(s.t * 3.1 + 1.4) * 0.07;
+        foreLX += Math.sin(s.t * 4.3) * 0.10;
+        foreRX += Math.sin(s.t * 4.3 + 0.9) * 0.10;
+      }
+      setAnim('UpperArm.L', null, [armLX, 0, armLZ], null);
+      setAnim('UpperArm.R', null, [armRX, 0, armRZ], null);
+      setAnim('LowerArm.L', null, [foreLX, 0, foreLZ], null);
+      setAnim('LowerArm.R', null, [foreRX, 0, foreRZ], null);
+      setAnim('Hand.L', null,
+        [s.gesture === 'wave' ? Math.sin(s.t * 9) * 0.3
+          : Math.sin(s.t * 1.3) * 0.06, 0, 0], null);
+      setAnim('Hand.R', null,
+        [Math.sin(s.t * 1.3 + 1) * 0.06, 0, 0], null);
+      setAnim('Shoulder.L', null,
+        [0, 0, 0.05 + (s.listening ? 0.10 : 0)], null);
+      setAnim('Shoulder.R', null,
+        [0, 0, -0.05 - (s.listening ? 0.10 : 0)], null);
+
+      const kneeL = s.moving
+        ? Math.max(0, Math.sin(s.walkPhase - 0.7)) * 0.75 : 0;
+      const kneeR = s.moving
+        ? Math.max(0, Math.sin(s.walkPhase + Math.PI - 0.7)) * 0.75 : 0;
+      setAnim('UpperLeg.L', null,
+        [0, 0, -swing * 0.55 - 1.35 * s.sit - 0.06 * s.lie
+          - 0.35 * hopK], null);
+      setAnim('UpperLeg.R', null,
+        [0, 0, swing * 0.55 - 1.35 * s.sit + 0.04 * s.lie
+          - 0.35 * hopK], null);
+      setAnim('LowerLeg.L', null,
+        [0, 0, kneeL + 1.32 * s.sit + 0.12 * s.sleepy
+          + 0.45 * hopK], null);
+      setAnim('LowerLeg.R', null,
+        [0, 0, kneeR + 1.32 * s.sit + 0.18 * s.sleepy
+          + 0.45 * hopK], null);
+      setAnim('Foot.L', null, [0, 0, -0.08 * s.sit], null);
+      setAnim('Foot.R', null, [0, 0, -0.08 * s.sit], null);
+
+      setAnim('Hips', null,
+        [0, swing * 0.07, Math.sin(s.walkPhase) * 0.05 * (s.moving ? 1 : 0)
+          + Math.sin(s.t * 0.6) * 0.012], null);
+      setAnim('Spine', null,
+        [0.05 * s.sit + Math.sin(s.t * 1.15) * 0.012, 0, 0], null);
+      setAnim('Chest', null,
+        [0.08 * s.sit + (s.listening ? 0.14 : 0)
+          + (s.talking ? Math.sin(s.t * 5.2) * 0.025 : 0)
+          + Math.sin(s.t * 1.15) * 0.018,
+          -s.gazeX * 0.16, s.tilt * 0.6], null);
+      setAnim('Neck', null,
+        [-s.gazeY * 0.10 + 0.05 * s.sleepy, -s.gazeX * 0.18, 0], null);
+      setAnim('Head', null,
+        [-s.gazeY * 0.30 + 0.20 * s.sleepy
+          + (s.talking ? Math.sin(s.t * 5.2 + 0.6) * 0.04 : 0)
+          + Math.sin(s.t * 0.45) * 0.015,
+          -s.gazeX * 0.55, -s.tilt * 1.5
+          + Math.sin(s.t * 0.45) * 0.02], null);
+      // Ear twitch every few seconds, alternating sides;
+      // tail sways, slower and smaller while sleeping.
+      const twitchCycle = s.t % 7;
+      const twitch = !s.reduced && twitchCycle < 0.32
+        ? Math.sin(twitchCycle / 0.32 * Math.PI) * 0.32 : 0;
+      const twitchLeft = Math.floor(s.t / 7) % 2 === 0;
+      setAnim('Ear.L', null, [0, 0, twitchLeft ? twitch : 0], null);
+      setAnim('Ear.R', null, [0, 0, twitchLeft ? 0 : -twitch], null);
+      const tailAmp = s.sleepy > 0.5 ? 0.05 : 0.16;
+      const tailRate = s.sleepy > 0.5 ? 0.7 : 1.7;
+      setAnim('Tail_001', null,
+        [0, Math.sin(s.t * tailRate) * tailAmp, 0], null);
+      setAnim('Tail_003', null,
+        [0, Math.sin(s.t * tailRate - 0.7) * tailAmp, 0], null);
+      setAnim('Tail_005', null,
+        [0, Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2, 0], null);
+      return;
+    }
     const breathe = Math.sin(s.t * 1.15) * 0.006;
     const hop = s.hopT < 0.55 ? Math.sin(s.hopT / 0.55 * Math.PI) * 0.07 : 0;
     const walkBob = s.moving ? Math.abs(Math.sin(s.walkPhase)) * 0.022 : 0;
@@ -482,8 +724,6 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       [Math.max(0, Math.sin(s.walkPhase)) * 0.7 * (s.moving ? 1 : 0)
         + 1.42 * s.sit + 0.16 * s.sleepy, 0, 0], null);
 
-    const blink = s.sleepy > 0.5 ? 1
-      : s.blinkPhase < 1 ? Math.sin(s.blinkPhase * Math.PI) : 0;
     for (const side of ['L', 'R']) {
       setAnim('lid' + side, null, null,
         [1, 0.06 + blink * 0.94, 1]);
@@ -511,9 +751,35 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     const proj = perspective(0.52, aspect, 0.1, 20);
     const vp = multiply(proj, view);
 
+    if (model.skin) {
+      const worlds = new Map();
+      const worldOf = (node) => {
+        if (!worlds.has(node)) {
+          const local = compose(
+            [node.t[0] + node.animT[0], node.t[1] + node.animT[1],
+              node.t[2] + node.animT[2]],
+            quatMul(node.q, node.animQ),
+            [node.s[0] * node.animS[0], node.s[1] * node.animS[1],
+              node.s[2] * node.animS[2]]);
+          worlds.set(node, node.parent
+            ? multiply(worldOf(node.parent), local) : local);
+        }
+        return worlds.get(node);
+      };
+      const jointData = new Float32Array(24 * 16);
+      model.skin.nodes.forEach((nodeIndex, i) => {
+        const joint = multiply(worldOf(model.nodes[nodeIndex]),
+          model.skin.inverseBind[i]);
+        jointData.set(joint, i * 16);
+      });
+      gl.uniformMatrix4fv(loc.uJoints, false, jointData);
+    }
+    gl.uniform1f(loc.uBlink, s.blinkVal || 0);
+    gl.uniform1f(loc.uMouth, clamp(s.mouth, 0, 1));
     for (const pass of [1, 0]) {
       gl.uniform1f(loc.uOutlinePass, pass);
-      gl.uniform1f(loc.uOutline, pass ? 0.0038 : 0);
+      gl.uniform1f(loc.uOutline,
+        pass ? (imported ? 0.0016 : 0.0038) : 0);
       if (pass) {
         gl.enable(gl.CULL_FACE);
         gl.cullFace(gl.FRONT);
@@ -524,18 +790,21 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         if (pass && !item.outline) continue;
         let world = nodeWorld(item.node);
         if (imported) {
-          // No named joints on the BOOTH avatar: poses move
-          // the whole figure (sit drops, lie/sleep tip back,
-          // yaw follows walk/turns) instead of limbs.
+          // Whole-figure placement (sit drops, lie/sleep tip
+          // back, yaw follows walk/turns); limbs, head, ears
+          // and tail move on the real bones via skinning.
           const hop = s.hopT < 0.55
             ? Math.sin(s.hopT / 0.55 * Math.PI) * 0.07 : 0;
           const rootPose = compose(
-            [0, -0.30 * s.sit - 0.72 * s.lie + hop
+            [0, -0.38 * s.sit - 0.72 * s.lie + hop
               + (s.moving ? Math.abs(Math.sin(s.walkPhase)) * 0.022 : 0), 0],
             quatEuler(-Math.PI / 2 * 0.94 * s.lie, s.yaw, s.tilt),
             [1, 1 + Math.sin(s.t * 1.15) * 0.006, 1]);
-          world = multiply(rootPose, multiply(normalizeMat, world));
+          world = item.skinned
+            ? multiply(rootPose, normalizeMat)
+            : multiply(rootPose, multiply(normalizeMat, world));
         }
+        gl.uniform1f(loc.uSkin, item.skinned ? 1 : 0);
         gl.uniformMatrix4fv(loc.uModel, false, world);
         gl.uniformMatrix4fv(loc.uMvp, false, multiply(vp, world));
         gl.uniform3f(loc.uCam, 0, camY, camZ);
@@ -548,8 +817,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           gl.uniform1i(loc.uTex, 0);
         }
         gl.uniform4fv(loc.uColor, item.material.color);
+        gl.uniform1f(loc.uAlphaTest, item.material.alphaTest ? 1 : 0);
         for (const [name, attr] of [['aPos', item.pos], ['aNorm', item.norm],
-          ['aUv', item.uv]]) {
+          ['aUv', item.uv], ['aJoint', item.joint],
+          ['aWeight', item.weight], ['aBlink', item.blink],
+          ['aMouth', item.mouth]]) {
           gl.bindBuffer(gl.ARRAY_BUFFER, attr.buf);
           gl.enableVertexAttribArray(loc[name]);
           gl.vertexAttribPointer(loc[name], attr.itemSize, gl.FLOAT, false, 0, 0);

@@ -124,19 +124,30 @@ she shares Felis's name. Her VN3 licence (ver.20250426,
 confirmed from the licence PDF) explicitly permits
 modification, redistribution of modified data, and embedding
 in software, so the model is bundled
-(`public/felis/felis-booth.glb`, ~830KB, lazy-loaded only
+(`public/felis/felis-booth.glb`, ~1.2MB, lazy-loaded only
 when picked) and needs no per-device import.
 `hp/video/scripts/convert-booth-felis.py` converts the BOOTH
-FBX (bind pose baked, hair/cat-ear materials gold), and
-`hp/video/scripts/build-felis-booth.py` then enlarges the
-bust, repaints the outfit as a maid dress (black dress, white
-apron and frill hem, white socks, black shoes), and flattens
-every texture to anime cel bands. Hair, cat ears and tail
-stay gold; bounds are normalised to the panel figure and
-poses move the whole figure (no named joints), while
+FBX keeping the full armature, skin weights and blink/mouth
+shape keys, and `hp/video/scripts/build-felis-booth.py` then
+enlarges the bust, repaints the outfit as a maid dress
+(black dress, white apron and frill hem, white socks, black
+shoes, pink apron trim), extends the model itself with 3D
+maid parts skinned to the bones (headdress and collar
+frills, a raised apron panel, waistband, big back bow,
+chest ribbon, skirt-hem frill ring, sleeve cuffs, shoe
+ribbons), and flattens every texture to soft anime cel
+bands with a warm hair gradient. Hair, cat ears and tail
+stay gold. The renderer skins her on the GPU (weights
+remapped to 24 animated bones) and drives the real joints:
+walk swing, stand/sit/lie/sleep poses, wave, stretch, head
+gaze/tilt, ear twitches, tail sway, and blink/mouth morphs,
+sharing the 2D state API. Toon-step shading with a lavender
+shadow tint, rim light and an inverted-hull outline stand
+in for lilToon. Bounds are normalised to the panel figure;
 talk/listen/voice switching stay shared. Verified by
-Blender-rendering the GLB from front/side/back;
-real-device display is unconfirmed.
+software-rendering the skinned GLB in idle/walk/sit/wave/
+stretch poses from front/side/back; real-device display is
+unconfirmed.
 
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally

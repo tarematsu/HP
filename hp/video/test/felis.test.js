@@ -407,8 +407,8 @@ test('illustration-based 3d felis is lazy, light and jointed', async () => {
 test('booth felis is bundled maid with gold hair and ears', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
-  const { FELIS_BOOTH_MODEL, FELIS_GOLD_TINT, isHairOrEarMaterial } =
-    await import('../public/felis3d.js');
+  const { FELIS_BOOTH_MODEL, FELIS_GOLD_TINT, FELIS_BOOTH_JOINTS,
+    isHairOrEarMaterial } = await import('../public/felis3d.js');
   assert.equal(FELIS_BOOTH_MODEL, '/felis/felis-booth.glb');
   assert.deepEqual(FELIS_GOLD_TINT, [1.0, 0.76, 0.32, 1]);
   for (const name of ['Hair', 'hair_front', 'Ear_L', 'cat ears',
@@ -425,23 +425,45 @@ test('booth felis is bundled maid with gold hair and ears', async () => {
   assert.doesNotMatch(felisJs, /boothModelStore|indexedDB/);
   assert.match(felisJs, /mode === 'booth' \? 'booth' : 'illustration'/);
   assert.doesNotMatch(felis3dJs, /booth\.pm|https?:\/\//);
-  // Normalised bounds, whole-figure poses, NPOT-safe textures,
-  // no outline pass on the dense avatar mesh.
+  // Normalised bounds, GPU skinning on the real bones with
+  // blink/mouth morphs, NPOT-safe textures, and a toon
+  // outline pass standing in for lilToon.
   assert.match(felis3dJs, /normalizeMat/);
   assert.match(felis3dJs, /CLAMP_TO_EDGE/);
-  assert.match(felis3dJs, /outline: !imported/);
+  assert.match(felis3dJs, /uJoints\[24\]/);
+  assert.match(felis3dJs, /aBlink/);
+  assert.match(felis3dJs, /outline: imported/);
+  for (const joint of ['Hips', 'Head', 'UpperArm.L', 'LowerArm.R',
+    'UpperLeg.L', 'Tail_001']) {
+    assert.ok(FELIS_BOOTH_JOINTS.includes(joint), joint);
+  }
+  assert.equal(FELIS_BOOTH_JOINTS.length, 24);
   const glb = await readFile(
     new URL('../public/felis/felis-booth.glb', import.meta.url));
-  assert.ok(glb.length < 1_200_000, `felis-booth.glb is ${glb.length} bytes`);
+  assert.ok(glb.length < 1_300_000, `felis-booth.glb is ${glb.length} bytes`);
   assert.equal(glb.readUInt32LE(0), 0x46546c67); // 'glTF'
   const jsonLen = glb.readUInt32LE(12);
   const gltf = JSON.parse(glb.subarray(20, 20 + jsonLen).toString('utf8'));
   const names = gltf.nodes.map((n) => n.name);
-  for (const node of ['Skin', 'UnderCloth', 'Hair', 'Ear', 'Tail']) {
+  for (const node of ['Skin', 'UnderCloth', 'Hair', 'Ear', 'Tail',
+    'maidWhite', 'maidRed', 'maidPink']) {
     assert.ok(names.includes(node), `missing node ${node}`);
   }
   assert.ok(gltf.images.length >= 3);
   const hair = gltf.materials.find((m) => m.name === 'Hair');
   assert.deepEqual(
-    hair.pbrMetallicRoughness.baseColorFactor, [1.0, 0.76, 0.32, 1]);
+    hair.pbrMetallicRoughness.baseColorFactor, [1.0, 0.88, 0.62, 1]);
+  // Real armature, skin weights and blink/mouth morphs ride
+  // in the GLB so she moves freely on the panel.
+  assert.equal(gltf.skins.length, 1);
+  assert.ok(gltf.skins[0].joints.length > 50);
+  const jointNames = gltf.skins[0].joints
+    .map((j) => gltf.nodes[j].name);
+  for (const joint of FELIS_BOOTH_JOINTS) {
+    assert.ok(jointNames.includes(joint), `missing joint ${joint}`);
+  }
+  const body = gltf.meshes.find((m) => m.extras?.targetNames);
+  assert.ok(body, 'morph targets');
+  assert.ok(body.extras.targetNames.some((n) => /blink/i.test(n)));
+  assert.ok(body.extras.targetNames.some((n) => /v_aa/i.test(n)));
 });
