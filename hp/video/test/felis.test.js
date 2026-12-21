@@ -404,12 +404,16 @@ test('illustration-based 3d felis is lazy, light and jointed', async () => {
   assert.ok(gltf.images.length >= 3);
 });
 
-test('booth felis is bundled maid with gold hair and ears', async () => {
+test('booth felis base and outfits are separate GLBs', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
-  const { FELIS_BOOTH_MODEL, FELIS_GOLD_TINT, FELIS_BOOTH_JOINTS,
+  const { FELIS_BASE_MODEL, FELIS_OUTFIT_MODELS, FELIS_OUTFITS,
+    FELIS_GOLD_TINT, FELIS_BOOTH_JOINTS,
     isHairOrEarMaterial } = await import('../public/felis3d.js');
-  assert.equal(FELIS_BOOTH_MODEL, '/felis/felis-booth.glb');
+  assert.equal(FELIS_BASE_MODEL, '/felis/felis-base.glb');
+  assert.deepEqual(FELIS_OUTFIT_MODELS,
+    { maid: '/felis/felis-outfit-maid.glb' });
+  assert.deepEqual(FELIS_OUTFITS, ['maid', 'dirndl']);
   assert.deepEqual(FELIS_GOLD_TINT, [1.0, 0.76, 0.32, 1]);
   for (const name of ['Hair', 'hair_front', 'Ear_L', 'cat ears',
     'Kami', 'Mimi', 'nekomimi']) {
@@ -419,10 +423,19 @@ test('booth felis is bundled maid with gold hair and ears', async () => {
     assert.ok(!isHairOrEarMaterial(name), name);
   }
   // VN3 licence permits modification/redistribution/embedding,
-  // so the model is bundled and lazy-loaded same-origin; no
-  // per-device import step remains.
-  assert.doesNotMatch(html, /boothModelFile|boothModelImport/);
-  assert.doesNotMatch(felisJs, /boothModelStore|indexedDB/);
+  // so the base body and maid outfit are bundled and
+  // lazy-loaded same-origin, as separate GLBs on one skeleton
+  // so outfits swap without touching the body. The dirndl
+  // pack forbids redistribution, so that outfit is never
+  // bundled: it loads from a user-picked file into this
+  // device's IndexedDB only.
+  assert.match(html, /data-outfit="maid"/);
+  assert.match(html, /data-outfit="dirndl"/);
+  assert.match(html, /id="outfitFile"/);
+  assert.match(felisJs, /hp-felis-outfit/);
+  assert.match(felisJs, /indexedDB\.open\('hp-felis-outfits'/);
+  assert.doesNotMatch(felis3dJs, /felis-outfit-dirndl/);
+  assert.match(felis3dJs, /async setOutfit\(buffer\)/);
   assert.match(felisJs, /mode === 'booth' \? 'booth' : 'illustration'/);
   assert.doesNotMatch(felis3dJs, /booth\.pm|https?:\/\//);
   // Normalised bounds, GPU skinning on the real bones with
@@ -438,18 +451,42 @@ test('booth felis is bundled maid with gold hair and ears', async () => {
     assert.ok(FELIS_BOOTH_JOINTS.includes(joint), joint);
   }
   assert.equal(FELIS_BOOTH_JOINTS.length, 24);
-  const glb = await readFile(
-    new URL('../public/felis/felis-booth.glb', import.meta.url));
-  assert.ok(glb.length < 1_300_000, `felis-booth.glb is ${glb.length} bytes`);
-  assert.equal(glb.readUInt32LE(0), 0x46546c67); // 'glTF'
-  const jsonLen = glb.readUInt32LE(12);
-  const gltf = JSON.parse(glb.subarray(20, 20 + jsonLen).toString('utf8'));
-  const names = gltf.nodes.map((n) => n.name);
-  for (const node of ['Skin', 'UnderCloth', 'Hair', 'Ear', 'Tail',
-    'maidWhite', 'maidRed', 'maidPink']) {
-    assert.ok(names.includes(node), `missing node ${node}`);
+  const readGlb = async (name) => {
+    const buf = await readFile(
+      new URL(`../public/felis/${name}`, import.meta.url));
+    assert.equal(buf.readUInt32LE(0), 0x46546c67, name); // 'glTF'
+    const len = buf.readUInt32LE(12);
+    return { buf, jsonLen: len,
+      gltf: JSON.parse(buf.subarray(20, 20 + len).toString('utf8')) };
+  };
+  const base = await readGlb('felis-base.glb');
+  const maid = await readGlb('felis-outfit-maid.glb');
+  assert.ok(base.buf.length + maid.buf.length < 1_300_000,
+    `base+maid is ${base.buf.length + maid.buf.length} bytes`);
+  const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
+    .map((n) => n.name);
+  // Separation: no cloth on the base, no body in the outfit.
+  for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail',
+    'UnderWear']) {
+    assert.ok(meshNames(base.gltf).includes(node), `base ${node}`);
   }
-  assert.ok(gltf.images.length >= 3);
+  for (const node of ['UnderCloth', 'maidWhite']) {
+    assert.ok(!meshNames(base.gltf).includes(node), `base lacks ${node}`);
+  }
+  for (const node of ['UnderCloth', 'Shoes', 'maidWhite',
+    'maidRed', 'maidPink']) {
+    assert.ok(meshNames(maid.gltf).includes(node), `maid ${node}`);
+  }
+  for (const node of ['Skin', 'Hair', 'Ear', 'Tail']) {
+    assert.ok(!meshNames(maid.gltf).includes(node), `maid lacks ${node}`);
+  }
+  // Both files carry the same skeleton for joint-by-name skinning.
+  const skinJoints = (g) => g.skins[0].joints.map((j) => g.nodes[j].name);
+  assert.deepEqual(skinJoints(maid.gltf), skinJoints(base.gltf));
+  const glb = maid.buf;
+  const jsonLen = maid.jsonLen;
+  const gltf = base.gltf;
+  assert.ok(gltf.images.length >= 2);
   const hair = gltf.materials.find((m) => m.name === 'Hair');
   assert.deepEqual(
     hair.pbrMetallicRoughness.baseColorFactor, [1.0, 0.88, 0.62, 1]);
@@ -466,4 +503,48 @@ test('booth felis is bundled maid with gold hair and ears', async () => {
   assert.ok(body, 'morph targets');
   assert.ok(body.extras.targetNames.some((n) => /blink/i.test(n)));
   assert.ok(body.extras.targetNames.some((n) => /v_aa/i.test(n)));
+  // Pose naturalness: the tail carries a constant sideways
+  // curl under its sway (not dead-straight between her legs
+  // from the front), lying rolls sideways like the 2D
+  // figure instead of tipping below the frame, and the
+  // skirt-hem frills blend onto the thighs so they drape
+  // when she sits instead of floating as a horizontal ring.
+  assert.match(felis3dJs, /0\.60 \+ Math\.sin\(s\.t \* tailRate\)/);
+  assert.match(felis3dJs, /1\.38 \* s\.lie/);
+  const binOff = 20 + jsonLen + 8;
+  const readAcc = (index) => {
+    const acc = maid.gltf.accessors[index];
+    const view = maid.gltf.bufferViews[acc.bufferView];
+    const start = binOff + (view.byteOffset || 0)
+      + (acc.byteOffset || 0);
+    const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+    const size = { 5126: 4, 5123: 2, 5121: 1 }[acc.componentType];
+    const rows = [];
+    for (let i = 0; i < acc.count; i++) {
+      const row = [];
+      for (let k = 0; k < n; k++) {
+        const at = start + (i * n + k) * size;
+        row.push(size === 4 ? glb.readFloatLE(at)
+          : size === 2 ? glb.readUInt16LE(at) : glb[at]);
+      }
+      rows.push(row);
+    }
+    return rows;
+  };
+  const maidWhite = maid.gltf.nodes.find((n) => n.name === 'maidWhite');
+  const prim = maid.gltf.meshes[maidWhite.mesh].primitives[0];
+  const pos = readAcc(prim.attributes.POSITION);
+  const joints = readAcc(prim.attributes.JOINTS_0);
+  const weights = readAcc(prim.attributes.WEIGHTS_0);
+  const legJoints = new Set(['UpperLeg.L', 'UpperLeg.R']
+    .map((name) => jointNames.indexOf(name)));
+  let hemLegBlended = 0;
+  pos.forEach((p, i) => {
+    if (p[1] < 0.49 && joints[i].some(
+      (j, k) => legJoints.has(j) && weights[i][k] > 60)) {
+      hemLegBlended++;
+    }
+  });
+  assert.ok(hemLegBlended > 500,
+    `hem frills blended to thighs: ${hemLegBlended}`);
 });

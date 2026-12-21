@@ -465,13 +465,23 @@ def maid_parts():
                    euler=(0, side * -0.25, side * 0.4))
     pink.sphere((0, 0.735, -0.104), (0.019, 0.019, 0.014), hips)
     red.sphere((0, 0.905, 0.146), (0.011, 0.011, 0.009), chest)
-    # Skirt-hem frill ring.
+    # Skirt-hem frill ring. The front/side frills blend onto
+    # the thighs so the hem drapes over her legs when she
+    # sits (a hips-only ring stayed floating horizontal
+    # under the raised thighs); the back stays on the hips.
+    def hem_skin(pos):
+        front = max(0.0, min(1.0, (pos[2] - 0.008) / 0.118))
+        side = max(0.0, min(1.0, abs(pos[0]) / 0.148))
+        leg_w = max(0.65 * front ** 1.5,
+                    0.30 * side * (1 - front))
+        leg = "UpperLeg.L" if pos[0] > 0 else "UpperLeg.R"
+        return ("Hips", leg), (1 - leg_w, leg_w)
     for i in range(26):
         ang = 2 * math.pi * i / 26
         white.sphere((math.cos(ang) * 0.148,
                       0.462 + (0.005 if i % 2 else -0.003),
                       0.008 + math.sin(ang) * 0.118),
-                     (0.017, 0.013, 0.017), hips)
+                     (0.017, 0.013, 0.017), hem_skin)
     # Sleeve cuffs with frill, shoe ribbons.
     for side, bone in ((1, "LowerArm.L"), (-1, "LowerArm.R")):
         white.torus((side * 0.428, 0.925, 0.0), 0.031, 0.011,
@@ -482,7 +492,9 @@ def maid_parts():
                           0.925 + math.cos(ang) * 0.034,
                           math.sin(ang) * 0.034),
                          (0.009, 0.010, 0.010), _skin(bone))
-        red.sphere((side * 0.052, 0.062, 0.108),
+        # On top of the shoe, not past the toe (it read as a
+        # detached pink dot from the side / while walking).
+        red.sphere((side * 0.052, 0.078, 0.082),
                    (0.021, 0.011, 0.009),
                    _skin("Foot.L" if side > 0 else "Foot.R"))
     return {"maidWhite": (white, (1.0, 0.98, 0.99, 1.0), True),

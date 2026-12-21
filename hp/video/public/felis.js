@@ -430,6 +430,8 @@ const MUTE_KEY = 'hp-felis-muted';
 const EAR_KEY = 'hp-felis-ear';
 const ENGINE_KEY = 'hp-felis-voice-engine';
 const FIGURE_KEY = 'hp-felis-figure';
+const OUTFIT_KEY = 'hp-felis-outfit';
+export const OUTFIT_MODES = ['maid', 'dirndl'];
 export const FIGURE_MODES = ['2d', '3d', 'booth'];
 // Minimum gap for unprompted lines; event lines and replies
 // bypass it through their own cooldowns / force flag.
@@ -452,6 +454,10 @@ function initFelis() {
   const engineButtons = [...document.querySelectorAll('.voiceEngine')];
   const figureButtons = [...document.querySelectorAll('.figureMode')];
   const figureStatus = document.getElementById('figureModeStatus');
+  const outfitButtons = [...document.querySelectorAll('.outfitMode')];
+  const outfitLoadButton = document.querySelector('.outfitLoad');
+  const outfitFileInput = document.getElementById('outfitFile');
+  const outfitStatus = document.getElementById('outfitStatus');
   const engineStatus = document.getElementById('voiceEngineStatus');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -577,6 +583,122 @@ function initFelis() {
       return typeof value === 'function' ? value.bind(active) : value;
     },
   });
+  // Outfits are separate GLBs on the same base body. The maid
+  // outfit is bundled; the dirndl pack's licence forbids
+  // redistribution, so that outfit GLB is never served by the
+  // panel -- it is loaded from a file the user picks and kept
+  // only in this device's IndexedDB.
+  let outfitMode = OUTFIT_MODES.includes(localStorage.getItem(OUTFIT_KEY))
+    ? localStorage.getItem(OUTFIT_KEY) : 'maid';
+  let dirndlBuffer = null;
+  const outfitStore = {
+    open() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open('hp-felis-outfits', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('outfits');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    },
+    async get(key) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const req = db.transaction('outfits').objectStore('outfits')
+          .get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    },
+    async set(key, value) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const req = db.transaction('outfits', 'readwrite')
+          .objectStore('outfits').put(value, key);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    },
+  };
+  async function loadDirndlBuffer() {
+    if (dirndlBuffer) return dirndlBuffer;
+    try {
+      dirndlBuffer = await outfitStore.get('dirndl');
+    } catch {
+      dirndlBuffer = null;
+    }
+    return dirndlBuffer;
+  }
+  function renderOutfit() {
+    for (const button of outfitButtons) {
+      button.setAttribute('aria-checked',
+        String(button.dataset.outfit === outfitMode));
+    }
+    if (!outfitStatus) return;
+    outfitStatus.textContent = outfitMode === 'dirndl'
+      ? (dirndlBuffer
+        ? 'ディアンドルだよ。衣装ファイルはこの端末の中だけに保存してるよ。'
+        : 'ディアンドルの衣装ファイル（GLB）を読み込んでね。' +
+          '再配布できない衣装だから、端末内だけに保存するよ。')
+      : 'メイド服だよ。素体と衣装は別々に持ってるから着せ替えできるよ。';
+  }
+  async function applyOutfit(mode) {
+    if (mode === 'dirndl' && !(await loadDirndlBuffer())) {
+      outfitMode = 'dirndl';
+      localStorage.setItem(OUTFIT_KEY, outfitMode);
+      renderOutfit();
+      outfitFileInput?.click();
+      return;
+    }
+    outfitMode = mode;
+    localStorage.setItem(OUTFIT_KEY, outfitMode);
+    renderOutfit();
+    if (felis3dKind === 'booth' && felis3d) {
+      const ok = await felis3d.setOutfit(
+        mode === 'dirndl' ? dirndlBuffer : null);
+      if (!ok && outfitStatus) {
+        outfitStatus.textContent =
+          'その衣装ファイルは読み込めなかったから、前の衣装のままにするね。';
+      }
+    } else if (figureMode !== 'booth') {
+      applyFigureMode('booth');
+    }
+  }
+  for (const button of outfitButtons) {
+    button.addEventListener('click', () => {
+      audioUnlocked = true;
+      if (button.dataset.outfit !== outfitMode
+          || (button.dataset.outfit === 'dirndl' && !dirndlBuffer)) {
+        applyOutfit(button.dataset.outfit);
+      }
+    });
+  }
+  outfitLoadButton?.addEventListener('click', () => {
+    audioUnlocked = true;
+    outfitFileInput?.click();
+  });
+  outfitFileInput?.addEventListener('change', async () => {
+    const file = outfitFileInput.files?.[0];
+    outfitFileInput.value = '';
+    if (!file) return;
+    try {
+      const buffer = await file.arrayBuffer();
+      if (new DataView(buffer).getUint32(0, true) !== 0x46546c67) {
+        throw new Error('not glb');
+      }
+      dirndlBuffer = buffer;
+      await outfitStore.set('dirndl', buffer);
+      await applyOutfit('dirndl');
+    } catch {
+      if (outfitStatus) {
+        outfitStatus.textContent =
+          'GLBファイルじゃないみたい。衣装のGLBを選んでね。';
+      }
+    }
+  });
+  renderOutfit();
+  if (outfitMode === 'dirndl') {
+    loadDirndlBuffer().then(renderOutfit);
+  }
   function renderFigureMode() {
     for (const button of figureButtons) {
       button.setAttribute('aria-checked',
@@ -586,7 +708,7 @@ function initFelis() {
       figureStatus.textContent = figureMode === '3d'
         ? 'イラストベースの3Dだよ。ドラッグで回して見られるよ。'
         : figureMode === 'booth'
-          ? 'BOOTHのFelisだよ。金髪の猫耳メイドだよ。'
+          ? 'BOOTHのFelisだよ。金髪の猫耳で、衣装は下で着せ替えできるよ。'
           : 'イラストの2D全身だよ。';
     }
   }
@@ -598,7 +720,9 @@ function initFelis() {
         felis3d?.setEnabled(false);
         felis3d = await createFelis3D(
           root.querySelector('.felisCanvas3d'),
-          mode === 'booth' ? 'booth' : 'illustration');
+          mode === 'booth' ? 'booth' : 'illustration',
+          mode === 'booth' && outfitMode === 'dirndl'
+            ? { outfitBuffer: await loadDirndlBuffer() } : {});
         felis3dKind = felis3d
           ? (mode === 'booth' ? 'booth' : 'illustration') : null;
       } catch {

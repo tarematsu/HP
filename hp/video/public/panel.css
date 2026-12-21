@@ -108,7 +108,7 @@ header {
 }
 .settingRow > button[aria-pressed="true"] { color: var(--text); }
 .settingRow > button:disabled { opacity: .45; cursor: default; }
-#voiceEngineStatus, #figureModeStatus {
+#voiceEngineStatus, #figureModeStatus, #outfitStatus {
   margin: .1rem 0 .3rem;
   color: var(--muted);
   font-size: .85rem;

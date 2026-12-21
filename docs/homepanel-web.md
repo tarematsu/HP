@@ -123,9 +123,16 @@ free avatar Felis (Ryuku Labo, item 5385176), chosen because
 she shares Felis's name. Her VN3 licence (ver.20250426,
 confirmed from the licence PDF) explicitly permits
 modification, redistribution of modified data, and embedding
-in software, so the model is bundled
-(`public/felis/felis-booth.glb`, ~1.2MB, lazy-loaded only
-when picked) and needs no per-device import.
+in software, so the model is bundled, lazy-loaded only when
+picked, and needs no per-device import. Base body and outfits
+are separate GLBs on one skeleton
+(`scripts/split-felis-outfits.py`): `public/felis/felis-base.glb`
+(body/skin/hair/ears/tail/underwear) plus one outfit GLB,
+skinned by the renderer with the base model's animated bones
+(joints matched by name), so settings can swap outfits
+without touching the body. The bundled outfit is the maid
+dress (`public/felis/felis-outfit-maid.glb`); base+maid is
+~1.28MB total.
 `hp/video/scripts/convert-booth-felis.py` converts the BOOTH
 FBX keeping the full armature, skin weights and blink/mouth
 shape keys, and `hp/video/scripts/build-felis-booth.py` then
@@ -141,11 +148,25 @@ stay gold. The renderer skins her on the GPU (weights
 remapped to 24 animated bones) and drives the real joints:
 walk swing, stand/sit/lie/sleep poses, wave, stretch, head
 gaze/tilt, ear twitches, tail sway, and blink/mouth morphs,
-sharing the 2D state API. Toon-step shading with a lavender
+sharing the 2D state API. The skirt-hem frills blend onto
+the thighs so they drape when she sits (not a floating
+horizontal ring), the tail carries a constant sideways curl
+under its sway so it flows beside one leg from the front,
+and lying/sleeping rolls her sideways like the 2D figure.
+Toon-step shading with a lavender
 shadow tint, rim light and an inverted-hull outline stand
 in for lilToon. Bounds are normalised to the panel figure;
-talk/listen/voice switching stay shared. Verified by
-software-rendering the skinned GLB in idle/walk/sit/wave/
+talk/listen/voice switching stay shared. A second outfit, a
+dirndl maid costume from a VRoid custom-item pack the user
+supplied, is built by `scripts/build-dirndl-outfit.py`
+(white blouse, dark corset with lacing, puff sleeves, apron
+drape using the pack's bottom texture, frill hem) as a
+separate outfit GLB on the same skeleton. That pack permits
+modification and game/video use but prohibits redistribution,
+so the dirndl GLB is NOT committed or bundled: settings load
+it from a user-picked file into the device's IndexedDB only
+(衣装: メイド服/ディアンドル/衣装読込). Verified by
+software-rendering base+outfit GLBs in idle/walk/sit/wave/
 stretch poses from front/side/back; real-device display is
 unconfirmed.
 

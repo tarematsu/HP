@@ -26,14 +26,27 @@ export const FELIS3D_MODEL = '/felis/felis3d.glb';
 // scripts/build-felis-booth.py shapes the bust, repaints the
 // outfit as a maid dress, adds 3D maid parts (headdress,
 // apron panel, frills, bows, cuffs) skinned to the bones,
-// and flattens textures to soft anime cel bands. This
-// renderer skins her on the GPU and drives the real bones
-// (walk, poses, wave, stretch, head/ears/tail, blink and
-// mouth morphs); toon-step shading with a lavender shadow
-// tint, rim light and an inverted-hull outline stand in for
-// lilToon. Hair and cat-ear materials are tinted gold so she
-// matches Felis's blonde illustration.
-export const FELIS_BOOTH_MODEL = '/felis/felis-booth.glb';
+// and flattens textures to soft anime cel bands.
+// Base body and outfits are separate GLBs sharing one
+// skeleton (scripts/split-felis-outfits.py): the renderer
+// loads felis-base.glb plus one outfit GLB and skins outfit
+// meshes with the base model's animated bones, matching
+// joints by name, so outfits swap without touching the body.
+// Bundled outfits live in FELIS_OUTFIT_MODELS; outfits whose
+// licence forbids redistribution (e.g. the VRoid dirndl pack,
+// built by scripts/build-dirndl-outfit.py) are never bundled
+// -- the panel loads those GLBs from the device's own storage
+// via setOutfit(arrayBuffer). This renderer skins her on the
+// GPU and drives the real bones (walk, poses, wave, stretch,
+// head/ears/tail, blink and mouth morphs); toon-step shading
+// with a lavender shadow tint, rim light and an inverted-hull
+// outline stand in for lilToon. Hair and cat-ear materials
+// are tinted gold so she matches Felis's blonde illustration.
+export const FELIS_BASE_MODEL = '/felis/felis-base.glb';
+export const FELIS_OUTFIT_MODELS = {
+  maid: '/felis/felis-outfit-maid.glb',
+};
+export const FELIS_OUTFITS = ['maid', 'dirndl'];
 export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
@@ -319,20 +332,29 @@ void main() {
 
 const NO_OUTLINE = /^(faceShell|lid|mouth|headBase)/;
 
-export async function createFelis3D(canvas, kind = 'illustration') {
+export async function createFelis3D(canvas, kind = 'illustration', options = {}) {
   const imported = kind === 'booth';
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true })
     || canvas.getContext('experimental-webgl');
   if (!gl) return null;
   let model;
+  let outfitModel = null;
   try {
-    const res = await fetch(imported ? FELIS_BOOTH_MODEL : FELIS3D_MODEL);
+    const res = await fetch(imported ? FELIS_BASE_MODEL : FELIS3D_MODEL);
     if (!res.ok) return null;
     model = parseGlb(await res.arrayBuffer());
+    if (imported) {
+      const outfitBuffer = options.outfitBuffer
+        || await (await fetch(FELIS_OUTFIT_MODELS.maid)).arrayBuffer();
+      outfitModel = parseGlb(outfitBuffer);
+    }
   } catch {
     return null;
   }
   const bitmaps = await Promise.all(model.images.map((p) => p.catch(() => null)));
+  const outfitBitmaps = outfitModel
+    ? await Promise.all(outfitModel.images.map((p) => p.catch(() => null)))
+    : [];
 
   const compile = (type, src) => {
     const sh = gl.createShader(type);
@@ -354,7 +376,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     'uBlink', 'uMouth']) loc[name] = gl.getUniformLocation(prog, name);
   loc.uJoints = gl.getUniformLocation(prog, 'uJoints[0]');
 
-  const textures = bitmaps.map((bmp) => {
+  const makeTextures = (bitmaps) => bitmaps.map((bmp) => {
     if (!bmp) return null;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -373,56 +395,68 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     if (mip) gl.generateMipmap(gl.TEXTURE_2D);
     return tex;
   });
+  const textures = makeTextures(bitmaps);
+  let outfitTextures = makeTextures(outfitBitmaps);
 
   // Upload every primitive once; draw list is flat with node refs.
+  // Base and outfit are separate GLBs on the same skeleton:
+  // outfit items skin with the base model's joint matrices
+  // (parseGlb remaps joints by name into the same 24 slots).
   const drawItems = [];
+  let outfitItems = [];
   const byName = new Map();
-  const walk = (nodeIndex, parent) => {
-    const node = model.nodes[nodeIndex];
-    node.parent = parent;
-    node.animT = [0, 0, 0];
-    node.animQ = [0, 0, 0, 1];
-    node.animS = [1, 1, 1];
-    if (node.name) byName.set(node.name, node);
-    if (node.mesh !== undefined) {
-      for (const prim of model.meshes[node.mesh]) {
-        const mk = (data, itemSize) => {
-          const buf = gl.createBuffer();
-          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-          gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-          return { buf, itemSize };
-        };
-        const idx = gl.createBuffer();
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idx);
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, prim.index, gl.STATIC_DRAW);
-        const verts = prim.position.length / 3;
-        drawItems.push({
-          node,
-          posData: prim.position,
-          pos: mk(prim.position, 3),
-          norm: mk(prim.normal, 3),
-          uv: mk(prim.uv || new Float32Array(verts * 2), 2),
-          joint: mk(prim.joint || new Float32Array(verts * 4), 4),
-          weight: mk(prim.weight || new Float32Array(verts * 4), 4),
-          blink: mk(prim.blink || new Float32Array(verts * 3), 3),
-          mouth: mk(prim.mouth || new Float32Array(verts * 3), 3),
-          skinned: Boolean(prim.joint && prim.weight),
-          idx,
-          count: prim.index.length,
-          indexType: prim.index instanceof Uint32Array
-            ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
-          material: prim.material,
-          // Outline on both figures now (lilToon stand-in);
-          // the illustration keeps its face-shell exceptions.
-          outline: imported || !NO_OUTLINE.test(node.name),
-        });
+  const addItems = (source, sourceTextures, target, registerNames) => {
+    const walk = (nodeIndex, parent) => {
+      const node = source.nodes[nodeIndex];
+      node.parent = parent;
+      node.animT = [0, 0, 0];
+      node.animQ = [0, 0, 0, 1];
+      node.animS = [1, 1, 1];
+      if (registerNames && node.name) byName.set(node.name, node);
+      if (node.mesh !== undefined) {
+        for (const prim of source.meshes[node.mesh]) {
+          const mk = (data, itemSize) => {
+            const buf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+            gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+            return { buf, itemSize };
+          };
+          const idx = gl.createBuffer();
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idx);
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, prim.index, gl.STATIC_DRAW);
+          const verts = prim.position.length / 3;
+          target.push({
+            node,
+            posData: prim.position,
+            pos: mk(prim.position, 3),
+            norm: mk(prim.normal, 3),
+            uv: mk(prim.uv || new Float32Array(verts * 2), 2),
+            joint: mk(prim.joint || new Float32Array(verts * 4), 4),
+            weight: mk(prim.weight || new Float32Array(verts * 4), 4),
+            blink: mk(prim.blink || new Float32Array(verts * 3), 3),
+            mouth: mk(prim.mouth || new Float32Array(verts * 3), 3),
+            skinned: Boolean(prim.joint && prim.weight),
+            idx,
+            count: prim.index.length,
+            indexType: prim.index instanceof Uint32Array
+              ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
+            material: prim.material,
+            tex: prim.material.texture >= 0
+              ? sourceTextures[prim.material.texture] : null,
+            // Outline on both figures now (lilToon stand-in);
+            // the illustration keeps its face-shell exceptions.
+            outline: imported || !NO_OUTLINE.test(node.name),
+          });
+        }
       }
-    }
-    for (const child of node.children) walk(child, node);
+      for (const child of node.children) walk(child, node);
+    };
+    for (const rootIndex of source.roots) walk(rootIndex, null);
   };
-  for (const rootIndex of model.roots) walk(rootIndex, null);
+  addItems(model, textures, drawItems, true);
+  if (outfitModel) addItems(outfitModel, outfitTextures, outfitItems, false);
   if (gl.getExtension('OES_element_index_uint') === null
-      && drawItems.some((d) => d.indexType === gl.UNSIGNED_INT)) return null;
+      && [...drawItems, ...outfitItems].some((d) => d.indexType === gl.UNSIGNED_INT)) return null;
 
   // The BOOTH avatar arrives at its own scale/origin, skinned
   // in bind space (front -z; skinning turns her to face +z).
@@ -572,8 +606,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         ? Math.sin(s.hopT / 0.55 * Math.PI) : 0;
       let armLX = -swing * 0.5 + idle - 0.22 * s.sit;
       let armRX = swing * 0.5 - idle - 0.22 * s.sit;
-      let armLZ = 1.22 - 0.45 * s.lie - 0.55 * hopK;
-      let armRZ = -1.22 + 0.45 * s.lie + 0.55 * hopK;
+      // Lying rolls her sideways (below), so arms tuck along
+      // the body instead of spreading -- a spread arm would
+      // stick straight up once rolled.
+      let armLZ = 1.22 + 0.15 * s.lie - 0.55 * hopK;
+      let armRZ = -1.22 - 0.15 * s.lie + 0.55 * hopK;
       let foreLX = -0.28 - 0.25 * s.sit;
       let foreRX = -0.28 - 0.25 * s.sit;
       let foreLZ = 0;
@@ -662,12 +699,16 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       setAnim('Ear.R', null, [0, 0, twitchLeft ? 0 : -twitch], null);
       const tailAmp = s.sleepy > 0.5 ? 0.05 : 0.16;
       const tailRate = s.sleepy > 0.5 ? 0.7 : 1.7;
+      // A constant sideways curl under the sway: without it
+      // the tail hangs dead-straight between her legs from
+      // the front; biased, it flows out beside one leg and
+      // the tip hooks, cat-like, in every pose.
       setAnim('Tail_001', null,
-        [0, Math.sin(s.t * tailRate) * tailAmp, 0], null);
+        [0, 0.60 + Math.sin(s.t * tailRate) * tailAmp, 0], null);
       setAnim('Tail_003', null,
-        [0, Math.sin(s.t * tailRate - 0.7) * tailAmp, 0], null);
+        [0, 0.46 + Math.sin(s.t * tailRate - 0.7) * tailAmp, 0], null);
       setAnim('Tail_005', null,
-        [0, Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2, 0], null);
+        [0, 0.42 + Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2, 0], null);
       return;
     }
     const breathe = Math.sin(s.t * 1.15) * 0.006;
@@ -786,7 +827,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       } else {
         gl.disable(gl.CULL_FACE);
       }
-      for (const item of drawItems) {
+      for (const item of [...drawItems, ...outfitItems]) {
         if (pass && !item.outline) continue;
         let world = nodeWorld(item.node);
         if (imported) {
@@ -795,11 +836,18 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           // and tail move on the real bones via skinning.
           const hop = s.hopT < 0.55
             ? Math.sin(s.hopT / 0.55 * Math.PI) * 0.07 : 0;
+          // Lying/sleeping rolls her sideways like the 2D
+          // figure (head left, feet right, shrunk to fit the
+          // tall canvas); tipping her back around the feet
+          // origin dropped the whole body below the frame.
+          const lieScale = 1 - 0.36 * s.lie;
           const rootPose = compose(
-            [0, -0.38 * s.sit - 0.72 * s.lie + hop
+            [0.52 * s.lie, -0.38 * s.sit - 0.02 * s.lie + hop
               + (s.moving ? Math.abs(Math.sin(s.walkPhase)) * 0.022 : 0), 0],
-            quatEuler(-Math.PI / 2 * 0.94 * s.lie, s.yaw, s.tilt),
-            [1, 1 + Math.sin(s.t * 1.15) * 0.006, 1]);
+            quatEuler(0, s.yaw, 1.38 * s.lie + s.tilt),
+            [lieScale,
+              lieScale * (1 + Math.sin(s.t * 1.15) * 0.006),
+              lieScale]);
           world = item.skinned
             ? multiply(rootPose, normalizeMat)
             : multiply(rootPose, multiply(normalizeMat, world));
@@ -808,8 +856,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         gl.uniformMatrix4fv(loc.uModel, false, world);
         gl.uniformMatrix4fv(loc.uMvp, false, multiply(vp, world));
         gl.uniform3f(loc.uCam, 0, camY, camZ);
-        const tex = item.material.texture >= 0
-          ? textures[item.material.texture] : null;
+        const tex = item.tex || null;
         gl.uniform1f(loc.uUseTex, tex ? 1 : 0);
         if (tex) {
           gl.activeTexture(gl.TEXTURE0);
@@ -896,6 +943,37 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     setTalking(talking) { s.talking = talking; },
     setListening(listening) { s.listening = listening; },
     hop() { if (!s.reduced) s.hopT = 0; },
+    // Swap the outfit GLB on the same base body. Pass an
+    // ArrayBuffer for a device-local outfit file (licences
+    // that forbid redistribution), or null for the bundled
+    // maid outfit. Joint names must match the base skeleton.
+    async setOutfit(buffer) {
+      if (!imported) return false;
+      try {
+        const buf = buffer
+          || await (await fetch(FELIS_OUTFIT_MODELS.maid)).arrayBuffer();
+        const parsed = parseGlb(buf);
+        const bm = await Promise.all(
+          parsed.images.map((p) => p.catch(() => null)));
+        const tex = makeTextures(bm);
+        for (const item of outfitItems) {
+          for (const attr of [item.pos, item.norm, item.uv, item.joint,
+            item.weight, item.blink, item.mouth]) {
+            gl.deleteBuffer(attr.buf);
+          }
+          gl.deleteBuffer(item.idx);
+        }
+        for (const t of outfitTextures) if (t) gl.deleteTexture(t);
+        outfitItems = [];
+        outfitTextures = tex;
+        addItems(parsed, tex, outfitItems, false);
+        for (const item of outfitItems) delete item.posData;
+        draw();
+        return outfitItems.length > 0;
+      } catch {
+        return false;
+      }
+    },
     consumeDrag() {
       const moved = s.dragMoved;
       s.dragMoved = false;
