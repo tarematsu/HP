@@ -702,10 +702,15 @@ function initFelis() {
     };
     audio.addEventListener('playing', follow, { once: true });
     audio.addEventListener('ended', stopMouth, { once: true });
-    // A missing irodori clip (bank not generated yet) falls
-    // back to the same line in the chibi voice, once; any
-    // other failure degrades to bubble + timed mouth motion.
+    // A missing irodori clip (bank not generated yet; the
+    // asset fallback answers 200 text/html, which the audio
+    // element rejects) falls back to the same line in the
+    // chibi voice, once; any other failure degrades to
+    // bubble + timed mouth motion.
+    let failed = false;
     const fail = () => {
+      if (failed) return;
+      failed = true;
       if (engine === 'irodori') {
         irodoriAvailable = false;
         renderEngine();
