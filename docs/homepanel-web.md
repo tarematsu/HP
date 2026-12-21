@@ -60,23 +60,28 @@ sleep window (12:00-20:00 JST) she is bubble-only. Tapping
 her makes her answer; the 声オン/声オフ button mutes her
 (persisted in `localStorage`).
 
-Voice is Irodori-TTS (`Aratako/Irodori-TTS-v5-Small`), but the
-~1.19B-parameter model never runs on the Surface Go or in
-the Worker. The fixed phrase bank in `felis.js` is synthesized
-ahead of time on a capable machine and committed as small
-Opus clips:
+Voice clips are pre-generated with chibi-tts + chibi-yomi
+(simulacra-inc, Apache-2.0; voice "mio") and committed as
+Opus files: the fixed 22-phrase bank is ~200KB total, so no
+TTS model or WASM runs on the Surface Go or in the Worker,
+and the strict CSP needs no exception for an external model
+host. Running chibi-tts in the browser instead would cost a
+~10MB first download (3.1MB tts + 6.8MB yomi, int4) plus
+~21MB of WASM memory to speak lines that are already known
+ahead of time, so synthesis stays at build time:
 
 ```sh
-git clone https://github.com/Aratako/Irodori-TTS-Server
-cd Irodori-TTS-Server && uv sync --extra cu128   # or cpu
-uv run --no-sync python -m irodori_openai_tts --port 8088
-node hp/video/scripts/generate-felis-voice.mjs   # writes public/felis/voice/*.opus
+cd hp/video && npm install --no-save chibi-runtime
+node scripts/generate-felis-voice-chibi.mjs  # writes public/felis/voice/*.opus
 ```
 
 Playback is a plain audio element; WebAudio amplitude drives
-the mouth overlay. Until clips are generated (or when audio
-is locked/muted), the bubble plus timed mouth motion carry
-the line, so the panel never breaks on a missing clip.
+the mouth overlay. When audio is locked/muted, the bubble
+plus timed mouth motion carry the line, so the panel never
+breaks on a missing clip. A designed Irodori-TTS voice can
+replace the clips later via
+`scripts/generate-felis-voice.mjs` (same paths); its
+~1.19B-parameter model likewise never runs on the device.
 
 ## Kiosk on Debian
 

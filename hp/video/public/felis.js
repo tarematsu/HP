@@ -9,14 +9,17 @@
 // already fetched (the `hp-dashboard` event), so D1 reads and
 // writes do not grow.
 //
-// Speech uses Irodori-TTS clips generated ahead of time
-// (scripts/generate-felis-voice.mjs) and served as static
-// assets from /felis/voice/<id>.opus. The 1.19B-parameter
-// model itself never runs on the Surface Go or in the Worker;
-// playback is a plain <audio> element with WebAudio amplitude
-// driving the mouth overlay. When a clip is missing or audio
-// is locked, the speech bubble and timed mouth motion still
-// carry the line.
+// Speech uses clips generated ahead of time with chibi-tts
+// (scripts/generate-felis-voice-chibi.mjs, voice "mio") and
+// served as static assets from /felis/voice/<id>.opus: the
+// whole phrase bank is ~200KB, so no TTS model or WASM ever
+// runs on the Surface Go or in the Worker, and the strict
+// CSP needs no external exception. Playback is a plain
+// <audio> element with WebAudio amplitude driving the mouth
+// overlay. When a clip is missing or audio is locked, the
+// speech bubble and timed mouth motion still carry the line.
+// A designed Irodori-TTS voice can replace the clips later
+// via scripts/generate-felis-voice.mjs (same paths).
 
 export const FELIS_PHRASES = [
   { id: 'greet', text: 'おかえり。今日もお疲れさま' },

@@ -38,9 +38,23 @@ test('phrase bank ids are unique and clip-safe', () => {
     assert.match(phrase.id, /^[a-z0-9-]+$/);
     assert.ok(phrase.text.length > 0 && phrase.text.length <= 40);
   }
-  // Speech plays pre-generated Irodori-TTS clips only; the
-  // model never runs in the browser.
+  // Speech plays pre-generated clips only; no TTS model
+  // runs in the browser.
   assert.match(felisJs, /\/felis\/voice\/\$\{id\}\.opus/);
+});
+
+test('every phrase has a light pre-generated voice clip', async () => {
+  let total = 0;
+  for (const phrase of FELIS_PHRASES) {
+    const { size } = await stat(
+      new URL(`../public/felis/voice/${phrase.id}.opus`, import.meta.url),
+    );
+    assert.ok(size > 1000, `${phrase.id}.opus is ${size} bytes`);
+    total += size;
+  }
+  // The whole bank stays far below the ~10MB a browser-side
+  // chibi-tts + chibi-yomi runtime would download.
+  assert.ok(total < 400_000, `voice bank is ${total} bytes`);
 });
 
 test('quiet hours cover the night-shift sleep window', () => {
