@@ -553,6 +553,25 @@ function initFelis() {
   root.classList.toggle('mode2d', Boolean(felis2d));
   felis2d?.setEnabled(true);
   felis2d?.setPose(currentPose);
+  function setPose(pose, { holdMs = 0 } = {}) {
+    currentPose = pose;
+    if (holdMs) poseHoldUntil = Date.now() + holdMs;
+    root.classList.toggle('pose-sit', pose === 'sit');
+    root.classList.toggle('pose-lie', pose === 'lie' || pose === 'sleep');
+    felis2d?.setPose(pose);
+  }
+  function applyPoseAction(action, { holdMs = 0 } = {}) {
+    if (!action) return;
+    if (action.pose) setPose(action.pose, { holdMs });
+    if (action.gesture) {
+      // A stretch reads best standing; a wave works seated.
+      if (action.gesture === 'stretch'
+          && (currentPose === 'lie' || currentPose === 'sleep')) {
+        setPose('stand', { holdMs });
+      }
+      felis2d?.gesture(action.gesture);
+    }
+  }
   function setSettingsOpen(open) {
     if (!settingsPanel || !settingsButton) return;
     settingsPanel.hidden = !open;

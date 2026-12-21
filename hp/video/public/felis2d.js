@@ -138,9 +138,33 @@ export function createFelis2D(canvas) {
   // The illustration sprite; the procedural figure covers
   // the frames before it arrives and any load failure.
   let sprite = null;
+  // Masked variants baked at load (torso/skirt): an
+  // evenodd clip cannot subtract a sticking-out polygon.
+  let spriteTorso = null, spriteSkirt = null;
+  function maskedSprite(exclude) {
+    const c = document.createElement('canvas');
+    c.width = sprite.width; c.height = sprite.height;
+    const g = c.getContext('2d');
+    g.drawImage(sprite, 0, 0);
+    g.globalCompositeOperation = 'destination-out';
+    g.beginPath();
+    for (const poly of exclude) {
+      poly.forEach(([x, y], i) => (i ? g.lineTo(x * c.width, y * c.height)
+        : g.moveTo(x * c.width, y * c.height)));
+      g.closePath();
+    }
+    g.fill();
+    return c;
+  }
   if (typeof Image !== 'undefined') {
     const img = new Image();
-    img.onload = () => { sprite = img; draw(); };
+    img.onload = () => {
+      sprite = img;
+      spriteTorso = maskedSprite([SPRITE_PARTS.head.poly,
+        SPRITE_PARTS.skirt.poly, ...SPRITE_LIMBS]);
+      spriteSkirt = maskedSprite(SPRITE_LIMBS.slice(0, 2));
+      draw();
+    };
     img.onerror = () => { sprite = null; };
     img.src = FELIS2D_SPRITE;
   }
@@ -807,9 +831,8 @@ export function createFelis2D(canvas) {
       ctx.scale(scaleX, scaleY);
       ctx.translate(-joint[0] * 236, -joint[1] * 672);
     }
-    // chain: [parent, rot, scaleX, scaleY] outside this
-    // part's transform; exclude: polygons cut from clip.
-    function part(name, rot, scaleX = 1, scaleY = 1, exclude = [],
+    // chain: parent transform; img: masked variant.
+    function part(name, rot, scaleX = 1, scaleY = 1, img = null,
       chain = null) {
       const { poly } = SPRITE_PARTS[name];
       ctx.save();
@@ -819,18 +842,8 @@ export function createFelis2D(canvas) {
       }
       jointTransform(SPRITE_PARTS[name], rot, scaleX, scaleY);
       ctx.scale(236, 672);
-      if (exclude.length) {
-        ctx.beginPath();
-        for (const p of [poly, ...exclude]) {
-          ctx.moveTo(p[0][0], p[0][1]);
-          for (let i = 1; i < p.length; i += 1) ctx.lineTo(p[i][0], p[i][1]);
-          ctx.closePath();
-        }
-        ctx.clip('evenodd');
-      } else {
-        clipPoly(poly);
-      }
-      ctx.drawImage(sprite, 0, 0, 1, 1);
+      clipPoly(poly);
+      ctx.drawImage(img || sprite, 0, 0, 1, 1);
       ctx.restore();
     }
 
@@ -841,32 +854,19 @@ export function createFelis2D(canvas) {
       const thighRot = phase * 0.16 + sgn * sit * 0.26 - sgn * lie * 0.04;
       const thighScaleY = 1 - sit * 0.14;
       const kneeBend = -phase * 0.16 - sgn * sit * 0.22 + sgn * lie * 0.03;
-      part(`shin${side}`, kneeBend, 1, 1 + sit * 0.08, [],
+      part(`shin${side}`, kneeBend, 1, 1 + sit * 0.08, null,
         [`leg${side}`, thighRot, 1, thighScaleY]);
       part(`leg${side}`, thighRot, 1, thighScaleY);
     }
-    // Skirt sways with lag behind the body.
-    // The skirt clip excludes the arms, whose hands rest
-    // over it; the underlay shows through when they move.
+    // Skirt sways with lag (masked variant, arms erased).
     part('skirt',
       (still ? 0 : Math.sin(t * 0.45 - 1.1) * 0.014) - swing * 0.03
         + lie * 0.06,
-      1 + sit * 0.07, 1, SPRITE_LIMBS.slice(0, 2));
-    // Torso: everything the parts do not cover.
+      1 + sit * 0.07, 1, spriteSkirt);
+    // Torso: masked variant.
     ctx.save();
     ctx.scale(236, 672);
-    ctx.beginPath();
-    ctx.rect(0, 0, 1, 1);
-    for (const poly of [SPRITE_PARTS.head.poly,
-      SPRITE_PARTS.skirt.poly, ...SPRITE_LIMBS]) {
-      ctx.moveTo(poly[0][0], poly[0][1]);
-      for (let i = 1; i < poly.length; i += 1) {
-        ctx.lineTo(poly[i][0], poly[i][1]);
-      }
-      ctx.closePath();
-    }
-    ctx.clip('evenodd');
-    ctx.drawImage(sprite, 0, 0, 1, 1);
+    ctx.drawImage(spriteTorso || sprite, 0, 0, 1, 1);
     ctx.restore();
     // Arms: sway/swing, lap when sitting, up for
     // hop/stretch/wave, one raised to listen.
@@ -886,9 +886,9 @@ export function createFelis2D(canvas) {
     const foreR = 0.06 + swing * 0.10 + sit * 0.38
       + hop * 0.35 + s.stretch * 0.35
       - s.wave * (0.45 - flutter * 0.35) - s.listenAmp * 2.3;
-    part('foreL', foreL, 1, 1, [], ['armL', armL]);
+    part('foreL', foreL, 1, 1, null, ['armL', armL]);
     part('armL', armL);
-    part('foreR', foreR, 1, 1, [], ['armR', armR]);
+    part('foreR', foreR, 1, 1, null, ['armR', armR]);
     part('armR', armR);
     // Head: gaze, nod, listening lean, hair lag.
     const nod = s.talking && !still
