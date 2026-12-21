@@ -4703,6 +4703,17 @@ public class MainActivity extends Activity {
         if (domain.contains("steampowered")) {
             return R.drawable.service_steam;
         }
+        if (domain.equals("pixiv.net")
+                || domain.endsWith(".pixiv.net")) {
+            return R.drawable.service_pixiv;
+        }
+        if (domain.equals("stationhead.com")
+                || domain.endsWith(".stationhead.com")) {
+            return R.drawable.service_stationhead;
+        }
+        if (domain.contains("jreastmall")) {
+            return R.drawable.service_jreastmall;
+        }
         // Display-name matches for senders whose address
         // domain does not carry the brand.
         if (lowerName.contains("dmm")) {
