@@ -42,14 +42,17 @@ no framework. Felis (below) adds two WebPs (78KB bust-up fallback,
 
 ## Felis resident
 
-Felis wanders around the panel (`hp/video/public/felis.js`):
-every half-minute or so she glides to another corner or
-edge, facing her direction of travel, and idles there with
+Felis is the centre stage of the panel
+(`hp/video/public/felis.js`): she stands large in the
+middle (nearly the full panel height) while the dashboard
+cards scatter in the left/right columns around her, and
+every half-minute or so she strolls to another centre
+spot, facing her direction of travel, and idles there with
 irregular blinks (sometimes double), gaze shifts, head
 tilts and a slow breathing scale. A speech bubble opens
-toward the panel centre from wherever she is. Motion pauses
+beside her head. Motion pauses
 while the page is hidden or while she is speaking, and
-`prefers-reduced-motion` keeps her in her home corner.
+`prefers-reduced-motion` keeps her in her home spot.
 
 She is a full-body 2D figure (`felis2d.js`): the avatar
 illustration itself, extended to a full body with balanced
@@ -162,7 +165,10 @@ lag, sitting foot-tap, sleeping sigh and occasional double
 blink. Hands, feet and tail also carry loose micro-motion:
 layered incommensurate-sine drift per side (resting flare,
 elbow bend, wrist roll, stance width, soft knees, tail curl)
-so nothing holds a fixed or mirrored pose, forearms and
+so nothing holds a fixed or mirrored pose. At rest her arms
+hang beside her thighs -- hands just touching or just clear
+as the drift wanders, elbows softly bent -- rather than
+held out on a diagonal. Forearms and
 hands trail their targets on underdamped springs and flop
 into place, the listening clasp eases in unevenly and keeps
 re-gripping, talking gestures ride noise, toes tap, sitting
@@ -172,7 +178,9 @@ fold one arm up, shake a hand out, shuffle a foot or sway
 sitting knees. The RINNE bust is enlarged by
 `scripts/enlarge-felis-bust.py` (two lobes plus lower-bust
 fullness, cleavage valley and underbust crease carved, AO
-deepened; apex front depth 0.044 -> 0.069 in model units,
+deepened; apex front depth 0.075 -> 0.104 in bind units,
+front is +z -- an earlier mirrored pass enlarged her back
+instead and was redone from the pre-pass model,
 extras-flagged against accumulation).
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally

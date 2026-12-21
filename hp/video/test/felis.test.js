@@ -114,12 +114,14 @@ test('context is read from the existing dashboard payload', () => {
   assert.equal(rich.trackName, '曲');
 });
 
-test('felis wanders between spots instead of staying fixed', () => {
+test('felis wanders between centre spots instead of staying fixed', () => {
   assert.ok(FELIS_SPOTS.length >= 5);
   const ids = new Set(FELIS_SPOTS.map((s) => s.id));
   assert.equal(ids.size, FELIS_SPOTS.length);
   for (const spot of FELIS_SPOTS) {
-    assert.ok(spot.ax >= 0 && spot.ax <= 1);
+    // Centre stage: she stays large in the middle while the
+    // dashboard cards scatter around her.
+    assert.ok(spot.ax >= 0.3 && spot.ax <= 0.7);
     // Never the top strip: the clock stays uncovered.
     assert.ok(spot.ay >= 0.35 && spot.ay <= 1);
   }
@@ -127,8 +129,8 @@ test('felis wanders between spots instead of staying fixed', () => {
   for (let i = 0; i < 50; i += 1) {
     assert.notEqual(nextSpot('home').id, 'home');
   }
-  assert.ok(FELIS_SPOTS.some((s) => s.ax < 0.4));
-  assert.ok(FELIS_SPOTS.some((s) => s.ax > 0.6));
+  assert.ok(FELIS_SPOTS.some((s) => s.ax < 0.45));
+  assert.ok(FELIS_SPOTS.some((s) => s.ax > 0.55));
   // Glide + facing flip + bubble side are wired in CSS/JS.
   assert.match(css, /#felis\.flip \.felisFlip/);
   assert.match(css, /#felis\.side-left \.felisBubble/);
@@ -505,8 +507,9 @@ test('booth felis base is bundled, no outfit layer', async () => {
     assert.match(felis3dJs, marker);
   }
   // The RINNE bust is enlarged by enlarge-felis-bust.py
-  // (apex front z 0.044 -> 0.069, valley/crease AO deepened);
-  // the extras flag stops the displacement accumulating.
+  // (apex front z 0.075 -> 0.104 in bind units, front +z,
+  // valley/crease AO deepened); the extras flag stops the
+  // displacement accumulating.
   assert.equal(gltf.extras?.bustEnlarged, true);
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];

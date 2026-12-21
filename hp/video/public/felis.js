@@ -367,17 +367,19 @@ export function wakeCommand(rawText) {
 }
 
 // Wander spots as alignment fractions of the free space
-// (0 = left/top edge, 1 = right/bottom edge). She drifts
-// between panel corners and edges instead of staying fixed;
-// the top strip is avoided so she never covers the clock.
+// (0 = left/top edge, 1 = right/bottom edge). She is the
+// centre stage now -- large in the middle, dashboard cards
+// scattered around her -- so she strolls between centre
+// spots instead of drifting to the corners; the top strip
+// is avoided so she never covers the clock.
 export const FELIS_SPOTS = [
-  { id: 'home', ax: 1, ay: 1 },
-  { id: 'bottom-left', ax: 0, ay: 1 },
-  { id: 'bottom-middle', ax: 0.52, ay: 1 },
-  { id: 'left-middle', ax: 0.01, ay: 0.42 },
-  { id: 'right-middle', ax: 0.99, ay: 0.38 },
-  { id: 'left-lower', ax: 0.06, ay: 0.78 },
-  { id: 'right-lower', ax: 0.94, ay: 0.72 },
+  { id: 'home', ax: 0.5, ay: 0.55 },
+  { id: 'centre-left', ax: 0.38, ay: 0.5 },
+  { id: 'centre-right', ax: 0.62, ay: 0.5 },
+  { id: 'centre-low', ax: 0.5, ay: 0.72 },
+  { id: 'left-low', ax: 0.42, ay: 0.68 },
+  { id: 'right-low', ax: 0.58, ay: 0.66 },
+  { id: 'centre-high', ax: 0.5, ay: 0.4 },
 ];
 
 export function nextSpot(currentId, random = Math.random) {

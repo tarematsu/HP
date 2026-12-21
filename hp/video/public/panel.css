@@ -31,13 +31,23 @@ body {
 #pairing button { background: var(--accent); color: #06222e; border: 0; font-weight: 700; }
 #pairingMessage { color: #ff9d9d; min-height: 1.4em; margin: 0; }
 
-#panel { padding: 1rem 1.25rem .75rem; max-width: 120rem; margin: 0 auto; }
+/* Felis is the main act: she stands large in the centre
+   stage and the dashboard cards scatter around her in the
+   left/right columns. The centre column stays empty for
+   her (the figure itself is a fixed overlay, felis.js
+   drives its transform between centre spots). */
+#panel {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: .8rem 1rem .6rem;
+}
 header {
   display: flex;
   align-items: baseline;
   gap: 1.25rem;
   flex-wrap: wrap;
-  margin-bottom: .9rem;
+  margin-bottom: .6rem;
   /* Room for the settings gear in the top-left corner. */
   padding-left: 3.4rem;
 }
@@ -114,45 +124,53 @@ header {
   font-size: .85rem;
   line-height: 1.45;
 }
-#clock { font-size: 3.4rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+#clock { font-size: 2.7rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 #dateLine { font-size: 1.3rem; color: var(--muted); }
 #freshness { margin-left: auto; color: var(--muted); font-size: .95rem; }
 #freshness.stale { color: #ffc46b; }
 
 #grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  gap: .9rem;
+  grid-template-columns: minmax(15rem, 24rem) 1fr minmax(15rem, 24rem);
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  grid-template-areas:
+    "weather . card"
+    "room . station"
+    "energy . news";
+  gap: .8rem;
 }
 .card {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 1rem;
-  padding: 1rem 1.1rem;
-  min-height: 9rem;
-  overflow: hidden;
+  padding: .8rem .95rem;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
 }
-.card h2 { margin: 0 0 .7rem; font-size: 1.05rem; color: var(--muted); font-weight: 600; }
-#weatherCard { grid-column: span 12; }
-#roomCard { grid-column: span 5; }
-#cardCard { grid-column: span 7; }
-#energyCard { grid-column: span 7; }
-#stationheadCard { grid-column: span 5; }
-#newsCard { grid-column: span 12; min-height: 0; }
+.card h2 { margin: 0 0 .55rem; font-size: 1rem; color: var(--muted); font-weight: 600; }
+#weatherCard { grid-area: weather; }
+#roomCard { grid-area: room; }
+#cardCard { grid-area: card; }
+#energyCard { grid-area: energy; }
+#stationheadCard { grid-area: station; }
+#newsCard { grid-area: news; }
 
-.hours { display: grid; grid-template-columns: repeat(12, 1fr); gap: .4rem; text-align: center; }
-.hour .h { color: var(--muted); font-size: .9rem; }
-.hour .sym { font-size: 1.7rem; line-height: 1.25; }
-.hour .temp { font-size: 1.25rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-.hour .pop { color: var(--accent); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.hours { display: grid; grid-template-columns: repeat(6, 1fr); gap: .35rem; text-align: center; }
+.hour .h { color: var(--muted); font-size: .85rem; }
+.hour .sym { font-size: 1.45rem; line-height: 1.25; }
+.hour .temp { font-size: 1.1rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.hour .pop { color: var(--accent); font-size: .85rem; font-variant-numeric: tabular-nums; }
 
-.big { font-size: 2.6rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.big small { font-size: 1.1rem; color: var(--muted); font-weight: 600; }
+.big { font-size: 2.15rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.big small { font-size: 1rem; color: var(--muted); font-weight: 600; }
 .sub { color: var(--muted); margin-top: .25rem; font-variant-numeric: tabular-nums; }
-canvas.chart { width: 100%; height: 7rem; display: block; margin-top: .6rem; }
+canvas.chart { width: 100%; height: 5.5rem; display: block; margin-top: .5rem; }
 
-.cardLayout { display: flex; gap: 1.2rem; align-items: flex-start; }
-canvas.pie { width: 10rem; height: 10rem; flex: none; }
+.cardLayout { display: flex; gap: 1rem; align-items: flex-start; }
+canvas.pie { width: 7.5rem; height: 7.5rem; flex: none; }
 .legend, .items, .headlines { list-style: none; margin: 0; padding: 0; }
 .legend li, .items li {
   display: flex; gap: .6rem; align-items: baseline;
@@ -172,33 +190,47 @@ canvas.pie { width: 10rem; height: 10rem; flex: none; }
 .energySummary .cost { color: var(--accent); font-variant-numeric: tabular-nums; }
 .plugs { margin-top: .6rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-.nowPlaying { font-size: 1.5rem; font-weight: 650; line-height: 1.3; }
+.nowPlaying { font-size: 1.3rem; font-weight: 650; line-height: 1.3; }
 .artist { color: var(--muted); margin-top: .3rem; }
 .headlines li { padding: .3rem 0; border-top: 1px solid var(--line); }
 .headlines li:first-child { border-top: 0; }
 .empty { color: var(--muted); }
-footer { text-align: right; margin-top: .8rem; }
-#unpair { padding: .35rem .7rem; font-size: .85rem; color: var(--muted); }
+footer {
+  position: fixed;
+  right: .8rem;
+  bottom: .45rem;
+  z-index: 5;
+}
+#unpair { padding: .3rem .65rem; font-size: .8rem; color: var(--muted); opacity: .75; }
 
 @media (max-width: 60rem) {
-  #roomCard, #cardCard, #energyCard, #stationheadCard { grid-column: span 12; }
-  .hours { grid-template-columns: repeat(6, 1fr); }
-  #clock { font-size: 2.6rem; }
+  /* Narrow screens: cards stack and scroll, Felis stays a
+     smaller resident over the middle. */
+  #panel { height: auto; }
+  #grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+    grid-template-areas: "weather" "room" "card" "energy" "station" "news";
+  }
+  .card { overflow: visible; }
+  #clock { font-size: 2.4rem; }
   .cardLayout { flex-wrap: wrap; }
 }
 
-/* Felis resident: wanders between spots on the panel
-   (felis.js drives the transform), display-only overlay.
-   Motion is deliberately slow and small (glide between
-   spots, breathing scale, eyelid blink, gaze tilt) so the
-   dashboard never flickers or shakes. */
+/* Felis resident: the centre stage is hers. She stands
+   large (nearly the full panel height) and strolls between
+   centre spots (felis.js drives the transform) while the
+   dashboard cards scatter around her. Motion is
+   deliberately slow and small (glide between spots,
+   breathing scale, eyelid blink, gaze tilt) so the panel
+   never flickers or shakes. */
 #felis {
   --mouth: 0;
   position: fixed;
   left: 0;
   top: 0;
   z-index: 10;
-  width: min(21vw, 15rem);
+  width: min(46vw, calc(90dvh * 480 / 702));
   pointer-events: none;
   text-align: center;
   transition: transform 5s ease-in-out;
@@ -301,10 +333,10 @@ footer { text-align: right; margin-top: .8rem; }
 }
 .felisBubble {
   position: absolute;
-  right: 88%;
-  bottom: 58%;
+  right: 92%;
+  bottom: 74%;
   width: max-content;
-  max-width: 17rem;
+  max-width: 19rem;
   padding: .65rem .85rem;
   border: 1px solid var(--line);
   border-radius: .9rem .9rem .25rem .9rem;
@@ -320,12 +352,12 @@ footer { text-align: right; margin-top: .8rem; }
 .felisBubble.show { opacity: 1; transform: none; }
 /* Sitting/lying 2D poses are lower in the stage box, so
    the bubble drops toward her head instead of floating. */
-#felis.pose-sit .felisBubble { bottom: 46%; }
-#felis.pose-lie .felisBubble { bottom: 30%; }
-/* On the left side of the panel the bubble opens rightward. */
+#felis.pose-sit .felisBubble { bottom: 60%; }
+#felis.pose-lie .felisBubble { bottom: 42%; }
+/* On the left side of the stage the bubble opens rightward. */
 #felis.side-left .felisBubble {
   right: auto;
-  left: 88%;
+  left: 92%;
   border-radius: .9rem .9rem .9rem .25rem;
 }
 .felisSub { color: var(--muted); font-size: .85rem; margin-top: .15rem; }
@@ -355,7 +387,7 @@ footer { text-align: right; margin-top: .8rem; }
   box-shadow: 0 0 0 .18rem rgb(120 190 255 / .55);
 }
 @media (max-width: 60rem) {
-  #felis { width: min(34vw, 11rem); }
+  #felis { width: min(40vw, calc(56dvh * 480 / 702)); }
   .felisBubble { max-width: 12rem; font-size: .92rem; }
 }
 @media (prefers-reduced-motion: reduce) {

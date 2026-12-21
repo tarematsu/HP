@@ -2,10 +2,13 @@
 """Enlarge the RINNE body's bust on the bundled felis-base.glb.
 
 The transplanted RINNE Sotai S bust is modest and slab-like
-(measured apex y~0.88, front z~0.044, centre nearly as far
-forward as the lobes), so she reads flat from the front and
-side. This pass, in script coords (x right, y height,
-z front; bind space mirrors x/z):
+(measured in bind coords, where front is +z -- the tail
+extends to -z and the hairpin sits at +z: apex y~0.85,
+front z~0.075, centre nearly as far forward as the lobes,
+belly z~0.086 at y0.72), so she reads flat from the front
+and side. An earlier version of this pass mirrored x/z
+before shaping and enlarged her back instead; the shape
+below runs in bind coords as-is:
 
 - pushes two lobes out around each apex and adds lower-bust
   fullness with a slight downward weight,
@@ -63,20 +66,20 @@ def gauss(v):
 def shape(x, y, z):
     """Displaced position + AO multiplier for one skin vertex."""
     ao = 1.0
-    if z > 0.0 and abs(x) < 0.115 and 0.76 < y < 0.97:
+    if z > 0.02 and abs(x) < 0.115 and 0.74 < y < 0.95:
         ax = abs(x)
-        lobe = gauss((ax - 0.036) / 0.031) * gauss((y - 0.878) / 0.047)
+        lobe = gauss((ax - 0.036) / 0.031) * gauss((y - 0.855) / 0.047)
         lower = gauss((ax - 0.038) / 0.034) \
-            * gauss((y - 0.842) / 0.034)
-        valley = gauss(x / 0.0135) * gauss((y - 0.878) / 0.062)
-        crease_y = 0.816 + 1.1 * (ax - 0.036) ** 2 \
+            * gauss((y - 0.818) / 0.034)
+        valley = gauss(x / 0.0135) * gauss((y - 0.855) / 0.062)
+        crease_y = 0.792 + 1.1 * (ax - 0.036) ** 2 \
             + 0.12 * max(0.0, ax - 0.036)
         crease = gauss((y - crease_y) / 0.016) \
             * gauss((ax - 0.036) / 0.048)
         outer = gauss((ax - 0.082) / 0.026) \
-            * gauss((y - 0.872) / 0.055)
-        upper = gauss(x / 0.045) * gauss((y - 0.932) / 0.028)
-        front = min(1.0, max(0.0, z / 0.035))
+            * gauss((y - 0.848) / 0.055)
+        upper = gauss(x / 0.045) * gauss((y - 0.905) / 0.028)
+        front = min(1.0, max(0.0, z / 0.06))
         z += front * (0.027 * lobe + 0.014 * lower
                       - 0.009 * valley - 0.007 * crease
                       - 0.004 * outer - 0.003 * upper)
@@ -101,8 +104,8 @@ def main():
             continue
         for prim in gltf["meshes"][node["mesh"]]["primitives"]:
             at = prim["attributes"]
-            pos = [(-x, y, -z) for x, y, z
-                   in accessor(gltf, binary, at["POSITION"])]
+            pos = [tuple(row) for row in
+                   accessor(gltf, binary, at["POSITION"])]
             shaped, ao_mult = [], []
             for x, y, z in pos:
                 nx, ny, nz, ao = shape(x, y, z)
@@ -139,8 +142,8 @@ def main():
             # Same count/format: overwrite in place so the old
             # chunks do not bloat the bundled GLB.
             for attr, rows in (
-                    ("POSITION", [(-x, y, -z) for x, y, z in shaped]),
-                    ("NORMAL", [(-x, y, -z) for x, y, z in normals])):
+                    ("POSITION", shaped),
+                    ("NORMAL", normals)):
                 acc = gltf["accessors"][at[attr]]
                 view = gltf["bufferViews"][acc["bufferView"]]
                 start = view.get("byteOffset", 0) \

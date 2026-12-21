@@ -757,20 +757,24 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // Lying rolls her sideways (below), so arms tuck along
       // the body instead of spreading -- a spread arm would
       // stick straight up once rolled. The resting flare is
-      // deliberately uneven (1.20 vs 1.24) under the drift.
-      let armLZ = 1.20 + driftLZ + 0.15 * s.lie - 0.78 * hopAir
+      // deliberately uneven (1.35 vs 1.38) under the drift:
+      // hands hang beside her thighs, just touching or just
+      // clear of them as the drift wanders, not held out on
+      // a diagonal (the old 1.20/1.24 read as a posed
+      // A-pose with a hand's breadth of air at the thigh).
+      let armLZ = 1.35 + driftLZ + 0.10 * s.lie - 0.78 * hopAir
         + breath * 0.018 * breathAmp;
-      let armRZ = -1.24 + driftRZ - 0.15 * s.lie + 0.78 * hopAir
+      let armRZ = -1.38 + driftRZ - 0.10 * s.lie + 0.78 * hopAir
         - breath * 0.018 * breathAmp;
       // Elbows keep a soft, wandering bend (never locked
       // straight, never the same both sides), bend more as
       // the arm swings forward, and hands rest toward her
       // thighs when sitting. Forearm roll drifts too, so
       // the hands turn over idly.
-      let foreLX = -0.34 + wob(6.3, 0.60) * 0.14 * loose
+      let foreLX = -0.44 + wob(6.3, 0.60) * 0.16 * loose
         - 0.28 * Math.max(0, -swingLag)
         - 0.42 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
-      let foreRX = -0.26 + wob(8.9, 0.53) * 0.14 * loose
+      let foreRX = -0.36 + wob(8.9, 0.53) * 0.16 * loose
         - 0.28 * Math.max(0, swingLag)
         - 0.42 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
       let foreLZ = wob(7.7, 0.80) * 0.10 * loose;
@@ -837,12 +841,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         // keeps drifting / re-gripping on slow noise instead
         // of locking in one fixed position.
         const k = s.listenK;
-        armLX = lerp(armLX, -0.42 + wob(11.1, 0.70) * 0.06, k);
-        armRX = lerp(armRX, -0.36 + wob(12.7, 0.63) * 0.06, k);
-        foreLX = lerp(foreLX, -1.06 + wob(13.3, 0.80) * 0.11, k);
-        foreRX = lerp(foreRX, -0.94 + wob(14.9, 0.72) * 0.11, k);
-        armLZ -= 0.22 * k;
-        armRZ += 0.22 * k;
+        armLX = lerp(armLX, -0.50 + wob(11.1, 0.70) * 0.06, k);
+        armRX = lerp(armRX, -0.44 + wob(12.7, 0.63) * 0.06, k);
+        foreLX = lerp(foreLX, -1.42 + wob(13.3, 0.80) * 0.11, k);
+        foreRX = lerp(foreRX, -1.30 + wob(14.9, 0.72) * 0.11, k);
+        foreLZ = lerp(foreLZ, 0.55 + wob(15.1, 0.66) * 0.08, k);
+        foreRZ = lerp(foreRZ, -0.55 + wob(16.3, 0.60) * 0.08, k);
+        armLZ -= 0.52 * k;
+        armRZ += 0.52 * k;
       }
       // Listening nods come as pulses, not a continuous bob.
       const nodPulse = s.listening
