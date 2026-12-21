@@ -2,8 +2,10 @@
 //
 // A light companion over the dashboard: by default a
 // procedural chibi 3D figure (felis3d.js, hand-rolled
-// WebGL, no model download), switchable in settings to the
-// 2D WebP with eyelid / mouth overlays. Irregular motion
+// WebGL, no model download), switchable in settings to a
+// full-body 2D figure (felis2d.js, Live2D-style part
+// animation on a 2D canvas; the bust-up WebP with eyelid /
+// mouth overlays remains the no-canvas fallback). Irregular motion
 // (wandering between panel spots, blinks, gaze shifts, head
 // tilts) is driven by randomized timers that pause while
 // the page is hidden. No framework, no extra polling:
@@ -50,6 +52,7 @@
 // still carry the line.
 
 import { createFelis3D } from './felis3d.js';
+import { createFelis2D } from './felis2d.js';
 
 export const VOICE_ENGINES = ['chibi', 'irodori'];
 export const VOICE_CLIP_PATHS = {
@@ -398,6 +401,7 @@ function initFelis() {
   let irodoriAvailable = null;
   let view3d = localStorage.getItem(VIEW_KEY) !== '2d';
   let felis3d = null;
+  let felis2d = null;
   let audioUnlocked = false;
   let speaking = false;
   let listening = false;
@@ -496,15 +500,20 @@ function initFelis() {
           // instead of leaving an empty stage.
           felis3d = null;
           view3d = false;
-          root.classList.remove('mode3d');
-          renderView();
+          applyView();
         };
       } else {
         view3d = false; // no WebGL here; 2D carries on
       }
     }
+    if (!view3d && !felis2d) {
+      felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
+      felis2d?.setReduced(reduced);
+    }
     root.classList.toggle('mode3d', view3d && Boolean(felis3d));
+    root.classList.toggle('mode2d', !view3d && Boolean(felis2d));
     felis3d?.setEnabled(view3d);
+    felis2d?.setEnabled(!view3d);
     renderView();
   }
   for (const button of viewButtons) {
@@ -513,6 +522,7 @@ function initFelis() {
       localStorage.setItem(VIEW_KEY, view3d ? '3d' : '2d');
       applyView();
       if (view3d) felis3d?.hop();
+      else felis2d?.hop();
     });
   }
   applyView();
@@ -537,6 +547,7 @@ function initFelis() {
   function blink() {
     if (document.hidden || reduced) return scheduleBlink();
     felis3d?.blink();
+    felis2d?.blink();
     root.classList.add('blinking');
     later(() => {
       root.classList.remove('blinking');
@@ -562,6 +573,8 @@ function initFelis() {
       const tilt = rand(-1.1, 1.1);
       if (view3d && felis3d) {
         felis3d.gaze(x / 3.5, rand(-0.35, 0.35), tilt * 0.05);
+      } else if (felis2d) {
+        felis2d.gaze(x / 3.5, rand(-0.35, 0.35), tilt * 0.05);
       } else {
         figure.style.transform =
           `translateX(${x.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg)`;
@@ -569,11 +582,11 @@ function initFelis() {
     }
     later(gaze, rand(4000, 11000));
   }
-  // In 3D she also follows the pointer with her eyes/head
-  // for a few seconds (kiosk has no pointer; harmless there).
+  // She also follows the pointer with her eyes/head for a
+  // few seconds (kiosk has no pointer; harmless there).
   let lastPointerGaze = 0;
   addEventListener('pointermove', (event) => {
-    if (!view3d || !felis3d || reduced) return;
+    if (reduced || !(view3d ? felis3d : felis2d)) return;
     const now = Date.now();
     if (now - lastPointerGaze < 120) return;
     lastPointerGaze = now;
@@ -583,8 +596,10 @@ function initFelis() {
     const dx = (event.clientX - cx) / Math.max(240, innerWidth / 2);
     const dy = (event.clientY - cy) / Math.max(240, innerHeight / 2);
     pointerGazeUntil = now + 4000;
-    felis3d.gaze(Math.max(-1, Math.min(1, dx)),
-      Math.max(-1, Math.min(1, dy)), 0);
+    const gx = Math.max(-1, Math.min(1, dx));
+    const gy = Math.max(-1, Math.min(1, dy));
+    if (view3d) felis3d.gaze(gx, gy, 0);
+    else felis2d.gaze(gx, gy, 0);
   });
 
   // --- wandering ----------------------------------------------
@@ -617,10 +632,11 @@ function initFelis() {
     root.style.transitionDuration = `${travelMs}ms`;
     root.classList.toggle('flip', spot.ax < from.ax);
     root.classList.add('moving');
-    // 3D: turn toward travel and swing arms/legs; 2D: a
-    // slight lean into the walk. Gaze resumes on arrival.
+    // Both figures swing arms/legs; the 2D figure also
+    // leans slightly into the walk. Gaze resumes on arrival.
     felis3d?.setMoving(spot.ax < from.ax ? -1 : 1);
-    if (!view3d) {
+    felis2d?.setMoving(spot.ax < from.ax ? -1 : 1);
+    if (!view3d && !felis2d) {
       figure.style.transform =
         `rotate(${spot.ax < from.ax ? -1.6 : 1.6}deg)`;
     }
@@ -628,6 +644,7 @@ function initFelis() {
     later(() => {
       root.classList.remove('moving');
       felis3d?.setMoving(0);
+      felis2d?.setMoving(0);
       figure.style.transform = '';
       // Arriving somewhere new sometimes earns a remark
       // (still bound by the normal speech cadence).
@@ -647,6 +664,7 @@ function initFelis() {
   function setMouth(open) {
     root.style.setProperty('--mouth', open.toFixed(3));
     felis3d?.setMouth(open);
+    felis2d?.setMouth(open);
   }
 
   function stopMouth() {
@@ -654,6 +672,7 @@ function initFelis() {
     setMouth(0);
     root.classList.remove('talking');
     felis3d?.setTalking(false);
+    felis2d?.setTalking(false);
     speaking = false;
     if (pendingListen) {
       pendingListen = false;
@@ -749,6 +768,7 @@ function initFelis() {
     showBubble(phrase.text, sub);
     root.classList.add('talking');
     felis3d?.setTalking(true);
+    felis2d?.setTalking(true);
     const quiet = isQuietHour(new Date().getHours());
     if (!muted && !quiet && (audioUnlocked || force)) playClip(id, phrase.text);
     else flutterMouth(phrase.text);
@@ -763,6 +783,7 @@ function initFelis() {
     showBubble(text, sub);
     root.classList.add('talking');
     felis3d?.setTalking(true);
+    felis2d?.setTalking(true);
     flutterMouth(text);
   }
 
@@ -851,12 +872,14 @@ function initFelis() {
           listening = false;
           root.classList.remove('listening');
           felis3d?.setListening(false);
+          felis2d?.setListening(false);
           speakText('音声認識が使えないみたい', 'マイク許可とブラウザを確認してね');
         }
       } else if (listening && event.error === 'no-speech') {
         listening = false;
         root.classList.remove('listening');
         felis3d?.setListening(false);
+        felis2d?.setListening(false);
         speak('reply-hear-fail', { force: true });
       }
     });
@@ -867,6 +890,7 @@ function initFelis() {
         listening = false;
         root.classList.remove('listening');
         felis3d?.setListening(false);
+        felis2d?.setListening(false);
         bubble.classList.remove('show');
       }
       resumeEar();
@@ -904,6 +928,7 @@ function initFelis() {
     listening = false;
     root.classList.remove('listening');
     felis3d?.setListening(false);
+    felis2d?.setListening(false);
     answer(heard);
   }
 
@@ -935,6 +960,7 @@ function initFelis() {
     listening = true;
     root.classList.add('listening');
     felis3d?.setListening(true);
+    felis2d?.setListening(true);
     bubbleText.textContent = '聞いてるわ…';
     bubbleSub.textContent = '';
     bubbleSub.hidden = true;
@@ -947,6 +973,7 @@ function initFelis() {
       listening = false;
       root.classList.remove('listening');
       felis3d?.setListening(false);
+      felis2d?.setListening(false);
       later(() => { if (!speaking && !listening) startListening(); }, 600);
     }
   }
@@ -1017,6 +1044,7 @@ function initFelis() {
   figure.addEventListener('click', () => {
     audioUnlocked = true;
     felis3d?.hop();
+    felis2d?.hop();
     if (listening) { stopRecognition(); return; }
     // Tap = talk to her: a short answer, then she listens.
     speak(TAP_IDS[Math.floor(Math.random() * TAP_IDS.length)],

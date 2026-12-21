@@ -11,8 +11,8 @@ jobs stay outside the browser:
 - Hey Muse always-on: resident, unchanged.
 
 The panel itself is display-only and light: one static page,
-no framework. Felis (below) adds one 78KB WebP and a
-~22KB procedural 3D module.
+no framework. Felis (below) adds one 78KB WebP, a ~22KB
+procedural 3D module and a ~21KB procedural 2D module.
 
 ## URL and pairing
 
@@ -62,9 +62,15 @@ there is one), turns toward her walking direction with
 arm/leg swing, nods and moves her mouth with the voice
 amplitude, leans in while listening, and hops when tapped.
 The settings gear (top-left) switches live between the 3D
-figure and the 2D WebP (`felis/felis.webp`, eyelid/mouth
-overlays); WebGL failure or context loss falls back to 2D
-automatically. The choice persists in `localStorage`.
+figure and a full-body 2D figure (`felis2d.js`): a
+Live2D-style part-animated canvas drawing (hair and skirt
+sway with lag, blink, gaze, mouth, breathing, walking
+arm/leg swing, listening lean, tap hop; ~21KB, 30fps,
+paused while hidden or while 3D is showing). WebGL failure
+or context loss falls back to 2D automatically, and the
+bust-up WebP (`felis/felis.webp`, eyelid/mouth overlays)
+remains the fallback when canvas 2D is unavailable. The
+choice persists in `localStorage`.
 
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
@@ -131,6 +137,21 @@ node scripts/generate-felis-voice-chibi.mjs  # public/felis/voice/*.opus
 # On a machine that can run Irodori-TTS-Server:
 node scripts/generate-felis-voice.mjs        # public/felis/voice-irodori/*.opus
 ```
+
+CPU generation was assessed 2026-12-21: the official
+PyTorch route is fp32-only on CPU (weights alone ~4.7GB,
+peak an estimated 6-8GB), which the build VM (8GB total,
+~0.3GB available at assessment time) cannot run without
+OOM risk to other work. A community CPU runtime
+(irodori-cpu, Q8_0/int8) with DeNA's PDD4 distilled model
+peaks around 1.3GB in third-party Muse VM measurements,
+so generating there is realistic once ~2.5-3GB is
+available, run under a memory cap (e.g. systemd-run
+MemoryMax=2G, MemorySwapMax=0) with one short phrase
+first. Note the voice-caption-only flow may not keep one
+consistent voice across 51 different texts; pick a
+winning sample first and generate the bank from it as
+reference audio. Colab's free T4 is the fallback.
 
 Until the irodori bank is generated and committed, selecting
 it in settings falls back to the chibi clip line by line

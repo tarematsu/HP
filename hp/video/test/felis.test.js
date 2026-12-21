@@ -16,11 +16,13 @@ import {
   wakeCommand,
 } from '../public/felis.js';
 import { chibiPartNames, createChibiScene } from '../public/felis3d.js';
+import { FELIS2D_PARTS } from '../public/felis2d.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
 const css = await readFile(new URL('../public/panel.css', import.meta.url), 'utf8');
 const felisJs = await readFile(new URL('../public/felis.js', import.meta.url), 'utf8');
 const felis3dJs = await readFile(new URL('../public/felis3d.js', import.meta.url), 'utf8');
+const felis2dJs = await readFile(new URL('../public/felis2d.js', import.meta.url), 'utf8');
 
 test('felis shell is wired into the panel under the strict CSP', () => {
   assert.match(html, /id="felis"/);
@@ -289,4 +291,31 @@ test('voice input is push-to-talk plus an opt-in ear', () => {
   // No extra polling or fetch for conversation: context is
   // the dashboard payload the panel already has.
   assert.doesNotMatch(felisJs, /fetch\(/);
+});
+
+test('full-body 2d felis is procedural, light and wired to behaviour', async () => {
+  assert.match(html, /<canvas class="felisCanvas2d"/);
+  assert.match(css, /#felis\.mode2d \.felisCanvas2d \{ display: block; \}/);
+  // Bust-up WebP stays as the no-canvas fallback.
+  assert.match(html, /<img src="\/felis\/felis\.webp"/);
+  assert.match(css, /#felis\.mode2d \.felisStage img/);
+  // No image download, no library, no network: the module
+  // itself is the whole 2D asset and stays small.
+  const { size } = await stat(new URL('../public/felis2d.js', import.meta.url));
+  assert.ok(size < 40_000, `felis2d.js is ${size} bytes`);
+  assert.doesNotMatch(felis2dJs, /fetch\(|https?:\/\//);
+  assert.match(felis2dJs, /getContext\('2d'\)/);
+  // Full body, head to shoes, with the avatar's landmarks.
+  for (const part of ['hairBack', 'bangs', 'lockL', 'lockR',
+    'hairRibbon', 'eyeL', 'eyeR', 'mouth', 'collar', 'chestBow',
+    'armL', 'armR', 'skirt', 'legL', 'legR', 'shoeL', 'shoeR']) {
+    assert.ok(FELIS2D_PARTS.includes(part), `missing part ${part}`);
+  }
+  // Same behaviour hooks as the 3D figure.
+  for (const hook of ['setMouth', 'blink', 'gaze', 'setMoving',
+    'setTalking', 'setListening', 'hop']) {
+    assert.match(felisJs, new RegExp(`felis2d\\??\\.${hook}\\(`), hook);
+  }
+  assert.match(felisJs, /createFelis2D/);
+  assert.match(felisJs, /mode2d/);
 });
