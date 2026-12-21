@@ -111,3 +111,139 @@ footer { text-align: right; margin-top: .8rem; }
   #clock { font-size: 2.6rem; }
   .cardLayout { flex-wrap: wrap; }
 }
+
+/* Felis resident: wanders between spots on the panel
+   (felis.js drives the transform), display-only overlay.
+   Motion is deliberately slow and small (glide between
+   spots, breathing scale, eyelid blink, gaze tilt) so the
+   dashboard never flickers or shakes. */
+#felis {
+  --mouth: 0;
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 10;
+  width: min(21vw, 15rem);
+  pointer-events: none;
+  text-align: center;
+  transition: transform 5s ease-in-out;
+  will-change: transform;
+}
+.felisFlip {
+  display: block;
+  transition: transform .8s ease-in-out;
+}
+#felis.flip .felisFlip { transform: scaleX(-1); }
+.felisFigure {
+  pointer-events: auto;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  transition: transform 1.6s ease-in-out;
+  -webkit-tap-highlight-color: transparent;
+}
+.felisStage {
+  position: relative;
+  display: block;
+  animation: felis-breathe 5.6s ease-in-out infinite;
+  transform-origin: 50% 92%;
+}
+.felisStage img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
+}
+@keyframes felis-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.009); }
+}
+/* Eyelids positioned over the avatar's eyes (fractions of the
+   cropped felis.webp); scaleY 0 -> 1 is one blink. */
+.felisLid {
+  position: absolute;
+  width: 16.5%;
+  height: 6.2%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 38%, #fff8ec 55%, #f7e3c2 100%);
+  transform: scaleY(0);
+  transform-origin: 50% 12%;
+  transition: transform .07s ease-in;
+}
+.felisLid::after {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 16%;
+  height: 34%;
+  border-bottom: .16rem solid #7a4a21;
+  border-radius: 50%;
+}
+.lidLeft { left: 32.4%; top: 28.6%; }
+.lidRight { left: 54.2%; top: 27.6%; }
+#felis.blinking .felisLid { transform: scaleY(1); }
+.felisMouth {
+  position: absolute;
+  left: 49.1%;
+  top: 39.9%;
+  width: 5.6%;
+  height: 2.8%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 62%, #b85c68 30%, #8c3d4a 78%);
+  opacity: calc(var(--mouth) * .92);
+  transform: scaleY(calc(.25 + var(--mouth) * .95));
+  transform-origin: 50% 30%;
+}
+.felisBubble {
+  position: absolute;
+  right: 88%;
+  bottom: 58%;
+  width: max-content;
+  max-width: 17rem;
+  padding: .65rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: .9rem .9rem .25rem .9rem;
+  background: rgb(21 28 36 / .94);
+  color: var(--text);
+  font-size: 1.02rem;
+  line-height: 1.45;
+  text-align: left;
+  opacity: 0;
+  transform: translateY(.35rem);
+  transition: opacity .45s ease, transform .45s ease;
+}
+.felisBubble.show { opacity: 1; transform: none; }
+/* On the left side of the panel the bubble opens rightward. */
+#felis.side-left .felisBubble {
+  right: auto;
+  left: 88%;
+  border-radius: .9rem .9rem .9rem .25rem;
+}
+.felisSub { color: var(--muted); font-size: .85rem; margin-top: .15rem; }
+.felisMute {
+  pointer-events: auto;
+  position: absolute;
+  right: .1rem;
+  bottom: .45rem;
+  padding: .22rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgb(21 28 36 / .85);
+  color: var(--muted);
+  font: inherit;
+  font-size: .78rem;
+  cursor: pointer;
+}
+@media (max-width: 60rem) {
+  #felis { width: min(34vw, 11rem); }
+  .felisBubble { max-width: 12rem; font-size: .92rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .felisStage { animation: none; }
+  .felisFigure, #felis, .felisFlip { transition: none; }
+}

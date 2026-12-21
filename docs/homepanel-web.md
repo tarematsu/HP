@@ -11,7 +11,7 @@ jobs stay outside the browser:
 - Hey Muse always-on: resident, unchanged.
 
 The panel itself is display-only and light: one static page,
-no images, no framework.
+no framework. Felis (below) adds one 78KB WebP.
 
 ## URL and pairing
 
@@ -39,12 +39,55 @@ no images, no framework.
 - `#demo` renders sample data without pairing, for layout
   checks.
 
+## Felis resident
+
+Felis wanders around the panel
+(`hp/video/public/felis.js` + `felis/felis.webp`): every
+half-minute or so she glides to another corner or edge,
+facing her direction of travel, and idles there with
+irregular blinks (sometimes double), gaze shifts, head
+tilts and a slow breathing scale. A speech bubble opens
+toward the panel centre from wherever she is. Motion pauses
+while the page is hidden or while she is speaking, and
+`prefers-reduced-motion` keeps her in her home corner.
+
+She speaks up on her own every 12-25 minutes, choosing a line
+from the dashboard payload the panel already fetched (CO2
+over 1000ppm asks for ventilation, rain, card total, music,
+time of day), so there is no extra polling and no D1 growth.
+Urgent lines have a 1-hour cooldown. During the night-shift
+sleep window (12:00-20:00 JST) she is bubble-only. Tapping
+her makes her answer; the 声オン/声オフ button mutes her
+(persisted in `localStorage`).
+
+Voice is Irodori-TTS (`Aratako/Irodori-TTS-v5-Small`), but the
+~1.19B-parameter model never runs on the Surface Go or in
+the Worker. The fixed phrase bank in `felis.js` is synthesized
+ahead of time on a capable machine and committed as small
+Opus clips:
+
+```sh
+git clone https://github.com/Aratako/Irodori-TTS-Server
+cd Irodori-TTS-Server && uv sync --extra cu128   # or cpu
+uv run --no-sync python -m irodori_openai_tts --port 8088
+node hp/video/scripts/generate-felis-voice.mjs   # writes public/felis/voice/*.opus
+```
+
+Playback is a plain audio element; WebAudio amplitude drives
+the mouth overlay. Until clips are generated (or when audio
+is locked/muted), the bubble plus timed mouth motion carry
+the line, so the panel never breaks on a missing clip.
+
 ## Kiosk on Debian
 
 ```sh
 chromium --kiosk --noerrdialogs --disable-infobars \
+  --autoplay-policy=no-user-gesture-required \
   https://homepanel-cloud.tarematsu.workers.dev/panel
 ```
+
+The autoplay flag lets Felis speak without a first tap;
+without it, any tap on the panel unlocks audio.
 
 Run it as a user service after the resident Stationhead /
 sensor / Hey Muse services; the panel needs no special

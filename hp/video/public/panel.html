@@ -39,6 +39,25 @@
       <button id="unpair" type="button">ペアリング解除</button>
     </footer>
   </main>
+
+  <div id="felis" aria-label="フェリス">
+    <div class="felisBubble" role="status" aria-live="polite">
+      <div class="felisText"></div>
+      <div class="felisSub" hidden></div>
+    </div>
+    <button class="felisFigure" type="button" aria-label="フェリスに話しかける">
+      <span class="felisFlip">
+        <span class="felisStage">
+          <img src="/felis/felis.webp" alt="" width="480" height="702" draggable="false">
+          <span class="felisLid lidLeft" aria-hidden="true"></span>
+          <span class="felisLid lidRight" aria-hidden="true"></span>
+          <span class="felisMouth" aria-hidden="true"></span>
+        </span>
+      </span>
+    </button>
+    <button class="felisMute" type="button" aria-pressed="false">声オン</button>
+  </div>
   <script type="module" src="/panel.js"></script>
+  <script type="module" src="/felis.js"></script>
 </body>
 </html>
