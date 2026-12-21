@@ -496,7 +496,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     moving: 0, walkPhase: 0, moveBlend: 0, hopT: 9,
     breathPhase: 0, rootX: 0, rootY: 0, headLagX: 0, headLagY: 0,
     headLagVX: 0, headLagVY: 0, sitVel: 0, lieVel: 0,
-    talkEnergy: 0, doubleBlink: false,
+    talkEnergy: 0, doubleBlink: false, listenK: 0,
+    foreLagL: -0.3, foreLagLV: 0, foreLagR: -0.3, foreLagRV: 0,
+    handLagL: 0, handLagLV: 0, handLagR: 0, handLagRV: 0,
     idleAct: null, idleActT: 9, idleActDir: 1, nextIdleActAt: 7,
     gesture: null, gestureT: 9,
     yaw: 0, yawTarget: 0, pitch: 0, pitchTarget: 0,
@@ -657,17 +659,35 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       };
       [s.headLagX, s.headLagVX] = spring(s.headLagX, s.headLagVX, s.gazeX);
       [s.headLagY, s.headLagVY] = spring(s.headLagY, s.headLagVY, s.gazeY);
+      // Loose micro-motion: layered incommensurate sines read
+      // as unscripted drift -- never exactly repeating and
+      // never mirroring between sides -- so hands, feet and
+      // tail keep wandering a little instead of holding a
+      // fixed pose between the big gestures. Sleep damps it
+      // down to a murmur, reduced motion turns it off.
+      const wob = (seed, rate = 1) => (Math.sin(s.t * 0.83 * rate + seed)
+        + 0.62 * Math.sin(s.t * 1.61 * rate + seed * 1.71)
+        + 0.34 * Math.sin(s.t * 2.87 * rate + seed * 2.33)) / 1.96;
+      const loose = s.reduced ? 0 : 1 - 0.55 * s.sleepy;
+      s.listenK = ease(s.listenK, s.listening ? 1 : 0, 3.5);
       // Idle micro-actions: now and then she glances aside,
-      // shrugs, or tilts her head -- small, slow, and only
-      // while standing free (never mid-talk/listen/gesture).
-      const idleFree = !s.reduced && s.pose === 'stand'
+      // shrugs, tilts her head, folds one arm up, shakes a
+      // hand out, shuffles a foot or (sitting) sways her
+      // knees -- small, slow, and only while free (never
+      // mid-talk/listen/gesture).
+      const idleFree = !s.reduced
+        && (s.pose === 'stand' || s.pose === 'sit')
         && !s.moving && !s.talking && !s.listening && !s.gesture;
       if (!idleFree && s.idleAct) {
         s.idleAct = null;
         s.nextIdleActAt = s.t + 8 + Math.random() * 10;
       }
       if (idleFree && !s.idleAct && s.t > s.nextIdleActAt) {
-        s.idleAct = ['look', 'shrug', 'tilt'][Math.floor(Math.random() * 3)];
+        const acts = s.pose === 'sit'
+          ? ['armFold', 'armShake', 'legSway']
+          : ['look', 'shrug', 'tilt', 'armFold', 'armShake',
+            'footShuffle'];
+        s.idleAct = acts[Math.floor(Math.random() * acts.length)];
         s.idleActDir = Math.random() < 0.5 ? -1 : 1;
         s.idleActT = 0;
       }
@@ -684,10 +704,18 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const actLook = s.idleAct === 'look' ? actK * s.idleActDir : 0;
       const actShrug = s.idleAct === 'shrug' ? actK : 0;
       const actTilt = s.idleAct === 'tilt' ? actK * s.idleActDir : 0;
-      // Sitting foot-tap and a slow sleeping sigh ride the
-      // same idle clock.
+      const actArmFold = s.idleAct === 'armFold' ? actK : 0;
+      const actArmShake = s.idleAct === 'armShake' ? actK : 0;
+      const actLegSway = s.idleAct === 'legSway' ? actK : 0;
+      const actFoot = s.idleAct === 'footShuffle' ? actK : 0;
+      const actLeft = s.idleActDir < 0;
+      // Sitting foot-tap (feet alternate) and a slow sleeping
+      // sigh ride the same idle clock.
       const footTap = s.sit > 0.7 && !s.talking
         ? Math.pow(Math.max(0, Math.sin(s.t * 2.2)), 6) * s.sit : 0;
+      const footTapR = s.sit > 0.7 && !s.talking
+        ? Math.pow(Math.max(0, Math.sin(s.t * 2.2 + Math.PI)), 6)
+          * s.sit * 0.7 : 0;
       const sigh = s.sleepy > 0.5
         ? Math.pow(Math.max(0, Math.sin(s.t * 0.23)), 8) : 0;
 
@@ -705,29 +733,48 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const idle = Math.sin(s.t * 1.15) * 0.03;
       // Arms lag the stride a beat (follow-through), and reach
       // for balance while sitting down / lying down, pushing
-      // back when standing up (sitVel negative).
+      // back when standing up (sitVel negative). At rest they
+      // are never quite still or symmetric: each side drifts
+      // on its own slow noise -- forward hang, outward flare
+      // and elbow bend all wander, and the walk swing
+      // amplitude breathes per side -- so she reads as loosely
+      // held together rather than posed and fixed.
       const swingLag = Math.sin(p - 0.35) * mb;
-      let armLX = -swingLag * 0.48 + idle - 0.34 * s.sit
+      const driftLX = wob(1.3, 0.55) * 0.060 * loose;
+      const driftRX = wob(4.1, 0.50) * 0.060 * loose;
+      const driftLZ = wob(2.2, 0.42) * 0.048 * loose;
+      const driftRZ = wob(5.6, 0.47) * 0.048 * loose;
+      const swingAmpL = 0.48 * (1 + wob(0.7, 0.23) * 0.22);
+      const swingAmpR = 0.48 * (1 + wob(3.9, 0.19) * 0.22);
+      let armLX = -swingLag * swingAmpL + idle + driftLX
+        - 0.34 * s.sit
         - 0.30 * s.sitVel - 0.22 * s.lieVel
         + 0.30 * hopCrouch - 0.80 * hopAir - 0.30 * hopLand;
-      let armRX = swingLag * 0.48 - idle - 0.34 * s.sit
+      let armRX = swingLag * swingAmpR - idle + driftRX
+        - 0.34 * s.sit
         - 0.30 * s.sitVel - 0.22 * s.lieVel
         + 0.30 * hopCrouch - 0.80 * hopAir - 0.30 * hopLand;
       // Lying rolls her sideways (below), so arms tuck along
       // the body instead of spreading -- a spread arm would
-      // stick straight up once rolled.
-      let armLZ = 1.22 + 0.15 * s.lie - 0.78 * hopAir
+      // stick straight up once rolled. The resting flare is
+      // deliberately uneven (1.20 vs 1.24) under the drift.
+      let armLZ = 1.20 + driftLZ + 0.15 * s.lie - 0.78 * hopAir
         + breath * 0.018 * breathAmp;
-      let armRZ = -1.22 - 0.15 * s.lie + 0.78 * hopAir
+      let armRZ = -1.24 + driftRZ - 0.15 * s.lie + 0.78 * hopAir
         - breath * 0.018 * breathAmp;
-      // Elbows bend more as the arm swings forward, and
-      // hands rest toward her thighs when sitting.
-      let foreLX = -0.30 - 0.28 * Math.max(0, -swingLag)
+      // Elbows keep a soft, wandering bend (never locked
+      // straight, never the same both sides), bend more as
+      // the arm swings forward, and hands rest toward her
+      // thighs when sitting. Forearm roll drifts too, so
+      // the hands turn over idly.
+      let foreLX = -0.34 + wob(6.3, 0.60) * 0.14 * loose
+        - 0.28 * Math.max(0, -swingLag)
         - 0.42 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
-      let foreRX = -0.30 - 0.28 * Math.max(0, swingLag)
+      let foreRX = -0.26 + wob(8.9, 0.53) * 0.14 * loose
+        - 0.28 * Math.max(0, swingLag)
         - 0.42 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
-      let foreLZ = 0;
-      let foreRZ = 0;
+      let foreLZ = wob(7.7, 0.80) * 0.10 * loose;
+      let foreRZ = wob(9.4, 0.74) * 0.10 * loose;
       let stretchK = 0;
       if (s.gesture === 'wave' && s.gestureT < 2.6) {
         // Raise with a slight overshoot, wave from the
@@ -760,12 +807,42 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const stretchBend = stretchK
         * Math.sin(clamp((s.gestureT - 0.7) / 1.3, 0, 1) * Math.PI)
         * 0.05;
-      if (s.listening) {
-        // Lean in, hands clasped in front, small nods.
-        armLX = armRX = -0.40;
-        foreLX = foreRX = -1.02;
-        armLZ -= 0.22;
-        armRZ += 0.22;
+      // Arm fidgets: one forearm folds up toward her chest
+      // for a moment, or a hand shakes itself out -- the
+      // kind of unplanned motion that breaks a fixed pose.
+      if (actArmFold > 0) {
+        if (actLeft) {
+          foreLX -= 0.88 * actArmFold;
+          armLX -= 0.16 * actArmFold;
+          armLZ += 0.10 * actArmFold;
+        } else {
+          foreRX -= 0.88 * actArmFold;
+          armRX -= 0.16 * actArmFold;
+          armRZ -= 0.10 * actArmFold;
+        }
+      }
+      if (actArmShake > 0) {
+        const shake = Math.sin(s.t * 11.5) * 0.17 * actArmShake;
+        if (actLeft) {
+          foreLX += shake;
+          armLX += Math.sin(s.t * 11.5 + 1.1) * 0.05 * actArmShake;
+        } else {
+          foreRX += shake;
+          armRX += Math.sin(s.t * 11.5 + 1.1) * 0.05 * actArmShake;
+        }
+      }
+      if (s.listenK > 0.001) {
+        // Lean in, hands loosely clasped in front. The clasp
+        // is eased into (no snap), uneven between sides, and
+        // keeps drifting / re-gripping on slow noise instead
+        // of locking in one fixed position.
+        const k = s.listenK;
+        armLX = lerp(armLX, -0.42 + wob(11.1, 0.70) * 0.06, k);
+        armRX = lerp(armRX, -0.36 + wob(12.7, 0.63) * 0.06, k);
+        foreLX = lerp(foreLX, -1.06 + wob(13.3, 0.80) * 0.11, k);
+        foreRX = lerp(foreRX, -0.94 + wob(14.9, 0.72) * 0.11, k);
+        armLZ -= 0.22 * k;
+        armRZ += 0.22 * k;
       }
       // Listening nods come as pulses, not a continuous bob.
       const nodPulse = s.listening
@@ -773,33 +850,79 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       if (s.talking) {
         // Layered-sine gestures scaled by speech energy:
         // hands rise and fall out of phase, with an occasional
-        // one-hand emphasis on the louder beats.
+        // one-hand emphasis on the louder beats, plus loose
+        // noise so the rhythm never quite repeats.
         const energy = 0.30 + 0.70 * s.talkEnergy;
         const emph = Math.max(0, Math.sin(s.t * 0.85)) ** 3
           * s.talkEnergy;
-        armLX += (Math.sin(s.t * 2.3) * 0.09 - emph * 0.22) * energy;
-        armRX += Math.sin(s.t * 2.3 + 1.7) * 0.09 * energy;
+        armLX += (Math.sin(s.t * 2.3) * 0.09 - emph * 0.22
+          + wob(15.7, 1.4) * 0.05) * energy;
+        armRX += (Math.sin(s.t * 2.3 + 1.7) * 0.09
+          + wob(16.9, 1.25) * 0.05) * energy;
         foreLX += (Math.sin(s.t * 3.7 + 0.6) * 0.16
-          - emph * 0.35) * energy;
-        foreRX += Math.sin(s.t * 3.1 + 2.0) * 0.16 * energy;
+          - emph * 0.35 + wob(17.9, 1.7) * 0.09) * energy;
+        foreRX += (Math.sin(s.t * 3.1 + 2.0) * 0.16
+          + wob(19.1, 1.55) * 0.09) * energy;
+        foreLZ += wob(20.3, 1.9) * 0.07 * energy;
+        foreRZ += wob(21.7, 1.75) * 0.07 * energy;
       }
+      // Forearms and hands trail their targets on soft,
+      // underdamped springs, so every gesture, pose change
+      // and hop overshoots a little and settles with a flop
+      // instead of stopping dead (follow-through). Wrists
+      // also wander on their own noise between gestures.
+      const flop = (cur, velocity, target, stiff, damp) => {
+        let x = cur;
+        let v = velocity;
+        const steps = Math.max(1, Math.ceil(dt / 0.016));
+        const h = dt / steps;
+        for (let i = 0; i < steps; i++) {
+          v += ((target - x) * stiff - v * damp) * h;
+          x += v * h;
+        }
+        return [x, v];
+      };
+      [s.foreLagL, s.foreLagLV] = flop(s.foreLagL, s.foreLagLV,
+        foreLX, 52, 9.5);
+      [s.foreLagR, s.foreLagRV] = flop(s.foreLagR, s.foreLagRV,
+        foreRX, 52, 9.5);
+      foreLX = s.foreLagL;
+      foreRX = s.foreLagR;
+      let handLX = s.gesture === 'wave'
+        ? Math.sin(s.gestureT * 10.5 + 0.7) * 0.35
+        : Math.sin(s.t * 1.3) * 0.06 + wob(17.1, 0.90) * 0.15 * loose;
+      let handRX = Math.sin(s.t * 1.3 + 1) * 0.06
+        + wob(18.6, 0.85) * 0.15 * loose;
+      if (actArmShake > 0) {
+        const wristShake = Math.sin(s.t * 13.5) * 0.32 * actArmShake;
+        if (actLeft) handLX += wristShake;
+        else handRX += wristShake;
+      }
+      [s.handLagL, s.handLagLV] = flop(s.handLagL, s.handLagLV,
+        handLX, 68, 10);
+      [s.handLagR, s.handLagRV] = flop(s.handLagR, s.handLagRV,
+        handRX, 68, 10);
       setAnim('UpperArm.L', null, [armLX, 0, armLZ], null);
       setAnim('UpperArm.R', null, [armRX, 0, armRZ], null);
       setAnim('LowerArm.L', null, [foreLX, 0, foreLZ], null);
       setAnim('LowerArm.R', null, [foreRX, 0, foreRZ], null);
       setAnim('Hand.L', null,
-        [s.gesture === 'wave'
-          ? Math.sin(s.gestureT * 10.5 + 0.7) * 0.35
-          : Math.sin(s.t * 1.3) * 0.06, 0, 0], null);
+        [s.handLagL, wob(19.3, 0.7) * 0.08 * loose,
+          wob(20.9, 0.8) * 0.11 * loose], null);
       setAnim('Hand.R', null,
-        [Math.sin(s.t * 1.3 + 1) * 0.06, 0, 0], null);
+        [s.handLagR, wob(22.1, 0.66) * 0.08 * loose,
+          wob(23.5, 0.76) * 0.11 * loose], null);
       setAnim('Shoulder.L', null,
-        [0, 0, 0.05 + (s.listening ? 0.10 : 0) + actShrug * 0.14
+        [wob(24.7, 0.5) * 0.02 * loose, 0,
+          0.05 + s.listenK * 0.10 + actShrug * 0.14
           + breath * 0.02 * (breathAmp + sigh)
+          + wob(25.9, 0.45) * 0.018 * loose
           - Math.max(0, -swingLag) * 0.05], null);
       setAnim('Shoulder.R', null,
-        [0, 0, -0.05 - (s.listening ? 0.10 : 0) - actShrug * 0.14
+        [wob(26.3, 0.46) * 0.02 * loose, 0,
+          -0.05 - s.listenK * 0.10 - actShrug * 0.14
           - breath * 0.02 * (breathAmp + sigh)
+          + wob(27.1, 0.41) * 0.018 * loose
           + Math.max(0, swingLag) * 0.05], null);
 
       // Gait: knee flexion peaks mid-swing as the leg
@@ -815,26 +938,65 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const footL = (-0.25 * Math.sin(p) + 0.04) * mb;
       const footR = (-0.25 * Math.sin(p + Math.PI) + 0.04) * mb;
       const crouch = hopCrouch + hopLand;
+      // Legs and feet stay loosely alive too: standing knees
+      // keep a soft, uneven bend and the stance width
+      // wanders, toes tap now and then, sitting knees sway
+      // together/apart with alternating foot-taps, lying
+      // legs scissor a touch, and an idle foot-shuffle lifts
+      // one heel for a moment. All noise-driven, all small.
+      const standK = (1 - mb) * (1 - s.sit) * (1 - s.lie);
+      const kneeSoftL = (0.035 + 0.030 * wob(21.2, 0.40))
+        * standK * loose;
+      const kneeSoftR = (0.028 + 0.030 * wob(22.8, 0.36))
+        * standK * loose;
+      const stanceL = wob(24.1, 0.33) * 0.022 * standK * loose;
+      const stanceR = wob(25.3, 0.30) * 0.022 * standK * loose;
+      const toeTap = standK * loose
+        * Math.pow(Math.max(0, Math.sin(s.t * 1.7 + 2.0)), 10);
+      const kneeSway = (wob(26.7, 0.30) * 0.05
+        + actLegSway * Math.sin(s.t * 1.9) * 0.07) * s.sit * loose;
+      const shinSwayL = wob(27.9, 0.55) * 0.045 * s.sit * loose;
+      const shinSwayR = wob(29.1, 0.50) * 0.045 * s.sit * loose;
+      const lieScissor = wob(30.3, 0.25) * 0.035 * s.lie * loose;
+      const shuffleLeg = actFoot * 0.10;
+      const shuffleFoot = actFoot * 0.28;
       setAnim('UpperLeg.L', null,
-        [0, 0, swing * 0.55 + 1.35 * s.sit + 0.10 * s.lie
-          + 0.34 * crouch + 0.28 * hopAir], null);
+        [wob(31.5, 0.4) * 0.012 * loose, 0,
+          swing * 0.55 + 1.35 * s.sit + 0.10 * s.lie
+          + 0.34 * crouch + 0.28 * hopAir
+          + stanceL + kneeSway + lieScissor
+          + (actLeft ? shuffleLeg : 0)], null);
       setAnim('UpperLeg.R', null,
-        [0, 0, swing * 0.55 - 1.35 * s.sit - 0.04 * s.lie
-          - 0.34 * crouch - 0.28 * hopAir], null);
+        [wob(32.7, 0.38) * 0.012 * loose, 0,
+          swing * 0.55 - 1.35 * s.sit - 0.04 * s.lie
+          - 0.34 * crouch - 0.28 * hopAir
+          - stanceR - kneeSway - lieScissor
+          - (actLeft ? 0 : shuffleLeg)], null);
       setAnim('LowerLeg.L', null,
         [0, 0, -kneeL - 1.30 * s.sit - 0.16 * s.sleepy
-          - 0.62 * crouch - 0.55 * hopAir], null);
+          - 0.62 * crouch - 0.55 * hopAir
+          - kneeSoftL - shinSwayL
+          - (actLeft ? actFoot * 0.16 : 0)], null);
       setAnim('LowerLeg.R', null,
         [0, 0, kneeR + 1.30 * s.sit + 0.24 * s.sleepy
-          + 0.62 * crouch + 0.55 * hopAir], null);
+          + 0.62 * crouch + 0.55 * hopAir
+          + kneeSoftR + shinSwayR
+          + (actLeft ? 0 : actFoot * 0.16)], null);
       setAnim('Foot.L', null,
-        [Math.sin(p) * 0.05 * mb + shift * 0.02,
-          0, footL + 0.12 * s.sit + 0.30 * hopAir
-          + 0.22 * stretchK - 0.18 * crouch - footTap * 0.22], null);
+        [Math.sin(p) * 0.05 * mb + shift * 0.02
+          + wob(33.9, 0.60) * 0.035 * loose,
+          wob(35.1, 0.5) * 0.03 * loose,
+          footL + 0.12 * s.sit + 0.30 * hopAir
+          + 0.22 * stretchK - 0.18 * crouch - footTap * 0.22
+          - toeTap * 0.16 - (actLeft ? shuffleFoot : 0)], null);
       setAnim('Foot.R', null,
-        [-Math.sin(p) * 0.05 * mb - shift * 0.02,
-          0, -footR - 0.12 * s.sit - 0.30 * hopAir
-          - 0.22 * stretchK + 0.18 * crouch], null);
+        [-Math.sin(p) * 0.05 * mb - shift * 0.02
+          + wob(36.3, 0.56) * 0.035 * loose,
+          wob(37.5, 0.47) * 0.03 * loose,
+          -footR - 0.12 * s.sit - 0.30 * hopAir
+          - 0.22 * stretchK + 0.18 * crouch
+          + footTapR * 0.22
+          + (actLeft ? 0 : shuffleFoot)], null);
 
       // Hips yaw/roll with the stride; chest counter-rotates
       // and the head stabilises against both.
@@ -843,7 +1005,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + 0.05 * mb + 0.10 * s.sitVel,
           swing * 0.10,
           Math.sin(p) * 0.055 * mb + shift * 0.035
-            + Math.sin(s.t * 0.6) * 0.010], null);
+            + Math.sin(s.t * 0.6) * 0.010
+            + wob(44.7, 0.5) * 0.010 * loose], null);
       setAnim('Spine', null,
         [0.07 * s.sit + breath * 0.010 * (breathAmp + sigh)
           + 0.10 * crouch - 0.06 * stretchK
@@ -859,6 +1022,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + 0.03 * mb + 0.16 * s.sitVel + 0.10 * s.lieVel,
           -s.gazeX * 0.14 - swing * 0.08 - actLook * 0.10,
           s.tilt * 0.6 - shift * 0.022 + stretchBend
+            + wob(45.9, 0.45) * 0.009 * loose
             - Math.sin(p) * 0.030 * mb],
         [1 + breath * 0.014 * (breathAmp + sigh), 1,
           1 + breath * 0.024 * (breathAmp + sigh)]);
@@ -895,22 +1059,35 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         [earLag, 0, (twitchLeft ? twitch : 0) + actShrug * 0.08], null);
       setAnim('Ear.R', null,
         [earLag, 0, (twitchLeft ? 0 : -twitch) - actShrug * 0.08], null);
-      const tailAmp = s.sleepy > 0.5 ? 0.05 : 0.16;
-      const tailRate = s.sleepy > 0.5 ? 0.7 : 1.7;
+      const tailAmp = s.sleepy > 0.5 ? 0.06 : 0.19;
+      const tailRate = s.sleepy > 0.5 ? 0.8 : 1.9;
       const tailBounce = Math.sin(2 * p - 0.8) * 0.07 * mb
-        + hopAir * 0.18;
+        + hopAir * 0.18 + wob(38.7, 1.1) * 0.025 * loose;
       // A constant sideways curl under the sway: without it
       // the tail hangs dead-straight between her legs from
       // the front; biased, it flows out beside one leg and
-      // the tip hooks, cat-like, in every pose.
+      // the tip hooks, cat-like, in every pose. The curl
+      // itself wanders, each segment carries its own noise,
+      // and the tip flicks now and then, so the tail is
+      // always faintly in motion rather than metronomic.
+      const curl = wob(39.9, 0.30) * 0.11 * loose;
+      const flick = Math.pow(
+        Math.max(0, Math.sin(s.t * 0.53 + 1.2)), 24)
+        * (s.sleepy > 0.5 ? 0.10 : 0.38) * loose;
       setAnim('Tail_001', null,
-        [tailBounce, 0.60 + Math.sin(s.t * tailRate) * tailAmp, 0], null);
+        [tailBounce,
+          0.60 + curl + Math.sin(s.t * tailRate) * tailAmp
+            + wob(41.1, 0.9) * 0.045 * loose, 0], null);
       setAnim('Tail_003', null,
         [tailBounce * 0.8,
-          0.46 + Math.sin(s.t * tailRate - 0.7) * tailAmp, 0], null);
+          0.46 + curl * 0.8
+            + Math.sin(s.t * tailRate - 0.7) * tailAmp
+            + wob(42.3, 1.0) * 0.055 * loose, 0], null);
       setAnim('Tail_005', null,
-        [tailBounce * 0.6,
-          0.42 + Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2, 0], null);
+        [tailBounce * 0.6 + flick * 0.4,
+          0.42 + curl * 0.6
+            + Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2
+            + wob(43.5, 1.15) * 0.065 * loose + flick, 0], null);
       return;
     }
     const breathe = Math.sin(s.t * 1.15) * 0.006;

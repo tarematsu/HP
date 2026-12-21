@@ -473,7 +473,7 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // curl under its sway (not dead-straight between her legs
   // from the front), lying rolls sideways like the 2D
   // figure instead of tipping below the frame.
-  assert.match(felis3dJs, /0\.60 \+ Math\.sin\(s\.t \* tailRate\)/);
+  assert.match(felis3dJs, /0\.60 \+ curl \+ Math\.sin\(s\.t \* tailRate\)/);
   assert.match(felis3dJs, /1\.38 \* s\.lie/);
   // Baked AO/cloth shading rides COLOR_0 into the shader,
   // and the gait uses the measured mirrored leg axes
@@ -494,6 +494,20 @@ test('booth felis base is bundled, no outfit layer', async () => {
     /swingLag/, /footTap/, /actShrug/]) {
     assert.match(felis3dJs, marker);
   }
+  // Loose micro-motion: hands/feet/tail drift on layered
+  // noise (never fixed or mirrored), forearms and hands
+  // trail on underdamped springs, listening clasp eases in
+  // and re-grips, and idle fidgets fold/shake an arm,
+  // shuffle a foot or sway sitting knees.
+  for (const marker of [/const wob =/, /foreLagL/, /handLagL/,
+    /listenK/, /armFold/, /armShake/, /footShuffle/,
+    /legSway/, /kneeSoftL/, /toeTap/, /flick/]) {
+    assert.match(felis3dJs, marker);
+  }
+  // The RINNE bust is enlarged by enlarge-felis-bust.py
+  // (apex front z 0.044 -> 0.069, valley/crease AO deepened);
+  // the extras flag stops the displacement accumulating.
+  assert.equal(gltf.extras?.bustEnlarged, true);
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,

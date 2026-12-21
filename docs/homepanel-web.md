@@ -159,7 +159,21 @@ Animation follow-through includes transition-velocity lean
 gestures, listening nod pulses, idle micro-actions (glance /
 shrug / head tilt), spring head lag with settle, arm swing
 lag, sitting foot-tap, sleeping sigh and occasional double
-blink.
+blink. Hands, feet and tail also carry loose micro-motion:
+layered incommensurate-sine drift per side (resting flare,
+elbow bend, wrist roll, stance width, soft knees, tail curl)
+so nothing holds a fixed or mirrored pose, forearms and
+hands trail their targets on underdamped springs and flop
+into place, the listening clasp eases in unevenly and keeps
+re-gripping, talking gestures ride noise, toes tap, sitting
+knees sway with alternating foot-taps, lying legs scissor a
+touch, the tail tip flicks now and then, and idle fidgets
+fold one arm up, shake a hand out, shuffle a foot or sway
+sitting knees. The RINNE bust is enlarged by
+`scripts/enlarge-felis-bust.py` (two lobes plus lower-bust
+fullness, cleavage valley and underbust crease carved, AO
+deepened; apex front depth 0.044 -> 0.069 in model units,
+extras-flagged against accumulation).
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a
