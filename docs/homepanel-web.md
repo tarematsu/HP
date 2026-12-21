@@ -11,8 +11,8 @@ jobs stay outside the browser:
 - Hey Muse always-on: resident, unchanged.
 
 The panel itself is display-only and light: one static page,
-no framework. Felis (below) adds one 78KB WebP, a ~22KB
-procedural 3D module and a ~21KB procedural 2D module.
+no framework. Felis (below) adds one 78KB WebP and a ~21KB
+procedural 2D module.
 
 ## URL and pairing
 
@@ -51,40 +51,30 @@ toward the panel centre from wherever she is. Motion pauses
 while the page is hidden or while she is speaking, and
 `prefers-reduced-motion` keeps her in her home corner.
 
-By default she is a chibi 3D figure (`felis3d.js`): a
-two-head-tall deformé Felis — blonde wavy hair, cream side
-ribbon, amber eyes, teal dress — built procedurally from
-primitives and drawn with a hand-rolled WebGL1 pipeline
-(~22KB, ~70 tiny meshes, 30fps into a small canvas, paused
-while hidden). No Three.js, no model download, no WASM.
-She blinks, looks around (and follows the pointer where
-there is one), turns toward her walking direction with
-arm/leg swing, nods and moves her mouth with the voice
-amplitude, leans in while listening, and hops when tapped.
-The settings gear (top-left) switches live between the 3D
-figure and a full-body 2D figure (`felis2d.js`): a
-Live2D-style part-animated canvas drawing (hair and skirt
-sway with lag, blink, gaze, mouth, breathing, walking
-arm/leg swing, listening lean, tap hop; ~26KB, 30fps,
-paused while hidden or while 3D is showing). The 2D figure
-also changes pose freely on an irregular timer — standing,
-sitting on a cushion with knees bent, lying down on a
-pillow, sleeping (eyes closed, slow breath, floating Zzz),
-plus stretch and wave gestures — blending continuously so
-the transition is the sitting-down / lying-down / getting-up
-motion itself. Poses follow context: the sleep window keeps
-her asleep or resting, spoken lines and replies move her
-body to match (wake = stand + stretch, おやすみ = sleep),
-direct voice requests (座って / 寝転んで / 立って / 伸びして /
-手を振って) are obeyed and held for a few minutes, being
-spoken to wakes her to a sitting listen, a tap rouses her,
-and she always gets up before wandering (rarely, in the
-sleep window). The 3D figure ignores poses; the stored pose
-is re-applied when switching back to 2D. WebGL failure
-or context loss falls back to 2D automatically, and the
-bust-up WebP (`felis/felis.webp`, eyelid/mouth overlays)
-remains the fallback when canvas 2D is unavailable. The
-choice persists in `localStorage`.
+She is a full-body 2D figure (`felis2d.js`): a Live2D-style
+part-animated canvas drawing — blonde wavy hair, cream side
+ribbon, amber eyes, teal dress — with hair and skirt sway
+with lag, blink, gaze (and pointer following where there is
+one), mouth moving with the voice amplitude, breathing,
+walking arm/leg swing, listening lean and tap hop (~26KB,
+30fps, paused while hidden). No image download, no library,
+no WASM. She also changes pose freely on an irregular timer —
+standing, sitting on a cushion with knees bent, lying down
+on a pillow, sleeping (eyes closed, slow breath, floating
+Zzz), plus stretch and wave gestures — blending continuously
+so the transition is the sitting-down / lying-down /
+getting-up motion itself. Poses follow context: the sleep
+window keeps her asleep or resting, spoken lines and replies
+move her body to match (wake = stand + stretch,
+おやすみ = sleep), direct voice requests (座って / 寝転んで /
+立って / 伸びして / 手を振って) are obeyed and held for a few
+minutes, being spoken to wakes her to a sitting listen, a tap
+rouses her, and she always gets up before wandering (rarely,
+in the sleep window). The bust-up WebP (`felis/felis.webp`,
+eyelid/mouth
+overlays) remains the fallback when canvas 2D is unavailable.
+(The earlier chibi 3D figure was removed 2026-12-22; the 2D
+full body is the base for further motion work.)
 
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
@@ -172,7 +162,7 @@ it in settings falls back to the chibi clip line by line
 and the settings panel says the clips are not generated
 yet; once the bank lands, the same switch starts using it
 with no code change. Playback is a plain audio element;
-WebAudio amplitude drives the mouth (3D and 2D alike). When
+WebAudio amplitude drives the mouth. When
 audio is locked/muted, the bubble plus timed mouth motion
 carry the line, so the panel never breaks on a missing
 clip.

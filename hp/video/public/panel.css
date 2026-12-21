@@ -43,8 +43,8 @@ header {
 }
 
 /* Settings: gear fixed top-left, card drops below it.
-   Voice engine (chibi / irodori), 3D/2D figure, mute and
-   the listening ear all switch live from here. */
+   Voice engine (chibi / irodori), mute and the listening
+   ear all switch live from here. */
 #panelSettingsButton {
   position: fixed;
   left: .8rem;
@@ -233,22 +233,6 @@ footer { text-align: right; margin-top: .8rem; }
   user-select: none;
   filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
 }
-/* 3D chibi (felis3d.js): same stage box as the 2D figure,
-   so wandering/bubble geometry does not change. Facing is
-   done by head/body yaw in 3D, so the 2D mirror flip and
-   the eyelid/mouth overlays are disabled in this mode. */
-.felisCanvas {
-  display: none;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 480 / 702;
-  filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
-}
-#felis.mode3d .felisCanvas { display: block; }
-#felis.mode3d .felisStage img,
-#felis.mode3d .felisLid,
-#felis.mode3d .felisMouth { display: none; }
-#felis.mode3d.flip .felisFlip { transform: none; }
 /* 2D full body (felis2d.js): Live2D-style part animation on
    a 2D canvas, same stage box. The bust-up WebP and its
    eyelid/mouth overlays stay as the no-canvas fallback. */

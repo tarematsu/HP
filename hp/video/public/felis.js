@@ -1,11 +1,9 @@
 // Felis resident on the HomePanel Web panel.
 //
-// A light companion over the dashboard: by default a
-// procedural chibi 3D figure (felis3d.js, hand-rolled
-// WebGL, no model download), switchable in settings to a
-// full-body 2D figure (felis2d.js, Live2D-style part
-// animation on a 2D canvas; the bust-up WebP with eyelid /
-// mouth overlays remains the no-canvas fallback). Irregular
+// A light companion over the dashboard: a full-body 2D
+// figure (felis2d.js, Live2D-style part animation on a 2D
+// canvas; the bust-up WebP with eyelid / mouth overlays
+// remains the no-canvas fallback). Irregular
 // motion (wandering between panel spots, blinks, gaze
 // shifts, head tilts, and free pose changes -- standing,
 // sitting, lying down, sleeping, stretching, waving) is
@@ -55,7 +53,6 @@
 // audio is locked, the speech bubble and timed mouth motion
 // still carry the line.
 
-import { createFelis3D } from './felis3d.js';
 import { createFelis2D } from './felis2d.js';
 
 export const VOICE_ENGINES = ['chibi', 'irodori'];
@@ -428,7 +425,6 @@ export function poseForPhrase(id) {
 const MUTE_KEY = 'hp-felis-muted';
 const EAR_KEY = 'hp-felis-ear';
 const ENGINE_KEY = 'hp-felis-voice-engine';
-const VIEW_KEY = 'hp-felis-view';
 // Minimum gap for unprompted lines; event lines and replies
 // bypass it through their own cooldowns / force flag.
 const SPEAK_MIN_MS = 4 * 60_000;
@@ -449,7 +445,6 @@ function initFelis() {
   const settingsPanel = document.getElementById('panelSettings');
   const engineButtons = [...document.querySelectorAll('.voiceEngine')];
   const engineStatus = document.getElementById('voiceEngineStatus');
-  const viewButtons = [...document.querySelectorAll('.felisView')];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -463,16 +458,12 @@ function initFelis() {
   // null = not probed yet; the irodori bank may not be
   // committed yet, in which case playback falls back.
   let irodoriAvailable = null;
-  let view3d = localStorage.getItem(VIEW_KEY) !== '2d';
-  let felis3d = null;
-  let felis2d = null;
   let audioUnlocked = false;
   let speaking = false;
   let listening = false;
   let pendingListen = false;
   let lastSpokenAt = 0;
-  // 2D pose state; the 3D figure ignores poses, and the
-  // stored pose is re-applied when switching back to 2D.
+  // Pose state for the 2D figure.
   // A pose the user asked for (or a reply chose) is held
   // for a few minutes before the irregular scheduler may
   // change it again.
@@ -502,10 +493,10 @@ function initFelis() {
   });
 
   // --- settings (gear, top-left) ------------------------------
-  // Voice engine and 3D/2D figure switch live: the next line
-  // uses the new engine, the figure swaps in place. Both
-  // persist in localStorage; nothing is fetched beyond the
-  // clip that gets played (plus one metadata probe below).
+  // Voice engine switches live: the next line uses the new
+  // engine. The choice persists in localStorage; nothing is
+  // fetched beyond the clip that gets played (plus one
+  // metadata probe below).
   function renderEngine() {
     for (const button of engineButtons) {
       button.setAttribute('aria-checked',
@@ -555,71 +546,13 @@ function initFelis() {
   renderEngine();
   if (voiceEngine === 'irodori') probeIrodori();
 
-  function renderView() {
-    for (const button of viewButtons) {
-      button.setAttribute('aria-checked',
-        String((button.dataset.view === '3d') === view3d));
-    }
-  }
-  function applyView() {
-    if (view3d && !felis3d) {
-      felis3d = createFelis3D(root.querySelector('.felisCanvas'));
-      if (felis3d) {
-        felis3d.setReduced(reduced);
-        felis3d.onLost = () => {
-          // GPU context gone: fall back to the 2D figure
-          // instead of leaving an empty stage.
-          felis3d = null;
-          view3d = false;
-          applyView();
-        };
-      } else {
-        view3d = false; // no WebGL here; 2D carries on
-      }
-    }
-    if (!view3d && !felis2d) {
-      felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
-      felis2d?.setReduced(reduced);
-    }
-    root.classList.toggle('mode3d', view3d && Boolean(felis3d));
-    root.classList.toggle('mode2d', !view3d && Boolean(felis2d));
-    felis3d?.setEnabled(view3d);
-    felis2d?.setEnabled(!view3d);
-    felis2d?.setPose(currentPose);
-    renderView();
-  }
-  // Pose/gesture application shared by the irregular
-  // scheduler, spoken lines and voice replies.
-  function setPose(pose, { holdMs = 0 } = {}) {
-    currentPose = pose;
-    if (holdMs) poseHoldUntil = Date.now() + holdMs;
-    root.classList.toggle('pose-sit', pose === 'sit');
-    root.classList.toggle('pose-lie', pose === 'lie' || pose === 'sleep');
-    felis2d?.setPose(pose);
-  }
-  function applyPoseAction(action, { holdMs = 0 } = {}) {
-    if (!action) return;
-    if (action.pose) setPose(action.pose, { holdMs });
-    if (action.gesture) {
-      // A stretch reads best standing; a wave works seated.
-      if (action.gesture === 'stretch'
-          && (currentPose === 'lie' || currentPose === 'sleep')) {
-        setPose('stand', { holdMs });
-      }
-      felis2d?.gesture(action.gesture);
-    }
-  }
-  for (const button of viewButtons) {
-    button.addEventListener('click', () => {
-      view3d = button.dataset.view === '3d';
-      localStorage.setItem(VIEW_KEY, view3d ? '3d' : '2d');
-      applyView();
-      if (view3d) felis3d?.hop();
-      else felis2d?.hop();
-    });
-  }
-  applyView();
-
+  // The full-body 2D figure is the standard (and only)
+  // figure; canvas failure keeps the bust-up WebP fallback.
+  const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
+  felis2d?.setReduced(reduced);
+  root.classList.toggle('mode2d', Boolean(felis2d));
+  felis2d?.setEnabled(true);
+  felis2d?.setPose(currentPose);
   function setSettingsOpen(open) {
     if (!settingsPanel || !settingsButton) return;
     settingsPanel.hidden = !open;
@@ -639,7 +572,6 @@ function initFelis() {
   // --- irregular idle motion ---------------------------------
   function blink() {
     if (document.hidden || reduced) return scheduleBlink();
-    felis3d?.blink();
     felis2d?.blink();
     root.classList.add('blinking');
     later(() => {
@@ -664,9 +596,7 @@ function initFelis() {
         && Date.now() > pointerGazeUntil) {
       const x = rand(-3.5, 3.5);
       const tilt = rand(-1.1, 1.1);
-      if (view3d && felis3d) {
-        felis3d.gaze(x / 3.5, rand(-0.35, 0.35), tilt * 0.05);
-      } else if (felis2d) {
+      if (felis2d) {
         felis2d.gaze(x / 3.5, rand(-0.35, 0.35), tilt * 0.05);
       } else {
         figure.style.transform =
@@ -679,7 +609,7 @@ function initFelis() {
   // few seconds (kiosk has no pointer; harmless there).
   let lastPointerGaze = 0;
   addEventListener('pointermove', (event) => {
-    if (reduced || !(view3d ? felis3d : felis2d)) return;
+    if (reduced || !felis2d) return;
     const now = Date.now();
     if (now - lastPointerGaze < 120) return;
     lastPointerGaze = now;
@@ -691,8 +621,7 @@ function initFelis() {
     pointerGazeUntil = now + 4000;
     const gx = Math.max(-1, Math.min(1, dx));
     const gy = Math.max(-1, Math.min(1, dy));
-    if (view3d) felis3d.gaze(gx, gy, 0);
-    else felis2d.gaze(gx, gy, 0);
+    felis2d.gaze(gx, gy, 0);
   });
 
   // --- wandering ----------------------------------------------
@@ -737,18 +666,16 @@ function initFelis() {
     root.style.transitionDuration = `${travelMs}ms`;
     root.classList.toggle('flip', spot.ax < from.ax);
     root.classList.add('moving');
-    // Both figures swing arms/legs; the 2D figure also
-    // leans slightly into the walk. Gaze resumes on arrival.
-    felis3d?.setMoving(spot.ax < from.ax ? -1 : 1);
+    // She swings arms/legs and leans slightly into the
+    // walk. Gaze resumes on arrival.
     felis2d?.setMoving(spot.ax < from.ax ? -1 : 1);
-    if (!view3d && !felis2d) {
+    if (!felis2d) {
       figure.style.transform =
         `rotate(${spot.ax < from.ax ? -1.6 : 1.6}deg)`;
     }
     place(spot);
     later(() => {
       root.classList.remove('moving');
-      felis3d?.setMoving(0);
       felis2d?.setMoving(0);
       figure.style.transform = '';
       // Arriving somewhere new sometimes earns a remark
@@ -768,7 +695,6 @@ function initFelis() {
 
   function setMouth(open) {
     root.style.setProperty('--mouth', open.toFixed(3));
-    felis3d?.setMouth(open);
     felis2d?.setMouth(open);
   }
 
@@ -776,7 +702,6 @@ function initFelis() {
     cancelAnimationFrame(mouthFrame);
     setMouth(0);
     root.classList.remove('talking');
-    felis3d?.setTalking(false);
     felis2d?.setTalking(false);
     speaking = false;
     if (pendingListen) {
@@ -872,7 +797,6 @@ function initFelis() {
     pauseEar();
     showBubble(phrase.text, sub);
     root.classList.add('talking');
-    felis3d?.setTalking(true);
     felis2d?.setTalking(true);
     // Her body matches the line (wake = stand + stretch,
     // sleep-soon = sit, ...), unless the user recently
@@ -891,7 +815,6 @@ function initFelis() {
     speaking = true;
     showBubble(text, sub);
     root.classList.add('talking');
-    felis3d?.setTalking(true);
     felis2d?.setTalking(true);
     flutterMouth(text);
   }
@@ -996,14 +919,12 @@ function initFelis() {
         if (listening) {
           listening = false;
           root.classList.remove('listening');
-          felis3d?.setListening(false);
           felis2d?.setListening(false);
           speakText('音声認識が使えないみたい', 'マイク許可とブラウザを確認してね');
         }
       } else if (listening && event.error === 'no-speech') {
         listening = false;
         root.classList.remove('listening');
-        felis3d?.setListening(false);
         felis2d?.setListening(false);
         speak('reply-hear-fail', { force: true });
       }
@@ -1014,7 +935,6 @@ function initFelis() {
       if (listening) {
         listening = false;
         root.classList.remove('listening');
-        felis3d?.setListening(false);
         felis2d?.setListening(false);
         bubble.classList.remove('show');
       }
@@ -1052,7 +972,6 @@ function initFelis() {
     }
     listening = false;
     root.classList.remove('listening');
-    felis3d?.setListening(false);
     felis2d?.setListening(false);
     answer(heard);
   }
@@ -1091,7 +1010,6 @@ function initFelis() {
       setPose('sit', { holdMs: 60_000 });
     }
     root.classList.add('listening');
-    felis3d?.setListening(true);
     felis2d?.setListening(true);
     bubbleText.textContent = '聞いてるわ…';
     bubbleSub.textContent = '';
@@ -1104,7 +1022,6 @@ function initFelis() {
       // Previous session may still be closing; retry once.
       listening = false;
       root.classList.remove('listening');
-      felis3d?.setListening(false);
       felis2d?.setListening(false);
       later(() => { if (!speaking && !listening) startListening(); }, 600);
     }
@@ -1177,7 +1094,6 @@ function initFelis() {
     audioUnlocked = true;
     // A tap rouses her: up she gets, then the hop.
     if (currentPose !== 'stand') setPose('stand', { holdMs: 60_000 });
-    felis3d?.hop();
     felis2d?.hop();
     if (listening) { stopRecognition(); return; }
     // Tap = talk to her: a short answer, then she listens.

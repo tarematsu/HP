@@ -16,14 +16,14 @@
 // No image
 // download, no library, no WASM: the module is the asset,
 // drawn into a small canvas at 30fps and paused while the
-// page is hidden or the 3D figure is showing, so the 4GB
+// page is hidden, so the 4GB
 // Surface Go kiosk cost stays negligible. The bust-up WebP
 // in panel.html remains the fallback when canvas 2D is
 // unavailable.
 //
 // felis.js owns behaviour (wandering, speech, listening)
 // and drives this module through the same state API as
-// felis3d.js, so both figures react identically.
+// the figure reacts to every behaviour hook.
 //
 // Colours follow the avatar: blonde wavy hair with a cream
 // side ribbon, amber eyes, teal dress with a cream collar,

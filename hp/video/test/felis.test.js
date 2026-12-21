@@ -17,13 +17,11 @@ import {
   replyToUtterance,
   wakeCommand,
 } from '../public/felis.js';
-import { chibiPartNames, createChibiScene } from '../public/felis3d.js';
 import { FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES } from '../public/felis2d.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
 const css = await readFile(new URL('../public/panel.css', import.meta.url), 'utf8');
 const felisJs = await readFile(new URL('../public/felis.js', import.meta.url), 'utf8');
-const felis3dJs = await readFile(new URL('../public/felis3d.js', import.meta.url), 'utf8');
 const felis2dJs = await readFile(new URL('../public/felis2d.js', import.meta.url), 'utf8');
 
 test('felis shell is wired into the panel under the strict CSP', () => {
@@ -210,8 +208,11 @@ test('settings gear sits top-left and switches voice engine live', () => {
   assert.match(html, /id="panelSettings"/);
   assert.match(html, /data-engine="chibi"/);
   assert.match(html, /data-engine="irodori"/);
-  assert.match(html, /data-view="3d"/);
-  assert.match(html, /data-view="2d"/);
+  // The 2D full-body figure is the only figure: no 3D/2D
+  // switch remains in settings.
+  assert.doesNotMatch(html, /felisView|data-view=/);
+  assert.doesNotMatch(html, /class="felisCanvas"/);
+  assert.doesNotMatch(felisJs, /felis3d|createFelis3D/);
   // Gear is fixed to the top-left corner.
   assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
   // Both engines are pre-generated clip banks; no model,
@@ -221,7 +222,6 @@ test('settings gear sits top-left and switches voice engine live', () => {
   assert.equal(VOICE_CLIP_PATHS.irodori('greet'),
     '/felis/voice-irodori/greet.opus');
   assert.match(felisJs, /hp-felis-voice-engine/);
-  assert.match(felisJs, /hp-felis-view/);
   // A missing irodori clip falls back to the chibi line and
   // the settings panel reports the bank as not generated.
   assert.match(felisJs, /playClip\(id, text, 'chibi'\)/);
@@ -247,36 +247,6 @@ test('irodori clip bank, when generated, stays light', async () => {
   assert.ok(present === 0 || present === FELIS_PHRASES.length,
     `${present} irodori clips present`);
   assert.ok(total < 1_500_000, `irodori bank is ${total} bytes`);
-});
-
-test('chibi 3d felis is procedural, light and wired to behaviour', async () => {
-  assert.match(html, /<canvas class="felisCanvas"/);
-  assert.match(css, /#felis\.mode3d \.felisCanvas \{ display: block; \}/);
-  assert.match(css, /#felis\.mode3d\.flip \.felisFlip \{ transform: none; \}/);
-  // No Three.js, no model download, no network: the module
-  // itself is the whole 3D asset and stays small.
-  const { size } = await stat(new URL('../public/felis3d.js', import.meta.url));
-  assert.ok(size < 40_000, `felis3d.js is ${size} bytes`);
-  assert.doesNotMatch(felis3dJs, /fetch\(|https?:\/\//);
-  assert.match(felis3dJs, /getContext\('webgl'/);
-  // Two-head chibi with the avatar's landmarks.
-  const names = chibiPartNames();
-  for (const part of ['head', 'hairCap', 'hairBack', 'hairRibbon',
-    'eyeL', 'eyeR', 'mouth', 'smile', 'blushL', 'skirt', 'torso',
-    'collar', 'chestBow', 'armL', 'armR', 'legL', 'legR']) {
-    assert.ok(names.includes(part), `missing part ${part}`);
-  }
-  assert.ok(names.length >= 40, `${names.length} parts`);
-  const scene = createChibiScene();
-  assert.equal(scene.name, 'root');
-  // Behaviour hooks: mouth, blink, gaze, walk, posture, hop.
-  for (const hook of ['setMouth', 'blink', 'gaze', 'setMoving',
-    'setTalking', 'setListening', 'hop']) {
-    assert.match(felisJs, new RegExp(`felis3d\\??\\.${hook}\\(`), hook);
-  }
-  // WebGL failure falls back to the 2D figure.
-  assert.match(felisJs, /onLost/);
-  assert.match(felisJs, /createFelis3D/);
 });
 
 test('voice input is push-to-talk plus an opt-in ear', () => {
@@ -315,7 +285,7 @@ test('full-body 2d felis is procedural, light and wired to behaviour', async () 
     'armL', 'armR', 'skirt', 'legL', 'legR', 'shoeL', 'shoeR']) {
     assert.ok(FELIS2D_PARTS.includes(part), `missing part ${part}`);
   }
-  // Same behaviour hooks as the 3D figure.
+  // Behaviour hooks wired from felis.js.
   for (const hook of ['setMouth', 'blink', 'gaze', 'setMoving',
     'setTalking', 'setListening', 'hop']) {
     assert.match(felisJs, new RegExp(`felis2d\\??\\.${hook}\\(`), hook);
