@@ -1,25 +1,29 @@
 // Full-body 2D Felis for the HomePanel Web panel.
 //
-// A Live2D-style figure drawn procedurally on a 2D canvas:
-// every part (back hair, side locks, bangs, ribbon, face,
-// eyes, mouth, collar, bows, sleeves, arms, skirt, legs,
-// shoes) is its own shape, posed each frame from a small
-// state machine -- breathing, hair/skirt sway with lag,
-// blinking, gaze, mouth level, walking arm/leg swing,
-// talking nod, listening lean and a tap hop. She also
-// changes pose freely: standing, sitting (knees bent,
-// hands in her lap, skirt spread), lying down (the whole
-// figure reclines along the ground) and sleeping (lying,
-// eyes closed, slow breath, floating Zzz), plus stretch
-// and wave gestures. Poses blend continuously, so the
-// transition itself is the getting-up / lying-down motion.
-// No image
-// download, no library, no WASM: the module is the asset,
-// drawn into a small canvas at 30fps and paused while the
-// page is hidden, so the 4GB
-// Surface Go kiosk cost stays negligible. The bust-up WebP
-// in panel.html remains the fallback when canvas 2D is
-// unavailable.
+// The figure is the avatar illustration itself, extended to
+// a full body (felis/felis-full.webp, built by
+// scripts/make-felis-fullbody.py from an image-model
+// extension of felis/felis.webp on a magenta background).
+// Each frame the sprite is drawn part by part -- head,
+// arms, skirt, legs clipped out of the one image and
+// transformed around their joints, torso as the remainder
+// -- Live2D-style, posed from a small state machine:
+// breathing, hair/skirt sway, blinking (eyelid patches),
+// gaze (head shift/tilt), mouth level (mouth patch over
+// the painted smile), walking arm/leg swing, talking nod,
+// listening lean and a tap hop. She also changes pose
+// freely: standing, sitting on a cushion, lying down (the
+// whole figure reclines along the ground) and sleeping
+// (lying, eyes closed, slow breath, floating Zzz), plus
+// stretch and wave gestures. Poses blend continuously, so
+// the transition itself is the getting-up / lying-down
+// motion. One ~87KB same-origin image, no library, no
+// WASM, drawn into a small canvas at 30fps and paused
+// while the page is hidden, so the 4GB Surface Go kiosk
+// cost stays negligible. Until the sprite loads (or if it
+// fails) the procedural figure below is drawn instead, and
+// the bust-up WebP in panel.html remains the fallback when
+// canvas 2D is unavailable.
 //
 // felis.js owns behaviour (wandering, speech, listening)
 // and drives this module through the same state API as
@@ -42,6 +46,52 @@ export const FELIS2D_PARTS = [
 export const FELIS2D_POSES = ['stand', 'sit', 'lie', 'sleep'];
 export const FELIS2D_GESTURES = ['stretch', 'wave'];
 
+// Full-body illustration sprite and its part polygons, in
+// normalized sprite coordinates (x right, y down). Parts
+// are clipped out of the single image each frame and
+// rotated/scaled around their joint; the torso is whatever
+// the parts do not cover.
+export const FELIS2D_SPRITE = '/felis/felis-full.webp';
+const SPRITE_PARTS = {
+  head: {
+    joint: [0.515, 0.275],
+    poly: [[0.03, 0.14], [0.06, 0.05], [0.20, 0.012], [0.40, 0],
+      [0.62, 0.012], [0.80, 0.05], [0.90, 0.15], [0.87, 0.26],
+      [0.72, 0.30], [0.60, 0.282], [0.515, 0.295], [0.43, 0.282],
+      [0.31, 0.30], [0.16, 0.265], [0.07, 0.215]],
+  },
+  armL: {
+    joint: [0.205, 0.305],
+    poly: [[0.21, 0.275], [0.075, 0.30], [0.04, 0.40], [0.095, 0.445],
+      [0.15, 0.44], [0.145, 0.60], [0.17, 0.655], [0.25, 0.645],
+      [0.24, 0.45], [0.275, 0.43], [0.275, 0.31]],
+  },
+  armR: {
+    joint: [0.815, 0.305],
+    poly: [[0.81, 0.275], [0.945, 0.30], [0.98, 0.40], [0.925, 0.445],
+      [0.87, 0.44], [0.875, 0.60], [0.85, 0.655], [0.77, 0.645],
+      [0.78, 0.45], [0.745, 0.43], [0.745, 0.31]],
+  },
+  skirt: {
+    joint: [0.515, 0.446],
+    poly: [[0.28, 0.435], [0.75, 0.435], [0.99, 0.70], [0.89, 0.735],
+      [0.515, 0.745], [0.14, 0.735], [0.03, 0.70]],
+  },
+  legL: {
+    joint: [0.42, 0.70],
+    poly: [[0.355, 0.70], [0.485, 0.70], [0.49, 0.998], [0.315, 0.998],
+      [0.34, 0.78]],
+  },
+  legR: {
+    joint: [0.61, 0.70],
+    poly: [[0.545, 0.70], [0.665, 0.70], [0.70, 0.998], [0.525, 0.998],
+      [0.55, 0.78]],
+  },
+};
+// Painted landmarks the overlays sit on.
+const SPRITE_EYES = [[0.432, 0.158], [0.628, 0.158]];
+const SPRITE_MOUTH = [0.515, 0.207];
+
 const W = 480;
 const H = 702;
 const SKIN = '#ffe9d2';
@@ -61,6 +111,16 @@ export function createFelis2D(canvas) {
   if (!ctx) return null;
   canvas.width = W;
   canvas.height = H;
+
+  // The illustration sprite; the procedural figure covers
+  // the frames before it arrives and any load failure.
+  let sprite = null;
+  if (typeof Image !== 'undefined') {
+    const img = new Image();
+    img.onload = () => { sprite = img; draw(); };
+    img.onerror = () => { sprite = null; };
+    img.src = FELIS2D_SPRITE;
+  }
 
   const s = {
     enabled: false,
@@ -146,7 +206,7 @@ export function createFelis2D(canvas) {
     ctx.restore();
   }
 
-  function draw() {
+  function drawProcedural() {
     const t = s.t;
     const still = s.reduced;
     const sit = s.sit;
@@ -618,6 +678,233 @@ export function createFelis2D(canvas) {
       }
       ctx.restore();
     }
+  }
+
+  // --- illustration sprite -----------------------------------
+  // Same state machine as the procedural figure, but the
+  // parts are clipped out of the full-body illustration.
+  function drawIllustrated() {
+    const t = s.t;
+    const still = s.reduced;
+    const sit = s.sit;
+    const lie = s.lie;
+    const sleepy = s.sleepy;
+    const breath = still ? 0
+      : Math.sin(t * (Math.PI * 2 / (5.6 + sleepy * 3.4)))
+        * (1 + sleepy * 0.5);
+    const sway = still ? 0 : Math.sin(t * 0.45) * (1 - lie * 0.8);
+    const walk = s.walkAmp * (1 - sit) * (1 - lie);
+    const swing = Math.sin(s.walkPhase) * walk;
+    const hop = s.hopPhase < 1 ? Math.sin(s.hopPhase * Math.PI) : 0;
+    const bob = (still ? 0 : Math.abs(Math.cos(s.walkPhase)) * 5 * walk)
+      + breath * 1.6;
+    const bodyY = (-bob - hop * 26) * (1 - lie);
+    const blinkOpen = s.blinkPhase < 1
+      ? 1 - Math.sin(s.blinkPhase * Math.PI) * 0.95 : 1;
+    const eyeOpen = blinkOpen * (1 - sleepy * 0.94)
+      * (1 - s.stretch * 0.75);
+
+    ctx.clearRect(0, 0, W, H);
+    ell(240 + lie * 6, 672, 84 - hop * 18 + sit * 40 + lie * 92,
+      14 - hop * 3 + lie * 3, 'rgba(0,0,0,.30)');
+    if (sit > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = sit;
+      ell(240, 660, 150, 20, CREAM_SHADE, 0, true);
+      ell(240, 654, 138, 16, CREAM);
+      ctx.restore();
+    }
+    if (lie > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = lie;
+      ell(104, 620, 102, 34, CREAM, 0, true);
+      ell(104, 612, 88, 27, '#fff8e2');
+      ctx.restore();
+    }
+
+    ctx.save();
+    // Whole-figure pose transform, anchored at the ground:
+    // sitting squashes her toward the cushion, lying
+    // reclines her along the floor (head left, feet right).
+    ctx.translate(240 + lie * 185, 680 - lie * 24);
+    ctx.rotate((sway * 0.011 + swing * 0.02 + s.listenAmp * 0.035)
+      * (1 - lie) - lie * 1.38);
+    const poseScale = 1 - lie * 0.42;
+    ctx.scale(poseScale * (1 + sit * 0.04),
+      poseScale * (1 - sit * 0.17 + s.stretch * 0.02 + breath * 0.003));
+    ctx.translate(-240, -680 + bodyY);
+    // Sprite rect: the illustration's own proportions, so
+    // she stands narrower than the procedural figure did.
+    ctx.translate(122, 8);
+
+    // Underlay silhouettes plug the gaps a rotated part
+    // leaves behind (sleeve holes, neck, skirt underside).
+    ctx.save();
+    ctx.scale(236, 672);
+    ell(0.515, 0.285, 0.075, 0.035, SKIN_SHADE);
+    ell(0.515, 0.315, 0.17, 0.045, CREAM);
+    ctx.beginPath();
+    ctx.moveTo(0.30, 0.30);
+    ctx.lineTo(0.73, 0.30);
+    ctx.lineTo(0.75, 0.46);
+    ctx.lineTo(0.28, 0.46);
+    ctx.closePath();
+    ctx.fillStyle = '#2b7f88';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0.28, 0.44);
+    ctx.lineTo(0.75, 0.44);
+    ctx.lineTo(0.95, 0.69);
+    ctx.quadraticCurveTo(0.515, 0.725, 0.08, 0.69);
+    ctx.closePath();
+    ctx.fillStyle = '#256f79';
+    ctx.fill();
+    ctx.restore();
+
+    function clipPoly(poly) {
+      ctx.beginPath();
+      ctx.moveTo(poly[0][0], poly[0][1]);
+      for (let i = 1; i < poly.length; i += 1) {
+        ctx.lineTo(poly[i][0], poly[i][1]);
+      }
+      ctx.closePath();
+      ctx.clip();
+    }
+    // Part transforms run in sprite pixel space (rotation
+    // would distort in normalized space); only the clip
+    // polygon and the image itself are normalized.
+    function part(name, rot, scaleX = 1, scaleY = 1, exclude = []) {
+      const { joint, poly } = SPRITE_PARTS[name];
+      ctx.save();
+      ctx.translate(joint[0] * 236, joint[1] * 672);
+      ctx.rotate(rot);
+      ctx.scale(scaleX, scaleY);
+      ctx.translate(-joint[0] * 236, -joint[1] * 672);
+      ctx.scale(236, 672);
+      if (exclude.length) {
+        ctx.beginPath();
+        for (const p of [poly, ...exclude.map((n) => SPRITE_PARTS[n].poly)]) {
+          ctx.moveTo(p[0][0], p[0][1]);
+          for (let i = 1; i < p.length; i += 1) ctx.lineTo(p[i][0], p[i][1]);
+          ctx.closePath();
+        }
+        ctx.clip('evenodd');
+      } else {
+        clipPoly(poly);
+      }
+      ctx.drawImage(sprite, 0, 0, 1, 1);
+      ctx.restore();
+    }
+
+    // Legs: walk swing, sitting feet spread and shortened,
+    // lying legs trailing together.
+    const legScaleY = 1 - sit * 0.14;
+    part('legL', swing * 0.12 + sit * 0.34 - lie * 0.05, 1, legScaleY);
+    part('legR', -swing * 0.12 - sit * 0.34 + lie * 0.05, 1, legScaleY);
+    // Skirt sways with lag behind the body.
+    // The skirt clip excludes the arms, whose hands rest
+    // over it; the underlay shows through when they move.
+    part('skirt',
+      (still ? 0 : Math.sin(t * 0.45 - 1.1) * 0.012) - swing * 0.025,
+      1 + sit * 0.07, 1, ['armL', 'armR']);
+    // Torso: everything the parts do not cover.
+    ctx.save();
+    ctx.scale(236, 672);
+    ctx.beginPath();
+    ctx.rect(0, 0, 1, 1);
+    for (const { poly } of Object.values(SPRITE_PARTS)) {
+      ctx.moveTo(poly[0][0], poly[0][1]);
+      for (let i = 1; i < poly.length; i += 1) {
+        ctx.lineTo(poly[i][0], poly[i][1]);
+      }
+      ctx.closePath();
+    }
+    ctx.clip('evenodd');
+    ctx.drawImage(sprite, 0, 0, 1, 1);
+    ctx.restore();
+    // Arms: idle sway and walk swing, hands to her lap when
+    // sitting, thrown up for a hop/stretch, right arm up
+    // fluttering for a wave, one raised a little to listen.
+    const flutter = still ? 0 : Math.sin(t * 9) * 0.16;
+    const armL = -swing * 0.10 - sit * 0.25 + lie * 0.08
+      + hop * 0.85 + s.stretch * 2.45
+      + (still ? 0 : Math.sin(t * 0.45 - 1) * 0.02) * (1 - lie);
+    const armR = swing * 0.10 + sit * 0.25 - lie * 0.08
+      - hop * 0.85 - s.stretch * 2.45
+      - s.wave * (2.6 - flutter) - s.listenAmp * 0.38
+      + (still ? 0 : Math.sin(t * 0.45 + 1) * 0.02) * (1 - lie);
+    part('armL', armL);
+    part('armR', armR);
+    // Head: gaze shift/tilt, talking nod, listening lean,
+    // hair sway lag. Eyelid and mouth patches ride along.
+    const nod = s.talking && !still
+      ? Math.sin(t * 8.5) * 0.014 * (1 - lie) : 0;
+    const headRot = (s.tilt + s.gazeX * 0.035) * (1 - lie * 0.6) + nod
+      + (still ? 0 : Math.sin(t * 0.45 - 0.5) * 0.012) * (1 - lie)
+      + s.listenAmp * 0.05 - s.stretch * 0.06 + lie * 0.12
+      + s.hairLag * 0.004;
+    ctx.save();
+    const hj = SPRITE_PARTS.head.joint;
+    ctx.translate(hj[0] * 236 + s.gazeX * 3 + s.listenAmp * 2,
+      hj[1] * 672 + s.gazeY * 4 + breath * 1.1);
+    ctx.rotate(headRot);
+    ctx.translate(-hj[0] * 236, -hj[1] * 672);
+    ctx.scale(236, 672);
+    clipPoly(SPRITE_PARTS.head.poly);
+    ctx.drawImage(sprite, 0, 0, 1, 1);
+    ctx.restore();
+    // Overlays in head space (same transform, no clip).
+    ctx.save();
+    ctx.translate(hj[0] * 236 + s.gazeX * 3 + s.listenAmp * 2,
+      hj[1] * 672 + s.gazeY * 4 + breath * 1.1);
+    ctx.rotate(headRot);
+    ctx.translate(-hj[0] * 236, -hj[1] * 672);
+    ctx.scale(236, 672);
+    if (eyeOpen < 0.98) {
+      for (const [ex, ey] of SPRITE_EYES) {
+        ell(ex, ey, 0.056, 0.019 * (1 - eyeOpen) + 0.004, '#fff3e0');
+        ctx.beginPath();
+        ctx.moveTo(ex - 0.045, ey + 0.004);
+        ctx.quadraticCurveTo(ex, ey + 0.016, ex + 0.045, ey + 0.004);
+        ctx.strokeStyle = 'rgba(122,74,33,.85)';
+        ctx.lineWidth = 0.004;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+    }
+    const mouth = s.mouth;
+    if (sleepy > 0.5 && mouth < 0.07) {
+      ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.045, 0.015, '#ffeedd');
+      ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + 0.002, 0.011,
+        0.006 + Math.max(0, breath) * 0.003, '#b85c68');
+    } else if (mouth >= 0.07) {
+      ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.048, 0.016, '#ffeedd');
+      ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + mouth * 0.004,
+        0.012 + mouth * 0.014, 0.003 + mouth * 0.011, '#9c4250');
+      ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + 0.006 + mouth * 0.008,
+        0.010 + mouth * 0.01, 0.003 + mouth * 0.006, '#d97b84');
+    }
+    ctx.restore();
+    ctx.restore(); // sprite space + pose transform
+
+    if (sleepy > 0.35) {
+      ctx.save();
+      ctx.fillStyle = '#bcd6f5';
+      ctx.textAlign = 'center';
+      for (let i = 0; i < 3; i += 1) {
+        const phase = still ? i / 3 : ((t * 0.16 + i / 3) % 1);
+        ctx.globalAlpha = sleepy * Math.sin(phase * Math.PI) * 0.9;
+        ctx.font = `700 ${22 + i * 11}px system-ui, sans-serif`;
+        ctx.fillText('Z', 96 + phase * 34 + i * 8,
+          528 - phase * 74 - i * 6);
+      }
+      ctx.restore();
+    }
+  }
+
+  function draw() {
+    if (sprite) drawIllustrated();
+    else drawProcedural();
   }
 
   function step(now) {

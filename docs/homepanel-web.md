@@ -11,8 +11,8 @@ jobs stay outside the browser:
 - Hey Muse always-on: resident, unchanged.
 
 The panel itself is display-only and light: one static page,
-no framework. Felis (below) adds one 78KB WebP and a ~21KB
-procedural 2D module.
+no framework. Felis (below) adds two WebPs (78KB bust-up fallback,
+87KB full-body sprite) and a ~37KB 2D module.
 
 ## URL and pairing
 
@@ -51,14 +51,23 @@ toward the panel centre from wherever she is. Motion pauses
 while the page is hidden or while she is speaking, and
 `prefers-reduced-motion` keeps her in her home corner.
 
-She is a full-body 2D figure (`felis2d.js`): a Live2D-style
-part-animated canvas drawing — blonde wavy hair, cream side
-ribbon, amber eyes, teal dress — with hair and skirt sway
-with lag, blink, gaze (and pointer following where there is
-one), mouth moving with the voice amplitude, breathing,
-walking arm/leg swing, listening lean and tap hop (~26KB,
-30fps, paused while hidden). No image download, no library,
-no WASM. She also changes pose freely on an irregular timer —
+She is a full-body 2D figure (`felis2d.js`): the avatar
+illustration itself, extended to a full body
+(`felis/felis-full.webp`, ~87KB; built by
+`hp/video/scripts/make-felis-fullbody.py` from an
+image-model extension of the bust-up avatar on a magenta
+background, chroma-keyed and cropped). Each frame the
+sprite is clipped into parts — head, arms, skirt, legs,
+torso as the remainder — and transformed around their
+joints, Live2D-style: hair and skirt sway, blink (eyelid
+patches over the painted eyes), gaze (head shift/tilt;
+the painted irises do not move), mouth moving with the
+voice amplitude (mouth patch over the painted smile),
+breathing, walking arm/leg swing, listening lean and tap
+hop (~37KB module, 30fps, paused while hidden). No
+library, no WASM; the one same-origin sprite is the only
+added download, and the earlier procedural figure remains
+in the module as the pre-load / load-failure fallback. She also changes pose freely on an irregular timer —
 standing, sitting on a cushion with knees bent, lying down
 on a pillow, sleeping (eyes closed, slow breath, floating
 Zzz), plus stretch and wave gestures — blending continuously

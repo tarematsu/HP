@@ -17,7 +17,9 @@ import {
   replyToUtterance,
   wakeCommand,
 } from '../public/felis.js';
-import { FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES } from '../public/felis2d.js';
+import {
+  FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES, FELIS2D_SPRITE,
+} from '../public/felis2d.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
 const css = await readFile(new URL('../public/panel.css', import.meta.url), 'utf8');
@@ -267,14 +269,22 @@ test('voice input is push-to-talk plus an opt-in ear', () => {
   assert.doesNotMatch(felisJs, /fetch\(/);
 });
 
-test('full-body 2d felis is procedural, light and wired to behaviour', async () => {
+test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.match(html, /<canvas class="felisCanvas2d"/);
   assert.match(css, /#felis\.mode2d \.felisCanvas2d \{ display: block; \}/);
   // Bust-up WebP stays as the no-canvas fallback.
   assert.match(html, /<img src="\/felis\/felis\.webp"/);
   assert.match(css, /#felis\.mode2d \.felisStage img/);
-  // No image download, no library, no network: the module
-  // itself is the whole 2D asset and stays small.
+  // The figure is the avatar illustration extended to a
+  // full body: one light same-origin sprite, clipped into
+  // parts per frame. No library, no external network; the
+  // procedural figure covers load failure.
+  assert.equal(FELIS2D_SPRITE, '/felis/felis-full.webp');
+  const sprite = await stat(
+    new URL('../public/felis/felis-full.webp', import.meta.url));
+  assert.ok(sprite.size < 120_000, `felis-full.webp is ${sprite.size} bytes`);
+  assert.match(felis2dJs, /drawIllustrated/);
+  assert.match(felis2dJs, /drawProcedural/);
   const { size } = await stat(new URL('../public/felis2d.js', import.meta.url));
   assert.ok(size < 40_000, `felis2d.js is ${size} bytes`);
   assert.doesNotMatch(felis2dJs, /fetch\(|https?:\/\//);
