@@ -18,6 +18,18 @@
 // the view so every angle can be checked by hand.
 
 export const FELIS3D_MODEL = '/felis/felis3d.glb';
+// BOOTH "Felis" (Ryuku Labo) base, user-imported locally: the
+// model data is never bundled or redistributed by the panel
+// (typical BOOTH/VN3 terms allow personal modification but
+// prohibit redistribution, including modified data). The user
+// downloads it from BOOTH themselves and the panel keeps the
+// file only in this device's IndexedDB. Hair and cat-ear
+// materials are tinted gold at load so she matches Felis's
+// blonde illustration; white hair textures take the tint
+// cleanly, already-coloured ones are multiplied toward gold.
+export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
+export const isHairOrEarMaterial = (name) =>
+  /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
 export const FELIS3D_POSES = ['stand', 'sit', 'lie', 'sleep'];
 export const FELIS3D_GESTURES = ['stretch', 'wave'];
 
@@ -113,20 +125,36 @@ function parseGlb(buffer) {
   });
   const materials = (json.materials || []).map((m) => {
     const pbr = m.pbrMetallicRoughness || {};
+    const base = pbr.baseColorFactor || [1, 1, 1, 1];
+    const gold = isHairOrEarMaterial(m.name);
     return {
-      color: pbr.baseColorFactor || [1, 1, 1, 1],
+      name: m.name || '',
+      // Gold hair / cat ears, per the user's Felis design.
+      color: gold
+        ? [FELIS_GOLD_TINT[0], FELIS_GOLD_TINT[1], FELIS_GOLD_TINT[2], base[3]]
+        : base,
       texture: pbr.baseColorTexture
         ? json.textures[pbr.baseColorTexture.index].source : -1,
     };
   });
-  const meshes = (json.meshes || []).map((mesh) => mesh.primitives.map((p) => ({
-    position: readAccessor(p.attributes.POSITION),
-    normal: readAccessor(p.attributes.NORMAL),
-    uv: p.attributes.TEXCOORD_0 !== undefined
-      ? readAccessor(p.attributes.TEXCOORD_0) : null,
-    index: readAccessor(p.indices),
-    material: materials[p.material] || { color: [1, 1, 1, 1], texture: -1 },
-  })));
+  const meshes = (json.meshes || []).map((mesh) => mesh.primitives.map((p) => {
+    const position = readAccessor(p.attributes.POSITION);
+    const count = position.length / 3;
+    return {
+      position,
+      normal: p.attributes.NORMAL !== undefined
+        ? readAccessor(p.attributes.NORMAL)
+        : new Float32Array(count * 3).map((_, i) => (i % 3 === 2 ? 1 : 0)),
+      uv: p.attributes.TEXCOORD_0 !== undefined
+        ? readAccessor(p.attributes.TEXCOORD_0) : null,
+      // Imported avatars may be non-indexed; synthesise indices.
+      index: p.indices !== undefined ? readAccessor(p.indices)
+        : (count > 65535
+          ? Uint32Array.from({ length: count }, (_, i) => i)
+          : Uint16Array.from({ length: count }, (_, i) => i)),
+      material: materials[p.material] || { color: [1, 1, 1, 1], texture: -1 },
+    };
+  }));
   const nodes = (json.nodes || []).map((n) => ({
     name: n.name || '',
     mesh: n.mesh,
@@ -174,15 +202,20 @@ void main() {
 
 const NO_OUTLINE = /^(faceShell|lid|mouth|headBase)/;
 
-export async function createFelis3D(canvas) {
+export async function createFelis3D(canvas, importedBuffer = null) {
+  const imported = Boolean(importedBuffer);
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true })
     || canvas.getContext('experimental-webgl');
   if (!gl) return null;
   let model;
   try {
-    const res = await fetch(FELIS3D_MODEL);
-    if (!res.ok) return null;
-    model = parseGlb(await res.arrayBuffer());
+    if (imported) {
+      model = parseGlb(importedBuffer);
+    } else {
+      const res = await fetch(FELIS3D_MODEL);
+      if (!res.ok) return null;
+      model = parseGlb(await res.arrayBuffer());
+    }
   } catch {
     return null;
   }
@@ -209,12 +242,19 @@ export async function createFelis3D(canvas) {
     if (!bmp) return null;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    // WebGL1 mipmaps need power-of-two textures; imported
+    // avatar textures are often NPOT, so fall back gracefully.
+    const pot = (v) => (v & (v - 1)) === 0;
+    const mip = pot(bmp.width) && pot(bmp.height);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S,
+      mip ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T,
+      mip ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER,
+      mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
-    gl.generateMipmap(gl.TEXTURE_2D);
+    if (mip) gl.generateMipmap(gl.TEXTURE_2D);
     return tex;
   });
 
@@ -241,6 +281,7 @@ export async function createFelis3D(canvas) {
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, prim.index, gl.STATIC_DRAW);
         drawItems.push({
           node,
+          posData: prim.position,
           pos: mk(prim.position, 3),
           norm: mk(prim.normal, 3),
           uv: mk(prim.uv || new Float32Array(prim.position.length / 3 * 2), 2),
@@ -249,7 +290,7 @@ export async function createFelis3D(canvas) {
           indexType: prim.index instanceof Uint32Array
             ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
           material: prim.material,
-          outline: !NO_OUTLINE.test(node.name),
+          outline: !imported && !NO_OUTLINE.test(node.name),
         });
       }
     }
@@ -258,6 +299,32 @@ export async function createFelis3D(canvas) {
   for (const rootIndex of model.roots) walk(rootIndex, null);
   if (gl.getExtension('OES_element_index_uint') === null
       && drawItems.some((d) => d.indexType === gl.UNSIGNED_INT)) return null;
+
+  // Imported avatars arrive at arbitrary scale/origin (and
+  // usually skinned, baked to bind pose by the conversion
+  // script). Normalise bind-pose bounds to the panel figure:
+  // feet at y=0, height ~1.64, centred on x/z.
+  let normalizeMat = identity();
+  if (imported) {
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (const item of drawItems) {
+      const pos = item.posData;
+      for (let i = 0; i < pos.length; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          if (pos[i + k] < min[k]) min[k] = pos[i + k];
+          if (pos[i + k] > max[k]) max[k] = pos[i + k];
+        }
+      }
+    }
+    const height = Math.max(0.001, max[1] - min[1]);
+    const sc = 1.64 / height;
+    normalizeMat = compose(
+      [-(min[0] + max[0]) / 2 * sc, -min[1] * sc,
+        -(min[2] + max[2]) / 2 * sc],
+      [0, 0, 0, 1], [sc, sc, sc]);
+    for (const item of drawItems) delete item.posData;
+  }
 
   const nodeWorld = (node) => {
     const local = compose(
@@ -436,6 +503,8 @@ export async function createFelis3D(canvas) {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     const aspect = w / h;
     const camY = 0.82 + Math.sin(s.pitch) * 2.95;
     const camZ = Math.cos(s.pitch) * 2.95;
@@ -456,7 +525,20 @@ export async function createFelis3D(canvas) {
       }
       for (const item of drawItems) {
         if (pass && !item.outline) continue;
-        const world = nodeWorld(item.node);
+        let world = nodeWorld(item.node);
+        if (imported) {
+          // No named joints on an imported avatar: poses move
+          // the whole figure (sit drops, lie/sleep tip back,
+          // yaw follows walk/turns) instead of limbs.
+          const hop = s.hopT < 0.55
+            ? Math.sin(s.hopT / 0.55 * Math.PI) * 0.07 : 0;
+          const rootPose = compose(
+            [0, -0.30 * s.sit - 0.72 * s.lie + hop
+              + (s.moving ? Math.abs(Math.sin(s.walkPhase)) * 0.022 : 0), 0],
+            quatEuler(-Math.PI / 2 * 0.94 * s.lie, s.yaw, s.tilt),
+            [1, 1 + Math.sin(s.t * 1.15) * 0.006, 1]);
+          world = multiply(rootPose, multiply(normalizeMat, world));
+        }
         gl.uniformMatrix4fv(loc.uModel, false, world);
         gl.uniformMatrix4fv(loc.uMvp, false, multiply(vp, world));
         gl.uniform3f(loc.uCam, 0, camY, camZ);

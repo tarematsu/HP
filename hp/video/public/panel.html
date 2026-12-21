@@ -38,7 +38,14 @@
                 data-figure="2d" aria-checked="true">2Dイラスト</button>
         <button class="figureMode" type="button" role="radio"
                 data-figure="3d" aria-checked="false">3Dイラスト</button>
+        <button class="figureMode" type="button" role="radio"
+                data-figure="booth" aria-checked="false">3D Felis</button>
       </div>
+    </div>
+    <div class="settingRow">
+      <span class="settingLabel">BOOTH Felis</span>
+      <button id="boothModelImport" type="button">モデル読み込み</button>
+      <input id="boothModelFile" type="file" accept=".glb,.vrm" hidden>
     </div>
     <p id="figureModeStatus" role="status"></p>
     <div class="settingRow">

@@ -430,7 +430,7 @@ const MUTE_KEY = 'hp-felis-muted';
 const EAR_KEY = 'hp-felis-ear';
 const ENGINE_KEY = 'hp-felis-voice-engine';
 const FIGURE_KEY = 'hp-felis-figure';
-export const FIGURE_MODES = ['2d', '3d'];
+export const FIGURE_MODES = ['2d', '3d', 'booth'];
 // Minimum gap for unprompted lines; event lines and replies
 // bypass it through their own cooldowns / force flag.
 const SPEAK_MIN_MS = 4 * 60_000;
@@ -451,6 +451,8 @@ function initFelis() {
   const settingsPanel = document.getElementById('panelSettings');
   const engineButtons = [...document.querySelectorAll('.voiceEngine')];
   const figureButtons = [...document.querySelectorAll('.figureMode')];
+  const boothFileInput = document.getElementById('boothModelFile');
+  const boothImportButton = document.getElementById('boothModelImport');
   const figureStatus = document.getElementById('figureModeStatus');
   const engineStatus = document.getElementById('voiceEngineStatus');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -564,10 +566,42 @@ function initFelis() {
   // is active; both share the same state API.
   const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
   let felis3d = null;
+  let felis3dKind = null; // 'illustration' | 'booth'
+  // BOOTH Felis model data stays on this device only
+  // (IndexedDB); it is never uploaded or redistributed.
+  const boothModelStore = {
+    open() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open('hp-felis', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('models');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    },
+    async get() {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const req = db.transaction('models').objectStore('models')
+          .get('booth-felis');
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    },
+    async put(buffer) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const req = db.transaction('models', 'readwrite')
+          .objectStore('models').put(buffer, 'booth-felis');
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    },
+  };
   let figureMode = FIGURE_MODES.includes(localStorage.getItem(FIGURE_KEY))
     ? localStorage.getItem(FIGURE_KEY) : '2d';
   const activeFigure = () =>
-    (figureMode === '3d' && felis3d) ? felis3d : felis2d;
+    ((figureMode === '3d' || figureMode === 'booth') && felis3d)
+      ? felis3d : felis2d;
   const figureApi = new Proxy({}, {
     get: (_target, prop) => {
       const active = activeFigure();
@@ -583,16 +617,36 @@ function initFelis() {
     if (figureStatus) {
       figureStatus.textContent = figureMode === '3d'
         ? 'イラストベースの3Dだよ。ドラッグで回して見られるよ。'
-        : 'イラストの2D全身だよ。';
+        : figureMode === 'booth'
+          ? 'BOOTHのFelisだよ。髪と猫耳は金色にしたよ。'
+          : 'イラストの2D全身だよ。';
     }
   }
   async function applyFigureMode(mode) {
-    if (mode === '3d' && !felis3d) {
+    if ((mode === '3d' || mode === 'booth')
+        && felis3dKind !== (mode === 'booth' ? 'booth' : 'illustration')) {
       try {
         const { createFelis3D } = await import('./felis3d.js');
-        felis3d = await createFelis3D(root.querySelector('.felisCanvas3d'));
+        let buffer = null;
+        if (mode === 'booth') {
+          buffer = await boothModelStore.get().catch(() => null);
+          if (!buffer) {
+            if (figureStatus) {
+              figureStatus.textContent =
+                'BOOTHで入手したFelisのGLB/VRMを「モデル読み込み」から選んでね。端末内だけで使うよ。';
+            }
+            boothFileInput?.click();
+            return;
+          }
+        }
+        felis3d?.setEnabled(false);
+        felis3d = await createFelis3D(
+          root.querySelector('.felisCanvas3d'), buffer);
+        felis3dKind = felis3d
+          ? (mode === 'booth' ? 'booth' : 'illustration') : null;
       } catch {
         felis3d = null;
+        felis3dKind = null;
       }
       if (!felis3d) {
         if (figureStatus) {
@@ -604,7 +658,8 @@ function initFelis() {
     }
     figureMode = mode;
     localStorage.setItem(FIGURE_KEY, figureMode);
-    const is3d = figureMode === '3d' && Boolean(felis3d);
+    const is3d = (figureMode === '3d' || figureMode === 'booth')
+      && Boolean(felis3d);
     root.classList.toggle('mode3d', is3d);
     root.classList.toggle('mode2d', !is3d && Boolean(felis2d));
     felis2d?.setEnabled(!is3d);
@@ -626,7 +681,29 @@ function initFelis() {
   figureApi.setEnabled(true);
   figureApi.setPose(currentPose);
   renderFigureMode();
-  if (figureMode === '3d') applyFigureMode('3d');
+  if (figureMode === '3d' || figureMode === 'booth') {
+    applyFigureMode(figureMode);
+  }
+  boothImportButton?.addEventListener('click', () => {
+    boothFileInput?.click();
+  });
+  boothFileInput?.addEventListener('change', async () => {
+    const file = boothFileInput.files?.[0];
+    boothFileInput.value = '';
+    if (!file) return;
+    const buffer = await file.arrayBuffer().catch(() => null);
+    const magic = buffer && new DataView(buffer).getUint32(0, true);
+    if (magic !== 0x46546c67) { // 'glTF' (GLB / VRM)
+      if (figureStatus) {
+        figureStatus.textContent =
+          'GLB/VRM形式のファイルを選んでね（FBXは変換スクリプトでGLBにしてね）。';
+      }
+      return;
+    }
+    await boothModelStore.put(buffer).catch(() => {});
+    felis3dKind = null; // force reload with the new model
+    applyFigureMode('booth');
+  });
   function setPose(pose, { holdMs = 0 } = {}) {
     currentPose = pose;
     if (holdMs) poseHoldUntil = Date.now() + holdMs;

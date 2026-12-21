@@ -118,6 +118,26 @@ software-rendering the GLB from six angles (headless Chrome
 is unavailable in this VM); real-device display is
 unconfirmed.
 
+Settings also offer a "3D Felis" figure based on the BOOTH
+free avatar Felis (Ryuku Labo, item 5385176), chosen because
+she shares Felis's name. The model data is deliberately NOT
+bundled, committed, or served by the panel: BOOTH/VN3-style
+terms typically allow personal modification but prohibit
+redistribution (including modified data), and the BOOTH page
+itself could not be opened from this VM to confirm the exact
+terms, so the safe shape is local-only. The user downloads
+the model from BOOTH themselves, converts FBX to GLB with
+`hp/video/scripts/convert-booth-felis.py` (bakes bind pose,
+decimates toward ~120k triangles, tints hair/cat-ear
+materials gold), and loads the GLB/VRM via settings; the
+panel stores it only in that device's IndexedDB and never
+uploads it. At load, hair/cat-ear materials are tinted gold
+(white textures take it cleanly), bounds are normalised to
+the panel figure, and poses move the whole figure (no named
+joints), while talk/listen/voice switching stay shared.
+Real-device display of an actual BOOTH conversion is
+unconfirmed.
+
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a

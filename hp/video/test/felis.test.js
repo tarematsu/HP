@@ -235,6 +235,7 @@ test('settings gear sits top-left and switches voice engine live', () => {
   // and the illustration-based 3D model.
   assert.match(html, /data-figure="2d"/);
   assert.match(html, /data-figure="3d"/);
+  assert.match(html, /data-figure="booth"/);
   assert.match(felisJs, /hp-felis-figure/);
   // Gear is fixed to the top-left corner.
   assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
@@ -401,4 +402,31 @@ test('illustration-based 3d felis is lazy, light and jointed', async () => {
   }
   // Illustration textures ride inside the GLB.
   assert.ok(gltf.images.length >= 3);
+});
+
+test('booth felis is local-import only with gold hair and ears', async () => {
+  const felis3dJs = await readFile(
+    new URL('../public/felis3d.js', import.meta.url), 'utf8');
+  const { FELIS_GOLD_TINT, isHairOrEarMaterial } =
+    await import('../public/felis3d.js');
+  assert.deepEqual(FELIS_GOLD_TINT, [1.0, 0.76, 0.32, 1]);
+  for (const name of ['Hair', 'hair_front', 'Ear_L', 'cat ears',
+    'Kami', 'Mimi', 'nekomimi']) {
+    assert.ok(isHairOrEarMaterial(name), name);
+  }
+  for (const name of ['Face', 'Dress', 'heart', 'Skin', '']) {
+    assert.ok(!isHairOrEarMaterial(name), name);
+  }
+  // Model data is never bundled/served: the user imports a
+  // GLB/VRM they downloaded from BOOTH, kept in IndexedDB.
+  assert.match(html, /id="boothModelFile" type="file" accept="\.glb,\.vrm"/);
+  assert.match(felisJs, /indexedDB\.open\('hp-felis'/);
+  assert.match(felisJs, /boothModelStore/);
+  assert.doesNotMatch(felisJs, /booth[^'"]*\.glb/);
+  assert.doesNotMatch(felis3dJs, /booth\.pm|https?:\/\//);
+  // Imported avatars: normalised bounds, whole-figure poses,
+  // NPOT-safe textures, no outline pass on dense meshes.
+  assert.match(felis3dJs, /normalizeMat/);
+  assert.match(felis3dJs, /CLAMP_TO_EDGE/);
+  assert.match(felis3dJs, /outline: !imported/);
 });
