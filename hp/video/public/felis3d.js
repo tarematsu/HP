@@ -1,23 +1,12 @@
-// Illustration-based 3D Felis for the HomePanel Web panel.
-//
-// The model (public/felis/felis3d.glb) is modelled in Blender
-// (scripts/build-felis3d.py) from the turnaround sprites: the
-// illustration's proportions and colours, with face/hair/dress
-// textures cropped from the illustration itself, so she holds up
-// from the front, side, back, above and below. This module is a
-// small self-contained WebGL1 renderer -- toon-step shading plus
-// an inverted-hull outline to keep the illustration look, no
-// library -- and a minimal GLB reader for the subset the build
-// script exports (named node hierarchy, indexed triangles,
-// base-colour textures/factors). It is lazy-imported by felis.js
-// only when the user picks the 3D figure in settings, and the
-// GLB is fetched once from the same origin; D1 reads/writes do
-// not grow. Behaviour mirrors felis2d.js: felis.js drives the
+// 3D Felis for the HomePanel Web panel: a small
+// self-contained WebGL1 renderer -- toon-step shading plus
+// an inverted-hull outline, no library -- and a minimal GLB
+// reader. Lazy-imported by felis.js; D1 reads/writes do not
+// grow. Behaviour mirrors felis2d.js: felis.js drives the
 // same state API (poses stand/sit/lie/sleep, stretch/wave,
-// blink, gaze, mouth, walk swing, hop), and dragging her orbits
-// the view so every angle can be checked by hand.
-
-export const FELIS3D_MODEL = '/felis/felis3d.glb';
+// blink, gaze, mouth, walk swing, hop), and dragging her
+// orbits the view so every angle can be checked by hand.
+//
 // BOOTH "Felis" (Ryuku Labo, item 5385176) base, bundled with
 // the panel: its VN3 licence (ver.20250426) explicitly permits
 // modification, redistribution of modified data, and embedding
@@ -32,24 +21,20 @@ export const FELIS3D_MODEL = '/felis/felis3d.glb';
 // loads felis-base.glb plus one outfit GLB and skins outfit
 // meshes with the base model's animated bones, matching
 // joints by name, so outfits swap without touching the body.
-// Bundled outfits live in FELIS_OUTFIT_MODELS; outfits whose
-// licence forbids redistribution (e.g. the VRoid dirndl pack,
-// built by scripts/build-dirndl-outfit.py) are never bundled
-// -- the panel loads those GLBs from the device's own storage
-// via setOutfit(arrayBuffer). An outfit GLB may carry empty
+// The one outfit is Hyacinth's "Evies Bra and Thong"
+// (credit: hyacinth), built by scripts/build-evies-outfit.py.
+// It is not bundled -- the panel loads that GLB from the
+// device's own storage via setOutfit(arrayBuffer). An outfit GLB may carry empty
 // `hideBase:<nodeName>` marker nodes to hide base meshes it
 // replaces (e.g. the base underwear under a simple outfit),
 // so the two do not layer or z-fight. This renderer skins her on the
 // GPU and drives the real bones (walk, poses, wave, stretch,
 // head/ears/tail, blink and mouth morphs); toon-step shading
-// with a lavender shadow tint, rim light and an inverted-hull
+// with a warm pink shadow tint, rim light and an inverted-hull
 // outline stand in for lilToon. Hair and cat-ear materials
 // are tinted gold so she matches Felis's blonde illustration.
 export const FELIS_BASE_MODEL = '/felis/felis-base.glb';
-export const FELIS_OUTFIT_MODELS = {
-  maid: '/felis/felis-outfit-maid.glb',
-};
-export const FELIS_OUTFITS = ['maid', 'dirndl'];
+export const FELIS_OUTFITS = ['evies'];
 export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
@@ -319,13 +304,14 @@ void main() {
   else base.rgb = pow(base.rgb, vec3(0.4545));
   if (uAlphaTest > 0.5 && base.a < 0.5) discard;
   // lilToon stand-in: half-lambert wrapped light, two cel
-  // steps, shadows tinted lavender instead of grey, plus a
-  // soft warm rim so hair and frills separate from the panel.
+  // steps, shadows tinted warm pink (lilToon skin shadows
+  // lean pink; lavender turned her grey), plus a soft warm
+  // rim so hair and frills separate from the panel.
   vec3 n = normalize(vNorm);
   vec3 light = normalize(vec3(0.45, 0.8, 0.65));
   float diff = dot(n, light) * 0.5 + 0.5;
-  float stepShade = diff > 0.68 ? 1.0 : diff > 0.42 ? 0.90 : 0.78;
-  vec3 shadowTint = mix(vec3(0.84, 0.82, 0.98), vec3(1.0), stepShade);
+  float stepShade = diff > 0.68 ? 1.0 : diff > 0.42 ? 0.88 : 0.74;
+  vec3 shadowTint = mix(vec3(1.02, 0.86, 0.92), vec3(1.0), stepShade);
   vec3 viewDir = normalize(uCam - vWorld);
   float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.22;
   vec3 col = base.rgb * stepShade * shadowTint
@@ -336,20 +322,18 @@ void main() {
 const NO_OUTLINE = /^(faceShell|lid|mouth|headBase)/;
 
 export async function createFelis3D(canvas, kind = 'illustration', options = {}) {
-  const imported = kind === 'booth';
+  const imported = true; // BOOTH Felis is the only figure
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true })
     || canvas.getContext('experimental-webgl');
   if (!gl) return null;
   let model;
   let outfitModel = null;
   try {
-    const res = await fetch(imported ? FELIS_BASE_MODEL : FELIS3D_MODEL);
+    const res = await fetch(FELIS_BASE_MODEL);
     if (!res.ok) return null;
     model = parseGlb(await res.arrayBuffer());
-    if (imported) {
-      const outfitBuffer = options.outfitBuffer
-        || await (await fetch(FELIS_OUTFIT_MODELS.maid)).arrayBuffer();
-      outfitModel = parseGlb(outfitBuffer);
+    if (options.outfitBuffer) {
+      outfitModel = parseGlb(options.outfitBuffer);
     }
   } catch {
     return null;
@@ -957,16 +941,13 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
     setTalking(talking) { s.talking = talking; },
     setListening(listening) { s.listening = listening; },
     hop() { if (!s.reduced) s.hopT = 0; },
-    // Swap the outfit GLB on the same base body. Pass an
-    // ArrayBuffer for a device-local outfit file (licences
-    // that forbid redistribution), or null for the bundled
-    // maid outfit. Joint names must match the base skeleton.
+    // Load the device-local Evies outfit GLB on the base
+    // body. Joint names must match the base skeleton.
     async setOutfit(buffer) {
       if (!imported) return false;
       try {
-        const buf = buffer
-          || await (await fetch(FELIS_OUTFIT_MODELS.maid)).arrayBuffer();
-        const parsed = parseGlb(buf);
+        if (!buffer) return false;
+        const parsed = parseGlb(buffer);
         const bm = await Promise.all(
           parsed.images.map((p) => p.catch(() => null)));
         const tex = makeTextures(bm);

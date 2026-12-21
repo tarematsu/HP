@@ -10,15 +10,19 @@ outfit picker, like the dirndl, rather than bundled.
 
 The Zinfit-heeled FBX variant is fitted onto the Felis base
 by measured cross-sections (bust/hip height, width and
-front/back depth), and its skin weights are remapped onto
-the Felis bones (Chest/Spine/Hips/UpperLeg). The outfit
+front/back depth), then depth-projected onto the base skin
+surface (the bra cups follow the bust instead of sitting on
+it as flat slabs; the bra is also stretched down so its
+lower edge sits under the bust, not at the apex), and its
+skin weights are remapped onto the Felis bones
+(Chest/Spine/Hips/UpperLeg). The outfit
 carries a `hideBase:UnderWear` marker node so the renderer
 hides the base model's underwear instead of layering the
 two. Shoes from the maid outfit GLB are kept.
 
 Usage (needs bpy, e.g. the blender-env venv):
   blender-env/bin/python build-evies-outfit.py \
-      <maid-outfit.glb> <pack.zip> <out.glb>
+      <maid-outfit.glb> <base.glb> <pack.zip> <out.glb>
 """
 import importlib.util
 import io
@@ -152,6 +156,117 @@ def fitted_meshes(fbx_path):
     return meshes
 
 
+
+def skin_surface(base_path):
+    """Base skin vertices/normals in script coords
+    (x right, y height, z front; bind space mirrors x/z)."""
+    gltf, binary = read_glb(base_path)
+    pts = []
+    for node in gltf["nodes"]:
+        if node.get("name") != "Skin" or "mesh" not in node:
+            continue
+        for prim in gltf["meshes"][node["mesh"]]["primitives"]:
+            def read(index):
+                acc = gltf["accessors"][index]
+                view = gltf["bufferViews"][acc["bufferView"]]
+                start = view.get("byteOffset", 0) + \
+                    acc.get("byteOffset", 0)
+                return [struct.unpack_from("<fff", binary,
+                        start + 12 * i)
+                        for i in range(acc["count"])]
+            pos = read(prim["attributes"]["POSITION"])
+            nrm = read(prim["attributes"]["NORMAL"])
+            pts += [((-x, y, -z), (-nx, ny, -nz))
+                    for (x, y, z), (nx, ny, nz) in zip(pos, nrm)]
+    if not pts:
+        raise SystemExit("no Skin mesh in base GLB")
+    return pts
+
+
+def wrap_to_skin(meshes, surface):
+    """Project outfit depth onto the skin surface + offset.
+
+    The cross-section fit alone left the bra cups as flat
+    slabs floating up to 4cm off the bust (median 1.5cm),
+    which read as chest and cloth fused into one lump.
+    Snapping whole vertices to the nearest skin vertex tore
+    the cloth, so only the depth (front/back) or side extent
+    is projected, keeping the cloth silhouette and topology.
+    """
+    torso = [pt for pt, _n in surface
+             if abs(pt[0]) < 0.17 and 0.45 < pt[1] < 0.98]
+    cell = 0.012
+    grid = {}
+    for pt in torso:
+        key = (int(math.floor(pt[0] / cell)),
+               int(math.floor(pt[1] / cell)))
+        grid.setdefault(key, []).append(pt)
+
+    def column(x, y):
+        """Skin front/back z and half-width near (x, y)."""
+        bx = int(math.floor(x / cell))
+        by = int(math.floor(y / cell))
+        for ring in range(5):
+            pts = []
+            for dx in range(-ring, ring + 1):
+                for dy in range(-ring, ring + 1):
+                    if max(abs(dx), abs(dy)) != ring:
+                        continue
+                    pts += grid.get((bx + dx, by + dy), ())
+            near = [pt for pt in pts
+                    if abs(pt[0] - x) < 0.022
+                    and abs(pt[1] - y) < 0.022]
+            if len(near) >= 3:
+                return (max(pt[2] for pt in near),
+                        min(pt[2] for pt in near),
+                        max(abs(pt[0]) for pt in near))
+        return None
+
+    out = []
+    for name, positions, _n, uvs, skins, indices in meshes:
+        wrapped = []
+        for x, y, z in positions:
+            if name == "Bra":
+                # Stretch the cups down under the bust: the
+                # fitted lower edge sat at the apex (y .789
+                # vs apex .794), covering only the top half.
+                y = 0.80 + (y - 0.80) * 1.55 - 0.038
+            col = column(x, y)
+            if col is not None:
+                front, back, half = col
+                # Clamp the projection so panels keep their
+                # own shape instead of collapsing onto skin.
+                limit = 0.020 if name == "Bra" else 0.008
+                if z > 0.018:
+                    # Cups keep a little volume over the bust.
+                    want = front + (0.010 if name == "Bra"
+                                    else 0.005)
+                    z += max(-limit, min(limit, want - z))
+                elif z < -0.018:
+                    want = back - 0.005
+                    z += max(-limit, min(limit, want - z))
+                elif abs(x) > half:
+                    x = math.copysign(half + 0.005, x)
+            wrapped.append((x, y, z))
+        # Recompute smooth normals from the wrapped faces.
+        normals = [[0.0, 0.0, 0.0] for _ in wrapped]
+        for i in range(0, len(indices) - 2, 3):
+            a, b, c = (wrapped[indices[i]],
+                       wrapped[indices[i + 1]],
+                       wrapped[indices[i + 2]])
+            u = [b[k] - a[k] for k in range(3)]
+            v = [c[k] - a[k] for k in range(3)]
+            n = (u[1] * v[2] - u[2] * v[1],
+                 u[2] * v[0] - u[0] * v[2],
+                 u[0] * v[1] - u[1] * v[0])
+            for idx in indices[i:i + 3]:
+                for k in range(3):
+                    normals[idx][k] += n[k]
+        normals = [tuple(v / (math.sqrt(sum(t * t for t in n))
+                              or 1) for v in n) for n in normals]
+        out.append((name, wrapped, normals, uvs, skins, indices))
+    return out
+
 def append_meshes(gltf, binary, meshes, texture_png):
     skin = gltf["skins"][0]
     joint_of = {gltf["nodes"][j]["name"]: i
@@ -234,7 +349,7 @@ def append_meshes(gltf, binary, meshes, texture_png):
 
 
 def main():
-    if len(sys.argv) < 4:
+    if len(sys.argv) < 5:
         raise SystemExit(__doc__)
     gltf, binary = read_glb(sys.argv[1])
     for node in gltf["nodes"]:
@@ -245,13 +360,16 @@ def main():
             node["name"] += "-replaced"
     tmp = pathlib.Path("/tmp/evies-outfit-build")
     tmp.mkdir(exist_ok=True)
-    fbx, texture = extract_pack(sys.argv[2], tmp)
+    fbx, texture = extract_pack(sys.argv[3], tmp)
     img = Image.open(io.BytesIO(texture)).convert("RGB")
+    img = img.point([min(255, 16 + int(v * 0.92))
+                     for v in range(256)] * 3)
     img.thumbnail((1024, 1024))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=88)
-    binary = append_meshes(gltf, binary, fitted_meshes(fbx),
-                           buf.getvalue())
+    meshes = wrap_to_skin(fitted_meshes(fbx),
+                          skin_surface(sys.argv[2]))
+    binary = append_meshes(gltf, binary, meshes, buf.getvalue())
     spec = importlib.util.spec_from_file_location(
         "split_felis", pathlib.Path(__file__).with_name(
             "split-felis-outfits.py"))
@@ -259,7 +377,7 @@ def main():
     spec.loader.exec_module(split)
     gltf, binary = split.subset(gltf, bytes(binary), {
         "Shoes", "eviesBra", "eviesUnderwear"})
-    split.write_glb(gltf, binary, sys.argv[3])
+    split.write_glb(gltf, binary, sys.argv[4])
 
 
 if __name__ == "__main__":

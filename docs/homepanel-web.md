@@ -94,45 +94,22 @@ in the sleep window). The bust-up WebP (`felis/felis.webp`,
 eyelid/mouth
 overlays) remains the fallback when canvas 2D is unavailable.
 (The earlier chibi 3D figure was removed 2026-12-22; the 2D
-full body is the base for further motion work.) Settings also
-offer an illustration-based 3D figure: modelled in Blender
-(`hp/video/scripts/build-felis3d.py`, run with a bpy Python;
-the official Blender tarball was 403 in this VM and apt was
-unreachable, so bpy 4.2.0 from PyPI under Python 3.11 is the
-build path) from the turnaround sprites — same ~6-head
-proportions and colours, face/hair/dress textures cropped
-from the illustration — as a jointed GLB
-(`public/felis/felis3d.glb`, ~450KB, embedded textures)
-rendered by a small self-contained WebGL1 toon renderer
-(`felis3d.js`, inverted-hull outline, no library). It holds
-up from the front, side, back, above and below; dragging her
-orbits the view, she occasionally turns around while idle,
-and poses/gestures/blink/mouth/walk swing share the 2D state
-API. The renderer and GLB lazy-load only when 3D is picked
-in settings (default stays 2D), so the panel pays nothing
-otherwise and D1 reads/writes do not grow. Known limits:
-hair volume is boxier from the side/back than the
-illustration, ribbon bows read as discs from the front, and
-sitting thighs still cross the skirt cloth. Verified by
-software-rendering the GLB from six angles (headless Chrome
-is unavailable in this VM); real-device display is
-unconfirmed.
+full body is the base for further motion work.) The illustration-based 3D figure and the maid/dirndl outfit
+options were removed 2026-12-22: she is always the BOOTH 3D
+Felis in the Evies outfit below, with the 2D full body kept
+only as a silent WebGL-failure fallback.
 
-Settings also offer a "3D Felis" figure based on the BOOTH
-free avatar Felis (Ryuku Labo, item 5385176), chosen because
-she shares Felis's name. Her VN3 licence (ver.20250426,
+The figure is the BOOTH free avatar Felis (Ryuku Labo,
+item 5385176), chosen because she shares Felis's name. Her VN3 licence (ver.20250426,
 confirmed from the licence PDF) explicitly permits
 modification, redistribution of modified data, and embedding
-in software, so the model is bundled, lazy-loaded only when
-picked, and needs no per-device import. Base body and outfits
-are separate GLBs on one skeleton
-(`scripts/split-felis-outfits.py`): `public/felis/felis-base.glb`
-(body/skin/hair/ears/tail/underwear) plus one outfit GLB,
+in software, so the base model is bundled (~750KB) and needs no
+per-device import. Base body and outfit are separate GLBs on
+one skeleton (`scripts/split-felis-outfits.py`):
+`public/felis/felis-base.glb`
+(body/skin/hair/ears/tail/underwear) plus the outfit GLB,
 skinned by the renderer with the base model's animated bones
-(joints matched by name), so settings can swap outfits
-without touching the body. The bundled outfit is the maid
-dress (`public/felis/felis-outfit-maid.glb`); base+maid is
-~1.28MB total.
+(joints matched by name).
 `hp/video/scripts/convert-booth-felis.py` converts the BOOTH
 FBX keeping the full armature, skin weights and blink/mouth
 shape keys, and `hp/video/scripts/build-felis-booth.py` then
@@ -154,30 +131,13 @@ the thighs so they drape when she sits (not a floating
 horizontal ring), the tail carries a constant sideways curl
 under its sway so it flows beside one leg from the front,
 and lying/sleeping rolls her sideways like the 2D figure.
-Toon-step shading with a lavender
+Toon-step shading with a warm pink
 shadow tint, rim light and an inverted-hull outline stand
-in for lilToon. Bounds are normalised to the panel figure;
-talk/listen/voice switching stay shared. A second outfit, a
-dirndl maid costume from a VRoid custom-item pack the user
-supplied, is built by `scripts/build-dirndl-outfit.py`
-(white blouse and dark corset as torso-hugging tubes fitted
-to the base model's measured cross-sections, lacing, puff
-sleeves reaching the shoulder, apron drape lying on the
-skirt front using the pack's bottom texture, frill hem) as a
-separate outfit GLB on the same skeleton. That pack permits
-modification and game/video use but prohibits redistribution,
-so the dirndl GLB is NOT committed or bundled: settings load
-it from a user-picked file into the device's IndexedDB only
-(衣装: メイド服/ディアンドル/衣装読込). A simple black
-outfit from Hyacinth's "Evies Bra and Thong" pack (credit:
-hyacinth; personal/public/free-model use permitted, resale
-of the item itself prohibited) is built the same way by
-`scripts/build-evies-outfit.py`, fitted to the base model's
-measured bust/hip cross-sections with weights remapped to
-the Felis bones, and likewise kept as a device-local file.
-Outfit GLBs may carry `hideBase:<nodeName>` marker nodes;
-the renderer hides those base meshes (the simple outfit
-hides the base underwear) so replaced parts do not layer. Verified by
+in for lilToon; `scripts/retone-felis-base.py` bakes warm
+skin tones into the lilToon-authored body texture (it read
+almost white, skin median RGB 253,242,224, without it). Bounds are normalised to the panel figure;
+talk/listen/voice switching stay shared. The outfit is Hyacinth's "Evies Bra and Thong" pack (credit: hyacinth; personal/public/free-model use permitted, resale of the item itself prohibited), built by `scripts/build-evies-outfit.py`: fitted to the base model's measured bust/hip cross-sections, depth-projected onto the skin surface so the cups follow the bust (the fitted lower edge sat at the bust apex; it is stretched down under the bust), weights remapped to the Felis bones. It is not bundled: settings load it once from a user-picked file into the device's IndexedDB, and it is the default (only) outfit; until loaded she wears the base underwear. Outfit GLBs may carry `hideBase:<nodeName>` marker nodes; the renderer hides those base meshes (the Evies outfit hides the base underwear) so replaced parts do not layer. 
+Verified by
 software-rendering base+outfit GLBs in idle/walk/sit/wave/
 stretch poses from front/side/back; real-device display is
 unconfirmed.

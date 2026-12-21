@@ -136,7 +136,9 @@ def cel_shade(image, levels=5, saturation=1.18):
     rgb = ImageEnhance.Color(img.convert("RGB")).enhance(saturation)
     rgb = rgb.quantize(colors=256, method=Image.MEDIANCUT).convert("RGB")
     step = 255 // (levels - 1)
-    lut = [min(255, 14 + round(v / step) * step) for v in range(256)]
+    # No upward lift: lilToon-authored textures are
+    # already near-white and the lift blew skin out.
+    lut = [min(255, round(v / step) * step) for v in range(256)]
     rgb = rgb.point(lut * 3)
     out = rgb.convert("RGBA")
     out.putalpha(img.getchannel("A"))

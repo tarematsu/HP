@@ -429,10 +429,6 @@ export function poseForPhrase(id) {
 const MUTE_KEY = 'hp-felis-muted';
 const EAR_KEY = 'hp-felis-ear';
 const ENGINE_KEY = 'hp-felis-voice-engine';
-const FIGURE_KEY = 'hp-felis-figure';
-const OUTFIT_KEY = 'hp-felis-outfit';
-export const OUTFIT_MODES = ['maid', 'dirndl'];
-export const FIGURE_MODES = ['2d', '3d', 'booth'];
 // Minimum gap for unprompted lines; event lines and replies
 // bypass it through their own cooldowns / force flag.
 const SPEAK_MIN_MS = 4 * 60_000;
@@ -452,9 +448,6 @@ function initFelis() {
   const settingsButton = document.getElementById('panelSettingsButton');
   const settingsPanel = document.getElementById('panelSettings');
   const engineButtons = [...document.querySelectorAll('.voiceEngine')];
-  const figureButtons = [...document.querySelectorAll('.figureMode')];
-  const figureStatus = document.getElementById('figureModeStatus');
-  const outfitButtons = [...document.querySelectorAll('.outfitMode')];
   const outfitLoadButton = document.querySelector('.outfitLoad');
   const outfitFileInput = document.getElementById('outfitFile');
   const outfitStatus = document.getElementById('outfitStatus');
@@ -560,22 +553,18 @@ function initFelis() {
   renderEngine();
   if (voiceEngine === 'irodori') probeIrodori();
 
-  // The full-body 2D figure is the standard figure; the
-  // illustration-based 3D figure (felis3d.js + felis3d.glb,
-  // modelled in Blender from the turnaround sprites) is
-  // lazy-loaded only when picked in settings, so the panel
-  // pays nothing for it by default. Canvas/WebGL failure
-  // keeps the bust-up WebP / 2D fallback. Behaviour code
-  // talks to figureApi, which forwards to whichever figure
-  // is active; both share the same state API.
+  // The figure is the BOOTH 3D Felis in the Evies outfit
+  // (credit: hyacinth) -- the only figure/outfit, no settings
+  // choice. The outfit GLB is not bundled; it is loaded once
+  // from a file the user picks and kept in this device's
+  // IndexedDB. Until then she wears the base underwear and
+  // the settings status asks for the file. Canvas/WebGL
+  // failure keeps the 2D illustration as a silent fallback.
+  // Behaviour code talks to figureApi, which forwards to
+  // whichever figure is active; both share the state API.
   const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
   let felis3d = null;
-  let felis3dKind = null; // 'illustration' | 'booth'
-  let figureMode = FIGURE_MODES.includes(localStorage.getItem(FIGURE_KEY))
-    ? localStorage.getItem(FIGURE_KEY) : '2d';
-  const activeFigure = () =>
-    ((figureMode === '3d' || figureMode === 'booth') && felis3d)
-      ? felis3d : felis2d;
+  const activeFigure = () => felis3d || felis2d;
   const figureApi = new Proxy({}, {
     get: (_target, prop) => {
       const active = activeFigure();
@@ -583,14 +572,7 @@ function initFelis() {
       return typeof value === 'function' ? value.bind(active) : value;
     },
   });
-  // Outfits are separate GLBs on the same base body. The maid
-  // outfit is bundled; the dirndl pack's licence forbids
-  // redistribution, so that outfit GLB is never served by the
-  // panel -- it is loaded from a file the user picks and kept
-  // only in this device's IndexedDB.
-  let outfitMode = OUTFIT_MODES.includes(localStorage.getItem(OUTFIT_KEY))
-    ? localStorage.getItem(OUTFIT_KEY) : 'maid';
-  let dirndlBuffer = null;
+  let outfitBuffer = null;
   const outfitStore = {
     open() {
       return new Promise((resolve, reject) => {
@@ -619,58 +601,26 @@ function initFelis() {
       });
     },
   };
-  async function loadDirndlBuffer() {
-    if (dirndlBuffer) return dirndlBuffer;
+  async function loadOutfitBuffer() {
+    if (outfitBuffer) return outfitBuffer;
     try {
-      dirndlBuffer = await outfitStore.get('dirndl');
+      // 'dirndl' was the shared device-outfit slot before the
+      // Evies outfit became the only one; keep reading it so
+      // an already-loaded file keeps working.
+      outfitBuffer = await outfitStore.get('evies')
+        || await outfitStore.get('dirndl');
     } catch {
-      dirndlBuffer = null;
+      outfitBuffer = null;
     }
-    return dirndlBuffer;
+    return outfitBuffer;
   }
   function renderOutfit() {
-    for (const button of outfitButtons) {
-      button.setAttribute('aria-checked',
-        String(button.dataset.outfit === outfitMode));
-    }
     if (!outfitStatus) return;
-    outfitStatus.textContent = outfitMode === 'dirndl'
-      ? (dirndlBuffer
-        ? 'ディアンドルだよ。衣装ファイルはこの端末の中だけに保存してるよ。'
-        : 'ディアンドルの衣装ファイル（GLB）を読み込んでね。' +
-          '再配布できない衣装だから、端末内だけに保存するよ。')
-      : 'メイド服だよ。素体と衣装は別々に持ってるから着せ替えできるよ。';
-  }
-  async function applyOutfit(mode) {
-    if (mode === 'dirndl' && !(await loadDirndlBuffer())) {
-      outfitMode = 'dirndl';
-      localStorage.setItem(OUTFIT_KEY, outfitMode);
-      renderOutfit();
-      outfitFileInput?.click();
-      return;
-    }
-    outfitMode = mode;
-    localStorage.setItem(OUTFIT_KEY, outfitMode);
-    renderOutfit();
-    if (felis3dKind === 'booth' && felis3d) {
-      const ok = await felis3d.setOutfit(
-        mode === 'dirndl' ? dirndlBuffer : null);
-      if (!ok && outfitStatus) {
-        outfitStatus.textContent =
-          'その衣装ファイルは読み込めなかったから、前の衣装のままにするね。';
-      }
-    } else if (figureMode !== 'booth') {
-      applyFigureMode('booth');
-    }
-  }
-  for (const button of outfitButtons) {
-    button.addEventListener('click', () => {
-      audioUnlocked = true;
-      if (button.dataset.outfit !== outfitMode
-          || (button.dataset.outfit === 'dirndl' && !dirndlBuffer)) {
-        applyOutfit(button.dataset.outfit);
-      }
-    });
+    outfitStatus.textContent = outfitBuffer
+      ? 'Eviesの衣装だよ（credit: hyacinth）。' +
+        '衣装ファイルはこの端末の中だけに保存してるよ。'
+      : 'Evies衣装のGLBファイルを読み込んでね（credit: hyacinth）。' +
+        '同梱できない衣装だから、端末内だけに保存するよ。';
   }
   outfitLoadButton?.addEventListener('click', () => {
     audioUnlocked = true;
@@ -685,9 +635,14 @@ function initFelis() {
       if (new DataView(buffer).getUint32(0, true) !== 0x46546c67) {
         throw new Error('not glb');
       }
-      dirndlBuffer = buffer;
-      await outfitStore.set('dirndl', buffer);
-      await applyOutfit('dirndl');
+      outfitBuffer = buffer;
+      await outfitStore.set('evies', buffer);
+      renderOutfit();
+      if (felis3d && !(await felis3d.setOutfit(buffer))
+          && outfitStatus) {
+        outfitStatus.textContent =
+          'その衣装ファイルは読み込めなかったよ。';
+      }
     } catch {
       if (outfitStatus) {
         outfitStatus.textContent =
@@ -696,75 +651,28 @@ function initFelis() {
     }
   });
   renderOutfit();
-  if (outfitMode === 'dirndl') {
-    loadDirndlBuffer().then(renderOutfit);
-  }
-  function renderFigureMode() {
-    for (const button of figureButtons) {
-      button.setAttribute('aria-checked',
-        String(button.dataset.figure === figureMode));
-    }
-    if (figureStatus) {
-      figureStatus.textContent = figureMode === '3d'
-        ? 'イラストベースの3Dだよ。ドラッグで回して見られるよ。'
-        : figureMode === 'booth'
-          ? 'BOOTHのFelisだよ。金髪の猫耳で、衣装は下で着せ替えできるよ。'
-          : 'イラストの2D全身だよ。';
-    }
-  }
-  async function applyFigureMode(mode) {
-    if ((mode === '3d' || mode === 'booth')
-        && felis3dKind !== (mode === 'booth' ? 'booth' : 'illustration')) {
-      try {
-        const { createFelis3D } = await import('./felis3d.js');
-        felis3d?.setEnabled(false);
-        felis3d = await createFelis3D(
-          root.querySelector('.felisCanvas3d'),
-          mode === 'booth' ? 'booth' : 'illustration',
-          mode === 'booth' && outfitMode === 'dirndl'
-            ? { outfitBuffer: await loadDirndlBuffer() } : {});
-        felis3dKind = felis3d
-          ? (mode === 'booth' ? 'booth' : 'illustration') : null;
-      } catch {
-        felis3d = null;
-        felis3dKind = null;
-      }
-      if (!felis3d) {
-        if (figureStatus) {
-          figureStatus.textContent =
-            'この端末では3Dを表示できなかったから、2Dのままにするね。';
-        }
-        mode = '2d';
-      }
-    }
-    figureMode = mode;
-    localStorage.setItem(FIGURE_KEY, figureMode);
-    const is3d = (figureMode === '3d' || figureMode === 'booth')
-      && Boolean(felis3d);
-    root.classList.toggle('mode3d', is3d);
-    root.classList.toggle('mode2d', !is3d && Boolean(felis2d));
-    felis2d?.setEnabled(!is3d);
-    felis3d?.setEnabled(is3d);
-    figureApi.setReduced(reduced);
-    figureApi.setPose(currentPose);
-    renderFigureMode();
-  }
-  for (const button of figureButtons) {
-    button.addEventListener('click', () => {
-      audioUnlocked = true;
-      if (button.dataset.figure !== figureMode) {
-        applyFigureMode(button.dataset.figure);
-      }
-    });
-  }
   root.classList.toggle('mode2d', Boolean(felis2d));
   figureApi.setReduced(reduced);
   figureApi.setEnabled(true);
   figureApi.setPose(currentPose);
-  renderFigureMode();
-  if (figureMode === '3d' || figureMode === 'booth') {
-    applyFigureMode(figureMode);
-  }
+  (async () => {
+    try {
+      const { createFelis3D } = await import('./felis3d.js');
+      felis3d = await createFelis3D(
+        root.querySelector('.felisCanvas3d'), 'booth',
+        { outfitBuffer: await loadOutfitBuffer() });
+    } catch {
+      felis3d = null;
+    }
+    renderOutfit();
+    if (!felis3d) return; // 2D fallback stays
+    root.classList.add('mode3d');
+    root.classList.remove('mode2d');
+    felis2d?.setEnabled(false);
+    felis3d.setEnabled(true);
+    figureApi.setReduced(reduced);
+    figureApi.setPose(currentPose);
+  })();
   function setPose(pose, { holdMs = 0 } = {}) {
     currentPose = pose;
     if (holdMs) poseHoldUntil = Date.now() + holdMs;
