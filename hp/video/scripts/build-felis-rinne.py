@@ -23,8 +23,10 @@ How the merge stays animation-safe:
     (lilToon-authored, near-white as-is) and downscaled;
     a COLOR_0 AO bake (underbust, armpits, inner thighs)
     keeps curved forms modelled under the toon steps
-  - the base underwear is refitted to the new hips so the
-    bare figure stays decent until the Evies outfit loads
+  - the base underwear is refitted to the new hips; she
+    wears it as her default (no outfit layer)
+  - afterwards run retone-felis-face.py on the output so
+    the face skin median matches the body skin median
 
 Usage (needs bpy, e.g. the blender-env venv):
   blender-env/bin/python build-felis-rinne.py \

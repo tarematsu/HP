@@ -448,9 +448,6 @@ function initFelis() {
   const settingsButton = document.getElementById('panelSettingsButton');
   const settingsPanel = document.getElementById('panelSettings');
   const engineButtons = [...document.querySelectorAll('.voiceEngine')];
-  const outfitLoadButton = document.querySelector('.outfitLoad');
-  const outfitFileInput = document.getElementById('outfitFile');
-  const outfitStatus = document.getElementById('outfitStatus');
   const engineStatus = document.getElementById('voiceEngineStatus');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -553,13 +550,12 @@ function initFelis() {
   renderEngine();
   if (voiceEngine === 'irodori') probeIrodori();
 
-  // The figure is the BOOTH 3D Felis in the Evies outfit
-  // (credit: hyacinth) -- the only figure/outfit, no settings
-  // choice. The outfit GLB is not bundled; it is loaded once
-  // from a file the user picks and kept in this device's
-  // IndexedDB. Until then she wears the base underwear and
-  // the settings status asks for the file. Canvas/WebGL
-  // failure keeps the 2D illustration as a silent fallback.
+  // The figure is the BOOTH 3D Felis in her base underwear
+  // -- no outfit, no settings choice. Canvas/WebGL failure
+  // keeps the 2D illustration as a silent fallback. The
+  // stage stays hidden (figure-loading) until the 3D figure
+  // is ready or has failed, so the old bust-up / 2D figure
+  // never flashes while the model loads.
   // Behaviour code talks to figureApi, which forwards to
   // whichever figure is active; both share the state API.
   const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
@@ -572,85 +568,6 @@ function initFelis() {
       return typeof value === 'function' ? value.bind(active) : value;
     },
   });
-  let outfitBuffer = null;
-  const outfitStore = {
-    open() {
-      return new Promise((resolve, reject) => {
-        const req = indexedDB.open('hp-felis-outfits', 1);
-        req.onupgradeneeded = () => req.result.createObjectStore('outfits');
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-    },
-    async get(key) {
-      const db = await this.open();
-      return new Promise((resolve, reject) => {
-        const req = db.transaction('outfits').objectStore('outfits')
-          .get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-    },
-    async set(key, value) {
-      const db = await this.open();
-      return new Promise((resolve, reject) => {
-        const req = db.transaction('outfits', 'readwrite')
-          .objectStore('outfits').put(value, key);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
-    },
-  };
-  async function loadOutfitBuffer() {
-    if (outfitBuffer) return outfitBuffer;
-    try {
-      // 'dirndl' was the shared device-outfit slot before the
-      // Evies outfit became the only one; keep reading it so
-      // an already-loaded file keeps working.
-      outfitBuffer = await outfitStore.get('evies')
-        || await outfitStore.get('dirndl');
-    } catch {
-      outfitBuffer = null;
-    }
-    return outfitBuffer;
-  }
-  function renderOutfit() {
-    if (!outfitStatus) return;
-    outfitStatus.textContent = outfitBuffer
-      ? 'Eviesの衣装だよ（credit: hyacinth）。' +
-        '衣装ファイルはこの端末の中だけに保存してるよ。'
-      : 'Evies衣装のGLBファイルを読み込んでね（credit: hyacinth）。' +
-        '同梱できない衣装だから、端末内だけに保存するよ。';
-  }
-  outfitLoadButton?.addEventListener('click', () => {
-    audioUnlocked = true;
-    outfitFileInput?.click();
-  });
-  outfitFileInput?.addEventListener('change', async () => {
-    const file = outfitFileInput.files?.[0];
-    outfitFileInput.value = '';
-    if (!file) return;
-    try {
-      const buffer = await file.arrayBuffer();
-      if (new DataView(buffer).getUint32(0, true) !== 0x46546c67) {
-        throw new Error('not glb');
-      }
-      outfitBuffer = buffer;
-      await outfitStore.set('evies', buffer);
-      renderOutfit();
-      if (felis3d && !(await felis3d.setOutfit(buffer))
-          && outfitStatus) {
-        outfitStatus.textContent =
-          'その衣装ファイルは読み込めなかったよ。';
-      }
-    } catch {
-      if (outfitStatus) {
-        outfitStatus.textContent =
-          'GLBファイルじゃないみたい。衣装のGLBを選んでね。';
-      }
-    }
-  });
-  renderOutfit();
   root.classList.toggle('mode2d', Boolean(felis2d));
   figureApi.setReduced(reduced);
   figureApi.setEnabled(true);
@@ -659,19 +576,21 @@ function initFelis() {
     try {
       const { createFelis3D } = await import('./felis3d.js');
       felis3d = await createFelis3D(
-        root.querySelector('.felisCanvas3d'), 'booth',
-        { outfitBuffer: await loadOutfitBuffer() });
+        root.querySelector('.felisCanvas3d'), 'booth');
     } catch {
       felis3d = null;
     }
-    renderOutfit();
-    if (!felis3d) return; // 2D fallback stays
-    root.classList.add('mode3d');
-    root.classList.remove('mode2d');
-    felis2d?.setEnabled(false);
-    felis3d.setEnabled(true);
-    figureApi.setReduced(reduced);
-    figureApi.setPose(currentPose);
+    if (felis3d) {
+      root.classList.add('mode3d');
+      root.classList.remove('mode2d');
+      felis2d?.setEnabled(false);
+      felis3d.setEnabled(true);
+      figureApi.setReduced(reduced);
+      figureApi.setPose(currentPose);
+    }
+    // Reveal only now: 3D on success, 2D fallback on failure,
+    // with no flash of either old figure in between.
+    root.classList.remove('figure-loading');
   })();
   function setPose(pose, { holdMs = 0 } = {}) {
     currentPose = pose;

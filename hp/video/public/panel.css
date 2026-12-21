@@ -108,7 +108,7 @@ header {
 }
 .settingRow > button[aria-pressed="true"] { color: var(--text); }
 .settingRow > button:disabled { opacity: .45; cursor: default; }
-#voiceEngineStatus, #figureModeStatus, #outfitStatus {
+#voiceEngineStatus {
   margin: .1rem 0 .3rem;
   color: var(--muted);
   font-size: .85rem;
@@ -244,6 +244,10 @@ footer { text-align: right; margin-top: .8rem; }
   filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
 }
 #felis.mode2d .felisCanvas2d { display: block; }
+/* Until the 3D figure is ready (or has failed and the 2D
+   fallback takes over) the stage stays hidden, so the old
+   bust-up / 2D figure never flashes on load. */
+#felis.figure-loading .felisStage { visibility: hidden; }
 #felis.mode3d .felisCanvas3d { display: block; touch-action: none; }
 #felis.mode2d .felisStage img,
 #felis.mode2d .felisLid,

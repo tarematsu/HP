@@ -232,11 +232,18 @@ test('settings gear sits top-left and switches voice engine live', () => {
   assert.match(html, /data-engine="chibi"/);
   assert.match(html, /data-engine="irodori"/);
   // No figure/outfit choices: she is always the BOOTH 3D
-  // Felis in the Evies outfit (device-loaded, credit shown).
+  // Felis in her base underwear, with no outfit loading.
   assert.doesNotMatch(html, /data-figure=/);
   assert.doesNotMatch(html, /data-outfit=/);
-  assert.match(html, /class="outfitLoad"/);
-  assert.match(felisJs, /credit: hyacinth/);
+  assert.doesNotMatch(html, /outfitLoad|outfitFile|outfitStatus/);
+  assert.doesNotMatch(felisJs, /indexedDB|loadOutfit|setOutfit/);
+  // The stage stays hidden until the 3D figure is ready (or
+  // has failed), so the old bust-up / 2D figure never
+  // flashes while the model loads.
+  assert.match(html, /id="felis" class="figure-loading"/);
+  assert.match(html, /rel="modulepreload" href="\/felis3d\.js"/);
+  assert.match(css, /#felis\.figure-loading \.felisStage \{ visibility: hidden; \}/);
+  assert.match(felisJs, /classList\.remove\('figure-loading'\)/);
   // Gear is fixed to the top-left corner.
   assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
   // Both engines are pre-generated clip banks; no model,
@@ -389,14 +396,13 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felis3dJs, /vec3\(1\.02, 0\.86, 0\.92\)/);
 });
 
-test('booth felis base is bundled, evies outfit device-local', async () => {
+test('booth felis base is bundled, no outfit layer', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
-  const { FELIS_BASE_MODEL, FELIS_OUTFITS,
+  const { FELIS_BASE_MODEL,
     FELIS_GOLD_TINT, FELIS_BOOTH_JOINTS,
     isHairOrEarMaterial } = await import('../public/felis3d.js');
   assert.equal(FELIS_BASE_MODEL, '/felis/felis-base.glb');
-  assert.deepEqual(FELIS_OUTFITS, ['evies']);
   assert.deepEqual(FELIS_GOLD_TINT, [1.0, 0.76, 0.32, 1]);
   for (const name of ['Hair', 'hair_front', 'Ear_L', 'cat ears',
     'Kami', 'Mimi', 'nekomimi']) {
@@ -407,18 +413,10 @@ test('booth felis base is bundled, evies outfit device-local', async () => {
   }
   // VN3 licence (Felis head) and the RINNE terms (body below
   // the neck) permit modification/redistribution, so the base
-  // body is bundled same-origin. The Evies outfit
-  // (credit: hyacinth) is not bundled: it loads from a
-  // user-picked file into this device's IndexedDB only, and
-  // is the default (only) outfit.
-  assert.match(html, /id="outfitFile"/);
-  assert.match(felisJs, /indexedDB\.open\('hp-felis-outfits'/);
-  assert.doesNotMatch(felis3dJs, /felis-outfit-(maid|dirndl|evies)/);
-  assert.match(felis3dJs, /async setOutfit\(buffer\)/);
-  // Outfits may hide base meshes they replace (hideBase:).
-  assert.match(felis3dJs, /hideBase:/);
-  assert.match(felis3dJs, /applyOutfitVisibility/);
-  assert.match(felisJs, /'booth',\n        \{ outfitBuffer: await loadOutfitBuffer\(\) \}/);
+  // body is bundled same-origin. She wears the base
+  // underwear only: no outfit GLB, loader or device storage.
+  assert.doesNotMatch(felis3dJs, /outfit/i);
+  assert.doesNotMatch(felisJs, /outfitBuffer|setOutfit/);
   assert.doesNotMatch(felis3dJs, /booth\.pm|https?:\/\//);
   // Normalised bounds, GPU skinning on the real bones with
   // blink/mouth morphs, NPOT-safe textures, and a toon
@@ -488,6 +486,14 @@ test('booth felis base is bundled, evies outfit device-local', async () => {
   assert.match(felis3dJs, /moveBlend/);
   assert.match(felis3dJs, /UpperLeg\.L[\s\S]{0,80}swing \* 0\.55 \+ 1\.35/);
   assert.match(felis3dJs, /LowerLeg\.L[\s\S]{0,80}-kneeL - 1\.30/);
+  // Animation follow-through: transition velocity lean,
+  // speech-energy gestures, listening nod pulses, idle
+  // micro-actions, spring head lag and double blink.
+  for (const marker of [/sitVel/, /lieVel/, /talkEnergy/,
+    /nodPulse/, /idleAct/, /headLagVX/, /doubleBlink/,
+    /swingLag/, /footTap/, /actShrug/]) {
+    assert.match(felis3dJs, marker);
+  }
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,

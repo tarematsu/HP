@@ -94,10 +94,13 @@ in the sleep window). The bust-up WebP (`felis/felis.webp`,
 eyelid/mouth
 overlays) remains the fallback when canvas 2D is unavailable.
 (The earlier chibi 3D figure was removed 2026-12-22; the 2D
-full body is the base for further motion work.) The illustration-based 3D figure and the maid/dirndl outfit
-options were removed 2026-12-22: she is always the BOOTH 3D
-Felis in the Evies outfit below, with the 2D full body kept
-only as a silent WebGL-failure fallback.
+full body is the base for further motion work.) The illustration-based 3D figure and the maid/dirndl/Evies
+outfit options were removed 2026-12-22: she is always the
+BOOTH 3D Felis below in her base underwear, with the 2D full
+body kept only as a silent WebGL-failure fallback. The stage
+stays hidden until the 3D figure is ready (or has failed), so
+the old bust-up / 2D figure never flashes while the model
+loads.
 
 The figure keeps the BOOTH free avatar Felis (Ryuku Labo,
 item 5385176, chosen because she shares Felis's name) for
@@ -144,27 +147,19 @@ anticipation crouch, tuck and landing absorption,
 wave/stretch envelopes with overshoot and hold, sitting
 hands toward thighs, layered talking gestures, listening
 lean, and asymmetric blink. Verified by software-rendering
-base+outfit from eight angles, in idle/walk/wave/stretch/
+the base figure from eight angles, in idle/walk/wave/stretch/
 hop/sit/lie/talk poses, and recording the motion; real-device
 display is unconfirmed. Bounds are normalised to the panel
-figure; talk/listen/voice switching stay shared. The outfit
-is Hyacinth's "Evies Bra and Thong" pack (credit: hyacinth;
-personal/public/free-model use permitted, resale of the item
-itself prohibited), built by `scripts/build-evies-outfit.py`:
-fitted to the RINNE body's measured bust/hip cross-sections,
-depth-projected onto the skin surface so the cups follow the
-bust (stretched down under the bust), then cup-shaped (lobe
-volume, centre valley, underbust crease, hugging band/top
-edges) with baked COLOR_0 cloth shading and a lifted, grained
-cloth texture, weights remapped to the Felis bones; the
-script detects the base bind-space orientation from the tail
-so the outfit lands on the right side of the body. It is not
-bundled: settings load it once from a user-picked file into
-the device's IndexedDB, and it is the default (only) outfit;
-until loaded she wears the base underwear. Outfit GLBs may
-carry `hideBase:<nodeName>` marker nodes; the renderer hides
-those base meshes (the Evies outfit hides the base
-underwear) so replaced parts do not layer.
+figure; talk/listen/voice switching stay shared. Face skin is
+matched to the body skin by `scripts/retone-felis-face.py`
+(skin-median gain on the face texture, eyes/blush untouched),
+since the head and body packs sat at different tones.
+Animation follow-through includes transition-velocity lean
+(sitting down / lying down / standing up), speech-energy
+gestures, listening nod pulses, idle micro-actions (glance /
+shrug / head tilt), spring head lag with settle, arm swing
+lag, sitting foot-tap, sleeping sigh and occasional double
+blink.
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a

@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#0b0f14">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <link rel="stylesheet" href="/panel.css">
+  <link rel="modulepreload" href="/felis3d.js">
   <title>HomePanel</title>
 </head>
 <body>
@@ -30,15 +31,6 @@
       </div>
     </div>
     <p id="voiceEngineStatus" role="status"></p>
-    </div>
-    <div class="settingRow">
-      <span class="settingLabel">衣装</span>
-      <div class="settingSeg">
-        <button class="outfitLoad" type="button">衣装読込</button>
-      </div>
-    </div>
-    <p id="outfitStatus" role="status"></p>
-    <input id="outfitFile" type="file" accept=".glb,model/gltf-binary" hidden>
     <div class="settingRow">
       <span class="settingLabel">声のオン/オフ</span>
       <button class="felisMute" type="button" aria-pressed="false">声オン</button>
@@ -79,7 +71,7 @@
     </footer>
   </main>
 
-  <div id="felis" aria-label="フェリス">
+  <div id="felis" class="figure-loading" aria-label="フェリス">
     <div class="felisBubble" role="status" aria-live="polite">
       <div class="felisText"></div>
       <div class="felisSub" hidden></div>
