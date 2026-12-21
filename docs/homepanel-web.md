@@ -53,11 +53,11 @@ while the page is hidden or while she is speaking, and
 
 She is a full-body 2D figure (`felis2d.js`): the avatar
 illustration itself, extended to a full body with balanced
-~5.5-head proportions (waist and skirt hem raised, legs
-lengthened; the first extension read top-heavy). A
+~6-head proportions (smaller head, longer legs, hem above
+the knees; earlier extensions read top-heavy). A
 five-view turnaround sheet (front / side / back / from
 above / from below, `felis/felis-full.webp` plus
-`felis-side/back/top/bottom.webp`, ~80KB each, one scale;
+`felis-side/back/top/bottom.webp`, 63–107KB each, one scale;
 built by `hp/video/scripts/make-felis-fullbody.py --sheet`
 from an image-model turnaround of the bust-up avatar on a
 magenta background, chroma-keyed and sliced) lets her hold

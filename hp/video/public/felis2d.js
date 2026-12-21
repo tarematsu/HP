@@ -43,71 +43,71 @@ export const FELIS2D_VIEWS = {
 };
 const SPRITE_PARTS = {
   head: {
-    joint: [0.48, 0.255],
-    poly: [[0.02, 0.13], [0.05, 0.05], [0.20, 0.012], [0.42, 0],
-      [0.64, 0.012], [0.82, 0.05], [0.94, 0.14], [0.90, 0.24],
-      [0.74, 0.275], [0.60, 0.26], [0.48, 0.275], [0.36, 0.26],
-      [0.24, 0.275], [0.10, 0.245], [0.04, 0.20]],
+    joint: [0.49, 0.20],
+    poly: [[0.10, 0.10], [0.14, 0.04], [0.30, 0.01], [0.50, 0],
+      [0.68, 0.01], [0.82, 0.05], [0.87, 0.11], [0.83, 0.185],
+      [0.70, 0.215], [0.58, 0.20], [0.49, 0.215], [0.38, 0.20],
+      [0.26, 0.215], [0.13, 0.19], [0.09, 0.15]],
   },
   // Arms split at the elbow, legs at the knee; polygons
   // overlap so bends never open a gap, and forearm/shin
   // transforms chain to the upper arm/thigh.
   armL: {
-    joint: [0.22, 0.30],
-    poly: [[0.24, 0.27], [0.11, 0.29], [0.085, 0.40], [0.13, 0.435],
-      [0.15, 0.48], [0.28, 0.48], [0.29, 0.40], [0.29, 0.30]],
+    joint: [0.205, 0.235],
+    poly: [[0.22, 0.21], [0.12, 0.225], [0.09, 0.315], [0.13, 0.34],
+      [0.145, 0.42], [0.25, 0.42], [0.26, 0.32], [0.26, 0.235]],
   },
   foreL: {
-    joint: [0.205, 0.445],
-    poly: [[0.14, 0.41], [0.27, 0.41], [0.255, 0.44], [0.26, 0.635],
-      [0.185, 0.645], [0.155, 0.59], [0.16, 0.44]],
+    joint: [0.19, 0.40],
+    poly: [[0.13, 0.36], [0.25, 0.36], [0.235, 0.40], [0.24, 0.565],
+      [0.175, 0.575], [0.145, 0.52], [0.15, 0.40]],
   },
   armR: {
-    joint: [0.74, 0.30],
-    poly: [[0.72, 0.27], [0.85, 0.29], [0.875, 0.40], [0.83, 0.435],
-      [0.81, 0.48], [0.68, 0.48], [0.67, 0.40], [0.67, 0.30]],
+    joint: [0.755, 0.235],
+    poly: [[0.74, 0.21], [0.84, 0.225], [0.87, 0.315], [0.83, 0.34],
+      [0.815, 0.42], [0.71, 0.42], [0.70, 0.32], [0.70, 0.235]],
   },
   foreR: {
-    joint: [0.755, 0.445],
-    poly: [[0.82, 0.41], [0.69, 0.41], [0.705, 0.44], [0.70, 0.635],
-      [0.775, 0.645], [0.805, 0.59], [0.80, 0.44]],
+    joint: [0.77, 0.40],
+    poly: [[0.83, 0.36], [0.71, 0.36], [0.725, 0.40], [0.72, 0.565],
+      [0.785, 0.575], [0.815, 0.52], [0.81, 0.40]],
   },
   skirt: {
-    joint: [0.49, 0.44],
-    poly: [[0.27, 0.43], [0.71, 0.43], [0.98, 0.675], [0.88, 0.70],
-      [0.49, 0.71], [0.10, 0.70], [0.02, 0.675]],
+    joint: [0.48, 0.36],
+    poly: [[0.26, 0.345], [0.70, 0.345], [0.97, 0.575], [0.88, 0.605],
+      [0.48, 0.615], [0.09, 0.605], [0.02, 0.575]],
   },
   legL: {
-    joint: [0.36, 0.68],
-    poly: [[0.285, 0.68], [0.435, 0.68], [0.44, 0.845], [0.28, 0.845],
-      [0.275, 0.76]],
+    joint: [0.285, 0.585],
+    poly: [[0.20, 0.585], [0.37, 0.585], [0.375, 0.775], [0.195, 0.775],
+      [0.19, 0.68]],
   },
   shinL: {
-    joint: [0.36, 0.80],
-    poly: [[0.28, 0.78], [0.44, 0.78], [0.455, 0.998], [0.255, 0.998]],
+    joint: [0.285, 0.75],
+    poly: [[0.195, 0.72], [0.375, 0.72], [0.39, 0.998], [0.175, 0.998]],
   },
   legR: {
-    joint: [0.60, 0.68],
-    poly: [[0.525, 0.68], [0.675, 0.68], [0.685, 0.845], [0.53, 0.845],
-      [0.53, 0.76]],
+    joint: [0.625, 0.585],
+    poly: [[0.54, 0.585], [0.71, 0.585], [0.715, 0.775], [0.535, 0.775],
+      [0.53, 0.68]],
   },
   shinR: {
-    joint: [0.60, 0.80],
-    poly: [[0.53, 0.78], [0.685, 0.78], [0.705, 0.998], [0.505, 0.998]],
+    joint: [0.625, 0.75],
+    poly: [[0.535, 0.72], [0.715, 0.72], [0.74, 0.998], [0.515, 0.998]],
   },
 };
 // Whole-limb outlines: torso is the sprite minus these
 // (split parts overlap, so cannot be the cut-out); the
 // skirt clip excludes the arms resting over it.
 const SPRITE_LIMBS = [
-  [[0.24,0.27],[0.11,0.29],[0.085,0.40],[0.13,0.435],[0.16,0.44],[0.155,0.59],[0.185,0.645],[0.26,0.635],[0.255,0.44],[0.29,0.40],[0.29,0.30]],
-  [[0.72,0.27],[0.85,0.29],[0.875,0.40],[0.83,0.435],[0.80,0.44],[0.805,0.59],[0.775,0.645],[0.70,0.635],[0.705,0.44],[0.67,0.40],[0.67,0.30]],
-  [[0.285,0.68],[0.435,0.68],[0.455,0.998],[0.255,0.998],[0.275,0.76]],
-  [[0.525,0.68],[0.675,0.68],[0.705,0.998],[0.505,0.998],[0.53,0.76]],
+  [[0.22,0.21],[0.12,0.225],[0.09,0.315],[0.13,0.34],[0.15,0.40],[0.145,0.52],[0.175,0.575],[0.24,0.565],[0.235,0.40],[0.26,0.32],[0.26,0.235]],
+  [[0.74,0.21],[0.84,0.225],[0.87,0.315],[0.83,0.34],[0.81,0.40],[0.815,0.52],[0.785,0.575],[0.72,0.565],[0.725,0.40],[0.70,0.32],[0.70,0.235]],
+  [[0.20,0.585],[0.37,0.585],[0.39,0.998],[0.175,0.998],[0.19,0.68]],
+  [[0.54,0.585],[0.71,0.585],[0.74,0.998],[0.515,0.998],[0.53,0.68]],
 ];
 // Overlay landmarks.
-const SPRITE_EYES = [[0.37, 0.155], [0.59, 0.155]];
-const SPRITE_MOUTH = [0.48, 0.198];
+const SPRITE_EYES = [[0.405, 0.12], [0.59, 0.12]];
+const SPRITE_MOUTH = [0.50, 0.155];
 
 const W = 480;
 const H = 702;
@@ -799,7 +799,7 @@ export function createFelis2D(canvas) {
     ctx.translate(-240, -680 + bodyY);
     // Sprite rect: the illustration's own proportions, so
     // she stands narrower than the procedural figure did.
-    ctx.translate(122, 8);
+    ctx.translate(132.5, 8);
 
     // Other angles (profile/back/above/below) as whole
   // turnaround sprites, swapped inside a rotation squeeze.
@@ -825,25 +825,25 @@ export function createFelis2D(canvas) {
         * (1 + breath * 0.003);
       const viewW = viewH * viewImg.width / viewImg.height;
       ctx.save();
-      ctx.translate(118, 672);
+      ctx.translate(107.5, 672);
       ctx.scale(squeezeX * yawFlip, squeezeY);
-      ctx.translate(-118, -672);
-      const vx = 118 - viewW / 2;
+      ctx.translate(-107.5, -672);
+      const vx = 107.5 - viewW / 2;
       const vy = 672 - viewH;
       if (view === 'side' && walk > 0.02) {
         // Scissor the profile legs below the skirt hem so
         // walking in profile still steps; the upper body
         // drawn over the top hides the clip seam.
-        const hipX = vx + viewW * 0.45;
-        const hipY = vy + viewH * 0.68;
+        const hipX = vx + viewW * 0.52;
+        const hipY = vy + viewH * 0.58;
         // Both profile legs overlap, so draw the leg strip
         // twice: a darkened far leg and the near leg,
         // scissoring around the hip.
         for (const [phase, far] of [[-swing, true], [swing, false]]) {
           ctx.save();
           ctx.beginPath();
-          ctx.rect(vx + viewW * 0.26, vy + viewH * 0.66,
-            viewW * 0.38, viewH * 0.34);
+          ctx.rect(vx + viewW * 0.30, vy + viewH * 0.565,
+            viewW * 0.52, viewH * 0.435);
           ctx.clip();
           if (far) ctx.filter = 'brightness(0.72)';
           ctx.translate(hipX, hipY);
@@ -854,7 +854,7 @@ export function createFelis2D(canvas) {
         }
         ctx.save();
         ctx.beginPath();
-        ctx.rect(vx, vy, viewW, viewH * 0.70);
+        ctx.rect(vx, vy, viewW, viewH * 0.615);
         ctx.clip();
         ctx.drawImage(viewImg, vx, vy, viewW, viewH);
         ctx.restore();
@@ -868,22 +868,22 @@ export function createFelis2D(canvas) {
 
     // Underlay plugs gaps rotated parts leave behind.
     ctx.save();
-    ctx.scale(236, 672);
-    ell(0.49, 0.265, 0.07, 0.032, SKIN_SHADE);
-    ell(0.49, 0.30, 0.16, 0.042, CREAM);
+    ctx.scale(215, 672);
+    ell(0.49, 0.205, 0.06, 0.026, SKIN_SHADE);
+    ell(0.49, 0.23, 0.14, 0.034, CREAM);
     ctx.beginPath();
-    ctx.moveTo(0.28, 0.29);
-    ctx.lineTo(0.70, 0.29);
-    ctx.lineTo(0.72, 0.45);
-    ctx.lineTo(0.26, 0.45);
+    ctx.moveTo(0.27, 0.225);
+    ctx.lineTo(0.69, 0.225);
+    ctx.lineTo(0.70, 0.36);
+    ctx.lineTo(0.26, 0.36);
     ctx.closePath();
     ctx.fillStyle = '#2b7f88';
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(0.30, 0.43);
-    ctx.lineTo(0.68, 0.43);
-    ctx.lineTo(0.88, 0.675);
-    ctx.quadraticCurveTo(0.49, 0.705, 0.10, 0.675);
+    ctx.moveTo(0.29, 0.35);
+    ctx.lineTo(0.67, 0.35);
+    ctx.lineTo(0.86, 0.58);
+    ctx.quadraticCurveTo(0.48, 0.61, 0.11, 0.58);
     ctx.closePath();
     ctx.fillStyle = '#256f79';
     ctx.fill();
@@ -902,10 +902,10 @@ export function createFelis2D(canvas) {
     // would distort in normalized space); only the clip
     // polygon and the image itself are normalized.
     function jointTransform({ joint }, rot, scaleX, scaleY) {
-      ctx.translate(joint[0] * 236, joint[1] * 672);
+      ctx.translate(joint[0] * 215, joint[1] * 672);
       ctx.rotate(rot);
       ctx.scale(scaleX, scaleY);
-      ctx.translate(-joint[0] * 236, -joint[1] * 672);
+      ctx.translate(-joint[0] * 215, -joint[1] * 672);
     }
     // chain: parent transform; img: masked variant.
     function part(name, rot, scaleX = 1, scaleY = 1, img = null,
@@ -917,7 +917,7 @@ export function createFelis2D(canvas) {
           chain[2] ?? 1, chain[3] ?? 1);
       }
       jointTransform(SPRITE_PARTS[name], rot, scaleX, scaleY);
-      ctx.scale(236, 672);
+      ctx.scale(215, 672);
       clipPoly(poly);
       ctx.drawImage(img || sprite, 0, 0, 1, 1);
       ctx.restore();
@@ -941,7 +941,7 @@ export function createFelis2D(canvas) {
       1 + sit * 0.07, 1, spriteSkirt);
     // Torso: masked variant.
     ctx.save();
-    ctx.scale(236, 672);
+    ctx.scale(215, 672);
     ctx.drawImage(spriteTorso || sprite, 0, 0, 1, 1);
     ctx.restore();
     // Arms: sway/swing, lap when sitting, up for
@@ -975,21 +975,21 @@ export function createFelis2D(canvas) {
       + s.hairLag * 0.006;
     ctx.save();
     const hj = SPRITE_PARTS.head.joint;
-    ctx.translate(hj[0] * 236 + s.gazeX * 5 + s.listenAmp * 2,
+    ctx.translate(hj[0] * 215 + s.gazeX * 5 + s.listenAmp * 2,
       hj[1] * 672 + s.gazeY * 4 + breath * 1.1);
     ctx.rotate(headRot);
-    ctx.translate(-hj[0] * 236, -hj[1] * 672);
-    ctx.scale(236, 672);
+    ctx.translate(-hj[0] * 215, -hj[1] * 672);
+    ctx.scale(215, 672);
     clipPoly(SPRITE_PARTS.head.poly);
     ctx.drawImage(sprite, 0, 0, 1, 1);
     ctx.restore();
     // Overlays in head space (same transform, no clip).
     ctx.save();
-    ctx.translate(hj[0] * 236 + s.gazeX * 5 + s.listenAmp * 2,
+    ctx.translate(hj[0] * 215 + s.gazeX * 5 + s.listenAmp * 2,
       hj[1] * 672 + s.gazeY * 4 + breath * 1.1);
     ctx.rotate(headRot);
-    ctx.translate(-hj[0] * 236, -hj[1] * 672);
-    ctx.scale(236, 672);
+    ctx.translate(-hj[0] * 215, -hj[1] * 672);
+    ctx.scale(215, 672);
     // Skin patches feather at the edge and match her
     // skin tone (a hard ellipse reads as a stuck-on oval).
     function skinPatch(cx, cy, rx, ry) {
@@ -1007,10 +1007,10 @@ export function createFelis2D(canvas) {
     }
     if (eyeOpen < 0.98) {
       for (const [ex, ey] of SPRITE_EYES) {
-        skinPatch(ex, ey, 0.052, 0.017 * (1 - eyeOpen) + 0.004);
+        skinPatch(ex, ey, 0.042, 0.014 * (1 - eyeOpen) + 0.003);
         ctx.beginPath();
-        ctx.moveTo(ex - 0.045, ey + 0.004);
-        ctx.quadraticCurveTo(ex, ey + 0.016, ex + 0.045, ey + 0.004);
+        ctx.moveTo(ex - 0.036, ey + 0.003);
+        ctx.quadraticCurveTo(ex, ey + 0.013, ex + 0.036, ey + 0.003);
         ctx.strokeStyle = 'rgba(122,74,33,.85)';
         ctx.lineWidth = 0.004;
         ctx.lineCap = 'round';
@@ -1019,11 +1019,11 @@ export function createFelis2D(canvas) {
     }
     const mouth = s.mouth;
     if (sleepy > 0.5 && mouth < 0.07) {
-      skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.042, 0.014);
+      skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.034, 0.011);
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + 0.002, 0.011,
         0.006 + Math.max(0, breath) * 0.003, '#b85c68');
     } else if (mouth >= 0.07) {
-      skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.045, 0.015);
+      skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.036, 0.012);
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + mouth * 0.004,
         0.012 + mouth * 0.014, 0.003 + mouth * 0.011, '#9c4250');
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + 0.006 + mouth * 0.008,
