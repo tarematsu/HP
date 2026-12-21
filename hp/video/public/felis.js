@@ -616,7 +616,13 @@ function initFelis() {
       const x = rand(-3.5, 3.5);
       const tilt = rand(-1.1, 1.1);
       if (felis2d) {
-        felis2d.gaze(x / 3.5, rand(-0.35, 0.35), tilt * 0.05);
+        // Mostly a soft glance; sometimes a strong look
+        // up or down, which turns her to the from-above /
+        // from-below view for a few seconds.
+        const gy = Math.random() < 0.18
+          ? (Math.random() < 0.5 ? -1 : 1) * rand(0.65, 0.95)
+          : rand(-0.35, 0.35);
+        felis2d.gaze(x / 3.5, gy, tilt * 0.05);
       } else {
         figure.style.transform =
           `translateX(${x.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg)`;

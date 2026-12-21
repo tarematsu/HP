@@ -52,11 +52,22 @@ while the page is hidden or while she is speaking, and
 `prefers-reduced-motion` keeps her in her home corner.
 
 She is a full-body 2D figure (`felis2d.js`): the avatar
-illustration itself, extended to a full body
-(`felis/felis-full.webp`, ~87KB; built by
-`hp/video/scripts/make-felis-fullbody.py` from an
-image-model extension of the bust-up avatar on a magenta
-background, chroma-keyed and cropped). Each frame the
+illustration itself, extended to a full body with balanced
+~5.5-head proportions (waist and skirt hem raised, legs
+lengthened; the first extension read top-heavy). A
+five-view turnaround sheet (front / side / back / from
+above / from below, `felis/felis-full.webp` plus
+`felis-side/back/top/bottom.webp`, ~80KB each, one scale;
+built by `hp/video/scripts/make-felis-fullbody.py --sheet`
+from an image-model turnaround of the bust-up avatar on a
+magenta background, chroma-keyed and sliced) lets her hold
+up from other angles: she walks in profile (leg strip
+drawn twice, darkened far leg scissoring against the near
+one), turns her back for a few seconds now and then while
+idling upright, and a strong look up/down shows her from
+above/below. View swaps hide inside a rotation squeeze;
+poses, gestures, talking and listening always face front,
+where the part animation lives. Each frame the
 sprite is clipped into parts — head, arms, skirt, legs,
 torso as the remainder — and transformed around their
 joints, Live2D-style: hair and skirt sway, blink (eyelid
@@ -64,9 +75,9 @@ patches over the painted eyes), gaze (head shift/tilt;
 the painted irises do not move), mouth moving with the
 voice amplitude (mouth patch over the painted smile),
 breathing, walking arm/leg swing, listening lean and tap
-hop (~37KB module, 30fps, paused while hidden). No
-library, no WASM; the one same-origin sprite is the only
-added download, and the earlier procedural figure remains
+hop (~45KB module, ~13KB gzip, 30fps, paused while hidden). No
+library, no WASM; the same-origin sprites are the only
+added download (turnaround views load after the front), and the earlier procedural figure remains
 in the module as the pre-load / load-failure fallback. She also changes pose freely on an irregular timer —
 standing, sitting on a cushion with knees bent, lying down
 on a pillow, sleeping (eyes closed, slow breath, floating

@@ -7,6 +7,12 @@ This script chroma-keys the magenta out, despills the edges, crops
 to the figure and downscales to the panel sprite size.
 
 Usage: python3 scripts/make-felis-fullbody.py <source-image>
+       python3 scripts/make-felis-fullbody.py --sheet <turnaround-sheet>
+
+--sheet slices a five-view turnaround sheet (front, side,
+back, from-above, from-below in one row on magenta) into
+felis-full.webp plus felis-side/back/top/bottom.webp, all
+at one scale so her height matches across views.
 Requires Pillow and numpy (build-time only; nothing ships to the panel).
 """
 import os
@@ -51,7 +57,63 @@ def defringe(rgba: np.ndarray) -> np.ndarray:
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+def keyed(path: str) -> Image.Image:
+    rgb = np.array(Image.open(path).convert("RGB")).astype(np.int16)
+    magenta = np.minimum(rgb[:, :, 0], rgb[:, :, 2]) - rgb[:, :, 1]
+    alpha = 255 - np.clip((magenta - 35) / (170 - 35), 0, 1) * 255
+    return Image.fromarray(
+        defringe(np.dstack([rgb, alpha]).astype(np.uint8)), "RGBA")
+
+
+def save_sprite(img: Image.Image, name: str, scale: float) -> None:
+    img = img.resize((round(img.width * scale),
+                      round(img.height * scale)), Image.LANCZOS)
+    img = Image.fromarray(defringe(np.array(img)), "RGBA")
+    dest = os.path.join(os.path.dirname(__file__), "..", "public",
+                        "felis", name)
+    img.save(dest, quality=84, alpha_quality=92, method=6)
+    print(f"{dest}: {img.width}x{img.height}, "
+          f"{os.path.getsize(dest)} bytes")
+
+
+def sheet(path: str) -> None:
+    img = keyed(path)
+    alpha = np.array(img)[:, :, 3] > 40
+    cols = alpha.any(axis=0)
+    runs, i = [], 0
+    while i < len(cols):
+        if cols[i]:
+            j = i
+            while j < len(cols) and cols[j]:
+                j += 1
+            runs.append((i, j))
+            i = j
+        else:
+            i += 1
+    names = ["felis-full.webp", "felis-side.webp", "felis-back.webp",
+             "felis-top.webp", "felis-bottom.webp"]
+    if len(runs) != len(names):
+        raise SystemExit(f"expected {len(names)} figures, got {len(runs)}")
+    crops = []
+    for a, b in runs:
+        sub = img.crop((max(0, a - 6), 0, min(img.width, b + 6),
+                        img.height))
+        bbox = sub.getchannel("A").getbbox()
+        crops.append(sub.crop((
+            max(0, bbox[0] - 6), max(0, bbox[1] - 6),
+            min(sub.width, bbox[2] + 6),
+            min(sub.height, bbox[3] + 6))))
+    # One scale for every view (front lands at WIDTH) so her
+    # height does not jump when she turns.
+    scale = WIDTH / crops[0].width
+    for crop, name in zip(crops, names):
+        save_sprite(crop, name, scale)
+
+
 def main() -> None:
+    if len(sys.argv) == 3 and sys.argv[1] == "--sheet":
+        sheet(sys.argv[2])
+        return
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     rgb = np.array(Image.open(sys.argv[1]).convert("RGB")).astype(np.int16)

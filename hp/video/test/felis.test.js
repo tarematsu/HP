@@ -19,6 +19,7 @@ import {
 } from '../public/felis.js';
 import {
   FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES, FELIS2D_SPRITE,
+  FELIS2D_VIEWS,
 } from '../public/felis2d.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
@@ -205,6 +206,26 @@ test('wake word extracts the command after her name', () => {
   assert.equal(wakeCommand('今日はいい天気だね'), null);
 });
 
+test('turnaround views keep her coherent from every angle', async () => {
+  assert.deepEqual(Object.keys(FELIS2D_VIEWS),
+    ['front', 'side', 'back', 'top', 'bottom']);
+  assert.equal(FELIS2D_VIEWS.front, FELIS2D_SPRITE);
+  let total = 0;
+  for (const path of Object.values(FELIS2D_VIEWS)) {
+    const { size } = await stat(new URL(
+      `../public${path}`, import.meta.url));
+    assert.ok(size > 10_000 && size < 120_000, `${path} is ${size} bytes`);
+    total += size;
+  }
+  assert.ok(total < 500_000, `turnaround sprites are ${total} bytes`);
+  // Walking is profile, idle turns show her back, a strong
+  // gaze shows her from above/below; swaps squeeze.
+  assert.match(felis2dJs, /yawTarget = frontYaw \+ 90/);
+  assert.match(felis2dJs, /nextTurnAt/);
+  assert.match(felis2dJs, /pitchTarget/);
+  assert.match(felis2dJs, /squeezeX/);
+});
+
 test('settings gear sits top-left and switches voice engine live', () => {
   assert.match(html, /id="panelSettingsButton"/);
   assert.match(html, /id="panelSettings"/);
@@ -286,7 +307,8 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.match(felis2dJs, /drawIllustrated/);
   assert.match(felis2dJs, /drawProcedural/);
   const { size } = await stat(new URL('../public/felis2d.js', import.meta.url));
-  assert.ok(size < 40_000, `felis2d.js is ${size} bytes`);
+  // Turnaround facing logic included; gzip is ~13KB.
+  assert.ok(size < 48_000, `felis2d.js is ${size} bytes`);
   assert.doesNotMatch(felis2dJs, /fetch\(|https?:\/\//);
   assert.match(felis2dJs, /getContext\('2d'\)/);
   // Full body, head to shoes, with the avatar's landmarks.

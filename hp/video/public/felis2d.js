@@ -1,34 +1,19 @@
-// Full-body 2D Felis for the HomePanel Web panel.
-//
-// The figure is the avatar illustration itself, extended to
-// a full body (felis/felis-full.webp, built by
-// scripts/make-felis-fullbody.py from an image-model
-// extension of felis/felis.webp on a magenta background).
-// Each frame the sprite is drawn part by part -- head,
-// arms, skirt, legs clipped out of the one image and
-// transformed around their joints (arms bend at the
-// elbow, legs at the knee, chained to the shoulder/hip),
-// torso as the remainder -- Live2D-style, posed from a
-// small state machine:
-// breathing, hair/skirt sway, blinking (eyelid patches),
-// gaze (head shift/tilt), mouth level (mouth patch over
-// the painted smile), walking arm/leg swing, talking nod,
-// listening lean and a tap hop. She also changes pose
-// freely: standing, sitting on a cushion, lying down (the
-// whole figure reclines along the ground) and sleeping
-// (lying, eyes closed, slow breath, floating Zzz), plus
-// stretch and wave gestures. Poses blend continuously, so
-// the transition itself is the getting-up / lying-down
-// motion. One ~87KB same-origin image, no library, no
-// WASM, drawn into a small canvas at 30fps and paused
-// while the page is hidden, so the 4GB Surface Go kiosk
-// cost stays negligible. Until the sprite loads (or if it
-// fails) the procedural figure below is drawn instead, and
-// the bust-up WebP in panel.html remains the fallback when
-// canvas 2D is unavailable.
-//
-// felis.js owns behaviour and drives this module through
-// its state API. Colours follow the avatar.
+// Full-body 2D Felis for the HomePanel Web panel: the
+// avatar illustration extended to a full body (balanced
+// proportions), drawn part by part -- head, arms, skirt,
+// legs clipped from the one sprite and transformed around
+// their joints, torso as the remainder -- Live2D-style:
+// breathing, hair/skirt sway, blinking, gaze, mouth level,
+// walking swing, talking nod, listening lean, tap hop,
+// and free poses (stand/sit/lie/sleep + stretch/wave)
+// blended continuously. A turnaround sheet (front/side/
+// back/from-above/from-below) lets her walk in profile,
+// turn her back while idling, and be seen from above or
+// below on a strong gaze; view swaps hide in a rotation
+// squeeze. Same-origin sprites only, no library/WASM,
+// 30fps, paused while hidden; the procedural figure below
+// covers pre-load and load failure. felis.js owns
+// behaviour and drives this module's state API.
 
 export const FELIS2D_PARTS = [
   'shadow', 'hairBack', 'legL', 'legR', 'shoeL', 'shoeR',
@@ -47,73 +32,82 @@ export const FELIS2D_GESTURES = ['stretch', 'wave'];
 // are clipped from the one image and rotated around
 // their joint, torso is whatever they do not cover.
 export const FELIS2D_SPRITE = '/felis/felis-full.webp';
+// Turnaround views from the same sheet, one scale, so her
+// height matches whichever way she faces.
+export const FELIS2D_VIEWS = {
+  front: FELIS2D_SPRITE,
+  side: '/felis/felis-side.webp',
+  back: '/felis/felis-back.webp',
+  top: '/felis/felis-top.webp',
+  bottom: '/felis/felis-bottom.webp',
+};
 const SPRITE_PARTS = {
   head: {
-    joint: [0.515, 0.275],
-    poly: [[0.03, 0.14], [0.06, 0.05], [0.20, 0.012], [0.40, 0],
-      [0.62, 0.012], [0.80, 0.05], [0.90, 0.15], [0.87, 0.26],
-      [0.72, 0.30], [0.60, 0.282], [0.515, 0.295], [0.43, 0.282],
-      [0.31, 0.30], [0.16, 0.265], [0.07, 0.215]],
+    joint: [0.48, 0.255],
+    poly: [[0.02, 0.13], [0.05, 0.05], [0.20, 0.012], [0.42, 0],
+      [0.64, 0.012], [0.82, 0.05], [0.94, 0.14], [0.90, 0.24],
+      [0.74, 0.275], [0.60, 0.26], [0.48, 0.275], [0.36, 0.26],
+      [0.24, 0.275], [0.10, 0.245], [0.04, 0.20]],
   },
   // Arms split at the elbow, legs at the knee; polygons
   // overlap so bends never open a gap, and forearm/shin
   // transforms chain to the upper arm/thigh.
   armL: {
-    joint: [0.205, 0.305],
-    poly: [[0.21, 0.275], [0.075, 0.30], [0.04, 0.40], [0.095, 0.445],
-      [0.13, 0.50], [0.26, 0.50], [0.275, 0.43], [0.275, 0.31]],
+    joint: [0.22, 0.30],
+    poly: [[0.24, 0.27], [0.11, 0.29], [0.085, 0.40], [0.13, 0.435],
+      [0.15, 0.48], [0.28, 0.48], [0.29, 0.40], [0.29, 0.30]],
   },
   foreL: {
-    joint: [0.195, 0.50],
-    poly: [[0.13, 0.435], [0.26, 0.435], [0.24, 0.45], [0.25, 0.645],
-      [0.17, 0.655], [0.145, 0.60], [0.15, 0.44]],
+    joint: [0.205, 0.445],
+    poly: [[0.14, 0.41], [0.27, 0.41], [0.255, 0.44], [0.26, 0.635],
+      [0.185, 0.645], [0.155, 0.59], [0.16, 0.44]],
   },
   armR: {
-    joint: [0.815, 0.305],
-    poly: [[0.81, 0.275], [0.945, 0.30], [0.98, 0.40], [0.925, 0.445],
-      [0.89, 0.50], [0.76, 0.50], [0.745, 0.43], [0.745, 0.31]],
+    joint: [0.74, 0.30],
+    poly: [[0.72, 0.27], [0.85, 0.29], [0.875, 0.40], [0.83, 0.435],
+      [0.81, 0.48], [0.68, 0.48], [0.67, 0.40], [0.67, 0.30]],
   },
   foreR: {
-    joint: [0.825, 0.50],
-    poly: [[0.89, 0.435], [0.76, 0.435], [0.78, 0.45], [0.77, 0.645],
-      [0.85, 0.655], [0.875, 0.60], [0.87, 0.44]],
+    joint: [0.755, 0.445],
+    poly: [[0.82, 0.41], [0.69, 0.41], [0.705, 0.44], [0.70, 0.635],
+      [0.775, 0.645], [0.805, 0.59], [0.80, 0.44]],
   },
   skirt: {
-    joint: [0.515, 0.446],
-    poly: [[0.28, 0.435], [0.75, 0.435], [0.99, 0.70], [0.89, 0.735],
-      [0.515, 0.745], [0.14, 0.735], [0.03, 0.70]],
+    joint: [0.49, 0.44],
+    poly: [[0.27, 0.43], [0.71, 0.43], [0.98, 0.675], [0.88, 0.70],
+      [0.49, 0.71], [0.10, 0.70], [0.02, 0.675]],
   },
   legL: {
-    joint: [0.42, 0.70],
-    poly: [[0.355, 0.70], [0.485, 0.70], [0.488, 0.85], [0.345, 0.85],
-      [0.34, 0.78]],
+    joint: [0.36, 0.68],
+    poly: [[0.285, 0.68], [0.435, 0.68], [0.44, 0.845], [0.28, 0.845],
+      [0.275, 0.76]],
   },
   shinL: {
-    joint: [0.415, 0.815],
-    poly: [[0.345, 0.79], [0.488, 0.79], [0.49, 0.998], [0.315, 0.998]],
+    joint: [0.36, 0.80],
+    poly: [[0.28, 0.78], [0.44, 0.78], [0.455, 0.998], [0.255, 0.998]],
   },
   legR: {
-    joint: [0.61, 0.70],
-    poly: [[0.545, 0.70], [0.665, 0.70], [0.685, 0.85], [0.545, 0.85],
-      [0.55, 0.78]],
+    joint: [0.60, 0.68],
+    poly: [[0.525, 0.68], [0.675, 0.68], [0.685, 0.845], [0.53, 0.845],
+      [0.53, 0.76]],
   },
   shinR: {
-    joint: [0.605, 0.815],
-    poly: [[0.545, 0.79], [0.685, 0.79], [0.70, 0.998], [0.525, 0.998]],
+    joint: [0.60, 0.80],
+    poly: [[0.53, 0.78], [0.685, 0.78], [0.705, 0.998], [0.505, 0.998]],
   },
 };
 // Whole-limb outlines: torso is the sprite minus these
 // (split parts overlap, so cannot be the cut-out); the
 // skirt clip excludes the arms resting over it.
 const SPRITE_LIMBS = [
-  [[0.21,0.275],[0.075,0.30],[0.04,0.40],[0.095,0.445],[0.15,0.44],[0.145,0.60],[0.17,0.655],[0.25,0.645],[0.24,0.45],[0.275,0.43],[0.275,0.31]],
-  [[0.81,0.275],[0.945,0.30],[0.98,0.40],[0.925,0.445],[0.87,0.44],[0.875,0.60],[0.85,0.655],[0.77,0.645],[0.78,0.45],[0.745,0.43],[0.745,0.31]],
-  [[0.355,0.70],[0.485,0.70],[0.49,0.998],[0.315,0.998],[0.34,0.78]],
-  [[0.545,0.70],[0.665,0.70],[0.70,0.998],[0.525,0.998],[0.55,0.78]],
+  [[0.24,0.27],[0.11,0.29],[0.085,0.40],[0.13,0.435],[0.16,0.44],[0.155,0.59],[0.185,0.645],[0.26,0.635],[0.255,0.44],[0.29,0.40],[0.29,0.30]],
+  [[0.72,0.27],[0.85,0.29],[0.875,0.40],[0.83,0.435],[0.80,0.44],[0.805,0.59],[0.775,0.645],[0.70,0.635],[0.705,0.44],[0.67,0.40],[0.67,0.30]],
+  [[0.285,0.68],[0.435,0.68],[0.455,0.998],[0.255,0.998],[0.275,0.76]],
+  [[0.525,0.68],[0.675,0.68],[0.705,0.998],[0.505,0.998],[0.53,0.76]],
 ];
 // Overlay landmarks.
-const SPRITE_EYES = [[0.432, 0.158], [0.628, 0.158]];
-const SPRITE_MOUTH = [0.515, 0.207];
+const SPRITE_EYES = [[0.37, 0.155], [0.59, 0.155]];
+const SPRITE_MOUTH = [0.48, 0.198];
 
 const W = 480;
 const H = 702;
@@ -138,6 +132,10 @@ export function createFelis2D(canvas) {
   // The illustration sprite; the procedural figure covers
   // the frames before it arrives and any load failure.
   let sprite = null;
+  // Turnaround views, loaded after the front sprite so
+  // first paint never waits on them; a missing view just
+  // keeps her front-facing.
+  const viewSprites = {};
   // Masked variants baked at load (torso/skirt): an
   // evenodd clip cannot subtract a sticking-out polygon.
   let spriteTorso = null, spriteSkirt = null;
@@ -167,6 +165,12 @@ export function createFelis2D(canvas) {
     };
     img.onerror = () => { sprite = null; };
     img.src = FELIS2D_SPRITE;
+    for (const [view, path] of Object.entries(FELIS2D_VIEWS)) {
+      if (view === 'front') continue;
+      const viewImg = new Image();
+      viewImg.onload = () => { viewSprites[view] = viewImg; };
+      viewImg.src = path;
+    }
   }
 
   const s = {
@@ -195,6 +199,13 @@ export function createFelis2D(canvas) {
     sleepy: 0, sleepyT: 0,
     stretch: 0, stretchT: 0, stretchUntil: 0,
     wave: 0, waveT: 0, waveUntil: 0,
+    // Facing: yaw 0 front, 90 profile (walking), 180 back;
+    // pitch -1 seen from above, +1 from below. She turns
+    // her back now and then while idling upright.
+    yaw: 0, yawTarget: 0,
+    pitch: 0,
+    nextTurnAt: 30 + Math.random() * 40,
+    turnHoldUntil: 0,
   };
   let raf = 0;
   let last = 0;
@@ -790,24 +801,89 @@ export function createFelis2D(canvas) {
     // she stands narrower than the procedural figure did.
     ctx.translate(122, 8);
 
+    // Other angles (profile/back/above/below) as whole
+  // turnaround sprites, swapped inside a rotation squeeze.
+    const yawNorm = ((s.yaw % 360) + 360) % 360;
+    const yawView = yawNorm < 45 || yawNorm >= 315 ? 'front'
+      : yawNorm < 135 ? 'side' : yawNorm < 225 ? 'back' : 'side';
+    const yawFlip = yawNorm >= 225 && yawNorm < 315 ? -1 : 1;
+    const pitchView = s.pitch <= -0.5 ? 'top'
+      : s.pitch >= 0.5 ? 'bottom' : null;
+    const view = yawView !== 'front' ? yawView : (pitchView || 'front');
+    const viewImg = view === 'front' ? sprite : viewSprites[view];
+    if (viewImg && (view !== 'front' || Math.abs(s.pitch) > 0.08)) {
+      const center = view === 'side' ? (yawFlip > 0 ? 90 : 270)
+        : view === 'back' ? 180 : Math.round(s.yaw / 360) * 360;
+      const offset = view === 'front' ? 0
+        : Math.abs(((s.yaw - center + 540) % 360) - 180);
+      const squeezeX = view === 'front' ? 1
+        : 0.38 + 0.62 * Math.cos(offset * Math.PI / 90);
+      const squeezeY = yawView === 'front'
+        ? 1 - 0.18 * Math.sin(Math.PI * Math.min(1, Math.abs(s.pitch)))
+        : 1;
+      const viewH = (view === 'top' ? 672 * 0.86 : 672)
+        * (1 + breath * 0.003);
+      const viewW = viewH * viewImg.width / viewImg.height;
+      ctx.save();
+      ctx.translate(118, 672);
+      ctx.scale(squeezeX * yawFlip, squeezeY);
+      ctx.translate(-118, -672);
+      const vx = 118 - viewW / 2;
+      const vy = 672 - viewH;
+      if (view === 'side' && walk > 0.02) {
+        // Scissor the profile legs below the skirt hem so
+        // walking in profile still steps; the upper body
+        // drawn over the top hides the clip seam.
+        const hipX = vx + viewW * 0.45;
+        const hipY = vy + viewH * 0.68;
+        // Both profile legs overlap, so draw the leg strip
+        // twice: a darkened far leg and the near leg,
+        // scissoring around the hip.
+        for (const [phase, far] of [[-swing, true], [swing, false]]) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(vx + viewW * 0.26, vy + viewH * 0.66,
+            viewW * 0.38, viewH * 0.34);
+          ctx.clip();
+          if (far) ctx.filter = 'brightness(0.72)';
+          ctx.translate(hipX, hipY);
+          ctx.rotate(-phase * 0.20);
+          ctx.translate(-hipX, -hipY);
+          ctx.drawImage(viewImg, vx - (far ? 5 : 0), vy, viewW, viewH);
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(vx, vy, viewW, viewH * 0.70);
+        ctx.clip();
+        ctx.drawImage(viewImg, vx, vy, viewW, viewH);
+        ctx.restore();
+      } else {
+        ctx.drawImage(viewImg, vx, vy, viewW, viewH);
+      }
+      ctx.restore();
+      ctx.restore(); // sprite space + pose transform
+      return;
+    }
+
     // Underlay plugs gaps rotated parts leave behind.
     ctx.save();
     ctx.scale(236, 672);
-    ell(0.515, 0.285, 0.075, 0.035, SKIN_SHADE);
-    ell(0.515, 0.315, 0.17, 0.045, CREAM);
+    ell(0.49, 0.265, 0.07, 0.032, SKIN_SHADE);
+    ell(0.49, 0.30, 0.16, 0.042, CREAM);
     ctx.beginPath();
-    ctx.moveTo(0.30, 0.30);
-    ctx.lineTo(0.73, 0.30);
-    ctx.lineTo(0.75, 0.46);
-    ctx.lineTo(0.28, 0.46);
+    ctx.moveTo(0.28, 0.29);
+    ctx.lineTo(0.70, 0.29);
+    ctx.lineTo(0.72, 0.45);
+    ctx.lineTo(0.26, 0.45);
     ctx.closePath();
     ctx.fillStyle = '#2b7f88';
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(0.32, 0.44);
-    ctx.lineTo(0.71, 0.44);
-    ctx.lineTo(0.90, 0.69);
-    ctx.quadraticCurveTo(0.515, 0.72, 0.13, 0.69);
+    ctx.moveTo(0.30, 0.43);
+    ctx.lineTo(0.68, 0.43);
+    ctx.lineTo(0.88, 0.675);
+    ctx.quadraticCurveTo(0.49, 0.705, 0.10, 0.675);
     ctx.closePath();
     ctx.fillStyle = '#256f79';
     ctx.fill();
@@ -1002,6 +1078,41 @@ export function createFelis2D(canvas) {
     s.walkAmp = ease(s.walkAmp,
       s.moving && s.sitT === 0 && s.lieT === 0 ? 1 : 0, dt, 4);
     if (s.walkAmp > 0.01) s.walkPhase += dt * 7.2;
+    // Facing: profile walking, back while idling upright,
+    // front for poses/gestures/talking/listening.
+    const upright = s.sitT === 0 && s.lieT === 0;
+    const frontYaw = Math.round(s.yawTarget / 360) * 360;
+    if (s.moving && upright) {
+      s.yawTarget = frontYaw + 90;
+      s.turnHoldUntil = 0;
+    } else if (!upright || s.talking || s.listening
+        || s.stretchT || s.waveT) {
+      s.yawTarget = frontYaw;
+      s.turnHoldUntil = 0;
+      s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 20);
+    } else if (s.turnHoldUntil && s.t > s.turnHoldUntil
+        && Math.abs(s.yawTarget - s.yaw) < 4) {
+      s.yawTarget += 180;
+      s.turnHoldUntil = 0;
+      s.nextTurnAt = s.t + 35 + Math.random() * 45;
+    } else if (!s.turnHoldUntil && s.t > s.nextTurnAt
+        && Math.abs(s.yawTarget - s.yaw) < 4) {
+      s.yawTarget += 180;
+      s.turnHoldUntil = s.t + 4.5 + Math.random() * 2.5;
+    }
+    const yawDiff = s.yawTarget - s.yaw;
+    if (yawDiff) {
+      const speed = Math.min(220, 40 + Math.abs(yawDiff) * 2.2);
+      s.yaw += clamp(yawDiff, -speed * dt, speed * dt);
+    }
+    // Seen from above/below only on a strong, sustained
+    // gaze while upright and facing front.
+    const pitchTarget = upright && !s.moving && !s.talking
+        && !s.listening && Math.abs(yawDiff) < 4
+        && (((s.yaw % 360) + 360) % 360 < 45
+          || ((s.yaw % 360) + 360) % 360 > 315)
+      ? (s.gazeTY < -0.55 ? -1 : s.gazeTY > 0.55 ? 1 : 0) : 0;
+    s.pitch = ease(s.pitch, pitchTarget, dt, 3);
     if (s.blinkPhase < 1) s.blinkPhase = Math.min(1, s.blinkPhase + dt / 0.19);
     if (s.hopPhase < 1) s.hopPhase = Math.min(1, s.hopPhase + dt / 0.45);
     // Hair spring: chases the body sway/walk with lag.
