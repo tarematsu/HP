@@ -6,8 +6,10 @@
 // extension of felis/felis.webp on a magenta background).
 // Each frame the sprite is drawn part by part -- head,
 // arms, skirt, legs clipped out of the one image and
-// transformed around their joints, torso as the remainder
-// -- Live2D-style, posed from a small state machine:
+// transformed around their joints (arms bend at the
+// elbow, legs at the knee, chained to the shoulder/hip),
+// torso as the remainder -- Live2D-style, posed from a
+// small state machine:
 // breathing, hair/skirt sway, blinking (eyelid patches),
 // gaze (head shift/tilt), mouth level (mouth patch over
 // the painted smile), walking arm/leg swing, talking nod,
@@ -25,13 +27,8 @@
 // the bust-up WebP in panel.html remains the fallback when
 // canvas 2D is unavailable.
 //
-// felis.js owns behaviour (wandering, speech, listening)
-// and drives this module through the same state API as
-// the figure reacts to every behaviour hook.
-//
-// Colours follow the avatar: blonde wavy hair with a cream
-// side ribbon, amber eyes, teal dress with a cream collar,
-// bows and lace hem.
+// felis.js owns behaviour and drives this module through
+// its state API. Colours follow the avatar.
 
 export const FELIS2D_PARTS = [
   'shadow', 'hairBack', 'legL', 'legR', 'shoeL', 'shoeR',
@@ -46,11 +43,9 @@ export const FELIS2D_PARTS = [
 export const FELIS2D_POSES = ['stand', 'sit', 'lie', 'sleep'];
 export const FELIS2D_GESTURES = ['stretch', 'wave'];
 
-// Full-body illustration sprite and its part polygons, in
-// normalized sprite coordinates (x right, y down). Parts
-// are clipped out of the single image each frame and
-// rotated/scaled around their joint; the torso is whatever
-// the parts do not cover.
+// Sprite part polygons in normalized coordinates; parts
+// are clipped from the one image and rotated around
+// their joint, torso is whatever they do not cover.
 export const FELIS2D_SPRITE = '/felis/felis-full.webp';
 const SPRITE_PARTS = {
   head: {
@@ -60,17 +55,28 @@ const SPRITE_PARTS = {
       [0.72, 0.30], [0.60, 0.282], [0.515, 0.295], [0.43, 0.282],
       [0.31, 0.30], [0.16, 0.265], [0.07, 0.215]],
   },
+  // Arms split at the elbow, legs at the knee; polygons
+  // overlap so bends never open a gap, and forearm/shin
+  // transforms chain to the upper arm/thigh.
   armL: {
     joint: [0.205, 0.305],
     poly: [[0.21, 0.275], [0.075, 0.30], [0.04, 0.40], [0.095, 0.445],
-      [0.15, 0.44], [0.145, 0.60], [0.17, 0.655], [0.25, 0.645],
-      [0.24, 0.45], [0.275, 0.43], [0.275, 0.31]],
+      [0.13, 0.50], [0.26, 0.50], [0.275, 0.43], [0.275, 0.31]],
+  },
+  foreL: {
+    joint: [0.195, 0.50],
+    poly: [[0.13, 0.435], [0.26, 0.435], [0.24, 0.45], [0.25, 0.645],
+      [0.17, 0.655], [0.145, 0.60], [0.15, 0.44]],
   },
   armR: {
     joint: [0.815, 0.305],
     poly: [[0.81, 0.275], [0.945, 0.30], [0.98, 0.40], [0.925, 0.445],
-      [0.87, 0.44], [0.875, 0.60], [0.85, 0.655], [0.77, 0.645],
-      [0.78, 0.45], [0.745, 0.43], [0.745, 0.31]],
+      [0.89, 0.50], [0.76, 0.50], [0.745, 0.43], [0.745, 0.31]],
+  },
+  foreR: {
+    joint: [0.825, 0.50],
+    poly: [[0.89, 0.435], [0.76, 0.435], [0.78, 0.45], [0.77, 0.645],
+      [0.85, 0.655], [0.875, 0.60], [0.87, 0.44]],
   },
   skirt: {
     joint: [0.515, 0.446],
@@ -79,16 +85,33 @@ const SPRITE_PARTS = {
   },
   legL: {
     joint: [0.42, 0.70],
-    poly: [[0.355, 0.70], [0.485, 0.70], [0.49, 0.998], [0.315, 0.998],
+    poly: [[0.355, 0.70], [0.485, 0.70], [0.488, 0.85], [0.345, 0.85],
       [0.34, 0.78]],
+  },
+  shinL: {
+    joint: [0.415, 0.815],
+    poly: [[0.345, 0.79], [0.488, 0.79], [0.49, 0.998], [0.315, 0.998]],
   },
   legR: {
     joint: [0.61, 0.70],
-    poly: [[0.545, 0.70], [0.665, 0.70], [0.70, 0.998], [0.525, 0.998],
+    poly: [[0.545, 0.70], [0.665, 0.70], [0.685, 0.85], [0.545, 0.85],
       [0.55, 0.78]],
   },
+  shinR: {
+    joint: [0.605, 0.815],
+    poly: [[0.545, 0.79], [0.685, 0.79], [0.70, 0.998], [0.525, 0.998]],
+  },
 };
-// Painted landmarks the overlays sit on.
+// Whole-limb outlines: torso is the sprite minus these
+// (split parts overlap, so cannot be the cut-out); the
+// skirt clip excludes the arms resting over it.
+const SPRITE_LIMBS = [
+  [[0.21,0.275],[0.075,0.30],[0.04,0.40],[0.095,0.445],[0.15,0.44],[0.145,0.60],[0.17,0.655],[0.25,0.645],[0.24,0.45],[0.275,0.43],[0.275,0.31]],
+  [[0.81,0.275],[0.945,0.30],[0.98,0.40],[0.925,0.445],[0.87,0.44],[0.875,0.60],[0.85,0.655],[0.77,0.645],[0.78,0.45],[0.745,0.43],[0.745,0.31]],
+  [[0.355,0.70],[0.485,0.70],[0.49,0.998],[0.315,0.998],[0.34,0.78]],
+  [[0.545,0.70],[0.665,0.70],[0.70,0.998],[0.525,0.998],[0.55,0.78]],
+];
+// Overlay landmarks.
 const SPRITE_EYES = [[0.432, 0.158], [0.628, 0.158]];
 const SPRITE_MOUTH = [0.515, 0.207];
 
@@ -707,16 +730,20 @@ export function createFelis2D(canvas) {
     ctx.clearRect(0, 0, W, H);
     ell(240 + lie * 6, 672, 84 - hop * 18 + sit * 40 + lie * 92,
       14 - hop * 3 + lie * 3, 'rgba(0,0,0,.30)');
+    // Floor mat when sitting (feet plant in front of the
+    // skirt, not on a cushion she stands on); mat and
+    // pillow fade in late so neither floats ahead of her
+    // mid-transition.
     if (sit > 0.02) {
       ctx.save();
-      ctx.globalAlpha = sit;
-      ell(240, 660, 150, 20, CREAM_SHADE, 0, true);
-      ell(240, 654, 138, 16, CREAM);
+      ctx.globalAlpha = clamp((sit - 0.2) / 0.8, 0, 1);
+      ell(240, 666, 144, 19, CREAM_SHADE, 0, true);
+      ell(240, 663, 131, 15, CREAM);
       ctx.restore();
     }
     if (lie > 0.02) {
       ctx.save();
-      ctx.globalAlpha = lie;
+      ctx.globalAlpha = clamp((lie - 0.4) / 0.6, 0, 1);
       ell(104, 620, 102, 34, CREAM, 0, true);
       ell(104, 612, 88, 27, '#fff8e2');
       ctx.restore();
@@ -726,7 +753,9 @@ export function createFelis2D(canvas) {
     // Whole-figure pose transform, anchored at the ground:
     // sitting squashes her toward the cushion, lying
     // reclines her along the floor (head left, feet right).
-    ctx.translate(240 + lie * 185, 680 - lie * 24);
+    // Sine bump keeps her head in canvas mid-recline.
+    ctx.translate(240 + lie * 185 + Math.sin(lie * Math.PI) * 36,
+      680 - lie * 24);
     ctx.rotate((sway * 0.011 + swing * 0.02 + s.listenAmp * 0.035)
       * (1 - lie) - lie * 1.38);
     const poseScale = 1 - lie * 0.42;
@@ -737,8 +766,7 @@ export function createFelis2D(canvas) {
     // she stands narrower than the procedural figure did.
     ctx.translate(122, 8);
 
-    // Underlay silhouettes plug the gaps a rotated part
-    // leaves behind (sleeve holes, neck, skirt underside).
+    // Underlay plugs gaps rotated parts leave behind.
     ctx.save();
     ctx.scale(236, 672);
     ell(0.515, 0.285, 0.075, 0.035, SKIN_SHADE);
@@ -752,10 +780,10 @@ export function createFelis2D(canvas) {
     ctx.fillStyle = '#2b7f88';
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(0.28, 0.44);
-    ctx.lineTo(0.75, 0.44);
-    ctx.lineTo(0.95, 0.69);
-    ctx.quadraticCurveTo(0.515, 0.725, 0.08, 0.69);
+    ctx.moveTo(0.32, 0.44);
+    ctx.lineTo(0.71, 0.44);
+    ctx.lineTo(0.90, 0.69);
+    ctx.quadraticCurveTo(0.515, 0.72, 0.13, 0.69);
     ctx.closePath();
     ctx.fillStyle = '#256f79';
     ctx.fill();
@@ -773,17 +801,27 @@ export function createFelis2D(canvas) {
     // Part transforms run in sprite pixel space (rotation
     // would distort in normalized space); only the clip
     // polygon and the image itself are normalized.
-    function part(name, rot, scaleX = 1, scaleY = 1, exclude = []) {
-      const { joint, poly } = SPRITE_PARTS[name];
-      ctx.save();
+    function jointTransform({ joint }, rot, scaleX, scaleY) {
       ctx.translate(joint[0] * 236, joint[1] * 672);
       ctx.rotate(rot);
       ctx.scale(scaleX, scaleY);
       ctx.translate(-joint[0] * 236, -joint[1] * 672);
+    }
+    // chain: [parent, rot, scaleX, scaleY] outside this
+    // part's transform; exclude: polygons cut from clip.
+    function part(name, rot, scaleX = 1, scaleY = 1, exclude = [],
+      chain = null) {
+      const { poly } = SPRITE_PARTS[name];
+      ctx.save();
+      if (chain) {
+        jointTransform(SPRITE_PARTS[chain[0]], chain[1],
+          chain[2] ?? 1, chain[3] ?? 1);
+      }
+      jointTransform(SPRITE_PARTS[name], rot, scaleX, scaleY);
       ctx.scale(236, 672);
       if (exclude.length) {
         ctx.beginPath();
-        for (const p of [poly, ...exclude.map((n) => SPRITE_PARTS[n].poly)]) {
+        for (const p of [poly, ...exclude]) {
           ctx.moveTo(p[0][0], p[0][1]);
           for (let i = 1; i < p.length; i += 1) ctx.lineTo(p[i][0], p[i][1]);
           ctx.closePath();
@@ -796,23 +834,31 @@ export function createFelis2D(canvas) {
       ctx.restore();
     }
 
-    // Legs: walk swing, sitting feet spread and shortened,
-    // lying legs trailing together.
-    const legScaleY = 1 - sit * 0.14;
-    part('legL', swing * 0.12 + sit * 0.34 - lie * 0.05, 1, legScaleY);
-    part('legR', -swing * 0.12 - sit * 0.34 + lie * 0.05, 1, legScaleY);
+    // Legs: walk swing with knee flex; sitting thighs
+    // spread/foreshorten, shins back toward vertical so
+    // feet plant on the floor; lying legs trail.
+    for (const [side, phase, sgn] of [['L', swing, 1], ['R', -swing, -1]]) {
+      const thighRot = phase * 0.16 + sgn * sit * 0.26 - sgn * lie * 0.04;
+      const thighScaleY = 1 - sit * 0.14;
+      const kneeBend = -phase * 0.16 - sgn * sit * 0.22 + sgn * lie * 0.03;
+      part(`shin${side}`, kneeBend, 1, 1 + sit * 0.08, [],
+        [`leg${side}`, thighRot, 1, thighScaleY]);
+      part(`leg${side}`, thighRot, 1, thighScaleY);
+    }
     // Skirt sways with lag behind the body.
     // The skirt clip excludes the arms, whose hands rest
     // over it; the underlay shows through when they move.
     part('skirt',
-      (still ? 0 : Math.sin(t * 0.45 - 1.1) * 0.012) - swing * 0.025,
-      1 + sit * 0.07, 1, ['armL', 'armR']);
+      (still ? 0 : Math.sin(t * 0.45 - 1.1) * 0.014) - swing * 0.03
+        + lie * 0.06,
+      1 + sit * 0.07, 1, SPRITE_LIMBS.slice(0, 2));
     // Torso: everything the parts do not cover.
     ctx.save();
     ctx.scale(236, 672);
     ctx.beginPath();
     ctx.rect(0, 0, 1, 1);
-    for (const { poly } of Object.values(SPRITE_PARTS)) {
+    for (const poly of [SPRITE_PARTS.head.poly,
+      SPRITE_PARTS.skirt.poly, ...SPRITE_LIMBS]) {
       ctx.moveTo(poly[0][0], poly[0][1]);
       for (let i = 1; i < poly.length; i += 1) {
         ctx.lineTo(poly[i][0], poly[i][1]);
@@ -822,30 +868,38 @@ export function createFelis2D(canvas) {
     ctx.clip('evenodd');
     ctx.drawImage(sprite, 0, 0, 1, 1);
     ctx.restore();
-    // Arms: idle sway and walk swing, hands to her lap when
-    // sitting, thrown up for a hop/stretch, right arm up
-    // fluttering for a wave, one raised a little to listen.
-    const flutter = still ? 0 : Math.sin(t * 9) * 0.16;
-    const armL = -swing * 0.10 - sit * 0.25 + lie * 0.08
-      + hop * 0.85 + s.stretch * 2.45
+    // Arms: sway/swing, lap when sitting, up for
+    // hop/stretch/wave, one raised to listen.
+    // Elbow bend keeps a raised arm from reading as a
+    // rigid plank: wave flutters the forearm, sitting
+    // folds hands into her lap, listening raises a hand.
+    const flutter = still ? 0 : Math.sin(t * 9);
+    const armL = -swing * 0.16 - sit * 0.22 + lie * 0.08
+      + hop * 0.95 + s.stretch * 2.0
       + (still ? 0 : Math.sin(t * 0.45 - 1) * 0.02) * (1 - lie);
-    const armR = swing * 0.10 + sit * 0.25 - lie * 0.08
-      - hop * 0.85 - s.stretch * 2.45
-      - s.wave * (2.6 - flutter) - s.listenAmp * 0.38
+    const armR = swing * 0.16 + sit * 0.22 - lie * 0.08
+      - hop * 0.95 - s.stretch * 2.0
+      - s.wave * 2.15 - s.listenAmp * 0.15
       + (still ? 0 : Math.sin(t * 0.45 + 1) * 0.02) * (1 - lie);
+    const foreL = -0.06 - swing * 0.10 - sit * 0.38
+      - hop * 0.35 - s.stretch * 0.35;
+    const foreR = 0.06 + swing * 0.10 + sit * 0.38
+      + hop * 0.35 + s.stretch * 0.35
+      - s.wave * (0.45 - flutter * 0.35) - s.listenAmp * 2.3;
+    part('foreL', foreL, 1, 1, [], ['armL', armL]);
     part('armL', armL);
+    part('foreR', foreR, 1, 1, [], ['armR', armR]);
     part('armR', armR);
-    // Head: gaze shift/tilt, talking nod, listening lean,
-    // hair sway lag. Eyelid and mouth patches ride along.
+    // Head: gaze, nod, listening lean, hair lag.
     const nod = s.talking && !still
       ? Math.sin(t * 8.5) * 0.014 * (1 - lie) : 0;
-    const headRot = (s.tilt + s.gazeX * 0.035) * (1 - lie * 0.6) + nod
+    const headRot = (s.tilt + s.gazeX * 0.05) * (1 - lie * 0.6) + nod
       + (still ? 0 : Math.sin(t * 0.45 - 0.5) * 0.012) * (1 - lie)
       + s.listenAmp * 0.05 - s.stretch * 0.06 + lie * 0.12
-      + s.hairLag * 0.004;
+      + s.hairLag * 0.006;
     ctx.save();
     const hj = SPRITE_PARTS.head.joint;
-    ctx.translate(hj[0] * 236 + s.gazeX * 3 + s.listenAmp * 2,
+    ctx.translate(hj[0] * 236 + s.gazeX * 5 + s.listenAmp * 2,
       hj[1] * 672 + s.gazeY * 4 + breath * 1.1);
     ctx.rotate(headRot);
     ctx.translate(-hj[0] * 236, -hj[1] * 672);
@@ -855,14 +909,29 @@ export function createFelis2D(canvas) {
     ctx.restore();
     // Overlays in head space (same transform, no clip).
     ctx.save();
-    ctx.translate(hj[0] * 236 + s.gazeX * 3 + s.listenAmp * 2,
+    ctx.translate(hj[0] * 236 + s.gazeX * 5 + s.listenAmp * 2,
       hj[1] * 672 + s.gazeY * 4 + breath * 1.1);
     ctx.rotate(headRot);
     ctx.translate(-hj[0] * 236, -hj[1] * 672);
     ctx.scale(236, 672);
+    // Skin patches feather at the edge and match her
+    // skin tone (a hard ellipse reads as a stuck-on oval).
+    function skinPatch(cx, cy, rx, ry) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(rx, ry);
+      const g = ctx.createRadialGradient(0, 0, 0.35, 0, 0, 1);
+      g.addColorStop(0, 'rgba(255,246,228,.96)');
+      g.addColorStop(1, 'rgba(255,246,228,0)');
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.restore();
+    }
     if (eyeOpen < 0.98) {
       for (const [ex, ey] of SPRITE_EYES) {
-        ell(ex, ey, 0.056, 0.019 * (1 - eyeOpen) + 0.004, '#fff3e0');
+        skinPatch(ex, ey, 0.052, 0.017 * (1 - eyeOpen) + 0.004);
         ctx.beginPath();
         ctx.moveTo(ex - 0.045, ey + 0.004);
         ctx.quadraticCurveTo(ex, ey + 0.016, ex + 0.045, ey + 0.004);
@@ -874,11 +943,11 @@ export function createFelis2D(canvas) {
     }
     const mouth = s.mouth;
     if (sleepy > 0.5 && mouth < 0.07) {
-      ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.045, 0.015, '#ffeedd');
+      skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.042, 0.014);
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + 0.002, 0.011,
         0.006 + Math.max(0, breath) * 0.003, '#b85c68');
     } else if (mouth >= 0.07) {
-      ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.048, 0.016, '#ffeedd');
+      skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.045, 0.015);
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + mouth * 0.004,
         0.012 + mouth * 0.014, 0.003 + mouth * 0.011, '#9c4250');
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + 0.006 + mouth * 0.008,
