@@ -11,7 +11,8 @@ jobs stay outside the browser:
 - Hey Muse always-on: resident, unchanged.
 
 The panel itself is display-only and light: one static page,
-no framework. Felis (below) adds one 78KB WebP.
+no framework. Felis (below) adds one 78KB WebP and a
+~22KB procedural 3D module.
 
 ## URL and pairing
 
@@ -41,15 +42,29 @@ no framework. Felis (below) adds one 78KB WebP.
 
 ## Felis resident
 
-Felis wanders around the panel
-(`hp/video/public/felis.js` + `felis/felis.webp`): every
-half-minute or so she glides to another corner or edge,
-facing her direction of travel, and idles there with
+Felis wanders around the panel (`hp/video/public/felis.js`):
+every half-minute or so she glides to another corner or
+edge, facing her direction of travel, and idles there with
 irregular blinks (sometimes double), gaze shifts, head
 tilts and a slow breathing scale. A speech bubble opens
 toward the panel centre from wherever she is. Motion pauses
 while the page is hidden or while she is speaking, and
 `prefers-reduced-motion` keeps her in her home corner.
+
+By default she is a chibi 3D figure (`felis3d.js`): a
+two-head-tall deformé Felis — blonde wavy hair, cream side
+ribbon, amber eyes, teal dress — built procedurally from
+primitives and drawn with a hand-rolled WebGL1 pipeline
+(~22KB, ~70 tiny meshes, 30fps into a small canvas, paused
+while hidden). No Three.js, no model download, no WASM.
+She blinks, looks around (and follows the pointer where
+there is one), turns toward her walking direction with
+arm/leg swing, nods and moves her mouth with the voice
+amplitude, leans in while listening, and hops when tapped.
+The settings gear (top-left) switches live between the 3D
+figure and the 2D WebP (`felis/felis.webp`, eyelid/mouth
+overlays); WebGL failure or context loss falls back to 2D
+automatically. The choice persists in `localStorage`.
 
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
@@ -64,7 +79,8 @@ reaching 60%, a new card charge, and sometimes a track
 change. Urgent lines have a 1-hour cooldown, event lines
 30 minutes. During the night-shift sleep window
 (12:00-20:00 JST) she is bubble-only. The 声オン/声オフ
-button mutes her (persisted in `localStorage`).
+toggle in the settings gear (top-left) mutes her (persisted
+in `localStorage`).
 
 She answers speech, too. Tapping her or the 話す button
 listens for one utterance (Web Speech API, `ja-JP`, interim
@@ -75,7 +91,7 @@ electricity, and the Stationhead track. Greetings and small
 talk get their own replies; anything else gets an
 acknowledgement and she keeps listening for the continuation.
 The heard text is shown with her reply so mishearings are
-visible. The optional 聞き耳 toggle (off by default,
+visible. The optional 聞き耳 toggle in settings (off by default,
 persisted) keeps recognition running and answers when she
 hears 「フェリス」 plus a command, or prompts and waits for
 the next utterance when only called. The ear pauses while
@@ -93,28 +109,38 @@ free-form conversation beyond the topics above stays at
 acknowledgement level; the resident Hey Muse process remains
 the route to the real assistant.
 
-Voice clips are pre-generated with chibi-tts + chibi-yomi
-(simulacra-inc, Apache-2.0; voice "mio") and committed as
-Opus files: the fixed 51-phrase bank is ~480KB total, so no
-TTS model or WASM runs on the Surface Go or in the Worker,
-and the strict CSP needs no exception for an external model
-host. Running chibi-tts in the browser instead would cost a
-~10MB first download (3.1MB tts + 6.8MB yomi, int4) plus
-~21MB of WASM memory to speak lines that are already known
-ahead of time, so synthesis stays at build time:
+Voice clips are pre-generated per engine and committed as
+Opus files, one bank each: chibi-tts + chibi-yomi
+(simulacra-inc, Apache-2.0; voice "mio") in
+`public/felis/voice/`, and a designed Irodori-TTS voice in
+`public/felis/voice-irodori/`. The settings gear (top-left)
+switches engines live — the next line, plus an immediate
+sample line, uses the new voice — and the choice persists
+in `localStorage`. No TTS model or WASM runs on the Surface
+Go or in the Worker, and the strict CSP needs no exception
+for an external model host: running chibi-tts in the
+browser would cost a ~10MB first download (3.1MB tts +
+6.8MB yomi, int4) plus ~21MB of WASM memory, and
+Irodori-TTS is a ~1.19B-parameter flow-matching model whose
+browser ONNX ports need WebGPU and a 0.65GB+ download, far
+past a 4GB kiosk. Synthesis therefore stays at build time:
 
 ```sh
 cd hp/video && npm install --no-save chibi-runtime
-node scripts/generate-felis-voice-chibi.mjs  # writes public/felis/voice/*.opus
+node scripts/generate-felis-voice-chibi.mjs  # public/felis/voice/*.opus
+# On a machine that can run Irodori-TTS-Server:
+node scripts/generate-felis-voice.mjs        # public/felis/voice-irodori/*.opus
 ```
 
-Playback is a plain audio element; WebAudio amplitude drives
-the mouth overlay. When audio is locked/muted, the bubble
-plus timed mouth motion carry the line, so the panel never
-breaks on a missing clip. A designed Irodori-TTS voice can
-replace the clips later via
-`scripts/generate-felis-voice.mjs` (same paths); its
-~1.19B-parameter model likewise never runs on the device.
+Until the irodori bank is generated and committed, selecting
+it in settings falls back to the chibi clip line by line
+and the settings panel says the clips are not generated
+yet; once the bank lands, the same switch starts using it
+with no code change. Playback is a plain audio element;
+WebAudio amplitude drives the mouth (3D and 2D alike). When
+audio is locked/muted, the bubble plus timed mouth motion
+carry the line, so the panel never breaks on a missing
+clip.
 
 ## Kiosk on Debian
 

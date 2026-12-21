@@ -10,6 +10,45 @@
   <title>HomePanel</title>
 </head>
 <body>
+  <button id="panelSettingsButton" type="button" aria-label="設定"
+          aria-expanded="false" aria-controls="panelSettings">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"
+         fill="none" stroke="currentColor" stroke-width="1.8">
+      <circle cx="12" cy="12" r="3.4"></circle>
+      <path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"></path>
+    </svg>
+  </button>
+  <section id="panelSettings" hidden aria-label="設定">
+    <h2>設定</h2>
+    <div class="settingRow">
+      <span class="settingLabel">声</span>
+      <div class="settingSeg" role="radiogroup" aria-label="音声エンジン">
+        <button class="voiceEngine" type="button" role="radio"
+                data-engine="chibi" aria-checked="true">chibi-tts</button>
+        <button class="voiceEngine" type="button" role="radio"
+                data-engine="irodori" aria-checked="false">irodori-tts</button>
+      </div>
+    </div>
+    <p id="voiceEngineStatus" role="status"></p>
+    <div class="settingRow">
+      <span class="settingLabel">姿</span>
+      <div class="settingSeg" role="radiogroup" aria-label="フェリスの姿">
+        <button class="felisView" type="button" role="radio"
+                data-view="3d" aria-checked="true">3D</button>
+        <button class="felisView" type="button" role="radio"
+                data-view="2d" aria-checked="false">2D</button>
+      </div>
+    </div>
+    <div class="settingRow">
+      <span class="settingLabel">声のオン/オフ</span>
+      <button class="felisMute" type="button" aria-pressed="false">声オン</button>
+    </div>
+    <div class="settingRow">
+      <span class="settingLabel">聞き耳</span>
+      <button class="felisEar" type="button" aria-pressed="false">聞き耳オフ</button>
+    </div>
+  </section>
+
   <section id="pairing" hidden>
     <h1>HomePanel</h1>
     <form id="pairingForm" autocomplete="off">
@@ -48,6 +87,7 @@
     <button class="felisFigure" type="button" aria-label="フェリスに話しかける">
       <span class="felisFlip">
         <span class="felisStage">
+          <canvas class="felisCanvas" width="360" height="526" aria-hidden="true"></canvas>
           <img src="/felis/felis.webp" alt="" width="480" height="702" draggable="false">
           <span class="felisLid lidLeft" aria-hidden="true"></span>
           <span class="felisLid lidRight" aria-hidden="true"></span>
@@ -56,9 +96,7 @@
       </span>
     </button>
     <div class="felisButtons">
-      <button class="felisEar" type="button" aria-pressed="false">聞き耳オフ</button>
       <button class="felisTalk" type="button">話す</button>
-      <button class="felisMute" type="button" aria-pressed="false">声オン</button>
     </div>
   </div>
   <script type="module" src="/panel.js"></script>

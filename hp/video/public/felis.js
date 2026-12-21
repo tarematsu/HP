@@ -1,12 +1,14 @@
 // Felis resident on the HomePanel Web panel.
 //
-// A light 2D companion over the dashboard: one static WebP,
-// procedural eyelid / mouth overlays, and irregular motion
+// A light companion over the dashboard: by default a
+// procedural chibi 3D figure (felis3d.js, hand-rolled
+// WebGL, no model download), switchable in settings to the
+// 2D WebP with eyelid / mouth overlays. Irregular motion
 // (wandering between panel spots, blinks, gaze shifts, head
-// tilts) driven by randomized timers that pause while the
-// page is hidden. No framework, no extra
-// polling: context comes from the dashboard payload panel.js
-// already fetched (the `hp-dashboard` event), so D1 reads and
+// tilts) is driven by randomized timers that pause while
+// the page is hidden. No framework, no extra polling:
+// context comes from the dashboard payload panel.js already
+// fetched (the `hp-dashboard` event), so D1 reads and
 // writes do not grow.
 //
 // She speaks up irregularly: the gap between lines is drawn
@@ -29,17 +31,31 @@
 // builds usually cannot use it at all; when recognition is
 // unavailable the panel degrades to tap phrases only.
 //
-// Speech uses clips generated ahead of time with chibi-tts
-// (scripts/generate-felis-voice-chibi.mjs, voice "mio") and
-// served as static assets from /felis/voice/<id>.opus, so no
-// TTS model or WASM ever runs on the Surface Go or in the
-// Worker, and the strict CSP needs no external exception.
-// Playback is a plain <audio> element with WebAudio amplitude
-// driving the mouth overlay. When a clip is missing or audio
-// is locked, the speech bubble and timed mouth motion still
-// carry the line. A designed Irodori-TTS voice can replace
-// the clips later via scripts/generate-felis-voice.mjs
-// (same paths).
+// Speech uses clips generated ahead of time, one bank per
+// voice engine, switchable live from the settings gear
+// (top-left): chibi-tts "mio" clips in /felis/voice/ and a
+// designed Irodori-TTS voice in /felis/voice-irodori/
+// (scripts/generate-felis-voice*.mjs). Neither model ever
+// runs on the Surface Go or in the Worker -- chibi-tts in
+// the browser would cost a ~10MB download, and Irodori-TTS
+// is a ~1.19B-parameter flow-matching model whose browser
+// ONNX ports need WebGPU plus a 0.65GB+ download, far past
+// a 4GB kiosk -- so synthesis stays at build time and the
+// strict CSP needs no external exception. Until the irodori
+// bank is generated and committed, selecting it falls back
+// to the chibi clip per line and the settings panel says
+// so. Playback is a plain <audio> element with WebAudio
+// amplitude driving the mouth. When a clip is missing or
+// audio is locked, the speech bubble and timed mouth motion
+// still carry the line.
+
+import { createFelis3D } from './felis3d.js';
+
+export const VOICE_ENGINES = ['chibi', 'irodori'];
+export const VOICE_CLIP_PATHS = {
+  chibi: (id) => `/felis/voice/${id}.opus`,
+  irodori: (id) => `/felis/voice-irodori/${id}.opus`,
+};
 
 export const FELIS_PHRASES = [
   { id: 'greet', text: 'おかえり。今日もお疲れさま' },
@@ -344,6 +360,8 @@ export function nextSpot(currentId, random = Math.random) {
 
 const MUTE_KEY = 'hp-felis-muted';
 const EAR_KEY = 'hp-felis-ear';
+const ENGINE_KEY = 'hp-felis-voice-engine';
+const VIEW_KEY = 'hp-felis-view';
 // Minimum gap for unprompted lines; event lines and replies
 // bypass it through their own cooldowns / force flag.
 const SPEAK_MIN_MS = 4 * 60_000;
@@ -357,9 +375,14 @@ function initFelis() {
   const bubble = root.querySelector('.felisBubble');
   const bubbleText = root.querySelector('.felisText');
   const bubbleSub = root.querySelector('.felisSub');
-  const muteButton = root.querySelector('.felisMute');
+  const muteButton = document.querySelector('.felisMute');
   const talkButton = root.querySelector('.felisTalk');
-  const earButton = root.querySelector('.felisEar');
+  const earButton = document.querySelector('.felisEar');
+  const settingsButton = document.getElementById('panelSettingsButton');
+  const settingsPanel = document.getElementById('panelSettings');
+  const engineButtons = [...document.querySelectorAll('.voiceEngine')];
+  const engineStatus = document.getElementById('voiceEngineStatus');
+  const viewButtons = [...document.querySelectorAll('.felisView')];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -368,6 +391,13 @@ function initFelis() {
   let lastPhraseId = null;
   let muted = localStorage.getItem(MUTE_KEY) === '1';
   let earOn = localStorage.getItem(EAR_KEY) === '1' && Boolean(Recognition);
+  let voiceEngine = VOICE_ENGINES.includes(localStorage.getItem(ENGINE_KEY))
+    ? localStorage.getItem(ENGINE_KEY) : 'chibi';
+  // null = not probed yet; the irodori bank may not be
+  // committed yet, in which case playback falls back.
+  let irodoriAvailable = null;
+  let view3d = localStorage.getItem(VIEW_KEY) !== '2d';
+  let felis3d = null;
   let audioUnlocked = false;
   let speaking = false;
   let listening = false;
@@ -396,9 +426,117 @@ function initFelis() {
     if (!muted) speak(TAP_IDS[Math.floor(Math.random() * TAP_IDS.length)], { force: true });
   });
 
+  // --- settings (gear, top-left) ------------------------------
+  // Voice engine and 3D/2D figure switch live: the next line
+  // uses the new engine, the figure swaps in place. Both
+  // persist in localStorage; nothing is fetched beyond the
+  // clip that gets played (plus one metadata probe below).
+  function renderEngine() {
+    for (const button of engineButtons) {
+      button.setAttribute('aria-checked',
+        String(button.dataset.engine === voiceEngine));
+    }
+    if (!engineStatus) return;
+    if (voiceEngine === 'chibi') {
+      engineStatus.textContent = 'chibi-tts（mio）の事前合成クリップで喋るよ。';
+    } else if (irodoriAvailable === true) {
+      engineStatus.textContent = 'irodori-ttsの事前合成クリップで喋るよ。';
+    } else if (irodoriAvailable === false) {
+      engineStatus.textContent =
+        'irodori-ttsのクリップはまだ生成されていないから、' +
+        '今はchibi-ttsの声で代替再生するね。';
+    } else {
+      engineStatus.textContent = 'irodori-ttsのクリップを確認中…';
+    }
+  }
+  // One metadata-only probe of a single clip tells whether
+  // the irodori bank has been generated/committed yet. No
+  // network fetch: an <audio> element keeps the no-polling rule.
+  function probeIrodori() {
+    if (irodoriAvailable !== null) { renderEngine(); return; }
+    const probe = new Audio(VOICE_CLIP_PATHS.irodori('greet'));
+    probe.preload = 'metadata';
+    probe.addEventListener('loadedmetadata', () => {
+      irodoriAvailable = true;
+      renderEngine();
+    }, { once: true });
+    probe.addEventListener('error', () => {
+      irodoriAvailable = false;
+      renderEngine();
+    }, { once: true });
+  }
+  for (const button of engineButtons) {
+    button.addEventListener('click', () => {
+      audioUnlocked = true;
+      if (button.dataset.engine === voiceEngine) return;
+      voiceEngine = button.dataset.engine;
+      localStorage.setItem(ENGINE_KEY, voiceEngine);
+      if (voiceEngine === 'irodori') probeIrodori();
+      renderEngine();
+      // A sample line in the new voice, right away.
+      speak('idle-here', { force: true });
+    });
+  }
+  renderEngine();
+  if (voiceEngine === 'irodori') probeIrodori();
+
+  function renderView() {
+    for (const button of viewButtons) {
+      button.setAttribute('aria-checked',
+        String((button.dataset.view === '3d') === view3d));
+    }
+  }
+  function applyView() {
+    if (view3d && !felis3d) {
+      felis3d = createFelis3D(root.querySelector('.felisCanvas'));
+      if (felis3d) {
+        felis3d.setReduced(reduced);
+        felis3d.onLost = () => {
+          // GPU context gone: fall back to the 2D figure
+          // instead of leaving an empty stage.
+          felis3d = null;
+          view3d = false;
+          root.classList.remove('mode3d');
+          renderView();
+        };
+      } else {
+        view3d = false; // no WebGL here; 2D carries on
+      }
+    }
+    root.classList.toggle('mode3d', view3d && Boolean(felis3d));
+    felis3d?.setEnabled(view3d);
+    renderView();
+  }
+  for (const button of viewButtons) {
+    button.addEventListener('click', () => {
+      view3d = button.dataset.view === '3d';
+      localStorage.setItem(VIEW_KEY, view3d ? '3d' : '2d');
+      applyView();
+      if (view3d) felis3d?.hop();
+    });
+  }
+  applyView();
+
+  function setSettingsOpen(open) {
+    if (!settingsPanel || !settingsButton) return;
+    settingsPanel.hidden = !open;
+    settingsButton.setAttribute('aria-expanded', String(open));
+    if (open && voiceEngine === 'irodori') probeIrodori();
+  }
+  settingsButton?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setSettingsOpen(settingsPanel.hidden);
+  });
+  settingsPanel?.addEventListener('click', (event) => event.stopPropagation());
+  document.addEventListener('click', () => setSettingsOpen(false));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setSettingsOpen(false);
+  });
+
   // --- irregular idle motion ---------------------------------
   function blink() {
     if (document.hidden || reduced) return scheduleBlink();
+    felis3d?.blink();
     root.classList.add('blinking');
     later(() => {
       root.classList.remove('blinking');
@@ -416,15 +554,38 @@ function initFelis() {
     later(blink, rand(2200, 6500));
   }
 
+  let pointerGazeUntil = 0;
   function gaze() {
-    if (!document.hidden && !reduced && !root.classList.contains('moving')) {
+    if (!document.hidden && !reduced && !root.classList.contains('moving')
+        && Date.now() > pointerGazeUntil) {
       const x = rand(-3.5, 3.5);
       const tilt = rand(-1.1, 1.1);
-      figure.style.transform =
-        `translateX(${x.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg)`;
+      if (view3d && felis3d) {
+        felis3d.gaze(x / 3.5, rand(-0.35, 0.35), tilt * 0.05);
+      } else {
+        figure.style.transform =
+          `translateX(${x.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg)`;
+      }
     }
     later(gaze, rand(4000, 11000));
   }
+  // In 3D she also follows the pointer with her eyes/head
+  // for a few seconds (kiosk has no pointer; harmless there).
+  let lastPointerGaze = 0;
+  addEventListener('pointermove', (event) => {
+    if (!view3d || !felis3d || reduced) return;
+    const now = Date.now();
+    if (now - lastPointerGaze < 120) return;
+    lastPointerGaze = now;
+    const rect = root.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height * 0.3;
+    const dx = (event.clientX - cx) / Math.max(240, innerWidth / 2);
+    const dy = (event.clientY - cy) / Math.max(240, innerHeight / 2);
+    pointerGazeUntil = now + 4000;
+    felis3d.gaze(Math.max(-1, Math.min(1, dx)),
+      Math.max(-1, Math.min(1, dy)), 0);
+  });
 
   // --- wandering ----------------------------------------------
   // She glides to a new spot every half-minute or so, facing
@@ -456,12 +617,17 @@ function initFelis() {
     root.style.transitionDuration = `${travelMs}ms`;
     root.classList.toggle('flip', spot.ax < from.ax);
     root.classList.add('moving');
-    // Slight lean into the walk; gaze resumes on arrival.
-    figure.style.transform =
-      `rotate(${spot.ax < from.ax ? -1.6 : 1.6}deg)`;
+    // 3D: turn toward travel and swing arms/legs; 2D: a
+    // slight lean into the walk. Gaze resumes on arrival.
+    felis3d?.setMoving(spot.ax < from.ax ? -1 : 1);
+    if (!view3d) {
+      figure.style.transform =
+        `rotate(${spot.ax < from.ax ? -1.6 : 1.6}deg)`;
+    }
     place(spot);
     later(() => {
       root.classList.remove('moving');
+      felis3d?.setMoving(0);
       figure.style.transform = '';
       // Arriving somewhere new sometimes earns a remark
       // (still bound by the normal speech cadence).
@@ -480,12 +646,14 @@ function initFelis() {
 
   function setMouth(open) {
     root.style.setProperty('--mouth', open.toFixed(3));
+    felis3d?.setMouth(open);
   }
 
   function stopMouth() {
     cancelAnimationFrame(mouthFrame);
     setMouth(0);
     root.classList.remove('talking');
+    felis3d?.setTalking(false);
     speaking = false;
     if (pendingListen) {
       pendingListen = false;
@@ -508,8 +676,8 @@ function initFelis() {
     step();
   }
 
-  function playClip(id, text) {
-    const audio = new Audio(`/felis/voice/${id}.opus`);
+  function playClip(id, text, engine = voiceEngine) {
+    const audio = new Audio(VOICE_CLIP_PATHS[engine](id));
     audio.preload = 'auto';
     let analyser = null;
     try {
@@ -534,8 +702,20 @@ function initFelis() {
     };
     audio.addEventListener('playing', follow, { once: true });
     audio.addEventListener('ended', stopMouth, { once: true });
-    audio.addEventListener('error', () => flutterMouth(text), { once: true });
-    audio.play().catch(() => flutterMouth(text));
+    // A missing irodori clip (bank not generated yet) falls
+    // back to the same line in the chibi voice, once; any
+    // other failure degrades to bubble + timed mouth motion.
+    const fail = () => {
+      if (engine === 'irodori') {
+        irodoriAvailable = false;
+        renderEngine();
+        playClip(id, text, 'chibi');
+      } else {
+        flutterMouth(text);
+      }
+    };
+    audio.addEventListener('error', fail, { once: true });
+    audio.play().catch(fail);
   }
 
   function showBubble(text, sub = '') {
@@ -563,6 +743,7 @@ function initFelis() {
     pauseEar();
     showBubble(phrase.text, sub);
     root.classList.add('talking');
+    felis3d?.setTalking(true);
     const quiet = isQuietHour(new Date().getHours());
     if (!muted && !quiet && (audioUnlocked || force)) playClip(id, phrase.text);
     else flutterMouth(phrase.text);
@@ -576,6 +757,7 @@ function initFelis() {
     speaking = true;
     showBubble(text, sub);
     root.classList.add('talking');
+    felis3d?.setTalking(true);
     flutterMouth(text);
   }
 
@@ -663,11 +845,13 @@ function initFelis() {
         if (listening) {
           listening = false;
           root.classList.remove('listening');
+          felis3d?.setListening(false);
           speakText('音声認識が使えないみたい', 'マイク許可とブラウザを確認してね');
         }
       } else if (listening && event.error === 'no-speech') {
         listening = false;
         root.classList.remove('listening');
+        felis3d?.setListening(false);
         speak('reply-hear-fail', { force: true });
       }
     });
@@ -677,6 +861,7 @@ function initFelis() {
       if (listening) {
         listening = false;
         root.classList.remove('listening');
+        felis3d?.setListening(false);
         bubble.classList.remove('show');
       }
       resumeEar();
@@ -713,6 +898,7 @@ function initFelis() {
     }
     listening = false;
     root.classList.remove('listening');
+    felis3d?.setListening(false);
     answer(heard);
   }
 
@@ -743,6 +929,7 @@ function initFelis() {
     recognition = makeRecognition(false);
     listening = true;
     root.classList.add('listening');
+    felis3d?.setListening(true);
     bubbleText.textContent = '聞いてるわ…';
     bubbleSub.textContent = '';
     bubbleSub.hidden = true;
@@ -754,6 +941,7 @@ function initFelis() {
       // Previous session may still be closing; retry once.
       listening = false;
       root.classList.remove('listening');
+      felis3d?.setListening(false);
       later(() => { if (!speaking && !listening) startListening(); }, 600);
     }
   }
@@ -823,6 +1011,7 @@ function initFelis() {
 
   figure.addEventListener('click', () => {
     audioUnlocked = true;
+    felis3d?.hop();
     if (listening) { stopRecognition(); return; }
     // Tap = talk to her: a short answer, then she listens.
     speak(TAP_IDS[Math.floor(Math.random() * TAP_IDS.length)],

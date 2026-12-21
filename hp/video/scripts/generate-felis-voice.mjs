@@ -5,8 +5,12 @@
 // never runs on the Surface Go or in the Worker: run an
 // Irodori-TTS-Server on a capable machine, generate the fixed
 // phrase bank once, and commit the small Opus clips as static
-// assets. The panel then plays them locally with no runtime
-// inference cost and no D1 reads/writes.
+// assets under public/felis/voice-irodori/. The panel's
+// settings gear then switches between this bank and the
+// chibi-tts bank (public/felis/voice/) live; until these
+// clips exist, selecting irodori falls back to chibi per
+// line. Playback is local, with no runtime inference cost
+// and no D1 reads/writes.
 //
 //   git clone https://github.com/Aratako/Irodori-TTS-Server
 //   cd Irodori-TTS-Server && uv sync --extra cu128  # or cpu
@@ -23,7 +27,7 @@ import { FELIS_PHRASES } from '../public/felis.js';
 const base = (process.env.IRODORI_TTS_URL ?? 'http://127.0.0.1:8088')
   .replace(/\/$/, '');
 const seed = Number(process.env.IRODORI_SEED ?? 20261221);
-const outDir = new URL('../public/felis/voice/', import.meta.url);
+const outDir = new URL('../public/felis/voice-irodori/', import.meta.url);
 
 // Voice design for Felis: a bright young lady with a slightly
 // ojou-sama lilt, speaking casually to someone she lives with.
@@ -66,4 +70,4 @@ for (const phrase of phrases) {
   await writeFile(new URL(`${phrase.id}.opus`, outDir), bytes);
   console.log(`${phrase.id}.opus ${bytes.length} bytes  ${phrase.text}`);
 }
-console.log(`done: ${phrases.length} clips -> hp/video/public/felis/voice/`);
+console.log(`done: ${phrases.length} clips -> hp/video/public/felis/voice-irodori/`);

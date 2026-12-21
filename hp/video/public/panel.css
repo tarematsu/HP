@@ -38,6 +38,81 @@ header {
   gap: 1.25rem;
   flex-wrap: wrap;
   margin-bottom: .9rem;
+  /* Room for the settings gear in the top-left corner. */
+  padding-left: 3.4rem;
+}
+
+/* Settings: gear fixed top-left, card drops below it.
+   Voice engine (chibi / irodori), 3D/2D figure, mute and
+   the listening ear all switch live from here. */
+#panelSettingsButton {
+  position: fixed;
+  left: .8rem;
+  top: .8rem;
+  z-index: 30;
+  width: 2.7rem;
+  height: 2.7rem;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgb(21 28 36 / .88);
+  color: var(--muted);
+  cursor: pointer;
+}
+#panelSettingsButton[aria-expanded="true"] { color: var(--text); }
+#panelSettings {
+  position: fixed;
+  left: .8rem;
+  top: 3.9rem;
+  z-index: 30;
+  width: min(21rem, calc(100vw - 1.6rem));
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: rgb(21 28 36 / .97);
+  box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .45);
+}
+#panelSettings h2 { margin: 0 0 .8rem; font-size: 1.05rem; }
+.settingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .45rem 0;
+}
+.settingLabel { color: var(--muted); }
+.settingSeg {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.settingSeg button, .settingRow > button {
+  padding: .35rem .8rem;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: .92rem;
+  cursor: pointer;
+}
+.settingSeg button[aria-checked="true"] {
+  background: var(--accent);
+  color: #06222e;
+  font-weight: 700;
+}
+.settingRow > button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.settingRow > button[aria-pressed="true"] { color: var(--text); }
+.settingRow > button:disabled { opacity: .45; cursor: default; }
+#voiceEngineStatus {
+  margin: .1rem 0 .3rem;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1.45;
 }
 #clock { font-size: 3.4rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 #dateLine { font-size: 1.3rem; color: var(--muted); }
@@ -158,6 +233,22 @@ footer { text-align: right; margin-top: .8rem; }
   user-select: none;
   filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
 }
+/* 3D chibi (felis3d.js): same stage box as the 2D figure,
+   so wandering/bubble geometry does not change. Facing is
+   done by head/body yaw in 3D, so the 2D mirror flip and
+   the eyelid/mouth overlays are disabled in this mode. */
+.felisCanvas {
+  display: none;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 480 / 702;
+  filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
+}
+#felis.mode3d .felisCanvas { display: block; }
+#felis.mode3d .felisStage img,
+#felis.mode3d .felisLid,
+#felis.mode3d .felisMouth { display: none; }
+#felis.mode3d.flip .felisFlip { transform: none; }
 @keyframes felis-breathe {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.009); }

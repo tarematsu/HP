@@ -13,9 +13,11 @@
 //   node scripts/generate-felis-voice-chibi.mjs [phrase-id...]
 //
 // Requires ffmpeg (libopus) on PATH. Voice is "mio", the
-// female of the two bundled voices. For a designed voice
-// instead, scripts/generate-felis-voice.mjs (Irodori-TTS)
-// writes the same clip paths and can replace these.
+// female of the two bundled voices. The designed
+// Irodori-TTS voice lives in its own bank
+// (scripts/generate-felis-voice.mjs ->
+// public/felis/voice-irodori/); the panel settings switch
+// between the two banks live.
 
 import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
