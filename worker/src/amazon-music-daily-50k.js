@@ -20,9 +20,9 @@ export const AMAZON_MUSIC_DAILY_SCAN_TARGET_RANK = 50_000;
 // check on every invocation exceeded the queue consumer CPU cap on
 // roughly half of its slices, the chain kept dying to the DLQ, and the
 // scan never completed. A 3-page slice (60 tracks, ~40ms) chains ~830
-// invocations per sweep; the Top500 restart check runs in full only on
-// cron-triggered continues, and chained slices use a one-page Top20
-// signature check every tenth slice (see amazon-music-scan-queue.js).
+// invocations per sweep; the Top500 restart check runs in full only at
+// scan start, and slices use a one-page Top20 signature check every
+// tenth slice (see amazon-music-scan-queue.js).
 export const AMAZON_MUSIC_DAILY_SCAN_PAGES_PER_RUN = 3;
 export const AMAZON_MUSIC_DAILY_SCAN_PACING_WINDOW_MS = 1_800;
 export const AMAZON_MUSIC_DAILY_SCAN_STATE_KEY = 'amazon-music/rank-monitor/daily-50k.json';
@@ -314,16 +314,15 @@ export async function continueAmazonDaily50kScan(
   }
 
   if (checkMode !== 'none') {
-    // 'full' (cron continues) re-scans the Top500; 'top20' (chained
-    // slices) compares a one-page signature against the baseline taken
-    // at scan start. A state without a baseline signature (started by
-    // older code) simply skips the lightweight check.
+    // 'full' re-scans the Top500; 'top20' compares a one-page signature
+    // against the baseline taken at scan start. A state without a
+    // baseline signature (started by older code) falls back to the full
+    // check once, which also establishes the baseline.
     let restart = null;
-    if (checkMode === 'top20') {
-      const baseline = text(state.baseline_top20);
-      if (baseline) {
-        const current = await observeTop20(fetchImpl);
-        if (current && current !== baseline) restart = { topHash: null, top20: current, changedPositions: 0 };
+    if (checkMode === 'top20' && text(state.baseline_top20)) {
+      const current = await observeTop20(fetchImpl);
+      if (current && current !== text(state.baseline_top20)) {
+        restart = { topHash: null, top20: current, changedPositions: 0 };
       }
     } else {
       const top = await observeTop500(env, observedAt, fetchImpl);

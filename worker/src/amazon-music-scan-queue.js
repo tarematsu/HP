@@ -4,9 +4,11 @@ export const AMAZON_SCAN_MESSAGE_TYPE = 'amazon-daily-50k';
 // the cap keeps generous headroom without allowing an unbounded loop.
 export const AMAZON_SCAN_MAX_CHAIN = 1200;
 // The full Top500 restart check costs 25 chart pages, far more than a
-// scan slice. Cron continues run it in full; every tenth chained slice
-// (~600 ranks) runs a one-page Top20 signature check instead, so a
-// chart update still restarts the sweep promptly.
+// scan slice, so queue slices never run it: every tenth slice (cron
+// continues are chain 0, ~600 ranks between chained checks) runs a
+// one-page Top20 signature check instead. The full check still runs at
+// scan start, and a Top20 check without a baseline signature falls back
+// to it once to establish the baseline.
 export const AMAZON_SCAN_TOP500_CHECK_EVERY = 10;
 
 export async function enqueueAmazonMusicScan(env, scheduledTime, start = false, chain = 0) {
@@ -29,9 +31,7 @@ export async function consumeAmazonMusicScans(batch, env, runScan) {
       const result = await runScan(env, message.scheduled_time, {
         start: message.start,
         chain,
-        checkMode: chain === 0
-          ? 'full'
-          : chain % AMAZON_SCAN_TOP500_CHECK_EVERY === 0 ? 'top20' : 'none',
+        checkMode: chain % AMAZON_SCAN_TOP500_CHECK_EVERY === 0 ? 'top20' : 'none',
       });
       // Each invocation scans a bounded page count to stay within Worker
       // subrequest/CPU limits; chain the next slice until the scan completes.

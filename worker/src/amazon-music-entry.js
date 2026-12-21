@@ -84,7 +84,11 @@ export function amazonMusicDueTasks(scheduledTime) {
   return {
     apple: hour === 21 && minute === 0,
     daily50kStart: hour === 20 && minute === 0,
-    daily50kContinue: hour >= 20 && hour <= 23 && [10, 20, 30, 40, 50].includes(minute),
+    // Continue all day, not just 05:00-08:00 JST: if the queue chain
+    // dies (CPU cap, DLQ) after the morning window, the scan otherwise
+    // stays stranded until the next day's start replaces it. A continue
+    // with no active scan is a cheap skipped R2 read.
+    daily50kContinue: [10, 20, 30, 40, 50].includes(minute),
   };
 }
 

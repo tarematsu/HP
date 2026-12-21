@@ -65,6 +65,10 @@ test('Amazon daily 50k scan starts at 05:00 JST and Apple Music runs daily at 06
   assert.deepEqual(amazonMusicDueTasks(at(21, 15)), expected());
   assert.deepEqual(amazonMusicDueTasks(at(23, 50)), expected({ daily50kContinue: true }));
   assert.deepEqual(amazonMusicDueTasks(at(20, 12)), expected());
+  // Continues run all day so a chain that dies after the morning window
+  // resumes within 10 minutes instead of stranding the scan.
+  assert.deepEqual(amazonMusicDueTasks(at(0, 10)), expected({ daily50kContinue: true }));
+  assert.deepEqual(amazonMusicDueTasks(at(12, 40)), expected({ daily50kContinue: true }));
 });
 
 test('active 50k scan restarts only when its Top500 baseline changes', () => {
