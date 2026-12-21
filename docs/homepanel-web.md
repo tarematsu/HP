@@ -139,12 +139,21 @@ stretch, head gaze/tilt, ear twitches, tail sway, and
 blink/mouth morphs, sharing the 2D state API. The tail
 carries a constant sideways curl under its sway so it flows
 beside one leg from the front, and lying/sleeping rolls her
-sideways into one of three cat-like patterns (hand-pillow
-curl with knees drawn up, tighter hug-knees curl, or a
-sprawl with one leg long and an arm stretched under her
-head), repositioning slowly between them while asleep with
-a small stir; the curled body sits in the middle of the
-stage instead of along its bottom edge. Toon-step shading with a warm
+sideways into one of ten cat-like sleeping patterns
+(hand-pillow curl, hug-knees, sprawl, tight ball, loose
+spoon, arms by her head, supine star, knee pillow,
+mermaid, diagonal sprawl), repositioning slowly between
+them while asleep with a small stir; the curled body
+sits in the middle of the stage instead of along its
+bottom edge. Standing, sitting and lying awake likewise
+have ten patterns each (2026-12-22), all soft and
+feminine -- clasped hands, hand on hip, pigeon toes and
+contrapposto standing; knees together, mermaid sweep,
+knee hug, diamond and perched sitting; propped elbow,
+cheek pillow, figure-four and starfish lying -- picked
+fresh on entering a pose and crossfaded every so often
+while she stays in it (never while walking, talking or
+listening, so gestures layer over the pattern). Toon-step shading with a warm
 pink shadow tint, rim light and an inverted-hull outline
 stand in for lilToon. Animation was reworked from recorded
 single-joint and full-motion renders, which caught mirrored
@@ -197,7 +206,12 @@ elbows. The bust is fuller than the RINNE base only via
 the reverse BreastSlim bake above: an ad-hoc displacement
 enlargement read unnatural (back inflation, shelving) and
 was reverted (2026-12-22); do not re-apply a bust
-displacement.
+enlargement. The one sanctioned follow-up is
+`scripts/smooth-felis-bust.py` (2026-12-22): the apex
+drops a touch and the upper slope is filled and
+Laplacian-smoothed so the bust origin runs in one line
+up to the collarbone instead of stepping, with the AO
+band softened to match; it does not enlarge the bust.
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a

@@ -384,14 +384,19 @@ test('2d felis changes pose freely, following context', () => {
 test('3d renderer is lazy-imported and jointed', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
-  const { FELIS3D_POSES, FELIS3D_GESTURES, FELIS_SLEEP_STYLES } =
+  const { FELIS3D_POSES, FELIS3D_GESTURES, FELIS_STAND_STYLES,
+    FELIS_SIT_STYLES, FELIS_LIE_STYLES, FELIS_SLEEP_STYLES } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'lie', 'sleep']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
-  // Lying/sleeping has several cat-like patterns, not one
-  // stiff plank pose.
-  assert.deepEqual(FELIS_SLEEP_STYLES,
-    ['cat-curl', 'hug-knees', 'sprawl']);
+  // Every pose has ten cute, feminine patterns, not one
+  // stiff pose each (2026-12-22 request).
+  for (const styles of [FELIS_STAND_STYLES, FELIS_SIT_STYLES,
+    FELIS_LIE_STYLES, FELIS_SLEEP_STYLES]) {
+    assert.equal(styles.length, 10);
+    assert.equal(new Set(styles).size, 10);
+  }
+  assert.ok(FELIS_SLEEP_STYLES.includes('cat-curl'));
   assert.match(html, /<canvas class="felisCanvas3d"/);
   assert.match(css, /#felis\.mode3d \.felisCanvas3d \{ display: block;/);
   assert.match(felisJs, /import\('\..felis3d\.js'\)/);
@@ -485,7 +490,8 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.match(felis3dJs, /s\.lieRoll \* s\.lie/);
   // Sleep styles blend and reposition while asleep, and an
   // idle back-turn never carries into sit/lie/sleep/gesture.
-  for (const marker of [/SLEEP_STYLE_POSES/, /sleepWeights/,
+  for (const marker of [/SLEEP_STYLE_POSES/, /STAND_STYLE_POSES/,
+    /SIT_STYLE_POSES/, /LIE_STYLE_POSES/, /pickStyle/,
     /nextSleepShiftAt/, /sleepStirT/, /facingFront/]) {
     assert.match(felis3dJs, marker);
   }

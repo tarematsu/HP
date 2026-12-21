@@ -30,7 +30,10 @@ How the merge stays animation-safe:
   - the white base underwear is removed; she is the
     base body only (no outfit layer)
   - afterwards run retone-felis-face.py on the output so
-    the face skin median matches the body skin median
+    the face skin median matches the body skin median,
+    then smooth-felis-bust.py so the upper bust runs
+    smoothly into the collarbone with the apex a touch
+    lower
 
 Usage (needs bpy, e.g. the blender-env venv):
   blender-env/bin/python build-felis-rinne.py \
