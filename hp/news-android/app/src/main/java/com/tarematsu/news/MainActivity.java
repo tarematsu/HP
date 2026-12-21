@@ -5123,6 +5123,8 @@ public class MainActivity extends Activity {
             label = "出"; color = Color.rgb(120, 130, 145);
         } else if (n.contains("翌月繰越")) {
             label = "繰"; color = MF_TEAL;
+        } else if (n.contains("不足")) {
+            label = "不"; color = Color.rgb(235, 90, 90);
         } else if (!n.isEmpty()) {
             label = n.substring(0, 1);
         }
@@ -6093,16 +6095,27 @@ public class MainActivity extends Activity {
                 // 翌月繰越: this bank's month-end balance as
                 // a one-line row dated the month's last day,
                 // amount unsigned in yellow (2026-12-20).
+                // Negative balance reads 不足 instead, with
+                // label and signed amount in red
+                // (2026-12-21).
                 if (end != null) {
+                    boolean shortfall = end < 0;
+                    int carryColor = shortfall
+                            ? Color.rgb(235, 90, 90) : YELLOW;
                     root.addView(paymentOneLine(
                             monthEndText(now, groupIndex)
-                                    + " 翌月繰越",
-                            NewsStore.formatYen(
-                                    Math.abs(end)),
-                            YELLOW,
+                                    + (shortfall
+                                            ? " 不足"
+                                            : " 翌月繰越"),
+                            (shortfall ? "-" : "")
+                                    + NewsStore.formatYen(
+                                            Math.abs(end)),
+                            carryColor,
                             "",
                             MF_TEAL,
-                            false));
+                            false,
+                            shortfall ? "不足" : "翌月繰越",
+                            shortfall ? carryColor : INK));
                 }
             }
             if (!anyBank) {
@@ -6135,14 +6148,21 @@ public class MainActivity extends Activity {
     private View paymentOneLine(String name, String value,
             int valueColor, String tail, int tailColor,
             boolean dimName, String iconName) {
+        return paymentOneLine(name, value, valueColor, tail,
+                tailColor, dimName, iconName,
+                dimName ? GRAY : INK);
+    }
+
+    private View paymentOneLine(String name, String value,
+            int valueColor, String tail, int tailColor,
+            boolean dimName, String iconName, int nameColor) {
         LinearLayout line = col();
         line.setPadding(0, dp(6), 0, dp(6));
         LinearLayout top = row();
         LinearLayout.LayoutParams badge = badgeParams();
         badge.rightMargin = dp(5);
         top.addView(serviceBadge(iconName), badge);
-        TextView nameView = tv(name, 13.5f,
-                dimName ? GRAY : INK, false);
+        TextView nameView = tv(name, 13.5f, nameColor, false);
         nameView.setSingleLine(true);
         nameView.setEllipsize(
                 android.text.TextUtils.TruncateAt.END);

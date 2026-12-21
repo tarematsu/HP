@@ -2651,6 +2651,19 @@ public class MainActivityLayoutTest {
                 "2026-12-01　前月繰越　+¥200,000"));
         assertTrue(carryBody.contains(
                 "2027-01-01　前月繰越　+¥164,670"));
+        // Negative month-end balance reads 不足 with a
+        // signed amount instead of 翌月繰越 (2026-12-21).
+        org.json.JSONObject snapshot4 = new org.json.JSONObject(
+                snapshot2.toString());
+        snapshot4.put("categories", new org.json.JSONArray(
+                "[{\"name\":\"普通預金\",\"amountYen\":10000,"
+                + "\"accounts\":[{\"name\":\"ゆうちょ銀行\","
+                + "\"amountYen\":10000}]}]"));
+        String shortBody = NewsStore.parseAssetSnapshot(
+                snapshot4).get(1).optString("body");
+        assertTrue(shortBody, shortBody.contains(
+                "2026-12-31　不足　-¥25,330"));
+        assertTrue(shortBody, !shortBody.contains("翌月繰越"));
         long dec19b = 1797634800000L; // 2026-12-19 JST
         assertEquals("12/31",
                 MainActivity.monthEndText(dec19b, 0));
@@ -6764,7 +6777,7 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void mailRevivalJobIsOneOffAndNotPersisted() {
+    public void mailRevivalJobIsOneOffAndPersisted() {
         android.content.Context app =
                 RuntimeEnvironment.getApplication();
         android.app.job.JobInfo job =
@@ -6775,9 +6788,9 @@ public class MainActivityLayoutTest {
                 && job.getId() != MainActivity.SYNC_NOW_JOB_ID);
         assertEquals(10_000, job.getMinLatencyMillis());
         assertFalse(job.isPeriodic());
-        // BootReceiver already re-arms after reboot, so the
-        // revival job must not also persist across it.
-        assertFalse(job.isPersisted());
+        // Persisted since 1.8.186 so revival survives a
+        // reboot even if the boot broadcast is swallowed.
+        assertTrue(job.isPersisted());
         assertEquals(RefreshJobService.class.getName(),
                 job.getService().getClassName());
     }

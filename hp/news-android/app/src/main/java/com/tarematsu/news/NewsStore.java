@@ -8393,7 +8393,9 @@ final class NewsStore {
                         paymentBody.append("\n");
                     }
                     // 翌月繰越 dated the month's last day;
-                    // no 月末残り line (2026-12-20).
+                    // no 月末残り line (2026-12-20). Negative
+                    // balance reads 不足 with a "-" amount
+                    // (2026-12-21), matching the display row.
                     if (end != null) {
                         java.util.Calendar cal =
                                 java.util.Calendar.getInstance(
@@ -8413,7 +8415,9 @@ final class NewsStore {
                                         cal.getActualMaximum(
                                                 java.util.Calendar
                                                         .DAY_OF_MONTH)))
-                                .append("　翌月繰越　")
+                                .append(end < 0
+                                        ? "　不足　-"
+                                        : "　翌月繰越　")
                                 .append(formatYen(
                                         Math.abs(end)))
                                 .append("\n");
