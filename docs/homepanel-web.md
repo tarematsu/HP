@@ -99,75 +99,72 @@ options were removed 2026-12-22: she is always the BOOTH 3D
 Felis in the Evies outfit below, with the 2D full body kept
 only as a silent WebGL-failure fallback.
 
-The figure is the BOOTH free avatar Felis (Ryuku Labo,
-item 5385176), chosen because she shares Felis's name. Her VN3 licence (ver.20250426,
-confirmed from the licence PDF) explicitly permits
-modification, redistribution of modified data, and embedding
-in software, so the base model is bundled (~750KB) and needs no
-per-device import. Base body and outfit are separate GLBs on
-one skeleton (`scripts/split-felis-outfits.py`):
-`public/felis/felis-base.glb`
-(body/skin/hair/ears/tail/underwear) plus the outfit GLB,
-skinned by the renderer with the base model's animated bones
-(joints matched by name).
-`hp/video/scripts/convert-booth-felis.py` converts the BOOTH
-FBX keeping the full armature, skin weights and blink/mouth
-shape keys, and `hp/video/scripts/build-felis-booth.py` then
-enlarges the bust, repaints the outfit as a maid dress
-(black dress, white apron and frill hem, white socks, black
-shoes, pink apron trim), extends the model itself with 3D
-maid parts skinned to the bones (headdress and collar
-frills, a raised apron panel fitted to the measured dress
-front surface, waistband, big back bow,
-chest ribbon, skirt-hem frill ring, sleeve cuffs, shoe
-ribbons), and flattens every texture to soft anime cel
-bands with a warm hair gradient. Hair, cat ears and tail
-stay gold. The renderer skins her on the GPU (weights
-remapped to 24 animated bones) and drives the real joints:
-walk swing, stand/sit/lie/sleep poses, wave, stretch, head
-gaze/tilt, ear twitches, tail sway, and blink/mouth morphs,
-sharing the 2D state API. The skirt-hem frills blend onto
-the thighs so they drape when she sits (not a floating
-horizontal ring), the tail carries a constant sideways curl
-under its sway so it flows beside one leg from the front,
-and lying/sleeping rolls her sideways like the 2D figure.
-Toon-step shading with a warm pink
-shadow tint, rim light and an inverted-hull outline stand
-in for lilToon; `scripts/retone-felis-base.py` bakes warm
-skin tones into the lilToon-authored body texture (it read
-almost white, skin median RGB 253,242,224, without it).
-The enlarged bust still read as one smooth slab (front
-depth nearly flat across the chest), so
-`scripts/shape-felis-bust.py` shapes two lobes, a cleavage
-valley and an underbust crease into the skin and bakes
-COLOR_0 AO (valley/underband/armpit shadow); the renderer
-multiplies vertex colour in and blends the cel steps with
-a continuous term plus a faint specular so curved forms
-keep their modelling. Animation was reworked from
-recorded single-joint and full-motion renders, which
-caught mirrored leg axes (thigh forward z+ left / z-
-right, knee flexion opposite) that had both legs swinging
-together and the sit splitting front/back, and arm raises
-overshooting behind her back: now a blended gait with
-mid-swing knee flexion, heel-strike/toe-off feet, hips
-yaw/roll with chest counter-rotation and head
-stabilisation, centre-of-mass bob (twice per stride,
-lowest at double support) and weight shift over the
-stance leg, idle weight wandering countered up the spine,
-breathing (slower/deeper asleep), hop with anticipation
-crouch, tuck and landing absorption, wave/stretch
-envelopes with overshoot and hold, sitting hands toward
-thighs, layered talking gestures, listening lean, and
-asymmetric blink. Verified by software-rendering
-base+outfit bind pose from eight angles and recording
-idle/walk/wave/stretch/hop/sit/lie/talk motion; real-device
-display is unconfirmed. Bounds are normalised to the panel figure;
-talk/listen/voice switching stay shared. The outfit is Hyacinth's "Evies Bra and Thong" pack (credit: hyacinth; personal/public/free-model use permitted, resale of the item itself prohibited), built by `scripts/build-evies-outfit.py`: fitted to the base model's measured bust/hip cross-sections, depth-projected onto the skin surface so the cups follow the bust (the fitted lower edge sat at the bust apex; it is stretched down under the bust), then cup-shaped (lobe volume, centre valley, underbust crease, hugging band/top edges) with baked COLOR_0 cloth shading and a lifted, grained cloth texture so it stops reading as a smooth black slab fused to the chest, weights remapped to the Felis bones. It is not bundled: settings load it once from a user-picked file into the device's IndexedDB, and it is the default (only) outfit; until loaded she wears the base underwear. Outfit GLBs may carry `hideBase:<nodeName>` marker nodes; the renderer hides those base meshes (the Evies outfit hides the base underwear) so replaced parts do not layer. 
-Verified by
-software-rendering base+outfit GLBs in idle/walk/sit/wave/
-stretch poses from front/side/back; real-device display is
-unconfirmed.
-
+The figure keeps the BOOTH free avatar Felis (Ryuku Labo,
+item 5385176, chosen because she shares Felis's name) for
+the head, hair, cat ears and tail, transplanted onto the
+RINNE Sotai S body (rinne-official, item 6227959) below the
+neck, whose proportions and cross-sections read far better
+without lilToon. The Felis VN3 licence (ver.20250426)
+permits modification, redistribution of modified data, and
+embedding in software; the RINNE terms permit free use,
+modification and redistribution for personal and commercial
+purposes with credit optional, so the base model is bundled
+(~970KB) and needs no per-device import.
+`scripts/build-felis-rinne.py` does the transplant: the
+Felis armature keeps its bone orientations (the renderer's
+measured animation axes) while every body joint pivot moves
+to the RINNE position scaled to Felis's neck height, RINNE
+skin weights ride along by bone name (fingers renamed,
+breast/toe-end weights folded into Chest/Toes, its ~70
+OFF/shape-change keys dropped, mesh gently decimated), the
+lilToon-authored skin texture is retoned warm like the face
+with a COLOR_0 AO bake (underbust, armpits, inner thighs),
+and the base underwear is refitted to the new hips. Hair,
+cat ears and tail stay gold. The renderer skins her on the
+GPU (weights remapped to 24 animated bones) and drives the
+real joints: walk swing, stand/sit/lie/sleep poses, wave,
+stretch, head gaze/tilt, ear twitches, tail sway, and
+blink/mouth morphs, sharing the 2D state API. The tail
+carries a constant sideways curl under its sway so it flows
+beside one leg from the front, and lying/sleeping rolls her
+sideways like the 2D figure. Toon-step shading with a warm
+pink shadow tint, rim light and an inverted-hull outline
+stand in for lilToon. Animation was reworked from recorded
+single-joint and full-motion renders, which caught mirrored
+leg axes (thigh forward z+ left / z- right, knee flexion
+opposite) that had both legs swinging together and the sit
+splitting front/back, and arm raises overshooting behind
+her back: now a blended gait with mid-swing knee flexion,
+heel-strike/toe-off feet, hips yaw/roll with chest
+counter-rotation and head stabilisation, centre-of-mass bob
+(twice per stride, lowest at double support) and weight
+shift over the stance leg, idle weight wandering countered
+up the spine, breathing (slower/deeper asleep), hop with
+anticipation crouch, tuck and landing absorption,
+wave/stretch envelopes with overshoot and hold, sitting
+hands toward thighs, layered talking gestures, listening
+lean, and asymmetric blink. Verified by software-rendering
+base+outfit from eight angles, in idle/walk/wave/stretch/
+hop/sit/lie/talk poses, and recording the motion; real-device
+display is unconfirmed. Bounds are normalised to the panel
+figure; talk/listen/voice switching stay shared. The outfit
+is Hyacinth's "Evies Bra and Thong" pack (credit: hyacinth;
+personal/public/free-model use permitted, resale of the item
+itself prohibited), built by `scripts/build-evies-outfit.py`:
+fitted to the RINNE body's measured bust/hip cross-sections,
+depth-projected onto the skin surface so the cups follow the
+bust (stretched down under the bust), then cup-shaped (lobe
+volume, centre valley, underbust crease, hugging band/top
+edges) with baked COLOR_0 cloth shading and a lifted, grained
+cloth texture, weights remapped to the Felis bones; the
+script detects the base bind-space orientation from the tail
+so the outfit lands on the right side of the body. It is not
+bundled: settings load it once from a user-picked file into
+the device's IndexedDB, and it is the default (only) outfit;
+until loaded she wears the base underwear. Outfit GLBs may
+carry `hideBase:<nodeName>` marker nodes; the renderer hides
+those base meshes (the Evies outfit hides the base
+underwear) so replaced parts do not layer.
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a

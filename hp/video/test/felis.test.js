@@ -405,8 +405,9 @@ test('booth felis base is bundled, evies outfit device-local', async () => {
   for (const name of ['Face', 'Dress', 'heart', 'Skin', '']) {
     assert.ok(!isHairOrEarMaterial(name), name);
   }
-  // VN3 licence permits modification/redistribution/embedding,
-  // so the base body is bundled same-origin. The Evies outfit
+  // VN3 licence (Felis head) and the RINNE terms (body below
+  // the neck) permit modification/redistribution, so the base
+  // body is bundled same-origin. The Evies outfit
   // (credit: hyacinth) is not bundled: it loads from a
   // user-picked file into this device's IndexedDB only, and
   // is the default (only) outfit.
@@ -441,7 +442,7 @@ test('booth felis base is bundled, evies outfit device-local', async () => {
       gltf: JSON.parse(buf.subarray(20, 20 + len).toString('utf8')) };
   };
   const base = await readGlb('felis-base.glb');
-  assert.ok(base.buf.length < 900_000,
+  assert.ok(base.buf.length < 1_100_000,
     `base is ${base.buf.length} bytes`);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
@@ -491,5 +492,5 @@ test('booth felis base is bundled, evies outfit device-local', async () => {
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,
     'skin carries baked AO');
-  assert.equal(gltf.extras?.bustShaped, true);
+  assert.equal(gltf.extras?.rinneBody, true);
 });

@@ -7,15 +7,18 @@
 // blink, gaze, mouth, walk swing, hop), and dragging her
 // orbits the view so every angle can be checked by hand.
 //
-// BOOTH "Felis" (Ryuku Labo, item 5385176) base, bundled with
-// the panel: its VN3 licence (ver.20250426) explicitly permits
-// modification, redistribution of modified data, and embedding
-// in software. scripts/convert-booth-felis.py keeps the FBX
-// armature, skin weights and blink/mouth morphs, and
-// scripts/build-felis-booth.py shapes the bust, repaints the
-// outfit as a maid dress, adds 3D maid parts (headdress,
-// apron panel, frills, bows, cuffs) skinned to the bones,
-// and flattens textures to soft anime cel bands.
+// BOOTH "Felis" (Ryuku Labo, item 5385176) head, hair, cat
+// ears and tail on the RINNE Sotai S body (rinne-official,
+// item 6227959) below the neck, bundled with the panel: the
+// Felis VN3 licence (ver.20250426) permits modification,
+// redistribution of modified data, and embedding in software,
+// and the RINNE terms permit free use, modification and
+// redistribution (credit optional). scripts/build-felis-rinne.py
+// transplants the body: Felis bone orientations (the measured
+// animation axes below) keep their rolls while every body
+// joint pivot moves to the RINNE position, skin weights ride
+// along by bone name, and the lilToon-authored skin texture
+// is retoned warm with a COLOR_0 AO bake.
 // Base body and outfits are separate GLBs sharing one
 // skeleton (scripts/split-felis-outfits.py): the renderer
 // loads felis-base.glb plus one outfit GLB and skins outfit
@@ -474,8 +477,8 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
   if (gl.getExtension('OES_element_index_uint') === null
       && [...drawItems, ...outfitItems].some((d) => d.indexType === gl.UNSIGNED_INT)) return null;
 
-  // The BOOTH avatar arrives at its own scale/origin, skinned
-  // in bind space (front -z; skinning turns her to face +z).
+  // The avatar arrives at its own scale/origin, skinned in
+  // bind space (skinning turns her to face the camera).
   // Normalise bind-pose bounds to the panel figure:
   // feet at y=0, height ~1.64, centred on x/z.
   let normalizeMat = identity();
@@ -617,7 +620,7 @@ export async function createFelis3D(canvas, kind = 'illustration', options = {})
           : 0;
     s.blinkVal = blink;
     if (imported) {
-      // BOOTH rig: drive the real bones. Axes measured by
+      // Felis/RINNE rig: drive the real bones. Axes measured by
       // rendering single-joint poses: arms lower with
       // UpperArm z (+L/-R), overhead at z ~-/+1.45 (further
       // wraps behind her back), swing forward with x-,

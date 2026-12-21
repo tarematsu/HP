@@ -9,6 +9,7 @@ still kept as a per-device file loaded through the panel's
 outfit picker, like the dirndl, rather than bundled.
 
 The Zinfit-heeled FBX variant is fitted onto the Felis base
+(RINNE Sotai S body below the neck, see build-felis-rinne.py)
 by measured cross-sections (bust/hip height, width and
 front/back depth), then depth-projected onto the base skin
 surface (the bra cups follow the bust instead of sitting on
@@ -24,11 +25,12 @@ remapped onto the Felis bones
 (Chest/Spine/Hips/UpperLeg). The outfit
 carries a `hideBase:UnderWear` marker node so the renderer
 hides the base model's underwear instead of layering the
-two. Shoes from the maid outfit GLB are kept.
+two. The template GLB is the base model itself, so the
+outfit skeleton matches the current body exactly.
 
 Usage (needs bpy, e.g. the blender-env venv):
   blender-env/bin/python build-evies-outfit.py \
-      <maid-outfit.glb> <base.glb> <pack.zip> <out.glb>
+      <base.glb> <base.glb> <pack.zip> <out.glb>
 """
 import importlib.util
 import io
@@ -47,12 +49,12 @@ from PIL import Image
 #   x' = bx * sx
 #   y' = bz * sy + oy
 #   z' = -by * sz + oz
-# Fitted to the base model's measured cross-sections: bust
-# front z 0.13 / back -0.04 at y 0.80, hips front 0.07 /
-# back -0.07 at y 0.62, torso half-width ~0.09, hip ~0.115.
+# Fitted to the RINNE body's measured cross-sections: bust
+# apex y 0.87, front z 0.075 / back -0.036, hips front 0.078 /
+# back -0.063 at y 0.62, torso half-width ~0.07, hip ~0.117.
 FIT = {
-    "Bra": (0.98, 1.60, -0.810, 0.97, 0.041),
-    "Underwear": (0.94, 0.85, -0.062, 0.95, 0.015),
+    "Bra": (0.95, 1.455, -0.610, 0.55, 0.010),
+    "Underwear": (0.97, 0.80, -0.018, 1.00, 0.020),
 }
 
 # Zinfit vertex group -> Felis bone.
@@ -163,9 +165,25 @@ def fitted_meshes(fbx_path):
 
 
 
-def skin_surface(base_path):
+def bind_flip(base_path):
+    """Sign mapping script coords (x right, z front) into
+    the base GLB's bind space. The tail sits at her back,
+    so its bind-space z sign tells which way is front:
+    the original BOOTH base binds front -z (flip -1), the
+    RINNE-body base binds front +z (flip +1)."""
+    gltf, binary = read_glb(base_path)
+    for node in gltf["nodes"]:
+        if node.get("name") != "Tail" or "mesh" not in node:
+            continue
+        prim = gltf["meshes"][node["mesh"]]["primitives"][0]
+        acc = gltf["accessors"][prim["attributes"]["POSITION"]]
+        return -1.0 if acc["min"][2] + acc["max"][2] > 0 else 1.0
+    return -1.0
+
+
+def skin_surface(base_path, flip):
     """Base skin vertices/normals in script coords
-    (x right, y height, z front; bind space mirrors x/z)."""
+    (x right, y height, z front)."""
     gltf, binary = read_glb(base_path)
     pts = []
     for node in gltf["nodes"]:
@@ -182,7 +200,8 @@ def skin_surface(base_path):
                         for i in range(acc["count"])]
             pos = read(prim["attributes"]["POSITION"])
             nrm = read(prim["attributes"]["NORMAL"])
-            pts += [((-x, y, -z), (-nx, ny, -nz))
+            pts += [((flip * x, y, flip * z),
+                     (flip * nx, ny, flip * nz))
                     for (x, y, z), (nx, ny, nz) in zip(pos, nrm)]
     if not pts:
         raise SystemExit("no Skin mesh in base GLB")
@@ -238,9 +257,9 @@ def wrap_to_skin(meshes, surface):
         for x, y, z in positions:
             if name == "Bra":
                 # Stretch the cups down under the bust: the
-                # fitted lower edge sat at the apex (y .789
-                # vs apex .794), covering only the top half.
-                y = 0.80 + (y - 0.80) * 1.55 - 0.038
+                # fitted lower edge sits above the underbust
+                # (apex y .87), covering only the top half.
+                y = 0.87 + (y - 0.87) * 1.45 - 0.035
             col = column(x, y)
             if col is not None:
                 front, back, half = col
@@ -264,16 +283,16 @@ def wrap_to_skin(meshes, surface):
             shade = 0.92
             if name == "Bra" and z > 0.02:
                 ax = abs(x)
-                lobe = gauss((ax - 0.043) / 0.030) \
-                    * gauss((y - 0.795) / 0.055)
-                valley = gauss(x / 0.016) * gauss((y - 0.80) / 0.08)
-                crease = gauss((y - 0.748) / 0.016) \
-                    * gauss((ax - 0.043) / 0.055)
-                band = gauss((y - 0.752) / 0.014)
-                top = gauss((y - 0.872) / 0.014)
+                lobe = gauss((ax - 0.034) / 0.026) \
+                    * gauss((y - 0.868) / 0.045)
+                valley = gauss(x / 0.014) * gauss((y - 0.87) / 0.07)
+                crease = gauss((y - 0.802) / 0.014) \
+                    * gauss((ax - 0.034) / 0.048)
+                band = gauss((y - 0.808) / 0.012)
+                top = gauss((y - 0.914) / 0.012)
                 z += 0.007 * lobe - 0.009 * valley \
                     - 0.005 * crease - 0.004 * band - 0.003 * top
-                seam = gauss((y - 0.764) / 0.006)
+                seam = gauss((y - 0.820) / 0.006)
                 shade = 0.86 + 0.14 * lobe - 0.22 * valley \
                     - 0.14 * crease - 0.20 * seam \
                     + 0.08 * band + 0.06 * top
@@ -305,7 +324,7 @@ def wrap_to_skin(meshes, surface):
                     colors))
     return out
 
-def append_meshes(gltf, binary, meshes, texture_png):
+def append_meshes(gltf, binary, meshes, texture_png, flip):
     skin = gltf["skins"][0]
     joint_of = {gltf["nodes"][j]["name"]: i
                 for i, j in enumerate(skin["joints"])}
@@ -344,9 +363,9 @@ def append_meshes(gltf, binary, meshes, texture_png):
 
     for name, positions, normals, uvs, skins, indices, colors \
             in meshes:
-        # Authored facing +z; bind space faces -z, x mirrored.
-        pos = [(-p[0], p[1], -p[2]) for p in positions]
-        nrm = [(-n[0], n[1], -n[2]) for n in normals]
+        # Authored facing +z; map into the base bind space.
+        pos = [(flip * p[0], p[1], flip * p[2]) for p in positions]
+        nrm = [(flip * n[0], n[1], flip * n[2]) for n in normals]
         joints, weights = [], []
         for bones, ws in skins:
             js = [joint_of[b] for b in bones]
@@ -414,16 +433,18 @@ def main():
     img.thumbnail((1024, 1024))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=88)
+    flip = bind_flip(sys.argv[2])
     meshes = wrap_to_skin(fitted_meshes(fbx),
-                          skin_surface(sys.argv[2]))
-    binary = append_meshes(gltf, binary, meshes, buf.getvalue())
+                          skin_surface(sys.argv[2], flip))
+    binary = append_meshes(gltf, binary, meshes, buf.getvalue(),
+                           flip)
     spec = importlib.util.spec_from_file_location(
         "split_felis", pathlib.Path(__file__).with_name(
             "split-felis-outfits.py"))
     split = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(split)
     gltf, binary = split.subset(gltf, bytes(binary), {
-        "Shoes", "eviesBra", "eviesUnderwear"})
+        "eviesBra", "eviesUnderwear"})
     split.write_glb(gltf, binary, sys.argv[4])
 
 
