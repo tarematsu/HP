@@ -23,8 +23,8 @@ How the merge stays animation-safe:
     (lilToon-authored, near-white as-is) and downscaled;
     a COLOR_0 AO bake (underbust, armpits, inner thighs)
     keeps curved forms modelled under the toon steps
-  - the base underwear is refitted to the new hips; she
-    wears it as her default (no outfit layer)
+  - the white base underwear is removed; she is the
+    base body only (no outfit layer)
   - afterwards run retone-felis-face.py on the output so
     the face skin median matches the body skin median
 
@@ -196,7 +196,7 @@ def main():
     felis_arm = next(o for o in bpy.context.scene.objects
                      if o.type == "ARMATURE")
     # Drop the old body and empty leftovers; head, hair, ears,
-    # tail and underwear stay.
+    # tail stays; underwear is removed below.
     for obj in list(bpy.context.scene.objects):
         if obj.name in ("Skin", "Shoes", "UnderCloth") \
                 or obj.name.startswith("maid") \
@@ -264,12 +264,10 @@ def main():
         bone.head, bone.tail = joints[src]
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    # Refit the base underwear to the new hips.
+    # Remove the white base underwear.
     under = bpy.data.objects.get("UnderWear")
     if under:
-        for vert in under.data.vertices:
-            x, y, z = vert.co
-            vert.co = (x * 1.13, y * 1.02 - 0.006, z + 0.012)
+        bpy.data.objects.remove(under, do_unlink=True)
 
     bpy.ops.export_scene.gltf(
         filepath="/tmp/felis-rinne-raw.glb",

@@ -19,7 +19,7 @@
 // joint pivot moves to the RINNE position, skin weights ride
 // along by bone name, and the lilToon-authored skin texture
 // is retoned warm with a COLOR_0 AO bake.
-// She wears the base underwear only -- no clothing layer.
+// No clothing layer: the base body only.
 // GPU and drives the real bones (walk, poses, wave, stretch,
 // head/ears/tail, blink and mouth morphs); toon-step shading
 // with a warm pink shadow tint, rim light and an inverted-hull

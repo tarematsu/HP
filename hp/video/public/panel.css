@@ -217,15 +217,19 @@ footer {
   .cardLayout { flex-wrap: wrap; }
 }
 
-/* Felis resident: the centre stage is hers. She stands
-   large (nearly the full panel height) and strolls between
-   centre spots (felis.js drives the transform) while the
-   dashboard cards scatter around her. Motion is
+/* Felis resident: the centre stage is hers and fixed at
+   the exact centre of the screen. She stands large (nearly
+   the full panel height) and moves around inside that
+   stage (felis.js drives the --inner-x/--inner-y offsets)
+   while the dashboard cards scatter around her. Motion is
    deliberately slow and small (glide between spots,
    breathing scale, eyelid blink, gaze tilt) so the panel
    never flickers or shakes. */
 #felis {
   --mouth: 0;
+  --inner-x: 0px;
+  --inner-y: 0px;
+  --inner-ms: 3000ms;
   position: fixed;
   left: 0;
   top: 0;
@@ -233,7 +237,6 @@ footer {
   width: min(46vw, calc(90dvh * 480 / 702));
   pointer-events: none;
   text-align: center;
-  transition: transform 5s ease-in-out;
   will-change: transform;
 }
 .felisFlip {
@@ -257,6 +260,11 @@ footer {
   display: block;
   animation: felis-breathe 5.6s ease-in-out infinite;
   transform-origin: 50% 92%;
+  /* She strolls inside the fixed centre stage: the
+     independent translate property composes with the
+     breathing transform instead of fighting it. */
+  translate: var(--inner-x) var(--inner-y);
+  transition: translate var(--inner-ms) ease-in-out;
 }
 .felisStage img {
   display: block;
@@ -392,5 +400,5 @@ footer {
 }
 @media (prefers-reduced-motion: reduce) {
   .felisStage { animation: none; }
-  .felisFigure, #felis, .felisFlip { transition: none; }
+  .felisFigure, #felis, .felisFlip, .felisStage { transition: none; }
 }

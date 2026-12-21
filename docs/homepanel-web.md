@@ -45,9 +45,11 @@ no framework. Felis (below) adds two WebPs (78KB bust-up fallback,
 Felis is the centre stage of the panel
 (`hp/video/public/felis.js`): she stands large in the
 middle (nearly the full panel height) while the dashboard
-cards scatter in the left/right columns around her, and
-every half-minute or so she strolls to another centre
-spot, facing her direction of travel, and idles there with
+cards scatter in the left/right columns around her. Her
+stage is fixed at the exact centre of the screen; every
+half-minute or so she strolls a little inside it (small
+--inner-x/--inner-y offsets, never a move of the stage
+itself), facing her direction of travel, and idles there with
 irregular blinks (sometimes double), gaze shifts, head
 tilts and a slow breathing scale. A speech bubble opens
 beside her head. Motion pauses
@@ -99,7 +101,7 @@ overlays) remains the fallback when canvas 2D is unavailable.
 (The earlier chibi 3D figure was removed 2026-12-22; the 2D
 full body is the base for further motion work.) The illustration-based 3D figure and the maid/dirndl/Evies
 outfit options were removed 2026-12-22: she is always the
-BOOTH 3D Felis below in her base underwear, with the 2D full
+BOOTH 3D Felis below as the base body, with the 2D full
 body kept only as a silent WebGL-failure fallback. The stage
 stays hidden until the 3D figure is ready (or has failed), so
 the old bust-up / 2D figure never flashes while the model
@@ -125,7 +127,7 @@ breast/toe-end weights folded into Chest/Toes, its ~70
 OFF/shape-change keys dropped, mesh gently decimated), the
 lilToon-authored skin texture is retoned warm like the face
 with a COLOR_0 AO bake (underbust, armpits, inner thighs),
-and the base underwear is refitted to the new hips. Hair,
+and the white base underwear was removed (2026-12-22). Hair,
 cat ears and tail stay gold. The renderer skins her on the
 GPU (weights remapped to 24 animated bones) and drives the
 real joints: walk swing, stand/sit/lie/sleep poses, wave,
@@ -175,13 +177,13 @@ re-gripping, talking gestures ride noise, toes tap, sitting
 knees sway with alternating foot-taps, lying legs scissor a
 touch, the tail tip flicks now and then, and idle fidgets
 fold one arm up, shake a hand out, shuffle a foot or sway
-sitting knees. The RINNE bust is enlarged by
-`scripts/enlarge-felis-bust.py` (two lobes plus lower-bust
-fullness, cleavage valley and underbust crease carved, AO
-deepened; apex front depth 0.075 -> 0.104 in bind units,
-front is +z -- an earlier mirrored pass enlarged her back
-instead and was redone from the pre-pass model,
-extras-flagged against accumulation).
+sitting knees. The bust is the RINNE base exactly as
+designed: a displacement enlargement pass read unnatural
+and was reverted (2026-12-22). Reference bases that read
+well -- RINNE Sotai S itself, widely reused as a shared
+base, and MARUBODY -- keep their designed proportions
+rather than pushing one feature out; do not re-apply a
+bust displacement.
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a

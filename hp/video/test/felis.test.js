@@ -114,24 +114,27 @@ test('context is read from the existing dashboard payload', () => {
   assert.equal(rich.trackName, '曲');
 });
 
-test('felis wanders between centre spots instead of staying fixed', () => {
+test('felis stage is fixed at centre, she moves inside it', () => {
   assert.ok(FELIS_SPOTS.length >= 5);
   const ids = new Set(FELIS_SPOTS.map((s) => s.id));
   assert.equal(ids.size, FELIS_SPOTS.length);
   for (const spot of FELIS_SPOTS) {
-    // Centre stage: she stays large in the middle while the
-    // dashboard cards scatter around her.
-    assert.ok(spot.ax >= 0.3 && spot.ax <= 0.7);
-    // Never the top strip: the clock stays uncovered.
-    assert.ok(spot.ay >= 0.35 && spot.ay <= 1);
+    // Spots are small offsets inside the fixed centre
+    // stage, never a move of the stage itself.
+    assert.ok(Math.abs(spot.dx) <= 0.08);
+    assert.ok(Math.abs(spot.dy) <= 0.03);
   }
   // She always moves somewhere new, on both sides.
   for (let i = 0; i < 50; i += 1) {
     assert.notEqual(nextSpot('home').id, 'home');
   }
-  assert.ok(FELIS_SPOTS.some((s) => s.ax < 0.45));
-  assert.ok(FELIS_SPOTS.some((s) => s.ax > 0.55));
-  // Glide + facing flip + bubble side are wired in CSS/JS.
+  assert.ok(FELIS_SPOTS.some((s) => s.dx < -0.03));
+  assert.ok(FELIS_SPOTS.some((s) => s.dx > 0.03));
+  // Stage pinned to exact centre; inner offset via CSS
+  // variables; facing flip + bubble side wired in CSS/JS.
+  assert.match(felisJs, /\(innerWidth - width\) \/ 2/);
+  assert.match(felisJs, /--inner-x/);
+  assert.match(css, /translate: var\(--inner-x\) var\(--inner-y\)/);
   assert.match(css, /#felis\.flip \.felisFlip/);
   assert.match(css, /#felis\.side-left \.felisBubble/);
   assert.match(felisJs, /function wander\(\)/);
@@ -234,7 +237,7 @@ test('settings gear sits top-left and switches voice engine live', () => {
   assert.match(html, /data-engine="chibi"/);
   assert.match(html, /data-engine="irodori"/);
   // No figure/outfit choices: she is always the BOOTH 3D
-  // Felis in her base underwear, with no outfit loading.
+  // Felis base body, with no outfit loading.
   assert.doesNotMatch(html, /data-figure=/);
   assert.doesNotMatch(html, /data-outfit=/);
   assert.doesNotMatch(html, /outfitLoad|outfitFile|outfitStatus/);
@@ -416,7 +419,7 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // VN3 licence (Felis head) and the RINNE terms (body below
   // the neck) permit modification/redistribution, so the base
   // body is bundled same-origin. She wears the base
-  // underwear only: no outfit GLB, loader or device storage.
+  // base body only: no outfit GLB, loader or device storage.
   assert.doesNotMatch(felis3dJs, /outfit/i);
   assert.doesNotMatch(felisJs, /outfitBuffer|setOutfit/);
   assert.doesNotMatch(felis3dJs, /booth\.pm|https?:\/\//);
@@ -446,11 +449,10 @@ test('booth felis base is bundled, no outfit layer', async () => {
     `base is ${base.buf.length} bytes`);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
-  for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail',
-    'UnderWear']) {
+  for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
     assert.ok(meshNames(base.gltf).includes(node), `base ${node}`);
   }
-  for (const node of ['UnderCloth', 'maidWhite']) {
+  for (const node of ['UnderCloth', 'maidWhite', 'UnderWear']) {
     assert.ok(!meshNames(base.gltf).includes(node), `base lacks ${node}`);
   }
   const gltf = base.gltf;
@@ -506,11 +508,10 @@ test('booth felis base is bundled, no outfit layer', async () => {
     /legSway/, /kneeSoftL/, /toeTap/, /flick/]) {
     assert.match(felis3dJs, marker);
   }
-  // The RINNE bust is enlarged by enlarge-felis-bust.py
-  // (apex front z 0.075 -> 0.104 in bind units, front +z,
-  // valley/crease AO deepened); the extras flag stops the
-  // displacement accumulating.
-  assert.equal(gltf.extras?.bustEnlarged, true);
+  // The bust stays as the RINNE base was designed: an
+  // enlargement pass read unnatural and was reverted, so
+  // no bustEnlarged flag may come back.
+  assert.equal(gltf.extras?.bustEnlarged, undefined);
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,

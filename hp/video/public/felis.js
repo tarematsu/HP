@@ -366,20 +366,20 @@ export function wakeCommand(rawText) {
   return match[1].trim();
 }
 
-// Wander spots as alignment fractions of the free space
-// (0 = left/top edge, 1 = right/bottom edge). She is the
-// centre stage now -- large in the middle, dashboard cards
-// scattered around her -- so she strolls between centre
-// spots instead of drifting to the corners; the top strip
-// is avoided so she never covers the clock.
+// Her stage is fixed at the centre of the screen; she
+// moves around inside it. Wander spots are small offsets
+// within that stage (fractions of the stage width/height),
+// never a move of the stage itself, so she always appears
+// in the middle with the dashboard cards around her.
 export const FELIS_SPOTS = [
-  { id: 'home', ax: 0.5, ay: 0.55 },
-  { id: 'centre-left', ax: 0.38, ay: 0.5 },
-  { id: 'centre-right', ax: 0.62, ay: 0.5 },
-  { id: 'centre-low', ax: 0.5, ay: 0.72 },
-  { id: 'left-low', ax: 0.42, ay: 0.68 },
-  { id: 'right-low', ax: 0.58, ay: 0.66 },
-  { id: 'centre-high', ax: 0.5, ay: 0.4 },
+  { id: 'home', dx: 0, dy: 0 },
+  { id: 'left', dx: -0.07, dy: 0.01 },
+  { id: 'right', dx: 0.07, dy: 0.01 },
+  { id: 'low-left', dx: -0.045, dy: 0.025 },
+  { id: 'low-right', dx: 0.045, dy: 0.025 },
+  { id: 'high', dx: 0, dy: -0.015 },
+  { id: 'near-left', dx: -0.03, dy: -0.005 },
+  { id: 'near-right', dx: 0.03, dy: -0.005 },
 ];
 
 export function nextSpot(currentId, random = Math.random) {
@@ -552,7 +552,7 @@ function initFelis() {
   renderEngine();
   if (voiceEngine === 'irodori') probeIrodori();
 
-  // The figure is the BOOTH 3D Felis in her base underwear
+  // The figure is the BOOTH 3D Felis base body
   // -- no outfit, no settings choice. Canvas/WebGL failure
   // keeps the 2D illustration as a silent fallback. The
   // stage stays hidden (figure-loading) until the 3D figure
@@ -696,17 +696,21 @@ function initFelis() {
   // listening and hidden pages pause the walk;
   // reduced-motion stays home.
   let spot = FELIS_SPOTS[0];
+  // The stage itself never moves: it is pinned to the
+  // exact centre of the screen. Wandering only shifts her
+  // a little inside it via CSS variables on the stage.
   function place(target, instant = false) {
     const width = root.offsetWidth;
     const height = root.offsetHeight;
-    const x = Math.max(0, (innerWidth - width) * target.ax);
-    const y = Math.max(0, (innerHeight - height) * target.ay);
-    const previous = root.style.transform;
+    const x = Math.max(0, (innerWidth - width) / 2);
+    const y = Math.max(0, (innerHeight - height) / 2);
     if (instant) root.style.transitionDuration = '0s';
     root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
     if (instant) requestAnimationFrame(() => { root.style.transitionDuration = ''; });
-    root.classList.toggle('side-left', target.ax < 0.4);
-    return { x, y, previous };
+    root.style.setProperty('--inner-x', `${(target.dx * width).toFixed(0)}px`);
+    root.style.setProperty('--inner-y', `${(target.dy * height).toFixed(0)}px`);
+    root.classList.toggle('side-left', target.dx < -0.03);
+    return { x, y };
   }
   function wander() {
     if (document.hidden || reduced || speaking || listening) {
@@ -727,17 +731,17 @@ function initFelis() {
     }
     const from = spot;
     spot = nextSpot(spot.id);
-    const distance = Math.hypot(spot.ax - from.ax, spot.ay - from.ay);
-    const travelMs = Math.round(2600 + distance * 5200);
-    root.style.transitionDuration = `${travelMs}ms`;
-    root.classList.toggle('flip', spot.ax < from.ax);
+    const distance = Math.hypot(spot.dx - from.dx, spot.dy - from.dy);
+    const travelMs = Math.round(2200 + distance * 26000);
+    root.style.setProperty('--inner-ms', `${travelMs}ms`);
+    root.classList.toggle('flip', spot.dx < from.dx);
     root.classList.add('moving');
     // She swings arms/legs and leans slightly into the
     // walk. Gaze resumes on arrival.
-    figureApi.setMoving(spot.ax < from.ax ? -1 : 1);
+    figureApi.setMoving(spot.dx < from.dx ? -1 : 1);
     if (!activeFigure()) {
       figure.style.transform =
-        `rotate(${spot.ax < from.ax ? -1.6 : 1.6}deg)`;
+        `rotate(${spot.dx < from.dx ? -1.6 : 1.6}deg)`;
     }
     place(spot);
     later(() => {
