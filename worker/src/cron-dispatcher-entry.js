@@ -53,7 +53,9 @@ export function amazonMusicDue(timestamp) {
   const { hour, minute } = utcParts(timestamp);
   if (hour === 20 && minute === 0) return true;
   if (hour === 21 && minute === 0) return true;
-  return hour >= 20 && hour <= 23 && [10, 20, 30, 40, 50].includes(minute);
+  // Daily-50k continues run all day (see amazonMusicDueTasks) so a dead
+  // queue chain resumes within 10 minutes at any hour.
+  return [10, 20, 30, 40, 50].includes(minute);
 }
 
 async function dispatchHomePanel(env) {

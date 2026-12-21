@@ -104,6 +104,9 @@ test('Amazon and Apple dispatcher window preserves 05:00 and 06:00 JST schedules
   assert.equal(amazonMusicDue(at(21, 15)), false);
   assert.equal(amazonMusicDue(at(23, 50)), true);
   assert.equal(amazonMusicDue(at(0, 0)), false);
+  // Continues dispatch all day for chain-death recovery.
+  assert.equal(amazonMusicDue(at(0, 10)), true);
+  assert.equal(amazonMusicDue(at(12, 40)), true);
 });
 
 test('regional and Stationhead collection schedules are dispatched to target Workers', async () => {
