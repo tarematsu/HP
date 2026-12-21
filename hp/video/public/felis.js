@@ -9,17 +9,37 @@
 // already fetched (the `hp-dashboard` event), so D1 reads and
 // writes do not grow.
 //
+// She speaks up irregularly: the gap between lines is drawn
+// from a mixture distribution (sometimes a few minutes,
+// sometimes most of an hour, occasionally a short follow-up
+// line), and dashboard changes (CO2 crossing a threshold,
+// rain approaching, a new card charge, a track change) can
+// prompt a remark of their own, each with its own cooldown.
+//
+// She also answers speech. Tapping her (or the 話す button)
+// listens for one utterance via the Web Speech API and
+// replies from the phrase bank, using the dashboard payload
+// for data questions (CO2, room temperature, weather, card
+// total, now playing, time). The optional 聞き耳 toggle keeps
+// recognition running and answers when she hears her name
+// (「フェリス」); it is off by default, pauses while she is
+// speaking so she never triggers herself, and pauses during
+// the sleep window. Note Chrome's SpeechRecognition sends
+// audio to Google's speech service, and plain Chromium
+// builds usually cannot use it at all; when recognition is
+// unavailable the panel degrades to tap phrases only.
+//
 // Speech uses clips generated ahead of time with chibi-tts
 // (scripts/generate-felis-voice-chibi.mjs, voice "mio") and
-// served as static assets from /felis/voice/<id>.opus: the
-// whole phrase bank is ~200KB, so no TTS model or WASM ever
-// runs on the Surface Go or in the Worker, and the strict
-// CSP needs no external exception. Playback is a plain
-// <audio> element with WebAudio amplitude driving the mouth
-// overlay. When a clip is missing or audio is locked, the
-// speech bubble and timed mouth motion still carry the line.
-// A designed Irodori-TTS voice can replace the clips later
-// via scripts/generate-felis-voice.mjs (same paths).
+// served as static assets from /felis/voice/<id>.opus, so no
+// TTS model or WASM ever runs on the Surface Go or in the
+// Worker, and the strict CSP needs no external exception.
+// Playback is a plain <audio> element with WebAudio amplitude
+// driving the mouth overlay. When a clip is missing or audio
+// is locked, the speech bubble and timed mouth motion still
+// carry the line. A designed Irodori-TTS voice can replace
+// the clips later via scripts/generate-felis-voice.mjs
+// (same paths).
 
 export const FELIS_PHRASES = [
   { id: 'greet', text: 'おかえり。今日もお疲れさま' },
@@ -28,10 +48,12 @@ export const FELIS_PHRASES = [
   { id: 'late', text: '夜更かしさんね。わたしは起きてるわ' },
   { id: 'co2-high', text: 'CO2が上がってるわ。換気してちょうだい' },
   { id: 'co2-good', text: '空気、いい感じよ' },
+  { id: 'co2-clear', text: '換気できたね。空気がきれいになったわ' },
   { id: 'rain', text: '雨が近づいてるわ。傘を忘れないでね' },
   { id: 'sunny', text: 'いい天気ね' },
   { id: 'card-ok', text: '今月のクレカ、まだ余裕があるわ' },
   { id: 'card-tight', text: 'クレカ、そろそろ気をつけてね' },
+  { id: 'card-used', text: 'クレカ、使ったね' },
   { id: 'music', text: 'いい曲が流れてるわね' },
   { id: 'news', text: 'ニュース、気になるのがあるかも' },
   { id: 'electric', text: '電気代、見てるわよ' },
@@ -41,17 +63,46 @@ export const FELIS_PHRASES = [
   { id: 'idle-water', text: '水分、取ってる？' },
   { id: 'idle-stretch', text: '肩、凝ってない？ 伸びしてごらん' },
   { id: 'idle-watch', text: 'ふふ、見てるわよ' },
+  { id: 'idle-think', text: 'ねえ、今なに考えてるの？' },
+  { id: 'idle-quiet', text: '静かだね。こういう時間、好きよ' },
+  { id: 'idle-cheer', text: '無理しすぎてない？ わたしは味方よ' },
   { id: 'tap-what', text: 'なあに？' },
   { id: 'tap-called', text: '呼んだ？' },
   { id: 'tap-listening', text: 'うん、聞いてるわ' },
+  { id: 'reply-morning', text: 'おはよう。今日もよろしくね' },
+  { id: 'reply-hello', text: 'こんにちは。どうしたの？' },
+  { id: 'reply-evening', text: 'こんばんは。お疲れさま' },
+  { id: 'reply-home', text: 'おかえりなさい。待ってたわよ' },
+  { id: 'reply-night', text: 'おやすみ。いい夢見てね' },
+  { id: 'reply-thanks', text: 'どういたしまして。嬉しいわ' },
+  { id: 'reply-tired', text: 'お疲れさま。少し休んでね' },
+  { id: 'reply-sleepy', text: '眠いの？ 無理しないでね' },
+  { id: 'reply-hot', text: '暑いの？ 水分取ってね' },
+  { id: 'reply-cold', text: '寒いの？ 暖かくしてね' },
+  { id: 'reply-hungry', text: 'お腹すいたの？ 何か食べよう' },
+  { id: 'reply-cute', text: 'えへへ、ありがとう。照れるわ' },
+  { id: 'reply-yes', text: 'うん、わかったわ' },
+  { id: 'reply-no', text: 'そっか、わかったわ' },
+  { id: 'reply-unknown1', text: 'うんうん、それで？' },
+  { id: 'reply-unknown2', text: 'へえ、そうなんだ' },
+  { id: 'reply-unknown3', text: 'なるほどね' },
+  { id: 'reply-time', text: '今の時間はね' },
+  { id: 'reply-weather', text: '天気はパネルに出てるわよ' },
+  { id: 'reply-card', text: '今月のクレカはね' },
+  { id: 'reply-co2', text: '今のCO2はね' },
+  { id: 'reply-temp', text: '室温はね' },
+  { id: 'reply-track', text: '今流れてるのはね' },
+  { id: 'reply-hear-fail', text: 'ごめん、うまく聞き取れなかったわ' },
 ];
 const PHRASE_BY_ID = new Map(FELIS_PHRASES.map((p) => [p.id, p]));
 const IDLE_IDS = FELIS_PHRASES.map((p) => p.id).filter((id) => id.startsWith('idle-'));
 const TAP_IDS = FELIS_PHRASES.map((p) => p.id).filter((id) => id.startsWith('tap-'));
+const UNKNOWN_IDS = ['reply-unknown1', 'reply-unknown2', 'reply-unknown3'];
 
 // The user works nights and sleeps roughly 12:00-20:00 JST:
 // during those hours Felis stays bubble-only so the panel
-// never speaks into the room while he is asleep.
+// never speaks into the room while he is asleep, and the
+// always-listening ear pauses too.
 export function isQuietHour(hour) {
   return hour >= 12 && hour < 20;
 }
@@ -60,9 +111,25 @@ function num(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function yen(value) {
+  return `¥${Math.round(value).toLocaleString('ja-JP')}`;
+}
+
+// Irregular gap before the next unprompted line: mostly
+// 10-30 minutes, sometimes a chatty 3-8, sometimes a quiet
+// 30-55, so she never settles into a metronome.
+export function nextSpeakDelayMs(random = Math.random) {
+  const roll = random();
+  const span = (min, max) => Math.round((min + random() * (max - min)) * 60_000);
+  if (roll < 0.15) return span(3, 8);
+  if (roll < 0.85) return span(10, 30);
+  return span(30, 55);
+}
+
 // Pure context -> phrase choice, kept separate for tests.
 // `context`: { hour, co2, rainPop, cardTotalYen, playing,
-// random } where random() returns [0, 1).
+// random, lastId } where random() returns [0, 1). The
+// previous line is excluded so she does not repeat herself.
 export function pickPhrase(context) {
   const { hour, co2, rainPop, cardTotalYen, playing } = context;
   const random = context.random ?? Math.random;
@@ -71,13 +138,17 @@ export function pickPhrase(context) {
   if (hour === 20) return 'wake';
   if (rainPop !== null && rainPop >= 60) return 'rain';
   if (cardTotalYen !== null && cardTotalYen >= 24000) return 'card-tight';
-  const pool = [...IDLE_IDS];
+  let pool = [...IDLE_IDS];
   if (hour >= 0 && hour < 5) pool.push('late', 'late');
   if (co2 !== null && co2 < 800) pool.push('co2-good');
   if (rainPop !== null && rainPop <= 10) pool.push('sunny');
   if (cardTotalYen !== null && cardTotalYen < 15000) pool.push('card-ok');
   if (playing) pool.push('music', 'music');
   pool.push('news', 'electric');
+  if (context.lastId) {
+    const fresh = pool.filter((id) => id !== context.lastId);
+    if (fresh.length) pool = fresh;
+  }
   return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
 }
 
@@ -86,8 +157,17 @@ export function contextFromPayload(payload, now = new Date()) {
   const history = Array.isArray(data.environment?.history)
     ? data.environment.history : [];
   let co2 = null;
+  let temperature = null;
+  let humidity = null;
   for (let i = history.length - 1; i >= 0; i -= 1) {
-    if (num(history[i]?.co2) !== null) { co2 = history[i].co2; break; }
+    if (co2 === null && num(history[i]?.co2) !== null) co2 = history[i].co2;
+    if (temperature === null && num(history[i]?.temperature) !== null) {
+      temperature = history[i].temperature;
+    }
+    if (humidity === null && num(history[i]?.humidity) !== null) {
+      humidity = history[i].humidity;
+    }
+    if (co2 !== null && temperature !== null && humidity !== null) break;
   }
   const hourly = data.weather?.hourly ?? {};
   const startHour = num(data.weather?.startHour) ?? now.getHours();
@@ -96,13 +176,151 @@ export function contextFromPayload(payload, now = new Date()) {
     const pop = num(hourly[String((startHour + offset) % 24)]?.pop);
     if (pop !== null) rainPop = Math.max(rainPop ?? 0, pop);
   }
+  const item = data.stationhead?.item ?? {};
   return {
     hour: now.getHours(),
+    minute: now.getMinutes(),
     co2,
+    temperature,
+    humidity,
     rainPop,
     cardTotalYen: num(data.card?.monthTotalYen),
     playing: Boolean(data.stationhead?.playing),
+    trackName: typeof item.name === 'string' ? item.name : null,
+    trackArtist: typeof item.artist === 'string' ? item.artist : null,
   };
+}
+
+// A dashboard change worth remarking on, or null. Pure so
+// the thresholds stay testable; the caller applies per-line
+// cooldowns and probability (track changes are chatty).
+export function eventPhrase(previous, context) {
+  if (!previous || !context) return null;
+  if (previous.co2 !== null && previous.co2 < 1000
+      && context.co2 !== null && context.co2 >= 1000) {
+    return { id: 'co2-high', sub: `現在 ${Math.round(context.co2).toLocaleString('ja-JP')} ppm` };
+  }
+  if (previous.co2 !== null && previous.co2 >= 1000
+      && context.co2 !== null && context.co2 < 800) {
+    return { id: 'co2-clear', sub: `現在 ${Math.round(context.co2).toLocaleString('ja-JP')} ppm` };
+  }
+  if (previous.rainPop !== null && previous.rainPop < 60
+      && context.rainPop !== null && context.rainPop >= 60) {
+    return { id: 'rain', sub: `降水確率 ${Math.round(context.rainPop)}%` };
+  }
+  if (previous.cardTotalYen !== null && context.cardTotalYen !== null
+      && context.cardTotalYen > previous.cardTotalYen) {
+    return {
+      id: 'card-used',
+      sub: `+${yen(context.cardTotalYen - previous.cardTotalYen)}（今月 ${yen(context.cardTotalYen)}）`,
+    };
+  }
+  if (context.playing && context.trackName
+      && previous.trackName && context.trackName !== previous.trackName) {
+    return {
+      id: 'music',
+      sub: context.trackArtist
+        ? `${context.trackName} / ${context.trackArtist}` : context.trackName,
+    };
+  }
+  return null;
+}
+
+// Keyword reply to a recognized utterance. Pure: the caller
+// shows the heard text alongside, so a mishearing is visible
+// instead of mysterious. `listenAgain` means she asked a
+// question back and should keep listening for the answer.
+export function replyToUtterance(rawText, context, random = Math.random) {
+  const text = String(rawText ?? '').replace(/[\s。、！？!?・ー〜]/g, '');
+  const ctx = context ?? {};
+  const pick = (ids) => ids[Math.min(ids.length - 1, Math.floor(random() * ids.length))];
+  if (!text) return { id: 'reply-hear-fail', sub: '' };
+  if (/^(フェリス|ふぇりす|フェリ)$/.test(text)) {
+    return { id: 'tap-called', sub: '', listenAgain: true };
+  }
+  if (/何時|時刻|時間は/.test(text)) {
+    const hh = String(ctx.hour ?? 0).padStart(2, '0');
+    const mm = String(ctx.minute ?? 0).padStart(2, '0');
+    return { id: 'reply-time', sub: `${hh}:${mm}` };
+  }
+  if (/CO2|二酸化炭素|空気|換気/i.test(text)) {
+    if (ctx.co2 !== null && ctx.co2 !== undefined) {
+      return {
+        id: ctx.co2 >= 1000 ? 'co2-high' : 'reply-co2',
+        sub: `現在 ${Math.round(ctx.co2).toLocaleString('ja-JP')} ppm`,
+      };
+    }
+    return { id: 'reply-co2', sub: 'まだ測れてないみたい' };
+  }
+  if (/室温|温度|湿度|部屋.*(暑|寒)/.test(text)) {
+    const parts = [];
+    if (ctx.temperature !== null && ctx.temperature !== undefined) {
+      parts.push(`${ctx.temperature.toFixed(1)}℃`);
+    }
+    if (ctx.humidity !== null && ctx.humidity !== undefined) {
+      parts.push(`湿度 ${Math.round(ctx.humidity)}%`);
+    }
+    return { id: 'reply-temp', sub: parts.join('　') || 'まだ測れてないみたい' };
+  }
+  if (/天気|雨|傘/.test(text)) {
+    if (ctx.rainPop !== null && ctx.rainPop !== undefined && ctx.rainPop >= 60) {
+      return { id: 'rain', sub: `降水確率 ${Math.round(ctx.rainPop)}%` };
+    }
+    if (ctx.rainPop !== null && ctx.rainPop !== undefined && ctx.rainPop <= 10) {
+      return { id: 'sunny', sub: `降水確率 ${Math.round(ctx.rainPop)}%` };
+    }
+    return {
+      id: 'reply-weather',
+      sub: ctx.rainPop !== null && ctx.rainPop !== undefined
+        ? `降水確率 ${Math.round(ctx.rainPop)}%` : '',
+    };
+  }
+  if (/クレカ|カード|いくら使|利用額/.test(text)) {
+    return {
+      id: 'reply-card',
+      sub: ctx.cardTotalYen !== null && ctx.cardTotalYen !== undefined
+        ? `今月 ${yen(ctx.cardTotalYen)}` : 'まだ集計できてないみたい',
+    };
+  }
+  if (/電気/.test(text)) return { id: 'electric', sub: '' };
+  if (/曲|音楽|流れて|歌/.test(text)) {
+    if (ctx.playing && ctx.trackName) {
+      return {
+        id: 'reply-track',
+        sub: ctx.trackArtist ? `${ctx.trackName} / ${ctx.trackArtist}` : ctx.trackName,
+      };
+    }
+    return { id: 'reply-track', sub: '今は流れてないみたい' };
+  }
+  if (/ただいま/.test(text)) return { id: 'reply-home', sub: '' };
+  if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '' };
+  if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '' };
+  if (/こんにちは|やっほ|ハロー/.test(text)) return { id: 'reply-hello', sub: '' };
+  if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '' };
+  if (/ありがとう|助かった/.test(text)) return { id: 'reply-thanks', sub: '' };
+  if (/かわいい|可愛い|好きだ|大好き/.test(text)) return { id: 'reply-cute', sub: '' };
+  if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '' };
+  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '' };
+  if (/暑い|あつい/.test(text)) return { id: 'reply-hot', sub: '' };
+  if (/寒い|さむい/.test(text)) return { id: 'reply-cold', sub: '' };
+  if (/お腹|おなか|腹減|はらへ/.test(text)) return { id: 'reply-hungry', sub: '' };
+  if (/^(うん|はい|そうだね|そうそう|オッケー|了解)/.test(text)) {
+    return { id: 'reply-yes', sub: '' };
+  }
+  if (/^(いいえ|違う|ちがう|やだ|いや)/.test(text)) {
+    return { id: 'reply-no', sub: '' };
+  }
+  return { id: pick(UNKNOWN_IDS), sub: '', listenAgain: true };
+}
+
+// Wake word inside a continuous transcript: returns the
+// command after her name ('' when she was only called), or
+// null when she was not addressed.
+export function wakeCommand(rawText) {
+  const text = String(rawText ?? '');
+  const match = text.match(/(?:フェリス|ふぇりす|フェリ一ス|ふぇり一す)[、,\s]?(.*)$/);
+  if (!match) return null;
+  return match[1].trim();
 }
 
 // Wander spots as alignment fractions of the free space
@@ -125,9 +343,12 @@ export function nextSpot(currentId, random = Math.random) {
 }
 
 const MUTE_KEY = 'hp-felis-muted';
-const SPEAK_MIN_MS = 12 * 60_000;
-const SPEAK_MAX_MS = 25 * 60_000;
+const EAR_KEY = 'hp-felis-ear';
+// Minimum gap for unprompted lines; event lines and replies
+// bypass it through their own cooldowns / force flag.
+const SPEAK_MIN_MS = 4 * 60_000;
 const ALERT_COOLDOWN_MS = 60 * 60_000;
+const EVENT_COOLDOWN_MS = 30 * 60_000;
 
 function initFelis() {
   const root = document.getElementById('felis');
@@ -137,12 +358,20 @@ function initFelis() {
   const bubbleText = root.querySelector('.felisText');
   const bubbleSub = root.querySelector('.felisSub');
   const muteButton = root.querySelector('.felisMute');
+  const talkButton = root.querySelector('.felisTalk');
+  const earButton = root.querySelector('.felisEar');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   let payload = null;
+  let lastContext = null;
+  let lastPhraseId = null;
   let muted = localStorage.getItem(MUTE_KEY) === '1';
+  let earOn = localStorage.getItem(EAR_KEY) === '1' && Boolean(Recognition);
   let audioUnlocked = false;
   let speaking = false;
+  let listening = false;
+  let pendingListen = false;
   let lastSpokenAt = 0;
   const lastAlertAt = new Map();
   const timers = new Set();
@@ -199,8 +428,9 @@ function initFelis() {
 
   // --- wandering ----------------------------------------------
   // She glides to a new spot every half-minute or so, facing
-  // her direction of travel, then idles there. Speaking and
-  // hidden pages pause the walk; reduced-motion stays home.
+  // her direction of travel, then idles there. Speaking,
+  // listening and hidden pages pause the walk;
+  // reduced-motion stays home.
   let spot = FELIS_SPOTS[0];
   function place(target, instant = false) {
     const width = root.offsetWidth;
@@ -215,8 +445,8 @@ function initFelis() {
     return { x, y, previous };
   }
   function wander() {
-    if (document.hidden || reduced || speaking) {
-      later(wander, speaking ? rand(3000, 6000) : rand(6000, 14000));
+    if (document.hidden || reduced || speaking || listening) {
+      later(wander, speaking || listening ? rand(3000, 6000) : rand(6000, 14000));
       return;
     }
     const from = spot;
@@ -257,6 +487,12 @@ function initFelis() {
     setMouth(0);
     root.classList.remove('talking');
     speaking = false;
+    if (pendingListen) {
+      pendingListen = false;
+      startListening();
+    } else {
+      resumeEar();
+    }
   }
 
   // Timed mouth motion when no clip can play (missing file,
@@ -302,43 +538,281 @@ function initFelis() {
     audio.play().catch(() => flutterMouth(text));
   }
 
-  function speak(id, { force = false, sub = '' } = {}) {
-    const phrase = PHRASE_BY_ID.get(id);
-    if (!phrase || speaking) return;
-    const now = Date.now();
-    if (!force && now - lastSpokenAt < SPEAK_MIN_MS) return;
-    if (id === 'co2-high' || id === 'rain' || id === 'card-tight') {
-      if (!force && now - (lastAlertAt.get(id) ?? 0) < ALERT_COOLDOWN_MS) return;
-      lastAlertAt.set(id, now);
-    }
-    lastSpokenAt = now;
-    speaking = true;
-    bubbleText.textContent = phrase.text;
+  function showBubble(text, sub = '') {
+    bubbleText.textContent = text;
     bubbleSub.textContent = sub;
     bubbleSub.hidden = !sub;
     bubble.classList.add('show');
+    later(() => { if (!listening) bubble.classList.remove('show'); },
+      Math.max(4500, text.length * 320 + sub.length * 120));
+  }
+
+  function speak(id, { force = false, sub = '', listenAfter = false } = {}) {
+    const phrase = PHRASE_BY_ID.get(id);
+    if (!phrase || speaking || listening) return false;
+    const now = Date.now();
+    if (!force && now - lastSpokenAt < SPEAK_MIN_MS) return false;
+    if (id === 'co2-high' || id === 'rain' || id === 'card-tight') {
+      if (!force && now - (lastAlertAt.get(id) ?? 0) < ALERT_COOLDOWN_MS) return false;
+      lastAlertAt.set(id, now);
+    }
+    lastSpokenAt = now;
+    lastPhraseId = id;
+    speaking = true;
+    pendingListen = listenAfter && Boolean(Recognition);
+    pauseEar();
+    showBubble(phrase.text, sub);
     root.classList.add('talking');
-    later(() => bubble.classList.remove('show'),
-      Math.max(4500, phrase.text.length * 320));
     const quiet = isQuietHour(new Date().getHours());
     if (!muted && !quiet && (audioUnlocked || force)) playClip(id, phrase.text);
     else flutterMouth(phrase.text);
+    return true;
+  }
+
+  // Text-only line for states with no clip (recognition
+  // unavailable, ear paused for sleep, ...).
+  function speakText(text, sub = '') {
+    if (speaking || listening) return;
+    speaking = true;
+    showBubble(text, sub);
+    root.classList.add('talking');
+    flutterMouth(text);
   }
 
   function speakFromContext(force = false) {
     const context = contextFromPayload(payload);
-    const id = pickPhrase(context);
+    const id = pickPhrase({ ...context, lastId: lastPhraseId });
     const sub = id === 'co2-high' && context.co2 !== null
       ? `現在 ${Math.round(context.co2).toLocaleString('ja-JP')} ppm` : '';
-    speak(id, { force, sub });
+    if (!speak(id, { force, sub })) return;
+    // Occasionally she adds a short follow-up a little later,
+    // like thinking of one more thing to say.
+    if (!force && Math.random() < 0.18) {
+      later(() => {
+        if (!document.hidden && !speaking && !listening) {
+          const follow = pickPhrase({
+            ...contextFromPayload(payload), lastId: lastPhraseId,
+          });
+          speak(follow, { force: true });
+        }
+      }, rand(25_000, 70_000));
+    }
   }
 
   function scheduleSpeech(first = false) {
     later(() => {
       if (!document.hidden) speakFromContext();
       scheduleSpeech();
-    }, first ? rand(6000, 12000) : rand(SPEAK_MIN_MS, SPEAK_MAX_MS));
+    }, first ? rand(6000, 12000) : nextSpeakDelayMs());
   }
+
+  // --- voice input --------------------------------------------
+  // One recognition object reused for push-to-talk and the
+  // always-listening ear; modes differ only in `continuous`
+  // and in how final transcripts are routed.
+  let recognition = null;
+  let recognitionRunning = false;
+  let earRestartTimer = 0;
+  let awaitingCommandUntil = 0;
+  let recognitionBroken = false;
+  let networkErrors = 0;
+
+  function renderEar() {
+    earButton.textContent = earOn ? '聞き耳オン' : '聞き耳オフ';
+    earButton.setAttribute('aria-pressed', String(earOn));
+    earButton.disabled = !Recognition || recognitionBroken;
+    talkButton.disabled = !Recognition || recognitionBroken;
+  }
+
+  function makeRecognition(continuous) {
+    const rec = new Recognition();
+    rec.lang = 'ja-JP';
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    rec.continuous = continuous;
+    rec.addEventListener('result', (event) => {
+      if (rec !== recognition) return; // stale session
+      networkErrors = 0;
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const transcript = result[0]?.transcript ?? '';
+        if (result.isFinal) handleTranscript(transcript, continuous);
+        else interim += transcript;
+      }
+      if (interim && listening) {
+        bubbleSub.textContent = `「${interim}」`;
+        bubbleSub.hidden = false;
+      }
+    });
+    rec.addEventListener('error', (event) => {
+      if (rec !== recognition) return;
+      recognitionRunning = false;
+      // A lone network error can be transient; three in a row
+      // means there is no speech service behind this browser.
+      if (event.error === 'network') networkErrors += 1;
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed'
+          || event.error === 'audio-capture' || networkErrors >= 3) {
+        // Plain Chromium, denied mic, or no speech service:
+        // stop offering voice input instead of failing loudly
+        // on every restart.
+        recognitionBroken = true;
+        earOn = false;
+        localStorage.setItem(EAR_KEY, '0');
+        renderEar();
+        if (listening) {
+          listening = false;
+          root.classList.remove('listening');
+          speakText('音声認識が使えないみたい', 'マイク許可とブラウザを確認してね');
+        }
+      } else if (listening && event.error === 'no-speech') {
+        listening = false;
+        root.classList.remove('listening');
+        speak('reply-hear-fail', { force: true });
+      }
+    });
+    rec.addEventListener('end', () => {
+      if (rec !== recognition) return;
+      recognitionRunning = false;
+      if (listening) {
+        listening = false;
+        root.classList.remove('listening');
+        bubble.classList.remove('show');
+      }
+      resumeEar();
+    });
+    return rec;
+  }
+
+  function stopRecognition() {
+    if (recognition && recognitionRunning) {
+      try { recognition.stop(); } catch { /* already stopped */ }
+    }
+    recognitionRunning = false;
+  }
+
+  function handleTranscript(transcript, continuous) {
+    const heard = String(transcript ?? '').trim();
+    if (!heard) return;
+    if (continuous) {
+      const command = wakeCommand(heard);
+      if (command === null) {
+        // Not addressed to her; unless she just asked a
+        // question back, stay out of the conversation.
+        if (Date.now() > awaitingCommandUntil) return;
+        answer(heard);
+        return;
+      }
+      if (!command) {
+        awaitingCommandUntil = Date.now() + 12_000;
+        speak('tap-called', { force: true });
+        return;
+      }
+      answer(command, heard);
+      return;
+    }
+    listening = false;
+    root.classList.remove('listening');
+    answer(heard);
+  }
+
+  function answer(heard, fullHeard = heard) {
+    awaitingCommandUntil = 0;
+    const reply = replyToUtterance(heard, contextFromPayload(payload));
+    const sub = [`「${fullHeard}」`, reply.sub].filter(Boolean).join('　');
+    // Stop the ear while she talks so her own voice (and the
+    // music) cannot trigger her; stopMouth resumes it, or
+    // reopens push-to-talk when she asked something back and
+    // the ear is off.
+    stopRecognition();
+    speak(reply.id, {
+      force: true,
+      sub,
+      listenAfter: Boolean(reply.listenAgain) && !earOn,
+    });
+    if (reply.listenAgain && earOn) {
+      awaitingCommandUntil = Date.now() + 15_000;
+    }
+  }
+
+  // Push-to-talk: one utterance, then she answers.
+  function startListening() {
+    if (!Recognition || recognitionBroken || speaking) return;
+    stopRecognition();
+    clearTimeout(earRestartTimer);
+    recognition = makeRecognition(false);
+    listening = true;
+    root.classList.add('listening');
+    bubbleText.textContent = '聞いてるわ…';
+    bubbleSub.textContent = '';
+    bubbleSub.hidden = true;
+    bubble.classList.add('show');
+    try {
+      recognition.start();
+      recognitionRunning = true;
+    } catch {
+      // Previous session may still be closing; retry once.
+      listening = false;
+      root.classList.remove('listening');
+      later(() => { if (!speaking && !listening) startListening(); }, 600);
+    }
+  }
+
+  function pauseEar() {
+    clearTimeout(earRestartTimer);
+    if (earOn) stopRecognition();
+  }
+
+  function resumeEar() {
+    if (!earOn || !Recognition || recognitionBroken) return;
+    if (speaking || listening || recognitionRunning) return;
+    clearTimeout(earRestartTimer);
+    const quiet = isQuietHour(new Date().getHours());
+    // Sleep window: keep the mic off; re-check periodically
+    // so the ear returns on its own after 20:00.
+    const delay = document.hidden || quiet ? 5 * 60_000 : 700;
+    earRestartTimer = later(() => {
+      if (!earOn || speaking || listening || document.hidden
+          || isQuietHour(new Date().getHours())) {
+        resumeEar();
+        return;
+      }
+      recognition = makeRecognition(true);
+      try {
+        recognition.start();
+        recognitionRunning = true;
+      } catch {
+        resumeEar();
+      }
+    }, delay);
+  }
+
+  talkButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    audioUnlocked = true;
+    if (listening) { stopRecognition(); return; }
+    startListening();
+  });
+  earButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    audioUnlocked = true;
+    earOn = !earOn;
+    localStorage.setItem(EAR_KEY, earOn ? '1' : '0');
+    renderEar();
+    if (earOn) {
+      if (isQuietHour(new Date().getHours())) {
+        speakText('睡眠時間は聞き耳を止めてるよ', '20時から聞くね。話すボタンは使えるよ');
+      } else {
+        speak('tap-listening', { force: true, sub: '「フェリス」って呼んでね' });
+      }
+      resumeEar();
+    } else {
+      pauseEar();
+      stopRecognition();
+    }
+  });
+  renderEar();
+  resumeEar();
 
   // Browsers block audio before a gesture; the kiosk launch
   // flags in docs/homepanel-web.md bypass that, and any tap
@@ -349,27 +823,39 @@ function initFelis() {
 
   figure.addEventListener('click', () => {
     audioUnlocked = true;
-    speak(TAP_IDS[Math.floor(Math.random() * TAP_IDS.length)], { force: true });
+    if (listening) { stopRecognition(); return; }
+    // Tap = talk to her: a short answer, then she listens.
+    speak(TAP_IDS[Math.floor(Math.random() * TAP_IDS.length)],
+      { force: true, listenAfter: Boolean(Recognition) && !recognitionBroken });
   });
 
   addEventListener('hp-dashboard', (event) => {
     payload = event.detail;
-    // A fresh payload can carry an urgent context (CO2): let
-    // it interrupt the idle cadence, still cooldown-bound.
     const context = contextFromPayload(payload);
-    if (context.co2 !== null && context.co2 >= 1000) {
-      speak('co2-high', {
-        sub: `現在 ${Math.round(context.co2).toLocaleString('ja-JP')} ppm`,
-      });
-    }
+    const previous = lastContext;
+    lastContext = context;
+    if (document.hidden || speaking || listening) return;
+    const eventLine = eventPhrase(previous, context);
+    if (!eventLine) return;
+    // Track changes are frequent; remark on only some.
+    if (eventLine.id === 'music' && Math.random() >= 0.35) return;
+    const now = Date.now();
+    if (now - (lastAlertAt.get(`event:${eventLine.id}`) ?? 0) < EVENT_COOLDOWN_MS) return;
+    lastAlertAt.set(`event:${eventLine.id}`, now);
+    speak(eventLine.id, { force: true, sub: eventLine.sub });
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pauseEar();
+    else resumeEar();
   });
 
   if (location.hash === '#demo') {
     payload = {
-      environment: { history: [{ co2: 1240 }] },
+      environment: { history: [{ co2: 1240, temperature: 21.4, humidity: 44 }] },
       weather: { startHour: 10, hourly: { 10: { pop: 70 } } },
       card: { monthTotalYen: 21778 },
-      stationhead: { playing: true },
+      stationhead: { playing: true, item: { name: 'サンプル曲', artist: 'サンプルアーティスト' } },
     };
     later(() => speak('greet', { force: true }), 800);
   }

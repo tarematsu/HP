@@ -5,9 +5,13 @@ import {
   FELIS_PHRASES,
   FELIS_SPOTS,
   contextFromPayload,
+  eventPhrase,
   isQuietHour,
+  nextSpeakDelayMs,
   nextSpot,
   pickPhrase,
+  replyToUtterance,
+  wakeCommand,
 } from '../public/felis.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
@@ -54,7 +58,7 @@ test('every phrase has a light pre-generated voice clip', async () => {
   }
   // The whole bank stays far below the ~10MB a browser-side
   // chibi-tts + chibi-yomi runtime would download.
-  assert.ok(total < 400_000, `voice bank is ${total} bytes`);
+  assert.ok(total < 650_000, `voice bank is ${total} bytes`);
 });
 
 test('quiet hours cover the night-shift sleep window', () => {
@@ -84,11 +88,21 @@ test('context is read from the existing dashboard payload', () => {
     stationhead: { playing: true },
   }, new Date(2026, 11, 21, 22, 30));
   assert.deepEqual(context, {
-    hour: 22, co2: 1100, rainPop: 70, cardTotalYen: 21778, playing: true,
+    hour: 22, minute: 30, co2: 1100, temperature: null, humidity: null,
+    rainPop: 70, cardTotalYen: 21778, playing: true,
+    trackName: null, trackArtist: null,
   });
   assert.deepEqual(contextFromPayload(null, new Date(2026, 11, 21, 3, 0)), {
-    hour: 3, co2: null, rainPop: null, cardTotalYen: null, playing: false,
+    hour: 3, minute: 0, co2: null, temperature: null, humidity: null,
+    rainPop: null, cardTotalYen: null, playing: false,
+    trackName: null, trackArtist: null,
   });
+  const rich = contextFromPayload({
+    environment: { history: [{ co2: 700, temperature: 21.4, humidity: 44 }] },
+    stationhead: { playing: true, item: { name: '曲', artist: '歌手' } },
+  }, new Date(2026, 11, 21, 22, 30));
+  assert.equal(rich.temperature, 21.4);
+  assert.equal(rich.trackName, '曲');
 });
 
 test('felis wanders between spots instead of staying fixed', () => {
@@ -110,4 +124,91 @@ test('felis wanders between spots instead of staying fixed', () => {
   assert.match(css, /#felis\.flip \.felisFlip/);
   assert.match(css, /#felis\.side-left \.felisBubble/);
   assert.match(felisJs, /function wander\(\)/);
+});
+
+test('unprompted speech gap is irregular, not a metronome', () => {
+  const seq = (values) => { let i = 0; return () => values[i++ % values.length]; };
+  const chatty = nextSpeakDelayMs(seq([0.05, 0.5]));
+  const normal = nextSpeakDelayMs(seq([0.5, 0.5]));
+  const quiet = nextSpeakDelayMs(seq([0.95, 0.5]));
+  assert.ok(chatty >= 3 * 60_000 && chatty <= 8 * 60_000);
+  assert.ok(normal >= 10 * 60_000 && normal <= 30 * 60_000);
+  assert.ok(quiet >= 30 * 60_000 && quiet <= 55 * 60_000);
+  // She does not repeat the previous idle line.
+  const base = { hour: 22, co2: 600, rainPop: 30, cardTotalYen: 20000, playing: false };
+  for (let i = 0; i < 30; i += 1) {
+    assert.notEqual(pickPhrase({ ...base, lastId: 'idle-here' }), 'idle-here');
+  }
+});
+
+test('dashboard changes prompt event lines', () => {
+  const base = {
+    hour: 22, minute: 0, co2: 700, temperature: 21, humidity: 44,
+    rainPop: 10, cardTotalYen: 20000, playing: true,
+    trackName: 'A', trackArtist: '歌手',
+  };
+  assert.equal(eventPhrase(null, base), null);
+  assert.equal(eventPhrase(base, base), null);
+  assert.equal(eventPhrase(base, { ...base, co2: 1200 }).id, 'co2-high');
+  assert.equal(
+    eventPhrase({ ...base, co2: 1200 }, { ...base, co2: 650 }).id, 'co2-clear');
+  assert.equal(eventPhrase(base, { ...base, rainPop: 80 }).id, 'rain');
+  const used = eventPhrase(base, { ...base, cardTotalYen: 21500 });
+  assert.equal(used.id, 'card-used');
+  assert.match(used.sub, /\+¥1,500/);
+  assert.equal(eventPhrase(base, { ...base, trackName: 'B' }).id, 'music');
+  // A card total going down (month rollover) is not a charge.
+  assert.equal(eventPhrase(base, { ...base, cardTotalYen: 100 }), null);
+});
+
+test('voice replies answer from the dashboard context', () => {
+  const ctx = {
+    hour: 23, minute: 5, co2: 650, temperature: 21.4, humidity: 44,
+    rainPop: 80, cardTotalYen: 21778, playing: true,
+    trackName: '曲', trackArtist: '歌手',
+  };
+  assert.deepEqual(replyToUtterance('フェリス', ctx),
+    { id: 'tap-called', sub: '', listenAgain: true });
+  assert.equal(replyToUtterance('今何時？', ctx).sub, '23:05');
+  assert.match(replyToUtterance('CO2どう？', ctx).sub, /650 ppm/);
+  assert.equal(replyToUtterance('CO2どう？', { ...ctx, co2: 1300 }).id, 'co2-high');
+  assert.match(replyToUtterance('室温は？', ctx).sub, /21\.4℃/);
+  assert.equal(replyToUtterance('雨降る？', ctx).id, 'rain');
+  assert.match(replyToUtterance('クレカいくら使った？', ctx).sub, /¥21,778/);
+  assert.match(replyToUtterance('今何の曲流れてる？', ctx).sub, /曲 \/ 歌手/);
+  assert.equal(replyToUtterance('ただいま', ctx).id, 'reply-home');
+  assert.equal(replyToUtterance('疲れた', ctx).id, 'reply-tired');
+  assert.equal(replyToUtterance('ありがとう', ctx).id, 'reply-thanks');
+  const unknown = replyToUtterance('今日さ、変な夢を見てね', ctx, () => 0);
+  assert.equal(unknown.id, 'reply-unknown1');
+  assert.equal(unknown.listenAgain, true);
+  // Every reply id exists in the phrase bank (clip check above).
+  for (const phrase of ['reply-time', 'reply-card', 'reply-co2', 'reply-temp',
+    'reply-track', 'reply-hear-fail']) {
+    assert.ok(FELIS_PHRASES.some((p) => p.id === phrase), phrase);
+  }
+});
+
+test('wake word extracts the command after her name', () => {
+  assert.equal(wakeCommand('ねえフェリス、今何時？'), '今何時？');
+  assert.equal(wakeCommand('フェリス'), '');
+  assert.equal(wakeCommand('今日はいい天気だね'), null);
+});
+
+test('voice input is push-to-talk plus an opt-in ear', () => {
+  assert.match(html, /class="felisTalk"/);
+  assert.match(html, /class="felisEar"/);
+  assert.match(css, /#felis\.listening \.felisFigure/);
+  // Web Speech API, Japanese, graceful when unavailable.
+  assert.match(felisJs, /SpeechRecognition \|\| window\.webkitSpeechRecognition/);
+  assert.match(felisJs, /rec\.lang = 'ja-JP'/);
+  assert.match(felisJs, /recognitionBroken/);
+  // Ear is opt-in (persisted), pauses in the sleep window,
+  // and stops while she speaks so she cannot trigger herself.
+  assert.match(felisJs, /hp-felis-ear/);
+  assert.match(felisJs, /isQuietHour\(new Date\(\)\.getHours\(\)\)/);
+  assert.match(felisJs, /function pauseEar\(\)/);
+  // No extra polling or fetch for conversation: context is
+  // the dashboard payload the panel already has.
+  assert.doesNotMatch(felisJs, /fetch\(/);
 });

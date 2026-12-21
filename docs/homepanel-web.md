@@ -51,18 +51,51 @@ toward the panel centre from wherever she is. Motion pauses
 while the page is hidden or while she is speaking, and
 `prefers-reduced-motion` keeps her in her home corner.
 
-She speaks up on her own every 12-25 minutes, choosing a line
-from the dashboard payload the panel already fetched (CO2
-over 1000ppm asks for ventilation, rain, card total, music,
-time of day), so there is no extra polling and no D1 growth.
-Urgent lines have a 1-hour cooldown. During the night-shift
-sleep window (12:00-20:00 JST) she is bubble-only. Tapping
-her makes her answer; the 声オン/声オフ button mutes her
-(persisted in `localStorage`).
+She speaks up on her own at irregular intervals (mostly
+10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
+with a short follow-up line half a minute later), choosing a
+line from the dashboard payload the panel already fetched
+(CO2 over 1000ppm asks for ventilation, rain, card total,
+music, time of day) and never repeating her previous line,
+so there is no extra polling and no D1 growth. Dashboard
+changes also prompt remarks of their own: CO2 crossing
+1000ppm (and clearing after ventilation), rain probability
+reaching 60%, a new card charge, and sometimes a track
+change. Urgent lines have a 1-hour cooldown, event lines
+30 minutes. During the night-shift sleep window
+(12:00-20:00 JST) she is bubble-only. The 声オン/声オフ
+button mutes her (persisted in `localStorage`).
+
+She answers speech, too. Tapping her or the 話す button
+listens for one utterance (Web Speech API, `ja-JP`, interim
+transcript shown in the bubble) and replies from the phrase
+bank, using the same dashboard payload for data questions:
+time, CO2, room temperature/humidity, rain, card total,
+electricity, and the Stationhead track. Greetings and small
+talk get their own replies; anything else gets an
+acknowledgement and she keeps listening for the continuation.
+The heard text is shown with her reply so mishearings are
+visible. The optional 聞き耳 toggle (off by default,
+persisted) keeps recognition running and answers when she
+hears 「フェリス」 plus a command, or prompts and waits for
+the next utterance when only called. The ear pauses while
+she is speaking (she must not trigger herself, and the music
+is right there), while the page is hidden, and during the
+sleep window, resuming on its own afterwards; push-to-talk
+works at any hour. Caveats: Chrome's `SpeechRecognition`
+sends audio to Google's speech service, so the ear means a
+live mic stream to Google while it is on; plain Chromium
+builds usually lack the service entirely, in which case the
+buttons disable themselves after the first failure and she
+falls back to tap phrases. Replies are keyword-matched
+against the fixed phrase bank, not a language model, so
+free-form conversation beyond the topics above stays at
+acknowledgement level; the resident Hey Muse process remains
+the route to the real assistant.
 
 Voice clips are pre-generated with chibi-tts + chibi-yomi
 (simulacra-inc, Apache-2.0; voice "mio") and committed as
-Opus files: the fixed 22-phrase bank is ~200KB total, so no
+Opus files: the fixed 51-phrase bank is ~480KB total, so no
 TTS model or WASM runs on the Surface Go or in the Worker,
 and the strict CSP needs no exception for an external model
 host. Running chibi-tts in the browser instead would cost a
@@ -88,11 +121,16 @@ replace the clips later via
 ```sh
 chromium --kiosk --noerrdialogs --disable-infobars \
   --autoplay-policy=no-user-gesture-required \
+  --use-fake-ui-for-media-stream \
   https://homepanel-cloud.tarematsu.workers.dev/panel
 ```
 
 The autoplay flag lets Felis speak without a first tap;
-without it, any tap on the panel unlocks audio.
+without it, any tap on the panel unlocks audio. The
+media-stream flag pre-accepts the microphone permission so
+voice input works in kiosk mode; note the SpeechRecognition
+caveat above (a Google Chrome build may be needed for it to
+function at all).
 
 Run it as a user service after the resident Stationhead /
 sensor / Hey Muse services; the panel needs no special

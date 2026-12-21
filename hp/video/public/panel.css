@@ -225,11 +225,15 @@ footer { text-align: right; margin-top: .8rem; }
   border-radius: .9rem .9rem .9rem .25rem;
 }
 .felisSub { color: var(--muted); font-size: .85rem; margin-top: .15rem; }
-.felisMute {
-  pointer-events: auto;
+.felisButtons {
   position: absolute;
   right: .1rem;
   bottom: .45rem;
+  display: flex;
+  gap: .35rem;
+}
+.felisButtons button {
+  pointer-events: auto;
   padding: .22rem .55rem;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -238,6 +242,13 @@ footer { text-align: right; margin-top: .8rem; }
   font: inherit;
   font-size: .78rem;
   cursor: pointer;
+}
+.felisButtons button:disabled { opacity: .45; cursor: default; }
+.felisButtons button[aria-pressed="true"] { color: var(--text); }
+/* Listening: a slow soft ring, no flicker. */
+#felis.listening .felisFigure {
+  border-radius: 1rem;
+  box-shadow: 0 0 0 .18rem rgb(120 190 255 / .55);
 }
 @media (max-width: 60rem) {
   #felis { width: min(34vw, 11rem); }
