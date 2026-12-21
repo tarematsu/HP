@@ -15,7 +15,7 @@ no images, no framework.
 
 ## URL and pairing
 
-- Page: `https://homepanel-cloud.tarematsu.workers.dev/panel.html`
+- Page: `https://homepanel-cloud.tarematsu.workers.dev/panel`
   (static asset of `homepanel-cloud`, source in
   `hp/video/public/panel.{html,css,js}`).
 - First open asks for a pairing code. Codes are issued with
@@ -43,7 +43,7 @@ no images, no framework.
 
 ```sh
 chromium --kiosk --noerrdialogs --disable-infobars \
-  https://homepanel-cloud.tarematsu.workers.dev/panel.html
+  https://homepanel-cloud.tarematsu.workers.dev/panel
 ```
 
 Run it as a user service after the resident Stationhead /
