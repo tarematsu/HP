@@ -6,7 +6,14 @@
 // shoes) is its own shape, posed each frame from a small
 // state machine -- breathing, hair/skirt sway with lag,
 // blinking, gaze, mouth level, walking arm/leg swing,
-// talking nod, listening lean and a tap hop. No image
+// talking nod, listening lean and a tap hop. She also
+// changes pose freely: standing, sitting (knees bent,
+// hands in her lap, skirt spread), lying down (the whole
+// figure reclines along the ground) and sleeping (lying,
+// eyes closed, slow breath, floating Zzz), plus stretch
+// and wave gestures. Poses blend continuously, so the
+// transition itself is the getting-up / lying-down motion.
+// No image
 // download, no library, no WASM: the module is the asset,
 // drawn into a small canvas at 30fps and paused while the
 // page is hidden or the 3D figure is showing, so the 4GB
@@ -29,6 +36,11 @@ export const FELIS2D_PARTS = [
   'earR', 'eyeL', 'eyeR', 'browL', 'browR', 'nose', 'mouth',
   'blushL', 'blushR', 'bangs', 'lockL', 'lockR', 'hairRibbon',
 ];
+
+// Poses felis.js can ask for; stretch/wave are gestures
+// layered over whichever pose she is in.
+export const FELIS2D_POSES = ['stand', 'sit', 'lie', 'sleep'];
+export const FELIS2D_GESTURES = ['stretch', 'wave'];
 
 const W = 480;
 const H = 702;
@@ -68,6 +80,14 @@ export function createFelis2D(canvas) {
     hopPhase: 1,
     hairLag: 0,
     hairVel: 0,
+    // Pose blend amounts (0..1) and their targets; sleep is
+    // lie + sleepy. Gestures hold briefly, then release.
+    pose: 'stand',
+    sit: 0, sitT: 0,
+    lie: 0, lieT: 0,
+    sleepy: 0, sleepyT: 0,
+    stretch: 0, stretchT: 0, stretchUntil: 0,
+    wave: 0, waveT: 0, waveUntil: 0,
   };
   let raf = 0;
   let last = 0;
@@ -129,31 +149,69 @@ export function createFelis2D(canvas) {
   function draw() {
     const t = s.t;
     const still = s.reduced;
-    const breath = still ? 0 : Math.sin(t * (Math.PI * 2 / 5.6));
-    const sway = still ? 0 : Math.sin(t * 0.45);
-    const walk = s.walkAmp;
+    const sit = s.sit;
+    const lie = s.lie;
+    const sleepy = s.sleepy;
+    // Sleeping breath is slower and a little deeper.
+    const breath = still ? 0
+      : Math.sin(t * (Math.PI * 2 / (5.6 + sleepy * 3.4)))
+        * (1 + sleepy * 0.5);
+    const sway = still ? 0 : Math.sin(t * 0.45) * (1 - lie * 0.8);
+    const walk = s.walkAmp * (1 - sit) * (1 - lie);
     const swing = Math.sin(s.walkPhase) * walk;
     const hop = s.hopPhase < 1 ? Math.sin(s.hopPhase * Math.PI) : 0;
     const bob = (still ? 0 : Math.abs(Math.cos(s.walkPhase)) * 5 * walk)
       + breath * 1.6;
-    const bodyY = -bob - hop * 26;
+    const bodyY = (-bob - hop * 26) * (1 - lie);
     const bodyRot = sway * 0.011 + swing * 0.02
       + s.listenAmp * 0.035;
     const hairSway = s.hairLag + swing * 7;
     const skirtSway = (still ? 0 : Math.sin(t * 0.45 - 1.1) * 4)
       - swing * 9;
-    const eyeOpen = s.blinkPhase < 1
+    const blinkOpen = s.blinkPhase < 1
       ? 1 - Math.sin(s.blinkPhase * Math.PI) * 0.95 : 1;
+    // Sleep closes the eyes; a stretch squeezes them shut.
+    const eyeOpen = blinkOpen * (1 - sleepy * 0.94)
+      * (1 - s.stretch * 0.75);
 
     ctx.clearRect(0, 0, W, H);
 
-    // Ground shadow (stays put while she hops/walks).
-    ell(240, 672, 118 - hop * 22, 15 - hop * 3, 'rgba(0,0,0,.30)');
+    // Ground shadow (stays put while she hops/walks, and
+    // stretches out under her when she sits or lies down).
+    ell(240 + lie * 6, 672,
+      118 - hop * 22 + sit * 34 + lie * 74,
+      15 - hop * 3 + lie * 3, 'rgba(0,0,0,.30)');
 
     ctx.save();
-    ctx.translate(240, 668);
-    ctx.rotate(bodyRot);
+    // Pose transform, anchored at the ground point: sitting
+    // squashes her down toward the floor, lying reclines
+    // the whole figure along it (head to the left, feet
+    // trailing right, scaled to fit the
+    // stage width). Blending the amounts animates the
+    // change of pose itself.
+    ctx.translate(240 + lie * 160, 668 - lie * 26);
+    ctx.rotate(bodyRot * (1 - lie) - lie * 1.38);
+    const poseScale = 1 - lie * 0.36;
+    ctx.scale(poseScale * (1 + sit * 0.05),
+      poseScale * (1 - sit * 0.19 + s.stretch * 0.025));
     ctx.translate(-240, -668 + bodyY);
+
+    // Cushion under her when sitting, pillow under her
+    // head when lying: small props that sell the pose.
+    if (sit > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = sit;
+      ell(240, 658, 150, 20, CREAM_SHADE, 0, true);
+      ell(240, 652, 138, 16, CREAM);
+      ctx.restore();
+    }
+    if (lie > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = lie;
+      ell(240, 92, 128, 58, CREAM, 0, true);
+      ell(240, 84, 112, 46, '#fff8e2');
+      ctx.restore();
+    }
 
     // --- back hair: a wavy mass behind the whole body ------
     const hairGrad = grad(0, 40, 0, 470,
@@ -192,14 +250,18 @@ export function createFelis2D(canvas) {
     }
 
     // --- legs and shoes ------------------------------------
+    // Sitting bends the knees up and out with feet planted
+    // wide; lying keeps the legs long and lets them trail.
     for (const dir of [-1, 1]) {
       const phase = dir < 0 ? swing : -swing;
       const hipX = 240 + dir * 34;
-      const footX = 240 + dir * 40 + phase * 30;
+      const standFootX = 240 + dir * 40 + phase * 30;
+      const footX = standFootX + (240 + dir * 96 - standFootX) * sit;
       const lift = Math.max(0, phase) * 16 * walk + hop * 8;
-      const footY = 640 - lift;
-      const kneeX = (hipX + footX) / 2 + dir * 3;
-      const kneeY = 572 - lift * 0.4;
+      const footY = 640 - lift + sit * 20;
+      const standKneeX = (hipX + standFootX) / 2 + dir * 3;
+      const kneeX = standKneeX + (240 + dir * 120 - standKneeX) * sit;
+      const kneeY = 572 - lift * 0.4 - sit * 16;
       capsule(hipX, 492, kneeX, kneeY, 34, SKIN);
       capsule(kneeX, kneeY, footX, footY - 14, 27, SKIN);
       // Sock.
@@ -232,15 +294,26 @@ export function createFelis2D(canvas) {
       const shoulderX = 240 + dir * 82;
       const shoulderY = 322 + breath * 1.2;
       // Idle arms hang with a soft sway; walking swings them,
-      // a hop throws both up, listening raises one a little.
-      const raise = hop * 2.1
+      // a hop or a stretch throws both up, listening raises
+      // one a little, waving lifts her right arm and flutters
+      // the forearm, sitting folds both hands into her lap,
+      // and lying lets them rest along her body.
+      const waveArm = dir > 0 ? s.wave : 0;
+      // Hop/listening pull the arms up and in; stretch and
+      // wave throw them up and out.
+      const raiseIn = hop * 2.1
         + (dir > 0 ? s.listenAmp * 0.35 : 0);
-      const angle = dir * (0.32 - raise) + phase * 0.38
-        + (still ? 0 : Math.sin(t * 0.45 + dir) * 0.03);
+      const raiseOut = s.stretch * 2.0 + waveArm * 1.9;
+      const raise = raiseIn + raiseOut;
+      const angle = dir * (0.32 - raiseIn + raiseOut
+        - sit * 0.14 + lie * 0.1)
+        + phase * 0.38
+        + (still ? 0 : Math.sin(t * 0.45 + dir) * 0.03) * (1 - lie);
       const elbowX = shoulderX + Math.sin(angle) * 74;
       const elbowY = shoulderY + Math.cos(angle) * 74;
-      const fore = angle + dir * (0.16 - raise * 0.35)
-        + phase * 0.18;
+      const fore = angle + dir * (0.16 - raise * 0.35 - sit * 0.62)
+        + phase * 0.18
+        + waveArm * (still ? 0 : Math.sin(t * 9) * 0.38);
       const handX = elbowX + Math.sin(fore) * 66;
       const handY = elbowY + Math.cos(fore) * 66;
       capsule(shoulderX, shoulderY + 16, elbowX, elbowY, 30, SKIN);
@@ -250,17 +323,22 @@ export function createFelis2D(canvas) {
     }
 
     // --- dress: skirt, torso, sleeves ----------------------
+    // Sitting spreads the skirt over her bent knees and
+    // drops the hem toward the floor.
     const waistY = 408 + breath * 1.4;
-    const hemY = 512;
+    const hemY = 512 + sit * 26;
+    const hemHalf = 112 + sit * 42;
     ctx.beginPath();
     ctx.moveTo(196, waistY);
-    ctx.bezierCurveTo(158, 448, 136, 482, 128 + skirtSway, hemY);
+    ctx.bezierCurveTo(158 - sit * 18, 448, 136 - sit * 30, 482,
+      240 - hemHalf + skirtSway, hemY);
     for (let i = 0; i < 7; i += 1) {
-      const x0 = 128 + skirtSway + i * 32;
+      const x0 = 240 - hemHalf + skirtSway + i * (hemHalf * 2 / 7);
       const wave = ((i % 2) ? 9 : -3) + skirtSway * (i - 3) * 0.22;
-      ctx.quadraticCurveTo(x0 + 16, hemY + 16 + wave, x0 + 32, hemY + wave * 0.4);
+      ctx.quadraticCurveTo(x0 + hemHalf / 7, hemY + 16 + wave,
+        x0 + hemHalf * 2 / 7, hemY + wave * 0.4);
     }
-    ctx.bezierCurveTo(344, 482, 322, 448, 284, waistY);
+    ctx.bezierCurveTo(344 + sit * 30, 482, 322 + sit * 18, 448, 284, waistY);
     ctx.closePath();
     ctx.fillStyle = grad(0, waistY, 0, hemY + 16,
       [[0, '#35928c'], [1, '#1e6b72']]);
@@ -274,13 +352,14 @@ export function createFelis2D(canvas) {
     for (let i = -2; i <= 2; i += 1) {
       ctx.beginPath();
       ctx.moveTo(240 + i * 22, waistY + 14);
-      ctx.quadraticCurveTo(240 + i * 34 + skirtSway * 0.5, 468,
-        240 + i * 44 + skirtSway, hemY - 4);
+      ctx.quadraticCurveTo(240 + i * (34 + sit * 12) + skirtSway * 0.5, 468,
+        240 + i * (44 + sit * 17) + skirtSway, hemY - 4);
       ctx.stroke();
     }
     ctx.fillStyle = 'rgba(255,250,240,.92)';
     for (let i = 0; i < 14; i += 1) {
-      const x = 140 + skirtSway + i * 15.4;
+      const x = 240 - hemHalf + 12 + skirtSway
+        + i * ((hemHalf * 2 - 24) / 13);
       ell(x, hemY + 6 + Math.sin(i * 1.7) * 3, 8, 6, 'rgba(255,250,240,.92)');
     }
 
@@ -322,10 +401,11 @@ export function createFelis2D(canvas) {
     }
 
     // --- head group -----------------------------------------
-    const nod = s.talking && !still ? Math.sin(t * 8.5) * 0.014 : 0;
-    const headRot = s.tilt + s.gazeX * 0.035 + nod
-      + (still ? 0 : Math.sin(t * 0.45 - 0.5) * 0.012)
-      + s.listenAmp * 0.05;
+    const nod = s.talking && !still
+      ? Math.sin(t * 8.5) * 0.014 * (1 - lie) : 0;
+    const headRot = (s.tilt + s.gazeX * 0.035) * (1 - lie * 0.6) + nod
+      + (still ? 0 : Math.sin(t * 0.45 - 0.5) * 0.012) * (1 - lie)
+      + s.listenAmp * 0.05 - s.stretch * 0.06 + lie * 0.12;
     const headX = s.gazeX * 6 + s.listenAmp * 4;
     const headY = s.gazeY * 3 + breath * 1.1;
 
@@ -424,7 +504,10 @@ export function createFelis2D(canvas) {
     ctx.lineCap = 'round';
     ctx.stroke();
     const mouth = s.mouth;
-    if (mouth < 0.07) {
+    if (sleepy > 0.5 && mouth < 0.07) {
+      // Small sleeping "o", opening a touch with the breath.
+      ell(240, 254, 5, 4 + Math.max(0, breath) * 2.2, '#b85c68');
+    } else if (mouth < 0.07) {
       ctx.beginPath();
       ctx.moveTo(224, 250);
       ctx.quadraticCurveTo(240, 262, 256, 250);
@@ -518,6 +601,23 @@ export function createFelis2D(canvas) {
     bow(148 + hairSway * 0.25, 104, 1.05, -0.32, hairSway * 0.05);
 
     ctx.restore(); // body
+
+    // Floating Zzz above her head while she sleeps, drawn
+    // upright in stage space (her head rests at the left
+    // end of the lying figure).
+    if (sleepy > 0.35) {
+      ctx.save();
+      ctx.fillStyle = '#bcd6f5';
+      ctx.textAlign = 'center';
+      for (let i = 0; i < 3; i += 1) {
+        const phase = still ? i / 3 : ((t * 0.16 + i / 3) % 1);
+        ctx.globalAlpha = sleepy * Math.sin(phase * Math.PI) * 0.9;
+        ctx.font = `700 ${22 + i * 11}px system-ui, sans-serif`;
+        ctx.fillText('Z', 96 + phase * 34 + i * 8,
+          528 - phase * 74 - i * 6);
+      }
+      ctx.restore();
+    }
   }
 
   function step(now) {
@@ -534,7 +634,17 @@ export function createFelis2D(canvas) {
     s.gazeY = ease(s.gazeY, s.gazeTY, dt, 5);
     s.tilt = ease(s.tilt, s.tiltT, dt, 5);
     s.listenAmp = ease(s.listenAmp, s.listening ? 1 : 0, dt, 6);
-    s.walkAmp = ease(s.walkAmp, s.moving ? 1 : 0, dt, 4);
+    // Pose changes take about a second: slow enough to read
+    // as sitting down / lying down / getting up, never a snap.
+    s.sit = ease(s.sit, s.sitT, dt, 2.6);
+    s.lie = ease(s.lie, s.lieT, dt, 2.2);
+    s.sleepy = ease(s.sleepy, s.sleepyT, dt, 1.6);
+    if (s.stretchT && s.t > s.stretchUntil) s.stretchT = 0;
+    if (s.waveT && s.t > s.waveUntil) s.waveT = 0;
+    s.stretch = ease(s.stretch, s.stretchT, dt, 5);
+    s.wave = ease(s.wave, s.waveT, dt, 6);
+    s.walkAmp = ease(s.walkAmp,
+      s.moving && s.sitT === 0 && s.lieT === 0 ? 1 : 0, dt, 4);
     if (s.walkAmp > 0.01) s.walkPhase += dt * 7.2;
     if (s.blinkPhase < 1) s.blinkPhase = Math.min(1, s.blinkPhase + dt / 0.19);
     if (s.hopPhase < 1) s.hopPhase = Math.min(1, s.hopPhase + dt / 0.45);
@@ -584,6 +694,27 @@ export function createFelis2D(canvas) {
       }
     },
     setMoving(direction) { s.moving = direction; },
+    setPose(pose) {
+      if (!FELIS2D_POSES.includes(pose)) return;
+      s.pose = pose;
+      s.sitT = pose === 'sit' ? 1 : 0;
+      s.lieT = pose === 'lie' || pose === 'sleep' ? 1 : 0;
+      s.sleepyT = pose === 'sleep' ? 1 : 0;
+      if (s.reduced) {
+        s.sit = s.sitT; s.lie = s.lieT; s.sleepy = s.sleepyT;
+        drawIfStill();
+      }
+    },
+    gesture(name) {
+      if (s.reduced || !FELIS2D_GESTURES.includes(name)) return;
+      if (name === 'stretch') {
+        s.stretchT = 1;
+        s.stretchUntil = s.t + 1.9;
+      } else {
+        s.waveT = 1;
+        s.waveUntil = s.t + 2.4;
+      }
+    },
     setTalking(talking) { s.talking = talking; drawIfStill(); },
     setListening(listening) {
       s.listening = listening;

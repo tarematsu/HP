@@ -9,14 +9,16 @@ import {
   contextFromPayload,
   eventPhrase,
   isQuietHour,
+  nextPose,
   nextSpeakDelayMs,
   nextSpot,
+  poseForPhrase,
   pickPhrase,
   replyToUtterance,
   wakeCommand,
 } from '../public/felis.js';
 import { chibiPartNames, createChibiScene } from '../public/felis3d.js';
-import { FELIS2D_PARTS } from '../public/felis2d.js';
+import { FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES } from '../public/felis2d.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
 const css = await readFile(new URL('../public/panel.css', import.meta.url), 'utf8');
@@ -184,7 +186,9 @@ test('voice replies answer from the dashboard context', () => {
   assert.match(replyToUtterance('今何の曲流れてる？', ctx).sub, /曲 \/ 歌手/);
   assert.equal(replyToUtterance('ただいま', ctx).id, 'reply-home');
   assert.equal(replyToUtterance('疲れた', ctx).id, 'reply-tired');
+  assert.equal(replyToUtterance('疲れた', ctx).pose, 'sit');
   assert.equal(replyToUtterance('ありがとう', ctx).id, 'reply-thanks');
+  assert.equal(replyToUtterance('ありがとう', ctx).gesture, 'wave');
   const unknown = replyToUtterance('今日さ、変な夢を見てね', ctx, () => 0);
   assert.equal(unknown.id, 'reply-unknown1');
   assert.equal(unknown.listenAgain, true);
@@ -318,4 +322,46 @@ test('full-body 2d felis is procedural, light and wired to behaviour', async () 
   }
   assert.match(felisJs, /createFelis2D/);
   assert.match(felisJs, /mode2d/);
+});
+
+test('2d felis changes pose freely, following context', () => {
+  assert.deepEqual(FELIS2D_POSES, ['stand', 'sit', 'lie', 'sleep']);
+  assert.deepEqual(FELIS2D_GESTURES, ['stretch', 'wave']);
+  // Quiet hours: she only rests, never stands or gestures.
+  for (let i = 0; i < 60; i += 1) {
+    const next = nextPose({ quiet: true, current: 'stand' });
+    assert.ok(['sleep', 'lie', 'sit'].includes(next.pose), JSON.stringify(next));
+  }
+  assert.deepEqual(nextPose({ quiet: true, current: 'sit', random: () => 0 }),
+    { pose: 'sleep' });
+  // Awake: poses and gestures both occur, current excluded.
+  const seen = new Set();
+  for (let i = 0; i < 200; i += 1) {
+    const next = nextPose({ quiet: false, current: 'stand' });
+    assert.notEqual(next.pose, 'stand');
+    seen.add(next.pose ?? `gesture:${next.gesture}`);
+  }
+  for (const name of ['sit', 'lie', 'gesture:stretch', 'gesture:wave']) {
+    assert.ok(seen.has(name), name);
+  }
+  // Lines move her body to match.
+  assert.deepEqual(poseForPhrase('wake'), { pose: 'stand', gesture: 'stretch' });
+  assert.deepEqual(poseForPhrase('sleep-soon'), { pose: 'sit' });
+  assert.deepEqual(poseForPhrase('idle-stretch'), { gesture: 'stretch' });
+  assert.equal(poseForPhrase('co2-high'), null);
+  // Direct pose requests are obeyed through voice replies.
+  const ctx = { hour: 23, minute: 0 };
+  assert.equal(replyToUtterance('座って', ctx).pose, 'sit');
+  assert.equal(replyToUtterance('寝転んで', ctx).pose, 'lie');
+  assert.equal(replyToUtterance('立って', ctx).pose, 'stand');
+  assert.equal(replyToUtterance('伸びして', ctx).gesture, 'stretch');
+  assert.equal(replyToUtterance('手を振って', ctx).gesture, 'wave');
+  assert.equal(replyToUtterance('おやすみ', ctx).pose, 'sleep');
+  // Wiring: scheduler, hold, get-up-before-walk, bubble drop.
+  assert.match(felisJs, /function poseTick\(\)/);
+  assert.match(felisJs, /poseHoldUntil/);
+  assert.match(felis2dJs, /setPose\(pose\)/);
+  assert.match(felis2dJs, /gesture\(name\)/);
+  assert.match(css, /#felis\.pose-lie \.felisBubble/);
+  assert.doesNotMatch(felis2dJs, /fetch\(/);
 });

@@ -65,8 +65,22 @@ The settings gear (top-left) switches live between the 3D
 figure and a full-body 2D figure (`felis2d.js`): a
 Live2D-style part-animated canvas drawing (hair and skirt
 sway with lag, blink, gaze, mouth, breathing, walking
-arm/leg swing, listening lean, tap hop; ~21KB, 30fps,
-paused while hidden or while 3D is showing). WebGL failure
+arm/leg swing, listening lean, tap hop; ~26KB, 30fps,
+paused while hidden or while 3D is showing). The 2D figure
+also changes pose freely on an irregular timer — standing,
+sitting on a cushion with knees bent, lying down on a
+pillow, sleeping (eyes closed, slow breath, floating Zzz),
+plus stretch and wave gestures — blending continuously so
+the transition is the sitting-down / lying-down / getting-up
+motion itself. Poses follow context: the sleep window keeps
+her asleep or resting, spoken lines and replies move her
+body to match (wake = stand + stretch, おやすみ = sleep),
+direct voice requests (座って / 寝転んで / 立って / 伸びして /
+手を振って) are obeyed and held for a few minutes, being
+spoken to wakes her to a sitting listen, a tap rouses her,
+and she always gets up before wandering (rarely, in the
+sleep window). The 3D figure ignores poses; the stored pose
+is re-applied when switching back to 2D. WebGL failure
 or context loss falls back to 2D automatically, and the
 bust-up WebP (`felis/felis.webp`, eyelid/mouth overlays)
 remains the fallback when canvas 2D is unavailable. The

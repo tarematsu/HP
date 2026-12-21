@@ -5,10 +5,14 @@
 // WebGL, no model download), switchable in settings to a
 // full-body 2D figure (felis2d.js, Live2D-style part
 // animation on a 2D canvas; the bust-up WebP with eyelid /
-// mouth overlays remains the no-canvas fallback). Irregular motion
-// (wandering between panel spots, blinks, gaze shifts, head
-// tilts) is driven by randomized timers that pause while
-// the page is hidden. No framework, no extra polling:
+// mouth overlays remains the no-canvas fallback). Irregular
+// motion (wandering between panel spots, blinks, gaze
+// shifts, head tilts, and free pose changes -- standing,
+// sitting, lying down, sleeping, stretching, waving) is
+// driven by randomized timers that pause while the page is
+// hidden. Poses follow context: quiet hours keep her
+// asleep, lines and replies move her body to match, and
+// direct requests (座って / 寝転んで / 立って) are obeyed. No framework, no extra polling:
 // context comes from the dashboard payload panel.js already
 // fetched (the `hp-dashboard` event), so D1 reads and
 // writes do not grow.
@@ -257,6 +261,25 @@ export function replyToUtterance(rawText, context, random = Math.random) {
   if (/^(フェリス|ふぇりす|フェリ)$/.test(text)) {
     return { id: 'tap-called', sub: '', listenAgain: true };
   }
+  // Direct pose requests: she answers and moves.
+  if (/座って|座りな|お座り/.test(text)) {
+    return { id: 'reply-yes', sub: '', pose: 'sit' };
+  }
+  if (/寝転|横にな|ごろん/.test(text)) {
+    return { id: 'reply-yes', sub: '', pose: 'lie' };
+  }
+  if (/寝て|おやすみなさい|眠って/.test(text)) {
+    return { id: 'reply-night', sub: '', pose: 'sleep' };
+  }
+  if (/立って|起きて|起き上が/.test(text)) {
+    return { id: 'reply-yes', sub: '', pose: 'stand' };
+  }
+  if (/伸び|ストレッチ/.test(text)) {
+    return { id: 'reply-yes', sub: '', gesture: 'stretch' };
+  }
+  if (/手.*振|バイバイ|ばいばい/.test(text)) {
+    return { id: 'reply-yes', sub: '', gesture: 'wave' };
+  }
   if (/何時|時刻|時間は/.test(text)) {
     const hh = String(ctx.hour ?? 0).padStart(2, '0');
     const mm = String(ctx.minute ?? 0).padStart(2, '0');
@@ -311,15 +334,15 @@ export function replyToUtterance(rawText, context, random = Math.random) {
     }
     return { id: 'reply-track', sub: '今は流れてないみたい' };
   }
-  if (/ただいま/.test(text)) return { id: 'reply-home', sub: '' };
-  if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '' };
-  if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '' };
-  if (/こんにちは|やっほ|ハロー/.test(text)) return { id: 'reply-hello', sub: '' };
-  if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '' };
-  if (/ありがとう|助かった/.test(text)) return { id: 'reply-thanks', sub: '' };
-  if (/かわいい|可愛い|好きだ|大好き/.test(text)) return { id: 'reply-cute', sub: '' };
-  if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '' };
-  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '' };
+  if (/ただいま/.test(text)) return { id: 'reply-home', sub: '', gesture: 'wave' };
+  if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '', pose: 'stand', gesture: 'stretch' };
+  if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '', gesture: 'wave' };
+  if (/こんにちは|やっほ|ハロー/.test(text)) return { id: 'reply-hello', sub: '', gesture: 'wave' };
+  if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '', pose: 'sleep' };
+  if (/ありがとう|助かった/.test(text)) return { id: 'reply-thanks', sub: '', gesture: 'wave' };
+  if (/かわいい|可愛い|好きだ|大好き/.test(text)) return { id: 'reply-cute', sub: '', gesture: 'wave' };
+  if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '', pose: 'sit' };
+  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '', pose: 'lie' };
   if (/暑い|あつい/.test(text)) return { id: 'reply-hot', sub: '' };
   if (/寒い|さむい/.test(text)) return { id: 'reply-cold', sub: '' };
   if (/お腹|おなか|腹減|はらへ/.test(text)) return { id: 'reply-hungry', sub: '' };
@@ -359,6 +382,47 @@ export const FELIS_SPOTS = [
 export function nextSpot(currentId, random = Math.random) {
   const pool = FELIS_SPOTS.filter((spot) => spot.id !== currentId);
   return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+}
+
+// Irregular pose changes for the 2D figure: she stands,
+// sits, lies down and (in the sleep window) sleeps, with
+// stretch/wave gestures in between. Pure so the weighting
+// stays testable. Returns { pose } or { gesture }; the
+// current pose is never re-picked, and quiet hours keep
+// her down (sleep/lie/sit only, no gestures).
+export function nextPose({ quiet = false, current = 'stand', random = Math.random } = {}) {
+  const table = quiet
+    ? [['sleep', 0.55], ['lie', 0.25], ['sit', 0.20]]
+    : [['stand', 0.34], ['sit', 0.30], ['lie', 0.14],
+      ['gesture:stretch', 0.11], ['gesture:wave', 0.11]];
+  const pool = table.filter(([name]) => name !== current);
+  const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
+  let roll = random() * total;
+  for (const [name, weight] of pool) {
+    roll -= weight;
+    if (roll <= 0) {
+      return name.startsWith('gesture:')
+        ? { gesture: name.slice('gesture:'.length) }
+        : { pose: name };
+    }
+  }
+  return { pose: pool[pool.length - 1][0] };
+}
+
+// Pose/gesture that fits a spoken line, or null. Replies
+// carry their own (see replyToUtterance); this covers the
+// unprompted lines so her body matches her words.
+export function poseForPhrase(id) {
+  switch (id) {
+    case 'wake': return { pose: 'stand', gesture: 'stretch' };
+    case 'sleep-soon': return { pose: 'sit' };
+    case 'late': return { pose: 'lie' };
+    case 'idle-quiet': return { pose: 'sit' };
+    case 'idle-stretch': return { gesture: 'stretch' };
+    case 'idle-break': return { pose: 'sit' };
+    case 'greet': return { gesture: 'wave' };
+    default: return null;
+  }
 }
 
 const MUTE_KEY = 'hp-felis-muted';
@@ -407,6 +471,13 @@ function initFelis() {
   let listening = false;
   let pendingListen = false;
   let lastSpokenAt = 0;
+  // 2D pose state; the 3D figure ignores poses, and the
+  // stored pose is re-applied when switching back to 2D.
+  // A pose the user asked for (or a reply chose) is held
+  // for a few minutes before the irregular scheduler may
+  // change it again.
+  let currentPose = 'stand';
+  let poseHoldUntil = 0;
   const lastAlertAt = new Map();
   const timers = new Set();
 
@@ -514,7 +585,29 @@ function initFelis() {
     root.classList.toggle('mode2d', !view3d && Boolean(felis2d));
     felis3d?.setEnabled(view3d);
     felis2d?.setEnabled(!view3d);
+    felis2d?.setPose(currentPose);
     renderView();
+  }
+  // Pose/gesture application shared by the irregular
+  // scheduler, spoken lines and voice replies.
+  function setPose(pose, { holdMs = 0 } = {}) {
+    currentPose = pose;
+    if (holdMs) poseHoldUntil = Date.now() + holdMs;
+    root.classList.toggle('pose-sit', pose === 'sit');
+    root.classList.toggle('pose-lie', pose === 'lie' || pose === 'sleep');
+    felis2d?.setPose(pose);
+  }
+  function applyPoseAction(action, { holdMs = 0 } = {}) {
+    if (!action) return;
+    if (action.pose) setPose(action.pose, { holdMs });
+    if (action.gesture) {
+      // A stretch reads best standing; a wave works seated.
+      if (action.gesture === 'stretch'
+          && (currentPose === 'lie' || currentPose === 'sleep')) {
+        setPose('stand', { holdMs });
+      }
+      felis2d?.gesture(action.gesture);
+    }
   }
   for (const button of viewButtons) {
     button.addEventListener('click', () => {
@@ -623,6 +716,18 @@ function initFelis() {
   function wander() {
     if (document.hidden || reduced || speaking || listening) {
       later(wander, speaking || listening ? rand(3000, 6000) : rand(6000, 14000));
+      return;
+    }
+    // She gets up before she walks anywhere. In the sleep
+    // window she mostly stays down instead: wandering is
+    // rare and slow there, so the panel stays quiet.
+    if (currentPose !== 'stand') {
+      if (isQuietHour(new Date().getHours()) && Math.random() < 0.8) {
+        later(wander, rand(60000, 120000));
+        return;
+      }
+      setPose('stand');
+      later(wander, 1100);
       return;
     }
     const from = spot;
@@ -769,6 +874,10 @@ function initFelis() {
     root.classList.add('talking');
     felis3d?.setTalking(true);
     felis2d?.setTalking(true);
+    // Her body matches the line (wake = stand + stretch,
+    // sleep-soon = sit, ...), unless the user recently
+    // asked for a specific pose.
+    if (Date.now() > poseHoldUntil) applyPoseAction(poseForPhrase(id));
     const quiet = isQuietHour(new Date().getHours());
     if (!muted && !quiet && (audioUnlocked || force)) playClip(id, phrase.text);
     else flutterMouth(phrase.text);
@@ -812,6 +921,22 @@ function initFelis() {
       if (!document.hidden) speakFromContext();
       scheduleSpeech();
     }, first ? rand(6000, 12000) : nextSpeakDelayMs());
+  }
+
+  // Irregular pose changes between walks and lines. She
+  // settles somewhere, sits or lies down for a while,
+  // stretches, waves, gets up again; in the sleep window
+  // she mostly sleeps. Speaking/listening, a user-requested
+  // pose hold, hidden pages and reduced-motion all pause
+  // it. No fetch, no polling: a plain timer.
+  function poseTick() {
+    const demo = location.hash === '#demo';
+    later(poseTick, demo ? rand(6000, 10000) : rand(45000, 110000));
+    if (document.hidden || reduced || speaking || listening) return;
+    if (Date.now() < poseHoldUntil) return;
+    if (root.classList.contains('moving')) return;
+    const quiet = isQuietHour(new Date().getHours());
+    applyPoseAction(nextPose({ quiet, current: currentPose }));
   }
 
   // --- voice input --------------------------------------------
@@ -941,6 +1066,9 @@ function initFelis() {
     // reopens push-to-talk when she asked something back and
     // the ear is off.
     stopRecognition();
+    // Pose requests and fitting replies move her body too,
+    // held a few minutes against the irregular scheduler.
+    applyPoseAction(reply, { holdMs: 3 * 60_000 });
     speak(reply.id, {
       force: true,
       sub,
@@ -958,6 +1086,10 @@ function initFelis() {
     clearTimeout(earRestartTimer);
     recognition = makeRecognition(false);
     listening = true;
+    // Being spoken to wakes her up to a sitting listen.
+    if (currentPose === 'lie' || currentPose === 'sleep') {
+      setPose('sit', { holdMs: 60_000 });
+    }
     root.classList.add('listening');
     felis3d?.setListening(true);
     felis2d?.setListening(true);
@@ -1043,6 +1175,8 @@ function initFelis() {
 
   figure.addEventListener('click', () => {
     audioUnlocked = true;
+    // A tap rouses her: up she gets, then the hop.
+    if (currentPose !== 'stand') setPose('stand', { holdMs: 60_000 });
     felis3d?.hop();
     felis2d?.hop();
     if (listening) { stopRecognition(); return; }
@@ -1085,6 +1219,7 @@ function initFelis() {
   scheduleBlink();
   later(gaze, rand(1500, 4000));
   later(wander, location.hash === '#demo' ? 4000 : rand(14000, 30000));
+  later(poseTick, location.hash === '#demo' ? 3000 : rand(20000, 45000));
   scheduleSpeech(true);
 }
 
