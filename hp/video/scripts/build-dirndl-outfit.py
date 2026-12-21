@@ -250,41 +250,58 @@ class PartBuilder:
                 faces.append((b, b + nxt, a + nxt))
         self.add(positions, normals, uvs, faces, skin)
 
-    def panel(self, rows, skin, flip=False):
-        # Curved torso panel (blouse / corset), front or back.
-        cols = 11
+    def tube(self, rows, skin, seg=28, top_dip=0.0,
+             bottom_dip=0.0):
+        # Elliptical torso tube (blouse / corset) wrapped all
+        # the way around the body. Rows are
+        # (y, half-width, front z, back z) measured from the
+        # base model's skin/cloth cross-sections plus a small
+        # cloth offset, so the bodice hugs the torso instead
+        # of floating in front of / behind it as flat panels.
         positions, normals, uvs, faces = [], [], [], []
-        for ri, (y, z, half) in enumerate(rows):
-            for ci in range(cols):
-                f = ci / (cols - 1) * 2 - 1
-                positions.append((f * half, y,
-                                  z + ((1 - f * f) * 0.018
-                                       - f * f * 0.055)
-                                  * (1 if z >= 0 else -1)))
-                n = (f * 0.55, 0.08, 1.0 if z >= 0 else -1.0)
+        for ri, (y, rx, front, back) in enumerate(rows):
+            cz, rz = (front + back) / 2, (front - back) / 2
+            for si in range(seg + 1):
+                ang = 2 * math.pi * si / seg
+                ca, sa = math.cos(ang), math.sin(ang)
+                yy = y
+                if ri == 0 and top_dip:
+                    yy -= top_dip * (max(0.0, sa) ** 2
+                                      + 0.35 * max(0.0, -sa) ** 2)
+                if ri == len(rows) - 1 and bottom_dip:
+                    yy -= bottom_dip * max(0.0, sa) ** 2
+                positions.append((rx * ca, yy, cz + rz * sa))
+                n = (ca / rx, 0.0, sa / rz)
                 length = math.sqrt(sum(v * v for v in n))
                 normals.append(tuple(v / length for v in n))
-                uvs.append((ci / (cols - 1), ri / (len(rows) - 1)))
+                uvs.append((si / seg, ri / (len(rows) - 1)))
         for ri in range(len(rows) - 1):
-            for ci in range(cols - 1):
-                a = ri * cols + ci
-                faces.append((a, a + cols, a + 1))
-                faces.append((a + 1, a + cols, a + cols + 1))
+            for si in range(seg):
+                a = ri * (seg + 1) + si
+                faces.append((a, a + seg + 1, a + 1))
+                faces.append((a + 1, a + seg + 1, a + seg + 2))
         self.add(positions, normals, uvs, faces, skin)
 
     def drape_panel(self, skin):
         # Apron drape over the skirt front; the pack texture's
         # alpha gives the swagged silhouette with frill edge.
-        rows = [(0.725, 0.112, 0.085), (0.66, 0.128, 0.115),
-                (0.59, 0.140, 0.140), (0.52, 0.150, 0.155),
-                (0.455, 0.158, 0.165)]
+        # Rows are (y, half-width, centre z, edge drop) fitted
+        # to the skirt cloth's measured front surface plus a
+        # small offset, edges curving back onto the skirt, so
+        # the apron lies on the skirt instead of hovering in
+        # front of it. The top row tucks under the corset /
+        # waistband.
+        rows = [(0.735, 0.068, 0.100, 0.028),
+                (0.660, 0.102, 0.114, 0.030),
+                (0.590, 0.124, 0.119, 0.042),
+                (0.520, 0.138, 0.130, 0.052),
+                (0.462, 0.132, 0.116, 0.055)]
         cols = 11
         positions, normals, uvs, faces = [], [], [], []
-        for ri, (y, z, half) in enumerate(rows):
+        for ri, (y, half, z, drop) in enumerate(rows):
             for ci in range(cols):
                 f = ci / (cols - 1) * 2 - 1
-                positions.append((f * half, y,
-                                  z + (1 - f * f) * 0.014))
+                positions.append((f * half, y, z - f * f * drop))
                 n = (f * 0.5, 0.10, 1.0)
                 length = math.sqrt(sum(v * v for v in n))
                 normals.append(tuple(v / length for v in n))
@@ -318,61 +335,78 @@ def dirndl_parts():
         white.sphere((math.sin(ang) * 0.084,
                       1.052 + math.cos(ang) * 0.090, 0.042),
                      (0.019, 0.016, 0.012), head, euler=(0, 0, -ang))
-    # Puff sleeves + frill cuffs on the T-pose arms.
+    # Puff sleeves + frill cuffs on the T-pose arms. The puff
+    # is elongated along the arm and reaches in to the torso
+    # so it connects to the shoulder instead of floating as
+    # a detached ball beside the blouse.
     for side, upper, lower in ((1, "UpperArm.L", "LowerArm.L"),
                                (-1, "UpperArm.R", "LowerArm.R")):
-        white.sphere((side * 0.172, 0.928, 0.0),
-                     (0.050, 0.046, 0.046), _skin(upper))
-        white.torus((side * 0.226, 0.925, 0.0), 0.031, 0.010,
+        white.sphere((side * 0.150, 0.928, -0.004),
+                     (0.080, 0.047, 0.047), _skin(upper))
+        white.torus((side * 0.232, 0.925, -0.004), 0.030, 0.009,
                     _skin(lower), axis="x", seg=18, sides=7)
         for i in range(8):
             ang = 2 * math.pi * i / 8
-            white.sphere((side * 0.240,
-                          0.925 + math.cos(ang) * 0.034,
-                          math.sin(ang) * 0.034),
+            white.sphere((side * 0.244,
+                          0.925 + math.cos(ang) * 0.033,
+                          -0.004 + math.sin(ang) * 0.033),
                          (0.009, 0.010, 0.010), _skin(lower))
-    # Blouse + corset torso panels (the camisole cloth sits
-    # under the skin at the chest, so the dirndl bodice is
-    # real geometry, front and back).
+    # Blouse + corset as torso-hugging tubes (the camisole
+    # cloth sits under the skin at the chest, so the dirndl
+    # bodice is real geometry). Cross-sections measured from
+    # the base model; see PartBuilder.tube.
     blouse_skin = _blend("Chest", "Spine", 0.92, 0.80)
     corset_skin = _blend("Spine", "Hips", 0.82, 0.68)
-    for sign in (1, -1):
-        white.panel([(0.945, sign * 0.072, 0.078),
-                     (0.905, sign * 0.118, 0.092),
-                     (0.855, sign * 0.122, 0.088)],
-                    blouse_skin)
-        dark.panel([(0.860, sign * 0.120, 0.090),
-                    (0.800, sign * 0.108, 0.084),
-                    (0.745, sign * 0.098, 0.088),
-                    (0.715, sign * 0.100, 0.094)],
-                   corset_skin)
-    # Corset front lacing: white crosses down the centre.
-    for i in range(5):
-        y = 0.845 - i * 0.028
+    white.tube([(0.935, 0.066, 0.058, -0.052),
+                (0.905, 0.086, 0.082, -0.060),
+                (0.875, 0.092, 0.094, -0.060),
+                (0.845, 0.090, 0.118, -0.052),
+                (0.832, 0.086, 0.124, -0.046)],
+               blouse_skin, top_dip=0.028)
+    dark.tube([(0.858, 0.094, 0.124, -0.056),
+               (0.820, 0.091, 0.146, -0.046),
+               (0.780, 0.085, 0.136, -0.040),
+               (0.740, 0.086, 0.116, -0.038),
+               (0.710, 0.092, 0.108, -0.044),
+               (0.692, 0.096, 0.102, -0.050)],
+              corset_skin, bottom_dip=0.012)
+    # Corset front lacing: white crosses lying on the corset
+    # front surface (z per row from the tube cross-sections).
+    for y, z in [(0.845, 0.130), (0.817, 0.148), (0.789, 0.140),
+                 (0.761, 0.126), (0.733, 0.116)]:
         for side in (-1, 1):
-            white.sphere((side * 0.017, y, 0.140 - i * 0.004),
-                         (0.021, 0.0035, 0.0035), corset_skin,
+            white.sphere((side * 0.016, y, z),
+                         (0.020, 0.0035, 0.0035), corset_skin,
                          euler=(0, 0, side * 0.62))
+    # Neckline frill following the blouse scoop edge.
     for i in range(7):
         f = i / 6 * 2 - 1
-        white.sphere((f * 0.062, 0.942 - abs(f) * 0.012,
-                      0.082 + (1 - f * f) * 0.018),
+        white.sphere((f * 0.058, 0.914 + abs(f) * 0.018,
+                      0.060 - f * f * 0.038),
                      (0.011, 0.009, 0.008), blouse_skin)
-    # Corset waistband + back bow + chest ribbon.
-    dark.torus((0, 0.725, 0.004), 0.097, 0.014,
+    # Corset waistband (ellipse matching the corset tube at
+    # the waist) + back bow + chest ribbon, all seated on
+    # the bodice surface instead of hovering off it.
+    dark.torus((0, 0.705, 0.028), 0.094, 0.009,
                _blend("Spine", "Hips", 0.78, 0.66),
-               ellipse=(1.0, 0.82))
+               ellipse=(1.0, 0.766))
     for side in (-1, 1):
-        red.sphere((side * 0.046, 0.735, -0.098),
-                   (0.054, 0.032, 0.016), hips,
+        red.sphere((side * 0.042, 0.735, -0.050),
+                   (0.052, 0.031, 0.016), hips,
                    euler=(0.15, side * 0.35, side * -0.45))
-        red.sphere((side * 0.024, 0.888, 0.148),
-                   (0.026, 0.015, 0.009), chest,
+        red.sphere((side * 0.023, 0.888, 0.098),
+                   (0.025, 0.015, 0.009), chest,
                    euler=(0, side * -0.25, side * 0.4))
-    red.sphere((0, 0.735, -0.104), (0.018, 0.018, 0.013), hips)
-    red.sphere((0, 0.888, 0.152), (0.010, 0.010, 0.008), chest)
-    # Apron drape (pack texture) + skirt-hem frill ring.
-    drape.drape_panel(_blend("Hips", "Hips", 0.8, 0.5))
+    red.sphere((0, 0.735, -0.056), (0.017, 0.017, 0.013), hips)
+    red.sphere((0, 0.888, 0.102), (0.010, 0.010, 0.008), chest)
+    # Apron drape (pack texture) + skirt-hem frill ring. The
+    # drape blends onto the thighs toward the hem so it
+    # stays on the skirt when she sits, like the hem frill.
+    def drape_skin(pos):
+        leg_w = 0.55 * max(0.0, min(1.0, (0.64 - pos[1]) / 0.18))
+        leg = "UpperLeg.L" if pos[0] > 0 else "UpperLeg.R"
+        return ("Hips", leg), (1 - leg_w, leg_w)
+    drape.drape_panel(drape_skin)
     def hem_skin(pos):
         # Front/side frills blend onto the thighs so the hem
         # drapes when she sits (same as the maid outfit).

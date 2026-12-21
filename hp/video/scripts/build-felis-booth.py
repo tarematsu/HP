@@ -385,19 +385,26 @@ class PartBuilder:
         self.add(positions, normals, faces, skin)
 
     def apron_panel(self, skin):
-        # Raised apron following the dress front, widening
-        # from chest to hem, curved across its width.
-        rows = [(0.905, 0.138, 0.046), (0.85, 0.150, 0.052),
-                (0.78, 0.118, 0.058), (0.72, 0.110, 0.066),
-                (0.64, 0.128, 0.078), (0.57, 0.140, 0.088),
-                (0.515, 0.148, 0.096)]
+        # Raised apron lying on the dress front, widening
+        # from chest to hem. Rows are (y, centre z, half
+        # width, edge drop) fitted to the measured skin /
+        # cloth front surface plus a small offset, edges
+        # curving back onto the dress, so the apron follows
+        # the body instead of hovering in front of it.
+        rows = [(0.905, 0.080, 0.046, 0.026),
+                (0.850, 0.118, 0.052, 0.032),
+                (0.780, 0.130, 0.058, 0.036),
+                (0.720, 0.104, 0.066, 0.034),
+                (0.640, 0.110, 0.082, 0.040),
+                (0.570, 0.123, 0.098, 0.046),
+                (0.515, 0.129, 0.108, 0.050),
+                (0.470, 0.116, 0.112, 0.052)]
         cols = 9
         positions, normals, faces = [], [], []
-        for y, z, half in rows:
+        for y, z, half, drop in rows:
             for ci in range(cols):
                 f = ci / (cols - 1) * 2 - 1
-                positions.append((f * half, y,
-                                  z + (1 - f * f) * 0.012))
+                positions.append((f * half, y, z - f * f * drop))
                 normals.append((f * 0.45, 0.08, 1.0))
         normals = [tuple(v / math.sqrt(sum(t * t for t in n))
                          for v in n) for n in normals]
@@ -439,32 +446,40 @@ def maid_parts():
         white.sphere((math.cos(ang) * 0.050, 0.952,
                       math.sin(ang) * 0.042),
                      (0.012, 0.010, 0.012), chest)
-    # Raised apron panel + frilled side/bottom edges.
-    apron_skin = _blend("Chest", "Hips", 0.86, 0.62)
+    # Raised apron panel + frilled side/bottom edges. The
+    # lower apron blends onto the thighs so it stays on the
+    # skirt when she sits, like the hem frill.
+    def apron_skin(pos):
+        if pos[1] >= 0.64:
+            return _blend("Chest", "Hips", 0.86, 0.62)(pos)
+        leg_w = 0.55 * max(0.0, min(1.0, (0.64 - pos[1]) / 0.18))
+        leg = "UpperLeg.L" if pos[0] > 0 else "UpperLeg.R"
+        return ("Hips", leg), (1 - leg_w, leg_w)
     rows = white.apron_panel(apron_skin)
-    for y, z, half in rows:
+    for y, z, half, drop in rows:
         for side in (-1, 1):
-            white.sphere((side * half, y, z + 0.002),
+            white.sphere((side * half, y, z - drop + 0.002),
                          (0.011, 0.011, 0.008), apron_skin)
-    y, z, half = rows[-1]
+    y, z, half, drop = rows[-1]
     for i in range(9):
         f = i / 8 * 2 - 1
-        white.sphere((f * half, y - 0.006,
-                      z + (1 - f * f) * 0.012),
+        white.sphere((f * half, y - 0.006, z - f * f * drop),
                      (0.012, 0.010, 0.008), apron_skin)
-    # Waistband, big back bow, chest ribbon.
-    white.torus((0, 0.725, 0.004), 0.096, 0.013,
+    # Waistband (ellipse matching the torso at the waist),
+    # big back bow and chest ribbon, all seated on the
+    # dress surface instead of hovering off it.
+    white.torus((0, 0.710, 0.028), 0.094, 0.009,
                 _blend("Spine", "Hips", 0.78, 0.66),
-                ellipse=(1.0, 0.82))
+                ellipse=(1.0, 0.766))
     for side in (-1, 1):
-        white.sphere((side * 0.060, 0.735, -0.098),
-                     (0.058, 0.034, 0.017), hips,
+        white.sphere((side * 0.042, 0.735, -0.050),
+                     (0.052, 0.031, 0.016), hips,
                      euler=(0.15, side * 0.35, side * -0.45))
-        red.sphere((side * 0.029, 0.905, 0.142),
-                   (0.031, 0.018, 0.010), chest,
+        red.sphere((side * 0.024, 0.900, 0.088),
+                   (0.026, 0.015, 0.009), chest,
                    euler=(0, side * -0.25, side * 0.4))
-    pink.sphere((0, 0.735, -0.104), (0.019, 0.019, 0.014), hips)
-    red.sphere((0, 0.905, 0.146), (0.011, 0.011, 0.009), chest)
+    pink.sphere((0, 0.735, -0.056), (0.018, 0.018, 0.013), hips)
+    red.sphere((0, 0.900, 0.092), (0.010, 0.010, 0.008), chest)
     # Skirt-hem frill ring. The front/side frills blend onto
     # the thighs so the hem drapes over her legs when she
     # sits (a hips-only ring stayed floating horizontal
@@ -494,7 +509,7 @@ def maid_parts():
                          (0.009, 0.010, 0.010), _skin(bone))
         # On top of the shoe, not past the toe (it read as a
         # detached pink dot from the side / while walking).
-        red.sphere((side * 0.052, 0.078, 0.082),
+        red.sphere((side * 0.052, 0.058, 0.088),
                    (0.021, 0.011, 0.009),
                    _skin("Foot.L" if side > 0 else "Foot.R"))
     return {"maidWhite": (white, (1.0, 0.98, 0.99, 1.0), True),

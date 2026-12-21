@@ -140,7 +140,8 @@ enlarges the bust, repaints the outfit as a maid dress
 (black dress, white apron and frill hem, white socks, black
 shoes, pink apron trim), extends the model itself with 3D
 maid parts skinned to the bones (headdress and collar
-frills, a raised apron panel, waistband, big back bow,
+frills, a raised apron panel fitted to the measured dress
+front surface, waistband, big back bow,
 chest ribbon, skirt-hem frill ring, sleeve cuffs, shoe
 ribbons), and flattens every texture to soft anime cel
 bands with a warm hair gradient. Hair, cat ears and tail
@@ -159,8 +160,10 @@ in for lilToon. Bounds are normalised to the panel figure;
 talk/listen/voice switching stay shared. A second outfit, a
 dirndl maid costume from a VRoid custom-item pack the user
 supplied, is built by `scripts/build-dirndl-outfit.py`
-(white blouse, dark corset with lacing, puff sleeves, apron
-drape using the pack's bottom texture, frill hem) as a
+(white blouse and dark corset as torso-hugging tubes fitted
+to the base model's measured cross-sections, lacing, puff
+sleeves reaching the shoulder, apron drape lying on the
+skirt front using the pack's bottom texture, frill hem) as a
 separate outfit GLB on the same skeleton. That pack permits
 modification and game/video use but prohibits redistribution,
 so the dirndl GLB is NOT committed or bundled: settings load
