@@ -18,7 +18,11 @@ How the merge stays animation-safe:
   - RINNE skin weights ride along by bone name (finger bones
     renamed to the Felis convention, breast/toe-end weights
     folded into Chest/Toes); its ~70 OFF/shape-change keys
-    are dropped
+    are dropped after baking the bust: the author's own
+    BreastSlim key is applied in reverse (factor -1.8), so
+    the bust grows along the designed vector field -- front
+    only, back untouched -- instead of an ad-hoc displacement
+    that inflates the back or shelves unnaturally
   - the RINNE skin texture is retoned warm like the face
     (lilToon-authored, near-white as-is) and downscaled;
     a COLOR_0 AO bake (underbust, armpits, inner thighs)
@@ -48,6 +52,11 @@ from PIL import Image
 # did and the neck column centres under Felis's chin.
 SCALE = 0.824
 OFFSET = (0.0, 0.018, -0.010)
+# Reverse BreastSlim factor baked into the basis. -1.0 is
+# barely visible, -2.6 starts to point/shelf; -1.8 reads as
+# a naturally fuller bust in front/diag/side renders while
+# the back extent is unchanged by construction.
+BUST_FACTOR = -1.8
 
 GROUP_MAP = {
     "Index1": "IndexProximal", "Index2": "IndexIntermediate",
@@ -81,22 +90,21 @@ def transform(point):
 
 
 def skin_tone(image):
-    """Warm anime skin ramp (see retone-felis-base.py)."""
+    """Warm anime skin ramp (see retone-felis-base.py),
+    vectorised: the per-pixel loop took over a minute."""
+    import numpy as np
     img = image.convert("RGB")
-    px = img.load()
-    w, h = img.size
-    for y in range(h):
-        for x in range(w):
-            r, g, b = px[x, y]
-            if r < 150 or g < 0.55 * r \
-                    or max(r, g, b) - min(r, g, b) > 75:
-                continue
-            luma = (r + g + b) / 3
-            t = max(0.0, min(1.0, (luma - 140) / 110))
-            target = (240 + 12 * t, 188 + 36 * t, 172 + 31 * t)
-            px[x, y] = tuple(int(c * 0.45 + target[k] * 0.55)
-                             for k, c in enumerate((r, g, b)))
-    return img
+    arr = np.asarray(img).astype(np.float64)
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    mask = (r >= 150) & (g >= 0.55 * r) \
+        & (arr.max(axis=2) - arr.min(axis=2) <= 75)
+    luma = arr.mean(axis=2)
+    t = np.clip((luma - 140) / 110, 0.0, 1.0)
+    target = np.stack([240 + 12 * t, 188 + 36 * t,
+                       172 + 31 * t], axis=2)
+    blended = (arr * 0.45 + target * 0.55).astype(np.uint8)
+    arr[mask] = blended[mask]
+    return Image.fromarray(arr.astype(np.uint8), "RGB")
 
 
 def extract(zip_path):
@@ -173,7 +181,7 @@ def bake_ao(obj):
     for i, vert in enumerate(obj.data.vertices):
         x, y, z = vert.co
         shade = 1.0
-        shade -= 0.20 * gauss((z - 0.815) / 0.022) \
+        shade -= 0.22 * gauss((z - 0.835) / 0.022) \
             * gauss((abs(x) - 0.032) / 0.05) * (y < -0.03)
         shade -= 0.16 * gauss((z - 0.885) / 0.03) \
             * gauss((abs(x) - 0.085) / 0.035)
@@ -203,6 +211,13 @@ def main():
                 or obj.name == "Icosphere":
             bpy.data.objects.remove(obj, do_unlink=True)
 
+    for mat in list(bpy.data.materials):
+        if mat.name.startswith(("RinneSkin", "Nail")):
+            bpy.data.materials.remove(mat, do_unlink=True)
+    for img in list(bpy.data.images):
+        if img.name.startswith(("RINNE_", "rinne-")):
+            bpy.data.images.remove(img, do_unlink=True)
+
     bpy.ops.import_scene.fbx(filepath=fbx)
     rinne_arm = next(o for o in bpy.context.scene.objects
                      if o.type == "ARMATURE" and o is not felis_arm)
@@ -214,6 +229,16 @@ def main():
                              transform(rinne_arm.matrix_world
                                        @ bone.tail_local))
 
+    # Bake the natural bust first, in source local space:
+    # basis + (BreastSlim - basis) * BUST_FACTOR.
+    if body.data.shape_keys:
+        blocks = body.data.shape_keys.key_blocks
+        if "BreastSlim" in blocks and "Basis" in blocks:
+            basis = blocks["Basis"].data
+            slim = blocks["BreastSlim"].data
+            for i, vert in enumerate(body.data.vertices):
+                vert.co = basis[i].co + (
+                    slim[i].co - basis[i].co) * BUST_FACTOR
     # Shape the new body into Felis's frame.
     for vert in body.data.vertices:
         vert.co = transform(body.matrix_world @ vert.co)
@@ -234,7 +259,8 @@ def main():
     bake_ao(body)
 
     for mat in body.data.materials:
-        if mat.name == "Nail":
+        if mat.name.startswith("Nail"):
+            mat.name = "Nail"
             set_texture(mat, pack["RINNE_SotaiS_Nail1.png"], 512)
         else:
             mat.name = "RinneSkin"
@@ -297,7 +323,10 @@ def postprocess(src, dst):
         if mat.get("name") == "Hair":
             mat.setdefault("pbrMetallicRoughness", {})[
                 "baseColorFactor"] = [1.0, 0.88, 0.62, 1.0]
-    gltf.setdefault("extras", {})["rinneBody"] = True
+    extras = gltf.setdefault("extras", {})
+    extras["rinneBody"] = True
+    extras["underwearRemoved"] = True
+    extras["naturalBustFactor"] = BUST_FACTOR
 
     def read_accessor(index):
         acc = gltf["accessors"][index]

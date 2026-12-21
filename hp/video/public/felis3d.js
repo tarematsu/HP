@@ -30,6 +30,11 @@ export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
 export const FELIS3D_POSES = ['stand', 'sit', 'lie', 'sleep'];
+// Lying/sleeping is not one stiff plank pose: she curls up
+// cat-like with a hand for a pillow, hugs her knees, or
+// sprawls with one leg bent, and slowly repositions between
+// them while asleep.
+export const FELIS_SLEEP_STYLES = ['cat-curl', 'hug-knees', 'sprawl'];
 // Bones the panel actually animates. Skin weights pointing
 // at finer bones (fingers, hair strands, toes...) are
 // remapped to their nearest animated ancestor at load, so
@@ -43,6 +48,44 @@ export const FELIS_BOOTH_JOINTS = [
   'Tail_001', 'Tail_003', 'Tail_005',
 ];
 export const FELIS3D_GESTURES = ['stretch', 'wave'];
+
+// Sleep-style joint targets in the renderer's measured bone
+// axes. The whole figure rolls sideways (head left, feet
+// right); her right side is the down side, so the right arm
+// folds under her head as a pillow in the curled styles.
+// rootX/rootY/scale/turn place the compact curled body in
+// the middle of the stage instead of along its bottom edge,
+// and turn is a pre-roll yaw so the fetal curl reads in
+// silhouette instead of only in depth.
+const SLEEP_STYLE_POSES = [
+  { // cat-curl: hand pillow, knees drawn up, spine curled
+    rootX: 0.47, rootY: 0.40, scale: 0.70, turn: 0.78, roll: 1.25,
+    hipsX: 0.22, spineX: 0.36, chestX: 0.30, neckX: 0.08,
+    headX: 0.22, headZ: 0.10,
+    armL: [-0.58, 1.02], foreL: [-1.28, 0.28],
+    armR: [-0.18, 0.58], foreR: [-2.18, -0.42],
+    thighL: 1.22, thighR: 0.98, kneeL: 1.78, kneeR: 1.52,
+    footL: 0.38, footR: 0.28, tail: 0.95,
+  },
+  { // hug-knees: tighter fetal curl, both hands near her face
+    rootX: 0.40, rootY: 0.42, scale: 0.68, turn: 0.72, roll: 1.20,
+    hipsX: 0.28, spineX: 0.44, chestX: 0.38, neckX: 0.12,
+    headX: 0.30, headZ: -0.06,
+    armL: [-0.72, 0.86], foreL: [-1.72, 0.34],
+    armR: [-0.30, 0.42], foreR: [-2.34, -0.30],
+    thighL: 1.42, thighR: 1.22, kneeL: 1.95, kneeR: 1.75,
+    footL: 0.44, footR: 0.36, tail: 1.10,
+  },
+  { // sprawl: arm stretched under her head, one leg long
+    rootX: 0.46, rootY: 0.40, scale: 0.62, turn: 0.14, roll: 1.38,
+    hipsX: 0.04, spineX: -0.04, chestX: -0.02, neckX: 0.04,
+    headX: 0.08, headZ: 0.16,
+    armL: [-0.72, 1.12], foreL: [-1.45, 0.18],
+    armR: [-0.08, 0.92], foreR: [-0.42, -0.18],
+    thighL: 0.48, thighR: 0.14, kneeL: 0.88, kneeR: 0.28,
+    footL: 0.30, footR: 0.18, tail: 0.55,
+  },
+];
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -501,6 +544,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     handLagL: 0, handLagLV: 0, handLagR: 0, handLagRV: 0,
     idleAct: null, idleActT: 9, idleActDir: 1, nextIdleActAt: 7,
     gesture: null, gestureT: 9,
+    sleepStyle: 0, sleepWeights: [1, 0, 0],
+    sleepWeightTargets: [1, 0, 0], nextSleepShiftAt: 0,
+    sleepStirT: 9, sleepRootX: 0.42, sleepRootY: 0.38,
+    sleepScale: 0.66, lieTurn: 0, lieRoll: 1.18, moveVel: 0, prevMoveBlend: 0,
     yaw: 0, yawTarget: 0, pitch: 0, pitchTarget: 0,
     orbitYaw: null, orbitPitch: null, nextTurnAt: 18, turnUntil: 0,
     dragMoved: false,
@@ -559,6 +606,26 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       s.talking ? clamp(0.35 + s.mouthTarget * 0.85, 0, 1) : 0,
       s.talking ? 9 : 3.5);
     s.sleepy = ease(s.sleepy, s.sleepyT, 2.6);
+    // Sleep styles crossfade slowly; while asleep she
+    // repositions every minute or so with a small stir
+    // instead of holding one pose all night.
+    s.sleepStirT += dt;
+    for (let i = 0; i < s.sleepWeights.length; i++) {
+      s.sleepWeights[i] = ease(
+        s.sleepWeights[i], s.sleepWeightTargets[i], 0.45);
+    }
+    if (!s.reduced && s.pose === 'sleep' && s.lie > 0.95
+        && s.t > s.nextSleepShiftAt) {
+      let next = Math.floor(Math.random() * SLEEP_STYLE_POSES.length);
+      if (next === s.sleepStyle) {
+        next = (next + 1) % SLEEP_STYLE_POSES.length;
+      }
+      s.sleepStyle = next;
+      s.sleepWeightTargets = SLEEP_STYLE_POSES.map(
+        (_, i) => (i === next ? 1 : 0));
+      s.sleepStirT = 0;
+      s.nextSleepShiftAt = s.t + 55 + Math.random() * 30;
+    }
     s.mouth = ease(s.mouth, s.mouthTarget, 18);
     s.gazeX = ease(s.gazeX, s.gazeTX, 6);
     s.gazeY = ease(s.gazeY, s.gazeTY, 6);
@@ -571,7 +638,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     // Occasional slow turn to show her back/side while idle, and
     // a gentle camera pitch so above/below angles show too.
     if (!s.reduced && !drag && s.orbitYaw === null
-        && s.pose === 'stand' && !s.moving && !s.talking && !s.listening) {
+        && s.pose === 'stand' && !s.moving && !s.talking
+        && !s.listening && !s.gesture) {
       if (s.t > s.nextTurnAt) {
         s.yawTarget += Math.PI * (Math.random() < 0.5 ? 1 : 2);
         s.pitchTarget = (Math.random() - 0.5) * 0.55;
@@ -589,7 +657,20 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         s.orbitYaw = null;
         s.orbitPitch = null;
       }
-      const baseYaw = s.moving ? s.moving * 1.15
+      // Sitting, lying, sleeping, talking, listening and
+      // gestures all face the room again: an idle back-turn
+      // must not carry into the next pose and leave her
+      // sitting or sleeping with her back to the panel (or
+      // rolled out of frame).
+      const facingFront = s.pose !== 'stand' || s.talking
+        || s.listening || s.gesture;
+      if (facingFront) {
+        s.yawTarget = Math.round(s.yawTarget / (Math.PI * 2))
+          * Math.PI * 2;
+        s.pitchTarget = 0;
+        s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 14);
+      }
+      const baseYaw = s.moving ? s.moving * 0.92
         + Math.round(s.yawTarget / (Math.PI * 2)) * Math.PI * 2
         : s.yawTarget;
       s.yaw = ease(s.yaw, baseYaw, s.moving ? 5 : 1.6);
@@ -630,8 +711,31 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         return u * u * (3 - 2 * u);
       };
       s.moveBlend = ease(s.moveBlend, s.moving ? 1 : 0, 4.5);
+      s.moveVel = ease(s.moveVel,
+        dt > 0 ? clamp((s.moveBlend - s.prevMoveBlend) / dt, -2, 2) : 0,
+        6);
+      s.prevMoveBlend = s.moveBlend;
       if (s.moveBlend > 0.01 && !s.moving) s.walkPhase += dt * 7.5;
       const mb = s.moveBlend * (1 - s.sit) * (1 - s.lie);
+      // Blended sleep-style targets (see SLEEP_STYLE_POSES).
+      // Lying awake curls a little less deeply than sleep.
+      const lieK = smooth(s.lie) * (0.82 + 0.18 * s.sleepy);
+      const sleepPose = {};
+      for (const key of Object.keys(SLEEP_STYLE_POSES[0])) {
+        const first = SLEEP_STYLE_POSES[0][key];
+        sleepPose[key] = Array.isArray(first)
+          ? first.map((_, j) => SLEEP_STYLE_POSES.reduce(
+              (sum, style, i) => sum + style[key][j] * s.sleepWeights[i],
+              0))
+          : SLEEP_STYLE_POSES.reduce(
+              (sum, style, i) => sum + style[key] * s.sleepWeights[i], 0);
+      }
+      const stir = bump(s.sleepStirT, 0, 3.4) * s.lie;
+      s.sleepRootX = sleepPose.rootX;
+      s.sleepRootY = sleepPose.rootY;
+      s.sleepScale = sleepPose.scale;
+      s.lieTurn = sleepPose.turn * smooth(s.lie);
+      s.lieRoll = sleepPose.roll;
       const p = s.walkPhase;
       const swing = Math.sin(p) * mb;
       s.breathPhase += dt * (s.sleepy > 0.5 ? 0.72
@@ -724,9 +828,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const hopCrouch = bump(s.hopT, 0, 0.26);
       const hopAir = bump(s.hopT, 0.20, 0.66);
       const hopLand = bump(s.hopT, 0.60, 0.92);
-      s.rootX = shift * 0.011 + Math.sin(p) * 0.017 * mb;
-      s.rootY = (0.002 - 0.012 * (0.5 - 0.5 * Math.cos(2 * p))
-          - 0.004) * mb
+      s.rootX = shift * 0.016 + Math.sin(p) * 0.013 * mb;
+      s.rootY = (0.002 - 0.009 * (0.5 - 0.5 * Math.cos(2 * p))
+          - 0.003) * mb
         - 0.045 * hopCrouch + 0.095 * hopAir - 0.038 * hopLand
         + breath * 0.0022 * breathAmp * (1 - mb);
 
@@ -744,14 +848,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const driftRX = wob(4.1, 0.50) * 0.060 * loose;
       const driftLZ = wob(2.2, 0.42) * 0.048 * loose;
       const driftRZ = wob(5.6, 0.47) * 0.048 * loose;
-      const swingAmpL = 0.48 * (1 + wob(0.7, 0.23) * 0.22);
-      const swingAmpR = 0.48 * (1 + wob(3.9, 0.19) * 0.22);
+      const swingAmpL = 0.36 * (1 + wob(0.7, 0.23) * 0.22);
+      const swingAmpR = 0.36 * (1 + wob(3.9, 0.19) * 0.22);
       let armLX = -swingLag * swingAmpL + idle + driftLX
-        - 0.34 * s.sit
+        - 0.42 * s.sit
         - 0.30 * s.sitVel - 0.22 * s.lieVel
         + 0.30 * hopCrouch - 0.80 * hopAir - 0.30 * hopLand;
       let armRX = swingLag * swingAmpR - idle + driftRX
-        - 0.34 * s.sit
+        - 0.42 * s.sit
         - 0.30 * s.sitVel - 0.22 * s.lieVel
         + 0.30 * hopCrouch - 0.80 * hopAir - 0.30 * hopLand;
       // Lying rolls her sideways (below), so arms tuck along
@@ -773,10 +877,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // the hands turn over idly.
       let foreLX = -0.44 + wob(6.3, 0.60) * 0.16 * loose
         - 0.28 * Math.max(0, -swingLag)
-        - 0.42 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
+        - 0.30 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
       let foreRX = -0.36 + wob(8.9, 0.53) * 0.16 * loose
         - 0.28 * Math.max(0, swingLag)
-        - 0.42 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
+        - 0.30 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
       let foreLZ = wob(7.7, 0.80) * 0.10 * loose;
       let foreRZ = wob(9.4, 0.74) * 0.10 * loose;
       let stretchK = 0;
@@ -841,14 +945,17 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         // keeps drifting / re-gripping on slow noise instead
         // of locking in one fixed position.
         const k = s.listenK;
-        armLX = lerp(armLX, -0.50 + wob(11.1, 0.70) * 0.06, k);
-        armRX = lerp(armRX, -0.44 + wob(12.7, 0.63) * 0.06, k);
-        foreLX = lerp(foreLX, -1.42 + wob(13.3, 0.80) * 0.11, k);
-        foreRX = lerp(foreRX, -1.30 + wob(14.9, 0.72) * 0.11, k);
-        foreLZ = lerp(foreLZ, 0.55 + wob(15.1, 0.66) * 0.08, k);
-        foreRZ = lerp(foreRZ, -0.55 + wob(16.3, 0.60) * 0.08, k);
-        armLZ -= 0.52 * k;
-        armRZ += 0.52 * k;
+        // Hands meet at waist height with elbows tucked in;
+        // the earlier lower clasp read as holding her belly
+        // with flared elbows in the recording.
+        armLX = lerp(armLX, -0.62 + wob(11.1, 0.70) * 0.06, k);
+        armRX = lerp(armRX, -0.56 + wob(12.7, 0.63) * 0.06, k);
+        foreLX = lerp(foreLX, -1.18 + wob(13.3, 0.80) * 0.11, k);
+        foreRX = lerp(foreRX, -1.08 + wob(14.9, 0.72) * 0.11, k);
+        foreLZ = lerp(foreLZ, 0.42 + wob(15.1, 0.66) * 0.08, k);
+        foreRZ = lerp(foreRZ, -0.42 + wob(16.3, 0.60) * 0.08, k);
+        armLZ -= 0.34 * k;
+        armRZ += 0.34 * k;
       }
       // Listening nods come as pulses, not a continuous bob.
       const nodPulse = s.listening
@@ -859,6 +966,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         // one-hand emphasis on the louder beats, plus loose
         // noise so the rhythm never quite repeats.
         const energy = 0.30 + 0.70 * s.talkEnergy;
+        // Talking lifts her hands to waist/chest height with
+        // soft elbows first; gestures ride on that base
+        // instead of straight arms hanging at her sides.
+        const talkK = 0.35 + 0.45 * s.talkEnergy;
+        armLX = lerp(armLX, -0.34, talkK);
+        armRX = lerp(armRX, -0.28, talkK);
+        foreLX = lerp(foreLX, -0.86, talkK);
+        foreRX = lerp(foreRX, -0.76, talkK);
         const emph = Math.max(0, Math.sin(s.t * 0.85)) ** 3
           * s.talkEnergy;
         armLX += (Math.sin(s.t * 2.3) * 0.09 - emph * 0.22
@@ -871,6 +986,25 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + wob(19.1, 1.55) * 0.09) * energy;
         foreLZ += wob(20.3, 1.9) * 0.07 * energy;
         foreRZ += wob(21.7, 1.75) * 0.07 * energy;
+      }
+      if (lieK > 0.001) {
+        // Curl into the chosen sleep style: pillow arm under
+        // her head, upper arm draped or folded, with the
+        // loose drift still wandering on top so she never
+        // freezes into a mannequin pose. A repositioning
+        // stir briefly lifts the upper hand and head.
+        const k = lieK * (s.gesture ? 0.25 : 1);
+        armLX = lerp(armLX, sleepPose.armL[0] + driftLX * 0.5
+          - stir * 0.18, k);
+        armLZ = lerp(armLZ, sleepPose.armL[1] + driftLZ * 0.5, k);
+        armRX = lerp(armRX, sleepPose.armR[0] + driftRX * 0.5, k);
+        armRZ = lerp(armRZ, sleepPose.armR[1] + driftRZ * 0.5, k);
+        foreLX = lerp(foreLX, sleepPose.foreL[0]
+          + wob(6.3, 0.60) * 0.05 * loose - stir * 0.22, k);
+        foreLZ = lerp(foreLZ, sleepPose.foreL[1], k);
+        foreRX = lerp(foreRX, sleepPose.foreR[0]
+          + wob(8.9, 0.53) * 0.05 * loose, k);
+        foreRZ = lerp(foreRZ, sleepPose.foreR[1], k);
       }
       // Forearms and hands trail their targets on soft,
       // underdamped springs, so every gesture, pose change
@@ -937,12 +1071,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // plantarflex at toe-off. Phase p: left heel strike
       // at p=pi/2, left mid-swing at p=0.
       const knee = (phase) =>
-        Math.pow(Math.max(0, Math.cos(phase - 0.15)), 1.8) * 0.95
-        + 0.13 * Math.exp(-((phase - 2.1) ** 2) / 0.18);
+        Math.pow(Math.max(0, Math.cos(phase - 0.15)), 1.8) * 0.78
+        + 0.11 * Math.exp(-((phase - 2.1) ** 2) / 0.18);
       const kneeL = knee(p) * mb;
       const kneeR = knee(p + Math.PI) * mb;
-      const footL = (-0.25 * Math.sin(p) + 0.04) * mb;
-      const footR = (-0.25 * Math.sin(p + Math.PI) + 0.04) * mb;
+      const footL = (-0.19 * Math.sin(p) + 0.03) * mb;
+      const footR = (-0.19 * Math.sin(p + Math.PI) + 0.03) * mb;
       const crouch = hopCrouch + hopLand;
       // Legs and feet stay loosely alive too: standing knees
       // keep a soft, uneven bend and the stance width
@@ -966,66 +1100,85 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const lieScissor = wob(30.3, 0.25) * 0.035 * s.lie * loose;
       const shuffleLeg = actFoot * 0.10;
       const shuffleFoot = actFoot * 0.28;
+      // A panel stroll, not a march: the recorded stride
+      // scissored too wide for the small centre stage.
+      // Sitting is uneven between sides, and lying blends
+      // into the sleep style's drawn-up knees.
+      let thighLZ = swing * 0.42 + 1.36 * s.sit
+        + 0.34 * crouch + 0.28 * hopAir
+        + stanceL + kneeSway + lieScissor
+        + (actLeft ? shuffleLeg : 0);
+      let thighRZ = swing * 0.42 - 1.26 * s.sit
+        - 0.34 * crouch - 0.28 * hopAir
+        - stanceR - kneeSway - lieScissor
+        - (actLeft ? 0 : shuffleLeg);
+      let kneeLZ = -kneeL - 1.34 * s.sit
+        - 0.62 * crouch - 0.55 * hopAir
+        - kneeSoftL - shinSwayL
+        - (actLeft ? actFoot * 0.16 : 0);
+      let kneeRZ = kneeR + 1.22 * s.sit
+        + 0.62 * crouch + 0.55 * hopAir
+        + kneeSoftR + shinSwayR
+        + (actLeft ? 0 : actFoot * 0.16);
+      let footLZ = footL + 0.10 * s.sit + 0.30 * hopAir
+        + 0.30 * stretchK - 0.18 * crouch - footTap * 0.22
+        - toeTap * 0.16 - (actLeft ? shuffleFoot : 0);
+      let footRZ = -footR - 0.08 * s.sit - 0.30 * hopAir
+        - 0.30 * stretchK + 0.18 * crouch
+        + footTapR * 0.22
+        + (actLeft ? 0 : shuffleFoot);
+      if (lieK > 0.001) {
+        thighLZ = lerp(thighLZ, sleepPose.thighL + lieScissor, lieK);
+        thighRZ = lerp(thighRZ, -sleepPose.thighR - lieScissor, lieK);
+        kneeLZ = lerp(kneeLZ, -sleepPose.kneeL - stir * 0.10, lieK);
+        kneeRZ = lerp(kneeRZ, sleepPose.kneeR + stir * 0.08, lieK);
+        footLZ = lerp(footLZ, sleepPose.footL, lieK);
+        footRZ = lerp(footRZ, -sleepPose.footR, lieK);
+      }
       setAnim('UpperLeg.L', null,
-        [wob(31.5, 0.4) * 0.012 * loose, 0,
-          swing * 0.55 + 1.35 * s.sit + 0.10 * s.lie
-          + 0.34 * crouch + 0.28 * hopAir
-          + stanceL + kneeSway + lieScissor
-          + (actLeft ? shuffleLeg : 0)], null);
+        [wob(31.5, 0.4) * 0.012 * loose, 0, thighLZ], null);
       setAnim('UpperLeg.R', null,
-        [wob(32.7, 0.38) * 0.012 * loose, 0,
-          swing * 0.55 - 1.35 * s.sit - 0.04 * s.lie
-          - 0.34 * crouch - 0.28 * hopAir
-          - stanceR - kneeSway - lieScissor
-          - (actLeft ? 0 : shuffleLeg)], null);
-      setAnim('LowerLeg.L', null,
-        [0, 0, -kneeL - 1.30 * s.sit - 0.16 * s.sleepy
-          - 0.62 * crouch - 0.55 * hopAir
-          - kneeSoftL - shinSwayL
-          - (actLeft ? actFoot * 0.16 : 0)], null);
-      setAnim('LowerLeg.R', null,
-        [0, 0, kneeR + 1.30 * s.sit + 0.24 * s.sleepy
-          + 0.62 * crouch + 0.55 * hopAir
-          + kneeSoftR + shinSwayR
-          + (actLeft ? 0 : actFoot * 0.16)], null);
+        [wob(32.7, 0.38) * 0.012 * loose, 0, thighRZ], null);
+      setAnim('LowerLeg.L', null, [0, 0, kneeLZ], null);
+      setAnim('LowerLeg.R', null, [0, 0, kneeRZ], null);
       setAnim('Foot.L', null,
         [Math.sin(p) * 0.05 * mb + shift * 0.02
           + wob(33.9, 0.60) * 0.035 * loose,
-          wob(35.1, 0.5) * 0.03 * loose,
-          footL + 0.12 * s.sit + 0.30 * hopAir
-          + 0.22 * stretchK - 0.18 * crouch - footTap * 0.22
-          - toeTap * 0.16 - (actLeft ? shuffleFoot : 0)], null);
+          0.10 * standK + wob(35.1, 0.5) * 0.03 * loose,
+          footLZ], null);
       setAnim('Foot.R', null,
         [-Math.sin(p) * 0.05 * mb - shift * 0.02
           + wob(36.3, 0.56) * 0.035 * loose,
-          wob(37.5, 0.47) * 0.03 * loose,
-          -footR - 0.12 * s.sit - 0.30 * hopAir
-          - 0.22 * stretchK + 0.18 * crouch
-          + footTapR * 0.22
-          + (actLeft ? 0 : shuffleFoot)], null);
+          -0.10 * standK + wob(37.5, 0.47) * 0.03 * loose,
+          footRZ], null);
 
       // Hips yaw/roll with the stride; chest counter-rotates
       // and the head stabilises against both.
       setAnim('Hips', null,
-        [0.10 * s.sit + 0.16 * crouch - 0.05 * hopAir
+        [0.10 * s.sit + sleepPose.hipsX * lieK
+          + 0.16 * crouch - 0.05 * hopAir
           + 0.05 * mb + 0.10 * s.sitVel,
-          swing * 0.10,
-          Math.sin(p) * 0.055 * mb + shift * 0.035
+          swing * 0.08,
+          Math.sin(p) * 0.045 * mb + shift * 0.050
             + Math.sin(s.t * 0.6) * 0.010
             + wob(44.7, 0.5) * 0.010 * loose], null);
       setAnim('Spine', null,
-        [0.07 * s.sit + breath * 0.010 * (breathAmp + sigh)
-          + 0.10 * crouch - 0.06 * stretchK
-          + 0.04 * mb + 0.14 * s.sitVel + 0.08 * s.lieVel,
-          -swing * 0.05, -shift * 0.018 + stretchBend * 0.6], null);
+        [0.10 * s.sit + sleepPose.spineX * lieK
+          + breath * 0.010 * (breathAmp + sigh)
+          + 0.10 * crouch - 0.08 * stretchK
+          + 0.04 * mb + 0.05 * s.moveVel
+          + 0.14 * s.sitVel + 0.08 * s.lieVel,
+          -swing * 0.04, -shift * 0.024 + stretchBend * 0.6], null);
       setAnim('Chest', null,
-        [0.06 * s.sit + (s.listening ? 0.13 : 0)
+        [0.08 * s.sit + sleepPose.chestX * lieK
+          + (s.listening ? 0.10 : 0)
           + nodPulse * 0.035
           + (s.talking
             ? Math.sin(s.t * 5.2) * 0.022 * s.talkEnergy : 0)
           + breath * 0.016 * (breathAmp + sigh)
-          + 0.12 * crouch - 0.10 * stretchK
-          + 0.03 * mb + 0.16 * s.sitVel + 0.10 * s.lieVel,
+          + 0.12 * crouch - 0.14 * stretchK
+          + 0.03 * mb + 0.06 * s.moveVel
+          + 0.16 * s.sitVel + 0.10 * s.lieVel,
           -s.gazeX * 0.14 - swing * 0.08 - actLook * 0.10,
           s.tilt * 0.6 - shift * 0.022 + stretchBend
             + wob(45.9, 0.45) * 0.009 * loose
@@ -1033,14 +1186,15 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         [1 + breath * 0.014 * (breathAmp + sigh), 1,
           1 + breath * 0.024 * (breathAmp + sigh)]);
       setAnim('Neck', null,
-        [-s.gazeY * 0.10 + 0.05 * s.sleepy
+        [-s.gazeY * 0.10 + sleepPose.neckX * lieK
           - breath * 0.008 * (breathAmp + sigh)
-          - 0.03 * mb - 0.06 * s.sitVel,
+          - 0.03 * mb - 0.06 * s.sitVel - stir * 0.08,
           -s.headLagX * 0.16 - actLook * 0.18,
-          shift * 0.012 + actTilt * 0.05], null);
+          shift * 0.012 + actTilt * 0.05
+            + sleepPose.headZ * 0.4 * lieK], null);
       setAnim('Head', null,
-        [-s.headLagY * 0.28 + 0.20 * s.sleepy
-          - 0.20 * stretchK - actShrug * 0.06
+        [-s.headLagY * 0.28 + sleepPose.headX * lieK
+          - 0.26 * stretchK - actShrug * 0.06 - stir * 0.16
           + (s.talking
             ? Math.sin(s.t * 5.2 + 0.6) * 0.035 * s.talkEnergy : 0)
           + nodPulse * 0.055
@@ -1050,7 +1204,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           - 0.04 * mb - 0.08 * s.sitVel - 0.05 * s.lieVel,
           -s.headLagX * 0.52 - swing * 0.03 - actLook * 0.42,
           -s.tilt * 1.5 + Math.sin(s.t * 0.45) * 0.02
-            + actTilt * 0.16
+            + actTilt * 0.16 + sleepPose.headZ * lieK
+            + (s.listening ? 0.06 : 0)
+            + (s.talking
+              ? Math.sin(s.t * 1.7) * 0.035 * s.talkEnergy : 0)
             - shift * 0.016 - Math.sin(p) * 0.020 * mb], null);
       // Ear twitch every few seconds, alternating sides;
       // tail sways with a stride bounce while walking,
@@ -1080,18 +1237,22 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const flick = Math.pow(
         Math.max(0, Math.sin(s.t * 0.53 + 1.2)), 24)
         * (s.sleepy > 0.5 ? 0.10 : 0.38) * loose;
+      // Asleep, the tail wraps around her curled body
+      // instead of hanging straight behind her.
+      const tailWrap = sleepPose.tail * lieK;
       setAnim('Tail_001', null,
         [tailBounce,
-          0.60 + curl + Math.sin(s.t * tailRate) * tailAmp
+          0.60 + curl + tailWrap
+            + Math.sin(s.t * tailRate) * tailAmp
             + wob(41.1, 0.9) * 0.045 * loose, 0], null);
       setAnim('Tail_003', null,
         [tailBounce * 0.8,
-          0.46 + curl * 0.8
+          0.46 + curl * 0.8 + tailWrap * 0.8
             + Math.sin(s.t * tailRate - 0.7) * tailAmp
             + wob(42.3, 1.0) * 0.055 * loose, 0], null);
       setAnim('Tail_005', null,
         [tailBounce * 0.6 + flick * 0.4,
-          0.42 + curl * 0.6
+          0.42 + curl * 0.6 + tailWrap * 0.6
             + Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2
             + wob(43.5, 1.15) * 0.065 * loose + flick, 0], null);
       return;
@@ -1222,14 +1383,20 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           // and tail move on the real bones via skinning.
           const hop = 0; // rootY carries hop/walk CoM motion
           // Lying/sleeping rolls her sideways like the 2D
-          // figure (head left, feet right, shrunk to fit the
-          // tall canvas); tipping her back around the feet
-          // origin dropped the whole body below the frame.
-          const lieScale = 1 - 0.36 * s.lie;
+          // figure (head left, feet right). The curled body
+          // is placed in the middle of the stage at a scale
+          // that fits its compact length; the old placement
+          // left a stiff plank along the bottom edge, and
+          // sitting dropped her feet out of frame. A pre-roll
+          // yaw (lieTurn) turns her front partly upward so
+          // the fetal curl reads in silhouette.
+          const sitScale = 1 - 0.08 * s.sit;
+          const lieScale = lerp(sitScale, s.sleepScale, s.lie);
           const rootPose = compose(
-            [0.46 * s.lie + s.rootX,
-              -0.38 * s.sit + 0.10 * s.lie + s.rootY, 0],
-            quatEuler(0, s.yaw, 1.38 * s.lie + s.tilt),
+            [lerp(s.rootX, s.sleepRootX, s.lie),
+              lerp(-0.20 * s.sit + s.rootY, s.sleepRootY, s.lie), 0],
+            quatMul(quatAxis(0, 0, 1, s.lieRoll * s.lie + s.tilt),
+              quatAxis(0, 1, 0, s.yaw + s.lieTurn)),
             [lieScale,
               lieScale * (1 + Math.sin(s.t * 1.15) * 0.006),
               lieScale]);
@@ -1315,10 +1482,31 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     setMoving(direction) { s.moving = direction; },
     setPose(name) {
       if (!FELIS3D_POSES.includes(name)) return;
+      const wasLying = s.pose === 'lie' || s.pose === 'sleep';
       s.pose = name;
       s.sitT = name === 'sit' ? 1 : 0;
       s.lieT = name === 'lie' || name === 'sleep' ? 1 : 0;
       s.sleepyT = name === 'sleep' ? 1 : 0;
+      if ((name === 'lie' || name === 'sleep') && !wasLying) {
+        // Each time she lies down she settles into one of
+        // the sleep styles; lying awake favours the cat
+        // curl or the sprawl, sleep uses all three.
+        s.sleepStyle = s.reduced ? 0
+          : name === 'lie'
+            ? (Math.random() < 0.6 ? 0 : 2)
+            : Math.floor(Math.random() * SLEEP_STYLE_POSES.length);
+        s.sleepWeights = SLEEP_STYLE_POSES.map(
+          (_, i) => (i === s.sleepStyle ? 1 : 0));
+        s.sleepWeightTargets = [...s.sleepWeights];
+        s.nextSleepShiftAt = s.t + 55 + Math.random() * 30;
+        s.sleepStirT = 9;
+      }
+      if (name !== 'stand') {
+        s.yawTarget = Math.round(s.yawTarget / (Math.PI * 2))
+          * Math.PI * 2;
+        s.pitchTarget = 0;
+        s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 14);
+      }
       if (s.reduced) {
         s.sit = s.sitT; s.lie = s.lieT; s.sleepy = s.sleepyT;
         pose(0.033); draw();
@@ -1328,6 +1516,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       if (s.reduced || !FELIS3D_GESTURES.includes(name)) return;
       s.gesture = name;
       s.gestureT = 0;
+      // Gestures are for the room: cancel any idle back-turn
+      // so she waves/stretches facing the panel.
+      s.yawTarget = Math.round(s.yawTarget / (Math.PI * 2))
+        * Math.PI * 2;
+      s.pitchTarget = 0;
+      s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 14);
     },
     setTalking(talking) { s.talking = talking; },
     setListening(listening) { s.listening = listening; },

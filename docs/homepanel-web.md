@@ -124,7 +124,11 @@ measured animation axes) while every body joint pivot moves
 to the RINNE position scaled to Felis's neck height, RINNE
 skin weights ride along by bone name (fingers renamed,
 breast/toe-end weights folded into Chest/Toes, its ~70
-OFF/shape-change keys dropped, mesh gently decimated), the
+OFF/shape-change keys dropped after baking the bust from
+the author's own BreastSlim key in reverse (factor -1.8,
+so the bust grows fuller along the designed vector field,
+front only with the back extent unchanged), mesh gently
+decimated), the
 lilToon-authored skin texture is retoned warm like the face
 with a COLOR_0 AO bake (underbust, armpits, inner thighs),
 and the white base underwear was removed (2026-12-22). Hair,
@@ -135,7 +139,12 @@ stretch, head gaze/tilt, ear twitches, tail sway, and
 blink/mouth morphs, sharing the 2D state API. The tail
 carries a constant sideways curl under its sway so it flows
 beside one leg from the front, and lying/sleeping rolls her
-sideways like the 2D figure. Toon-step shading with a warm
+sideways into one of three cat-like patterns (hand-pillow
+curl with knees drawn up, tighter hug-knees curl, or a
+sprawl with one leg long and an arm stretched under her
+head), repositioning slowly between them while asleep with
+a small stir; the curled body sits in the middle of the
+stage instead of along its bottom edge. Toon-step shading with a warm
 pink shadow tint, rim light and an inverted-hull outline
 stand in for lilToon. Animation was reworked from recorded
 single-joint and full-motion renders, which caught mirrored
@@ -177,13 +186,18 @@ re-gripping, talking gestures ride noise, toes tap, sitting
 knees sway with alternating foot-taps, lying legs scissor a
 touch, the tail tip flicks now and then, and idle fidgets
 fold one arm up, shake a hand out, shuffle a foot or sway
-sitting knees. The bust is the RINNE base exactly as
-designed: a displacement enlargement pass read unnatural
-and was reverted (2026-12-22). Reference bases that read
-well -- RINNE Sotai S itself, widely reused as a shared
-base, and MARUBODY -- keep their designed proportions
-rather than pushing one feature out; do not re-apply a
-bust displacement.
+sitting knees. A recorded-motion self-critique (2026-12-22)
+also fixed the idle back-turn carrying into stretch/sit/
+lie/sleep (poses, gestures, talking and listening face the
+room again), sitting dropping her feet out of frame, the
+walk stride scissoring too wide for the centre stage, and
+the listening clasp sitting too low with flared elbows;
+talking now lifts her hands to waist/chest height on soft
+elbows. The bust is fuller than the RINNE base only via
+the reverse BreastSlim bake above: an ad-hoc displacement
+enlargement read unnatural (back inflation, shelving) and
+was reverted (2026-12-22); do not re-apply a bust
+displacement.
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a

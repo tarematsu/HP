@@ -384,10 +384,14 @@ test('2d felis changes pose freely, following context', () => {
 test('3d renderer is lazy-imported and jointed', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
-  const { FELIS3D_POSES, FELIS3D_GESTURES } =
+  const { FELIS3D_POSES, FELIS3D_GESTURES, FELIS_SLEEP_STYLES } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'lie', 'sleep']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
+  // Lying/sleeping has several cat-like patterns, not one
+  // stiff plank pose.
+  assert.deepEqual(FELIS_SLEEP_STYLES,
+    ['cat-curl', 'hug-knees', 'sprawl']);
   assert.match(html, /<canvas class="felisCanvas3d"/);
   assert.match(css, /#felis\.mode3d \.felisCanvas3d \{ display: block;/);
   assert.match(felisJs, /import\('\..felis3d\.js'\)/);
@@ -477,8 +481,14 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // curl under its sway (not dead-straight between her legs
   // from the front), lying rolls sideways like the 2D
   // figure instead of tipping below the frame.
-  assert.match(felis3dJs, /0\.60 \+ curl \+ Math\.sin\(s\.t \* tailRate\)/);
-  assert.match(felis3dJs, /1\.38 \* s\.lie/);
+  assert.match(felis3dJs, /0\.60 \+ curl \+ tailWrap/);
+  assert.match(felis3dJs, /s\.lieRoll \* s\.lie/);
+  // Sleep styles blend and reposition while asleep, and an
+  // idle back-turn never carries into sit/lie/sleep/gesture.
+  for (const marker of [/SLEEP_STYLE_POSES/, /sleepWeights/,
+    /nextSleepShiftAt/, /sleepStirT/, /facingFront/]) {
+    assert.match(felis3dJs, marker);
+  }
   // Baked AO/cloth shading rides COLOR_0 into the shader,
   // and the gait uses the measured mirrored leg axes
   // (thigh forward z+ left / z- right, knee flexion
@@ -488,8 +498,8 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.match(felis3dJs, /aColor/);
   assert.match(felis3dJs, /COLOR_0/);
   assert.match(felis3dJs, /moveBlend/);
-  assert.match(felis3dJs, /UpperLeg\.L[\s\S]{0,80}swing \* 0\.55 \+ 1\.35/);
-  assert.match(felis3dJs, /LowerLeg\.L[\s\S]{0,80}-kneeL - 1\.30/);
+  assert.match(felis3dJs, /thighLZ = swing \* 0\.42 \+ 1\.36/);
+  assert.match(felis3dJs, /kneeLZ = -kneeL - 1\.34/);
   // Animation follow-through: transition velocity lean,
   // speech-energy gestures, listening nod pulses, idle
   // micro-actions, spring head lag and double blink.
@@ -508,10 +518,12 @@ test('booth felis base is bundled, no outfit layer', async () => {
     /legSway/, /kneeSoftL/, /toeTap/, /flick/]) {
     assert.match(felis3dJs, marker);
   }
-  // The bust stays as the RINNE base was designed: an
-  // enlargement pass read unnatural and was reverted, so
-  // no bustEnlarged flag may come back.
+  // The bust grows only along the author's own BreastSlim
+  // vector field in reverse (front only, back untouched);
+  // the earlier ad-hoc displacement read unnatural, so no
+  // bustEnlarged flag may come back.
   assert.equal(gltf.extras?.bustEnlarged, undefined);
+  assert.equal(gltf.extras?.naturalBustFactor, -1.8);
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,
