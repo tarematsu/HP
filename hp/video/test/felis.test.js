@@ -938,6 +938,27 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.equal(joins.valleyAfterZ, joins.valleyBeforeZ);
   assert.ok(joins.dispMaxMm <= joins.capMm);
   assert.equal(joins.boundaryAfter, 0);
+  // Inner bust slopes faired a little more
+  // (2026-12-23 user follow-up: "smooth it a
+  // little more, especially the inner side",
+  // scripts/smooth-felis-inner-bust-more.py):
+  // strongest on the medial slope, apex core,
+  // valley centreline and outer dome protected.
+  const innerSmooth = base.gltf.extras
+    ?.innerBustSmoothedMore;
+  assert.ok(innerSmooth?.innerVerts > 100);
+  assert.ok(innerSmooth.innerLapAfter.p90Mm
+    < innerSmooth.innerLapBefore.p90Mm - 0.4);
+  assert.ok(innerSmooth.normalLapAfter.p90Mm
+    < innerSmooth.normalLapBefore.p90Mm * 0.5);
+  assert.equal(innerSmooth.domeDispMaxMm, 0);
+  assert.deepEqual(innerSmooth.apexAfter,
+    innerSmooth.apexBefore);
+  assert.equal(innerSmooth.valleyAfterZ,
+    innerSmooth.valleyBeforeZ);
+  assert.ok(innerSmooth.dispMaxMm
+    <= innerSmooth.capMm);
+  assert.equal(innerSmooth.boundaryAfter, 0);
   assert.equal(yaeba?.side, 'left');
   assert.equal(yaeba?.morphFollow, 'upperTeeth');
   assert.ok(yaeba.tipY < 0.985);
