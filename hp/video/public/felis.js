@@ -228,19 +228,25 @@ export function pickIdleMotion(random = Math.random) {
   return 'scratch-body';
 }
 
-// Irregular pose changes: standing only (sitting, lying
-// down and sleeping were removed 2026-12-22), with
-// stretch/wave gestures in between. Pure so the weighting
-// stays testable. Returns { pose } or { gesture }; quiet
-// hours keep her standing quietly (no gestures).
+// Irregular pose changes in the room (2026-12-22):
+// standing in the living room, sitting on the sofa, and
+// sleeping in the bedroom bed during quiet hours, with
+// stretch/wave/panel gestures while standing. Pure so
+// the weighting stays testable. Returns { pose } or
+// { gesture }.
 export function nextPose({ quiet = false, current = 'stand', random = Math.random } = {}) {
-  if (quiet) return { pose: 'stand' };
+  if (quiet) return { pose: 'sleep' };
   // Panel play joins the idle gestures (2026-12-22):
   // now and then she reaches a hand over the left
   // cards or the right chat and plays with the panel.
-  const table = [['stand', 0.66],
-    ['gesture:stretch', 0.09], ['gesture:wave', 0.09],
-    ['gesture:panel:-1', 0.08], ['gesture:panel:1', 0.08]];
+  // Sitting lingers a little longer than standing.
+  const table = current === 'sit'
+    ? [['sit', 0.45], ['stand', 0.30],
+      ['gesture:stretch', 0.07], ['gesture:wave', 0.07],
+      ['gesture:panel:-1', 0.055], ['gesture:panel:1', 0.055]]
+    : [['stand', 0.42], ['sit', 0.30],
+      ['gesture:stretch', 0.09], ['gesture:wave', 0.09],
+      ['gesture:panel:-1', 0.08], ['gesture:panel:1', 0.08]];
   const pool = table;
   const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
   let roll = random() * total;
@@ -255,6 +261,18 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
   }
   return { pose: pool[pool.length - 1][0] };
 }
+
+// Where her stage sits for each room pose, as a scale
+// and a stage-centre fraction of the screen. Standing
+// keeps the large thigh-up centre framing; sitting on
+// the sofa and sleeping in the bed shrink her to room
+// scale and centre her on that furniture (the room
+// camera in room3d.js frames the same spot). Pure.
+export const FELIS_STAGE_SPOTS = {
+  stand: { scale: 1, cx: 0.5, cy: null },
+  sit: { scale: 0.54, cx: 0.5, cy: 0.60 },
+  sleep: { scale: 0.68, cx: 0.5, cy: 0.56 },
+};
 
 // Which body zone a tap landed on, in figure-relative
 // coordinates (0..1 across the knees-up stage: head at the
@@ -420,7 +438,12 @@ function initFelis() {
   let ttsChain = Promise.resolve();
   let liveQueue = 0;
   let audioContext = null;
-  let currentPose = 'stand';
+  // Quiet hours start her in bed; #sit / #sleep / #stand
+  // pin a pose for verification photography.
+  let currentPose = location.hash.includes('sleep') ? 'sleep'
+    : location.hash.includes('sit') ? 'sit'
+    : isQuietHour(new Date().getHours()) ? 'sleep' : 'stand';
+  let room3d = null;
   let poseHoldUntil = 0;
   const timers = new Set();
 
@@ -512,6 +535,19 @@ function initFelis() {
 
   (async () => {
     try {
+      const { createRoom3D } = await import('./room3d.js');
+      room3d = await createRoom3D(
+        document.getElementById('roomCanvas'));
+      if (room3d) {
+        document.body.classList.add('room-on');
+        room3d.setView(currentPose);
+      }
+    } catch {
+      room3d = null; // painted lounge stays as fallback
+    }
+  })();
+  (async () => {
+    try {
       const { createFelis3D } = await import('./felis3d.js');
       felis3d = await createFelis3D(
         root.querySelector('.felisCanvas3d'), 'booth');
@@ -536,21 +572,24 @@ function initFelis() {
     root.classList.remove('figure-loading');
   })();
   function setPose(pose, { holdMs = 0 } = {}) {
-    // Sitting / lying / sleeping are gone: standing only,
-    // any stale request lands on standing instead.
-    pose = 'stand';
+    if (!['stand', 'sit', 'sleep'].includes(pose)) pose = 'stand';
     currentPose = pose;
     if (holdMs) poseHoldUntil = Date.now() + holdMs;
-    root.classList.remove('pose-sit');
+    root.classList.toggle('pose-sit', pose === 'sit');
+    root.classList.toggle('pose-sleep', pose === 'sleep');
     figureApi.setPose(pose);
+    // The room camera glides to the same furniture and
+    // the stage shrinks/moves to sit or lie on it.
+    room3d?.setView(pose);
+    place();
   }
   let panelPlayTimer = 0;
   function applyPoseAction(action, { holdMs = 0 } = {}) {
     if (!action) return;
     if (action.pose) setPose(action.pose, { holdMs });
     if (action.gesture) {
-      // Gestures read best standing.
-      if (action.gesture === 'stretch' && currentPose !== 'stand') {
+      // Gestures read best standing; she gets up first.
+      if (currentPose !== 'stand') {
         setPose('stand', { holdMs });
       }
       figureApi.gesture(action.gesture, action.side ?? 1);
@@ -681,6 +720,25 @@ function initFelis() {
   function place(instant = false) {
     const width = root.offsetWidth;
     const height = root.offsetHeight;
+    const spot = FELIS_STAGE_SPOTS[currentPose]
+      || FELIS_STAGE_SPOTS.stand;
+    if (spot.cy !== null) {
+      // Sitting on the sofa / sleeping in the bed: room
+      // scale, stage centre on the furniture the room
+      // camera has framed. Scale is about the stage
+      // centre (default transform-origin), so the centre
+      // stays put while she shrinks.
+      const x = innerWidth * spot.cx - width / 2;
+      const y = innerHeight * spot.cy - height / 2;
+      if (instant) root.style.transitionDuration = '0s';
+      root.style.transform = `translate(${x.toFixed(0)}px, `
+        + `${y.toFixed(0)}px) scale(${spot.scale})`;
+      if (instant) requestAnimationFrame(
+        () => { root.style.transitionDuration = ''; });
+      root.style.setProperty('--inner-x', '0px');
+      root.style.setProperty('--inner-y', '0px');
+      return { x, y };
+    }
     const x = Math.max(0, (innerWidth - width) / 2);
     // Anchor the screen's bottom edge at 84% of the
     // stage (2026-12-22): that is the top of her thighs
@@ -696,7 +754,7 @@ function initFelis() {
       ? innerHeight - height * 0.84
       : (innerHeight - height) / 2;
     if (instant) root.style.transitionDuration = '0s';
-    root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
+    root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px) scale(1)`;
     if (instant) requestAnimationFrame(() => { root.style.transitionDuration = ''; });
     root.style.setProperty('--inner-x', '0px');
     root.style.setProperty('--inner-y', '0px');
@@ -853,6 +911,13 @@ function initFelis() {
     figureApi.setTalking(conversationState === 'speaking');
     if (conversationState === 'listening') {
       figureApi.setScene?.('listening', 12);
+    }
+    // Talking wakes her: she gets up from the sofa or
+    // the bed to face the conversation standing.
+    if ((conversationState === 'listening'
+        || conversationState === 'speaking')
+        && currentPose !== 'stand') {
+      setPose('stand', { holdMs: 120_000 });
     }
     if (conversationState !== 'speaking') closeMouth();
     if (conversationState !== 'idle') stopHum();

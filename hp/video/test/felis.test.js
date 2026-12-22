@@ -12,6 +12,7 @@ import {
   normalizeOutfitChoice,
   isQuietHour,
   nextPose,
+  FELIS_STAGE_SPOTS,
   onFelisBody,
   pickIdleMotion,
   parseConversationMessage,
@@ -199,28 +200,38 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
 test('2d felis changes pose freely, following context', () => {
   assert.deepEqual(FELIS2D_POSES, ['stand']);
   assert.deepEqual(FELIS2D_GESTURES, ['stretch', 'wave']);
-  // Standing only (sitting/lying/sleeping removed
-  // 2026-12-22); quiet hours never gesture.
+  // Room poses (2026-12-22): quiet hours sleep in the
+  // bedroom bed and never gesture.
   for (let i = 0; i < 60; i += 1) {
     const next = nextPose({ quiet: true, current: 'stand' });
-    assert.equal(next.pose, 'stand', JSON.stringify(next));
+    assert.equal(next.pose, 'sleep', JSON.stringify(next));
     assert.equal(next.gesture, undefined);
   }
-  // Awake: standing and gestures both occur, never sitting.
+  // Awake: standing, sofa sitting and gestures all occur.
   const seen = new Set();
-  for (let i = 0; i < 200; i += 1) {
+  for (let i = 0; i < 400; i += 1) {
     const next = nextPose({ quiet: false, current: 'stand' });
-    assert.ok(next.pose === undefined || next.pose === 'stand');
+    assert.ok(next.pose === undefined
+      || ['stand', 'sit'].includes(next.pose));
     seen.add(next.pose ?? (next.side === undefined
       ? `gesture:${next.gesture}`
       : `gesture:${next.gesture}:${next.side}`));
   }
-  for (const name of ['stand', 'gesture:stretch', 'gesture:wave',
-    'gesture:panel:-1', 'gesture:panel:1']) {
+  for (const name of ['stand', 'sit', 'gesture:stretch',
+    'gesture:wave', 'gesture:panel:-1', 'gesture:panel:1']) {
     assert.ok(seen.has(name), name);
   }
   assert.match(felisJs, /setScene/);
-  // Wiring: scheduler, hold. Standing only in both figures.
+  // Stage spots: standing large, sit/sleep at room scale.
+  assert.equal(FELIS_STAGE_SPOTS.stand.scale, 1);
+  assert.ok(FELIS_STAGE_SPOTS.sit.scale < 1);
+  assert.ok(FELIS_STAGE_SPOTS.sleep.scale < 1);
+  // Room background wiring: canvas, lazy module, views.
+  assert.match(html, /id="roomCanvas"/);
+  assert.match(felisJs, /createRoom3D/);
+  assert.match(felisJs, /room3d\?\.setView\(pose\)/);
+  assert.match(css, /body\.room-on #roomCanvas/);
+  // Wiring: scheduler, hold.
   assert.match(felisJs, /function poseTick\(\)/);
   assert.match(felisJs, /poseHoldUntil/);
   assert.match(felis2dJs, /setPose\(pose\)/);
@@ -243,7 +254,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
   FELIS_MOUTH_BASE,
     FELIS_RENDER, felisRenderSize } =
     await import('../public/felis3d.js');
-  assert.deepEqual(FELIS3D_POSES, ['stand']);
+  assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'sleep']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave', 'panel',
     'sneeze', 'cough', 'scratch-ear', 'scratch-hair', 'scratch-body']);
   // Every pose has ten cute, feminine patterns, not one
@@ -369,7 +380,8 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.equal(FELIS_MOUTH_BASE, 0.38);
   // Tap tickle replaced the hop (2026-12-22): no hop state
   // or vertical bounce anywhere, zones wriggle in place,
-  // and walking / lying / sleeping stay disabled.
+  // and walking stays disabled (sit/sleep returned with
+  // the room, 2026-12-22).
   assert.doesNotMatch(felis3dJs, /hopT|hopCrouch|hopAir|hopLand/);
   assert.doesNotMatch(felisJs, /figureApi\.hop/);
   assert.match(felis3dJs, /FELIS_TICKLE_ZONES/);
@@ -379,7 +391,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felis3dJs, /hairSpring/);
   assert.match(felis3dJs, /FrontHair_001/);
   assert.match(felis3dJs, /setMoving\(\) \{ s\.moving = 0; \}/);
-  assert.match(felis3dJs, /name = 'stand'/);
+  assert.match(felis3dJs, /s\.lieT = name === 'lie' \|\| name === 'sleep'/);
   // Shadow tint stands in for lilToon skin shading,
   // weakened 2026-12-22 (real-shadow feel too strong):
   // steps 0.93/0.85, floor 0.80, contact shadow alpha

@@ -74,6 +74,23 @@ body::after {
 @media (prefers-reduced-motion: reduce) {
   body::before { animation: none; }
 }
+/* Furnished-flat room (room3d.js, CC0): a full-screen
+   WebGL canvas behind the cards. The painted lounge
+   above stays as the fallback until the room loads;
+   once it does, the SVG layer and its drift animation
+   switch off so the tablet GPU renders one background,
+   not two. */
+#roomCanvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+  pointer-events: none;
+}
+body.room-on #roomCanvas { display: block; }
+body.room-on::before { display: none; }
 /* Pairing lives in the bottom-left corner, clear of the
    centre stage: Felis stands large in the middle even
    before pairing, so a centred form would sit under her
@@ -430,6 +447,10 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   pointer-events: none;
   text-align: center;
   will-change: transform;
+  /* Pose changes (stand / sofa sit / bed sleep) glide
+     the whole stage to its spot in the room while the
+     room camera eases the same way (room3d.js). */
+  transition: transform 3s ease-in-out;
 }
 .felisFlip {
   display: block;

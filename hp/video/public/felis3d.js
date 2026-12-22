@@ -77,7 +77,12 @@ export const glossOfMaterial = (name) => {
   if (/body|face/.test(n)) return [0.10, 48, 0.10, 0.03, 0];
   return [0.10, 42, 0.16, 0.04, 0];
 };
-export const FELIS3D_POSES = ['stand'];
+// Standing in the living room, sitting on the sofa, and
+// sleeping in the bedroom bed (2026-12-22 room request):
+// the sit/lie bone machinery stayed in the renderer, so
+// these three poses are live again, driven by felis.js
+// with the room camera in room3d.js.
+export const FELIS3D_POSES = ['stand', 'sit', 'sleep'];
 // Thigh-up framing (2026-12-22, was knees-up): standing
 // she fills the stage from mid-thigh (y~0.68 in
 // normalised space, knee joint y~0.50, head top 1.64) so
@@ -3802,8 +3807,6 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     setMoving() { s.moving = 0; },
     setPose(name) {
       if (!FELIS3D_POSES.includes(name)) return;
-      // Lying / sleeping were removed 2026-12-22.
-      name = 'stand';
       const wasLying = s.pose === 'lie' || s.pose === 'sleep';
       s.pose = name;
       s.sitT = name === 'sit' ? 1 : 0;

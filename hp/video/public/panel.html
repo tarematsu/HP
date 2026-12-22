@@ -9,9 +9,11 @@
   <link rel="stylesheet" href="/panel.css">
   <link rel="preload" as="image" href="/panel-bg.svg">
   <link rel="modulepreload" href="/felis3d.js">
+  <link rel="modulepreload" href="/room3d.js">
   <title>HomePanel</title>
 </head>
 <body>
+  <canvas id="roomCanvas" aria-hidden="true"></canvas>
   <button id="panelSettingsButton" type="button" aria-label="設定"
           aria-expanded="false" aria-controls="panelSettings">
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"
