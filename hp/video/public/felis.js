@@ -778,19 +778,22 @@ function initFelis() {
       // at the tabletop line so the table renders in
       // front of her lower body. Wide polygon so hands
       // reaching over the side cards stay unclipped.
-      const clipPct = spot.clipY
+      const clipPx = spot.clipY
         ? ((spot.clipY * innerHeight
           - (innerHeight * spot.cy
             - height * spot.scale / 2))
-          / spot.scale / height * 100)
-        : 200;
-      root.style.clipPath = 'polygon(-60% -20%, 160% -20%, '
-        + `160% ${clipPct.toFixed(1)}%, `
-        + `-60% ${clipPct.toFixed(1)}%)`;
+          / spot.scale)
+        : height * 2;
+      root.style.clipPath = `polygon(${-width}px ${-height}px, `
+        + `${width * 2}px ${-height}px, `
+        + `${width * 2}px ${clipPx.toFixed(0)}px, `
+        + `${-width}px ${clipPx.toFixed(0)}px)`;
       return { x, y };
     }
-    root.style.clipPath = 'polygon(-60% -20%, 160% -20%, '
-      + '160% 200%, -60% 200%)';
+    root.style.clipPath = `polygon(${-width}px ${-height}px, `
+      + `${width * 2}px ${-height}px, `
+      + `${width * 2}px ${height * 2}px, `
+      + `${-width}px ${height * 2}px)`;
     const x = Math.max(0, (innerWidth - width) / 2);
     // Anchor the screen's bottom edge at 84% of the
     // stage (2026-12-22): that is the top of her thighs
