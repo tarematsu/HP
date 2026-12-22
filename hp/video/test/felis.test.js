@@ -756,8 +756,8 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // (|x| only), apex z about 0.112 on both sides, outfit
   // shape preserved through the bustOriginal morph.
   const bustBowl = base.gltf.extras?.bustBowl;
-  assert.deepEqual(bustBowl?.centre, [0.038, 0.843]);
-  assert.deepEqual(bustBowl?.radii, [0.0435, 0.047, 0.043]);
+  assert.deepEqual(bustBowl?.centre, [0.035, 0.843]);
+  assert.deepEqual(bustBowl?.radii, [0.041, 0.047, 0.043]);
   assert.equal(bustBowl?.heightMm, 41);
   assert.ok(bustBowl.movedVerts > 300);
   assert.ok(Math.abs(
@@ -828,6 +828,26 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     < 0.001);
   assert.ok(bustMid.movedVerts > 100);
   assert.ok(bustMid.maxMoveMm < 10);
+  // Root footprint restored (2026-12-23 user follow-up
+  // "if the root was bulged, put it back",
+  // scripts/refine-felis-bowl-root-restore.py): the
+  // valley steps had widened the outer root to |x|
+  // 0.0815; it returns to 0.076 with a weight that is
+  // full only at the outer root ring, so the mid bulge
+  // (r=0.55 ring move ~0), filled valley and apex are
+  // maintained.
+  const bustRoot = base.gltf.extras?.bustBowlRootRestore;
+  assert.equal(bustRoot?.rootOuterBefore, 0.0815);
+  assert.equal(bustRoot?.rootOuterAfter, 0.076);
+  assert.ok(bustRoot.midRingMaxMoveMm < 0.1);
+  assert.ok(bustRoot.widthAfter['0.08']
+    < bustRoot.widthBefore['0.08'] - 0.003);
+  assert.ok(Math.abs(bustRoot.widthAfter['0.1']
+    - bustRoot.widthBefore['0.1']) < 0.001);
+  assert.equal(bustRoot.valleyAfterZ,
+    bustRoot.valleyBeforeZ);
+  assert.deepEqual(bustRoot.apexAfter, bustRoot.apexBefore);
+  assert.ok(bustRoot.maxMoveMm < 10);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
