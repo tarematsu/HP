@@ -534,16 +534,29 @@ function initFelis() {
   }
 
   (async () => {
+    // Solid cover until the room is ready; only reveal
+    // the painted-lounge fallback if the room fails or
+    // takes too long, so reloads never flash the old
+    // background (2026-12-22).
+    const failTimer = setTimeout(() => {
+      if (!room3d) document.body.classList.add('room-failed');
+    }, 15000);
     try {
       const { createRoom3D } = await import('./room3d.js');
       room3d = await createRoom3D(
         document.getElementById('roomCanvas'));
       if (room3d) {
+        document.body.classList.remove('room-failed');
         document.body.classList.add('room-on');
         room3d.setView(currentPose);
+      } else {
+        document.body.classList.add('room-failed');
       }
     } catch {
-      room3d = null; // painted lounge stays as fallback
+      room3d = null;
+      document.body.classList.add('room-failed');
+    } finally {
+      clearTimeout(failTimer);
     }
   })();
   (async () => {

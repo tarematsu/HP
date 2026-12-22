@@ -231,6 +231,13 @@ test('2d felis changes pose freely, following context', () => {
   assert.match(felisJs, /createRoom3D/);
   assert.match(felisJs, /room3d\?\.setView\(pose\)/);
   assert.match(css, /body\.room-on #roomCanvas/);
+  // Reload must not flash the old painted background:
+  // lounge hidden until room-failed, room fades in,
+  // inline solid cover, no SVG preload.
+  assert.match(css, /body\.room-failed::before \{ opacity: 1; \}/);
+  assert.match(felisJs, /room-failed/);
+  assert.match(html, /<body bgcolor="#0b111d">/);
+  assert.doesNotMatch(html, /preload" as="image" href="\/panel-bg\.svg"/);
   // Wiring: scheduler, hold.
   assert.match(felisJs, /function poseTick\(\)/);
   assert.match(felisJs, /poseHoldUntil/);
