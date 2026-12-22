@@ -544,9 +544,13 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // mouth morph (scripts/refine-felis-mouth-jaw.py,
   // 1178 sparse verts) adds ~17KB, and the two signed
   // expression morphs (scripts/add-felis-expressions.py,
-  // int16 sparse) ~16KB.  Budget keeps headroom without
-  // letting it balloon.
-  assert.ok(base.buf.length < 1_580_000,
+  // int16 sparse) ~16KB.  Torso/shoulder densification
+  // (2026-12-23 user request, scripts/
+  // densify-felis-torso-shoulder.py) then grew it to
+  // ~1.80MB: the torso was far coarser than the
+  // shoulder shell joined to it.  Budget keeps
+  // headroom without letting it balloon.
+  assert.ok(base.buf.length < 1_850_000,
     `base is ${base.buf.length} bytes`);
   assert.equal(base.gltf.extras?.hqHead, true);
   assert.equal(base.gltf.extras?.smileMorph, true);
@@ -871,6 +875,26 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // the lip line, morph deltas following the upper teeth
   // so it rises with them when the mouth opens.
   const yaeba = base.gltf.extras?.yaeba;
+  // Torso/shoulder densification + join smoothing
+  // (2026-12-23 user feedback: match vertex density
+  // per area / spacing with other places, smooth the
+  // shoulders and the joins that look like they
+  // float, scripts/densify-felis-torso-shoulder.py):
+  // edges over 10mm in the torso/shoulder band are
+  // split in rounds, then weighted Taubin smoothing
+  // runs light over the band and strong on the join
+  // bands, apex protected.
+  const densified = base.gltf.extras?.torsoShoulderDensified;
+  assert.equal(densified?.edgeMaxMm, 10);
+  assert.ok(densified.addedVerts > 1000);
+  assert.ok(densified.bandAfter.p90Mm
+    < densified.bandBefore.p90Mm - 2);
+  assert.ok(densified.bandAfter.maxMm
+    < densified.bandBefore.maxMm * 0.6);
+  assert.equal(densified.boundaryAfter, 0);
+  assert.ok(densified.joinVerts > 1000);
+  assert.ok(Math.abs(
+    densified.apexAfter[0][2] - densified.apexBefore[0][2]) < 0.001);
   assert.equal(yaeba?.side, 'left');
   assert.equal(yaeba?.morphFollow, 'upperTeeth');
   assert.ok(yaeba.tipY < 0.985);
