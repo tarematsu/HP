@@ -551,6 +551,11 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // interior UVs remapped from the v_aa delta, so the
   // interior painting moves exactly with the opening.
   assert.equal(base.gltf.extras?.mouthTextureLinked, true);
+  // Mouth/jaw polish (2026-12-23,
+  // scripts/polish-felis-mouth-jaw.py): small opening is a
+  // wide oval not a dot, smile corner travel halved toward
+  // the reference scale, chin rounded/forward.
+  assert.equal(base.gltf.extras?.mouthJawPolished, true);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
