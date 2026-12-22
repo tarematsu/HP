@@ -1012,17 +1012,16 @@ test('idle sneeze/cough/scratch motions', async () => {
 test('outfit bar picks a lazy outfit layer over the base body', async () => {
   const { FELIS_OUTFITS, felisOutfitUrl, normalizeFelisOutfit } =
     await import('../public/felis3d.js');
-  // Six outfits fitted on the same skeleton; null means
-  // the base body. The BOOTH pair is not bundled (licence
-  // bars redistribution) and reads from R2 paired-only.
+  // Outfits fitted on the same skeleton; null means the
+  // base body. BOOTH outfits are not bundled (licence
+  // bars redistribution) and read from R2 paired-only.
+  // The first CC0 four were removed 2026-12-23.
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.id),
-    ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
+    ['witch', 'winter',
      'wafuku', 'saint', 'kedaruge', 'bunny-a', 'bunny-b',
      'uchinoko', 'space', 'swimsuit', 'seifuku', 'lethal',
      'mono-seifuku', 'dress-blue', 'maid-pink', 'sailor-black']);
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.url), [
-    '/felis/outfit-dress.glb', '/felis/outfit-maid.glb',
-    '/felis/outfit-sailor.glb', '/felis/outfit-miko.glb',
     '/v1/outfit/witch', '/v1/outfit/winter',
     '/v1/outfit/wafuku', '/v1/outfit/saint',
     '/v1/outfit/kedaruge', '/v1/outfit/bunny-a',
@@ -1034,35 +1033,34 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
     '/felis/outfit-maid-pink.glb',
     '/felis/outfit-sailor-black.glb',
   ]);
-  assert.equal(felisOutfitUrl('maid'), '/felis/outfit-maid.glb');
+  assert.equal(felisOutfitUrl('maid-pink'), '/felis/outfit-maid-pink.glb');
+  assert.equal(felisOutfitUrl('maid'), null);
   assert.equal(felisOutfitUrl('bogus'), null);
   assert.equal(normalizeFelisOutfit(null), null);
   assert.equal(normalizeFelisOutfit(''), null);
   assert.equal(normalizeFelisOutfit('base'), null);
-  assert.equal(normalizeFelisOutfit('sailor'), 'sailor');
+  assert.equal(normalizeFelisOutfit('sailor-black'), 'sailor-black');
+  assert.equal(normalizeFelisOutfit('sailor'), undefined);
   assert.equal(normalizeFelisOutfit('bogus'), undefined);
   assert.deepEqual(FELIS_OUTFIT_IDS,
-    ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
+    ['witch', 'winter',
      'wafuku', 'saint', 'kedaruge', 'bunny-a', 'bunny-b',
      'uchinoko', 'space', 'swimsuit', 'seifuku', 'lethal',
      'mono-seifuku', 'dress-blue', 'maid-pink', 'sailor-black']);
   assert.equal(FELIS_OUTFIT_STORAGE_KEY, 'felis-outfit');
-  assert.equal(normalizeOutfitChoice('miko'), 'miko');
+  assert.equal(normalizeOutfitChoice('mono-seifuku'), 'mono-seifuku');
+  assert.equal(normalizeOutfitChoice('miko'), null);
   assert.equal(normalizeOutfitChoice(''), null);
   assert.equal(normalizeOutfitChoice('bogus'), null);
   assert.equal(normalizeOutfitChoice(null), null);
-  // Seven buttons at the bottom: base body plus the six
-  // outfits, in order, with pressed state for the pick.
+  // Buttons at the bottom: base body plus the outfits,
+  // in order, with pressed state for the pick.
   const bar = html.match(/<nav id="outfitBar"[\s\S]*?<\/nav>/)[0];
   const buttons = [...bar.matchAll(
     /data-outfit="([^"]*)" aria-pressed="(\w+)">([^<]+)</g)]
     .map((m) => [m[1], m[2], m[3]]);
   assert.deepEqual(buttons, [
     ['', 'true', '素体'],
-    ['dress', 'false', 'ドレス'],
-    ['maid', 'false', 'メイド'],
-    ['sailor', 'false', 'セーラー'],
-    ['miko', 'false', '巫女'],
     ['witch', 'false', '白魔女'],
     ['winter', 'false', '冬服'],
     ['wafuku', 'false', '和服'],
@@ -1088,6 +1086,11 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.match(barCss, /left: 50%/);
   assert.match(barCss, /bottom: \.8rem/);
   assert.match(barCss, /max-width: calc\(100vw - 9rem\)/);
+  // Horizontally scrollable at natural button width, so
+  // every outfit is reachable (2026-12-23).
+  assert.match(barCss, /overflow-x: auto/);
+  assert.match(css, /#outfitBar button \{[^}]*flex: 0 0 auto/);
+  assert.match(felisJs, /scrollIntoView\(\{ block: 'nearest', inline: 'center' \}\)/);
   assert.match(barCss, /backdrop-filter: blur/);
   assert.match(css,
     /#outfitBar button\[aria-pressed="true"\] \{/);

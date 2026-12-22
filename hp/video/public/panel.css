@@ -204,7 +204,10 @@ header {
    clear of the reload button (bottom-right) and the
    keyboard button (top-right, device overlay). The
    max-width reserves the reload corner on narrow
-   screens; the buttons shrink instead of overlapping. */
+   screens. Buttons keep their natural width and the
+   bar scrolls horizontally (touch drag / wheel), so
+   every outfit stays reachable instead of shrinking
+   into clipped labels (2026-12-23). */
 #outfitBar {
   position: fixed;
   left: 50%;
@@ -214,6 +217,12 @@ header {
   display: flex;
   gap: .25rem;
   max-width: calc(100vw - 9rem);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
   padding: .3rem;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -221,9 +230,9 @@ header {
   backdrop-filter: blur(20px) saturate(150%);
   box-shadow: var(--glass-shadow);
 }
+#outfitBar::-webkit-scrollbar { display: none; }
 #outfitBar button {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
   padding: .5rem .95rem;
   border: 1px solid transparent;
   border-radius: 999px;

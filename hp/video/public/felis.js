@@ -46,12 +46,12 @@ import { createFelis2D } from './felis2d.js';
 export const CONVERSATION_BRIDGE_URL =
   'ws://127.0.0.1:17321/felis-conversation';
 
-// Outfit bar (bottom of the panel): four outfits plus the
+// Outfit bar (bottom of the panel): outfits plus the
 // base body. The pick persists in localStorage and is
 // re-applied once the 3D figure is ready; felis3d.js
 // lazy-loads and caches each outfit GLB. Pure helpers.
 export const FELIS_OUTFIT_STORAGE_KEY = 'felis-outfit';
-export const FELIS_OUTFIT_IDS = ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
+export const FELIS_OUTFIT_IDS = ['witch', 'winter',
   'wafuku', 'saint', 'kedaruge', 'bunny-a', 'bunny-b',
   'uchinoko', 'space', 'swimsuit', 'seifuku', 'lethal', 'mono-seifuku',
   'dress-blue', 'maid-pink', 'sailor-black'];
@@ -543,6 +543,18 @@ function initFelis() {
     }
   }
   paintOutfitBar();
+  // The bar scrolls horizontally; bring a restored pick
+  // at the far end into view instead of hiding it.
+  outfitButtons.find((button) =>
+    normalizeOutfitChoice(button.dataset.outfit) === outfitChoice)
+    ?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  // Mouse wheel scrolls the bar sideways too (touch drag
+  // already does via overflow-x in panel.css).
+  outfitBar?.addEventListener('wheel', (event) => {
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    outfitBar.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
   for (const button of outfitButtons) {
     button.addEventListener('click', () => {
       const id = normalizeOutfitChoice(button.dataset.outfit);

@@ -34,14 +34,11 @@
 // are tinted gold so she matches Felis's blonde illustration.
 export const FELIS_BASE_MODEL = '/felis/felis-base.glb';
 // Outfit layers, fitted on the same skeleton / bind space
-// as the base body and bundled same-origin next to it.
-// The panel's bottom outfit bar offers these four plus
-// the base body itself (setOutfit(null)).
+// as the base body. The panel's bottom outfit bar offers
+// these plus the base body itself (setOutfit(null)). The
+// first CC0 four (red dress, maid, sailor, miko) were
+// removed 2026-12-23; their colour variants stay.
 export const FELIS_OUTFITS = [
-  { id: 'dress', label: 'ドレス', url: '/felis/outfit-dress.glb' },
-  { id: 'maid', label: 'メイド', url: '/felis/outfit-maid.glb' },
-  { id: 'sailor', label: 'セーラー', url: '/felis/outfit-sailor.glb' },
-  { id: 'miko', label: '巫女', url: '/felis/outfit-miko.glb' },
   // BOOTH free outfits: licence bars redistribution, so
   // these are not bundled; the panel reads them from R2
   // as a paired device (see hp/cloud/src/outfit.ts).
