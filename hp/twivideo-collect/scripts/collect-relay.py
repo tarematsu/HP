@@ -153,6 +153,17 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_OPTIONS(self):
+        # CORS / Private-Network-Access preflight from the
+        # extension content script on twivideo.net.
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self):
         if self.path != "/collect":
             self.send_response(404)
@@ -177,6 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         print(json.dumps(result, ensure_ascii=False), flush=True)
         body = json.dumps(result).encode()
         self.send_response(200)
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -187,8 +199,15 @@ def main():
     server = HTTPServer(("127.0.0.1", PORT), Handler)
     server.timeout = 300
     print(f"twivideo relay listening on 127.0.0.1:{PORT}", flush=True)
-    # handle_request with timeout: one collect or give up.
-    server.handle_request()
+    # Serve until one /collect completes (preflights and any
+    # stray requests do not end the session) or 5-min timeout.
+    deadline = time.time() + 300
+    while time.time() < deadline:
+        server.timeout = max(1, deadline - time.time())
+        server.handle_request()
+        if RESULT_FILE.exists() and \
+                RESULT_FILE.stat().st_mtime >= deadline - 300:
+            break
     return 0
 
 
