@@ -839,6 +839,31 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     - bustValleyMoreRestored.apexBefore[0][2]) < 0.001);
   assert.ok(bustValleyMoreRestored.movedVerts > 50);
   assert.ok(bustValleyMoreRestored.maxMoveMm <= 6);
+  // Side smoothing + root tucked inside the bust
+  // (2026-12-23 user feedback: "fix the places that
+  // are not smooth, like the sides; the root of the
+  // bust should be inside the bust itself",
+  // scripts/refine-felis-bowl-side-root-in.py): the
+  // root ring is pulled toward each lobe centre at
+  // chest-wall depth only, so the bulge keeps its
+  // width and overhangs its root; long side-wall
+  // edges are split and the side strip smoothed.
+  const bustSideRoot = base.gltf.extras
+    ?.bustBowlSideSmoothRootIn;
+  assert.equal(bustSideRoot?.rootInMm, 5.5);
+  assert.ok(bustSideRoot.rootWidthAfter
+    < bustSideRoot.rootWidthBefore - 0.001);
+  assert.ok(bustSideRoot.rootWidthAfter
+    < bustSideRoot.bulgeWidthAfter - 0.002);
+  assert.ok(Math.abs(bustSideRoot.bulgeWidthAfter
+    - bustSideRoot.bulgeWidthBefore) < 0.001);
+  assert.equal(bustSideRoot.valleyAfterZ,
+    bustSideRoot.valleyBeforeZ);
+  assert.ok(bustSideRoot.addedVerts > 50);
+  assert.equal(bustSideRoot.boundaryAfter, 0);
+  assert.ok(Math.abs(
+    bustSideRoot.apexAfter[0][2]
+    - bustSideRoot.apexBefore[0][2]) < 0.001);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
