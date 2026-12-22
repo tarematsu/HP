@@ -618,6 +618,16 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // top flattened into a slope, underside lifted into an
   // armpit, gated by UpperArm weights so chest is intact.
   assert.equal(base.gltf.extras?.naturalShoulderVita, true);
+  // Neck/shoulder holes filled (2026-12-23,
+  // scripts/fill-felis-neck-shoulder.py): throat diamond,
+  // shoulder socket + arm underside seam, torso side seam,
+  // armpit loops and chest slit bridged with subdivided
+  // strips (3 intermediate rows, skin weights interpolated
+  // across the patch so it stretches instead of tearing).
+  // Welded boundary edges 286 -> 4 (navel depression only).
+  assert.equal(base.gltf.extras?.neckShoulderFilled?.newVerts, 513);
+  assert.deepEqual(base.gltf.extras?.neckShoulderFilled?.rows,
+    [0.25, 0.5, 0.75]);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
