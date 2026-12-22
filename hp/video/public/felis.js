@@ -270,7 +270,8 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
 // camera in room3d.js frames the same spot). Pure.
 export const FELIS_STAGE_SPOTS = {
   stand: { scale: 1, cx: 0.5, cy: null },
-  sit: { scale: 0.46, cx: 0.59, cy: 0.57 },
+  'sit-chair': { scale: 0.46, cx: 0.59, cy: 0.57 },
+  'sit-sofa': { scale: 0.5, cx: 0.5, cy: 0.58 },
   sleep: { scale: 0.72, cx: 0.5, cy: 0.54 },
 };
 
@@ -444,6 +445,11 @@ function initFelis() {
     : location.hash.includes('sit') ? 'sit'
     : isQuietHour(new Date().getHours()) ? 'sleep' : 'stand';
   let room3d = null;
+  // Sitting alternates between the dining chair opposite
+  // the user and the sofa (2026-12-22), rolled each time
+  // she sits; #sit-chair / #sit-sofa pin one for photos.
+  let sitSpot = location.hash.includes('sit-sofa')
+    ? 'sit-sofa' : 'sit-chair';
   let poseHoldUntil = 0;
   const timers = new Set();
 
@@ -548,7 +554,7 @@ function initFelis() {
       if (room3d) {
         document.body.classList.remove('room-failed');
         document.body.classList.add('room-on');
-        room3d.setView(currentPose);
+        room3d.setView(currentPose === 'sit' ? sitSpot : currentPose);
       } else {
         document.body.classList.add('room-failed');
       }
@@ -586,6 +592,10 @@ function initFelis() {
   })();
   function setPose(pose, { holdMs = 0 } = {}) {
     if (!['stand', 'sit', 'sleep'].includes(pose)) pose = 'stand';
+    if (pose === 'sit' && currentPose !== 'sit'
+        && !location.hash.includes('sit-')) {
+      sitSpot = Math.random() < 0.5 ? 'sit-chair' : 'sit-sofa';
+    }
     currentPose = pose;
     if (holdMs) poseHoldUntil = Date.now() + holdMs;
     root.classList.toggle('pose-sit', pose === 'sit');
@@ -593,7 +603,7 @@ function initFelis() {
     figureApi.setPose(pose);
     // The room camera glides to the same furniture and
     // the stage shrinks/moves to sit or lie on it.
-    room3d?.setView(pose);
+    room3d?.setView(pose === 'sit' ? sitSpot : pose);
     place();
   }
   let panelPlayTimer = 0;
@@ -733,7 +743,8 @@ function initFelis() {
   function place(instant = false) {
     const width = root.offsetWidth;
     const height = root.offsetHeight;
-    const spot = FELIS_STAGE_SPOTS[currentPose]
+    const spot = FELIS_STAGE_SPOTS[
+      currentPose === 'sit' ? sitSpot : currentPose]
       || FELIS_STAGE_SPOTS.stand;
     if (spot.cy !== null) {
       // Sitting on the sofa / sleeping in the bed: room

@@ -224,12 +224,13 @@ test('2d felis changes pose freely, following context', () => {
   assert.match(felisJs, /setScene/);
   // Stage spots: standing large, sit/sleep at room scale.
   assert.equal(FELIS_STAGE_SPOTS.stand.scale, 1);
-  assert.ok(FELIS_STAGE_SPOTS.sit.scale < 1);
+  assert.ok(FELIS_STAGE_SPOTS['sit-chair'].scale < 1);
+  assert.ok(FELIS_STAGE_SPOTS['sit-sofa'].scale < 1);
   assert.ok(FELIS_STAGE_SPOTS.sleep.scale < 1);
   // Room background wiring: canvas, lazy module, views.
   assert.match(html, /id="roomCanvas"/);
   assert.match(felisJs, /createRoom3D/);
-  assert.match(felisJs, /room3d\?\.setView\(pose\)/);
+  assert.match(felisJs, /room3d\?\.setView\(pose === 'sit' \? sitSpot : pose\)/);
   assert.match(css, /body\.room-on #roomCanvas/);
   // Reload must not flash the old painted background:
   // lounge hidden until room-failed, room fades in,
