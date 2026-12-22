@@ -335,6 +335,20 @@ without the arm-root shrinkage plain Laplacian caused
 (21 variants compared in Blender close-ups; raising
 UpperArm weights and an armpit plug both made it
 worse). Weights and topology are untouched.
+`scripts/soften-felis-armpit.py` (same day, "erase the
+unnaturalness further") then attacks the two limits
+polish left: the side-view grey crescent (the front
+armpit fold gap between chest slope and shell, pure
+shading -- vertex colour there is already 255) and the
+thin under-arm line in T/up poses (shell crossing the
+armpit bottom). The shell scales about its centre
+(y x1.18, z x1.30) so front/bottom fill the fold, and
+armpit fold normals blend toward outward/up. 26
+variants compared in Blender close-ups; hollow raise,
+torso bulge, arm chain inward, weight diffusion, shell
+front extension and a recessed armpit patch primitive
+(read as a plate) were all rejected. Weights and
+topology untouched; real-device display unconfirmed.
 `scripts/pink-felis-texture.py` (same day, user feedback)
 adds a pink blood-flush to both skin sheets (median
 251,227,215 -> 251,220,202 on face and body alike, so

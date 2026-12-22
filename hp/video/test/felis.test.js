@@ -681,6 +681,18 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // fairs the original shoulder region (21 variants in
   // Blender close-ups; weights/topology untouched).
   assert.equal(gltf.extras?.shoulderPolished, true);
+  // Armpit soften (2026-12-22 "erase the unnaturalness
+  // further"): the side-view grey crescent was the front
+  // armpit fold gap between chest slope and shell, and
+  // the T/up under-arm line the shell crossing the
+  // armpit bottom. soften-felis-armpit.py scales the
+  // shell y x1.18 / z x1.30 about its centre to fill the
+  // fold and blends fold normals outward/up (26 variants
+  // in Blender close-ups; hollow raise, torso bulge, arm
+  // inward, weight diffusion, shell front extension and
+  // an armpit patch primitive all rejected). Weights and
+  // topology untouched.
+  assert.equal(gltf.extras?.shoulderArmpitSoftened, true);
   assert.equal(gltf.extras?.smileMorph, true);
   assert.equal(gltf.extras?.armOutward, 0.016);
   for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
