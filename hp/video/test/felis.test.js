@@ -473,6 +473,13 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.match(felis3dJs, /uJoints\[\$\{jointCount\}\]/);
   assert.match(felis3dJs, /MAX_VERTEX_UNIFORM_VECTORS/);
   assert.match(felis3dJs, /aBlink/);
+  // Richer expressions: signed joy/alert morphs + blush,
+  // driven by scenes, idle presets, petting and talk.
+  assert.match(felis3dJs, /aExprJoy/);
+  assert.match(felis3dJs, /aExprAlert/);
+  assert.match(felis3dJs, /FELIS_EXPRESSIONS/);
+  assert.match(felis3dJs, /setExpression\(name\)/);
+  assert.match(felis3dJs, /uBlush/);
   assert.match(felis3dJs, /outline: \(imported/);
   for (const joint of ['Hips', 'Head', 'UpperArm.L', 'LowerArm.R',
     'UpperLeg.L', 'Tail_001', 'Tail_005',
@@ -495,12 +502,15 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // ~1.33MB, and the subdivided shoulder shell (added
   // vertices for a smooth join) to ~1.48MB; the jaw-drop
   // mouth morph (scripts/refine-felis-mouth-jaw.py,
-  // 1178 sparse verts) adds ~17KB.  Budget keeps
-  // headroom without letting it balloon.
-  assert.ok(base.buf.length < 1_570_000,
+  // 1178 sparse verts) adds ~17KB, and the two signed
+  // expression morphs (scripts/add-felis-expressions.py,
+  // int16 sparse) ~16KB.  Budget keeps headroom without
+  // letting it balloon.
+  assert.ok(base.buf.length < 1_580_000,
     `base is ${base.buf.length} bytes`);
   assert.equal(base.gltf.extras?.hqHead, true);
   assert.equal(base.gltf.extras?.smileMorph, true);
+  assert.equal(base.gltf.extras?.expressionMorphs, true);
   // Painted mouth (2026-12-22, scripts/paint-felis-mouth.py):
   // lip smile arc on the face sheet plus teeth/tongue bands
   // the interior verts sample via their remapped v, so the

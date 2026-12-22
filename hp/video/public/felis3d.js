@@ -236,6 +236,31 @@ export const FELIS_SMILE_BASE = 0.5;
 // here toward full instead of from closed; sleepiness
 // lets it settle nearly shut.
 export const FELIS_MOUTH_BASE = 0.38;
+// Expression presets (2026-12-22, user: richer expressions).
+// Two signed morphs added by scripts/add-felis-expressions.py
+// -- exprJoy (cheek/lower-lid raise, soft brow, corner lift;
+// reversed = droop) and exprAlert (brow raise, wide eyes,
+// pursed lips; reversed = V-brow, narrow lids) -- combine
+// with smile/blink/mouth and a cheek-blush tint so each
+// feeling reads differently instead of one smile at
+// different strengths. Scene tables carry their own values;
+// idle moments drift through the gentler presets.
+export const FELIS_EXPRESSIONS = {
+  neutral: { smile: 0.5, joy: 0, alert: 0, blush: 0.15, lid: 0 },
+  joy: { smile: 0.9, joy: 1, alert: 0.15, blush: 0.55, lid: 0.22 },
+  shy: { smile: 0.72, joy: 1.1, alert: -0.1, blush: 1, lid: 0.42 },
+  ecstasy: { smile: 0.85, joy: 1.3, alert: -0.15, blush: 0.9, lid: 0.72 },
+  pleasure: { smile: 0.92, joy: 0.95, alert: 0, blush: 0.5, lid: 0.3 },
+  surprised: { smile: 0.15, joy: 0.1, alert: 1.2, blush: 0.25, lid: 0 },
+  thinking: { smile: 0.32, joy: -0.2, alert: -0.85, blush: 0.1, lid: 0.12 },
+  worried: { smile: 0.22, joy: -0.35, alert: 0.55, blush: 0.15, lid: 0.15 },
+  sleepy: { smile: 0.25, joy: -0.8, alert: -0.25, blush: 0.1, lid: 0.62 },
+  anger: { smile: -0.45, joy: -0.45, alert: -1.1, blush: 0.35, lid: 0.1 },
+  sorrow: { smile: -0.3, joy: -0.85, alert: 0.35, blush: 0.1, lid: 0.38 },
+};
+const FELIS_IDLE_EXPRESSIONS = [
+  'joy', 'shy', 'pleasure', 'thinking', 'ecstasy', 'neutral',
+];
 // Every pose has ten cute, feminine variations instead of
 // one fixed stance: she drifts between them while she stays
 // in a pose (slow crossfades, never a snap), picks a fresh
@@ -1046,7 +1071,7 @@ const scenePose = (name, aL, fL, aR, fR, o = {}) => ({
 const SCENE_POSE_TABLES = {
   joy: { // 喜: bright, bouncy, ears and tail up
     base: { ear: 0.16, tailLift: 0.34, tailCurl: 0.10, bounce: 0.010,
-      smile: 1.0 },
+      smile: 1.0, joy: 1, alert: 0.15, blush: 0.55 },
     poses: [
       scenePose('both-hands-up', [-0.15, -2.30], [-0.45, -0.75], [-0.15, 2.30], [-0.45, 0.75], { h: [-0.08, 0.05], c: -0.05, p: [1, 1], b: 0.016 }),
       scenePose('cheek-hands', [-0.10, -0.68], [-1.72, -0.30], [-0.10, 0.68], [-1.72, 0.30], { h: [0.02, 0.10], p: [1, 1], ft: [-0.14, 0.14] }),
@@ -1062,7 +1087,7 @@ const SCENE_POSE_TABLES = {
   },
   anger: { // 怒: a cute pout, never a threat -- fists, crossed
     // arms, foot tap, ears back, tail low and flicking
-    base: { ear: -0.20, tailLift: -0.22, tailCurl: -0.10, smile: -0.5 },
+    base: { ear: -0.20, tailLift: -0.22, tailCurl: -0.10, smile: -0.5, joy: -0.45, alert: -1.1, blush: 0.35 },
     poses: [
       scenePose('arms-crossed-pout', [-0.15, 0.05], [-0.85, 0.78], [-0.15, -0.05], [-0.78, -0.78], { h: [0.08, -0.04], hy: 0.18, c: 0.03, p: [3, 3] }),
       scenePose('hands-on-hips', [-0.05, -0.45], [-0.60, 0.68], [-0.05, 0.45], [-0.60, -0.68], { h: [0.05, 0.03], c: -0.03, hz: 0.05, p: [4, 4] }),
@@ -1078,7 +1103,7 @@ const SCENE_POSE_TABLES = {
   },
   sorrow: { // 哀: small, drooped ears and tail, hands held close
     base: { ear: -0.24, tailLift: -0.34, tailCurl: 0.18, lid: 0.35,
-      smile: -0.35 },
+      smile: -0.35, joy: -0.85, alert: 0.35, blush: 0.1 },
     poses: [
       scenePose('head-down-clasp', [-0.15, 0.03], [-0.52, 0.50], [-0.15, -0.03], [-0.52, -0.50], { h: [0.26, 0.03], c: 0.10, sp: 0.08, p: [3, 3] }),
       scenePose('elbow-hold', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.18, -0.10], hy: 0.22, p: [3, 3] }),
@@ -1094,7 +1119,7 @@ const SCENE_POSE_TABLES = {
   },
   pleasure: { // 楽: relaxed delight, swaying to the room
     base: { ear: 0.10, tailLift: 0.22, tailCurl: 0.16, sway: 0.012,
-      smile: 0.98 },
+      smile: 0.98, joy: 0.95, alert: 0, blush: 0.5, lid: 0.3 },
     poses: [
       scenePose('sway-clasp', [-0.15, 0.02], [-0.50, 0.50], [-0.15, -0.02], [-0.50, -0.50], { h: [0.02, 0.10], p: [3, 3], ft: [-0.12, 0.12] }),
       scenePose('hands-behind-sway', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.03, -0.09], c: -0.05, sw: 0.016 }),
@@ -1109,7 +1134,7 @@ const SCENE_POSE_TABLES = {
     ],
   },
   greeting: { // 挨拶: wave, bow, welcome
-    base: { ear: 0.14, tailLift: 0.28, tailCurl: 0.08, smile: 1.0 },
+    base: { ear: 0.14, tailLift: 0.28, tailCurl: 0.08, smile: 1.0, joy: 0.9, alert: 0.2, blush: 0.45 },
     poses: [
       scenePose('big-wave', [-0.10, -2.50], [-0.15, -0.90], [-0.12, -0.02], [-0.35, -0.30], { h: [-0.04, 0.10], p: [1, 0], b: 0.008 }),
       scenePose('small-wave', [-0.25, -2.10], [-0.25, -0.70], [-0.15, -0.02], [-0.45, -0.42], { h: [0.02, -0.08], p: [2, 3] }),
@@ -1124,7 +1149,7 @@ const SCENE_POSE_TABLES = {
     ],
   },
   listening: { // 聞く: leaned in, hands clasped, ear cocked
-    base: { ear: 0.18, tailLift: 0.10, tailCurl: 0.22, smile: 0.85 },
+    base: { ear: 0.18, tailLift: 0.10, tailCurl: 0.22, smile: 0.85, joy: 0.55, alert: 0.3, blush: 0.3 },
     poses: [
       scenePose('waist-clasp-lean', [-0.20, -0.05], [-0.65, 0.60], [-0.20, 0.05], [-0.70, -0.60], { h: [0.06, 0.10], c: 0.10, p: [3, 3] }),
       scenePose('cheek-rest-listen', [-0.10, -0.62], [-1.75, -0.35], [-0.18, -0.02], [-0.55, -0.48], { h: [0.05, 0.16], c: 0.07, p: [2, 3] }),
@@ -1139,7 +1164,7 @@ const SCENE_POSE_TABLES = {
     ],
   },
   explaining: { // 説明: one hand counts, points, presents
-    base: { ear: 0.08, tailLift: 0.14, tailCurl: 0.12, smile: 0.85 },
+    base: { ear: 0.08, tailLift: 0.14, tailCurl: 0.12, smile: 0.85, joy: 0.5, alert: 0.25, blush: 0.3 },
     poses: [
       scenePose('point-present', [-0.95, -0.20], [-0.25, -0.12], [-0.15, -0.02], [-0.45, -0.42], { h: [0.02, -0.06], c: 0.04, p: [7, 3] }),
       scenePose('open-palm-explain', [-0.55, -0.30], [-0.50, -0.15], [-0.20, 0.02], [-0.70, -0.55], { h: [0.03, 0.07], p: [2, 3] }),
@@ -1155,7 +1180,7 @@ const SCENE_POSE_TABLES = {
   },
   surprised: { // 驚き: hands fly up, ears up, a little jump
     base: { ear: 0.24, tailLift: 0.42, tailCurl: -0.05, bounce: 0.010,
-      smile: 0.5 },
+      smile: 0.5, joy: 0.1, alert: 1.2, blush: 0.25 },
     poses: [
       scenePose('hands-up', [-0.10, -2.25], [-0.55, -0.60], [-0.10, 2.25], [-0.55, 0.60], { h: [-0.08, 0], c: -0.05, p: [1, 1] }),
       scenePose('mouth-cover', [-0.40, -0.42], [-1.68, 0.20], [-0.40, 0.42], [-1.68, -0.20], { h: [-0.04, 0.05], p: [1, 1] }),
@@ -1171,7 +1196,7 @@ const SCENE_POSE_TABLES = {
   },
   shy: { // 照れ: small, turned a little away, hands fidgeting
     base: { ear: -0.10, tailLift: -0.08, tailCurl: 0.42, lid: 0.18,
-      smile: 0.95 },
+      smile: 0.95, joy: 1.1, alert: -0.1, blush: 1 },
     poses: [
       scenePose('cheek-hands-shy', [-0.10, -0.68], [-1.72, -0.30], [-0.10, 0.68], [-1.72, 0.30], { h: [0.12, 0.08], hy: 0.25, p: [2, 2], ft: [-0.16, 0.16] }),
       scenePose('elbow-hold-shy', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.14, -0.10], hy: 0.32, p: [3, 3] }),
@@ -1186,7 +1211,7 @@ const SCENE_POSE_TABLES = {
     ],
   },
   thinking: { // 考え中: chin, cheek, crossed arms, gaze up
-    base: { ear: 0.04, tailLift: 0.02, tailCurl: 0.30, smile: 0.5 },
+    base: { ear: 0.04, tailLift: 0.02, tailCurl: 0.30, smile: 0.5, joy: -0.2, alert: -0.85, blush: 0.1 },
     poses: [
       scenePose('chin-rest', [-0.20, -0.15], [-1.70, -0.25], [-0.25, -0.05], [-0.80, -0.75], { h: [0.06, 0.10], hy: 0.18, p: [3, 3] }),
       scenePose('cheek-think', [-0.10, -0.62], [-1.75, -0.35], [-0.15, 0.02], [-0.85, -0.78], { h: [0.05, 0.15], p: [2, 3] }),
@@ -1202,7 +1227,7 @@ const SCENE_POSE_TABLES = {
   },
   sleepy: { // 眠い: drooping, rubbing, yawning, swaying
     base: { ear: -0.22, tailLift: -0.30, tailCurl: 0.24, lid: 0.55, sway: 0.008,
-      smile: 0.45 },
+      smile: 0.45, joy: -0.8, alert: -0.25, blush: 0.1 },
     poses: [
       scenePose('eye-rub', [-0.10, -0.68], [-1.78, -0.30], [0.08, -0.08], [-0.12, -0.05], { h: [0.16, 0.10], c: 0.07, p: [4, 0] }),
       scenePose('both-eye-rub', [-0.10, -0.68], [-1.78, -0.28], [-0.10, 0.68], [-1.78, 0.28], { h: [0.18, 0], c: 0.08, p: [4, 4] }),
@@ -1218,7 +1243,7 @@ const SCENE_POSE_TABLES = {
   },
   worried: { // 心配: hands wrung, leaning in, checking
     base: { ear: -0.14, tailLift: -0.16, tailCurl: 0.34, lid: 0.15,
-      smile: 0.25 },
+      smile: 0.25, joy: -0.35, alert: 0.55, blush: 0.15 },
     poses: [
       scenePose('hands-wrung', [-0.20, -0.02], [-0.70, 0.58], [-0.20, 0.02], [-0.75, -0.58], { h: [0.10, 0.06], c: 0.09, p: [3, 3], sw: 0.008 }),
       scenePose('chest-clasp-worried', [-0.30, 0], [-1.18, 0.36], [-0.30, 0], [-1.18, -0.36], { h: [0.09, -0.06], c: 0.07, p: [3, 3] }),
@@ -1318,12 +1343,17 @@ function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
       const indices = new idxComp(bin.buffer,
         bin.byteOffset + (idxView.byteOffset || 0), sparse.count);
       const valView = json.bufferViews[sparse.values.bufferView];
-      const values = new Float32Array(bin.buffer,
-        bin.byteOffset + (valView.byteOffset || 0),
+      // Expression morphs store normalized int16 deltas
+      // (full scale 4mm, scripts/add-felis-expressions.py);
+      // older morphs are float32 metres.
+      const int16 = acc.componentType === 5122;
+      const values = new (int16 ? Int16Array : Float32Array)(
+        bin.buffer, bin.byteOffset + (valView.byteOffset || 0),
         sparse.count * n);
+      const scale = int16 ? 0.004 / 32767 : 1;
       for (let i = 0; i < sparse.count; i++) {
         for (let k = 0; k < n; k++) {
-          out[indices[i] * n + k] = values[i * n + k];
+          out[indices[i] * n + k] = values[i * n + k] * scale;
         }
       }
       return out;
@@ -1460,6 +1490,8 @@ function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
       mouth: morph(/v_aa|mouth/i),
       smile: morph(/smile/i),
       bust: morph(/bustOriginal/i),
+      exprJoy: morph(/exprJoy/i),
+      exprAlert: morph(/exprAlert/i),
     };
   }));
   const nodes = (json.nodes || []).map((n) => ({
@@ -1483,17 +1515,18 @@ const vertShader = (jointCount) => `
 attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUv;
 attribute vec4 aJoint; attribute vec4 aWeight;
 attribute vec3 aBlink; attribute vec3 aMouth; attribute vec3 aSmile;
-attribute vec3 aBust;
+attribute vec3 aBust; attribute vec3 aExprJoy; attribute vec3 aExprAlert;
 attribute vec3 aColor;
 uniform mat4 uMvp; uniform mat4 uModel; uniform float uOutline;
 uniform mat4 uJoints[${jointCount}]; uniform float uSkin;
 uniform float uBlink; uniform float uMouth; uniform float uSmile;
-uniform float uBust;
+uniform float uBust; uniform float uExprJoy; uniform float uExprAlert;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 varying vec3 vColor;
 void main() {
   vec3 p = aPos + aBlink * uBlink + aMouth * uMouth
-    + aSmile * uSmile + aBust * uBust;
+    + aSmile * uSmile + aBust * uBust
+    + aExprJoy * uExprJoy + aExprAlert * uExprAlert;
   vec3 n = aNorm;
   if (uSkin > 0.5) {
     mat4 skinMat = aWeight.x * uJoints[int(aJoint.x)]
@@ -1517,7 +1550,7 @@ precision ${precision} float;
 uniform sampler2D uTex; uniform vec4 uColor; uniform float uUseTex;
 uniform vec3 uCam; uniform float uOutlinePass; uniform float uAlphaTest;
 uniform vec4 uOutlineStyle;
-uniform vec4 uGloss; uniform float uHairBand;
+uniform vec4 uGloss; uniform float uHairBand; uniform float uBlush;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 varying vec3 vColor;
 void main() {
@@ -1536,6 +1569,16 @@ void main() {
   else base.rgb = pow(base.rgb, vec3(0.4545));
   base.rgb *= vColor;
   if (uAlphaTest > 0.5 && base.a < 0.5) discard;
+  // Cheek blush blooms with shy/joy/ecstasy (uBlush set
+  // only on the face mesh; spots are the painted blush
+  // UVs, measured on the cheek verts).
+  if (uBlush > 0.001) {
+    float blushD = min(
+      length((vUv - vec2(0.451, 0.347)) / vec2(0.045, 0.028)),
+      length((vUv - vec2(0.549, 0.347)) / vec2(0.045, 0.028)));
+    float blushK = smoothstep(1.0, 0.15, blushD) * uBlush;
+    base.rgb = mix(base.rgb, vec3(1.0, 0.52, 0.60), blushK * 0.42);
+  }
   // lilToon stand-in under the room's own lighting (see
   // FELIS_LIGHT): half-lambert wrapped light from the two
   // chandeliers above-front left/right, two cel steps
@@ -1647,13 +1690,15 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   gl.useProgram(prog);
   const loc = {};
   for (const name of ['aPos', 'aNorm', 'aUv', 'aJoint', 'aWeight',
-    'aBlink', 'aMouth', 'aSmile', 'aBust', 'aColor']) {
+    'aBlink', 'aMouth', 'aSmile', 'aBust', 'aExprJoy',
+    'aExprAlert', 'aColor']) {
     loc[name] = gl.getAttribLocation(prog, name);
   }
   for (const name of ['uMvp', 'uModel', 'uOutline', 'uTex', 'uColor',
     'uUseTex', 'uCam', 'uOutlinePass', 'uAlphaTest', 'uSkin',
     'uGloss', 'uHairBand', 'uOutlineStyle',
-    'uBlink', 'uMouth', 'uSmile', 'uBust']) {
+    'uBlink', 'uMouth', 'uSmile', 'uBust', 'uExprJoy',
+    'uExprAlert', 'uBlush']) {
     loc[name] = gl.getUniformLocation(prog, name);
   }
   loc.uJoints = gl.getUniformLocation(prog, 'uJoints[0]');
@@ -1728,6 +1773,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             mouth: mk(prim.mouth || new Float32Array(verts * 3), 3),
             smile: mk(prim.smile || new Float32Array(verts * 3), 3),
             bust: mk(prim.bust || new Float32Array(verts * 3), 3),
+            exprJoy: mk(prim.exprJoy || new Float32Array(verts * 3), 3),
+            exprAlert: mk(prim.exprAlert
+              || new Float32Array(verts * 3), 3),
+            face: Boolean(prim.exprJoy),
             skinned: Boolean(prim.joint && prim.weight),
             // Which model's skin (inverse-bind matrices)
             // this item skins with: the base body's, or an
@@ -1866,6 +1915,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     sitT: 0, lieT: 0, sleepyT: 0,
     mouth: FELIS_MOUTH_BASE, mouthTarget: 0, talking: false, listening: false,
     smile: FELIS_SMILE_BASE, smileOverride: null,
+    exprJoy: 0, exprAlert: 0, blush: 0.15, exprOverride: null,
+    idleExpr: null, idleExprUntil: 0, nextIdleExprAt: 9,
     blinkPhase: 9, gazeX: 0, gazeY: 0, gazeTX: 0, gazeTY: 0, tilt: 0, tiltT: 0,
     moving: 0, walkPhase: 0, moveBlend: 0,
     tickleT: 9, tickleZone: null, tickleSide: 1,
@@ -2073,6 +2124,57 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         + 0.04 * tickleSmile + 0.10 * panelSmile);
       s.smile = ease(s.smile, smileTarget, 3.2);
     }
+    // Expression morphs + blush: scene values ride the
+    // scene envelope, idle moments drift through gentle
+    // presets, petting blooms joy/blush, talking and
+    // listening add a live edge, sleepiness droops her.
+    // setExpression() pins a preset (verification).
+    {
+      const tickleK = s.reduced ? 0
+        : Math.sin(clamp(s.tickleT / 1.1, 0, 1) * Math.PI) ** 2;
+      let joyT = 0.12 * s.talkEnergy + 0.85 * tickleK;
+      let alertT = (s.listening ? 0.3 : 0)
+        + 0.1 * s.talkEnergy;
+      let blushT = 0.15 + 0.55 * tickleK
+        + 0.1 * s.talkEnergy;
+      if (sceneTable) {
+        const b = sceneTable.base;
+        joyT = lerp(joyT, b.joy ?? 0, s.sceneK);
+        alertT = lerp(alertT, b.alert ?? 0, s.sceneK);
+        blushT = lerp(blushT, b.blush ?? 0.15, s.sceneK);
+      } else if (!s.reduced && !s.talking && !s.listening
+          && s.sleepy < 0.5) {
+        // Idle micro-expressions: a feeling crosses her
+        // face every so often and melts away on its own.
+        if (s.t > s.nextIdleExprAt) {
+          s.idleExpr = FELIS_IDLE_EXPRESSIONS[Math.floor(
+            Math.random() * FELIS_IDLE_EXPRESSIONS.length)];
+          s.idleExprUntil = s.t + 3.5 + Math.random() * 3;
+          s.nextIdleExprAt = s.idleExprUntil
+            + 12 + Math.random() * 18;
+        }
+        if (s.idleExpr && s.t < s.idleExprUntil) {
+          const preset = FELIS_EXPRESSIONS[s.idleExpr];
+          const fade = Math.min(1,
+            (s.idleExprUntil - s.t) / 1.2);
+          joyT = lerp(joyT, preset.joy, fade);
+          alertT = lerp(alertT, preset.alert, fade);
+          blushT = lerp(blushT, preset.blush, fade);
+        }
+      }
+      joyT = lerp(joyT, -0.8, s.sleepy);
+      alertT = lerp(alertT, -0.25, s.sleepy);
+      blushT = lerp(blushT, 0.08, s.sleepy);
+      if (s.exprOverride) {
+        joyT = s.exprOverride.joy;
+        alertT = s.exprOverride.alert;
+        blushT = s.exprOverride.blush;
+      }
+      const rate = s.exprOverride ? 8 : 2.6;
+      s.exprJoy = ease(s.exprJoy, joyT, rate);
+      s.exprAlert = ease(s.exprAlert, alertT, rate);
+      s.blush = ease(s.blush, blushT, rate);
+    }
     // Pose styles crossfade slowly; while she stays in a
     // pose she drifts to another variation every so often
     // instead of holding one stance -- standing/sitting
@@ -2184,7 +2286,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           : s.tickleZone === 'cheek' ? 0.275
             : s.tickleZone === 'ear' ? 0.15 : 0);
     s.blinkVal = Math.max(blink, petLid, scenePose
-      ? (scenePose.lid || 0) * s.sceneK : 0);
+      ? (scenePose.lid || 0) * s.sceneK : 0,
+      // Joy/shy/ecstasy narrow the eyes from below; the
+      // override preset carries its own lid value.
+      s.exprOverride ? s.exprOverride.lid
+        : clamp(s.exprJoy, 0, 1.3) * 0.28);
     if (imported) {
       // Felis/RINNE rig: drive the real bones. Axes measured by
       // rendering single-joint poses: arms lower with
@@ -3630,6 +3736,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       mouth: mk(new Float32Array(verts * 3), 3),
       smile: mk(new Float32Array(verts * 3), 3),
       bust: mk(new Float32Array(verts * 3), 3),
+      exprJoy: mk(new Float32Array(verts * 3), 3),
+      exprAlert: mk(new Float32Array(verts * 3), 3),
       color: mk(new Float32Array(verts * 3).fill(1), 3),
       idx: idxBuf, count: idx.length,
     };
@@ -3747,6 +3855,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         ['aJoint', shadowGeo.joint], ['aWeight', shadowGeo.weight],
         ['aBlink', shadowGeo.blink], ['aMouth', shadowGeo.mouth],
         ['aSmile', shadowGeo.smile], ['aBust', shadowGeo.bust],
+        ['aExprJoy', shadowGeo.exprJoy],
+        ['aExprAlert', shadowGeo.exprAlert],
         ['aColor', shadowGeo.color]]) {
         gl.bindBuffer(gl.ARRAY_BUFFER, attr.buf);
         gl.enableVertexAttribArray(loc[name]);
@@ -3769,6 +3879,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     // Negative smile (pout) compressed 0.5x.
     gl.uniform1f(loc.uSmile,
       s.smile >= 0 ? s.smile : s.smile * 0.5);
+    gl.uniform1f(loc.uExprJoy, clamp(s.exprJoy, -1, 1.4));
+    gl.uniform1f(loc.uExprAlert, clamp(s.exprAlert, -1.2, 1.4));
     for (const pass of [1, 0]) {
       gl.uniform1f(loc.uOutlinePass, pass);
       gl.uniform1f(loc.uOutline,
@@ -3831,11 +3943,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         const gloss = item.material.gloss || glossOfMaterial('');
         gl.uniform4f(loc.uGloss, gloss[0], gloss[1], gloss[2], gloss[3]);
         gl.uniform1f(loc.uHairBand, gloss[4]);
+        gl.uniform1f(loc.uBlush,
+          item.face && !pass ? clamp(s.blush, 0, 1) : 0);
         for (const [name, attr] of [['aPos', item.pos], ['aNorm', item.norm],
           ['aUv', item.uv], ['aJoint', item.joint],
           ['aWeight', item.weight], ['aBlink', item.blink],
           ['aMouth', item.mouth], ['aSmile', item.smile],
-          ['aBust', item.bust],
+          ['aBust', item.bust], ['aExprJoy', item.exprJoy],
+          ['aExprAlert', item.exprAlert],
           ['aColor', item.color]]) {
           gl.bindBuffer(gl.ARRAY_BUFFER, attr.buf);
           gl.enableVertexAttribArray(loc[name]);
@@ -4051,6 +4166,23 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       if (s.smileOverride !== null) s.smile = s.smileOverride;
       pose(0.001);
       draw();
+    },
+    // Pin an expression preset (joy / shy / ecstasy /
+    // surprised / thinking / worried / sleepy / anger /
+    // sorrow / pleasure / neutral); null releases it back
+    // to scene/idle/pet/talk drive.
+    setExpression(name) {
+      const preset = FELIS_EXPRESSIONS[name];
+      s.exprOverride = preset || null;
+      if (preset) {
+        s.smileOverride = preset.smile;
+        s.smile = preset.smile;
+      } else {
+        s.smileOverride = null;
+      }
+      pose(0.001);
+      draw();
+      return Boolean(preset);
     },
     // Verification hook: force a view angle and draw one frame.
     setView(yaw, pitch) {
