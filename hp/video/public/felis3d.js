@@ -1716,8 +1716,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // elbows bend x-; thigh forward is z+ on the left and
       // z- on the right (mirrored bones), knee flexion z-
       // left / z+ right, foot plantarflexion likewise
-      // mirrored; head looks down
-      // x+, turns y- toward gaze. Centre of mass rides in
+      // mirrored; head looks down x+ and turns y+ toward a
+      // viewer-right gaze (gazeX/gazeY + = right/down, same
+      // convention as felis2d.js; signs measured on the
+      // tablet 2026-12-22, tap-look photos). Centre of
+      // mass rides in
       // s.rootX/rootY: weight shifts over the stance leg,
       // bobbing twice per stride, lowest at double support.
       const bump = (t, a, b) => {
@@ -1861,10 +1864,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         : Math.sin(s.t * 0.9 + 1.7) * 0.012
           + Math.sin(s.t * 0.53) * 0.010;
       [s.hairX, s.hairXV] = hairSpring(s.hairX, s.hairXV,
-        clamp(-headVelX * 0.16 - yawVel * 0.10
+        clamp(headVelX * 0.16 - yawVel * 0.10
           + tickleWig * 0.10, -0.26, 0.26) + hairIdle);
       [s.hairZ, s.hairZV] = hairSpring(s.hairZ, s.hairZV,
-        clamp(headVelY * 0.14 + rootVelY * 0.10
+        clamp(-headVelY * 0.14 + rootVelY * 0.10
           + tickleK * 0.03, -0.26, 0.26));
       // Loose micro-motion: layered incommensurate sines read
       // as unscripted drift -- never exactly repeating and
@@ -2498,21 +2501,21 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + 0.12 * crouch - 0.14 * stretchK
           + 0.03 * mb + 0.06 * s.moveVel
           + 0.16 * s.sitVel + 0.10 * s.lieVel,
-          -s.gazeX * 0.14 - swing * 0.08 - actLook * 0.10,
+          s.gazeX * 0.14 - swing * 0.08 - actLook * 0.10,
           s.tilt * 0.6 - shift * 0.034 + stretchBend
             + wob(45.9, 0.45) * 0.009 * loose
             - Math.sin(p) * 0.030 * mb + styleOff('chestZ')],
         [1 + breath * 0.014 * (breathAmp + sigh), 1,
           1 + breath * 0.024 * (breathAmp + sigh)]);
       setAnim('Neck', null,
-        [-s.gazeY * 0.10 + sleepPose.neckX * lieK
+        [s.gazeY * 0.10 + sleepPose.neckX * lieK
           - breath * 0.008 * (breathAmp + sigh)
           - 0.03 * mb - 0.06 * s.sitVel - stir * 0.08,
-          -s.headLagX * 0.16 - actLook * 0.18,
+          s.headLagX * 0.16 - actLook * 0.18,
           shift * 0.018 + actTilt * 0.05
             + sleepPose.headZ * 0.4 * lieK], null);
       setAnim('Head', null,
-        [-s.headLagY * 0.28 + sleepPose.headX * lieK
+        [s.headLagY * 0.28 + sleepPose.headX * lieK
           + styleOff('headX') + sceneOff('headX')
           - 0.26 * stretchK - actShrug * 0.06 - stir * 0.16
           + (s.talking
@@ -2522,7 +2525,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + Math.sin(2 * p) * 0.012 * mb
           + tzHead * 0.10 + tzCheek * 0.05 + tzBelly * 0.06
           - 0.04 * mb - 0.08 * s.sitVel - 0.05 * s.lieVel,
-          -s.headLagX * 0.52 - swing * 0.03 - actLook * 0.42
+          s.headLagX * 0.52 - swing * 0.03 - actLook * 0.42
             + sceneOff('headY')
             - tickleSide * (tzCheek * 0.14 + tzArmpit * 0.08)
             + tickleWig * 0.06,
