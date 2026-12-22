@@ -52,8 +52,33 @@ async function sha256Hex(value) {
 export async function fetchStationheadLeaderboardArtifact(env, now = Date.now(), dependencies = {}) {
   const readState = dependencies.readAuthState || readAuthState;
   const fetchImpl = dependencies.fetchImpl || fetch;
-  const state = await readState({ ...env, DB: env.OTHER_DB });
+  // /weeklyLeaderboard requires a real (non-guest) account. A one-time
+  // seeded SH_AUTH_TOKEN/SH_DEVICE_UID secret takes precedence; otherwise
+  // the collector auth state row is used. The token is refreshed through
+  // /web/token on every run so a seeded real session stays alive in cloud.
+  const stateId = String(env.SAKURAZAKA_AUTH_STATE_ID || 'sakurazaka46jp').trim().toLowerCase();
+  let state = env.SH_AUTH_TOKEN && env.SH_DEVICE_UID
+    ? { authToken: env.SH_AUTH_TOKEN, deviceUid: env.SH_DEVICE_UID }
+    : await readState({ ...env, DB: env.OTHER_DB }, stateId);
   if (!state?.authToken || !state?.deviceUid) throw new Error('stationhead auth state unavailable for leaderboard');
+  const refresh = await fetchImpl(`${API_BASE}/web/token`, {
+    method: 'POST',
+    headers: stationheadGuestHeaders(
+      { authToken: state.authToken, deviceUid: state.deviceUid },
+      { referer: 'https://www.stationhead.com/leaderboard' },
+    ),
+    body: '',
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  const refreshed = refresh?.headers?.get?.('authorization')?.replace(/^Bearer\s+/i, '');
+  if (refresh?.ok && refreshed && refreshed !== state.authToken) {
+    state = { ...state, authToken: refreshed };
+    if (!env.SH_AUTH_TOKEN && env.OTHER_DB?.prepare) {
+      await env.OTHER_DB.prepare(
+        'UPDATE sh_worker_collector_state SET auth_token=?, updated_at=? WHERE id=?',
+      ).bind(refreshed, now, stateId).run().catch(() => {});
+    }
+  }
   const response = await fetchImpl(LEADERBOARD_URL, {
     headers: stationheadGuestHeaders(
       { authToken: state.authToken, deviceUid: state.deviceUid },
