@@ -3,9 +3,9 @@
 // Display only: the CO2 sensor daemon and Hey Muse stay
 // resident outside the browser, so this page is a light
 // read-only view over the existing /v1/dashboard.json
-// payload (weather / octopus / environment / switchbot),
-// plus a fixed YouTube playlist embed. X auto-like runs in
-// its own small browser window on the tablet, not here.
+// payload (weather / octopus / environment / switchbot).
+// No media embeds: YouTube was removed 2026-12-22 and X
+// auto-like runs in its own small browser window.
 // It polls every 5 minutes
 // with ETag
 // revalidation and renders the cached payload first, so a slow
@@ -14,24 +14,16 @@
 // the native panel already fetches, cached in the Worker.
 
 // Tauri widget windows load this same page with
-// ?widget=felis|cards|media: one frameless window per
+// ?widget=felis|cards: one frameless window per
 // widget on the desktop, instead of the full kiosk panel.
 // No parameter keeps the kiosk layout unchanged.
 export function widgetMode(search) {
   const value = new URLSearchParams(search ?? '').get('widget');
-  return ['felis', 'cards', 'media'].includes(value) ? value : '';
+  return ['felis', 'cards'].includes(value) ? value : '';
 }
 const TOKEN_KEY = 'hp-panel-token';
 const CACHE_KEY = 'hp-panel-cache';
 const POLL_MS = 5 * 60_000;
-// Same playlist the native panel played (see
-// hp/cloud/src/youtube_playlist_start.js).
-export const YOUTUBE_PLAYLIST_ID = 'PLMWqSdpIVl30';
-export function youtubeEmbedUrl() {
-  return 'https://www.youtube-nocookie.com/embed/videoseries'
-    + `?list=${YOUTUBE_PLAYLIST_ID}`
-    + '&autoplay=1&mute=1&loop=1&playsinline=1&rel=0&enablejsapi=1';
-}
 function num(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -298,25 +290,6 @@ function render(payload) {
   renderEnergy(document.getElementById('energyCard'), data.octopus, data.switchbot);
 }
 
-// Media: YouTube only, fixed (2026-12-22). X auto-like
-// lives in a separate small browser window. Built once
-// so the 5-minute dashboard poll never reloads the embed.
-let mediaReady = false;
-function initMedia() {
-  if (mediaReady) return;
-  mediaReady = true;
-  const youtube = document.getElementById('youtubeCard');
-  heading(youtube, 'YouTube');
-  const frame = document.createElement('iframe');
-  frame.src = youtubeEmbedUrl();
-  frame.title = 'YouTube';
-  frame.loading = 'lazy';
-  frame.referrerPolicy = 'strict-origin-when-cross-origin';
-  frame.allow = 'autoplay; encrypted-media; picture-in-picture';
-  frame.allowFullscreen = true;
-  youtube.append(frame);
-}
-
 const DEMO = {
   weather: {
     startHour: 10,
@@ -414,10 +387,6 @@ async function refresh(state) {
 function showPanel() {
   document.getElementById('pairing').hidden = true;
   document.getElementById('panel').hidden = false;
-  // Only the media widget (or the full panel) loads the
-  // YouTube embed; felis/cards widgets stay light.
-  const widget = widgetMode(location.search);
-  if (!widget || widget === 'media') initMedia();
   tickClock();
   setInterval(tickClock, 20_000);
 }

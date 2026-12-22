@@ -7,7 +7,6 @@ import {
   weatherSymbol,
   widgetMode,
   yen,
-  youtubeEmbedUrl,
 } from '../public/panel.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
@@ -77,34 +76,36 @@ test('weather symbols and latest environment point', () => {
   assert.equal(yen(null), '--');
 });
 
-test('media is YouTube only; no TVer/X/Stationhead cards', async () => {
-  // 2026-12-22: YouTube fixed, TVer deleted, X auto-like
-  // moved to its own small browser window, Stationhead
-  // panel deleted. No rotation, no tabs.
-  for (const id of ['youtubeCard',
-    'weatherCard', 'roomCard', 'energyCard']) {
+test('no media cards; weather/room/energy flank Felis', async () => {
+  // 2026-12-22: YouTube panel deleted (TVer/X/Stationhead
+  // already gone). The three cards flank the centre stage:
+  // weather + room left, energy right. Card interiors are
+  // styled in panel.css, or they collapse into a scrolling
+  // vertical list.
+  for (const id of ['weatherCard', 'roomCard', 'energyCard']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
-  for (const gone of ['tverCard', 'xCard', 'stationheadCard',
-    'cardCard', 'newsCard', 'unpair']) {
+  for (const gone of ['youtubeCard', 'tverCard', 'xCard',
+    'stationheadCard', 'cardCard', 'newsCard', 'unpair',
+    'mediaCard']) {
     assert.doesNotMatch(html, new RegExp(gone), gone);
     assert.doesNotMatch(css, new RegExp(gone), gone);
   }
-  assert.match(css, /"weather \. media"/);
-  assert.doesNotMatch(css, /mediaTabs|mediaTab/);
-  assert.match(youtubeEmbedUrl(),
-    /youtube-nocookie\.com\/embed\/videoseries\?list=PLMWqSdpIVl30/);
-  assert.match(youtubeEmbedUrl(), /autoplay=1&mute=1/);
+  assert.match(css, /"weather \. energy"/);
+  assert.match(css, /"room \. energy"/);
+  for (const cls of ['hours', 'hour', 'big', 'sub', 'chart',
+    'energySummary', 'plugs']) {
+    assert.match(css, new RegExp(`\\.${cls} \\b|\\.${cls} \\{|\\.${cls},`), cls);
+  }
   const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(js, /tver|stationhead|syndication/i);
+  assert.doesNotMatch(js, /youtube-nocookie|initMedia|tver|stationhead|syndication/i);
 });
 
-test('tauri widget mode splits felis, cards and media windows', () => {
+test('tauri widget mode splits felis and cards windows', () => {
   assert.equal(widgetMode('?widget=felis'), 'felis');
   assert.equal(widgetMode('?widget=cards'), 'cards');
-  assert.equal(widgetMode('?widget=media'), 'media');
+  assert.equal(widgetMode('?widget=media'), '');
   assert.equal(widgetMode(''), '');
   assert.equal(widgetMode('?widget=nope'), '');
   assert.match(css, /body\[data-widget="felis"\] \{ background: transparent/);
-  assert.match(css, /body\[data-widget="media"\] \.mediaCard iframe/);
 });
