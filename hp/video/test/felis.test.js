@@ -895,6 +895,29 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.ok(densified.joinVerts > 1000);
   assert.ok(Math.abs(
     densified.apexAfter[0][2] - densified.apexBefore[0][2]) < 0.001);
+  // Under-root raised again, diagonal lower sides
+  // included (2026-12-23 user follow-up: "shift the
+  // root under the bust up a little; the diagonal
+  // lower sides too",
+  // scripts/refine-felis-bowl-underroot-diagonal-up.py):
+  // second, smaller lift after the earlier 6mm one,
+  // 4mm at the bottom of the root ring and 3.2mm on
+  // the diagonal sectors, apex and valley unchanged.
+  const underDiag = base.gltf.extras
+    ?.bustBowlUnderRootDiagonalUp;
+  assert.equal(underDiag?.liftBottomMm, 4);
+  assert.equal(underDiag?.liftDiagonalMm, 3.2);
+  assert.ok(underDiag.underRootYAfter
+    > underDiag.underRootYBefore + 0.0015);
+  assert.ok(underDiag.diagonalRootYAfter
+    > underDiag.diagonalRootYBefore + 0.0015);
+  assert.equal(underDiag.valleyAfterZ,
+    underDiag.valleyBeforeZ);
+  assert.ok(Math.abs(
+    underDiag.apexAfter[0][2]
+    - underDiag.apexBefore[0][2]) < 0.001);
+  assert.ok(underDiag.movedVerts > 100);
+  assert.ok(underDiag.maxMoveMm <= 4);
   assert.equal(yaeba?.side, 'left');
   assert.equal(yaeba?.morphFollow, 'upperTeeth');
   assert.ok(yaeba.tipY < 0.985);
