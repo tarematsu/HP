@@ -557,6 +557,15 @@ test('booth felis base is bundled, no outfit layer', async () => {
     /transitFlare/]) {
     assert.match(felis3dJs, marker);
   }
+  // Arms must not interpenetrate each other either
+  // (2026-12-22 request): an arm-separation guard applied
+  // after every layer staggers the pair in depth/height
+  // and counter-rotates the forearms whenever both fold
+  // across her front, with a matching stagger lying down.
+  for (const marker of [/bothCross/, /armsLow/, /const sep =/,
+    /lieK > 0\.001/]) {
+    assert.match(felis3dJs, marker);
+  }
   // The bust grows only along the author's own BreastSlim
   // vector field in reverse (front only, back untouched);
   // the earlier ad-hoc displacement read unnatural, so no

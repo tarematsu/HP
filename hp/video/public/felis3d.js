@@ -1487,9 +1487,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // through her belly/thighs mid-transition.
       const transitFlare = 0.34 * Math.min(1,
         Math.abs(s.sitVel) + Math.abs(s.lieVel));
-      let armLZ = 1.35 + driftLZ + 0.10 * s.lie - 0.78 * hopAir
+      let armLZ = 1.35 + driftLZ + 0.10 * s.lie - 0.52 * hopAir
         - transitFlare + breath * 0.018 * breathAmp;
-      let armRZ = -1.38 + driftRZ - 0.10 * s.lie + 0.78 * hopAir
+      let armRZ = -1.38 + driftRZ - 0.10 * s.lie + 0.52 * hopAir
         + transitFlare - breath * 0.018 * breathAmp;
       // Elbows keep a soft, wandering bend as the default
       // (she basically never stretches an arm straight,
@@ -1674,6 +1674,50 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const softElbow = (v) => clamp(v, -2.08, -0.52);
       foreLX = softElbow(s.foreLagL);
       foreRX = softElbow(s.foreLagR);
+      // Arm-separation guard, also applied last: when both
+      // forearms fold across her front (clasped/crossed
+      // styles, listening clasp, talking gestures, hands in
+      // her lap) they used to cross in the same plane and
+      // interpenetrate. Real arms pass one in front of the
+      // other, so stagger the pair in depth and height --
+      // left arm a little forward and higher, right a little
+      // back and lower -- counter-rotate the forearms so
+      // the hands meet instead of crossing past each other,
+      // and flare the elbows out a touch. Raised arms (wave/stretch)
+      // are exempt: they are already apart.
+      const bothCross = Math.min(Math.max(0, foreLZ),
+        Math.max(0, -foreRZ));
+      const armsLow = clamp((armLZ - 0.1) / 0.8, 0, 1)
+        * clamp((-armRZ - 0.1) / 0.8, 0, 1);
+      const sep = armsLow * clamp(Math.max(bothCross / 0.30,
+        s.listenK, s.talking ? 0.85 : 0, hopAir,
+        s.sit), 0, 1);
+      if (sep > 0.001) {
+        armLX -= 0.18 * sep;
+        armRX += 0.12 * sep;
+        armLZ -= 0.10 * sep;
+        armRZ += 0.10 * sep;
+        foreLX = softElbow(foreLX - 0.22 * sep);
+        foreRX = softElbow(foreRX + 0.16 * sep);
+        foreLZ -= 0.65 * sep;
+        foreRZ += 0.30 * sep;
+        // Mid-hop her elbows flare out for balance, so the
+        // forearms pass beside each other, not through.
+        armLZ -= 0.20 * hopAir;
+        armRZ += 0.20 * hopAir;
+        armLX += 0.16 * hopAir;
+        armRX -= 0.16 * hopAir;
+      }
+      // Lying/sleeping, both hands tuck toward her cheek in
+      // the curled styles; stagger them the same way in the
+      // rolled frame so one hand rests over the other
+      // instead of through it.
+      if (lieK > 0.001) {
+        armLX -= 0.20 * lieK;
+        armRX += 0.14 * lieK;
+        foreLX = softElbow(foreLX - 0.16 * lieK);
+        foreRX = softElbow(foreRX + 0.11 * lieK);
+      }
       let handLX = s.gesture === 'wave'
         ? Math.sin(s.gestureT * 10.5 + 0.7) * 0.35
         : Math.sin(s.t * 1.3) * 0.06 + wob(17.1, 0.90) * 0.15 * loose;
