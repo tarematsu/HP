@@ -68,8 +68,38 @@ export const FELIS_CAMERA = {
 // normalised model units; colour alpha blends over the
 // dark panel so the line reads soft, not inked.
 export const FELIS_OUTLINE = {
-  width: 0.0009, color: [0.45, 0.34, 0.28, 0.55],
+  width: 0.00075, color: [0.52, 0.40, 0.33, 0.5],
 };
+// Render resolution (2026-12-22): the canvas backing store
+// used to be fixed at 480x702 while the stage displays at
+// ~788x1152 on the Surface Go 3, so the whole figure was
+// upscaled ~1.6x and the outline read as a jagged black
+// edge. The backing store now follows the displayed size
+// at up to 2x supersampling (the loop is capped at 30fps
+// and the model is ~35k triangles, so the tablet GPU has
+// ample fill headroom); a pixel cap keeps huge windows
+// bounded, and sustained slow frames step the scale down.
+export const FELIS_RENDER = {
+  supersample: 2, maxScale: 2, maxPixels: 4_000_000,
+  anisotropy: 8,
+};
+export function felisRenderSize(clientWidth, clientHeight,
+  devicePixelRatio = 1, quality = 1) {
+  const w = Math.floor(clientWidth) || 0;
+  const h = Math.floor(clientHeight) || 0;
+  if (w <= 0 || h <= 0) return { width: 480, height: 702, scale: 1 };
+  const dpr = Math.max(1, devicePixelRatio || 1);
+  let scale = Math.min(dpr * FELIS_RENDER.supersample,
+    FELIS_RENDER.maxScale) * quality;
+  scale = Math.min(scale,
+    Math.sqrt(FELIS_RENDER.maxPixels / (w * h)));
+  scale = Math.max(scale, 0.5);
+  return {
+    width: Math.max(2, Math.round(w * scale)),
+    height: Math.max(2, Math.round(h * scale)),
+    scale,
+  };
+}
 // Resting smile. 0.55 read as not smiling, but 0.82 on
 // top of the painted lip arc read as a fixed, uncanny
 // grin (2026-12-22), so the resting value sits at a
@@ -1172,15 +1202,15 @@ void main() {
   vColor = aColor;
   gl_Position = uMvp * vec4(p, 1.0);
 }`;
-const FRAG = `
-precision mediump float;
+const fragShader = (precision) => `
+precision ${precision} float;
 uniform sampler2D uTex; uniform vec4 uColor; uniform float uUseTex;
 uniform vec3 uCam; uniform float uOutlinePass; uniform float uAlphaTest;
 uniform vec4 uGloss; uniform float uHairBand;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 varying vec3 vColor;
 void main() {
-  if (uOutlinePass > 0.5) { gl_FragColor = vec4(0.45, 0.34, 0.28, 0.55); return; }
+  if (uOutlinePass > 0.5) { gl_FragColor = vec4(0.52, 0.40, 0.33, 0.5); return; }
   vec4 base = uColor;
   if (uUseTex > 0.5) base *= texture2D(uTex, vUv);
   else base.rgb = pow(base.rgb, vec3(0.4545));
@@ -1266,7 +1296,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   const prog = gl.createProgram();
   gl.attachShader(prog,
     compile(gl.VERTEX_SHADER, vertShader(jointNames.length)));
-  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fragShader(
+      gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER,
+        gl.HIGH_FLOAT)?.precision > 0 ? 'highp' : 'mediump')));
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   gl.useProgram(prog);
@@ -1298,6 +1330,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER,
       mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (aniso) {
+      gl.texParameterf(gl.TEXTURE_2D,
+        aniso.TEXTURE_MAX_ANISOTROPY_EXT,
+        Math.min(FELIS_RENDER.anisotropy,
+          gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    }
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
     if (mip) gl.generateMipmap(gl.TEXTURE_2D);
     return tex;
@@ -1450,6 +1489,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     orbitYaw: null, orbitPitch: null,
     orbitYawTarget: null, orbitPitchTarget: null,
     dragMoved: false,
+    renderQuality: 1, slowFrames: 0,
   };
 
   // Pose-style state per category: current index, crossfade
@@ -2767,7 +2807,23 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     };
   })();
 
+  // Keep the backing store matched to the displayed size
+  // (the canvas starts display:none, so clientWidth is 0
+  // until the stage reveals her; checking here covers
+  // reveal, window resizes and quality step-downs alike).
+  function resizeCanvas() {
+    const size = felisRenderSize(canvas.clientWidth,
+      canvas.clientHeight, window.devicePixelRatio,
+      s.renderQuality);
+    if (canvas.width !== size.width
+        || canvas.height !== size.height) {
+      canvas.width = size.width;
+      canvas.height = size.height;
+    }
+  }
+
   function draw() {
+    resizeCanvas();
     const w = canvas.width;
     const h = canvas.height;
     gl.viewport(0, 0, w, h);
@@ -2938,6 +2994,18 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     s.raf = requestAnimationFrame(step);
     if (document.hidden) { s.last = now; return; }
     if (now - s.last < 1000 / 30) return;
+    // Adaptive quality: if frames keep missing the 30fps
+    // budget by a wide margin, step the render scale down
+    // (2x -> 1.7x -> 1.45x -> 1.2x -> 1x) instead of
+    // stuttering; a resident panel must stay smooth.
+    if (now - s.last > 55 && s.renderQuality > 0.5) {
+      if (++s.slowFrames >= 90) {
+        s.slowFrames = 0;
+        s.renderQuality = Math.max(0.5, s.renderQuality * 0.85);
+      }
+    } else if (s.slowFrames > 0) {
+      s.slowFrames -= 1;
+    }
     const dt = Math.min(0.1, (now - s.last) / 1000 || 0.033);
     s.last = now;
     s.t += dt;

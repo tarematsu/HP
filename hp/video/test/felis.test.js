@@ -201,7 +201,8 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_SIT_STYLES, FELIS_LIE_STYLES, FELIS_SLEEP_STYLES,
     FELIS_TAIL_STYLES, FELIS_PALM_STYLES,
     FELIS_SCENES, FELIS_SCENE_POSE_NAMES,
-    FELIS_CAMERA, FELIS_OUTLINE, FELIS_SMILE_BASE } =
+    FELIS_CAMERA, FELIS_OUTLINE, FELIS_SMILE_BASE,
+    FELIS_RENDER, felisRenderSize } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
@@ -240,7 +241,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
     assert.match(felis3dJs, marker);
   }
   assert.match(html, /<canvas class="felisCanvas3d"/);
-  assert.match(css, /#felis\.mode3d \.felisCanvas3d \{ display: block;/);
+  assert.match(css, /#felis\.mode3d \.felisCanvas3d \{[^}]*display: block;/);
   assert.match(felisJs, /import\('\..felis3d\.js'\)/);
   assert.doesNotMatch(felis3dJs, /https?:\/\//);
   assert.match(felis3dJs, /getContext\('webgl'/);
@@ -264,7 +265,24 @@ test('3d renderer is lazy-imported and jointed', async () => {
   // Thin, pale outline instead of the near-black line.
   assert.ok(FELIS_OUTLINE.width <= 0.001);
   assert.ok(FELIS_OUTLINE.color[3] < 0.7);
-  assert.match(felis3dJs, /vec4\(0\.45, 0\.34, 0\.28, 0\.55\)/);
+  // Render resolution follows the displayed size at up to
+  // 2x supersampling (the fixed 480x702 backing store was
+  // upscaled ~1.6x on the tablet and the outline read as
+  // a jagged black edge).
+  assert.equal(FELIS_RENDER.supersample, 2);
+  const tablet = felisRenderSize(788, 1152, 1);
+  assert.equal(tablet.width, 1576);
+  assert.equal(tablet.height, 2304);
+  const phone = felisRenderSize(360, 527, 3);
+  assert.ok(phone.scale <= FELIS_RENDER.maxScale);
+  const huge = felisRenderSize(4000, 4000, 2);
+  assert.ok(huge.width * huge.height
+    <= FELIS_RENDER.maxPixels * 1.01);
+  assert.deepEqual(felisRenderSize(0, 0, 1),
+    { width: 480, height: 702, scale: 1 });
+  assert.match(felis3dJs, /EXT_texture_filter_anisotropic/);
+  assert.match(felis3dJs, /resizeCanvas\(\)/);
+  assert.match(felis3dJs, /vec4\(0\.52, 0\.40, 0\.33, 0\.5\)/);
   // Resting smile: 0.82 read as a fixed uncanny grin over
   // the painted lip arc, so it sits at a natural 0.5.
   assert.equal(FELIS_SMILE_BASE, 0.5);
