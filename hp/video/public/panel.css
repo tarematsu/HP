@@ -471,6 +471,10 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
 .felisStage {
   position: relative;
   display: block;
+  /* The stage box keeps the figure's own aspect; the 3D
+     canvas overflows it sideways (below), so the stage
+     needs its own height when the canvas is absolute. */
+  aspect-ratio: 480 / 702;
   animation: felis-breathe 5.6s ease-in-out infinite;
   transform-origin: 50% 92%;
   /* She strolls inside the fixed centre stage: the
@@ -503,6 +507,22 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
 #felis.figure-loading .felisStage { visibility: hidden; }
 #felis.mode3d .felisCanvas3d {
   display: block; touch-action: none;
+  /* Wider than the stage (FELIS_CANVAS_WIDEN 1.8 in
+     felis3d.js, keep in sync): a hand reaching over a
+     side panel used to cut off at the stage edge, so
+     the canvas extends past it on both sides and the
+     hand renders over the cards (stage z-index 10).
+     Same height, wider aspect = wider horizontal field
+     of view around the same figure. Pointer events stay
+     on the stage-sized button underneath, so the wider
+     canvas never swallows taps meant for the cards. */
+  position: absolute;
+  left: -40%;
+  top: 0;
+  width: 180%;
+  height: 100%;
+  aspect-ratio: auto;
+  pointer-events: none;
   /* Faint warm shadow only: a black drop-shadow halo
      doubled the outline and read as a black silhouette
      edge against the night background (2026-12-22), and

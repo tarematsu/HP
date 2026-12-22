@@ -252,7 +252,8 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_CAMERA, FELIS_OUTLINE, FELIS_LIGHT, glossOfMaterial,
     FELIS_SMILE_BASE,
   FELIS_MOUTH_BASE,
-    FELIS_RENDER, felisRenderSize } =
+    FELIS_RENDER, felisRenderSize,
+    FELIS_CANVAS_WIDEN, felisArmJointPolish } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'sleep']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave', 'panel',
@@ -369,6 +370,23 @@ test('3d renderer is lazy-imported and jointed', async () => {
     <= FELIS_RENDER.maxPixels * 1.01);
   assert.deepEqual(felisRenderSize(0, 0, 1),
     { width: 480, height: 702, scale: 1 });
+  // Canvas wider than the stage (2026-12-22): a reaching
+  // hand renders over the side panels instead of cutting
+  // off at the stage edge; taps stay on the stage button.
+  assert.equal(FELIS_CANVAS_WIDEN, 1.8);
+  assert.match(css, /\.felisCanvas3d \{[^}]*width: 180%;/s);
+  assert.match(css, /\.felisCanvas3d \{[^}]*left: -40%;/s);
+  assert.match(css, /\.felisCanvas3d \{[^}]*pointer-events: none;/s);
+  assert.match(felis3dJs, /dragSurface\.getBoundingClientRect/);
+  // Arm joint polish: pronation couples to the fold across
+  // her front, wrist extension to the elbow fold, both
+  // clamped to natural ranges.
+  const polish = felisArmJointPolish(-1.4, 0.5, 0);
+  assert.ok(polish.foreY < -0.2 && polish.foreY >= -0.4);
+  assert.ok(polish.handX > 0.05 && polish.handX <= 0.30);
+  assert.ok(felisArmJointPolish(-0.3, 0, 0).foreY === 0);
+  assert.ok(felisArmJointPolish(-1.9, -1.2, 0.5).handX <= 0.30);
+  assert.match(felis3dJs, /foreLagZL/);
   assert.match(felis3dJs, /EXT_texture_filter_anisotropic/);
   assert.match(felis3dJs, /resizeCanvas\(\)/);
   assert.match(felis3dJs, /uOutlineStyle/);

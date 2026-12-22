@@ -144,9 +144,42 @@ export const FELIS_LIGHT = {
 // ample fill headroom); a pixel cap keeps huge windows
 // bounded, and sustained slow frames step the scale down.
 export const FELIS_RENDER = {
-  supersample: 2, maxScale: 2, maxPixels: 4_000_000,
+  // Pixel cap raised with the widened canvas below: most
+  // of the extra width is transparent, so the figure
+  // keeps its supersampling instead of paying for the
+  // empty sides.
+  supersample: 2, maxScale: 2, maxPixels: 5_500_000,
   anisotropy: 8,
 };
+// The 3D canvas is wider than the stage box (panel.css
+// .felisCanvas3d, 180% wide centred): the stage used to
+// clip her hand at its edge when she reached over a side
+// panel, so the hand visibly cut off at an invisible
+// boundary (2026-12-22 user). Widening only the canvas
+// (same height, wider aspect) expands the horizontal
+// field of view around the same figure, and the canvas
+// sits above the cards, so a reaching hand now renders
+// over the panel surface. Touch coordinates stay in
+// stage space: the drag handlers measure against the
+// stage box, not the canvas.
+export const FELIS_CANVAS_WIDEN = 1.8;
+// Arm joint polish (2026-12-22 user: the arm joints
+// looked a little off). Measured on the rig by FK: the
+// elbow angle itself was sound, but the forearm carried
+// no pronation, so the palm faced backward in clasped
+// poses, and the wrist wandered independently into a
+// visible kink. Pronation couples to how far the
+// forearm folds across her front (foreZ), the wrist
+// extends a touch as the elbow folds and its wander is
+// clamped to a natural range.
+export function felisArmJointPolish(foreX, foreZ, handX) {
+  const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  return {
+    foreY: clampN(-foreZ * 0.45, -0.40, 0.40),
+    handX: clampN(handX
+      + clampN(-foreX - 0.40, 0, 1) * 0.10, -0.38, 0.30),
+  };
+}
 export function felisRenderSize(clientWidth, clientHeight,
   devicePixelRatio = 1, quality = 1) {
   const w = Math.floor(clientWidth) || 0;
@@ -1808,6 +1841,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     headLagVX: 0, headLagVY: 0, sitVel: 0, lieVel: 0,
     talkEnergy: 0, doubleBlink: false, listenK: 0,
     foreLagL: -0.3, foreLagLV: 0, foreLagR: -0.3, foreLagRV: 0,
+    foreLagZL: 0, foreLagZLV: 0, foreLagZR: 0, foreLagZRV: 0,
     handLagL: 0, handLagLV: 0, handLagR: 0, handLagRV: 0,
     idleAct: null, idleActT: 9, idleActDir: 1, nextIdleActAt: 7,
     gesture: null, gestureT: 9, gestureSide: 1,
@@ -1890,8 +1924,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   // treating a click as a tap, and a petting swipe
   // suppresses that click.
   let drag = null;
-  canvas.addEventListener('pointerdown', (event) => {
-    const rect = canvas.getBoundingClientRect();
+  // The canvas is wider than the stage and pointer-events
+  // none (panel.css), so strokes land on the stage-sized
+  // button and coordinates are measured against the stage
+  // box -- the same space felisBodyHit/felisTickleZone
+  // were authored in.
+  const dragSurface = canvas.parentElement || canvas;
+  dragSurface.addEventListener('pointerdown', (event) => {
+    const rect = dragSurface.getBoundingClientRect();
     const hit = rect.width && rect.height && felisBodyHit(
       (event.clientX - rect.left) / rect.width,
       (event.clientY - rect.top) / rect.height);
@@ -1902,14 +1942,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       petted: false,
     } : null;
   });
-  canvas.addEventListener('pointermove', (event) => {
+  dragSurface.addEventListener('pointermove', (event) => {
     if (!drag) return;
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
     drag.x = event.clientX;
     drag.y = event.clientY;
     drag.travel += Math.hypot(dx, dy);
-    const rect = canvas.getBoundingClientRect();
+    const rect = dragSurface.getBoundingClientRect();
     if (drag.travel - drag.lastPetTravel
         >= FELIS_DRAG.petTravelPx && rect.width && rect.height) {
       // Petting stroke: tickle wherever the finger is,
@@ -1934,8 +1974,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     }
     drag = null;
   };
-  canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
+  dragSurface.addEventListener('pointerup', endDrag);
+  dragSurface.addEventListener('pointercancel', endDrag);
 
   function pose(dt) {
     const ease = (cur, target, rate) => lerp(cur, target, 1 - Math.exp(-rate * dt));
@@ -2776,6 +2816,16 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         foreLX, 52, 9.5);
       [s.foreLagR, s.foreLagRV] = flop(s.foreLagR, s.foreLagRV,
         foreRX, 52, 9.5);
+      // The elbow's bend plane (foreZ) trails on the same
+      // spring: it used to snap instantly while foreX
+      // lagged, so the elbow visibly re-aimed mid-gesture
+      // (2026-12-22 joint polish).
+      [s.foreLagZL, s.foreLagZLV] = flop(s.foreLagZL,
+        s.foreLagZLV, foreLZ, 52, 9.5);
+      [s.foreLagZR, s.foreLagZRV] = flop(s.foreLagZR,
+        s.foreLagZRV, foreRZ, 52, 9.5);
+      foreLZ = s.foreLagZL;
+      foreRZ = s.foreLagZR;
       // Soft-elbow guard, applied last so no layer above
       // (style table, gesture, drift, spring overshoot) can
       // straighten or hyperextend an elbow, and no deep
@@ -2794,7 +2844,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // with the arm reaching down/back, the elbow may
       // nearly straighten; the loose-bend rule still holds
       // for every forward/raised arm.
-      const softElbow = (v, armX = 0) => clamp(v, -2.08,
+      // Deep-fold cap eased from -2.08 to -1.92: past
+      // ~110 degrees the elbow skinning pinched into a
+      // sharp point (2026-12-22 joint polish).
+      const softElbow = (v, armX = 0) => clamp(v, -1.92,
         armX > 0.15 ? 0.05 : (s.sit > 0.5 && armX > 0 ? -0.05 : -0.34));
       foreLX = softElbow(s.foreLagL, armLX);
       foreRX = softElbow(s.foreLagR, armRX);
@@ -2928,11 +2981,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         foreLX = softElbow(foreLX - 0.16 * lieK, armLX);
         foreRX = softElbow(foreRX + 0.11 * lieK, armRX);
       }
+      // Wrist wander kept small (2026-12-22 joint polish):
+      // the old amplitude kinked the wrist against the
+      // forearm at rest. The wave still flops freely.
       let handLX = s.gesture === 'wave'
-        ? Math.sin(s.gestureT * 10.5 + 0.7) * 0.35
-        : Math.sin(s.t * 1.3) * 0.06 + wob(17.1, 0.90) * 0.15 * loose;
-      let handRX = Math.sin(s.t * 1.3 + 1) * 0.06
-        + wob(18.6, 0.85) * 0.15 * loose;
+        ? Math.sin(s.gestureT * 10.5 + 0.7) * 0.32
+        : Math.sin(s.t * 1.3) * 0.035 + wob(17.1, 0.90) * 0.08 * loose;
+      let handRX = Math.sin(s.t * 1.3 + 1) * 0.035
+        + wob(18.6, 0.85) * 0.08 * loose;
       // Panel play: the reaching wrist flattens so the
       // palm/fingertips meet the panel surface.
       if (panelK > 0.001) {
@@ -2948,16 +3004,21 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         handLX, 68, 10);
       [s.handLagR, s.handLagRV] = flop(s.handLagR, s.handLagRV,
         handRX, 68, 10);
+      // Joint polish last: forearm pronation coupled to
+      // the fold across her front, wrist extension coupled
+      // to the elbow fold (felisArmJointPolish).
+      const polishL = felisArmJointPolish(foreLX, foreLZ, s.handLagL);
+      const polishR = felisArmJointPolish(foreRX, foreRZ, s.handLagR);
       setAnim('UpperArm.L', null, [armLX, 0, armLZ], null);
       setAnim('UpperArm.R', null, [armRX, 0, armRZ], null);
-      setAnim('LowerArm.L', null, [foreLX, 0, foreLZ], null);
-      setAnim('LowerArm.R', null, [foreRX, 0, foreRZ], null);
+      setAnim('LowerArm.L', null, [foreLX, polishL.foreY, foreLZ], null);
+      setAnim('LowerArm.R', null, [foreRX, polishR.foreY, foreRZ], null);
       setAnim('Hand.L', null,
-        [s.handLagL, wob(19.3, 0.7) * 0.08 * loose,
-          wob(20.9, 0.8) * 0.11 * loose], null);
+        [polishL.handX, wob(19.3, 0.7) * 0.05 * loose,
+          wob(20.9, 0.8) * 0.06 * loose], null);
       setAnim('Hand.R', null,
-        [s.handLagR, wob(22.1, 0.66) * 0.08 * loose,
-          wob(23.5, 0.76) * 0.11 * loose], null);
+        [polishR.handX, wob(22.1, 0.66) * 0.05 * loose,
+          wob(23.5, 0.76) * 0.06 * loose], null);
       // Palms: each hand drifts between its ten patterns
       // (open, half-closed, soft fist, cat paw...) on its
       // own clock, with context layered over -- waving and
