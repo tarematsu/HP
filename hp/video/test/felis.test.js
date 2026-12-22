@@ -747,6 +747,25 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.equal(bustRestored?.reference, 'a4d4676ac');
   assert.ok(bustRestored.apexAfter[2] < bustRestored.apexBefore[2] - 0.015);
   assert.ok(bustRestored.movedVerts > 1000);
+  // Bowl bust (2026-12-23 user feedback, scripts/
+  // make-felis-bowl-bust.py): incremental enlargement /
+  // smoothing kept worsening the shape, so each lobe was
+  // rebuilt as an analytic dome (chest-wall base + radial
+  // profile, footprint radii x 37mm / y 54mm top / 47mm
+  // bottom, height 40mm). Symmetric by construction
+  // (|x| only), apex z about 0.112 on both sides, outfit
+  // shape preserved through the bustOriginal morph.
+  const bustBowl = base.gltf.extras?.bustBowl;
+  assert.deepEqual(bustBowl?.centre, [0.033, 0.844]);
+  assert.deepEqual(bustBowl?.radii, [0.037, 0.054, 0.047]);
+  assert.equal(bustBowl?.heightMm, 40);
+  assert.ok(bustBowl.movedVerts > 300);
+  assert.ok(Math.abs(
+    bustBowl.apexAfter[0][2] - bustBowl.apexAfter[1][2]) < 0.001);
+  assert.ok(bustBowl.apexAfter[0][2] > 0.108);
+  assert.ok(Math.abs(
+    Math.abs(bustBowl.apexAfter[0][0])
+    - Math.abs(bustBowl.apexAfter[1][0])) < 0.001);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
