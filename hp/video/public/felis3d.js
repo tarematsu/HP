@@ -45,17 +45,9 @@ export const isHairOrEarMaterial = (name) =>
 // ~30% the same day (spec, rim, sheen and the angel
 // ring together) once the unified chandelier lighting
 // made the highlights answer from two lamps at once.
-// Hair then went more anime-illustration (2026-12-22):
-// the broad sheen dropped and the spec tightened, while
-// the angel-ring band strengthened -- illustration shine
-// is a defined band, not a glossy wash. The fragment
-// shader adds hair-only cel steps and saturation on top
-// (keyed off hairBand > 0), so the painted lilToon bands
-// in the hair texture read as flat colour areas again
-// instead of a pale gradient.
 export const glossOfMaterial = (name) => {
   const n = (name || '').toLowerCase();
-  if (/hair|ear|tail/.test(n)) return [0.30, 96, 0.25, 0.04, 0.32];
+  if (/hair|ear|tail/.test(n)) return [0.30, 64, 0.25, 0.07, 0.22];
   if (/nail/.test(n)) return [0.36, 96, 0.15, 0.04, 0];
   if (/rinneskin|skin/.test(n)) return [0.05, 20, 0.10, 0.04, 0];
   if (/body|face/.test(n)) return [0.10, 48, 0.10, 0.03, 0];
@@ -1407,26 +1399,6 @@ void main() {
   float shade = stepShade * 0.45 + (0.80 + 0.22 * diff) * 0.55;
   vec3 shadowTint = mix(vec3(0.96, 0.94, 1.02),
     vec3(1.04, 0.99, 0.92), diff);
-  // Anime-illustration hair (2026-12-22): hair, ears and
-  // tail (the only materials with a hair band) leave the
-  // soft continuous shading behind -- saturated base
-  // colour, three hard cel steps with a warm amber shadow
-  // colour, so each strand bundle reads as flat painted
-  // areas with a clear shadow edge like an illustration,
-  // not a smooth 3D gradient. Skin and face keep the
-  // gentle shading above.
-  float hair = step(0.001, uHairBand);
-  float luma = dot(base.rgb, vec3(0.299, 0.587, 0.114));
-  base.rgb = mix(base.rgb,
-    mix(vec3(luma), base.rgb, 1.5), hair);
-  float cel = 0.66
-    + 0.14 * smoothstep(0.30, 0.34, diff)
-    + 0.13 * smoothstep(0.52, 0.56, diff)
-    + 0.13 * smoothstep(0.72, 0.76, diff);
-  shade = mix(shade, cel, hair);
-  shadowTint = mix(shadowTint,
-    mix(vec3(1.04, 0.66, 0.40), vec3(1.06, 1.00, 0.90),
-      smoothstep(0.30, 0.72, diff)), hair);
   vec3 viewDir = normalize(uCam - vWorld);
   float ndv = max(dot(n, viewDir), 0.0);
   float fres = pow(1.0 - ndv, 3.0);
@@ -1443,17 +1415,11 @@ void main() {
   // soft sheen skin and hair carry between highlights.
   float spec = pow(ndh, uGloss.y) * uGloss.x
     + pow(ndh, 8.0) * uGloss.w;
-  // Angel ring: where hair normals tilt partway toward
-  // the chandeliers, the anime hair shine. Drawn as a
-  // defined illustration band -- narrow, with firm edges
-  // and a fainter second band below it -- rather than a
-  // broad soft glow (2026-12-22).
+  // Angel ring: a soft band where hair normals tilt
+  // partway toward the chandeliers, the anime hair shine.
   vec3 keyUp = normalize(keyL + keyR);
-  float ring = smoothstep(0.16, 0.34, n.y)
-    * smoothstep(0.82, 0.58, n.y)
-    + 0.35 * smoothstep(-0.28, -0.10, n.y)
-      * smoothstep(0.12, -0.02, n.y);
-  float band = uHairBand * ring
+  float band = uHairBand
+    * smoothstep(0.05, 0.45, n.y) * smoothstep(0.95, 0.55, n.y)
     * pow(ndv, 1.5) * max(dot(n, keyUp), 0.0);
   vec3 col = base.rgb * shade * shadowTint
     + (rimWarm + spec) * ${glVec3(FELIS_LIGHT.warm)}
