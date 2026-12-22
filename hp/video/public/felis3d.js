@@ -90,7 +90,7 @@ export const isHairOrEarMaterial = (name) =>
 // made the highlights answer from two lamps at once.
 export const glossOfMaterial = (name) => {
   const n = (name || '').toLowerCase();
-  if (/hair|ear|tail/.test(n)) return [0.30, 64, 0.25, 0.07, 0.22];
+  if (/hair|ear|tail/.test(n)) return [0.22, 64, 0.20, 0.05, 0.14];
   if (/nail/.test(n)) return [0.36, 96, 0.15, 0.04, 0];
   if (/rinneskin|skin/.test(n)) return [0.05, 20, 0.10, 0.04, 0];
   if (/body|face/.test(n)) return [0.10, 48, 0.10, 0.03, 0];
@@ -244,7 +244,7 @@ export const FELIS_MOUTH_BASE = 0.38;
 // different strengths. Scene tables carry their own values;
 // idle moments drift through the gentler presets.
 export const FELIS_EXPRESSIONS = {
-  neutral: { smile: 0.5, joy: 0, alert: 0, blush: 0.15, lid: 0 },
+  neutral: { smile: 0.58, joy: 0.3, alert: 0, blush: 0.35, lid: 0.08 },
   joy: { smile: 0.9, joy: 1, alert: 0.15, blush: 0.55, lid: 0.22 },
   shy: { smile: 0.72, joy: 1.1, alert: -0.1, blush: 1, lid: 0.42 },
   ecstasy: { smile: 0.85, joy: 1.3, alert: -0.15, blush: 0.9, lid: 0.72 },
@@ -1945,7 +1945,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     sitT: 0, lieT: 0, sleepyT: 0,
     mouth: FELIS_MOUTH_BASE, mouthTarget: 0, talking: false, listening: false,
     smile: FELIS_SMILE_BASE, smileOverride: null,
-    exprJoy: 0, exprAlert: 0, blush: 0.15, exprOverride: null,
+    exprJoy: 0.3, exprAlert: 0, blush: 0.35, exprOverride: null,
     idleExpr: null, idleExprUntil: 0, nextIdleExprAt: 9,
     blinkPhase: 9, gazeX: 0, gazeY: 0, gazeTX: 0, gazeTY: 0, tilt: 0, tiltT: 0,
     moving: 0, moveDir: 1, moveSpeed: 1,
@@ -2163,10 +2163,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     {
       const tickleK = s.reduced ? 0
         : Math.sin(clamp(s.tickleT / 1.1, 0, 1) * Math.PI) ** 2;
-      let joyT = 0.12 * s.talkEnergy + 0.85 * tickleK;
+      let joyT = 0.3 + 0.12 * s.talkEnergy + 0.85 * tickleK;
       let alertT = (s.listening ? 0.3 : 0)
         + 0.1 * s.talkEnergy;
-      let blushT = 0.15 + 0.55 * tickleK
+      let blushT = 0.35 + 0.55 * tickleK
         + 0.1 * s.talkEnergy;
       if (sceneTable) {
         const b = sceneTable.base;

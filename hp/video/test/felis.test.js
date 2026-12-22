@@ -556,6 +556,11 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // wide oval not a dot, smile corner travel halved toward
   // the reference scale, chin rounded/forward.
   assert.equal(base.gltf.extras?.mouthJawPolished, true);
+  // Cute face (2026-12-23, scripts/cute-felis-face.py):
+  // fuller cheeks, bigger/lower eyes, vivid iris repaint,
+  // stronger blush, flat face normals (no grey muzzle
+  // band), warmed hair highlight bands.
+  assert.equal(base.gltf.extras?.cuteFace, true);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
