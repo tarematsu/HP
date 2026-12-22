@@ -238,7 +238,7 @@ header {
 /* The energy card spans both rows; cap the bar chart so
    it does not stretch into a tower, and pin it low. */
 #energyCard .chart { flex: none; height: 52%; margin-top: auto; }
-.plugs { color: var(--muted); font-size: .95rem; margin-top: .55rem; font-variant-numeric: tabular-nums; }
+.plugs { color: var(--muted); font-size: .95rem; margin-top: .55rem; padding-right: 3.2rem; font-variant-numeric: tabular-nums; }
 
 .empty { color: var(--muted); }
 
