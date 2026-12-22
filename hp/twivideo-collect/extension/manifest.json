@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Felis TwiVideo Collect",
+  "version": "1.0.0",
+  "description": "HomePanel TwiVideo collection (small window)",
+  "host_permissions": ["http://127.0.0.1:17331/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://twivideo.net/*", "https://www.twivideo.net/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

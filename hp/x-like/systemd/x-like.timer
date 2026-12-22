@@ -1,0 +1,8 @@
+[Unit]
+Description=X session slots (TwiVideo collect + auto-like)
+[Timer]
+OnCalendar=*-*-* 06,12,18,20:00:00
+RandomizedDelaySec=3600
+Persistent=false
+[Install]
+WantedBy=timers.target

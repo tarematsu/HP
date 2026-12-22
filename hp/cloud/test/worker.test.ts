@@ -52,6 +52,52 @@ describe("HomePanel Worker", () => {
     expect(invalidApiUrls.status).toBe(400);
   });
 
+  it("accepts a paired device for Twivideo import (tablet collector)", async () => {
+    const secret = "twivideo-collector-secret-0123456789";
+    const digest = await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(secret));
+    const secretHash = [...new Uint8Array(digest)]
+      .map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const bucket = (env as TestEnv & { DATA_BUCKET: R2Bucket }).DATA_BUCKET;
+    await bucket.put("pairing/state.json", JSON.stringify({
+      devices: [{
+        id: "twivideocollector", secretHash,
+        label: "TwiVideo Collector", createdAt: Date.now(),
+      }],
+      codes: [],
+    }));
+    try {
+      // Paired auth passes the gate; payload validation then
+      // rejects the empty URL list with 400 (not 401).
+      const paired = await SELF.fetch(
+        "https://example.test/v1/native/twivideo-import", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer pair.twivideocollector.${secret}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            sourceUrl: "https://twivideo.net/?trending", urls: [],
+          }),
+        });
+      expect(paired.status).toBe(400);
+      const wrong = await SELF.fetch(
+        "https://example.test/v1/native/twivideo-import", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer pair.twivideocollector.wrong-secret-0123456789",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            sourceUrl: "https://twivideo.net/?trending", urls: [],
+          }),
+        });
+      expect(wrong.status).toBe(401);
+    } finally {
+      await bucket.delete("pairing/state.json");
+    }
+  });
+
   it("requires bearer auth and returns ETag/304 for dashboard JSON", async () => {
     await updateState(env, { source: "news", observedAt: Date.now(), payload: { headlines: [] } });
     expect((await SELF.fetch("https://example.test/v1/dashboard.json")).status).toBe(401);

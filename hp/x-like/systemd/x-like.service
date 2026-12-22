@@ -1,0 +1,5 @@
+[Unit]
+Description=X session small windows (TwiVideo collect, then auto-like)
+[Service]
+Environment=DISPLAY=:0
+ExecStart=/home/debian/.local/bin/x-session.sh

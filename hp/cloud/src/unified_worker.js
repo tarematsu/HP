@@ -4,6 +4,7 @@ import { spotifyArtistChartHistoryResponse } from './spotify_artist_chart_read.t
 import { stationheadLeaderboardProbeStatusResponse } from './stationhead_leaderboard_probe_status.ts';
 import { requestFamily } from './unified_routes.js';
 import { authorizedDevice, deviceIdFromRequest } from './auth';
+import { authorizedPairedDevice } from './pairing';
 import { shouldRefreshTverFeed, tverFeedResponse } from './tver_feed_runtime.js';
 import { dispatchTverFeedRefresh } from './tver_feed_refresh_coordinator.js';
 import { tverFeedObservability } from './tver_feed_observability.js';
@@ -276,7 +277,13 @@ export default {
         return new Response(null, { status: 405, headers: { Allow: 'POST', 'Cache-Control': 'no-store' } });
       }
       const deviceId = deviceIdFromRequest(request);
-      if (!deviceId || !authorizedDevice(request, env, deviceId)) return unauthorizedVideoResponse();
+      // Native device token, or a paired device (the Debian tablet
+      // collector registers through the pairing flow; no token is
+      // embedded in the collector).
+      const deviceAuthorized = deviceId && authorizedDevice(request, env, deviceId);
+      if (!deviceAuthorized && !await authorizedPairedDevice(request, env)) {
+        return unauthorizedVideoResponse();
+      }
       const contentLength = Number(request.headers.get('content-length') || 0);
       if (contentLength > 512 * 1024) {
         return Response.json({ ok: false, error: 'Payload too large' }, { status: 413 });

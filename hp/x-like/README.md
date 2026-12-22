@@ -10,6 +10,11 @@ Chromiumウィンドウでやる形（2026-12-22）。
   `NG_WORDS` を編集（ネイティブの274語は未移行）。
 - `scripts/x-like-window.sh` — 420x700の小窓で専用
   プロファイル（`~/.config/x-like-chromium`）起動。
-  初回はこの窓でXにログインする。
-- タブレットでは systemd user timer で6/12/18/22時に
-  ランダム遅延付きで起動する。
+  初回はこの窓でXにログインする（手動起動時は
+  `X_LIKE_KEEP_OPEN=1` で窓を開いたままにできる。
+  定時実行ではセッション後に自動で閉じる）。
+- `scripts/x-session.sh` — 1回のセッション。先に
+  TwiVideo収集（`hp/twivideo-collect/`）の小窓、次に
+  自動いいねの小窓を順に実行する（ネイティブ時代の形）。
+- タブレットでは systemd user timer で6/12/18/20時台に
+  ランダム遅延付きで起動する（`systemd/` のユニット）。
