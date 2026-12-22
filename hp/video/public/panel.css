@@ -302,7 +302,15 @@ header {
   left: 0;
   top: 0;
   z-index: 10;
-  width: min(46vw, calc(90dvh * 480 / 702));
+  /* Bigger than the screen height (2026-12-22): at
+     90dvh her thigh-up frame ended above the bottom
+     edge, so the cut across her legs floated in mid-air
+     over the rug. At 112dvh she reads about a quarter
+     larger and the frame edge falls below the screen,
+     so her legs simply continue off the bottom. Her
+     ears sit ~9% into the canvas, so they stay clear
+     of the top edge. */
+  width: min(54vw, calc(112dvh * 480 / 702));
   pointer-events: none;
   text-align: center;
   will-change: transform;
@@ -465,7 +473,7 @@ header {
   box-shadow: 0 0 0 .18rem rgb(120 190 255 / .55);
 }
 @media (max-width: 60rem) {
-  #felis { width: min(40vw, calc(56dvh * 480 / 702)); }
+  #felis { width: min(46vw, calc(68dvh * 480 / 702)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .felisStage { animation: none; }

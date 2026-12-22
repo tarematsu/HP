@@ -353,7 +353,11 @@ function initFelis() {
     const width = root.offsetWidth;
     const height = root.offsetHeight;
     const x = Math.max(0, (innerWidth - width) / 2);
-    const y = Math.max(0, (innerHeight - height) / 2);
+    // No clamp on y: the stage is taller than the screen
+    // now, so centring pushes both edges off-screen and
+    // her legs run off the bottom instead of ending in
+    // a visible cut above it.
+    const y = (innerHeight - height) / 2;
     if (instant) root.style.transitionDuration = '0s';
     root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
     if (instant) requestAnimationFrame(() => { root.style.transitionDuration = ''; });
