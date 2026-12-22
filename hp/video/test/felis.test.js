@@ -918,6 +918,26 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     - underDiag.apexBefore[0][2]) < 0.001);
   assert.ok(underDiag.movedVerts > 100);
   assert.ok(underDiag.maxMoveMm <= 4);
+  // Edited joins faired, bowl untouched (2026-12-23
+  // user follow-up: "the edited places look bumpy;
+  // smooth them, but do not ruin the beautiful bust
+  // shape", scripts/smooth-felis-edited-joins.py):
+  // weighted Taubin over the root/under/side,
+  // shoulder, armpit, neck-base and band-floor
+  // joins, dome interior and valley at weight 0,
+  // displacement capped, shading normals faired
+  // with the same mask.
+  const joins = base.gltf.extras?.editedJoinsSmoothed;
+  assert.ok(joins?.joinVerts > 1000);
+  assert.ok(joins.joinLapAfter.p90Mm
+    < joins.joinLapBefore.p90Mm - 0.2);
+  assert.ok(joins.normalLapAfter.p90Mm
+    < joins.normalLapBefore.p90Mm * 0.6);
+  assert.equal(joins.domeDispMaxMm, 0);
+  assert.deepEqual(joins.apexAfter, joins.apexBefore);
+  assert.equal(joins.valleyAfterZ, joins.valleyBeforeZ);
+  assert.ok(joins.dispMaxMm <= joins.capMm);
+  assert.equal(joins.boundaryAfter, 0);
   assert.equal(yaeba?.side, 'left');
   assert.equal(yaeba?.morphFollow, 'upperTeeth');
   assert.ok(yaeba.tipY < 0.985);
