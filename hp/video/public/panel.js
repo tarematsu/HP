@@ -86,8 +86,8 @@ export function latestEnvironment(environment) {
       return {
         t: num(point.t),
         co2: num(point.co2),
-        temperature: num(point.temperature),
-        humidity: num(point.humidity),
+      temperature: num(point.temperature),
+      humidity: num(point.humidity),
       };
     }
   }
@@ -290,16 +290,18 @@ function render(payload) {
   const octopus = record(data.octopus);
   const profile = list(octopus.profile);
   const today = profile.length ? record(profile[profile.length - 1]) : {};
-  dispatchEvent(new CustomEvent('felis-env', {
-    detail: {
-      co2: room?.co2 ?? null,
-      temperature: room?.temperature ?? null,
-      humidity: room?.humidity ?? null,
-      elecMonthKwh: num(record(octopus.thisMonth).projectedUsage),
-      elecTodayKwh: today.currentComplete
-        ? num(today.currentTotal) : null,
-    },
-  }));
+  const envDetail = {
+    co2: room?.co2 ?? null,
+    temperature: room?.temperature ?? null,
+    humidity: room?.humidity ?? null,
+    elecMonthKwh: num(record(octopus.thisMonth).projectedUsage),
+    elecTodayKwh: today.currentComplete
+      ? num(today.currentTotal) : null,
+  };
+  // felis.js loads after panel.js, so the first render's
+  // event would be missed; stash it for pickup at init.
+  window.__felisEnv = envDetail;
+  dispatchEvent(new CustomEvent('felis-env', { detail: envDetail }));
 }
 
 const DEMO = {
@@ -314,8 +316,8 @@ const DEMO = {
     history: Array.from({ length: 96 }, (_, i) => ({
       t: Date.now() - (95 - i) * 900_000,
       co2: 620 + Math.round(260 * Math.sin(i / 11)),
-      temperature: 21.4,
-      humidity: 44,
+    temperature: 21.4,
+    humidity: 44,
     })),
   },
   octopus: {

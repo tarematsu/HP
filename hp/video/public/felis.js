@@ -1260,8 +1260,7 @@ function initFelis() {
       bridge.send(JSON.stringify({ type: 'env', ...latestEnv }));
     } catch { /* bridge went away */ }
   }
-  addEventListener('felis-env', (event) => {
-    const detail = event.detail ?? {};
+  function acceptEnv(detail) {
     const pick = (v) => (typeof v === 'number'
       && Number.isFinite(v) ? v : null);
     latestEnv = {
@@ -1272,7 +1271,9 @@ function initFelis() {
       elecTodayKwh: pick(detail.elecTodayKwh),
     };
     sendEnv();
-  });
+  }
+  addEventListener('felis-env', (event) => acceptEnv(event.detail ?? {}));
+  if (window.__felisEnv) acceptEnv(window.__felisEnv);
 
   // Irregular pose changes between conversations. Speaking
   // or listening, hidden pages and reduced-motion pause it.
