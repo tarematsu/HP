@@ -54,12 +54,51 @@
   }
 
   async function run() {
-    // Hide ads like the native collector did.
+    // Remove ads in-page (the tablet also uses ad-blocking
+    // DNS): hide ad slots, drop foreign iframes and fixed
+    // overlay banners, and neutralize popups.
     const style = document.createElement('style');
     style.textContent =
       'ins.adsbygoogle,[id^="google_ads"],[id*="ad-container"],' +
-      '[class*="ad-slot"],[data-ad]{display:none!important}';
+      '[class*="ad-slot"],[class*="ad_container"],[data-ad],' +
+      '[data-adunit],[aria-label*="広告"],[title*="広告"],' +
+      'iframe[src*="doubleclick"],iframe[src*="googlesyndication"],' +
+      'iframe[src*="adservice"],iframe[src*="popads"],' +
+      'iframe[src*="exoclick"],iframe[src*="trafficjunky"]' +
+      '{display:none!important;visibility:hidden!important;' +
+      'pointer-events:none!important}';
     document.head?.appendChild(style);
+    const sweepAds = () => {
+      for (const frame of document.querySelectorAll('iframe')) {
+        const src = frame.getAttribute('src') || '';
+        if (src && !/twivideo\.net/.test(src)) frame.remove();
+      }
+      for (const el of document.querySelectorAll('body *')) {
+        const marker = (el.id + ' ' + el.className).toString();
+        if (/(広告|advert|sponsor|promotion|ad[-_ ]?(popup|modal|overlay|interstitial|banner))/i
+            .test(marker)) {
+          el.style.setProperty('display', 'none', 'important');
+          continue;
+        }
+        // Fixed/sticky overlay banners pinned to the bottom
+        // that are not part of the site chrome.
+        const rect = el.getBoundingClientRect?.();
+        if (rect && rect.height > 40 && rect.height < 260 &&
+            rect.width > window.innerWidth * 0.7 &&
+            rect.bottom > window.innerHeight - 4 &&
+            getComputedStyle(el).position === 'fixed' &&
+            !el.querySelector('a[href*="/api/video.php"]')) {
+          el.style.setProperty('display', 'none', 'important');
+        }
+      }
+    };
+    sweepAds();
+    let sweepQueued = false;
+    new MutationObserver(() => {
+      if (sweepQueued) return;
+      sweepQueued = true;
+      setTimeout(() => { sweepQueued = false; sweepAds(); }, 500);
+    }).observe(document.documentElement, { childList: true, subtree: true });
 
     const state = loadState();
     if (pageIndex === 0) {
@@ -70,6 +109,7 @@
     }
     // Scroll to load more cards, collecting as we go.
     for (let step = 0; step < 6; step += 1) {
+      sweepAds();
       collectFromDom(state);
       window.scrollBy(0, window.innerHeight * 0.9);
       await sleep(1_200);

@@ -7,7 +7,11 @@ Chromiumウィンドウでやる形（2026-12-22）。ネイティブ停止後
 - `extension/` — twivideo.net の trending → ranking → like を
   巡回し、`/api/video.php?id=` リンク（ページごと上限あり、
   合計240）と直接の video.twimg.com URLを集めて、ループ
-  バックの中継へ渡す。広告は非表示、画像は読み込まない。
+  バックの中継へ渡す。画像は読み込まない。広告は
+  ページ内JS/CSSで排除（広告スロット非表示、外部iframe
+  除去、下部固定バナー非表示）し、タブレット自体も
+  広告ブロックDNS（AdGuard DNS 94.140.14.14/15.15）を
+  NetworkManagerに設定済み。
 - `scripts/collect-relay.py` — 127.0.0.1:17331 で1回だけ受信。
   APIリンクのリダイレクトを解決（30日キャッシュ、ネイティブ
   同様）し、最大200件を
