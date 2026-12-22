@@ -51,7 +51,8 @@ export const CONVERSATION_BRIDGE_URL =
 // re-applied once the 3D figure is ready; felis3d.js
 // lazy-loads and caches each outfit GLB. Pure helpers.
 export const FELIS_OUTFIT_STORAGE_KEY = 'felis-outfit';
-export const FELIS_OUTFIT_IDS = ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter'];
+export const FELIS_OUTFIT_IDS = ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
+  'dress-blue', 'maid-pink', 'sailor-black'];
 export function normalizeOutfitChoice(value) {
   return FELIS_OUTFIT_IDS.includes(value) ? value : null;
 }

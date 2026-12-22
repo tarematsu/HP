@@ -47,6 +47,11 @@ export const FELIS_OUTFITS = [
   // as a paired device (see hp/cloud/src/outfit.ts).
   { id: 'witch', label: '白魔女', url: '/v1/outfit/witch' },
   { id: 'winter', label: '冬服', url: '/v1/outfit/winter' },
+  // Colour variants of the CC0 outfits (recoloured
+  // textures, same fitted geometry).
+  { id: 'dress-blue', label: '青ドレス', url: '/felis/outfit-dress-blue.glb' },
+  { id: 'maid-pink', label: 'ピンクメイド', url: '/felis/outfit-maid-pink.glb' },
+  { id: 'sailor-black', label: '黒セーラー', url: '/felis/outfit-sailor-black.glb' },
 ];
 export const felisOutfitUrl = (id) =>
   FELIS_OUTFITS.find((outfit) => outfit.id === id)?.url ?? null;
@@ -1441,6 +1446,7 @@ function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
       blink: morph(/blink/i),
       mouth: morph(/v_aa|mouth/i),
       smile: morph(/smile/i),
+      bust: morph(/bustOriginal/i),
     };
   }));
   const nodes = (json.nodes || []).map((n) => ({
@@ -1464,15 +1470,17 @@ const vertShader = (jointCount) => `
 attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUv;
 attribute vec4 aJoint; attribute vec4 aWeight;
 attribute vec3 aBlink; attribute vec3 aMouth; attribute vec3 aSmile;
+attribute vec3 aBust;
 attribute vec3 aColor;
 uniform mat4 uMvp; uniform mat4 uModel; uniform float uOutline;
 uniform mat4 uJoints[${jointCount}]; uniform float uSkin;
 uniform float uBlink; uniform float uMouth; uniform float uSmile;
+uniform float uBust;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 varying vec3 vColor;
 void main() {
   vec3 p = aPos + aBlink * uBlink + aMouth * uMouth
-    + aSmile * uSmile;
+    + aSmile * uSmile + aBust * uBust;
   vec3 n = aNorm;
   if (uSkin > 0.5) {
     mat4 skinMat = aWeight.x * uJoints[int(aJoint.x)]
@@ -1626,13 +1634,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   gl.useProgram(prog);
   const loc = {};
   for (const name of ['aPos', 'aNorm', 'aUv', 'aJoint', 'aWeight',
-    'aBlink', 'aMouth', 'aSmile', 'aColor']) {
+    'aBlink', 'aMouth', 'aSmile', 'aBust', 'aColor']) {
     loc[name] = gl.getAttribLocation(prog, name);
   }
   for (const name of ['uMvp', 'uModel', 'uOutline', 'uTex', 'uColor',
     'uUseTex', 'uCam', 'uOutlinePass', 'uAlphaTest', 'uSkin',
     'uGloss', 'uHairBand', 'uOutlineStyle',
-    'uBlink', 'uMouth', 'uSmile']) {
+    'uBlink', 'uMouth', 'uSmile', 'uBust']) {
     loc[name] = gl.getUniformLocation(prog, name);
   }
   loc.uJoints = gl.getUniformLocation(prog, 'uJoints[0]');
@@ -1706,6 +1714,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             blink: mk(prim.blink || new Float32Array(verts * 3), 3),
             mouth: mk(prim.mouth || new Float32Array(verts * 3), 3),
             smile: mk(prim.smile || new Float32Array(verts * 3), 3),
+            bust: mk(prim.bust || new Float32Array(verts * 3), 3),
             skinned: Boolean(prim.joint && prim.weight),
             // Which model's skin (inverse-bind matrices)
             // this item skins with: the base body's, or an
@@ -3607,6 +3616,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       blink: mk(new Float32Array(verts * 3), 3),
       mouth: mk(new Float32Array(verts * 3), 3),
       smile: mk(new Float32Array(verts * 3), 3),
+      bust: mk(new Float32Array(verts * 3), 3),
       color: mk(new Float32Array(verts * 3).fill(1), 3),
       idx: idxBuf, count: idx.length,
     };
@@ -3723,7 +3733,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         ['aNorm', shadowGeo.norm], ['aUv', shadowGeo.uv],
         ['aJoint', shadowGeo.joint], ['aWeight', shadowGeo.weight],
         ['aBlink', shadowGeo.blink], ['aMouth', shadowGeo.mouth],
-        ['aSmile', shadowGeo.smile],
+        ['aSmile', shadowGeo.smile], ['aBust', shadowGeo.bust],
         ['aColor', shadowGeo.color]]) {
         gl.bindBuffer(gl.ARRAY_BUFFER, attr.buf);
         gl.enableVertexAttribArray(loc[name]);
@@ -3735,6 +3745,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         gl.UNSIGNED_SHORT, 0);
       gl.depthMask(true);
     }
+    // Outfit worn: bust morph back to original size so
+    // the fitted clothes match; base body keeps the
+    // enlarged bust. Eased so switching is smooth.
+    s.bustK = (s.bustK || 0)
+      + ((outfitId ? 1 : 0) - (s.bustK || 0)) * 0.15;
+    gl.uniform1f(loc.uBust, s.bustK);
     gl.uniform1f(loc.uBlink, s.blinkVal || 0);
     gl.uniform1f(loc.uMouth, clamp(s.mouth, 0, 1));
     // Negative smile (pout) compressed 0.5x.
@@ -3806,6 +3822,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           ['aUv', item.uv], ['aJoint', item.joint],
           ['aWeight', item.weight], ['aBlink', item.blink],
           ['aMouth', item.mouth], ['aSmile', item.smile],
+          ['aBust', item.bust],
           ['aColor', item.color]]) {
           gl.bindBuffer(gl.ARRAY_BUFFER, attr.buf);
           gl.enableVertexAttribArray(loc[name]);

@@ -91,6 +91,10 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.match(css, /#felis\.figure-loading \.felisStage \{ visibility: hidden; \}/);
   assert.match(felisJs, /classList\.remove\('figure-loading'\)/);
   assert.doesNotMatch(felisJs, /fetch\(/);
+  // Bust: enlarged on the base body, morph back to the
+  // original size while an outfit is worn.
+  assert.match(felis3dJs, /bustOriginal/);
+  assert.match(felis3dJs, /outfitId \? 1 : 0/);
 });
 
 test('conversation bridge messages are validated', () => {
@@ -1000,11 +1004,15 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   // the base body. The BOOTH pair is not bundled (licence
   // bars redistribution) and reads from R2 paired-only.
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.id),
-    ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter']);
+    ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
+     'dress-blue', 'maid-pink', 'sailor-black']);
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.url), [
     '/felis/outfit-dress.glb', '/felis/outfit-maid.glb',
     '/felis/outfit-sailor.glb', '/felis/outfit-miko.glb',
     '/v1/outfit/witch', '/v1/outfit/winter',
+    '/felis/outfit-dress-blue.glb',
+    '/felis/outfit-maid-pink.glb',
+    '/felis/outfit-sailor-black.glb',
   ]);
   assert.equal(felisOutfitUrl('maid'), '/felis/outfit-maid.glb');
   assert.equal(felisOutfitUrl('bogus'), null);
@@ -1014,7 +1022,8 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.equal(normalizeFelisOutfit('sailor'), 'sailor');
   assert.equal(normalizeFelisOutfit('bogus'), undefined);
   assert.deepEqual(FELIS_OUTFIT_IDS,
-    ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter']);
+    ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
+     'dress-blue', 'maid-pink', 'sailor-black']);
   assert.equal(FELIS_OUTFIT_STORAGE_KEY, 'felis-outfit');
   assert.equal(normalizeOutfitChoice('miko'), 'miko');
   assert.equal(normalizeOutfitChoice(''), null);
@@ -1034,6 +1043,9 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
     ['miko', 'false', '巫女'],
     ['witch', 'false', '白魔女'],
     ['winter', 'false', '冬服'],
+    ['dress-blue', 'false', '青ドレス'],
+    ['maid-pink', 'false', 'ピンクメイド'],
+    ['sailor-black', 'false', '黒セーラー'],
   ]);
   // Glass pill centred on the bottom edge, width capped
   // so it never reaches the reload button's corner;
@@ -1057,6 +1069,10 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.match(felisJs, /if \(outfitChoice\) applyOutfit\(outfitChoice\)/);
   assert.match(felisJs, /revertTo: outfitChoice/);
   assert.doesNotMatch(felisJs, /fetch\(/);
+  // Bust: enlarged on the base body, morph back to the
+  // original size while an outfit is worn.
+  assert.match(felis3dJs, /bustOriginal/);
+  assert.match(felis3dJs, /outfitId \? 1 : 0/);
   // Renderer: lazy fetch per outfit, cached for the
   // session, failures evicted for a later retry, drawn
   // over the base body with its own inverse-bind
