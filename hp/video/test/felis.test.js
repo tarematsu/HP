@@ -548,9 +548,14 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // (2026-12-23 user request, scripts/
   // densify-felis-torso-shoulder.py) then grew it to
   // ~1.80MB: the torso was far coarser than the
-  // shoulder shell joined to it.  Budget keeps
-  // headroom without letting it balloon.
-  assert.ok(base.buf.length < 1_850_000,
+  // shoulder shell joined to it.  Inner-bust
+  // densification (2026-12-23 user follow-up,
+  // scripts/densify-felis-inner-bust.py) then grew
+  // it to ~1.91MB: the medial slope was still the
+  // coarsest torso surface (edges median 6.1mm vs
+  // shoulder 3.6mm).  Budget keeps headroom
+  // without letting it balloon.
+  assert.ok(base.buf.length < 1_950_000,
     `base is ${base.buf.length} bytes`);
   assert.equal(base.gltf.extras?.hqHead, true);
   assert.equal(base.gltf.extras?.smileMorph, true);
@@ -959,6 +964,29 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.ok(innerSmooth.dispMaxMm
     <= innerSmooth.capMm);
   assert.equal(innerSmooth.boundaryAfter, 0);
+  // Inner bust densified + faired further
+  // (2026-12-23 user follow-up: "fair the inner
+  // side even more; adding vertices would help",
+  // scripts/densify-felis-inner-bust.py): edges
+  // over 5mm on the medial slope split, then
+  // Taubin fairing with apex/valley/dome protected.
+  const innerDense = base.gltf.extras
+    ?.innerBustDensified;
+  assert.ok(innerDense?.addedVerts > 800);
+  assert.ok(innerDense.innerEdgesAfter.medianMm
+    < innerDense.innerEdgesBefore.medianMm - 2);
+  assert.ok(innerDense.innerEdgesAfter.p90Mm < 5);
+  assert.ok(innerDense.innerLapAfter.p90Mm
+    < innerDense.innerLapBefore.p90Mm * 0.5);
+  assert.ok(innerDense.normalLapAfter.p90Mm
+    < innerDense.normalLapBefore.p90Mm * 0.5);
+  assert.equal(innerDense.domeDispMaxMm, 0);
+  assert.deepEqual(innerDense.apexAfter,
+    innerDense.apexBefore);
+  assert.equal(innerDense.valleyAfterZ,
+    innerDense.valleyBeforeZ);
+  assert.ok(innerDense.dispMaxMm <= innerDense.capMm);
+  assert.equal(innerDense.boundaryAfter, 0);
   assert.equal(yaeba?.side, 'left');
   assert.equal(yaeba?.morphFollow, 'upperTeeth');
   assert.ok(yaeba.tipY < 0.985);
