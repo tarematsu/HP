@@ -1,4 +1,5 @@
 import { importLeaderboardArtifact, STATIONHEAD_LEADERBOARD_LATEST_KEY } from './stationhead-leaderboard-worker.js';
+import { fetchStationheadLeaderboardArtifact } from './stationhead-leaderboard-cloud.js';
 import { materializeWeeklyRankingReadModel } from './weekly-ranking-materializer.js';
 import { leaderboardPublication } from './leaderboard-publication.js';
 import { headReadModelR2, publishReadModelR2 } from './read-model-r2.js';
@@ -6,10 +7,23 @@ import { headReadModelR2, publishReadModelR2 } from './read-model-r2.js';
 export async function refreshStationheadLeaderboard(env, message = {}, now = Date.now(), dependencies = {}) {
   const key = message.history_key || STATIONHEAD_LEADERBOARD_LATEST_KEY;
   if (key !== STATIONHEAD_LEADERBOARD_LATEST_KEY && !/^diagnostics\/stationhead-leaderboard\/history\/[a-f0-9]{32}\.json$/.test(key)) throw new Error('invalid leaderboard history key');
-  const object = await env.PAGES_RESPONSE_R2.get(key);
-  if (!object) throw new Error('leaderboard source snapshot missing');
-  const artifact = await object.json();
-  if (!artifact.digest || (message.digest && message.digest !== artifact.digest)) throw new Error('leaderboard source digest mismatch');
+  // Cloud collection first: fetch /weeklyLeaderboard with the collector
+  // auth state so the ranking no longer depends on a signed-in device
+  // snapshot. The device R2 artifact remains as fallback only.
+  let artifact = null;
+  let cloudError = null;
+  try {
+    artifact = await (dependencies.fetchCloudArtifact || fetchStationheadLeaderboardArtifact)(env, now, dependencies);
+  } catch (error) {
+    cloudError = error;
+    console.error(JSON.stringify({ event: 'stationhead-leaderboard-cloud-fetch-failed', error: String(error?.message || error).slice(0, 300) }));
+  }
+  if (!artifact) {
+    const object = await env.PAGES_RESPONSE_R2.get(key);
+    if (!object) throw cloudError || new Error('leaderboard source snapshot missing');
+    artifact = await object.json();
+    if (!artifact.digest || (message.digest && message.digest !== artifact.digest)) throw new Error('leaderboard source digest mismatch');
+  }
   const published = await headReadModelR2(env.PAGES_RESPONSE_R2, 'leaderboard');
   const publishedDigest = published?.customMetadata?.source_digest;
   const publishedAt = Number(published?.customMetadata?.source_received_at || 0);
