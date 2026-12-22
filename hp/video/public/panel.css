@@ -84,6 +84,26 @@ header {
   cursor: pointer;
 }
 #panelSettingsButton[aria-expanded="true"] { color: var(--text); }
+/* Reload: bottom-right corner, clear of the centre Felis
+   and the cards. Remote reload over SSH proved unreliable
+   on the kiosk, so the page carries its own button. */
+#panelReloadButton {
+  position: fixed;
+  right: .8rem;
+  bottom: .8rem;
+  z-index: 30;
+  width: 3rem;
+  height: 3rem;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgb(21 28 36 / .88);
+  color: var(--muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#panelReloadButton:active { color: var(--text); }
 #panelSettings {
   position: fixed;
   left: .8rem;

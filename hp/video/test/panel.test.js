@@ -33,6 +33,22 @@ test('pairing form sits in a corner above the centre Felis', () => {
   assert.ok(z > felisZ, `pairing z ${z} must clear felis z ${felisZ}`);
 });
 
+test('reload button sits in a corner above the centre Felis', async () => {
+  // Remote reload over SSH proved unreliable on the kiosk,
+  // so the page carries its own tap-to-reload button.
+  assert.match(html, /id="panelReloadButton"/);
+  const button = css.match(/#panelReloadButton \{([^}]*)\}/)[1];
+  assert.match(button, /position: fixed/);
+  assert.match(button, /right: /);
+  assert.match(button, /bottom: /);
+  const z = Number(button.match(/z-index: (\d+)/)[1]);
+  const felisZ = Number(css.match(/#felis \{[^}]*z-index: (\d+)/)[1]);
+  assert.ok(z > felisZ, `reload z ${z} must clear felis z ${felisZ}`);
+  const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
+  assert.match(js, /panelReloadButton/);
+  assert.match(js, /location\.replace\(url\)/);
+});
+
 test('electricity estimate matches the native tariff math', () => {
   // 211 kWh, fallback tariff: basic 36.90*30 + tier1 120*19.95
   // + tier2 91*25.15 + 211*(8.44+4.18) = 1107+2394+2288.65+2662.82

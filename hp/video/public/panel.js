@@ -493,6 +493,14 @@ function showPanel() {
 }
 
 function init() {
+  document.getElementById('panelReloadButton')
+    .addEventListener('click', () => {
+      // Cache-busting replace so a kiosk tap always picks
+      // up the newest panel build, hash (e.g. #demo) kept.
+      const url = new URL(location.href);
+      url.searchParams.set('r', String(Date.now()));
+      location.replace(url);
+    });
   if (location.hash === '#demo') {
     showPanel();
     render(DEMO);
