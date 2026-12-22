@@ -688,6 +688,25 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.equal(
     base.gltf.extras?.lightBlueEyesCurveNeck
       ?.neckFrontMaxDeltaMm, 13);
+  // Hair/ears compressed + bust gap filled (2026-12-23,
+  // scripts/compress-hair-ears-fill-bust-gap.py): hair and
+  // cat ears y x0.96, ears 6mm forward. The last welded
+  // boundary loop on Skin was a 4-vertex slit under the
+  // bust centre (dark horizontal slit below the breasts);
+  // filled with a bilinear patch (9 new interior verts,
+  // weights/morph delta interpolated), boundary now 0.
+  assert.equal(
+    base.gltf.extras?.hairEarsCompressedBustGapFilled
+      ?.hairYScale, 0.96);
+  assert.equal(
+    base.gltf.extras?.hairEarsCompressedBustGapFilled
+      ?.earYScale, 0.96);
+  assert.equal(
+    base.gltf.extras?.hairEarsCompressedBustGapFilled
+      ?.earDz, 0.006);
+  assert.equal(
+    base.gltf.extras?.hairEarsCompressedBustGapFilled
+      ?.bustGapNewVerts, 9);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
