@@ -2,21 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import test from 'node:test';
 import {
-  FELIS_PHRASES,
-  VOICE_CLIP_PATHS,
-  VOICE_ENGINES,
-  contextFromPayload,
-  eventPhrase,
+  CONVERSATION_BRIDGE_URL,
   isQuietHour,
   nextPose,
   onFelisBody,
-  nextSpeakDelayMs,
-  poseForPhrase,
-  sceneForPhrase,
-  pickPhrase,
-  replyToUtterance,
+  parseConversationMessage,
   tickleZone,
-  wakeCommand,
 } from '../public/felis.js';
 import {
   FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES, FELIS2D_SPRITE,
@@ -45,69 +36,12 @@ test('avatar asset stays light for the 4GB kiosk', async () => {
   assert.ok(size < 120_000, `felis.webp is ${size} bytes`);
 });
 
-test('phrase bank ids are unique and clip-safe', () => {
-  const ids = FELIS_PHRASES.map((p) => p.id);
-  assert.equal(new Set(ids).size, ids.length);
-  for (const phrase of FELIS_PHRASES) {
-    assert.match(phrase.id, /^[a-z0-9-]+$/);
-    assert.ok(phrase.text.length > 0 && phrase.text.length <= 40);
-  }
-  // Speech plays pre-generated clips only; no TTS model
-  // runs in the browser.
-  assert.match(felisJs, /\/felis\/voice\/\$\{id\}\.opus/);
-});
-
-test('every phrase has a light pre-generated voice clip', async () => {
-  let total = 0;
-  for (const phrase of FELIS_PHRASES) {
-    const { size } = await stat(
-      new URL(`../public/felis/voice/${phrase.id}.opus`, import.meta.url),
-    );
-    assert.ok(size > 1000, `${phrase.id}.opus is ${size} bytes`);
-    total += size;
-  }
-  // The whole bank stays far below the ~10MB a browser-side
-  // chibi-tts + chibi-yomi runtime would download.
-  assert.ok(total < 650_000, `voice bank is ${total} bytes`);
-});
-
 test('quiet hours cover the night-shift sleep window', () => {
   assert.equal(isQuietHour(11), false);
   assert.equal(isQuietHour(12), true);
   assert.equal(isQuietHour(19), true);
   assert.equal(isQuietHour(20), false);
   assert.equal(isQuietHour(3), false);
-});
-
-test('context picks urgent lines first', () => {
-  const base = { hour: 22, co2: 600, rainPop: 0, cardTotalYen: 5000, playing: false };
-  assert.equal(pickPhrase({ ...base, co2: 1240 }), 'co2-high');
-  assert.equal(pickPhrase({ ...base, hour: 11 }), 'sleep-soon');
-  assert.equal(pickPhrase({ ...base, hour: 20 }), 'wake');
-  assert.equal(pickPhrase({ ...base, rainPop: 80 }), 'rain');
-  assert.equal(pickPhrase({ ...base, cardTotalYen: 26000 }), 'card-tight');
-  const idle = pickPhrase({ ...base, random: () => 0 });
-  assert.ok(FELIS_PHRASES.some((p) => p.id === idle));
-});
-
-test('context is read from the existing dashboard payload', () => {
-  const context = contextFromPayload({
-    environment: { history: [{ co2: 700 }, { co2: null }, { co2: 1100 }] },
-    weather: { startHour: 22, hourly: { 22: { pop: 10 }, 23: { pop: 70 }, 0: { pop: 20 } } },
-    card: { monthTotalYen: 21778 },
-  }, new Date(2026, 11, 21, 22, 30));
-  assert.deepEqual(context, {
-    hour: 22, minute: 30, co2: 1100, temperature: null, humidity: null,
-    rainPop: 70, cardTotalYen: 21778,
-  });
-  assert.deepEqual(contextFromPayload(null, new Date(2026, 11, 21, 3, 0)), {
-    hour: 3, minute: 0, co2: null, temperature: null, humidity: null,
-    rainPop: null, cardTotalYen: null,
-  });
-  const rich = contextFromPayload({
-    environment: { history: [{ co2: 700, temperature: 21.4, humidity: 44 }] },
-  }, new Date(2026, 11, 21, 22, 30));
-  assert.equal(rich.temperature, 21.4);
 });
 
 test('felis stage is fixed at centre, she stays in it', () => {
@@ -123,71 +57,51 @@ test('felis stage is fixed at centre, she stays in it', () => {
   assert.match(css, /#pairing \{[\s\S]*?left: \.8rem;[\s\S]*?bottom: \.8rem;[\s\S]*?z-index: 40;/);
 });
 
-test('unprompted speech gap is irregular, not a metronome', () => {
-  const seq = (values) => { let i = 0; return () => values[i++ % values.length]; };
-  const chatty = nextSpeakDelayMs(seq([0.05, 0.5]));
-  const normal = nextSpeakDelayMs(seq([0.5, 0.5]));
-  const quiet = nextSpeakDelayMs(seq([0.95, 0.5]));
-  assert.ok(chatty >= 3 * 60_000 && chatty <= 8 * 60_000);
-  assert.ok(normal >= 10 * 60_000 && normal <= 30 * 60_000);
-  assert.ok(quiet >= 30 * 60_000 && quiet <= 55 * 60_000);
-  // She does not repeat the previous idle line.
-  const base = { hour: 22, co2: 600, rainPop: 30, cardTotalYen: 20000, playing: false };
-  for (let i = 0; i < 30; i += 1) {
-    assert.notEqual(pickPhrase({ ...base, lastId: 'idle-here' }), 'idle-here');
-  }
+test('fixed phrase voice is gone; conversation is free-form', () => {
+  // No phrase bank, keyword replies, clip playback or Web
+  // Speech API ear anywhere in the panel (removed
+  // 2026-12-22 for the Gadget voice-call route).
+  assert.doesNotMatch(felisJs, /FELIS_PHRASES|replyToUtterance|pickPhrase/);
+  assert.doesNotMatch(felisJs, /SpeechRecognition|playClip|\.opus/);
+  assert.doesNotMatch(html, /voiceEngine|felisEar|felisMute/);
+  // Settings gear now reports the conversation bridge state.
+  assert.match(html, /id="panelSettingsButton"/);
+  assert.match(html, /id="conversationStatus"/);
+  assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
+  assert.doesNotMatch(html, /data-figure=/);
+  assert.doesNotMatch(html, /data-outfit=/);
+  assert.doesNotMatch(felisJs, /indexedDB|loadOutfit|setOutfit/);
+  assert.match(html, /id="felis" class="figure-loading"/);
+  assert.match(html, /rel="modulepreload" href="\/felis3d\.js"/);
+  assert.match(css, /#felis\.figure-loading \.felisStage \{ visibility: hidden; \}/);
+  assert.match(felisJs, /classList\.remove\('figure-loading'\)/);
+  assert.doesNotMatch(felisJs, /fetch\(/);
 });
 
-test('dashboard changes prompt event lines', () => {
-  const base = {
-    hour: 22, minute: 0, co2: 700, temperature: 21, humidity: 44,
-    rainPop: 10, cardTotalYen: 20000, playing: true,
-  };
-  assert.equal(eventPhrase(null, base), null);
-  assert.equal(eventPhrase(base, base), null);
-  assert.equal(eventPhrase(base, { ...base, co2: 1200 }).id, 'co2-high');
-  assert.equal(
-    eventPhrase({ ...base, co2: 1200 }, { ...base, co2: 650 }).id, 'co2-clear');
-  assert.equal(eventPhrase(base, { ...base, rainPop: 80 }).id, 'rain');
-  const used = eventPhrase(base, { ...base, cardTotalYen: 21500 });
-  assert.equal(used.id, 'card-used');
-  assert.match(used.sub, /\+¥1,500/);
-  // A card total going down (month rollover) is not a charge.
-  assert.equal(eventPhrase(base, { ...base, cardTotalYen: 100 }), null);
-});
-
-test('voice replies answer from the dashboard context', () => {
-  const ctx = {
-    hour: 23, minute: 5, co2: 650, temperature: 21.4, humidity: 44,
-    rainPop: 80, cardTotalYen: 21778,
-  };
-  assert.deepEqual(replyToUtterance('フェリス', ctx),
-    { id: 'tap-called', sub: '', listenAgain: true, scene: 'listening' });
-  assert.equal(replyToUtterance('今何時？', ctx).sub, '23:05');
-  assert.match(replyToUtterance('CO2どう？', ctx).sub, /650 ppm/);
-  assert.equal(replyToUtterance('CO2どう？', { ...ctx, co2: 1300 }).id, 'co2-high');
-  assert.match(replyToUtterance('室温は？', ctx).sub, /21\.4℃/);
-  assert.equal(replyToUtterance('雨降る？', ctx).id, 'rain');
-  assert.match(replyToUtterance('クレカいくら使った？', ctx).sub, /¥21,778/);
-  assert.equal(replyToUtterance('ただいま', ctx).id, 'reply-home');
-  assert.equal(replyToUtterance('疲れた', ctx).id, 'reply-tired');
-  assert.equal(replyToUtterance('疲れた', ctx).pose, 'stand');
-  assert.equal(replyToUtterance('ありがとう', ctx).id, 'reply-thanks');
-  assert.equal(replyToUtterance('ありがとう', ctx).gesture, 'wave');
-  const unknown = replyToUtterance('今日さ、変な夢を見てね', ctx, () => 0);
-  assert.equal(unknown.id, 'reply-unknown1');
-  assert.equal(unknown.listenAgain, true);
-  // Every reply id exists in the phrase bank (clip check above).
-  for (const phrase of ['reply-time', 'reply-card', 'reply-co2', 'reply-temp',
-    'reply-track', 'reply-hear-fail']) {
-    assert.ok(FELIS_PHRASES.some((p) => p.id === phrase), phrase);
-  }
-});
-
-test('wake word extracts the command after her name', () => {
-  assert.equal(wakeCommand('ねえフェリス、今何時？'), '今何時？');
-  assert.equal(wakeCommand('フェリス'), '');
-  assert.equal(wakeCommand('今日はいい天気だね'), null);
+test('conversation bridge messages are validated', () => {
+  assert.equal(CONVERSATION_BRIDGE_URL,
+    'ws://127.0.0.1:17321/felis-conversation');
+  assert.deepEqual(parseConversationMessage({ type: 'state', state: 'listening' }),
+    { type: 'state', state: 'listening' });
+  assert.deepEqual(
+    parseConversationMessage('{"type":"transcript","text":"こんにちは","final":true}'),
+    { type: 'transcript', text: 'こんにちは', final: true });
+  assert.deepEqual(parseConversationMessage({ type: 'user', text: 'ただいま' }),
+    { type: 'user', text: 'ただいま' });
+  assert.deepEqual(parseConversationMessage({ type: 'scene', scene: 'joy' }),
+    { type: 'scene', scene: 'joy' });
+  assert.equal(parseConversationMessage({ type: 'state', state: 'bogus' }), null);
+  assert.equal(parseConversationMessage({ type: 'scene', scene: 'bogus' }), null);
+  assert.equal(parseConversationMessage({ type: 'transcript', text: 42 }), null);
+  assert.equal(parseConversationMessage('not json'), null);
+  assert.equal(parseConversationMessage(null), null);
+  // Talk button asks the bridge to start a call; the same
+  // messages can be injected as CustomEvents by the widget.
+  assert.match(html, /class="felisTalk"/);
+  assert.match(felisJs, /new WebSocket\(CONVERSATION_BRIDGE_URL\)/);
+  assert.match(felisJs, /addEventListener\('felis-conversation'/);
+  assert.match(felisJs, /JSON\.stringify\(\{ type: 'talk' \}\)/);
+  assert.match(css, /#felis\.listening \.felisFigure/);
 });
 
 test('turnaround views keep her coherent from every angle', async () => {
@@ -208,78 +122,6 @@ test('turnaround views keep her coherent from every angle', async () => {
   assert.match(felis2dJs, /nextTurnAt/);
   assert.match(felis2dJs, /pitchTarget/);
   assert.match(felis2dJs, /squeezeX/);
-});
-
-test('settings gear sits top-left and switches voice engine live', () => {
-  assert.match(html, /id="panelSettingsButton"/);
-  assert.match(html, /id="panelSettings"/);
-  assert.match(html, /data-engine="chibi"/);
-  assert.match(html, /data-engine="irodori"/);
-  // No figure/outfit choices: she is always the BOOTH 3D
-  // Felis base body, with no outfit loading.
-  assert.doesNotMatch(html, /data-figure=/);
-  assert.doesNotMatch(html, /data-outfit=/);
-  assert.doesNotMatch(html, /outfitLoad|outfitFile|outfitStatus/);
-  assert.doesNotMatch(felisJs, /indexedDB|loadOutfit|setOutfit/);
-  // The stage stays hidden until the 3D figure is ready (or
-  // has failed), so the old bust-up / 2D figure never
-  // flashes while the model loads.
-  assert.match(html, /id="felis" class="figure-loading"/);
-  assert.match(html, /rel="modulepreload" href="\/felis3d\.js"/);
-  assert.match(css, /#felis\.figure-loading \.felisStage \{ visibility: hidden; \}/);
-  assert.match(felisJs, /classList\.remove\('figure-loading'\)/);
-  // Gear is fixed to the top-left corner.
-  assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
-  // Both engines are pre-generated clip banks; no model,
-  // WASM or external host ever reaches the panel.
-  assert.deepEqual(VOICE_ENGINES, ['chibi', 'irodori']);
-  assert.equal(VOICE_CLIP_PATHS.chibi('greet'), '/felis/voice/greet.opus');
-  assert.equal(VOICE_CLIP_PATHS.irodori('greet'),
-    '/felis/voice-irodori/greet.opus');
-  assert.match(felisJs, /hp-felis-voice-engine/);
-  // A missing irodori clip falls back to the chibi line and
-  // the settings panel reports the bank as not generated.
-  assert.match(felisJs, /playClip\(id, text, 'chibi'\)/);
-  assert.match(felisJs, /irodoriAvailable = false/);
-  assert.doesNotMatch(felisJs, /fetch\(/);
-  assert.doesNotMatch(felisJs, /https?:\/\//);
-});
-
-test('irodori clip bank, when generated, stays light', async () => {
-  let total = 0;
-  let present = 0;
-  for (const phrase of FELIS_PHRASES) {
-    try {
-      const { size } = await stat(new URL(
-        `../public/felis/voice-irodori/${phrase.id}.opus`, import.meta.url,
-      ));
-      assert.ok(size > 1000, `${phrase.id}.opus is ${size} bytes`);
-      total += size;
-      present += 1;
-    } catch { /* bank not generated yet: fallback covers it */ }
-  }
-  // Either the whole bank is committed or none of it is.
-  assert.ok(present === 0 || present === FELIS_PHRASES.length,
-    `${present} irodori clips present`);
-  assert.ok(total < 1_500_000, `irodori bank is ${total} bytes`);
-});
-
-test('voice input is push-to-talk plus an opt-in ear', () => {
-  assert.match(html, /class="felisTalk"/);
-  assert.match(html, /class="felisEar"/);
-  assert.match(css, /#felis\.listening \.felisFigure/);
-  // Web Speech API, Japanese, graceful when unavailable.
-  assert.match(felisJs, /SpeechRecognition \|\| window\.webkitSpeechRecognition/);
-  assert.match(felisJs, /rec\.lang = 'ja-JP'/);
-  assert.match(felisJs, /recognitionBroken/);
-  // Ear is opt-in (persisted), pauses in the sleep window,
-  // and stops while she speaks so she cannot trigger herself.
-  assert.match(felisJs, /hp-felis-ear/);
-  assert.match(felisJs, /isQuietHour\(new Date\(\)\.getHours\(\)\)/);
-  assert.match(felisJs, /function pauseEar\(\)/);
-  // No extra polling or fetch for conversation: context is
-  // the dashboard payload the panel already has.
-  assert.doesNotMatch(felisJs, /fetch\(/);
 });
 
 test('full-body 2d felis is the illustration, light and wired', async () => {
@@ -338,35 +180,8 @@ test('2d felis changes pose freely, following context', () => {
   for (const name of ['stand', 'gesture:stretch', 'gesture:wave']) {
     assert.ok(seen.has(name), name);
   }
-  // Lines move her body to match.
-  assert.deepEqual(poseForPhrase('wake'), { pose: 'stand', gesture: 'stretch' });
-  assert.deepEqual(poseForPhrase('sleep-soon'), { pose: 'stand' });
-  assert.deepEqual(poseForPhrase('idle-stretch'), { gesture: 'stretch' });
-  assert.equal(poseForPhrase('co2-high'), null);
-  // Direct pose requests are obeyed through voice replies.
-  const ctx = { hour: 23, minute: 0 };
-  assert.equal(replyToUtterance('座って', ctx).pose, 'stand');
-  assert.equal(replyToUtterance('寝転んで', ctx).pose, 'stand');
-  assert.equal(replyToUtterance('立って', ctx).pose, 'stand');
-  assert.equal(replyToUtterance('伸びして', ctx).gesture, 'stretch');
-  assert.equal(replyToUtterance('手を振って', ctx).gesture, 'wave');
-  assert.equal(replyToUtterance('おやすみ', ctx).pose, 'stand');
-  // Scene pose libraries: lines and replies pick a scene,
-  // direct emotion requests play that scene's saved poses.
-  assert.equal(sceneForPhrase('greet'), 'greeting');
-  assert.equal(sceneForPhrase('reply-cute'), 'shy');
-  assert.equal(sceneForPhrase('co2-high'), 'worried');
-  assert.equal(sceneForPhrase('music'), 'pleasure');
-  assert.equal(sceneForPhrase('idle-think'), 'thinking');
-  assert.equal(replyToUtterance('喜んで', ctx).scene, 'joy');
-  assert.equal(replyToUtterance('怒ってみて', ctx).scene, 'anger');
-  assert.equal(replyToUtterance('悲しい', ctx).scene, 'sorrow');
-  assert.equal(replyToUtterance('楽しい', ctx).scene, 'pleasure');
-  assert.equal(replyToUtterance('びっくりした', ctx).scene, 'surprised');
-  assert.equal(replyToUtterance('ありがとう', ctx).scene, 'joy');
   assert.match(felisJs, /setScene/);
-  // Wiring: scheduler, hold. Sit/lie/sleep requests
-  // land on standing in both figures.
+  // Wiring: scheduler, hold. Standing only in both figures.
   assert.match(felisJs, /function poseTick\(\)/);
   assert.match(felisJs, /poseHoldUntil/);
   assert.match(felis2dJs, /setPose\(pose\)/);

@@ -15,7 +15,7 @@ function contentSecurityPolicy(env) {
   if (mediaOrigin === cachedMediaOrigin) return cachedContentSecurityPolicy;
 
   cachedMediaOrigin = mediaOrigin;
-  cachedContentSecurityPolicy = `${CSP_PREFIX}; media-src 'self' ${mediaOrigin} blob:; connect-src 'self' ${mediaOrigin}; ${CSP_SUFFIX}`;
+  cachedContentSecurityPolicy = `${CSP_PREFIX}; media-src 'self' ${mediaOrigin} blob:; connect-src 'self' ${mediaOrigin} ws://127.0.0.1:17321; ${CSP_SUFFIX}`;
   return cachedContentSecurityPolicy;
 }
 

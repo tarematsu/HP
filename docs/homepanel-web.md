@@ -222,7 +222,7 @@ lean, and asymmetric blink. Verified by software-rendering
 the base figure from eight angles, in idle/walk/wave/stretch/
 hop/sit/lie/talk poses, and recording the motion; real-device
 display is unconfirmed. Bounds are normalised to the panel
-figure; talk/listen/voice switching stay shared. Face skin is
+figure; talk/listen states stay shared. Face skin is
 matched to the body skin by `scripts/retone-felis-face.py`
 (skin-median gain on the face texture, eyes/blush untouched),
 since the head and body packs sat at different tones.
@@ -369,96 +369,42 @@ adds a pink blood-flush to both skin sheets (median
 251,227,215 -> 251,220,202 on face and body alike, so
 the match holds) with a soft cheek blush masked to skin
 pixels.
-She speaks up on her own at irregular intervals (mostly
-10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
-with a short follow-up line half a minute later), choosing a
-line from the dashboard payload the panel already fetched
-(CO2 over 1000ppm asks for ventilation, rain, card total,
-music, time of day) and never repeating her previous line,
-so there is no extra polling and no D1 growth. Dashboard
-changes also prompt remarks of their own: CO2 crossing
-1000ppm (and clearing after ventilation), rain probability
-reaching 60%, a new card charge, and sometimes a track
-change. Urgent lines have a 1-hour cooldown, event lines
-30 minutes. During the night-shift sleep window
-(12:00-20:00 JST) she is bubble-only. The 声オン/声オフ
-toggle in the settings gear (top-left) mutes her (persisted
-in `localStorage`).
+Conversation is free-form. The fixed 51-phrase bank,
+keyword-matched replies, pre-generated chibi/irodori voice
+clips and the Web Speech API ear were all removed
+2026-12-22 (user direction: fixed voice out, free
+conversation in). The route is a real Muse voice-call
+session: the Surface runs Meta's Muse Gadget SDK Linux
+client (Hey Muse wake word + `voice-call`) under a
+restricted `felis-gadget` account -- a paired gadget can
+run commands with that account's authority, so it never
+gets sudo -- and a small bridge daemon on the same machine
+forwards call state and `TranscriptDelta` text to the panel
+over a loopback WebSocket
+(`ws://127.0.0.1:17321/felis-conversation`, the one local
+origin the CSP allows in `connect-src`). The bubble and
+mouth follow the streamed transcript; the heard user text
+shows as the bubble sub-line; scene messages can drive the
+saved scene poses. The same messages may arrive as
+`felis-conversation` CustomEvents when the Tauri widget
+injects them. The 話す button sends `{type:'talk'}` to the
+bridge to start a call without the wake word. Audio never
+reaches the panel: the bridge plays it on the device
+speaker, so a realtime local voice (chibi add-voice) can
+replace the official voice later without panel changes.
+Wake-word listening pauses during the night-shift sleep
+window (12:00-20:00 JST) on the bridge side. Where no
+bridge runs (phone, plain browser) she stays present and
+silent and the settings gear reports the bridge as offline;
+no extra polling is added and D1 reads/writes do not grow.
 
-She answers speech, too. Tapping her or the 話す button
-listens for one utterance (Web Speech API, `ja-JP`, interim
-transcript shown in the bubble) and replies from the phrase
-bank, using the same dashboard payload for data questions:
-time, CO2, room temperature/humidity, rain, card total,
-electricity. Greetings and small
-talk get their own replies; anything else gets an
-acknowledgement and she keeps listening for the continuation.
-The heard text is shown with her reply so mishearings are
-visible. The optional 聞き耳 toggle in settings (off by default,
-persisted) keeps recognition running and answers when she
-hears 「フェリス」 plus a command, or prompts and waits for
-the next utterance when only called. The ear pauses while
-she is speaking (she must not trigger herself, and the music
-is right there), while the page is hidden, and during the
-sleep window, resuming on its own afterwards; push-to-talk
-works at any hour. Caveats: Chrome's `SpeechRecognition`
-sends audio to Google's speech service, so the ear means a
-live mic stream to Google while it is on; plain Chromium
-builds usually lack the service entirely, in which case the
-buttons disable themselves after the first failure and she
-falls back to tap phrases. Replies are keyword-matched
-against the fixed phrase bank, not a language model, so
-free-form conversation beyond the topics above stays at
-acknowledgement level; the resident Hey Muse process remains
-the route to the real assistant.
-
-Voice clips are pre-generated per engine and committed as
-Opus files, one bank each: chibi-tts + chibi-yomi
-(simulacra-inc, Apache-2.0; voice "mio") in
-`public/felis/voice/`, and a designed Irodori-TTS voice in
-`public/felis/voice-irodori/`. The settings gear (top-left)
-switches engines live — the next line, plus an immediate
-sample line, uses the new voice — and the choice persists
-in `localStorage`. No TTS model or WASM runs on the Surface
-Go or in the Worker, and the strict CSP needs no exception
-for an external model host: running chibi-tts in the
-browser would cost a ~10MB first download (3.1MB tts +
-6.8MB yomi, int4) plus ~21MB of WASM memory, and
-Irodori-TTS is a ~1.19B-parameter flow-matching model whose
-browser ONNX ports need WebGPU and a 0.65GB+ download, far
-past a 4GB kiosk. Synthesis therefore stays at build time:
-
-```sh
-cd hp/video && npm install --no-save chibi-runtime
-node scripts/generate-felis-voice-chibi.mjs  # public/felis/voice/*.opus
-# On a machine that can run Irodori-TTS-Server:
-node scripts/generate-felis-voice.mjs        # public/felis/voice-irodori/*.opus
-```
-
-CPU generation was assessed 2026-12-21: the official
-PyTorch route is fp32-only on CPU (weights alone ~4.7GB,
-peak an estimated 6-8GB), which the build VM (8GB total,
-~0.3GB available at assessment time) cannot run without
-OOM risk to other work. A community CPU runtime
-(irodori-cpu, Q8_0/int8) with DeNA's PDD4 distilled model
-peaks around 1.3GB in third-party Muse VM measurements,
-so generating there is realistic once ~2.5-3GB is
-available, run under a memory cap (e.g. systemd-run
-MemoryMax=2G, MemorySwapMax=0) with one short phrase
-first. Note the voice-caption-only flow may not keep one
-consistent voice across 51 different texts; pick a
-winning sample first and generate the bank from it as
-reference audio. Colab's free T4 is the fallback.
-
-Until the irodori bank is generated and committed, selecting
-it in settings falls back to the chibi clip line by line
-and the settings panel says the clips are not generated
-yet; once the bank lands, the same switch starts using it
-with no code change. Playback is a plain audio element;
-WebAudio amplitude drives the mouth. When
-audio is locked/muted, the bubble plus timed mouth motion
-carry the line, so the panel never breaks on a missing
-clip.
+Gates that only real pairing can clear: SDK token issuance
+at gadgets.muse.ai and phone Developer mode (both user
+operations), BLE peripheral advertising on the AX200 under
+BlueZ, server permission for voice-call on this device,
+and Japanese recognition / wake-word detection on the real
+microphone. Until those pass, the panel side is verified
+only against the bridge protocol, not a live call.
 
 ## Kiosk on Debian
 
@@ -469,12 +415,9 @@ chromium --kiosk --noerrdialogs --disable-infobars \
   https://homepanel-cloud.tarematsu.workers.dev/panel
 ```
 
-The autoplay flag lets Felis speak without a first tap;
-without it, any tap on the panel unlocks audio. The
-media-stream flag pre-accepts the microphone permission so
-voice input works in kiosk mode; note the SpeechRecognition
-caveat above (a Google Chrome build may be needed for it to
-function at all).
+Neither flag is needed for conversation any more (the
+Gadget bridge owns microphone and speaker); they remain
+harmless for media autoplay.
 
 Run it as a user service after the resident
 sensor / Hey Muse services; the panel needs no special
@@ -499,5 +442,6 @@ rebuilding. Verified on the Surface Go 2026-12-22: built
 in 7m01s on-device, binary 7.3MB, three windows at about
 420-570MB PSS total, YouTube embed plays in WebKitGTK.
 The Chromium kiosk remains the
-fallback (and the only route with speech recognition)
-until the widgets are proven in daily use.
+fallback until the widgets are proven in daily use.
+Conversation reaches either shell through the loopback
+bridge WebSocket or injected `felis-conversation` events.

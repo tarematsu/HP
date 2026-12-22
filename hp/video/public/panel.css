@@ -66,8 +66,8 @@ header {
 }
 
 /* Settings: gear fixed top-left, card drops below it.
-   Voice engine (chibi / irodori), mute and the listening
-   ear all switch live from here. */
+   Shows the free-conversation bridge state (the fixed
+   phrase voice settings were removed 2026-12-22). */
 #panelSettingsButton {
   position: fixed;
   left: .8rem;
@@ -125,33 +125,7 @@ header {
   padding: .45rem 0;
 }
 .settingLabel { color: var(--muted); }
-.settingSeg {
-  display: flex;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  overflow: hidden;
-}
-.settingSeg button, .settingRow > button {
-  padding: .35rem .8rem;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: .92rem;
-  cursor: pointer;
-}
-.settingSeg button[aria-checked="true"] {
-  background: var(--accent);
-  color: #06222e;
-  font-weight: 700;
-}
-.settingRow > button {
-  border: 1px solid var(--line);
-  border-radius: 999px;
-}
-.settingRow > button[aria-pressed="true"] { color: var(--text); }
-.settingRow > button:disabled { opacity: .45; cursor: default; }
-#voiceEngineStatus {
+#conversationStatus {
   margin: .1rem 0 .3rem;
   color: var(--muted);
   font-size: .85rem;

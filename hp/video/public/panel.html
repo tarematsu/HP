@@ -22,23 +22,9 @@
   <section id="panelSettings" hidden aria-label="設定">
     <h2>設定</h2>
     <div class="settingRow">
-      <span class="settingLabel">声</span>
-      <div class="settingSeg" role="radiogroup" aria-label="音声エンジン">
-        <button class="voiceEngine" type="button" role="radio"
-                data-engine="chibi" aria-checked="true">chibi-tts</button>
-        <button class="voiceEngine" type="button" role="radio"
-                data-engine="irodori" aria-checked="false">irodori-tts</button>
-      </div>
+      <span class="settingLabel">会話</span>
     </div>
-    <p id="voiceEngineStatus" role="status"></p>
-    <div class="settingRow">
-      <span class="settingLabel">声のオン/オフ</span>
-      <button class="felisMute" type="button" aria-pressed="false">声オン</button>
-    </div>
-    <div class="settingRow">
-      <span class="settingLabel">聞き耳</span>
-      <button class="felisEar" type="button" aria-pressed="false">聞き耳オフ</button>
-    </div>
+    <p id="conversationStatus" role="status"></p>
   </section>
 
   <button id="panelReloadButton" type="button" aria-label="更新">

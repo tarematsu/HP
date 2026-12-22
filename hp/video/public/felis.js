@@ -1,381 +1,88 @@
 // Felis resident on the HomePanel Web panel.
 //
-// A light companion over the dashboard: a full-body 2D
-// figure (felis2d.js, Live2D-style part animation on a 2D
-// canvas; the bust-up WebP with eyelid / mouth overlays
-// remains the no-canvas fallback), or -- picked in settings
-// and lazy-loaded -- an illustration-based 3D figure
-// (felis3d.js, a Blender-modelled GLB with textures cropped
-// from the illustration, toon-rendered in WebGL; drag to
-// orbit her). Both share one state API. Irregular
-// motion (blinks, gaze shifts, head tilts, and free pose
-// changes -- standing, sitting, stretching, waving) is
-// driven by randomized timers that pause while the page is
-// hidden. She no longer walks around the stage or lies
-// down / sleeps (removed 2026-12-22): stand and sit are
-// the only poses, framed from the knees up. Poses follow
-// context: quiet hours keep her seated, lines and replies
-// move her body to match, and direct requests
-// (座って / 立って) are obeyed. No framework, no extra polling:
-// context comes from the dashboard payload panel.js already
-// fetched (the `hp-dashboard` event), so D1 reads and
-// writes do not grow.
+// A light companion over the dashboard: the BOOTH 3D Felis
+// figure (felis3d.js, lazy-loaded; the 2D illustration in
+// felis2d.js is the silent fallback when WebGL is missing),
+// pinned to the centre of the screen and framed from the
+// knees up. Irregular motion (blinks, gaze shifts, head
+// tilts, stretch/wave gestures) runs on randomized timers
+// that pause while the page is hidden. She no longer walks,
+// sits, lies down or sleeps (removed 2026-12-22): standing
+// only. Tapping her tickles the tapped zone; she wriggles
+// in place and never hops.
 //
-// She speaks up irregularly: the gap between lines is drawn
-// from a mixture distribution (sometimes a few minutes,
-// sometimes most of an hour, occasionally a short follow-up
-// line), and dashboard changes (CO2 crossing a threshold,
-// rain approaching, a new card charge) can
-// prompt a remark of their own, each with its own cooldown.
-//
-// She also answers speech. Tapping her (or the 話す button)
-// listens for one utterance via the Web Speech API and
-// replies from the phrase bank, using the dashboard payload
-// for data questions (CO2, room temperature, weather, card
-// total, now playing, time). The optional 聞き耳 toggle keeps
-// recognition running and answers when she hears her name
-// (「フェリス」); it is off by default, pauses while she is
-// speaking so she never triggers herself, and pauses during
-// the sleep window. Note Chrome's SpeechRecognition sends
-// audio to Google's speech service, and plain Chromium
-// builds usually cannot use it at all; when recognition is
-// unavailable the panel degrades to tap phrases only.
-//
-// Speech uses clips generated ahead of time, one bank per
-// voice engine, switchable live from the settings gear
-// (top-left): chibi-tts "mio" clips in /felis/voice/ and a
-// designed Irodori-TTS voice in /felis/voice-irodori/
-// (scripts/generate-felis-voice*.mjs). Neither model ever
-// runs on the Surface Go or in the Worker -- chibi-tts in
-// the browser would cost a ~10MB download, and Irodori-TTS
-// is a ~1.19B-parameter flow-matching model whose browser
-// ONNX ports need WebGPU plus a 0.65GB+ download, far past
-// a 4GB kiosk -- so synthesis stays at build time and the
-// strict CSP needs no external exception. Until the irodori
-// bank is generated and committed, selecting it falls back
-// to the chibi clip per line and the settings panel says
-// so. Playback is a plain <audio> element with WebAudio
-// amplitude driving the mouth. When a clip is missing or
-// audio is locked, the speech bubble and timed mouth motion
-// still carry the line.
+// Conversation is free-form, not canned: the fixed phrase
+// bank, keyword replies, pre-generated voice clips and the
+// Web Speech API ear were all removed 2026-12-22 in favour
+// of a real Muse voice-call session. The Surface runs the
+// Muse Gadget SDK Linux client (Hey Muse wake word +
+// voice-call) under a restricted account, and a small
+// bridge daemon on the same machine forwards call state and
+// TranscriptDelta text to this panel over a loopback
+// WebSocket, so her bubble and mouth follow the actual
+// conversation. The same messages may also arrive as
+// `felis-conversation` CustomEvents (the Tauri widget can
+// inject them), which keeps the panel usable where the
+// loopback socket is blocked. Audio itself never reaches
+// the panel: the bridge plays it on the device speaker (a
+// realtime local voice may replace the official one later).
+// No dashboard polling is added and D1 reads/writes do not
+// grow; when no bridge is running (phone, plain browser)
+// she simply stays present and silent, and the talk button
+// reports that the conversation bridge is offline.
 
 import { createFelis2D } from './felis2d.js';
 
-export const VOICE_ENGINES = ['chibi', 'irodori'];
-export const VOICE_CLIP_PATHS = {
-  chibi: (id) => `/felis/voice/${id}.opus`,
-  irodori: (id) => `/felis/voice-irodori/${id}.opus`,
-};
+// Loopback bridge on the resident device. The CSP allows
+// exactly this origin in connect-src; nothing else local.
+export const CONVERSATION_BRIDGE_URL =
+  'ws://127.0.0.1:17321/felis-conversation';
 
-export const FELIS_PHRASES = [
-  { id: 'greet', text: 'おかえり。今日もお疲れさま' },
-  { id: 'wake', text: 'おはよう。よく寝れた？' },
-  { id: 'sleep-soon', text: 'そろそろ寝る時間よ。無理しないでね' },
-  { id: 'late', text: '夜更かしさんね。わたしは起きてるわ' },
-  { id: 'co2-high', text: 'CO2が上がってるわ。換気してちょうだい' },
-  { id: 'co2-good', text: '空気、いい感じよ' },
-  { id: 'co2-clear', text: '換気できたね。空気がきれいになったわ' },
-  { id: 'rain', text: '雨が近づいてるわ。傘を忘れないでね' },
-  { id: 'sunny', text: 'いい天気ね' },
-  { id: 'card-ok', text: '今月のクレカ、まだ余裕があるわ' },
-  { id: 'card-tight', text: 'クレカ、そろそろ気をつけてね' },
-  { id: 'card-used', text: 'クレカ、使ったね' },
-  { id: 'music', text: 'いい曲が流れてるわね' },
-  { id: 'news', text: 'ニュース、気になるのがあるかも' },
-  { id: 'electric', text: '電気代、見てるわよ' },
-  { id: 'idle-break', text: 'ねえ、少し休憩しない？' },
-  { id: 'idle-here', text: 'わたし、ここにいるわよ' },
-  { id: 'idle-day', text: '今日はどんな一日だった？' },
-  { id: 'idle-water', text: '水分、取ってる？' },
-  { id: 'idle-stretch', text: '肩、凝ってない？ 伸びしてごらん' },
-  { id: 'idle-watch', text: 'ふふ、見てるわよ' },
-  { id: 'idle-think', text: 'ねえ、今なに考えてるの？' },
-  { id: 'idle-quiet', text: '静かだね。こういう時間、好きよ' },
-  { id: 'idle-cheer', text: '無理しすぎてない？ わたしは味方よ' },
-  { id: 'tap-what', text: 'なあに？' },
-  { id: 'tap-called', text: '呼んだ？' },
-  { id: 'tap-listening', text: 'うん、聞いてるわ' },
-  { id: 'reply-morning', text: 'おはよう。今日もよろしくね' },
-  { id: 'reply-hello', text: 'こんにちは。どうしたの？' },
-  { id: 'reply-evening', text: 'こんばんは。お疲れさま' },
-  { id: 'reply-home', text: 'おかえりなさい。待ってたわよ' },
-  { id: 'reply-night', text: 'おやすみ。いい夢見てね' },
-  { id: 'reply-thanks', text: 'どういたしまして。嬉しいわ' },
-  { id: 'reply-tired', text: 'お疲れさま。少し休んでね' },
-  { id: 'reply-sleepy', text: '眠いの？ 無理しないでね' },
-  { id: 'reply-hot', text: '暑いの？ 水分取ってね' },
-  { id: 'reply-cold', text: '寒いの？ 暖かくしてね' },
-  { id: 'reply-hungry', text: 'お腹すいたの？ 何か食べよう' },
-  { id: 'reply-cute', text: 'えへへ、ありがとう。照れるわ' },
-  { id: 'reply-yes', text: 'うん、わかったわ' },
-  { id: 'reply-no', text: 'そっか、わかったわ' },
-  { id: 'reply-unknown1', text: 'うんうん、それで？' },
-  { id: 'reply-unknown2', text: 'へえ、そうなんだ' },
-  { id: 'reply-unknown3', text: 'なるほどね' },
-  { id: 'reply-time', text: '今の時間はね' },
-  { id: 'reply-weather', text: '天気はパネルに出てるわよ' },
-  { id: 'reply-card', text: '今月のクレカはね' },
-  { id: 'reply-co2', text: '今のCO2はね' },
-  { id: 'reply-temp', text: '室温はね' },
-  { id: 'reply-track', text: '今流れてるのはね' },
-  { id: 'reply-hear-fail', text: 'ごめん、うまく聞き取れなかったわ' },
+const CONVERSATION_STATES = ['idle', 'listening', 'speaking', 'offline'];
+const CONVERSATION_SCENES = [
+  'joy', 'anger', 'sorrow', 'pleasure', 'greeting', 'listening',
+  'explaining', 'surprised', 'shy', 'thinking', 'sleepy', 'worried',
 ];
-const PHRASE_BY_ID = new Map(FELIS_PHRASES.map((p) => [p.id, p]));
-const IDLE_IDS = FELIS_PHRASES.map((p) => p.id).filter((id) => id.startsWith('idle-'));
-const TAP_IDS = FELIS_PHRASES.map((p) => p.id).filter((id) => id.startsWith('tap-'));
-const UNKNOWN_IDS = ['reply-unknown1', 'reply-unknown2', 'reply-unknown3'];
 
-// The user works nights and sleeps roughly 12:00-20:00 JST:
-// during those hours Felis stays bubble-only so the panel
-// never speaks into the room while he is asleep, and the
-// always-listening ear pauses too.
-export function isQuietHour(hour) {
-  return hour >= 12 && hour < 20;
-}
-
-function num(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function yen(value) {
-  return `¥${Math.round(value).toLocaleString('ja-JP')}`;
-}
-
-// Irregular gap before the next unprompted line: mostly
-// 10-30 minutes, sometimes a chatty 3-8, sometimes a quiet
-// 30-55, so she never settles into a metronome.
-export function nextSpeakDelayMs(random = Math.random) {
-  const roll = random();
-  const span = (min, max) => Math.round((min + random() * (max - min)) * 60_000);
-  if (roll < 0.15) return span(3, 8);
-  if (roll < 0.85) return span(10, 30);
-  return span(30, 55);
-}
-
-// Pure context -> phrase choice, kept separate for tests.
-// `context`: { hour, co2, rainPop, cardTotalYen, playing,
-// random, lastId } where random() returns [0, 1). The
-// previous line is excluded so she does not repeat herself.
-export function pickPhrase(context) {
-  const { hour, co2, rainPop, cardTotalYen, playing } = context;
-  const random = context.random ?? Math.random;
-  if (co2 !== null && co2 >= 1000) return 'co2-high';
-  if (hour === 11) return 'sleep-soon';
-  if (hour === 20) return 'wake';
-  if (rainPop !== null && rainPop >= 60) return 'rain';
-  if (cardTotalYen !== null && cardTotalYen >= 24000) return 'card-tight';
-  let pool = [...IDLE_IDS];
-  if (hour >= 0 && hour < 5) pool.push('late', 'late');
-  if (co2 !== null && co2 < 800) pool.push('co2-good');
-  if (rainPop !== null && rainPop <= 10) pool.push('sunny');
-  if (cardTotalYen !== null && cardTotalYen < 15000) pool.push('card-ok');
-  if (playing) pool.push('music', 'music');
-  pool.push('news', 'electric');
-  if (context.lastId) {
-    const fresh = pool.filter((id) => id !== context.lastId);
-    if (fresh.length) pool = fresh;
+// Validate one bridge message (object or JSON string).
+// Returns a normalized message or null; the panel never
+// trusts the socket blindly, and unknown shapes are dropped
+// instead of breaking the resident figure. Pure for tests.
+export function parseConversationMessage(raw) {
+  let data = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch { return null; }
   }
-  return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
-}
-
-export function contextFromPayload(payload, now = new Date()) {
-  const data = payload && typeof payload === 'object' ? payload : {};
-  const history = Array.isArray(data.environment?.history)
-    ? data.environment.history : [];
-  let co2 = null;
-  let temperature = null;
-  let humidity = null;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    if (co2 === null && num(history[i]?.co2) !== null) co2 = history[i].co2;
-    if (temperature === null && num(history[i]?.temperature) !== null) {
-      temperature = history[i].temperature;
-    }
-    if (humidity === null && num(history[i]?.humidity) !== null) {
-      humidity = history[i].humidity;
-    }
-    if (co2 !== null && temperature !== null && humidity !== null) break;
+  if (!data || typeof data !== 'object') return null;
+  if (data.type === 'state') {
+    return CONVERSATION_STATES.includes(data.state)
+      ? { type: 'state', state: data.state } : null;
   }
-  const hourly = data.weather?.hourly ?? {};
-  const startHour = num(data.weather?.startHour) ?? now.getHours();
-  let rainPop = null;
-  for (let offset = 0; offset < 6; offset += 1) {
-    const pop = num(hourly[String((startHour + offset) % 24)]?.pop);
-    if (pop !== null) rainPop = Math.max(rainPop ?? 0, pop);
-  }
-  return {
-    hour: now.getHours(),
-    minute: now.getMinutes(),
-    co2,
-    temperature,
-    humidity,
-    rainPop,
-    cardTotalYen: num(data.card?.monthTotalYen),
-  };
-}
-
-// A dashboard change worth remarking on, or null. Pure so
-// the thresholds stay testable; the caller applies per-line
-// cooldowns and probability.
-export function eventPhrase(previous, context) {
-  if (!previous || !context) return null;
-  if (previous.co2 !== null && previous.co2 < 1000
-      && context.co2 !== null && context.co2 >= 1000) {
-    return { id: 'co2-high', sub: `現在 ${Math.round(context.co2).toLocaleString('ja-JP')} ppm` };
-  }
-  if (previous.co2 !== null && previous.co2 >= 1000
-      && context.co2 !== null && context.co2 < 800) {
-    return { id: 'co2-clear', sub: `現在 ${Math.round(context.co2).toLocaleString('ja-JP')} ppm` };
-  }
-  if (previous.rainPop !== null && previous.rainPop < 60
-      && context.rainPop !== null && context.rainPop >= 60) {
-    return { id: 'rain', sub: `降水確率 ${Math.round(context.rainPop)}%` };
-  }
-  if (previous.cardTotalYen !== null && context.cardTotalYen !== null
-      && context.cardTotalYen > previous.cardTotalYen) {
+  if (data.type === 'transcript') {
+    if (typeof data.text !== 'string') return null;
     return {
-      id: 'card-used',
-      sub: `+${yen(context.cardTotalYen - previous.cardTotalYen)}（今月 ${yen(context.cardTotalYen)}）`,
+      type: 'transcript',
+      text: data.text.slice(0, 2000),
+      final: data.final === true,
     };
+  }
+  if (data.type === 'user') {
+    if (typeof data.text !== 'string') return null;
+    return { type: 'user', text: data.text.slice(0, 2000) };
+  }
+  if (data.type === 'scene') {
+    return CONVERSATION_SCENES.includes(data.scene)
+      ? { type: 'scene', scene: data.scene } : null;
   }
   return null;
 }
 
-// Keyword reply to a recognized utterance. Pure: the caller
-// shows the heard text alongside, so a mishearing is visible
-// instead of mysterious. `listenAgain` means she asked a
-// question back and should keep listening for the answer.
-export function replyToUtterance(rawText, context, random = Math.random) {
-  const text = String(rawText ?? '').replace(/[\s。、！？!?・ー〜]/g, '');
-  const ctx = context ?? {};
-  const pick = (ids) => ids[Math.min(ids.length - 1, Math.floor(random() * ids.length))];
-  if (!text) return { id: 'reply-hear-fail', sub: '' };
-  if (/^(フェリス|ふぇりす|フェリ)$/.test(text)) {
-    return { id: 'tap-called', sub: '', listenAgain: true, scene: 'listening' };
-  }
-  // Direct scene requests and feelings: she plays one of
-  // the ten saved poses for that scene (喜怒哀楽 and co).
-  if (/喜んで|うれしい|嬉しい/.test(text)) {
-    return { id: 'reply-thanks', sub: '', scene: 'joy' };
-  }
-  if (/怒って|ぷんぷん|おこって/.test(text)) {
-    return { id: 'reply-yes', sub: '', scene: 'anger' };
-  }
-  if (/悲しい|かなしい|つらい|泣きたい|悲しんで/.test(text)) {
-    return { id: 'reply-tired', sub: '', pose: 'stand', scene: 'sorrow' };
-  }
-  if (/楽しんで|たのしい|楽しい/.test(text)) {
-    return { id: 'reply-thanks', sub: '', scene: 'pleasure' };
-  }
-  if (/驚いて|びっくり/.test(text)) {
-    return { id: 'reply-unknown2', sub: '', scene: 'surprised' };
-  }
-  if (/照れて|てれて/.test(text)) {
-    return { id: 'reply-cute', sub: '', scene: 'shy' };
-  }
-  if (/考えて|かんがえて/.test(text)) {
-    return { id: 'idle-think', sub: '', scene: 'thinking' };
-  }
-  if (/心配/.test(text)) {
-    return { id: 'idle-cheer', sub: '', scene: 'worried' };
-  }
-  // Direct pose requests: she answers and moves.
-  if (/座って|座りな|お座り/.test(text)) {
-    return { id: 'reply-yes', sub: '', pose: 'stand' };
-  }
-  if (/寝転|横にな|ごろん/.test(text)) {
-    return { id: 'reply-yes', sub: '', pose: 'stand' };
-  }
-  if (/寝て|おやすみなさい|眠って/.test(text)) {
-    return { id: 'reply-night', sub: '', pose: 'stand', scene: 'sleepy' };
-  }
-  if (/立って|起きて|起き上が/.test(text)) {
-    return { id: 'reply-yes', sub: '', pose: 'stand' };
-  }
-  if (/伸び|ストレッチ/.test(text)) {
-    return { id: 'reply-yes', sub: '', gesture: 'stretch' };
-  }
-  if (/手.*振|バイバイ|ばいばい/.test(text)) {
-    return { id: 'reply-yes', sub: '', gesture: 'wave' };
-  }
-  if (/何時|時刻|時間は/.test(text)) {
-    const hh = String(ctx.hour ?? 0).padStart(2, '0');
-    const mm = String(ctx.minute ?? 0).padStart(2, '0');
-    return { id: 'reply-time', sub: `${hh}:${mm}` };
-  }
-  if (/CO2|二酸化炭素|空気|換気/i.test(text)) {
-    if (ctx.co2 !== null && ctx.co2 !== undefined) {
-      return {
-        id: ctx.co2 >= 1000 ? 'co2-high' : 'reply-co2',
-        sub: `現在 ${Math.round(ctx.co2).toLocaleString('ja-JP')} ppm`,
-      };
-    }
-    return { id: 'reply-co2', sub: 'まだ測れてないみたい' };
-  }
-  if (/室温|温度|湿度|部屋.*(暑|寒)/.test(text)) {
-    const parts = [];
-    if (ctx.temperature !== null && ctx.temperature !== undefined) {
-      parts.push(`${ctx.temperature.toFixed(1)}℃`);
-    }
-    if (ctx.humidity !== null && ctx.humidity !== undefined) {
-      parts.push(`湿度 ${Math.round(ctx.humidity)}%`);
-    }
-    return { id: 'reply-temp', sub: parts.join('　') || 'まだ測れてないみたい' };
-  }
-  if (/天気|雨|傘/.test(text)) {
-    if (ctx.rainPop !== null && ctx.rainPop !== undefined && ctx.rainPop >= 60) {
-      return { id: 'rain', sub: `降水確率 ${Math.round(ctx.rainPop)}%` };
-    }
-    if (ctx.rainPop !== null && ctx.rainPop !== undefined && ctx.rainPop <= 10) {
-      return { id: 'sunny', sub: `降水確率 ${Math.round(ctx.rainPop)}%` };
-    }
-    return {
-      id: 'reply-weather',
-      sub: ctx.rainPop !== null && ctx.rainPop !== undefined
-        ? `降水確率 ${Math.round(ctx.rainPop)}%` : '',
-    };
-  }
-  if (/クレカ|カード|いくら使|利用額/.test(text)) {
-    return {
-      id: 'reply-card',
-      sub: ctx.cardTotalYen !== null && ctx.cardTotalYen !== undefined
-        ? `今月 ${yen(ctx.cardTotalYen)}` : 'まだ集計できてないみたい',
-    };
-  }
-  if (/電気/.test(text)) return { id: 'electric', sub: '' };
-  if (/ただいま/.test(text)) return { id: 'reply-home', sub: '', gesture: 'wave', scene: 'greeting' };
-  if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '', pose: 'stand', gesture: 'stretch', scene: 'greeting' };
-  if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '', gesture: 'wave', scene: 'greeting' };
-  if (/こんにちは|やっほ|ハロー/.test(text)) return { id: 'reply-hello', sub: '', gesture: 'wave', scene: 'greeting' };
-  if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '', pose: 'stand' };
-  if (/ありがとう|助かった/.test(text)) return { id: 'reply-thanks', sub: '', gesture: 'wave', scene: 'joy' };
-  if (/かわいい|可愛い|好きだ|大好き/.test(text)) return { id: 'reply-cute', sub: '', gesture: 'wave', scene: 'shy' };
-  if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '', pose: 'stand', scene: 'sleepy' };
-  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '', pose: 'stand', scene: 'sleepy' };
-  if (/暑い|あつい/.test(text)) return { id: 'reply-hot', sub: '' };
-  if (/寒い|さむい/.test(text)) return { id: 'reply-cold', sub: '' };
-  if (/お腹|おなか|腹減|はらへ/.test(text)) return { id: 'reply-hungry', sub: '' };
-  if (/^(うん|はい|そうだね|そうそう|オッケー|了解)/.test(text)) {
-    return { id: 'reply-yes', sub: '' };
-  }
-  if (/^(いいえ|違う|ちがう|やだ|いや)/.test(text)) {
-    return { id: 'reply-no', sub: '' };
-  }
-  return { id: pick(UNKNOWN_IDS), sub: '', listenAgain: true, scene: 'thinking' };
+// The user works nights and sleeps roughly 12:00-20:00 JST.
+// The bridge stops wake-word listening in that window; the
+// panel only mirrors the state it is told about.
+export function isQuietHour(hour) {
+  return hour >= 12 && hour < 20;
 }
-
-// Wake word inside a continuous transcript: returns the
-// command after her name ('' when she was only called), or
-// null when she was not addressed.
-export function wakeCommand(rawText) {
-  const text = String(rawText ?? '');
-  const match = text.match(/(?:フェリス|ふぇりす|フェリ一ス|ふぇり一す)[、,\s]?(.*)$/);
-  if (!match) return null;
-  return match[1].trim();
-}
-
-// Her stage is fixed at the centre of the screen and she
-// stays in the middle of it: the walking spots were
-// removed 2026-12-22, so there is no inner offset either.
 
 // Irregular pose changes: standing only (sitting, lying
 // down and sleeping were removed 2026-12-22), with
@@ -398,22 +105,6 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
     }
   }
   return { pose: pool[pool.length - 1][0] };
-}
-
-// Pose/gesture that fits a spoken line, or null. Replies
-// carry their own (see replyToUtterance); this covers the
-// unprompted lines so her body matches her words.
-export function poseForPhrase(id) {
-  switch (id) {
-    case 'wake': return { pose: 'stand', gesture: 'stretch' };
-    case 'sleep-soon': return { pose: 'stand' };
-    case 'late': return { pose: 'stand' };
-    case 'idle-quiet': return { pose: 'stand' };
-    case 'idle-stretch': return { gesture: 'stretch' };
-    case 'idle-break': return { pose: 'stand' };
-    case 'greet': return { gesture: 'wave' };
-    default: return null;
-  }
 }
 
 // Which body zone a tap landed on, in figure-relative
@@ -448,55 +139,6 @@ export function onFelisBody(x, y) {
   return Math.abs(x - 0.5) <= half;
 }
 
-// Scene whose saved pose library (ten poses per scene in
-// felis3d.js: joy / anger / sorrow / pleasure / greeting /
-// listening / explaining / surprised / shy / thinking /
-// sleepy / worried) fits a spoken line, or null. Replies
-// may override with their own scene (see replyToUtterance).
-export function sceneForPhrase(id) {
-  switch (id) {
-    case 'greet': case 'wake': case 'reply-morning':
-    case 'reply-hello': case 'reply-evening': case 'reply-home':
-      return 'greeting';
-    case 'reply-thanks': case 'idle-here': case 'idle-cheer':
-      return 'joy';
-    case 'reply-cute': return 'shy';
-    case 'co2-clear': case 'co2-good': case 'sunny':
-    case 'card-ok': case 'music': case 'idle-quiet':
-    case 'idle-watch':
-      return 'pleasure';
-    case 'co2-high': case 'rain': case 'card-tight':
-    case 'idle-water': case 'reply-hot': case 'reply-cold':
-    case 'reply-hungry':
-      return 'worried';
-    case 'card-used': return 'surprised';
-    case 'reply-tired': case 'reply-sleepy': case 'sleep-soon':
-    case 'late': case 'reply-night': case 'idle-break':
-      return 'sleepy';
-    case 'reply-hear-fail': case 'reply-no': return 'sorrow';
-    case 'idle-think': case 'reply-unknown1':
-    case 'reply-unknown2': case 'reply-unknown3':
-      return 'thinking';
-    case 'tap-what': case 'tap-called': case 'tap-listening':
-      return 'listening';
-    case 'news': case 'electric': case 'reply-time':
-    case 'reply-weather': case 'reply-card': case 'reply-co2':
-    case 'reply-temp': case 'reply-track': case 'reply-yes':
-    case 'idle-day':
-      return 'explaining';
-    default: return null;
-  }
-}
-
-const MUTE_KEY = 'hp-felis-muted';
-const EAR_KEY = 'hp-felis-ear';
-const ENGINE_KEY = 'hp-felis-voice-engine';
-// Minimum gap for unprompted lines; event lines and replies
-// bypass it through their own cooldowns / force flag.
-const SPEAK_MIN_MS = 4 * 60_000;
-const ALERT_COOLDOWN_MS = 60 * 60_000;
-const EVENT_COOLDOWN_MS = 30 * 60_000;
-
 function initFelis() {
   const root = document.getElementById('felis');
   if (!root) return;
@@ -508,38 +150,20 @@ function initFelis() {
   const bubble = root.querySelector('.felisBubble');
   const bubbleText = root.querySelector('.felisText');
   const bubbleSub = root.querySelector('.felisSub');
-  const muteButton = document.querySelector('.felisMute');
   const talkButton = root.querySelector('.felisTalk');
-  const earButton = document.querySelector('.felisEar');
   const settingsButton = document.getElementById('panelSettingsButton');
   const settingsPanel = document.getElementById('panelSettings');
-  const engineButtons = [...document.querySelectorAll('.voiceEngine')];
-  const engineStatus = document.getElementById('voiceEngineStatus');
+  const conversationStatus = document.getElementById('conversationStatus');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-  let payload = null;
-  let lastContext = null;
-  let lastPhraseId = null;
-  let muted = localStorage.getItem(MUTE_KEY) === '1';
-  let earOn = localStorage.getItem(EAR_KEY) === '1' && Boolean(Recognition);
-  let voiceEngine = VOICE_ENGINES.includes(localStorage.getItem(ENGINE_KEY))
-    ? localStorage.getItem(ENGINE_KEY) : 'chibi';
-  // null = not probed yet; the irodori bank may not be
-  // committed yet, in which case playback falls back.
-  let irodoriAvailable = null;
-  let audioUnlocked = false;
-  let speaking = false;
-  let listening = false;
-  let pendingListen = false;
-  let lastSpokenAt = 0;
-  // Pose state for the 2D figure.
-  // A pose the user asked for (or a reply chose) is held
-  // for a few minutes before the irregular scheduler may
-  // change it again.
+  let conversationState = 'offline';
+  let bridge = null;
+  let bridgeRetryMs = 2000;
+  let bubbleTimer = 0;
+  let mouthFrame = 0;
+  let mouthUntil = 0;
   let currentPose = 'stand';
   let poseHoldUntil = 0;
-  const lastAlertAt = new Map();
   const timers = new Set();
 
   const later = (fn, ms) => {
@@ -548,73 +172,6 @@ function initFelis() {
     return id;
   };
   const rand = (min, max) => min + Math.random() * (max - min);
-
-  function renderMute() {
-    muteButton.textContent = muted ? '声オフ' : '声オン';
-    muteButton.setAttribute('aria-pressed', String(muted));
-  }
-  renderMute();
-  muteButton.addEventListener('click', (event) => {
-    event.stopPropagation();
-    muted = !muted;
-    localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
-    renderMute();
-    if (!muted) speak(TAP_IDS[Math.floor(Math.random() * TAP_IDS.length)], { force: true });
-  });
-
-  // --- settings (gear, top-left) ------------------------------
-  // Voice engine switches live: the next line uses the new
-  // engine. The choice persists in localStorage; nothing is
-  // fetched beyond the clip that gets played (plus one
-  // metadata probe below).
-  function renderEngine() {
-    for (const button of engineButtons) {
-      button.setAttribute('aria-checked',
-        String(button.dataset.engine === voiceEngine));
-    }
-    if (!engineStatus) return;
-    if (voiceEngine === 'chibi') {
-      engineStatus.textContent = 'chibi-tts（mio）の事前合成クリップで喋るよ。';
-    } else if (irodoriAvailable === true) {
-      engineStatus.textContent = 'irodori-ttsの事前合成クリップで喋るよ。';
-    } else if (irodoriAvailable === false) {
-      engineStatus.textContent =
-        'irodori-ttsのクリップはまだ生成されていないから、' +
-        '今はchibi-ttsの声で代替再生するね。';
-    } else {
-      engineStatus.textContent = 'irodori-ttsのクリップを確認中…';
-    }
-  }
-  // One metadata-only probe of a single clip tells whether
-  // the irodori bank has been generated/committed yet. No
-  // network fetch: an <audio> element keeps the no-polling rule.
-  function probeIrodori() {
-    if (irodoriAvailable !== null) { renderEngine(); return; }
-    const probe = new Audio(VOICE_CLIP_PATHS.irodori('greet'));
-    probe.preload = 'metadata';
-    probe.addEventListener('loadedmetadata', () => {
-      irodoriAvailable = true;
-      renderEngine();
-    }, { once: true });
-    probe.addEventListener('error', () => {
-      irodoriAvailable = false;
-      renderEngine();
-    }, { once: true });
-  }
-  for (const button of engineButtons) {
-    button.addEventListener('click', () => {
-      audioUnlocked = true;
-      if (button.dataset.engine === voiceEngine) return;
-      voiceEngine = button.dataset.engine;
-      localStorage.setItem(ENGINE_KEY, voiceEngine);
-      if (voiceEngine === 'irodori') probeIrodori();
-      renderEngine();
-      // A sample line in the new voice, right away.
-      speak('idle-here', { force: true });
-    });
-  }
-  renderEngine();
-  if (voiceEngine === 'irodori') probeIrodori();
 
   // The figure is the BOOTH 3D Felis base body
   // -- no outfit, no settings choice. Canvas/WebGL failure
@@ -653,6 +210,7 @@ function initFelis() {
       felis3d.setEnabled(true);
       figureApi.setReduced(reduced);
       figureApi.setPose(currentPose);
+      applyConversationState();
     }
     // Reveal only now: 3D on success, 2D fallback on failure,
     // with no flash of either old figure in between.
@@ -682,7 +240,6 @@ function initFelis() {
     if (!settingsPanel || !settingsButton) return;
     settingsPanel.hidden = !open;
     settingsButton.setAttribute('aria-expanded', String(open));
-    if (open && voiceEngine === 'irodori') probeIrodori();
   }
   settingsButton?.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -774,462 +331,180 @@ function initFelis() {
   place(true);
   addEventListener('resize', () => place(true));
 
-  // --- speech -------------------------------------------------
-  let audioContext = null;
-  let mouthFrame = 0;
-
+  // --- conversation surface ----------------------------------
+  // Bubble + mouth follow the real voice-call session via
+  // the bridge. TranscriptDelta text streams in sentence by
+  // sentence a little ahead of the audio, so the mouth
+  // flutters while text is arriving and settles when the
+  // bridge reports the turn is over.
   function setMouth(open) {
     root.style.setProperty('--mouth', open.toFixed(3));
     figureApi.setMouth(open);
   }
 
-  function stopMouth() {
+  function flutterMouth(ms) {
+    mouthUntil = Math.max(mouthUntil, performance.now() + ms);
     cancelAnimationFrame(mouthFrame);
-    setMouth(0);
-    root.classList.remove('talking');
-    figureApi.setTalking(false);
-    speaking = false;
-    if (pendingListen) {
-      pendingListen = false;
-      startListening();
-    } else {
-      resumeEar();
-    }
-  }
-
-  // Timed mouth motion when no clip can play (missing file,
-  // locked audio, quiet hours, muted): syllable-ish flutter
-  // for roughly the reading time of the line.
-  function flutterMouth(text) {
-    const until = performance.now() + Math.max(1200, text.length * 170);
     const step = () => {
-      if (performance.now() > until) { stopMouth(); return; }
+      if (performance.now() > mouthUntil
+          || conversationState !== 'speaking') {
+        setMouth(0);
+        return;
+      }
       setMouth(0.25 + Math.random() * 0.75);
       mouthFrame = requestAnimationFrame(() => later(step, rand(70, 150)));
     };
     step();
   }
 
-  function playClip(id, text, engine = voiceEngine) {
-    const audio = new Audio(VOICE_CLIP_PATHS[engine](id));
-    audio.preload = 'auto';
-    let analyser = null;
-    try {
-      audioContext ??= new (window.AudioContext || window.webkitAudioContext)();
-      const source = audioContext.createMediaElementSource(audio);
-      analyser = audioContext.createAnalyser();
-      analyser.fftSize = 256;
-      source.connect(analyser).connect(audioContext.destination);
-    } catch { analyser = null; }
-    const levels = analyser ? new Uint8Array(analyser.fftSize) : null;
-    const follow = () => {
-      if (audio.paused || audio.ended) return;
-      if (analyser) {
-        analyser.getByteTimeDomainData(levels);
-        let peak = 0;
-        for (const v of levels) peak = Math.max(peak, Math.abs(v - 128) / 128);
-        setMouth(Math.min(1, peak * 2.6));
-      } else {
-        setMouth(0.25 + Math.random() * 0.75);
-      }
-      mouthFrame = requestAnimationFrame(follow);
-    };
-    audio.addEventListener('playing', follow, { once: true });
-    audio.addEventListener('ended', stopMouth, { once: true });
-    // A missing irodori clip (bank not generated yet; the
-    // asset fallback answers 200 text/html, which the audio
-    // element rejects) falls back to the same line in the
-    // chibi voice, once; any other failure degrades to
-    // bubble + timed mouth motion.
-    let failed = false;
-    const fail = () => {
-      if (failed) return;
-      failed = true;
-      if (engine === 'irodori') {
-        irodoriAvailable = false;
-        renderEngine();
-        playClip(id, text, 'chibi');
-      } else {
-        flutterMouth(text);
-      }
-    };
-    audio.addEventListener('error', fail, { once: true });
-    audio.play().catch(fail);
-  }
-
-  function showBubble(text, sub = '') {
+  function showBubble(text, sub = '', holdMs = null) {
     bubbleText.textContent = text;
     bubbleSub.textContent = sub;
     bubbleSub.hidden = !sub;
     bubble.classList.add('show');
-    later(() => { if (!listening) bubble.classList.remove('show'); },
-      Math.max(4500, text.length * 320 + sub.length * 120));
-  }
-
-  function speak(id, { force = false, sub = '', listenAfter = false } = {}) {
-    const phrase = PHRASE_BY_ID.get(id);
-    if (!phrase || speaking || listening) return false;
-    const now = Date.now();
-    if (!force && now - lastSpokenAt < SPEAK_MIN_MS) return false;
-    if (id === 'co2-high' || id === 'rain' || id === 'card-tight') {
-      if (!force && now - (lastAlertAt.get(id) ?? 0) < ALERT_COOLDOWN_MS) return false;
-      lastAlertAt.set(id, now);
-    }
-    lastSpokenAt = now;
-    lastPhraseId = id;
-    speaking = true;
-    pendingListen = listenAfter && Boolean(Recognition);
-    pauseEar();
-    showBubble(phrase.text, sub);
-    root.classList.add('talking');
-    figureApi.setTalking(true);
-    // Her body matches the line (wake = stand + stretch,
-    // sleep-soon = sit, ...), unless the user recently
-    // asked for a specific pose.
-    if (Date.now() > poseHoldUntil) applyPoseAction(poseForPhrase(id));
-    const scene = sceneForPhrase(id);
-    if (scene) figureApi.setScene?.(scene);
-    const quiet = isQuietHour(new Date().getHours());
-    if (!muted && !quiet && (audioUnlocked || force)) playClip(id, phrase.text);
-    else flutterMouth(phrase.text);
-    return true;
-  }
-
-  // Text-only line for states with no clip (recognition
-  // unavailable, ear paused for sleep, ...).
-  function speakText(text, sub = '') {
-    if (speaking || listening) return;
-    speaking = true;
-    showBubble(text, sub);
-    root.classList.add('talking');
-    figureApi.setTalking(true);
-    flutterMouth(text);
-  }
-
-  function speakFromContext(force = false) {
-    const context = contextFromPayload(payload);
-    const id = pickPhrase({ ...context, lastId: lastPhraseId });
-    const sub = id === 'co2-high' && context.co2 !== null
-      ? `現在 ${Math.round(context.co2).toLocaleString('ja-JP')} ppm` : '';
-    if (!speak(id, { force, sub })) return;
-    // Occasionally she adds a short follow-up a little later,
-    // like thinking of one more thing to say.
-    if (!force && Math.random() < 0.18) {
-      later(() => {
-        if (!document.hidden && !speaking && !listening) {
-          const follow = pickPhrase({
-            ...contextFromPayload(payload), lastId: lastPhraseId,
-          });
-          speak(follow, { force: true });
-        }
-      }, rand(25_000, 70_000));
-    }
-  }
-
-  function scheduleSpeech(first = false) {
-    later(() => {
-      if (!document.hidden) speakFromContext();
-      scheduleSpeech();
-    }, first ? rand(6000, 12000) : nextSpeakDelayMs());
-  }
-
-  // Irregular pose changes between lines. She stands or
-  // sits for a while, stretches, waves, gets up again; in
-  // the sleep window she stays seated. Speaking/listening,
-  // a user-requested pose hold, hidden pages and
-  // reduced-motion all pause it. No fetch, no polling: a
-  // plain timer.
-  function poseTick() {
-    const demo = location.hash === '#demo';
-    later(poseTick, demo ? rand(6000, 10000) : rand(45000, 110000));
-    if (document.hidden || reduced || speaking || listening) return;
-    if (Date.now() < poseHoldUntil) return;
-    const quiet = isQuietHour(new Date().getHours());
-    applyPoseAction(nextPose({ quiet, current: currentPose }));
-  }
-
-  // --- voice input --------------------------------------------
-  // One recognition object reused for push-to-talk and the
-  // always-listening ear; modes differ only in `continuous`
-  // and in how final transcripts are routed.
-  let recognition = null;
-  let recognitionRunning = false;
-  let earRestartTimer = 0;
-  let awaitingCommandUntil = 0;
-  let recognitionBroken = false;
-  let networkErrors = 0;
-
-  function renderEar() {
-    earButton.textContent = earOn ? '聞き耳オン' : '聞き耳オフ';
-    earButton.setAttribute('aria-pressed', String(earOn));
-    earButton.disabled = !Recognition || recognitionBroken;
-    talkButton.disabled = !Recognition || recognitionBroken;
-  }
-
-  function makeRecognition(continuous) {
-    const rec = new Recognition();
-    rec.lang = 'ja-JP';
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    rec.continuous = continuous;
-    rec.addEventListener('result', (event) => {
-      if (rec !== recognition) return; // stale session
-      networkErrors = 0;
-      let interim = '';
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const result = event.results[i];
-        const transcript = result[0]?.transcript ?? '';
-        if (result.isFinal) handleTranscript(transcript, continuous);
-        else interim += transcript;
-      }
-      if (interim && listening) {
-        bubbleSub.textContent = `「${interim}」`;
-        bubbleSub.hidden = false;
-      }
-    });
-    rec.addEventListener('error', (event) => {
-      if (rec !== recognition) return;
-      recognitionRunning = false;
-      // A lone network error can be transient; three in a row
-      // means there is no speech service behind this browser.
-      if (event.error === 'network') networkErrors += 1;
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed'
-          || event.error === 'audio-capture' || networkErrors >= 3) {
-        // Plain Chromium, denied mic, or no speech service:
-        // stop offering voice input instead of failing loudly
-        // on every restart.
-        recognitionBroken = true;
-        earOn = false;
-        localStorage.setItem(EAR_KEY, '0');
-        renderEar();
-        if (listening) {
-          listening = false;
-          root.classList.remove('listening');
-          figureApi.setListening(false);
-          speakText('音声認識が使えないみたい', 'マイク許可とブラウザを確認してね');
-        }
-      } else if (listening && event.error === 'no-speech') {
-        listening = false;
-        root.classList.remove('listening');
-        figureApi.setListening(false);
-        speak('reply-hear-fail', { force: true });
-      }
-    });
-    rec.addEventListener('end', () => {
-      if (rec !== recognition) return;
-      recognitionRunning = false;
-      if (listening) {
-        listening = false;
-        root.classList.remove('listening');
-        figureApi.setListening(false);
+    clearTimeout(bubbleTimer);
+    bubbleTimer = later(() => {
+      if (conversationState === 'idle' || conversationState === 'offline') {
         bubble.classList.remove('show');
       }
-      resumeEar();
-    });
-    return rec;
+    }, holdMs ?? Math.max(4500, text.length * 320 + sub.length * 120));
   }
 
-  function stopRecognition() {
-    if (recognition && recognitionRunning) {
-      try { recognition.stop(); } catch { /* already stopped */ }
+  function renderConversationStatus() {
+    if (!conversationStatus) return;
+    const labels = {
+      offline: '会話ブリッジ未接続。タブレット側のGadget常駐が起動すると、'
+        + '「フェリス」と呼んで自由に話せるようになるよ。',
+      idle: '会話ブリッジ接続済み。「フェリス」と呼ぶか、話すボタンを押してね。',
+      listening: '聞いてるよ。',
+      speaking: '話してるよ。',
+    };
+    conversationStatus.textContent = labels[conversationState];
+    talkButton.disabled = conversationState === 'offline';
+    talkButton.textContent = conversationState === 'listening'
+      ? '聞いてる…' : '話す';
+  }
+
+  function applyConversationState() {
+    root.classList.toggle('listening', conversationState === 'listening');
+    root.classList.toggle('talking', conversationState === 'speaking');
+    figureApi.setListening(conversationState === 'listening');
+    figureApi.setTalking(conversationState === 'speaking');
+    if (conversationState === 'listening') {
+      figureApi.setScene?.('listening', 12);
+      showBubble('聞いてるわ…', '', 12_000);
     }
-    recognitionRunning = false;
+    if (conversationState !== 'speaking') setMouth(0);
+    renderConversationStatus();
   }
 
-  function handleTranscript(transcript, continuous) {
-    const heard = String(transcript ?? '').trim();
-    if (!heard) return;
-    if (continuous) {
-      const command = wakeCommand(heard);
-      if (command === null) {
-        // Not addressed to her; unless she just asked a
-        // question back, stay out of the conversation.
-        if (Date.now() > awaitingCommandUntil) return;
-        answer(heard);
-        return;
+  function handleConversationMessage(raw) {
+    const message = parseConversationMessage(raw);
+    if (!message) return;
+    if (message.type === 'state') {
+      conversationState = message.state;
+      applyConversationState();
+    } else if (message.type === 'transcript') {
+      if (conversationState !== 'speaking') {
+        conversationState = 'speaking';
+        applyConversationState();
       }
-      if (!command) {
-        awaitingCommandUntil = Date.now() + 12_000;
-        speak('tap-called', { force: true });
-        return;
-      }
-      answer(command, heard);
+      showBubble(message.text, bubbleSub.hidden ? '' : bubbleSub.textContent);
+      // Roughly the reading time of the streamed sentence.
+      flutterMouth(Math.max(900, message.text.length * 170));
+    } else if (message.type === 'user') {
+      showBubble(bubbleText.textContent || '聞いてるわ…',
+        `「${message.text}」`, 8000);
+    } else if (message.type === 'scene') {
+      figureApi.setScene?.(message.scene);
+    }
+  }
+
+  // Loopback bridge client with quiet backoff: on devices
+  // without the bridge this simply never connects and she
+  // stays a silent resident figure. No cloud traffic.
+  function connectBridge() {
+    let socket;
+    try {
+      socket = new WebSocket(CONVERSATION_BRIDGE_URL);
+    } catch {
+      later(connectBridge, bridgeRetryMs);
       return;
     }
-    listening = false;
-    root.classList.remove('listening');
-    figureApi.setListening(false);
-    answer(heard);
-  }
-
-  function answer(heard, fullHeard = heard) {
-    awaitingCommandUntil = 0;
-    const reply = replyToUtterance(heard, contextFromPayload(payload));
-    const sub = [`「${fullHeard}」`, reply.sub].filter(Boolean).join('　');
-    // Stop the ear while she talks so her own voice (and the
-    // music) cannot trigger her; stopMouth resumes it, or
-    // reopens push-to-talk when she asked something back and
-    // the ear is off.
-    stopRecognition();
-    // Pose requests and fitting replies move her body too,
-    // held a few minutes against the irregular scheduler.
-    applyPoseAction(reply, { holdMs: 3 * 60_000 });
-    speak(reply.id, {
-      force: true,
-      sub,
-      listenAfter: Boolean(reply.listenAgain) && !earOn,
+    bridge = socket;
+    socket.addEventListener('open', () => {
+      bridgeRetryMs = 2000;
+      if (conversationState === 'offline') {
+        conversationState = 'idle';
+        applyConversationState();
+      }
     });
-    if (reply.scene) figureApi.setScene?.(reply.scene);
-    if (reply.listenAgain && earOn) {
-      awaitingCommandUntil = Date.now() + 15_000;
-    }
+    socket.addEventListener('message', (event) => {
+      handleConversationMessage(event.data);
+    });
+    socket.addEventListener('close', () => {
+      if (bridge === socket) bridge = null;
+      conversationState = 'offline';
+      applyConversationState();
+      bridgeRetryMs = Math.min(60_000, bridgeRetryMs * 2);
+      later(connectBridge, bridgeRetryMs);
+    });
+    socket.addEventListener('error', () => {
+      try { socket.close(); } catch { /* already closing */ }
+    });
   }
-
-  // Push-to-talk: one utterance, then she answers.
-  function startListening() {
-    if (!Recognition || recognitionBroken || speaking) return;
-    stopRecognition();
-    clearTimeout(earRestartTimer);
-    recognition = makeRecognition(false);
-    listening = true;
-    root.classList.add('listening');
-    figureApi.setListening(true);
-    figureApi.setScene?.('listening', 12);
-    bubbleText.textContent = '聞いてるわ…';
-    bubbleSub.textContent = '';
-    bubbleSub.hidden = true;
-    bubble.classList.add('show');
-    try {
-      recognition.start();
-      recognitionRunning = true;
-    } catch {
-      // Previous session may still be closing; retry once.
-      listening = false;
-      root.classList.remove('listening');
-      figureApi.setListening(false);
-      later(() => { if (!speaking && !listening) startListening(); }, 600);
-    }
-  }
-
-  function pauseEar() {
-    clearTimeout(earRestartTimer);
-    if (earOn) stopRecognition();
-  }
-
-  function resumeEar() {
-    if (!earOn || !Recognition || recognitionBroken) return;
-    if (speaking || listening || recognitionRunning) return;
-    clearTimeout(earRestartTimer);
-    const quiet = isQuietHour(new Date().getHours());
-    // Sleep window: keep the mic off; re-check periodically
-    // so the ear returns on its own after 20:00.
-    const delay = document.hidden || quiet ? 5 * 60_000 : 700;
-    earRestartTimer = later(() => {
-      if (!earOn || speaking || listening || document.hidden
-          || isQuietHour(new Date().getHours())) {
-        resumeEar();
-        return;
-      }
-      recognition = makeRecognition(true);
-      try {
-        recognition.start();
-        recognitionRunning = true;
-      } catch {
-        resumeEar();
-      }
-    }, delay);
-  }
+  connectBridge();
+  // Tauri widget injection path: same messages, no socket.
+  addEventListener('felis-conversation', (event) => {
+    handleConversationMessage(event.detail);
+  });
 
   talkButton.addEventListener('click', (event) => {
     event.stopPropagation();
-    audioUnlocked = true;
-    if (listening) { stopRecognition(); return; }
-    startListening();
-  });
-  earButton.addEventListener('click', (event) => {
-    event.stopPropagation();
-    audioUnlocked = true;
-    earOn = !earOn;
-    localStorage.setItem(EAR_KEY, earOn ? '1' : '0');
-    renderEar();
-    if (earOn) {
-      if (isQuietHour(new Date().getHours())) {
-        speakText('睡眠時間は聞き耳を止めてるよ', '20時から聞くね。話すボタンは使えるよ');
-      } else {
-        speak('tap-listening', { force: true, sub: '「フェリス」って呼んでね' });
-      }
-      resumeEar();
+    if (bridge && bridge.readyState === WebSocket.OPEN) {
+      bridge.send(JSON.stringify({ type: 'talk' }));
     } else {
-      pauseEar();
-      stopRecognition();
+      showBubble('会話ブリッジがまだ起動してないみたい',
+        'タブレット側のGadget常駐を確認してね');
     }
   });
-  renderEar();
-  resumeEar();
-
-  // Browsers block audio before a gesture; the kiosk launch
-  // flags in docs/homepanel-web.md bypass that, and any tap
-  // on the panel unlocks it everywhere else.
-  const unlock = () => { audioUnlocked = true; };
-  addEventListener('pointerdown', unlock, { once: true });
-  addEventListener('keydown', unlock, { once: true });
 
   figure.addEventListener('click', (event) => {
-    audioUnlocked = true;
     if (figureApi.consumeDrag?.()) return;
     // A tap tickles wherever it lands -- head, cheek,
     // armpit, belly or side -- and she wriggles a little
-    // with a grin, in place. No hop, no bouncing.
+    // with a grin, in place. No hop, no bouncing, and no
+    // canned line: conversation starts by voice or button.
     const rect = figure.getBoundingClientRect();
     const tapX = rect.width
       ? (event.clientX - rect.left) / rect.width : 0.5;
     const tapY = rect.height
       ? (event.clientY - rect.top) / rect.height : 0.5;
-    // Empty space around her is not her: no tickle, no
-    // talk, unless the tap actually lands on her body.
+    // Empty space around her is not her: no tickle unless
+    // the tap actually lands on her body.
     if (!onFelisBody(tapX, tapY)) return;
     const { zone, side } = tickleZone(tapX, tapY);
     figureApi.tickle(zone, side);
-    if (listening) { stopRecognition(); return; }
-    // Tap = talk to her: a short answer, then she listens.
-    speak(TAP_IDS[Math.floor(Math.random() * TAP_IDS.length)],
-      { force: true, listenAfter: Boolean(Recognition) && !recognitionBroken });
   });
 
-  addEventListener('hp-dashboard', (event) => {
-    payload = event.detail;
-    const context = contextFromPayload(payload);
-    const previous = lastContext;
-    lastContext = context;
-    if (document.hidden || speaking || listening) return;
-    const eventLine = eventPhrase(previous, context);
-    if (!eventLine) return;
-    // Track changes are frequent; remark on only some.
-    if (eventLine.id === 'music' && Math.random() >= 0.35) return;
-    const now = Date.now();
-    if (now - (lastAlertAt.get(`event:${eventLine.id}`) ?? 0) < EVENT_COOLDOWN_MS) return;
-    lastAlertAt.set(`event:${eventLine.id}`, now);
-    speak(eventLine.id, { force: true, sub: eventLine.sub });
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pauseEar();
-    else resumeEar();
-  });
-
-  if (location.hash === '#demo') {
-    payload = {
-      environment: { history: [{ co2: 1240, temperature: 21.4, humidity: 44 }] },
-      weather: { startHour: 10, hourly: { 10: { pop: 70 } } },
-      card: { monthTotalYen: 21778 },
-    };
-    later(() => speak('greet', { force: true }), 800);
+  // Irregular pose changes between conversations. Speaking
+  // or listening, hidden pages and reduced-motion pause it.
+  // No fetch, no polling: a plain timer.
+  function poseTick() {
+    const demo = location.hash === '#demo';
+    later(poseTick, demo ? rand(6000, 10000) : rand(45000, 110000));
+    if (document.hidden || reduced) return;
+    if (conversationState === 'speaking'
+        || conversationState === 'listening') return;
+    if (Date.now() < poseHoldUntil) return;
+    const quiet = isQuietHour(new Date().getHours());
+    applyPoseAction(nextPose({ quiet, current: currentPose }));
   }
 
+  renderConversationStatus();
   scheduleBlink();
   later(gaze, rand(1500, 4000));
   later(poseTick, location.hash === '#demo' ? 3000 : rand(20000, 45000));
-  scheduleSpeech(true);
 }
 
 if (typeof document !== 'undefined') initFelis();

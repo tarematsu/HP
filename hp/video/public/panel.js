@@ -293,9 +293,6 @@ function renderEnergy(card, octopus, switchbot) {
 
 function render(payload) {
   const data = record(payload);
-  // Felis (felis.js) reads context from the same payload;
-  // no extra fetch, so D1 reads/writes stay unchanged.
-  dispatchEvent(new CustomEvent('hp-dashboard', { detail: data }));
   renderWeather(document.getElementById('weatherCard'), data.weather);
   renderRoom(document.getElementById('roomCard'), data.environment);
   renderEnergy(document.getElementById('energyCard'), data.octopus, data.switchbot);
