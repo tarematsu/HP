@@ -139,6 +139,22 @@ export function onFelisBody(x, y) {
   return Math.abs(x - 0.5) <= half;
 }
 
+// Where she should look for a tap / pointer at a screen
+// point, relative to her face: -1..1 on each axis (left /
+// up negative, right / down positive), saturating at the
+// screen edges so a corner tap gets a full look that way
+// and a tap on her face stays near centre. Pure for tests.
+export function gazeTargetForPoint(
+  clientX, clientY, faceX, faceY, viewportWidth, viewportHeight) {
+  const clampUnit = (v) => Math.max(-1, Math.min(1, v));
+  return {
+    x: clampUnit((clientX - faceX)
+      / Math.max(240, viewportWidth / 2)),
+    y: clampUnit((clientY - faceY)
+      / Math.max(240, viewportHeight / 2)),
+  };
+}
+
 function initFelis() {
   const root = document.getElementById('felis');
   if (!root) return;
@@ -292,24 +308,40 @@ function initFelis() {
     }
     later(gaze, rand(4000, 11000));
   }
-  // She also follows the pointer with her eyes/head for a
-  // few seconds (kiosk has no pointer; harmless there).
+  // She looks wherever the screen is tapped (2026-12-22):
+  // a tap anywhere -- cards, empty space, her own body --
+  // turns her eyes/head toward that spot for a few
+  // seconds, and dragging / moving the pointer keeps her
+  // gaze following it. The tap itself is never consumed,
+  // so buttons still work and a tap on her body still
+  // tickles her (the click handler below). Idle gaze
+  // shifts pause while a tap-look is fresh.
   let lastPointerGaze = 0;
-  addEventListener('pointermove', (event) => {
-    if (reduced || !activeFigure()) return;
+  function lookAtPointer(event, holdMs) {
+    if (!activeFigure()) return;
     const now = Date.now();
-    if (now - lastPointerGaze < 120) return;
     lastPointerGaze = now;
     const rect = root.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height * 0.3;
-    const dx = (event.clientX - cx) / Math.max(240, innerWidth / 2);
-    const dy = (event.clientY - cy) / Math.max(240, innerHeight / 2);
-    pointerGazeUntil = now + 4000;
-    const gx = Math.max(-1, Math.min(1, dx));
-    const gy = Math.max(-1, Math.min(1, dy));
-    figureApi.gaze(gx, gy, 0);
-  });
+    const { x, y } = gazeTargetForPoint(
+      event.clientX, event.clientY,
+      rect.left + rect.width / 2,
+      rect.top + rect.height * 0.3,
+      innerWidth, innerHeight);
+    pointerGazeUntil = now + holdMs;
+    figureApi.gaze(x, y, 0);
+  }
+  addEventListener('pointerdown', (event) => {
+    lookAtPointer(event, 6000);
+  }, { passive: true });
+  addEventListener('pointermove', (event) => {
+    if (reduced) return;
+    // Hover follows on mouse; touch follows while the
+    // finger drags (buttons held). Plain touch taps are
+    // covered by pointerdown above.
+    if (event.pointerType === 'touch' && !event.buttons) return;
+    if (Date.now() - lastPointerGaze < 120) return;
+    lookAtPointer(event, 4000);
+  }, { passive: true });
 
   // --- stage placement ----------------------------------
   // The stage itself never moves: it is pinned to the

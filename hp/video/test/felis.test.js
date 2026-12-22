@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import test from 'node:test';
 import {
   CONVERSATION_BRIDGE_URL,
+  gazeTargetForPoint,
   isQuietHour,
   nextPose,
   onFelisBody,
@@ -561,6 +562,26 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,
     'skin carries baked AO');
   assert.equal(gltf.extras?.rinneBody, true);
+});
+
+test('a tap anywhere turns her gaze toward that spot', () => {
+  // Face at screen centre-ish on a 1920x1280 tablet.
+  const face = [960, 384, 1920, 1280];
+  assert.deepEqual(gazeTargetForPoint(960, 384, ...face),
+    { x: 0, y: 0 }); // tap on her face: centre
+  assert.equal(gazeTargetForPoint(0, 384, ...face).x, -1);
+  assert.equal(gazeTargetForPoint(1920, 384, ...face).x, 1);
+  assert.ok(gazeTargetForPoint(960, 0, ...face).y < -0.5);
+  assert.equal(gazeTargetForPoint(960, 1280, ...face).y, 1);
+  const corner = gazeTargetForPoint(1920, 0, ...face);
+  assert.equal(corner.x, 1);
+  assert.ok(corner.y < -0.5);
+  // Wiring: pointerdown anywhere looks, without consuming
+  // the tap (buttons / tickle click still fire).
+  assert.match(felisJs, /addEventListener\('pointerdown'/);
+  assert.match(felisJs, /lookAtPointer\(event, 6000\)/);
+  assert.doesNotMatch(felisJs,
+    /pointerdown'[\s\S]{0,200}preventDefault/);
 });
 
 test('tickle zones follow the tapped body part', () => {
