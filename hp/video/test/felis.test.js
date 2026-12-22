@@ -614,6 +614,11 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // check): lobes settled and the lobe-to-chest crease
   // ring smoothed, back untouched by construction.
   assert.equal(gltf.extras?.bustRefined, true);
+  // Merihari bust (2026-12-22 user feedback: too round;
+  // gentle upper slope, round lower lobe, slightly
+  // larger). Back untouched, seam weld keeps the
+  // armpit closed; side close-up checked in Blender.
+  assert.equal(gltf.extras?.bustMerihari, true);
   // Texture gloss (eye catchlights, hair strand contrast)
   // and the armpit opening fill (2026-12-22 side close-up
   // check; earlier front/diag-only checks missed the hole
@@ -622,6 +627,16 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // measurement are now part of the model check).
   assert.equal(gltf.extras?.textureGloss, true);
   assert.equal(gltf.extras?.armpitFilled, true);
+  // Shoulder repair + pink flush (2026-12-22 user
+  // feedback: arm root looked broken). The fan fill tore
+  // into a star flap when the arm moved and the shoulder
+  // shell itself was open; repair-felis-armpit.py rebuilds
+  // the armpit as a weight-blended membrane, adds a
+  // deltoid cap and diffuses shoulder weights. Checked in
+  // Blender T-pose/half/down/up -- arm-moving poses are
+  // now part of the model check, not bind pose only.
+  assert.equal(gltf.extras?.armpitRepaired, true);
+  assert.equal(gltf.extras?.texturePink, true);
   for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
     assert.match(felis3dJs, marker);
   }

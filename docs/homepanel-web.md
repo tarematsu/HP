@@ -246,6 +246,30 @@ a touch back/down, valley softened, slight widening)
 and Laplacian-smooths the lobe-to-chest crease ring
 that read as hemispheres attached to the chest; the
 back is untouched (measured delta 0.0).
+`scripts/merihari-felis-bust.py` (2026-12-22, user
+feedback: too round overall) then settles the upper
+slope back so it descends gently from the collarbone,
+swells the lower lobe round and forward with a
+re-defined underbust crease, slightly larger overall
+(front max z 0.087 -> 0.096, upper slope at y0.895
+0.067 -> 0.061); back delta 0.0 and the seam weld
+keeps the armpit closed, checked in gaming-PC Blender
+front/diag/side/top/bottom plus side close-up.
+`scripts/repair-felis-armpit.py` (2026-12-22, user
+feedback: the arm root looked broken) then fixes the
+shoulder itself: the earlier fan fill tore into a star
+flap when the arm moved, and flat-material renders showed
+the shoulder shell was open where arm meets torso (bind-
+pose side shots had hidden both). The armpit is rebuilt
+as a weight-blended membrane, a deltoid cap fills the
+joint, and shoulder weights are diffused across the seam;
+checked in Blender T-pose/half/down/up. Model checks now
+include arm-moving poses, not the bind pose alone.
+`scripts/pink-felis-texture.py` (same day, user feedback)
+adds a pink blood-flush to both skin sheets (median
+251,227,215 -> 251,220,202 on face and body alike, so
+the match holds) with a soft cheek blush masked to skin
+pixels.
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a
