@@ -1723,7 +1723,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         : Math.sin(clamp(s.tickleT / 1.1, 0, 1) * Math.PI) ** 2;
       smileTarget = Math.min(0.85,
         smileTarget + 0.08 * s.talkEnergy
-        + 0.08 * tickleSmile);
+        + 0.04 * tickleSmile);
       s.smile = ease(s.smile, smileTarget, 3.2);
     }
     // Pose styles crossfade slowly; while she stays in a
@@ -1829,9 +1829,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     // pleasure; other zones keep the normal blink.
     const petLid = s.reduced ? 0
       : Math.sin(clamp(s.tickleT / 1.1, 0, 1) * Math.PI) ** 2
-        * (s.tickleZone === 'head' ? 0.45
-          : s.tickleZone === 'cheek' ? 0.55
-            : s.tickleZone === 'ear' ? 0.30 : 0);
+        * (s.tickleZone === 'head' ? 0.225
+          : s.tickleZone === 'cheek' ? 0.275
+            : s.tickleZone === 'ear' ? 0.15 : 0);
     s.blinkVal = Math.max(blink, petLid, scenePose
       ? (scenePose.lid || 0) * s.sceneK : 0);
     if (imported) {
@@ -1948,7 +1948,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // small, brief, smiling, never bouncing up/down.
       // tickleK is the 1.1s envelope, tickleWig the little
       // shiver inside it; zone flags pick the body part.
-      const tickleK = s.reduced ? 0 : bump(s.tickleT, 0, 1.1);
+      // Petting reaction at half strength (2026-12-22):
+      // the whole envelope scales, so every zone, the
+      // shiver and the hair feed halve together.
+      const tickleK = s.reduced ? 0
+        : bump(s.tickleT, 0, 1.1) * 0.5;
       // Local reactions only (2026-12-22): touching one
       // part must not shake her whole body, so the shiver
       // is small and only feeds the touched zone below.

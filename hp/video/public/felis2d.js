@@ -278,7 +278,7 @@ export function createFelis2D(canvas) {
     const walk = s.walkAmp * (1 - sit) * (1 - lie);
     const swing = Math.sin(s.walkPhase) * walk;
     const hop = s.ticklePhase < 1
-      ? Math.sin(s.ticklePhase * Math.PI) : 0;
+      ? Math.sin(s.ticklePhase * Math.PI) * 0.5 : 0;
     const bob = (still ? 0 : Math.abs(Math.cos(s.walkPhase)) * 5 * walk)
       + breath * 1.6;
     const bodyY = -bob * (1 - lie);
@@ -757,7 +757,7 @@ export function createFelis2D(canvas) {
     const walk = s.walkAmp * (1 - sit) * (1 - lie);
     const swing = Math.sin(s.walkPhase) * walk;
     const hop = s.ticklePhase < 1
-      ? Math.sin(s.ticklePhase * Math.PI) : 0;
+      ? Math.sin(s.ticklePhase * Math.PI) * 0.5 : 0;
     const bob = (still ? 0 : Math.abs(Math.cos(s.walkPhase)) * 5 * walk)
       + breath * 1.6;
     const bodyY = -bob * (1 - lie);
