@@ -5,10 +5,13 @@ import {
   completedSentences,
   CONVERSATION_BRIDGE_URL,
   gazeTargetForPoint,
+  HUM_TUNES,
+  humPlan,
   isQuietHour,
   nextPose,
   onFelisBody,
   parseConversationMessage,
+  shouldHum,
   tickleZone,
   touchGesture,
   touchPart,
@@ -863,4 +866,33 @@ test('completed sentences stream to realtime synthesis', () => {
   assert.deepEqual(
     completedSentences('一つ目！二つ目？三つ目').sentences,
     ['一つ目！', '二つ目？']);
+});
+
+test('occasional humming uses short original/traditional tunes, idle only', () => {
+  assert.ok(HUM_TUNES.length >= 4);
+  for (const tune of HUM_TUNES) {
+    assert.ok(tune.length >= 8 && tune.length <= 16);
+    for (const [midi, beats] of tune) {
+      assert.ok(midi === 0 || (midi >= 69 && midi <= 84));
+      assert.ok(beats > 0 && beats <= 2);
+    }
+  }
+  const plan = humPlan(() => 0.5);
+  assert.ok(plan.totalMs > 3000 && plan.totalMs < 9000);
+  assert.ok(plan.notes.every((n) => n.freq === 0
+    || (n.freq > 300 && n.freq < 1200)));
+  assert.equal(plan.notes[0].atMs, 0);
+  // Sleep hours, calls, hidden pages and offline stay silent.
+  const base = { hour: 22, state: 'idle', hidden: false, reduced: false };
+  assert.equal(shouldHum(base), true);
+  assert.equal(shouldHum({ ...base, hour: 13 }), false);
+  assert.equal(shouldHum({ ...base, state: 'speaking' }), false);
+  assert.equal(shouldHum({ ...base, state: 'listening' }), false);
+  assert.equal(shouldHum({ ...base, state: 'offline' }), false);
+  assert.equal(shouldHum({ ...base, hidden: true }), false);
+  assert.equal(shouldHum({ ...base, reduced: true }), false);
+  // Wiring: irregular timer, mic-gate notice, stop on call.
+  assert.match(felisJs, /function humTick\(\)/);
+  assert.match(felisJs, /type: 'speaking', active: true/);
+  assert.match(felisJs, /if \(conversationState !== 'idle'\) stopHum\(\)/);
 });

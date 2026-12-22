@@ -126,6 +126,60 @@ export function isQuietHour(hour) {
   return hour >= 12 && hour < 20;
 }
 
+// Occasional humming (2026-12-22): short original or
+// traditional (public-domain) melodies only -- never a
+// current song's tune or lyrics. Notes are [midi, beats],
+// 0 is a rest. Pure plan so the choice stays testable;
+// the panel renders it with a soft WebAudio sine +
+// vibrato, no audio files and no network.
+export const HUM_TUNES = [
+  // Original pentatonic phrase.
+  [[76, 1], [79, 1], [81, 1.5], [79, 0.5], [76, 1],
+    [74, 1], [72, 2], [74, 1], [76, 1], [79, 2]],
+  // Original waltz-ish phrase.
+  [[72, 1], [76, 1], [79, 1], [81, 2], [79, 1],
+    [76, 1], [74, 1], [72, 2], [0, 1]],
+  // Twinkle Twinkle Little Star (traditional).
+  [[72, 1], [72, 1], [79, 1], [79, 1], [81, 1], [81, 1],
+    [79, 2], [77, 1], [77, 1], [76, 1], [76, 1],
+    [74, 1], [74, 1], [72, 2]],
+  // Mary Had a Little Lamb (traditional).
+  [[76, 1], [74, 1], [72, 1], [74, 1], [76, 1], [76, 1],
+    [76, 2], [74, 1], [74, 1], [74, 2], [76, 1], [79, 1],
+    [79, 2]],
+  // Original closing phrase.
+  [[79, 1], [76, 1], [72, 1], [74, 1], [76, 2], [0, 0.5],
+    [76, 0.5], [79, 1], [81, 1], [79, 2]],
+];
+
+export function humPlan(random = Math.random) {
+  const tune = HUM_TUNES[
+    Math.min(HUM_TUNES.length - 1,
+      Math.floor(random() * HUM_TUNES.length))];
+  const transpose = Math.floor(random() * 5) - 2;
+  const beatMs = 380 + random() * 140;
+  let atMs = 0;
+  const notes = tune.map(([midi, beats]) => {
+    const note = {
+      freq: midi === 0 ? 0
+        : 440 * 2 ** ((midi + transpose - 69) / 12),
+      atMs,
+      durMs: beats * beatMs,
+    };
+    atMs += beats * beatMs;
+    return note;
+  });
+  return { notes, totalMs: atMs };
+}
+
+// Hum only while resident and idle: bridge connected
+// (so phones/plain browsers stay silent), no call in
+// progress, page visible, outside sleep hours.
+export function shouldHum({ hour, state, hidden, reduced }) {
+  return !isQuietHour(hour) && state === 'idle'
+    && !hidden && !reduced;
+}
+
 // Irregular pose changes: standing only (sitting, lying
 // down and sleeping were removed 2026-12-22), with
 // stretch/wave gestures in between. Pure so the weighting
@@ -708,6 +762,7 @@ function initFelis() {
       figureApi.setScene?.('listening', 12);
     }
     if (conversationState !== 'speaking') closeMouth();
+    if (conversationState !== 'idle') stopHum();
     renderConversationStatus();
     renderChatState();
   }
@@ -991,6 +1046,113 @@ function initFelis() {
     // touching her. Real finger taps report from the
     // pointerup handler above (touchGesture).
   });
+
+  // --- occasional humming ----------------------------------
+  // Every so often she hums a short original/traditional
+  // tune to herself (2026-12-22): soft sine + a little
+  // harmonic and vibrato through a lowpass, small mouth
+  // movement, a ♪ in the chat. Only while idle on the
+  // resident panel (shouldHum); a call starting stops it
+  // at once, and the bridge is told she is making sound
+  // so its mic gate does not let her hear herself.
+  let humNodes = null;
+  function stopHum() {
+    if (!humNodes) return;
+    const { master, timers: humTimers } = humNodes;
+    humNodes = null;
+    for (const id of humTimers) clearTimeout(id);
+    try {
+      const now = audioContext.currentTime;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setTargetAtTime(0, now, 0.05);
+    } catch { /* context already gone */ }
+    closeMouth();
+    if (bridge?.readyState === 1) {
+      try {
+        bridge.send(JSON.stringify(
+          { type: 'speaking', active: false }));
+      } catch { /* ignore */ }
+    }
+  }
+  function humNow() {
+    if (humNodes) return false;
+    if (!shouldHum({
+      hour: new Date().getHours(),
+      state: conversationState,
+      hidden: document.hidden,
+      reduced,
+    })) return false;
+    const plan = humPlan();
+    audioContext ??= new (window.AudioContext
+      || window.webkitAudioContext)();
+    audioContext.resume().catch(() => {});
+    const ctx = audioContext;
+    const master = ctx.createGain();
+    master.gain.value = 0.12;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1400;
+    master.connect(filter).connect(ctx.destination);
+    const startAt = ctx.currentTime + 0.08;
+    const humTimers = [];
+    for (const note of plan.notes) {
+      if (!note.freq) continue;
+      const t0 = startAt + note.atMs / 1000;
+      const dur = note.durMs / 1000;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(1, t0 + 0.06);
+      gain.gain.setValueAtTime(1, Math.max(t0 + 0.06, t0 + dur - 0.09));
+      gain.gain.linearRampToValueAtTime(0, t0 + dur);
+      gain.connect(master);
+      for (const [type, level] of [['sine', 1], ['triangle', 0.25]]) {
+        const osc = ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.value = note.freq;
+        const lfo = ctx.createOscillator();
+        lfo.frequency.value = 5.2;
+        const lfoGain = ctx.createGain();
+        lfoGain.gain.value = note.freq * 0.006;
+        lfo.connect(lfoGain).connect(osc.frequency);
+        const oscGain = ctx.createGain();
+        oscGain.gain.value = level;
+        osc.connect(oscGain).connect(gain);
+        osc.start(t0);
+        lfo.start(t0);
+        osc.stop(t0 + dur + 0.05);
+        lfo.stop(t0 + dur + 0.05);
+      }
+      // Humming mouth: small, note by note.
+      humTimers.push(setTimeout(() => {
+        if (humNodes) setMouth(0.16 + Math.random() * 0.18);
+      }, note.atMs));
+    }
+    humNodes = { master, timers: humTimers };
+    humTimers.push(setTimeout(stopHum, plan.totalMs + 250));
+    if (bridge?.readyState === 1) {
+      try {
+        bridge.send(JSON.stringify({
+          type: 'speaking', active: true,
+          ms: Math.round(plan.totalMs + 800),
+        }));
+      } catch { /* older bridge: ignore */ }
+    }
+    const body = chatAppend('felis', 'フェリス');
+    if (body) body.textContent = '♪ 〜 ♪';
+    console.info('[felis] humming',
+      Math.round(plan.totalMs / 100) / 10, 's');
+    return true;
+  }
+  function humTick() {
+    later(humTick, rand(25 * 60_000, 70 * 60_000));
+    humNow();
+  }
+  // Verification hook, like #panel-play: #hum hums once
+  // shortly after load (still gated by shouldHum).
+  if (location.hash.includes('hum')) {
+    later(humNow, 2500);
+  }
+  later(humTick, rand(2 * 60_000, 6 * 60_000));
 
   // Irregular pose changes between conversations. Speaking
   // or listening, hidden pages and reduced-motion pause it.
