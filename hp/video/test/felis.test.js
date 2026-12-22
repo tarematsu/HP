@@ -435,10 +435,9 @@ test('3d renderer is lazy-imported and jointed', async () => {
   // Resting smile: 0.82 read as a fixed uncanny grin over
   // the painted lip arc, so it sits at a natural 0.5.
   assert.equal(FELIS_SMILE_BASE, 0.5);
-  // Slightly parted resting mouth: 0.38 was for the old
-  // lip-line-less face and rests teeth-showing on the
-  // Victoria face (2026-12-23), lip-sync opens from here.
-  assert.equal(FELIS_MOUTH_BASE, 0.18);
+  // Closed resting mouth (2026-12-23 user: stop the
+  // half-open default); lip-sync opens from shut.
+  assert.equal(FELIS_MOUTH_BASE, 0);
   // Tap tickle replaced the hop (2026-12-22): no hop state
   // or vertical bounce anywhere, zones wriggle in place.
   // Walking returned 2026-12-23 only for tablet <-> TV
@@ -570,6 +569,13 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // five channels) replaced the old head, hair/ears/tail/
   // body unchanged. Iris hue-shifted blue -> Felis pink.
   assert.equal(base.gltf.extras?.victoriaFace, true);
+  // Hair / cat ears shrunk to the smaller Victoria face
+  // (2026-12-23, scripts/shrink-felis-hair-ears.py):
+  // hair x0.84, ears x0.80 toward the head centre.
+  assert.deepEqual(base.gltf.extras?.hairEarsShrunk?.['Hair.001'],
+    [0.84, 0.9, 0.96, 0.86]);
+  assert.deepEqual(base.gltf.extras?.hairEarsShrunk?.['Ear.001'],
+    [0.8, 0.82, 0.85, 0.85]);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
   // Natural shoulder (2026-12-23,
   // scripts/natural-felis-shoulder.py): the deltoid ball
