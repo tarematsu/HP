@@ -264,6 +264,10 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.ok(frameTop > 1.68 && frameTop < 1.80,
     `frameTop ${frameTop}`);
   assert.ok(FELIS_CAMERA.sitCenterY < FELIS_CAMERA.standCenterY);
+  // Placement anchors the screen bottom at 83% of the
+  // stage -- the top of her thighs -- so the panel shows
+  // her from the upper thighs up (2026-12-22).
+  assert.match(felisJs, /innerHeight - height \* 0\.83/);
   // Coloured outline: the surface colour darkened, not a
   // uniform brown that sinks to black over the night
   // background (2026-12-22 variant comparison).

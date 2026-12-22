@@ -434,15 +434,19 @@ function initFelis() {
     const width = root.offsetWidth;
     const height = root.offsetHeight;
     const x = Math.max(0, (innerWidth - width) / 2);
-    // No clamp on y: the stage is taller than the screen
-    // now, so centring pushes both edges off-screen and
-    // her legs run off the bottom instead of ending in
-    // a visible cut above it. Shifted up only slightly
-    // from centre (2026-12-22, eased from 3.5% to 1.5%
-    // of the screen height at the user's request) so she
-    // sits a little lower on screen while her ears stay
-    // clear of the top.
-    const y = (innerHeight - height) / 2 - innerHeight * 0.015;
+    // Anchor the screen's bottom edge at 83% of the
+    // stage (2026-12-22): that is the top of her thighs
+    // in the thigh-up camera frame, so she is shown from
+    // the upper thighs up and her legs continue off the
+    // bottom instead of ending in a visible cut above
+    // it. Moving the whole stage (rather than zooming
+    // the camera) keeps the touch-part map, which is in
+    // stage-relative coordinates, exactly where it was,
+    // and adds no render pixels. A stage that fits the
+    // screen (narrow / widget windows) stays centred.
+    const y = height > innerHeight
+      ? innerHeight - height * 0.83
+      : (innerHeight - height) / 2;
     if (instant) root.style.transitionDuration = '0s';
     root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
     if (instant) requestAnimationFrame(() => { root.style.transitionDuration = ''; });

@@ -329,10 +329,10 @@ header {
      90dvh her thigh-up frame ended above the bottom
      edge, so the cut across her legs floated in mid-air
      over the rug. At 112dvh she reads about a quarter
-     larger and the frame edge falls below the screen,
-     so her legs simply continue off the bottom. Her
-     ears sit ~9% into the canvas, so they stay clear
-     of the top edge. */
+     larger; place() in felis.js anchors the screen's
+     bottom edge at 83% of this stage, the top of her
+     thighs, so she is shown from the upper thighs up
+     with her ears well clear of the top edge. */
   width: min(54vw, calc(112dvh * 480 / 702));
   pointer-events: none;
   text-align: center;
