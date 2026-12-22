@@ -211,7 +211,8 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_SIT_STYLES, FELIS_LIE_STYLES, FELIS_SLEEP_STYLES,
     FELIS_TAIL_STYLES, FELIS_PALM_STYLES,
     FELIS_SCENES, FELIS_SCENE_POSE_NAMES,
-    FELIS_CAMERA, FELIS_OUTLINE, FELIS_LIGHT, FELIS_SMILE_BASE,
+    FELIS_CAMERA, FELIS_OUTLINE, FELIS_LIGHT, glossOfMaterial,
+    FELIS_SMILE_BASE,
     FELIS_RENDER, felisRenderSize } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand']);
@@ -304,6 +305,12 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.ok(FELIS_LIGHT.warm[0] > FELIS_LIGHT.warm[2]);
   assert.ok(FELIS_LIGHT.moonColor[2] > FELIS_LIGHT.moonColor[0]);
   assert.match(felis3dJs, /rimMoon/);
+  // Overall gloss stays restrained under the two-lamp rig.
+  for (const name of ['hair', 'nail', 'skin', 'face', 'other']) {
+    const [spec, , rim, sheen, band] = glossOfMaterial(name);
+    assert.ok(spec <= 0.36 && rim <= 0.25 && sheen <= 0.07
+      && band <= 0.22, name);
+  }
   assert.match(css, /at 26% 12%/);
   assert.match(css, /at 74% 12%/);
   assert.match(css, /at 59% 23%/);
@@ -625,11 +632,12 @@ test('booth felis base is bundled, no outfit layer', async () => {
   for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
     assert.match(felis3dJs, marker);
   }
-  // Skin gloss roughly halved (too glossy / vinyl).
+  // Skin gloss roughly halved (too glossy / vinyl), then
+  // overall gloss down another ~30% under the two-lamp rig.
   assert.match(felis3dJs,
-    /rinneskin\|skin.*\[0\.08, 20, 0\.14, 0\.06, 0\]/);
+    /rinneskin\|skin.*\[0\.05, 20, 0\.10, 0\.04, 0\]/);
   assert.match(felis3dJs,
-    /body\|face.*\[0\.14, 48, 0\.14, 0\.04, 0\]/);
+    /body\|face.*\[0\.10, 48, 0\.10, 0\.03, 0\]/);
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,

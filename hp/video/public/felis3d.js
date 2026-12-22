@@ -41,14 +41,17 @@ export const isHairOrEarMaterial = (name) =>
 // tuning read too glossy / vinyl on the panel, so skin
 // spec, rim and sheen were roughly halved 2026-12-22);
 // the face/body texture (eyes, lips) a tighter sparkle;
-// nails the tightest.
+// nails the tightest. Overall gloss came down another
+// ~30% the same day (spec, rim, sheen and the angel
+// ring together) once the unified chandelier lighting
+// made the highlights answer from two lamps at once.
 export const glossOfMaterial = (name) => {
   const n = (name || '').toLowerCase();
-  if (/hair|ear|tail/.test(n)) return [0.42, 64, 0.34, 0.10, 0.30];
-  if (/nail/.test(n)) return [0.50, 96, 0.20, 0.06, 0];
-  if (/rinneskin|skin/.test(n)) return [0.08, 20, 0.14, 0.06, 0];
-  if (/body|face/.test(n)) return [0.14, 48, 0.14, 0.04, 0];
-  return [0.14, 42, 0.22, 0.05, 0];
+  if (/hair|ear|tail/.test(n)) return [0.30, 64, 0.25, 0.07, 0.22];
+  if (/nail/.test(n)) return [0.36, 96, 0.15, 0.04, 0];
+  if (/rinneskin|skin/.test(n)) return [0.05, 20, 0.10, 0.04, 0];
+  if (/body|face/.test(n)) return [0.10, 48, 0.10, 0.03, 0];
+  return [0.10, 42, 0.16, 0.04, 0];
 };
 export const FELIS3D_POSES = ['stand'];
 // Thigh-up framing (2026-12-22, was knees-up): standing
