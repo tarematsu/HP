@@ -123,7 +123,8 @@ test('conversation bridge messages are validated', () => {
   assert.match(felisJs, /new WebSocket\(CONVERSATION_BRIDGE_URL\)/);
   assert.match(felisJs, /addEventListener\('felis-conversation'/);
   assert.doesNotMatch(felisJs, /type: 'talk'/);
-  assert.match(css, /#felis\.listening \.felisFigure/);
+  // No blue listening ring around the figure (2026-12-22).
+  assert.doesNotMatch(css, /#felis\.listening \.felisFigure/);
 });
 
 test('live voice gates the mic and speaks a little faster', () => {
