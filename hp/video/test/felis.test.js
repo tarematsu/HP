@@ -811,23 +811,23 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     > bustValleyMore.from.radii[0]);
   assert.ok(bustValleyMore.maxMoveMm < 10);
   assert.ok(bustValleyMore.apexAfter[0][2] > 0.108);
-  // Mid bulge (2026-12-23 user follow-up: do not bulge
-  // the root, bulge midway from root to apex,
-  // scripts/refine-felis-bowl-mid-bulge.py): a radial
-  // band peaking at ellipse r=0.55 pushes the mid slope
-  // forward (capped below apex height) and expands the
-  // mid contour, while the root ring (r>=0.92), valley
-  // floor and apex stay put.
-  const bustMid = base.gltf.extras?.bustBowlMidBulge;
-  assert.equal(bustMid?.peakR, 0.55);
-  assert.equal(bustMid?.rootMaxMoveMm, 0);
-  assert.ok(Math.abs(
-    bustMid.valleyAfterZ - bustMid.valleyBeforeZ) < 0.001);
+  // Mid bulge reverted (2026-12-23 user follow-up "put
+  // this one back", scripts/revert-felis-bowl-mid-
+  // bulge.py): both mid-band passes (refine-felis-bowl-
+  // mid-bulge.py and the bulge part of the further pass
+  // below) are subtracted back out, keeping the root
+  // restore, under-root lift and side-wall fill. Valley
+  // floor returns to its pre-bulge height, apex stays.
+  assert.equal(base.gltf.extras?.bustBowlMidBulge, undefined);
+  const bustMid = base.gltf.extras?.bustBowlMidBulgeReverted;
+  assert.equal(bustMid?.furtherBulgeReverted, true);
+  assert.equal(bustMid?.sideFillKept, true);
+  assert.ok(bustMid.movedVerts > 100);
+  assert.ok(bustMid.maxMoveMm < 15);
+  assert.ok(Math.abs(bustMid.valleyAfterZ - 0.0818) < 0.001);
   assert.ok(Math.abs(
     bustMid.apexAfter[0][2] - bustMid.apexBefore[0][2])
     < 0.001);
-  assert.ok(bustMid.movedVerts > 100);
-  assert.ok(bustMid.maxMoveMm < 10);
   // Further bulge + side-wall fill (2026-12-23 user
   // follow-up "bulge further; fill the holed side part
   // by adding vertices",
