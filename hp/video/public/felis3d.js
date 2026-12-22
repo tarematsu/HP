@@ -74,9 +74,33 @@ export const FELIS_CAMERA = {
 // won, rim boost washed the skin). Darkening per surface
 // keeps hair lines golden and skin lines pink, so the
 // silhouette separates without an inked edge. Width is
-// in normalised model units.
+// in normalised model units. Thinned again 2026-12-22
+// (width 0.0006 -> 0.00035, darken lifted, alpha lowered)
+// after the coloured outline read well but still heavy:
+// the line is now a whisper of the surface colour, and
+// separation comes mostly from the unified lighting rim.
 export const FELIS_OUTLINE = {
-  width: 0.0006, darken: [0.72, 0.62, 0.60], alpha: 0.85,
+  width: 0.00035, darken: [0.84, 0.76, 0.74], alpha: 0.58,
+};
+// Unified room lighting (2026-12-22): Felis and the
+// panel-bg.svg lounge share one assumed rig, so she sits
+// in the room instead of being lit by a studio light of
+// her own. The background paints two chandeliers above
+// left and right (x 505 / 1415 of 1920, y ~150 of 1280)
+// and the moon behind the arched window upper-right
+// (x 1135, y 300); the shader mirrors exactly that: two
+// warm chandelier keys from above-front left/right, and
+// a cool moon rim from behind upper-right. Directions
+// point from her toward each light, in model space
+// (+x screen right, +y up, +z toward the viewer).
+// panel.css body::after lays the same warm pools and
+// moon glow over the background at those positions.
+export const FELIS_LIGHT = {
+  chandelierL: [-0.55, 0.78, 0.45],
+  chandelierR: [0.55, 0.78, 0.45],
+  moon: [0.45, 0.55, -0.70],
+  warm: [1.0, 0.88, 0.70],
+  moonColor: [0.72, 0.82, 1.0],
 };
 // Render resolution (2026-12-22): the canvas backing store
 // used to be fixed at 480x702 while the stage displays at
@@ -1218,6 +1242,7 @@ void main() {
   vColor = aColor;
   gl_Position = uMvp * vec4(p, 1.0);
 }`;
+const glVec3 = (v) => `vec3(${v.map((n) => n.toFixed(2)).join(', ')})`;
 const fragShader = (precision) => `
 precision ${precision} float;
 uniform sampler2D uTex; uniform vec4 uColor; uniform float uUseTex;
@@ -1242,38 +1267,61 @@ void main() {
   else base.rgb = pow(base.rgb, vec3(0.4545));
   base.rgb *= vColor;
   if (uAlphaTest > 0.5 && base.a < 0.5) discard;
-  // lilToon stand-in: half-lambert wrapped light, two cel
-  // steps blended with a continuous term (steps alone made
+  // lilToon stand-in under the room's own lighting (see
+  // FELIS_LIGHT): half-lambert wrapped light from the two
+  // chandeliers above-front left/right, two cel steps
+  // blended with a continuous term (steps alone made
   // curved forms -- the bust especially -- read as flat
-  // cloth), shadows tinted warm pink (lilToon skin shadows
-  // lean pink; lavender turned her grey), a soft warm rim
-  // so hair and frills separate from the panel, and a faint
-  // specular so skin and fabric answer the light.  The
-  // shadow side was weakened 2026-12-22 (real-shadow feel
-  // too strong on the panel): steps 0.88/0.74 -> 0.93/0.85,
-  // continuous floor 0.68 -> 0.80, tint lifted toward 1.
+  // cloth). Lit surfaces lean warm chandelier gold, the
+  // shadow side falls to cool moonlit ambient with a
+  // pink lean (lilToon skin shadows lean pink; lavender
+  // turned her grey), and the moon behind the window
+  // upper-right rims her silhouette in pale blue, which
+  // is what separates her from the dark lounge now that
+  // the outline is only a whisper. The shadow side was
+  // weakened 2026-12-22 (real-shadow feel too strong on
+  // the panel): steps 0.88/0.74 -> 0.93/0.85, continuous
+  // floor 0.68 -> 0.80, tint lifted toward 1.
   vec3 n = normalize(vNorm);
-  vec3 light = normalize(vec3(0.45, 0.8, 0.65));
-  float diff = dot(n, light) * 0.5 + 0.5;
+  vec3 keyL = normalize(${glVec3(FELIS_LIGHT.chandelierL)});
+  vec3 keyR = normalize(${glVec3(FELIS_LIGHT.chandelierR)});
+  vec3 moonDir = normalize(${glVec3(FELIS_LIGHT.moon)});
+  float diffL = dot(n, keyL) * 0.5 + 0.5;
+  float diffR = dot(n, keyR) * 0.5 + 0.5;
+  // Both chandeliers together: top and front brightest,
+  // either side still lit by its own lamp, undersides in
+  // soft shadow -- the same falloff the background's
+  // columns, curtains and floor are painted with.
+  float diff = (diffL + diffR) * 0.5;
   float stepShade = diff > 0.68 ? 1.0 : diff > 0.42 ? 0.93 : 0.85;
   float shade = stepShade * 0.45 + (0.80 + 0.22 * diff) * 0.55;
-  vec3 shadowTint = mix(vec3(1.01, 0.92, 0.95), vec3(1.0), stepShade);
+  vec3 shadowTint = mix(vec3(0.96, 0.94, 1.02),
+    vec3(1.04, 0.99, 0.92), diff);
   vec3 viewDir = normalize(uCam - vWorld);
   float ndv = max(dot(n, viewDir), 0.0);
-  float rim = pow(1.0 - ndv, 3.0) * uGloss.z;
-  vec3 halfVec = normalize(light + viewDir);
-  float ndh = max(dot(n, halfVec), 0.0);
+  float fres = pow(1.0 - ndv, 3.0);
+  // Warm rim where a chandelier grazes her edge, cool
+  // moon rim on the back upper-right silhouette.
+  float rimWarm = fres * uGloss.z
+    * smoothstep(-0.1, 0.9, max(diffL, diffR));
+  float rimMoon = pow(1.0 - ndv, 2.5)
+    * smoothstep(-0.25, 0.85, dot(n, moonDir))
+    * (0.06 + uGloss.z * 0.55);
+  float ndh = max(max(dot(n, normalize(keyL + viewDir)),
+    dot(n, normalize(keyR + viewDir))), 0.0);
   // Tight lobe for the sparkle plus a broad lobe for the
   // soft sheen skin and hair carry between highlights.
   float spec = pow(ndh, uGloss.y) * uGloss.x
     + pow(ndh, 8.0) * uGloss.w;
   // Angel ring: a soft band where hair normals tilt
-  // partway toward the light, the anime hair shine.
+  // partway toward the chandeliers, the anime hair shine.
+  vec3 keyUp = normalize(keyL + keyR);
   float band = uHairBand
     * smoothstep(0.05, 0.45, n.y) * smoothstep(0.95, 0.55, n.y)
-    * pow(ndv, 1.5) * max(dot(n, light), 0.0);
+    * pow(ndv, 1.5) * max(dot(n, keyUp), 0.0);
   vec3 col = base.rgb * shade * shadowTint
-    + (rim + spec) * vec3(1.0, 0.92, 0.85)
+    + (rimWarm + spec) * ${glVec3(FELIS_LIGHT.warm)}
+    + rimMoon * ${glVec3(FELIS_LIGHT.moonColor)}
     + band * vec3(1.0, 0.94, 0.78);
   gl_FragColor = vec4(col, base.a);
 }`;

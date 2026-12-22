@@ -50,7 +50,19 @@ body::after {
   position: fixed;
   inset: 0;
   z-index: 2;
+  /* One assumed light rig for room and Felis alike
+     (2026-12-22, mirrored in felis3d.js FELIS_LIGHT):
+     warm pools under the two chandeliers the background
+     paints at x 505/1415, y ~150 of its 1920x1280, a
+     faint cool moon glow at x 1135, y 300 behind the
+     window upper-right, and the shared warm centre the
+     chandeliers throw on her. Positions are those
+     background fractions, so the glow sits on the lamps
+     that supposedly cast it. */
   background:
+    radial-gradient(ellipse 34% 30% at 26% 12%, rgb(255 214 150 / .13), transparent 70%),
+    radial-gradient(ellipse 34% 30% at 74% 12%, rgb(255 214 150 / .13), transparent 70%),
+    radial-gradient(ellipse 26% 24% at 59% 23%, rgb(188 215 255 / .08), transparent 70%),
     radial-gradient(ellipse 62% 52% at 50% 40%, rgb(255 226 176 / .10), transparent 70%),
     radial-gradient(ellipse 120% 105% at 50% 44%, transparent 58%, rgb(3 5 14 / .42) 100%);
   pointer-events: none;
@@ -391,8 +403,10 @@ header {
   display: block; touch-action: none;
   /* Faint warm shadow only: a black drop-shadow halo
      doubled the outline and read as a black silhouette
-     edge against the night background (2026-12-22). */
-  filter: drop-shadow(0 .2rem .55rem rgb(20 10 8 / .16));
+     edge against the night background (2026-12-22), and
+     it thinned with the outline the same day -- the
+     chandeliers above throw her shadow softly down. */
+  filter: drop-shadow(0 .15rem .4rem rgb(30 18 10 / .10));
 }
 #felis.mode2d .felisStage img,
 #felis.mode2d .felisLid,

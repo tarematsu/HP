@@ -211,7 +211,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_SIT_STYLES, FELIS_LIE_STYLES, FELIS_SLEEP_STYLES,
     FELIS_TAIL_STYLES, FELIS_PALM_STYLES,
     FELIS_SCENES, FELIS_SCENE_POSE_NAMES,
-    FELIS_CAMERA, FELIS_OUTLINE, FELIS_SMILE_BASE,
+    FELIS_CAMERA, FELIS_OUTLINE, FELIS_LIGHT, FELIS_SMILE_BASE,
     FELIS_RENDER, felisRenderSize } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand']);
@@ -278,10 +278,28 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felisJs, /innerHeight - height \* 0\.83/);
   // Coloured outline: the surface colour darkened, not a
   // uniform brown that sinks to black over the night
-  // background (2026-12-22 variant comparison).
-  assert.ok(FELIS_OUTLINE.width <= 0.001);
-  assert.ok(FELIS_OUTLINE.darken.every((v) => v > 0.5 && v < 0.85));
-  assert.ok(FELIS_OUTLINE.alpha > 0.7);
+  // background (2026-12-22 variant comparison), thinned
+  // again the same day to a whisper of the surface colour.
+  assert.ok(FELIS_OUTLINE.width <= 0.0004);
+  assert.ok(FELIS_OUTLINE.darken.every((v) => v > 0.7 && v < 0.9));
+  assert.ok(FELIS_OUTLINE.alpha > 0.5 && FELIS_OUTLINE.alpha < 0.7);
+  // Unified room lighting: two warm chandeliers above-front
+  // left/right plus the cool moon behind upper-right, the
+  // same rig panel-bg.svg paints and panel.css glows over.
+  assert.ok(FELIS_LIGHT.chandelierL[0] < 0
+    && FELIS_LIGHT.chandelierR[0] > 0);
+  assert.ok(FELIS_LIGHT.chandelierL[1] > 0.5
+    && FELIS_LIGHT.chandelierR[1] > 0.5);
+  assert.ok(FELIS_LIGHT.chandelierL[2] > 0
+    && FELIS_LIGHT.chandelierR[2] > 0);
+  assert.ok(FELIS_LIGHT.moon[0] > 0 && FELIS_LIGHT.moon[1] > 0
+    && FELIS_LIGHT.moon[2] < 0);
+  assert.ok(FELIS_LIGHT.warm[0] > FELIS_LIGHT.warm[2]);
+  assert.ok(FELIS_LIGHT.moonColor[2] > FELIS_LIGHT.moonColor[0]);
+  assert.match(felis3dJs, /rimMoon/);
+  assert.match(css, /at 26% 12%/);
+  assert.match(css, /at 74% 12%/);
+  assert.match(css, /at 59% 23%/);
   // Render resolution follows the displayed size at up to
   // 2x supersampling (the fixed 480x702 backing store was
   // upscaled ~1.6x on the tablet and the outline read as
@@ -316,11 +334,13 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felis3dJs, /FrontHair_001/);
   assert.match(felis3dJs, /setMoving\(\) \{ s\.moving = 0; \}/);
   assert.match(felis3dJs, /name = 'stand'/);
-  // Warm pink shadow tint stands in for lilToon skin
-  // shading, weakened 2026-12-22 (real-shadow feel too
-  // strong): steps 0.93/0.85, floor 0.80, contact shadow
-  // alpha 0.22.
-  assert.match(felis3dJs, /vec3\(1\.01, 0\.92, 0\.95\)/);
+  // Shadow tint stands in for lilToon skin shading,
+  // weakened 2026-12-22 (real-shadow feel too strong):
+  // steps 0.93/0.85, floor 0.80, contact shadow alpha
+  // 0.22. Under the unified rig the shadow side is cool
+  // moonlit ambient and the lit side warm chandelier.
+  assert.match(felis3dJs, /vec3\(0\.96, 0\.94, 1\.02\)/);
+  assert.match(felis3dJs, /vec3\(1\.04, 0\.99, 0\.92\)/);
   assert.match(felis3dJs, /diff > 0\.42 \? 0\.93 : 0\.85/);
   assert.match(felis3dJs, /\(0\.80 \+ 0\.22 \* diff\)/);
   assert.match(felis3dJs, /0\.22 \* \(1 - hopLift \* 0\.7\)/);
