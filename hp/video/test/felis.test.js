@@ -805,15 +805,23 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.equal(gltf.extras?.shoulderArmpitSoftened, true);
   assert.equal(gltf.extras?.smileMorph, true);
   assert.equal(gltf.extras?.armOutward, 0.016);
-  for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
+  for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/,
+    /uPinkGloss/]) {
     assert.match(felis3dJs, marker);
   }
   // Skin gloss roughly halved (too glossy / vinyl), then
   // overall gloss down another ~30% under the two-lamp rig.
+  // 2026-12-23: body tone matched to the face and pink
+  // gloss added here and there on skin (user request), so
+  // skin spec/rim/sheen rose again and pinkGloss (6th
+  // element) is 1 on body skin, faint on the face, and 0
+  // on hair/cloth so only skin glows pink.
   assert.match(felis3dJs,
-    /rinneskin\|skin.*\[0\.05, 20, 0\.10, 0\.04, 0\]/);
+    /rinneskin\|skin.*\[0\.09, 28, 0\.16, 0\.07, 0, 1\]/);
   assert.match(felis3dJs,
-    /body\|face.*\[0\.10, 48, 0\.10, 0\.03, 0\]/);
+    /body\|face.*\[0\.13, 48, 0\.15, 0\.05, 0, 0\.45\]/);
+  assert.match(felis3dJs, /hair\|ear\|tail.*0\.14, 0\]/);
+  assert.equal(gltf.extras?.bodySkinMatchedToFace, true);
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,

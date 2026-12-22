@@ -77,7 +77,7 @@ export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
 // Per-material gloss for the toon shader, as
 // [specStrength, specExponent, rimStrength, sheenStrength,
-// hairBand]. One uniform per draw, no extra texture or
+// hairBand, pinkGloss]. One uniform per draw, no extra texture or
 // pass, so the resident panel cost is a few ALU ops.
 // Hair gets the strongest, tightest highlight plus an
 // angel-ring band; skin only a faint sheen (the first
@@ -88,13 +88,18 @@ export const isHairOrEarMaterial = (name) =>
 // ~30% the same day (spec, rim, sheen and the angel
 // ring together) once the unified chandelier lighting
 // made the highlights answer from two lamps at once.
+// 2026-12-23 the user asked for pink gloss here and there
+// on the skin (and the body tone matched to the face), so
+// skin/face/nail carry a pinkGloss term: a pink specular
+// lobe + pink fresnel sheen in the shader, strongest on
+// the body skin, faint on the face so features stay calm.
 export const glossOfMaterial = (name) => {
   const n = (name || '').toLowerCase();
-  if (/hair|ear|tail/.test(n)) return [0.22, 64, 0.20, 0.05, 0.14];
-  if (/nail/.test(n)) return [0.36, 96, 0.15, 0.04, 0];
-  if (/rinneskin|skin/.test(n)) return [0.05, 20, 0.10, 0.04, 0];
-  if (/body|face/.test(n)) return [0.10, 48, 0.10, 0.03, 0];
-  return [0.10, 42, 0.16, 0.04, 0];
+  if (/hair|ear|tail/.test(n)) return [0.22, 64, 0.20, 0.05, 0.14, 0];
+  if (/nail/.test(n)) return [0.36, 96, 0.15, 0.04, 0, 0.7];
+  if (/rinneskin|skin/.test(n)) return [0.09, 28, 0.16, 0.07, 0, 1];
+  if (/body|face/.test(n)) return [0.13, 48, 0.15, 0.05, 0, 0.45];
+  return [0.10, 42, 0.16, 0.04, 0, 0];
 };
 // Standing in the living room, sitting on the sofa, and
 // sleeping in the bedroom bed (2026-12-22 room request):
@@ -1551,6 +1556,7 @@ uniform sampler2D uTex; uniform vec4 uColor; uniform float uUseTex;
 uniform vec3 uCam; uniform float uOutlinePass; uniform float uAlphaTest;
 uniform vec4 uOutlineStyle;
 uniform vec4 uGloss; uniform float uHairBand; uniform float uBlush;
+uniform float uPinkGloss;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 varying vec3 vColor;
 void main() {
@@ -1649,8 +1655,18 @@ void main() {
   float band = uHairBand
     * smoothstep(0.05, 0.45, n.y) * smoothstep(0.95, 0.55, n.y)
     * pow(ndv, 1.5) * max(dot(n, keyUp), 0.0);
+  // Pink gloss (2026-12-23): skin answers the chandeliers
+  // with a pink lobe instead of only warm gold -- a tight
+  // sparkle, a broad sheen and a fresnel edge, so
+  // shoulders, chest, arms and thighs catch pink shine
+  // here and there as she moves. uPinkGloss is 0 for
+  // hair/cloth/outfits, so only skin glows pink.
+  float pinkGloss = uPinkGloss
+    * (pow(ndh, 30.0) * 0.11 + pow(ndh, 6.0) * 0.045
+      + fres * 0.055 * smoothstep(-0.1, 0.9, diff));
   vec3 col = base.rgb * shade * shadowTint
     + (rimWarm + spec) * ${glVec3(FELIS_LIGHT.warm)}
+    + pinkGloss * vec3(1.0, 0.52, 0.62)
     + rimMoon * ${glVec3(FELIS_LIGHT.moonColor)}
     + band * vec3(1.0, 0.94, 0.78);
   gl_FragColor = vec4(col, base.a);
@@ -1714,7 +1730,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   }
   for (const name of ['uMvp', 'uModel', 'uOutline', 'uTex', 'uColor',
     'uUseTex', 'uCam', 'uOutlinePass', 'uAlphaTest', 'uSkin',
-    'uGloss', 'uHairBand', 'uOutlineStyle',
+    'uGloss', 'uHairBand', 'uOutlineStyle', 'uPinkGloss',
     'uBlink', 'uMouth', 'uSmile', 'uBust', 'uExprJoy',
     'uExprAlert', 'uBlush']) {
     loc[name] = gl.getUniformLocation(prog, name);
@@ -3891,6 +3907,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       gl.uniform1f(loc.uAlphaTest, 0);
       gl.uniform4f(loc.uGloss, 0, 1, 0, 0);
       gl.uniform1f(loc.uHairBand, 0);
+      gl.uniform1f(loc.uPinkGloss, 0);
       gl.disable(gl.CULL_FACE);
       gl.depthMask(false);
       for (const [name, attr] of [['aPos', shadowGeo.pos],
@@ -3986,6 +4003,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         const gloss = item.material.gloss || glossOfMaterial('');
         gl.uniform4f(loc.uGloss, gloss[0], gloss[1], gloss[2], gloss[3]);
         gl.uniform1f(loc.uHairBand, gloss[4]);
+        gl.uniform1f(loc.uPinkGloss,
+          pass ? 0 : (gloss[5] || 0));
         gl.uniform1f(loc.uBlush,
           item.face && !pass ? clamp(s.blush, 0, 1) : 0);
         for (const [name, attr] of [['aPos', item.pos], ['aNorm', item.norm],
