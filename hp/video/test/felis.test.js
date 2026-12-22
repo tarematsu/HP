@@ -238,6 +238,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_SCENES, FELIS_SCENE_POSE_NAMES,
     FELIS_CAMERA, FELIS_OUTLINE, FELIS_LIGHT, glossOfMaterial,
     FELIS_SMILE_BASE,
+  FELIS_MOUTH_BASE,
     FELIS_RENDER, felisRenderSize } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand']);
@@ -360,6 +361,9 @@ test('3d renderer is lazy-imported and jointed', async () => {
   // Resting smile: 0.82 read as a fixed uncanny grin over
   // the painted lip arc, so it sits at a natural 0.5.
   assert.equal(FELIS_SMILE_BASE, 0.5);
+  // Half-open resting mouth (2026-12-22): reads as a smile,
+  // lip-sync opens from here.
+  assert.equal(FELIS_MOUTH_BASE, 0.38);
   // Tap tickle replaced the hop (2026-12-22): no hop state
   // or vertical bounce anywhere, zones wriggle in place,
   // and walking / lying / sleeping stay disabled.

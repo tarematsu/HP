@@ -166,6 +166,12 @@ export function felisRenderSize(clientWidth, clientHeight,
 // to match. Scene values in the tables below pull from
 // here; speech brightens a little on top.
 export const FELIS_SMILE_BASE = 0.5;
+// Resting mouth: half-open by default (2026-12-22 user:
+// a half-open mouth reads more like a smile than a shut
+// one). Lip-sync rides on top of this base, opening from
+// here toward full instead of from closed; sleepiness
+// lets it settle nearly shut.
+export const FELIS_MOUTH_BASE = 0.38;
 // Every pose has ten cute, feminine variations instead of
 // one fixed stance: she drifts between them while she stays
 // in a pose (slow crossfades, never a snap), picks a fresh
@@ -1733,7 +1739,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     enabled: false, reduced: false, t: 0, last: 0, raf: 0,
     pose: 'stand', sit: 0, lie: 0, sleepy: 0,
     sitT: 0, lieT: 0, sleepyT: 0,
-    mouth: 0, mouthTarget: 0, talking: false, listening: false,
+    mouth: FELIS_MOUTH_BASE, mouthTarget: 0, talking: false, listening: false,
     smile: FELIS_SMILE_BASE, smileOverride: null,
     blinkPhase: 9, gazeX: 0, gazeY: 0, gazeTX: 0, gazeTY: 0, tilt: 0, tiltT: 0,
     moving: 0, walkPhase: 0, moveBlend: 0,
@@ -1997,9 +2003,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       s.nextSitShiftAt = s.t + 34 + Math.random() * 26;
     }
     // Mouth follows playback frames (40ms): open fast,
-    // close faster so it shuts promptly when audio ends.
-    s.mouth = ease(s.mouth, s.mouthTarget,
-      s.mouthTarget < s.mouth ? 34 : 26);
+    // close faster so it settles promptly when audio ends
+    // -- back to the half-open resting base, not shut.
+    const mouthBase = lerp(FELIS_MOUTH_BASE, 0.08, s.sleepy);
+    const mouthGoal = mouthBase
+      + s.mouthTarget * (1 - mouthBase);
+    s.mouth = ease(s.mouth, mouthGoal,
+      mouthGoal < s.mouth ? 34 : 26);
     s.gazeX = ease(s.gazeX, s.gazeTX, 6);
     s.gazeY = ease(s.gazeY, s.gazeTY, 6);
     s.tilt = ease(s.tilt, s.tiltT, 6);
@@ -3663,7 +3673,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     },
     setMouth(level) {
       s.mouthTarget = clamp(level, 0, 1);
-      if (s.reduced) { s.mouth = s.mouthTarget; pose(0.033); draw(); }
+      if (s.reduced) { s.mouth = FELIS_MOUTH_BASE
+        + s.mouthTarget * (1 - FELIS_MOUTH_BASE); pose(0.033); draw(); }
     },
     blink() {
       if (s.reduced) return;
