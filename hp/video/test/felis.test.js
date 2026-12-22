@@ -1006,6 +1006,7 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.id),
     ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
      'wafuku', 'saint', 'kedaruge', 'bunny-a', 'bunny-b',
+     'uchinoko', 'space', 'swimsuit',
      'dress-blue', 'maid-pink', 'sailor-black']);
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.url), [
     '/felis/outfit-dress.glb', '/felis/outfit-maid.glb',
@@ -1013,7 +1014,8 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
     '/v1/outfit/witch', '/v1/outfit/winter',
     '/v1/outfit/wafuku', '/v1/outfit/saint',
     '/v1/outfit/kedaruge', '/v1/outfit/bunny-a',
-    '/v1/outfit/bunny-b',
+    '/v1/outfit/bunny-b', '/v1/outfit/uchinoko',
+    '/v1/outfit/space', '/v1/outfit/swimsuit',
     '/felis/outfit-dress-blue.glb',
     '/felis/outfit-maid-pink.glb',
     '/felis/outfit-sailor-black.glb',
@@ -1028,6 +1030,7 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.deepEqual(FELIS_OUTFIT_IDS,
     ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
      'wafuku', 'saint', 'kedaruge', 'bunny-a', 'bunny-b',
+     'uchinoko', 'space', 'swimsuit',
      'dress-blue', 'maid-pink', 'sailor-black']);
   assert.equal(FELIS_OUTFIT_STORAGE_KEY, 'felis-outfit');
   assert.equal(normalizeOutfitChoice('miko'), 'miko');
@@ -1053,6 +1056,9 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
     ['kedaruge', 'false', '気だるげ'],
     ['bunny-a', 'false', 'バニーA'],
     ['bunny-b', 'false', 'バニーB'],
+    ['uchinoko', 'false', 'うちの子'],
+    ['space', 'false', '宇宙'],
+    ['swimsuit', 'false', '水着'],
     ['dress-blue', 'false', '青ドレス'],
     ['maid-pink', 'false', 'ピンクメイド'],
     ['sailor-black', 'false', '黒セーラー'],

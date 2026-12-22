@@ -52,6 +52,9 @@ export const FELIS_OUTFITS = [
   { id: 'kedaruge', label: '気だるげ', url: '/v1/outfit/kedaruge' },
   { id: 'bunny-a', label: 'バニーA', url: '/v1/outfit/bunny-a' },
   { id: 'bunny-b', label: 'バニーB', url: '/v1/outfit/bunny-b' },
+  { id: 'uchinoko', label: 'うちの子', url: '/v1/outfit/uchinoko' },
+  { id: 'space', label: '宇宙', url: '/v1/outfit/space' },
+  { id: 'swimsuit', label: '水着', url: '/v1/outfit/swimsuit' },
   // Colour variants of the CC0 outfits (recoloured
   // textures, same fitted geometry).
   { id: 'dress-blue', label: '青ドレス', url: '/felis/outfit-dress-blue.glb' },

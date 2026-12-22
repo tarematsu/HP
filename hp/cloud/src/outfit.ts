@@ -8,7 +8,8 @@ import type { Env } from "./sources";
 // read only by a paired device, like /v1/assets.
 // R2 only, no D1 rows.
 const OUTFIT_IDS = new Set(["witch", "winter", "wafuku", "saint",
-  "kedaruge", "bunny-a", "bunny-b"]);
+  "kedaruge", "bunny-a", "bunny-b", "uchinoko", "space",
+  "swimsuit"]);
 
 export async function readOutfit(
   env: Env,
