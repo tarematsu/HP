@@ -18,17 +18,21 @@ export const ROOM_MODEL = '/felis/room.glb';
 // z=-1.35). Each spot keeps the furniture she uses
 // centred behind her stage.
 export const ROOM_VIEWS = {
-  stand: { cam: [1.9, 1.5, 4.9], look: [1.9, 1.02, -1.2] },
+  // Eye heights (2026-12-22): viewer 170cm (eye ~1.60m
+  // standing, ~1.22m seated), Felis 160cm (eye ~1.50m
+  // standing, ~1.15m seated). Cameras sit at the
+  // viewer's eye so the perspective matches.
+  stand: { cam: [1.9, 1.6, 4.9], look: [1.9, 1.32, -1.2] },
   // Sitting across the dining table (2026-12-22): she
   // takes the far chair (x=3.0, z=0.2), the near bench
   // stays empty in the foreground for the user, as if
   // sitting opposite her. Camera is offset so she lands
   // right of centre with the table between.
-  'sit-chair': { cam: [2.62, 1.48, 4.35], look: [2.62, 0.72, 0.0] },
+  'sit-chair': { cam: [2.9, 1.22, 2.15], look: [2.95, 1.0, 0.1] },
   // Sofa sitting: framed on the three-seat sofa against
   // the back wall, she settles into its middle.
-  'sit-sofa': { cam: [2.4, 1.42, 3.45], look: [2.4, 0.7, -1.2] },
-  sleep: { cam: [-3.05, 1.72, 3.3], look: [-3.05, 0.5, -0.7] },
+  'sit-sofa': { cam: [2.4, 1.58, 1.15], look: [2.4, 0.92, -1.35] },
+  sleep: { cam: [-3.05, 1.6, 2.35], look: [-3.05, 0.52, -0.65] },
 };
 export const ROOM_FOVY = 0.82;
 // Render cap: the room is a soft backdrop, so it renders
