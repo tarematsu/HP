@@ -132,6 +132,11 @@ def collect(api_urls, direct_urls):
     request = urllib.request.Request(
         IMPORT_URL, data=body, method="POST",
         headers={"Content-Type": "application/json",
+                 # Cloudflare rejects the default Python UA
+                 # (error 1010); present as a browser.
+                 "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) "
+                               "AppleWebKit/537.36 (KHTML, like Gecko) "
+                               "Chrome/156.0 Safari/537.36",
                  "Authorization": "Bearer " + secret})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
