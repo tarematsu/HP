@@ -578,15 +578,19 @@ const SIT_STYLE_POSES = [
     // thighs, knees and ankles together, feet flat
     armLX: -0.10, foreLX: -0.34, foreLZ: 0.28,
     armRX: -0.10, foreRX: -0.40, foreRZ: -0.28,
-    thighLX: -0.12, thighRX: 0.12, footYL: -0.06, footYR: 0.06,
+    thighLX: -0.05, thighRX: 0.05, footYL: -0.06, footYR: 0.06,
     headZ: 0.04, rootY: -0.030,
   },
   { // ankles-crossed: chair sit with one ankle over the
-    // other, hands gripping the seat edge beside her hips
+    // other, hands gripping the seat edge beside her
+    // hips. The crossing leg stays in FRONT (extra knee
+    // bend lifts its ankle over, thighs barely adduct)
+    // so the shins rest on each other instead of
+    // interpenetrating (2026-12-22).
     armLX: 0.20, armLZ: -0.16, foreLX: -0.04,
     armRX: 0.20, armRZ: 0.16, foreRX: -0.10,
-    thighLX: -0.10, thighRX: 0.16, kneeL: 0.10, kneeR: -0.16,
-    footL: 0.10, footR: -0.06, footYL: -0.28, footYR: 0.10,
+    thighLX: 0.02, thighRX: 0.04, kneeL: 0.24, kneeR: -0.04,
+    footL: 0.16, footR: -0.06, footYL: -0.14, footYR: 0.10,
     hipsZ: 0.03, headZ: -0.05, rootY: -0.045,
   },
   { // mermaid: floor sit, both legs swept together to one

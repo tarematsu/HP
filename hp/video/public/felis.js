@@ -270,8 +270,15 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
 // camera in room3d.js frames the same spot). Pure.
 export const FELIS_STAGE_SPOTS = {
   stand: { scale: 1, cx: 0.5, cy: null },
-  'sit-chair': { scale: 0.74, cx: 0.54, cy: 0.46 },
-  'sit-sofa': { scale: 0.66, cx: 0.5, cy: 0.52 },
+  // Across the dining table (2026-12-22): she sits on
+  // the FAR chair, so the tabletop must occlude her
+  // thighs/shins -- drawn over it she read as sitting
+  // ON the table. clipY is the screen fraction where
+  // the table's far edge crosses her; place() clips
+  // the stage there and the room canvas (behind her)
+  // shows the table in front of her lower body.
+  'sit-chair': { scale: 0.66, cx: 0.54, cy: 0.42, clipY: 0.635 },
+  'sit-sofa': { scale: 0.66, cx: 0.5, cy: 0.50 },
   sleep: { scale: 0.72, cx: 0.5, cy: 0.54 },
 };
 
@@ -767,8 +774,23 @@ function initFelis() {
         () => { root.style.transitionDuration = ''; });
       root.style.setProperty('--inner-x', '0px');
       root.style.setProperty('--inner-y', '0px');
+      // Foreground occlusion (sit-chair): clip the stage
+      // at the tabletop line so the table renders in
+      // front of her lower body. Wide polygon so hands
+      // reaching over the side cards stay unclipped.
+      const clipPct = spot.clipY
+        ? ((spot.clipY * innerHeight
+          - (innerHeight * spot.cy
+            - height * spot.scale / 2))
+          / spot.scale / height * 100)
+        : 200;
+      root.style.clipPath = 'polygon(-60% -20%, 160% -20%, '
+        + `160% ${clipPct.toFixed(1)}%, `
+        + `-60% ${clipPct.toFixed(1)}%)`;
       return { x, y };
     }
+    root.style.clipPath = 'polygon(-60% -20%, 160% -20%, '
+      + '160% 200%, -60% 200%)';
     const x = Math.max(0, (innerWidth - width) / 2);
     // Anchor the screen's bottom edge at 84% of the
     // stage (2026-12-22): that is the top of her thighs

@@ -225,6 +225,10 @@ test('2d felis changes pose freely, following context', () => {
   // Stage spots: standing large, sit/sleep at room scale.
   assert.equal(FELIS_STAGE_SPOTS.stand.scale, 1);
   assert.ok(FELIS_STAGE_SPOTS['sit-chair'].scale < 1);
+  // Across-table sit: tabletop occludes her lower body.
+  assert.ok(FELIS_STAGE_SPOTS['sit-chair'].clipY > 0.5
+    && FELIS_STAGE_SPOTS['sit-chair'].clipY < 0.75);
+  assert.match(felisJs, /clipPath/);
   assert.ok(FELIS_STAGE_SPOTS['sit-sofa'].scale < 1);
   assert.ok(FELIS_STAGE_SPOTS.sleep.scale < 1);
   // Room background wiring: canvas, lazy module, views.

@@ -459,7 +459,8 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   /* Pose changes (stand / sofa sit / bed sleep) glide
      the whole stage to its spot in the room while the
      room camera eases the same way (room3d.js). */
-  transition: transform 3s ease-in-out;
+  transition: transform 3s ease-in-out,
+    clip-path 3s ease-in-out;
 }
 .felisFlip {
   display: block;
