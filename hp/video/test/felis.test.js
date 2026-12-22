@@ -527,8 +527,8 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.match(felis3dJs, /aColor/);
   assert.match(felis3dJs, /COLOR_0/);
   assert.match(felis3dJs, /moveBlend/);
-  assert.match(felis3dJs, /thighLZ = swing \* 0\.42 \+ 1\.36/);
-  assert.match(felis3dJs, /kneeLZ = -kneeL - 1\.34/);
+  assert.match(felis3dJs, /thighLZ = swing \* 0\.42 \+ 1\.32/);
+  assert.match(felis3dJs, /kneeLZ = -kneeL - 1\.30/);
   // Animation follow-through: transition velocity lean,
   // speech-energy gestures, listening nod pulses, idle
   // micro-actions, spring head lag and double blink.
@@ -553,7 +553,7 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // gesture and transition, caps deep folds so hands do
   // not sink into chest/face, and transition flare keeps
   // hands travelling around the torso, not through it.
-  for (const marker of [/softElbow/, /clamp\(v, -2\.08, -0\.52\)/,
+  for (const marker of [/softElbow/, /clamp\(v, -2\.08, -0\.34\)/,
     /transitFlare/]) {
     assert.match(felis3dJs, marker);
   }
@@ -562,7 +562,7 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // after every layer staggers the pair in depth/height
   // and counter-rotates the forearms whenever both fold
   // across her front, with a matching stagger lying down.
-  for (const marker of [/bothCross/, /armsLow/, /const sep =/,
+  for (const marker of [/bothCross/, /armsLow/, /frontK/, /const sep =/,
     /lieK > 0\.001/]) {
     assert.match(felis3dJs, marker);
   }

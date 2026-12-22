@@ -110,63 +110,66 @@ export const FELIS3D_GESTURES = ['stretch', 'wave'];
 const STAND_STYLE_POSES = [
   { // relaxed: hands hanging by her thighs, uneven and loose
   },
-  { // clasped-front: hands folded low in front of her
-    // thighs, clear of her belly, knees soft
-    armLX: -0.42, armLZ: 0.10, foreLX: -0.30, foreLZ: 0.38,
-    armRX: -0.42, armRZ: -0.10, foreRX: -0.38, foreRZ: -0.38,
+  { // clasped-front: elbows at her sides, forearms angled
+    // down and in so the hands actually meet low in front
+    // of her thighs instead of reaching toward the viewer
+    armLX: -0.16, armLZ: 0.04, foreLX: -0.46, foreLZ: 0.52,
+    armRX: -0.16, armRZ: -0.04, foreRX: -0.54, foreRZ: -0.52,
     headZ: 0.05, chestX: 0.03,
   },
-  { // hands-behind: clasped behind her back with soft
-    // elbows (never straight arms reaching back), chest
+  { // hands-behind: upper arms hang close to her sides and
+    // the hands meet behind her hips; elbows soft, chest
     // open, leaning in like she is listening for a secret
-    armLX: 1.05, armLZ: 0.24, foreLX: 0.06, foreLZ: 0.22,
-    armRX: 1.05, armRZ: -0.24, foreRX: 0.06, foreRZ: -0.22,
+    armLX: 0.42, armLZ: 0.10, foreLX: 0.28, foreLZ: 0.20,
+    armRX: 0.42, armRZ: -0.10, foreRX: 0.20, foreRZ: -0.20,
     chestX: -0.07, spineX: 0.05, headX: 0.06, headZ: -0.06,
     rootY: 0.006,
   },
-  { // hand-on-hip: one elbow out, weight on the other leg
-    armLX: -0.12, armLZ: -0.42, foreLX: -0.62, foreLZ: 0.52,
-    armRX: -0.06, foreRX: -0.10,
+  { // hand-on-hip: one elbow out, hand on her waist, weight
+    // on the other leg; the free arm just hangs
+    armLX: -0.10, armLZ: -0.38, foreLX: -0.58, foreLZ: 0.68,
+    armRX: -0.04, foreRX: -0.16,
     hipsZ: 0.055, spineZ: -0.035, chestZ: -0.02, rootX: 0.014,
     kneeR: 0.10, footR: -0.12, headZ: 0.07,
   },
-  { // arms-crossed: folded in front of her belly, elbows
-    // tucked, forearms resting on the surface not in it
-    armLX: -0.58, armLZ: -0.16, foreLX: -0.66, foreLZ: 0.44,
-    armRX: -0.54, armRZ: 0.16, foreRX: -0.58, foreRZ: -0.44,
+  { // arms-crossed: elbows tucked at her waist, forearms
+    // lying across her belly one over the other, hands
+    // reaching the opposite elbows instead of floating
+    armLX: -0.18, armLZ: 0.08, foreLX: -0.82, foreLZ: 0.78,
+    armRX: -0.18, armRZ: -0.08, foreRX: -0.74, foreRZ: -0.78,
     headZ: -0.05, chestX: 0.02,
   },
-  { // hands-at-chest: clasped in front of her chest (not
-    // pressed into it), hopeful little pose
-    armLX: -0.62, armLZ: 0.06, foreLX: -1.38, foreLZ: 0.30,
-    armRX: -0.62, armRZ: -0.06, foreRX: -1.46, foreRZ: -0.30,
+  { // hands-at-chest: clasped just in front of her sternum,
+    // elbows down at her sides, hopeful little pose
+    armLX: -0.36, armLZ: 0.02, foreLX: -1.52, foreLZ: 0.38,
+    armRX: -0.36, armRZ: -0.02, foreRX: -1.60, foreRZ: -0.38,
     headX: 0.05, headZ: 0.08, rootY: 0.004,
   },
-  { // hand-to-cheek: one hand up beside her face, elbow
-    // out so the hand rests by her cheek not in her chest
-    armLX: -0.48, armLZ: -0.52, foreLX: -1.52, foreLZ: 0.02,
-    armRX: -0.22, foreRX: -0.26, foreRZ: -0.24,
+  { // hand-to-cheek: forearm folded right up so the hand
+    // rests beside her cheek, elbow out and down
+    armLX: -0.16, armLZ: -0.30, foreLX: -2.02, foreLZ: -0.42,
+    armRX: -0.14, foreRX: -0.20, foreRZ: -0.20,
     headZ: 0.13, hipsZ: 0.03, rootX: 0.008,
   },
-  { // elbow-hold: one hand holding the other elbow across
-    // her waist, shy and compact
-    armLX: -0.14, foreLX: -0.10,
-    armRX: -0.56, armRZ: 0.08, foreRX: -0.48, foreRZ: -0.56,
+  { // elbow-hold: one hand reaching across her waist to
+    // hold the other elbow, shy and compact
+    armLX: -0.08, foreLX: -0.12,
+    armRX: -0.30, armRZ: 0.04, foreRX: -0.62, foreRZ: -0.98,
     headX: 0.04, headZ: -0.09, spineZ: 0.02,
   },
-  { // pigeon-toed: knees together, toes turned in, hands
-    // overlapping in front of her thighs
-    armLX: -0.36, armLZ: 0.12, foreLX: -0.26, foreLZ: 0.32,
-    armRX: -0.36, armRZ: -0.12, foreRX: -0.34, foreRZ: -0.32,
-    thighLX: 0.12, thighRX: 0.12, kneeL: 0.06, kneeR: 0.06,
-    footYL: -0.30, footYR: 0.30, headZ: 0.06,
+  { // pigeon-toed: knees together, toes turned in a little,
+    // hands overlapping low in front of her thighs
+    armLX: -0.18, armLZ: 0.06, foreLX: -0.42, foreLZ: 0.46,
+    armRX: -0.18, armRZ: -0.06, foreRX: -0.50, foreRZ: -0.46,
+    thighLX: 0.07, thighRX: 0.07, kneeL: 0.06, kneeR: 0.06,
+    footYL: -0.18, footYR: 0.18, headZ: 0.06,
   },
-  { // contrapposto: hip cocked, one knee soft, toe pointed,
-    // arms loose and uneven
-    armLX: -0.08, foreLX: -0.22,
-    armRX: 0.14, armRZ: -0.10, foreRX: -0.42, foreRZ: -0.24,
+  { // contrapposto: hip cocked, one knee soft, arms loose
+    // and uneven, weight clearly on the straight leg
+    armLX: -0.06, foreLX: -0.18,
+    armRX: 0.08, armRZ: -0.06, foreRX: -0.34, foreRZ: -0.20,
     hipsZ: -0.065, spineZ: 0.04, chestZ: 0.025, rootX: -0.016,
-    thighLZ: 0.10, kneeL: 0.16, footL: 0.22, headZ: -0.07,
+    thighLZ: 0.08, kneeL: 0.14, footL: 0.12, headZ: -0.07,
   },
 ];
 
@@ -174,85 +177,89 @@ const STAND_STYLE_POSES = [
 // shins down, hands toward her lap); rootY lifts her when
 // her feet come up onto the seat.
 const SIT_STYLE_POSES = [
-  { // knees-together: neat hands resting on her lap in
-    // front of her belly, ankles together
-    armLX: -0.38, foreLX: -0.14, foreLZ: 0.30,
-    armRX: -0.38, foreRX: -0.22, foreRZ: -0.30,
-    thighLX: 0.08, thighRX: 0.08, footYL: -0.12, footYR: 0.12,
+  { // knees-together: neat chair sit, hands resting on her
+    // thighs, knees and ankles together, feet flat
+    armLX: 0.02, foreLX: -0.10, foreLZ: 0.28,
+    armRX: 0.02, foreRX: -0.18, foreRZ: -0.28,
+    thighLX: 0.16, thighRX: 0.16, footYL: -0.06, footYR: 0.06,
     headZ: 0.04,
   },
-  { // ankles-crossed: one ankle over the other, hands on
-    // the seat edge beside her
-    armLX: 0.10, armLZ: -0.14, foreLX: 0.18,
-    armRX: 0.10, armRZ: 0.14, foreRX: 0.10,
-    thighLX: 0.05, thighRX: -0.12, kneeL: -0.08, kneeR: 0.14,
-    footL: 0.18, footR: -0.10, footYL: -0.22, footYR: 0.30,
+  { // ankles-crossed: chair sit with one ankle over the
+    // other, hands gripping the seat edge beside her hips
+    armLX: -0.38, armLZ: -0.16, foreLX: 0.16,
+    armRX: -0.38, armRZ: 0.16, foreRX: 0.08,
+    thighLX: 0.20, thighRX: 0.04, kneeL: 0.10, kneeR: -0.16,
+    footL: 0.10, footR: -0.06, footYL: -0.28, footYR: 0.10,
     hipsZ: 0.03, headZ: -0.05,
   },
-  { // mermaid: both legs swept to one side, one hand
-    // propping her up, the other in her lap
-    armLX: 0.26, armLZ: -0.30, foreLX: 0.22,
-    armRX: -0.20, foreRX: -0.34, foreRZ: -0.36,
-    thighLX: -0.34, thighRX: 0.30, thighLZ: 0.10, thighRZ: 0.16,
-    kneeL: 0.22, kneeR: -0.18, footL: 0.30, footR: -0.26,
-    hipsZ: -0.04, spineZ: 0.03, headZ: 0.09, rootX: -0.012,
+  { // mermaid: floor sit, both legs swept together to one
+    // side with knees bent, one hand propping her up
+    armLX: -0.42, armLZ: -0.24, foreLX: 0.18,
+    armRX: 0.04, foreRX: -0.30, foreRZ: -0.34,
+    thighLX: -0.52, thighRX: 0.58, thighLZ: 0.28, thighRZ: -0.28,
+    kneeL: 0.85, kneeR: 0.95, footL: 0.35, footR: -0.35,
+    hipsZ: -0.05, spineZ: 0.04, headZ: 0.09, rootX: -0.012,
+    rootY: -0.34,
   },
-  { // knee-hug: one knee pulled up, arms wrapped around it,
-    // chin resting toward the knee
-    armLX: -0.75, armLZ: -0.16, foreLX: -0.26, foreLZ: 0.16,
-    armRX: -0.72, armRZ: 0.16, foreRX: -0.34, foreRZ: -0.16,
-    thighLZ: 0.68, kneeL: 0.70, footL: 0.35,
-    spineX: 0.14, chestX: 0.10, headX: 0.12, headZ: 0.06,
-    rootY: 0.020,
+  { // knee-hug: one foot up on the seat, knee pulled toward
+    // her chest, arms wrapped around the shin
+    armLX: -0.30, armLZ: -0.10, foreLX: -0.30, foreLZ: 0.30,
+    armRX: -0.30, armRZ: 0.10, foreRX: -0.38, foreRZ: -0.30,
+    thighLZ: 0.62, kneeL: 0.85, footL: 0.30, thighLX: 0.06,
+    spineX: 0.12, chestX: 0.08, headX: 0.10, headZ: 0.06,
+    rootY: 0.06,
   },
-  { // both-knees-up: feet on the seat, hugging both knees,
-    // compact and cat-like
-    armLX: -0.70, armLZ: -0.14, foreLX: -0.24, foreLZ: 0.18,
-    armRX: -0.70, armRZ: 0.14, foreRX: -0.32, foreRZ: -0.18,
-    thighLZ: 0.48, thighRZ: -0.48, kneeL: 0.62, kneeR: 0.62,
-    footL: 0.40, footR: -0.40, thighLX: 0.05, thighRX: 0.05,
-    spineX: 0.16, chestX: 0.12, headX: 0.14, rootY: 0.026,
+  { // both-knees-up: both feet up, knees hugged to her
+    // chest, compact and cat-like
+    armLX: -0.45, armLZ: -0.08, foreLX: -0.18, foreLZ: 0.42,
+    armRX: -0.45, armRZ: 0.08, foreRX: -0.26, foreRZ: -0.42,
+    thighLZ: 0.58, thighRZ: -0.58, kneeL: 0.95, kneeR: 0.95,
+    footL: 0.35, footR: -0.35, thighLX: 0.08, thighRX: 0.08,
+    spineX: 0.14, chestX: 0.10, headX: 0.12, rootY: 0.04,
   },
-  { // legs-extended: legs stretched out, ankles crossed,
-    // leaning back on soft-elbowed hands beside her hips
-    armLX: 0.40, armLZ: -0.10, foreLX: 0.22,
-    armRX: 0.40, armRZ: 0.10, foreRX: 0.16,
-    thighLZ: -0.42, thighRZ: 0.42, kneeL: -0.62, kneeR: -0.62,
-    footL: 0.34, footR: -0.30, footYL: -0.18, footYR: 0.24,
-    spineX: -0.10, chestX: -0.08, headX: -0.06, rootY: -0.012,
+  { // legs-extended: floor sit, legs long in front with
+    // soft knees, leaning back on hands behind her hips
+    armLX: -0.52, armLZ: -0.14, foreLX: 0.20,
+    armRX: -0.52, armRZ: 0.14, foreRX: 0.12,
+    thighLZ: 0.14, thighRZ: -0.14, kneeL: -1.12, kneeR: -1.12,
+    thighLX: 0.04, thighRX: 0.04,
+    footL: 0.30, footR: -0.30, footYL: -0.10, footYR: 0.16,
+    spineX: -0.08, chestX: -0.06, headX: -0.04, rootY: -0.34,
   },
-  { // diamond: soles together, knees fallen open, hands
-    // reaching to her ankles
-    armLX: -0.52, foreLX: -0.36, foreLZ: 0.12,
-    armRX: -0.52, foreRX: -0.44, foreRZ: -0.12,
-    thighLX: -0.42, thighRX: -0.42, thighLZ: 0.22, thighRZ: -0.22,
-    kneeL: 0.72, kneeR: 0.72, footL: 0.30, footR: -0.30,
-    spineX: 0.12, headX: 0.08, rootY: 0.010,
+  { // diamond: floor sit, soles together, knees fallen
+    // open, hands resting on her ankles
+    armLX: -0.12, foreLX: -0.28, foreLZ: 0.10,
+    armRX: -0.12, foreRX: -0.36, foreRZ: -0.10,
+    thighLX: -0.48, thighRX: -0.48, thighLZ: 0.34, thighRZ: -0.34,
+    kneeL: 1.30, kneeR: 1.30, footL: 0.35, footR: -0.35,
+    spineX: 0.10, headX: 0.06, rootY: -0.34,
   },
-  { // one-leg-out: one leg stretched, the other bent,
-    // leaning back on one hand
-    armLX: 0.30, armLZ: -0.26, foreLX: 0.24,
-    armRX: -0.16, foreRX: -0.30, foreRZ: -0.34,
-    thighLZ: -0.58, kneeL: -0.88, footL: 0.32,
-    thighRZ: -0.18, kneeR: 0.20, footR: -0.16,
+  { // one-leg-out: floor sit, one leg long, the other bent
+    // with its foot planted, leaning on one hand
+    armLX: -0.48, armLZ: -0.22, foreLX: 0.18,
+    armRX: 0.02, foreRX: -0.28, foreRZ: -0.32,
+    thighLZ: 0.12, kneeL: -1.10, footL: 0.30,
+    thighRZ: -0.30, kneeR: 0.35, footR: -0.18, thighRX: 0.10,
     hipsZ: 0.05, spineZ: -0.04, headZ: -0.08, rootX: 0.010,
+    rootY: -0.34,
   },
-  { // side-sit: knees bent together to the other side,
-    // hand propping, head tilted toward her shoulder
-    armLX: -0.30, foreLX: -0.32, foreLZ: 0.26,
-    armRX: 0.28, armRZ: 0.22, foreRX: 0.18,
-    thighLX: 0.30, thighRX: -0.34, thighLZ: -0.14, thighRZ: -0.10,
-    kneeL: -0.20, kneeR: 0.24, footL: -0.24, footR: 0.28,
-    hipsZ: 0.07, spineZ: -0.05, headZ: -0.10, rootX: 0.012,
+  { // side-sit: floor sit with both knees bent together to
+    // the other side, hand propping, head tilted
+    armLX: 0.02, foreLX: -0.26, foreLZ: 0.24,
+    armRX: -0.46, armRZ: 0.24, foreRX: 0.16,
+    thighLX: 0.58, thighRX: -0.52, thighLZ: 0.24, thighRZ: -0.24,
+    kneeL: 0.95, kneeR: 0.85, footL: 0.32, footR: -0.32,
+    hipsZ: 0.06, spineZ: -0.05, headZ: -0.10, rootX: 0.012,
+    rootY: -0.34,
   },
   { // perched: on the seat edge, tiptoes, knees together,
-    // hands gripping the edge, chest up
-    armLX: 0.06, armLZ: -0.10, foreLX: 0.10,
-    armRX: 0.06, armRZ: 0.10, foreRX: 0.02,
-    thighLZ: 0.18, thighRZ: -0.18, kneeL: 0.28, kneeR: 0.28,
-    thighLX: 0.08, thighRX: 0.08,
-    footL: 0.42, footR: -0.42, chestX: -0.05, headZ: 0.07,
-    rootY: 0.0,
+    // hands gripping the edge beside her, chest up
+    armLX: -0.34, armLZ: -0.12, foreLX: 0.14,
+    armRX: -0.34, armRZ: 0.12, foreRX: 0.06,
+    thighLZ: 0.14, thighRZ: -0.14, kneeL: 0.22, kneeR: 0.22,
+    thighLX: 0.14, thighRX: 0.14,
+    footL: 0.40, footR: -0.40, chestX: -0.05, headZ: 0.07,
+    rootY: 0.02,
   },
 ];
 
@@ -267,7 +274,7 @@ const SIT_STYLE_POSES = [
 // is more open and propped up; sleeping curls deeper.
 const LIE_STYLE_POSES = [
   { // cat-curl: hand pillow, knees drawn up, spine curled
-    rootX: 0.47, rootY: 0.40, scale: 0.70, turn: 0.78, roll: 1.25,
+    rootX: 0.50, rootY: 0.37, scale: 0.70, turn: 0.78, roll: 1.45,
     hipsX: 0.22, spineX: 0.36, chestX: 0.30, neckX: 0.08,
     headX: 0.22, headZ: 0.10,
     armL: [-0.58, 1.02], foreL: [-1.28, 0.28],
@@ -277,38 +284,38 @@ const LIE_STYLE_POSES = [
   },
   { // sprawl: arm folded loosely under her head (elbow
     // soft, never stretched straight), one leg long
-    rootX: 0.46, rootY: 0.40, scale: 0.62, turn: 0.14, roll: 1.38,
+    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.14, roll: 1.52,
     hipsX: 0.04, spineX: -0.04, chestX: -0.02, neckX: 0.04,
     headX: 0.08, headZ: 0.16,
-    armL: [-0.72, 1.12], foreL: [-1.45, 0.18],
-    armR: [-0.14, 0.88], foreR: [-0.78, -0.16],
+    armL: [-0.45, 1.05], foreL: [-0.75, 0.35],
+    armR: [-0.18, 0.62], foreR: [-1.85, -0.30],
     thighL: 0.48, thighR: 0.14, kneeL: 0.88, kneeR: 0.28,
     footL: 0.30, footR: 0.18, tail: 0.55,
   },
   { // propped-elbow: head resting on her hand, legs
     // crossed at the knee, watching the room
-    rootX: 0.44, rootY: 0.44, scale: 0.66, turn: 0.42, roll: 1.30,
+    rootX: 0.47, rootY: 0.41, scale: 0.66, turn: 0.42, roll: 1.50,
     hipsX: 0.08, spineX: 0.10, chestX: 0.06, neckX: -0.10,
     headX: -0.08, headZ: 0.22,
-    armL: [-0.30, 1.05], foreL: [-0.72, 0.30],
-    armR: [-0.55, 0.72], foreR: [-2.00, -0.20],
+    armL: [-0.20, 1.15], foreL: [-0.55, 0.20],
+    armR: [-0.35, 0.55], foreR: [-2.05, -0.15],
     thighL: 0.62, thighR: 0.30, kneeL: 1.05, kneeR: 0.55,
     footL: 0.34, footR: 0.20, tail: 0.70,
   },
   { // arms-overhead: both arms up past her head with
     // loosely bent elbows, hands flopped beside her hair,
     // one knee bent, a lazy full-body stretch
-    rootX: 0.46, rootY: 0.40, scale: 0.62, turn: 0.10, roll: 1.40,
+    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.10, roll: 1.52,
     hipsX: 0.0, spineX: -0.08, chestX: -0.06, neckX: 0.02,
     headX: 0.02, headZ: -0.10,
-    armL: [-0.28, -0.48], foreL: [-0.78, 0.34],
-    armR: [-0.22, -0.30], foreR: [-0.88, -0.34],
+    armL: [-0.15, -0.65], foreL: [-0.70, 0.30],
+    armR: [-0.10, -0.85], foreR: [-0.80, -0.30],
     thighL: 0.55, thighR: 0.18, kneeL: 0.95, kneeR: 0.30,
     footL: 0.30, footR: 0.16, tail: 0.45,
   },
   { // cheek-pillow: both hands tucked under her cheek,
     // knees stacked and bent together
-    rootX: 0.45, rootY: 0.41, scale: 0.68, turn: 0.66, roll: 1.28,
+    rootX: 0.48, rootY: 0.38, scale: 0.68, turn: 0.66, roll: 1.48,
     hipsX: 0.16, spineX: 0.26, chestX: 0.22, neckX: 0.06,
     headX: 0.18, headZ: 0.14,
     armL: [-0.66, 0.92], foreL: [-1.88, 0.24],
@@ -318,27 +325,27 @@ const LIE_STYLE_POSES = [
   },
   { // knees-bent: on her back-ish, knees up, hands folded
     // on her belly
-    rootX: 0.46, rootY: 0.42, scale: 0.64, turn: 0.06, roll: 1.42,
+    rootX: 0.49, rootY: 0.39, scale: 0.64, turn: 0.06, roll: 1.52,
     hipsX: 0.06, spineX: 0.04, chestX: 0.02, neckX: 0.08,
     headX: 0.12, headZ: 0.04,
-    armL: [-0.58, 1.08], foreL: [-0.92, 0.40],
-    armR: [-0.54, 1.02], foreR: [-1.02, -0.40],
+    armL: [-0.40, 1.00], foreL: [-0.80, 0.45],
+    armR: [-0.35, 0.95], foreR: [-0.90, -0.45],
     thighL: 1.05, thighR: 0.98, kneeL: 1.55, kneeR: 1.45,
     footL: 0.28, footR: 0.24, tail: 0.50,
   },
   { // figure-four: one ankle over the other knee, hands
     // behind her head
-    rootX: 0.46, rootY: 0.41, scale: 0.63, turn: 0.18, roll: 1.36,
+    rootX: 0.49, rootY: 0.38, scale: 0.63, turn: 0.18, roll: 1.52,
     hipsX: 0.05, spineX: 0.0, chestX: -0.02, neckX: 0.04,
     headX: 0.06, headZ: -0.06,
-    armL: [-0.35, 0.30], foreL: [-1.92, 0.16],
-    armR: [-0.30, 0.55], foreR: [-1.98, -0.16],
-    thighL: 1.10, thighR: 0.35, kneeL: 1.35, kneeR: 0.45,
+    armL: [-0.20, 0.10], foreL: [-2.05, 0.10],
+    armR: [-0.15, 0.35], foreR: [-2.05, -0.10],
+    thighL: 1.35, thighR: 0.35, kneeL: 1.65, kneeR: 0.45,
     footL: 0.38, footR: 0.18, tail: 0.55,
   },
   { // mermaid-lie: legs together and bent to one side,
     // propped on one arm
-    rootX: 0.45, rootY: 0.42, scale: 0.66, turn: 0.55, roll: 1.26,
+    rootX: 0.48, rootY: 0.39, scale: 0.66, turn: 0.55, roll: 1.46,
     hipsX: 0.12, spineX: 0.16, chestX: 0.10, neckX: -0.04,
     headX: 0.02, headZ: 0.18,
     armL: [-0.42, 1.10], foreL: [-0.85, 0.24],
@@ -348,7 +355,7 @@ const LIE_STYLE_POSES = [
   },
   { // pillow-hug: arms wrapped forward hugging an invisible
     // pillow, knees drawn up to meet it
-    rootX: 0.44, rootY: 0.41, scale: 0.68, turn: 0.60, roll: 1.24,
+    rootX: 0.47, rootY: 0.38, scale: 0.68, turn: 0.60, roll: 1.44,
     hipsX: 0.20, spineX: 0.32, chestX: 0.26, neckX: 0.10,
     headX: 0.24, headZ: -0.04,
     armL: [-0.92, 0.85], foreL: [-1.50, 0.42],
@@ -358,11 +365,11 @@ const LIE_STYLE_POSES = [
   },
   { // starfish: arms and legs flung open, taking up the
     // whole stage
-    rootX: 0.46, rootY: 0.40, scale: 0.60, turn: 0.04, roll: 1.44,
+    rootX: 0.49, rootY: 0.37, scale: 0.60, turn: 0.04, roll: 1.52,
     hipsX: 0.0, spineX: -0.05, chestX: -0.03, neckX: 0.03,
     headX: 0.05, headZ: 0.12,
-    armL: [-0.38, 0.22], foreL: [-0.72, 0.30],
-    armR: [-0.32, 0.28], foreR: [-0.82, -0.30],
+    armL: [-0.20, 0.00], foreL: [-0.60, 0.35],
+    armR: [-0.15, 0.10], foreR: [-0.70, -0.35],
     thighL: 0.38, thighR: 0.10, kneeL: 0.55, kneeR: 0.22,
     footL: 0.26, footR: 0.14, tail: 0.40,
   },
@@ -370,7 +377,7 @@ const LIE_STYLE_POSES = [
 
 const SLEEP_STYLE_POSES = [
   { // cat-curl: hand pillow, knees drawn up, spine curled
-    rootX: 0.47, rootY: 0.40, scale: 0.70, turn: 0.78, roll: 1.25,
+    rootX: 0.50, rootY: 0.37, scale: 0.70, turn: 0.78, roll: 1.45,
     hipsX: 0.22, spineX: 0.36, chestX: 0.30, neckX: 0.08,
     headX: 0.22, headZ: 0.10,
     armL: [-0.58, 1.02], foreL: [-1.28, 0.28],
@@ -379,9 +386,9 @@ const SLEEP_STYLE_POSES = [
     footL: 0.38, footR: 0.28, tail: 0.95,
   },
   { // hug-knees: tighter fetal curl, both hands near her face
-    rootX: 0.40, rootY: 0.42, scale: 0.68, turn: 0.72, roll: 1.20,
-    hipsX: 0.28, spineX: 0.44, chestX: 0.38, neckX: 0.12,
-    headX: 0.30, headZ: -0.06,
+    rootX: 0.43, rootY: 0.39, scale: 0.68, turn: 0.72, roll: 1.40,
+    hipsX: 0.22, spineX: 0.34, chestX: 0.30, neckX: 0.10,
+    headX: 0.24, headZ: -0.06,
     armL: [-0.72, 0.86], foreL: [-1.68, 0.26],
     armR: [-0.30, 0.42], foreR: [-2.02, -0.28],
     thighL: 1.42, thighR: 1.22, kneeL: 1.95, kneeR: 1.75,
@@ -389,19 +396,19 @@ const SLEEP_STYLE_POSES = [
   },
   { // sprawl: arm folded loosely under her head (elbow
     // soft, never stretched straight), one leg long
-    rootX: 0.46, rootY: 0.40, scale: 0.62, turn: 0.14, roll: 1.38,
+    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.14, roll: 1.52,
     hipsX: 0.04, spineX: -0.04, chestX: -0.02, neckX: 0.04,
     headX: 0.08, headZ: 0.16,
-    armL: [-0.72, 1.12], foreL: [-1.45, 0.18],
-    armR: [-0.14, 0.88], foreR: [-0.78, -0.16],
+    armL: [-0.45, 1.05], foreL: [-0.75, 0.35],
+    armR: [-0.18, 0.62], foreR: [-1.85, -0.30],
     thighL: 0.48, thighR: 0.14, kneeL: 0.88, kneeR: 0.28,
     footL: 0.30, footR: 0.18, tail: 0.55,
   },
   { // tight-ball: the smallest possible cat, tail wrapped
     // right around her
-    rootX: 0.42, rootY: 0.43, scale: 0.66, turn: 0.84, roll: 1.18,
-    hipsX: 0.34, spineX: 0.52, chestX: 0.44, neckX: 0.16,
-    headX: 0.36, headZ: 0.02,
+    rootX: 0.45, rootY: 0.40, scale: 0.66, turn: 0.84, roll: 1.38,
+    hipsX: 0.26, spineX: 0.40, chestX: 0.34, neckX: 0.12,
+    headX: 0.28, headZ: 0.02,
     armL: [-0.80, 0.80], foreL: [-1.90, 0.28],
     armR: [-0.36, 0.38], foreR: [-2.05, -0.30],
     thighL: 1.55, thighR: 1.35, kneeL: 2.05, kneeR: 1.88,
@@ -409,7 +416,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // loose-spoon: gentle side curl, hands under her cheek,
     // knees softly stacked
-    rootX: 0.45, rootY: 0.41, scale: 0.68, turn: 0.64, roll: 1.28,
+    rootX: 0.48, rootY: 0.38, scale: 0.68, turn: 0.64, roll: 1.48,
     hipsX: 0.14, spineX: 0.24, chestX: 0.20, neckX: 0.07,
     headX: 0.20, headZ: 0.12,
     armL: [-0.62, 0.95], foreL: [-1.86, 0.24],
@@ -419,26 +426,26 @@ const SLEEP_STYLE_POSES = [
   },
   { // arms-by-head: on her back, arms folded up beside her
     // head, one knee bent
-    rootX: 0.46, rootY: 0.41, scale: 0.63, turn: 0.08, roll: 1.42,
+    rootX: 0.49, rootY: 0.38, scale: 0.63, turn: 0.08, roll: 1.52,
     hipsX: 0.03, spineX: 0.0, chestX: -0.01, neckX: 0.05,
     headX: 0.10, headZ: -0.08,
-    armL: [-0.30, 0.05], foreL: [-1.95, 0.14],
-    armR: [-0.25, 0.30], foreR: [-2.02, -0.14],
+    armL: [-0.18, 0.02], foreL: [-2.05, 0.10],
+    armR: [-0.14, 0.28], foreR: [-2.05, -0.10],
     thighL: 0.60, thighR: 0.22, kneeL: 0.95, kneeR: 0.35,
     footL: 0.30, footR: 0.16, tail: 0.48,
   },
   { // supine-star: flung open on her back, deep asleep
-    rootX: 0.46, rootY: 0.40, scale: 0.60, turn: 0.03, roll: 1.45,
+    rootX: 0.49, rootY: 0.37, scale: 0.60, turn: 0.03, roll: 1.52,
     hipsX: 0.0, spineX: -0.04, chestX: -0.02, neckX: 0.04,
     headX: 0.07, headZ: 0.10,
-    armL: [-0.34, 0.18], foreL: [-0.78, 0.30],
-    armR: [-0.28, 0.24], foreR: [-0.88, -0.30],
+    armL: [-0.20, 0.00], foreL: [-0.60, 0.35],
+    armR: [-0.15, 0.10], foreR: [-0.70, -0.35],
     thighL: 0.34, thighR: 0.08, kneeL: 0.50, kneeR: 0.20,
     footL: 0.25, footR: 0.13, tail: 0.42,
   },
   { // knee-pillow: hugging one raised knee like a bolster,
     // other leg long
-    rootX: 0.44, rootY: 0.41, scale: 0.67, turn: 0.58, roll: 1.26,
+    rootX: 0.47, rootY: 0.38, scale: 0.67, turn: 0.58, roll: 1.46,
     hipsX: 0.18, spineX: 0.30, chestX: 0.24, neckX: 0.09,
     headX: 0.26, headZ: 0.06,
     armL: [-0.94, 0.82], foreL: [-1.56, 0.38],
@@ -448,7 +455,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // mermaid-sleep: legs together bent to one side, hands
     // tucked under her cheek
-    rootX: 0.45, rootY: 0.42, scale: 0.67, turn: 0.68, roll: 1.24,
+    rootX: 0.48, rootY: 0.39, scale: 0.67, turn: 0.68, roll: 1.44,
     hipsX: 0.16, spineX: 0.26, chestX: 0.20, neckX: 0.07,
     headX: 0.20, headZ: 0.14,
     armL: [-0.64, 0.90], foreL: [-1.88, 0.22],
@@ -458,7 +465,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // diagonal-sprawl: opposite arm and leg flung out,
     // rolled a little further over
-    rootX: 0.47, rootY: 0.39, scale: 0.61, turn: 0.22, roll: 1.34,
+    rootX: 0.50, rootY: 0.36, scale: 0.61, turn: 0.22, roll: 1.52,
     hipsX: 0.06, spineX: 0.02, chestX: 0.0, neckX: 0.05,
     headX: 0.12, headZ: -0.14,
     armL: [-0.44, 0.28], foreL: [-0.85, 0.16],
@@ -1466,13 +1473,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const swingAmpL = 0.36 * (1 + wob(0.7, 0.23) * 0.22);
       const swingAmpR = 0.36 * (1 + wob(3.9, 0.19) * 0.22);
       let armLX = -swingLag * swingAmpL + idle + driftLX
-        - 0.42 * s.sit
+        - 0.20 * s.sit
         - 0.30 * s.sitVel - 0.22 * s.lieVel
-        + 0.30 * hopCrouch - 0.80 * hopAir - 0.30 * hopLand;
+        + 0.30 * hopCrouch - 0.45 * hopAir - 0.30 * hopLand;
       let armRX = swingLag * swingAmpR - idle + driftRX
-        - 0.42 * s.sit
+        - 0.20 * s.sit
         - 0.30 * s.sitVel - 0.22 * s.lieVel
-        + 0.30 * hopCrouch - 0.80 * hopAir - 0.30 * hopLand;
+        + 0.30 * hopCrouch - 0.45 * hopAir - 0.30 * hopLand;
       // Lying rolls her sideways (below), so arms tuck along
       // the body instead of spreading -- a spread arm would
       // stick straight up once rolled. The resting flare is
@@ -1487,9 +1494,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // through her belly/thighs mid-transition.
       const transitFlare = 0.34 * Math.min(1,
         Math.abs(s.sitVel) + Math.abs(s.lieVel));
-      let armLZ = 1.35 + driftLZ + 0.10 * s.lie - 0.52 * hopAir
+      let armLZ = 1.35 + driftLZ + 0.10 * s.lie - 0.30 * hopAir
         - transitFlare + breath * 0.018 * breathAmp;
-      let armRZ = -1.38 + driftRZ - 0.10 * s.lie + 0.52 * hopAir
+      let armRZ = -1.38 + driftRZ - 0.10 * s.lie + 0.30 * hopAir
         + transitFlare - breath * 0.018 * breathAmp;
       // Elbows keep a soft, wandering bend as the default
       // (she basically never stretches an arm straight,
@@ -1497,12 +1504,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // arm swings forward, and hands rest toward her
       // thighs when sitting. Forearm roll drifts too, so
       // the hands turn over idly.
-      let foreLX = -0.54 + wob(6.3, 0.60) * 0.11 * loose
+      let foreLX = -0.40 + wob(6.3, 0.60) * 0.11 * loose
         - 0.28 * Math.max(0, -swingLag)
-        - 0.30 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
-      let foreRX = -0.47 + wob(8.9, 0.53) * 0.11 * loose
+        - 0.18 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
+      let foreRX = -0.36 + wob(8.9, 0.53) * 0.11 * loose
         - 0.28 * Math.max(0, swingLag)
-        - 0.30 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
+        - 0.18 * s.sit - 0.25 * hopAir - 0.18 * s.sitVel;
       let foreLZ = wob(7.7, 0.80) * 0.10 * loose;
       let foreRZ = wob(9.4, 0.74) * 0.10 * loose;
       // The current standing/sitting variation inhabits the
@@ -1529,26 +1536,26 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         s.rootY -= 0.008 * dip;
         const over = Math.sin(Math.min(1, s.gestureT / 0.45)
           * Math.PI) * 0.10 * (1 - down);
-        armLZ = lerp(armLZ, -1.42 - over, k);
+        armLZ = lerp(armLZ, -1.08 - over, k);
         // Wave from a loosely bent elbow, forearm flopping
         // beside her head -- never a straight arm up.
-        foreLX = lerp(foreLX, -0.62, k);
-        foreLZ = (0.34 + Math.sin(s.gestureT * 10.5) * 0.38) * k
+        foreLX = lerp(foreLX, -0.55, k);
+        foreLZ = (-0.95 + Math.sin(s.gestureT * 10.5) * 0.30) * k
           * smooth((s.gestureT - 0.3) / 0.3);
         s.rootX += 0.012 * k;
       }
       if (s.gesture === 'stretch' && s.gestureT < 2.8) {
         stretchK = smooth(s.gestureT / 0.7)
           * (1 - smooth((s.gestureT - 2.0) / 0.75));
-        armLZ = lerp(armLZ, -1.52, stretchK);
-        armRZ = lerp(armRZ, 1.52, stretchK);
+        armLZ = lerp(armLZ, -1.18, stretchK);
+        armRZ = lerp(armRZ, 1.18, stretchK);
         // The stretch reads in the raised upper arms, back
         // and heels; elbows stay loosely bent with hands
         // flopped beside her hair, not locked straight.
-        foreLX = lerp(foreLX, -0.66, stretchK);
-        foreRX = lerp(foreRX, -0.58, stretchK);
-        foreLZ = lerp(foreLZ, 0.40, stretchK);
-        foreRZ = lerp(foreRZ, -0.40, stretchK);
+        foreLX = lerp(foreLX, -0.55, stretchK);
+        foreRX = lerp(foreRX, -0.50, stretchK);
+        foreLZ = lerp(foreLZ, -0.95, stretchK);
+        foreRZ = lerp(foreRZ, 0.95, stretchK);
         s.rootY += 0.016 * stretchK;
       }
       const stretchBend = stretchK
@@ -1587,14 +1594,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         // Hands meet at waist height with elbows tucked in;
         // the earlier lower clasp read as holding her belly
         // with flared elbows in the recording.
-        armLX = lerp(armLX, -0.70 + wob(11.1, 0.70) * 0.06, k);
-        armRX = lerp(armRX, -0.64 + wob(12.7, 0.63) * 0.06, k);
-        foreLX = lerp(foreLX, -1.14 + wob(13.3, 0.80) * 0.11, k);
-        foreRX = lerp(foreRX, -1.04 + wob(14.9, 0.72) * 0.11, k);
-        foreLZ = lerp(foreLZ, 0.36 + wob(15.1, 0.66) * 0.08, k);
-        foreRZ = lerp(foreRZ, -0.36 + wob(16.3, 0.60) * 0.08, k);
-        armLZ -= 0.34 * k;
-        armRZ += 0.34 * k;
+        armLX = lerp(armLX, -0.20 + wob(11.1, 0.70) * 0.06, k);
+        armRX = lerp(armRX, -0.18 + wob(12.7, 0.63) * 0.06, k);
+        foreLX = lerp(foreLX, -0.62 + wob(13.3, 0.80) * 0.11, k);
+        foreRX = lerp(foreRX, -0.70 + wob(14.9, 0.72) * 0.11, k);
+        foreLZ = lerp(foreLZ, 0.62 + wob(15.1, 0.66) * 0.08, k);
+        foreRZ = lerp(foreRZ, -0.62 + wob(16.3, 0.60) * 0.08, k);
+        armLZ -= 0.22 * k;
+        armRZ += 0.22 * k;
       }
       // Listening nods come as pulses, not a continuous bob.
       const nodPulse = s.listening
@@ -1609,10 +1616,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         // soft elbows first; gestures ride on that base
         // instead of straight arms hanging at her sides.
         const talkK = 0.35 + 0.45 * s.talkEnergy;
-        armLX = lerp(armLX, -0.34, talkK);
-        armRX = lerp(armRX, -0.28, talkK);
-        foreLX = lerp(foreLX, -0.86, talkK);
-        foreRX = lerp(foreRX, -0.76, talkK);
+        armLX = lerp(armLX, -0.28, talkK);
+        armRX = lerp(armRX, -0.18, talkK);
+        foreLX = lerp(foreLX, -0.88, talkK);
+        foreRX = lerp(foreRX, -0.80, talkK);
         const emph = Math.max(0, Math.sin(s.t * 0.85)) ** 3
           * s.talkEnergy;
         armLX += (Math.sin(s.t * 2.3) * 0.09 - emph * 0.22
@@ -1669,9 +1676,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // (style table, gesture, drift, spring overshoot) can
       // straighten or hyperextend an elbow, and no deep
       // fold can sink a hand into her chest or face: the
-      // elbow always keeps a loose bend, roughly 30-120
-      // degrees, in every pose and transition.
-      const softElbow = (v) => clamp(v, -2.08, -0.52);
+      // elbow always keeps a loose bend, roughly 20-120
+      // degrees, in every pose and transition. The floor is
+      // a loose bend, not a held one: a relaxed arm hangs
+      // with roughly 25 degrees at the elbow, and forcing
+      // more read as reaching forward in the audit renders.
+      const softElbow = (v) => clamp(v, -2.08, -0.34);
       foreLX = softElbow(s.foreLagL);
       foreRX = softElbow(s.foreLagR);
       // Arm-separation guard, also applied last: when both
@@ -1689,18 +1699,20 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         Math.max(0, -foreRZ));
       const armsLow = clamp((armLZ - 0.1) / 0.8, 0, 1)
         * clamp((-armRZ - 0.1) / 0.8, 0, 1);
-      const sep = armsLow * clamp(Math.max(bothCross / 0.30,
-        s.listenK, s.talking ? 0.85 : 0, hopAir,
-        s.sit), 0, 1);
+      const frontK = clamp(-armLX / 0.30, 0, 1)
+        * clamp(-armRX / 0.30, 0, 1);
+      const sep = armsLow * frontK * clamp(Math.max(
+        bothCross / 0.30, s.listenK,
+        s.talking ? 0.60 : 0, hopAir, s.sit * 0.55), 0, 1);
       if (sep > 0.001) {
-        armLX -= 0.18 * sep;
-        armRX += 0.12 * sep;
-        armLZ -= 0.10 * sep;
-        armRZ += 0.10 * sep;
-        foreLX = softElbow(foreLX - 0.22 * sep);
-        foreRX = softElbow(foreRX + 0.16 * sep);
-        foreLZ -= 0.65 * sep;
-        foreRZ += 0.30 * sep;
+        armLX -= 0.10 * sep;
+        armRX += 0.07 * sep;
+        armLZ -= 0.05 * sep;
+        armRZ += 0.05 * sep;
+        foreLX = softElbow(foreLX - 0.12 * sep);
+        foreRX = softElbow(foreRX + 0.08 * sep);
+        foreLZ -= 0.16 * sep;
+        foreRZ += 0.08 * sep;
         // Mid-hop her elbows flare out for balance, so the
         // forearms pass beside each other, not through.
         armLZ -= 0.20 * hopAir;
@@ -1859,19 +1871,19 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // scissored too wide for the small centre stage.
       // Sitting is uneven between sides, and lying blends
       // into the sleep style's drawn-up knees.
-      let thighLZ = swing * 0.42 + 1.36 * s.sit
+      let thighLZ = swing * 0.42 + 1.32 * s.sit
         + 0.34 * crouch + 0.28 * hopAir
         + stanceL + kneeSway + lieScissor
         + (actLeft ? shuffleLeg : 0);
-      let thighRZ = swing * 0.42 - 1.26 * s.sit
+      let thighRZ = swing * 0.42 - 1.32 * s.sit
         - 0.34 * crouch - 0.28 * hopAir
         - stanceR - kneeSway - lieScissor
         - (actLeft ? 0 : shuffleLeg);
-      let kneeLZ = -kneeL - 1.34 * s.sit
+      let kneeLZ = -kneeL - 1.30 * s.sit
         - 0.62 * crouch - 0.55 * hopAir
         - kneeSoftL - shinSwayL
         - (actLeft ? actFoot * 0.16 : 0);
-      let kneeRZ = kneeR + 1.22 * s.sit
+      let kneeRZ = kneeR + 1.30 * s.sit
         + 0.62 * crouch + 0.55 * hopAir
         + kneeSoftR + shinSwayR
         + (actLeft ? 0 : actFoot * 0.16);
