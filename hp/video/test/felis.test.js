@@ -132,7 +132,7 @@ test('live voice gates the mic and speaks a little faster', () => {
   assert.match(felisJs,
     /notifySpeaking\(true, buffer\.duration \* 1000 \+ 500\)/);
   assert.match(felisJs, /notifySpeaking\(false, 0\)/);
-  assert.match(ttsWorkerJs, /speed: 1\.15/);
+  assert.match(ttsWorkerJs, /speed: 1\.3/);
 });
 
 test('turnaround views keep her coherent from every angle', async () => {

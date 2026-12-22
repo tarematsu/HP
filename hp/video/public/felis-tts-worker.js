@@ -29,7 +29,7 @@ self.addEventListener('message', async (event) => {
     const loadMs = performance.now() - started;
     const synthStarted = performance.now();
     const { audio, sampleRate } = voice.speak(text,
-      { voice: 'felis', speed: 1.15 });
+      { voice: 'felis', speed: 1.3 });
     self.postMessage(
       { id, ok: true, audio, sampleRate, loadMs, synthMs: performance.now() - synthStarted },
       [audio.buffer]);
