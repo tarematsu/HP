@@ -28,8 +28,8 @@
 // realtime local voice may replace the official one later).
 // No dashboard polling is added and D1 reads/writes do not
 // grow; when no bridge is running (phone, plain browser)
-// she simply stays present and silent, and the talk button
-// reports that the conversation bridge is offline.
+// she simply stays present and silent and the settings
+// panel reports that the conversation bridge is offline.
 
 import { createFelis2D } from './felis2d.js';
 
@@ -150,7 +150,6 @@ function initFelis() {
   const bubble = root.querySelector('.felisBubble');
   const bubbleText = root.querySelector('.felisText');
   const bubbleSub = root.querySelector('.felisSub');
-  const talkButton = root.querySelector('.felisTalk');
   const settingsButton = document.getElementById('panelSettingsButton');
   const settingsPanel = document.getElementById('panelSettings');
   const conversationStatus = document.getElementById('conversationStatus');
@@ -375,14 +374,11 @@ function initFelis() {
     const labels = {
       offline: '会話ブリッジ未接続。タブレット側のGadget常駐が起動すると、'
         + '「フェリス」と呼んで自由に話せるようになるよ。',
-      idle: '会話ブリッジ接続済み。「フェリス」と呼ぶか、話すボタンを押してね。',
+      idle: '会話ブリッジ接続済み。「フェリス」と呼んでね。',
       listening: '聞いてるよ。',
       speaking: '話してるよ。',
     };
     conversationStatus.textContent = labels[conversationState];
-    talkButton.disabled = conversationState === 'offline';
-    talkButton.textContent = conversationState === 'listening'
-      ? '聞いてる…' : '話す';
   }
 
   function applyConversationState() {
@@ -459,22 +455,12 @@ function initFelis() {
     handleConversationMessage(event.detail);
   });
 
-  talkButton.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (bridge && bridge.readyState === WebSocket.OPEN) {
-      bridge.send(JSON.stringify({ type: 'talk' }));
-    } else {
-      showBubble('会話ブリッジがまだ起動してないみたい',
-        'タブレット側のGadget常駐を確認してね');
-    }
-  });
-
   figure.addEventListener('click', (event) => {
     if (figureApi.consumeDrag?.()) return;
     // A tap tickles wherever it lands -- head, cheek,
     // armpit, belly or side -- and she wriggles a little
     // with a grin, in place. No hop, no bouncing, and no
-    // canned line: conversation starts by voice or button.
+    // canned line: conversation starts by voice.
     const rect = figure.getBoundingClientRect();
     const tapX = rect.width
       ? (event.clientX - rect.left) / rect.width : 0.5;

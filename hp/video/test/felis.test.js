@@ -95,12 +95,12 @@ test('conversation bridge messages are validated', () => {
   assert.equal(parseConversationMessage({ type: 'transcript', text: 42 }), null);
   assert.equal(parseConversationMessage('not json'), null);
   assert.equal(parseConversationMessage(null), null);
-  // Talk button asks the bridge to start a call; the same
-  // messages can be injected as CustomEvents by the widget.
-  assert.match(html, /class="felisTalk"/);
+  // No talk button: Hey Muse wake word starts the call.
+  // Bridge messages can also be injected as CustomEvents.
+  assert.doesNotMatch(html, /class="felisTalk"/);
   assert.match(felisJs, /new WebSocket\(CONVERSATION_BRIDGE_URL\)/);
   assert.match(felisJs, /addEventListener\('felis-conversation'/);
-  assert.match(felisJs, /JSON\.stringify\(\{ type: 'talk' \}\)/);
+  assert.doesNotMatch(felisJs, /type: 'talk'/);
   assert.match(css, /#felis\.listening \.felisFigure/);
 });
 

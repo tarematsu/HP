@@ -407,26 +407,6 @@ header {
   border-radius: .9rem .9rem .9rem .25rem;
 }
 .felisSub { color: var(--muted); font-size: .85rem; margin-top: .15rem; }
-.felisButtons {
-  position: absolute;
-  right: .1rem;
-  bottom: .45rem;
-  display: flex;
-  gap: .35rem;
-}
-.felisButtons button {
-  pointer-events: auto;
-  padding: .22rem .55rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: rgb(21 28 36 / .85);
-  color: var(--muted);
-  font: inherit;
-  font-size: .78rem;
-  cursor: pointer;
-}
-.felisButtons button:disabled { opacity: .45; cursor: default; }
-.felisButtons button[aria-pressed="true"] { color: var(--text); }
 /* Listening: a slow soft ring, no flicker. */
 #felis.listening .felisFigure {
   border-radius: 1rem;
