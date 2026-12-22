@@ -547,6 +547,16 @@ test('booth felis base is bundled, no outfit layer', async () => {
     /legSway/, /kneeSoftL/, /toeTap/, /flick/]) {
     assert.match(felis3dJs, marker);
   }
+  // Arms basically never stretch straight (2026-12-22
+  // request): a soft-elbow guard applied after every
+  // animation layer keeps a loose bend in every pose,
+  // gesture and transition, caps deep folds so hands do
+  // not sink into chest/face, and transition flare keeps
+  // hands travelling around the torso, not through it.
+  for (const marker of [/softElbow/, /clamp\(v, -2\.08, -0\.52\)/,
+    /transitFlare/]) {
+    assert.match(felis3dJs, marker);
+  }
   // The bust grows only along the author's own BreastSlim
   // vector field in reverse (front only, back untouched);
   // the earlier ad-hoc displacement read unnatural, so no
