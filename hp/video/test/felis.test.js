@@ -756,8 +756,8 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // (|x| only), apex z about 0.112 on both sides, outfit
   // shape preserved through the bustOriginal morph.
   const bustBowl = base.gltf.extras?.bustBowl;
-  assert.deepEqual(bustBowl?.centre, [0.0365, 0.843]);
-  assert.deepEqual(bustBowl?.radii, [0.042, 0.047, 0.043]);
+  assert.deepEqual(bustBowl?.centre, [0.038, 0.843]);
+  assert.deepEqual(bustBowl?.radii, [0.0435, 0.047, 0.043]);
   assert.equal(bustBowl?.heightMm, 41);
   assert.ok(bustBowl.movedVerts > 300);
   assert.ok(Math.abs(
@@ -794,6 +794,23 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.ok(bustValley.to.radii[0]
     > bustValley.from.radii[0]);
   assert.ok(bustValley.apexAfter[0][2] > 0.108);
+  // Valley lowered a little more (2026-12-23 user
+  // follow-up "a little more",
+  // scripts/refine-felis-bowl-valley-more.py): centres
+  // and x radius move further out, the medial taper
+  // narrows to 10mm so the inner slopes fill the space
+  // from the sides, and a shallow centreline dip keeps
+  // the valley floor at chest-wall level.
+  const bustValleyMore = base.gltf.extras?.bustBowlValleyMore;
+  assert.equal(bustValleyMore?.medialTaperMm, 10);
+  assert.equal(bustValleyMore?.valleyDipMm, 4);
+  assert.ok(bustValleyMore.valleyAfterZ < 0.085);
+  assert.ok(bustValleyMore.to.centre[0]
+    > bustValleyMore.from.centre[0]);
+  assert.ok(bustValleyMore.to.radii[0]
+    > bustValleyMore.from.radii[0]);
+  assert.ok(bustValleyMore.maxMoveMm < 10);
+  assert.ok(bustValleyMore.apexAfter[0][2] > 0.108);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
