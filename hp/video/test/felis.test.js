@@ -88,7 +88,7 @@ test('conversation bridge messages are validated', () => {
     parseConversationMessage('{"type":"transcript","text":"こんにちは","final":true}'),
     { type: 'transcript', text: 'こんにちは', final: true });
   assert.deepEqual(parseConversationMessage({ type: 'user', text: 'ただいま' }),
-    { type: 'user', text: 'ただいま' });
+    { type: 'user', text: 'ただいま', final: true });
   assert.deepEqual(parseConversationMessage({ type: 'scene', scene: 'joy' }),
     { type: 'scene', scene: 'joy' });
   assert.equal(parseConversationMessage({ type: 'state', state: 'bogus' }), null);
@@ -189,7 +189,8 @@ test('2d felis changes pose freely, following context', () => {
   assert.match(felis2dJs, /setPose\(pose\)/);
   assert.match(felis2dJs, /gesture\(name\)/);
   assert.match(felis2dJs, /pose = 'stand'/);
-  assert.match(css, /#felis\.pose-sit \.felisBubble/);
+  assert.match(css, /\.chatMsg\.user \{/);
+  assert.match(css, /#chatLog \{/);
   assert.doesNotMatch(felis2dJs, /fetch\(/);
 });
 

@@ -57,14 +57,17 @@
       <section class="card" id="weatherCard" aria-label="天気"></section>
       <section class="card" id="roomCard" aria-label="室内"></section>
       <section class="card" id="energyCard" aria-label="電気"></section>
+      <section class="card" id="chatCard" aria-label="会話">
+        <h2>会話</h2>
+        <div id="chatLog" role="log" aria-live="polite">
+          <p class="chatEmpty">「フェリス」と呼んで話しかけてね</p>
+        </div>
+        <div id="chatState" role="status" hidden></div>
+      </section>
     </div>
   </main>
 
   <div id="felis" class="figure-loading" aria-label="フェリス">
-    <div class="felisBubble" role="status" aria-live="polite">
-      <div class="felisText"></div>
-      <div class="felisSub" hidden></div>
-    </div>
     <button class="felisFigure" type="button" aria-label="フェリスに話しかける">
       <span class="felisFlip">
         <span class="felisStage">

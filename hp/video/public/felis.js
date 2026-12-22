@@ -19,7 +19,7 @@
 // voice-call) under a restricted account, and a small
 // bridge daemon on the same machine forwards call state and
 // TranscriptDelta text to this panel over a loopback
-// WebSocket, so her bubble and mouth follow the actual
+// WebSocket, so the right-hand chat and her mouth follow the actual
 // conversation. The same messages may also arrive as
 // `felis-conversation` CustomEvents (the Tauri widget can
 // inject them), which keeps the panel usable where the
@@ -68,7 +68,11 @@ export function parseConversationMessage(raw) {
   }
   if (data.type === 'user') {
     if (typeof data.text !== 'string') return null;
-    return { type: 'user', text: data.text.slice(0, 2000) };
+    return {
+      type: 'user',
+      text: data.text.slice(0, 2000),
+      final: data.final !== false,
+    };
   }
   if (data.type === 'scene') {
     return CONVERSATION_SCENES.includes(data.scene)
@@ -163,9 +167,8 @@ function initFelis() {
   const widget = new URLSearchParams(location.search).get('widget');
   if (widget && widget !== 'felis') return;
   const figure = root.querySelector('.felisFigure');
-  const bubble = root.querySelector('.felisBubble');
-  const bubbleText = root.querySelector('.felisText');
-  const bubbleSub = root.querySelector('.felisSub');
+  const chatLog = document.getElementById('chatLog');
+  const chatState = document.getElementById('chatState');
   const settingsButton = document.getElementById('panelSettingsButton');
   const settingsPanel = document.getElementById('panelSettings');
   const conversationStatus = document.getElementById('conversationStatus');
@@ -174,7 +177,6 @@ function initFelis() {
   let conversationState = 'offline';
   let bridge = null;
   let bridgeRetryMs = 2000;
-  let bubbleTimer = 0;
   let mouthFrame = 0;
   let mouthUntil = 0;
   let currentPose = 'stand';
@@ -363,11 +365,12 @@ function initFelis() {
   addEventListener('resize', () => place(true));
 
   // --- conversation surface ----------------------------------
-  // Bubble + mouth follow the real voice-call session via
-  // the bridge. TranscriptDelta text streams in sentence by
-  // sentence a little ahead of the audio, so the mouth
-  // flutters while text is arriving and settles when the
-  // bridge reports the turn is over.
+  // The fixed right-hand chat + mouth follow the real
+  // voice-call session via the bridge, Muse-chat style:
+  // her TranscriptDelta text streams into one left-hand
+  // message a little ahead of the audio (mouth flutters
+  // while it arrives), and the user's recognized speech
+  // lands as a right-hand bubble when the bridge sends it.
   function setMouth(open) {
     root.style.setProperty('--mouth', open.toFixed(3));
     figureApi.setMouth(open);
@@ -388,17 +391,53 @@ function initFelis() {
     step();
   }
 
-  function showBubble(text, sub = '', holdMs = null) {
-    bubbleText.textContent = text;
-    bubbleSub.textContent = sub;
-    bubbleSub.hidden = !sub;
-    bubble.classList.add('show');
-    clearTimeout(bubbleTimer);
-    bubbleTimer = later(() => {
-      if (conversationState === 'idle' || conversationState === 'offline') {
-        bubble.classList.remove('show');
-      }
-    }, holdMs ?? Math.max(4500, text.length * 320 + sub.length * 120));
+  let felisMsg = null; // streaming Felis message body element
+  let userMsg = null; // streaming user bubble element
+  function chatAppend(className, name = '') {
+    if (!chatLog) return null;
+    chatLog.querySelector('.chatEmpty')?.remove();
+    const msg = document.createElement('div');
+    msg.className = `chatMsg ${className}`;
+    if (name) {
+      const label = document.createElement('span');
+      label.className = 'chatName';
+      label.textContent = name;
+      msg.append(label);
+    }
+    const body = document.createElement('span');
+    body.className = 'chatBody';
+    msg.append(body);
+    chatLog.append(msg);
+    while (chatLog.children.length > 60) chatLog.firstChild.remove();
+    chatLog.scrollTop = chatLog.scrollHeight;
+    return body;
+  }
+  function showFelisChat(text, final) {
+    if (!felisMsg) {
+      felisMsg = chatAppend('felis streaming', 'フェリス');
+    }
+    if (!felisMsg) return;
+    felisMsg.textContent = text;
+    felisMsg.parentElement.classList.toggle('streaming', !final);
+    if (final) felisMsg = null;
+    if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
+  }
+  function showUserChat(text, final) {
+    if (!text.trim()) return;
+    if (!userMsg) userMsg = chatAppend('user');
+    if (!userMsg) return;
+    userMsg.textContent = text;
+    if (final) userMsg = null;
+    if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
+  }
+  function renderChatState() {
+    if (!chatState) return;
+    const labels = {
+      listening: '聞いてるよ…',
+      speaking: '話してるよ',
+    };
+    chatState.textContent = labels[conversationState] || '';
+    chatState.hidden = !labels[conversationState];
   }
 
   function renderConversationStatus() {
@@ -420,10 +459,10 @@ function initFelis() {
     figureApi.setTalking(conversationState === 'speaking');
     if (conversationState === 'listening') {
       figureApi.setScene?.('listening', 12);
-      showBubble('聞いてるわ…', '', 12_000);
     }
     if (conversationState !== 'speaking') setMouth(0);
     renderConversationStatus();
+    renderChatState();
   }
 
   function handleConversationMessage(raw) {
@@ -437,12 +476,11 @@ function initFelis() {
         conversationState = 'speaking';
         applyConversationState();
       }
-      showBubble(message.text, bubbleSub.hidden ? '' : bubbleSub.textContent);
+      showFelisChat(message.text, message.final);
       // Roughly the reading time of the streamed sentence.
       flutterMouth(Math.max(900, message.text.length * 170));
     } else if (message.type === 'user') {
-      showBubble(bubbleText.textContent || '聞いてるわ…',
-        `「${message.text}」`, 8000);
+      showUserChat(message.text, message.final);
     } else if (message.type === 'scene') {
       figureApi.setScene?.(message.scene);
     }
@@ -520,6 +558,12 @@ function initFelis() {
   }
 
   renderConversationStatus();
+  renderChatState();
+  if (location.hash === '#demo') {
+    showUserChat('フェリス、今日の天気はどう？', true);
+    showFelisChat('今は5度で曇りだよ。夜は冷えるから、'
+      + '暖かくして出かけてね。', true);
+  }
   scheduleBlink();
   later(gaze, rand(1500, 4000));
   later(poseTick, location.hash === '#demo' ? 3000 : rand(20000, 45000));

@@ -76,13 +76,13 @@ test('weather symbols and latest environment point', () => {
   assert.equal(yen(null), '--');
 });
 
-test('no media cards; weather/room/energy flank Felis', async () => {
+test('no media cards; dashboard left, chat right', async () => {
   // 2026-12-22: YouTube panel deleted (TVer/X/Stationhead
-  // already gone). The three cards flank the centre stage:
-  // weather + room left, energy right. Card interiors are
-  // styled in panel.css, or they collapse into a scrolling
-  // vertical list.
-  for (const id of ['weatherCard', 'roomCard', 'energyCard']) {
+  // already gone). The three dashboard cards concentrate
+  // on the left and the conversation chat is fixed on the
+  // right. Card interiors are styled in panel.css, or they
+  // collapse into a scrolling vertical list.
+  for (const id of ['weatherCard', 'roomCard', 'energyCard', 'chatCard']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   for (const gone of ['youtubeCard', 'tverCard', 'xCard',
@@ -91,8 +91,9 @@ test('no media cards; weather/room/energy flank Felis', async () => {
     assert.doesNotMatch(html, new RegExp(gone), gone);
     assert.doesNotMatch(css, new RegExp(gone), gone);
   }
-  assert.match(css, /"weather \. energy"/);
-  assert.match(css, /"room \. energy"/);
+  assert.match(css, /"weather \. chat"/);
+  assert.match(css, /"room \. chat"/);
+  assert.match(css, /"energy \. chat"/);
   for (const cls of ['hours', 'hour', 'big', 'sub', 'chart',
     'energySummary', 'plugs']) {
     assert.match(css, new RegExp(`\\.${cls} \\b|\\.${cls} \\{|\\.${cls},`), cls);
