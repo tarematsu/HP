@@ -848,6 +848,20 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     bustRoot.valleyBeforeZ);
   assert.deepEqual(bustRoot.apexAfter, bustRoot.apexBefore);
   assert.ok(bustRoot.maxMoveMm < 10);
+  // Under-root up (2026-12-23 user follow-up: move the
+  // root under the bust up a little,
+  // scripts/refine-felis-bowl-underroot-up.py): the
+  // lower root ring lifts up to 6mm in the downward
+  // sector only, apex stays put.
+  const bustUnder = base.gltf.extras?.bustBowlUnderRootUp;
+  assert.equal(bustUnder?.liftMm, 6);
+  assert.ok(bustUnder.underRootYAfter
+    > bustUnder.underRootYBefore + 0.003);
+  assert.ok(Math.abs(
+    bustUnder.apexAfter[0][2] - bustUnder.apexBefore[0][2])
+    < 0.001);
+  assert.ok(bustUnder.movedVerts > 50);
+  assert.ok(bustUnder.maxMoveMm <= 6);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
