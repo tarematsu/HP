@@ -22,18 +22,41 @@ body {
   text-rendering: optimizeLegibility;
   overflow: hidden;
 }
-/* Modern room at night (panel-bg.svg): a floor-to-ceiling
-   window onto a lit city behind Felis, warm pendant light
-   and a wood floor, so she stands in a place instead of
-   on flat black. Fixed layer under everything; the
-   transparent felis widget hides it again below. */
+/* Semi-3D grand lounge at night (panel-bg.svg): layered
+   perspective room -- coffered ceiling, marble columns,
+   velvet curtains, an arched window onto a lit city,
+   chandeliers and a glossy reflective marble floor -- so
+   Felis stands in a luxurious place instead of on flat
+   black. The layer is slightly oversized and drifts very
+   slowly (transform only, composited) for a parallax
+   sense of depth; a fixed foreground sheen/vignette sits
+   above the cards but below Felis. The transparent felis
+   widget hides both layers again below. */
 body::before {
   content: "";
   position: fixed;
-  inset: 0;
+  inset: -2.5%;
   z-index: 0;
   background: url("/panel-bg.svg") center / cover no-repeat;
   pointer-events: none;
+  animation: bgDrift 46s ease-in-out infinite alternate;
+}
+@keyframes bgDrift {
+  from { transform: translate3d(-.55%, -.3%, 0) scale(1.015); }
+  to { transform: translate3d(.55%, .35%, 0) scale(1.045); }
+}
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  background:
+    radial-gradient(ellipse 62% 52% at 50% 40%, rgb(255 226 176 / .10), transparent 70%),
+    radial-gradient(ellipse 120% 105% at 50% 44%, transparent 58%, rgb(3 5 14 / .42) 100%);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  body::before { animation: none; }
 }
 /* Pairing lives in the bottom-left corner, clear of the
    centre stage: Felis stands large in the middle even
@@ -487,7 +510,8 @@ header {
    cards stack in one column. The media widget went away
    with the YouTube panel (2026-12-22). */
 body[data-widget="felis"] { background: transparent; overflow: hidden; }
-body[data-widget="felis"]::before { display: none; }
+body[data-widget="felis"]::before,
+body[data-widget="felis"]::after { display: none; }
 body[data-widget="felis"] #panel,
 body[data-widget="felis"] #panelReloadButton { display: none; }
 body[data-widget="felis"] #felis {
