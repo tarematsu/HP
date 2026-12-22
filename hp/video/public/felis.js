@@ -785,16 +785,12 @@ function initFelis() {
             - height * spot.scale / 2))
           / spot.scale)
         : height * 2;
-      root.style.clipPath = `polygon(${-width}px ${-height}px, `
-        + `${width * 2}px ${-height}px, `
-        + `${width * 2}px ${clipPx.toFixed(0)}px, `
-        + `${-width}px ${clipPx.toFixed(0)}px)`;
+      const clipBottom = Math.max(0, height - clipPx);
+      root.style.clipPath = 'inset(-2000px -2000px '
+        + `${clipBottom.toFixed(0)}px -2000px)`;
       return { x, y };
     }
-    root.style.clipPath = `polygon(${-width}px ${-height}px, `
-      + `${width * 2}px ${-height}px, `
-      + `${width * 2}px ${height * 2}px, `
-      + `${-width}px ${height * 2}px)`;
+    root.style.clipPath = 'inset(-2000px -2000px -2000px -2000px)';
     const x = Math.max(0, (innerWidth - width) / 2);
     // Anchor the screen's bottom edge at 84% of the
     // stage (2026-12-22): that is the top of her thighs
