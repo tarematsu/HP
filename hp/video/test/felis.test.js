@@ -601,7 +601,18 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // ribbons projected onto the hair surface, skin copied from
   // the nearest hair vertex. The material name avoids
   // "hair"/"ear" so the gold tint never touches it.
-  assert.equal(base.gltf.extras?.whiteStrands?.count, 14);
+  assert.equal(base.gltf.extras?.whiteStrands?.count, 7);
+  assert.equal(base.gltf.extras?.whiteStrands?.lengthScale, 0.5);
+  assert.equal(base.gltf.extras?.whiteStrands?.widthScale, 0.5);
+  // White strands halved + bust enlarged front-and-low +
+  // hair compressed/moved forward-down, ears down
+  // (2026-12-23, scripts/adjust-felis-white-bust-hair.py).
+  // The bustOriginal morph also undoes the enlargement,
+  // so the outfit-worn shape is unchanged.
+  assert.equal(base.gltf.extras?.whiteBustHairAdjusted?.hairYScale, 0.95);
+  assert.equal(base.gltf.extras?.whiteBustHairAdjusted?.earDy, -0.01);
+  assert.ok(base.gltf.extras?.whiteBustHairAdjusted?.bust
+    ?.maxForwardMm > 10);
   const strand = base.gltf.materials.find(
     (m) => m.name === 'WhiteStrand');
   assert.deepEqual(
