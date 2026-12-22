@@ -864,6 +864,18 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.ok(Math.abs(
     bustSideRoot.apexAfter[0][2]
     - bustSideRoot.apexBefore[0][2]) < 0.001);
+  // Single yaeba (2026-12-23 user request,
+  // scripts/add-felis-yaeba.py): a small tapered tooth
+  // appended to the Mouth primitive on her left side,
+  // root hidden behind the upper lip, tip peeking below
+  // the lip line, morph deltas following the upper teeth
+  // so it rises with them when the mouth opens.
+  const yaeba = base.gltf.extras?.yaeba;
+  assert.equal(yaeba?.side, 'left');
+  assert.equal(yaeba?.morphFollow, 'upperTeeth');
+  assert.ok(yaeba.tipY < 0.985);
+  assert.ok(yaeba.addedVerts > 20 && yaeba.addedVerts < 120);
+  assert.ok(yaeba.addedTris > 50);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
