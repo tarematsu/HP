@@ -387,9 +387,11 @@ export function touchGesture({
   }
   if (!startOnBody || !endOnBody) return null;
   if (durationMs > 4000) return null;
-  if (travelPx >= 42) return '撫でた';
-  if (travelPx <= 14 && durationMs <= 700) return '触った';
-  return null;
+  // No dead zone (2026-12-22): a short stroke or a slow
+  // press on her body is still touching her -- the old
+  // 15-41px / long-press gap read as "no reaction",
+  // especially at room scale when she sits small.
+  return travelPx > 14 ? '撫でた' : '触った';
 }
 
 // Where she should look for a tap / pointer at a screen

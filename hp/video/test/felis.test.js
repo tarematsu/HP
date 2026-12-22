@@ -795,11 +795,12 @@ test('phantom touches never report as petting', () => {
   // A stale pointerdown cannot pair with a late pointerup.
   assert.equal(touchGesture(
     { ...base, durationMs: 30_000 }), null);
-  // Slow press-and-hold and in-between travel stay silent.
+  // No dead zone: short strokes and slow presses on her
+  // body still count (2026-12-22 no-reaction fix).
   assert.equal(touchGesture(
-    { ...base, travelPx: 4, durationMs: 2_000 }), null);
+    { ...base, travelPx: 4, durationMs: 2_000 }), '触った');
   assert.equal(touchGesture(
-    { ...base, travelPx: 25 }), null);
+    { ...base, travelPx: 25 }), '撫でた');
   // Wiring: reports come from the gated pointerup path,
   // matched by pointerId and cleared on cancel; the
   // click handler must not report (mouse/synthetic).
