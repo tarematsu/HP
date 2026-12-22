@@ -13,6 +13,11 @@
     inset 0 -1px 0 rgb(255 255 255 / .04);
 }
 * { box-sizing: border-box; }
+/* Overall type scale up (2026-12-22): every rem-based
+   size in the panel grows together, so text, cards and
+   spacing keep their proportions at a larger reading
+   size on the tablet. */
+html { font-size: 112.5%; }
 body {
   margin: 0;
   background: var(--bg);
@@ -291,7 +296,10 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(20rem, 29rem) 1fr minmax(18rem, 24.5rem);
+  /* The dialogue tab column runs wider (2026-12-22) so
+     Felis's latest message reads in fewer, longer lines;
+     she stands over its right edge, game-dialogue style. */
+  grid-template-columns: minmax(24rem, 36rem) 1fr minmax(18rem, 24.5rem);
   grid-template-rows: 1.28fr .92fr 1.12fr;
   grid-template-areas:
     ". . weather"
@@ -571,7 +579,7 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   margin: auto 0; color: var(--muted);
   font-size: 1.05rem; line-height: 1.6;
 }
-.chatMsg { font-size: 1.18rem; line-height: 1.65; }
+.chatMsg { font-size: 1.3rem; line-height: 1.65; }
 .chatMsg.felis .chatBody { white-space: pre-wrap; word-break: break-word; }
 .chatMsg.streaming .chatBody::after {
   content: ""; display: inline-block;
