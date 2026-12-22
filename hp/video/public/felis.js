@@ -9,7 +9,10 @@
 // that pause while the page is hidden. She no longer walks,
 // sits, lies down or sleeps (removed 2026-12-22): standing
 // only. Tapping her tickles the tapped zone; she wriggles
-// in place and never hops.
+// in place and never hops. Standing is the default pose
+// (2026-12-23: no sitting/sleeping poses); when she gets
+// bored the bridge sends her walking off-screen to play
+// on the TV box, and a voice call sends her running back.
 //
 // Conversation is free-form, not canned: the fixed phrase
 // bank, keyword replies, pre-generated voice clips and the
@@ -98,6 +101,21 @@ export function parseConversationMessage(raw) {
   if (data.type === 'scene') {
     return CONVERSATION_SCENES.includes(data.scene)
       ? { type: 'scene', scene: data.scene } : null;
+  }
+  if (data.type === 'presence') {
+    // Tablet <-> TV-box linkage (2026-12-23): the bridge
+    // owns where she is; the panel only animates the walk.
+    if (!['tablet', 'leaving', 'away', 'returning']
+      .includes(data.where)) return null;
+    const ms = typeof data.ms === 'number'
+      && Number.isFinite(data.ms) ? data.ms : 0;
+    return {
+      type: 'presence',
+      where: data.where,
+      dir: data.dir < 0 ? -1 : 1,
+      ms: Math.min(10_000, Math.max(0, ms)),
+      run: data.run === true,
+    };
   }
   if (data.type === 'mouth') {
     // One playback frame's loudness from the bridge sink,
@@ -199,8 +217,10 @@ export function humPlan(random = Math.random) {
 // Hum only while resident and idle: bridge connected
 // (so phones/plain browsers stay silent), no call in
 // progress, page visible, outside sleep hours.
-export function shouldHum({ hour, state, hidden, reduced }) {
-  return !isQuietHour(hour) && state === 'idle'
+export function shouldHum({
+  hour, state, hidden, reduced, present = true,
+}) {
+  return present && !isQuietHour(hour) && state === 'idle'
     && !hidden && !reduced;
 }
 
@@ -231,29 +251,18 @@ export function pickIdleMotion(random = Math.random) {
   return 'scratch-body';
 }
 
-// Irregular pose changes in the room (2026-12-22):
-// standing in the living room, sitting on the sofa, and
-// sleeping in the bedroom bed during quiet hours, with
-// stretch/wave/panel gestures while standing. Pure so
-// the weighting stays testable. Returns { pose } or
-// { gesture }.
-export function nextPose({ quiet = false, current = 'stand', random = Math.random } = {}) {
-  if (quiet) return { pose: 'sleep' };
-  // Panel play joins the idle gestures (2026-12-22):
-  // now and then she reaches a hand over the left
-  // cards or the right chat and plays with the panel.
-  // Sitting lingers a little longer than standing.
-  const table = current === 'sit'
-    ? [['sit', 0.45], ['stand', 0.30],
-      ['gesture:stretch', 0.07], ['gesture:wave', 0.07],
-      ['gesture:panel:-1', 0.055], ['gesture:panel:1', 0.055]]
-    : [['stand', 0.30], ['sit', 0.42],
-      ['gesture:stretch', 0.09], ['gesture:wave', 0.09],
-      ['gesture:panel:-1', 0.08], ['gesture:panel:1', 0.08]];
-  const pool = table;
-  const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
+// Irregular gestures while standing (2026-12-23: sitting
+// and sleeping poses retired, standing is the default;
+// quiet hours keep her standing quietly). Pure so the
+// weighting stays testable. Returns { pose } or { gesture }.
+export function nextPose({ quiet = false, random = Math.random } = {}) {
+  if (quiet) return { pose: 'stand' };
+  const table = [['stand', 0.62],
+    ['gesture:stretch', 0.10], ['gesture:wave', 0.10],
+    ['gesture:panel:-1', 0.09], ['gesture:panel:1', 0.09]];
+  const total = table.reduce((sum, [, weight]) => sum + weight, 0);
   let roll = random() * total;
-  for (const [name, weight] of pool) {
+  for (const [name, weight] of table) {
     roll -= weight;
     if (roll <= 0) {
       if (!name.startsWith('gesture:')) return { pose: name };
@@ -262,7 +271,7 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
         ? { gesture } : { gesture, side: Number(side) };
     }
   }
-  return { pose: pool[pool.length - 1][0] };
+  return { pose: 'stand' };
 }
 
 // Where her stage sits for each room pose, as a scale
@@ -451,11 +460,14 @@ function initFelis() {
   let ttsChain = Promise.resolve();
   let liveQueue = 0;
   let audioContext = null;
-  // Quiet hours start her in bed; #sit / #sleep / #stand
-  // pin a pose for verification photography.
-  let currentPose = location.hash.includes('sleep') ? 'sleep'
-    : location.hash.includes('sit') ? 'sit'
-    : isQuietHour(new Date().getHours()) ? 'sleep' : 'stand';
+  // Standing is the default and only pose (2026-12-23).
+  let currentPose = 'stand';
+  // Where she is: tablet (home) / leaving / away (TV box)
+  // / returning. The bridge owns transitions; see
+  // applyPresence below.
+  let presence = 'tablet';
+  let presenceDir = 1;
+  let presenceTimer = 0;
   let room3d = null;
   // Sitting alternates between the dining chair opposite
   // the user and the sofa (2026-12-22), rolled each time
@@ -578,7 +590,7 @@ function initFelis() {
       if (room3d) {
         document.body.classList.remove('room-failed');
         document.body.classList.add('room-on');
-        room3d.setView(currentPose === 'sit' ? sitSpot : currentPose);
+        room3d.setView('stand');
       } else {
         document.body.classList.add('room-failed');
       }
@@ -615,34 +627,23 @@ function initFelis() {
     root.classList.remove('figure-loading');
   })();
   function setPose(pose, { holdMs = 0 } = {}) {
-    if (!['stand', 'sit', 'sleep'].includes(pose)) pose = 'stand';
-    if (pose === 'sit' && currentPose !== 'sit'
-        && !location.hash.includes('sit-')) {
-      sitSpot = Math.random() < 0.5 ? 'sit-chair' : 'sit-sofa';
-    }
+    // Standing only (2026-12-23): any stale sit/sleep
+    // request lands on standing.
+    pose = 'stand';
     currentPose = pose;
     if (holdMs) poseHoldUntil = Date.now() + holdMs;
-    root.classList.toggle('pose-sit', pose === 'sit');
-    root.classList.toggle('pose-sleep', pose === 'sleep');
+    root.classList.remove('pose-sit', 'pose-sleep');
     figureApi.setPose(pose);
-    // The room camera glides to the same furniture and
-    // the stage shrinks/moves to sit or lie on it.
-    room3d?.setView(pose === 'sit' ? sitSpot : pose);
-    place();
+    room3d?.setView('stand');
+    if (presence === 'tablet') place();
   }
   let panelPlayTimer = 0;
   function applyPoseAction(action, { holdMs = 0 } = {}) {
     if (!action) return;
     if (action.pose) setPose(action.pose, { holdMs });
     if (action.gesture) {
-      // Panel play needs her standing at the cards;
-      // stretch/wave read fine seated, and sleeping
-      // always gets up first.
-      if (currentPose === 'sleep'
-          || (action.gesture === 'panel'
-            && currentPose !== 'stand')) {
-        setPose('stand', { holdMs });
-      }
+      if (presence !== 'tablet') return;
+      setPose('stand', { holdMs });
       figureApi.gesture(action.gesture, action.side ?? 1);
       // Her tail sways with every gesture: soft swish.
       cuteSound('tail');
@@ -689,7 +690,8 @@ function initFelis() {
 
   // --- irregular idle motion ---------------------------------
   function blink() {
-    if (document.hidden || reduced) return scheduleBlink();
+    if (document.hidden || reduced || presence !== 'tablet')
+      return scheduleBlink();
     figureApi.blink();
     root.classList.add('blinking');
     later(() => {
@@ -711,6 +713,7 @@ function initFelis() {
   let pointerGazeUntil = 0;
   function gaze() {
     if (!document.hidden && !reduced
+        && presence === 'tablet'
         && Date.now() > pointerGazeUntil) {
       const x = rand(-3.5, 3.5);
       const tilt = rand(-1.1, 1.1);
@@ -827,7 +830,112 @@ function initFelis() {
     return { x, y };
   }
   place(true);
-  addEventListener('resize', () => place(true));
+  addEventListener('resize', () => {
+    if (presence === 'tablet') place(true);
+    else if (presence === 'away') placeAway(true);
+  });
+
+  // --- tablet <-> TV-box presence (2026-12-23) ----------
+  // She waits standing on the tablet; bored, she walks
+  // off one side of the screen and pops in on the TV box.
+  // Coming back she walks in from that same side; called
+  // while away, she runs. The bridge sequences both ends
+  // (panel walk first, TV pop after she is off-screen;
+  // TV duck-out first, then the walk back in), so she is
+  // never visible in two places at once.
+  function travelSpot() {
+    const width = root.offsetWidth;
+    const height = root.offsetHeight;
+    const scale = 0.72;
+    // Room scale with the stage bottom on the screen
+    // bottom, so her legs (below the thigh-up crop) show
+    // while she walks.
+    return {
+      width, height, scale,
+      homeX: Math.max(0, (innerWidth - width) / 2),
+      y: innerHeight - height * scale,
+    };
+  }
+  function placeAway(instant = false) {
+    const { width, scale, y } = travelSpot();
+    const x = presenceDir > 0
+      ? innerWidth + width * 0.2 : -width * 1.2;
+    if (instant) root.style.transitionDuration = '0s';
+    root.style.transform = `translate(${x.toFixed(0)}px, `
+      + `${y.toFixed(0)}px) scale(${scale})`;
+    root.style.visibility = 'hidden';
+  }
+  function applyPresence(message) {
+    const { where, dir, ms, run } = message;
+    const wasAway = presence === 'away';
+    presenceDir = dir;
+    clearTimeout(presenceTimer);
+    root.classList.toggle('away', where === 'away');
+    if (where === 'tablet') {
+      presence = 'tablet';
+      root.style.visibility = '';
+      figureApi.setEnabled(true);
+      figureApi.setMoving?.(0);
+      root.style.transitionDuration = '';
+      place();
+      return;
+    }
+    if (where === 'away') {
+      presence = 'away';
+      stopHum();
+      figureApi.setMoving?.(0);
+      placeAway(true);
+      // Off playing on the TV: stop rendering here.
+      figureApi.setEnabled(false);
+      return;
+    }
+    const spot = travelSpot();
+    const offX = dir > 0
+      ? innerWidth + spot.width * 0.2 : -spot.width * 1.2;
+    const dur = reduced ? 60 : Math.max(300, ms || 3200);
+    root.style.visibility = '';
+    figureApi.setEnabled(true);
+    setPose('stand');
+    if (where === 'leaving') {
+      presence = 'leaving';
+      // Shrink to room scale first (legs appear), turn
+      // toward the exit, then walk off-screen.
+      root.style.transitionDuration = '650ms';
+      root.style.transform = `translate(${spot.homeX.toFixed(0)}px, `
+        + `${spot.y.toFixed(0)}px) scale(${spot.scale})`;
+      presenceTimer = setTimeout(() => {
+        if (presence !== 'leaving') return;
+        figureApi.setMoving?.(dir, 1);
+        root.style.transitionDuration = `${dur}ms`;
+        root.style.transitionTimingFunction = 'linear';
+        root.style.transform = `translate(${offX.toFixed(0)}px, `
+          + `${spot.y.toFixed(0)}px) scale(${spot.scale})`;
+      }, reduced ? 30 : 680);
+      return;
+    }
+    // returning: walk (or run, when called) in from the
+    // side she left by, then grow back to home framing.
+    presence = 'returning';
+    if (wasAway) {
+      placeAway(true);
+      root.style.visibility = '';
+      void root.offsetWidth;
+    }
+    figureApi.setMoving?.(-dir, run ? 2.1 : 1);
+    root.style.transitionDuration = `${dur}ms`;
+    root.style.transitionTimingFunction = run
+      ? 'cubic-bezier(.3,.7,.4,1)' : 'linear';
+    root.style.transform = `translate(${spot.homeX.toFixed(0)}px, `
+      + `${spot.y.toFixed(0)}px) scale(${spot.scale})`;
+    presenceTimer = setTimeout(() => {
+      if (presence !== 'returning') return;
+      figureApi.setMoving?.(0);
+      root.style.transitionDuration = '750ms';
+      root.style.transitionTimingFunction = '';
+      presence = 'tablet';
+      place();
+    }, dur + 40);
+  }
 
   // --- conversation surface ----------------------------------
   // The fixed right-hand chat + mouth follow the real
@@ -978,14 +1086,8 @@ function initFelis() {
     if (conversationState === 'listening') {
       figureApi.setScene?.('listening', 12);
     }
-    // Talking wakes her from bed only: sitting across
-    // the table or on the sofa is a conversation pose,
-    // so she stays seated while chatting (2026-12-22,
-    // she never seemed to sit because every exchange
-    // stood her back up).
-    if ((conversationState === 'listening'
-        || conversationState === 'speaking')
-        && currentPose === 'sleep') {
+    if (conversationState === 'listening'
+        || conversationState === 'speaking') {
       setPose('stand', { holdMs: 120_000 });
     }
     if (conversationState !== 'speaking') closeMouth();
@@ -1140,6 +1242,8 @@ function initFelis() {
       lastTranscriptLen = message.final ? 0 : message.text.length;
     } else if (message.type === 'user') {
       showUserChat(message.text, message.final);
+    } else if (message.type === 'presence') {
+      applyPresence(message);
     } else if (message.type === 'scene') {
       figureApi.setScene?.(message.scene);
       // Scene changes perk/droop her ears.
@@ -1182,6 +1286,9 @@ function initFelis() {
     });
     socket.addEventListener('close', () => {
       if (bridge === socket) bridge = null;
+      if (presence !== 'tablet') {
+        applyPresence({ where: 'tablet', dir: presenceDir, ms: 0 });
+      }
       conversationState = 'offline';
       applyConversationState();
       bridgeRetryMs = Math.min(60_000, bridgeRetryMs * 2);
@@ -1312,6 +1419,7 @@ function initFelis() {
       state: conversationState,
       hidden: document.hidden,
       reduced,
+      present: presence === 'tablet',
     })) return false;
     const plan = humPlan();
     audioContext ??= new (window.AudioContext
@@ -1410,6 +1518,7 @@ function initFelis() {
       state: conversationState,
       hidden: document.hidden,
       reduced,
+      present: presence === 'tablet',
       lastAt: lastCuteSoundAt,
       now,
     })) return false;
@@ -1522,6 +1631,7 @@ function initFelis() {
       state: conversationState,
       hidden: document.hidden,
       reduced,
+      present: presence === 'tablet',
     })) return false;
     const side = Math.random() < 0.5 ? -1 : 1;
     figureApi.gesture(kind, side);
@@ -1601,32 +1711,16 @@ function initFelis() {
   // Irregular pose changes between conversations. Speaking
   // or listening, hidden pages and reduced-motion pause it.
   // No fetch, no polling: a plain timer.
-  let poseTickCount = 0;
   function poseTick() {
     const demo = location.hash === '#demo';
     later(poseTick, demo ? rand(6000, 10000) : rand(45000, 110000));
     if (document.hidden || reduced) return;
+    if (presence !== 'tablet') return;
     if (conversationState === 'speaking'
         || conversationState === 'listening') return;
     if (Date.now() < poseHoldUntil) return;
     const quiet = isQuietHour(new Date().getHours());
-    poseTickCount += 1;
-    // First idle moment after load she sits down (chair
-    // opposite or sofa), so the room poses are visible
-    // without waiting on the lottery; sitting then holds
-    // for minutes instead of flickering back to standing.
-    if (poseTickCount === 1 && !quiet
-        && currentPose === 'stand'
-        && !location.hash.includes('stand')) {
-      setPose('sit', { holdMs: rand(180_000, 360_000) });
-      return;
-    }
-    const action = nextPose({ quiet, current: currentPose });
-    if (action.pose === 'sit') {
-      setPose('sit', { holdMs: rand(180_000, 360_000) });
-      return;
-    }
-    applyPoseAction(action);
+    applyPoseAction(nextPose({ quiet, current: currentPose }));
   }
 
   renderConversationStatus();

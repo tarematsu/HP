@@ -61,12 +61,12 @@ test('quiet hours cover the night-shift sleep window', () => {
 });
 
 test('felis stage is fixed at centre, she stays in it', () => {
-  // Walking spots were removed 2026-12-22: no wander
-  // scheduler, no setMoving drive from felis.js, and the
-  // stage is pinned to the exact centre with no inner
-  // offset. Pairing form stays bottom-left, clear of her.
+  // Home stage is pinned to the exact centre; walking
+  // only happens on bridge presence transitions to/from
+  // the TV box (2026-12-23), never as a wander scheduler.
   assert.doesNotMatch(felisJs, /function wander\(\)/);
-  assert.doesNotMatch(felisJs, /figureApi\.setMoving\(/);
+  assert.match(felisJs, /figureApi\.setMoving\?\.\(dir, 1\)/);
+  assert.match(felisJs, /type === 'presence'/);
   assert.doesNotMatch(felisJs, /FELIS_SPOTS|nextSpot/);
   assert.match(felisJs, /\(innerWidth - width\) \/ 2/);
   assert.match(felisJs, /--inner-x', '0px'/);
@@ -117,6 +117,16 @@ test('conversation bridge messages are validated', () => {
     parseConversationMessage({ type: 'mouth', level: 2, delayMs: 9999 }),
     { type: 'mouth', level: 1, delayMs: 500 });
   assert.equal(parseConversationMessage({ type: 'mouth', level: 'x' }), null);
+  assert.deepEqual(
+    parseConversationMessage(
+      { type: 'presence', where: 'leaving', dir: -1, ms: 3200 }),
+    { type: 'presence', where: 'leaving', dir: -1, ms: 3200, run: false });
+  assert.deepEqual(
+    parseConversationMessage(
+      { type: 'presence', where: 'returning', dir: 1, ms: 1600, run: true }),
+    { type: 'presence', where: 'returning', dir: 1, ms: 1600, run: true });
+  assert.equal(
+    parseConversationMessage({ type: 'presence', where: 'mars' }), null);
   assert.equal(parseConversationMessage({ type: 'state', state: 'bogus' }), null);
   assert.equal(parseConversationMessage({ type: 'scene', scene: 'bogus' }), null);
   assert.equal(parseConversationMessage({ type: 'transcript', text: 42 }), null);
@@ -204,24 +214,22 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
 test('2d felis changes pose freely, following context', () => {
   assert.deepEqual(FELIS2D_POSES, ['stand']);
   assert.deepEqual(FELIS2D_GESTURES, ['stretch', 'wave']);
-  // Room poses (2026-12-22): quiet hours sleep in the
-  // bedroom bed and never gesture.
+  // Standing only (2026-12-23): quiet hours stand quietly,
+  // awake she stands and gestures; no sit/sleep poses.
   for (let i = 0; i < 60; i += 1) {
     const next = nextPose({ quiet: true, current: 'stand' });
-    assert.equal(next.pose, 'sleep', JSON.stringify(next));
+    assert.equal(next.pose, 'stand', JSON.stringify(next));
     assert.equal(next.gesture, undefined);
   }
-  // Awake: standing, sofa sitting and gestures all occur.
   const seen = new Set();
   for (let i = 0; i < 400; i += 1) {
     const next = nextPose({ quiet: false, current: 'stand' });
-    assert.ok(next.pose === undefined
-      || ['stand', 'sit'].includes(next.pose));
+    assert.ok(next.pose === undefined || next.pose === 'stand');
     seen.add(next.pose ?? (next.side === undefined
       ? `gesture:${next.gesture}`
       : `gesture:${next.gesture}:${next.side}`));
   }
-  for (const name of ['stand', 'sit', 'gesture:stretch',
+  for (const name of ['stand', 'gesture:stretch',
     'gesture:wave', 'gesture:panel:-1', 'gesture:panel:1']) {
     assert.ok(seen.has(name), name);
   }
@@ -238,7 +246,7 @@ test('2d felis changes pose freely, following context', () => {
   // Room background wiring: canvas, lazy module, views.
   assert.match(html, /id="roomCanvas"/);
   assert.match(felisJs, /createRoom3D/);
-  assert.match(felisJs, /room3d\?\.setView\(pose === 'sit' \? sitSpot : pose\)/);
+  assert.match(felisJs, /room3d\?\.setView\('stand'\)/);
   assert.match(css, /body\.room-on #roomCanvas/);
   // Reload must not flash the old painted background:
   // lounge hidden until room-failed, room fades in,
@@ -271,7 +279,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_RENDER, felisRenderSize,
     FELIS_CANVAS_WIDEN, felisArmJointPolish } =
     await import('../public/felis3d.js');
-  assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'sleep']);
+  assert.deepEqual(FELIS3D_POSES, ['stand']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave', 'panel',
     'sneeze', 'cough', 'scratch-ear', 'scratch-hair', 'scratch-body']);
   // Every pose has ten cute, feminine patterns, not one
@@ -413,9 +421,9 @@ test('3d renderer is lazy-imported and jointed', async () => {
   // lip-sync opens from here.
   assert.equal(FELIS_MOUTH_BASE, 0.38);
   // Tap tickle replaced the hop (2026-12-22): no hop state
-  // or vertical bounce anywhere, zones wriggle in place,
-  // and walking stays disabled (sit/sleep returned with
-  // the room, 2026-12-22).
+  // or vertical bounce anywhere, zones wriggle in place.
+  // Walking returned 2026-12-23 only for tablet <-> TV
+  // presence travel (dir + speed, run when called).
   assert.doesNotMatch(felis3dJs, /hopT|hopCrouch|hopAir|hopLand/);
   assert.doesNotMatch(felisJs, /figureApi\.hop/);
   assert.match(felis3dJs, /FELIS_TICKLE_ZONES/);
@@ -424,7 +432,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felis3dJs, /FELIS_HAIR_JOINTS/);
   assert.match(felis3dJs, /hairSpring/);
   assert.match(felis3dJs, /FrontHair_001/);
-  assert.match(felis3dJs, /setMoving\(\) \{ s\.moving = 0; \}/);
+  assert.match(felis3dJs, /setMoving\(dir = 0, speed = 1\)/);
   assert.match(felis3dJs, /s\.lieT = name === 'lie' \|\| name === 'sleep'/);
   // Shadow tint stands in for lilToon skin shading,
   // weakened 2026-12-22 (real-shadow feel too strong):
@@ -968,6 +976,7 @@ test('occasional humming uses short original/traditional tunes, idle only', () =
   assert.equal(shouldHum({ ...base, state: 'offline' }), false);
   assert.equal(shouldHum({ ...base, hidden: true }), false);
   assert.equal(shouldHum({ ...base, reduced: true }), false);
+  assert.equal(shouldHum({ ...base, present: false }), false);
   // Wiring: irregular timer, mic-gate notice, stop on call.
   assert.match(felisJs, /function humTick\(\)/);
   assert.match(felisJs, /type: 'speaking', active: true/);

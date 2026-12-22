@@ -102,7 +102,7 @@ export const glossOfMaterial = (name) => {
 // the sit/lie bone machinery stayed in the renderer, so
 // these three poses are live again, driven by felis.js
 // with the room camera in room3d.js.
-export const FELIS3D_POSES = ['stand', 'sit', 'sleep'];
+export const FELIS3D_POSES = ['stand'];
 // Thigh-up framing (2026-12-22, was knees-up): standing
 // she fills the stage from mid-thigh (y~0.68 in
 // normalised space, knee joint y~0.50, head top 1.64) so
@@ -1947,7 +1947,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     exprJoy: 0, exprAlert: 0, blush: 0.15, exprOverride: null,
     idleExpr: null, idleExprUntil: 0, nextIdleExprAt: 9,
     blinkPhase: 9, gazeX: 0, gazeY: 0, gazeTX: 0, gazeTY: 0, tilt: 0, tiltT: 0,
-    moving: 0, walkPhase: 0, moveBlend: 0,
+    moving: 0, moveDir: 1, moveSpeed: 1,
+    walkPhase: 0, moveBlend: 0,
     tickleT: 9, tickleZone: null, tickleSide: 1,
     hairX: 0, hairXV: 0, hairZ: 0, hairZV: 0,
     prevHeadX: 0, prevHeadY: 0, prevYaw: 0, prevRootY: 0,
@@ -2276,19 +2277,20 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     s.gazeX = ease(s.gazeX, s.gazeTX, 6);
     s.gazeY = ease(s.gazeY, s.gazeTY, 6);
     s.tilt = ease(s.tilt, s.tiltT, 6);
-    if (s.moving) s.walkPhase += dt * 7.5;
+    if (s.moving) s.walkPhase += dt * 7.5 * s.moveSpeed;
     s.tickleT += dt;
     s.gestureT += dt;
     s.blinkPhase += dt * 4;
 
-    // She basically never turns her back to the panel
-    // (2026-12-22): no idle back-turn, no touch rotation.
-    // Yaw/pitch only ease back to front (setView remains a
-    // verification hook for photography).
+    // She never turns her back to the panel (2026-12-22):
+    // no idle back-turn, no touch rotation. Walking to /
+    // from the TV box (2026-12-23) turns her three-quarter
+    // toward her travel direction; otherwise yaw eases
+    // back to front (setView is a photography hook).
     if (s.orbitYawTarget === null) {
-      s.yawTarget = 0;
+      s.yawTarget = s.moving ? s.moveDir * 1.12 : 0;
       s.pitchTarget = 0;
-      s.yaw = ease(s.yaw, 0, 1.6);
+      s.yaw = ease(s.yaw, s.yawTarget, 3.2);
       s.pitch = ease(s.pitch, 0, 1.6);
     } else {
       s.yaw = s.orbitYaw;
@@ -2348,7 +2350,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         dt > 0 ? clamp((s.moveBlend - s.prevMoveBlend) / dt, -2, 2) : 0,
         6);
       s.prevMoveBlend = s.moveBlend;
-      if (s.moveBlend > 0.01 && !s.moving) s.walkPhase += dt * 7.5;
+      if (s.moveBlend > 0.01 && !s.moving)
+        s.walkPhase += dt * 7.5 * s.moveSpeed;
       const mb = s.moveBlend * (1 - s.sit) * (1 - s.lie);
       // Blended lying/sleeping style targets: lying awake
       // uses the open lie styles, sleep the deeper sleep
@@ -3668,7 +3671,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       return;
     }
     const breathe = Math.sin(s.t * 1.15) * 0.006;
-    const walkBob = s.moving ? Math.abs(Math.sin(s.walkPhase)) * 0.022 : 0;
+    const walkBob = s.moving
+      ? Math.abs(Math.sin(s.walkPhase))
+        * 0.022 * Math.min(1.7, s.moveSpeed) : 0;
     const rootY = -0.30 * s.sit - 0.72 * s.lie + walkBob;
     setAnim('root', [0, rootY, 0],
       [-Math.PI / 2 * 0.94 * s.lie, s.yaw, Math.sin(s.t * 0.6) * 0.012],
@@ -4053,10 +4058,18 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         pose(0.033); draw();
       }
     },
-    // Walking was removed 2026-12-22: she stays centred.
-    setMoving() { s.moving = 0; },
+    // Walk/run across the panel (2026-12-23 tablet <->
+    // TV-box linkage): dir -1 left / +1 right / 0 stop,
+    // speed 1 = walk, ~2 = run back when called.
+    setMoving(dir = 0, speed = 1) {
+      s.moving = dir ? 1 : 0;
+      if (dir) s.moveDir = dir < 0 ? -1 : 1;
+      s.moveSpeed = Math.min(2.4, Math.max(0.4, speed || 1));
+    },
     setPose(name) {
-      if (!FELIS3D_POSES.includes(name)) return;
+      // Standing only (2026-12-23); sit/sleep machinery
+      // stays in the renderer but is no longer driven.
+      name = 'stand';
       const wasLying = s.pose === 'lie' || s.pose === 'sleep';
       s.pose = name;
       s.sitT = name === 'sit' ? 1 : 0;
