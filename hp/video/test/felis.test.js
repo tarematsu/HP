@@ -811,6 +811,23 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     > bustValleyMore.from.radii[0]);
   assert.ok(bustValleyMore.maxMoveMm < 10);
   assert.ok(bustValleyMore.apexAfter[0][2] > 0.108);
+  // Mid bulge (2026-12-23 user follow-up: do not bulge
+  // the root, bulge midway from root to apex,
+  // scripts/refine-felis-bowl-mid-bulge.py): a radial
+  // band peaking at ellipse r=0.55 pushes the mid slope
+  // forward (capped below apex height) and expands the
+  // mid contour, while the root ring (r>=0.92), valley
+  // floor and apex stay put.
+  const bustMid = base.gltf.extras?.bustBowlMidBulge;
+  assert.equal(bustMid?.peakR, 0.55);
+  assert.equal(bustMid?.rootMaxMoveMm, 0);
+  assert.ok(Math.abs(
+    bustMid.valleyAfterZ - bustMid.valleyBeforeZ) < 0.001);
+  assert.ok(Math.abs(
+    bustMid.apexAfter[0][2] - bustMid.apexBefore[0][2])
+    < 0.001);
+  assert.ok(bustMid.movedVerts > 100);
+  assert.ok(bustMid.maxMoveMm < 10);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
