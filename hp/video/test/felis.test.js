@@ -442,7 +442,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
   // existing +-0.9 clamp); a plain tap still talks
   // (consumeDrag gate).
   assert.match(felis3dJs, /orbitYaw/);
-  assert.match(felis3dJs, /orbitPitch = clamp\([\s\S]*?-0\.9, 0\.9\)/);
+  assert.match(felis3dJs, /orbitPitchTarget = clamp\([\s\S]*?-0\.9, 0\.9\)/);
   assert.match(felisJs, /consumeDrag/);
   // Knees-up framing (2026-12-22): standing, the visible
   // span at the subject plane runs from just above the
@@ -758,4 +758,23 @@ test('hit area is her body, not the stage rectangle', async () => {
     assert.ok(!hit(0.5, 0.0)); // above her ears
     assert.ok(!hit(0.15, 0.9)); // beside her legs
   }
+});
+
+test('touch pets her; only a long swipe rotates, heavily', async () => {
+  const { FELIS_DRAG, felisTickleZone } =
+    await import('../public/felis3d.js');
+  // Long-swipe threshold well past a petting stroke, and
+  // rotation gain far below the old 0.012 rad/px spin.
+  assert.ok(FELIS_DRAG.rotateMinPx >= 100);
+  assert.ok(FELIS_DRAG.rotateThresholdRatio >= 0.2);
+  assert.ok(FELIS_DRAG.yawPerPx <= 0.005);
+  assert.ok(FELIS_DRAG.petTravelPx < FELIS_DRAG.rotateMinPx);
+  assert.deepEqual(felisTickleZone(0.5, 0.08),
+    { zone: 'head', side: 1 });
+  assert.deepEqual(felisTickleZone(0.72, 0.36),
+    { zone: 'armpit', side: 1 });
+  const src = await readFile(
+    new URL('../public/felis3d.js', import.meta.url), 'utf8');
+  assert.match(src, /drag\.petted/);
+  assert.match(src, /orbitYawTarget/);
 });

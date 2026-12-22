@@ -168,6 +168,30 @@ export const FELIS_TICKLE_ZONES = [
 // starting in the empty space around her do not orbit
 // her. Same predicate as onFelisBody in felis.js; keep
 // the half-widths in sync.
+// Touch feel (2026-12-22): a normal touch/swipe pets her
+// (tickle wriggle where the finger strokes); only a long
+// swipe starts rotating, and rotation is heavy -- low
+// gain plus eased follow-through, so she turns like she
+// has weight instead of spinning freely.
+export const FELIS_DRAG = {
+  petTravelPx: 42,
+  rotateMinPx: 100,
+  rotateThresholdRatio: 0.24,
+  yawPerPx: 0.0045,
+  pitchPerPx: 0.003,
+  followRate: 3.2,
+};
+// Same zone boundaries as tickleZone in felis.js.
+export function felisTickleZone(x, y) {
+  const side = x < 0.5 ? -1 : 1;
+  const centre = Math.abs(x - 0.5);
+  let zone = 'side';
+  if (y < 0.17) zone = 'head';
+  else if (y < 0.30) zone = centre < 0.11 ? 'cheek' : 'head';
+  else if (y < 0.44) zone = centre > 0.16 ? 'armpit' : 'side';
+  else if (y < 0.66) zone = centre < 0.13 ? 'belly' : 'side';
+  return { zone, side };
+}
 export function felisBodyHit(x, y) {
   if (y < 0.02 || y > 1) return false;
   const half = y < 0.16 ? 0.20
@@ -1422,7 +1446,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     sleepStirT: 9, sleepRootX: 0.42, sleepRootY: 0.38,
     sleepScale: 0.66, lieTurn: 0, lieRoll: 1.18, liePitch: 0, moveVel: 0, prevMoveBlend: 0,
     yaw: 0, yawTarget: 0, pitch: 0, pitchTarget: 0,
-    orbitYaw: null, orbitPitch: null, nextTurnAt: 18, turnUntil: 0,
+    orbitYaw: null, orbitPitch: null,
+    orbitYawTarget: null, orbitPitchTarget: null,
+    nextTurnAt: 18, turnUntil: 0,
     dragMoved: false,
   };
 
@@ -1474,39 +1500,80 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     return out;
   };
 
-  // Drag to orbit (check her from every side); a plain tap still
-  // talks -- felis.js asks consumeDrag() before treating a click
-  // as a tap.
+  // Touch: stroking her pets her (tickle wriggle along
+  // the stroke); only a long swipe -- past the rotate
+  // threshold -- starts a heavy, eased orbit. A plain
+  // tap still talks; felis.js asks consumeDrag() before
+  // treating a click as a tap, and a petting/rotating
+  // swipe suppresses that click.
   let drag = null;
   canvas.addEventListener('pointerdown', (event) => {
     const rect = canvas.getBoundingClientRect();
     const hit = rect.width && rect.height && felisBodyHit(
       (event.clientX - rect.left) / rect.width,
       (event.clientY - rect.top) / rect.height);
-    drag = hit
-      ? { x: event.clientX, y: event.clientY, moved: false }
-      : null;
+    drag = hit ? {
+      x: event.clientX, y: event.clientY,
+      startX: event.clientX, startY: event.clientY,
+      travel: 0, lastPetTravel: -FELIS_DRAG.petTravelPx,
+      petted: false, rotating: false, moved: false,
+    } : null;
   });
   canvas.addEventListener('pointermove', (event) => {
     if (!drag) return;
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true;
-    if (drag.moved) {
-      s.orbitYaw = (s.orbitYaw ?? s.yaw) + dx * 0.012;
-      s.orbitPitch = clamp((s.orbitPitch ?? s.pitch) + dy * 0.008, -0.9, 0.9);
-      drag.x = event.clientX;
-      drag.y = event.clientY;
-      draw();
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    drag.travel += Math.hypot(dx, dy);
+    const rect = canvas.getBoundingClientRect();
+    const threshold = Math.max(FELIS_DRAG.rotateMinPx,
+      rect.width * FELIS_DRAG.rotateThresholdRatio);
+    const displacement = Math.hypot(
+      event.clientX - drag.startX, event.clientY - drag.startY);
+    if (!drag.rotating && displacement > threshold) {
+      drag.rotating = true;
+      drag.moved = true;
+      s.orbitYaw = s.yaw;
+      s.orbitPitch = s.pitch;
+      s.orbitYawTarget = s.yaw;
+      s.orbitPitchTarget = s.pitch;
+    }
+    if (drag.rotating) {
+      // Heavy: low gain, and pose() eases the actual yaw
+      // toward this target so she lags and settles.
+      s.orbitYawTarget += dx * FELIS_DRAG.yawPerPx;
+      s.orbitPitchTarget = clamp(
+        s.orbitPitchTarget + dy * FELIS_DRAG.pitchPerPx,
+        -0.9, 0.9);
+    } else if (drag.travel - drag.lastPetTravel
+        >= FELIS_DRAG.petTravelPx && rect.width && rect.height) {
+      // Petting stroke: tickle wherever the finger is,
+      // re-triggered as the stroke travels.
+      drag.lastPetTravel = drag.travel;
+      drag.petted = true;
+      const { zone, side } = felisTickleZone(
+        (event.clientX - rect.left) / rect.width,
+        (event.clientY - rect.top) / rect.height);
+      if (!s.reduced) {
+        s.tickleZone = zone;
+        s.tickleSide = side;
+        s.tickleT = 0;
+      }
     }
   });
   const endDrag = () => {
-    if (drag?.moved) {
+    if (drag?.rotating) {
       s.dragMoved = true;
       // Ease back to facing front a few seconds after release.
       s.turnUntil = s.t + 4;
-      s.yawTarget = Math.round(s.orbitYaw / (Math.PI * 2)) * Math.PI * 2;
+      s.yawTarget = Math.round(
+        s.orbitYawTarget / (Math.PI * 2)) * Math.PI * 2;
       s.pitchTarget = 0;
+    } else if (drag?.petted) {
+      // The stroke already tickled her; do not let the
+      // trailing click also start a talk/listen cycle.
+      s.dragMoved = true;
     }
     drag = null;
   };
@@ -1653,13 +1720,22 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         s.pitchTarget = 0;
       }
     }
-    if (drag?.moved) {
+    if (s.orbitYawTarget !== null
+        && (drag?.rotating || s.t <= s.turnUntil)) {
+      // Heavy follow-through: yaw/pitch ease toward the
+      // drag target instead of tracking the finger 1:1.
+      s.orbitYaw = ease(s.orbitYaw ?? s.yaw,
+        s.orbitYawTarget, FELIS_DRAG.followRate);
+      s.orbitPitch = ease(s.orbitPitch ?? s.pitch,
+        s.orbitPitchTarget, FELIS_DRAG.followRate);
       s.yaw = s.orbitYaw;
       s.pitch = s.orbitPitch;
     } else {
       if (s.orbitYaw !== null && s.t > s.turnUntil) {
         s.orbitYaw = null;
         s.orbitPitch = null;
+        s.orbitYawTarget = null;
+        s.orbitPitchTarget = null;
       }
       // Sitting, lying, sleeping, talking, listening and
       // gestures all face the room again: an idle back-turn
@@ -3095,6 +3171,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     setView(yaw, pitch) {
       s.orbitYaw = yaw;
       s.orbitPitch = pitch;
+      s.orbitYawTarget = null;
+      s.orbitPitchTarget = null;
       s.yaw = yaw;
       s.pitch = pitch;
       pose(0.001);
