@@ -135,7 +135,7 @@ and the white base underwear was removed (2026-12-22). Hair,
 cat ears and tail stay gold. The renderer skins her on the
 GPU and drives the real joints: walk swing, stand/sit/lie/
 sleep poses, wave, stretch, head gaze/tilt, ear twitches,
-tail sway, and blink/mouth morphs, sharing the 2D state
+tail sway, and blink/mouth/smile morphs, sharing the 2D state
 API. Skin weights remap to 26 core bones (every tail
 segment included, fitting the WebGL1 minimum uniform
 budget); finger bones join when the GPU reports uniform
@@ -177,8 +177,14 @@ worry. A spoken line or reply picks its scene
 (`sceneForPhrase` / the reply's `scene`), `setScene` rolls
 one of the ten (never the same twice in a row for that
 scene), crossfades it over the loose base animation --
-arms, head, ears, tail, palms, eyelid droop and a small
-bounce/sway -- holds it a few seconds and lets it melt
+arms, head, ears, tail, palms, eyelid droop, a small
+bounce/sway and the smile morph (scene base values joy
+1.0, greeting 0.9, pleasure 0.85, shy 0.8, listening
+0.6, explaining 0.55, surprised/thinking 0.3, sleepy
+0.2, worried 0.05, sorrow -0.55, anger -0.7 around the
+neutral 0.55; sleep melts it to 0.15 and speech energy
+brightens it a touch, cap 1.05, negatives compressed
+0.5x into a pout) -- holds it a few seconds and lets it melt
 away; lying, sleeping and walking fade it out, and direct
 requests (喜んで / 怒ってみて / 悲しい / 楽しい / びっくり /
 照れて / 考えて) play the matching scene. Toon-step shading with a warm
@@ -286,6 +292,34 @@ the original UpperArm joint (|x| 0.064) sits inside
 the torso half-width (0.075 at chest height), so
 hanging arms read as embedded in the original too;
 the outward shift is a deliberate deviation.
+`scripts/rebuild-felis-shoulder.py` (2026-12-22,
+close-up audit) then removes the grey "petals" that
+still showed on the shoulder front: they were the
+armpit membrane vertices (colour 230/206/205 against
+skin 255, bulging forward) plus the cap (224-240)
+lagging rotation into a grey ellipse on the outer arm.
+Membrane and cap are deleted for one skin-coloured
+(255) deltoid shell per side (centre |x| 0.080, y
+0.907, z -0.003; radii 0.042/0.031/0.028 with the outer
+yz taper; UpperArm weight smoothstep capped 0.85,
+front-inner 0.35, remainder Shoulder/Chest 0.35/0.65;
+UV from nearest skin), front-skin UpperArm weights cap
+at 0.55, the shoulder-top shelf drops up to 0.005, the
+arm tapers radially about its axis (1.06 at |x| 0.09,
+0.88 at the elbow, wrist y 0.85 / z 0.72 blending to
+the unchanged hand at 0.38), normals are recomputed,
+and the arm chain shifts out a further 0.006
+(cumulative armOutward 0.016). `scripts/add-felis-
+smile.py` (same day) adds the smile morph the head
+never shipped: an analytic Gaussian field (mouth
+corners lift/spread, cheeks swell, centre and chin
+settle, the 46 mouth-interior vertices recess) evaluated
+at pos + f * aa_delta (f 1 interior, 0.3 skin) behind a
+front mask, stored sparse. Both checked in gaming-PC
+Blender arm poses (down/half/T/up/front/back, front/
+diag/side/back, shoulder and face close-ups, smile
+0/0.55/1/negative with mouth open) plus an arm-motion
+recording; real-device display is unconfirmed.
 `scripts/pink-felis-texture.py` (same day, user feedback)
 adds a pink blood-flush to both skin sheets (median
 251,227,215 -> 251,220,202 on face and body alike, so

@@ -534,6 +534,17 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.ok(body, 'morph targets');
   assert.ok(body.extras.targetNames.some((n) => /blink/i.test(n)));
   assert.ok(body.extras.targetNames.some((n) => /v_aa/i.test(n)));
+  // Smile morph (2026-12-22): analytic delta field added
+  // by scripts/add-felis-smile.py; the renderer drives it
+  // per scene (joy 1.0 .. anger -0.7 pout, neutral 0.55).
+  assert.ok(body.extras.targetNames.includes('smile'));
+  for (const marker of [/aSmile/, /uSmile/, /setSmile\(value\)/,
+    /smile: 1\.0/, /smile: -0\.7/, /smile: -0\.55/,
+    /smileTarget = 0\.55 \+ \(sceneSmile - 0\.55\) \* s\.sceneK/,
+    /lerp\(smileTarget, 0\.15, s\.sleepy\)/,
+    /0\.08 \* s\.talkEnergy/]) {
+    assert.match(felis3dJs, marker);
+  }
   // Pose naturalness: most tail patterns keep a sideways
   // curl bias under the sway (not dead-straight between her
   // legs from the front), lying rolls sideways like the 2D
@@ -652,7 +663,17 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // Checked in gaming-PC Blender close-ups down/half/T/
   // up/front/back, flat and textured.
   assert.equal(gltf.extras?.shoulderRefined, true);
-  assert.equal(gltf.extras?.armOutward, 0.01);
+  // Shoulder rebuild + smile (2026-12-22 close-up audit:
+  // grey petals on the shoulder front were the armpit
+  // membrane, the cap left a grey ellipse on the upper
+  // arm). rebuild-felis-shoulder.py deletes membrane +
+  // cap for one skin-coloured deltoid shell per side,
+  // caps front UpperArm weights, drops the shoulder-top
+  // shelf, tapers the arm and shifts the chain out a
+  // further 0.006 (cumulative 0.016).
+  assert.equal(gltf.extras?.shoulderRebuilt, true);
+  assert.equal(gltf.extras?.smileMorph, true);
+  assert.equal(gltf.extras?.armOutward, 0.016);
   for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
     assert.match(felis3dJs, marker);
   }
