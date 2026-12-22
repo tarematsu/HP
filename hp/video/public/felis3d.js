@@ -37,12 +37,12 @@ export const FELIS_BASE_MODEL = '/felis/felis-base.glb';
 // as the base body. The panel's bottom outfit bar offers
 // these plus the base body itself (setOutfit(null)). The
 // first CC0 four (red dress, maid, sailor, miko) were
-// removed 2026-12-23; their colour variants stay.
+// removed 2026-12-23, as were the white witch and the
+// pink maid later the same day.
 export const FELIS_OUTFITS = [
   // BOOTH free outfits: licence bars redistribution, so
   // these are not bundled; the panel reads them from R2
   // as a paired device (see hp/cloud/src/outfit.ts).
-  { id: 'witch', label: '白魔女', url: '/v1/outfit/witch' },
   { id: 'winter', label: '冬服', url: '/v1/outfit/winter' },
   { id: 'wafuku', label: '和服', url: '/v1/outfit/wafuku' },
   { id: 'saint', label: '聖女', url: '/v1/outfit/saint' },
@@ -60,7 +60,6 @@ export const FELIS_OUTFITS = [
   // Colour variants of the CC0 outfits (recoloured
   // textures, same fitted geometry).
   { id: 'dress-blue', label: '青ドレス', url: '/felis/outfit-dress-blue.glb' },
-  { id: 'maid-pink', label: 'ピンクメイド', url: '/felis/outfit-maid-pink.glb' },
   { id: 'sailor-black', label: '黒セーラー', url: '/felis/outfit-sailor-black.glb' },
 ];
 export const felisOutfitUrl = (id) =>

@@ -1026,12 +1026,12 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   // bars redistribution) and read from R2 paired-only.
   // The first CC0 four were removed 2026-12-23.
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.id),
-    ['witch', 'winter',
+    ['winter',
      'wafuku', 'saint', 'kedaruge', 'bunny-a', 'bunny-b',
      'uchinoko', 'space', 'swimsuit', 'seifuku', 'lethal',
-     'mono-seifuku', 'dress-blue', 'maid-pink', 'sailor-black']);
+     'mono-seifuku', 'dress-blue', 'sailor-black']);
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.url), [
-    '/v1/outfit/witch', '/v1/outfit/winter',
+    '/v1/outfit/winter',
     '/v1/outfit/wafuku', '/v1/outfit/saint',
     '/v1/outfit/kedaruge', '/v1/outfit/bunny-a',
     '/v1/outfit/bunny-b', '/v1/outfit/uchinoko',
@@ -1039,10 +1039,10 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
     '/v1/outfit/seifuku', '/v1/outfit/lethal',
     '/v1/outfit/mono-seifuku',
     '/felis/outfit-dress-blue.glb',
-    '/felis/outfit-maid-pink.glb',
     '/felis/outfit-sailor-black.glb',
   ]);
-  assert.equal(felisOutfitUrl('maid-pink'), '/felis/outfit-maid-pink.glb');
+  assert.equal(felisOutfitUrl('maid-pink'), null);
+  assert.equal(felisOutfitUrl('witch'), null);
   assert.equal(felisOutfitUrl('maid'), null);
   assert.equal(felisOutfitUrl('bogus'), null);
   assert.equal(normalizeFelisOutfit(null), null);
@@ -1052,13 +1052,17 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.equal(normalizeFelisOutfit('sailor'), undefined);
   assert.equal(normalizeFelisOutfit('bogus'), undefined);
   assert.deepEqual(FELIS_OUTFIT_IDS,
-    ['witch', 'winter',
+    ['winter',
      'wafuku', 'saint', 'kedaruge', 'bunny-a', 'bunny-b',
      'uchinoko', 'space', 'swimsuit', 'seifuku', 'lethal',
-     'mono-seifuku', 'dress-blue', 'maid-pink', 'sailor-black']);
+     'mono-seifuku', 'dress-blue', 'sailor-black']);
   assert.equal(FELIS_OUTFIT_STORAGE_KEY, 'felis-outfit');
   assert.equal(normalizeOutfitChoice('mono-seifuku'), 'mono-seifuku');
   assert.equal(normalizeOutfitChoice('miko'), null);
+  // Removed outfits saved in localStorage fall back to
+  // the base body (2026-12-23 white witch / pink maid).
+  assert.equal(normalizeOutfitChoice('witch'), null);
+  assert.equal(normalizeOutfitChoice('maid-pink'), null);
   assert.equal(normalizeOutfitChoice(''), null);
   assert.equal(normalizeOutfitChoice('bogus'), null);
   assert.equal(normalizeOutfitChoice(null), null);
@@ -1070,7 +1074,6 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
     .map((m) => [m[1], m[2], m[3]]);
   assert.deepEqual(buttons, [
     ['', 'true', '素体'],
-    ['witch', 'false', '白魔女'],
     ['winter', 'false', '冬服'],
     ['wafuku', 'false', '和服'],
     ['saint', 'false', '聖女'],
@@ -1084,7 +1087,6 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
     ['lethal', 'false', 'リーサル'],
     ['mono-seifuku', 'false', 'モノクロ制服'],
     ['dress-blue', 'false', '青ドレス'],
-    ['maid-pink', 'false', 'ピンクメイド'],
     ['sailor-black', 'false', '黒セーラー'],
   ]);
   // Glass pill centred on the bottom edge, width capped
