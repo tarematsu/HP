@@ -435,9 +435,10 @@ test('3d renderer is lazy-imported and jointed', async () => {
   // Resting smile: 0.82 read as a fixed uncanny grin over
   // the painted lip arc, so it sits at a natural 0.5.
   assert.equal(FELIS_SMILE_BASE, 0.5);
-  // Half-open resting mouth (2026-12-22): reads as a smile,
-  // lip-sync opens from here.
-  assert.equal(FELIS_MOUTH_BASE, 0.38);
+  // Slightly parted resting mouth: 0.38 was for the old
+  // lip-line-less face and rests teeth-showing on the
+  // Victoria face (2026-12-23), lip-sync opens from here.
+  assert.equal(FELIS_MOUTH_BASE, 0.18);
   // Tap tickle replaced the hop (2026-12-22): no hop state
   // or vertical bounce anywhere, zones wriggle in place.
   // Walking returned 2026-12-23 only for tablet <-> TV

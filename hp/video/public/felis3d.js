@@ -228,12 +228,18 @@ export function felisRenderSize(clientWidth, clientHeight,
 // to match. Scene values in the tables below pull from
 // here; speech brightens a little on top.
 export const FELIS_SMILE_BASE = 0.5;
-// Resting mouth: half-open by default (2026-12-22 user:
-// a half-open mouth reads more like a smile than a shut
-// one). Lip-sync rides on top of this base, opening from
-// here toward full instead of from closed; sleepiness
-// lets it settle nearly shut.
-export const FELIS_MOUTH_BASE = 0.38;
+// Resting mouth: slightly parted by default. The old
+// 0.38 half-open value dated from the previous face,
+// whose sheet had no lip line so the opening alone had
+// to read as the mouth -- it floated as a small dark
+// trapezoid on blank skin (2026-12-23 user: the mouth
+// looks wrong, is it the texture?). The Victoria face
+// has a real lip line, teeth and tongue, and at 0.38
+// she rests with teeth showing in a fixed grin, so the
+// rest value sits at 0.18. Lip-sync rides on top of
+// this base toward full; sleepiness lets it settle
+// nearly shut.
+export const FELIS_MOUTH_BASE = 0.18;
 // Expression presets (2026-12-22, user: richer expressions).
 // Two signed morphs added by scripts/add-felis-expressions.py
 // -- exprJoy (cheek/lower-lid raise, soft brow, corner lift;
