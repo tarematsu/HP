@@ -580,6 +580,228 @@ const PALM_STYLE_POSES = [
   },
 ];
 
+
+// Scene poses: pre-made pose libraries for the moments she
+// actually finds herself in -- the four classic emotions
+// (joy / anger / sorrow / pleasure) plus greeting,
+// listening, explaining, surprise, shyness, thinking,
+// sleepiness and worry. Ten poses are saved per scene;
+// setScene() picks one (never the same twice in a row for
+// that scene), crossfades it in over the loose base
+// animation, holds it a few seconds and lets it melt away,
+// so a line of dialogue comes with a body that matches it
+// instead of the same talk gesture every time. Offsets use
+// the same measured bone axes as the standing styles:
+// arm [x forward-, z raise- left / raise+ right], forearm
+// [x bend-, z across-front+ left / - right]; o carries
+// head [x,z], chest/spine pitch, hip roll, root shift,
+// ear perk/droop, tail lift/curl, palm pattern indices
+// (into PALM_STYLE_POSES), a small bounce/sway, eyelid
+// droop and shoulder shrug. Elbows stay loosely bent and
+// hands stay out of her body via the guards below, exactly
+// like every other layer.
+const scenePose = (name, aL, fL, aR, fR, o = {}) => ({
+  name,
+  armLX: aL[0], armLZ: aL[1], foreLX: fL[0], foreLZ: fL[1],
+  armRX: aR[0], armRZ: aR[1], foreRX: fR[0], foreRZ: fR[1],
+  headX: o.h?.[0] ?? 0, headZ: o.h?.[1] ?? 0, headY: o.hy ?? 0,
+  chestX: o.c ?? 0, spineX: o.sp ?? 0, hipsZ: o.hz ?? 0,
+  rootX: o.rx ?? 0, rootY: o.ry ?? 0,
+  ear: o.e ?? 0, tailLift: o.tl ?? 0, tailCurl: o.tc ?? 0,
+  palmL: o.p?.[0] ?? 0, palmR: o.p?.[1] ?? 0,
+  bounce: o.b ?? 0, sway: o.sw ?? 0, lid: o.lid ?? 0,
+  shrug: o.sh ?? 0, kneeL: o.kn?.[0] ?? 0, kneeR: o.kn?.[1] ?? 0,
+  footYL: o.ft?.[0] ?? 0, footYR: o.ft?.[1] ?? 0,
+});
+const SCENE_POSE_TABLES = {
+  joy: { // 喜: bright, bouncy, ears and tail up
+    base: { ear: 0.16, tailLift: 0.34, tailCurl: 0.10, bounce: 0.010 },
+    poses: [
+      scenePose('both-hands-up', [-0.15, -2.30], [-0.45, -0.75], [-0.15, 2.30], [-0.45, 0.75], { h: [-0.08, 0.05], c: -0.05, p: [1, 1], b: 0.016 }),
+      scenePose('cheek-hands', [-0.10, -0.68], [-1.72, -0.30], [-0.10, 0.68], [-1.72, 0.30], { h: [0.02, 0.10], p: [1, 1], ft: [-0.14, 0.14] }),
+      scenePose('chest-clasp', [-0.40, -0.05], [-1.32, 0.38], [-0.40, 0.05], [-1.32, -0.38], { h: [-0.04, -0.07], c: -0.03, p: [3, 3], sw: 0.010 }),
+      scenePose('one-hand-wave', [-0.10, -2.25], [-0.55, -0.85], [-0.12, -0.04], [-0.35, -0.30], { h: [-0.05, 0.12], hz: 0.04, p: [1, 0] }),
+      scenePose('fists-cheer', [-0.30, -0.35], [-1.05, 0.15], [-0.30, 0.35], [-1.05, -0.15], { h: [-0.06, 0], c: -0.04, p: [4, 4], b: 0.018 }),
+      scenePose('open-palms', [-0.85, -0.35], [-0.35, -0.15], [-0.85, 0.35], [-0.35, 0.15], { h: [-0.03, -0.05], p: [1, 1], sw: 0.008 }),
+      scenePose('lean-in-smile', [-0.35, -0.10], [-0.95, 0.30], [0.05, -0.05], [-0.25, -0.15], { h: [0.06, 0.09], c: 0.10, sp: 0.05, p: [2, 0] }),
+      scenePose('hop-ready', [-0.20, -0.85], [-0.85, -0.55], [-0.20, 0.85], [-0.85, 0.55], { h: [-0.05, 0], kn: [0.16, 0.16], ry: -0.012, p: [1, 1], b: 0.020 }),
+      scenePose('hands-behind-bounce', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.05, -0.08], c: -0.06, ft: [-0.16, 0.16] }),
+      scenePose('point-up', [-0.25, -2.40], [-0.35, -0.55], [-0.18, 0.02], [-0.55, -0.42], { h: [-0.10, 0.06], p: [7, 3] }),
+    ],
+  },
+  anger: { // 怒: a cute pout, never a threat -- fists, crossed
+    // arms, foot tap, ears back, tail low and flicking
+    base: { ear: -0.20, tailLift: -0.22, tailCurl: -0.10 },
+    poses: [
+      scenePose('arms-crossed-pout', [-0.15, 0.05], [-0.85, 0.78], [-0.15, -0.05], [-0.78, -0.78], { h: [0.08, -0.04], hy: 0.18, c: 0.03, p: [3, 3] }),
+      scenePose('hands-on-hips', [-0.05, -0.45], [-0.60, 0.68], [-0.05, 0.45], [-0.60, -0.68], { h: [0.05, 0.03], c: -0.03, hz: 0.05, p: [4, 4] }),
+      scenePose('fists-down', [0.10, 0.16], [-0.10, 0.05], [0.10, -0.16], [-0.10, -0.05], { h: [0.10, 0], c: 0.06, sp: 0.04, p: [4, 4], b: 0.006 }),
+      scenePose('point-scold', [-1.00, -0.18], [-0.20, -0.10], [-0.05, 0.42], [-0.60, -0.68], { h: [0.04, -0.06], c: 0.05, p: [7, 4] }),
+      scenePose('turn-away', [-0.15, 0.04], [-0.50, 0.50], [-0.15, -0.04], [-0.50, -0.50], { h: [0.02, 0.08], hy: 0.55, hz: -0.04, p: [3, 3] }),
+      scenePose('cheek-puff-hands', [-0.10, -0.70], [-1.74, -0.28], [-0.10, 0.70], [-1.74, 0.28], { h: [0.09, 0], p: [4, 4] }),
+      scenePose('foot-tap-hip', [-0.05, -0.45], [-0.60, 0.68], [0.05, -0.02], [-0.20, -0.10], { h: [0.03, 0.09], hz: 0.06, kn: [0.05, 0.20], ft: [0, 0.22], p: [4, 4] }),
+      scenePose('lean-forward-glare', [-0.40, -0.20], [-0.80, 0.25], [-0.40, 0.20], [-0.80, -0.25], { h: [-0.02, 0], c: 0.14, sp: 0.08, p: [4, 4] }),
+      scenePose('one-fist-chest', [-0.30, -0.08], [-1.10, 0.20], [0.08, -0.10], [-0.15, -0.05], { h: [0.07, -0.08], hy: -0.15, p: [4, 4] }),
+      scenePose('stomp-ready', [-0.20, -0.30], [-0.70, -0.30], [-0.20, 0.30], [-0.70, 0.30], { h: [0.06, 0], kn: [0.22, 0.06], ry: -0.010, p: [4, 4], b: 0.008 }),
+    ],
+  },
+  sorrow: { // 哀: small, drooped ears and tail, hands held close
+    base: { ear: -0.24, tailLift: -0.34, tailCurl: 0.18, lid: 0.35 },
+    poses: [
+      scenePose('head-down-clasp', [-0.15, 0.03], [-0.52, 0.50], [-0.15, -0.03], [-0.52, -0.50], { h: [0.26, 0.03], c: 0.10, sp: 0.08, p: [3, 3] }),
+      scenePose('elbow-hold', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.18, -0.10], hy: 0.22, p: [3, 3] }),
+      scenePose('hands-to-mouth', [-0.40, -0.28], [-1.68, 0.38], [-0.40, 0.28], [-1.68, -0.38], { h: [0.20, 0], c: 0.08, p: [2, 2] }),
+      scenePose('drooped-arms', [0.12, 0.14], [-0.05, -0.05], [0.12, -0.14], [-0.05, 0.05], { h: [0.24, -0.05], c: 0.09, sp: 0.07, sh: -0.06, p: [0, 0] }),
+      scenePose('self-hug', [-0.20, 0.10], [-0.95, 0.85], [-0.20, -0.10], [-0.95, -0.85], { h: [0.22, 0.06], c: 0.12, sp: 0.09, p: [3, 3], sw: 0.006 }),
+      scenePose('one-cheek-rest', [-0.10, -0.62], [-1.75, -0.35], [0.08, -0.08], [-0.12, -0.05], { h: [0.16, 0.16], hz: 0.04, p: [2, 0] }),
+      scenePose('pigeon-toed-small', [-0.18, 0.05], [-0.45, 0.46], [-0.18, -0.05], [-0.45, -0.46], { h: [0.22, -0.04], kn: [0.10, 0.10], ft: [-0.20, 0.20], p: [3, 3] }),
+      scenePose('turned-away', [-0.12, 0.04], [-0.48, 0.48], [-0.12, -0.04], [-0.48, -0.48], { h: [0.18, 0.05], hy: 0.48, p: [3, 3] }),
+      scenePose('chest-hands', [-0.30, -0.02], [-1.18, 0.34], [-0.30, 0.02], [-1.18, -0.34], { h: [0.20, 0], c: 0.07, p: [2, 2] }),
+      scenePose('sigh-lean', [-0.05, -0.18], [-0.30, -0.20], [-0.05, 0.18], [-0.30, 0.20], { h: [0.28, -0.07], c: 0.13, sp: 0.10, sh: -0.08, ry: -0.008, p: [0, 0] }),
+    ],
+  },
+  pleasure: { // 楽: relaxed delight, swaying to the room
+    base: { ear: 0.10, tailLift: 0.22, tailCurl: 0.16, sway: 0.012 },
+    poses: [
+      scenePose('sway-clasp', [-0.15, 0.02], [-0.50, 0.50], [-0.15, -0.02], [-0.50, -0.50], { h: [0.02, 0.10], p: [3, 3], ft: [-0.12, 0.12] }),
+      scenePose('hands-behind-sway', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.03, -0.09], c: -0.05, sw: 0.016 }),
+      scenePose('cheek-hands-sway', [-0.10, -0.68], [-1.72, -0.30], [-0.10, 0.68], [-1.72, 0.30], { h: [0.04, -0.08], p: [2, 2] }),
+      scenePose('one-arm-up-sway', [-0.12, -2.10], [-0.20, -0.95], [-0.10, 0.02], [-0.40, -0.35], { h: [-0.04, 0.10], hz: 0.05, p: [1, 0] }),
+      scenePose('open-palms-sway', [-0.50, -0.35], [-0.55, -0.20], [-0.50, 0.35], [-0.55, 0.20], { h: [0.02, 0.06], p: [1, 1], sw: 0.018 }),
+      scenePose('contrapposto-relax', [-0.06, -0.04], [-0.20, -0.10], [0.08, -0.06], [-0.35, -0.20], { h: [0.02, -0.07], hz: -0.06, kn: [0.14, 0.03], p: [0, 0] }),
+      scenePose('chest-hands-sway', [-0.40, -0.05], [-1.32, 0.38], [-0.40, 0.05], [-1.32, -0.38], { h: [0.05, 0.08], p: [3, 3] }),
+      scenePose('toe-tap', [-0.18, 0.04], [-0.45, 0.44], [-0.18, -0.04], [-0.45, -0.44], { h: [0.03, -0.06], kn: [0.04, 0.18], ft: [-0.10, 0.18], b: 0.008 }),
+      scenePose('stretch-pleasure', [-0.10, -2.05], [-0.22, -0.95], [-0.10, 2.05], [-0.22, 0.95], { h: [-0.10, 0.04], c: -0.06, p: [1, 1], ry: 0.010 }),
+      scenePose('lean-cheek', [-0.10, -0.62], [-1.75, -0.35], [-0.20, 0.02], [-0.70, -0.55], { h: [0.06, 0.15], hz: 0.04, p: [2, 3] }),
+    ],
+  },
+  greeting: { // 挨拶: wave, bow, welcome
+    base: { ear: 0.14, tailLift: 0.28, tailCurl: 0.08 },
+    poses: [
+      scenePose('big-wave', [-0.10, -2.30], [-0.55, -0.90], [-0.12, -0.02], [-0.35, -0.30], { h: [-0.04, 0.10], p: [1, 0], b: 0.008 }),
+      scenePose('small-wave', [-0.25, -1.75], [-0.75, -0.70], [-0.15, -0.02], [-0.45, -0.42], { h: [0.02, -0.08], p: [2, 3] }),
+      scenePose('bow-clasp', [-0.15, 0.03], [-0.52, 0.50], [-0.15, -0.03], [-0.52, -0.50], { h: [0.24, 0], c: 0.18, sp: 0.14, p: [3, 3] }),
+      scenePose('bow-hands-behind', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.20, 0.04], c: 0.15, sp: 0.11 }),
+      scenePose('welcome-palms', [-0.85, -0.40], [-0.35, -0.15], [-0.85, 0.40], [-0.35, 0.15], { h: [-0.02, 0.05], c: 0.04, p: [1, 1] }),
+      scenePose('lean-in-hello', [-0.35, -0.10], [-0.90, 0.30], [0.05, -0.04], [-0.25, -0.12], { h: [0.05, -0.10], c: 0.11, sp: 0.06, p: [2, 0] }),
+      scenePose('both-hands-wave', [-0.12, -2.20], [-0.60, -0.80], [-0.12, 2.20], [-0.60, 0.80], { h: [-0.05, 0], p: [1, 1], b: 0.012 }),
+      scenePose('cheek-hello', [-0.10, -0.38], [-1.62, -0.32], [-0.18, -0.02], [-0.50, -0.45], { h: [0.03, 0.13], hz: 0.04, p: [2, 3] }),
+      scenePose('hop-hello', [-0.20, -1.00], [-0.80, -0.60], [-0.20, 1.00], [-0.80, 0.60], { h: [-0.04, -0.05], kn: [0.15, 0.15], ry: -0.010, p: [1, 1], b: 0.016 }),
+      scenePose('nod-clasp', [-0.15, 0.02], [-0.50, 0.50], [-0.15, -0.02], [-0.50, -0.50], { h: [0.14, 0.06], c: 0.06, p: [3, 3], sw: 0.006 }),
+    ],
+  },
+  listening: { // 聞く: leaned in, hands clasped, ear cocked
+    base: { ear: 0.18, tailLift: 0.10, tailCurl: 0.22 },
+    poses: [
+      scenePose('waist-clasp-lean', [-0.20, -0.05], [-0.65, 0.60], [-0.20, 0.05], [-0.70, -0.60], { h: [0.06, 0.10], c: 0.10, p: [3, 3] }),
+      scenePose('cheek-rest-listen', [-0.10, -0.62], [-1.75, -0.35], [-0.18, -0.02], [-0.55, -0.48], { h: [0.05, 0.16], c: 0.07, p: [2, 3] }),
+      scenePose('hands-behind-lean', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.07, -0.08], c: 0.08, sp: 0.05 }),
+      scenePose('chest-clasp-listen', [-0.40, -0.05], [-1.32, 0.38], [-0.40, 0.05], [-1.32, -0.38], { h: [0.04, 0.07], c: 0.09, p: [3, 3] }),
+      scenePose('head-tilt-clasp', [-0.15, 0.02], [-0.50, 0.50], [-0.15, -0.02], [-0.50, -0.50], { h: [0.03, -0.16], c: 0.08, p: [3, 3] }),
+      scenePose('elbow-hold-listen', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.05, 0.11], c: 0.08, hy: -0.12, p: [3, 3] }),
+      scenePose('open-palm-listen', [-0.50, -0.25], [-0.55, -0.15], [-0.15, -0.02], [-0.45, -0.42], { h: [0.05, -0.06], c: 0.10, p: [2, 3] }),
+      scenePose('nod-ready', [-0.18, 0.03], [-0.48, 0.46], [-0.18, -0.03], [-0.48, -0.46], { h: [0.10, 0.05], c: 0.09, p: [3, 3], ft: [-0.10, 0.10] }),
+      scenePose('side-lean-listen', [-0.10, -0.20], [-0.40, -0.25], [-0.22, 0.02], [-0.70, -0.60], { h: [0.04, 0.18], hz: 0.05, c: 0.07, p: [0, 3] }),
+      scenePose('mouth-cover-listen', [-0.35, -0.05], [-1.55, 0.38], [-0.15, -0.02], [-0.45, -0.42], { h: [0.06, -0.09], c: 0.09, p: [2, 3] }),
+    ],
+  },
+  explaining: { // 説明: one hand counts, points, presents
+    base: { ear: 0.08, tailLift: 0.14, tailCurl: 0.12 },
+    poses: [
+      scenePose('point-present', [-0.95, -0.20], [-0.25, -0.12], [-0.15, -0.02], [-0.45, -0.42], { h: [0.02, -0.06], c: 0.04, p: [7, 3] }),
+      scenePose('open-palm-explain', [-0.55, -0.30], [-0.50, -0.15], [-0.20, 0.02], [-0.70, -0.55], { h: [0.03, 0.07], p: [2, 3] }),
+      scenePose('both-palms-up', [-0.50, -0.35], [-0.55, -0.20], [-0.50, 0.35], [-0.55, 0.20], { h: [0.02, 0], c: 0.03, p: [9, 9] }),
+      scenePose('count-fingers', [-0.35, -0.10], [-1.05, 0.20], [-0.40, 0.10], [-0.85, -0.35], { h: [0.10, 0.05], p: [7, 7] }),
+      scenePose('chest-hand-explain', [-0.30, -0.02], [-1.18, 0.30], [-0.55, 0.25], [-0.50, 0.15], { h: [0.02, -0.08], p: [2, 2] }),
+      scenePose('side-present', [-0.15, -0.02], [-0.45, 0.42], [-0.45, 0.85], [-0.45, 0.30], { h: [0.02, 0.10], hy: -0.20, p: [3, 2] }),
+      scenePose('shrug-explain', [-0.05, -0.55], [-0.85, -0.45], [-0.05, 0.55], [-0.85, 0.45], { h: [0.03, -0.05], sh: 0.12, p: [1, 1] }),
+      scenePose('lean-point', [-0.75, -0.12], [-0.28, -0.08], [0.05, -0.04], [-0.20, -0.10], { h: [0.05, 0.06], c: 0.12, sp: 0.06, p: [7, 0] }),
+      scenePose('hands-apart-size', [-0.45, -0.55], [-0.60, -0.25], [-0.45, 0.55], [-0.60, 0.25], { h: [0.04, 0], p: [2, 2], sw: 0.006 }),
+      scenePose('nod-explain', [-0.20, -0.05], [-0.80, 0.45], [-0.20, 0.05], [-0.85, -0.45], { h: [0.09, -0.07], c: 0.05, p: [3, 3] }),
+    ],
+  },
+  surprised: { // 驚き: hands fly up, ears up, a little jump
+    base: { ear: 0.24, tailLift: 0.42, tailCurl: -0.05, bounce: 0.010 },
+    poses: [
+      scenePose('hands-up', [-0.10, -2.25], [-0.55, -0.60], [-0.10, 2.25], [-0.55, 0.60], { h: [-0.08, 0], c: -0.05, p: [1, 1] }),
+      scenePose('mouth-cover', [-0.40, -0.28], [-1.68, 0.38], [-0.40, 0.28], [-1.68, -0.38], { h: [-0.04, 0.05], p: [1, 1] }),
+      scenePose('cheek-hands-startle', [-0.10, -0.70], [-1.74, -0.28], [-0.10, 0.70], [-1.74, 0.28], { h: [-0.06, -0.06], p: [1, 1], kn: [0.10, 0.10] }),
+      scenePose('lean-back', [-0.30, -0.45], [-0.70, -0.35], [-0.30, 0.45], [-0.70, 0.35], { h: [-0.10, 0.04], c: -0.10, sp: -0.07, ry: 0.006, p: [1, 1] }),
+      scenePose('one-hand-mouth', [-0.35, -0.05], [-1.58, 0.35], [-0.15, 0.30], [-0.65, 0.35], { h: [-0.03, -0.09], p: [1, 1] }),
+      scenePose('ear-cover', [-0.05, -0.65], [-1.72, -0.20], [-0.05, 0.65], [-1.72, 0.20], { h: [0.02, 0], c: 0.04, p: [2, 2] }),
+      scenePose('fists-chest-startle', [-0.30, -0.12], [-1.10, 0.18], [-0.30, 0.12], [-1.10, -0.18], { h: [-0.05, 0.07], kn: [0.14, 0.14], ry: -0.010, p: [4, 4] }),
+      scenePose('point-shock', [-1.00, -0.18], [-0.20, -0.10], [-0.35, 0.05], [-1.55, -0.38], { h: [-0.04, -0.05], hy: 0.15, p: [7, 1] }),
+      scenePose('shrug-startle', [-0.05, -0.60], [-0.90, -0.50], [-0.05, 0.60], [-0.90, 0.50], { h: [-0.06, 0.08], sh: 0.16, p: [1, 1] }),
+      scenePose('hop-back', [-0.25, -0.80], [-0.60, -0.50], [-0.25, 0.80], [-0.60, 0.50], { h: [-0.08, -0.04], c: -0.07, kn: [0.18, 0.18], ry: -0.012, p: [1, 1], b: 0.018 }),
+    ],
+  },
+  shy: { // 照れ: small, turned a little away, hands fidgeting
+    base: { ear: -0.10, tailLift: -0.08, tailCurl: 0.42, lid: 0.18 },
+    poses: [
+      scenePose('cheek-hands-shy', [-0.10, -0.68], [-1.72, -0.30], [-0.10, 0.68], [-1.72, 0.30], { h: [0.12, 0.08], hy: 0.25, p: [2, 2], ft: [-0.16, 0.16] }),
+      scenePose('elbow-hold-shy', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.14, -0.10], hy: 0.32, p: [3, 3] }),
+      scenePose('hands-behind-shy', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.10, 0.09], hy: -0.28, c: 0.04, ft: [-0.18, 0.18] }),
+      scenePose('mouth-cover-shy', [-0.40, -0.28], [-1.68, 0.38], [-0.40, 0.28], [-1.68, -0.38], { h: [0.13, -0.05], hy: 0.20, p: [2, 2] }),
+      scenePose('low-clasp-fidget', [-0.15, 0.03], [-0.52, 0.52], [-0.15, -0.03], [-0.52, -0.52], { h: [0.15, 0.06], hy: -0.22, p: [3, 3], sw: 0.010 }),
+      scenePose('one-cheek-shy', [-0.10, -0.62], [-1.75, -0.35], [-0.15, -0.02], [-0.45, -0.42], { h: [0.11, 0.15], hy: 0.18, hz: 0.04, p: [2, 3] }),
+      scenePose('chest-clasp-shy', [-0.40, -0.05], [-1.32, 0.38], [-0.40, 0.05], [-1.32, -0.38], { h: [0.13, -0.07], hy: -0.18, c: 0.05, p: [3, 3] }),
+      scenePose('pigeon-toed-shy', [-0.18, 0.05], [-0.45, 0.46], [-0.18, -0.05], [-0.45, -0.46], { h: [0.14, 0.04], kn: [0.10, 0.10], ft: [-0.22, 0.22], p: [3, 3] }),
+      scenePose('hair-touch-shy', [-0.10, -0.55], [-1.75, -0.50], [-0.15, -0.02], [-0.48, -0.45], { h: [0.09, -0.12], hy: 0.24, p: [2, 3] }),
+      scenePose('bow-shy', [-0.15, 0.03], [-0.52, 0.50], [-0.15, -0.03], [-0.52, -0.50], { h: [0.22, 0.05], hy: 0.15, c: 0.14, sp: 0.10, p: [3, 3] }),
+    ],
+  },
+  thinking: { // 考え中: chin, cheek, crossed arms, gaze up
+    base: { ear: 0.04, tailLift: 0.02, tailCurl: 0.30 },
+    poses: [
+      scenePose('chin-rest', [-0.20, -0.15], [-1.70, -0.25], [-0.25, -0.05], [-0.80, -0.75], { h: [0.06, 0.10], hy: 0.18, p: [3, 3] }),
+      scenePose('cheek-think', [-0.10, -0.62], [-1.75, -0.35], [-0.15, 0.02], [-0.85, -0.78], { h: [0.05, 0.15], p: [2, 3] }),
+      scenePose('arms-crossed-think', [-0.15, 0.05], [-0.85, 0.78], [-0.15, -0.05], [-0.78, -0.78], { h: [0.08, -0.07], hy: -0.20, p: [3, 3] }),
+      scenePose('head-scratch', [-0.10, -0.55], [-1.75, -0.55], [-0.05, 0.40], [-0.60, -0.68], { h: [0.04, -0.12], hy: 0.15, p: [2, 4] }),
+      scenePose('mouth-think', [-0.35, -0.05], [-1.58, 0.35], [-0.15, -0.02], [-0.50, -0.45], { h: [0.07, 0.06], hy: -0.15, p: [2, 3] }),
+      scenePose('point-up-idea', [-0.25, -2.35], [-0.40, -0.55], [-0.18, 0.02], [-0.55, -0.42], { h: [-0.09, 0.05], p: [7, 3], b: 0.008 }),
+      scenePose('elbow-hold-think', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.09, -0.10], hy: 0.25, p: [3, 3] }),
+      scenePose('hands-behind-think', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.02, 0.09], hy: -0.30, c: 0.03, sw: 0.006 }),
+      scenePose('chest-clasp-think', [-0.40, -0.05], [-1.32, 0.38], [-0.40, 0.05], [-1.32, -0.38], { h: [0.10, -0.05], hy: 0.20, p: [3, 3] }),
+      scenePose('shrug-think', [-0.05, -0.52], [-0.85, -0.42], [-0.05, 0.52], [-0.85, 0.42], { h: [0.05, 0.08], sh: 0.10, hy: -0.18, p: [2, 2] }),
+    ],
+  },
+  sleepy: { // 眠い: drooping, rubbing, yawning, swaying
+    base: { ear: -0.22, tailLift: -0.30, tailCurl: 0.24, lid: 0.55, sway: 0.008 },
+    poses: [
+      scenePose('eye-rub', [-0.10, -0.68], [-1.78, -0.30], [0.08, -0.08], [-0.12, -0.05], { h: [0.16, 0.10], c: 0.07, p: [4, 0] }),
+      scenePose('both-eye-rub', [-0.10, -0.68], [-1.78, -0.28], [-0.10, 0.68], [-1.78, 0.28], { h: [0.18, 0], c: 0.08, p: [4, 4] }),
+      scenePose('yawn-cover', [-0.35, -0.05], [-1.58, 0.35], [0.10, -0.10], [-0.10, -0.05], { h: [0.10, -0.06], c: 0.05, p: [2, 0] }),
+      scenePose('droop-stand', [0.12, 0.14], [-0.05, -0.05], [0.12, -0.14], [-0.05, 0.05], { h: [0.24, 0.06], c: 0.10, sp: 0.08, sh: -0.07, p: [0, 0] }),
+      scenePose('cheek-pillow-stand', [-0.10, -0.62], [-1.75, -0.35], [-0.10, 0.62], [-1.75, 0.35], { h: [0.18, 0.14], hz: 0.05, p: [2, 2] }),
+      scenePose('stretch-sleepy', [-0.10, -2.00], [-0.25, -0.95], [-0.10, 2.00], [-0.25, 0.95], { h: [-0.08, 0.04], c: -0.05, p: [1, 1], ry: 0.008 }),
+      scenePose('self-hug-sleepy', [-0.20, 0.10], [-0.95, 0.85], [-0.20, -0.10], [-0.95, -0.85], { h: [0.20, -0.05], c: 0.10, sp: 0.08, p: [3, 3] }),
+      scenePose('head-nod', [-0.15, 0.03], [-0.52, 0.50], [-0.15, -0.03], [-0.52, -0.50], { h: [0.30, 0.03], c: 0.12, sp: 0.09, p: [3, 3], b: 0.004 }),
+      scenePose('elbow-hold-sleepy', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.20, -0.11], hy: 0.18, p: [3, 3] }),
+      scenePose('hands-behind-sleepy', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.18, 0.07], c: 0.07, sp: 0.05, ft: [-0.14, 0.14] }),
+    ],
+  },
+  worried: { // 心配: hands wrung, leaning in, checking
+    base: { ear: -0.14, tailLift: -0.16, tailCurl: 0.34, lid: 0.15 },
+    poses: [
+      scenePose('hands-wrung', [-0.20, -0.02], [-0.70, 0.58], [-0.20, 0.02], [-0.75, -0.58], { h: [0.10, 0.06], c: 0.09, p: [3, 3], sw: 0.008 }),
+      scenePose('chest-clasp-worried', [-0.30, 0], [-1.18, 0.36], [-0.30, 0], [-1.18, -0.36], { h: [0.09, -0.06], c: 0.07, p: [3, 3] }),
+      scenePose('mouth-cover-worried', [-0.35, -0.05], [-1.56, 0.38], [-0.20, 0.02], [-0.75, -0.60], { h: [0.08, 0.05], c: 0.08, p: [2, 3] }),
+      scenePose('lean-check', [-0.45, -0.20], [-0.65, -0.20], [-0.15, -0.02], [-0.50, -0.45], { h: [0.04, -0.08], hy: 0.20, c: 0.14, sp: 0.07, p: [2, 3] }),
+      scenePose('elbow-hold-worried', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.11, -0.10], hy: -0.20, p: [3, 3] }),
+      scenePose('self-hug-worried', [-0.20, 0.10], [-0.95, 0.85], [-0.20, -0.10], [-0.95, -0.85], { h: [0.13, 0.05], c: 0.10, sp: 0.07, p: [3, 3] }),
+      scenePose('point-warning', [-1.00, -0.18], [-0.20, -0.10], [-0.30, 0.02], [-1.15, -0.36], { h: [0.05, -0.05], c: 0.08, p: [7, 3] }),
+      scenePose('palms-down-calm', [-0.50, -0.30], [-0.45, -0.15], [-0.50, 0.30], [-0.45, 0.15], { h: [0.07, 0.04], c: 0.06, p: [2, 2] }),
+      scenePose('cheek-worried', [-0.10, -0.62], [-1.75, -0.35], [-0.18, -0.02], [-0.60, -0.52], { h: [0.10, 0.14], hz: 0.04, p: [2, 3] }),
+      scenePose('pigeon-worried', [-0.18, 0.05], [-0.50, 0.50], [-0.18, -0.05], [-0.50, -0.50], { h: [0.12, -0.04], kn: [0.10, 0.10], ft: [-0.20, 0.20], p: [3, 3], sw: 0.010 }),
+    ],
+  },
+};
+export const FELIS_SCENES = Object.keys(SCENE_POSE_TABLES);
+export const FELIS_SCENE_POSE_NAMES = Object.fromEntries(
+  Object.entries(SCENE_POSE_TABLES).map(([scene, table]) => [
+    scene, table.poses.map((pose) => pose.name),
+  ]));
+
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -1052,6 +1274,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     handLagL: 0, handLagLV: 0, handLagR: 0, handLagRV: 0,
     idleAct: null, idleActT: 9, idleActDir: 1, nextIdleActAt: 7,
     gesture: null, gestureT: 9,
+    scene: null, sceneIndex: -1, sceneK: 0, sceneUntil: 0,
+    sceneLast: {},
     standStyle: 0, standWeights: null, standWeightTargets: null,
     nextStandShiftAt: 20,
     sitStyle: 0, sitWeights: null, sitWeightTargets: null,
@@ -1156,6 +1380,22 @@ export async function createFelis3D(canvas, kind = 'illustration') {
 
   function pose(dt) {
     const ease = (cur, target, rate) => lerp(cur, target, 1 - Math.exp(-rate * dt));
+    // Scene pose envelope: crossfade in, hold, melt away.
+    const sceneActive = s.scene && s.t < s.sceneUntil;
+    s.sceneK = ease(s.sceneK, sceneActive ? 1 : 0,
+      sceneActive ? 3.4 : 2.4);
+    if (!sceneActive && s.sceneK < 0.01) s.scene = null;
+    const sceneTable = s.scene ? SCENE_POSE_TABLES[s.scene] : null;
+    const scenePose = sceneTable
+      ? { ...sceneTable.poses[s.sceneIndex] } : null;
+    if (scenePose) {
+      // Scene-wide defaults (ear/tail/bounce/lid) apply
+      // unless the saved pose sets its own value.
+      for (const key of ['ear', 'tailLift', 'tailCurl',
+        'bounce', 'sway', 'lid']) {
+        scenePose[key] = scenePose[key] || sceneTable.base[key] || 0;
+      }
+    }
     const prevSit = s.sit;
     const prevLie = s.lie;
     s.sit = ease(s.sit, s.sitT, 2.3);
@@ -1248,7 +1488,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     // a gentle camera pitch so above/below angles show too.
     if (!s.reduced && !drag && s.orbitYaw === null
         && s.pose === 'stand' && !s.moving && !s.talking
-        && !s.listening && !s.gesture) {
+        && !s.listening && !s.gesture && !sceneActive) {
       if (s.t > s.nextTurnAt) {
         s.yawTarget += Math.PI * (Math.random() < 0.5 ? 1 : 2);
         s.pitchTarget = (Math.random() - 0.5) * 0.55;
@@ -1272,7 +1512,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // sitting or sleeping with her back to the panel (or
       // rolled out of frame).
       const facingFront = s.pose !== 'stand' || s.talking
-        || s.listening || s.gesture;
+        || s.listening || s.gesture || sceneActive;
       if (facingFront) {
         s.yawTarget = Math.round(s.yawTarget / (Math.PI * 2))
           * Math.PI * 2;
@@ -1298,7 +1538,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         : s.blinkPhase < 1
           ? Math.cos((s.blinkPhase - 0.35) / 0.65 * Math.PI / 2)
           : 0;
-    s.blinkVal = blink;
+    s.blinkVal = scenePose
+      ? Math.max(blink, (scenePose.lid || 0) * s.sceneK) : blink;
     if (imported) {
       // Felis/RINNE rig: drive the real bones. Axes measured by
       // rendering single-joint poses: arms lower with
@@ -1350,6 +1591,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const sitStyleK = s.sit * (1 - s.lie);
       const styleOff = (key) => (standStyle[key] || 0) * standStyleK
         + (sitStyle[key] || 0) * sitStyleK;
+      // Scene offsets ride over the stance styles; lying,
+      // sleeping and walking fade them out so the saved
+      // scene poses never fight the sleep curl or the gait.
+      const sceneK = scenePose
+        ? s.sceneK * (1 - s.lie) * (1 - s.moveBlend) : 0;
+      const sceneOff = (key) => (scenePose?.[key] || 0) * sceneK;
+      const sceneArmK = sceneK * (s.gesture ? 0.30 : 1);
+      const sceneArmOff = (key) => (scenePose?.[key] || 0) * sceneArmK;
       const stir = bump(s.sleepStirT, 0, 3.4) * s.lie;
       s.sleepRootX = sleepPose.rootX;
       s.sleepRootY = sleepPose.rootY;
@@ -1449,12 +1698,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const hopAir = bump(s.hopT, 0.20, 0.66);
       const hopLand = bump(s.hopT, 0.60, 0.92);
       s.rootX = shift * 0.016 + Math.sin(p) * 0.013 * mb
-        + styleOff('rootX');
+        + styleOff('rootX') + sceneOff('rootX')
+        + Math.sin(s.t * 1.9) * sceneOff('sway');
       s.rootY = (0.002 - 0.009 * (0.5 - 0.5 * Math.cos(2 * p))
           - 0.003) * mb
         - 0.045 * hopCrouch + 0.095 * hopAir - 0.038 * hopLand
         + breath * 0.0022 * breathAmp * (1 - mb)
-        + styleOff('rootY');
+        + styleOff('rootY') + sceneOff('rootY')
+        + Math.abs(Math.sin(s.t * 3.4)) * sceneOff('bounce');
 
       const idle = Math.sin(s.t * 1.15) * 0.03;
       // Arms lag the stride a beat (follow-through), and reach
@@ -1633,6 +1884,19 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         foreLZ += wob(20.3, 1.9) * 0.07 * energy;
         foreRZ += wob(21.7, 1.75) * 0.07 * energy;
       }
+      if (sceneArmK > 0.001) {
+        // The saved scene pose inhabits her arms; listening
+        // and talking already layered under it, gestures
+        // keep most of their arm (sceneArmK fades to 0.3).
+        armLX += sceneArmOff('armLX');
+        armLZ += sceneArmOff('armLZ');
+        armRX += sceneArmOff('armRX');
+        armRZ += sceneArmOff('armRZ');
+        foreLX += sceneArmOff('foreLX');
+        foreLZ += sceneArmOff('foreLZ');
+        foreRX += sceneArmOff('foreRX');
+        foreRZ += sceneArmOff('foreRZ');
+      }
       if (lieK > 0.001) {
         // Curl into the chosen sleep style: pillow arm under
         // her head, upper arm draped or folded, with the
@@ -1774,6 +2038,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           }
         };
         toward(PALM_STYLE_POSES[3], s.listenK * 0.75); // soft fist clasp
+        if (scenePose) {
+          toward(PALM_STYLE_POSES[
+            side === 'L' ? scenePose.palmL : scenePose.palmR],
+            sceneK * 0.85);
+        }
         toward(PALM_STYLE_POSES[1], s.talking ? 0.30 * s.talkEnergy : 0);
         toward({ index: 0.45, middle: 0.48, ring: 0.52,
           little: 0.56, thumb: 0.40, spread: 0.05, claw: 0 },
@@ -1821,13 +2090,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       }
       setAnim('Shoulder.L', null,
         [wob(24.7, 0.5) * 0.02 * loose, 0,
-          0.05 + s.listenK * 0.10 + actShrug * 0.14
+          0.05 + s.listenK * 0.10 + actShrug * 0.14 + sceneOff('shrug')
           + breath * 0.02 * (breathAmp + sigh)
           + wob(25.9, 0.45) * 0.018 * loose
           - Math.max(0, -swingLag) * 0.05], null);
       setAnim('Shoulder.R', null,
         [wob(26.3, 0.46) * 0.02 * loose, 0,
-          -0.05 - s.listenK * 0.10 - actShrug * 0.14
+          -0.05 - s.listenK * 0.10 - actShrug * 0.14 - sceneOff('shrug')
           - breath * 0.02 * (breathAmp + sigh)
           + wob(27.1, 0.41) * 0.018 * loose
           + Math.max(0, swingLag) * 0.05], null);
@@ -1896,8 +2165,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         + (actLeft ? 0 : shuffleFoot);
       thighLZ += styleOff('thighLZ');
       thighRZ += styleOff('thighRZ');
-      kneeLZ -= styleOff('kneeL');
-      kneeRZ += styleOff('kneeR');
+      kneeLZ -= styleOff('kneeL') + sceneOff('kneeL');
+      kneeRZ += styleOff('kneeR') + sceneOff('kneeR');
       footLZ += styleOff('footL');
       footRZ += styleOff('footR');
       if (lieK > 0.001) {
@@ -1920,13 +2189,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         [Math.sin(p) * 0.05 * mb + shift * 0.02
           + wob(33.9, 0.60) * 0.035 * loose,
           0.10 * standK + wob(35.1, 0.5) * 0.03 * loose
-            + styleOff('footYL'),
+            + styleOff('footYL') + sceneOff('footYL'),
           footLZ], null);
       setAnim('Foot.R', null,
         [-Math.sin(p) * 0.05 * mb - shift * 0.02
           + wob(36.3, 0.56) * 0.035 * loose,
           -0.10 * standK + wob(37.5, 0.47) * 0.03 * loose
-            + styleOff('footYR'),
+            + styleOff('footYR') + sceneOff('footYR'),
           footRZ], null);
 
       // Hips yaw/roll with the stride; chest counter-rotates
@@ -1939,9 +2208,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           Math.sin(p) * 0.045 * mb + shift * 0.050
             + Math.sin(s.t * 0.6) * 0.010
             + wob(44.7, 0.5) * 0.010 * loose
-            + styleOff('hipsZ')], null);
+            + styleOff('hipsZ') + sceneOff('hipsZ')], null);
       setAnim('Spine', null,
         [0.10 * s.sit + sleepPose.spineX * lieK + styleOff('spineX')
+          + sceneOff('spineX')
           + breath * 0.010 * (breathAmp + sigh)
           + 0.10 * crouch - 0.08 * stretchK
           + 0.04 * mb + 0.05 * s.moveVel
@@ -1951,6 +2221,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             + styleOff('spineZ')], null);
       setAnim('Chest', null,
         [0.08 * s.sit + sleepPose.chestX * lieK + styleOff('chestX')
+          + sceneOff('chestX')
           + (s.listening ? 0.10 : 0)
           + nodPulse * 0.035
           + (s.talking
@@ -1974,7 +2245,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             + sleepPose.headZ * 0.4 * lieK], null);
       setAnim('Head', null,
         [-s.headLagY * 0.28 + sleepPose.headX * lieK
-          + styleOff('headX')
+          + styleOff('headX') + sceneOff('headX')
           - 0.26 * stretchK - actShrug * 0.06 - stir * 0.16
           + (s.talking
             ? Math.sin(s.t * 5.2 + 0.6) * 0.035 * s.talkEnergy : 0)
@@ -1983,14 +2254,15 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + Math.sin(2 * p) * 0.012 * mb
           + 0.10 * hopCrouch - 0.08 * hopAir + 0.10 * hopLand
           - 0.04 * mb - 0.08 * s.sitVel - 0.05 * s.lieVel,
-          -s.headLagX * 0.52 - swing * 0.03 - actLook * 0.42,
+          -s.headLagX * 0.52 - swing * 0.03 - actLook * 0.42
+            + sceneOff('headY'),
           -s.tilt * 1.5 + Math.sin(s.t * 0.45) * 0.02
             + actTilt * 0.16 + sleepPose.headZ * lieK
             + (s.listening ? 0.06 : 0)
             + (s.talking
               ? Math.sin(s.t * 1.7) * 0.035 * s.talkEnergy : 0)
             - shift * 0.016 - Math.sin(p) * 0.020 * mb
-            + styleOff('headZ')], null);
+            + styleOff('headZ') + sceneOff('headZ')], null);
       // Ear twitch every few seconds, alternating sides;
       // tail sways with a stride bounce while walking,
       // slower and smaller while sleeping.
@@ -2001,9 +2273,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const earLag = 0.16 * hopCrouch - 0.22 * hopAir
         + 0.18 * hopLand + actShrug * 0.10;
       setAnim('Ear.L', null,
-        [earLag, 0, (twitchLeft ? twitch : 0) + actShrug * 0.08], null);
+        [earLag, 0, (twitchLeft ? twitch : 0) + actShrug * 0.08
+          + sceneOff('ear')], null);
       setAnim('Ear.R', null,
-        [earLag, 0, (twitchLeft ? 0 : -twitch) - actShrug * 0.08], null);
+        [earLag, 0, (twitchLeft ? 0 : -twitch) - actShrug * 0.08
+          - sceneOff('ear')], null);
       // The tail runs its own ten patterns, independent of
       // pose: curled up, stretched straight, hooked like a
       // question mark, wagging fast, dragging low... The
@@ -2016,6 +2290,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // segment carries its own noise and the tip flicks
       // now and then, so it is never metronomic.
       const tailStyle = blendStyles(TAIL_STYLE_POSES, s.tailWeights);
+      tailStyle.lift += sceneOff('tailLift');
+      tailStyle.curl += sceneOff('tailCurl');
       const tailAmp = tailStyle.swayAmp
         * (s.sleepy > 0.5 ? 0.35 : 1);
       const tailRate = tailStyle.swayRate
@@ -2337,6 +2613,28 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 14);
     },
     setTalking(talking) { s.talking = talking; },
+    // Play one of the ten saved poses for a scene (joy,
+    // anger, sorrow, pleasure, greeting, listening,
+    // explaining, surprised, shy, thinking, sleepy,
+    // worried): crossfades in, holds, melts away. A fresh
+    // pose is picked each time, never the same twice in a
+    // row for that scene. `index` forces one (verification).
+    setScene(name, holdSeconds = 7, index = null) {
+      const table = SCENE_POSE_TABLES[name];
+      if (!table) return;
+      let next = index ?? (s.reduced ? 0
+        : Math.floor(Math.random() * table.poses.length));
+      if (index === null && !s.reduced
+          && next === s.sceneLast[name]) {
+        next = (next + 1) % table.poses.length;
+      }
+      s.scene = name;
+      s.sceneIndex = next;
+      s.sceneLast[name] = next;
+      s.sceneUntil = s.t + holdSeconds;
+      if (s.reduced) { s.sceneK = 1; pose(0.033); draw(); }
+    },
+    clearScene() { s.sceneUntil = 0; },
     setListening(listening) { s.listening = listening; },
     hop() { if (!s.reduced) s.hopT = 0; },
     consumeDrag() {

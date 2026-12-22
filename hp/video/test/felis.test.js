@@ -13,6 +13,7 @@ import {
   nextSpeakDelayMs,
   nextSpot,
   poseForPhrase,
+  sceneForPhrase,
   pickPhrase,
   replyToUtterance,
   wakeCommand,
@@ -182,7 +183,7 @@ test('voice replies answer from the dashboard context', () => {
     trackName: '曲', trackArtist: '歌手',
   };
   assert.deepEqual(replyToUtterance('フェリス', ctx),
-    { id: 'tap-called', sub: '', listenAgain: true });
+    { id: 'tap-called', sub: '', listenAgain: true, scene: 'listening' });
   assert.equal(replyToUtterance('今何時？', ctx).sub, '23:05');
   assert.match(replyToUtterance('CO2どう？', ctx).sub, /650 ppm/);
   assert.equal(replyToUtterance('CO2どう？', { ...ctx, co2: 1300 }).id, 'co2-high');
@@ -372,6 +373,20 @@ test('2d felis changes pose freely, following context', () => {
   assert.equal(replyToUtterance('伸びして', ctx).gesture, 'stretch');
   assert.equal(replyToUtterance('手を振って', ctx).gesture, 'wave');
   assert.equal(replyToUtterance('おやすみ', ctx).pose, 'sleep');
+  // Scene pose libraries: lines and replies pick a scene,
+  // direct emotion requests play that scene's saved poses.
+  assert.equal(sceneForPhrase('greet'), 'greeting');
+  assert.equal(sceneForPhrase('reply-cute'), 'shy');
+  assert.equal(sceneForPhrase('co2-high'), 'worried');
+  assert.equal(sceneForPhrase('music'), 'pleasure');
+  assert.equal(sceneForPhrase('idle-think'), 'thinking');
+  assert.equal(replyToUtterance('喜んで', ctx).scene, 'joy');
+  assert.equal(replyToUtterance('怒ってみて', ctx).scene, 'anger');
+  assert.equal(replyToUtterance('悲しい', ctx).scene, 'sorrow');
+  assert.equal(replyToUtterance('楽しい', ctx).scene, 'pleasure');
+  assert.equal(replyToUtterance('びっくりした', ctx).scene, 'surprised');
+  assert.equal(replyToUtterance('ありがとう', ctx).scene, 'joy');
+  assert.match(felisJs, /setScene/);
   // Wiring: scheduler, hold, get-up-before-walk, bubble drop.
   assert.match(felisJs, /function poseTick\(\)/);
   assert.match(felisJs, /poseHoldUntil/);
@@ -386,7 +401,8 @@ test('3d renderer is lazy-imported and jointed', async () => {
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
   const { FELIS3D_POSES, FELIS3D_GESTURES, FELIS_STAND_STYLES,
     FELIS_SIT_STYLES, FELIS_LIE_STYLES, FELIS_SLEEP_STYLES,
-    FELIS_TAIL_STYLES, FELIS_PALM_STYLES } =
+    FELIS_TAIL_STYLES, FELIS_PALM_STYLES,
+    FELIS_SCENES, FELIS_SCENE_POSE_NAMES } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'lie', 'sleep']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
@@ -405,6 +421,20 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.ok(FELIS_TAIL_STYLES.includes('stretched-out'));
   assert.ok(FELIS_PALM_STYLES.includes('open-spread'));
   assert.ok(FELIS_PALM_STYLES.includes('soft-fist'));
+  // Scene libraries (2026-12-22 request): ten pre-made
+  // poses saved per scene, 喜怒哀楽 plus greeting,
+  // listening, explaining, surprise, shyness, thinking,
+  // sleepiness and worry.
+  assert.deepEqual(FELIS_SCENES, ['joy', 'anger', 'sorrow',
+    'pleasure', 'greeting', 'listening', 'explaining',
+    'surprised', 'shy', 'thinking', 'sleepy', 'worried']);
+  for (const scene of FELIS_SCENES) {
+    const names = FELIS_SCENE_POSE_NAMES[scene];
+    assert.equal(names.length, 10, scene);
+    assert.equal(new Set(names).size, 10, scene);
+  }
+  assert.match(felis3dJs, /SCENE_POSE_TABLES/);
+  assert.match(felis3dJs, /setScene\(name/);
   for (const marker of [/TAIL_STYLE_POSES/, /PALM_STYLE_POSES/,
     /nextTailShiftAt/, /nextPalmLShiftAt/, /nextPalmRShiftAt/,
     /pickStyle\('tail'/, /pickStyle\(`palm\$\{side\}`/]) {

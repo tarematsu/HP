@@ -168,7 +168,20 @@ knee hug, diamond and perched sitting; propped elbow,
 cheek pillow, figure-four and starfish lying -- picked
 fresh on entering a pose and crossfaded every so often
 while she stays in it (never while walking, talking or
-listening, so gestures layer over the pattern). Toon-step shading with a warm
+listening, so gestures layer over the pattern). On top of
+the stance patterns sit pre-made scene pose libraries
+(2026-12-22): ten saved poses per scene for joy, anger,
+sorrow and pleasure (喜怒哀楽) plus greeting, listening,
+explaining, surprise, shyness, thinking, sleepiness and
+worry. A spoken line or reply picks its scene
+(`sceneForPhrase` / the reply's `scene`), `setScene` rolls
+one of the ten (never the same twice in a row for that
+scene), crossfades it over the loose base animation --
+arms, head, ears, tail, palms, eyelid droop and a small
+bounce/sway -- holds it a few seconds and lets it melt
+away; lying, sleeping and walking fade it out, and direct
+requests (喜んで / 怒ってみて / 悲しい / 楽しい / びっくり /
+照れて / 考えて) play the matching scene. Toon-step shading with a warm
 pink shadow tint, rim light and an inverted-hull outline
 stand in for lilToon. Animation was reworked from recorded
 single-joint and full-motion renders, which caught mirrored

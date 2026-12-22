@@ -1188,5 +1188,9 @@ export function createFelis2D(canvas) {
       if (s.reduced) { s.listenAmp = listening ? 1 : 0; drawIfStill(); }
     },
     hop() { if (!s.reduced) s.hopPhase = 0; },
+    // Scene pose libraries live in the 3D figure; the 2D
+    // fallback keeps the same API and simply stays loose.
+    setScene() {},
+    clearScene() {},
   };
 }

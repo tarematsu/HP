@@ -260,7 +260,33 @@ export function replyToUtterance(rawText, context, random = Math.random) {
   const pick = (ids) => ids[Math.min(ids.length - 1, Math.floor(random() * ids.length))];
   if (!text) return { id: 'reply-hear-fail', sub: '' };
   if (/^(フェリス|ふぇりす|フェリ)$/.test(text)) {
-    return { id: 'tap-called', sub: '', listenAgain: true };
+    return { id: 'tap-called', sub: '', listenAgain: true, scene: 'listening' };
+  }
+  // Direct scene requests and feelings: she plays one of
+  // the ten saved poses for that scene (喜怒哀楽 and co).
+  if (/喜んで|うれしい|嬉しい/.test(text)) {
+    return { id: 'reply-thanks', sub: '', scene: 'joy' };
+  }
+  if (/怒って|ぷんぷん|おこって/.test(text)) {
+    return { id: 'reply-yes', sub: '', scene: 'anger' };
+  }
+  if (/悲しい|かなしい|つらい|泣きたい|悲しんで/.test(text)) {
+    return { id: 'reply-tired', sub: '', pose: 'sit', scene: 'sorrow' };
+  }
+  if (/楽しんで|たのしい|楽しい/.test(text)) {
+    return { id: 'reply-thanks', sub: '', scene: 'pleasure' };
+  }
+  if (/驚いて|びっくり/.test(text)) {
+    return { id: 'reply-unknown2', sub: '', scene: 'surprised' };
+  }
+  if (/照れて|てれて/.test(text)) {
+    return { id: 'reply-cute', sub: '', scene: 'shy' };
+  }
+  if (/考えて|かんがえて/.test(text)) {
+    return { id: 'idle-think', sub: '', scene: 'thinking' };
+  }
+  if (/心配/.test(text)) {
+    return { id: 'idle-cheer', sub: '', scene: 'worried' };
   }
   // Direct pose requests: she answers and moves.
   if (/座って|座りな|お座り/.test(text)) {
@@ -270,7 +296,7 @@ export function replyToUtterance(rawText, context, random = Math.random) {
     return { id: 'reply-yes', sub: '', pose: 'lie' };
   }
   if (/寝て|おやすみなさい|眠って/.test(text)) {
-    return { id: 'reply-night', sub: '', pose: 'sleep' };
+    return { id: 'reply-night', sub: '', pose: 'sleep', scene: 'sleepy' };
   }
   if (/立って|起きて|起き上が/.test(text)) {
     return { id: 'reply-yes', sub: '', pose: 'stand' };
@@ -335,15 +361,15 @@ export function replyToUtterance(rawText, context, random = Math.random) {
     }
     return { id: 'reply-track', sub: '今は流れてないみたい' };
   }
-  if (/ただいま/.test(text)) return { id: 'reply-home', sub: '', gesture: 'wave' };
-  if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '', pose: 'stand', gesture: 'stretch' };
-  if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '', gesture: 'wave' };
-  if (/こんにちは|やっほ|ハロー/.test(text)) return { id: 'reply-hello', sub: '', gesture: 'wave' };
+  if (/ただいま/.test(text)) return { id: 'reply-home', sub: '', gesture: 'wave', scene: 'greeting' };
+  if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '', pose: 'stand', gesture: 'stretch', scene: 'greeting' };
+  if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '', gesture: 'wave', scene: 'greeting' };
+  if (/こんにちは|やっほ|ハロー/.test(text)) return { id: 'reply-hello', sub: '', gesture: 'wave', scene: 'greeting' };
   if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '', pose: 'sleep' };
-  if (/ありがとう|助かった/.test(text)) return { id: 'reply-thanks', sub: '', gesture: 'wave' };
-  if (/かわいい|可愛い|好きだ|大好き/.test(text)) return { id: 'reply-cute', sub: '', gesture: 'wave' };
-  if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '', pose: 'sit' };
-  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '', pose: 'lie' };
+  if (/ありがとう|助かった/.test(text)) return { id: 'reply-thanks', sub: '', gesture: 'wave', scene: 'joy' };
+  if (/かわいい|可愛い|好きだ|大好き/.test(text)) return { id: 'reply-cute', sub: '', gesture: 'wave', scene: 'shy' };
+  if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '', pose: 'sit', scene: 'sleepy' };
+  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '', pose: 'lie', scene: 'sleepy' };
   if (/暑い|あつい/.test(text)) return { id: 'reply-hot', sub: '' };
   if (/寒い|さむい/.test(text)) return { id: 'reply-cold', sub: '' };
   if (/お腹|おなか|腹減|はらへ/.test(text)) return { id: 'reply-hungry', sub: '' };
@@ -353,7 +379,7 @@ export function replyToUtterance(rawText, context, random = Math.random) {
   if (/^(いいえ|違う|ちがう|やだ|いや)/.test(text)) {
     return { id: 'reply-no', sub: '' };
   }
-  return { id: pick(UNKNOWN_IDS), sub: '', listenAgain: true };
+  return { id: pick(UNKNOWN_IDS), sub: '', listenAgain: true, scene: 'thinking' };
 }
 
 // Wake word inside a continuous transcript: returns the
@@ -424,6 +450,46 @@ export function poseForPhrase(id) {
     case 'idle-stretch': return { gesture: 'stretch' };
     case 'idle-break': return { pose: 'sit' };
     case 'greet': return { gesture: 'wave' };
+    default: return null;
+  }
+}
+
+// Scene whose saved pose library (ten poses per scene in
+// felis3d.js: joy / anger / sorrow / pleasure / greeting /
+// listening / explaining / surprised / shy / thinking /
+// sleepy / worried) fits a spoken line, or null. Replies
+// may override with their own scene (see replyToUtterance).
+export function sceneForPhrase(id) {
+  switch (id) {
+    case 'greet': case 'wake': case 'reply-morning':
+    case 'reply-hello': case 'reply-evening': case 'reply-home':
+      return 'greeting';
+    case 'reply-thanks': case 'idle-here': case 'idle-cheer':
+      return 'joy';
+    case 'reply-cute': return 'shy';
+    case 'co2-clear': case 'co2-good': case 'sunny':
+    case 'card-ok': case 'music': case 'idle-quiet':
+    case 'idle-watch':
+      return 'pleasure';
+    case 'co2-high': case 'rain': case 'card-tight':
+    case 'idle-water': case 'reply-hot': case 'reply-cold':
+    case 'reply-hungry':
+      return 'worried';
+    case 'card-used': return 'surprised';
+    case 'reply-tired': case 'reply-sleepy': case 'sleep-soon':
+    case 'late': case 'reply-night': case 'idle-break':
+      return 'sleepy';
+    case 'reply-hear-fail': case 'reply-no': return 'sorrow';
+    case 'idle-think': case 'reply-unknown1':
+    case 'reply-unknown2': case 'reply-unknown3':
+      return 'thinking';
+    case 'tap-what': case 'tap-called': case 'tap-listening':
+      return 'listening';
+    case 'news': case 'electric': case 'reply-time':
+    case 'reply-weather': case 'reply-card': case 'reply-co2':
+    case 'reply-temp': case 'reply-track': case 'reply-yes':
+    case 'idle-day':
+      return 'explaining';
     default: return null;
   }
 }
@@ -872,6 +938,8 @@ function initFelis() {
     // sleep-soon = sit, ...), unless the user recently
     // asked for a specific pose.
     if (Date.now() > poseHoldUntil) applyPoseAction(poseForPhrase(id));
+    const scene = sceneForPhrase(id);
+    if (scene) figureApi.setScene?.(scene);
     const quiet = isQuietHour(new Date().getHours());
     if (!muted && !quiet && (audioUnlocked || force)) playClip(id, phrase.text);
     else flutterMouth(phrase.text);
@@ -1063,6 +1131,7 @@ function initFelis() {
       sub,
       listenAfter: Boolean(reply.listenAgain) && !earOn,
     });
+    if (reply.scene) figureApi.setScene?.(reply.scene);
     if (reply.listenAgain && earOn) {
       awaitingCommandUntil = Date.now() + 15_000;
     }
@@ -1081,6 +1150,7 @@ function initFelis() {
     }
     root.classList.add('listening');
     figureApi.setListening(true);
+    figureApi.setScene?.('listening', 12);
     bubbleText.textContent = '聞いてるわ…';
     bubbleSub.textContent = '';
     bubbleSub.hidden = true;
