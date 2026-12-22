@@ -63,12 +63,20 @@ export const FELIS_CAMERA = {
   standCenterY: 1.20, standDist: 1.98,
   sitCenterY: 0.99, sitDist: 1.96,
 };
-// Outline: a thin, pale warm-brown inverted hull instead
-// of the old near-black line (2026-12-22). Width is in
-// normalised model units; colour alpha blends over the
-// dark panel so the line reads soft, not inked.
+// Outline: a thin inverted hull whose colour is the
+// surface's own colour darkened (lilToon-style coloured
+// outline), not a uniform brown. A single mid-brown at
+// alpha 0.5 blended over the dark night background sank
+// to near-black against her blonde hair and pale skin,
+// and the black CSS drop-shadow halo doubled it
+// (2026-12-22, five variants photographed: current /
+// pale-thin / none / coloured / coloured+rim; coloured
+// won, rim boost washed the skin). Darkening per surface
+// keeps hair lines golden and skin lines pink, so the
+// silhouette separates without an inked edge. Width is
+// in normalised model units.
 export const FELIS_OUTLINE = {
-  width: 0.00075, color: [0.52, 0.40, 0.33, 0.5],
+  width: 0.0006, darken: [0.72, 0.62, 0.60], alpha: 0.85,
 };
 // Render resolution (2026-12-22): the canvas backing store
 // used to be fixed at 480x702 while the stage displays at
@@ -1214,11 +1222,21 @@ const fragShader = (precision) => `
 precision ${precision} float;
 uniform sampler2D uTex; uniform vec4 uColor; uniform float uUseTex;
 uniform vec3 uCam; uniform float uOutlinePass; uniform float uAlphaTest;
+uniform vec4 uOutlineStyle;
 uniform vec4 uGloss; uniform float uHairBand;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 varying vec3 vColor;
 void main() {
-  if (uOutlinePass > 0.5) { gl_FragColor = vec4(0.52, 0.40, 0.33, 0.5); return; }
+  if (uOutlinePass > 0.5) {
+    vec4 ob = uColor;
+    if (uUseTex > 0.5) ob *= texture2D(uTex, vUv);
+    else ob.rgb = pow(ob.rgb, vec3(0.4545));
+    ob.rgb *= vColor;
+    if (uAlphaTest > 0.5 && ob.a < 0.5) discard;
+    gl_FragColor = vec4(ob.rgb * uOutlineStyle.rgb,
+      uOutlineStyle.a);
+    return;
+  }
   vec4 base = uColor;
   if (uUseTex > 0.5) base *= texture2D(uTex, vUv);
   else base.rgb = pow(base.rgb, vec3(0.4545));
@@ -1317,11 +1335,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   }
   for (const name of ['uMvp', 'uModel', 'uOutline', 'uTex', 'uColor',
     'uUseTex', 'uCam', 'uOutlinePass', 'uAlphaTest', 'uSkin',
-    'uGloss', 'uHairBand',
+    'uGloss', 'uHairBand', 'uOutlineStyle',
     'uBlink', 'uMouth', 'uSmile']) {
     loc[name] = gl.getUniformLocation(prog, name);
   }
   loc.uJoints = gl.getUniformLocation(prog, 'uJoints[0]');
+  gl.uniform4f(loc.uOutlineStyle, ...FELIS_OUTLINE.darken,
+    FELIS_OUTLINE.alpha);
 
   const makeTextures = (bitmaps) => bitmaps.map((bmp) => {
     if (!bmp) return null;

@@ -366,9 +366,10 @@ header {
 #felis.figure-loading .felisStage { visibility: hidden; }
 #felis.mode3d .felisCanvas3d {
   display: block; touch-action: none;
-  /* Softer than the shared canvas shadow: the heavy dark
-     halo read as a black outline around her silhouette. */
-  filter: drop-shadow(0 .25rem .7rem rgb(0 0 0 / .30));
+  /* Faint warm shadow only: a black drop-shadow halo
+     doubled the outline and read as a black silhouette
+     edge against the night background (2026-12-22). */
+  filter: drop-shadow(0 .2rem .55rem rgb(20 10 8 / .16));
 }
 #felis.mode2d .felisStage img,
 #felis.mode2d .felisLid,

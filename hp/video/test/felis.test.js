@@ -263,9 +263,12 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.ok(frameTop > 1.68 && frameTop < 1.80,
     `frameTop ${frameTop}`);
   assert.ok(FELIS_CAMERA.sitCenterY < FELIS_CAMERA.standCenterY);
-  // Thin, pale outline instead of the near-black line.
+  // Coloured outline: the surface colour darkened, not a
+  // uniform brown that sinks to black over the night
+  // background (2026-12-22 variant comparison).
   assert.ok(FELIS_OUTLINE.width <= 0.001);
-  assert.ok(FELIS_OUTLINE.color[3] < 0.7);
+  assert.ok(FELIS_OUTLINE.darken.every((v) => v > 0.5 && v < 0.85));
+  assert.ok(FELIS_OUTLINE.alpha > 0.7);
   // Render resolution follows the displayed size at up to
   // 2x supersampling (the fixed 480x702 backing store was
   // upscaled ~1.6x on the tablet and the outline read as
@@ -283,7 +286,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
     { width: 480, height: 702, scale: 1 });
   assert.match(felis3dJs, /EXT_texture_filter_anisotropic/);
   assert.match(felis3dJs, /resizeCanvas\(\)/);
-  assert.match(felis3dJs, /vec4\(0\.52, 0\.40, 0\.33, 0\.5\)/);
+  assert.match(felis3dJs, /uOutlineStyle/);
   // Resting smile: 0.82 read as a fixed uncanny grin over
   // the painted lip arc, so it sits at a natural 0.5.
   assert.equal(FELIS_SMILE_BASE, 0.5);
