@@ -19,7 +19,12 @@ export const ROOM_MODEL = '/felis/room.glb';
 // centred behind her stage.
 export const ROOM_VIEWS = {
   stand: { cam: [1.9, 1.5, 4.9], look: [1.9, 1.02, -1.2] },
-  sit: { cam: [2.4, 1.32, 3.1], look: [2.4, 0.82, -1.35] },
+  // Sitting across the dining table (2026-12-22): she
+  // takes the far chair (x=3.0, z=0.2), the near bench
+  // stays empty in the foreground for the user, as if
+  // sitting opposite her. Camera is offset so she lands
+  // right of centre with the table between.
+  sit: { cam: [2.62, 1.3, 3.55], look: [2.62, 0.8, 0.05] },
   sleep: { cam: [-3.05, 1.72, 3.3], look: [-3.05, 0.5, -0.7] },
 };
 export const ROOM_FOVY = 0.82;

@@ -270,8 +270,8 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
 // camera in room3d.js frames the same spot). Pure.
 export const FELIS_STAGE_SPOTS = {
   stand: { scale: 1, cx: 0.5, cy: null },
-  sit: { scale: 0.54, cx: 0.5, cy: 0.60 },
-  sleep: { scale: 0.68, cx: 0.5, cy: 0.56 },
+  sit: { scale: 0.46, cx: 0.59, cy: 0.57 },
+  sleep: { scale: 0.72, cx: 0.5, cy: 0.54 },
 };
 
 // Which body zone a tap landed on, in figure-relative
