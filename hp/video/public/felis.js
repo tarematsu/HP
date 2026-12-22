@@ -244,7 +244,7 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
     ? [['sit', 0.45], ['stand', 0.30],
       ['gesture:stretch', 0.07], ['gesture:wave', 0.07],
       ['gesture:panel:-1', 0.055], ['gesture:panel:1', 0.055]]
-    : [['stand', 0.42], ['sit', 0.30],
+    : [['stand', 0.30], ['sit', 0.42],
       ['gesture:stretch', 0.09], ['gesture:wave', 0.09],
       ['gesture:panel:-1', 0.08], ['gesture:panel:1', 0.08]];
   const pool = table;
@@ -611,8 +611,12 @@ function initFelis() {
     if (!action) return;
     if (action.pose) setPose(action.pose, { holdMs });
     if (action.gesture) {
-      // Gestures read best standing; she gets up first.
-      if (currentPose !== 'stand') {
+      // Panel play needs her standing at the cards;
+      // stretch/wave read fine seated, and sleeping
+      // always gets up first.
+      if (currentPose === 'sleep'
+          || (action.gesture === 'panel'
+            && currentPose !== 'stand')) {
         setPose('stand', { holdMs });
       }
       figureApi.gesture(action.gesture, action.side ?? 1);
@@ -936,11 +940,14 @@ function initFelis() {
     if (conversationState === 'listening') {
       figureApi.setScene?.('listening', 12);
     }
-    // Talking wakes her: she gets up from the sofa or
-    // the bed to face the conversation standing.
+    // Talking wakes her from bed only: sitting across
+    // the table or on the sofa is a conversation pose,
+    // so she stays seated while chatting (2026-12-22,
+    // she never seemed to sit because every exchange
+    // stood her back up).
     if ((conversationState === 'listening'
         || conversationState === 'speaking')
-        && currentPose !== 'stand') {
+        && currentPose === 'sleep') {
       setPose('stand', { holdMs: 120_000 });
     }
     if (conversationState !== 'speaking') closeMouth();
@@ -1556,6 +1563,7 @@ function initFelis() {
   // Irregular pose changes between conversations. Speaking
   // or listening, hidden pages and reduced-motion pause it.
   // No fetch, no polling: a plain timer.
+  let poseTickCount = 0;
   function poseTick() {
     const demo = location.hash === '#demo';
     later(poseTick, demo ? rand(6000, 10000) : rand(45000, 110000));
@@ -1564,7 +1572,23 @@ function initFelis() {
         || conversationState === 'listening') return;
     if (Date.now() < poseHoldUntil) return;
     const quiet = isQuietHour(new Date().getHours());
-    applyPoseAction(nextPose({ quiet, current: currentPose }));
+    poseTickCount += 1;
+    // First idle moment after load she sits down (chair
+    // opposite or sofa), so the room poses are visible
+    // without waiting on the lottery; sitting then holds
+    // for minutes instead of flickering back to standing.
+    if (poseTickCount === 1 && !quiet
+        && currentPose === 'stand'
+        && !location.hash.includes('stand')) {
+      setPose('sit', { holdMs: rand(180_000, 360_000) });
+      return;
+    }
+    const action = nextPose({ quiet, current: currentPose });
+    if (action.pose === 'sit') {
+      setPose('sit', { holdMs: rand(180_000, 360_000) });
+      return;
+    }
+    applyPoseAction(action);
   }
 
   renderConversationStatus();
@@ -1592,7 +1616,7 @@ function initFelis() {
     later(() => playWhenReady(20), 1500);
   }
   later(gaze, rand(1500, 4000));
-  later(poseTick, location.hash === '#demo' ? 3000 : rand(20000, 45000));
+  later(poseTick, location.hash === '#demo' ? 3000 : rand(7000, 12000));
 }
 
 if (typeof document !== 'undefined') initFelis();
