@@ -561,6 +561,14 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // stronger blush, flat face normals (no grey muzzle
   // band), warmed hair highlight bands.
   assert.equal(base.gltf.extras?.cuteFace, true);
+  // Victoria face transplant (2026-12-23,
+  // scripts/transplant-victoria-face.py): pixiv VRoid beta
+  // AvatarSample_4 is CC0 per pixiv's FAQ and the file's
+  // own metadata; only the face mesh (10 layered material
+  // primitives, sparse morphs mapped to the renderer's
+  // five channels) replaced the old head, hair/ears/tail/
+  // body unchanged. Iris hue-shifted blue -> Felis pink.
+  assert.equal(base.gltf.extras?.victoriaFace, true);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);

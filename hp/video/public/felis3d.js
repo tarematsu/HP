@@ -1585,12 +1585,13 @@ void main() {
     base.a = 1.0;
   }
   // Cheek blush blooms with shy/joy/ecstasy (uBlush set
-  // only on the face mesh; spots are the painted blush
-  // UVs, measured on the cheek verts).
+  // only on the face skin primitive; spots are the painted
+  // blush UVs of the transplanted Victoria face, measured
+  // on the cheek verts).
   if (uBlush > 0.001) {
     float blushD = min(
-      length((vUv - vec2(0.451, 0.347)) / vec2(0.045, 0.028)),
-      length((vUv - vec2(0.549, 0.347)) / vec2(0.045, 0.028)));
+      length((vUv - vec2(0.335, 0.655)) / vec2(0.05, 0.04)),
+      length((vUv - vec2(0.665, 0.655)) / vec2(0.05, 0.04)));
     float blushK = smoothstep(1.0, 0.15, blushD) * uBlush;
     base.rgb = mix(base.rgb, vec3(1.0, 0.52, 0.60), blushK * 0.42);
   }
@@ -1802,7 +1803,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             exprJoy: mk(prim.exprJoy || new Float32Array(verts * 3), 3),
             exprAlert: mk(prim.exprAlert
               || new Float32Array(verts * 3), 3),
-            face: Boolean(prim.exprJoy),
+            // Blush rides only the face skin primitive
+            // (material 'Body'); the transplanted face's
+            // eye/mouth layers share the morphs but their
+            // UVs would put blush on the iris.
+            face: prim.material.name === 'Body'
+              && Boolean(prim.exprJoy),
             skinned: Boolean(prim.joint && prim.weight),
             // Which model's skin (inverse-bind matrices)
             // this item skins with: the base body's, or an
