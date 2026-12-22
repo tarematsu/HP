@@ -133,12 +133,27 @@ lilToon-authored skin texture is retoned warm like the face
 with a COLOR_0 AO bake (underbust, armpits, inner thighs),
 and the white base underwear was removed (2026-12-22). Hair,
 cat ears and tail stay gold. The renderer skins her on the
-GPU (weights remapped to 24 animated bones) and drives the
-real joints: walk swing, stand/sit/lie/sleep poses, wave,
-stretch, head gaze/tilt, ear twitches, tail sway, and
-blink/mouth morphs, sharing the 2D state API. The tail
-carries a constant sideways curl under its sway so it flows
-beside one leg from the front, and lying/sleeping rolls her
+GPU and drives the real joints: walk swing, stand/sit/lie/
+sleep poses, wave, stretch, head gaze/tilt, ear twitches,
+tail sway, and blink/mouth morphs, sharing the 2D state
+API. Skin weights remap to 26 core bones (every tail
+segment included, fitting the WebGL1 minimum uniform
+budget); finger bones join when the GPU reports uniform
+room (46 joints at 200+ vec4, all 56 at 240+), so palms
+curl on real finger joints where the hardware allows and
+ride the hand where it does not. The tail and each palm
+have ten patterns of their own (2026-12-22), rolled and
+crossfaded independently of the pose patterns: the tail
+curls up, rolls tight, stretches straight, hooks like a
+question mark, drags low, wraps to the other side or wags
+fast (most patterns keep a sideways curl bias so it flows
+beside one leg from the front; sleep damps the sway and
+the body-wrap survives per pattern), and her fingers open
+flat or spread, half-close, make a soft fist, a fist, a
+cat paw, a point, a pinky sign or a cup, each hand on its
+own clock with context layered over (wave/stretch open
+the hand, listening clasps it, talking opens it a little,
+sleep relaxes it). Lying/sleeping rolls her
 sideways into one of ten cat-like sleeping patterns
 (hand-pillow curl, hug-knees, sprawl, tight ball, loose
 spoon, arms by her head, supine star, knee pillow,

@@ -57,17 +57,44 @@ export const FELIS_SLEEP_STYLES = [
   'loose-spoon', 'arms-by-head', 'supine-star', 'knee-pillow',
   'mermaid-sleep', 'diagonal-sprawl',
 ];
+// The tail and each palm also have ten patterns of their
+// own, picked and crossfaded independently of the pose
+// patterns above: the tail curls up, stretches out, hooks
+// at the tip or wags while she stands/sits/sleeps, and her
+// fingers open flat, half-close, make a soft fist or a
+// cat paw, each hand on its own clock.
+export const FELIS_TAIL_STYLES = [
+  'relaxed-sway', 'curled-up', 'tight-curl', 'stretched-out',
+  'high-flag', 'low-drag', 'question-hook', 'side-wrap',
+  'excited-wag', 'sleepy-slow',
+];
+export const FELIS_PALM_STYLES = [
+  'relaxed', 'open-spread', 'flat-open', 'soft-fist', 'fist',
+  'half-curl', 'cat-paw', 'one-point', 'pinky', 'cup',
+];
 // Bones the panel actually animates. Skin weights pointing
-// at finer bones (fingers, hair strands, toes...) are
-// remapped to their nearest animated ancestor at load, so
-// 24 joint matrices fit a WebGL1 uniform array.
-export const FELIS_BOOTH_JOINTS = [
+// at finer bones (hair strands, toes...) are remapped to
+// their nearest animated ancestor at load. The core set
+// (26, every tail segment included) fits even the WebGL1
+// minimum uniform budget; finger bones join when the GPU
+// reports room for them (see createFelis3D), so palms curl
+// on real finger joints where the hardware allows and
+// simply ride the hand where it does not.
+export const FELIS_CORE_JOINTS = [
   'Hips', 'Spine', 'Chest', 'Neck', 'Head', 'Ear.L', 'Ear.R',
   'Shoulder.L', 'UpperArm.L', 'LowerArm.L', 'Hand.L',
   'Shoulder.R', 'UpperArm.R', 'LowerArm.R', 'Hand.R',
   'UpperLeg.L', 'LowerLeg.L', 'Foot.L',
   'UpperLeg.R', 'LowerLeg.R', 'Foot.R',
-  'Tail_001', 'Tail_003', 'Tail_005',
+  'Tail_001', 'Tail_002', 'Tail_003', 'Tail_004', 'Tail_005',
+];
+const FINGER_NAMES = ['Thumb', 'Index', 'Middle', 'Ring', 'Little'];
+const FINGER_SEGMENTS = ['Proximal', 'Intermediate', 'Distal'];
+export const FELIS_FINGER_JOINTS = ['L', 'R'].flatMap((side) =>
+  FINGER_NAMES.flatMap((finger) =>
+    FINGER_SEGMENTS.map((seg) => `${finger}${seg}.${side}`)));
+export const FELIS_BOOTH_JOINTS = [
+  ...FELIS_CORE_JOINTS, ...FELIS_FINGER_JOINTS,
 ];
 export const FELIS3D_GESTURES = ['stretch', 'wave'];
 
@@ -432,6 +459,111 @@ const SLEEP_STYLE_POSES = [
   },
 ];
 
+// Tail pattern parameters, blended like the pose styles
+// and applied on top of the stride bounce / sleep wrap:
+// lift pitches the whole tail up, curl is the sideways
+// twist-curl at the base tapering along the segments
+// (negative curls to the other side), tip adds
+// extra hook at the last segments, swayAmp/swayRate drive
+// the travelling sway wave, flick scales the occasional
+// tip flick, and wrapScale says how much of the sleeping
+// body-wrap survives this pattern (a stretched tail stays
+// comparatively straight even asleep). The old fixed tail
+// was roughly lift 0, curl 0.6, tip 0, amp 0.19, rate 1.9.
+const TAIL_STYLE_POSES = [
+  { // relaxed-sway: the everyday loose sideways flow
+    lift: 0.0, curl: 0.58, tip: 0.05,
+    swayAmp: 0.17, swayRate: 1.7, flick: 0.8, wrapScale: 0.9,
+  },
+  { // curled-up: lifted and curled, tip hooked over
+    lift: 0.50, curl: 0.62, tip: 0.55,
+    swayAmp: 0.10, swayRate: 1.3, flick: 0.5, wrapScale: 1.0,
+  },
+  { // tight-curl: rolled into a spiral beside her leg
+    lift: 0.30, curl: 1.05, tip: 0.80,
+    swayAmp: 0.05, swayRate: 0.9, flick: 0.3, wrapScale: 1.1,
+  },
+  { // stretched-out: long and straight behind her
+    lift: 0.24, curl: 0.02, tip: -0.02,
+    swayAmp: 0.07, swayRate: 1.1, flick: 0.6, wrapScale: 0.35,
+  },
+  { // high-flag: held high, waving slowly like a banner
+    lift: 0.68, curl: 0.12, tip: 0.25,
+    swayAmp: 0.14, swayRate: 1.5, flick: 0.7, wrapScale: 0.6,
+  },
+  { // low-drag: hanging low, only the tip stirring
+    lift: -0.30, curl: 0.34, tip: 0.10,
+    swayAmp: 0.05, swayRate: 0.8, flick: 1.1, wrapScale: 0.8,
+  },
+  { // question-hook: straight out, then the tip curls
+    // over into a question mark
+    lift: 0.22, curl: 0.10, tip: 1.00,
+    swayAmp: 0.06, swayRate: 1.0, flick: 0.4, wrapScale: 0.55,
+  },
+  { // side-wrap: wrapped around toward the other leg
+    lift: -0.06, curl: -0.85, tip: 0.30,
+    swayAmp: 0.06, swayRate: 0.9, flick: 0.35, wrapScale: 1.0,
+  },
+  { // excited-wag: fast, wide, happy
+    lift: 0.40, curl: 0.42, tip: 0.12,
+    swayAmp: 0.30, swayRate: 3.4, flick: 1.3, wrapScale: 0.7,
+  },
+  { // sleepy-slow: barely moving, tip twitching in dreams
+    lift: -0.14, curl: 0.72, tip: 0.22,
+    swayAmp: 0.035, swayRate: 0.55, flick: 0.9, wrapScale: 1.05,
+  },
+];
+
+// Palm pattern parameters per hand: curl per finger
+// (0 = straight, 1 = full fist), spread splays the fingers
+// apart, claw shifts the bend from the base joint to the
+// outer joints (cat paw), and thumb is the thumb's own
+// curl across the palm. Measured finger axes: curl is z
+// (+left / -right, mirrored), spread is x (index -, ring
+// and little +, same both hands), thumb opposition is x+.
+const PALM_STYLE_POSES = [
+  { // relaxed: naturally a little curled, never flat-stiff
+    index: 0.28, middle: 0.32, ring: 0.36, little: 0.40,
+    thumb: 0.30, spread: 0.10, claw: 0,
+  },
+  { // open-spread: fingers opened wide, a small paa
+    index: 0.02, middle: 0.02, ring: 0.04, little: 0.06,
+    thumb: 0.05, spread: 1.0, claw: 0,
+  },
+  { // flat-open: open with fingers neatly together
+    index: 0.05, middle: 0.05, ring: 0.06, little: 0.08,
+    thumb: 0.10, spread: -0.25, claw: 0,
+  },
+  { // soft-fist: loosely held, fingertips resting in
+    index: 0.62, middle: 0.66, ring: 0.70, little: 0.74,
+    thumb: 0.45, spread: 0, claw: 0,
+  },
+  { // fist: a proper little guu
+    index: 0.95, middle: 0.98, ring: 1.0, little: 1.0,
+    thumb: 0.70, spread: -0.1, claw: 0,
+  },
+  { // half-curl: halfway closed, thoughtful
+    index: 0.48, middle: 0.50, ring: 0.54, little: 0.58,
+    thumb: 0.38, spread: 0.15, claw: 0.15,
+  },
+  { // cat-paw: base joints open, outer joints hooked
+    index: 0.55, middle: 0.58, ring: 0.60, little: 0.62,
+    thumb: 0.35, spread: 0.45, claw: 1.0,
+  },
+  { // one-point: index out, the rest folded away
+    index: 0.03, middle: 0.92, ring: 0.95, little: 0.97,
+    thumb: 0.62, spread: 0, claw: 0,
+  },
+  { // pinky: little finger up, a tiny promise sign
+    index: 0.90, middle: 0.94, ring: 0.96, little: 0.04,
+    thumb: 0.58, spread: 0.2, claw: 0,
+  },
+  { // cup: the whole palm rounded like holding water
+    index: 0.42, middle: 0.46, ring: 0.50, little: 0.55,
+    thumb: 0.30, spread: -0.35, claw: 0.35,
+  },
+];
+
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -485,7 +617,7 @@ const quatEuler = (x, y, z) => quatMul(
   quatAxis(0, 1, 0, y), quatMul(quatAxis(1, 0, 0, x), quatAxis(0, 0, 1, z)));
 
 // --- minimal GLB reader -----------------------------------------
-function parseGlb(buffer) {
+function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
   const view = new DataView(buffer);
   if (view.getUint32(0, true) !== 0x46546c67) throw new Error('not glb');
   const jsonLen = view.getUint32(12, true);
@@ -575,7 +707,7 @@ function parseGlb(buffer) {
   let skin = null;
   if (json.skins && json.skins.length) {
     const joints = json.skins[0].joints;
-    const essential = FELIS_BOOTH_JOINTS
+    const essential = jointNames
       .map((name) => (json.nodes || [])
         .findIndex((node) => node.name === name))
       .filter((i) => i >= 0);
@@ -649,12 +781,16 @@ function parseGlb(buffer) {
 }
 
 // --- renderer -----------------------------------------------------
-const VERT = `
+// The joint uniform array is sized to the GPU: core bones
+// always, finger bones when MAX_VERTEX_UNIFORM_VECTORS
+// leaves room (each mat4 costs 4 vec4 uniforms on top of
+// the ~12 the rest of the shader uses).
+const vertShader = (jointCount) => `
 attribute vec3 aPos; attribute vec3 aNorm; attribute vec2 aUv;
 attribute vec4 aJoint; attribute vec4 aWeight;
 attribute vec3 aBlink; attribute vec3 aMouth; attribute vec3 aColor;
 uniform mat4 uMvp; uniform mat4 uModel; uniform float uOutline;
-uniform mat4 uJoints[24]; uniform float uSkin;
+uniform mat4 uJoints[${jointCount}]; uniform float uSkin;
 uniform float uBlink; uniform float uMouth;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 varying vec3 vColor;
@@ -719,11 +855,21 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true })
     || canvas.getContext('experimental-webgl');
   if (!gl) return null;
+  // Finger bones need uniform room: all 56 joints at 240+
+  // vec4, proximal+intermediate fingers (46, distal joints
+  // ride their parent) at 200+, core-only 26 below that --
+  // the WebGL1 minimum is 128, and the core set fits it.
+  const uniformVecs = gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) || 128;
+  const fingerJoints = uniformVecs >= 240 ? FELIS_FINGER_JOINTS
+    : uniformVecs >= 200
+      ? FELIS_FINGER_JOINTS.filter((name) => !name.includes('Distal'))
+      : [];
+  const jointNames = [...FELIS_CORE_JOINTS, ...fingerJoints];
   let model;
   try {
     const res = await fetch(FELIS_BASE_MODEL);
     if (!res.ok) return null;
-    model = parseGlb(await res.arrayBuffer());
+    model = parseGlb(await res.arrayBuffer(), jointNames);
   } catch {
     return null;
   }
@@ -736,7 +882,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     return sh;
   };
   const prog = gl.createProgram();
-  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
+  gl.attachShader(prog,
+    compile(gl.VERTEX_SHADER, vertShader(jointNames.length)));
   gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
@@ -897,6 +1044,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     nextLieShiftAt: 0,
     sleepStyle: 0, sleepWeights: null, sleepWeightTargets: null,
     nextSleepShiftAt: 0,
+    tailStyle: 0, tailWeights: null, tailWeightTargets: null,
+    nextTailShiftAt: 14,
+    palmLStyle: 0, palmLWeights: null, palmLWeightTargets: null,
+    nextPalmLShiftAt: 6,
+    palmRStyle: 0, palmRWeights: null, palmRWeightTargets: null,
+    nextPalmRShiftAt: 11,
     sleepStirT: 9, sleepRootX: 0.42, sleepRootY: 0.38,
     sleepScale: 0.66, lieTurn: 0, lieRoll: 1.18, moveVel: 0, prevMoveBlend: 0,
     yaw: 0, yawTarget: 0, pitch: 0, pitchTarget: 0,
@@ -912,6 +1065,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   const STYLE_TABLES = {
     stand: STAND_STYLE_POSES, sit: SIT_STYLE_POSES,
     lie: LIE_STYLE_POSES, sleep: SLEEP_STYLE_POSES,
+    tail: TAIL_STYLE_POSES,
+    palmL: PALM_STYLE_POSES, palmR: PALM_STYLE_POSES,
   };
   for (const name of Object.keys(STYLE_TABLES)) {
     const weights = STYLE_TABLES[name].map((_, i) => (i === 0 ? 1 : 0));
@@ -1012,9 +1167,31 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     for (const name of Object.keys(STYLE_TABLES)) {
       const weights = s[`${name}Weights`];
       const targets = s[`${name}WeightTargets`];
-      const rate = name === 'sleep' || name === 'lie' ? 0.45 : 0.8;
+      // Tail and palms drift between patterns a little
+      // faster than whole-body repositioning, still never
+      // a snap.
+      const rate = name === 'sleep' || name === 'lie' ? 0.45
+        : name === 'tail' ? 0.55
+        : name.startsWith('palm') ? 1.1 : 0.8;
       for (let i = 0; i < weights.length; i++) {
         weights[i] = ease(weights[i], targets[i], rate);
+      }
+    }
+    // Tail and palm patterns re-roll on their own clocks,
+    // independent of pose: the tail every quarter minute or
+    // so, each hand more often and out of step, everything
+    // much slower asleep.
+    if (!s.reduced && s.t > s.nextTailShiftAt) {
+      pickStyle('tail', false);
+      s.nextTailShiftAt = s.t + (s.sleepy > 0.5
+        ? 50 + Math.random() * 40 : 16 + Math.random() * 18);
+    }
+    for (const side of ['L', 'R']) {
+      const key = `nextPalm${side}ShiftAt`;
+      if (!s.reduced && s.t > s[key]) {
+        pickStyle(`palm${side}`, false);
+        s[key] = s.t + (s.sleepy > 0.5
+          ? 40 + Math.random() * 35 : 9 + Math.random() * 12);
       }
     }
     if (!s.reduced && s.pose === 'sleep' && s.lie > 0.95
@@ -1491,6 +1668,71 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       setAnim('Hand.R', null,
         [s.handLagR, wob(22.1, 0.66) * 0.08 * loose,
           wob(23.5, 0.76) * 0.11 * loose], null);
+      // Palms: each hand drifts between its ten patterns
+      // (open, half-closed, soft fist, cat paw...) on its
+      // own clock, with context layered over -- waving and
+      // stretching open the hand, listening clasps it,
+      // talking opens it a little, sleep relaxes it into a
+      // gentle curl. Finger axes measured on the rig: curl
+      // z (+left / -right), spread x (index -, ring/little
+      // +, same both hands), thumb opposition x+. On GPUs
+      // without uniform room for finger joints these
+      // rotations simply have no skinned bone to move.
+      const palmPose = (side) => {
+        const pose = blendStyles(PALM_STYLE_POSES,
+          s[`palm${side}Weights`]);
+        const toward = (target, k) => {
+          if (k <= 0.001) return;
+          for (const key of Object.keys(target)) {
+            pose[key] = lerp(pose[key] || 0, target[key], clamp(k, 0, 1));
+          }
+        };
+        toward(PALM_STYLE_POSES[3], s.listenK * 0.75); // soft fist clasp
+        toward(PALM_STYLE_POSES[1], s.talking ? 0.30 * s.talkEnergy : 0);
+        toward({ index: 0.45, middle: 0.48, ring: 0.52,
+          little: 0.56, thumb: 0.40, spread: 0.05, claw: 0 },
+          s.sleepy * 0.45);
+        if (s.gesture === 'stretch' && s.gestureT < 2.8) {
+          toward(PALM_STYLE_POSES[1], stretchK);
+        }
+        if (side === 'L' && s.gesture === 'wave' && s.gestureT < 2.6) {
+          const k = smooth((s.gestureT - 0.16) / 0.45)
+            * (1 - smooth((s.gestureT - 2.0) / 0.55));
+          toward(PALM_STYLE_POSES[1], k);
+        }
+        if (actArmShake > 0 && (side === 'L') === actLeft) {
+          toward(PALM_STYLE_POSES[1], actArmShake * 0.8);
+        }
+        return pose;
+      };
+      const SPREAD_X = { index: -0.16, middle: -0.03,
+        ring: 0.13, little: 0.22 };
+      for (const side of ['L', 'R']) {
+        const pose = palmPose(side);
+        const curlSign = side === 'L' ? 1 : -1;
+        const seedBase = side === 'L' ? 51.3 : 63.7;
+        FINGER_NAMES.forEach((finger, fi) => {
+          const key = finger.toLowerCase();
+          const curl = clamp((pose[key] || 0)
+            + wob(seedBase + fi * 1.37, 0.8) * 0.035 * loose, 0, 1.05);
+          const claw = pose.claw || 0;
+          const segCurl = finger === 'Thumb'
+            ? [0.85, 0.70, 0.50]
+            : [1.15 * (1 - 0.62 * claw),
+              1.35 * (0.82 + 0.38 * claw),
+              0.78 * (0.85 + 0.30 * claw)];
+          FINGER_SEGMENTS.forEach((seg, si) => {
+            const spreadX = si === 0
+              ? (finger === 'Thumb'
+                ? 0.38 * curl - 0.22 * (pose.spread || 0)
+                : SPREAD_X[key] * (pose.spread || 0)
+                  * (1 - curl * 0.7))
+              : 0;
+            setAnim(`${finger}${seg}.${side}`, null,
+              [spreadX, 0, curlSign * segCurl[si] * curl], null);
+          });
+        });
+      }
       setAnim('Shoulder.L', null,
         [wob(24.7, 0.5) * 0.02 * loose, 0,
           0.05 + s.listenK * 0.10 + actShrug * 0.14
@@ -1676,39 +1918,63 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         [earLag, 0, (twitchLeft ? twitch : 0) + actShrug * 0.08], null);
       setAnim('Ear.R', null,
         [earLag, 0, (twitchLeft ? 0 : -twitch) - actShrug * 0.08], null);
-      const tailAmp = s.sleepy > 0.5 ? 0.06 : 0.19;
-      const tailRate = s.sleepy > 0.5 ? 0.8 : 1.9;
+      // The tail runs its own ten patterns, independent of
+      // pose: curled up, stretched straight, hooked like a
+      // question mark, wagging fast, dragging low... The
+      // blended pattern sets lift/curl/tip-hook/sway, the
+      // stride bounce and sleep wrap layer over it, and
+      // sleep damps the sway whatever the pattern. Without
+      // some sideways curl the tail would hang dead-straight
+      // between her legs from the front; most patterns keep
+      // a bias so it flows beside one leg, cat-like. Each
+      // segment carries its own noise and the tip flicks
+      // now and then, so it is never metronomic.
+      const tailStyle = blendStyles(TAIL_STYLE_POSES, s.tailWeights);
+      const tailAmp = tailStyle.swayAmp
+        * (s.sleepy > 0.5 ? 0.35 : 1);
+      const tailRate = tailStyle.swayRate
+        * (s.sleepy > 0.5 ? 0.55 : 1);
       const tailBounce = Math.sin(2 * p - 0.8) * 0.07 * mb
         + hopAir * 0.18 + wob(38.7, 1.1) * 0.025 * loose;
-      // A constant sideways curl under the sway: without it
-      // the tail hangs dead-straight between her legs from
-      // the front; biased, it flows out beside one leg and
-      // the tip hooks, cat-like, in every pose. The curl
-      // itself wanders, each segment carries its own noise,
-      // and the tip flicks now and then, so the tail is
-      // always faintly in motion rather than metronomic.
-      const curl = wob(39.9, 0.30) * 0.11 * loose;
+      const curlWander = wob(39.9, 0.30) * 0.11 * loose;
       const flick = Math.pow(
         Math.max(0, Math.sin(s.t * 0.53 + 1.2)), 24)
-        * (s.sleepy > 0.5 ? 0.10 : 0.38) * loose;
+        * (s.sleepy > 0.5 ? 0.10 : 0.38)
+        * tailStyle.flick * loose;
       // Asleep, the tail wraps around her curled body
-      // instead of hanging straight behind her.
-      const tailWrap = sleepPose.tail * lieK;
-      setAnim('Tail_001', null,
-        [tailBounce,
-          0.60 + curl + tailWrap
-            + Math.sin(s.t * tailRate) * tailAmp
-            + wob(41.1, 0.9) * 0.045 * loose, 0], null);
-      setAnim('Tail_003', null,
-        [tailBounce * 0.8,
-          0.46 + curl * 0.8 + tailWrap * 0.8
-            + Math.sin(s.t * tailRate - 0.7) * tailAmp
-            + wob(42.3, 1.0) * 0.055 * loose, 0], null);
-      setAnim('Tail_005', null,
-        [tailBounce * 0.6 + flick * 0.4,
-          0.42 + curl * 0.6 + tailWrap * 0.6
-            + Math.sin(s.t * tailRate - 1.4) * tailAmp * 1.2
-            + wob(43.5, 1.15) * 0.065 * loose + flick, 0], null);
+      // instead of hanging straight behind her -- unless
+      // the pattern is a stretched one, which keeps some
+      // of its straightness (wrapScale).
+      const tailWrap = sleepPose.tail * lieK * tailStyle.wrapScale;
+      // Per-segment shape. Measured tail axes: x bends the
+      // tail sideways, y twists it (the bind tail curves
+      // down her back, so twist is what swings the curve
+      // out beside a leg -- that is the curl), and z
+      // pitches it up (negative) or down/forward. Curl
+      // tapers from base to tip, the tip hook concentrates
+      // on the last segments, lift is shared along the
+      // tail, and the sway wave travels outward.
+      const TAIL_SEGS = ['Tail_001', 'Tail_002', 'Tail_003',
+        'Tail_004', 'Tail_005'];
+      TAIL_SEGS.forEach((name, i) => {
+        const u = i / (TAIL_SEGS.length - 1); // 0 base .. 1 tip
+        const curlK = 1 - 0.38 * u;
+        const tipK = u * u;
+        const sway = Math.sin(s.t * tailRate - u * 1.4) * tailAmp;
+        setAnim(name, null,
+          [tailBounce * (1 - 0.12 * i)
+              + sway * (0.55 + 0.55 * u)
+              + wob(41.1 + i * 1.2, 0.9 + i * 0.08)
+                * (0.035 + 0.010 * i) * loose,
+            tailStyle.curl * 0.42 * curlK
+              + tailStyle.tip * 0.60 * tipK
+              + curlWander * curlK + tailWrap * curlK
+              + sway * 0.35
+              + flick * tipK,
+            -tailStyle.lift * 0.34
+              - tailStyle.tip * 0.38 * tipK
+              - flick * 0.35 * tipK], null);
+      });
       return;
     }
     const breathe = Math.sin(s.t * 1.15) * 0.006;
@@ -1807,7 +2073,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         }
         return worlds.get(node);
       };
-      const jointData = new Float32Array(24 * 16);
+      const jointData = new Float32Array(jointNames.length * 16);
       model.skin.nodes.forEach((nodeIndex, i) => {
         const joint = multiply(worldOf(model.nodes[nodeIndex]),
           model.skin.inverseBind[i]);

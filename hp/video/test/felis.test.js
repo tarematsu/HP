@@ -385,18 +385,31 @@ test('3d renderer is lazy-imported and jointed', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
   const { FELIS3D_POSES, FELIS3D_GESTURES, FELIS_STAND_STYLES,
-    FELIS_SIT_STYLES, FELIS_LIE_STYLES, FELIS_SLEEP_STYLES } =
+    FELIS_SIT_STYLES, FELIS_LIE_STYLES, FELIS_SLEEP_STYLES,
+    FELIS_TAIL_STYLES, FELIS_PALM_STYLES } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'lie', 'sleep']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
   // Every pose has ten cute, feminine patterns, not one
-  // stiff pose each (2026-12-22 request).
+  // stiff pose each (2026-12-22 request). The tail and
+  // each palm have ten patterns of their own too, rolled
+  // independently of pose (2026-12-22 request).
   for (const styles of [FELIS_STAND_STYLES, FELIS_SIT_STYLES,
-    FELIS_LIE_STYLES, FELIS_SLEEP_STYLES]) {
+    FELIS_LIE_STYLES, FELIS_SLEEP_STYLES,
+    FELIS_TAIL_STYLES, FELIS_PALM_STYLES]) {
     assert.equal(styles.length, 10);
     assert.equal(new Set(styles).size, 10);
   }
   assert.ok(FELIS_SLEEP_STYLES.includes('cat-curl'));
+  assert.ok(FELIS_TAIL_STYLES.includes('tight-curl'));
+  assert.ok(FELIS_TAIL_STYLES.includes('stretched-out'));
+  assert.ok(FELIS_PALM_STYLES.includes('open-spread'));
+  assert.ok(FELIS_PALM_STYLES.includes('soft-fist'));
+  for (const marker of [/TAIL_STYLE_POSES/, /PALM_STYLE_POSES/,
+    /nextTailShiftAt/, /nextPalmLShiftAt/, /nextPalmRShiftAt/,
+    /pickStyle\('tail'/, /pickStyle\(`palm\$\{side\}`/]) {
+    assert.match(felis3dJs, marker);
+  }
   assert.match(html, /<canvas class="felisCanvas3d"/);
   assert.match(css, /#felis\.mode3d \.felisCanvas3d \{ display: block;/);
   assert.match(felisJs, /import\('\..felis3d\.js'\)/);
@@ -414,7 +427,8 @@ test('booth felis base is bundled, no outfit layer', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
   const { FELIS_BASE_MODEL,
-    FELIS_GOLD_TINT, FELIS_BOOTH_JOINTS,
+    FELIS_GOLD_TINT, FELIS_BOOTH_JOINTS, FELIS_CORE_JOINTS,
+    FELIS_FINGER_JOINTS,
     isHairOrEarMaterial } = await import('../public/felis3d.js');
   assert.equal(FELIS_BASE_MODEL, '/felis/felis-base.glb');
   assert.deepEqual(FELIS_GOLD_TINT, [1.0, 0.76, 0.32, 1]);
@@ -437,14 +451,22 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // outline pass standing in for lilToon.
   assert.match(felis3dJs, /normalizeMat/);
   assert.match(felis3dJs, /CLAMP_TO_EDGE/);
-  assert.match(felis3dJs, /uJoints\[24\]/);
+  // Joint uniform array is sized to the GPU: core bones
+  // (every tail segment) always fit the WebGL1 minimum,
+  // finger bones join when uniform room allows, so palms
+  // curl on real finger joints where hardware permits.
+  assert.match(felis3dJs, /uJoints\[\$\{jointCount\}\]/);
+  assert.match(felis3dJs, /MAX_VERTEX_UNIFORM_VECTORS/);
   assert.match(felis3dJs, /aBlink/);
   assert.match(felis3dJs, /outline: imported/);
   for (const joint of ['Hips', 'Head', 'UpperArm.L', 'LowerArm.R',
-    'UpperLeg.L', 'Tail_001']) {
+    'UpperLeg.L', 'Tail_001', 'Tail_005',
+    'IndexProximal.L', 'ThumbDistal.R']) {
     assert.ok(FELIS_BOOTH_JOINTS.includes(joint), joint);
   }
-  assert.equal(FELIS_BOOTH_JOINTS.length, 24);
+  assert.equal(FELIS_CORE_JOINTS.length, 26);
+  assert.equal(FELIS_FINGER_JOINTS.length, 30);
+  assert.equal(FELIS_BOOTH_JOINTS.length, 56);
   const readGlb = async (name) => {
     const buf = await readFile(
       new URL(`../public/felis/${name}`, import.meta.url));
@@ -482,11 +504,12 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.ok(body, 'morph targets');
   assert.ok(body.extras.targetNames.some((n) => /blink/i.test(n)));
   assert.ok(body.extras.targetNames.some((n) => /v_aa/i.test(n)));
-  // Pose naturalness: the tail carries a constant sideways
-  // curl under its sway (not dead-straight between her legs
-  // from the front), lying rolls sideways like the 2D
+  // Pose naturalness: most tail patterns keep a sideways
+  // curl bias under the sway (not dead-straight between her
+  // legs from the front), lying rolls sideways like the 2D
   // figure instead of tipping below the frame.
-  assert.match(felis3dJs, /0\.60 \+ curl \+ tailWrap/);
+  assert.match(felis3dJs, /tailStyle\.curl \* 0\.42 \* curlK/);
+  assert.match(felis3dJs, /tailWrap \* curlK/);
   assert.match(felis3dJs, /s\.lieRoll \* s\.lie/);
   // Sleep styles blend and reposition while asleep, and an
   // idle back-turn never carries into sit/lie/sleep/gesture.
