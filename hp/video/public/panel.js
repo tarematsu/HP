@@ -13,14 +13,6 @@
 // writes are introduced: the dashboard snapshot is the same one
 // the native panel already fetches, cached in the Worker.
 
-// Tauri widget windows load this same page with
-// ?widget=felis|cards: one frameless window per
-// widget on the desktop, instead of the full kiosk panel.
-// No parameter keeps the kiosk layout unchanged.
-export function widgetMode(search) {
-  const value = new URLSearchParams(search ?? '').get('widget');
-  return ['felis', 'cards'].includes(value) ? value : '';
-}
 const TOKEN_KEY = 'hp-panel-token';
 const CACHE_KEY = 'hp-panel-cache';
 const POLL_MS = 5 * 60_000;
@@ -392,8 +384,6 @@ function showPanel() {
 }
 
 function init() {
-  const widget = widgetMode(location.search);
-  if (widget) document.body.dataset.widget = widget;
   document.getElementById('panelReloadButton')
     .addEventListener('click', () => {
       // Cache-busting replace so a kiosk tap always picks

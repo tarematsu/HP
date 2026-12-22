@@ -386,8 +386,7 @@ origin the CSP allows in `connect-src`). The bubble and
 mouth follow the streamed transcript; the heard user text
 shows as the bubble sub-line; scene messages can drive the
 saved scene poses. The same messages may arrive as
-`felis-conversation` CustomEvents when the Tauri widget
-injects them. The 話す button sends `{type:'talk'}` to the
+`felis-conversation` CustomEvents. The 話す button sends `{type:'talk'}` to the
 bridge to start a call without the wake word. Her voice is realtime local synthesis (2026-12-22):
 chibi-tts add-voice trained on the gaming PC from the G
 (幼い系) irodori reference (741/748 teacher clips passed,
@@ -439,25 +438,3 @@ Run it as a user service after the resident
 sensor / Hey Muse services; the panel needs no special
 permissions and can restart independently.
 
-## Tauri desktop widgets
-
-`hp/tauri-widget/` is a Tauri (WebKitGTK) Linux app that
-puts the panel on the desktop as three frameless windows
-instead of the fullscreen kiosk: Felis transparent and
-always on top, the information cards, and the fixed
-YouTube media slot as a video-only window. Each
-window loads this page with `?widget=felis|cards|media`;
-only the felis window runs the 3D figure and only the
-media window loads the embeds, so the other windows stay
-light. Window geometry persists in
-`~/.config/homepanel-widget/layout.json`; drag by the top
-edge strip. Build/install/update via
-`hp/tauri-widget/scripts/install.sh` (autostart entry
-included); panel content updates from the cloud without
-rebuilding. Verified on the Surface Go 2026-12-22: built
-in 7m01s on-device, binary 7.3MB, three windows at about
-420-570MB PSS total, YouTube embed plays in WebKitGTK.
-The Chromium kiosk remains the
-fallback until the widgets are proven in daily use.
-Conversation reaches either shell through the loopback
-bridge WebSocket or injected `felis-conversation` events.

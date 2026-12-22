@@ -21,9 +21,8 @@
 // TranscriptDelta text to this panel over a loopback
 // WebSocket, so the right-hand chat and her mouth follow the actual
 // conversation. The same messages may also arrive as
-// `felis-conversation` CustomEvents (the Tauri widget can
-// inject them), which keeps the panel usable where the
-// loopback socket is blocked. Her voice is realtime local
+// `felis-conversation` CustomEvents, which keeps the
+// panel usable where the loopback socket is blocked. Her voice is realtime local
 // synthesis (2026-12-22): each completed transcript
 // sentence is spoken by chibi-tts with the Felis add-voice
 // model (G reference) in a Web Worker (felis-tts-worker.js,
@@ -291,10 +290,6 @@ export function gazeTargetForPoint(
 function initFelis() {
   const root = document.getElementById('felis');
   if (!root) return;
-  // Tauri widget windows: only the felis widget runs her;
-  // cards/media windows skip the 3D figure entirely.
-  const widget = new URLSearchParams(location.search).get('widget');
-  if (widget && widget !== 'felis') return;
   const figure = root.querySelector('.felisFigure');
   const chatLog = document.getElementById('chatLog');
   const chatState = document.getElementById('chatState');
@@ -530,7 +525,7 @@ function initFelis() {
     // the camera) keeps the touch-part map, which is in
     // stage-relative coordinates, exactly where it was,
     // and adds no render pixels. A stage that fits the
-    // screen (narrow / widget windows) stays centred.
+    // screen (narrow windows) stays centred.
     const y = height > innerHeight
       ? innerHeight - height * 0.84
       : (innerHeight - height) / 2;
@@ -877,7 +872,7 @@ function initFelis() {
     });
   }
   connectBridge();
-  // Tauri widget injection path: same messages, no socket.
+  // CustomEvent injection path: same messages, no socket.
   addEventListener('felis-conversation', (event) => {
     handleConversationMessage(event.detail);
   });

@@ -5,7 +5,6 @@ import {
   estimateYen,
   latestEnvironment,
   weatherSymbol,
-  widgetMode,
   yen,
 } from '../public/panel.js';
 
@@ -102,11 +101,3 @@ test('no media cards; dashboard left, chat right', async () => {
   assert.doesNotMatch(js, /youtube-nocookie|initMedia|tver|stationhead|syndication/i);
 });
 
-test('tauri widget mode splits felis and cards windows', () => {
-  assert.equal(widgetMode('?widget=felis'), 'felis');
-  assert.equal(widgetMode('?widget=cards'), 'cards');
-  assert.equal(widgetMode('?widget=media'), '');
-  assert.equal(widgetMode(''), '');
-  assert.equal(widgetMode('?widget=nope'), '');
-  assert.match(css, /body\[data-widget="felis"\] \{ background: transparent/);
-});

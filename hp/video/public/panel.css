@@ -30,8 +30,7 @@ body {
    black. The layer is slightly oversized and drifts very
    slowly (transform only, composited) for a parallax
    sense of depth; a fixed foreground sheen/vignette sits
-   above the cards but below Felis. The transparent felis
-   widget hides both layers again below. */
+   above the cards but below Felis. */
 body::before {
   content: "";
   position: fixed;
@@ -517,29 +516,6 @@ header {
   .felisStage { animation: none; }
   .felisFigure, #felis, .felisFlip, .felisStage { transition: none; }
 }
-
-/* Tauri desktop widgets (?widget=felis|cards):
-   one frameless window per widget. The felis window is
-   transparent so she stands on the desktop itself;
-   cards stack in one column. The media widget went away
-   with the YouTube panel (2026-12-22). */
-body[data-widget="felis"] { background: transparent; overflow: hidden; }
-body[data-widget="felis"]::before,
-body[data-widget="felis"]::after { display: none; }
-body[data-widget="felis"] #panel,
-body[data-widget="felis"] #panelReloadButton { display: none; }
-body[data-widget="felis"] #felis {
-  width: min(100vw, calc(100dvh * 480 / 702));
-}
-body[data-widget="felis"] #chatCard { display: none; }
-body[data-widget="cards"] #felis { display: none; }
-body[data-widget="cards"] #grid {
-  grid-template-columns: 1fr;
-  grid-template-rows: none;
-  grid-template-areas: "weather" "room" "energy" "chat";
-  overflow: auto;
-}
-body[data-widget="felis"] #pairing { display: none; }
 
 /* Panel play (2026-12-22): while Felis reaches a hand
    over a side panel and plays with it, that panel
