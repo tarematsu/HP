@@ -345,6 +345,39 @@ function tickClock() {
   });
 }
 
+// Weekly Muse token usage, pushed by the aggregation job
+// to R2 via POST /v1/token-usage (2026-12-22). Read with
+// the same paired-device token as the dashboard; when no
+// value has been pushed yet the pill stays hidden rather
+// than showing a made-up number.
+export function tokenUsageLabel(payload) {
+  const data = record(payload);
+  const weekly = num(data.weeklyPercent);
+  if (weekly === null) return '';
+  const extra = num(data.extraPercent);
+  return extra === null
+    ? `今週 ${Math.round(weekly)}%`
+    : `今週 ${Math.round(weekly)}%・追加 ${Math.round(extra)}%`;
+}
+async function refreshTokenUsage(token) {
+  const node = document.getElementById('tokenUsage');
+  if (!node || !token) return;
+  try {
+    const response = await fetch('/v1/token-usage', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) return;
+    const label = tokenUsageLabel(await response.json());
+    if (!label) return;
+    node.textContent = '';
+    node.append(document.createTextNode('トークン '));
+    const bold = document.createElement('b');
+    bold.textContent = label;
+    node.append(bold);
+    node.hidden = false;
+  } catch { /* keep the last shown value */ }
+}
+
 function setFreshness(fetchedAt, note) {
   const node = document.getElementById('freshness');
   if (!fetchedAt) { node.textContent = note ?? ''; return; }
@@ -458,8 +491,12 @@ function init() {
     setFreshness(state.fetchedAt);
   }
   refresh(state);
+  refreshTokenUsage(token);
   setInterval(() => {
-    if (!document.hidden) refresh(state);
+    if (!document.hidden) {
+      refresh(state);
+      refreshTokenUsage(token);
+    }
   }, POLL_MS);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && Date.now() - state.fetchedAt > 60_000) refresh(state);

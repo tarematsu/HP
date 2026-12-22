@@ -1,0 +1,126 @@
+import { json } from "./http";
+import { etagJsonResponse } from "./response";
+import type { Env } from "./sources";
+
+// Weekly Muse token usage for the Web panel header
+// (2026-12-22). The aggregation job reads the local
+// subscription status and pushes the percentages here;
+// the panel reads them as a paired device. R2 only, so
+// neither direction costs D1 rows. Writes accept only
+// ASSETS_TOKEN (the job token, never shipped to devices);
+// reads need a paired device, like /v1/assets.
+// Body: { weekly_percent, extra_percent?, updated_at? }.
+
+const R2_KEY = "token-usage/latest.json";
+
+export interface TokenUsagePayload {
+  weeklyPercent: number;
+  extraPercent?: number;
+  updatedAt: string;
+}
+
+function percent(value: unknown): number | null {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 100
+    ? Math.round(parsed * 10) / 10
+    : null;
+}
+
+export function parseTokenUsage(
+  body: unknown,
+  now: number,
+): TokenUsagePayload | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  const weeklyPercent = percent(record.weekly_percent);
+  if (weeklyPercent === null) return null;
+  let extraPercent: number | undefined;
+  if (record.extra_percent !== undefined && record.extra_percent !== null) {
+    const parsed = percent(record.extra_percent);
+    if (parsed === null) return null;
+    extraPercent = parsed;
+  }
+  let updatedAtMs = now;
+  if (record.updated_at !== undefined && record.updated_at !== null) {
+    const parsed = typeof record.updated_at === "number"
+      ? record.updated_at
+      : Date.parse(String(record.updated_at));
+    if (!Number.isFinite(parsed) || parsed <= 0
+        || parsed > now + 86_400_000) {
+      return null;
+    }
+    updatedAtMs = parsed;
+  }
+  return {
+    weeklyPercent,
+    ...(extraPercent !== undefined ? { extraPercent } : {}),
+    updatedAt: new Date(updatedAtMs).toISOString(),
+  };
+}
+
+function validStoredPayload(value: unknown): TokenUsagePayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const weeklyPercent = percent(record.weeklyPercent);
+  if (weeklyPercent === null) return null;
+  const extraPercent = percent(record.extraPercent);
+  const updatedAt = typeof record.updatedAt === "string"
+      && Number.isFinite(Date.parse(record.updatedAt))
+    ? record.updatedAt
+    : new Date(0).toISOString();
+  return {
+    weeklyPercent,
+    ...(extraPercent !== null ? { extraPercent } : {}),
+    updatedAt,
+  };
+}
+
+export async function receiveTokenUsage(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "invalid json" }, { status: 400 });
+  }
+  const payload = parseTokenUsage(body, Date.now());
+  if (!payload) return json({ error: "invalid token usage payload" }, { status: 400 });
+  if (!env.DATA_BUCKET) {
+    return json({ error: "token usage storage unavailable" }, { status: 503 });
+  }
+  // Stale-overwrite guard, same as card usage.
+  try {
+    const existing = await env.DATA_BUCKET.get(R2_KEY);
+    if (existing) {
+      const prev = validStoredPayload(
+        JSON.parse(await existing.text()) as unknown);
+      if (prev && Date.parse(prev.updatedAt)
+          > Date.parse(payload.updatedAt)) {
+        return json({ ok: true, stale: true, ...prev });
+      }
+    }
+  } catch { /* unreadable mirror: proceed */ }
+  await env.DATA_BUCKET.put(R2_KEY, JSON.stringify(payload), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  return json({ ok: true, ...payload });
+}
+
+export async function readTokenUsage(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  if (env.DATA_BUCKET) {
+    try {
+      const object = await env.DATA_BUCKET.get(R2_KEY);
+      if (object) {
+        const payload = validStoredPayload(
+          JSON.parse(await object.text()) as unknown);
+        if (payload) return etagJsonResponse(request, payload);
+      }
+    } catch { /* fall through to 404 */ }
+  }
+  return json({ error: "no token usage" }, { status: 404 });
+}

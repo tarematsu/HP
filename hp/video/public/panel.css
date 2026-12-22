@@ -113,22 +113,27 @@ body::after {
   flex-direction: column;
   padding: 1.15rem 1.35rem 1.3rem;
 }
+/* Date/time, weekly token usage and the settings gear
+   cluster in the top-right corner (2026-12-22); the
+   header row itself stays clear of the centre Felis. */
 header {
   display: flex;
   align-items: center;
-  gap: 1.15rem;
+  justify-content: flex-end;
+  gap: 1rem;
   flex-wrap: wrap;
   margin-bottom: 1.05rem;
-  /* Room for the settings gear in the top-left corner. */
-  padding-left: 3.6rem;
+  /* Room for the settings gear in the top-right corner. */
+  padding-right: 3.6rem;
+  text-align: right;
 }
 
-/* Settings: gear fixed top-left, card drops below it.
+/* Settings: gear fixed top-right, card drops below it.
    Shows the free-conversation bridge state (the fixed
    phrase voice settings were removed 2026-12-22). */
 #panelSettingsButton {
   position: fixed;
-  left: .8rem;
+  right: .8rem;
   top: .8rem;
   z-index: 30;
   width: 2.7rem;
@@ -226,7 +231,7 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
 }
 #panelSettings {
   position: fixed;
-  left: .8rem;
+  right: .8rem;
   top: 3.9rem;
   z-index: 30;
   width: min(21rem, calc(100vw - 1.6rem));
@@ -253,7 +258,7 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   line-height: 1.45;
 }
 #clock {
-  font-size: 3.55rem; font-weight: 640; line-height: 1;
+  font-size: 2.9rem; font-weight: 640; line-height: 1;
   letter-spacing: -.015em; font-variant-numeric: tabular-nums;
   text-shadow: 0 .25rem 1.6rem rgb(2 6 14 / .55);
 }
@@ -261,8 +266,16 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   font-size: 1.08rem; color: var(--muted); font-weight: 600;
   letter-spacing: .14em;
 }
-#freshness {
-  margin-left: auto; color: var(--muted); font-size: .9rem;
+#tokenUsage {
+  color: var(--muted); font-size: .9rem;
+  padding: .38rem .9rem; border: 1px solid var(--line);
+  border-radius: 999px; background: rgb(255 255 255 / .07);
+  backdrop-filter: blur(14px) saturate(150%);
+  letter-spacing: .06em; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#tokenUsage b { color: var(--warm); font-weight: 700; }
+#freshness { color: var(--muted); font-size: .9rem;
   padding: .38rem .9rem; border: 1px solid var(--line);
   border-radius: 999px; background: rgb(255 255 255 / .07);
   backdrop-filter: blur(14px) saturate(150%);
@@ -270,21 +283,20 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
 }
 #freshness.stale { color: #ffc46b; }
 
-/* The three dashboard cards concentrate on the left
-   (2026-12-22) and the conversation chat is fixed on the
-   right, Muse-chat style: her words stream in on the left
-   of the chat column, the user's recognized speech lands
-   as a bubble on its right. Felis keeps the centre. */
+/* Layout (2026-12-22): the three dashboard cards stack
+   on the right, the conversation sits bottom-left as a
+   game-style dialogue tab showing only Felis's latest
+   message, and Felis keeps the centre. */
 #grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(18rem, 24.5rem) 1fr minmax(19rem, 26rem);
+  grid-template-columns: minmax(20rem, 29rem) 1fr minmax(18rem, 24.5rem);
   grid-template-rows: 1.28fr .92fr 1.12fr;
   grid-template-areas:
-    "weather . chat"
-    "room . chat"
-    "energy . chat";
+    ". . weather"
+    ". . room"
+    "chat . energy";
   gap: 1rem;
 }
 .card {
@@ -374,7 +386,9 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
     grid-template-columns: 1fr;
     grid-template-rows: none;
     grid-template-areas: "weather" "room" "energy" "chat";
+    /* header cluster wraps above the stacked cards */
   }
+  header { justify-content: flex-start; text-align: left; padding-right: 3.6rem; }
   .card { min-height: 13rem; }
   #clock { font-size: 2.6rem; }
 }
@@ -517,38 +531,48 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   transform: scaleY(calc(.25 + var(--mouth) * .95));
   transform-origin: 50% 30%;
 }
-/* Conversation chat (right column, fixed): Muse-chat
-   style. Felis speaks as plain text on the left with a
-   small name label; the user's recognized speech is a
-   rounded bubble on the right. Newest at the bottom,
-   auto-scrolled by felis.js. */
+/* Conversation (bottom-left, 2026-12-22): a game-style
+   dialogue tab. Only Felis's latest message shows, under
+   a name plate that straddles the top border; her words
+   stream in place. The user's recognized speech and pet
+   notes no longer land here. */
+#chatCard {
+  overflow: visible;
+  border-radius: 1.1rem;
+  background: linear-gradient(165deg,
+    rgb(20 28 44 / .82), rgb(10 16 28 / .78));
+  border: 1px solid rgb(255 207 153 / .35);
+  box-shadow: var(--glass-shadow),
+    inset 0 0 0 1px rgb(255 255 255 / .05);
+  padding: 1.35rem 1.4rem 1.1rem;
+}
+.chatNamePlate {
+  position: absolute;
+  left: 1.1rem;
+  top: 0;
+  transform: translateY(-50%);
+  padding: .28rem 1.1rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 207 153 / .45);
+  background: linear-gradient(155deg,
+    rgb(64 48 28 / .95), rgb(38 30 20 / .95));
+  color: #ffe3bb;
+  font-size: .95rem;
+  font-weight: 700;
+  letter-spacing: .22em;
+  box-shadow: 0 .4rem 1.2rem rgb(2 6 14 / .45);
+}
 #chatLog {
-  flex: 1; min-height: 0; overflow-y: auto;
-  display: flex; flex-direction: column; gap: .85rem;
-  padding: .15rem .1rem .3rem;
-  scrollbar-width: none;
+  flex: 1; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+  padding: .1rem .1rem .2rem;
 }
-#chatLog::-webkit-scrollbar { display: none; }
 .chatEmpty {
-  margin: auto 0; text-align: center; color: var(--muted);
-  font-size: .98rem; line-height: 1.6;
+  margin: auto 0; color: var(--muted);
+  font-size: 1.05rem; line-height: 1.6;
 }
-.chatMsg { max-width: 92%; font-size: 1.02rem; line-height: 1.55; }
-.chatMsg .chatName {
-  display: block; margin-bottom: .22rem;
-  color: var(--muted); font-size: .76rem; font-weight: 700;
-  letter-spacing: .18em;
-}
-.chatMsg.felis { align-self: flex-start; }
+.chatMsg { font-size: 1.18rem; line-height: 1.65; }
 .chatMsg.felis .chatBody { white-space: pre-wrap; word-break: break-word; }
-.chatMsg.user {
-  align-self: flex-end;
-  padding: .55rem .9rem;
-  border-radius: 1.25rem 1.25rem .35rem 1.25rem;
-  background: linear-gradient(155deg, rgb(125 216 247 / .30), rgb(125 216 247 / .16));
-  border: 1px solid rgb(125 216 247 / .28);
-  white-space: pre-wrap; word-break: break-word;
-}
 .chatMsg.streaming .chatBody::after {
   content: ""; display: inline-block;
   width: .5rem; height: .5rem; margin-left: .35rem;
@@ -558,7 +582,7 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
 }
 @keyframes chat-pulse { 50% { opacity: .25; } }
 #chatState {
-  padding-top: .6rem; color: var(--muted);
+  padding-top: .5rem; color: var(--muted);
   font-size: .88rem; letter-spacing: .08em;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -585,10 +609,10 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
    10 over the grid), so it reads as overlaying the
    panel surface. */
 .card { transition: box-shadow 1.2s ease, border-color 1.2s ease; }
-body.panel-play-left #weatherCard,
-body.panel-play-left #roomCard,
-body.panel-play-left #energyCard,
-body.panel-play-right #chatCard {
+body.panel-play-right #weatherCard,
+body.panel-play-right #roomCard,
+body.panel-play-right #energyCard,
+body.panel-play-left #chatCard {
   border-color: rgb(255 201 138 / .55);
   box-shadow: var(--glass-shadow),
     0 0 2.6rem rgb(255 190 120 / .28),

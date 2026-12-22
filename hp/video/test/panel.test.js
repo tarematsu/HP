@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   estimateYen,
   latestEnvironment,
+  tokenUsageLabel,
   weatherSymbol,
   yen,
 } from '../public/panel.js';
@@ -75,13 +76,16 @@ test('weather symbols and latest environment point', () => {
   assert.equal(yen(null), '--');
 });
 
-test('no media cards; dashboard left, chat right', async () => {
-  // 2026-12-22: YouTube panel deleted (TVer/X/Stationhead
-  // already gone). The three dashboard cards concentrate
-  // on the left and the conversation chat is fixed on the
-  // right. Card interiors are styled in panel.css, or they
-  // collapse into a scrolling vertical list.
-  for (const id of ['weatherCard', 'roomCard', 'energyCard', 'chatCard']) {
+test('no media cards; dashboard right, dialogue bottom-left', async () => {
+  // 2026-12-22 layout: the three dashboard cards stack on
+  // the right, the conversation is a game-style dialogue
+  // tab bottom-left showing only Felis's latest message
+  // under a name plate, and date/time, weekly token usage
+  // and the settings gear cluster top-right. Card
+  // interiors are styled in panel.css, or they collapse
+  // into a scrolling vertical list.
+  for (const id of ['weatherCard', 'roomCard', 'energyCard', 'chatCard',
+    'clock', 'dateLine', 'tokenUsage', 'panelSettingsButton']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   for (const gone of ['youtubeCard', 'tverCard', 'xCard',
@@ -90,14 +94,32 @@ test('no media cards; dashboard left, chat right', async () => {
     assert.doesNotMatch(html, new RegExp(gone), gone);
     assert.doesNotMatch(css, new RegExp(gone), gone);
   }
-  assert.match(css, /"weather \. chat"/);
-  assert.match(css, /"room \. chat"/);
-  assert.match(css, /"energy \. chat"/);
+  assert.match(css, /"\. \. weather"/);
+  assert.match(css, /"\. \. room"/);
+  assert.match(css, /"chat \. energy"/);
+  assert.match(html, /class="chatNamePlate">フェリス</);
+  assert.match(css, /\.chatNamePlate \{/);
+  assert.match(css, /#panelSettingsButton \{[^}]*right: /s);
+  assert.match(css, /header \{[^}]*justify-content: flex-end/s);
   for (const cls of ['hours', 'hour', 'big', 'sub', 'chart',
     'energySummary', 'plugs']) {
     assert.match(css, new RegExp(`\\.${cls} \\b|\\.${cls} \\{|\\.${cls},`), cls);
   }
   const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /youtube-nocookie|initMedia|tver|stationhead|syndication/i);
+  assert.match(js, /\/v1\/token-usage/);
+  const felisJs = await readFile(
+    new URL('../public/felis.js', import.meta.url), 'utf8');
+  // Only Felis's latest message: the log is replaced, and
+  // the user's speech is not rendered in the dialogue tab.
+  assert.match(felisJs, /chatLog\.replaceChildren\(\)/);
+  assert.match(felisJs, /function showUserChat\(\) \{ \/\* not shown/);
 });
 
+test('token usage label', () => {
+  assert.equal(tokenUsageLabel({ weeklyPercent: 100, extraPercent: 10 }),
+    '今週 100%・追加 10%');
+  assert.equal(tokenUsageLabel({ weeklyPercent: 42.4 }), '今週 42%');
+  assert.equal(tokenUsageLabel({}), '');
+  assert.equal(tokenUsageLabel(null), '');
+});

@@ -29,6 +29,7 @@ import {
 } from "./device_control";
 import { getDeviceSync } from "./device_sync";
 import { readCardUsage, receiveCardUsage } from "./card_usage";
+import { readTokenUsage, receiveTokenUsage } from "./token_usage";
 import { readAssets, receiveAssets } from "./assets";
 import {
   readEnvironmentHistory,
@@ -455,6 +456,23 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (!await authorizedAssetsRead(request, env)
         && !authorizedCardUsage(request, env)) return unauthorized();
     return readCardUsage(request, env);
+  }
+
+  if (path === "/v1/token-usage") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // Weekly Muse token usage for the panel header: the
+    // aggregation job writes with ASSETS_TOKEN, the panel
+    // reads as a paired device. R2 only, no D1 rows.
+    if (request.method === "POST"
+        ? !authorizedAssetsWrite(request, env)
+        : !await authorizedAssetsRead(request, env)) {
+      return unauthorized();
+    }
+    return request.method === "POST"
+      ? receiveTokenUsage(request, env)
+      : readTokenUsage(request, env);
   }
 
   if (path === "/v1/refresh") {

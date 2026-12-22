@@ -754,45 +754,27 @@ function initFelis() {
     step();
   }
 
+  // Game-style dialogue tab (2026-12-22): only Felis's
+  // latest message shows under the static name plate,
+  // streaming in place. The user's recognized speech and
+  // pet notes are not displayed here any more.
   let felisMsg = null; // streaming Felis message body element
-  let userMsg = null; // streaming user bubble element
-  function chatAppend(className, name = '') {
-    if (!chatLog) return null;
-    chatLog.querySelector('.chatEmpty')?.remove();
-    const msg = document.createElement('div');
-    msg.className = `chatMsg ${className}`;
-    if (name) {
-      const label = document.createElement('span');
-      label.className = 'chatName';
-      label.textContent = name;
-      msg.append(label);
-    }
-    const body = document.createElement('span');
-    body.className = 'chatBody';
-    msg.append(body);
-    chatLog.append(msg);
-    while (chatLog.children.length > 60) chatLog.firstChild.remove();
-    chatLog.scrollTop = chatLog.scrollHeight;
-    return body;
-  }
   function showFelisChat(text, final) {
+    if (!chatLog) return;
     if (!felisMsg) {
-      felisMsg = chatAppend('felis streaming', 'フェリス');
+      chatLog.replaceChildren();
+      const msg = document.createElement('div');
+      msg.className = 'chatMsg felis streaming';
+      felisMsg = document.createElement('span');
+      felisMsg.className = 'chatBody';
+      msg.append(felisMsg);
+      chatLog.append(msg);
     }
-    if (!felisMsg) return;
     felisMsg.textContent = text;
     felisMsg.parentElement.classList.toggle('streaming', !final);
     if (final) felisMsg = null;
-    if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
   }
-  function showUserChat(text, final) {
-    if (!text.trim()) return;
-    if (!userMsg) userMsg = chatAppend('user');
-    if (!userMsg) return;
-    userMsg.textContent = text;
-    if (final) userMsg = null;
-    if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
-  }
+  function showUserChat() { /* not shown in the dialogue tab */ }
   function renderChatState() {
     if (!chatState) return;
     const labels = {

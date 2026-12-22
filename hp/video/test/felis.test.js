@@ -81,7 +81,7 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   // Settings gear now reports the conversation bridge state.
   assert.match(html, /id="panelSettingsButton"/);
   assert.match(html, /id="conversationStatus"/);
-  assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
+  assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*right: [^;]+;[^}]*top: /s);
   assert.doesNotMatch(html, /data-figure=/);
   assert.doesNotMatch(felisJs, /indexedDB/);
   assert.match(html, /id="felis" class="figure-loading"/);
@@ -224,7 +224,7 @@ test('2d felis changes pose freely, following context', () => {
   assert.match(felis2dJs, /setPose\(pose\)/);
   assert.match(felis2dJs, /gesture\(name\)/);
   assert.match(felis2dJs, /pose = 'stand'/);
-  assert.match(css, /\.chatMsg\.user \{/);
+  assert.match(css, /\.chatNamePlate \{/);
   assert.match(css, /#chatLog \{/);
   assert.doesNotMatch(felis2dJs, /fetch\(/);
 });
@@ -810,7 +810,8 @@ test('panel play reaches, traces, presses and withdraws', async () => {
   assert.ok(felisPanelPlay(5.0).press < 1e-9);
   // Wiring: stage slides toward the panel, it lights up.
   assert.match(felisJs, /panel-play-left/);
-  assert.match(css, /body\.panel-play-right #chatCard/);
+  assert.match(css, /body\.panel-play-left #chatCard/);
+  assert.match(css, /body\.panel-play-right #weatherCard/);
 });
 
 test('physio sway separates pelvis, CoM and force timing', async () => {
