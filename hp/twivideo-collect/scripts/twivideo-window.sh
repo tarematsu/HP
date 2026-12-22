@@ -11,7 +11,7 @@ relay_pid=$!
 chromium \
   --user-data-dir="$HOME/.config/twivideo-chromium" \
   --load-extension="$HOME/.local/share/felis-twivideo/extension" \
-  --app="https://twivideo.net/?trending#felis-start" \
+  --app="https://twivideo.net/?trending" \
   --window-size=420,700 --window-position=1040,40 \
   --no-first-run --disable-dev-shm-usage \
   --blink-settings=imagesEnabled=false &
