@@ -265,6 +265,27 @@ as a weight-blended membrane, a deltoid cap fills the
 joint, and shoulder weights are diffused across the seam;
 checked in Blender T-pose/half/down/up. Model checks now
 include arm-moving poses, not the bind pose alone.
+`scripts/refine-felis-shoulder.py` (2026-12-22, user
+feedback: the arm area still looked wrong, possibly
+embedded / too far in) then reshapes that cap: measured
+against the arm (axis y 0.913, z -0.008, radius 0.023)
+the cap sat forward and low (front z 0.030, bottom
+y 0.873, ending |x| 0.104 before the first arm ring)
+and read as a ball joint. It is now an arm-aligned
+teardrop (centre |x| 0.095, radii 0.055/0.023/0.021,
+ends buried in torso and arm), UVs come from the
+nearest skin vertex instead of one flat texel, the
+armpit membrane is pulled into the hollow, and the
+whole arm chain shifts outward 0.010 (mesh by
+arm-weight share, UpperArm pivots and inverse bind
+matrices to match). The RINNE original was measured
+and photographed for this: transplant joints and
+shoulder cross-sections match the scaled original
+exactly, so the merge shifted nothing inward -- but
+the original UpperArm joint (|x| 0.064) sits inside
+the torso half-width (0.075 at chest height), so
+hanging arms read as embedded in the original too;
+the outward shift is a deliberate deviation.
 `scripts/pink-felis-texture.py` (same day, user feedback)
 adds a pink blood-flush to both skin sheets (median
 251,227,215 -> 251,220,202 on face and body alike, so

@@ -637,6 +637,22 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // now part of the model check, not bind pose only.
   assert.equal(gltf.extras?.armpitRepaired, true);
   assert.equal(gltf.extras?.texturePink, true);
+  // Shoulder refine (2026-12-22 user feedback: arm area
+  // still wrong, maybe arms should sit further out).
+  // The deltoid cap was a ball forward/low of the arm
+  // axis; refine-felis-shoulder.py remaps it to an
+  // arm-aligned teardrop, pulls the armpit membrane
+  // into the hollow, and shifts the arm chain out
+  // 0.010. The RINNE original was measured/photographed
+  // for this: transplant joints and shoulder slices
+  // match the scaled original exactly (nothing shifted
+  // inward in the merge), but the original UpperArm
+  // joint |x| 0.064 sits inside the torso half-width
+  // 0.075, so hanging arms read as embedded either way.
+  // Checked in gaming-PC Blender close-ups down/half/T/
+  // up/front/back, flat and textured.
+  assert.equal(gltf.extras?.shoulderRefined, true);
+  assert.equal(gltf.extras?.armOutward, 0.01);
   for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
     assert.match(felis3dJs, marker);
   }

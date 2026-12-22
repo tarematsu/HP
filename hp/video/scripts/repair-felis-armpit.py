@@ -263,8 +263,16 @@ def main():
         cap_uv = [sum(u[k] for u in torso_uv) / len(torso_uv)
                   for k in range(2)] if torso_uv else [0.5, 0.5]
         for side, suffix in ((1, "L"), (-1, "R")):
-            centre = [side * 0.075, 0.906, 0.002]
-            radii = [0.029, 0.033, 0.028]
+            # Arm-aligned teardrop, not a ball: the first
+            # cap (centre 0.075/0.906/0.002, radii
+            # 0.029/0.033/0.028) sat forward and low of the
+            # arm axis (y 0.913, z -0.008, radius 0.023)
+            # and read as a ball joint in every pose
+            # (2026-12-22 user feedback, close-up renders).
+            # refine-felis-shoulder.py reshapes existing
+            # GLBs to this and shifts the arm chain out.
+            centre = [side * 0.095, 0.914, -0.009]
+            radii = [0.055, 0.023, 0.021]
             seg, rings_n = 20, 12
             cap_start = len(pos)
             for ri in range(rings_n + 1):
@@ -277,19 +285,22 @@ def main():
                     p = [centre[k] + d[k] * radii[k]
                          for k in range(3)]
                     pos.append(p)
-                    normals.append(d)
+                    n = [d[k] / radii[k] for k in range(3)]
+                    nl = math.sqrt(sum(v * v for v in n)) or 1
+                    normals.append([v / nl for v in n])
                     uvs.append(list(cap_uv))
-                    shade = round(235 + 20 * d[1])
+                    shade = round(232 + 8 * d[1])
                     colors.append([shade, shade, shade, 255])
                     # Inner half rides the torso, outer half
                     # the arm; smooth across the joint.
                     t = min(1.0, max(0.0,
-                        (side * p[0] - 0.055) / 0.05))
+                        (side * p[0] - 0.05) / 0.07))
+                    t = t * t * (3 - 2 * t)
                     j, w = blend_weights(
-                        {joint_index["Chest"]: 0.7,
-                         joint_index[f"Shoulder.{suffix}"]: 0.3},
-                        {joint_index[f"Shoulder.{suffix}"]: 0.35,
-                         joint_index[f"UpperArm.{suffix}"]: 0.65},
+                        {joint_index["Chest"]: 0.65,
+                         joint_index[f"Shoulder.{suffix}"]: 0.35},
+                        {joint_index[f"Shoulder.{suffix}"]: 0.25,
+                         joint_index[f"UpperArm.{suffix}"]: 0.75},
                         t)
                     joints.append(j)
                     weights.append(w)
