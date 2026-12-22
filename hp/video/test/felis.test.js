@@ -900,6 +900,12 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.ok(yaeba.tipY < 0.985);
   assert.ok(yaeba.addedVerts > 20 && yaeba.addedVerts < 120);
   assert.ok(yaeba.addedTris > 50);
+  // Yaeba moved a little inward (2026-12-23 user
+  // feedback, scripts/move-felis-yaeba-inward.py):
+  // centre x 0.0082 -> 0.0060, 0.5mm forward along
+  // the lip curve, morph follow unchanged.
+  assert.equal(yaeba.centreX, 0.006);
+  assert.ok(yaeba.movedInwardMm > 1 && yaeba.movedInwardMm < 4);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
