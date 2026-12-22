@@ -188,9 +188,12 @@ test('2d felis changes pose freely, following context', () => {
   for (let i = 0; i < 200; i += 1) {
     const next = nextPose({ quiet: false, current: 'stand' });
     assert.ok(next.pose === undefined || next.pose === 'stand');
-    seen.add(next.pose ?? `gesture:${next.gesture}`);
+    seen.add(next.pose ?? (next.side === undefined
+      ? `gesture:${next.gesture}`
+      : `gesture:${next.gesture}:${next.side}`));
   }
-  for (const name of ['stand', 'gesture:stretch', 'gesture:wave']) {
+  for (const name of ['stand', 'gesture:stretch', 'gesture:wave',
+    'gesture:panel:-1', 'gesture:panel:1']) {
     assert.ok(seen.has(name), name);
   }
   assert.match(felisJs, /setScene/);
@@ -217,7 +220,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_RENDER, felisRenderSize } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand']);
-  assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
+  assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave', 'panel']);
   // Every pose has ten cute, feminine patterns, not one
   // stiff pose each (2026-12-22 request). The tail and
   // each palm have ten patterns of their own too, rolled
@@ -765,4 +768,27 @@ test('touch pets her and never rotates her', async () => {
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
   assert.match(src, /drag\.petted/);
   assert.doesNotMatch(src, /drag\.rotating|yawPerPx/);
+});
+
+test('panel play reaches, traces, presses and withdraws', async () => {
+  const { felisPanelPlay, FELIS_PANEL_PLAY_SECONDS } =
+    await import('../public/felis3d.js');
+  assert.equal(FELIS_PANEL_PLAY_SECONDS, 5.4);
+  // Starts and ends withdrawn, fully reached mid-play.
+  assert.equal(felisPanelPlay(0).reach, 0);
+  assert.ok(felisPanelPlay(2.6).reach > 0.99);
+  assert.ok(felisPanelPlay(5.4).reach < 1e-9);
+  // The trace actually moves in a circle while playing.
+  const a = felisPanelPlay(1.8);
+  const b = felisPanelPlay(3.2);
+  assert.ok(Math.hypot(a.traceX - b.traceX,
+    a.traceY - b.traceY) > 0.8);
+  // Two presses, none while reaching or withdrawing.
+  assert.ok(felisPanelPlay(1.9).press > 0.9);
+  assert.ok(felisPanelPlay(3.2).press > 0.9);
+  assert.equal(felisPanelPlay(0.4).press, 0);
+  assert.ok(felisPanelPlay(5.0).press < 1e-9);
+  // Wiring: stage slides toward the panel, it lights up.
+  assert.match(felisJs, /panel-play-left/);
+  assert.match(css, /body\.panel-play-right #chatCard/);
 });

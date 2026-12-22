@@ -402,7 +402,7 @@ function init() {
       url.searchParams.set('r', String(Date.now()));
       location.replace(url);
     });
-  if (location.hash === '#demo') {
+  if (location.hash.startsWith('#demo')) {
     showPanel();
     render(DEMO);
     setFreshness(Date.now(), 'サンプル表示');

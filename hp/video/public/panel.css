@@ -540,3 +540,24 @@ body[data-widget="cards"] #grid {
   overflow: auto;
 }
 body[data-widget="felis"] #pairing { display: none; }
+
+/* Panel play (2026-12-22): while Felis reaches a hand
+   over a side panel and plays with it, that panel
+   lights up softly where she touches it -- a warm glow
+   and a brighter rim, fading with the gesture. The
+   hand itself renders above the cards (stage z-index
+   10 over the grid), so it reads as overlaying the
+   panel surface. */
+.card { transition: box-shadow 1.2s ease, border-color 1.2s ease; }
+body.panel-play-left #weatherCard,
+body.panel-play-left #roomCard,
+body.panel-play-left #energyCard,
+body.panel-play-right #chatCard {
+  border-color: rgb(255 201 138 / .55);
+  box-shadow: var(--glass-shadow),
+    0 0 2.6rem rgb(255 190 120 / .28),
+    inset 0 0 3.2rem rgb(255 205 150 / .13);
+}
+@media (prefers-reduced-motion: reduce) {
+  .card { transition: none; }
+}

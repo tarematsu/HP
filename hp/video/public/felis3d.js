@@ -276,7 +276,33 @@ export function felisBodyHit(x, y) {
       : y < 0.75 ? 0.22 : 0.19;
   return Math.abs(x - 0.5) <= half;
 }
-export const FELIS3D_GESTURES = ['stretch', 'wave'];
+export const FELIS3D_GESTURES = ['stretch', 'wave', 'panel'];
+
+// Panel play (2026-12-22): she reaches one hand out over
+// the dashboard cards (left) or the chat column (right)
+// -- the stage sits above the cards (z-index 10 over 1),
+// so the hand literally overlays the panel -- traces a
+// small circle on its surface as if playing with it,
+// presses twice, then withdraws. Pure envelope so the
+// timing stays testable: reach eases in over ~1.15s,
+// holds while trace/press play, and melts back by 5.4s.
+export const FELIS_PANEL_PLAY_SECONDS = 5.4;
+export function felisPanelPlay(t) {
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  const smooth = (v) => { const u = clamp01(v); return u * u * (3 - 2 * u); };
+  const bump = (a, b) => Math.sin(clamp01((t - a) / (b - a)) * Math.PI) ** 2;
+  const reach = smooth(t / 1.15)
+    * (1 - smooth((t - 4.1) / 1.3));
+  const traceK = bump(1.35, 4.05);
+  const angle = clamp01((t - 1.35) / 2.7) * Math.PI * 2;
+  return {
+    reach,
+    traceX: Math.cos(angle) * traceK,
+    traceY: Math.sin(angle) * traceK,
+    // Two soft presses on the panel surface.
+    press: Math.max(bump(1.65, 2.15), bump(2.95, 3.45)) * reach,
+  };
+}
 
 // Standing/sitting style offsets in the renderer's measured
 // bone axes (arm x- swings forward, arm z lowers/raises
@@ -1591,7 +1617,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     foreLagL: -0.3, foreLagLV: 0, foreLagR: -0.3, foreLagRV: 0,
     handLagL: 0, handLagLV: 0, handLagR: 0, handLagRV: 0,
     idleAct: null, idleActT: 9, idleActDir: 1, nextIdleActAt: 7,
-    gesture: null, gestureT: 9,
+    gesture: null, gestureT: 9, gestureSide: 1,
     scene: null, sceneIndex: -1, sceneK: 0, sceneUntil: 0,
     sceneLast: {},
     standStyle: 0, standWeights: null, standWeightTargets: null,
@@ -1770,9 +1796,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // the wriggle envelope and settles back after.
       const tickleSmile = s.reduced ? 0
         : Math.sin(clamp(s.tickleT / 1.1, 0, 1) * Math.PI) ** 2;
+      const panelSmile = s.gesture === 'panel'
+        ? felisPanelPlay(s.gestureT).reach : 0;
       smileTarget = Math.min(0.85,
         smileTarget + 0.08 * s.talkEnergy
-        + 0.04 * tickleSmile);
+        + 0.04 * tickleSmile + 0.10 * panelSmile);
       s.smile = ease(s.smile, smileTarget, 3.2);
     }
     // Pose styles crossfade slowly; while she stays in a
@@ -2105,6 +2133,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const actLegSway = s.idleAct === 'legSway' ? actK : 0;
       const actFoot = s.idleAct === 'footShuffle' ? actK : 0;
       const actLeft = s.idleActDir < 0;
+      // Panel play envelope + which side she reaches to
+      // (-1 viewer-left cards, +1 viewer-right chat).
+      const panelPlay = s.gesture === 'panel'
+        ? felisPanelPlay(s.gestureT)
+        : { reach: 0, traceX: 0, traceY: 0, press: 0 };
+      const panelK = panelPlay.reach;
+      const panelSide = s.gestureSide < 0 ? -1 : 1;
       // Sitting foot-tap (feet alternate) and a slow sleeping
       // sigh ride the same idle clock.
       const footTap = s.sit > 0.7 && !s.talking
@@ -2120,7 +2155,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         + Math.sin(s.t * 1.9) * sceneOff('sway')
         // Tickle wriggle is sideways only: a tap never
         // bounces her up or down in the knees-up frame.
-        - tickleSide * tzSide * 0.003;
+        - tickleSide * tzSide * 0.003
+        // Leaning her weight toward the panel she plays
+        // with (the stage itself also slides that way).
+        + panelSide * panelK * 0.020;
       s.rootY = (0.002 - 0.013 * (0.5 - 0.5 * Math.cos(2 * p))
           - 0.003) * mb
         + breath * 0.0022 * breathAmp * (1 - mb)
@@ -2293,6 +2331,42 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         foreLZ = lerp(foreLZ, -0.95, stretchK);
         foreRZ = lerp(foreRZ, 0.95, stretchK);
         s.rootY += 0.016 * stretchK;
+      }
+      if (panelK > 0.001) {
+        // Reach one hand out over the panel: upper arm
+        // just below horizontal and carried forward (the
+        // hand lands on the panel surface in front of
+        // her, overlaying the card), elbow kept loosely
+        // bent, forearm angled a touch outward so the
+        // hand clears her hair/torso. While she plays,
+        // the hand traces a small circle (traceX/Y ride
+        // the forearm/upper arm) and presses twice
+        // (press pushes the whole arm forward). The far
+        // arm counterbalances low behind her.
+        // She faces the viewer, so reaching to the
+        // viewer-left cards uses her right arm and vice
+        // versa. The reach is diagonal forward-down-out
+        // rather than straight sideways: a fully sideways
+        // arm ran off the canvas edge (photographed
+        // 2026-12-22), while coming toward the viewer
+        // keeps the hand in frame and reads as landing
+        // on the panel surface in front of her.
+        const trace = panelPlay;
+        if (panelSide < 0) {
+          armRZ = lerp(armRZ, -0.48 - trace.traceY * 0.07, panelK);
+          armRX = lerp(armRX, -0.80 - trace.press * 0.10, panelK);
+          foreRX = lerp(foreRX, -0.42 + trace.press * 0.07, panelK);
+          foreRZ = lerp(foreRZ, 0.20 + trace.traceX * 0.11, panelK);
+          armLX = lerp(armLX, 0.16, panelK * 0.7);
+          foreLX = lerp(foreLX, -0.30, panelK * 0.7);
+        } else {
+          armLZ = lerp(armLZ, 0.48 + trace.traceY * 0.07, panelK);
+          armLX = lerp(armLX, -0.80 - trace.press * 0.10, panelK);
+          foreLX = lerp(foreLX, -0.42 + trace.press * 0.07, panelK);
+          foreLZ = lerp(foreLZ, -0.20 - trace.traceX * 0.11, panelK);
+          armRX = lerp(armRX, 0.16, panelK * 0.7);
+          foreRX = lerp(foreRX, -0.30, panelK * 0.7);
+        }
       }
       const stretchBend = stretchK
         * Math.sin(clamp((s.gestureT - 0.7) / 1.3, 0, 1) * Math.PI)
@@ -2578,6 +2652,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         : Math.sin(s.t * 1.3) * 0.06 + wob(17.1, 0.90) * 0.15 * loose;
       let handRX = Math.sin(s.t * 1.3 + 1) * 0.06
         + wob(18.6, 0.85) * 0.15 * loose;
+      // Panel play: the reaching wrist flattens so the
+      // palm/fingertips meet the panel surface.
+      if (panelK > 0.001) {
+        if (panelSide < 0) handRX = lerp(handRX, -0.30, panelK);
+        else handLX = lerp(handLX, -0.30, panelK);
+      }
       if (actArmShake > 0) {
         const wristShake = Math.sin(s.t * 13.5) * 0.32 * actArmShake;
         if (actLeft) handLX += wristShake;
@@ -2636,6 +2716,17 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         }
         if (actArmShake > 0 && (side === 'L') === actLeft) {
           toward(PALM_STYLE_POSES[1], actArmShake * 0.8);
+        }
+        // Panel play: index finger out to trace/press
+        // the panel, the other fingers loosely curled;
+        // the press curls everything a touch more.
+        if (panelK > 0.001
+            && (side === 'L') === (panelSide > 0)) {
+          const pressCurl = panelPlay.press * 0.18;
+          toward({ index: 0.06 + pressCurl,
+            middle: 0.52 + pressCurl, ring: 0.58 + pressCurl,
+            little: 0.62 + pressCurl, thumb: 0.30,
+            spread: 0.35, claw: 0 }, panelK);
         }
         return pose;
       };
@@ -2806,7 +2897,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + 0.12 * crouch - 0.14 * stretchK
           + 0.03 * mb + 0.06 * s.moveVel
           + 0.16 * s.sitVel + 0.10 * s.lieVel,
-          s.gazeX * 0.14 - swing * 0.08 - actLook * 0.10,
+          s.gazeX * 0.14 - swing * 0.08 - actLook * 0.10
+            + panelSide * panelK * 0.16,
           s.tilt * 0.6 - shift * 0.034 + stretchBend
             + wob(45.9, 0.45) * 0.009 * loose
             - Math.sin(p) * 0.030 * mb + styleOff('chestZ')],
@@ -2817,7 +2909,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + tzNeck * 0.12 + tzHead * 0.05 + tzHand * 0.06
           - breath * 0.008 * (breathAmp + sigh)
           - 0.03 * mb - 0.06 * s.sitVel - stir * 0.08,
-          s.headLagX * 0.16 - actLook * 0.18,
+          s.headLagX * 0.16 - actLook * 0.18
+            + panelSide * panelK * 0.14,
           shift * 0.018 + actTilt * 0.05
             + sleepPose.headZ * 0.4 * lieK], null);
       setAnim('Head', null,
@@ -2829,10 +2922,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + nodPulse * 0.055
           + Math.sin(s.t * 0.45) * 0.015
           + Math.sin(2 * p) * 0.012 * mb
+          + panelK * 0.12
           + tzHead * 0.10 + tzCheek * 0.05
           + tzNeck * 0.13 + tzEar * 0.03 + tzHand * 0.06
           - 0.04 * mb - 0.08 * s.sitVel - 0.05 * s.lieVel,
           s.headLagX * 0.52 - swing * 0.03 - actLook * 0.42
+            + panelSide * panelK * 0.34
             + sceneOff('headY')
             - tickleSide * (tzCheek * 0.13 + tzEar * 0.08
               + tzHand * 0.04),
@@ -3382,10 +3477,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         pose(0.033); draw();
       }
     },
-    gesture(name) {
+    gesture(name, side = 1) {
       if (s.reduced || !FELIS3D_GESTURES.includes(name)) return;
       s.gesture = name;
       s.gestureT = 0;
+      s.gestureSide = side < 0 ? -1 : 1;
       // Gestures face the panel (she never turns away).
       s.yawTarget = 0;
       s.pitchTarget = 0;

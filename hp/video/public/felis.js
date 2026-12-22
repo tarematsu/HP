@@ -110,17 +110,22 @@ export function isQuietHour(hour) {
 // hours keep her standing quietly (no gestures).
 export function nextPose({ quiet = false, current = 'stand', random = Math.random } = {}) {
   if (quiet) return { pose: 'stand' };
-  const table = [['stand', 0.78],
-    ['gesture:stretch', 0.11], ['gesture:wave', 0.11]];
+  // Panel play joins the idle gestures (2026-12-22):
+  // now and then she reaches a hand over the left
+  // cards or the right chat and plays with the panel.
+  const table = [['stand', 0.66],
+    ['gesture:stretch', 0.09], ['gesture:wave', 0.09],
+    ['gesture:panel:-1', 0.08], ['gesture:panel:1', 0.08]];
   const pool = table;
   const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
   let roll = random() * total;
   for (const [name, weight] of pool) {
     roll -= weight;
     if (roll <= 0) {
-      return name.startsWith('gesture:')
-        ? { gesture: name.slice('gesture:'.length) }
-        : { pose: name };
+      if (!name.startsWith('gesture:')) return { pose: name };
+      const [, gesture, side] = name.split(':');
+      return side === undefined
+        ? { gesture } : { gesture, side: Number(side) };
     }
   }
   return { pose: pool[pool.length - 1][0] };
@@ -346,6 +351,7 @@ function initFelis() {
     root.classList.remove('pose-sit');
     figureApi.setPose(pose);
   }
+  let panelPlayTimer = 0;
   function applyPoseAction(action, { holdMs = 0 } = {}) {
     if (!action) return;
     if (action.pose) setPose(action.pose, { holdMs });
@@ -354,7 +360,31 @@ function initFelis() {
       if (action.gesture === 'stretch' && currentPose !== 'stand') {
         setPose('stand', { holdMs });
       }
-      figureApi.gesture(action.gesture);
+      figureApi.gesture(action.gesture, action.side ?? 1);
+      if (action.gesture === 'panel') {
+        // Slide the whole stage toward that side's panel
+        // so her reaching hand actually lands over the
+        // cards/chat (the stage already renders above
+        // them), light that panel up while she plays,
+        // then drift back to centre. The slide rides the
+        // stage's own translate transition; place() on
+        // resize recentres everything.
+        const side = action.side < 0 ? -1 : 1;
+        const shift = Math.min(innerWidth * 0.17, 340);
+        root.style.setProperty('--inner-ms', '1500ms');
+        root.style.setProperty('--inner-x',
+          `${(side * shift).toFixed(0)}px`);
+        document.body.classList.toggle(
+          'panel-play-left', side < 0);
+        document.body.classList.toggle(
+          'panel-play-right', side > 0);
+        clearTimeout(panelPlayTimer);
+        panelPlayTimer = setTimeout(() => {
+          root.style.setProperty('--inner-x', '0px');
+          document.body.classList.remove(
+            'panel-play-left', 'panel-play-right');
+        }, 4300);
+      }
     }
   }
   function setSettingsOpen(open) {
@@ -795,6 +825,22 @@ function initFelis() {
       + '暖かくして出かけてね。', true);
   }
   scheduleBlink();
+  // Verification hook: #panel-play-left / -right plays
+  // the panel gesture once shortly after load, so the
+  // reach can be photographed on the real panel.
+  if (location.hash.includes('panel-play')) {
+    const side = location.hash.includes('left') ? -1 : 1;
+    // Wait for the 3D figure: firing before it loads
+    // would slide the stage with no arm reaching.
+    const playWhenReady = (tries) => {
+      if (root.classList.contains('mode3d') || tries <= 0) {
+        applyPoseAction({ gesture: 'panel', side });
+      } else {
+        later(() => playWhenReady(tries - 1), 700);
+      }
+    };
+    later(() => playWhenReady(20), 1500);
+  }
   later(gaze, rand(1500, 4000));
   later(poseTick, location.hash === '#demo' ? 3000 : rand(20000, 45000));
 }
