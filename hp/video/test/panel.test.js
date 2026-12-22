@@ -7,6 +7,7 @@ import {
   latestEnvironment,
   tverEpisodeLabel,
   weatherSymbol,
+  widgetMode,
   xEmbedCooldownLeft,
   xTimelineUrl,
   yen,
@@ -120,4 +121,14 @@ test('media cards replace card/news; no unpair button', async () => {
   assert.equal(
     tverEpisodeLabel({ url: 'https://tver.jp/episodes/ep123' }),
     'エピソード ep123');
+});
+
+test('tauri widget mode splits felis, cards and media windows', () => {
+  assert.equal(widgetMode('?widget=felis'), 'felis');
+  assert.equal(widgetMode('?widget=cards'), 'cards');
+  assert.equal(widgetMode('?widget=media'), 'media');
+  assert.equal(widgetMode(''), '');
+  assert.equal(widgetMode('?widget=nope'), '');
+  assert.match(css, /body\[data-widget="felis"\] \{ background: transparent/);
+  assert.match(css, /body\[data-widget="media"\] \.mediaCard iframe/);
 });

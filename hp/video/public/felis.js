@@ -521,6 +521,10 @@ const EVENT_COOLDOWN_MS = 30 * 60_000;
 function initFelis() {
   const root = document.getElementById('felis');
   if (!root) return;
+  // Tauri widget windows: only the felis widget runs her;
+  // cards/media windows skip the 3D figure entirely.
+  const widget = new URLSearchParams(location.search).get('widget');
+  if (widget && widget !== 'felis') return;
   const figure = root.querySelector('.felisFigure');
   const bubble = root.querySelector('.felisBubble');
   const bubbleText = root.querySelector('.felisText');
