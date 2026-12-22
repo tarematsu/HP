@@ -7,6 +7,13 @@
 # closes itself after the session; set X_LIKE_KEEP_OPEN=1
 # for the first manual login.
 set -u
+# Always behind the kiosk panel, except the manual-login
+# keep-open mode where the user must see and tap it.
+keeper_pid=""
+if [ "${X_LIKE_KEEP_OPEN:-}" != "1" ]; then
+  python3 "$HOME/.local/share/felis-x-like/scripts/keep-below.py" 210 &
+  keeper_pid=$!
+fi
 chromium \
   --user-data-dir="$HOME/.config/x-like-chromium" \
   --load-extension="$HOME/.local/share/felis-x-like/extension" \
@@ -19,6 +26,7 @@ if [ "${X_LIKE_KEEP_OPEN:-}" = "1" ]; then
   exit 0
 fi
 sleep 180
+[ -n "$keeper_pid" ] && kill "$keeper_pid" 2>/dev/null
 kill "$browser_pid" 2>/dev/null
 wait "$browser_pid" 2>/dev/null
 exit 0

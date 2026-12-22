@@ -91,7 +91,7 @@ def save_cache(cache, now_ms):
     CACHE_FILE.write_text("\n".join(lines) + ("\n" if lines else ""))
 
 
-def collect(api_urls, direct_urls):
+def collect(api_urls, direct_urls, pages=None):
     now_ms = int(time.time() * 1000)
     cache = load_cache(now_ms)
     resolved = []
@@ -119,6 +119,10 @@ def collect(api_urls, direct_urls):
         "at": now_ms, "apiUrls": len(api_urls),
         "resolved": len(resolved), "failed": failed,
         "direct": len(direct_urls), "importing": len(final_urls),
+        # Per-page scroll diagnostics from the extension
+        # (steps / scrollTop / scrollHeight / atBottom) so
+        # a run that leaves a page mid-scroll is visible.
+        "pages": pages or [],
     }
     if not final_urls:
         result["ok"] = False
@@ -187,7 +191,17 @@ class Handler(BaseHTTPRequestHandler):
                        if isinstance(u, str)
                        and u.startswith(("https://video.twimg.com/",
                                          "https://pbs.twimg.com/"))][:80]
-        result = collect(api_urls, direct_urls)
+        pages = []
+        for entry in payload.get("pages", [])[:3]:
+            if isinstance(entry, dict):
+                pages.append({
+                    key: entry.get(key)
+                    for key in ("page", "apiAdded", "apiTotal", "steps",
+                                "scrollTop", "scrollHeight",
+                                "clientHeight", "atBottom")
+                    if isinstance(entry.get(key), (str, int, bool))
+                })
+        result = collect(api_urls, direct_urls, pages)
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         RESULT_FILE.write_text(json.dumps(result, ensure_ascii=False))
         print(json.dumps(result, ensure_ascii=False), flush=True)

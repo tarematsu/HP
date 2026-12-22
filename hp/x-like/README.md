@@ -10,6 +10,11 @@ Chromiumウィンドウでやる形（2026-12-22）。
   `NG_WORDS` を編集（ネイティブの274語は未移行）。
 - `scripts/x-like-window.sh` — 420x700の小窓で専用
   プロファイル（`~/.config/x-like-chromium`）起動。
+  窓は常にキオスクパネルの背面で実行する
+  （`scripts/keep-below.py` が小さいChromium窓に
+  `_NET_WM_STATE_BELOW` を付けて下げ続け、フォーカスも
+  キオスクへ戻す。手動ログイン用の
+  `X_LIKE_KEEP_OPEN=1` 時だけ前面に出る）。
   初回はこの窓でXにログインする（手動起動時は
   `X_LIKE_KEEP_OPEN=1` で窓を開いたままにできる。
   定時実行ではセッション後に自動で閉じる）。

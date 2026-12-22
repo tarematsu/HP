@@ -19,7 +19,7 @@
       const state = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (state && Date.now() - state.started < 10 * 60_000) return state;
     } catch {}
-    return { started: Date.now(), apiUrls: [], urls: [] };
+    return { started: Date.now(), apiUrls: [], urls: [], pages: [] };
   }
 
   function normalizeApiLink(raw) {
@@ -106,15 +106,109 @@
       // marker in the URL: twivideo.net treats extra query
       // params and hashes as unknown pages.)
       state.started = Date.now(); state.apiUrls = []; state.urls = [];
+      state.pages = [];
     }
-    // Scroll to load more cards, collecting as we go.
-    for (let step = 0; step < 6; step += 1) {
-      sweepAds();
+    if (!Array.isArray(state.pages)) state.pages = [];
+
+    // Ported from the native collector's scrollPageToBottom:
+    // keep scrolling every scrollable target until all of
+    // them sit at their bottom AND the page height and the
+    // collected link count stay unchanged for several
+    // rounds (lazy-loaded cards grow the height). A fixed
+    // number of scrolls moved to the next page while still
+    // mid-page and missed the cards below.
+    const scrollableTargets = () => {
+      const root = document.scrollingElement || document.documentElement;
+      const targets = root ? [root] : [];
+      for (const element of document.querySelectorAll('body *')) {
+        if (!element || element.clientHeight <= 0 ||
+            element.scrollHeight <= element.clientHeight + 40) continue;
+        const overflowY = getComputedStyle(element).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll' ||
+            overflowY === 'overlay') targets.push(element);
+      }
+      return [...new Set(targets)];
+    };
+    const pageHeight = () => {
+      const root = document.scrollingElement || document.documentElement;
+      return Math.max(root?.scrollHeight || 0,
+                      document.body?.scrollHeight || 0);
+    };
+    const scrollToBottom = async () => {
+      let steps = 0, stableRounds = 0;
+      let previousHeight = -1, previousApiCount = -1;
+      // 120 steps x ~0.35s plus bottom waits stays well
+      // inside the relay's 5-minute window for 3 pages.
+      for (; steps < 120 && stableRounds < 6; steps += 1) {
+        let moved = false;
+        for (const element of scrollableTargets()) {
+          const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
+          if (maxTop - element.scrollTop <= 24) continue;
+          const delta = Math.max(320, Math.floor(element.clientHeight * 0.8));
+          const nextTop = Math.min(maxTop, element.scrollTop + delta);
+          if (element === (document.scrollingElement || document.documentElement)) {
+            window.scrollTo({ top: nextTop, behavior: 'instant' });
+          } else {
+            element.scrollTop = nextTop;
+          }
+          element.dispatchEvent(new Event('scroll', { bubbles: true }));
+          moved = true;
+        }
+        // Collect along the way in case cards are dropped
+        // from the DOM after scrolling past them.
+        if (steps % 4 === 3) collectFromDom(state);
+        const height = pageHeight();
+        const apiCount =
+          document.querySelectorAll('a[href*="/api/video.php"]').length;
+        if (moved || height !== previousHeight || apiCount !== previousApiCount) {
+          stableRounds = 0;
+        } else {
+          // At the bottom of every target with no growth
+          // and no new links: count a stable round and
+          // wait longer so slow lazy loads can still land.
+          stableRounds += 1;
+        }
+        previousHeight = height;
+        previousApiCount = apiCount;
+        document.title = 'TwiVideo収集 ' + (pageIndex + 1) + '/3 ' +
+          'スクロール中 API ' + apiCount + '件';
+        await sleep(moved ? 350 : 600);
+      }
       collectFromDom(state);
-      window.scrollBy(0, window.innerHeight * 0.9);
-      await sleep(1_200);
-    }
+      const root = document.scrollingElement || document.documentElement;
+      return {
+        steps,
+        scrollTop: Math.round(root?.scrollTop || 0),
+        scrollHeight: pageHeight(),
+        clientHeight: root?.clientHeight || window.innerHeight,
+        atBottom: pageHeight() - (root?.scrollTop || 0) -
+          (root?.clientHeight || window.innerHeight) <= 24,
+      };
+    };
+
+    // Let the first cards render, then scroll to the very
+    // bottom twice (native did the same): the second pass
+    // catches content lazy-loaded during the pause.
+    const apiBefore = state.apiUrls.length;
+    await sleep(1_800);
+    sweepAds();
     collectFromDom(state);
+    let scroll = await scrollToBottom();
+    await sleep(1_200);
+    sweepAds();
+    const second = await scrollToBottom();
+    scroll = { ...second, steps: scroll.steps + second.steps };
+    collectFromDom(state);
+    state.pages[pageIndex] = {
+      page: PAGES[pageIndex],
+      apiAdded: state.apiUrls.length - apiBefore,
+      apiTotal: state.apiUrls.length,
+      steps: scroll.steps,
+      scrollTop: scroll.scrollTop,
+      scrollHeight: scroll.scrollHeight,
+      clientHeight: scroll.clientHeight,
+      atBottom: scroll.atBottom,
+    };
     localStorage.setItem(KEY, JSON.stringify(state));
     document.title = 'TwiVideo収集 ' + (pageIndex + 1) + '/3 API ' +
       state.apiUrls.length + '件';
@@ -128,7 +222,9 @@
       const response = await fetch(RELAY, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiUrls: state.apiUrls, urls: state.urls }),
+        body: JSON.stringify({
+          apiUrls: state.apiUrls, urls: state.urls, pages: state.pages,
+        }),
       });
       const result = await response.json().catch(() => ({}));
       document.title = 'TwiVideo収集完了 ' + JSON.stringify(result);
