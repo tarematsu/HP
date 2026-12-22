@@ -671,6 +671,23 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // shell (+20mm, back z inside the shell), elastic
   // Head-graded weights kept.
   assert.equal(base.gltf.extras?.neckFaceRepaired, true);
+  // Light-blue eyes + neck curve (2026-12-23,
+  // scripts/light-blue-eyes-curve-neck.py): dark navy iris
+  // (median about 64,94,135, identical to Victoria's
+  // original texture) lightened to a pale sky blue, pupil
+  // kept dark. Neck geometry restored to the original
+  // pre-smoothing shape, then only the throat front eased
+  // forward (max 13mm) so chin -> jaw underside -> throat
+  // is one concave curve; no raise, no flare.
+  assert.deepEqual(
+    base.gltf.extras?.lightBlueEyesCurveNeck?.irisMedianRgb,
+    [120, 159, 185]);
+  assert.equal(
+    base.gltf.extras?.lightBlueEyesCurveNeck
+      ?.neckRestoredOriginal, true);
+  assert.equal(
+    base.gltf.extras?.lightBlueEyesCurveNeck
+      ?.neckFrontMaxDeltaMm, 13);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
