@@ -10,12 +10,25 @@ import {
 } from '../public/panel.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
+const css = await readFile(new URL('../public/panel.css', import.meta.url), 'utf8');
 
 test('panel shell keeps the strict CSP contract', () => {
   assert.doesNotMatch(html, /<style(?:\s|>)/i);
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/i);
   assert.match(html, /<link rel="stylesheet" href="\/panel\.css">/);
   assert.match(html, /<script type="module" src="\/panel\.js"><\/script>/);
+});
+
+test('pairing form sits in a corner above the centre Felis', () => {
+  // Felis is a fixed centre overlay (z-index 10) even before
+  // pairing; a centred form ends up under her and untappable.
+  const pairing = css.match(/#pairing \{([^}]*)\}/)[1];
+  assert.match(pairing, /position: fixed/);
+  assert.match(pairing, /left: /);
+  assert.match(pairing, /bottom: /);
+  const z = Number(pairing.match(/z-index: (\d+)/)[1]);
+  const felisZ = Number(css.match(/#felis \{[^}]*z-index: (\d+)/)[1]);
+  assert.ok(z > felisZ, `pairing z ${z} must clear felis z ${felisZ}`);
 });
 
 test('electricity estimate matches the native tariff math', () => {

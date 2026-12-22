@@ -14,11 +14,24 @@ body {
   color: var(--text);
   font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
+/* Pairing lives in the bottom-left corner, clear of the
+   centre stage: Felis stands large in the middle even
+   before pairing, so a centred form would sit under her
+   (z-index 10) and swallow taps. Above her and the
+   settings gear (30) so the input is always reachable. */
 #pairing {
-  max-width: 24rem;
-  margin: 18vh auto 0;
-  padding: 1.5rem;
+  position: fixed;
+  left: .8rem;
+  bottom: .8rem;
+  z-index: 40;
+  width: min(22rem, calc(100vw - 1.6rem));
+  padding: 1.25rem 1.5rem 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: rgb(21 28 36 / .97);
+  box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .45);
 }
+#pairing h1 { margin: 0 0 .8rem; font-size: 1.3rem; }
 #pairing form { display: grid; gap: .75rem; }
 #pairing input, #pairing button, #unpair {
   font: inherit;

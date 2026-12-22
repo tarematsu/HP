@@ -504,6 +504,7 @@ function init() {
   const token = localStorage.getItem(TOKEN_KEY) ?? '';
   if (!token) {
     document.getElementById('pairing').hidden = false;
+    document.getElementById('pairingCode').focus();
     document.getElementById('pairingForm')
       .addEventListener('submit', async (event) => {
         event.preventDefault();
