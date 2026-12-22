@@ -11,12 +11,19 @@ Fix, measured against the HQ head (1536 face sheet, UV
 v measured from the top in this GLB):
   * Lip line: a soft rose smile arc painted on the face
     island at the mouth slit (centre px 768,572, corners
-    x +-0.0134 -> px 739/797), centre dipped to 577 and
-    corners lifted to 564, plus a faint lower-lip flush.
-    The smile morph moves the geometry, so the painted
-    arc rides it and the grin reads at panel size.  The
-    arc is wider than the vrc.v_aa opening (+-0.011), so
-    an open mouth stays framed by the lips.
+    x +-0.0134 -> px 739/797), centre dipped to 574 and
+    corners lifted only to 570, plus a faint lower-lip
+    flush.  The first version (2026-12-22) drew a wide,
+    deep, dark arc (half-width 33px, corners at 563,
+    alpha 215) on top of the 0.82 resting smile morph;
+    the painted curve and the morph lift stacked into a
+    fixed grin wider than the mouth geometry, which read
+    uncanny and mismatched the open-mouth oval.  This
+    version keeps the arc inside the slit corners
+    (half-width 29px, about the vrc.v_aa opening width),
+    shallow, thin and translucent, so the morph does the
+    smiling and the paint only tints the lip line where
+    the geometry actually is.
   * Teeth/tongue: the 46 mouth-interior vertices sample
     a horizontal strip (u 0.249-0.315, v 0.014-0.046)
     whose v did not encode height, so no band could show.
@@ -53,15 +60,17 @@ from PIL import Image, ImageDraw, ImageFilter
 SHEET = 1536
 # Mouth slit centre / corners on the face sheet (px).
 MOUTH_CX, MOUTH_CY = 768, 572
-ARC_HALF_W = 33          # px, x +-0.015 in model units
-ARC_CENTRE_Y = 577       # dipped centre of the smile
-ARC_CORNER_Y = 563       # lifted corners
-LIP = (168, 92, 98)
-LOWER_LIP = (242, 162, 168)
+ARC_HALF_W = 29          # px, inside the slit corners
+ARC_CENTRE_Y = 574       # dipped centre of the smile
+ARC_CORNER_Y = 570       # corners barely lifted; the
+                         # smile morph supplies the lift
+LIP = (192, 122, 128)
+LIP_ALPHA = 120
+LOWER_LIP = (242, 170, 174)
 # Mouth-interior strip on the sheet (px).
 STRIP_X0, STRIP_X1 = 376, 492
 TEETH = (255, 250, 244)
-CAVITY = (146, 64, 76)
+CAVITY = (172, 96, 106)
 TONGUE = (233, 126, 140)
 # vrc.v_aa dy range of the interior verts.
 AA_DY_TOP, AA_DY_BOT = 0.0049, -0.0033
@@ -138,10 +147,10 @@ def paint_sheet(img):
     # Faint tooth separators in the teeth band.
     for x in range(STRIP_X0 + 14, STRIP_X1, 14):
         draw.line([(x * sx, 16 * sy), (x * sx, 39 * sy)],
-                  fill=(226, 214, 208, 160), width=max(1, round(sx)))
+                  fill=(226, 214, 208, 70), width=max(1, round(sx)))
     # Tongue centre highlight.
     draw.ellipse([(412 * sx, 60 * sy), (456 * sx, 78 * sy)],
-                 fill=(248, 168, 176, 120))
+                 fill=(248, 168, 176, 70))
     # Tongue surface below the strip: the visible oval of
     # an open mouth samples v rows ~114-126 of the salmon
     # rectangle, so paint the teeth/cavity/tongue gradient
@@ -159,7 +168,7 @@ def paint_sheet(img):
                   fill=col + (255,))
     for x in range(354, 510, 14):
         draw.line([(x * sx, 124 * sy), (x * sx, 146 * sy)],
-                  fill=(226, 214, 208, 160), width=max(1, round(sx)))
+                  fill=(226, 214, 208, 70), width=max(1, round(sx)))
     # Lip smile arc, supersampled on an overlay for a soft
     # edge, then composited.
     ss = 4
@@ -172,18 +181,18 @@ def paint_sheet(img):
         y = (ARC_CENTRE_Y
              - (ARC_CENTRE_Y - ARC_CORNER_Y) * t * t) * sy * ss
         pts.append((x, y))
-    od.line(pts, fill=LIP + (215,),
-            width=max(2, round(4.6 * sx * ss)), joint="curve")
+    od.line(pts, fill=LIP + (LIP_ALPHA,),
+            width=max(2, round(2.4 * sx * ss)), joint="curve")
     for (x, y) in (pts[0], pts[-1]):
-        r = 2.3 * sx * ss
+        r = 1.2 * sx * ss
         od.ellipse([x - r, y - r, x + r, y + r],
-                   fill=LIP + (215,))
+                   fill=LIP + (LIP_ALPHA,))
     # Lower-lip flush under the arc centre.
-    od.ellipse([((MOUTH_CX - 19) * sx * ss, 580 * sy * ss),
-                ((MOUTH_CX + 19) * sx * ss, 592 * sy * ss)],
-               fill=LOWER_LIP + (95,))
+    od.ellipse([((MOUTH_CX - 14) * sx * ss, 578 * sy * ss),
+                ((MOUTH_CX + 14) * sx * ss, 586 * sy * ss)],
+               fill=LOWER_LIP + (45,))
     overlay = overlay.resize((w, h), Image.LANCZOS)
-    overlay = overlay.filter(ImageFilter.GaussianBlur(0.7))
+    overlay = overlay.filter(ImageFilter.GaussianBlur(1.0))
     img = Image.alpha_composite(img.convert("RGBA"), overlay)
     return img.convert("RGB")
 
@@ -253,6 +262,7 @@ def main():
     binary += b"\x00" * (-len(binary) % 4)
     gltf["buffers"][0]["byteLength"] = len(binary)
     gltf.setdefault("extras", {})["mouthPainted"] = True
+    gltf["extras"]["mouthSoft"] = True
     json_bytes = json.dumps(gltf, separators=(",", ":")).encode()
     json_bytes += b" " * (-len(json_bytes) % 4)
     total = 12 + 8 + len(json_bytes) + 8 + len(binary)

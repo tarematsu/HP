@@ -1082,28 +1082,13 @@ export function createFelis2D(canvas) {
     s.walkAmp = ease(s.walkAmp,
       s.moving && s.sitT === 0 && s.lieT === 0 ? 1 : 0, dt, 4);
     if (s.walkAmp > 0.01) s.walkPhase += dt * 7.2;
-    // Facing: profile walking, back while idling upright,
-    // front for poses/gestures/talking/listening.
+    // Facing: basically always front (2026-12-22: no
+    // idle back-turn, no rotation); profile only while
+    // walking, which the panel no longer requests.
     const upright = s.sitT === 0 && s.lieT === 0;
     const frontYaw = Math.round(s.yawTarget / 360) * 360;
-    if (s.moving && upright) {
-      s.yawTarget = frontYaw + 90;
-      s.turnHoldUntil = 0;
-    } else if (!upright || s.talking || s.listening
-        || s.stretchT || s.waveT) {
-      s.yawTarget = frontYaw;
-      s.turnHoldUntil = 0;
-      s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 20);
-    } else if (s.turnHoldUntil && s.t > s.turnHoldUntil
-        && Math.abs(s.yawTarget - s.yaw) < 4) {
-      s.yawTarget += 180;
-      s.turnHoldUntil = 0;
-      s.nextTurnAt = s.t + 35 + Math.random() * 45;
-    } else if (!s.turnHoldUntil && s.t > s.nextTurnAt
-        && Math.abs(s.yawTarget - s.yaw) < 4) {
-      s.yawTarget += 180;
-      s.turnHoldUntil = s.t + 4.5 + Math.random() * 2.5;
-    }
+    s.yawTarget = s.moving && upright ? frontYaw + 90 : frontYaw;
+    s.turnHoldUntil = 0;
     const yawDiff = s.yawTarget - s.yaw;
     if (yawDiff) {
       const speed = Math.min(220, 40 + Math.abs(yawDiff) * 2.2);

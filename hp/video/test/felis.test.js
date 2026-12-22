@@ -116,10 +116,11 @@ test('turnaround views keep her coherent from every angle', async () => {
     total += size;
   }
   assert.ok(total < 500_000, `turnaround sprites are ${total} bytes`);
-  // Walking is profile, idle turns show her back, a strong
-  // gaze shows her from above/below; swaps squeeze.
-  assert.match(felis2dJs, /yawTarget = frontYaw \+ 90/);
-  assert.match(felis2dJs, /nextTurnAt/);
+  // Walking is profile; idle back-turns were removed
+  // (2026-12-22), a strong gaze shows her from
+  // above/below; swaps squeeze.
+  assert.match(felis2dJs, /frontYaw \+ 90/);
+  assert.doesNotMatch(felis2dJs, /yawTarget \+= 180/);
   assert.match(felis2dJs, /pitchTarget/);
   assert.match(felis2dJs, /squeezeX/);
 });
@@ -241,21 +242,19 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felisJs, /import\('\..felis3d\.js'\)/);
   assert.doesNotMatch(felis3dJs, /https?:\/\//);
   assert.match(felis3dJs, /getContext\('webgl'/);
-  // Drag orbits her so front/side/back/above/below can be
-  // checked (yaw free for the back view, pitch keeps its
-  // existing +-0.9 clamp); a plain tap still talks
-  // (consumeDrag gate).
-  assert.match(felis3dJs, /orbitYaw/);
-  assert.match(felis3dJs, /orbitPitchTarget = clamp\([\s\S]*?-0\.9, 0\.9\)/);
+  // No rotation (2026-12-22): she basically never turns
+  // her back, touch never rotates her; a plain tap still
+  // talks (consumeDrag gate). setView stays a photography
+  // hook only.
+  assert.doesNotMatch(felis3dJs, /drag\.rotating|nextTurnAt/);
   assert.match(felisJs, /consumeDrag/);
-  // Knees-up framing (2026-12-22): standing, the visible
-  // span at the subject plane runs from just above the
-  // knees (y~0.50) to above the head top (1.64), so the
-  // shins fall below the frame and she reads large.
+  // Thigh-up framing (2026-12-22, was knees-up): the
+  // visible span runs from mid-thigh (y~0.68) to above
+  // the head top (1.64), so she reads larger.
   const halfSpan = FELIS_CAMERA.standDist * Math.tan(0.26);
   const frameBottom = FELIS_CAMERA.standCenterY - halfSpan;
   const frameTop = FELIS_CAMERA.standCenterY + halfSpan;
-  assert.ok(frameBottom > 0.42 && frameBottom < 0.54,
+  assert.ok(frameBottom > 0.62 && frameBottom < 0.74,
     `frameBottom ${frameBottom}`);
   assert.ok(frameTop > 1.68 && frameTop < 1.80,
     `frameTop ${frameTop}`);
@@ -264,8 +263,9 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.ok(FELIS_OUTLINE.width <= 0.001);
   assert.ok(FELIS_OUTLINE.color[3] < 0.7);
   assert.match(felis3dJs, /vec4\(0\.45, 0\.34, 0\.28, 0\.55\)/);
-  // Resting smile raised from 0.55 (not smiling enough).
-  assert.ok(FELIS_SMILE_BASE >= 0.8);
+  // Resting smile: 0.82 read as a fixed uncanny grin over
+  // the painted lip arc, so it sits at a natural 0.5.
+  assert.equal(FELIS_SMILE_BASE, 0.5);
   // Tap tickle replaced the hop (2026-12-22): no hop state
   // or vertical bounce anywhere, zones wriggle in place,
   // and walking / lying / sleeping stay disabled.
@@ -342,11 +342,11 @@ test('booth felis base is bundled, no outfit layer', async () => {
       gltf: JSON.parse(buf.subarray(20, 20 + len).toString('utf8')) };
   };
   const base = await readGlb('felis-base.glb');
-  // HQ head/hair/ears/tail (2026-12-22, Felis.fbx instead
-  // of the Android-light variant) grew the lazy-loaded
-  // base from ~1.06MB to ~1.30MB; budget keeps headroom
-  // without letting it balloon.
-  assert.ok(base.buf.length < 1_400_000,
+  // HQ head/hair/ears/tail grew the lazy-loaded base to
+  // ~1.33MB, and the subdivided shoulder shell (added
+  // vertices for a smooth join) to ~1.48MB; budget keeps
+  // headroom without letting it balloon.
+  assert.ok(base.buf.length < 1_550_000,
     `base is ${base.buf.length} bytes`);
   assert.equal(base.gltf.extras?.hqHead, true);
   assert.equal(base.gltf.extras?.smileMorph, true);
@@ -355,6 +355,10 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // the interior verts sample via their remapped v, so the
   // smile reads closed and teeth show open.
   assert.equal(base.gltf.extras?.mouthPainted, true);
+  // Soft repaint: thin shallow lip line inside the slit
+  // corners, aligned with the mouth geometry.
+  assert.equal(base.gltf.extras?.mouthSoft, true);
+  assert.equal(base.gltf.extras?.shoulderSubdivided, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
@@ -383,14 +387,14 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.ok(body.extras.targetNames.some((n) => /v_aa/i.test(n)));
   // Smile morph (2026-12-22): analytic delta field added
   // by scripts/add-felis-smile.py; the renderer drives it
-  // per scene (joy 1.0 .. anger -0.5 pout, resting 0.82
-  // after the not-smiling-enough raise).
+  // per scene (joy 1.0 .. anger -0.5 pout, resting 0.5;
+  // the runtime cap keeps even joy natural).
   assert.ok(body.extras.targetNames.includes('smile'));
   for (const marker of [/aSmile/, /uSmile/, /setSmile\(value\)/,
     /smile: 1\.0/, /smile: -0\.5/, /smile: -0\.35/,
-    /FELIS_SMILE_BASE = 0\.82/,
-    /lerp\(smileTarget, 0\.35, s\.sleepy\)/,
-    /0\.10 \* s\.talkEnergy/]) {
+    /FELIS_SMILE_BASE = 0\.5/,
+    /lerp\(smileTarget, 0\.25, s\.sleepy\)/,
+    /0\.08 \* s\.talkEnergy/]) {
     assert.match(felis3dJs, marker);
   }
   // Pose naturalness: most tail patterns keep a sideways
@@ -408,11 +412,12 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.match(felis3dJs, /floorSit/);
   assert.match(felis3dJs, /tailWrap \* curlK/);
   assert.match(felis3dJs, /s\.lieRoll \* s\.lie/);
-  // Sleep styles blend and reposition while asleep, and an
-  // idle back-turn never carries into sit/lie/sleep/gesture.
+  // Sleep styles blend and reposition while asleep; she
+  // never turns her back in any pose.
   for (const marker of [/SLEEP_STYLE_POSES/, /STAND_STYLE_POSES/,
     /SIT_STYLE_POSES/, /LIE_STYLE_POSES/, /pickStyle/,
-    /nextSleepShiftAt/, /sleepStirT/, /facingFront/]) {
+    /nextSleepShiftAt/, /sleepStirT/,
+    /never turns her back/]) {
     assert.match(felis3dJs, marker);
   }
   // Baked AO/cloth shading rides COLOR_0 into the shader,
@@ -546,6 +551,11 @@ test('booth felis base is bundled, no outfit layer', async () => {
   for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
     assert.match(felis3dJs, marker);
   }
+  // Skin gloss roughly halved (too glossy / vinyl).
+  assert.match(felis3dJs,
+    /rinneskin\|skin.*\[0\.08, 20, 0\.14, 0\.06, 0\]/);
+  assert.match(felis3dJs,
+    /body\|face.*\[0\.14, 48, 0\.14, 0\.04, 0\]/);
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,
@@ -575,15 +585,10 @@ test('hit area is her body, not the stage rectangle', async () => {
   }
 });
 
-test('touch pets her; only a long swipe rotates, heavily', async () => {
+test('touch pets her and never rotates her', async () => {
   const { FELIS_DRAG, felisTickleZone } =
     await import('../public/felis3d.js');
-  // Long-swipe threshold well past a petting stroke, and
-  // rotation gain far below the old 0.012 rad/px spin.
-  assert.ok(FELIS_DRAG.rotateMinPx >= 100);
-  assert.ok(FELIS_DRAG.rotateThresholdRatio >= 0.2);
-  assert.ok(FELIS_DRAG.yawPerPx <= 0.005);
-  assert.ok(FELIS_DRAG.petTravelPx < FELIS_DRAG.rotateMinPx);
+  assert.deepEqual(Object.keys(FELIS_DRAG), ['petTravelPx']);
   assert.deepEqual(felisTickleZone(0.5, 0.08),
     { zone: 'head', side: 1 });
   assert.deepEqual(felisTickleZone(0.72, 0.36),
@@ -591,5 +596,5 @@ test('touch pets her; only a long swipe rotates, heavily', async () => {
   const src = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
   assert.match(src, /drag\.petted/);
-  assert.match(src, /orbitYawTarget/);
+  assert.doesNotMatch(src, /drag\.rotating|yawPerPx/);
 });

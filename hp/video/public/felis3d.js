@@ -4,10 +4,10 @@
 // reader. Lazy-imported by felis.js; D1 reads/writes do not
 // grow. Behaviour mirrors felis2d.js: felis.js drives the
 // same state API (poses stand/sit, stretch/wave, blink,
-// gaze, mouth, tickle), and dragging her orbits the view so
-// every angle can be checked by hand. Walking and lying /
-// sleeping were removed 2026-12-22; she is framed from
-// the knees up, large in the centre stage.
+// gaze, mouth, tickle); stroking her pets her, and she
+// never rotates or turns her back (2026-12-22). Walking
+// and lying / sleeping were removed the same day; she is
+// framed from the thighs up, large in the centre stage.
 //
 // BOOTH "Felis" (Ryuku Labo, item 5385176) head, hair, cat
 // ears and tail on the RINNE Sotai S body (rinne-official,
@@ -37,31 +37,31 @@ export const isHairOrEarMaterial = (name) =>
 // hairBand]. One uniform per draw, no extra texture or
 // pass, so the resident panel cost is a few ALU ops.
 // Hair gets the strongest, tightest highlight plus an
-// angel-ring band; skin a broad soft sheen (never a hard
-// plastic point); the face/body texture (eyes, lips) a
-// tighter sparkle; nails the tightest. Tuned against
-// Blender + panel renders 2026-12-22 so she reads glossy
-// and cute without turning vinyl.
+// angel-ring band; skin only a faint sheen (the first
+// tuning read too glossy / vinyl on the panel, so skin
+// spec, rim and sheen were roughly halved 2026-12-22);
+// the face/body texture (eyes, lips) a tighter sparkle;
+// nails the tightest.
 export const glossOfMaterial = (name) => {
   const n = (name || '').toLowerCase();
   if (/hair|ear|tail/.test(n)) return [0.42, 64, 0.34, 0.10, 0.30];
   if (/nail/.test(n)) return [0.50, 96, 0.20, 0.06, 0];
-  if (/rinneskin|skin/.test(n)) return [0.20, 28, 0.26, 0.16, 0];
-  if (/body|face/.test(n)) return [0.30, 72, 0.24, 0.08, 0];
+  if (/rinneskin|skin/.test(n)) return [0.08, 20, 0.14, 0.06, 0];
+  if (/body|face/.test(n)) return [0.14, 48, 0.14, 0.04, 0];
   return [0.14, 42, 0.22, 0.05, 0];
 };
 export const FELIS3D_POSES = ['stand'];
-// Knees-up framing (2026-12-22): the camera sits closer
-// and higher than the old full-body shot, so standing she
-// fills the stage from just above the knees (knee joint
-// y~0.50 in normalised space, head top 1.64) and the
-// shins fall below the frame. Sitting lowers the centre
-// a touch so her head stays near the top. fovy is fixed
-// at 0.52 in draw(); the visible half-height at the
-// subject plane is dist * tan(0.26).
+// Thigh-up framing (2026-12-22, was knees-up): standing
+// she fills the stage from mid-thigh (y~0.68 in
+// normalised space, knee joint y~0.50, head top 1.64) so
+// she reads larger and the lower legs fall below the
+// frame. Sitting lowers the centre a touch so her head
+// stays near the top. fovy is fixed at 0.52 in draw();
+// the visible half-height at the subject plane is
+// dist * tan(0.26).
 export const FELIS_CAMERA = {
-  standCenterY: 1.11, standDist: 2.34,
-  sitCenterY: 0.90, sitDist: 2.32,
+  standCenterY: 1.20, standDist: 1.98,
+  sitCenterY: 0.99, sitDist: 1.96,
 };
 // Outline: a thin, pale warm-brown inverted hull instead
 // of the old near-black line (2026-12-22). Width is in
@@ -70,10 +70,13 @@ export const FELIS_CAMERA = {
 export const FELIS_OUTLINE = {
   width: 0.0009, color: [0.45, 0.34, 0.28, 0.55],
 };
-// Resting smile (2026-12-22: raised from 0.55 -- she was
-// not smiling enough). Scene values in the tables below
-// pull from here; speech brightens a little on top.
-export const FELIS_SMILE_BASE = 0.82;
+// Resting smile. 0.55 read as not smiling, but 0.82 on
+// top of the painted lip arc read as a fixed, uncanny
+// grin (2026-12-22), so the resting value sits at a
+// natural 0.5 and the painted arc went thin and shallow
+// to match. Scene values in the tables below pull from
+// here; speech brightens a little on top.
+export const FELIS_SMILE_BASE = 0.5;
 // Every pose has ten cute, feminine variations instead of
 // one fixed stance: she drifts between them while she stays
 // in a pose (slow crossfades, never a snap), picks a fresh
@@ -168,18 +171,13 @@ export const FELIS_TICKLE_ZONES = [
 // starting in the empty space around her do not orbit
 // her. Same predicate as onFelisBody in felis.js; keep
 // the half-widths in sync.
-// Touch feel (2026-12-22): a normal touch/swipe pets her
-// (tickle wriggle where the finger strokes); only a long
-// swipe starts rotating, and rotation is heavy -- low
-// gain plus eased follow-through, so she turns like she
-// has weight instead of spinning freely.
+// Touch feel (2026-12-22): touch/swipe only pets her
+// (tickle wriggle where the finger strokes). Rotation
+// was removed the same day -- she basically never turns
+// her back to the panel, and touching her never rotates
+// her; the idle back-turn is gone too.
 export const FELIS_DRAG = {
   petTravelPx: 42,
-  rotateMinPx: 100,
-  rotateThresholdRatio: 0.24,
-  yawPerPx: 0.0045,
-  pitchPerPx: 0.003,
-  followRate: 3.2,
 };
 // Same zone boundaries as tickleZone in felis.js.
 export function felisTickleZone(x, y) {
@@ -1451,7 +1449,6 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     yaw: 0, yawTarget: 0, pitch: 0, pitchTarget: 0,
     orbitYaw: null, orbitPitch: null,
     orbitYawTarget: null, orbitPitchTarget: null,
-    nextTurnAt: 18, turnUntil: 0,
     dragMoved: false,
   };
 
@@ -1504,11 +1501,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   };
 
   // Touch: stroking her pets her (tickle wriggle along
-  // the stroke); only a long swipe -- past the rotate
-  // threshold -- starts a heavy, eased orbit. A plain
+  // the stroke); touching never rotates her. A plain
   // tap still talks; felis.js asks consumeDrag() before
-  // treating a click as a tap, and a petting/rotating
-  // swipe suppresses that click.
+  // treating a click as a tap, and a petting swipe
+  // suppresses that click.
   let drag = null;
   canvas.addEventListener('pointerdown', (event) => {
     const rect = canvas.getBoundingClientRect();
@@ -1519,7 +1515,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       x: event.clientX, y: event.clientY,
       startX: event.clientX, startY: event.clientY,
       travel: 0, lastPetTravel: -FELIS_DRAG.petTravelPx,
-      petted: false, rotating: false, moved: false,
+      petted: false,
     } : null;
   });
   canvas.addEventListener('pointermove', (event) => {
@@ -1530,26 +1526,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     drag.y = event.clientY;
     drag.travel += Math.hypot(dx, dy);
     const rect = canvas.getBoundingClientRect();
-    const threshold = Math.max(FELIS_DRAG.rotateMinPx,
-      rect.width * FELIS_DRAG.rotateThresholdRatio);
-    const displacement = Math.hypot(
-      event.clientX - drag.startX, event.clientY - drag.startY);
-    if (!drag.rotating && displacement > threshold) {
-      drag.rotating = true;
-      drag.moved = true;
-      s.orbitYaw = s.yaw;
-      s.orbitPitch = s.pitch;
-      s.orbitYawTarget = s.yaw;
-      s.orbitPitchTarget = s.pitch;
-    }
-    if (drag.rotating) {
-      // Heavy: low gain, and pose() eases the actual yaw
-      // toward this target so she lags and settles.
-      s.orbitYawTarget += dx * FELIS_DRAG.yawPerPx;
-      s.orbitPitchTarget = clamp(
-        s.orbitPitchTarget + dy * FELIS_DRAG.pitchPerPx,
-        -0.9, 0.9);
-    } else if (drag.travel - drag.lastPetTravel
+    if (drag.travel - drag.lastPetTravel
         >= FELIS_DRAG.petTravelPx && rect.width && rect.height) {
       // Petting stroke: tickle wherever the finger is,
       // re-triggered as the stroke travels.
@@ -1566,14 +1543,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     }
   });
   const endDrag = () => {
-    if (drag?.rotating) {
-      s.dragMoved = true;
-      // Ease back to facing front a few seconds after release.
-      s.turnUntil = s.t + 4;
-      s.yawTarget = Math.round(
-        s.orbitYawTarget / (Math.PI * 2)) * Math.PI * 2;
-      s.pitchTarget = 0;
-    } else if (drag?.petted) {
+    if (drag?.petted) {
       // The stroke already tickled her; do not let the
       // trailing click also start a talk/listen cycle.
       s.dragMoved = true;
@@ -1619,24 +1589,25 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       s.talking ? clamp(0.35 + s.mouthTarget * 0.85, 0, 1) : 0,
       s.talking ? 9 : 3.5);
     s.sleepy = ease(s.sleepy, s.sleepyT, 2.6);
-    // Smile morph: resting FELIS_SMILE_BASE (0.82), pulled
+    // Smile morph: resting FELIS_SMILE_BASE (0.5), pulled
     // toward the scene value by the scene envelope, melted
-    // toward a sleepy 0.35, and brightened a touch by
-    // speech energy (cap 1.08). setSmile() pins it.
+    // toward a sleepy 0.25, and brightened a touch by
+    // speech energy (cap 0.85, so even joy stays natural).
+    // setSmile() pins it.
     if (s.smileOverride !== null) {
       s.smile = s.smileOverride;
     } else {
       const sceneSmile = sceneTable?.base.smile ?? FELIS_SMILE_BASE;
       let smileTarget = FELIS_SMILE_BASE
         + (sceneSmile - FELIS_SMILE_BASE) * s.sceneK;
-      smileTarget = lerp(smileTarget, 0.35, s.sleepy);
+      smileTarget = lerp(smileTarget, 0.25, s.sleepy);
       // A tickle makes her grin: the smile blooms with
       // the wriggle envelope and settles back after.
       const tickleSmile = s.reduced ? 0
         : Math.sin(clamp(s.tickleT / 1.1, 0, 1) * Math.PI) ** 2;
-      smileTarget = Math.min(1.08,
-        smileTarget + 0.10 * s.talkEnergy
-        + 0.22 * tickleSmile);
+      smileTarget = Math.min(0.85,
+        smileTarget + 0.08 * s.talkEnergy
+        + 0.15 * tickleSmile);
       s.smile = ease(s.smile, smileTarget, 3.2);
     }
     // Pose styles crossfade slowly; while she stays in a
@@ -1709,55 +1680,18 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     s.gestureT += dt;
     s.blinkPhase += dt * 4;
 
-    // Occasional slow turn to show her back/side while idle, and
-    // a gentle camera pitch so above/below angles show too.
-    if (!s.reduced && !drag && s.orbitYaw === null
-        && s.pose === 'stand' && !s.moving && !s.talking
-        && !s.listening && !s.gesture && !sceneActive) {
-      if (s.t > s.nextTurnAt) {
-        s.yawTarget += Math.PI * (Math.random() < 0.5 ? 1 : 2);
-        s.pitchTarget = (Math.random() - 0.5) * 0.55;
-        s.turnUntil = s.t + 3.2;
-        s.nextTurnAt = s.t + 16 + Math.random() * 22;
-      } else if (s.t > s.turnUntil && s.pitchTarget !== 0) {
-        s.pitchTarget = 0;
-      }
-    }
-    if (s.orbitYawTarget !== null
-        && (drag?.rotating || s.t <= s.turnUntil)) {
-      // Heavy follow-through: yaw/pitch ease toward the
-      // drag target instead of tracking the finger 1:1.
-      s.orbitYaw = ease(s.orbitYaw ?? s.yaw,
-        s.orbitYawTarget, FELIS_DRAG.followRate);
-      s.orbitPitch = ease(s.orbitPitch ?? s.pitch,
-        s.orbitPitchTarget, FELIS_DRAG.followRate);
+    // She basically never turns her back to the panel
+    // (2026-12-22): no idle back-turn, no touch rotation.
+    // Yaw/pitch only ease back to front (setView remains a
+    // verification hook for photography).
+    if (s.orbitYawTarget === null) {
+      s.yawTarget = 0;
+      s.pitchTarget = 0;
+      s.yaw = ease(s.yaw, 0, 1.6);
+      s.pitch = ease(s.pitch, 0, 1.6);
+    } else {
       s.yaw = s.orbitYaw;
       s.pitch = s.orbitPitch;
-    } else {
-      if (s.orbitYaw !== null && s.t > s.turnUntil) {
-        s.orbitYaw = null;
-        s.orbitPitch = null;
-        s.orbitYawTarget = null;
-        s.orbitPitchTarget = null;
-      }
-      // Sitting, lying, sleeping, talking, listening and
-      // gestures all face the room again: an idle back-turn
-      // must not carry into the next pose and leave her
-      // sitting or sleeping with her back to the panel (or
-      // rolled out of frame).
-      const facingFront = s.pose !== 'stand' || s.talking
-        || s.listening || s.gesture || sceneActive;
-      if (facingFront) {
-        s.yawTarget = Math.round(s.yawTarget / (Math.PI * 2))
-          * Math.PI * 2;
-        s.pitchTarget = 0;
-        s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 14);
-      }
-      const baseYaw = s.moving ? s.moving * 0.92
-        + Math.round(s.yawTarget / (Math.PI * 2)) * Math.PI * 2
-        : s.yawTarget;
-      s.yaw = ease(s.yaw, baseYaw, s.moving ? 5 : 1.6);
-      s.pitch = ease(s.pitch, s.pitchTarget, 1.6);
     }
 
     // Occasional double blink, like a real lid.
@@ -2840,9 +2774,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     const aspect = w / h;
-    // Knees-up framing; sitting eases the centre down so
-    // she stays large. Drag pitch still orbits freely
-    // around that centre (no extra pitch limit).
+    // Thigh-up framing; sitting eases the centre down so
+    // she stays large. She always faces the panel.
     const camCenterY = lerp(FELIS_CAMERA.standCenterY,
       FELIS_CAMERA.sitCenterY, s.sit);
     const camDist = lerp(FELIS_CAMERA.standDist,
@@ -3077,12 +3010,6 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           s.nextSitShiftAt = s.t + 34 + Math.random() * 26;
         }
       }
-      if (name !== 'stand') {
-        s.yawTarget = Math.round(s.yawTarget / (Math.PI * 2))
-          * Math.PI * 2;
-        s.pitchTarget = 0;
-        s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 14);
-      }
       if (s.reduced) {
         s.sit = s.sitT; s.lie = s.lieT; s.sleepy = s.sleepyT;
         pose(0.033); draw();
@@ -3092,12 +3019,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       if (s.reduced || !FELIS3D_GESTURES.includes(name)) return;
       s.gesture = name;
       s.gestureT = 0;
-      // Gestures are for the room: cancel any idle back-turn
-      // so she waves/stretches facing the panel.
-      s.yawTarget = Math.round(s.yawTarget / (Math.PI * 2))
-        * Math.PI * 2;
+      // Gestures face the panel (she never turns away).
+      s.yawTarget = 0;
       s.pitchTarget = 0;
-      s.nextTurnAt = Math.max(s.nextTurnAt, s.t + 14);
     },
     setTalking(talking) { s.talking = talking; },
     // Play one of the ten saved poses for a scene (joy,
@@ -3161,7 +3085,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       s[`${name}WeightTargets`] = [...s[`${name}Weights`]];
     },
     // Verification hook: pin the smile morph (0 flat,
-    // 0.82 resting, 1 full, negative pout); null releases
+    // 0.5 resting, 1 full, negative pout); null releases
     // it back to the scene/sleep/talk drive.
     setSmile(value) {
       s.smileOverride = value === null || value === undefined
