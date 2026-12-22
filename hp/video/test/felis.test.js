@@ -9,6 +9,7 @@ import {
   onFelisBody,
   parseConversationMessage,
   tickleZone,
+  touchPart,
 } from '../public/felis.js';
 import {
   FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES, FELIS2D_SPRITE,
@@ -613,6 +614,33 @@ test('tickle zones follow the tapped body part', () => {
   assert.deepEqual(tickleZone(0.5, 0.8), { zone: 'side', side: 1 });
   assert.deepEqual(tickleZone(0.6, 0.8), { zone: 'tail', side: 1 });
   assert.deepEqual(tickleZone(0.2, 0.8), { zone: 'hand', side: -1 });
+});
+
+test('touch part map names the tapped part from coordinates', () => {
+  assert.equal(touchPart(0.5, 0.05), '頭のてっぺん');
+  assert.equal(touchPart(0.62, 0.05), '右の猫耳');
+  assert.equal(touchPart(0.35, 0.10), '左の猫耳');
+  assert.equal(touchPart(0.58, 0.10), '頭の右側');
+  assert.equal(touchPart(0.42, 0.10), '頭の左側');
+  assert.equal(touchPart(0.5, 0.17), 'おでこ');
+  assert.equal(touchPart(0.57, 0.24), '右の頬');
+  assert.equal(touchPart(0.43, 0.24), '左の頬');
+  assert.equal(touchPart(0.5, 0.34), '首');
+  assert.equal(touchPart(0.66, 0.34), '右の肩');
+  assert.equal(touchPart(0.34, 0.34), '左の肩');
+  assert.equal(touchPart(0.5, 0.40), '胸');
+  assert.equal(touchPart(0.68, 0.40), '右の脇');
+  assert.equal(touchPart(0.5, 0.60), 'お腹');
+  assert.equal(touchPart(0.36, 0.60), '左の脇腹');
+  assert.equal(touchPart(0.6, 0.72), '尻尾');
+  assert.equal(touchPart(0.2, 0.72), '左の手');
+  assert.equal(touchPart(0.56, 0.9), '右の太もも');
+  // Wiring: tap and stroke report to the bridge with a
+  // cooldown so petting cannot spam the voice call.
+  assert.match(felisJs, /type: 'touch', part: touchPart/);
+  assert.match(felisJs, /reportTouch\(x, y, '撫でた'\)/);
+  assert.match(felisJs, /reportTouch\(tapX, tapY, '触った'\)/);
+  assert.match(felisJs, /25_000/);
 });
 
 test('hit area is her body, not the stage rectangle', async () => {

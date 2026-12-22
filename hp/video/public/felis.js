@@ -133,6 +133,56 @@ export function tickleZone(x, y) {
   return { zone, side };
 }
 
+// Fine body-part map for touch reporting (2026-12-22):
+// coordinates only, precomputed bands over the same
+// figure-relative stage as tickleZone, so a tap or stroke
+// can be named precisely -- head right vs left, forehead,
+// cat ear, cheek, neck, shoulder, chest, belly, side,
+// arm, hand, tail, thigh -- and sent to the conversation
+// bridge, which relays it into the voice call as
+// "(頭の右側を撫でた)" so she can react out loud.
+// side is viewer-left/right as seen on screen. Pure.
+export function touchPart(x, y) {
+  const side = x < 0.5 ? '左' : '右';
+  const centre = Math.abs(x - 0.5);
+  let part;
+  if (y < 0.07) {
+    part = centre > 0.10 ? `${side}の猫耳` : '頭のてっぺん';
+  } else if (y < 0.14) {
+    part = centre > 0.14 ? `${side}の猫耳`
+      : centre > 0.06 ? `頭の${side}側` : '頭のてっぺん';
+  } else if (y < 0.20) {
+    part = centre < 0.08 ? 'おでこ'
+      : centre < 0.14 ? `頭の${side}側` : `${side}の髪`;
+  } else if (y < 0.27) {
+    part = centre < 0.045 ? '鼻のあたり'
+      : centre < 0.11 ? `${side}の頬` : `${side}の髪`;
+  } else if (y < 0.32) {
+    part = centre < 0.06 ? 'あごのあたり'
+      : centre < 0.11 ? `${side}の頬` : `${side}の髪`;
+  } else if (y < 0.37) {
+    part = centre < 0.06 ? '首'
+      : centre < 0.13 ? `${side}の鎖骨のあたり`
+        : centre < 0.20 ? `${side}の肩` : `${side}の腕`;
+  } else if (y < 0.44) {
+    part = centre < 0.10 ? '胸'
+      : centre < 0.16 ? `胸の${side}側`
+        : centre < 0.21 ? `${side}の脇` : `${side}の腕`;
+  } else if (y < 0.55) {
+    part = centre < 0.11 ? 'お腹の上あたり'
+      : centre < 0.16 ? `${side}の脇腹` : `${side}の腕`;
+  } else if (y < 0.66) {
+    part = centre < 0.11 ? 'お腹'
+      : centre < 0.16 ? `${side}の脇腹` : `${side}の手`;
+  } else if (y < 0.80) {
+    part = centre < 0.07 ? '腰のあたり'
+      : centre < 0.14 ? '尻尾' : `${side}の手`;
+  } else {
+    part = `${side}の太もも`;
+  }
+  return part;
+}
+
 // Is a figure-relative point (0..1 across the stage) on
 // her body? The stage rectangle is much wider than she
 // is; taps and drags in the empty space around her must
@@ -534,23 +584,60 @@ function initFelis() {
     handleConversationMessage(event.detail);
   });
 
+  // Touch reporting: a tap or a petting stroke names the
+  // body part (touchPart, coordinates only) and sends it
+  // to the bridge, which relays it into the voice call so
+  // she can react out loud ("頭の右側を撫でた"). A long
+  // cooldown keeps repeated petting from spamming her;
+  // the bridge enforces its own too.
+  let lastTouchReport = 0;
+  function reportTouch(tapX, tapY, action) {
+    const now = Date.now();
+    if (now - lastTouchReport < 25_000) return;
+    if (!bridge || bridge.readyState !== 1) return;
+    lastTouchReport = now;
+    try {
+      bridge.send(JSON.stringify({
+        type: 'touch', part: touchPart(tapX, tapY), action,
+      }));
+    } catch { /* bridge went away; she stays silent */ }
+  }
+  function figurePoint(event) {
+    const rect = figure.getBoundingClientRect();
+    return {
+      x: rect.width ? (event.clientX - rect.left) / rect.width : 0.5,
+      y: rect.height ? (event.clientY - rect.top) / rect.height : 0.5,
+    };
+  }
+  let strokeStart = null;
+  figure.addEventListener('pointerdown', (event) => {
+    strokeStart = { x: event.clientX, y: event.clientY };
+  }, { passive: true });
+  figure.addEventListener('pointerup', (event) => {
+    if (!strokeStart) return;
+    const travel = Math.hypot(event.clientX - strokeStart.x,
+      event.clientY - strokeStart.y);
+    strokeStart = null;
+    // A real stroke (not a tap): petting. Report where the
+    // finger ended up, if it is still on her body.
+    if (travel < 42) return;
+    const { x, y } = figurePoint(event);
+    if (onFelisBody(x, y)) reportTouch(x, y, '撫でた');
+  }, { passive: true });
+
   figure.addEventListener('click', (event) => {
     if (figureApi.consumeDrag?.()) return;
     // A tap pets wherever it lands -- head, ear, cheek,
     // neck, armpit, belly, side, tail or hand -- and she
     // reacts by body part, wriggling a little
-    // with a grin, in place. No hop, no bouncing, and no
-    // canned line: conversation starts by voice.
-    const rect = figure.getBoundingClientRect();
-    const tapX = rect.width
-      ? (event.clientX - rect.left) / rect.width : 0.5;
-    const tapY = rect.height
-      ? (event.clientY - rect.top) / rect.height : 0.5;
+    // with a grin, in place. No hop, no bouncing.
+    const { x: tapX, y: tapY } = figurePoint(event);
     // Empty space around her is not her: no tickle unless
     // the tap actually lands on her body.
     if (!onFelisBody(tapX, tapY)) return;
     const { zone, side } = tickleZone(tapX, tapY);
     figureApi.tickle(zone, side);
+    reportTouch(tapX, tapY, '触った');
   });
 
   // Irregular pose changes between conversations. Speaking
