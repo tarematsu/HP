@@ -658,8 +658,16 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   const gltf = base.gltf;
   assert.ok(gltf.images.length >= 2);
   const hair = gltf.materials.find((m) => m.name === 'Hair');
+  // Gold hair (2026-12-23, scripts/gold-felis-hair.py):
+  // texture hue pulled to gold with saturation boosted and
+  // the factor deepened, median about 243,179,69. Ears and
+  // tail share the material; white strands stay white.
   assert.deepEqual(
-    hair.pbrMetallicRoughness.baseColorFactor, [1.0, 0.88, 0.62, 1]);
+    hair.pbrMetallicRoughness.baseColorFactor, [1.0, 0.9, 0.68, 1]);
+  assert.deepEqual(gltf.extras?.hairGold?.medianRgb, [243, 179, 69]);
+  const whiteStrand = gltf.materials.find((m) => m.name === 'WhiteStrand');
+  assert.deepEqual(
+    whiteStrand.pbrMetallicRoughness.baseColorFactor, [1, 1, 1, 1]);
   // Real armature, skin weights and blink/mouth morphs ride
   // in the GLB so she moves freely on the panel.
   assert.equal(gltf.skins.length, 1);
