@@ -240,6 +240,12 @@ drops a touch and the upper slope is filled and
 Laplacian-smoothed so the bust origin runs in one line
 up to the collarbone instead of stepping, with the AO
 band softened to match; it does not enlarge the bust.
+`scripts/refine-felis-bust.py` (2026-12-22, gaming-PC
+Blender multi-angle check) then settles the lobes (apex
+a touch back/down, valley softened, slight widening)
+and Laplacian-smooths the lobe-to-chest crease ring
+that read as hemispheres attached to the chest; the
+back is untouched (measured delta 0.0).
 She speaks up on her own at irregular intervals (mostly
 10-30 minutes, sometimes 3-8, sometimes 30-55, occasionally
 with a short follow-up line half a minute later), choosing a

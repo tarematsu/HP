@@ -602,6 +602,10 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // bustEnlarged flag may come back.
   assert.equal(gltf.extras?.bustEnlarged, undefined);
   assert.equal(gltf.extras?.naturalBustFactor, -1.8);
+  // Bust refinement (2026-12-22 Blender multi-angle
+  // check): lobes settled and the lobe-to-chest crease
+  // ring smoothed, back untouched by construction.
+  assert.equal(gltf.extras?.bustRefined, true);
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,

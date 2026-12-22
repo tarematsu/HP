@@ -33,7 +33,8 @@ How the merge stays animation-safe:
     the face skin median matches the body skin median,
     then smooth-felis-bust.py so the upper bust runs
     smoothly into the collarbone with the apex a touch
-    lower
+    lower, then refine-felis-bust.py to settle the lobes
+    and smooth the lobe-to-chest crease ring
 
 Usage (needs bpy, e.g. the blender-env venv):
   blender-env/bin/python build-felis-rinne.py \
