@@ -34,6 +34,8 @@ const felis2dJs = await readFile(new URL('../public/felis2d.js', import.meta.url
 const felis3dJs = await readFile(new URL('../public/felis3d.js', import.meta.url), 'utf8');
 const ttsWorkerJs = await readFile(
   new URL('../public/felis-tts-worker.js', import.meta.url), 'utf8');
+const room3dJs = await readFile(
+  new URL('../public/room3d.js', import.meta.url), 'utf8');
 
 test('felis shell is wired into the panel under the strict CSP', () => {
   assert.match(html, /id="felis"/);
@@ -380,13 +382,15 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(css, /at 74% 12%/);
   assert.match(css, /at 59% 23%/);
   // Render resolution follows the displayed size at up to
-  // 2x supersampling (the fixed 480x702 backing store was
-  // upscaled ~1.6x on the tablet and the outline read as
-  // a jagged black edge).
-  assert.equal(FELIS_RENDER.supersample, 2);
+  // 1.5x supersampling (2026-12-23 slimming from 2x /
+  // 5.5Mpx: stage growth made the tablet GPU saturate;
+  // 1.5x / 3.2Mpx keeps the outline smooth for ~40%
+  // less fill).
+  assert.equal(FELIS_RENDER.supersample, 1.5);
+  assert.ok(FELIS_RENDER.maxPixels <= 3_200_000);
   const tablet = felisRenderSize(788, 1152, 1);
-  assert.equal(tablet.width, 1576);
-  assert.equal(tablet.height, 2304);
+  assert.equal(tablet.width, 1182);
+  assert.equal(tablet.height, 1728);
   const phone = felisRenderSize(360, 527, 3);
   assert.ok(phone.scale <= FELIS_RENDER.maxScale);
   const huge = felisRenderSize(4000, 4000, 2);
@@ -394,6 +398,19 @@ test('3d renderer is lazy-imported and jointed', async () => {
     <= FELIS_RENDER.maxPixels * 1.01);
   assert.deepEqual(felisRenderSize(0, 0, 1),
     { width: 480, height: 702, scale: 1 });
+  // Room backdrop slimming (2026-12-23): capped below
+  // panel resolution, no MSAA, and the loop stops
+  // repainting once the camera settles instead of
+  // running the full-screen shader at 20fps forever.
+  assert.match(room3dJs, /maxScale: 0\.85, maxPixels: 1_400_000/);
+  assert.match(room3dJs, /antialias: false/);
+  assert.match(room3dJs, /const easing = state\.t < 1/);
+  // Card glass blur stays light over the animated
+  // canvases, and no CSS filter rides the 3D canvas.
+  assert.doesNotMatch(css, /backdrop-filter: blur\(1[4-9]px\)/);
+  assert.doesNotMatch(css, /backdrop-filter: blur\(2\dpx\)/);
+  assert.match(css,
+    /#felis\.mode3d \.felisCanvas3d \{[^}]*filter: none;/s);
   // Canvas wider than the stage (2026-12-22): a reaching
   // hand renders over the side panels instead of cutting
   // off at the stage edge; taps stay on the stage button.

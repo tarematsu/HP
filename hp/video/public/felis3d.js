@@ -161,17 +161,19 @@ export const FELIS_LIGHT = {
 // ~788x1152 on the Surface Go 3, so the whole figure was
 // upscaled ~1.6x and the outline read as a jagged black
 // edge. The backing store now follows the displayed size
-// at up to 2x supersampling (the loop is capped at 30fps
-// and the model is ~35k triangles, so the tablet GPU has
-// ample fill headroom); a pixel cap keeps huge windows
-// bounded, and sustained slow frames step the scale down.
+// at up to 1.5x supersampling (2026-12-23 slimming: the
+// stage grew to 112dvh and the canvas widened 1.8x, so
+// 2x meant ~5.5Mpx at 30fps and the tablet GPU process
+// sat at ~84% CPU; 1.5x with a 3.2Mpx cap cuts fill by
+// ~40% while the outline stays smooth); sustained slow
+// frames step the scale down further.
 export const FELIS_RENDER = {
   // Pixel cap raised with the widened canvas below: most
   // of the extra width is transparent, so the figure
   // keeps its supersampling instead of paying for the
   // empty sides.
-  supersample: 2, maxScale: 2, maxPixels: 5_500_000,
-  anisotropy: 8,
+  supersample: 1.5, maxScale: 1.5, maxPixels: 3_200_000,
+  anisotropy: 4,
 };
 // The 3D canvas is wider than the stage box (panel.css
 // .felisCanvas3d, 180% wide centred): the stage used to
@@ -212,7 +214,7 @@ export function felisRenderSize(clientWidth, clientHeight,
     FELIS_RENDER.maxScale) * quality;
   scale = Math.min(scale,
     Math.sqrt(FELIS_RENDER.maxPixels / (w * h)));
-  scale = Math.max(scale, 0.5);
+  scale = Math.max(scale, 0.35);
   return {
     width: Math.max(2, Math.round(w * scale)),
     height: Math.max(2, Math.round(h * scale)),
@@ -4006,7 +4008,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     // (2x -> 1.7x -> 1.45x -> 1.2x -> 1x) instead of
     // stuttering; a resident panel must stay smooth.
     if (now - s.last > 55 && s.renderQuality > 0.5) {
-      if (++s.slowFrames >= 90) {
+      if (++s.slowFrames >= 45) {
         s.slowFrames = 0;
         s.renderQuality = Math.max(0.5, s.renderQuality * 0.85);
       }

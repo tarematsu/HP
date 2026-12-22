@@ -7,7 +7,7 @@
   --line: rgb(255 255 255 / .13);
   --accent: #7dd8f7;
   --warm: #ffcf99;
-  --glass: linear-gradient(155deg, rgb(255 255 255 / .10), rgb(255 255 255 / .045) 55%, rgb(16 24 38 / .38));
+  --glass: linear-gradient(155deg, rgb(255 255 255 / .10), rgb(255 255 255 / .05) 55%, rgb(16 24 38 / .46));
   --glass-shadow: 0 1.4rem 3.2rem rgb(2 6 14 / .42),
     inset 0 1px 0 rgb(255 255 255 / .14),
     inset 0 -1px 0 rgb(255 255 255 / .04);
@@ -115,7 +115,7 @@ body.room-on::before { display: none; }
   border: 1px solid var(--line);
   border-radius: 1.4rem;
   background: var(--glass);
-  backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(10px);
   box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .45);
 }
 #pairing h1 { margin: 0 0 .8rem; font-size: 1.3rem; }
@@ -174,7 +174,7 @@ header {
   border: 1px solid var(--line);
   border-radius: 50%;
   background: rgb(255 255 255 / .07);
-  backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(10px);
   color: var(--muted);
   cursor: pointer;
 }
@@ -194,7 +194,7 @@ header {
   border: 1px solid var(--line);
   border-radius: 50%;
   background: rgb(255 255 255 / .07);
-  backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(10px);
   color: var(--muted);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -227,7 +227,7 @@ header {
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--glass);
-  backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(10px);
   box-shadow: var(--glass-shadow);
 }
 #outfitBar::-webkit-scrollbar { display: none; }
@@ -279,7 +279,7 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   border: 1px solid var(--line);
   border-radius: 1rem;
   background: var(--glass);
-  backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(10px);
   box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .45);
 }
 #panelSettings h2 { margin: 0 0 .8rem; font-size: 1.05rem; }
@@ -310,7 +310,7 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   color: var(--muted); font-size: .9rem;
   padding: .38rem .9rem; border: 1px solid var(--line);
   border-radius: 999px; background: rgb(255 255 255 / .07);
-  backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(10px);
   letter-spacing: .06em; font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -318,7 +318,7 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
 #freshness { color: var(--muted); font-size: .9rem;
   padding: .38rem .9rem; border: 1px solid var(--line);
   border-radius: 999px; background: rgb(255 255 255 / .07);
-  backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(10px);
   letter-spacing: .06em;
 }
 #freshness.stale { color: #ffc46b; }
@@ -353,7 +353,7 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
   min-height: 0;
   overflow: hidden;
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(22px) saturate(155%);
+  backdrop-filter: blur(10px);
 }
 .card h2 {
   margin: 0 0 .9rem; font-size: .82rem; color: var(--muted);
@@ -547,7 +547,13 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
      edge against the night background (2026-12-22), and
      it thinned with the outline the same day -- the
      chandeliers above throw her shadow softly down. */
-  filter: drop-shadow(0 .15rem .4rem rgb(30 18 10 / .10));
+  /* No drop-shadow filter (2026-12-23 slimming): a CSS
+     filter over the animated WebGL canvas forces a
+     full-canvas alpha blur pass every frame on the
+     tablet GPU; the faint warm shadow was barely
+     visible against the room. Overrides the shared
+     canvas rule above. */
+  filter: none;
 }
 #felis.mode2d .felisStage img,
 #felis.mode2d .felisLid,

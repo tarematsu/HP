@@ -37,9 +37,13 @@ export const ROOM_VIEWS = {
 export const ROOM_FOVY = 0.82;
 // Render cap: the room is a soft backdrop, so it renders
 // below panel resolution and only while the camera is
-// easing or drifting (20fps), keeping the resident
-// tablet's GPU for Felis herself.
-export const ROOM_RENDER = { maxScale: 1.1, maxPixels: 2_200_000 };
+// easing between spots (20fps); once settled it stops
+// redrawing entirely (2026-12-23 slimming: the old loop
+// repainted the full-screen noise/lighting shader at
+// 20fps forever for a barely-visible drift, a large
+// share of the tablet GPU load). A 1s size check covers
+// window resizes while idle.
+export const ROOM_RENDER = { maxScale: 0.85, maxPixels: 1_400_000 };
 
 const VERT = `
 attribute vec3 aPos; attribute vec3 aNorm;
@@ -199,7 +203,7 @@ const lerp3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const smooth = (t) => t * t * (3 - 2 * t);
 
 export async function createRoom3D(canvas) {
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: true })
+  const gl = canvas.getContext('webgl', { alpha: false, antialias: false })
     || canvas.getContext('experimental-webgl');
   if (!gl) return null;
   let json;
@@ -477,6 +481,19 @@ export async function createRoom3D(canvas) {
   function step(now) {
     state.raf = requestAnimationFrame(step);
     if (document.hidden) return;
+    const easing = state.t < 1
+      || Math.abs(state.nightTo - state.night) > 0.002;
+    if (!easing) {
+      // Settled: no repaint. Only watch for a resize
+      // (checked 1/s, cheap) and redraw once if the
+      // backing store no longer matches.
+      if (now - state.last < 1000) return;
+      state.last = now;
+      const before = canvas.width * canvas.height;
+      resize();
+      if (canvas.width * canvas.height !== before) draw(now);
+      return;
+    }
     if (now - state.last < 1000 / 20) return;
     const dt = Math.min(0.1, (now - state.last) / 1000 || 0.05);
     state.last = now;
@@ -485,6 +502,10 @@ export async function createRoom3D(canvas) {
     state.t = Math.min(1, state.t + dt / 3.2);
     state.night += (state.nightTo - state.night)
       * Math.min(1, dt / 1.6);
+    if (state.t >= 1
+        && Math.abs(state.nightTo - state.night) <= 0.002) {
+      state.night = state.nightTo;
+    }
     draw(now);
   }
   draw(performance.now());
@@ -500,6 +521,7 @@ export async function createRoom3D(canvas) {
       state.to = ROOM_VIEWS[view];
       state.view = view;
       state.t = 0;
+      state.last = 0;
       state.nightTo = view === 'sleep' ? 1 : 0;
     },
     getView() { return state.view; },
