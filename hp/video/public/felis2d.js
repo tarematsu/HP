@@ -25,7 +25,7 @@ export const FELIS2D_PARTS = [
 
 // Poses felis.js can ask for; stretch/wave are gestures
 // layered over whichever pose she is in.
-export const FELIS2D_POSES = ['stand', 'sit', 'lie', 'sleep'];
+export const FELIS2D_POSES = ['stand'];
 export const FELIS2D_GESTURES = ['stretch', 'wave'];
 
 // Sprite part polygons in normalized coordinates; parts
@@ -1171,7 +1171,7 @@ export function createFelis2D(canvas) {
     setPose(pose) {
       if (!FELIS2D_POSES.includes(pose)) return;
       // Lying / sleeping were removed 2026-12-22.
-      if (pose === 'lie' || pose === 'sleep') pose = 'sit';
+      pose = 'stand';
       s.pose = pose;
       s.sitT = pose === 'sit' ? 1 : 0;
       s.lieT = pose === 'lie' || pose === 'sleep' ? 1 : 0;

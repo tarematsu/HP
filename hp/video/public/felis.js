@@ -273,7 +273,7 @@ export function replyToUtterance(rawText, context, random = Math.random) {
     return { id: 'reply-yes', sub: '', scene: 'anger' };
   }
   if (/悲しい|かなしい|つらい|泣きたい|悲しんで/.test(text)) {
-    return { id: 'reply-tired', sub: '', pose: 'sit', scene: 'sorrow' };
+    return { id: 'reply-tired', sub: '', pose: 'stand', scene: 'sorrow' };
   }
   if (/楽しんで|たのしい|楽しい/.test(text)) {
     return { id: 'reply-thanks', sub: '', scene: 'pleasure' };
@@ -292,13 +292,13 @@ export function replyToUtterance(rawText, context, random = Math.random) {
   }
   // Direct pose requests: she answers and moves.
   if (/座って|座りな|お座り/.test(text)) {
-    return { id: 'reply-yes', sub: '', pose: 'sit' };
+    return { id: 'reply-yes', sub: '', pose: 'stand' };
   }
   if (/寝転|横にな|ごろん/.test(text)) {
-    return { id: 'reply-yes', sub: '', pose: 'sit' };
+    return { id: 'reply-yes', sub: '', pose: 'stand' };
   }
   if (/寝て|おやすみなさい|眠って/.test(text)) {
-    return { id: 'reply-night', sub: '', pose: 'sit', scene: 'sleepy' };
+    return { id: 'reply-night', sub: '', pose: 'stand', scene: 'sleepy' };
   }
   if (/立って|起きて|起き上が/.test(text)) {
     return { id: 'reply-yes', sub: '', pose: 'stand' };
@@ -367,11 +367,11 @@ export function replyToUtterance(rawText, context, random = Math.random) {
   if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '', pose: 'stand', gesture: 'stretch', scene: 'greeting' };
   if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '', gesture: 'wave', scene: 'greeting' };
   if (/こんにちは|やっほ|ハロー/.test(text)) return { id: 'reply-hello', sub: '', gesture: 'wave', scene: 'greeting' };
-  if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '', pose: 'sit' };
+  if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '', pose: 'stand' };
   if (/ありがとう|助かった/.test(text)) return { id: 'reply-thanks', sub: '', gesture: 'wave', scene: 'joy' };
   if (/かわいい|可愛い|好きだ|大好き/.test(text)) return { id: 'reply-cute', sub: '', gesture: 'wave', scene: 'shy' };
-  if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '', pose: 'sit', scene: 'sleepy' };
-  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '', pose: 'sit', scene: 'sleepy' };
+  if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '', pose: 'stand', scene: 'sleepy' };
+  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '', pose: 'stand', scene: 'sleepy' };
   if (/暑い|あつい/.test(text)) return { id: 'reply-hot', sub: '' };
   if (/寒い|さむい/.test(text)) return { id: 'reply-cold', sub: '' };
   if (/お腹|おなか|腹減|はらへ/.test(text)) return { id: 'reply-hungry', sub: '' };
@@ -398,18 +398,16 @@ export function wakeCommand(rawText) {
 // stays in the middle of it: the walking spots were
 // removed 2026-12-22, so there is no inner offset either.
 
-// Irregular pose changes: she stands or sits, with
-// stretch/wave gestures in between (lying down / sleeping
-// were removed 2026-12-22). Pure so the weighting stays
-// testable. Returns { pose } or { gesture }; the current
-// pose is never re-picked, and quiet hours keep her
-// seated or standing quietly (no gestures).
+// Irregular pose changes: standing only (sitting, lying
+// down and sleeping were removed 2026-12-22), with
+// stretch/wave gestures in between. Pure so the weighting
+// stays testable. Returns { pose } or { gesture }; quiet
+// hours keep her standing quietly (no gestures).
 export function nextPose({ quiet = false, current = 'stand', random = Math.random } = {}) {
-  const table = quiet
-    ? [['sit', 0.65], ['stand', 0.35]]
-    : [['stand', 0.42], ['sit', 0.36],
-      ['gesture:stretch', 0.11], ['gesture:wave', 0.11]];
-  const pool = table.filter(([name]) => name !== current);
+  if (quiet) return { pose: 'stand' };
+  const table = [['stand', 0.78],
+    ['gesture:stretch', 0.11], ['gesture:wave', 0.11]];
+  const pool = table;
   const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
   let roll = random() * total;
   for (const [name, weight] of pool) {
@@ -429,11 +427,11 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
 export function poseForPhrase(id) {
   switch (id) {
     case 'wake': return { pose: 'stand', gesture: 'stretch' };
-    case 'sleep-soon': return { pose: 'sit' };
-    case 'late': return { pose: 'sit' };
-    case 'idle-quiet': return { pose: 'sit' };
+    case 'sleep-soon': return { pose: 'stand' };
+    case 'late': return { pose: 'stand' };
+    case 'idle-quiet': return { pose: 'stand' };
     case 'idle-stretch': return { gesture: 'stretch' };
-    case 'idle-break': return { pose: 'sit' };
+    case 'idle-break': return { pose: 'stand' };
     case 'greet': return { gesture: 'wave' };
     default: return null;
   }
@@ -678,19 +676,19 @@ function initFelis() {
     root.classList.remove('figure-loading');
   })();
   function setPose(pose, { holdMs = 0 } = {}) {
-    // Lying down / sleeping are gone: any stale request
-    // for them lands on sitting instead.
-    if (pose === 'lie' || pose === 'sleep') pose = 'sit';
+    // Sitting / lying / sleeping are gone: standing only,
+    // any stale request lands on standing instead.
+    pose = 'stand';
     currentPose = pose;
     if (holdMs) poseHoldUntil = Date.now() + holdMs;
-    root.classList.toggle('pose-sit', pose === 'sit');
+    root.classList.remove('pose-sit');
     figureApi.setPose(pose);
   }
   function applyPoseAction(action, { holdMs = 0 } = {}) {
     if (!action) return;
     if (action.pose) setPose(action.pose, { holdMs });
     if (action.gesture) {
-      // A stretch reads best standing; a wave works seated.
+      // Gestures read best standing.
       if (action.gesture === 'stretch' && currentPose !== 'stand') {
         setPose('stand', { holdMs });
       }

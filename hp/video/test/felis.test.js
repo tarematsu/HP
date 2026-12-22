@@ -180,7 +180,7 @@ test('voice replies answer from the dashboard context', () => {
   assert.match(replyToUtterance('今何の曲流れてる？', ctx).sub, /曲 \/ 歌手/);
   assert.equal(replyToUtterance('ただいま', ctx).id, 'reply-home');
   assert.equal(replyToUtterance('疲れた', ctx).id, 'reply-tired');
-  assert.equal(replyToUtterance('疲れた', ctx).pose, 'sit');
+  assert.equal(replyToUtterance('疲れた', ctx).pose, 'stand');
   assert.equal(replyToUtterance('ありがとう', ctx).id, 'reply-thanks');
   assert.equal(replyToUtterance('ありがとう', ctx).gesture, 'wave');
   const unknown = replyToUtterance('今日さ、変な夢を見てね', ctx, () => 0);
@@ -328,40 +328,38 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
 });
 
 test('2d felis changes pose freely, following context', () => {
-  assert.deepEqual(FELIS2D_POSES, ['stand', 'sit', 'lie', 'sleep']);
+  assert.deepEqual(FELIS2D_POSES, ['stand']);
   assert.deepEqual(FELIS2D_GESTURES, ['stretch', 'wave']);
-  // Quiet hours: stand/sit only (lying/sleeping removed
-  // 2026-12-22), never gestures.
+  // Standing only (sitting/lying/sleeping removed
+  // 2026-12-22); quiet hours never gesture.
   for (let i = 0; i < 60; i += 1) {
     const next = nextPose({ quiet: true, current: 'stand' });
-    assert.ok(['stand', 'sit'].includes(next.pose), JSON.stringify(next));
+    assert.equal(next.pose, 'stand', JSON.stringify(next));
     assert.equal(next.gesture, undefined);
   }
-  assert.deepEqual(nextPose({ quiet: true, current: 'sit', random: () => 0 }),
-    { pose: 'stand' });
-  // Awake: poses and gestures both occur, current excluded.
+  // Awake: standing and gestures both occur, never sitting.
   const seen = new Set();
   for (let i = 0; i < 200; i += 1) {
     const next = nextPose({ quiet: false, current: 'stand' });
-    assert.notEqual(next.pose, 'stand');
+    assert.ok(next.pose === undefined || next.pose === 'stand');
     seen.add(next.pose ?? `gesture:${next.gesture}`);
   }
-  for (const name of ['sit', 'gesture:stretch', 'gesture:wave']) {
+  for (const name of ['stand', 'gesture:stretch', 'gesture:wave']) {
     assert.ok(seen.has(name), name);
   }
   // Lines move her body to match.
   assert.deepEqual(poseForPhrase('wake'), { pose: 'stand', gesture: 'stretch' });
-  assert.deepEqual(poseForPhrase('sleep-soon'), { pose: 'sit' });
+  assert.deepEqual(poseForPhrase('sleep-soon'), { pose: 'stand' });
   assert.deepEqual(poseForPhrase('idle-stretch'), { gesture: 'stretch' });
   assert.equal(poseForPhrase('co2-high'), null);
   // Direct pose requests are obeyed through voice replies.
   const ctx = { hour: 23, minute: 0 };
-  assert.equal(replyToUtterance('座って', ctx).pose, 'sit');
-  assert.equal(replyToUtterance('寝転んで', ctx).pose, 'sit');
+  assert.equal(replyToUtterance('座って', ctx).pose, 'stand');
+  assert.equal(replyToUtterance('寝転んで', ctx).pose, 'stand');
   assert.equal(replyToUtterance('立って', ctx).pose, 'stand');
   assert.equal(replyToUtterance('伸びして', ctx).gesture, 'stretch');
   assert.equal(replyToUtterance('手を振って', ctx).gesture, 'wave');
-  assert.equal(replyToUtterance('おやすみ', ctx).pose, 'sit');
+  assert.equal(replyToUtterance('おやすみ', ctx).pose, 'stand');
   // Scene pose libraries: lines and replies pick a scene,
   // direct emotion requests play that scene's saved poses.
   assert.equal(sceneForPhrase('greet'), 'greeting');
@@ -376,13 +374,13 @@ test('2d felis changes pose freely, following context', () => {
   assert.equal(replyToUtterance('びっくりした', ctx).scene, 'surprised');
   assert.equal(replyToUtterance('ありがとう', ctx).scene, 'joy');
   assert.match(felisJs, /setScene/);
-  // Wiring: scheduler, hold, bubble drop. Lie/sleep
-  // requests land on sitting in both figures.
+  // Wiring: scheduler, hold. Sit/lie/sleep requests
+  // land on standing in both figures.
   assert.match(felisJs, /function poseTick\(\)/);
   assert.match(felisJs, /poseHoldUntil/);
   assert.match(felis2dJs, /setPose\(pose\)/);
   assert.match(felis2dJs, /gesture\(name\)/);
-  assert.match(felis2dJs, /pose === 'lie' \|\| pose === 'sleep'\) pose = 'sit'/);
+  assert.match(felis2dJs, /pose = 'stand'/);
   assert.match(css, /#felis\.pose-sit \.felisBubble/);
   assert.doesNotMatch(felis2dJs, /fetch\(/);
 });
@@ -396,7 +394,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_SCENES, FELIS_SCENE_POSE_NAMES,
     FELIS_CAMERA, FELIS_OUTLINE, FELIS_SMILE_BASE } =
     await import('../public/felis3d.js');
-  assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'lie', 'sleep']);
+  assert.deepEqual(FELIS3D_POSES, ['stand']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
   // Every pose has ten cute, feminine patterns, not one
   // stiff pose each (2026-12-22 request). The tail and
@@ -474,7 +472,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felis3dJs, /hairSpring/);
   assert.match(felis3dJs, /FrontHair_001/);
   assert.match(felis3dJs, /setMoving\(\) \{ s\.moving = 0; \}/);
-  assert.match(felis3dJs, /name === 'lie' \|\| name === 'sleep'\) name = 'sit'/);
+  assert.match(felis3dJs, /name = 'stand'/);
   // Warm pink shadow tint stands in for lilToon skin shading.
   assert.match(felis3dJs, /vec3\(1\.02, 0\.86, 0\.92\)/);
 });

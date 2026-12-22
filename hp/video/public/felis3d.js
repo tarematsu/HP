@@ -50,7 +50,7 @@ export const glossOfMaterial = (name) => {
   if (/body|face/.test(n)) return [0.30, 72, 0.24, 0.08, 0];
   return [0.14, 42, 0.22, 0.05, 0];
 };
-export const FELIS3D_POSES = ['stand', 'sit', 'lie', 'sleep'];
+export const FELIS3D_POSES = ['stand'];
 // Knees-up framing (2026-12-22): the camera sits closer
 // and higher than the old full-body shot, so standing she
 // fills the stage from just above the knees (knee joint
@@ -3047,7 +3047,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     setPose(name) {
       if (!FELIS3D_POSES.includes(name)) return;
       // Lying / sleeping were removed 2026-12-22.
-      if (name === 'lie' || name === 'sleep') name = 'sit';
+      name = 'stand';
       const wasLying = s.pose === 'lie' || s.pose === 'sleep';
       s.pose = name;
       s.sitT = name === 'sit' ? 1 : 0;
