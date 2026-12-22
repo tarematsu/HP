@@ -538,7 +538,15 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // curl bias under the sway (not dead-straight between her
   // legs from the front), lying rolls sideways like the 2D
   // figure instead of tipping below the frame.
-  assert.match(felis3dJs, /tailStyle\.curl \* 0\.42 \* curlK/);
+  assert.match(felis3dJs,
+    /\(tailStyle\.curl \+ floorSit \* 1\.30\) \* 0\.42 \* curlK/);
+  // Contact shadow grounds her (chair-sit floating fix),
+  // supine styles pitch back instead of side-lying, and
+  // the floor-sit tail curls along the floor.
+  assert.match(felis3dJs, /shadowGeo/);
+  assert.match(felis3dJs, /s\.liePitch/);
+  assert.match(felis3dJs, /pitch: -1\.25/);
+  assert.match(felis3dJs, /floorSit/);
   assert.match(felis3dJs, /tailWrap \* curlK/);
   assert.match(felis3dJs, /s\.lieRoll \* s\.lie/);
   // Sleep styles blend and reposition while asleep, and an

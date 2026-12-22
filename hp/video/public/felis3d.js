@@ -197,27 +197,28 @@ const STAND_STYLE_POSES = [
 const SIT_STYLE_POSES = [
   { // knees-together: neat chair sit, hands resting on her
     // thighs, knees and ankles together, feet flat
-    armLX: 0.02, foreLX: -0.10, foreLZ: 0.28,
-    armRX: 0.02, foreRX: -0.18, foreRZ: -0.28,
-    thighLX: 0.16, thighRX: 0.16, footYL: -0.06, footYR: 0.06,
-    headZ: 0.04,
+    armLX: -0.10, foreLX: -0.34, foreLZ: 0.28,
+    armRX: -0.10, foreRX: -0.40, foreRZ: -0.28,
+    thighLX: -0.12, thighRX: 0.12, footYL: -0.06, footYR: 0.06,
+    headZ: 0.04, rootY: -0.030,
   },
   { // ankles-crossed: chair sit with one ankle over the
     // other, hands gripping the seat edge beside her hips
-    armLX: -0.38, armLZ: -0.16, foreLX: 0.16,
-    armRX: -0.38, armRZ: 0.16, foreRX: 0.08,
-    thighLX: 0.20, thighRX: 0.04, kneeL: 0.10, kneeR: -0.16,
+    armLX: 0.20, armLZ: -0.16, foreLX: -0.04,
+    armRX: 0.20, armRZ: 0.16, foreRX: -0.10,
+    thighLX: -0.10, thighRX: 0.16, kneeL: 0.10, kneeR: -0.16,
     footL: 0.10, footR: -0.06, footYL: -0.28, footYR: 0.10,
-    hipsZ: 0.03, headZ: -0.05,
+    hipsZ: 0.03, headZ: -0.05, rootY: -0.045,
   },
   { // mermaid: floor sit, both legs swept together to one
     // side with knees bent, one hand propping her up
-    armLX: -0.42, armLZ: -0.24, foreLX: 0.18,
+    armLX: 0.42, armLZ: -0.24, foreLX: 0.08,
     armRX: 0.04, foreRX: -0.30, foreRZ: -0.34,
     thighLX: -0.52, thighRX: 0.58, thighLZ: 0.28, thighRZ: -0.28,
-    kneeL: 0.85, kneeR: 0.95, footL: 0.35, footR: -0.35,
+    kneeL: 0.85, kneeR: 0.95, footL: 0.40, footR: -0.40,
+    thighYL: 1.35, thighYR: 1.35,
     hipsZ: -0.05, spineZ: 0.04, headZ: 0.09, rootX: -0.012,
-    rootY: -0.34,
+    rootY: -0.31,
   },
   { // knee-hug: one foot up on the seat, knee pulled toward
     // her chest, arms wrapped around the shin
@@ -225,7 +226,7 @@ const SIT_STYLE_POSES = [
     armRX: -0.30, armRZ: 0.10, foreRX: -0.38, foreRZ: -0.30,
     thighLZ: 0.62, kneeL: 0.85, footL: 0.30, thighLX: 0.06,
     spineX: 0.12, chestX: 0.08, headX: 0.10, headZ: 0.06,
-    rootY: 0.06,
+    rootY: -0.020,
   },
   { // both-knees-up: both feet up, knees hugged to her
     // chest, compact and cat-like
@@ -233,51 +234,54 @@ const SIT_STYLE_POSES = [
     armRX: -0.45, armRZ: 0.08, foreRX: -0.26, foreRZ: -0.42,
     thighLZ: 0.58, thighRZ: -0.58, kneeL: 0.95, kneeR: 0.95,
     footL: 0.35, footR: -0.35, thighLX: 0.08, thighRX: 0.08,
-    spineX: 0.14, chestX: 0.10, headX: 0.12, rootY: 0.04,
+    spineX: 0.14, chestX: 0.10, headX: 0.12, rootY: -0.01,
   },
   { // legs-extended: floor sit, legs long in front with
     // soft knees, leaning back on hands behind her hips
-    armLX: -0.52, armLZ: -0.14, foreLX: 0.20,
-    armRX: -0.52, armRZ: 0.14, foreRX: 0.12,
+    armLX: 0.44, armLZ: -0.14, foreLX: 0.10,
+    armRX: 0.44, armRZ: 0.14, foreRX: 0.04,
     thighLZ: 0.14, thighRZ: -0.14, kneeL: -1.12, kneeR: -1.12,
     thighLX: 0.04, thighRX: 0.04,
-    footL: 0.30, footR: -0.30, footYL: -0.10, footYR: 0.16,
-    spineX: -0.08, chestX: -0.06, headX: -0.04, rootY: -0.34,
+    footL: -0.28, footR: 0.28, footYL: -0.10, footYR: 0.16,
+    spineX: -0.08, chestX: -0.06, headX: -0.04, rootY: -0.38,
   },
   { // diamond: floor sit, soles together, knees fallen
     // open, hands resting on her ankles
     armLX: -0.12, foreLX: -0.28, foreLZ: 0.10,
     armRX: -0.12, foreRX: -0.36, foreRZ: -0.10,
     thighLX: -0.48, thighRX: -0.48, thighLZ: 0.34, thighRZ: -0.34,
-    kneeL: 1.30, kneeR: 1.30, footL: 0.35, footR: -0.35,
-    spineX: 0.10, headX: 0.06, rootY: -0.34,
+    kneeL: 1.15, kneeR: 1.15, footL: 0.40, footR: -0.40,
+    thighYL: 1.35, thighYR: -1.35,
+    spineX: 0.10, headX: 0.06, rootY: -0.31,
   },
   { // one-leg-out: floor sit, one leg long, the other bent
     // with its foot planted, leaning on one hand
-    armLX: -0.48, armLZ: -0.22, foreLX: 0.18,
+    armLX: 0.42, armLZ: -0.22, foreLX: 0.08,
     armRX: 0.02, foreRX: -0.28, foreRZ: -0.32,
-    thighLZ: 0.12, kneeL: -1.10, footL: 0.30,
-    thighRZ: -0.30, kneeR: 0.35, footR: -0.18, thighRX: 0.10,
+    thighLZ: 0.12, kneeL: -1.10, footL: -0.24,
+    thighRZ: -0.30, kneeR: 0.35, footR: -0.40, thighRX: 0.10,
+    thighYR: -1.20,
     hipsZ: 0.05, spineZ: -0.04, headZ: -0.08, rootX: 0.010,
-    rootY: -0.34,
+    rootY: -0.31,
   },
   { // side-sit: floor sit with both knees bent together to
     // the other side, hand propping, head tilted
     armLX: 0.02, foreLX: -0.26, foreLZ: 0.24,
-    armRX: -0.46, armRZ: 0.24, foreRX: 0.16,
+    armRX: 0.42, armRZ: 0.24, foreRX: 0.06,
     thighLX: 0.58, thighRX: -0.52, thighLZ: 0.24, thighRZ: -0.24,
-    kneeL: 0.95, kneeR: 0.85, footL: 0.32, footR: -0.32,
+    kneeL: 0.95, kneeR: 0.85, footL: 0.40, footR: -0.40,
+    thighYL: -1.35, thighYR: -1.35,
     hipsZ: 0.06, spineZ: -0.05, headZ: -0.10, rootX: 0.012,
-    rootY: -0.34,
+    rootY: -0.31,
   },
   { // perched: on the seat edge, tiptoes, knees together,
     // hands gripping the edge beside her, chest up
-    armLX: -0.34, armLZ: -0.12, foreLX: 0.14,
-    armRX: -0.34, armRZ: 0.12, foreRX: 0.06,
+    armLX: 0.18, armLZ: -0.12, foreLX: -0.04,
+    armRX: 0.18, armRZ: 0.12, foreRX: -0.10,
     thighLZ: 0.14, thighRZ: -0.14, kneeL: 0.22, kneeR: 0.22,
-    thighLX: 0.14, thighRX: 0.14,
+    thighLX: -0.10, thighRX: 0.10,
     footL: 0.40, footR: -0.40, chestX: -0.05, headZ: 0.07,
-    rootY: 0.02,
+    rootY: -0.045,
   },
 ];
 
@@ -292,7 +296,7 @@ const SIT_STYLE_POSES = [
 // is more open and propped up; sleeping curls deeper.
 const LIE_STYLE_POSES = [
   { // cat-curl: hand pillow, knees drawn up, spine curled
-    rootX: 0.50, rootY: 0.37, scale: 0.70, turn: 0.78, roll: 1.45,
+    rootX: 0.50, rootY: 0.37, scale: 0.70, turn: 0.78, roll: 1.45, pitch: 0,
     hipsX: 0.22, spineX: 0.36, chestX: 0.30, neckX: 0.08,
     headX: 0.22, headZ: 0.10,
     armL: [-0.58, 1.02], foreL: [-1.28, 0.28],
@@ -302,7 +306,7 @@ const LIE_STYLE_POSES = [
   },
   { // sprawl: arm folded loosely under her head (elbow
     // soft, never stretched straight), one leg long
-    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.14, roll: 1.52,
+    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.14, roll: 1.52, pitch: 0,
     hipsX: 0.04, spineX: -0.04, chestX: -0.02, neckX: 0.04,
     headX: 0.08, headZ: 0.16,
     armL: [-0.45, 1.05], foreL: [-0.75, 0.35],
@@ -312,7 +316,7 @@ const LIE_STYLE_POSES = [
   },
   { // propped-elbow: head resting on her hand, legs
     // crossed at the knee, watching the room
-    rootX: 0.47, rootY: 0.41, scale: 0.66, turn: 0.42, roll: 1.50,
+    rootX: 0.47, rootY: 0.41, scale: 0.66, turn: 0.42, roll: 1.50, pitch: 0,
     hipsX: 0.08, spineX: 0.10, chestX: 0.06, neckX: -0.10,
     headX: -0.08, headZ: 0.22,
     armL: [-0.20, 1.15], foreL: [-0.55, 0.20],
@@ -323,7 +327,7 @@ const LIE_STYLE_POSES = [
   { // arms-overhead: both arms up past her head with
     // loosely bent elbows, hands flopped beside her hair,
     // one knee bent, a lazy full-body stretch
-    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.10, roll: 1.52,
+    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.10, roll: 1.52, pitch: -1.25,
     hipsX: 0.0, spineX: -0.08, chestX: -0.06, neckX: 0.02,
     headX: 0.02, headZ: -0.10,
     armL: [-0.15, -0.65], foreL: [-0.70, 0.30],
@@ -333,7 +337,7 @@ const LIE_STYLE_POSES = [
   },
   { // cheek-pillow: both hands tucked under her cheek,
     // knees stacked and bent together
-    rootX: 0.48, rootY: 0.38, scale: 0.68, turn: 0.66, roll: 1.48,
+    rootX: 0.48, rootY: 0.38, scale: 0.68, turn: 0.66, roll: 1.48, pitch: 0,
     hipsX: 0.16, spineX: 0.26, chestX: 0.22, neckX: 0.06,
     headX: 0.18, headZ: 0.14,
     armL: [-0.66, 0.92], foreL: [-1.88, 0.24],
@@ -343,7 +347,7 @@ const LIE_STYLE_POSES = [
   },
   { // knees-bent: on her back-ish, knees up, hands folded
     // on her belly
-    rootX: 0.49, rootY: 0.39, scale: 0.64, turn: 0.06, roll: 1.52,
+    rootX: 0.49, rootY: 0.39, scale: 0.64, turn: 0.06, roll: 1.52, pitch: -1.25,
     hipsX: 0.06, spineX: 0.04, chestX: 0.02, neckX: 0.08,
     headX: 0.12, headZ: 0.04,
     armL: [-0.40, 1.00], foreL: [-0.80, 0.45],
@@ -353,7 +357,7 @@ const LIE_STYLE_POSES = [
   },
   { // figure-four: one ankle over the other knee, hands
     // behind her head
-    rootX: 0.49, rootY: 0.38, scale: 0.63, turn: 0.18, roll: 1.52,
+    rootX: 0.49, rootY: 0.38, scale: 0.63, turn: 0.18, roll: 1.52, pitch: -1.25,
     hipsX: 0.05, spineX: 0.0, chestX: -0.02, neckX: 0.04,
     headX: 0.06, headZ: -0.06,
     armL: [-0.20, 0.10], foreL: [-2.05, 0.10],
@@ -363,7 +367,7 @@ const LIE_STYLE_POSES = [
   },
   { // mermaid-lie: legs together and bent to one side,
     // propped on one arm
-    rootX: 0.48, rootY: 0.39, scale: 0.66, turn: 0.55, roll: 1.46,
+    rootX: 0.48, rootY: 0.39, scale: 0.66, turn: 0.55, roll: 1.46, pitch: 0,
     hipsX: 0.12, spineX: 0.16, chestX: 0.10, neckX: -0.04,
     headX: 0.02, headZ: 0.18,
     armL: [-0.42, 1.10], foreL: [-0.85, 0.24],
@@ -373,7 +377,7 @@ const LIE_STYLE_POSES = [
   },
   { // pillow-hug: arms wrapped forward hugging an invisible
     // pillow, knees drawn up to meet it
-    rootX: 0.47, rootY: 0.38, scale: 0.68, turn: 0.60, roll: 1.44,
+    rootX: 0.47, rootY: 0.38, scale: 0.68, turn: 0.60, roll: 1.44, pitch: 0,
     hipsX: 0.20, spineX: 0.32, chestX: 0.26, neckX: 0.10,
     headX: 0.24, headZ: -0.04,
     armL: [-0.92, 0.85], foreL: [-1.50, 0.42],
@@ -383,7 +387,7 @@ const LIE_STYLE_POSES = [
   },
   { // starfish: arms and legs flung open, taking up the
     // whole stage
-    rootX: 0.49, rootY: 0.37, scale: 0.60, turn: 0.04, roll: 1.52,
+    rootX: 0.49, rootY: 0.37, scale: 0.60, turn: 0.04, roll: 1.52, pitch: -1.25,
     hipsX: 0.0, spineX: -0.05, chestX: -0.03, neckX: 0.03,
     headX: 0.05, headZ: 0.12,
     armL: [-0.20, 0.00], foreL: [-0.60, 0.35],
@@ -395,7 +399,7 @@ const LIE_STYLE_POSES = [
 
 const SLEEP_STYLE_POSES = [
   { // cat-curl: hand pillow, knees drawn up, spine curled
-    rootX: 0.50, rootY: 0.37, scale: 0.70, turn: 0.78, roll: 1.45,
+    rootX: 0.50, rootY: 0.37, scale: 0.70, turn: 0.78, roll: 1.45, pitch: 0,
     hipsX: 0.22, spineX: 0.36, chestX: 0.30, neckX: 0.08,
     headX: 0.22, headZ: 0.10,
     armL: [-0.58, 1.02], foreL: [-1.28, 0.28],
@@ -404,7 +408,7 @@ const SLEEP_STYLE_POSES = [
     footL: 0.38, footR: 0.28, tail: 0.95,
   },
   { // hug-knees: tighter fetal curl, both hands near her face
-    rootX: 0.43, rootY: 0.39, scale: 0.68, turn: 0.72, roll: 1.40,
+    rootX: 0.43, rootY: 0.39, scale: 0.68, turn: 0.72, roll: 1.40, pitch: 0,
     hipsX: 0.22, spineX: 0.34, chestX: 0.30, neckX: 0.10,
     headX: 0.24, headZ: -0.06,
     armL: [-0.72, 0.86], foreL: [-1.68, 0.26],
@@ -414,7 +418,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // sprawl: arm folded loosely under her head (elbow
     // soft, never stretched straight), one leg long
-    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.14, roll: 1.52,
+    rootX: 0.49, rootY: 0.37, scale: 0.62, turn: 0.14, roll: 1.52, pitch: 0,
     hipsX: 0.04, spineX: -0.04, chestX: -0.02, neckX: 0.04,
     headX: 0.08, headZ: 0.16,
     armL: [-0.45, 1.05], foreL: [-0.75, 0.35],
@@ -424,7 +428,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // tight-ball: the smallest possible cat, tail wrapped
     // right around her
-    rootX: 0.45, rootY: 0.40, scale: 0.66, turn: 0.84, roll: 1.38,
+    rootX: 0.45, rootY: 0.40, scale: 0.66, turn: 0.84, roll: 1.38, pitch: 0,
     hipsX: 0.26, spineX: 0.40, chestX: 0.34, neckX: 0.12,
     headX: 0.28, headZ: 0.02,
     armL: [-0.80, 0.80], foreL: [-1.90, 0.28],
@@ -434,7 +438,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // loose-spoon: gentle side curl, hands under her cheek,
     // knees softly stacked
-    rootX: 0.48, rootY: 0.38, scale: 0.68, turn: 0.64, roll: 1.48,
+    rootX: 0.48, rootY: 0.38, scale: 0.68, turn: 0.64, roll: 1.48, pitch: 0,
     hipsX: 0.14, spineX: 0.24, chestX: 0.20, neckX: 0.07,
     headX: 0.20, headZ: 0.12,
     armL: [-0.62, 0.95], foreL: [-1.86, 0.24],
@@ -444,7 +448,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // arms-by-head: on her back, arms folded up beside her
     // head, one knee bent
-    rootX: 0.49, rootY: 0.38, scale: 0.63, turn: 0.08, roll: 1.52,
+    rootX: 0.49, rootY: 0.38, scale: 0.63, turn: 0.08, roll: 1.52, pitch: -1.25,
     hipsX: 0.03, spineX: 0.0, chestX: -0.01, neckX: 0.05,
     headX: 0.10, headZ: -0.08,
     armL: [-0.18, 0.02], foreL: [-2.05, 0.10],
@@ -453,7 +457,7 @@ const SLEEP_STYLE_POSES = [
     footL: 0.30, footR: 0.16, tail: 0.48,
   },
   { // supine-star: flung open on her back, deep asleep
-    rootX: 0.49, rootY: 0.37, scale: 0.60, turn: 0.03, roll: 1.52,
+    rootX: 0.49, rootY: 0.37, scale: 0.60, turn: 0.03, roll: 1.52, pitch: -1.25,
     hipsX: 0.0, spineX: -0.04, chestX: -0.02, neckX: 0.04,
     headX: 0.07, headZ: 0.10,
     armL: [-0.20, 0.00], foreL: [-0.60, 0.35],
@@ -463,7 +467,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // knee-pillow: hugging one raised knee like a bolster,
     // other leg long
-    rootX: 0.47, rootY: 0.38, scale: 0.67, turn: 0.58, roll: 1.46,
+    rootX: 0.47, rootY: 0.38, scale: 0.67, turn: 0.58, roll: 1.46, pitch: 0,
     hipsX: 0.18, spineX: 0.30, chestX: 0.24, neckX: 0.09,
     headX: 0.26, headZ: 0.06,
     armL: [-0.94, 0.82], foreL: [-1.56, 0.38],
@@ -473,7 +477,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // mermaid-sleep: legs together bent to one side, hands
     // tucked under her cheek
-    rootX: 0.48, rootY: 0.39, scale: 0.67, turn: 0.68, roll: 1.44,
+    rootX: 0.48, rootY: 0.39, scale: 0.67, turn: 0.68, roll: 1.44, pitch: 0,
     hipsX: 0.16, spineX: 0.26, chestX: 0.20, neckX: 0.07,
     headX: 0.20, headZ: 0.14,
     armL: [-0.64, 0.90], foreL: [-1.88, 0.22],
@@ -483,7 +487,7 @@ const SLEEP_STYLE_POSES = [
   },
   { // diagonal-sprawl: opposite arm and leg flung out,
     // rolled a little further over
-    rootX: 0.50, rootY: 0.36, scale: 0.61, turn: 0.22, roll: 1.52,
+    rootX: 0.50, rootY: 0.36, scale: 0.61, turn: 0.22, roll: 1.52, pitch: -0.65,
     hipsX: 0.06, spineX: 0.02, chestX: 0.0, neckX: 0.05,
     headX: 0.12, headZ: -0.14,
     armL: [-0.44, 0.28], foreL: [-0.85, 0.16],
@@ -1323,7 +1327,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     palmRStyle: 0, palmRWeights: null, palmRWeightTargets: null,
     nextPalmRShiftAt: 11,
     sleepStirT: 9, sleepRootX: 0.42, sleepRootY: 0.38,
-    sleepScale: 0.66, lieTurn: 0, lieRoll: 1.18, moveVel: 0, prevMoveBlend: 0,
+    sleepScale: 0.66, lieTurn: 0, lieRoll: 1.18, liePitch: 0, moveVel: 0, prevMoveBlend: 0,
     yaw: 0, yawTarget: 0, pitch: 0, pitchTarget: 0,
     orbitYaw: null, orbitPitch: null, nextTurnAt: 18, turnUntil: 0,
     dragMoved: false,
@@ -1643,6 +1647,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       s.sleepScale = sleepPose.scale;
       s.lieTurn = sleepPose.turn * smooth(s.lie);
       s.lieRoll = sleepPose.roll;
+      // Supine styles pitch back around x before the
+      // sideways roll, so she lies on her back (face and
+      // belly up, knees rising toward the room) instead
+      // of every lying pose reading as side-lying. The
+      // +0.075 x offset centres the measured body bounds
+      // (head was clipping the stage edge).
+      s.liePitch = (sleepPose.pitch || 0) * smooth(s.lie);
+      s.sleepRootX = sleepPose.rootX + 0.075;
       const p = s.walkPhase;
       const swing = Math.sin(p) * mb;
       s.breathPhase += dt * (s.sleepy > 0.5 ? 0.72
@@ -1653,7 +1665,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // her head stays near still while her hips wander.
       const shift = (Math.sin(s.t * 0.42) * 0.6
         + Math.sin(s.t * 0.17 + 1.3) * 0.4)
-        * (1 - mb) * (1 - s.sit) * (1 - s.lie);
+        * (1 - mb) * (1 - 0.45 * s.sit) * (1 - s.lie);
       // Head follows the gaze on a spring, so a look change
       // overshoots a touch and settles instead of gliding
       // linearly (saccade + stabilisation).
@@ -1735,10 +1747,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const hopCrouch = bump(s.hopT, 0, 0.26);
       const hopAir = bump(s.hopT, 0.20, 0.66);
       const hopLand = bump(s.hopT, 0.60, 0.92);
-      s.rootX = shift * 0.016 + Math.sin(p) * 0.013 * mb
+      s.rootX = shift * 0.030 + Math.sin(p) * 0.020 * mb
         + styleOff('rootX') + sceneOff('rootX')
         + Math.sin(s.t * 1.9) * sceneOff('sway');
-      s.rootY = (0.002 - 0.009 * (0.5 - 0.5 * Math.cos(2 * p))
+      s.rootY = (0.002 - 0.013 * (0.5 - 0.5 * Math.cos(2 * p))
           - 0.003) * mb
         - 0.045 * hopCrouch + 0.095 * hopAir - 0.038 * hopLand
         + breath * 0.0022 * breathAmp * (1 - mb)
@@ -2169,10 +2181,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // legs scissor a touch, and an idle foot-shuffle lifts
       // one heel for a moment. All noise-driven, all small.
       const standK = (1 - mb) * (1 - s.sit) * (1 - s.lie);
-      const kneeSoftL = (0.035 + 0.030 * wob(21.2, 0.40))
-        * standK * loose;
-      const kneeSoftR = (0.028 + 0.030 * wob(22.8, 0.36))
-        * standK * loose;
+      const kneeSoftL = (0.035 + 0.030 * wob(21.2, 0.40)
+        + Math.max(0, -shift) * 0.11) * standK * loose;
+      const kneeSoftR = (0.028 + 0.030 * wob(22.8, 0.36)
+        + Math.max(0, shift) * 0.11) * standK * loose;
       const stanceL = wob(24.1, 0.33) * 0.022 * standK * loose;
       const stanceR = wob(25.3, 0.30) * 0.022 * standK * loose;
       const toeTap = standK * loose
@@ -2227,10 +2239,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       }
       setAnim('UpperLeg.L', null,
         [wob(31.5, 0.4) * 0.012 * loose + styleOff('thighLX'),
-          0, thighLZ], null);
+          styleOff('thighYL'), thighLZ], null);
       setAnim('UpperLeg.R', null,
         [wob(32.7, 0.38) * 0.012 * loose + styleOff('thighRX'),
-          0, thighRZ], null);
+          styleOff('thighYR'), thighRZ], null);
       setAnim('LowerLeg.L', null, [0, 0, kneeLZ], null);
       setAnim('LowerLeg.R', null, [0, 0, kneeRZ], null);
       setAnim('Foot.L', null,
@@ -2253,7 +2265,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + 0.16 * crouch - 0.05 * hopAir
           + 0.05 * mb + 0.10 * s.sitVel,
           swing * 0.08,
-          Math.sin(p) * 0.045 * mb + shift * 0.050
+          Math.sin(p) * 0.060 * mb + shift * 0.078
             + Math.sin(s.t * 0.6) * 0.010
             + wob(44.7, 0.5) * 0.010 * loose
             + styleOff('hipsZ') + sceneOff('hipsZ')], null);
@@ -2265,7 +2277,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + 0.04 * mb + 0.05 * s.moveVel
           + 0.14 * s.sitVel + 0.08 * s.lieVel,
           -swing * 0.04,
-          -shift * 0.024 + stretchBend * 0.6
+          -shift * 0.038 + stretchBend * 0.6
             + styleOff('spineZ')], null);
       setAnim('Chest', null,
         [0.08 * s.sit + sleepPose.chestX * lieK + styleOff('chestX')
@@ -2279,7 +2291,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + 0.03 * mb + 0.06 * s.moveVel
           + 0.16 * s.sitVel + 0.10 * s.lieVel,
           -s.gazeX * 0.14 - swing * 0.08 - actLook * 0.10,
-          s.tilt * 0.6 - shift * 0.022 + stretchBend
+          s.tilt * 0.6 - shift * 0.034 + stretchBend
             + wob(45.9, 0.45) * 0.009 * loose
             - Math.sin(p) * 0.030 * mb + styleOff('chestZ')],
         [1 + breath * 0.014 * (breathAmp + sigh), 1,
@@ -2289,7 +2301,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           - breath * 0.008 * (breathAmp + sigh)
           - 0.03 * mb - 0.06 * s.sitVel - stir * 0.08,
           -s.headLagX * 0.16 - actLook * 0.18,
-          shift * 0.012 + actTilt * 0.05
+          shift * 0.018 + actTilt * 0.05
             + sleepPose.headZ * 0.4 * lieK], null);
       setAnim('Head', null,
         [-s.headLagY * 0.28 + sleepPose.headX * lieK
@@ -2309,7 +2321,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             + (s.listening ? 0.06 : 0)
             + (s.talking
               ? Math.sin(s.t * 1.7) * 0.035 * s.talkEnergy : 0)
-            - shift * 0.016 - Math.sin(p) * 0.020 * mb
+            - shift * 0.030 - Math.sin(p) * 0.020 * mb
             + styleOff('headZ') + sceneOff('headZ')], null);
       // Ear twitch every few seconds, alternating sides;
       // tail sways with a stride bounce while walking,
@@ -2356,6 +2368,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // the pattern is a stretched one, which keeps some
       // of its straightness (wrapScale).
       const tailWrap = sleepPose.tail * lieK * tailStyle.wrapScale;
+      // Floor sitting: the tail curls along the floor
+      // beside her instead of hanging through it.
+      const floorSit = clamp((-styleOff('rootY') - 0.25) * 4, 0, 1)
+        * s.sit * (1 - s.lie);
       // Per-segment shape. Measured tail axes: x bends the
       // tail sideways, y twists it (the bind tail curves
       // down her back, so twist is what swings the curve
@@ -2370,18 +2386,29 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         const u = i / (TAIL_SEGS.length - 1); // 0 base .. 1 tip
         const curlK = 1 - 0.38 * u;
         const tipK = u * u;
-        const sway = Math.sin(s.t * tailRate - u * 1.4) * tailAmp;
+        // Travelling wave with a longer phase lag and an
+        // S-curve arch (base lifts, tip droops past it) so
+        // even the stretched/high patterns bend like a
+        // real tail instead of a tapered stick; each
+        // segment also wanders on delayed noise.
+        const sway = Math.sin(s.t * tailRate - u * 2.3) * tailAmp;
+        const sway2 = Math.sin(s.t * tailRate * 0.57
+          - u * 3.4 + 1.1) * tailAmp * 0.45;
+        const arch = Math.sin(u * Math.PI) * 0.16
+          * (0.4 + Math.abs(tailStyle.lift));
         setAnim(name, null,
           [tailBounce * (1 - 0.12 * i)
-              + sway * (0.55 + 0.55 * u)
+              + sway * (0.35 + 0.85 * u) + sway2 * u
               + wob(41.1 + i * 1.2, 0.9 + i * 0.08)
-                * (0.035 + 0.010 * i) * loose,
-            tailStyle.curl * 0.42 * curlK
+                * (0.045 + 0.016 * i) * loose,
+            (tailStyle.curl + floorSit * 1.30) * 0.42 * curlK
               + tailStyle.tip * 0.60 * tipK
               + curlWander * curlK + tailWrap * curlK
-              + sway * 0.35
+              + sway * 0.45 + sway2 * 0.30
+              + wob(47.3 + i * 1.7, 0.62) * 0.05 * loose
               + flick * tipK,
-            -tailStyle.lift * 0.34
+            -(tailStyle.lift + floorSit * 2.30) * 0.34 * (1 - 0.45 * u)
+              - arch + u * u * 0.22
               - tailStyle.tip * 0.38 * tipK
               - flick * 0.35 * tipK], null);
       });
@@ -2450,6 +2477,45 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       [0.55 + mouthOpen * 0.7, 0.25 + mouthOpen * 1.5, 1]);
   }
 
+  // Soft contact shadow: an ellipse fan on the stage
+  // floor, drawn with the same program (unskinned, flat
+  // dark colour). Without it she floated -- the 2D figure
+  // always had a ground shadow, the 3D one never did,
+  // which is most of the chair-sit floating feel.
+  const shadowGeo = (() => {
+    const seg = 28;
+    const pos = [0, 0, 0];
+    const idx = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = i / seg * Math.PI * 2;
+      pos.push(Math.cos(a), 0, Math.sin(a));
+      if (i < seg) idx.push(0, i + 1, i + 2);
+    }
+    const verts = pos.length / 3;
+    const mk = (data, itemSize) => {
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      return { buf, itemSize };
+    };
+    const idxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,
+      new Uint16Array(idx), gl.STATIC_DRAW);
+    return {
+      pos: mk(new Float32Array(pos), 3),
+      norm: mk(new Float32Array(
+        Array.from({ length: verts * 3 }, (_, i) => i % 3 === 1 ? 1 : 0)), 3),
+      uv: mk(new Float32Array(verts * 2), 2),
+      joint: mk(new Float32Array(verts * 4), 4),
+      weight: mk(new Float32Array(verts * 4), 4),
+      blink: mk(new Float32Array(verts * 3), 3),
+      mouth: mk(new Float32Array(verts * 3), 3),
+      color: mk(new Float32Array(verts * 3).fill(1), 3),
+      idx: idxBuf, count: idx.length,
+    };
+  })();
+
   function draw() {
     const w = canvas.width;
     const h = canvas.height;
@@ -2491,6 +2557,46 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       });
       gl.uniformMatrix4fv(loc.uJoints, false, jointData);
     }
+    // Contact shadow under her, widening as she sits or
+    // lies, shrinking and fading as she hops.
+    {
+      const hopLift = clamp(s.rootY * 6, 0, 0.55);
+      const rx = lerp(lerp(0.30, 0.40, s.sit), 0.64, s.lie)
+        * (1 - hopLift * 0.35);
+      const rz = lerp(lerp(0.18, 0.26, s.sit), 0.30, s.lie)
+        * (1 - hopLift * 0.35);
+      const cx = lerp(s.rootX, 0, s.lie);
+      const shadowModel = compose([cx, 0.001, 0.02],
+        [0, 0, 0, 1], [rx, 1, rz]);
+      gl.uniform1f(loc.uOutlinePass, 0);
+      gl.uniform1f(loc.uOutline, 0);
+      gl.uniform1f(loc.uSkin, 0);
+      gl.uniformMatrix4fv(loc.uModel, false, shadowModel);
+      gl.uniformMatrix4fv(loc.uMvp, false, multiply(vp, shadowModel));
+      gl.uniform3f(loc.uCam, 0, camY, camZ);
+      gl.uniform1f(loc.uUseTex, 0);
+      gl.uniform4fv(loc.uColor,
+        [0.012, 0.008, 0.02, 0.34 * (1 - hopLift * 0.7)]);
+      gl.uniform1f(loc.uAlphaTest, 0);
+      gl.uniform4f(loc.uGloss, 0, 1, 0, 0);
+      gl.uniform1f(loc.uHairBand, 0);
+      gl.disable(gl.CULL_FACE);
+      gl.depthMask(false);
+      for (const [name, attr] of [['aPos', shadowGeo.pos],
+        ['aNorm', shadowGeo.norm], ['aUv', shadowGeo.uv],
+        ['aJoint', shadowGeo.joint], ['aWeight', shadowGeo.weight],
+        ['aBlink', shadowGeo.blink], ['aMouth', shadowGeo.mouth],
+        ['aColor', shadowGeo.color]]) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, attr.buf);
+        gl.enableVertexAttribArray(loc[name]);
+        gl.vertexAttribPointer(loc[name], attr.itemSize,
+          gl.FLOAT, false, 0, 0);
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shadowGeo.idx);
+      gl.drawElements(gl.TRIANGLES, shadowGeo.count,
+        gl.UNSIGNED_SHORT, 0);
+      gl.depthMask(true);
+    }
     gl.uniform1f(loc.uBlink, s.blinkVal || 0);
     gl.uniform1f(loc.uMouth, clamp(s.mouth, 0, 1));
     for (const pass of [1, 0]) {
@@ -2525,8 +2631,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           const rootPose = compose(
             [lerp(s.rootX, s.sleepRootX, s.lie),
               lerp(-0.20 * s.sit + s.rootY, s.sleepRootY, s.lie), 0],
-            quatMul(quatAxis(0, 0, 1, s.lieRoll * s.lie + s.tilt),
-              quatAxis(0, 1, 0, s.yaw + s.lieTurn)),
+            quatMul(quatAxis(1, 0, 0, s.liePitch),
+              quatMul(quatAxis(0, 0, 1, s.lieRoll * s.lie + s.tilt),
+                quatAxis(0, 1, 0, s.yaw + s.lieTurn))),
             [lieScale,
               lieScale * (1 + Math.sin(s.t * 1.15) * 0.006),
               lieScale]);
