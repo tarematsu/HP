@@ -1366,11 +1366,16 @@ function initFelis() {
   // to the bridge, which relays it into the voice call
   // with the place included, plus an instruction that
   // her reply must not mention or explain the place
-  // (2026-12-22). The chat display keeps the place. No
-  // cooldown: every stroke gets a reaction, even in a
-  // row (2026-12-23); the bridge serializes the replies.
+  // (2026-12-22). The chat display keeps the place. A
+  // short 5s cooldown (2026-12-23): consecutive petting
+  // still gets a reaction each time, just not faster
+  // than the replies can be spoken in series.
+  let lastTouchReport = 0;
   function reportTouch(tapX, tapY, action) {
+    const now = Date.now();
+    if (now - lastTouchReport < 5_000) return;
     if (!bridge || bridge.readyState !== 1) return;
+    lastTouchReport = now;
     try {
       bridge.send(JSON.stringify({
         type: 'touch', part: touchPart(tapX, tapY), action,

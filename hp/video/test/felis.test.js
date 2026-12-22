@@ -812,8 +812,8 @@ test('touch report names the place, reply must not', () => {
   assert.equal(touchPart(0.5, 0.60), 'お腹');
   assert.match(felisJs, /part: touchPart\(tapX, tapY\), action/);
   assert.match(felisJs, /reportTouch\(x, y, action\)/);
-  // No cooldown: consecutive strokes each get a reaction.
-  assert.doesNotMatch(felisJs, /lastTouchReport/);
+  // 5s cooldown only: consecutive petting still reacts.
+  assert.match(felisJs, /now - lastTouchReport < 5_000/);
   // Petting reaction runs at half strength.
   assert.match(felis3dJs, /bump\(s\.tickleT, 0, 1\.1\) \* 0\.5/);
 });
