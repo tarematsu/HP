@@ -270,8 +270,8 @@ export function nextPose({ quiet = false, current = 'stand', random = Math.rando
 // camera in room3d.js frames the same spot). Pure.
 export const FELIS_STAGE_SPOTS = {
   stand: { scale: 1, cx: 0.5, cy: null },
-  'sit-chair': { scale: 0.46, cx: 0.59, cy: 0.57 },
-  'sit-sofa': { scale: 0.5, cx: 0.5, cy: 0.58 },
+  'sit-chair': { scale: 0.52, cx: 0.59, cy: 0.50 },
+  'sit-sofa': { scale: 0.52, cx: 0.5, cy: 0.50 },
   sleep: { scale: 0.72, cx: 0.5, cy: 0.54 },
 };
 

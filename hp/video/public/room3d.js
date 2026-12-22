@@ -24,10 +24,10 @@ export const ROOM_VIEWS = {
   // stays empty in the foreground for the user, as if
   // sitting opposite her. Camera is offset so she lands
   // right of centre with the table between.
-  'sit-chair': { cam: [2.62, 1.3, 3.55], look: [2.62, 0.8, 0.05] },
+  'sit-chair': { cam: [2.62, 1.48, 4.35], look: [2.62, 0.72, 0.0] },
   // Sofa sitting: framed on the three-seat sofa against
   // the back wall, she settles into its middle.
-  'sit-sofa': { cam: [2.4, 1.32, 2.6], look: [2.4, 0.78, -1.35] },
+  'sit-sofa': { cam: [2.4, 1.42, 3.45], look: [2.4, 0.7, -1.2] },
   sleep: { cam: [-3.05, 1.72, 3.3], look: [-3.05, 0.5, -0.7] },
 };
 export const ROOM_FOVY = 0.82;

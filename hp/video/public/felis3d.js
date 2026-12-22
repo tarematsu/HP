@@ -93,7 +93,10 @@ export const FELIS3D_POSES = ['stand', 'sit', 'sleep'];
 // dist * tan(0.26).
 export const FELIS_CAMERA = {
   standCenterY: 1.20, standDist: 1.98,
-  sitCenterY: 0.99, sitDist: 1.96,
+  // Sitting is full-body (2026-12-22): pull back and
+  // centre lower so legs and feet stay in frame on the
+  // chair/sofa instead of the thigh-up crop.
+  sitCenterY: 0.70, sitDist: 2.95,
 };
 // Outline: a thin inverted hull whose colour is the
 // surface's own colour darkened (lilToon-style coloured
