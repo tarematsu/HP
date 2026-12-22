@@ -1194,13 +1194,16 @@ void main() {
   // cloth), shadows tinted warm pink (lilToon skin shadows
   // lean pink; lavender turned her grey), a soft warm rim
   // so hair and frills separate from the panel, and a faint
-  // specular so skin and fabric answer the light.
+  // specular so skin and fabric answer the light.  The
+  // shadow side was weakened 2026-12-22 (real-shadow feel
+  // too strong on the panel): steps 0.88/0.74 -> 0.93/0.85,
+  // continuous floor 0.68 -> 0.80, tint lifted toward 1.
   vec3 n = normalize(vNorm);
   vec3 light = normalize(vec3(0.45, 0.8, 0.65));
   float diff = dot(n, light) * 0.5 + 0.5;
-  float stepShade = diff > 0.68 ? 1.0 : diff > 0.42 ? 0.88 : 0.74;
-  float shade = stepShade * 0.55 + (0.68 + 0.34 * diff) * 0.45;
-  vec3 shadowTint = mix(vec3(1.02, 0.86, 0.92), vec3(1.0), stepShade);
+  float stepShade = diff > 0.68 ? 1.0 : diff > 0.42 ? 0.93 : 0.85;
+  float shade = stepShade * 0.45 + (0.80 + 0.22 * diff) * 0.55;
+  vec3 shadowTint = mix(vec3(1.01, 0.92, 0.95), vec3(1.0), stepShade);
   vec3 viewDir = normalize(uCam - vWorld);
   float ndv = max(dot(n, viewDir), 0.0);
   float rim = pow(1.0 - ndv, 3.0) * uGloss.z;
@@ -2894,7 +2897,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       gl.uniform3f(loc.uCam, 0, camY, camZ);
       gl.uniform1f(loc.uUseTex, 0);
       gl.uniform4fv(loc.uColor,
-        [0.012, 0.008, 0.02, 0.34 * (1 - hopLift * 0.7)]);
+        [0.012, 0.008, 0.02, 0.22 * (1 - hopLift * 0.7)]);
       gl.uniform1f(loc.uAlphaTest, 0);
       gl.uniform4f(loc.uGloss, 0, 1, 0, 0);
       gl.uniform1f(loc.uHairBand, 0);

@@ -473,8 +473,14 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felis3dJs, /FrontHair_001/);
   assert.match(felis3dJs, /setMoving\(\) \{ s\.moving = 0; \}/);
   assert.match(felis3dJs, /name = 'stand'/);
-  // Warm pink shadow tint stands in for lilToon skin shading.
-  assert.match(felis3dJs, /vec3\(1\.02, 0\.86, 0\.92\)/);
+  // Warm pink shadow tint stands in for lilToon skin
+  // shading, weakened 2026-12-22 (real-shadow feel too
+  // strong): steps 0.93/0.85, floor 0.80, contact shadow
+  // alpha 0.22.
+  assert.match(felis3dJs, /vec3\(1\.01, 0\.92, 0\.95\)/);
+  assert.match(felis3dJs, /diff > 0\.42 \? 0\.93 : 0\.85/);
+  assert.match(felis3dJs, /\(0\.80 \+ 0\.22 \* diff\)/);
+  assert.match(felis3dJs, /0\.22 \* \(1 - hopLift \* 0\.7\)/);
 });
 
 test('booth felis base is bundled, no outfit layer', async () => {
@@ -538,6 +544,11 @@ test('booth felis base is bundled, no outfit layer', async () => {
     `base is ${base.buf.length} bytes`);
   assert.equal(base.gltf.extras?.hqHead, true);
   assert.equal(base.gltf.extras?.smileMorph, true);
+  // Painted mouth (2026-12-22, scripts/paint-felis-mouth.py):
+  // lip smile arc on the face sheet plus teeth/tongue bands
+  // the interior verts sample via their remapped v, so the
+  // smile reads closed and teeth show open.
+  assert.equal(base.gltf.extras?.mouthPainted, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
