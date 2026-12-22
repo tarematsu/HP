@@ -7,7 +7,8 @@ import type { Env } from "./sources";
 // the repo or served publicly; they live in R2 and are
 // read only by a paired device, like /v1/assets.
 // R2 only, no D1 rows.
-const OUTFIT_IDS = new Set(["witch", "winter"]);
+const OUTFIT_IDS = new Set(["witch", "winter", "wafuku", "saint",
+  "kedaruge", "bunny-a", "bunny-b"]);
 
 export async function readOutfit(
   env: Env,

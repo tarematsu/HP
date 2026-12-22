@@ -47,6 +47,11 @@ export const FELIS_OUTFITS = [
   // as a paired device (see hp/cloud/src/outfit.ts).
   { id: 'witch', label: '白魔女', url: '/v1/outfit/witch' },
   { id: 'winter', label: '冬服', url: '/v1/outfit/winter' },
+  { id: 'wafuku', label: '和服', url: '/v1/outfit/wafuku' },
+  { id: 'saint', label: '聖女', url: '/v1/outfit/saint' },
+  { id: 'kedaruge', label: '気だるげ', url: '/v1/outfit/kedaruge' },
+  { id: 'bunny-a', label: 'バニーA', url: '/v1/outfit/bunny-a' },
+  { id: 'bunny-b', label: 'バニーB', url: '/v1/outfit/bunny-b' },
   // Colour variants of the CC0 outfits (recoloured
   // textures, same fitted geometry).
   { id: 'dress-blue', label: '青ドレス', url: '/felis/outfit-dress-blue.glb' },

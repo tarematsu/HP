@@ -52,6 +52,7 @@ export const CONVERSATION_BRIDGE_URL =
 // lazy-loads and caches each outfit GLB. Pure helpers.
 export const FELIS_OUTFIT_STORAGE_KEY = 'felis-outfit';
 export const FELIS_OUTFIT_IDS = ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter',
+  'wafuku', 'saint', 'kedaruge', 'bunny-a', 'bunny-b',
   'dress-blue', 'maid-pink', 'sailor-black'];
 export function normalizeOutfitChoice(value) {
   return FELIS_OUTFIT_IDS.includes(value) ? value : null;
