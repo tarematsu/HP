@@ -719,6 +719,17 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.equal(
     base.gltf.extras?.hairEarsCompressedBustGapFilled
       ?.bustGapNewVerts, 9);
+  // Bust symmetrized / pointed / widened (2026-12-23,
+  // scripts/symmetrize-point-widen-bust.py): mirror-averaged,
+  // each apex pulled to a single point, half-width 73.3 ->
+  // about 77mm.
+  const bustSym = base.gltf.extras?.bustSymmetrizedPointedWidened;
+  assert.ok(bustSym?.mirrorMatched > 2000);
+  assert.ok(bustSym.after.halfWidthMm > bustSym.before.halfWidthMm + 2);
+  assert.ok(Math.abs(
+    Math.abs(bustSym.after.left.apex[0])
+    - Math.abs(bustSym.after.right.apex[0])) < 0.002);
+  assert.ok(bustSym.after.left.apex[2] > bustSym.before.left.apex[2]);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
