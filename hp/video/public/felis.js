@@ -8,13 +8,15 @@
 // (felis3d.js, a Blender-modelled GLB with textures cropped
 // from the illustration, toon-rendered in WebGL; drag to
 // orbit her). Both share one state API. Irregular
-// motion (wandering between panel spots, blinks, gaze
-// shifts, head tilts, and free pose changes -- standing,
-// sitting, lying down, sleeping, stretching, waving) is
+// motion (blinks, gaze shifts, head tilts, and free pose
+// changes -- standing, sitting, stretching, waving) is
 // driven by randomized timers that pause while the page is
-// hidden. Poses follow context: quiet hours keep her
-// asleep, lines and replies move her body to match, and
-// direct requests (座って / 寝転んで / 立って) are obeyed. No framework, no extra polling:
+// hidden. She no longer walks around the stage or lies
+// down / sleeps (removed 2026-12-22): stand and sit are
+// the only poses, framed from the knees up. Poses follow
+// context: quiet hours keep her seated, lines and replies
+// move her body to match, and direct requests
+// (座って / 立って) are obeyed. No framework, no extra polling:
 // context comes from the dashboard payload panel.js already
 // fetched (the `hp-dashboard` event), so D1 reads and
 // writes do not grow.
@@ -293,10 +295,10 @@ export function replyToUtterance(rawText, context, random = Math.random) {
     return { id: 'reply-yes', sub: '', pose: 'sit' };
   }
   if (/寝転|横にな|ごろん/.test(text)) {
-    return { id: 'reply-yes', sub: '', pose: 'lie' };
+    return { id: 'reply-yes', sub: '', pose: 'sit' };
   }
   if (/寝て|おやすみなさい|眠って/.test(text)) {
-    return { id: 'reply-night', sub: '', pose: 'sleep', scene: 'sleepy' };
+    return { id: 'reply-night', sub: '', pose: 'sit', scene: 'sleepy' };
   }
   if (/立って|起きて|起き上が/.test(text)) {
     return { id: 'reply-yes', sub: '', pose: 'stand' };
@@ -365,11 +367,11 @@ export function replyToUtterance(rawText, context, random = Math.random) {
   if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '', pose: 'stand', gesture: 'stretch', scene: 'greeting' };
   if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '', gesture: 'wave', scene: 'greeting' };
   if (/こんにちは|やっほ|ハロー/.test(text)) return { id: 'reply-hello', sub: '', gesture: 'wave', scene: 'greeting' };
-  if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '', pose: 'sleep' };
+  if (/おやすみ/.test(text)) return { id: 'reply-night', sub: '', pose: 'sit' };
   if (/ありがとう|助かった/.test(text)) return { id: 'reply-thanks', sub: '', gesture: 'wave', scene: 'joy' };
   if (/かわいい|可愛い|好きだ|大好き/.test(text)) return { id: 'reply-cute', sub: '', gesture: 'wave', scene: 'shy' };
   if (/疲れ|つかれ|しんどい/.test(text)) return { id: 'reply-tired', sub: '', pose: 'sit', scene: 'sleepy' };
-  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '', pose: 'lie', scene: 'sleepy' };
+  if (/眠い|ねむい|寝たい/.test(text)) return { id: 'reply-sleepy', sub: '', pose: 'sit', scene: 'sleepy' };
   if (/暑い|あつい/.test(text)) return { id: 'reply-hot', sub: '' };
   if (/寒い|さむい/.test(text)) return { id: 'reply-cold', sub: '' };
   if (/お腹|おなか|腹減|はらへ/.test(text)) return { id: 'reply-hungry', sub: '' };
@@ -392,37 +394,20 @@ export function wakeCommand(rawText) {
   return match[1].trim();
 }
 
-// Her stage is fixed at the centre of the screen; she
-// moves around inside it. Wander spots are small offsets
-// within that stage (fractions of the stage width/height),
-// never a move of the stage itself, so she always appears
-// in the middle with the dashboard cards around her.
-export const FELIS_SPOTS = [
-  { id: 'home', dx: 0, dy: 0 },
-  { id: 'left', dx: -0.07, dy: 0.01 },
-  { id: 'right', dx: 0.07, dy: 0.01 },
-  { id: 'low-left', dx: -0.045, dy: 0.025 },
-  { id: 'low-right', dx: 0.045, dy: 0.025 },
-  { id: 'high', dx: 0, dy: -0.015 },
-  { id: 'near-left', dx: -0.03, dy: -0.005 },
-  { id: 'near-right', dx: 0.03, dy: -0.005 },
-];
+// Her stage is fixed at the centre of the screen and she
+// stays in the middle of it: the walking spots were
+// removed 2026-12-22, so there is no inner offset either.
 
-export function nextSpot(currentId, random = Math.random) {
-  const pool = FELIS_SPOTS.filter((spot) => spot.id !== currentId);
-  return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
-}
-
-// Irregular pose changes for the 2D figure: she stands,
-// sits, lies down and (in the sleep window) sleeps, with
-// stretch/wave gestures in between. Pure so the weighting
-// stays testable. Returns { pose } or { gesture }; the
-// current pose is never re-picked, and quiet hours keep
-// her down (sleep/lie/sit only, no gestures).
+// Irregular pose changes: she stands or sits, with
+// stretch/wave gestures in between (lying down / sleeping
+// were removed 2026-12-22). Pure so the weighting stays
+// testable. Returns { pose } or { gesture }; the current
+// pose is never re-picked, and quiet hours keep her
+// seated or standing quietly (no gestures).
 export function nextPose({ quiet = false, current = 'stand', random = Math.random } = {}) {
   const table = quiet
-    ? [['sleep', 0.55], ['lie', 0.25], ['sit', 0.20]]
-    : [['stand', 0.34], ['sit', 0.30], ['lie', 0.14],
+    ? [['sit', 0.65], ['stand', 0.35]]
+    : [['stand', 0.42], ['sit', 0.36],
       ['gesture:stretch', 0.11], ['gesture:wave', 0.11]];
   const pool = table.filter(([name]) => name !== current);
   const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
@@ -445,13 +430,45 @@ export function poseForPhrase(id) {
   switch (id) {
     case 'wake': return { pose: 'stand', gesture: 'stretch' };
     case 'sleep-soon': return { pose: 'sit' };
-    case 'late': return { pose: 'lie' };
+    case 'late': return { pose: 'sit' };
     case 'idle-quiet': return { pose: 'sit' };
     case 'idle-stretch': return { gesture: 'stretch' };
     case 'idle-break': return { pose: 'sit' };
     case 'greet': return { gesture: 'wave' };
     default: return null;
   }
+}
+
+// Which body zone a tap landed on, in figure-relative
+// coordinates (0..1 across the knees-up stage: head at the
+// top, knees at the bottom edge). A tap tickles that zone
+// -- she wriggles and grins in place (the old tap hop was
+// removed 2026-12-22). Pure so the boundaries stay
+// testable. side is -1 viewer-left, +1 viewer-right.
+export function tickleZone(x, y) {
+  const side = x < 0.5 ? -1 : 1;
+  const centre = Math.abs(x - 0.5);
+  let zone = 'side';
+  if (y < 0.17) zone = 'head';
+  else if (y < 0.30) zone = centre < 0.11 ? 'cheek' : 'head';
+  else if (y < 0.44) zone = centre > 0.16 ? 'armpit' : 'side';
+  else if (y < 0.66) zone = centre < 0.13 ? 'belly' : 'side';
+  return { zone, side };
+}
+
+// Is a figure-relative point (0..1 across the stage) on
+// her body? The stage rectangle is much wider than she
+// is; taps and drags in the empty space around her must
+// not tickle or orbit her (2026-12-22). Piecewise
+// half-widths measured off the knees-up framing: ears,
+// hair, arms/torso, hips/thighs. felis3d.js carries the
+// same predicate for drag-orbit; keep them in sync.
+export function onFelisBody(x, y) {
+  if (y < 0.02 || y > 1) return false;
+  const half = y < 0.16 ? 0.20
+    : y < 0.37 ? 0.25
+      : y < 0.75 ? 0.22 : 0.19;
+  return Math.abs(x - 0.5) <= half;
 }
 
 // Scene whose saved pose library (ten poses per scene in
@@ -661,10 +678,12 @@ function initFelis() {
     root.classList.remove('figure-loading');
   })();
   function setPose(pose, { holdMs = 0 } = {}) {
+    // Lying down / sleeping are gone: any stale request
+    // for them lands on sitting instead.
+    if (pose === 'lie' || pose === 'sleep') pose = 'sit';
     currentPose = pose;
     if (holdMs) poseHoldUntil = Date.now() + holdMs;
     root.classList.toggle('pose-sit', pose === 'sit');
-    root.classList.toggle('pose-lie', pose === 'lie' || pose === 'sleep');
     figureApi.setPose(pose);
   }
   function applyPoseAction(action, { holdMs = 0 } = {}) {
@@ -672,8 +691,7 @@ function initFelis() {
     if (action.pose) setPose(action.pose, { holdMs });
     if (action.gesture) {
       // A stretch reads best standing; a wave works seated.
-      if (action.gesture === 'stretch'
-          && (currentPose === 'lie' || currentPose === 'sleep')) {
+      if (action.gesture === 'stretch' && currentPose !== 'stand') {
         setPose('stand', { holdMs });
       }
       figureApi.gesture(action.gesture);
@@ -718,7 +736,7 @@ function initFelis() {
 
   let pointerGazeUntil = 0;
   function gaze() {
-    if (!document.hidden && !reduced && !root.classList.contains('moving')
+    if (!document.hidden && !reduced
         && Date.now() > pointerGazeUntil) {
       const x = rand(-3.5, 3.5);
       const tilt = rand(-1.1, 1.1);
@@ -756,16 +774,11 @@ function initFelis() {
     figureApi.gaze(gx, gy, 0);
   });
 
-  // --- wandering ----------------------------------------------
-  // She glides to a new spot every half-minute or so, facing
-  // her direction of travel, then idles there. Speaking,
-  // listening and hidden pages pause the walk;
-  // reduced-motion stays home.
-  let spot = FELIS_SPOTS[0];
+  // --- stage placement ----------------------------------
   // The stage itself never moves: it is pinned to the
-  // exact centre of the screen. Wandering only shifts her
-  // a little inside it via CSS variables on the stage.
-  function place(target, instant = false) {
+  // exact centre of the screen, and she stays in the
+  // middle of it (no walking spots any more).
+  function place(instant = false) {
     const width = root.offsetWidth;
     const height = root.offsetHeight;
     const x = Math.max(0, (innerWidth - width) / 2);
@@ -773,57 +786,12 @@ function initFelis() {
     if (instant) root.style.transitionDuration = '0s';
     root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
     if (instant) requestAnimationFrame(() => { root.style.transitionDuration = ''; });
-    root.style.setProperty('--inner-x', `${(target.dx * width).toFixed(0)}px`);
-    root.style.setProperty('--inner-y', `${(target.dy * height).toFixed(0)}px`);
-    root.classList.toggle('side-left', target.dx < -0.03);
+    root.style.setProperty('--inner-x', '0px');
+    root.style.setProperty('--inner-y', '0px');
     return { x, y };
   }
-  function wander() {
-    if (document.hidden || reduced || speaking || listening) {
-      later(wander, speaking || listening ? rand(3000, 6000) : rand(6000, 14000));
-      return;
-    }
-    // She gets up before she walks anywhere. In the sleep
-    // window she mostly stays down instead: wandering is
-    // rare and slow there, so the panel stays quiet.
-    if (currentPose !== 'stand') {
-      if (isQuietHour(new Date().getHours()) && Math.random() < 0.8) {
-        later(wander, rand(60000, 120000));
-        return;
-      }
-      setPose('stand');
-      later(wander, 1100);
-      return;
-    }
-    const from = spot;
-    spot = nextSpot(spot.id);
-    const distance = Math.hypot(spot.dx - from.dx, spot.dy - from.dy);
-    const travelMs = Math.round(2200 + distance * 26000);
-    root.style.setProperty('--inner-ms', `${travelMs}ms`);
-    root.classList.toggle('flip', spot.dx < from.dx);
-    root.classList.add('moving');
-    // She swings arms/legs and leans slightly into the
-    // walk. Gaze resumes on arrival.
-    figureApi.setMoving(spot.dx < from.dx ? -1 : 1);
-    if (!activeFigure()) {
-      figure.style.transform =
-        `rotate(${spot.dx < from.dx ? -1.6 : 1.6}deg)`;
-    }
-    place(spot);
-    later(() => {
-      root.classList.remove('moving');
-      figureApi.setMoving(0);
-      figure.style.transform = '';
-      // Arriving somewhere new sometimes earns a remark
-      // (still bound by the normal speech cadence).
-      if (Math.random() < 0.22) speakFromContext();
-    }, travelMs + 120);
-    const dwell = location.hash === '#demo'
-      ? rand(5000, 9000) : rand(28000, 75000);
-    later(wander, travelMs + dwell);
-  }
-  place(spot, true);
-  addEventListener('resize', () => place(spot, true));
+  place(true);
+  addEventListener('resize', () => place(true));
 
   // --- speech -------------------------------------------------
   let audioContext = null;
@@ -984,18 +952,17 @@ function initFelis() {
     }, first ? rand(6000, 12000) : nextSpeakDelayMs());
   }
 
-  // Irregular pose changes between walks and lines. She
-  // settles somewhere, sits or lies down for a while,
-  // stretches, waves, gets up again; in the sleep window
-  // she mostly sleeps. Speaking/listening, a user-requested
-  // pose hold, hidden pages and reduced-motion all pause
-  // it. No fetch, no polling: a plain timer.
+  // Irregular pose changes between lines. She stands or
+  // sits for a while, stretches, waves, gets up again; in
+  // the sleep window she stays seated. Speaking/listening,
+  // a user-requested pose hold, hidden pages and
+  // reduced-motion all pause it. No fetch, no polling: a
+  // plain timer.
   function poseTick() {
     const demo = location.hash === '#demo';
     later(poseTick, demo ? rand(6000, 10000) : rand(45000, 110000));
     if (document.hidden || reduced || speaking || listening) return;
     if (Date.now() < poseHoldUntil) return;
-    if (root.classList.contains('moving')) return;
     const quiet = isQuietHour(new Date().getHours());
     applyPoseAction(nextPose({ quiet, current: currentPose }));
   }
@@ -1144,10 +1111,6 @@ function initFelis() {
     clearTimeout(earRestartTimer);
     recognition = makeRecognition(false);
     listening = true;
-    // Being spoken to wakes her up to a sitting listen.
-    if (currentPose === 'lie' || currentPose === 'sleep') {
-      setPose('sit', { holdMs: 60_000 });
-    }
     root.classList.add('listening');
     figureApi.setListening(true);
     figureApi.setScene?.('listening', 12);
@@ -1230,12 +1193,22 @@ function initFelis() {
   addEventListener('pointerdown', unlock, { once: true });
   addEventListener('keydown', unlock, { once: true });
 
-  figure.addEventListener('click', () => {
+  figure.addEventListener('click', (event) => {
     audioUnlocked = true;
     if (figureApi.consumeDrag?.()) return;
-    // A tap rouses her: up she gets, then the hop.
-    if (currentPose !== 'stand') setPose('stand', { holdMs: 60_000 });
-    figureApi.hop();
+    // A tap tickles wherever it lands -- head, cheek,
+    // armpit, belly or side -- and she wriggles a little
+    // with a grin, in place. No hop, no bouncing.
+    const rect = figure.getBoundingClientRect();
+    const tapX = rect.width
+      ? (event.clientX - rect.left) / rect.width : 0.5;
+    const tapY = rect.height
+      ? (event.clientY - rect.top) / rect.height : 0.5;
+    // Empty space around her is not her: no tickle, no
+    // talk, unless the tap actually lands on her body.
+    if (!onFelisBody(tapX, tapY)) return;
+    const { zone, side } = tickleZone(tapX, tapY);
+    figureApi.tickle(zone, side);
     if (listening) { stopRecognition(); return; }
     // Tap = talk to her: a short answer, then she listens.
     speak(TAP_IDS[Math.floor(Math.random() * TAP_IDS.length)],
@@ -1275,7 +1248,6 @@ function initFelis() {
 
   scheduleBlink();
   later(gaze, rand(1500, 4000));
-  later(wander, location.hash === '#demo' ? 4000 : rand(14000, 30000));
   later(poseTick, location.hash === '#demo' ? 3000 : rand(20000, 45000));
   scheduleSpeech(true);
 }

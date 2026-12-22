@@ -3,8 +3,11 @@
 // Display only: Stationhead playback, the CO2 sensor daemon and
 // Hey Muse stay resident outside the browser, so this page is a
 // light read-only view over the existing /v1/dashboard.json
-// payload (weather / octopus / card / environment / switchbot /
-// stationhead / news). It polls every 5 minutes with ETag
+// payload (weather / octopus / environment / switchbot /
+// stationhead), plus the media cards the native panel had
+// (YouTube playlist embed, TVer episode links from the
+// existing R2 feed, X timeline). It polls every 5 minutes
+// with ETag
 // revalidation and renders the cached payload first, so a slow
 // or failed refresh never blanks the panel. No new D1 reads or
 // writes are introduced: the dashboard snapshot is the same one
@@ -13,8 +16,29 @@
 const TOKEN_KEY = 'hp-panel-token';
 const CACHE_KEY = 'hp-panel-cache';
 const POLL_MS = 5 * 60_000;
-const CARD_SCALE_YEN = 30_000;
-const PIE_COLORS = ['#5ec8e6', '#ffc46b', '#8be08b', '#ff9d9d', '#c39bff', '#93a3b5'];
+const TVER_POLL_MS = 30 * 60_000;
+// Same playlist the native panel played (see
+// hp/cloud/src/youtube_playlist_start.js).
+export const YOUTUBE_PLAYLIST_ID = 'PLMWqSdpIVl30';
+export function youtubeEmbedUrl() {
+  return 'https://www.youtube-nocookie.com/embed/videoseries'
+    + `?list=${YOUTUBE_PLAYLIST_ID}`
+    + '&autoplay=1&mute=1&loop=1&playsinline=1&rel=0';
+}
+// The native X panel showed this account's media tab.
+export const X_ACCOUNT = 'KaiyoYagi';
+export function xTimelineUrl() {
+  return 'https://syndication.twitter.com/srv/timeline-profile'
+    + `/screen-name/${X_ACCOUNT}`;
+}
+export function tverEpisodeLabel(episode) {
+  const title = typeof record(episode).title === 'string'
+    ? episode.title.trim() : '';
+  if (title) return title;
+  const url = String(record(episode).url ?? '');
+  const id = url.match(/\/episodes\/([A-Za-z0-9_-]+)/)?.[1];
+  return id ? `エピソード ${id}` : 'TVerエピソード';
+}
 
 function num(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -66,23 +90,6 @@ export function estimateYen(usageKwh, tariff) {
     + tariffField(tariff, 'renewableLevyYenPerKwh', 0, 50)
     - tariffField(tariff, 'governmentSubsidyYenPerKwh', 0, 50));
   return Math.max(0, basic * 30 + energy + adjustments);
-}
-
-export function aggregateCard(items, limit = 5) {
-  const byPlace = new Map();
-  for (const item of list(items)) {
-    const place = typeof record(item).place === 'string' ? item.place : '';
-    const amount = num(record(item).amountYen);
-    if (!place || amount === null) continue;
-    byPlace.set(place, (byPlace.get(place) ?? 0) + amount);
-  }
-  const sorted = [...byPlace.entries()]
-    .map(([place, amountYen]) => ({ place, amountYen }))
-    .sort((a, b) => b.amountYen - a.amountYen);
-  if (sorted.length <= limit) return sorted;
-  const rest = sorted.slice(limit)
-    .reduce((sum, entry) => sum + entry.amountYen, 0);
-  return [...sorted.slice(0, limit), { place: 'その他', amountYen: rest }];
 }
 
 export function weatherSymbol(icon) {
@@ -225,50 +232,6 @@ function shortDate(date) {
   return match ? `${Number(match[1])}/${Number(match[2])}` : text;
 }
 
-function renderCard(card, cardData) {
-  heading(card, 'クレカ利用額');
-  const total = num(record(cardData).monthTotalYen);
-  if (total === null) { empty(card, 'クレカデータなし'); return; }
-  const layout = el('div', 'cardLayout');
-  const canvas = el('canvas', 'pie');
-  const side = el('div', '');
-  side.append(el('div', 'big', yen(total)));
-  side.append(el('div', 'remaining',
-    total >= CARD_SCALE_YEN ? '上限到達' : `あと ${yen(CARD_SCALE_YEN - total)}`));
-  const slices = aggregateCard(record(cardData).items);
-  const legend = el('ul', 'legend');
-  slices.forEach((slice, index) => {
-    const row = el('li', '');
-    row.append(
-      el('span', `dot c${index % PIE_COLORS.length}`, '●'),
-      el('span', 'place', slice.place),
-      el('span', '', yen(slice.amountYen)),
-    );
-    legend.append(row);
-  });
-  side.append(legend);
-  layout.append(canvas, side);
-  card.append(layout);
-  const items = list(record(cardData).items).slice(0, 6);
-  if (items.length) {
-    const recent = el('ul', 'items');
-    for (const item of items) {
-      const row = el('li', '');
-      const place = el('span', 'place', String(record(item).place ?? ''));
-      if (record(item).detail) {
-        place.append(el('span', 'detail', ` ${record(item).detail}`));
-      }
-      row.append(
-        el('span', 'date', shortDate(record(item).date)),
-        place,
-        el('span', '', yen(record(item).amountYen)),
-      );
-      recent.append(row);
-    }
-    card.append(recent);
-  }
-  requestAnimationFrame(() => drawPie(canvas, slices, total));
-}
 
 function drawProfile(canvas, profile) {
   const ctx = canvas.getContext('2d');
@@ -348,17 +311,6 @@ function renderStationhead(card, stationhead) {
   }
 }
 
-function renderNews(card, news) {
-  heading(card, String(record(news).title ?? 'ニュース'));
-  const items = list(record(news).items).slice(0, 5);
-  if (!items.length) { empty(card, 'ニュースなし'); return; }
-  const headlines = el('ul', 'headlines');
-  for (const item of items) {
-    const title = typeof item === 'string' ? item : record(item).title;
-    if (title) headlines.append(el('li', '', String(title)));
-  }
-  card.append(headlines);
-}
 
 function render(payload) {
   const data = record(payload);
@@ -367,10 +319,71 @@ function render(payload) {
   dispatchEvent(new CustomEvent('hp-dashboard', { detail: data }));
   renderWeather(document.getElementById('weatherCard'), data.weather);
   renderRoom(document.getElementById('roomCard'), data.environment);
-  renderCard(document.getElementById('cardCard'), data.card);
   renderEnergy(document.getElementById('energyCard'), data.octopus, data.switchbot);
   renderStationhead(document.getElementById('stationheadCard'), data.stationhead);
-  renderNews(document.getElementById('newsCard'), data.news);
+}
+
+// Media cards (2026-12-22, like the native panel):
+// YouTube embeds the playlist (muted autoplay; tap the
+// player to unmute), TVer lists the latest episodes from
+// the existing R2-backed feed as links (TVer pages do not
+// embed usefully -- the player needs its own session), and
+// X embeds the syndication timeline with a plain link
+// fallback. Built once so the 5-minute dashboard poll
+// never reloads a playing embed. No D1 reads or writes:
+// the TVer feed is the same R2 object the native panel
+// already fetches.
+let mediaReady = false;
+function mediaFrame(src, title) {
+  const frame = document.createElement('iframe');
+  frame.src = src;
+  frame.title = title;
+  frame.loading = 'lazy';
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.allow = 'autoplay; encrypted-media; picture-in-picture';
+  frame.allowFullscreen = true;
+  return frame;
+}
+async function renderTver() {
+  const card = document.getElementById('tverCard');
+  heading(card, 'TVer');
+  let episodes = [];
+  try {
+    const response = await fetch('/v1/native/tver-feed');
+    if (response.ok) episodes = list((await response.json()).episodes);
+  } catch { /* keep the empty state below */ }
+  episodes = episodes.filter((episode) =>
+    /^https:\/\/tver\.jp\/episodes\/[A-Za-z0-9_-]+$/
+      .test(String(record(episode).url ?? ''))).slice(0, 6);
+  if (!episodes.length) { empty(card, 'TVerフィードなし'); return; }
+  const links = el('ul', 'mediaLinks');
+  for (const episode of episodes) {
+    const item = el('li');
+    const link = el('a', '', tverEpisodeLabel(episode));
+    link.href = episode.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    item.append(link);
+    links.append(item);
+  }
+  card.append(links);
+}
+function initMedia() {
+  if (mediaReady) return;
+  mediaReady = true;
+  const youtube = document.getElementById('youtubeCard');
+  heading(youtube, 'YouTube');
+  youtube.append(mediaFrame(youtubeEmbedUrl(), 'YouTube'));
+  const x = document.getElementById('xCard');
+  heading(x, 'X');
+  x.append(mediaFrame(xTimelineUrl(), 'X'));
+  const open = el('a', 'mediaOpen', `@${X_ACCOUNT} をXで開く`);
+  open.href = `https://x.com/${X_ACCOUNT}/media`;
+  open.target = '_blank';
+  open.rel = 'noopener noreferrer';
+  x.append(open);
+  renderTver();
+  setInterval(renderTver, TVER_POLL_MS);
 }
 
 const DEMO = {
@@ -389,17 +402,6 @@ const DEMO = {
       humidity: 44,
     })),
   },
-  card: {
-    monthTotalYen: 21778,
-    items: [
-      { date: '2026-12-20', place: 'Amazon', amountYen: 4980, detail: '日用品' },
-      { date: '2026-12-19', place: 'ヤオコー川越今福店', amountYen: 3210 },
-      { date: '2026-12-18', place: 'オクトパスエナジー', amountYen: 7632 },
-      { date: '2026-12-17', place: 'ファミリーマート', amountYen: 980 },
-      { date: '2026-12-16', place: 'ドラッグエース岸町南店', amountYen: 2450 },
-      { date: '2026-12-15', place: 'Amazon', amountYen: 2526 },
-    ],
-  },
   octopus: {
     lastMonth: { usage: 211.0 },
     thisMonth: { projectedUsage: 238.5 },
@@ -417,10 +419,6 @@ const DEMO = {
   stationhead: {
     connected: true, playing: true,
     item: { name: 'サンプル曲', artist: 'サンプルアーティスト' },
-  },
-  news: {
-    title: 'NHKニュース',
-    items: [{ title: 'サンプル見出し1' }, { title: 'サンプル見出し2' }],
   },
 };
 
@@ -489,6 +487,7 @@ async function refresh(state) {
 function showPanel() {
   document.getElementById('pairing').hidden = true;
   document.getElementById('panel').hidden = false;
+  initMedia();
   tickClock();
   setInterval(tickClock, 20_000);
 }
@@ -498,7 +497,6 @@ function init() {
     showPanel();
     render(DEMO);
     setFreshness(Date.now(), 'サンプル表示');
-    document.getElementById('unpair').hidden = true;
     return;
   }
   const token = localStorage.getItem(TOKEN_KEY) ?? '';
@@ -538,11 +536,6 @@ function init() {
     render(cached.payload);
     setFreshness(state.fetchedAt);
   }
-  document.getElementById('unpair').addEventListener('click', () => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(CACHE_KEY);
-    location.reload();
-  });
   refresh(state);
   setInterval(() => {
     if (!document.hidden) refresh(state);

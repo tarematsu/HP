@@ -114,13 +114,15 @@ def main():
                   prim["targets"][aa_index]["POSITION"])
     # Mouth interior: aa moves them and their UV sits on
     # the mouth-interior texture strip (v < 0.05).  The
-    # audit counted exactly 46; fail loudly if the model
-    # changes under us.
+    # Android head counted 46; the HQ head (2026-12-22)
+    # has its own count -- require a plausible strip and
+    # report it instead of pinning one model's number.
     interior = {i for i in range(len(pos))
                 if any(aa[i]) and uvs[i][1] < 0.05}
-    if len(interior) != 46:
+    print(f"mouth interior verts: {len(interior)}")
+    if not 10 <= len(interior) <= 400:
         raise SystemExit(
-            f"mouth interior count {len(interior)} != 46")
+            f"mouth interior count {len(interior)} implausible")
     deltas = []
     for i, p in enumerate(pos):
         f = 1.0 if i in interior else 0.3

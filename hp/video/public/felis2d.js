@@ -4,7 +4,7 @@
 // legs clipped from the one sprite and transformed around
 // their joints, torso as the remainder -- Live2D-style:
 // breathing, hair/skirt sway, blinking, gaze, mouth level,
-// walking swing, talking nod, listening lean, tap hop,
+// walking swing, talking nod, listening lean, tap tickle,
 // and free poses (stand/sit/lie/sleep + stretch/wave)
 // blended continuously. A turnaround sheet (front/side/
 // back/from-above/from-below) lets her walk in profile,
@@ -188,7 +188,7 @@ export function createFelis2D(canvas) {
     talking: false,
     listening: false,
     listenAmp: 0,
-    hopPhase: 1,
+    ticklePhase: 1, tickleSide: 1,
     hairLag: 0,
     hairVel: 0,
     // Pose blend amounts (0..1) and their targets; sleep is
@@ -277,12 +277,15 @@ export function createFelis2D(canvas) {
     const sway = still ? 0 : Math.sin(t * 0.45) * (1 - lie * 0.8);
     const walk = s.walkAmp * (1 - sit) * (1 - lie);
     const swing = Math.sin(s.walkPhase) * walk;
-    const hop = s.hopPhase < 1 ? Math.sin(s.hopPhase * Math.PI) : 0;
+    const hop = s.ticklePhase < 1
+      ? Math.sin(s.ticklePhase * Math.PI) : 0;
     const bob = (still ? 0 : Math.abs(Math.cos(s.walkPhase)) * 5 * walk)
       + breath * 1.6;
-    const bodyY = (-bob - hop * 26) * (1 - lie);
+    const bodyY = -bob * (1 - lie);
     const bodyRot = sway * 0.011 + swing * 0.02
-      + s.listenAmp * 0.035;
+      + s.listenAmp * 0.035
+      + hop * s.tickleSide * 0.03
+      + hop * Math.sin(s.t * 21) * 0.012;
     const hairSway = s.hairLag + swing * 7;
     const skirtSway = (still ? 0 : Math.sin(t * 0.45 - 1.1) * 4)
       - swing * 9;
@@ -294,11 +297,11 @@ export function createFelis2D(canvas) {
 
     ctx.clearRect(0, 0, W, H);
 
-    // Ground shadow (stays put while she hops/walks, and
-    // stretches out under her when she sits or lies down).
+    // Ground shadow (stretches out under her when she
+    // sits or lies down).
     ell(240 + lie * 6, 672,
-      118 - hop * 22 + sit * 34 + lie * 74,
-      15 - hop * 3 + lie * 3, 'rgba(0,0,0,.30)');
+      118 + sit * 34 + lie * 74,
+      15 + lie * 3, 'rgba(0,0,0,.30)');
 
     ctx.save();
     // Pose transform, anchored at the ground point: sitting
@@ -375,7 +378,7 @@ export function createFelis2D(canvas) {
       const hipX = 240 + dir * 34;
       const standFootX = 240 + dir * 40 + phase * 30;
       const footX = standFootX + (240 + dir * 96 - standFootX) * sit;
-      const lift = Math.max(0, phase) * 16 * walk + hop * 8;
+      const lift = Math.max(0, phase) * 16 * walk + hop * 3;
       const footY = 640 - lift + sit * 20;
       const standKneeX = (hipX + standFootX) / 2 + dir * 3;
       const kneeX = standKneeX + (240 + dir * 120 - standKneeX) * sit;
@@ -412,7 +415,7 @@ export function createFelis2D(canvas) {
       const shoulderX = 240 + dir * 82;
       const shoulderY = 322 + breath * 1.2;
       // Idle arms hang with a soft sway; walking swings them,
-      // a hop or a stretch throws both up, listening raises
+      // a tickle or a stretch throws both up, listening raises
       // one a little, waving lifts her right arm and flutters
       // the forearm, sitting folds both hands into her lap,
       // and lying lets them rest along her body.
@@ -753,18 +756,19 @@ export function createFelis2D(canvas) {
     const sway = still ? 0 : Math.sin(t * 0.45) * (1 - lie * 0.8);
     const walk = s.walkAmp * (1 - sit) * (1 - lie);
     const swing = Math.sin(s.walkPhase) * walk;
-    const hop = s.hopPhase < 1 ? Math.sin(s.hopPhase * Math.PI) : 0;
+    const hop = s.ticklePhase < 1
+      ? Math.sin(s.ticklePhase * Math.PI) : 0;
     const bob = (still ? 0 : Math.abs(Math.cos(s.walkPhase)) * 5 * walk)
       + breath * 1.6;
-    const bodyY = (-bob - hop * 26) * (1 - lie);
+    const bodyY = -bob * (1 - lie);
     const blinkOpen = s.blinkPhase < 1
       ? 1 - Math.sin(s.blinkPhase * Math.PI) * 0.95 : 1;
     const eyeOpen = blinkOpen * (1 - sleepy * 0.94)
       * (1 - s.stretch * 0.75);
 
     ctx.clearRect(0, 0, W, H);
-    ell(240 + lie * 6, 672, 84 - hop * 18 + sit * 40 + lie * 92,
-      14 - hop * 3 + lie * 3, 'rgba(0,0,0,.30)');
+    ell(240 + lie * 6, 672, 84 + sit * 40 + lie * 92,
+      14 + lie * 3, 'rgba(0,0,0,.30)');
     // Floor mat when sitting (feet plant in front of the
     // skirt, not on a cushion she stands on); mat and
     // pillow fade in late so neither floats ahead of her
@@ -945,22 +949,22 @@ export function createFelis2D(canvas) {
     ctx.drawImage(spriteTorso || sprite, 0, 0, 1, 1);
     ctx.restore();
     // Arms: sway/swing, lap when sitting, up for
-    // hop/stretch/wave, one raised to listen.
+    // tickle/stretch/wave, one raised to listen.
     // Elbow bend keeps a raised arm from reading as a
     // rigid plank: wave flutters the forearm, sitting
     // folds hands into her lap, listening raises a hand.
     const flutter = still ? 0 : Math.sin(t * 9);
     const armL = -swing * 0.16 - sit * 0.22 + lie * 0.08
-      + hop * 0.95 + s.stretch * 2.0
+      + hop * 0.35 + s.stretch * 2.0
       + (still ? 0 : Math.sin(t * 0.45 - 1) * 0.02) * (1 - lie);
     const armR = swing * 0.16 + sit * 0.22 - lie * 0.08
-      - hop * 0.95 - s.stretch * 2.0
+      - hop * 0.35 - s.stretch * 2.0
       - s.wave * 2.15 - s.listenAmp * 0.15
       + (still ? 0 : Math.sin(t * 0.45 + 1) * 0.02) * (1 - lie);
     const foreL = -0.06 - swing * 0.10 - sit * 0.38
-      - hop * 0.35 - s.stretch * 0.35;
+      - hop * 0.15 - s.stretch * 0.35;
     const foreR = 0.06 + swing * 0.10 + sit * 0.38
-      + hop * 0.35 + s.stretch * 0.35
+      + hop * 0.15 + s.stretch * 0.35
       - s.wave * (0.45 - flutter * 0.35) - s.listenAmp * 2.3;
     part('foreL', foreL, 1, 1, null, ['armL', armL]);
     part('armL', armL);
@@ -1114,7 +1118,9 @@ export function createFelis2D(canvas) {
       ? (s.gazeTY < -0.55 ? -1 : s.gazeTY > 0.55 ? 1 : 0) : 0;
     s.pitch = ease(s.pitch, pitchTarget, dt, 3);
     if (s.blinkPhase < 1) s.blinkPhase = Math.min(1, s.blinkPhase + dt / 0.19);
-    if (s.hopPhase < 1) s.hopPhase = Math.min(1, s.hopPhase + dt / 0.45);
+    if (s.ticklePhase < 1) {
+      s.ticklePhase = Math.min(1, s.ticklePhase + dt / 1.1);
+    }
     // Hair spring: chases the body sway/walk with lag.
     const hairTarget = Math.sin(s.t * 0.45 - 0.9) * 5
       - s.walkAmp * Math.sin(s.walkPhase) * 4;
@@ -1160,9 +1166,12 @@ export function createFelis2D(canvas) {
         drawIfStill();
       }
     },
-    setMoving(direction) { s.moving = direction; },
+    // Walking was removed 2026-12-22: she stays centred.
+    setMoving() { s.moving = 0; },
     setPose(pose) {
       if (!FELIS2D_POSES.includes(pose)) return;
+      // Lying / sleeping were removed 2026-12-22.
+      if (pose === 'lie' || pose === 'sleep') pose = 'sit';
       s.pose = pose;
       s.sitT = pose === 'sit' ? 1 : 0;
       s.lieT = pose === 'lie' || pose === 'sleep' ? 1 : 0;
@@ -1187,7 +1196,11 @@ export function createFelis2D(canvas) {
       s.listening = listening;
       if (s.reduced) { s.listenAmp = listening ? 1 : 0; drawIfStill(); }
     },
-    hop() { if (!s.reduced) s.hopPhase = 0; },
+    tickle(zone = 'side', side = 1) {
+      if (s.reduced) return;
+      s.tickleSide = side < 0 ? -1 : 1;
+      s.ticklePhase = 0;
+    },
     // Scene pose libraries live in the 3D figure; the 2D
     // fallback keeps the same API and simply stays loose.
     setScene() {},

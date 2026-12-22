@@ -3,19 +3,19 @@ import { readFile, stat } from 'node:fs/promises';
 import test from 'node:test';
 import {
   FELIS_PHRASES,
-  FELIS_SPOTS,
   VOICE_CLIP_PATHS,
   VOICE_ENGINES,
   contextFromPayload,
   eventPhrase,
   isQuietHour,
   nextPose,
+  onFelisBody,
   nextSpeakDelayMs,
-  nextSpot,
   poseForPhrase,
   sceneForPhrase,
   pickPhrase,
   replyToUtterance,
+  tickleZone,
   wakeCommand,
 } from '../public/felis.js';
 import {
@@ -115,30 +115,17 @@ test('context is read from the existing dashboard payload', () => {
   assert.equal(rich.trackName, '曲');
 });
 
-test('felis stage is fixed at centre, she moves inside it', () => {
-  assert.ok(FELIS_SPOTS.length >= 5);
-  const ids = new Set(FELIS_SPOTS.map((s) => s.id));
-  assert.equal(ids.size, FELIS_SPOTS.length);
-  for (const spot of FELIS_SPOTS) {
-    // Spots are small offsets inside the fixed centre
-    // stage, never a move of the stage itself.
-    assert.ok(Math.abs(spot.dx) <= 0.08);
-    assert.ok(Math.abs(spot.dy) <= 0.03);
-  }
-  // She always moves somewhere new, on both sides.
-  for (let i = 0; i < 50; i += 1) {
-    assert.notEqual(nextSpot('home').id, 'home');
-  }
-  assert.ok(FELIS_SPOTS.some((s) => s.dx < -0.03));
-  assert.ok(FELIS_SPOTS.some((s) => s.dx > 0.03));
-  // Stage pinned to exact centre; inner offset via CSS
-  // variables; facing flip + bubble side wired in CSS/JS.
+test('felis stage is fixed at centre, she stays in it', () => {
+  // Walking spots were removed 2026-12-22: no wander
+  // scheduler, no setMoving drive from felis.js, and the
+  // stage is pinned to the exact centre with no inner
+  // offset. Pairing form stays bottom-left, clear of her.
+  assert.doesNotMatch(felisJs, /function wander\(\)/);
+  assert.doesNotMatch(felisJs, /figureApi\.setMoving\(/);
+  assert.doesNotMatch(felisJs, /FELIS_SPOTS|nextSpot/);
   assert.match(felisJs, /\(innerWidth - width\) \/ 2/);
-  assert.match(felisJs, /--inner-x/);
-  assert.match(css, /translate: var\(--inner-x\) var\(--inner-y\)/);
-  assert.match(css, /#felis\.flip \.felisFlip/);
-  assert.match(css, /#felis\.side-left \.felisBubble/);
-  assert.match(felisJs, /function wander\(\)/);
+  assert.match(felisJs, /--inner-x', '0px'/);
+  assert.match(css, /#pairing \{[\s\S]*?left: \.8rem;[\s\S]*?bottom: \.8rem;[\s\S]*?z-index: 40;/);
 });
 
 test('unprompted speech gap is irregular, not a metronome', () => {
@@ -332,8 +319,8 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
     assert.ok(FELIS2D_PARTS.includes(part), `missing part ${part}`);
   }
   // Behaviour hooks wired from felis.js.
-  for (const hook of ['setMouth', 'blink', 'gaze', 'setMoving',
-    'setTalking', 'setListening', 'hop']) {
+  for (const hook of ['setMouth', 'blink', 'gaze',
+    'setTalking', 'setListening', 'tickle']) {
     assert.match(felisJs, new RegExp(`figureApi\\.${hook}\\(`), hook);
   }
   assert.match(felisJs, /createFelis2D/);
@@ -343,13 +330,15 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
 test('2d felis changes pose freely, following context', () => {
   assert.deepEqual(FELIS2D_POSES, ['stand', 'sit', 'lie', 'sleep']);
   assert.deepEqual(FELIS2D_GESTURES, ['stretch', 'wave']);
-  // Quiet hours: she only rests, never stands or gestures.
+  // Quiet hours: stand/sit only (lying/sleeping removed
+  // 2026-12-22), never gestures.
   for (let i = 0; i < 60; i += 1) {
     const next = nextPose({ quiet: true, current: 'stand' });
-    assert.ok(['sleep', 'lie', 'sit'].includes(next.pose), JSON.stringify(next));
+    assert.ok(['stand', 'sit'].includes(next.pose), JSON.stringify(next));
+    assert.equal(next.gesture, undefined);
   }
   assert.deepEqual(nextPose({ quiet: true, current: 'sit', random: () => 0 }),
-    { pose: 'sleep' });
+    { pose: 'stand' });
   // Awake: poses and gestures both occur, current excluded.
   const seen = new Set();
   for (let i = 0; i < 200; i += 1) {
@@ -357,7 +346,7 @@ test('2d felis changes pose freely, following context', () => {
     assert.notEqual(next.pose, 'stand');
     seen.add(next.pose ?? `gesture:${next.gesture}`);
   }
-  for (const name of ['sit', 'lie', 'gesture:stretch', 'gesture:wave']) {
+  for (const name of ['sit', 'gesture:stretch', 'gesture:wave']) {
     assert.ok(seen.has(name), name);
   }
   // Lines move her body to match.
@@ -368,11 +357,11 @@ test('2d felis changes pose freely, following context', () => {
   // Direct pose requests are obeyed through voice replies.
   const ctx = { hour: 23, minute: 0 };
   assert.equal(replyToUtterance('座って', ctx).pose, 'sit');
-  assert.equal(replyToUtterance('寝転んで', ctx).pose, 'lie');
+  assert.equal(replyToUtterance('寝転んで', ctx).pose, 'sit');
   assert.equal(replyToUtterance('立って', ctx).pose, 'stand');
   assert.equal(replyToUtterance('伸びして', ctx).gesture, 'stretch');
   assert.equal(replyToUtterance('手を振って', ctx).gesture, 'wave');
-  assert.equal(replyToUtterance('おやすみ', ctx).pose, 'sleep');
+  assert.equal(replyToUtterance('おやすみ', ctx).pose, 'sit');
   // Scene pose libraries: lines and replies pick a scene,
   // direct emotion requests play that scene's saved poses.
   assert.equal(sceneForPhrase('greet'), 'greeting');
@@ -387,12 +376,14 @@ test('2d felis changes pose freely, following context', () => {
   assert.equal(replyToUtterance('びっくりした', ctx).scene, 'surprised');
   assert.equal(replyToUtterance('ありがとう', ctx).scene, 'joy');
   assert.match(felisJs, /setScene/);
-  // Wiring: scheduler, hold, get-up-before-walk, bubble drop.
+  // Wiring: scheduler, hold, bubble drop. Lie/sleep
+  // requests land on sitting in both figures.
   assert.match(felisJs, /function poseTick\(\)/);
   assert.match(felisJs, /poseHoldUntil/);
   assert.match(felis2dJs, /setPose\(pose\)/);
   assert.match(felis2dJs, /gesture\(name\)/);
-  assert.match(css, /#felis\.pose-lie \.felisBubble/);
+  assert.match(felis2dJs, /pose === 'lie' \|\| pose === 'sleep'\) pose = 'sit'/);
+  assert.match(css, /#felis\.pose-sit \.felisBubble/);
   assert.doesNotMatch(felis2dJs, /fetch\(/);
 });
 
@@ -402,7 +393,8 @@ test('3d renderer is lazy-imported and jointed', async () => {
   const { FELIS3D_POSES, FELIS3D_GESTURES, FELIS_STAND_STYLES,
     FELIS_SIT_STYLES, FELIS_LIE_STYLES, FELIS_SLEEP_STYLES,
     FELIS_TAIL_STYLES, FELIS_PALM_STYLES,
-    FELIS_SCENES, FELIS_SCENE_POSE_NAMES } =
+    FELIS_SCENES, FELIS_SCENE_POSE_NAMES,
+    FELIS_CAMERA, FELIS_OUTLINE, FELIS_SMILE_BASE } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand', 'sit', 'lie', 'sleep']);
   assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave']);
@@ -446,9 +438,43 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.doesNotMatch(felis3dJs, /https?:\/\//);
   assert.match(felis3dJs, /getContext\('webgl'/);
   // Drag orbits her so front/side/back/above/below can be
-  // checked; a plain tap still talks (consumeDrag gate).
+  // checked (yaw free for the back view, pitch keeps its
+  // existing +-0.9 clamp); a plain tap still talks
+  // (consumeDrag gate).
   assert.match(felis3dJs, /orbitYaw/);
+  assert.match(felis3dJs, /orbitPitch = clamp\([\s\S]*?-0\.9, 0\.9\)/);
   assert.match(felisJs, /consumeDrag/);
+  // Knees-up framing (2026-12-22): standing, the visible
+  // span at the subject plane runs from just above the
+  // knees (y~0.50) to above the head top (1.64), so the
+  // shins fall below the frame and she reads large.
+  const halfSpan = FELIS_CAMERA.standDist * Math.tan(0.26);
+  const frameBottom = FELIS_CAMERA.standCenterY - halfSpan;
+  const frameTop = FELIS_CAMERA.standCenterY + halfSpan;
+  assert.ok(frameBottom > 0.42 && frameBottom < 0.54,
+    `frameBottom ${frameBottom}`);
+  assert.ok(frameTop > 1.68 && frameTop < 1.80,
+    `frameTop ${frameTop}`);
+  assert.ok(FELIS_CAMERA.sitCenterY < FELIS_CAMERA.standCenterY);
+  // Thin, pale outline instead of the near-black line.
+  assert.ok(FELIS_OUTLINE.width <= 0.001);
+  assert.ok(FELIS_OUTLINE.color[3] < 0.7);
+  assert.match(felis3dJs, /vec4\(0\.45, 0\.34, 0\.28, 0\.55\)/);
+  // Resting smile raised from 0.55 (not smiling enough).
+  assert.ok(FELIS_SMILE_BASE >= 0.8);
+  // Tap tickle replaced the hop (2026-12-22): no hop state
+  // or vertical bounce anywhere, zones wriggle in place,
+  // and walking / lying / sleeping stay disabled.
+  assert.doesNotMatch(felis3dJs, /hopT|hopCrouch|hopAir|hopLand/);
+  assert.doesNotMatch(felisJs, /figureApi\.hop/);
+  assert.match(felis3dJs, /FELIS_TICKLE_ZONES/);
+  assert.match(felisJs, /tickleZone\(/);
+  // Hair strands ride their own spring joints now.
+  assert.match(felis3dJs, /FELIS_HAIR_JOINTS/);
+  assert.match(felis3dJs, /hairSpring/);
+  assert.match(felis3dJs, /FrontHair_001/);
+  assert.match(felis3dJs, /setMoving\(\) \{ s\.moving = 0; \}/);
+  assert.match(felis3dJs, /name === 'lie' \|\| name === 'sleep'\) name = 'sit'/);
   // Warm pink shadow tint stands in for lilToon skin shading.
   assert.match(felis3dJs, /vec3\(1\.02, 0\.86, 0\.92\)/);
 });
@@ -506,8 +532,14 @@ test('booth felis base is bundled, no outfit layer', async () => {
       gltf: JSON.parse(buf.subarray(20, 20 + len).toString('utf8')) };
   };
   const base = await readGlb('felis-base.glb');
-  assert.ok(base.buf.length < 1_100_000,
+  // HQ head/hair/ears/tail (2026-12-22, Felis.fbx instead
+  // of the Android-light variant) grew the lazy-loaded
+  // base from ~1.06MB to ~1.30MB; budget keeps headroom
+  // without letting it balloon.
+  assert.ok(base.buf.length < 1_400_000,
     `base is ${base.buf.length} bytes`);
+  assert.equal(base.gltf.extras?.hqHead, true);
+  assert.equal(base.gltf.extras?.smileMorph, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
@@ -536,13 +568,14 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.ok(body.extras.targetNames.some((n) => /v_aa/i.test(n)));
   // Smile morph (2026-12-22): analytic delta field added
   // by scripts/add-felis-smile.py; the renderer drives it
-  // per scene (joy 1.0 .. anger -0.7 pout, neutral 0.55).
+  // per scene (joy 1.0 .. anger -0.5 pout, resting 0.82
+  // after the not-smiling-enough raise).
   assert.ok(body.extras.targetNames.includes('smile'));
   for (const marker of [/aSmile/, /uSmile/, /setSmile\(value\)/,
-    /smile: 1\.0/, /smile: -0\.7/, /smile: -0\.55/,
-    /smileTarget = 0\.55 \+ \(sceneSmile - 0\.55\) \* s\.sceneK/,
-    /lerp\(smileTarget, 0\.15, s\.sleepy\)/,
-    /0\.08 \* s\.talkEnergy/]) {
+    /smile: 1\.0/, /smile: -0\.5/, /smile: -0\.35/,
+    /FELIS_SMILE_BASE = 0\.82/,
+    /lerp\(smileTarget, 0\.35, s\.sleepy\)/,
+    /0\.10 \* s\.talkEnergy/]) {
     assert.match(felis3dJs, marker);
   }
   // Pose naturalness: most tail patterns keep a sideways
@@ -703,4 +736,26 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,
     'skin carries baked AO');
   assert.equal(gltf.extras?.rinneBody, true);
+});
+
+test('tickle zones follow the tapped body part', () => {
+  assert.deepEqual(tickleZone(0.5, 0.08), { zone: 'head', side: 1 });
+  assert.deepEqual(tickleZone(0.44, 0.24), { zone: 'cheek', side: -1 });
+  assert.deepEqual(tickleZone(0.72, 0.36), { zone: 'armpit', side: 1 });
+  assert.deepEqual(tickleZone(0.5, 0.55), { zone: 'belly', side: 1 });
+  assert.deepEqual(tickleZone(0.2, 0.8), { zone: 'side', side: -1 });
+});
+
+test('hit area is her body, not the stage rectangle', async () => {
+  const { felisBodyHit } = await import('../public/felis3d.js');
+  for (const hit of [onFelisBody, felisBodyHit]) {
+    assert.ok(hit(0.5, 0.1)); // head
+    assert.ok(hit(0.28, 0.3)); // hair edge
+    assert.ok(hit(0.5, 0.55)); // belly
+    assert.ok(hit(0.36, 0.9)); // thigh
+    assert.ok(!hit(0.05, 0.3)); // empty space beside hair
+    assert.ok(!hit(0.95, 0.55)); // empty space beside torso
+    assert.ok(!hit(0.5, 0.0)); // above her ears
+    assert.ok(!hit(0.15, 0.9)); // beside her legs
+  }
 });

@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
-  aggregateCard,
   estimateYen,
   latestEnvironment,
+  tverEpisodeLabel,
   weatherSymbol,
+  xTimelineUrl,
   yen,
+  youtubeEmbedUrl,
 } from '../public/panel.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
@@ -44,28 +46,6 @@ test('electricity estimate matches the native tariff math', () => {
   assert.equal(Math.round(estimateYen(211, { tier1YenPerKwh: 99999 })), 8452);
 });
 
-test('card aggregation folds the tail into その他', () => {
-  const items = [
-    { place: 'Amazon', amountYen: 1000 },
-    { place: 'Amazon', amountYen: 500 },
-    { place: 'B', amountYen: 900 },
-    { place: 'C', amountYen: 800 },
-    { place: 'D', amountYen: 700 },
-    { place: 'E', amountYen: 600 },
-    { place: 'F', amountYen: 100 },
-    { place: '', amountYen: 999 },
-    { place: 'G', amountYen: null },
-  ];
-  assert.deepEqual(aggregateCard(items), [
-    { place: 'Amazon', amountYen: 1500 },
-    { place: 'B', amountYen: 900 },
-    { place: 'C', amountYen: 800 },
-    { place: 'D', amountYen: 700 },
-    { place: 'E', amountYen: 600 },
-    { place: 'その他', amountYen: 100 },
-  ]);
-});
-
 test('weather symbols and latest environment point', () => {
   assert.equal(weatherSymbol('100'), '☀');
   assert.equal(weatherSymbol('200'), '☁');
@@ -80,4 +60,30 @@ test('weather symbols and latest environment point', () => {
   assert.equal(latestEnvironment({ history: [] }), null);
   assert.equal(yen(21778), '¥21,778');
   assert.equal(yen(null), '--');
+});
+
+test('media cards replace card/news; no unpair button', () => {
+  // Native-style media panels (2026-12-22): YouTube embed,
+  // TVer episode links, X timeline. Credit-card and news
+  // cards are gone, and so is the bottom-right unpair
+  // button (mis-tap risk on the kiosk).
+  for (const id of ['youtubeCard', 'tverCard', 'xCard',
+    'weatherCard', 'roomCard', 'energyCard', 'stationheadCard']) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  for (const gone of ['cardCard', 'newsCard', 'unpair']) {
+    assert.doesNotMatch(html, new RegExp(gone), gone);
+    assert.doesNotMatch(css, new RegExp(gone), gone);
+  }
+  assert.match(css, /"weather \. youtube"/);
+  assert.match(css, /"station \. x"/);
+  assert.match(youtubeEmbedUrl(),
+    /youtube-nocookie\.com\/embed\/videoseries\?list=PLMWqSdpIVl30/);
+  assert.match(youtubeEmbedUrl(), /autoplay=1&mute=1/);
+  assert.match(xTimelineUrl(),
+    /syndication\.twitter\.com\/srv\/timeline-profile\/screen-name\/KaiyoYagi/);
+  assert.equal(tverEpisodeLabel({ title: ' 番組名 ' }), '番組名');
+  assert.equal(
+    tverEpisodeLabel({ url: 'https://tver.jp/episodes/ep123' }),
+    'エピソード ep123');
 });
