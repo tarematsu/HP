@@ -596,6 +596,18 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   const lash = base.gltf.materials.find((m) => m.name === 'Eyelash');
   assert.deepEqual(
     lash.pbrMetallicRoughness.baseColorFactor, [1, 1, 1, 1]);
+  // Pure-white single strands along the hair flow
+  // (2026-12-23, scripts/add-white-hair-strands.py): tapered
+  // ribbons projected onto the hair surface, skin copied from
+  // the nearest hair vertex. The material name avoids
+  // "hair"/"ear" so the gold tint never touches it.
+  assert.equal(base.gltf.extras?.whiteStrands?.count, 14);
+  const strand = base.gltf.materials.find(
+    (m) => m.name === 'WhiteStrand');
+  assert.deepEqual(
+    strand.pbrMetallicRoughness.baseColorFactor, [1, 1, 1, 1]);
+  assert.equal(strand.pbrMetallicRoughness.baseColorTexture,
+    undefined);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
   // Natural shoulder (2026-12-23,
   // scripts/natural-felis-shoulder.py): the deltoid ball
