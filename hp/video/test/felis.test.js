@@ -231,6 +231,13 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.ok(FELIS_TAIL_STYLES.includes('stretched-out'));
   assert.ok(FELIS_PALM_STYLES.includes('open-spread'));
   assert.ok(FELIS_PALM_STYLES.includes('soft-fist'));
+  // Idle hands always rest somewhere (2026-12-22): no
+  // stand style leaves a hand hanging in mid-air, and
+  // the free-standing drift calms so clasped hands stay
+  // clasped instead of being pulled apart.
+  assert.match(felis3dJs, /const restK = s\.pose === 'stand'/);
+  assert.doesNotMatch(felis3dJs,
+    /relaxed: hands hanging by her thighs/);
   // Scene libraries (2026-12-22 request): ten pre-made
   // poses saved per scene, 喜怒哀楽 plus greeting,
   // listening, explaining, surprise, shyness, thinking,

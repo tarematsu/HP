@@ -277,7 +277,13 @@ export const FELIS3D_GESTURES = ['stretch', 'wave'];
 // transitions all ride on top, so a style is a stance she
 // inhabits rather than a frozen mannequin pose.
 const STAND_STYLE_POSES = [
-  { // relaxed: hands hanging by her thighs, uneven and loose
+  { // relaxed: no longer hands hanging in empty air beside
+    // her thighs (2026-12-22, read as floating) -- a loose
+    // low clasp in front, one hand cupping the other, uneven
+    // so it still reads relaxed rather than posed
+    armLX: -0.13, armLZ: 0.05, foreLX: -0.38, foreLZ: 0.50,
+    armRX: -0.17, armRZ: -0.03, foreRX: -0.48, foreRZ: -0.46,
+    headZ: -0.04,
   },
   { // clasped-front: elbows at her sides, forearms angled
     // down and in so the hands actually meet low in front
@@ -286,26 +292,29 @@ const STAND_STYLE_POSES = [
     armRX: -0.16, armRZ: -0.04, foreRX: -0.54, foreRZ: -0.52,
     headZ: 0.05, chestX: 0.03,
   },
-  { // hands-behind: upper arms hang close to her sides and
-    // the hands meet behind her hips; elbows soft, chest
-    // open, leaning in like she is listening for a secret
-    armLX: 0.42, armLZ: 0.10, foreLX: 0.28, foreLZ: 0.20,
-    armRX: 0.42, armRZ: -0.10, foreRX: 0.20, foreRZ: -0.20,
+  { // hands-behind: hands genuinely clasped behind her
+    // hips (the old values left them visible at her sides);
+    // upper arms angle back, forearms fold in behind her,
+    // elbows soft, chest open, leaning in a little
+    armLX: 0.40, armLZ: 0.30, foreLX: 0.34, foreLZ: 0.95,
+    armRX: 0.40, armRZ: -0.30, foreRX: 0.28, foreRZ: -0.95,
     chestX: -0.07, spineX: 0.05, headX: 0.06, headZ: -0.06,
     rootY: 0.006,
   },
-  { // hand-on-hip: one elbow out, hand on her waist, weight
-    // on the other leg; the free arm just hangs
-    armLX: -0.10, armLZ: -0.38, foreLX: -0.58, foreLZ: 0.68,
-    armRX: -0.04, foreRX: -0.16,
+  { // hand-on-hip: one hand planted on her waist (less
+    // forward fold, so it lands on the hip instead of
+    // hovering in front of her belly), the other hand
+    // resting low across her front holding that wrist side
+    armLX: -0.05, armLZ: -0.48, foreLX: -0.62, foreLZ: 0.70,
+    armRX: -0.20, armRZ: -0.02, foreRX: -0.52, foreRZ: -0.58,
     hipsZ: 0.055, spineZ: -0.035, chestZ: -0.02, rootX: 0.014,
     kneeR: 0.10, footR: -0.12, headZ: 0.07,
   },
-  { // arms-crossed: elbows tucked at her waist, forearms
-    // lying across her belly one over the other, hands
-    // reaching the opposite elbows instead of floating
-    armLX: -0.30, armLZ: 0.08, foreLX: -0.82, foreLZ: 0.95,
-    armRX: -0.30, armRZ: -0.08, foreRX: -0.74, foreRZ: -0.95,
+  { // arms-crossed: forearms folded higher so they lie
+    // across her belly one over the other, hands reaching
+    // toward the opposite elbows instead of floating low
+    armLX: -0.15, armLZ: 0.05, foreLX: -0.95, foreLZ: 0.88,
+    armRX: -0.15, armRZ: -0.05, foreRX: -0.86, foreRZ: -0.88,
     headZ: -0.05, chestX: 0.02,
   },
   { // hands-at-chest: clasped just in front of her sternum,
@@ -315,15 +324,17 @@ const STAND_STYLE_POSES = [
     headX: 0.05, headZ: 0.08, rootY: 0.004,
   },
   { // hand-to-cheek: forearm folded right up so the hand
-    // rests beside her cheek, elbow out and down
-    armLX: -0.45, armLZ: -0.30, foreLX: -2.02, foreLZ: 0.05,
-    armRX: -0.14, foreRX: -0.20, foreRZ: -0.20,
+    // rests beside her cheek; the free hand holds the
+    // raised elbow instead of hanging in the air
+    armLX: -0.10, armLZ: -0.68, foreLX: -1.72, foreLZ: -0.28,
+    armRX: -0.28, armRZ: 0.02, foreRX: -0.78, foreRZ: -0.92,
     headZ: 0.13, hipsZ: 0.03, rootX: 0.008,
   },
   { // elbow-hold: one hand reaching across her waist to
-    // hold the other elbow, shy and compact
-    armLX: -0.08, foreLX: -0.12,
-    armRX: -0.32, armRZ: 0.04, foreRX: -0.55, foreRZ: -0.92,
+    // hold the other elbow, the held arm folded so its
+    // hand rests against her front -- both hands anchored
+    armLX: -0.22, armLZ: 0.04, foreLX: -0.52, foreLZ: 0.42,
+    armRX: -0.30, armRZ: 0.06, foreRX: -0.72, foreRZ: -1.02,
     headX: 0.04, headZ: -0.09, spineZ: 0.02,
   },
   { // pigeon-toed: knees together, toes turned in a little,
@@ -333,10 +344,11 @@ const STAND_STYLE_POSES = [
     thighLX: 0.07, thighRX: 0.07, kneeL: 0.06, kneeR: 0.06,
     footYL: -0.18, footYR: 0.18, headZ: 0.06,
   },
-  { // contrapposto: hip cocked, one knee soft, arms loose
-    // and uneven, weight clearly on the straight leg
-    armLX: -0.06, foreLX: -0.18,
-    armRX: 0.08, armRZ: -0.06, foreRX: -0.34, foreRZ: -0.20,
+  { // contrapposto: hip cocked, one knee soft, hands
+    // clasped behind her back so the weight shift reads
+    // without either hand floating beside her thigh
+    armLX: 0.38, armLZ: 0.28, foreLX: 0.30, foreLZ: 0.90,
+    armRX: 0.46, armRZ: -0.24, foreRX: 0.24, foreRZ: -0.90,
     hipsZ: -0.065, spineZ: 0.04, chestZ: 0.025, rootX: -0.016,
     thighLZ: 0.08, kneeL: 0.14, footL: 0.12, headZ: -0.07,
   },
@@ -2088,10 +2100,18 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // amplitude breathes per side -- so she reads as loosely
       // held together rather than posed and fixed.
       const swingLag = Math.sin(p - 0.35) * mb;
-      const driftLX = wob(1.3, 0.55) * 0.060 * loose;
-      const driftRX = wob(4.1, 0.50) * 0.060 * loose;
-      const driftLZ = wob(2.2, 0.42) * 0.048 * loose;
-      const driftRZ = wob(5.6, 0.47) * 0.048 * loose;
+      // Standing free, her hands rest somewhere (clasped
+      // front/behind, on a hip or elbow -- see the stand
+      // styles), so the arm drift calms to a micro-motion
+      // that keeps the contact instead of pulling clasped
+      // hands apart into mid-air (2026-12-22).
+      const restK = s.pose === 'stand' && !s.moving
+        && !s.talking && !s.listening && !s.gesture
+        && s.sit < 0.05 && s.lie < 0.05 ? 0.42 : 1;
+      const driftLX = wob(1.3, 0.55) * 0.060 * loose * restK;
+      const driftRX = wob(4.1, 0.50) * 0.060 * loose * restK;
+      const driftLZ = wob(2.2, 0.42) * 0.048 * loose * restK;
+      const driftRZ = wob(5.6, 0.47) * 0.048 * loose * restK;
       const swingAmpL = 0.36 * (1 + wob(0.7, 0.23) * 0.22);
       const swingAmpR = 0.36 * (1 + wob(3.9, 0.19) * 0.22);
       let armLX = -swingLag * swingAmpL + idle + driftLX
@@ -2124,14 +2144,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // arm swings forward, and hands rest toward her
       // thighs when sitting. Forearm roll drifts too, so
       // the hands turn over idly.
-      let foreLX = -0.40 + wob(6.3, 0.60) * 0.11 * loose
+      let foreLX = -0.40 + wob(6.3, 0.60) * 0.11 * loose * restK
         - 0.28 * Math.max(0, -swingLag)
         - 0.18 * s.sit - 0.18 * s.sitVel;
-      let foreRX = -0.36 + wob(8.9, 0.53) * 0.11 * loose
+      let foreRX = -0.36 + wob(8.9, 0.53) * 0.11 * loose * restK
         - 0.28 * Math.max(0, swingLag)
         - 0.18 * s.sit - 0.18 * s.sitVel;
-      let foreLZ = wob(7.7, 0.80) * 0.10 * loose;
-      let foreRZ = wob(9.4, 0.74) * 0.10 * loose;
+      let foreLZ = wob(7.7, 0.80) * 0.10 * loose * restK;
+      let foreRZ = wob(9.4, 0.74) * 0.10 * loose * restK;
       // The current standing/sitting variation inhabits the
       // arms; gestures, listening and talking layer over it.
       armLX += armStyleOff('armLX');
