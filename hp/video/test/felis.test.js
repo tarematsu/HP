@@ -608,7 +608,11 @@ test('tickle zones follow the tapped body part', () => {
   assert.deepEqual(tickleZone(0.44, 0.24), { zone: 'cheek', side: -1 });
   assert.deepEqual(tickleZone(0.72, 0.36), { zone: 'armpit', side: 1 });
   assert.deepEqual(tickleZone(0.5, 0.55), { zone: 'belly', side: 1 });
-  assert.deepEqual(tickleZone(0.2, 0.8), { zone: 'side', side: -1 });
+  assert.deepEqual(tickleZone(0.66, 0.08), { zone: 'ear', side: 1 });
+  assert.deepEqual(tickleZone(0.5, 0.34), { zone: 'neck', side: 1 });
+  assert.deepEqual(tickleZone(0.5, 0.8), { zone: 'side', side: 1 });
+  assert.deepEqual(tickleZone(0.6, 0.8), { zone: 'tail', side: 1 });
+  assert.deepEqual(tickleZone(0.2, 0.8), { zone: 'hand', side: -1 });
 });
 
 test('hit area is her body, not the stage rectangle', async () => {

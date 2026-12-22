@@ -121,10 +121,15 @@ export function tickleZone(x, y) {
   const side = x < 0.5 ? -1 : 1;
   const centre = Math.abs(x - 0.5);
   let zone = 'side';
-  if (y < 0.17) zone = 'head';
+  if (y < 0.14) zone = centre > 0.12 ? 'ear' : 'head';
   else if (y < 0.30) zone = centre < 0.11 ? 'cheek' : 'head';
-  else if (y < 0.44) zone = centre > 0.16 ? 'armpit' : 'side';
+  else if (y < 0.37) {
+    zone = centre < 0.07 ? 'neck'
+      : centre > 0.16 ? 'armpit' : 'side';
+  } else if (y < 0.44) zone = centre > 0.16 ? 'armpit' : 'side';
   else if (y < 0.66) zone = centre < 0.13 ? 'belly' : 'side';
+  else zone = centre > 0.14 ? 'hand'
+    : centre > 0.07 ? 'tail' : 'side';
   return { zone, side };
 }
 
@@ -531,8 +536,9 @@ function initFelis() {
 
   figure.addEventListener('click', (event) => {
     if (figureApi.consumeDrag?.()) return;
-    // A tap tickles wherever it lands -- head, cheek,
-    // armpit, belly or side -- and she wriggles a little
+    // A tap pets wherever it lands -- head, ear, cheek,
+    // neck, armpit, belly, side, tail or hand -- and she
+    // reacts by body part, wriggling a little
     // with a grin, in place. No hop, no bouncing, and no
     // canned line: conversation starts by voice.
     const rect = figure.getBoundingClientRect();
