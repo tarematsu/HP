@@ -1000,6 +1000,27 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
         `pink centre ${i} channel ${c}`);
     }
   }
+  // Cheek blush softened to the skin/pink midpoint and
+  // hair + cat ears lowered a little (2026-12-23 user
+  // requests, scripts/soften-cheek-lower-hair-ears.py):
+  // blush centres blended halfway back to face skin,
+  // Hair.001 / Ear.001 / Hairpin translated down 5mm.
+  const cheekHair = base.gltf.extras
+    ?.cheekSoftenedHairEarsLowered;
+  assert.equal(cheekHair?.blendToSkin, 0.5);
+  assert.deepEqual(cheekHair?.skin, [255, 238, 224]);
+  for (let i = 0; i < 2; i++) {
+    for (let c = 0; c < 3; c++) {
+      const mid = (cheekHair.centresBefore[i][c]
+        + cheekHair.skin[c]) / 2;
+      assert.ok(Math.abs(cheekHair.centresAfter[i][c] - mid) <= 6,
+        `cheek centre ${i} channel ${c}`);
+    }
+  }
+  assert.equal(cheekHair?.downMm, 5);
+  assert.deepEqual(cheekHair?.meshes,
+    ['Hair.001', 'Ear.001', 'Hairpin']);
+  assert.ok(cheekHair.bounds['Ear.001'][1][1] < 1.156);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
