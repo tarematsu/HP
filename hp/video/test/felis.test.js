@@ -639,6 +639,14 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.equal(base.gltf.extras?.neckShoulderFilled?.newVerts, 513);
   assert.deepEqual(base.gltf.extras?.neckShoulderFilled?.rows,
     [0.25, 0.5, 0.75]);
+  // Neck-to-face connection smoothed (2026-12-23,
+  // scripts/smooth-felis-neck-face.py): the narrow neck
+  // column ended in a flat cap below the jaw underside, so
+  // from the side the head looked cut off. The column now
+  // extends up into the head, flares under the jaw, the
+  // throat front meets the jaw underside, and weights grade
+  // toward Head so the join stretches instead of tearing.
+  assert.equal(base.gltf.extras?.neckFaceSmooth, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
