@@ -1734,6 +1734,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   const drawItems = [];
   const byName = new Map();
   const addItems = (source, sourceTextures, target, registerNames) => {
+    const seenOutfitMeshes = new Set();
     const walk = (nodeIndex, parent) => {
       const node = source.nodes[nodeIndex];
       node.parent = parent;
@@ -1741,7 +1742,17 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       node.animQ = [0, 0, 0, 1];
       node.animS = [1, 1, 1];
       if (registerNames && node.name) byName.set(node.name, node);
-      if (node.mesh !== undefined) {
+      // Later BOOTH outfit GLBs keep the base body's part
+      // nodes (Body/Ear/Hair/...) pointing at mesh indices
+      // that no longer exist -- only the outfit mesh is in
+      // the file -- and Body even aliases the outfit mesh.
+      // Iterating an undefined mesh threw, the load was
+      // swallowed, and every outfit from wafuku on looked
+      // unresponsive (2026-12-23). Skip dangling refs and
+      // draw each outfit mesh once.
+      if (node.mesh !== undefined && source.meshes[node.mesh]
+          && (registerNames || !seenOutfitMeshes.has(node.mesh))) {
+        seenOutfitMeshes.add(node.mesh);
         for (const prim of source.meshes[node.mesh]) {
           const mk = (data, itemSize) => {
             const buf = gl.createBuffer();
@@ -1828,7 +1839,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         const res = await fetch(felisOutfitUrl(id), {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
-        if (!res.ok) return null;
+        if (!res.ok) {
+          console.warn('outfit load failed', id, res.status);
+          return null;
+        }
         const outfitModel = parseGlb(
           await res.arrayBuffer(), jointNames);
         const outfitBitmaps = await Promise.all(
@@ -1848,7 +1862,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           - Number(b.material.alphaBlend));
         for (const item of items) delete item.posData;
         return items;
-      } catch {
+      } catch (error) {
+        console.warn('outfit load failed', id, error);
         return null;
       }
     })();

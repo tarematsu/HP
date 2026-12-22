@@ -1123,5 +1123,11 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.match(felis3dJs, /uploadJoints\(item\.skin\)/);
   assert.match(felis3dJs, /skin\.slots\[i\]/);
   assert.match(felis3dJs, /getOutfit\(\) \{ return outfitId; \}/);
+  // Dangling mesh refs on base-body part nodes in later
+  // BOOTH outfit GLBs must not throw the whole load away
+  // (wafuku onward looked unresponsive, 2026-12-23).
+  assert.match(felis3dJs,
+    /node\.mesh !== undefined && source\.meshes\[node\.mesh\]/);
+  assert.match(felis3dJs, /seenOutfitMeshes/);
   assert.doesNotMatch(felis3dJs, /https?:\/\//);
 });
