@@ -229,12 +229,12 @@ export function felisRenderSize(clientWidth, clientHeight,
 // here; speech brightens a little on top.
 export const FELIS_SMILE_BASE = 0.5;
 // Resting mouth: closed by default (2026-12-23 user:
-// stop the half-open default). The old 0.38 half-open
-// value dated from the previous face, whose sheet had
-// no lip line so the opening alone had to read as the
-// mouth; the Victoria face has a real lip line, teeth
-// and tongue, so she rests shut and lip-sync opens
-// from closed toward full.
+// stop the half-open default; closed was not closed).
+// The Victoria base shape showed a teeth slit at morph
+// 0 and smile opened it further, so close-felis-mouth.py
+// baked the closing into the base shape and took the
+// opening out of smile; lip-sync opens from the closed
+// lip line toward the unchanged full-open endpoint.
 export const FELIS_MOUTH_BASE = 0;
 // Expression presets (2026-12-22, user: richer expressions).
 // Two signed morphs added by scripts/add-felis-expressions.py

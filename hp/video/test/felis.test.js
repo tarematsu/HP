@@ -569,6 +569,10 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // five channels) replaced the old head, hair/ears/tail/
   // body unchanged. Iris hue-shifted blue -> Felis pink.
   assert.equal(base.gltf.extras?.victoriaFace, true);
+  // Mouth baked shut at morph 0 (2026-12-23,
+  // scripts/close-felis-mouth.py): base shape closed by
+  // -0.4 x v_aa, smile opening removed, full-open kept.
+  assert.equal(base.gltf.extras?.mouthClosed, true);
   // Hair / cat ears shrunk to the smaller Victoria face
   // (2026-12-23, scripts/shrink-felis-hair-ears.py):
   // hair x0.84, ears x0.80 toward the head centre.
