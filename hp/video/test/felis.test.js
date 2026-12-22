@@ -792,3 +792,53 @@ test('panel play reaches, traces, presses and withdraws', async () => {
   assert.match(felisJs, /panel-play-left/);
   assert.match(css, /body\.panel-play-right #chatCard/);
 });
+
+test('physio sway separates pelvis, CoM and force timing', async () => {
+  const { felisPhysioSway, felisSpineBend } =
+    await import('../public/felis3d.js');
+  // Pelvis still, head/chest/arm mass moves the CoM.
+  const upper = felisPhysioSway({ t: 0, shift: 0, headX: 1,
+    chestLean: 1, armAsym: 1 });
+  assert.equal(upper.pelvisX, 0);
+  assert.ok(upper.comX > 0.02);
+  // Pelvis shift alone only partly moves the CoM.
+  const pelvis = felisPhysioSway({ t: 0, shift: 1 });
+  assert.ok(pelvis.comX < pelvis.pelvisX);
+  assert.ok(pelvis.comX > pelvis.pelvisX * 0.5);
+  // Counter-roll is distributed, neck takes a minority.
+  const sway = felisPhysioSway({ t: 3, shift: 0.5 });
+  const total = sway.roll.spine + sway.roll.chest
+    + sway.roll.neck + sway.roll.head;
+  assert.ok(Math.abs(total + sway.pelvisTilt * 0.62) < 1e-9);
+  assert.ok(Math.abs(sway.roll.neck) < Math.abs(sway.roll.chest));
+  assert.ok(Math.abs(sway.roll.head) < Math.abs(sway.roll.spine));
+  // CoM dip, knee load and GRF peak at different phases.
+  const peak = (key, sign = 1) => {
+    let best = -Infinity;
+    let at = 0;
+    for (let t = 0; t < 30; t += 0.02) {
+      const v = sign * felisPhysioSway({ t })[key];
+      if (v > best) { best = v; at = t; }
+    }
+    return at;
+  };
+  const dipAt = peak('comDip', -1);
+  const kneeAt = peak('kneeLoad');
+  const grfAt = peak('grf');
+  assert.ok(Math.abs(dipAt - kneeAt) > 0.8, `${dipAt} ${kneeAt}`);
+  assert.ok(Math.abs(kneeAt - grfAt) > 0.8, `${kneeAt} ${grfAt}`);
+  // Spine bend shares over segments; lumbar never over-arches.
+  const bend = felisSpineBend(0.3);
+  assert.ok(Math.abs(bend.spine + bend.chest - 0.3) < 1e-9);
+  assert.ok(bend.chest > bend.spine);
+  const arch = felisSpineBend(-0.4);
+  assert.equal(arch.spine, -0.055);
+  assert.ok(Math.abs(arch.spine + arch.chest + 0.4) < 1e-9);
+  assert.ok(arch.neck > 0);
+  // Wiring markers: girdle lead, accel-driven soft tissue.
+  assert.match(felis3dJs, /felisPhysioSway\(/);
+  assert.match(felis3dJs, /girdleL/);
+  assert.match(felis3dJs, /headAccelX/);
+  assert.match(felis3dJs, /s\.chestLag/);
+  assert.match(felis3dJs, /s\.tailAccel/);
+});

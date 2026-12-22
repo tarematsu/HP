@@ -304,6 +304,67 @@ export function felisPanelPlay(t) {
   };
 }
 
+// Physiotherapy-informed standing sway (2026-12-22, from a
+// PT's gait analysis applied to standing micro-motion):
+// pelvis motion is NOT centre-of-mass motion -- head, chest
+// and arm positions move the CoM even when the pelvis is
+// still, so pelvis translation and CoM translation are
+// separate variables. Pelvis lateral shift and pelvis tilt
+// are separate variables too, phase-offset from each other,
+// and the head's lateral sway is cancelled by distributing
+// counter-roll over lumbar spine / ribcage / neck / head
+// instead of bending the neck alone. Force timing is offset
+// from joint timing: the CoM lowest point, peak knee flexion
+// and peak ground-reaction proxy peak at three different
+// phases of the sway cycle, never together. Pure function
+// so the phase relationships stay testable.
+export function felisPhysioSway({ t = 0, shift = 0, headX = 0,
+  chestLean = 0, armAsym = 0, gate = 1 } = {}) {
+  const pelvisX = shift * 0.030;
+  // Upper-body mass (head ~7%, chest/arms the rest of the
+  // moving mass) drags the CoM sideways on its own; the
+  // pelvis only carries part of the CoM shift.
+  const comX = pelvisX * 0.58 + headX * 0.011
+    + chestLean * 0.010 + armAsym * 0.006;
+  // Pelvis tilt lags pelvis translation (~0.55 rad of the
+  // slow sway cycle): she shifts, then the pelvis levels.
+  const pelvisTilt = (Math.sin(t * 0.42 - 0.55) * 0.6
+    + Math.sin(t * 0.17 + 0.75) * 0.4) * 0.052 * gate;
+  // Counter-roll that keeps the head near level, shared
+  // down the chain instead of taken at the neck alone.
+  const counter = -pelvisTilt * 0.62;
+  const roll = {
+    spine: counter * 0.34,
+    chest: counter * 0.38,
+    neck: counter * 0.16,
+    head: counter * 0.12,
+  };
+  // Three offset peaks on the sway cycle: CoM lowest,
+  // then knee flexion, then ground-reaction proxy.
+  const w = 0.42;
+  const comDip = -(0.5 + 0.5 * Math.sin(w * t - 1.9)) * 0.0035 * gate;
+  const kneeLoad = (0.5 + 0.5 * Math.sin(w * t - 1.2)) * gate;
+  const grf = (0.5 + 0.5 * Math.sin(w * t - 0.5)) * gate;
+  return { pelvisX, comX, pelvisTilt, roll, comDip, kneeLoad, grf };
+}
+
+// Sagittal spine distribution (same source): a total trunk
+// bend is shared over the segments with weights instead of
+// hinging at one joint, and lumbar extension is capped so
+// she never over-arches her lower back -- the excess moves
+// up into the ribcage. The neck counter-bends a share so
+// head angle stays separable from trunk angle and gaze.
+export function felisSpineBend(total) {
+  const lumbarCap = -0.055;
+  let spine = total * 0.34;
+  let chest = total * 0.66;
+  if (spine < lumbarCap) {
+    chest += spine - lumbarCap;
+    spine = lumbarCap;
+  }
+  return { spine, chest, neck: -total * 0.14 };
+}
+
 // Standing/sitting style offsets in the renderer's measured
 // bone axes (arm x- swings forward, arm z lowers/raises
 // sideways -- mirrored per side -- elbow x- bends, forearm
@@ -1611,6 +1672,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     tickleT: 9, tickleZone: null, tickleSide: 1,
     hairX: 0, hairXV: 0, hairZ: 0, hairZV: 0,
     prevHeadX: 0, prevHeadY: 0, prevYaw: 0, prevRootY: 0,
+    prevHeadVelX: 0, prevRootVelX: 0, prevRootX: 0,
+    prevArmLX: 0, prevArmRX: 0, chestLag: 0, chestLagV: 0,
+    tailAccel: 0, tailAccelV: 0,
     breathPhase: 0, rootX: 0, rootY: 0, headLagX: 0, headLagY: 0,
     headLagVX: 0, headLagVY: 0, sitVel: 0, lieVel: 0,
     talkEnergy: 0, doubleBlink: false, listenK: 0,
@@ -2059,10 +2123,23 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         ? clamp((s.yaw - s.prevYaw) / dt, -3, 3) : 0;
       const rootVelY = dt > 0
         ? clamp((s.rootY - s.prevRootY) / dt, -2, 2) : 0;
+      // Soft tissue (hair, tail, chest) is driven by the
+      // acceleration of its base, not its position: a
+      // damped oscillator fed by base acceleration lags,
+      // overshoots and settles on its own.
+      const rootVelX = dt > 0
+        ? clamp((s.rootX - s.prevRootX) / dt, -2, 2) : 0;
+      const headAccelX = dt > 0
+        ? clamp((headVelX - s.prevHeadVelX) / dt, -14, 14) : 0;
+      const rootAccelX = dt > 0
+        ? clamp((rootVelX - s.prevRootVelX) / dt, -8, 8) : 0;
       s.prevHeadX = s.headLagX;
       s.prevHeadY = s.headLagY;
       s.prevYaw = s.yaw;
       s.prevRootY = s.rootY;
+      s.prevRootX = s.rootX;
+      s.prevHeadVelX = headVelX;
+      s.prevRootVelX = rootVelX;
       const hairSpring = (cur, velocity, target) => {
         let x = cur;
         let v = velocity;
@@ -2079,6 +2156,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + Math.sin(s.t * 0.53) * 0.010;
       [s.hairX, s.hairXV] = hairSpring(s.hairX, s.hairXV,
         clamp(headVelX * 0.16 - yawVel * 0.10
+          - headAccelX * 0.010 - rootAccelX * 0.020
           + tickleWig * 0.03, -0.26, 0.26) + hairIdle);
       [s.hairZ, s.hairZV] = hairSpring(s.hairZ, s.hairZV,
         clamp(-headVelY * 0.14 + rootVelY * 0.10
@@ -2150,7 +2228,19 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const sigh = s.sleepy > 0.5
         ? Math.pow(Math.max(0, Math.sin(s.t * 0.23)), 8) : 0;
 
-      s.rootX = shift * 0.030 + Math.sin(p) * 0.020 * mb
+      // Physio layer: CoM translation (root) is separated
+      // from pelvis translation/tilt; head/chest/arm mass
+      // moves the CoM even when the pelvis is still.
+      const physioGate = (1 - mb) * (1 - 0.5 * s.sit)
+        * (1 - s.lie) * (s.reduced ? 0 : 1);
+      const physio = felisPhysioSway({
+        t: s.t, shift, headX: s.headLagX,
+        chestLean: s.gazeX * 0.5 + panelSide * panelK,
+        armAsym: styleOff('armLZ') + styleOff('armRZ')
+          + sceneArmOff('armLZ') + sceneArmOff('armRZ'),
+        gate: physioGate,
+      });
+      s.rootX = physio.comX + Math.sin(p) * 0.020 * mb
         + styleOff('rootX') + sceneOff('rootX')
         + Math.sin(s.t * 1.9) * sceneOff('sway')
         // Tickle wriggle is sideways only: a tap never
@@ -2162,6 +2252,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       s.rootY = (0.002 - 0.013 * (0.5 - 0.5 * Math.cos(2 * p))
           - 0.003) * mb
         + breath * 0.0022 * breathAmp * (1 - mb)
+        + physio.comDip
         + styleOff('rootY') + sceneOff('rootY')
         + Math.abs(Math.sin(s.t * 3.4)) * sceneOff('bounce');
 
@@ -2758,18 +2849,35 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           });
         });
       }
+      const armVelL = dt > 0
+        ? clamp((armLX - s.prevArmLX) / dt, -4, 4) : 0;
+      const armVelR = dt > 0
+        ? clamp((armRX - s.prevArmRX) / dt, -4, 4) : 0;
+      s.prevArmLX = armLX;
+      s.prevArmRX = armRX;
+      // Scapular upward rotation shares arm elevation:
+      // roughly a third of a raise is made at the shoulder
+      // girdle, and protraction leads the swing forward.
+      const girdleL = clamp((1.35 - armLZ) / 2.4, 0, 1);
+      const girdleR = clamp((1.38 + armRZ) / 2.4, 0, 1);
       setAnim('Shoulder.L', null,
-        [wob(24.7, 0.5) * 0.02 * loose, 0,
+        [wob(24.7, 0.5) * 0.02 * loose
+          + armLX * 0.16 + armVelL * 0.035,
+          -girdleL * 0.22 - armVelL * 0.02,
           0.05 + s.listenK * 0.10 + actShrug * 0.14 + sceneOff('shrug')
           + breath * 0.02 * (breathAmp + sigh)
           + wob(25.9, 0.45) * 0.018 * loose
-          - Math.max(0, -swingLag) * 0.05], null);
+          - Math.max(0, -swingLag) * 0.05
+          - girdleL * 0.30], null);
       setAnim('Shoulder.R', null,
-        [wob(26.3, 0.46) * 0.02 * loose, 0,
+        [wob(26.3, 0.46) * 0.02 * loose
+          + armRX * 0.16 + armVelR * 0.035,
+          girdleR * 0.22 + armVelR * 0.02,
           -0.05 - s.listenK * 0.10 - actShrug * 0.14 - sceneOff('shrug')
           - breath * 0.02 * (breathAmp + sigh)
           + wob(27.1, 0.41) * 0.018 * loose
-          + Math.max(0, swingLag) * 0.05], null);
+          + Math.max(0, swingLag) * 0.05
+          + girdleR * 0.30], null);
 
       // Gait: knee flexion peaks mid-swing as the leg
       // passes under her, with a small loading bend after
@@ -2792,9 +2900,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // one heel for a moment. All noise-driven, all small.
       const standK = (1 - mb) * (1 - s.sit) * (1 - s.lie);
       const kneeSoftL = (0.035 + 0.030 * wob(21.2, 0.40)
-        + Math.max(0, -shift) * 0.11) * standK * loose;
+        + Math.max(0, -shift) * 0.11
+        + physio.kneeLoad * Math.max(0, -shift) * 0.05)
+        * standK * loose;
       const kneeSoftR = (0.028 + 0.030 * wob(22.8, 0.36)
-        + Math.max(0, shift) * 0.11) * standK * loose;
+        + Math.max(0, shift) * 0.11
+        + physio.kneeLoad * Math.max(0, shift) * 0.05)
+        * standK * loose;
       const stanceL = wob(24.1, 0.33) * 0.022 * standK * loose;
       const stanceR = wob(25.3, 0.30) * 0.022 * standK * loose;
       const toeTap = standK * loose
@@ -2824,11 +2936,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         + (actLeft ? 0 : actFoot * 0.16);
       let footLZ = footL + 0.10 * s.sit
         + 0.30 * stretchK - 0.18 * crouch - footTap * 0.22
-        - toeTap * 0.16 - (actLeft ? shuffleFoot : 0);
+        - toeTap * 0.16 - (actLeft ? shuffleFoot : 0)
+        - physio.grf * Math.max(0, -shift) * 0.05 * standK;
       let footRZ = -footR - 0.08 * s.sit
         - 0.30 * stretchK + 0.18 * crouch
         + footTapR * 0.22
-        + (actLeft ? 0 : shuffleFoot);
+        + (actLeft ? 0 : shuffleFoot)
+        + physio.grf * Math.max(0, shift) * 0.05 * standK;
       thighLZ += styleOff('thighLZ');
       thighRZ += styleOff('thighRZ');
       kneeLZ -= styleOff('kneeL') + sceneOff('kneeL');
@@ -2864,54 +2978,76 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             + styleOff('footYR') + sceneOff('footYR'),
           footRZ], null);
 
+      // Chest soft tissue lags its base (breath + root
+      // acceleration) on a damped spring.
+      {
+        const steps = Math.max(1, Math.ceil(dt / 0.033));
+        const h = dt / steps;
+        for (let i = 0; i < steps; i++) {
+          s.chestLagV += ((breath - s.chestLag) * 26
+            - s.chestLagV * 6.5
+            - rootAccelX * 0.4) * h;
+          s.chestLag += s.chestLagV * h;
+        }
+        s.chestLag = clamp(s.chestLag, -1.4, 1.4);
+      }
       // Hips yaw/roll with the stride; chest counter-rotates
       // and the head stabilises against both.
-      setAnim('Hips', null,
+      setAnim('Hips',
+        [-(physio.pelvisX - physio.comX) / 1.4, 0, 0],
         [0.10 * s.sit + sleepPose.hipsX * lieK + styleOff('hipsX')
           + 0.05 * mb + 0.10 * s.sitVel,
           swing * 0.08,
-          Math.sin(p) * 0.060 * mb + shift * 0.078
+          Math.sin(p) * 0.060 * mb + physio.pelvisTilt
             + Math.sin(s.t * 0.6) * 0.010
             + wob(44.7, 0.5) * 0.010 * loose
             + styleOff('hipsZ') + sceneOff('hipsZ')], null);
+      // Sagittal trunk bend is distributed over segments
+      // with weights (lumbar capped against over-arching,
+      // excess moves to the ribcage) instead of hinging at
+      // one joint; lying keeps its authored curl.
+      const trunkBend = felisSpineBend(
+        styleOff('spineX') + sceneOff('spineX')
+        + styleOff('chestX') + sceneOff('chestX')
+        + tzBelly * 0.05 + (s.listening ? 0.10 : 0)
+        - 0.22 * stretchK + 0.07 * mb
+        + 0.11 * s.moveVel + 0.30 * s.sitVel
+        + 0.18 * s.lieVel);
+      const bendK = 1 - lieK;
       setAnim('Spine', null,
-        [0.10 * s.sit + sleepPose.spineX * lieK + styleOff('spineX')
-          + sceneOff('spineX')
-          + tzBelly * 0.05 + tzNeck * 0.03 + tzSide * 0.02
+        [0.10 * s.sit + sleepPose.spineX * lieK
+          + trunkBend.spine * bendK
+          + tzNeck * 0.03 + tzSide * 0.02
           + breath * 0.010 * (breathAmp + sigh)
-          + 0.10 * crouch - 0.08 * stretchK
-          + 0.04 * mb + 0.05 * s.moveVel
-          + 0.14 * s.sitVel + 0.08 * s.lieVel,
+          + 0.10 * crouch,
           -swing * 0.04 - tickleSide * (tzArmpit + tzSide) * 0.05,
-          -shift * 0.038 + stretchBend * 0.6
+          physio.roll.spine + stretchBend * 0.6
             - tickleSide * tickleK * 0.045
             + styleOff('spineZ')], null);
       setAnim('Chest', null,
-        [0.08 * s.sit + sleepPose.chestX * lieK + styleOff('chestX')
-          + sceneOff('chestX')
-          + (s.listening ? 0.10 : 0)
+        [0.08 * s.sit + sleepPose.chestX * lieK
+          + trunkBend.chest * bendK
           + nodPulse * 0.035
           + (s.talking
             ? Math.sin(s.t * 5.2) * 0.022 * s.talkEnergy : 0)
           + breath * 0.016 * (breathAmp + sigh)
-          + 0.12 * crouch - 0.14 * stretchK
-          + 0.03 * mb + 0.06 * s.moveVel
-          + 0.16 * s.sitVel + 0.10 * s.lieVel,
+          + 0.12 * crouch,
           s.gazeX * 0.14 - swing * 0.08 - actLook * 0.10
             + panelSide * panelK * 0.16,
-          s.tilt * 0.6 - shift * 0.034 + stretchBend
+          s.tilt * 0.6 + physio.roll.chest + stretchBend
             + wob(45.9, 0.45) * 0.009 * loose
             - Math.sin(p) * 0.030 * mb + styleOff('chestZ')],
-        [1 + breath * 0.014 * (breathAmp + sigh), 1,
-          1 + breath * 0.024 * (breathAmp + sigh)]);
+        [1 + s.chestLag * 0.014 * (breathAmp + sigh), 1,
+          1 + s.chestLag * 0.024 * (breathAmp + sigh)]);
       setAnim('Neck', null,
-        [s.gazeY * 0.10 + sleepPose.neckX * lieK
+        [s.gazeY * 0.10 + trunkBend.neck * bendK
+          + sleepPose.neckX * lieK
           + tzNeck * 0.12 + tzHead * 0.05 + tzHand * 0.06
           - breath * 0.008 * (breathAmp + sigh)
           - 0.03 * mb - 0.06 * s.sitVel - stir * 0.08,
           s.headLagX * 0.16 - actLook * 0.18
             + panelSide * panelK * 0.14,
-          shift * 0.018 + actTilt * 0.05
+          physio.roll.neck + actTilt * 0.05
             + sleepPose.headZ * 0.4 * lieK], null);
       setAnim('Head', null,
         [s.headLagY * 0.28 + sleepPose.headX * lieK
@@ -2936,7 +3072,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             + (s.listening ? 0.06 : 0)
             + (s.talking
               ? Math.sin(s.t * 1.7) * 0.035 * s.talkEnergy : 0)
-            - shift * 0.030 - Math.sin(p) * 0.020 * mb
+            + physio.roll.head - Math.sin(p) * 0.020 * mb
             + styleOff('headZ') + sceneOff('headZ')
             + tickleSide * (tzHead * 0.15 + tzCheek * 0.13
               + tzEar * 0.08 + tzNeck * 0.05 + tzSide * 0.03
@@ -3018,7 +3154,18 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         * (s.sleepy > 0.5 ? 0.35 : 1);
       const tailRate = tailStyle.swayRate
         * (s.sleepy > 0.5 ? 0.55 : 1);
+      {
+        const steps = Math.max(1, Math.ceil(dt / 0.033));
+        const h = dt / steps;
+        for (let i = 0; i < steps; i++) {
+          s.tailAccelV += ((-rootAccelX * 0.05 - s.tailAccel) * 18
+            - s.tailAccelV * 5.0) * h;
+          s.tailAccel += s.tailAccelV * h;
+        }
+        s.tailAccel = clamp(s.tailAccel, -0.12, 0.12);
+      }
       const tailBounce = Math.sin(2 * p - 0.8) * 0.07 * mb
+        + s.tailAccel
         + wob(38.7, 1.1) * 0.025 * loose
         // Petting her tail: a happy wag rides the sway.
         + tzTail * Math.sin(s.tickleT * 11) * 0.10;
