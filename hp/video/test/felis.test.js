@@ -580,6 +580,22 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     [0.84, 0.9, 0.96, 0.86]);
   assert.deepEqual(base.gltf.extras?.hairEarsShrunk?.['Ear.001'],
     [0.8, 0.82, 0.85, 0.85]);
+  // Second shrink + forward shift, blue iris, gold lashes
+  // (2026-12-23, scripts/refine-felis-hair-eyes.py): hair
+  // x0.90 / ears x0.90 toward the head centre then +z
+  // forward, iris pink -> blue (Victoria's original),
+  // grayscale lash layer repainted as a gold gradient.
+  assert.deepEqual(
+    base.gltf.extras?.hairEyesRefined?.geometry?.['Hair.001'],
+    [0.9, 0.94, 0.94, 0.01]);
+  assert.deepEqual(
+    base.gltf.extras?.hairEyesRefined?.geometry?.['Ear.001'],
+    [0.9, 0.92, 0.92, 0.008]);
+  assert.equal(base.gltf.extras?.hairEyesRefined?.iris, 'blue');
+  assert.equal(base.gltf.extras?.hairEyesRefined?.eyelash, 'gold');
+  const lash = base.gltf.materials.find((m) => m.name === 'Eyelash');
+  assert.deepEqual(
+    lash.pbrMetallicRoughness.baseColorFactor, [1, 1, 1, 1]);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
   // Natural shoulder (2026-12-23,
   // scripts/natural-felis-shoulder.py): the deltoid ball
