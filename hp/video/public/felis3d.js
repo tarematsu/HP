@@ -1655,7 +1655,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         : Math.sin(clamp(s.tickleT / 1.1, 0, 1) * Math.PI) ** 2;
       smileTarget = Math.min(0.85,
         smileTarget + 0.08 * s.talkEnergy
-        + 0.15 * tickleSmile);
+        + 0.08 * tickleSmile);
       s.smile = ease(s.smile, smileTarget, 3.2);
     }
     // Pose styles crossfade slowly; while she stays in a
@@ -1878,8 +1878,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // tickleK is the 1.1s envelope, tickleWig the little
       // shiver inside it; zone flags pick the body part.
       const tickleK = s.reduced ? 0 : bump(s.tickleT, 0, 1.1);
+      // Local reactions only (2026-12-22): touching one
+      // part must not shake her whole body, so the shiver
+      // is small and only feeds the touched zone below.
       const tickleWig = tickleK
-        * Math.sin(s.tickleT * 21) * 0.5;
+        * Math.sin(s.tickleT * 21) * 0.18;
       const tz = (zone) => (s.tickleZone === zone ? tickleK : 0);
       const tzHead = tz('head');
       const tzEar = tz('ear');
@@ -1924,7 +1927,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + Math.sin(s.t * 0.53) * 0.010;
       [s.hairX, s.hairXV] = hairSpring(s.hairX, s.hairXV,
         clamp(headVelX * 0.16 - yawVel * 0.10
-          + tickleWig * 0.10, -0.26, 0.26) + hairIdle);
+          + tickleWig * 0.03, -0.26, 0.26) + hairIdle);
       [s.hairZ, s.hairZV] = hairSpring(s.hairZ, s.hairZV,
         clamp(-headVelY * 0.14 + rootVelY * 0.10
           + tickleK * 0.03, -0.26, 0.26));
@@ -1993,9 +1996,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         + Math.sin(s.t * 1.9) * sceneOff('sway')
         // Tickle wriggle is sideways only: a tap never
         // bounces her up or down in the knees-up frame.
-        - tickleSide * tickleWig * 0.006
-        - tickleSide * (tzArmpit + tzSide) * 0.010
-        - tickleSide * tzNeck * 0.004;
+        - tickleSide * tzSide * 0.003;
       s.rootY = (0.002 - 0.013 * (0.5 - 0.5 * Math.cos(2 * p))
           - 0.003) * mb
         + breath * 0.0022 * breathAmp * (1 - mb)
@@ -2080,40 +2081,31 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // forward toward the touch.
       if (tickleK > 0.001) {
         const near = tickleSide < 0;
-        if (tzHead > 0) {
-          armLZ += 0.08 * tzHead; armRZ -= 0.08 * tzHead;
-          foreLX -= 0.10 * tzHead; foreRX -= 0.10 * tzHead;
-        }
         if (tzEar > 0 || tzCheek > 0) {
           const k = Math.max(tzEar, tzCheek);
           if (near) {
-            armLX -= 0.44 * k; foreLX -= 0.78 * k;
+            armLX -= 0.26 * k; foreLX -= 0.50 * k;
             foreLZ += 0.26 * k; armLZ -= 0.06 * k;
           } else {
-            armRX -= 0.44 * k; foreRX -= 0.78 * k;
+            armRX -= 0.26 * k; foreRX -= 0.50 * k;
             foreRZ -= 0.26 * k; armRZ += 0.06 * k;
           }
         }
         if (tzNeck > 0) {
-          armLZ -= 0.14 * tzNeck; armRZ += 0.14 * tzNeck;
-          foreLX -= 0.34 * tzNeck; foreRX -= 0.34 * tzNeck;
-          foreLZ += 0.20 * tzNeck; foreRZ -= 0.20 * tzNeck;
+          armLZ -= 0.08 * tzNeck; armRZ += 0.08 * tzNeck;
+          foreLX -= 0.18 * tzNeck; foreRX -= 0.18 * tzNeck;
         }
         if (tzArmpit > 0) {
           if (near) {
-            armLZ += 0.22 * tzArmpit; foreLX -= 0.34 * tzArmpit;
-            armRX -= 0.16 * tzArmpit; foreRX -= 0.36 * tzArmpit;
-            foreRZ -= 0.30 * tzArmpit;
+            armLZ += 0.18 * tzArmpit; foreLX -= 0.26 * tzArmpit;
           } else {
-            armRZ -= 0.22 * tzArmpit; foreRX -= 0.34 * tzArmpit;
-            armLX -= 0.16 * tzArmpit; foreLX -= 0.36 * tzArmpit;
-            foreLZ += 0.30 * tzArmpit;
+            armRZ -= 0.18 * tzArmpit; foreRX -= 0.26 * tzArmpit;
           }
         }
         if (tzBelly > 0) {
-          armLX -= 0.32 * tzBelly; armRX -= 0.32 * tzBelly;
-          foreLX -= 0.52 * tzBelly; foreRX -= 0.52 * tzBelly;
-          foreLZ += 0.40 * tzBelly; foreRZ -= 0.40 * tzBelly;
+          armLX -= 0.18 * tzBelly; armRX -= 0.18 * tzBelly;
+          foreLX -= 0.32 * tzBelly; foreRX -= 0.32 * tzBelly;
+          foreLZ += 0.26 * tzBelly; foreRZ -= 0.26 * tzBelly;
         }
         if (tzSide > 0) {
           if (near) {
@@ -2122,24 +2114,17 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             armRZ -= 0.14 * tzSide; foreRX -= 0.28 * tzSide;
           }
         }
-        if (tzTail > 0) {
-          armLX -= 0.14 * tzTail; armRX -= 0.14 * tzTail;
-          foreLX -= 0.40 * tzTail; foreRX -= 0.40 * tzTail;
-          foreLZ += 0.38 * tzTail; foreRZ -= 0.38 * tzTail;
-        }
         if (tzHand > 0) {
           // Offer the touched hand forward, elbow soft,
           // palm turning up toward the finger.
           if (near) {
-            armLX -= 0.68 * tzHand; foreLX -= 0.30 * tzHand;
+            armLX -= 0.45 * tzHand; foreLX -= 0.22 * tzHand;
             armLZ -= 0.10 * tzHand; foreLZ -= 0.18 * tzHand;
           } else {
-            armRX -= 0.68 * tzHand; foreRX -= 0.30 * tzHand;
+            armRX -= 0.45 * tzHand; foreRX -= 0.22 * tzHand;
             armRZ += 0.10 * tzHand; foreRZ += 0.18 * tzHand;
           }
         }
-        armLX += tickleWig * 0.04;
-        armRX -= tickleWig * 0.04;
       }
       let stretchK = 0;
       if (s.gesture === 'wave' && s.gestureT < 2.6) {
@@ -2669,14 +2654,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       setAnim('Spine', null,
         [0.10 * s.sit + sleepPose.spineX * lieK + styleOff('spineX')
           + sceneOff('spineX')
-          + tzBelly * 0.12 + tzArmpit * 0.06 + tzNeck * 0.08
-          + tzSide * 0.05 + tickleWig * 0.03
+          + tzBelly * 0.05 + tzNeck * 0.03 + tzSide * 0.02
           + breath * 0.010 * (breathAmp + sigh)
           + 0.10 * crouch - 0.08 * stretchK
           + 0.04 * mb + 0.05 * s.moveVel
           + 0.14 * s.sitVel + 0.08 * s.lieVel,
-          -swing * 0.04 - tickleSide * (tzArmpit + tzSide) * 0.13
-          - tickleSide * tzTail * 0.04,
+          -swing * 0.04 - tickleSide * (tzArmpit + tzSide) * 0.05,
           -shift * 0.038 + stretchBend * 0.6
             - tickleSide * tickleK * 0.045
             + styleOff('spineZ')], null);
@@ -2688,7 +2671,6 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + (s.talking
             ? Math.sin(s.t * 5.2) * 0.022 * s.talkEnergy : 0)
           + breath * 0.016 * (breathAmp + sigh)
-          + tzBelly * 0.05 + tzNeck * 0.06 - tzHead * 0.03
           + 0.12 * crouch - 0.14 * stretchK
           + 0.03 * mb + 0.06 * s.moveVel
           + 0.16 * s.sitVel + 0.10 * s.lieVel,
@@ -2715,14 +2697,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + nodPulse * 0.055
           + Math.sin(s.t * 0.45) * 0.015
           + Math.sin(2 * p) * 0.012 * mb
-          + tzHead * 0.12 + tzCheek * 0.06 + tzBelly * 0.07
-          + tzNeck * 0.16 + tzEar * 0.04 + tzHand * 0.10
+          + tzHead * 0.10 + tzCheek * 0.05
+          + tzNeck * 0.13 + tzEar * 0.03 + tzHand * 0.06
           - 0.04 * mb - 0.08 * s.sitVel - 0.05 * s.lieVel,
           s.headLagX * 0.52 - swing * 0.03 - actLook * 0.42
             + sceneOff('headY')
-            - tickleSide * (tzCheek * 0.16 + tzArmpit * 0.09
-              + tzEar * 0.10 + tzTail * 0.08 + tzHand * 0.06)
-            + tickleWig * 0.06,
+            - tickleSide * (tzCheek * 0.13 + tzEar * 0.08
+              + tzHand * 0.04),
           -s.tilt * 1.5 + Math.sin(s.t * 0.45) * 0.02
             + actTilt * 0.16 + sleepPose.headZ * lieK
             + (s.listening ? 0.06 : 0)
@@ -2730,9 +2711,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
               ? Math.sin(s.t * 1.7) * 0.035 * s.talkEnergy : 0)
             - shift * 0.030 - Math.sin(p) * 0.020 * mb
             + styleOff('headZ') + sceneOff('headZ')
-            + tickleSide * (tzHead * 0.17 + tzCheek * 0.15
-              + tzEar * 0.10 + tzNeck * 0.07 + tzSide * 0.07
-              + tzHand * 0.08) + tickleWig * 0.04], null);
+            + tickleSide * (tzHead * 0.15 + tzCheek * 0.13
+              + tzEar * 0.08 + tzNeck * 0.05 + tzSide * 0.03
+              + tzHand * 0.04)], null);
       // Ear twitch every few seconds, alternating sides;
       // tail sways with a stride bounce while walking,
       // slower and smaller while sleeping.
@@ -2741,8 +2722,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         ? Math.sin(twitchCycle / 0.32 * Math.PI) * 0.32 : 0;
       const twitchLeft = Math.floor(s.t / 7) % 2 === 0;
       const earLag = actShrug * 0.10
-        + tickleK * 0.08 + tickleWig * 0.05
-        + tzHead * 0.14 + tzCheek * 0.08;
+        + tzHead * 0.12 + tzCheek * 0.06;
       // Petting an ear makes that ear flick happily
       // (fast, small); the other only echoes a little.
       const earFlick = tzEar
@@ -2805,17 +2785,16 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // now and then, so it is never metronomic.
       const tailStyle = blendStyles(TAIL_STYLE_POSES, s.tailWeights);
       tailStyle.lift += sceneOff('tailLift')
-        + tzTail * 0.30 + tzHead * 0.10 + tzCheek * 0.08;
+        + tzTail * 0.30;
       tailStyle.curl += sceneOff('tailCurl');
       const tailAmp = tailStyle.swayAmp
         * (s.sleepy > 0.5 ? 0.35 : 1);
       const tailRate = tailStyle.swayRate
         * (s.sleepy > 0.5 ? 0.55 : 1);
       const tailBounce = Math.sin(2 * p - 0.8) * 0.07 * mb
-        + tickleWig * 0.08 + wob(38.7, 1.1) * 0.025 * loose
+        + wob(38.7, 1.1) * 0.025 * loose
         // Petting her tail: a happy wag rides the sway.
-        + tzTail * Math.sin(s.tickleT * 11) * 0.10
-        + (tzHead + tzCheek) * Math.sin(s.tickleT * 8) * 0.04;
+        + tzTail * Math.sin(s.tickleT * 11) * 0.10;
       const curlWander = wob(39.9, 0.30) * 0.11 * loose;
       const flick = Math.pow(
         Math.max(0, Math.sin(s.t * 0.53 + 1.2)), 10)
