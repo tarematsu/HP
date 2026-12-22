@@ -411,11 +411,12 @@ function initFelis() {
     // No clamp on y: the stage is taller than the screen
     // now, so centring pushes both edges off-screen and
     // her legs run off the bottom instead of ending in
-    // a visible cut above it. Shifted up a little from
-    // centre (2026-12-22) so the frame cuts her body a
-    // bit lower -- more thigh above the bottom edge --
-    // while her ears stay clear of the top.
-    const y = (innerHeight - height) / 2 - innerHeight * 0.035;
+    // a visible cut above it. Shifted up only slightly
+    // from centre (2026-12-22, eased from 3.5% to 1.5%
+    // of the screen height at the user's request) so she
+    // sits a little lower on screen while her ears stay
+    // clear of the top.
+    const y = (innerHeight - height) / 2 - innerHeight * 0.015;
     if (instant) root.style.transitionDuration = '0s';
     root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
     if (instant) requestAnimationFrame(() => { root.style.transitionDuration = ''; });
