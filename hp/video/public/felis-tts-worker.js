@@ -21,15 +21,28 @@ function speaker() {
   return speakerPromise;
 }
 
+// Emotion prosody (2026-12-23): chibi-tts has no emotion
+// parameter, but speed / pitchShift (log ratio) /
+// pitchRange (intonation width) shape the tone. Clamp to
+// ranges that stay intelligible and recognizably her.
+const clamp = (v, lo, hi, fallback) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+};
+
 self.addEventListener('message', async (event) => {
-  const { id, text } = event.data ?? {};
+  const { id, text, tone } = event.data ?? {};
   const started = performance.now();
   try {
     const voice = await speaker();
     const loadMs = performance.now() - started;
     const synthStarted = performance.now();
-    const { audio, sampleRate } = voice.speak(text,
-      { voice: 'felis', speed: 1.3 });
+    const { audio, sampleRate } = voice.speak(text, {
+      voice: 'felis',
+      speed: clamp(tone?.speed, 0.8, 1.6, 1.3),
+      pitchShift: clamp(tone?.pitchShift, -0.15, 0.15, 0),
+      pitchRange: clamp(tone?.pitchRange, 0.6, 1.4, 1),
+    });
     self.postMessage(
       { id, ok: true, audio, sampleRate, loadMs, synthMs: performance.now() - synthStarted },
       [audio.buffer]);

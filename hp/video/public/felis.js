@@ -150,6 +150,53 @@ export function completedSentences(text, final = false) {
   return { sentences, rest: text.slice(cut + 1) };
 }
 
+// Emotion prosody for chibi-tts (2026-12-23, user asked
+// whether tone can follow the feeling). The model has no
+// emotion input; tone is shaped per sentence with speed,
+// pitchShift (log ratio), pitchRange (intonation width)
+// and playback gain, and the face pins the matching
+// expression preset while that sentence plays. Base speed
+// stays the user's 1.3; feelings bend around it, never so
+// far that words blur. Pure for tests.
+const VOICE_TONES = {
+  neutral: { speed: 1.3, pitchShift: 0, pitchRange: 1, gain: 1, expression: null },
+  joy: { speed: 1.38, pitchShift: 0.058, pitchRange: 1.18, gain: 1.05, expression: 'joy' },
+  shy: { speed: 1.18, pitchShift: 0.04, pitchRange: 0.9, gain: 0.85, expression: 'shy' },
+  whisper: { speed: 1.1, pitchShift: 0.02, pitchRange: 0.8, gain: 0.6, expression: 'shy' },
+  surprised: { speed: 1.42, pitchShift: 0.09, pitchRange: 1.3, gain: 1.08, expression: 'surprised' },
+  worried: { speed: 1.14, pitchShift: -0.04, pitchRange: 0.82, gain: 0.88, expression: 'worried' },
+  sorrow: { speed: 1.1, pitchShift: -0.06, pitchRange: 0.78, gain: 0.85, expression: 'sorrow' },
+  sleepy: { speed: 1.02, pitchShift: -0.07, pitchRange: 0.72, gain: 0.8, expression: 'sleepy' },
+  thinking: { speed: 1.16, pitchShift: -0.02, pitchRange: 0.88, gain: 0.95, expression: 'thinking' },
+  anger: { speed: 1.36, pitchShift: -0.03, pitchRange: 1.15, gain: 1.05, expression: 'anger' },
+};
+export function voiceToneFor(text) {
+  const t = String(text ?? '');
+  const pick = (emotion) => ({ emotion, ...VOICE_TONES[emotion] });
+  if (/内緒|ひそひそ|囁|ないしょ/.test(t)) return pick('whisper');
+  if (/眠い|ねむい|おやすみ|ふぁ[あぁ]|あくび/.test(t)) return pick('sleepy');
+  if (/えっ|わっ|きゃ|！？|\?!|びっくり|まじ|本当に？/.test(t)) {
+    return pick('surprised');
+  }
+  if (/えへへ|照れ|恥ずかし|大好き|愛して|好きだよ|好き。|もっとしていい/.test(t)) {
+    return pick('shy');
+  }
+  if (/悲しい|つらい|寂しい|さみしい|泣|ごめんね|ごめんなさい/.test(t)) {
+    return pick('sorrow');
+  }
+  if (/心配|大丈夫|無理しない|疲れ|休んで|気をつけ/.test(t)) {
+    return pick('worried');
+  }
+  if (/もう！|ぷん|怒|むかつ|許さない/.test(t)) return pick('anger');
+  if (/うーん|考え|どうしよう|かな[？。]|かも[？。]/.test(t)) {
+    return pick('thinking');
+  }
+  if (/嬉しい|うれしい|やった|ありがとう|楽しい|♪|！|!/.test(t)) {
+    return pick('joy');
+  }
+  return pick('neutral');
+}
+
 // The user works nights and sleeps roughly 12:00-20:00 JST.
 // The bridge stops wake-word listening in that window; the
 // panel only mirrors the state it is told about.
@@ -1098,7 +1145,7 @@ function initFelis() {
 
 
   // --- realtime voice (chibi add-voice, worker WASM) -----
-  function liveSynthesize(text) {
+  function liveSynthesize(text, tone) {
     return new Promise((resolve, reject) => {
       try {
         ttsWorker ??= new Worker('/felis-tts-worker.js',
@@ -1128,7 +1175,7 @@ function initFelis() {
         ttsPending.clear();
         ttsWorker = null;
       };
-      ttsWorker.postMessage({ id, text });
+      ttsWorker.postMessage({ id, text, tone });
     });
   }
   // Tell the bridge while chibi audio is queued/playing
@@ -1145,7 +1192,8 @@ function initFelis() {
     } catch { /* bridge went away */ }
   }
   async function playLiveSentence(text) {
-    const { audio, sampleRate } = await liveSynthesize(text);
+    const tone = voiceToneFor(text);
+    const { audio, sampleRate } = await liveSynthesize(text, tone);
     audioContext ??= new (window.AudioContext
       || window.webkitAudioContext)();
     await audioContext.resume();
@@ -1154,9 +1202,12 @@ function initFelis() {
     buffer.copyToChannel(audio, 0);
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
+    const gain = audioContext.createGain();
+    gain.gain.value = tone.gain;
     const analyser = audioContext.createAnalyser();
     analyser.fftSize = 256;
-    source.connect(analyser).connect(audioContext.destination);
+    source.connect(gain).connect(analyser)
+      .connect(audioContext.destination);
     const levels = new Uint8Array(analyser.fftSize);
     const follow = () => {
       analyser.getByteTimeDomainData(levels);
@@ -1173,9 +1224,15 @@ function initFelis() {
       // the whole sentence even if the queue estimate
       // was short.
       notifySpeaking(true, buffer.duration * 1000 + 500);
+      // Face follows the voice: pin the sentence's
+      // expression while it plays, release after.
+      if (tone.expression) {
+        figureApi.setExpression?.(tone.expression);
+      }
       source.start();
       follow();
     });
+    if (tone.expression) figureApi.setExpression?.(null);
     closeMouth();
   }
   // Queue sentences so synthesis of the next overlaps

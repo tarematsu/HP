@@ -21,6 +21,7 @@ import {
   tickleZone,
   touchGesture,
   touchPart,
+  voiceToneFor,
 } from '../public/felis.js';
 import {
   FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES, FELIS2D_SPRITE,
@@ -153,7 +154,7 @@ test('live voice gates the mic and speaks a little faster', () => {
   assert.match(felisJs,
     /notifySpeaking\(true, buffer\.duration \* 1000 \+ 500\)/);
   assert.match(felisJs, /notifySpeaking\(false, 0\)/);
-  assert.match(ttsWorkerJs, /speed: 1\.3/);
+  assert.match(ttsWorkerJs, /clamp\(tone\?\.speed, 0\.8, 1\.6, 1\.3\)/);
 });
 
 test('turnaround views keep her coherent from every angle', async () => {
@@ -955,6 +956,34 @@ test('physio sway separates pelvis, CoM and force timing', async () => {
   assert.match(felis3dJs, /headAccelX/);
   assert.match(felis3dJs, /s\.chestLag/);
   assert.match(felis3dJs, /s\.tailAccel/);
+});
+
+test('voice tone follows the feeling of the sentence', () => {
+  assert.equal(voiceToneFor('今日は晴れだね。').emotion, 'neutral');
+  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.3);
+  assert.equal(voiceToneFor('やった、嬉しい！').emotion, 'joy');
+  assert.equal(voiceToneFor('えへへ、照れるなあ。').emotion, 'shy');
+  assert.equal(voiceToneFor('内緒だよ。').gain, 0.6);
+  assert.equal(voiceToneFor('えっ、本当に？').emotion, 'surprised');
+  assert.equal(voiceToneFor('無理しないで休んでね。').emotion, 'worried');
+  assert.equal(voiceToneFor('おやすみ、眠いよ。').emotion, 'sleepy');
+  // Sleepy is slower and lower than joy; every tone stays
+  // inside the worker's intelligible clamps.
+  const sleepy = voiceToneFor('おやすみ。');
+  const joy = voiceToneFor('嬉しい！');
+  assert.ok(sleepy.speed < joy.speed);
+  assert.ok(sleepy.pitchShift < joy.pitchShift);
+  assert.ok(sleepy.pitchRange < joy.pitchRange);
+  for (const text of ['。', '嬉しい！', '眠い。', '内緒。']) {
+    const tone = voiceToneFor(text);
+    assert.ok(tone.speed >= 0.8 && tone.speed <= 1.6);
+    assert.ok(Math.abs(tone.pitchShift) <= 0.15);
+    assert.ok(tone.pitchRange >= 0.6 && tone.pitchRange <= 1.4);
+  }
+  // Worker forwards prosody instead of hardcoding it.
+  assert.match(ttsWorkerJs, /pitchShift: clamp/);
+  assert.match(ttsWorkerJs, /pitchRange: clamp/);
+  assert.match(felisJs, /setExpression\?\.\(tone\.expression\)/);
 });
 
 test('completed sentences stream to realtime synthesis', () => {

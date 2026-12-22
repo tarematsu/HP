@@ -59,10 +59,14 @@ export class Speaker {
   }
 
   /** The samples of one utterance. `voice` is a name of `voices` or its index. */
-  synthesize(utterance, { voice = 0, speed = 1 } = {}) {
+  synthesize(utterance, { voice = 0, speed = 1, pitchShift = 0, pitchRange = 1 } = {}) {
     const index = typeof voice === "number" ? voice : this.voices.indexOf(voice);
     if (index < 0 || index >= this.voices.length) throw new Error(`no voice ${voice}; the voices are ${this.voices.join(", ")}`);
-    return this.synthesizer.synthesize(Uint32Array.from(utterance.ids), Uint32Array.from(utterance.stress), index, speed, 0, 1, 0,
+    // pitchShift is a log ratio (ln 1.06 raises pitch ~6%),
+    // pitchRange scales intonation width around 1. The wasm
+    // already took both; upstream wrapper hardcoded 0/1, so
+    // emotion prosody needs them passed through (2026-12-23).
+    return this.synthesizer.synthesize(Uint32Array.from(utterance.ids), Uint32Array.from(utterance.stress), index, speed, pitchShift, pitchRange, 0,
                                        new Float32Array(0), new Float32Array(0));
   }
 
