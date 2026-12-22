@@ -5,8 +5,8 @@
 // (?widget=felis|cards|media, see hp/video/public/panel.js):
 //   felis -- transparent, always on top, she stands on the
 //            desktop itself
-//   cards -- weather / room / energy / Stationhead cards
-//   media -- video-only slot rotating YouTube / TVer / X
+//   cards -- weather / room / energy cards
+//   media -- video-only YouTube slot (fixed)
 //            the way the native panel did
 // Panel content updates itself from the cloud; this binary
 // only owns window placement (persisted under

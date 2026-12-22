@@ -2,8 +2,9 @@
 
 Desktop-widget form of HomePanel for Linux: Felis stands
 transparent on the desktop, information cards and a
-video-only media slot (YouTube / TVer / X rotating like the
-native panel) float as frameless windows. Built with Tauri
+video-only media slot (YouTube fixed) float as frameless
+windows. X auto-like runs separately in a small Chromium
+window (hp/x-like/). Built with Tauri
 (WebKitGTK) so it stays light on the 4GB Surface Go and runs
 on other Linux desktops too (Debian/Ubuntu/Arch/Fedora,
 X11 or Wayland; transparency and always-on-top are
@@ -33,8 +34,7 @@ entry. Re-running the script after a `git pull` is the
 update path for the binary. The Chromium kiosk panel stays
 as the fallback until the widgets are proven on the device.
 
-Known limits: WebKitGTK video (YouTube/TVer) compatibility
-must be checked per device; X stays link-first because the
-syndication embed rate-limits by IP; speech recognition
+Known limits: WebKitGTK YouTube compatibility must be
+checked per device; speech recognition
 (Web Speech API) is unavailable in WebKitGTK, so voice
 input remains a Chromium-kiosk feature.

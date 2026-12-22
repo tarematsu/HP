@@ -95,24 +95,19 @@ test('context is read from the existing dashboard payload', () => {
     environment: { history: [{ co2: 700 }, { co2: null }, { co2: 1100 }] },
     weather: { startHour: 22, hourly: { 22: { pop: 10 }, 23: { pop: 70 }, 0: { pop: 20 } } },
     card: { monthTotalYen: 21778 },
-    stationhead: { playing: true },
   }, new Date(2026, 11, 21, 22, 30));
   assert.deepEqual(context, {
     hour: 22, minute: 30, co2: 1100, temperature: null, humidity: null,
-    rainPop: 70, cardTotalYen: 21778, playing: true,
-    trackName: null, trackArtist: null,
+    rainPop: 70, cardTotalYen: 21778,
   });
   assert.deepEqual(contextFromPayload(null, new Date(2026, 11, 21, 3, 0)), {
     hour: 3, minute: 0, co2: null, temperature: null, humidity: null,
-    rainPop: null, cardTotalYen: null, playing: false,
-    trackName: null, trackArtist: null,
+    rainPop: null, cardTotalYen: null,
   });
   const rich = contextFromPayload({
     environment: { history: [{ co2: 700, temperature: 21.4, humidity: 44 }] },
-    stationhead: { playing: true, item: { name: '曲', artist: '歌手' } },
   }, new Date(2026, 11, 21, 22, 30));
   assert.equal(rich.temperature, 21.4);
-  assert.equal(rich.trackName, '曲');
 });
 
 test('felis stage is fixed at centre, she stays in it', () => {
@@ -147,7 +142,6 @@ test('dashboard changes prompt event lines', () => {
   const base = {
     hour: 22, minute: 0, co2: 700, temperature: 21, humidity: 44,
     rainPop: 10, cardTotalYen: 20000, playing: true,
-    trackName: 'A', trackArtist: '歌手',
   };
   assert.equal(eventPhrase(null, base), null);
   assert.equal(eventPhrase(base, base), null);
@@ -158,7 +152,6 @@ test('dashboard changes prompt event lines', () => {
   const used = eventPhrase(base, { ...base, cardTotalYen: 21500 });
   assert.equal(used.id, 'card-used');
   assert.match(used.sub, /\+¥1,500/);
-  assert.equal(eventPhrase(base, { ...base, trackName: 'B' }).id, 'music');
   // A card total going down (month rollover) is not a charge.
   assert.equal(eventPhrase(base, { ...base, cardTotalYen: 100 }), null);
 });
@@ -166,8 +159,7 @@ test('dashboard changes prompt event lines', () => {
 test('voice replies answer from the dashboard context', () => {
   const ctx = {
     hour: 23, minute: 5, co2: 650, temperature: 21.4, humidity: 44,
-    rainPop: 80, cardTotalYen: 21778, playing: true,
-    trackName: '曲', trackArtist: '歌手',
+    rainPop: 80, cardTotalYen: 21778,
   };
   assert.deepEqual(replyToUtterance('フェリス', ctx),
     { id: 'tap-called', sub: '', listenAgain: true, scene: 'listening' });
@@ -177,7 +169,6 @@ test('voice replies answer from the dashboard context', () => {
   assert.match(replyToUtterance('室温は？', ctx).sub, /21\.4℃/);
   assert.equal(replyToUtterance('雨降る？', ctx).id, 'rain');
   assert.match(replyToUtterance('クレカいくら使った？', ctx).sub, /¥21,778/);
-  assert.match(replyToUtterance('今何の曲流れてる？', ctx).sub, /曲 \/ 歌手/);
   assert.equal(replyToUtterance('ただいま', ctx).id, 'reply-home');
   assert.equal(replyToUtterance('疲れた', ctx).id, 'reply-tired');
   assert.equal(replyToUtterance('疲れた', ctx).pose, 'stand');

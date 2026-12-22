@@ -1,12 +1,12 @@
 // HomePanel Web dashboard (Debian / Surface Go kiosk).
 //
-// Display only: Stationhead playback, the CO2 sensor daemon and
-// Hey Muse stay resident outside the browser, so this page is a
-// light read-only view over the existing /v1/dashboard.json
-// payload (weather / octopus / environment / switchbot /
-// stationhead), plus the media cards the native panel had
-// (YouTube playlist embed, TVer episode links from the
-// existing R2 feed, X timeline). It polls every 5 minutes
+// Display only: the CO2 sensor daemon and Hey Muse stay
+// resident outside the browser, so this page is a light
+// read-only view over the existing /v1/dashboard.json
+// payload (weather / octopus / environment / switchbot),
+// plus a fixed YouTube playlist embed. X auto-like runs in
+// its own small browser window on the tablet, not here.
+// It polls every 5 minutes
 // with ETag
 // revalidation and renders the cached payload first, so a slow
 // or failed refresh never blanks the panel. No new D1 reads or
@@ -24,7 +24,6 @@ export function widgetMode(search) {
 const TOKEN_KEY = 'hp-panel-token';
 const CACHE_KEY = 'hp-panel-cache';
 const POLL_MS = 5 * 60_000;
-const TVER_POLL_MS = 30 * 60_000;
 // Same playlist the native panel played (see
 // hp/cloud/src/youtube_playlist_start.js).
 export const YOUTUBE_PLAYLIST_ID = 'PLMWqSdpIVl30';
@@ -33,21 +32,6 @@ export function youtubeEmbedUrl() {
     + `?list=${YOUTUBE_PLAYLIST_ID}`
     + '&autoplay=1&mute=1&loop=1&playsinline=1&rel=0&enablejsapi=1';
 }
-// The native X panel showed this account's media tab.
-export const X_ACCOUNT = 'KaiyoYagi';
-export function xTimelineUrl() {
-  return 'https://syndication.twitter.com/srv/timeline-profile'
-    + `/screen-name/${X_ACCOUNT}`;
-}
-export function tverEpisodeLabel(episode) {
-  const title = typeof record(episode).title === 'string'
-    ? episode.title.trim() : '';
-  if (title) return title;
-  const url = String(record(episode).url ?? '');
-  const id = url.match(/\/episodes\/([A-Za-z0-9_-]+)/)?.[1];
-  return id ? `エピソード ${id}` : 'TVerエピソード';
-}
-
 function num(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -307,19 +291,6 @@ function renderEnergy(card, octopus, switchbot) {
   if (plugs.length) card.append(el('div', 'plugs', plugs.join('　')));
 }
 
-function renderStationhead(card, stationhead) {
-  heading(card, 'Stationhead');
-  const data = record(stationhead);
-  const item = record(data.item);
-  if (data.playing && item.name) {
-    card.append(el('div', 'nowPlaying', String(item.name)));
-    if (item.artist) card.append(el('div', 'artist', String(item.artist)));
-  } else {
-    empty(card, data.connected ? '再生なし' : '未接続');
-  }
-}
-
-
 function render(payload) {
   const data = record(payload);
   // Felis (felis.js) reads context from the same payload;
@@ -328,154 +299,25 @@ function render(payload) {
   renderWeather(document.getElementById('weatherCard'), data.weather);
   renderRoom(document.getElementById('roomCard'), data.environment);
   renderEnergy(document.getElementById('energyCard'), data.octopus, data.switchbot);
-  renderStationhead(document.getElementById('stationheadCard'), data.stationhead);
 }
 
-// Media cards (2026-12-22, like the native panel):
-// YouTube embeds the playlist (muted autoplay; tap the
-// player to unmute), TVer lists the latest episodes from
-// the existing R2-backed feed as links (TVer pages do not
-// embed usefully -- the player needs its own session), and
-// X is link-first with an on-demand timeline embed: the
-// syndication endpoint rate-limits by IP (429 even on a
-// first hit, verified 2026-12-22), so auto-loading it on
-// every panel open only burned the quota and showed
-// "Rate limit exceeded". The iframe now loads only on an
-// explicit tap, with a cooldown between attempts kept in
-// localStorage. Built once so the 5-minute dashboard poll
-// never reloads a playing embed. No D1 reads or writes:
-// the TVer feed is the same R2 object the native panel
-// already fetches, and X needs no server fetch at all.
+// Media: YouTube only, fixed (2026-12-22). X auto-like
+// lives in a separate small browser window. Built once
+// so the 5-minute dashboard poll never reloads the embed.
 let mediaReady = false;
-function mediaFrame(src, title) {
-  const frame = document.createElement('iframe');
-  frame.src = src;
-  frame.title = title;
-  frame.loading = 'lazy';
-  frame.referrerPolicy = 'strict-origin-when-cross-origin';
-  frame.allow = 'autoplay; encrypted-media; picture-in-picture';
-  frame.allowFullscreen = true;
-  return frame;
-}
-async function renderTver() {
-  const card = document.getElementById('tverCard');
-  heading(card, 'TVer');
-  let episodes = [];
-  try {
-    const response = await fetch('/v1/native/tver-feed');
-    if (response.ok) episodes = list((await response.json()).episodes);
-  } catch { /* keep the empty state below */ }
-  episodes = episodes.filter((episode) =>
-    /^https:\/\/tver\.jp\/episodes\/[A-Za-z0-9_-]+$/
-      .test(String(record(episode).url ?? ''))).slice(0, 6);
-  if (!episodes.length) { empty(card, 'TVerフィードなし'); return; }
-  const links = el('ul', 'mediaLinks');
-  for (const episode of episodes) {
-    const item = el('li');
-    const link = el('a', '', tverEpisodeLabel(episode));
-    link.href = episode.url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    item.append(link);
-    links.append(item);
-  }
-  card.append(links);
-}
-const X_EMBED_KEY = 'hp-panel-x-embed-at';
-const X_EMBED_COOLDOWN_MS = 10 * 60_000;
-export function xEmbedCooldownLeft(lastAt, now = Date.now()) {
-  const last = num(lastAt);
-  if (last === null) return 0;
-  return Math.max(0, X_EMBED_COOLDOWN_MS - (now - last));
-}
-function initX(card) {
-  heading(card, 'X');
-  const links = el('div', 'xLinks');
-  const media = el('a', 'mediaOpen xMedia', `@${X_ACCOUNT} のメディアを開く`);
-  media.href = `https://x.com/${X_ACCOUNT}/media`;
-  const home = el('a', 'mediaOpen', 'Xホームを開く');
-  home.href = 'https://x.com/home';
-  for (const link of [media, home]) {
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    links.append(link);
-  }
-  card.append(links);
-  // On-demand embed only (see the rate-limit note above):
-  // a tap loads the syndication timeline once, and the
-  // cooldown stops panel reloads / repeated taps from
-  // spending the IP quota again right away.
-  const load = el('button', 'xLoad', 'タイムラインをここに表示');
-  load.type = 'button';
-  let lastAt = null;
-  try { lastAt = Number(localStorage.getItem(X_EMBED_KEY)) || null; }
-  catch { /* storage is best-effort on a kiosk */ }
-  const left = xEmbedCooldownLeft(lastAt);
-  if (left > 0) {
-    load.disabled = true;
-    load.textContent = `制限回避のため待機中（あと約${Math.ceil(left / 60_000)}分）`;
-    setTimeout(() => {
-      load.disabled = false;
-      load.textContent = 'タイムラインをここに表示';
-    }, left);
-  }
-  load.addEventListener('click', () => {
-    try { localStorage.setItem(X_EMBED_KEY, String(Date.now())); }
-    catch { /* ignore */ }
-    load.replaceWith(mediaFrame(xTimelineUrl(), 'X'));
-  });
-  card.append(load);
-}
-// Native-style rotation: one media slot, services take
-// turns (native ran X 3min at startup, then YouTube
-// 60min / TVer 58min; the web card is a glanceable slot,
-// so the turns are shorter). Tapping a tab switches now
-// and restarts that service's turn. YouTube is paused
-// while hidden so unmuted audio never plays off-screen.
-export const MEDIA_ROTATION = [
-  { id: 'youtubeCard', label: 'YouTube', ms: 20 * 60_000 },
-  { id: 'tverCard', label: 'TVer', ms: 10 * 60_000 },
-  { id: 'xCard', label: 'X', ms: 5 * 60_000 },
-];
 function initMedia() {
   if (mediaReady) return;
   mediaReady = true;
   const youtube = document.getElementById('youtubeCard');
   heading(youtube, 'YouTube');
-  const ytFrame = mediaFrame(youtubeEmbedUrl(), 'YouTube');
-  youtube.append(ytFrame);
-  initX(document.getElementById('xCard'));
-  renderTver();
-  setInterval(renderTver, TVER_POLL_MS);
-  const tabs = el('nav', 'mediaTabs');
-  tabs.setAttribute('aria-label', 'メディア切り替え');
-  const buttons = MEDIA_ROTATION.map((phase, index) => {
-    const button = el('button', 'mediaTab', phase.label);
-    button.type = 'button';
-    button.addEventListener('click', () => showPhase(index));
-    tabs.append(button);
-    return button;
-  });
-  document.getElementById('grid').append(tabs);
-  let timer = null;
-  function ytCommand(func) {
-    ytFrame.contentWindow?.postMessage(
-      JSON.stringify({ event: 'command', func, args: [] }),
-      'https://www.youtube-nocookie.com');
-  }
-  function showPhase(index) {
-    MEDIA_ROTATION.forEach((phase, i) => {
-      document.getElementById(phase.id).hidden = i !== index;
-      buttons[i].setAttribute('aria-pressed', String(i === index));
-    });
-    ytCommand(MEDIA_ROTATION[index].id === 'youtubeCard'
-      ? 'playVideo' : 'pauseVideo');
-    clearTimeout(timer);
-    timer = setTimeout(
-      () => showPhase((index + 1) % MEDIA_ROTATION.length),
-      MEDIA_ROTATION[index].ms);
-  }
-  showPhase(0);
+  const frame = document.createElement('iframe');
+  frame.src = youtubeEmbedUrl();
+  frame.title = 'YouTube';
+  frame.loading = 'lazy';
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.allow = 'autoplay; encrypted-media; picture-in-picture';
+  frame.allowFullscreen = true;
+  youtube.append(frame);
 }
 
 const DEMO = {
@@ -507,10 +349,6 @@ const DEMO = {
   },
   switchbot: {
     devices: [{ deviceName: '洗濯機', deviceType: 'Plug Mini (JP)', watts: 3 }],
-  },
-  stationhead: {
-    connected: true, playing: true,
-    item: { name: 'サンプル曲', artist: 'サンプルアーティスト' },
   },
 };
 
@@ -579,9 +417,8 @@ async function refresh(state) {
 function showPanel() {
   document.getElementById('pairing').hidden = true;
   document.getElementById('panel').hidden = false;
-  // Only the media widget (or the full kiosk panel) loads
-  // the YouTube/TVer/X embeds; the felis and cards widgets
-  // stay light and never consume the X embed budget.
+  // Only the media widget (or the full panel) loads the
+  // YouTube embed; felis/cards widgets stay light.
   const widget = widgetMode(location.search);
   if (!widget || widget === 'media') initMedia();
   tickClock();

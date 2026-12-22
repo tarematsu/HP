@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Felis X Like",
+  "version": "1.0.0",
+  "description": "HomePanel X auto-like (Following, small window)",
+  "content_scripts": [
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

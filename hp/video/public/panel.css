@@ -167,12 +167,11 @@ header {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(15rem, 24rem) 1fr minmax(15rem, 24rem);
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
   grid-template-areas:
     "weather . media"
     "room . media"
-    "energy . media"
-    "station . media";
+    "energy . media";
   gap: .8rem;
 }
 .card {
@@ -188,61 +187,13 @@ header {
 #weatherCard { grid-area: weather; }
 #roomCard { grid-area: room; }
 #energyCard { grid-area: energy; }
-#stationheadCard { grid-area: station; }
-#youtubeCard, #tverCard, #xCard { grid-area: media; }
-.mediaCard { display: flex; flex-direction: column; overflow: hidden; padding-top: 2.6rem; }
-.mediaCard[hidden] { display: none; }
-.mediaTabs {
-  grid-area: media; align-self: start; z-index: 5;
-  display: flex; gap: .35rem; padding: .55rem .7rem;
-}
-.mediaTab {
-  padding: .3rem .75rem; border-radius: 999px; font: inherit;
-  font-size: .88rem; cursor: pointer;
-  border: 1px solid var(--line); background: transparent; color: var(--muted);
-}
-.mediaTab[aria-pressed="true"] {
-  background: var(--accent); color: #06222e; font-weight: 700;
-  border-color: transparent;
-}
+#youtubeCard { grid-area: media; }
+.mediaCard { display: flex; flex-direction: column; overflow: hidden; }
 .mediaCard iframe {
   flex: 1; min-height: 0; width: 100%;
   border: 0; border-radius: .6rem; background: #000;
 }
-.mediaLinks { list-style: none; margin: 0; padding: 0; overflow: auto; }
-.mediaLinks li { padding: .3rem 0; border-top: 1px solid var(--line); }
-.mediaLinks li:first-child { border-top: 0; }
-.mediaLinks a, .mediaOpen { color: var(--accent); text-decoration: none; }
-.mediaOpen { margin-top: .45rem; font-size: .9rem; }
-.xLinks { display: flex; flex-direction: column; gap: .2rem; }
-.xMedia { font-size: 1.05rem; font-weight: 650; }
-.xLoad {
-  margin-top: .7rem; padding: .65rem .8rem; border-radius: .6rem;
-  border: 1px solid var(--line); background: transparent;
-  color: var(--muted); font: inherit; font-size: .9rem; cursor: pointer;
-}
-.xLoad:disabled { opacity: .55; cursor: default; }
 
-.hours { display: grid; grid-template-columns: repeat(6, 1fr); gap: .35rem; text-align: center; }
-.hour .h { color: var(--muted); font-size: .85rem; }
-.hour .sym { font-size: 1.45rem; line-height: 1.25; }
-.hour .temp { font-size: 1.1rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-.hour .pop { color: var(--accent); font-size: .85rem; font-variant-numeric: tabular-nums; }
-
-.big { font-size: 2.15rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.big small { font-size: 1rem; color: var(--muted); font-weight: 600; }
-.sub { color: var(--muted); margin-top: .25rem; font-variant-numeric: tabular-nums; }
-canvas.chart { width: 100%; height: 5.5rem; display: block; margin-top: .5rem; }
-
-
-.energySummary { display: flex; gap: 2.5rem; flex-wrap: wrap; }
-.energySummary .label { color: var(--muted); }
-.energySummary .value { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.energySummary .cost { color: var(--accent); font-variant-numeric: tabular-nums; }
-.plugs { margin-top: .6rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-
-.nowPlaying { font-size: 1.3rem; font-weight: 650; line-height: 1.3; }
-.artist { color: var(--muted); margin-top: .3rem; }
 .empty { color: var(--muted); }
 
 @media (max-width: 60rem) {
@@ -252,7 +203,7 @@ canvas.chart { width: 100%; height: 5.5rem; display: block; margin-top: .5rem; }
   #grid {
     grid-template-columns: 1fr;
     grid-template-rows: none;
-    grid-template-areas: "weather" "room" "energy" "station" "media";
+    grid-template-areas: "weather" "room" "energy" "media";
   }
   .card { overflow: visible; }
   #clock { font-size: 2.4rem; }
@@ -464,18 +415,16 @@ body[data-widget="felis"] .felisBubble.show {
 body[data-widget="cards"] #felis,
 body[data-widget="media"] #felis,
 body[data-widget="cards"] .mediaCard,
-body[data-widget="cards"] .mediaTabs,
 body[data-widget="media"] header,
 body[data-widget="media"] #weatherCard,
 body[data-widget="media"] #roomCard,
 body[data-widget="media"] #energyCard,
-body[data-widget="media"] #stationheadCard,
 body[data-widget="media"] #panelSettingsButton,
 body[data-widget="media"] #panelSettings { display: none; }
 body[data-widget="cards"] #grid {
   grid-template-columns: 1fr;
   grid-template-rows: none;
-  grid-template-areas: "weather" "room" "energy" "station";
+  grid-template-areas: "weather" "room" "energy";
   overflow: auto;
 }
 body[data-widget="media"] #panel { padding: 0; }
@@ -486,7 +435,7 @@ body[data-widget="media"] #grid {
   gap: 0;
 }
 body[data-widget="media"] .mediaCard {
-  border: 0; border-radius: 0; padding: 2.6rem 0 0;
+  border: 0; border-radius: 0; padding: 0;
 }
 body[data-widget="media"] .mediaCard iframe { border-radius: 0; }
 body[data-widget="felis"] #pairing,

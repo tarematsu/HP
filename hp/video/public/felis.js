@@ -25,7 +25,7 @@
 // from a mixture distribution (sometimes a few minutes,
 // sometimes most of an hour, occasionally a short follow-up
 // line), and dashboard changes (CO2 crossing a threshold,
-// rain approaching, a new card charge, a track change) can
+// rain approaching, a new card charge) can
 // prompt a remark of their own, each with its own cooldown.
 //
 // She also answers speech. Tapping her (or the 話す button)
@@ -202,7 +202,6 @@ export function contextFromPayload(payload, now = new Date()) {
     const pop = num(hourly[String((startHour + offset) % 24)]?.pop);
     if (pop !== null) rainPop = Math.max(rainPop ?? 0, pop);
   }
-  const item = data.stationhead?.item ?? {};
   return {
     hour: now.getHours(),
     minute: now.getMinutes(),
@@ -211,15 +210,12 @@ export function contextFromPayload(payload, now = new Date()) {
     humidity,
     rainPop,
     cardTotalYen: num(data.card?.monthTotalYen),
-    playing: Boolean(data.stationhead?.playing),
-    trackName: typeof item.name === 'string' ? item.name : null,
-    trackArtist: typeof item.artist === 'string' ? item.artist : null,
   };
 }
 
 // A dashboard change worth remarking on, or null. Pure so
 // the thresholds stay testable; the caller applies per-line
-// cooldowns and probability (track changes are chatty).
+// cooldowns and probability.
 export function eventPhrase(previous, context) {
   if (!previous || !context) return null;
   if (previous.co2 !== null && previous.co2 < 1000
@@ -239,14 +235,6 @@ export function eventPhrase(previous, context) {
     return {
       id: 'card-used',
       sub: `+${yen(context.cardTotalYen - previous.cardTotalYen)}（今月 ${yen(context.cardTotalYen)}）`,
-    };
-  }
-  if (context.playing && context.trackName
-      && previous.trackName && context.trackName !== previous.trackName) {
-    return {
-      id: 'music',
-      sub: context.trackArtist
-        ? `${context.trackName} / ${context.trackArtist}` : context.trackName,
     };
   }
   return null;
@@ -354,15 +342,6 @@ export function replyToUtterance(rawText, context, random = Math.random) {
     };
   }
   if (/電気/.test(text)) return { id: 'electric', sub: '' };
-  if (/曲|音楽|流れて|歌/.test(text)) {
-    if (ctx.playing && ctx.trackName) {
-      return {
-        id: 'reply-track',
-        sub: ctx.trackArtist ? `${ctx.trackName} / ${ctx.trackArtist}` : ctx.trackName,
-      };
-    }
-    return { id: 'reply-track', sub: '今は流れてないみたい' };
-  }
   if (/ただいま/.test(text)) return { id: 'reply-home', sub: '', gesture: 'wave', scene: 'greeting' };
   if (/おはよう/.test(text)) return { id: 'reply-morning', sub: '', pose: 'stand', gesture: 'stretch', scene: 'greeting' };
   if (/こんばんは/.test(text)) return { id: 'reply-evening', sub: '', gesture: 'wave', scene: 'greeting' };
@@ -1243,7 +1222,6 @@ function initFelis() {
       environment: { history: [{ co2: 1240, temperature: 21.4, humidity: 44 }] },
       weather: { startHour: 10, hourly: { 10: { pop: 70 } } },
       card: { monthTotalYen: 21778 },
-      stationhead: { playing: true, item: { name: 'サンプル曲', artist: 'サンプルアーティスト' } },
     };
     later(() => speak('greet', { force: true }), 800);
   }
