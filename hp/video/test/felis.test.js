@@ -489,6 +489,16 @@ test('booth felis base is bundled, no outfit layer', async () => {
     /lieK > 0\.001/]) {
     assert.match(felis3dJs, marker);
   }
+  // Hands must not sink into her body either (2026-12-22
+  // re-audit on the skinned mesh): a body-clearance guard
+  // after every layer carries front-folded forearms in
+  // front of her belly/thighs, flares elbows, routes
+  // hands-behind outside her hips, and the tail segment
+  // rotations are low-passed so they cannot buzz.
+  for (const marker of [/clearArm/, /foldK/, /behindK/, /soloL/,
+    /tailLag/]) {
+    assert.match(felis3dJs, marker);
+  }
   // The bust grows only along the author's own BreastSlim
   // vector field in reverse (front only, back untouched);
   // the earlier ad-hoc displacement read unnatural, so no

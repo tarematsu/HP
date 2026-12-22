@@ -291,7 +291,7 @@ const STAND_STYLE_POSES = [
   { // elbow-hold: one hand reaching across her waist to
     // hold the other elbow, shy and compact
     armLX: -0.08, foreLX: -0.12,
-    armRX: -0.45, armRZ: 0.04, foreRX: -0.62, foreRZ: -1.20,
+    armRX: -0.32, armRZ: 0.04, foreRX: -0.55, foreRZ: -0.92,
     headX: 0.04, headZ: -0.09, spineZ: 0.02,
   },
   { // pigeon-toed: knees together, toes turned in a little,
@@ -661,9 +661,11 @@ const TAIL_STYLE_POSES = [
     lift: -0.06, curl: -0.85, tip: 0.30,
     swayAmp: 0.06, swayRate: 0.9, flick: 0.35, wrapScale: 1.0,
   },
-  { // excited-wag: fast, wide, happy
+  { // excited-wag: happy and lively, but the old
+    // amp 0.30 / rate 3.4 summed over five segments into
+    // a whip-like vibration (2026-12-22); keep it a wag.
     lift: 0.40, curl: 0.42, tip: 0.12,
-    swayAmp: 0.30, swayRate: 3.4, flick: 1.3, wrapScale: 0.7,
+    swayAmp: 0.16, swayRate: 2.2, flick: 0.8, wrapScale: 0.7,
   },
   { // sleepy-slow: barely moving, tip twitching in dreams
     lift: -0.14, curl: 0.72, tip: 0.22,
@@ -798,7 +800,7 @@ const SCENE_POSE_TABLES = {
     poses: [
       scenePose('head-down-clasp', [-0.15, 0.03], [-0.52, 0.50], [-0.15, -0.03], [-0.52, -0.50], { h: [0.26, 0.03], c: 0.10, sp: 0.08, p: [3, 3] }),
       scenePose('elbow-hold', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.18, -0.10], hy: 0.22, p: [3, 3] }),
-      scenePose('hands-to-mouth', [-0.40, -0.28], [-1.68, 0.38], [-0.40, 0.28], [-1.68, -0.38], { h: [0.20, 0], c: 0.08, p: [2, 2] }),
+      scenePose('hands-to-mouth', [-0.40, -0.42], [-1.68, 0.20], [-0.40, 0.42], [-1.68, -0.20], { h: [0.20, 0], c: 0.08, p: [2, 2] }),
       scenePose('drooped-arms', [0.12, 0.14], [-0.05, -0.05], [0.12, -0.14], [-0.05, 0.05], { h: [0.24, -0.05], c: 0.09, sp: 0.07, sh: -0.06, p: [0, 0] }),
       scenePose('self-hug', [-0.20, 0.10], [-0.95, 0.85], [-0.20, -0.10], [-0.95, -0.85], { h: [0.22, 0.06], c: 0.12, sp: 0.09, p: [3, 3], sw: 0.006 }),
       scenePose('one-cheek-rest', [-0.10, -0.62], [-1.75, -0.35], [0.08, -0.08], [-0.12, -0.05], { h: [0.16, 0.16], hz: 0.04, p: [2, 0] }),
@@ -874,7 +876,7 @@ const SCENE_POSE_TABLES = {
       smile: 0.5 },
     poses: [
       scenePose('hands-up', [-0.10, -2.25], [-0.55, -0.60], [-0.10, 2.25], [-0.55, 0.60], { h: [-0.08, 0], c: -0.05, p: [1, 1] }),
-      scenePose('mouth-cover', [-0.40, -0.28], [-1.68, 0.38], [-0.40, 0.28], [-1.68, -0.38], { h: [-0.04, 0.05], p: [1, 1] }),
+      scenePose('mouth-cover', [-0.40, -0.42], [-1.68, 0.20], [-0.40, 0.42], [-1.68, -0.20], { h: [-0.04, 0.05], p: [1, 1] }),
       scenePose('cheek-hands-startle', [-0.10, -0.70], [-1.74, -0.28], [-0.10, 0.70], [-1.74, 0.28], { h: [-0.06, -0.06], p: [1, 1], kn: [0.10, 0.10] }),
       scenePose('lean-back', [-0.30, -0.45], [-0.70, -0.35], [-0.30, 0.45], [-0.70, 0.35], { h: [-0.10, 0.04], c: -0.10, sp: -0.07, ry: 0.006, p: [1, 1] }),
       scenePose('one-hand-mouth', [-0.35, -0.05], [-1.58, 0.35], [-0.15, 0.30], [-0.65, 0.35], { h: [-0.03, -0.09], p: [1, 1] }),
@@ -892,7 +894,7 @@ const SCENE_POSE_TABLES = {
       scenePose('cheek-hands-shy', [-0.10, -0.68], [-1.72, -0.30], [-0.10, 0.68], [-1.72, 0.30], { h: [0.12, 0.08], hy: 0.25, p: [2, 2], ft: [-0.16, 0.16] }),
       scenePose('elbow-hold-shy', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.14, -0.10], hy: 0.32, p: [3, 3] }),
       scenePose('hands-behind-shy', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.10, 0.09], hy: -0.28, c: 0.04, ft: [-0.18, 0.18] }),
-      scenePose('mouth-cover-shy', [-0.40, -0.28], [-1.68, 0.38], [-0.40, 0.28], [-1.68, -0.38], { h: [0.13, -0.05], hy: 0.20, p: [2, 2] }),
+      scenePose('mouth-cover-shy', [-0.40, -0.42], [-1.68, 0.20], [-0.40, 0.42], [-1.68, -0.20], { h: [0.13, -0.05], hy: 0.20, p: [2, 2] }),
       scenePose('low-clasp-fidget', [-0.15, 0.03], [-0.52, 0.52], [-0.15, -0.03], [-0.52, -0.52], { h: [0.15, 0.06], hy: -0.22, p: [3, 3], sw: 0.010 }),
       scenePose('one-cheek-shy', [-0.10, -0.62], [-1.75, -0.35], [-0.15, -0.02], [-0.45, -0.42], { h: [0.11, 0.15], hy: 0.18, hz: 0.04, p: [2, 3] }),
       scenePose('chest-clasp-shy', [-0.40, -0.05], [-1.32, 0.38], [-0.40, 0.05], [-1.32, -0.38], { h: [0.13, -0.07], hy: -0.18, c: 0.05, p: [3, 3] }),
@@ -2341,19 +2343,109 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         * clamp((-armRZ - 0.1) / 0.8, 0, 1);
       const frontK = clamp(-armLX / 0.30, 0, 1)
         * clamp(-armRX / 0.30, 0, 1);
-      const sep = armsLow * frontK * clamp(Math.max(
-        bothCross / 0.30, s.listenK,
-        s.talking ? 0.60 : 0, tickleK, s.sit * 0.55), 0, 1);
+      const deepBoth = clamp((-foreLX - 1.20) / 0.50, 0, 1)
+        * clamp((-foreRX - 1.20) / 0.50, 0, 1);
+      const sep = clamp(Math.max(
+        armsLow * frontK * clamp(Math.max(
+          bothCross / 0.30, s.listenK,
+          s.talking ? 0.60 : 0, tickleK, s.sit * 0.55), 0, 1),
+        deepBoth * 0.40), 0, 1);
       if (sep > 0.001) {
-        armLX -= 0.10 * sep;
-        armRX += 0.07 * sep;
-        armLZ -= 0.05 * sep;
-        armRZ += 0.05 * sep;
-        foreLX = softElbow(foreLX - 0.12 * sep, armLX);
-        foreRX = softElbow(foreRX + 0.08 * sep, armRX);
-        foreLZ -= 0.16 * sep;
-        foreRZ += 0.08 * sep;
+        armLX -= 0.17 * sep;
+        armRX += 0.10 * sep;
+        armLZ -= 0.07 * sep;
+        armRZ += 0.07 * sep;
+        foreLX = softElbow(foreLX - 0.17 * sep, armLX);
+        foreRX = softElbow(foreRX + 0.11 * sep, armRX);
+        foreLZ -= 0.23 * sep;
+        foreRZ += 0.12 * sep;
       }
+      // Body-clearance guard, applied after every layer
+      // above (2026-12-22 re-audit: hands still sank into
+      // her belly, hips and thighs in clasped / crossed /
+      // elbow-hold / hands-behind poses, measured on the
+      // skinned mesh). A forearm folded across her front
+      // with the elbow tucked at her waist travels in the
+      // same depth plane as her torso, so the hand ends
+      // up inside it; real arms clear the body by carrying
+      // the upper arm a little forward and the elbow a
+      // little out. The same goes for a deep fold (hand
+      // toward chest/cheek) and for hands behind her,
+      // which must pass outside her hips, not through
+      // them. The left side clears a touch more than the
+      // right so clasped hands stack in depth instead of
+      // occupying the same plane. Raised arms (wave /
+      // stretch, elbow already out and up) are exempt,
+      // and a hand already resting on her hip (elbow well
+      // out) is barely moved.
+      const clearArm = (armX, armZ, foreX, foreZ, m, depthBias, soloK) => {
+        const down = m * armZ; // ~1.35 hanging, ~0 raised out
+        const across = m * foreZ; // + folds across her front
+        const lowK = clamp((down - 0.55) / 0.55, 0, 1);
+        const tuckedK = clamp((down - 0.85) / 0.50, 0, 1);
+        let x = armX;
+        let d = down;
+        let a = across;
+        // Folded across the front: carry it in front of
+        // her belly/thighs, elbow out. Measured on the
+        // skinned mesh, the forward carry only helps while
+        // the forearm still angles down (clasp, listening);
+        // once the elbow folds deep and the forearm lies
+        // across her (arms crossed, hands at chest),
+        // pitching the upper arm forward rotates the hand
+        // back into her torso, so there the clearance
+        // comes from flaring the elbow, reaching less far
+        // across, and easing the upper arm back upright.
+        const foldK = clamp((across - 0.12) / 0.55, 0, 1)
+          * lowK * (0.35 + 0.65 * tuckedK);
+        const shallowK = clamp((foreX + 1.35) / 0.50, 0, 1);
+        x -= 0.42 * foldK * depthBias * shallowK;
+        x += 0.18 * foldK * (1 - shallowK);
+        // One arm reaching across her waist to hold the
+        // other elbow (the other arm hangs): that hand
+        // travels the full width of her belly and sinks in
+        // halfway, so it reaches less far across and the
+        // elbow flares further out instead.
+        d -= 0.16 * soloK * foldK;
+        a -= 0.38 * soloK * foldK;
+        d -= (0.17 + 0.11 * (1 - shallowK)) * foldK;
+        a -= (0.15 + 0.13 * (1 - shallowK)) * foldK;
+        // Deep elbow fold: hand rises toward chest/face;
+        // keep it off the surface it approaches.
+        const deepK = clamp((-foreX - 1.05) / 0.55, 0, 1) * lowK;
+        x -= 0.20 * deepK * depthBias * (1 - foldK);
+        d -= 0.08 * deepK;
+        // Mid fold with the hand low (talking / idle fold):
+        // a smaller forward carry so the forearm does not
+        // rest inside her waist.
+        const midK = clamp((-foreX - 0.72) / 0.45, 0, 1)
+          * lowK * (1 - deepK) * clamp(1 - across / 0.45, 0, 1);
+        x -= 0.13 * midK * depthBias;
+        d -= 0.05 * midK;
+        // Hands behind her: elbows out and a little more
+        // extension, so the hands pass outside her hips
+        // and meet behind her instead of inside her.
+        const behindK = clamp((armX - 0.16) / 0.26, 0, 1) * lowK;
+        x += 0.14 * behindK;
+        d -= 0.34 * behindK;
+        a -= 0.14 * behindK;
+        // A hanging arm keeps a whisper of flare so the
+        // hand clears her thigh even at the inward extreme
+        // of the loose drift (the armpit-tickle clamp may
+        // still press it in, briefly and on purpose).
+        if (foreX > -0.75 && across < 0.30 && armX < 0.16) {
+          d = Math.min(d, 1.44 - 0.10 * (1 - tickleK));
+        }
+        return [x, m * d, m * a];
+      };
+      const soloL = clamp((foreLZ - 0.70) / 0.30, 0, 1)
+        * clamp((0.25 + foreRZ) / 0.25, 0, 1);
+      const soloR = clamp((-foreRZ - 0.70) / 0.30, 0, 1)
+        * clamp((0.25 - foreLZ) / 0.25, 0, 1);
+      [armLX, armLZ, foreLZ] = clearArm(
+        armLX, armLZ, foreLX, foreLZ, 1, 1.18, soloL);
+      [armRX, armRZ, foreRZ] = clearArm(
+        armRX, armRZ, foreRX, foreRZ, -1, 0.82, soloR);
       // Lying/sleeping, both hands tuck toward her cheek in
       // the curled styles; stagger them the same way in the
       // rolled frame so one hand rests over the other
@@ -2726,8 +2818,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         + (tzHead + tzCheek) * Math.sin(s.tickleT * 8) * 0.04;
       const curlWander = wob(39.9, 0.30) * 0.11 * loose;
       const flick = Math.pow(
-        Math.max(0, Math.sin(s.t * 0.53 + 1.2)), 24)
-        * (s.sleepy > 0.5 ? 0.10 : 0.38)
+        Math.max(0, Math.sin(s.t * 0.53 + 1.2)), 10)
+        * (s.sleepy > 0.5 ? 0.07 : 0.26)
         * tailStyle.flick * loose;
       // Asleep, the tail wraps around her curled body
       // instead of hanging straight behind her -- unless
@@ -2763,21 +2855,38 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           - u * 3.4 + 1.1) * tailAmp * 0.45;
         const arch = Math.sin(u * Math.PI) * 0.16
           * (0.4 + Math.abs(tailStyle.lift));
-        setAnim(name, null,
-          [tailBounce * (1 - 0.12 * i)
-              + sway * (0.35 + 0.85 * u) + sway2 * u
-              + wob(41.1 + i * 1.2, 0.9 + i * 0.08)
-                * (0.045 + 0.016 * i) * loose,
+        // Segment rotations sum along the chain, so each
+        // segment only carries a share of the sway/noise;
+        // the old shares stacked into an excessive tip
+        // vibration, worst in the excited-wag pattern.
+        const target = [tailBounce * (1 - 0.12 * i)
+              + sway * (0.20 + 0.55 * u) + sway2 * 0.70 * u
+              + wob(41.1 + i * 1.2, 0.55 + i * 0.05)
+                * (0.028 + 0.009 * i) * loose,
             (tailStyle.curl + floorSit * 1.30) * 0.42 * curlK
               + tailStyle.tip * 0.60 * tipK
               + curlWander * curlK + tailWrap * curlK
-              + sway * 0.45 + sway2 * 0.30
-              + wob(47.3 + i * 1.7, 0.62) * 0.05 * loose
+              + sway * 0.30 + sway2 * 0.20
+              + wob(47.3 + i * 1.7, 0.45) * 0.035 * loose
               + flick * tipK,
             -(tailStyle.lift + floorSit * 2.30) * 0.34 * (1 - 0.45 * u)
               - arch + u * u * 0.22
               - tailStyle.tip * 0.38 * tipK
-              - flick * 0.35 * tipK], null);
+              - flick * 0.35 * tipK];
+        // Low-pass the segment rotations so frame-time
+        // jitter and the sharper noise components cannot
+        // make the tail buzz; the slow sway passes through.
+        if (!s.tailLag) s.tailLag = TAIL_SEGS.map(() => null);
+        const lag = s.tailLag[i];
+        if (!lag) {
+          s.tailLag[i] = [...target];
+        } else {
+          const k = 1 - Math.exp(-13 * dt);
+          for (let j = 0; j < 3; j++) {
+            lag[j] += (target[j] - lag[j]) * k;
+          }
+        }
+        setAnim(name, null, s.tailLag[i], null);
       });
       return;
     }
