@@ -28,7 +28,8 @@ self.addEventListener('message', async (event) => {
     const voice = await speaker();
     const loadMs = performance.now() - started;
     const synthStarted = performance.now();
-    const { audio, sampleRate } = voice.speak(text, { voice: 'felis' });
+    const { audio, sampleRate } = voice.speak(text,
+      { voice: 'felis', speed: 1.15 });
     self.postMessage(
       { id, ok: true, audio, sampleRate, loadMs, synthMs: performance.now() - synthStarted },
       [audio.buffer]);

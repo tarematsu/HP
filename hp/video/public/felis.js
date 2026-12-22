@@ -316,6 +316,7 @@ function initFelis() {
   let ttsSeq = 0;
   const ttsPending = new Map();
   let ttsChain = Promise.resolve();
+  let liveQueue = 0;
   let audioContext = null;
   let currentPose = 'stand';
   let poseHoldUntil = 0;
@@ -746,6 +747,19 @@ function initFelis() {
       ttsWorker.postMessage({ id, text });
     });
   }
+  // Tell the bridge while chibi audio is queued/playing
+  // so it gates the mic (silence frames) and she does not
+  // recognize her own voice (2026-12-22). ms is how long
+  // the gate should hold from now; active:false (queue
+  // empty) cuts it back to the bridge's short tail.
+  function notifySpeaking(active, ms) {
+    if (!bridge || bridge.readyState !== 1) return;
+    try {
+      bridge.send(JSON.stringify({
+        type: 'speaking', active, ms: Math.round(ms),
+      }));
+    } catch { /* bridge went away */ }
+  }
   async function playLiveSentence(text) {
     const { audio, sampleRate } = await liveSynthesize(text);
     audioContext ??= new (window.AudioContext
@@ -771,6 +785,10 @@ function initFelis() {
     };
     await new Promise((resolve) => {
       source.addEventListener('ended', resolve, { once: true });
+      // Actual playback length, so the mic gate covers
+      // the whole sentence even if the queue estimate
+      // was short.
+      notifySpeaking(true, buffer.duration * 1000 + 500);
       source.start();
       follow();
     });
@@ -782,9 +800,21 @@ function initFelis() {
   // mouth frames / flutter still show her talking).
   function speakLive(text) {
     if (!liveVoice || !text.trim()) return;
+    liveQueue += 1;
+    // Queue start: gate from now, generously estimated
+    // (synthesis + playback); the playback-start notice
+    // refines it and queue-empty cuts it to the tail.
+    notifySpeaking(true, text.length * 220 + 2000);
     ttsChain = ttsChain
       .then(() => playLiveSentence(text))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        liveQueue -= 1;
+        if (liveQueue <= 0) {
+          liveQueue = 0;
+          notifySpeaking(false, 0);
+        }
+      });
   }
   function feedLiveVoice(fullText, final) {
     if (!liveVoice) return;
@@ -851,6 +881,11 @@ function initFelis() {
         socket.send(JSON.stringify({
           type: 'voice', engine: liveVoice ? 'live' : 'bridge',
         }));
+        if (liveQueue > 0) {
+          socket.send(JSON.stringify({
+            type: 'speaking', active: true, ms: 10_000,
+          }));
+        }
       } catch { /* bridge may not accept notices */ }
       if (conversationState === 'offline') {
         conversationState = 'idle';

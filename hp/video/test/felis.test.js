@@ -23,6 +23,8 @@ const css = await readFile(new URL('../public/panel.css', import.meta.url), 'utf
 const felisJs = await readFile(new URL('../public/felis.js', import.meta.url), 'utf8');
 const felis2dJs = await readFile(new URL('../public/felis2d.js', import.meta.url), 'utf8');
 const felis3dJs = await readFile(new URL('../public/felis3d.js', import.meta.url), 'utf8');
+const ttsWorkerJs = await readFile(
+  new URL('../public/felis-tts-worker.js', import.meta.url), 'utf8');
 
 test('felis shell is wired into the panel under the strict CSP', () => {
   assert.match(html, /id="felis"/);
@@ -115,6 +117,18 @@ test('conversation bridge messages are validated', () => {
   assert.match(felisJs, /addEventListener\('felis-conversation'/);
   assert.doesNotMatch(felisJs, /type: 'talk'/);
   assert.match(css, /#felis\.listening \.felisFigure/);
+});
+
+test('live voice gates the mic and speaks a little faster', () => {
+  // Queue start, playback start (actual duration) and
+  // queue empty all notify the bridge, which gates the
+  // mic so she does not recognize her own chibi voice.
+  assert.match(felisJs, /type: 'speaking', active, ms:/);
+  assert.match(felisJs, /notifySpeaking\(true, text\.length \* 220 \+ 2000\)/);
+  assert.match(felisJs,
+    /notifySpeaking\(true, buffer\.duration \* 1000 \+ 500\)/);
+  assert.match(felisJs, /notifySpeaking\(false, 0\)/);
+  assert.match(ttsWorkerJs, /speed: 1\.15/);
 });
 
 test('turnaround views keep her coherent from every angle', async () => {
