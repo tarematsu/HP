@@ -1739,7 +1739,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       pickStyle('sit', false);
       s.nextSitShiftAt = s.t + 34 + Math.random() * 26;
     }
-    s.mouth = ease(s.mouth, s.mouthTarget, 18);
+    // Mouth follows playback frames (40ms): open fast,
+    // close faster so it shuts promptly when audio ends.
+    s.mouth = ease(s.mouth, s.mouthTarget,
+      s.mouthTarget < s.mouth ? 34 : 26);
     s.gazeX = ease(s.gazeX, s.gazeTX, 6);
     s.gazeY = ease(s.gazeY, s.gazeTY, 6);
     s.tilt = ease(s.tilt, s.tiltT, 6);

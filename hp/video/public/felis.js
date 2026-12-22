@@ -78,6 +78,21 @@ export function parseConversationMessage(raw) {
     return CONVERSATION_SCENES.includes(data.scene)
       ? { type: 'scene', scene: data.scene } : null;
   }
+  if (data.type === 'mouth') {
+    // One playback frame's loudness from the bridge sink,
+    // with how long until that frame is actually heard
+    // (the device queue backlog), so the mouth moves with
+    // the audio instead of the ahead-of-audio transcript.
+    if (typeof data.level !== 'number'
+        || !Number.isFinite(data.level)) return null;
+    const delayMs = typeof data.delayMs === 'number'
+      && Number.isFinite(data.delayMs) ? data.delayMs : 0;
+    return {
+      type: 'mouth',
+      level: Math.min(1, Math.max(0, data.level)),
+      delayMs: Math.min(500, Math.max(0, delayMs)),
+    };
+  }
   return null;
 }
 
@@ -260,6 +275,10 @@ function initFelis() {
   let bridgeRetryMs = 2000;
   let mouthFrame = 0;
   let mouthUntil = 0;
+  let mouthTimers = [];
+  let mouthWatchdog = 0;
+  let sawMouthFrames = false;
+  let lastTranscriptLen = 0;
   let currentPose = 'stand';
   let poseHoldUntil = 0;
   const timers = new Set();
@@ -461,14 +480,53 @@ function initFelis() {
   // The fixed right-hand chat + mouth follow the real
   // voice-call session via the bridge, Muse-chat style:
   // her TranscriptDelta text streams into one left-hand
-  // message a little ahead of the audio (mouth flutters
-  // while it arrives), and the user's recognized speech
-  // lands as a right-hand bubble when the bridge sends it.
+  // message a little ahead of the audio, and the user's
+  // recognized speech lands as a right-hand bubble when
+  // the bridge sends it. The mouth itself is driven by
+  // the bridge's playback frames ({type:'mouth'}: frame
+  // loudness + queue delay), NOT by the transcript --
+  // transcript-driven flutter ran ahead of the voice and
+  // kept flapping long after playback ended
+  // (2026-12-22). A watchdog closes the mouth promptly
+  // once frames stop arriving.
   function setMouth(open) {
     root.style.setProperty('--mouth', open.toFixed(3));
     figureApi.setMouth(open);
   }
 
+  function closeMouth() {
+    for (const id of mouthTimers) clearTimeout(id);
+    mouthTimers = [];
+    clearTimeout(mouthWatchdog);
+    mouthWatchdog = 0;
+    mouthUntil = 0;
+    cancelAnimationFrame(mouthFrame);
+    setMouth(0);
+  }
+
+  function applyMouthFrame(level, delayMs) {
+    sawMouthFrames = true;
+    const at = performance.now() + delayMs;
+    mouthUntil = Math.max(mouthUntil, at + 40);
+    const id = setTimeout(() => {
+      mouthTimers = mouthTimers.filter((t) => t !== id);
+      if (conversationState === 'speaking') setMouth(level);
+    }, delayMs);
+    mouthTimers.push(id);
+    // Playback frames arrive every ~40ms while she talks;
+    // if none has been scheduled past the watchdog, the
+    // audio has ended -- close right away instead of
+    // waiting for a state flip.
+    clearTimeout(mouthWatchdog);
+    mouthWatchdog = setTimeout(() => {
+      if (performance.now() >= mouthUntil - 40) closeMouth();
+    }, delayMs + 160);
+  }
+
+  // Fallback for a bridge too old to send mouth frames:
+  // flutter for the newly arrived delta's reading time
+  // only (the old cumulative-length version overshot the
+  // end of every reply by seconds).
   function flutterMouth(ms) {
     mouthUntil = Math.max(mouthUntil, performance.now() + ms);
     cancelAnimationFrame(mouthFrame);
@@ -553,7 +611,7 @@ function initFelis() {
     if (conversationState === 'listening') {
       figureApi.setScene?.('listening', 12);
     }
-    if (conversationState !== 'speaking') setMouth(0);
+    if (conversationState !== 'speaking') closeMouth();
     renderConversationStatus();
     renderChatState();
   }
@@ -564,14 +622,27 @@ function initFelis() {
     if (message.type === 'state') {
       conversationState = message.state;
       applyConversationState();
-    } else if (message.type === 'transcript') {
+    } else if (message.type === 'mouth') {
       if (conversationState !== 'speaking') {
         conversationState = 'speaking';
         applyConversationState();
       }
+      applyMouthFrame(message.level, message.delayMs);
+    } else if (message.type === 'transcript') {
+      // Text streams ahead of the audio: show it in chat,
+      // but do not start the talking pose/mouth from it
+      // when playback frames drive the mouth.
+      if (!sawMouthFrames && conversationState !== 'speaking') {
+        conversationState = 'speaking';
+        applyConversationState();
+      }
       showFelisChat(message.text, message.final);
-      // Roughly the reading time of the streamed sentence.
-      flutterMouth(Math.max(900, message.text.length * 170));
+      if (!sawMouthFrames) {
+        const delta = Math.max(0,
+          message.text.length - lastTranscriptLen);
+        flutterMouth(Math.min(4000, Math.max(500, delta * 170)));
+      }
+      lastTranscriptLen = message.final ? 0 : message.text.length;
     } else if (message.type === 'user') {
       showUserChat(message.text, message.final);
     } else if (message.type === 'scene') {

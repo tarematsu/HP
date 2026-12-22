@@ -93,6 +93,14 @@ test('conversation bridge messages are validated', () => {
     { type: 'user', text: 'ただいま', final: true });
   assert.deepEqual(parseConversationMessage({ type: 'scene', scene: 'joy' }),
     { type: 'scene', scene: 'joy' });
+  // Playback-frame mouth levels are clamped, delay capped.
+  assert.deepEqual(
+    parseConversationMessage({ type: 'mouth', level: 0.6, delayMs: 120 }),
+    { type: 'mouth', level: 0.6, delayMs: 120 });
+  assert.deepEqual(
+    parseConversationMessage({ type: 'mouth', level: 2, delayMs: 9999 }),
+    { type: 'mouth', level: 1, delayMs: 500 });
+  assert.equal(parseConversationMessage({ type: 'mouth', level: 'x' }), null);
   assert.equal(parseConversationMessage({ type: 'state', state: 'bogus' }), null);
   assert.equal(parseConversationMessage({ type: 'scene', scene: 'bogus' }), null);
   assert.equal(parseConversationMessage({ type: 'transcript', text: 42 }), null);
