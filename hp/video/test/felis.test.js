@@ -964,6 +964,21 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     ['Body', 'Hair.001', 'Ear.001', 'Hairpin']);
   assert.ok(base.gltf.extras?.headSetScaled?.bounds?.['Ear.001']
     ?.[1]?.[1] > 1.15);
+  // Pink marks softened to the skin/pink midpoint
+  // (2026-12-23 user request,
+  // scripts/soften-felis-pink-marks.py): breast-tip
+  // dots and crotch line blended halfway back to skin.
+  const pinkSoft = base.gltf.extras?.pinkMarksSoftened;
+  assert.equal(pinkSoft?.blendToSkin, 0.5);
+  assert.deepEqual(pinkSoft?.skin, [254, 195, 177]);
+  for (let i = 0; i < 3; i++) {
+    for (let c = 0; c < 3; c++) {
+      const mid = (pinkSoft.centresBefore[i][c]
+        + pinkSoft.skin[c]) / 2;
+      assert.ok(Math.abs(pinkSoft.centresAfter[i][c] - mid) <= 6,
+        `pink centre ${i} channel ${c}`);
+    }
+  }
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
