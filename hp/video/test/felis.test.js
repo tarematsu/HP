@@ -571,6 +571,15 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // body unchanged. Iris hue-shifted blue -> Felis pink.
   assert.equal(base.gltf.extras?.victoriaFace, true);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
+  // Natural shoulder (2026-12-23,
+  // scripts/natural-felis-shoulder.py): the deltoid ball
+  // (radius ~1.52x the arm tube, flat top, abrupt shell
+  // edge) read as a puff sleeve. Radial profile measured
+  // against Vita (pixiv VRoid beta sample, sleeveless,
+  // shoulder/arm radius ~1.2) shrinks it asymmetrically:
+  // top flattened into a slope, underside lifted into an
+  // armpit, gated by UpperArm weights so chest is intact.
+  assert.equal(base.gltf.extras?.naturalShoulderVita, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
