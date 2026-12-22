@@ -627,6 +627,18 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.equal(base.gltf.extras?.whiteBustHairAdjusted?.earDy, -0.01);
   assert.ok(base.gltf.extras?.whiteBustHairAdjusted?.bust
     ?.maxForwardMm > 10);
+  // Bust shape smoothed (2026-12-23,
+  // scripts/polish-felis-bust-shape.py): masked Taubin
+  // smoothing plus slope fill / apex pull-back so the
+  // enlarged lobes read as one curve instead of cones,
+  // underbust AO softened, bustOriginal rewritten in its
+  // existing sparse storage so the outfit shape and the
+  // GLB size stay put.
+  assert.equal(base.gltf.extras?.bustShapeSmoothed?.iterations, 32);
+  assert.ok(base.gltf.extras?.bustShapeSmoothed?.apexZAfter
+    < base.gltf.extras?.bustShapeSmoothed?.apexZBefore);
+  assert.ok(base.gltf.extras?.bustShapeSmoothed
+    ?.morphOmittedMaxMm < 2.5);
   const strand = base.gltf.materials.find(
     (m) => m.name === 'WhiteStrand');
   // Strand colour is now the white/hair midpoint (below),
