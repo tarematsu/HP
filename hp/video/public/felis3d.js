@@ -1557,6 +1557,11 @@ void main() {
     else ob.rgb = pow(ob.rgb, vec3(0.4545));
     ob.rgb *= vColor;
     if (uAlphaTest > 0.5 && ob.a < 0.5) discard;
+    // MASK cutout: mip averaging with the atlas's unused
+    // transparent (black) texels drags sampled alpha below
+    // 1 and darkens RGB with it; un-premultiply so the
+    // surviving texels keep their authored colour.
+    if (uAlphaTest > 0.5) ob.rgb /= max(ob.a, 0.5);
     gl_FragColor = vec4(ob.rgb * uOutlineStyle.rgb,
       uOutlineStyle.a);
     return;
@@ -1566,6 +1571,18 @@ void main() {
   else base.rgb = pow(base.rgb, vec3(0.4545));
   base.rgb *= vColor;
   if (uAlphaTest > 0.5 && base.a < 0.5) discard;
+  // MASK is cutout only, never translucent: the BOOTH
+  // outfit textures are PNG atlases whose unused regions
+  // are transparent black, so mip averaging pulled the
+  // sampled alpha under 1 across the cloth and the whole
+  // outfit blended see-through (2026-12-23; the JPEG-
+  // textured witch/winter outfits were unaffected).
+  // Force opaque and un-premultiply the mip-darkened RGB.
+  // BLEND pieces (glasses lenses) keep their alpha.
+  if (uAlphaTest > 0.5) {
+    base.rgb /= max(base.a, 0.5);
+    base.a = 1.0;
+  }
   // Cheek blush blooms with shy/joy/ecstasy (uBlush set
   // only on the face mesh; spots are the painted blush
   // UVs, measured on the cheek verts).

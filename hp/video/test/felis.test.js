@@ -1129,5 +1129,12 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.match(felis3dJs,
     /node\.mesh !== undefined && source\.meshes\[node\.mesh\]/);
   assert.match(felis3dJs, /seenOutfitMeshes/);
+  // MASK cutout cloth renders opaque: mip averaging with
+  // the PNG atlas's transparent unused regions pulled
+  // sampled alpha under 1 and every later BOOTH outfit
+  // blended see-through (2026-12-23). BLEND lenses keep
+  // their alpha.
+  assert.match(felis3dJs,
+    /base\.rgb \/= max\(base\.a, 0\.5\);\s+base\.a = 1\.0;/);
   assert.doesNotMatch(felis3dJs, /https?:\/\//);
 });
