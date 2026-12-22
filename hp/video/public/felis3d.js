@@ -42,6 +42,11 @@ export const FELIS_OUTFITS = [
   { id: 'maid', label: 'メイド', url: '/felis/outfit-maid.glb' },
   { id: 'sailor', label: 'セーラー', url: '/felis/outfit-sailor.glb' },
   { id: 'miko', label: '巫女', url: '/felis/outfit-miko.glb' },
+  // BOOTH free outfits: licence bars redistribution, so
+  // these are not bundled; the panel reads them from R2
+  // as a paired device (see hp/cloud/src/outfit.ts).
+  { id: 'witch', label: '白魔女', url: '/v1/outfit/witch' },
+  { id: 'winter', label: '冬服', url: '/v1/outfit/winter' },
 ];
 export const felisOutfitUrl = (id) =>
   FELIS_OUTFITS.find((outfit) => outfit.id === id)?.url ?? null;
@@ -1747,7 +1752,10 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     if (outfitCache.has(id)) return outfitCache.get(id);
     const pending = (async () => {
       try {
-        const res = await fetch(felisOutfitUrl(id));
+        const token = localStorage.getItem('hp-panel-token') ?? '';
+        const res = await fetch(felisOutfitUrl(id), {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
         if (!res.ok) return null;
         const outfitModel = parseGlb(
           await res.arrayBuffer(), jointNames);

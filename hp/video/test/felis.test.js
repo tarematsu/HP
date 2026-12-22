@@ -991,13 +991,15 @@ test('idle sneeze/cough/scratch motions', async () => {
 test('outfit bar picks a lazy outfit layer over the base body', async () => {
   const { FELIS_OUTFITS, felisOutfitUrl, normalizeFelisOutfit } =
     await import('../public/felis3d.js');
-  // Four outfits, same-origin GLBs next to the base body,
-  // fitted on the same skeleton; null means the base body.
+  // Six outfits fitted on the same skeleton; null means
+  // the base body. The BOOTH pair is not bundled (licence
+  // bars redistribution) and reads from R2 paired-only.
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.id),
-    ['dress', 'maid', 'sailor', 'miko']);
+    ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter']);
   assert.deepEqual(FELIS_OUTFITS.map((o) => o.url), [
     '/felis/outfit-dress.glb', '/felis/outfit-maid.glb',
     '/felis/outfit-sailor.glb', '/felis/outfit-miko.glb',
+    '/v1/outfit/witch', '/v1/outfit/winter',
   ]);
   assert.equal(felisOutfitUrl('maid'), '/felis/outfit-maid.glb');
   assert.equal(felisOutfitUrl('bogus'), null);
@@ -1007,13 +1009,13 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.equal(normalizeFelisOutfit('sailor'), 'sailor');
   assert.equal(normalizeFelisOutfit('bogus'), undefined);
   assert.deepEqual(FELIS_OUTFIT_IDS,
-    ['dress', 'maid', 'sailor', 'miko']);
+    ['dress', 'maid', 'sailor', 'miko', 'witch', 'winter']);
   assert.equal(FELIS_OUTFIT_STORAGE_KEY, 'felis-outfit');
   assert.equal(normalizeOutfitChoice('miko'), 'miko');
   assert.equal(normalizeOutfitChoice(''), null);
   assert.equal(normalizeOutfitChoice('bogus'), null);
   assert.equal(normalizeOutfitChoice(null), null);
-  // Five buttons at the bottom: base body plus the four
+  // Seven buttons at the bottom: base body plus the six
   // outfits, in order, with pressed state for the pick.
   const bar = html.match(/<nav id="outfitBar"[\s\S]*?<\/nav>/)[0];
   const buttons = [...bar.matchAll(
@@ -1025,6 +1027,8 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
     ['maid', 'false', 'メイド'],
     ['sailor', 'false', 'セーラー'],
     ['miko', 'false', '巫女'],
+    ['witch', 'false', '白魔女'],
+    ['winter', 'false', '冬服'],
   ]);
   // Glass pill centred on the bottom edge, width capped
   // so it never reaches the reload button's corner;
@@ -1054,7 +1058,7 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   // matrices on the shared animated joint worlds. Joint
   // slots follow jointNames so a body-only outfit skin
   // still lands on the right bones.
-  assert.match(felis3dJs, /fetch\(felisOutfitUrl\(id\)\)/);
+  assert.match(felis3dJs, /fetch\(felisOutfitUrl\(id\), \{/);
   assert.match(felis3dJs, /outfitCache/);
   assert.match(felis3dJs, /outfitCache\.delete\(id\)/);
   assert.match(felis3dJs,

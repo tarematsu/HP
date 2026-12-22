@@ -30,6 +30,7 @@ import {
 import { getDeviceSync } from "./device_sync";
 import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readTokenUsage, receiveTokenUsage } from "./token_usage";
+import { readOutfit } from "./outfit";
 import { readAssets, receiveAssets } from "./assets";
 import {
   readEnvironmentHistory,
@@ -473,6 +474,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveTokenUsage(request, env)
       : readTokenUsage(request, env);
+  }
+
+  if (path.startsWith("/v1/outfit/")) {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    // BOOTH outfits: licence bars redistribution, so the
+    // GLBs sit in R2 and only a paired device reads them.
+    if (!await authorizedAssetsRead(request, env)) return unauthorized();
+    return readOutfit(env, path.slice("/v1/outfit/".length));
   }
 
   if (path === "/v1/refresh") {
