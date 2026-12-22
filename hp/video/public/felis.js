@@ -180,6 +180,16 @@ export function shouldHum({ hour, state, hidden, reduced }) {
     && !hidden && !reduced;
 }
 
+// Cute little ear/tail sounds (2026-12-22): same idle
+// gating as humming, plus a throttle so they stay an
+// occasional accent, never a jingle loop. Pure.
+export function shouldCuteSound({
+  hour, state, hidden, reduced, lastAt, now,
+}) {
+  return shouldHum({ hour, state, hidden, reduced })
+    && now - lastAt >= 20_000;
+}
+
 // Irregular pose changes: standing only (sitting, lying
 // down and sleeping were removed 2026-12-22), with
 // stretch/wave gestures in between. Pure so the weighting
@@ -445,6 +455,8 @@ function initFelis() {
         setPose('stand', { holdMs });
       }
       figureApi.gesture(action.gesture, action.side ?? 1);
+      // Her tail sways with every gesture: soft swish.
+      cuteSound('tail');
       if (action.gesture === 'panel') {
         // Slide the whole stage toward that side's panel
         // so her reaching hand actually lands over the
@@ -915,6 +927,8 @@ function initFelis() {
       showUserChat(message.text, message.final);
     } else if (message.type === 'scene') {
       figureApi.setScene?.(message.scene);
+      // Scene changes perk/droop her ears.
+      cuteSound('ear');
     }
   }
 
@@ -946,6 +960,7 @@ function initFelis() {
         conversationState = 'idle';
         applyConversationState();
       }
+      sendEnv();
     });
     socket.addEventListener('message', (event) => {
       handleConversationMessage(event.data);
@@ -1041,6 +1056,7 @@ function initFelis() {
     if (!onFelisBody(tapX, tapY)) return;
     const { zone, side } = tickleZone(tapX, tapY);
     figureApi.tickle(zone, side);
+    if (zone === 'ear' || zone === 'tail') cuteSound(zone);
     // No touch report here: click also fires for mouse
     // and synthetic taps, which must not count as
     // touching her. Real finger taps report from the
@@ -1153,6 +1169,110 @@ function initFelis() {
     later(humNow, 2500);
   }
   later(humTick, rand(2 * 60_000, 6 * 60_000));
+
+  // --- cute ear/tail sounds --------------------------------
+  // A tiny bell ping when her ears perk (scene change,
+  // ear tickle) and a soft swish when her tail moves
+  // (gestures, tail tickle), plus an irregular idle one
+  // now and then. WebAudio synthesis only, very quiet,
+  // throttled, never in sleep hours or during a call;
+  // the bridge mic gate is told so she does not hear it.
+  let lastCuteSoundAt = 0;
+  function cuteSound(kind) {
+    const now = Date.now();
+    if (humNodes || !shouldCuteSound({
+      hour: new Date().getHours(),
+      state: conversationState,
+      hidden: document.hidden,
+      reduced,
+      lastAt: lastCuteSoundAt,
+      now,
+    })) return false;
+    lastCuteSoundAt = now;
+    audioContext ??= new (window.AudioContext
+      || window.webkitAudioContext)();
+    audioContext.resume().catch(() => {});
+    const ctx = audioContext;
+    const t0 = ctx.currentTime + 0.03;
+    if (kind === 'ear') {
+      // Two soft bell pings, rising.
+      for (const [offset, freq] of [[0, 1568], [0.11, 2093]]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, t0 + offset);
+        gain.gain.linearRampToValueAtTime(0.045, t0 + offset + 0.015);
+        gain.gain.exponentialRampToValueAtTime(
+          0.0001, t0 + offset + 0.32);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t0 + offset);
+        osc.stop(t0 + offset + 0.36);
+      }
+    } else {
+      // Tail swish: filtered noise sweeping up, very soft.
+      const length = Math.floor(ctx.sampleRate * 0.38);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i += 1) {
+        data[i] = (Math.random() * 2 - 1)
+          * Math.sin(Math.PI * i / length);
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.Q.value = 2.2;
+      band.frequency.setValueAtTime(650, t0);
+      band.frequency.exponentialRampToValueAtTime(1900, t0 + 0.34);
+      const gain = ctx.createGain();
+      gain.gain.value = 0.05;
+      source.connect(band).connect(gain).connect(ctx.destination);
+      source.start(t0);
+    }
+    if (bridge?.readyState === 1) {
+      try {
+        bridge.send(JSON.stringify(
+          { type: 'speaking', active: true, ms: 700 }));
+      } catch { /* older bridge: ignore */ }
+    }
+    console.info('[felis] cute sound', kind);
+    return true;
+  }
+  function cuteTick() {
+    later(cuteTick, rand(50_000, 150_000));
+    if (Math.random() < 0.55) {
+      cuteSound(Math.random() < 0.5 ? 'ear' : 'tail');
+    }
+  }
+  later(cuteTick, rand(30_000, 90_000));
+
+  // --- room/electricity numbers for chatter ----------------
+  // panel.js hands over the dashboard's CO2 / room
+  // temperature / electricity figures on every render;
+  // forward the latest to the bridge (and again on
+  // reconnect) so its irregular chatter can mention
+  // them. Numbers only, validated again bridge-side.
+  let latestEnv = null;
+  function sendEnv() {
+    if (!latestEnv || bridge?.readyState !== 1) return;
+    try {
+      bridge.send(JSON.stringify({ type: 'env', ...latestEnv }));
+    } catch { /* bridge went away */ }
+  }
+  addEventListener('felis-env', (event) => {
+    const detail = event.detail ?? {};
+    const pick = (v) => (typeof v === 'number'
+      && Number.isFinite(v) ? v : null);
+    latestEnv = {
+      co2: pick(detail.co2),
+      temperature: pick(detail.temperature),
+      humidity: pick(detail.humidity),
+      elecMonthKwh: pick(detail.elecMonthKwh),
+      elecTodayKwh: pick(detail.elecTodayKwh),
+    };
+    sendEnv();
+  });
 
   // Irregular pose changes between conversations. Speaking
   // or listening, hidden pages and reduced-motion pause it.

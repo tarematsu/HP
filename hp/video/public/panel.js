@@ -280,6 +280,26 @@ function render(payload) {
   renderWeather(document.getElementById('weatherCard'), data.weather);
   renderRoom(document.getElementById('roomCard'), data.environment);
   renderEnergy(document.getElementById('energyCard'), data.octopus, data.switchbot);
+  // Hand the room/electricity numbers to felis.js, which
+  // forwards them to the conversation bridge so her
+  // irregular chatter can mention CO2 / room temperature /
+  // electricity use (2026-12-22). Same dashboard payload,
+  // no extra fetch, no D1 growth; the bridge itself holds
+  // no credentials and never sees the panel token.
+  const room = latestEnvironment(data.environment);
+  const octopus = record(data.octopus);
+  const profile = list(octopus.profile);
+  const today = profile.length ? record(profile[profile.length - 1]) : {};
+  dispatchEvent(new CustomEvent('felis-env', {
+    detail: {
+      co2: room?.co2 ?? null,
+      temperature: room?.temperature ?? null,
+      humidity: room?.humidity ?? null,
+      elecMonthKwh: num(record(octopus.thisMonth).projectedUsage),
+      elecTodayKwh: today.currentComplete
+        ? num(today.currentTotal) : null,
+    },
+  }));
 }
 
 const DEMO = {

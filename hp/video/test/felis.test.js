@@ -11,6 +11,7 @@ import {
   nextPose,
   onFelisBody,
   parseConversationMessage,
+  shouldCuteSound,
   shouldHum,
   tickleZone,
   touchGesture,
@@ -895,4 +896,16 @@ test('occasional humming uses short original/traditional tunes, idle only', () =
   assert.match(felisJs, /function humTick\(\)/);
   assert.match(felisJs, /type: 'speaking', active: true/);
   assert.match(felisJs, /if \(conversationState !== 'idle'\) stopHum\(\)/);
+});
+
+test('cute ear/tail sounds are throttled and idle-only', () => {
+  const base = { hour: 22, state: 'idle', hidden: false,
+    reduced: false, lastAt: 0, now: 100_000 };
+  assert.equal(shouldCuteSound(base), true);
+  assert.equal(shouldCuteSound({ ...base, now: 10_000 }), false);
+  assert.equal(shouldCuteSound({ ...base, hour: 13 }), false);
+  assert.equal(shouldCuteSound({ ...base, state: 'speaking' }), false);
+  assert.match(felisJs, /function cuteSound\(kind\)/);
+  assert.match(felisJs, /cuteSound\('tail'\)/);
+  assert.match(felisJs, /type: 'env'/);
 });
