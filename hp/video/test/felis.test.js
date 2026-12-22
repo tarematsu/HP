@@ -307,11 +307,16 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.ok(FELIS_LIGHT.moonColor[2] > FELIS_LIGHT.moonColor[0]);
   assert.match(felis3dJs, /rimMoon/);
   // Overall gloss stays restrained under the two-lamp rig.
+  // Hair alone carries a stronger angel-ring band for the
+  // anime-illustration look (defined band, tight spec,
+  // low sheen, cel steps in the shader).
   for (const name of ['hair', 'nail', 'skin', 'face', 'other']) {
     const [spec, , rim, sheen, band] = glossOfMaterial(name);
     assert.ok(spec <= 0.36 && rim <= 0.25 && sheen <= 0.07
-      && band <= 0.22, name);
+      && band <= (name === 'hair' ? 0.34 : 0.22), name);
   }
+  assert.match(felis3dJs, /Anime-illustration hair/);
+  assert.match(felis3dJs, /float cel =/);
   assert.match(css, /at 26% 12%/);
   assert.match(css, /at 74% 12%/);
   assert.match(css, /at 59% 23%/);
