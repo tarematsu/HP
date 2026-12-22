@@ -198,6 +198,32 @@ export function onFelisBody(x, y) {
   return Math.abs(x - 0.5) <= half;
 }
 
+// Classify a finished pointer gesture for touch
+// reporting, or null when it must not count as touching
+// her (2026-12-22 phantom-pet fix). Only a real finger
+// or pen counts: mouse and synthetic clicks (xdotool
+// verification taps, reload scripts, dispatched events)
+// used to report "(撫でた)" when nobody had touched her.
+// The gesture must also start AND end on her body -- a
+// drag that began on a card and merely ended over her
+// is not petting -- and finish promptly, so a stale
+// pointerdown cannot pair with a much later pointerup.
+// Pure for tests.
+export function touchGesture({
+  pointerType, isTrusted, startOnBody, endOnBody,
+  travelPx, durationMs,
+}) {
+  if (!isTrusted) return null;
+  if (pointerType !== 'touch' && pointerType !== 'pen') {
+    return null;
+  }
+  if (!startOnBody || !endOnBody) return null;
+  if (durationMs > 4000) return null;
+  if (travelPx >= 42) return '撫でた';
+  if (travelPx <= 14 && durationMs <= 700) return '触った';
+  return null;
+}
+
 // Where she should look for a tap / pointer at a screen
 // point, relative to her face: -1..1 on each axis (left /
 // up negative, right / down positive), saturating at the
@@ -613,20 +639,40 @@ function initFelis() {
       y: rect.height ? (event.clientY - rect.top) / rect.height : 0.5,
     };
   }
+  // One tracked finger at a time, matched by pointerId,
+  // cleared on cancel: a second finger, a cancelled
+  // gesture or a pointerup with no matching down can
+  // never be misread as petting her.
   let strokeStart = null;
   figure.addEventListener('pointerdown', (event) => {
-    strokeStart = { x: event.clientX, y: event.clientY };
+    const { x, y } = figurePoint(event);
+    strokeStart = {
+      id: event.pointerId,
+      x: event.clientX, y: event.clientY,
+      at: performance.now(),
+      onBody: onFelisBody(x, y),
+    };
+  }, { passive: true });
+  figure.addEventListener('pointercancel', (event) => {
+    if (strokeStart?.id === event.pointerId) strokeStart = null;
   }, { passive: true });
   figure.addEventListener('pointerup', (event) => {
-    if (!strokeStart) return;
-    const travel = Math.hypot(event.clientX - strokeStart.x,
-      event.clientY - strokeStart.y);
+    if (!strokeStart || strokeStart.id !== event.pointerId) return;
+    const start = strokeStart;
     strokeStart = null;
-    // A real stroke (not a tap): petting. Report where the
-    // finger ended up, if it is still on her body.
-    if (travel < 42) return;
     const { x, y } = figurePoint(event);
-    if (onFelisBody(x, y)) reportTouch(x, y, '撫でた');
+    const action = touchGesture({
+      pointerType: event.pointerType,
+      isTrusted: event.isTrusted,
+      startOnBody: start.onBody,
+      endOnBody: onFelisBody(x, y),
+      travelPx: Math.hypot(event.clientX - start.x,
+        event.clientY - start.y),
+      durationMs: performance.now() - start.at,
+    });
+    // Report where the finger ended up.
+    if (action === '撫でた') reportTouch(x, y, '撫でた');
+    else if (action === '触った') reportTouch(x, y, '触った');
   }, { passive: true });
 
   figure.addEventListener('click', (event) => {
@@ -641,7 +687,10 @@ function initFelis() {
     if (!onFelisBody(tapX, tapY)) return;
     const { zone, side } = tickleZone(tapX, tapY);
     figureApi.tickle(zone, side);
-    reportTouch(tapX, tapY, '触った');
+    // No touch report here: click also fires for mouse
+    // and synthetic taps, which must not count as
+    // touching her. Real finger taps report from the
+    // pointerup handler above (touchGesture).
   });
 
   // Irregular pose changes between conversations. Speaking

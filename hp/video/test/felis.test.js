@@ -9,6 +9,7 @@ import {
   onFelisBody,
   parseConversationMessage,
   tickleZone,
+  touchGesture,
   touchPart,
 } from '../public/felis.js';
 import {
@@ -652,8 +653,45 @@ test('touch part map names the tapped part from coordinates', () => {
   // cooldown so petting cannot spam the voice call.
   assert.match(felisJs, /type: 'touch', part: touchPart/);
   assert.match(felisJs, /reportTouch\(x, y, '撫でた'\)/);
-  assert.match(felisJs, /reportTouch\(tapX, tapY, '触った'\)/);
+  assert.match(felisJs, /reportTouch\(x, y, '触った'\)/);
   assert.match(felisJs, /25_000/);
+});
+
+test('phantom touches never report as petting', () => {
+  const base = {
+    pointerType: 'touch', isTrusted: true,
+    startOnBody: true, endOnBody: true,
+    travelPx: 80, durationMs: 400,
+  };
+  assert.equal(touchGesture(base), '撫でた');
+  assert.equal(touchGesture(
+    { ...base, travelPx: 4, durationMs: 200 }), '触った');
+  // Mouse / synthetic verification taps are not touching.
+  assert.equal(touchGesture(
+    { ...base, pointerType: 'mouse' }), null);
+  assert.equal(touchGesture(
+    { ...base, isTrusted: false }), null);
+  // A drag that started off her, or ended off her, is not
+  // petting even if it crosses her body.
+  assert.equal(touchGesture(
+    { ...base, startOnBody: false }), null);
+  assert.equal(touchGesture(
+    { ...base, endOnBody: false }), null);
+  // A stale pointerdown cannot pair with a late pointerup.
+  assert.equal(touchGesture(
+    { ...base, durationMs: 30_000 }), null);
+  // Slow press-and-hold and in-between travel stay silent.
+  assert.equal(touchGesture(
+    { ...base, travelPx: 4, durationMs: 2_000 }), null);
+  assert.equal(touchGesture(
+    { ...base, travelPx: 25 }), null);
+  // Wiring: reports come from the gated pointerup path,
+  // matched by pointerId and cleared on cancel; the
+  // click handler must not report (mouse/synthetic).
+  assert.match(felisJs, /strokeStart\.id !== event\.pointerId/);
+  assert.match(felisJs, /pointercancel/);
+  assert.doesNotMatch(felisJs,
+    /reportTouch\(tapX, tapY, '触った'\)/);
 });
 
 test('hit area is her body, not the stage rectangle', async () => {
