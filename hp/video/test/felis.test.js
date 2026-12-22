@@ -766,6 +766,16 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.ok(Math.abs(
     Math.abs(bustBowl.apexAfter[0][0])
     - Math.abs(bustBowl.apexAfter[1][0])) < 0.001);
+  // Face + hair + cat ears scaled as one set x1.05 about
+  // the chin/neck junction (2026-12-23 user feedback,
+  // scripts/scale-felis-head-set.py): proportions between
+  // face, hair and ears unchanged, chin stays at the neck,
+  // morph deltas scaled with the head.
+  assert.equal(base.gltf.extras?.headSetScaled?.scale, 1.05);
+  assert.deepEqual(base.gltf.extras?.headSetScaled?.meshes,
+    ['Body', 'Hair.001', 'Ear.001', 'Hairpin']);
+  assert.ok(base.gltf.extras?.headSetScaled?.bounds?.['Ear.001']
+    ?.[1]?.[1] > 1.15);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
