@@ -647,6 +647,13 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // throat front meets the jaw underside, and weights grade
   // toward Head so the join stretches instead of tearing.
   assert.equal(base.gltf.extras?.neckFaceSmooth, true);
+  // Repaired same day (scripts/repair-felis-neck-face.py):
+  // the +30mm raise/flare stuck out behind the head shell
+  // as a fin beside the ear. Geometry restored from the
+  // pre-smoothing reference and redone tapered inside the
+  // shell (+20mm, back z inside the shell), elastic
+  // Head-graded weights kept.
+  assert.equal(base.gltf.extras?.neckFaceRepaired, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
