@@ -320,6 +320,21 @@ Blender arm poses (down/half/T/up/front/back, front/
 diag/side/back, shoulder and face close-ups, smile
 0/0.55/1/negative with mouth open) plus an arm-motion
 recording; real-device display is unconfirmed.
+`scripts/polish-felis-shoulder.py` (same day, "exceed
+the limit") then removes the seams that rebuild left:
+the pink petal on the shoulder front was the shell's
+nearest-vertex UVs scattered across the skin sheet
+(u 0.315..0.685, v 0.005..0.649) sampling blush/shadow
+texels, so shell UVs move to a plain-skin patch
+(u ~0.508, v ~0.20); the shell front/bottom flatten
+(z x0.85, y x0.88) to meet chest and armpit
+tangentially; and the original shoulder region gets
+staged Taubin smoothing (front 301 verts x40, wider
+355 x40, full 470 x25), which fairs the flap triangles
+without the arm-root shrinkage plain Laplacian caused
+(21 variants compared in Blender close-ups; raising
+UpperArm weights and an armpit plug both made it
+worse). Weights and topology are untouched.
 `scripts/pink-felis-texture.py` (same day, user feedback)
 adds a pink blood-flush to both skin sheets (median
 251,227,215 -> 251,220,202 on face and body alike, so

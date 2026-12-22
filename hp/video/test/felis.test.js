@@ -672,6 +672,15 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // shelf, tapers the arm and shifts the chain out a
   // further 0.006 (cumulative 0.016).
   assert.equal(gltf.extras?.shoulderRebuilt, true);
+  // Shoulder polish (2026-12-22 "exceed the limit"): the
+  // pink petal was the shell's nearest-vertex UVs
+  // scattered across the skin sheet sampling blush
+  // texels. polish-felis-shoulder.py remaps shell UVs
+  // to a plain-skin patch, flattens shell front/bottom
+  // to meet chest/armpit tangentially, and staged-Taubin
+  // fairs the original shoulder region (21 variants in
+  // Blender close-ups; weights/topology untouched).
+  assert.equal(gltf.extras?.shoulderPolished, true);
   assert.equal(gltf.extras?.smileMorph, true);
   assert.equal(gltf.extras?.armOutward, 0.016);
   for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
