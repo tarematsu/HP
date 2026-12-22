@@ -756,9 +756,9 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // (|x| only), apex z about 0.112 on both sides, outfit
   // shape preserved through the bustOriginal morph.
   const bustBowl = base.gltf.extras?.bustBowl;
-  assert.deepEqual(bustBowl?.centre, [0.033, 0.844]);
-  assert.deepEqual(bustBowl?.radii, [0.037, 0.054, 0.047]);
-  assert.equal(bustBowl?.heightMm, 40);
+  assert.deepEqual(bustBowl?.centre, [0.035, 0.843]);
+  assert.deepEqual(bustBowl?.radii, [0.041, 0.047, 0.043]);
+  assert.equal(bustBowl?.heightMm, 41);
   assert.ok(bustBowl.movedVerts > 300);
   assert.ok(Math.abs(
     bustBowl.apexAfter[0][2] - bustBowl.apexAfter[1][2]) < 0.001);
@@ -766,6 +766,17 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.ok(Math.abs(
     Math.abs(bustBowl.apexAfter[0][0])
     - Math.abs(bustBowl.apexAfter[1][0])) < 0.001);
+  // Bowl rounded from the front (2026-12-23 user feedback,
+  // scripts/refine-felis-bowl-round.py): the tall oval
+  // footprint (74 x 101mm) remapped to a near-circle
+  // (82 x 90mm), centres moved 2mm outward so each lobe
+  // comes out a little more to the side, apex z kept.
+  const bustRound = base.gltf.extras?.bustBowlRounded;
+  assert.deepEqual(bustRound?.footprintMm, [82, 90]);
+  assert.ok(bustRound.to.centre[0] > bustRound.from.centre[0]);
+  assert.ok(bustRound.to.radii[0] > bustRound.from.radii[0]);
+  assert.ok(bustRound.to.radii[1] < bustRound.from.radii[1]);
+  assert.ok(bustRound.movedVerts > 300);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
