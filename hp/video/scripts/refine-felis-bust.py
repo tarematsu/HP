@@ -144,6 +144,24 @@ def refine(pos, normals, indices):
         * clamp((n[2] + 0.3) / 0.6)
         for p, n in zip(pos, normals)]
     out = laplacian(out, ring_weights, neighbours, 25, 0.35)
+    # Weld seam duplicates back together: the Skin mesh has
+    # coincident vertices at UV seams whose per-vertex
+    # weights differ, so the fields above move copies of
+    # the same point apart (measured split up to 0.022 at
+    # the armpit, opening a visible hole from the side).
+    # Averaging each coincident group keeps the surface
+    # closed; the earlier multi-angle check missed it
+    # because no side close-up / wireframe shot was taken.
+    groups = {}
+    for i, p in enumerate(pos):
+        key = tuple(round(c, 5) for c in p)
+        groups.setdefault(key, []).append(i)
+    for group in groups.values():
+        if len(group) > 1:
+            avg = [sum(out[i][k] for i in group) / len(group)
+                   for k in range(3)]
+            for i in group:
+                out[i] = list(avg)
     return out
 
 

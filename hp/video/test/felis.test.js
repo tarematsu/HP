@@ -583,7 +583,7 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // gesture and transition, caps deep folds so hands do
   // not sink into chest/face, and transition flare keeps
   // hands travelling around the torso, not through it.
-  for (const marker of [/softElbow/, /clamp\(v, -2\.08, -0\.34\)/,
+  for (const marker of [/softElbow/, /armX > 0\.15 \? 0\.05/, /armStyleOff/,
     /transitFlare/]) {
     assert.match(felis3dJs, marker);
   }
@@ -606,6 +606,17 @@ test('booth felis base is bundled, no outfit layer', async () => {
   // check): lobes settled and the lobe-to-chest crease
   // ring smoothed, back untouched by construction.
   assert.equal(gltf.extras?.bustRefined, true);
+  // Texture gloss (eye catchlights, hair strand contrast)
+  // and the armpit opening fill (2026-12-22 side close-up
+  // check; earlier front/diag-only checks missed the hole
+  // because the arm and hair hide the armpit from the
+  // front -- side close-up, wireframe and boundary-loop
+  // measurement are now part of the model check).
+  assert.equal(gltf.extras?.textureGloss, true);
+  assert.equal(gltf.extras?.armpitFilled, true);
+  for (const marker of [/glossOfMaterial/, /uGloss/, /uHairBand/]) {
+    assert.match(felis3dJs, marker);
+  }
   const skin = gltf.nodes.find((n) => n.name === 'Skin');
   const skinPrim = gltf.meshes[skin.mesh].primitives[0];
   assert.ok(skinPrim.attributes.COLOR_0 !== undefined,

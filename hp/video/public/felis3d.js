@@ -29,6 +29,24 @@ export const FELIS_BASE_MODEL = '/felis/felis-base.glb';
 export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
+// Per-material gloss for the toon shader, as
+// [specStrength, specExponent, rimStrength, sheenStrength,
+// hairBand]. One uniform per draw, no extra texture or
+// pass, so the resident panel cost is a few ALU ops.
+// Hair gets the strongest, tightest highlight plus an
+// angel-ring band; skin a broad soft sheen (never a hard
+// plastic point); the face/body texture (eyes, lips) a
+// tighter sparkle; nails the tightest. Tuned against
+// Blender + panel renders 2026-12-22 so she reads glossy
+// and cute without turning vinyl.
+export const glossOfMaterial = (name) => {
+  const n = (name || '').toLowerCase();
+  if (/hair|ear|tail/.test(n)) return [0.42, 64, 0.34, 0.10, 0.30];
+  if (/nail/.test(n)) return [0.50, 96, 0.20, 0.06, 0];
+  if (/rinneskin|skin/.test(n)) return [0.20, 28, 0.26, 0.16, 0];
+  if (/body|face/.test(n)) return [0.30, 72, 0.24, 0.08, 0];
+  return [0.14, 42, 0.22, 0.05, 0];
+};
 export const FELIS3D_POSES = ['stand', 'sit', 'lie', 'sleep'];
 // Every pose has ten cute, feminine variations instead of
 // one fixed stance: she drifts between them while she stays
@@ -135,8 +153,8 @@ const STAND_STYLE_POSES = [
   { // arms-crossed: elbows tucked at her waist, forearms
     // lying across her belly one over the other, hands
     // reaching the opposite elbows instead of floating
-    armLX: -0.18, armLZ: 0.08, foreLX: -0.82, foreLZ: 0.78,
-    armRX: -0.18, armRZ: -0.08, foreRX: -0.74, foreRZ: -0.78,
+    armLX: -0.30, armLZ: 0.08, foreLX: -0.82, foreLZ: 0.95,
+    armRX: -0.30, armRZ: -0.08, foreRX: -0.74, foreRZ: -0.95,
     headZ: -0.05, chestX: 0.02,
   },
   { // hands-at-chest: clasped just in front of her sternum,
@@ -147,14 +165,14 @@ const STAND_STYLE_POSES = [
   },
   { // hand-to-cheek: forearm folded right up so the hand
     // rests beside her cheek, elbow out and down
-    armLX: -0.16, armLZ: -0.30, foreLX: -2.02, foreLZ: -0.42,
+    armLX: -0.45, armLZ: -0.30, foreLX: -2.02, foreLZ: 0.05,
     armRX: -0.14, foreRX: -0.20, foreRZ: -0.20,
     headZ: 0.13, hipsZ: 0.03, rootX: 0.008,
   },
   { // elbow-hold: one hand reaching across her waist to
     // hold the other elbow, shy and compact
     armLX: -0.08, foreLX: -0.12,
-    armRX: -0.30, armRZ: 0.04, foreRX: -0.62, foreRZ: -0.98,
+    armRX: -0.45, armRZ: 0.04, foreRX: -0.62, foreRZ: -1.20,
     headX: 0.04, headZ: -0.09, spineZ: 0.02,
   },
   { // pigeon-toed: knees together, toes turned in a little,
@@ -666,25 +684,25 @@ const SCENE_POSE_TABLES = {
       scenePose('sway-clasp', [-0.15, 0.02], [-0.50, 0.50], [-0.15, -0.02], [-0.50, -0.50], { h: [0.02, 0.10], p: [3, 3], ft: [-0.12, 0.12] }),
       scenePose('hands-behind-sway', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.03, -0.09], c: -0.05, sw: 0.016 }),
       scenePose('cheek-hands-sway', [-0.10, -0.68], [-1.72, -0.30], [-0.10, 0.68], [-1.72, 0.30], { h: [0.04, -0.08], p: [2, 2] }),
-      scenePose('one-arm-up-sway', [-0.12, -2.10], [-0.20, -0.95], [-0.10, 0.02], [-0.40, -0.35], { h: [-0.04, 0.10], hz: 0.05, p: [1, 0] }),
+      scenePose('one-arm-up-sway', [-0.12, -2.35], [-0.05, -0.95], [-0.10, 0.02], [-0.40, -0.35], { h: [-0.04, 0.10], hz: 0.05, p: [1, 0] }),
       scenePose('open-palms-sway', [-0.50, -0.35], [-0.55, -0.20], [-0.50, 0.35], [-0.55, 0.20], { h: [0.02, 0.06], p: [1, 1], sw: 0.018 }),
       scenePose('contrapposto-relax', [-0.06, -0.04], [-0.20, -0.10], [0.08, -0.06], [-0.35, -0.20], { h: [0.02, -0.07], hz: -0.06, kn: [0.14, 0.03], p: [0, 0] }),
       scenePose('chest-hands-sway', [-0.40, -0.05], [-1.32, 0.38], [-0.40, 0.05], [-1.32, -0.38], { h: [0.05, 0.08], p: [3, 3] }),
       scenePose('toe-tap', [-0.18, 0.04], [-0.45, 0.44], [-0.18, -0.04], [-0.45, -0.44], { h: [0.03, -0.06], kn: [0.04, 0.18], ft: [-0.10, 0.18], b: 0.008 }),
-      scenePose('stretch-pleasure', [-0.10, -2.05], [-0.22, -0.95], [-0.10, 2.05], [-0.22, 0.95], { h: [-0.10, 0.04], c: -0.06, p: [1, 1], ry: 0.010 }),
+      scenePose('stretch-pleasure', [-0.10, -2.35], [-0.05, -0.95], [-0.10, 2.35], [-0.05, 0.95], { h: [-0.10, 0.04], c: -0.06, p: [1, 1], ry: 0.010 }),
       scenePose('lean-cheek', [-0.10, -0.62], [-1.75, -0.35], [-0.20, 0.02], [-0.70, -0.55], { h: [0.06, 0.15], hz: 0.04, p: [2, 3] }),
     ],
   },
   greeting: { // 挨拶: wave, bow, welcome
     base: { ear: 0.14, tailLift: 0.28, tailCurl: 0.08 },
     poses: [
-      scenePose('big-wave', [-0.10, -2.30], [-0.55, -0.90], [-0.12, -0.02], [-0.35, -0.30], { h: [-0.04, 0.10], p: [1, 0], b: 0.008 }),
-      scenePose('small-wave', [-0.25, -1.75], [-0.75, -0.70], [-0.15, -0.02], [-0.45, -0.42], { h: [0.02, -0.08], p: [2, 3] }),
+      scenePose('big-wave', [-0.10, -2.50], [-0.15, -0.90], [-0.12, -0.02], [-0.35, -0.30], { h: [-0.04, 0.10], p: [1, 0], b: 0.008 }),
+      scenePose('small-wave', [-0.25, -2.10], [-0.25, -0.70], [-0.15, -0.02], [-0.45, -0.42], { h: [0.02, -0.08], p: [2, 3] }),
       scenePose('bow-clasp', [-0.15, 0.03], [-0.52, 0.50], [-0.15, -0.03], [-0.52, -0.50], { h: [0.24, 0], c: 0.18, sp: 0.14, p: [3, 3] }),
       scenePose('bow-hands-behind', [0.42, 0.08], [0.25, 0.20], [0.42, -0.08], [0.20, -0.20], { h: [0.20, 0.04], c: 0.15, sp: 0.11 }),
       scenePose('welcome-palms', [-0.85, -0.40], [-0.35, -0.15], [-0.85, 0.40], [-0.35, 0.15], { h: [-0.02, 0.05], c: 0.04, p: [1, 1] }),
       scenePose('lean-in-hello', [-0.35, -0.10], [-0.90, 0.30], [0.05, -0.04], [-0.25, -0.12], { h: [0.05, -0.10], c: 0.11, sp: 0.06, p: [2, 0] }),
-      scenePose('both-hands-wave', [-0.12, -2.20], [-0.60, -0.80], [-0.12, 2.20], [-0.60, 0.80], { h: [-0.05, 0], p: [1, 1], b: 0.012 }),
+      scenePose('both-hands-wave', [-0.12, -2.45], [-0.18, -0.80], [-0.12, 2.45], [-0.18, 0.80], { h: [-0.05, 0], p: [1, 1], b: 0.012 }),
       scenePose('cheek-hello', [-0.10, -0.38], [-1.62, -0.32], [-0.18, -0.02], [-0.50, -0.45], { h: [0.03, 0.13], hz: 0.04, p: [2, 3] }),
       scenePose('hop-hello', [-0.20, -1.00], [-0.80, -0.60], [-0.20, 1.00], [-0.80, 0.60], { h: [-0.04, -0.05], kn: [0.15, 0.15], ry: -0.010, p: [1, 1], b: 0.016 }),
       scenePose('nod-clasp', [-0.15, 0.02], [-0.50, 0.50], [-0.15, -0.02], [-0.50, -0.50], { h: [0.14, 0.06], c: 0.06, p: [3, 3], sw: 0.006 }),
@@ -773,7 +791,7 @@ const SCENE_POSE_TABLES = {
       scenePose('yawn-cover', [-0.35, -0.05], [-1.58, 0.35], [0.10, -0.10], [-0.10, -0.05], { h: [0.10, -0.06], c: 0.05, p: [2, 0] }),
       scenePose('droop-stand', [0.12, 0.14], [-0.05, -0.05], [0.12, -0.14], [-0.05, 0.05], { h: [0.24, 0.06], c: 0.10, sp: 0.08, sh: -0.07, p: [0, 0] }),
       scenePose('cheek-pillow-stand', [-0.10, -0.62], [-1.75, -0.35], [-0.10, 0.62], [-1.75, 0.35], { h: [0.18, 0.14], hz: 0.05, p: [2, 2] }),
-      scenePose('stretch-sleepy', [-0.10, -2.00], [-0.25, -0.95], [-0.10, 2.00], [-0.25, 0.95], { h: [-0.08, 0.04], c: -0.05, p: [1, 1], ry: 0.008 }),
+      scenePose('stretch-sleepy', [-0.10, -2.30], [-0.05, -0.95], [-0.10, 2.30], [-0.05, 0.95], { h: [-0.08, 0.04], c: -0.05, p: [1, 1], ry: 0.008 }),
       scenePose('self-hug-sleepy', [-0.20, 0.10], [-0.95, 0.85], [-0.20, -0.10], [-0.95, -0.85], { h: [0.20, -0.05], c: 0.10, sp: 0.08, p: [3, 3] }),
       scenePose('head-nod', [-0.15, 0.03], [-0.52, 0.50], [-0.15, -0.03], [-0.52, -0.50], { h: [0.30, 0.03], c: 0.12, sp: 0.09, p: [3, 3], b: 0.004 }),
       scenePose('elbow-hold-sleepy', [-0.05, 0], [-0.15, 0], [-0.30, 0.02], [-0.65, -0.95], { h: [0.20, -0.11], hy: 0.18, p: [3, 3] }),
@@ -935,6 +953,7 @@ function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
       texture: pbr.baseColorTexture
         ? json.textures[pbr.baseColorTexture.index].source : -1,
       alphaTest: m.alphaMode === 'MASK',
+      gloss: glossOfMaterial(m.name),
     };
   });
   const parentOf = new Map();
@@ -1055,6 +1074,7 @@ const FRAG = `
 precision mediump float;
 uniform sampler2D uTex; uniform vec4 uColor; uniform float uUseTex;
 uniform vec3 uCam; uniform float uOutlinePass; uniform float uAlphaTest;
+uniform vec4 uGloss; uniform float uHairBand;
 varying vec3 vNorm; varying vec3 vWorld; varying vec2 vUv;
 varying vec3 vColor;
 void main() {
@@ -1078,11 +1098,22 @@ void main() {
   float shade = stepShade * 0.55 + (0.68 + 0.34 * diff) * 0.45;
   vec3 shadowTint = mix(vec3(1.02, 0.86, 0.92), vec3(1.0), stepShade);
   vec3 viewDir = normalize(uCam - vWorld);
-  float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.22;
+  float ndv = max(dot(n, viewDir), 0.0);
+  float rim = pow(1.0 - ndv, 3.0) * uGloss.z;
   vec3 halfVec = normalize(light + viewDir);
-  float spec = pow(max(dot(n, halfVec), 0.0), 42.0) * 0.14;
+  float ndh = max(dot(n, halfVec), 0.0);
+  // Tight lobe for the sparkle plus a broad lobe for the
+  // soft sheen skin and hair carry between highlights.
+  float spec = pow(ndh, uGloss.y) * uGloss.x
+    + pow(ndh, 8.0) * uGloss.w;
+  // Angel ring: a soft band where hair normals tilt
+  // partway toward the light, the anime hair shine.
+  float band = uHairBand
+    * smoothstep(0.05, 0.45, n.y) * smoothstep(0.95, 0.55, n.y)
+    * pow(ndv, 1.5) * max(dot(n, light), 0.0);
   vec3 col = base.rgb * shade * shadowTint
-    + (rim + spec) * vec3(1.0, 0.92, 0.85);
+    + (rim + spec) * vec3(1.0, 0.92, 0.85)
+    + band * vec3(1.0, 0.94, 0.78);
   gl_FragColor = vec4(col, base.a);
 }`;
 
@@ -1131,6 +1162,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     'aBlink', 'aMouth', 'aColor']) loc[name] = gl.getAttribLocation(prog, name);
   for (const name of ['uMvp', 'uModel', 'uOutline', 'uTex', 'uColor',
     'uUseTex', 'uCam', 'uOutlinePass', 'uAlphaTest', 'uSkin',
+    'uGloss', 'uHairBand',
     'uBlink', 'uMouth']) loc[name] = gl.getUniformLocation(prog, name);
   loc.uJoints = gl.getUniformLocation(prog, 'uJoints[0]');
 
@@ -1599,6 +1631,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const sceneOff = (key) => (scenePose?.[key] || 0) * sceneK;
       const sceneArmK = sceneK * (s.gesture ? 0.30 : 1);
       const sceneArmOff = (key) => (scenePose?.[key] || 0) * sceneArmK;
+      // Scene poses are authored as complete arm shapes, so
+      // the stance style underneath must fade out while a
+      // scene plays; adding both read as a waiter/shrug
+      // pose in every sorrow scene (2026-12-22 audit).
+      const armStyleOff = (key) => styleOff(key)
+        * (1 - 0.85 * sceneK);
       const stir = bump(s.sleepStirT, 0, 3.4) * s.lie;
       s.sleepRootX = sleepPose.rootX;
       s.sleepRootY = sleepPose.rootY;
@@ -1765,14 +1803,14 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       let foreRZ = wob(9.4, 0.74) * 0.10 * loose;
       // The current standing/sitting variation inhabits the
       // arms; gestures, listening and talking layer over it.
-      armLX += styleOff('armLX');
-      armLZ += styleOff('armLZ');
-      armRX += styleOff('armRX');
-      armRZ += styleOff('armRZ');
-      foreLX += styleOff('foreLX');
-      foreLZ += styleOff('foreLZ');
-      foreRX += styleOff('foreRX');
-      foreRZ += styleOff('foreRZ');
+      armLX += armStyleOff('armLX');
+      armLZ += armStyleOff('armLZ');
+      armRX += armStyleOff('armRX');
+      armRZ += armStyleOff('armRZ');
+      foreLX += armStyleOff('foreLX');
+      foreLZ += armStyleOff('foreLZ');
+      foreRX += armStyleOff('foreRX');
+      foreRZ += armStyleOff('foreRZ');
       let stretchK = 0;
       if (s.gesture === 'wave' && s.gestureT < 2.6) {
         // Raise with a slight overshoot, wave from the
@@ -1945,9 +1983,19 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       // a loose bend, not a held one: a relaxed arm hangs
       // with roughly 25 degrees at the elbow, and forcing
       // more read as reaching forward in the audit renders.
-      const softElbow = (v) => clamp(v, -2.08, -0.34);
-      foreLX = softElbow(s.foreLagL);
-      foreRX = softElbow(s.foreLagR);
+      // Context exception (2026-12-22 audit): hands-behind,
+      // seat-support and drooped arms are physically
+      // impossible with a 20-degree floor -- the hand
+      // floats in front of her thigh instead of reaching
+      // behind her or down to the seat. When the upper arm
+      // itself points back (armX > 0.15) or she is sitting
+      // with the arm reaching down/back, the elbow may
+      // nearly straighten; the loose-bend rule still holds
+      // for every forward/raised arm.
+      const softElbow = (v, armX = 0) => clamp(v, -2.08,
+        armX > 0.15 ? 0.05 : (s.sit > 0.5 && armX > 0 ? -0.05 : -0.34));
+      foreLX = softElbow(s.foreLagL, armLX);
+      foreRX = softElbow(s.foreLagR, armRX);
       // Arm-separation guard, also applied last: when both
       // forearms fold across her front (clasped/crossed
       // styles, listening clasp, talking gestures, hands in
@@ -1973,8 +2021,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         armRX += 0.07 * sep;
         armLZ -= 0.05 * sep;
         armRZ += 0.05 * sep;
-        foreLX = softElbow(foreLX - 0.12 * sep);
-        foreRX = softElbow(foreRX + 0.08 * sep);
+        foreLX = softElbow(foreLX - 0.12 * sep, armLX);
+        foreRX = softElbow(foreRX + 0.08 * sep, armRX);
         foreLZ -= 0.16 * sep;
         foreRZ += 0.08 * sep;
         // Mid-hop her elbows flare out for balance, so the
@@ -1991,8 +2039,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       if (lieK > 0.001) {
         armLX -= 0.20 * lieK;
         armRX += 0.14 * lieK;
-        foreLX = softElbow(foreLX - 0.16 * lieK);
-        foreRX = softElbow(foreRX + 0.11 * lieK);
+        foreLX = softElbow(foreLX - 0.16 * lieK, armLX);
+        foreRX = softElbow(foreRX + 0.11 * lieK, armRX);
       }
       let handLX = s.gesture === 'wave'
         ? Math.sin(s.gestureT * 10.5 + 0.7) * 0.35
@@ -2499,6 +2547,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         }
         gl.uniform4fv(loc.uColor, item.material.color);
         gl.uniform1f(loc.uAlphaTest, item.material.alphaTest ? 1 : 0);
+        const gloss = item.material.gloss || glossOfMaterial('');
+        gl.uniform4f(loc.uGloss, gloss[0], gloss[1], gloss[2], gloss[3]);
+        gl.uniform1f(loc.uHairBand, gloss[4]);
         for (const [name, attr] of [['aPos', item.pos], ['aNorm', item.norm],
           ['aUv', item.uv], ['aJoint', item.joint],
           ['aWeight', item.weight], ['aBlink', item.blink],
