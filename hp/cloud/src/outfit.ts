@@ -1,6 +1,6 @@
 import type { Env } from "./sources";
 
-// BOOTH free outfits (MojibakeGimmick, RINNE/Sorushieru):
+// BOOTH free outfits (MojibakeGimmick, RINNE/Sorushieru/Wendy):
 // the VN3 licence permits modification and embedding in
 // software, but NOT redistribution of original or modified
 // data (items M/N). So these GLBs are never committed to
@@ -9,7 +9,7 @@ import type { Env } from "./sources";
 // R2 only, no D1 rows.
 const OUTFIT_IDS = new Set(["witch", "winter", "wafuku", "saint",
   "kedaruge", "bunny-a", "bunny-b", "uchinoko", "space",
-  "swimsuit", "seifuku", "lethal"]);
+  "swimsuit", "seifuku", "lethal", "mono-seifuku"]);
 
 export async function readOutfit(
   env: Env,

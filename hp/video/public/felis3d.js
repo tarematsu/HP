@@ -58,6 +58,8 @@ export const FELIS_OUTFITS = [
   // Sorushieru-body outfits, warp-fitted to the base.
   { id: 'seifuku', label: '制服', url: '/v1/outfit/seifuku' },
   { id: 'lethal', label: 'リーサル', url: '/v1/outfit/lethal' },
+  // Wendy-body outfit, warp-fitted to the base.
+  { id: 'mono-seifuku', label: 'モノクロ制服', url: '/v1/outfit/mono-seifuku' },
   // Colour variants of the CC0 outfits (recoloured
   // textures, same fitted geometry).
   { id: 'dress-blue', label: '青ドレス', url: '/felis/outfit-dress-blue.glb' },
