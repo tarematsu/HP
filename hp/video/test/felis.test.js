@@ -629,8 +629,11 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     ?.maxForwardMm > 10);
   const strand = base.gltf.materials.find(
     (m) => m.name === 'WhiteStrand');
+  // Strand colour is now the white/hair midpoint (below),
+  // not pure white.
   assert.deepEqual(
-    strand.pbrMetallicRoughness.baseColorFactor, [1, 1, 1, 1]);
+    strand.pbrMetallicRoughness.baseColorFactor,
+    [0.9961, 0.8706, 0.749, 1]);
   assert.equal(strand.pbrMetallicRoughness.baseColorTexture,
     undefined);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
@@ -679,16 +682,26 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   const gltf = base.gltf;
   assert.ok(gltf.images.length >= 2);
   const hair = gltf.materials.find((m) => m.name === 'Hair');
-  // Gold hair (2026-12-23, scripts/gold-felis-hair.py):
-  // texture hue pulled to gold with saturation boosted and
-  // the factor deepened, median about 243,179,69. Ears and
-  // tail share the material; white strands stay white.
+  // Hair colour restored (2026-12-23 user correction,
+  // scripts/revert-felis-hair-strand-tint.py): the gold
+  // recolour was a mistaken instruction, so the original
+  // pale peachy blonde texture/factor (median about
+  // 254,189,127) is back. Only the single white strands
+  // changed, to the midpoint between white and the hair
+  // colour (about 254,222,191).
   assert.deepEqual(
-    hair.pbrMetallicRoughness.baseColorFactor, [1.0, 0.9, 0.68, 1]);
-  assert.deepEqual(gltf.extras?.hairGold?.medianRgb, [243, 179, 69]);
+    hair.pbrMetallicRoughness.baseColorFactor, [1.0, 0.88, 0.62, 1]);
+  assert.equal(gltf.extras?.hairGold, undefined);
+  assert.deepEqual(
+    gltf.extras?.hairColourRestored?.hairMedianRgb,
+    [254, 189, 127]);
+  assert.deepEqual(
+    gltf.extras?.hairColourRestored?.strandRgb,
+    [254, 222, 191]);
   const whiteStrand = gltf.materials.find((m) => m.name === 'WhiteStrand');
   assert.deepEqual(
-    whiteStrand.pbrMetallicRoughness.baseColorFactor, [1, 1, 1, 1]);
+    whiteStrand.pbrMetallicRoughness.baseColorFactor,
+    [0.9961, 0.8706, 0.749, 1]);
   // Real armature, skin weights and blink/mouth morphs ride
   // in the GLB so she moves freely on the panel.
   assert.equal(gltf.skins.length, 1);
