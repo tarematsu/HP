@@ -493,9 +493,11 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   const base = await readGlb('felis-base.glb');
   // HQ head/hair/ears/tail grew the lazy-loaded base to
   // ~1.33MB, and the subdivided shoulder shell (added
-  // vertices for a smooth join) to ~1.48MB; budget keeps
+  // vertices for a smooth join) to ~1.48MB; the jaw-drop
+  // mouth morph (scripts/refine-felis-mouth-jaw.py,
+  // 1178 sparse verts) adds ~17KB.  Budget keeps
   // headroom without letting it balloon.
-  assert.ok(base.buf.length < 1_550_000,
+  assert.ok(base.buf.length < 1_570_000,
     `base is ${base.buf.length} bytes`);
   assert.equal(base.gltf.extras?.hqHead, true);
   assert.equal(base.gltf.extras?.smileMorph, true);
