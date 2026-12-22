@@ -415,7 +415,7 @@ function initFelis() {
     // centre (2026-12-22) so the frame cuts her body a
     // bit lower -- more thigh above the bottom edge --
     // while her ears stay clear of the top.
-    const y = (innerHeight - height) / 2 - innerHeight * 0.055;
+    const y = (innerHeight - height) / 2 - innerHeight * 0.035;
     if (instant) root.style.transitionDuration = '0s';
     root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
     if (instant) requestAnimationFrame(() => { root.style.transitionDuration = ''; });
