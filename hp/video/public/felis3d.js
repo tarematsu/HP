@@ -21,7 +21,11 @@
 // joint pivot moves to the RINNE position, skin weights ride
 // along by bone name, and the lilToon-authored skin texture
 // is retoned warm with a COLOR_0 AO bake.
-// No clothing layer: the base body only.
+// Clothing is an optional outfit layer (2026-12-22):
+// setOutfit(id) lazy-loads /felis/outfit-<id>.glb, skinned
+// on the same skeleton in the same bind space, and draws
+// it over the base body; setOutfit(null) returns to the
+// base body. Nothing outfit-related loads until picked.
 // GPU and drives the real bones (walk, poses, wave, stretch,
 // head/ears/tail, blink, mouth and smile morphs); toon-step
 // shading with a warm pink shadow tint, rim light and an
@@ -29,6 +33,26 @@
 // cat-ear materials
 // are tinted gold so she matches Felis's blonde illustration.
 export const FELIS_BASE_MODEL = '/felis/felis-base.glb';
+// Outfit layers, fitted on the same skeleton / bind space
+// as the base body and bundled same-origin next to it.
+// The panel's bottom outfit bar offers these four plus
+// the base body itself (setOutfit(null)).
+export const FELIS_OUTFITS = [
+  { id: 'dress', label: 'ドレス', url: '/felis/outfit-dress.glb' },
+  { id: 'maid', label: 'メイド', url: '/felis/outfit-maid.glb' },
+  { id: 'sailor', label: 'セーラー', url: '/felis/outfit-sailor.glb' },
+  { id: 'miko', label: '巫女', url: '/felis/outfit-miko.glb' },
+];
+export const felisOutfitUrl = (id) =>
+  FELIS_OUTFITS.find((outfit) => outfit.id === id)?.url ?? null;
+// null / '' / 'base' mean the base body; a known outfit id
+// passes through; anything else is undefined (invalid).
+export const normalizeFelisOutfit = (id) => {
+  if (id === null || id === undefined || id === '' || id === 'base') {
+    return null;
+  }
+  return felisOutfitUrl(id) ? id : undefined;
+};
 export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
@@ -1224,6 +1248,9 @@ function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
       texture: pbr.baseColorTexture
         ? json.textures[pbr.baseColorTexture.index].source : -1,
       alphaTest: m.alphaMode === 'MASK',
+      // Translucent cloth (lace, veils) on outfit layers:
+      // drawn after opaque items without writing depth.
+      alphaBlend: m.alphaMode === 'BLEND',
       gloss: glossOfMaterial(m.name),
     };
   });
@@ -1235,17 +1262,29 @@ function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
   let skin = null;
   if (json.skins && json.skins.length) {
     const joints = json.skins[0].joints;
+    // Essential joints keep their slot in jointNames (the
+    // uJoints uniform array), not a compacted index: an
+    // outfit GLB whose skin carries only the body joints
+    // (no hair/finger bones) must still land its weights
+    // on the same slots the base body animates. A joint
+    // name that exists as a node but is not in this skin
+    // has no inverse-bind matrix here, so it cannot be
+    // essential for this model either.
     const essential = jointNames
-      .map((name) => (json.nodes || [])
-        .findIndex((node) => node.name === name))
-      .filter((i) => i >= 0);
-    const essentialIndex = new Map(essential.map((node, i) => [node, i]));
+      .map((name, slot) => ({
+        slot,
+        node: (json.nodes || [])
+          .findIndex((node) => node.name === name),
+      }))
+      .filter(({ node }) => node >= 0 && joints.includes(node));
+    const essentialIndex = new Map(
+      essential.map(({ node, slot }) => [node, slot]));
     const remap = joints.map((node) => {
       let cur = node;
       while (!essentialIndex.has(cur) && parentOf.has(cur)) {
         cur = parentOf.get(cur);
       }
-      return essentialIndex.get(cur) ?? 0;
+      return essentialIndex.get(cur) ?? essential[0]?.slot ?? 0;
     });
     const ibmAcc = json.accessors[json.skins[0].inverseBindMatrices];
     const ibmView = json.bufferViews[ibmAcc.bufferView];
@@ -1254,8 +1293,9 @@ function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
       + (ibmAcc.byteOffset || 0), ibmAcc.count * 16);
     const jointOfNode = new Map(joints.map((node, i) => [node, i]));
     skin = {
-      nodes: essential,
-      inverseBind: essential.map((node) => Array.from(
+      nodes: essential.map(({ node }) => node),
+      slots: essential.map(({ slot }) => slot),
+      inverseBind: essential.map(({ node }) => Array.from(
         ibmAll.subarray(jointOfNode.get(node) * 16,
           jointOfNode.get(node) * 16 + 16))),
       remap,
@@ -1561,6 +1601,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             mouth: mk(prim.mouth || new Float32Array(verts * 3), 3),
             smile: mk(prim.smile || new Float32Array(verts * 3), 3),
             skinned: Boolean(prim.joint && prim.weight),
+            // Which model's skin (inverse-bind matrices)
+            // this item skins with: the base body's, or an
+            // outfit layer's own. Joint world transforms
+            // always come from the animated base skeleton.
+            skin: prim.joint && prim.weight ? source.skin : null,
             idx,
             count: prim.index.length,
             indexType: prim.index instanceof Uint32Array
@@ -1570,7 +1615,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
               ? sourceTextures[prim.material.texture] : null,
             // Outline on both figures now (lilToon stand-in);
             // the illustration keeps its face-shell exceptions.
-            outline: imported || !NO_OUTLINE.test(node.name),
+            // Translucent outfit cloth gets no outline shell:
+            // the inverted hull would read as a solid rim
+            // around lace/veil alpha. (registerNames marks
+            // the base body, whose look stays untouched.)
+            outline: (imported || !NO_OUTLINE.test(node.name))
+              && (registerNames || !prim.material.alphaBlend),
           });
         }
       }
@@ -1581,6 +1631,58 @@ export async function createFelis3D(canvas, kind = 'illustration') {
   addItems(model, textures, drawItems, true);
   if (gl.getExtension('OES_element_index_uint') === null
       && drawItems.some((d) => d.indexType === gl.UNSIGNED_INT)) return null;
+
+  // Outfit layer (2026-12-22): one extra skinned model
+  // drawn over the base body, lazy-loaded on first pick
+  // and cached (GPU buffers + textures) for the session,
+  // so switching back and forth never refetches. The
+  // outfit shares the base skeleton and bind space, so it
+  // reuses normalizeMat and the animated joint worlds;
+  // only its own inverse-bind matrices differ (item.skin).
+  // A failed load is evicted from the cache so a later
+  // pick retries (e.g. the GLB lands after a deploy).
+  let outfitId = null;
+  let outfitItems = [];
+  let visibleItems = drawItems;
+  let outfitSeq = 0;
+  const outfitCache = new Map();
+  const loadOutfit = (id) => {
+    if (outfitCache.has(id)) return outfitCache.get(id);
+    const pending = (async () => {
+      try {
+        const res = await fetch(felisOutfitUrl(id));
+        if (!res.ok) return null;
+        const outfitModel = parseGlb(
+          await res.arrayBuffer(), jointNames);
+        const outfitBitmaps = await Promise.all(
+          outfitModel.images.map((p) => p.catch(() => null)));
+        const items = [];
+        addItems(outfitModel, makeTextures(outfitBitmaps),
+          items, false);
+        // An outfit with no skinned primitive is a wrong
+        // export (it would hang in bind pose while she
+        // moves); refuse it and keep the current figure.
+        if (!items.some((item) => item.skinned)) return null;
+        if (gl.getExtension('OES_element_index_uint') === null
+            && items.some(
+              (d) => d.indexType === gl.UNSIGNED_INT)) return null;
+        // Opaque cloth first, translucent pieces last.
+        items.sort((a, b) => Number(a.material.alphaBlend)
+          - Number(b.material.alphaBlend));
+        for (const item of items) delete item.posData;
+        return items;
+      } catch {
+        return null;
+      }
+    })();
+    outfitCache.set(id, pending);
+    pending.then((items) => {
+      if (!items && outfitCache.get(id) === pending) {
+        outfitCache.delete(id);
+      }
+    });
+    return pending;
+  };
 
   // The avatar arrives at its own scale/origin, skinned in
   // bind space (skinning turns her to face the camera).
@@ -3351,6 +3453,26 @@ export async function createFelis3D(canvas, kind = 'illustration') {
     const proj = perspective(0.52, aspect, 0.1, 20);
     const vp = multiply(proj, view);
 
+    // Animated joint worlds from the base skeleton, by
+    // jointNames slot. Each layer (base body, outfit)
+    // uploads world * its own inverse-bind matrices, so
+    // cloth skinned in the same bind space follows the
+    // exact same pose even if its GLB carries only a
+    // subset of the joints.
+    let jointWorlds = null;
+    let uploadedSkin = null;
+    const uploadJoints = (skin) => {
+      if (!skin || !jointWorlds || uploadedSkin === skin) return;
+      const jointData = new Float32Array(jointNames.length * 16);
+      skin.nodes.forEach((nodeIndex, i) => {
+        const slot = skin.slots[i];
+        if (!jointWorlds[slot]) return;
+        jointData.set(multiply(jointWorlds[slot],
+          skin.inverseBind[i]), slot * 16);
+      });
+      gl.uniformMatrix4fv(loc.uJoints, false, jointData);
+      uploadedSkin = skin;
+    };
     if (model.skin) {
       const worlds = new Map();
       const worldOf = (node) => {
@@ -3366,13 +3488,12 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         }
         return worlds.get(node);
       };
-      const jointData = new Float32Array(jointNames.length * 16);
+      jointWorlds = new Array(jointNames.length).fill(null);
       model.skin.nodes.forEach((nodeIndex, i) => {
-        const joint = multiply(worldOf(model.nodes[nodeIndex]),
-          model.skin.inverseBind[i]);
-        jointData.set(joint, i * 16);
+        jointWorlds[model.skin.slots[i]] =
+          worldOf(model.nodes[nodeIndex]);
       });
-      gl.uniformMatrix4fv(loc.uJoints, false, jointData);
+      uploadJoints(model.skin);
     }
     // Contact shadow under her, widening as she sits or
     // lies, shrinking and fading as she hops.
@@ -3430,9 +3551,13 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       } else {
         gl.disable(gl.CULL_FACE);
       }
-      for (const item of drawItems) {
+      for (const item of visibleItems) {
         if (item.hidden) continue;
         if (pass && !item.outline) continue;
+        // Base body first, outfit over it; swap the joint
+        // matrices when the layer changes.
+        uploadJoints(item.skin);
+        gl.depthMask(!(item.material.alphaBlend && !pass));
         let world = nodeWorld(item.node);
         if (imported) {
           // Whole-figure placement (sit drops, lie/sleep tip
@@ -3491,6 +3616,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         gl.drawElements(gl.TRIANGLES, item.count, item.indexType, 0);
       }
     }
+    gl.depthMask(true);
   }
 
   function step(now) {
@@ -3590,6 +3716,34 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         pose(0.033); draw();
       }
     },
+    // Outfit layer: dress / maid / sailor / miko, or null
+    // (also '' / 'base') for the base body. Lazy-loads and
+    // caches the outfit GLB; resolves true when the pick
+    // is on her, false for an unknown id, a failed load
+    // (current figure kept), or a pick superseded by a
+    // newer one while loading.
+    async setOutfit(id) {
+      const next = normalizeFelisOutfit(id);
+      if (next === undefined) return false;
+      const seq = ++outfitSeq;
+      if (next === outfitId) return true;
+      if (!next) {
+        outfitId = null;
+        outfitItems = [];
+        visibleItems = drawItems;
+        draw();
+        return true;
+      }
+      const items = await loadOutfit(next);
+      if (seq !== outfitSeq) return false;
+      if (!items) return false;
+      outfitId = next;
+      outfitItems = items;
+      visibleItems = [...drawItems, ...outfitItems];
+      draw();
+      return true;
+    },
+    getOutfit() { return outfitId; },
     gesture(name, side = 1) {
       if (s.reduced || !FELIS3D_GESTURES.includes(name)) return;
       s.gesture = name;

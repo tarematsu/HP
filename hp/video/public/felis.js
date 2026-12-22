@@ -46,6 +46,16 @@ import { createFelis2D } from './felis2d.js';
 export const CONVERSATION_BRIDGE_URL =
   'ws://127.0.0.1:17321/felis-conversation';
 
+// Outfit bar (bottom of the panel): four outfits plus the
+// base body. The pick persists in localStorage and is
+// re-applied once the 3D figure is ready; felis3d.js
+// lazy-loads and caches each outfit GLB. Pure helpers.
+export const FELIS_OUTFIT_STORAGE_KEY = 'felis-outfit';
+export const FELIS_OUTFIT_IDS = ['dress', 'maid', 'sailor', 'miko'];
+export function normalizeOutfitChoice(value) {
+  return FELIS_OUTFIT_IDS.includes(value) ? value : null;
+}
+
 const CONVERSATION_STATES = ['idle', 'listening', 'speaking', 'offline'];
 const CONVERSATION_SCENES = [
   'joy', 'anger', 'sorrow', 'pleasure', 'greeting', 'listening',
@@ -393,8 +403,9 @@ function initFelis() {
   };
   const rand = (min, max) => min + Math.random() * (max - min);
 
-  // The figure is the BOOTH 3D Felis base body
-  // -- no outfit, no settings choice. Canvas/WebGL failure
+  // The figure is the BOOTH 3D Felis base body, with an
+  // optional outfit layer from the bottom outfit bar.
+  // Canvas/WebGL failure
   // keeps the 2D illustration as a silent fallback. The
   // stage stays hidden (figure-loading) until the 3D figure
   // is ready or has failed, so the old bust-up / 2D figure
@@ -415,6 +426,62 @@ function initFelis() {
   figureApi.setReduced(reduced);
   figureApi.setEnabled(true);
   figureApi.setPose(currentPose);
+
+  // Outfit bar: paint the stored pick immediately, apply
+  // it when the 3D figure lands, and keep the buttons,
+  // localStorage and the figure in agreement. A pick
+  // whose GLB fails to load rolls back to what she is
+  // actually wearing; a stored pick that fails on restore
+  // is kept (the GLB may arrive with a later deploy).
+  const outfitBar = document.getElementById('outfitBar');
+  const outfitButtons = outfitBar
+    ? [...outfitBar.querySelectorAll('[data-outfit]')] : [];
+  const readStoredOutfit = () => {
+    try {
+      return normalizeOutfitChoice(
+        localStorage.getItem(FELIS_OUTFIT_STORAGE_KEY));
+    } catch { return null; }
+  };
+  const storeOutfit = (id) => {
+    try {
+      if (id) localStorage.setItem(FELIS_OUTFIT_STORAGE_KEY, id);
+      else localStorage.removeItem(FELIS_OUTFIT_STORAGE_KEY);
+    } catch { /* storage unavailable; pick still applies */ }
+  };
+  let outfitChoice = readStoredOutfit();
+  let outfitApplySeq = 0;
+  const paintOutfitBar = () => {
+    for (const button of outfitButtons) {
+      button.setAttribute('aria-pressed',
+        String(normalizeOutfitChoice(button.dataset.outfit)
+          === outfitChoice));
+    }
+  };
+  async function applyOutfit(id, { revertTo = undefined } = {}) {
+    const seq = ++outfitApplySeq;
+    outfitChoice = id;
+    paintOutfitBar();
+    storeOutfit(id);
+    if (!felis3d) return; // applied once the figure is ready
+    outfitBar?.classList.add('loading');
+    const ok = await felis3d.setOutfit(id).catch(() => false);
+    if (seq !== outfitApplySeq) return; // a newer pick owns the bar
+    outfitBar?.classList.remove('loading');
+    if (!ok && revertTo !== undefined) {
+      outfitChoice = revertTo;
+      paintOutfitBar();
+      storeOutfit(revertTo);
+    }
+  }
+  paintOutfitBar();
+  for (const button of outfitButtons) {
+    button.addEventListener('click', () => {
+      const id = normalizeOutfitChoice(button.dataset.outfit);
+      if (id === outfitChoice) return;
+      applyOutfit(id, { revertTo: outfitChoice });
+    });
+  }
+
   (async () => {
     try {
       const { createFelis3D } = await import('./felis3d.js');
@@ -431,6 +498,10 @@ function initFelis() {
       figureApi.setReduced(reduced);
       figureApi.setPose(currentPose);
       applyConversationState();
+      // Restore the stored outfit (or one picked while the
+      // figure was still loading); no rollback on failure,
+      // the stored pick survives for the next load.
+      if (outfitChoice) applyOutfit(outfitChoice);
     }
     // Reveal only now: 3D on success, 2D fallback on failure,
     // with no flash of either old figure in between.

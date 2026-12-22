@@ -4,9 +4,12 @@ import test from 'node:test';
 import {
   completedSentences,
   CONVERSATION_BRIDGE_URL,
+  FELIS_OUTFIT_IDS,
+  FELIS_OUTFIT_STORAGE_KEY,
   gazeTargetForPoint,
   HUM_TUNES,
   humPlan,
+  normalizeOutfitChoice,
   isQuietHour,
   nextPose,
   onFelisBody,
@@ -80,8 +83,7 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.match(html, /id="conversationStatus"/);
   assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
   assert.doesNotMatch(html, /data-figure=/);
-  assert.doesNotMatch(html, /data-outfit=/);
-  assert.doesNotMatch(felisJs, /indexedDB|loadOutfit|setOutfit/);
+  assert.doesNotMatch(felisJs, /indexedDB/);
   assert.match(html, /id="felis" class="figure-loading"/);
   assert.match(html, /rel="modulepreload" href="\/felis3d\.js"/);
   assert.match(css, /#felis\.figure-loading \.felisStage \{ visibility: hidden; \}/);
@@ -383,7 +385,7 @@ test('3d renderer is lazy-imported and jointed', async () => {
   assert.match(felis3dJs, /0\.22 \* \(1 - hopLift \* 0\.7\)/);
 });
 
-test('booth felis base is bundled, no outfit layer', async () => {
+test('booth felis base is bundled, outfit layer lazy', async () => {
   const felis3dJs = await readFile(
     new URL('../public/felis3d.js', import.meta.url), 'utf8');
   const { FELIS_BASE_MODEL,
@@ -401,10 +403,10 @@ test('booth felis base is bundled, no outfit layer', async () => {
   }
   // VN3 licence (Felis head) and the RINNE terms (body below
   // the neck) permit modification/redistribution, so the base
-  // body is bundled same-origin. She wears the base
-  // base body only: no outfit GLB, loader or device storage.
-  assert.doesNotMatch(felis3dJs, /outfit/i);
-  assert.doesNotMatch(felisJs, /outfitBuffer|setOutfit/);
+  // body is bundled same-origin. Outfits are separate
+  // lazy-loaded layers over it (see the outfit test below);
+  // the base GLB itself still carries no clothing meshes.
+  assert.match(felis3dJs, /setOutfit\(id\)/);
   assert.doesNotMatch(felis3dJs, /booth\.pm|https?:\/\//);
   // Normalised bounds, GPU skinning on the real bones with
   // blink/mouth morphs, NPOT-safe textures, and a toon
@@ -418,7 +420,7 @@ test('booth felis base is bundled, no outfit layer', async () => {
   assert.match(felis3dJs, /uJoints\[\$\{jointCount\}\]/);
   assert.match(felis3dJs, /MAX_VERTEX_UNIFORM_VECTORS/);
   assert.match(felis3dJs, /aBlink/);
-  assert.match(felis3dJs, /outline: imported/);
+  assert.match(felis3dJs, /outline: \(imported/);
   for (const joint of ['Hips', 'Head', 'UpperArm.L', 'LowerArm.R',
     'UpperLeg.L', 'Tail_001', 'Tail_005',
     'IndexProximal.L', 'ThumbDistal.R']) {
@@ -908,4 +910,81 @@ test('cute ear/tail sounds are throttled and idle-only', () => {
   assert.match(felisJs, /function cuteSound\(kind\)/);
   assert.match(felisJs, /cuteSound\('tail'\)/);
   assert.match(felisJs, /type: 'env'/);
+});
+
+test('outfit bar picks a lazy outfit layer over the base body', async () => {
+  const { FELIS_OUTFITS, felisOutfitUrl, normalizeFelisOutfit } =
+    await import('../public/felis3d.js');
+  // Four outfits, same-origin GLBs next to the base body,
+  // fitted on the same skeleton; null means the base body.
+  assert.deepEqual(FELIS_OUTFITS.map((o) => o.id),
+    ['dress', 'maid', 'sailor', 'miko']);
+  assert.deepEqual(FELIS_OUTFITS.map((o) => o.url), [
+    '/felis/outfit-dress.glb', '/felis/outfit-maid.glb',
+    '/felis/outfit-sailor.glb', '/felis/outfit-miko.glb',
+  ]);
+  assert.equal(felisOutfitUrl('maid'), '/felis/outfit-maid.glb');
+  assert.equal(felisOutfitUrl('bogus'), null);
+  assert.equal(normalizeFelisOutfit(null), null);
+  assert.equal(normalizeFelisOutfit(''), null);
+  assert.equal(normalizeFelisOutfit('base'), null);
+  assert.equal(normalizeFelisOutfit('sailor'), 'sailor');
+  assert.equal(normalizeFelisOutfit('bogus'), undefined);
+  assert.deepEqual(FELIS_OUTFIT_IDS,
+    ['dress', 'maid', 'sailor', 'miko']);
+  assert.equal(FELIS_OUTFIT_STORAGE_KEY, 'felis-outfit');
+  assert.equal(normalizeOutfitChoice('miko'), 'miko');
+  assert.equal(normalizeOutfitChoice(''), null);
+  assert.equal(normalizeOutfitChoice('bogus'), null);
+  assert.equal(normalizeOutfitChoice(null), null);
+  // Five buttons at the bottom: base body plus the four
+  // outfits, in order, with pressed state for the pick.
+  const bar = html.match(/<nav id="outfitBar"[\s\S]*?<\/nav>/)[0];
+  const buttons = [...bar.matchAll(
+    /data-outfit="([^"]*)" aria-pressed="(\w+)">([^<]+)</g)]
+    .map((m) => [m[1], m[2], m[3]]);
+  assert.deepEqual(buttons, [
+    ['', 'true', '素体'],
+    ['dress', 'false', 'ドレス'],
+    ['maid', 'false', 'メイド'],
+    ['sailor', 'false', 'セーラー'],
+    ['miko', 'false', '巫女'],
+  ]);
+  // Glass pill centred on the bottom edge, width capped
+  // so it never reaches the reload button's corner;
+  // hidden in the Tauri widget windows and while pairing.
+  const barCss = css.match(/#outfitBar \{([^}]*)\}/)[1];
+  assert.match(barCss, /position: fixed/);
+  assert.match(barCss, /left: 50%/);
+  assert.match(barCss, /bottom: \.8rem/);
+  assert.match(barCss, /max-width: calc\(100vw - 9rem\)/);
+  assert.match(barCss, /backdrop-filter: blur/);
+  assert.match(css,
+    /#outfitBar button\[aria-pressed="true"\] \{/);
+  assert.match(css,
+    /body:has\(#pairing:not\(\[hidden\]\)\) #outfitBar/);
+  // Wiring: the pick persists in localStorage, restores
+  // once the 3D figure is ready, and a failed load rolls
+  // a fresh pick back to what she is wearing.
+  assert.match(felisJs, /localStorage\.getItem\(FELIS_OUTFIT_STORAGE_KEY\)/);
+  assert.match(felisJs, /localStorage\.setItem\(FELIS_OUTFIT_STORAGE_KEY, id\)/);
+  assert.match(felisJs, /felis3d\.setOutfit\(id\)/);
+  assert.match(felisJs, /if \(outfitChoice\) applyOutfit\(outfitChoice\)/);
+  assert.match(felisJs, /revertTo: outfitChoice/);
+  assert.doesNotMatch(felisJs, /fetch\(/);
+  // Renderer: lazy fetch per outfit, cached for the
+  // session, failures evicted for a later retry, drawn
+  // over the base body with its own inverse-bind
+  // matrices on the shared animated joint worlds. Joint
+  // slots follow jointNames so a body-only outfit skin
+  // still lands on the right bones.
+  assert.match(felis3dJs, /fetch\(felisOutfitUrl\(id\)\)/);
+  assert.match(felis3dJs, /outfitCache/);
+  assert.match(felis3dJs, /outfitCache\.delete\(id\)/);
+  assert.match(felis3dJs,
+    /visibleItems = \[\.\.\.drawItems, \.\.\.outfitItems\]/);
+  assert.match(felis3dJs, /uploadJoints\(item\.skin\)/);
+  assert.match(felis3dJs, /skin\.slots\[i\]/);
+  assert.match(felis3dJs, /getOutfit\(\) \{ return outfitId; \}/);
+  assert.doesNotMatch(felis3dJs, /https?:\/\//);
 });
