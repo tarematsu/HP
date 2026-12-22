@@ -75,6 +75,16 @@ export const normalizeFelisOutfit = (id) => {
 export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
+// Face feature layers (the transplanted Victoria face):
+// flat decal-like primitives whose textures are mostly
+// transparent. They must never get the inverted-hull
+// outline -- the outline shader outputs a fixed alpha
+// regardless of the texture alpha, so the hull read as
+// solid black rectangles over the eyes and brows
+// (2026-12-23). The face skin primitive keeps its outline.
+export const isFaceDecalMaterial = (name) =>
+  /^(mouth|eyewhite|eyeiris|eyeextra|eyeline|eyelash|brow|eyehighlight)$/i
+    .test(name || '');
 // Per-material gloss for the toon shader, as
 // [specStrength, specExponent, rimStrength, sheenStrength,
 // hairBand, pinkGloss]. One uniform per draw, no extra texture or
@@ -1842,12 +1852,15 @@ export async function createFelis3D(canvas, kind = 'illustration') {
               ? sourceTextures[prim.material.texture] : null,
             // Outline on both figures now (lilToon stand-in);
             // the illustration keeps its face-shell exceptions.
-            // Translucent outfit cloth gets no outline shell:
-            // the inverted hull would read as a solid rim
-            // around lace/veil alpha. (registerNames marks
-            // the base body, whose look stays untouched.)
+            // Translucent cloth gets no outline shell: the
+            // inverted hull would read as a solid rim around
+            // lace/veil alpha. Face feature decals (eyes,
+            // brows, lashes) likewise: their mostly-
+            // transparent textures turned the hull into black
+            // rectangles over the eyes and brows (2026-12-23).
             outline: (imported || !NO_OUTLINE.test(node.name))
-              && (registerNames || !prim.material.alphaBlend),
+              && !prim.material.alphaBlend
+              && !isFaceDecalMaterial(prim.material.name),
           });
         }
       }

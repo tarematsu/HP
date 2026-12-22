@@ -470,7 +470,8 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   const { FELIS_BASE_MODEL,
     FELIS_GOLD_TINT, FELIS_BOOTH_JOINTS, FELIS_CORE_JOINTS,
     FELIS_FINGER_JOINTS,
-    isHairOrEarMaterial } = await import('../public/felis3d.js');
+    isHairOrEarMaterial,
+    isFaceDecalMaterial } = await import('../public/felis3d.js');
   assert.equal(FELIS_BASE_MODEL, '/felis/felis-base.glb');
   assert.deepEqual(FELIS_GOLD_TINT, [1.0, 0.76, 0.32, 1]);
   for (const name of ['Hair', 'hair_front', 'Ear_L', 'cat ears',
@@ -507,6 +508,19 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.match(felis3dJs, /setExpression\(name\)/);
   assert.match(felis3dJs, /uBlush/);
   assert.match(felis3dJs, /outline: \(imported/);
+  // Face decals (eyes/brows/lashes) get no outline hull:
+  // the hull shader ignores texture alpha, so it read as
+  // black rectangles over the eyes and brows (2026-12-23).
+  for (const name of ['Mouth', 'EyeWhite', 'EyeIris',
+    'EyeExtra', 'Eyeline', 'Eyelash', 'Brow',
+    'EyeHighlight']) {
+    assert.ok(isFaceDecalMaterial(name), name);
+  }
+  for (const name of ['Body', 'Hair', 'RinneSkin', 'Cloth', '']) {
+    assert.ok(!isFaceDecalMaterial(name), name);
+  }
+  assert.match(felis3dJs,
+    /!prim\.material\.alphaBlend\s*\n\s*&& !isFaceDecalMaterial/);
   for (const joint of ['Hips', 'Head', 'UpperArm.L', 'LowerArm.R',
     'UpperLeg.L', 'Tail_001', 'Tail_005',
     'IndexProximal.L', 'ThumbDistal.R']) {
