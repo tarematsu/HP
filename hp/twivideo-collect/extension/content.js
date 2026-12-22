@@ -62,7 +62,7 @@
     document.head?.appendChild(style);
 
     const state = loadState();
-    if (pageIndex === 0 && location.search.includes('felis-start')) {
+    if (pageIndex === 0 && location.hash.includes('felis-start')) {
       state.started = Date.now(); state.apiUrls = []; state.urls = [];
     }
     // Scroll to load more cards, collecting as we go.
