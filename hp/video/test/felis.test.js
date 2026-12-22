@@ -10,6 +10,7 @@ import {
   parseConversationMessage,
   tickleZone,
   touchGesture,
+  touchPart,
 } from '../public/felis.js';
 import {
   FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES, FELIS2D_SPRITE,
@@ -677,12 +678,19 @@ test('tickle zones follow the tapped body part', () => {
   assert.deepEqual(tickleZone(0.2, 0.8), { zone: 'hand', side: -1 });
 });
 
-test('touch report carries no body-part description', () => {
-  // Only the action goes to the bridge; where she was
-  // touched is not explained (2026-12-22).
-  assert.doesNotMatch(felisJs, /touchPart/);
-  assert.match(felisJs, /type: 'touch', action/);
-  assert.match(felisJs, /reportTouch\(action\)/);
+test('touch report names the place, reply must not', () => {
+  // The place goes in on our side (injection + chat),
+  // but her response must not mention or explain where
+  // she was touched; the bridge adds that instruction
+  // to the injected text (2026-12-22).
+  assert.equal(touchPart(0.5, 0.05), '頭のてっぺん');
+  assert.equal(touchPart(0.58, 0.10), '頭の右側');
+  assert.equal(touchPart(0.5, 0.17), 'おでこ');
+  assert.equal(touchPart(0.34, 0.05), '左の猫耳');
+  assert.equal(touchPart(0.5, 0.40), '胸');
+  assert.equal(touchPart(0.5, 0.60), 'お腹');
+  assert.match(felisJs, /part: touchPart\(tapX, tapY\), action/);
+  assert.match(felisJs, /reportTouch\(x, y, action\)/);
   assert.match(felisJs, /25_000/);
   // Petting reaction runs at half strength.
   assert.match(felis3dJs, /bump\(s\.tickleT, 0, 1\.1\) \* 0\.5/);
@@ -722,7 +730,8 @@ test('phantom touches never report as petting', () => {
   // click handler must not report (mouse/synthetic).
   assert.match(felisJs, /strokeStart\.id !== event\.pointerId/);
   assert.match(felisJs, /pointercancel/);
-  assert.doesNotMatch(felisJs, /reportTouch\(tapX/);
+  assert.doesNotMatch(felisJs,
+    /addEventListener\('click'[\s\S]{0,900}reportTouch\(/);
 });
 
 test('hit area is her body, not the stage rectangle', async () => {
