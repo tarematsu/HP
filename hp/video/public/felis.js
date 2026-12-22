@@ -23,9 +23,18 @@
 // conversation. The same messages may also arrive as
 // `felis-conversation` CustomEvents (the Tauri widget can
 // inject them), which keeps the panel usable where the
-// loopback socket is blocked. Audio itself never reaches
-// the panel: the bridge plays it on the device speaker (a
-// realtime local voice may replace the official one later).
+// loopback socket is blocked. Her voice is realtime local
+// synthesis (2026-12-22): each completed transcript
+// sentence is spoken by chibi-tts with the Felis add-voice
+// model (G reference) in a Web Worker (felis-tts-worker.js,
+// chibi-runtime WASM, self-hosted models, lazy ~10MB first
+// load then browser-cached), so arbitrary replies play in
+// her own voice with no gaming PC involved. The bridge is
+// told {type:'voice', engine:'live'} so it can discard the
+// official voice instead of playing it; turning the voice
+// setting off restores bridge playback. Synthesis failure
+// falls back to bridge mouth frames / flutter, never to
+// silence-blocking errors.
 // No dashboard polling is added and D1 reads/writes do not
 // grow; when no bridge is running (phone, plain browser)
 // she simply stays present and silent and the settings
@@ -94,6 +103,21 @@ export function parseConversationMessage(raw) {
     };
   }
   return null;
+}
+
+// Split newly arrived transcript text into completed
+// sentences for realtime synthesis: everything up to the
+// last sentence terminator is speakable now, the tail
+// waits for more delta (or final). Pure for tests.
+export function completedSentences(text, final = false) {
+  if (final) return { sentences: text ? [text] : [], rest: '' };
+  const cut = Math.max(
+    text.lastIndexOf('。'), text.lastIndexOf('！'),
+    text.lastIndexOf('？'), text.lastIndexOf('\n'));
+  if (cut < 0) return { sentences: [], rest: text };
+  const head = text.slice(0, cut + 1);
+  const sentences = head.match(/[^。！？\n]+[。！？\n]/g) ?? [];
+  return { sentences, rest: text.slice(cut + 1) };
 }
 
 // The user works nights and sleeps roughly 12:00-20:00 JST.
@@ -288,6 +312,16 @@ function initFelis() {
   let mouthWatchdog = 0;
   let sawMouthFrames = false;
   let lastTranscriptLen = 0;
+  let liveVoice = true;
+  try {
+    liveVoice = localStorage.getItem('felisLiveVoice') !== 'off';
+  } catch { /* private mode: default on */ }
+  let spokenTranscript = '';
+  let ttsWorker = null;
+  let ttsSeq = 0;
+  const ttsPending = new Map();
+  let ttsChain = Promise.resolve();
+  let audioContext = null;
   let currentPose = 'stand';
   let poseHoldUntil = 0;
   const timers = new Set();
@@ -637,6 +671,38 @@ function initFelis() {
     conversationStatus.textContent = labels[conversationState];
   }
 
+  const voiceToggle = document.getElementById('liveVoiceToggle');
+  const voiceStatus = document.getElementById('liveVoiceStatus');
+  function renderVoiceSetting() {
+    if (voiceToggle) {
+      voiceToggle.setAttribute('aria-checked', String(liveVoice));
+      voiceToggle.textContent = liveVoice ? 'リアルタイム' : 'ブリッジ';
+    }
+    if (voiceStatus) {
+      voiceStatus.textContent = liveVoice
+        ? 'フェリスの声（chibi-tts）で任意の文をその場で合成して喋るよ。'
+          + '初回だけモデルを読み込むね。'
+        : 'ブリッジ側の公式ボイスで喋るよ。';
+    }
+  }
+  voiceToggle?.addEventListener('click', () => {
+    liveVoice = !liveVoice;
+    try {
+      localStorage.setItem('felisLiveVoice', liveVoice ? 'on' : 'off');
+    } catch { /* ignore */ }
+    spokenTranscript = '';
+    renderVoiceSetting();
+    if (bridge?.readyState === 1) {
+      try {
+        bridge.send(JSON.stringify({
+          type: 'voice', engine: liveVoice ? 'live' : 'bridge',
+        }));
+      } catch { /* ignore */ }
+    }
+    if (liveVoice) speakLive('こんにちは、フェリスだよ。');
+  });
+  renderVoiceSetting();
+
   function applyConversationState() {
     root.classList.toggle('listening', conversationState === 'listening');
     root.classList.toggle('talking', conversationState === 'speaking');
@@ -648,6 +714,93 @@ function initFelis() {
     if (conversationState !== 'speaking') closeMouth();
     renderConversationStatus();
     renderChatState();
+  }
+
+
+  // --- realtime voice (chibi add-voice, worker WASM) -----
+  function liveSynthesize(text) {
+    return new Promise((resolve, reject) => {
+      try {
+        ttsWorker ??= new Worker('/felis-tts-worker.js',
+          { type: 'module' });
+      } catch (error) { reject(error); return; }
+      const id = ++ttsSeq;
+      const timer = setTimeout(() => {
+        ttsPending.delete(id);
+        reject(new Error('live tts timeout'));
+      }, 30_000);
+      ttsPending.set(id, { resolve, reject, timer });
+      ttsWorker.onmessage = (event) => {
+        const pending = ttsPending.get(event.data?.id);
+        if (!pending) return;
+        ttsPending.delete(event.data.id);
+        clearTimeout(pending.timer);
+        if (event.data.ok) pending.resolve(event.data);
+        else pending.reject(
+          new Error(event.data.error ?? 'live tts failed'));
+      };
+      ttsWorker.onerror = (event) => {
+        for (const pending of ttsPending.values()) {
+          clearTimeout(pending.timer);
+          pending.reject(
+            new Error(event.message ?? 'live tts worker failed'));
+        }
+        ttsPending.clear();
+        ttsWorker = null;
+      };
+      ttsWorker.postMessage({ id, text });
+    });
+  }
+  async function playLiveSentence(text) {
+    const { audio, sampleRate } = await liveSynthesize(text);
+    audioContext ??= new (window.AudioContext
+      || window.webkitAudioContext)();
+    await audioContext.resume();
+    const buffer = audioContext.createBuffer(
+      1, audio.length, sampleRate);
+    buffer.copyToChannel(audio, 0);
+    const source = audioContext.createBufferSource();
+    source.buffer = buffer;
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser).connect(audioContext.destination);
+    const levels = new Uint8Array(analyser.fftSize);
+    const follow = () => {
+      analyser.getByteTimeDomainData(levels);
+      let peak = 0;
+      for (const v of levels) {
+        peak = Math.max(peak, Math.abs(v - 128) / 128);
+      }
+      setMouth(Math.min(1, peak * 2.6));
+      mouthFrame = requestAnimationFrame(follow);
+    };
+    await new Promise((resolve) => {
+      source.addEventListener('ended', resolve, { once: true });
+      source.start();
+      follow();
+    });
+    closeMouth();
+  }
+  // Queue sentences so synthesis of the next overlaps
+  // playback of the current only through the worker's own
+  // serial handling; failures drop that sentence (bridge
+  // mouth frames / flutter still show her talking).
+  function speakLive(text) {
+    if (!liveVoice || !text.trim()) return;
+    ttsChain = ttsChain
+      .then(() => playLiveSentence(text))
+      .catch(() => {});
+  }
+  function feedLiveVoice(fullText, final) {
+    if (!liveVoice) return;
+    if (!fullText.startsWith(spokenTranscript)) {
+      spokenTranscript = '';
+    }
+    const fresh = fullText.slice(spokenTranscript.length);
+    const { sentences, rest } = completedSentences(fresh, final);
+    for (const sentence of sentences) speakLive(sentence);
+    spokenTranscript = final
+      ? '' : fullText.slice(0, fullText.length - rest.length);
   }
 
   function handleConversationMessage(raw) {
@@ -671,7 +824,8 @@ function initFelis() {
         applyConversationState();
       }
       showFelisChat(message.text, message.final);
-      if (!sawMouthFrames) {
+      feedLiveVoice(message.text, message.final);
+      if (!sawMouthFrames && !liveVoice) {
         const delta = Math.max(0,
           message.text.length - lastTranscriptLen);
         flutterMouth(Math.min(4000, Math.max(500, delta * 170)));
@@ -698,6 +852,11 @@ function initFelis() {
     bridge = socket;
     socket.addEventListener('open', () => {
       bridgeRetryMs = 2000;
+      try {
+        socket.send(JSON.stringify({
+          type: 'voice', engine: liveVoice ? 'live' : 'bridge',
+        }));
+      } catch { /* bridge may not accept notices */ }
       if (conversationState === 'offline') {
         conversationState = 'idle';
         applyConversationState();

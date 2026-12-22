@@ -388,10 +388,26 @@ shows as the bubble sub-line; scene messages can drive the
 saved scene poses. The same messages may arrive as
 `felis-conversation` CustomEvents when the Tauri widget
 injects them. The 話す button sends `{type:'talk'}` to the
-bridge to start a call without the wake word. Audio never
-reaches the panel: the bridge plays it on the device
-speaker, so a realtime local voice (chibi add-voice) can
-replace the official voice later without panel changes.
+bridge to start a call without the wake word. Her voice is realtime local synthesis (2026-12-22):
+chibi-tts add-voice trained on the gaming PC from the G
+(幼い系) irodori reference (741/748 teacher clips passed,
+1000 steps, micro-batch recipe for the 8GB card) produced
+`felis/chibi/chibi-tts-felis-int4.gguf` (3.1MB); the panel
+vendors chibi-runtime 0.4.0 WASM (tts+yomi, ~940KB) plus
+the chibi-yomi int4 model and dictionary under
+`felis/chibi/`, all self-hosted and lazy-loaded by
+`felis-tts-worker.js` on first use (~10MB, then
+browser-cached). Each completed transcript sentence is
+synthesized in the worker and played with analyser-driven
+mouth sync (Node-measured RTF ~0.05; warm sentence
+synthesis 0.1-0.4s), so arbitrary replies speak in her
+own voice with the gaming PC off. The panel tells the
+bridge `{type:'voice', engine:'live'}` so it can discard
+the official voice; the settings 声 toggle switches back
+to bridge playback. Synthesis failure drops that sentence
+and bridge mouth frames / flutter still show her talking.
+CSP gains `wasm-unsafe-eval` (WASM compile) and
+`worker-src 'self'`; no external host, D1 zero.
 Wake-word listening pauses during the night-shift sleep
 window (12:00-20:00 JST) on the bridge side. Where no
 bridge runs (phone, plain browser) she stays present and

@@ -2,7 +2,8 @@ import { resolveMediaHost } from './media-host.js';
 
 const CSP_PREFIX = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "worker-src 'self'",
   "style-src 'self'",
   "img-src 'self' data:"
 ].join('; ');

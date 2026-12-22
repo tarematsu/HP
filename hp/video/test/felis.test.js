@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import test from 'node:test';
 import {
+  completedSentences,
   CONVERSATION_BRIDGE_URL,
   gazeTargetForPoint,
   isQuietHour,
@@ -836,4 +837,16 @@ test('physio sway separates pelvis, CoM and force timing', async () => {
   assert.match(felis3dJs, /headAccelX/);
   assert.match(felis3dJs, /s\.chestLag/);
   assert.match(felis3dJs, /s\.tailAccel/);
+});
+
+test('completed sentences stream to realtime synthesis', () => {
+  assert.deepEqual(completedSentences('こんにちは。今日は'),
+    { sentences: ['こんにちは。'], rest: '今日は' });
+  assert.deepEqual(completedSentences('まだ途中'),
+    { sentences: [], rest: 'まだ途中' });
+  assert.deepEqual(completedSentences('終わり', true),
+    { sentences: ['終わり'], rest: '' });
+  assert.deepEqual(
+    completedSentences('一つ目！二つ目？三つ目').sentences,
+    ['一つ目！', '二つ目？']);
 });

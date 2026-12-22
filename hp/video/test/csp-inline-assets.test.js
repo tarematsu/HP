@@ -6,7 +6,8 @@ const html = await readFile(new URL('../public/index.html', import.meta.url), 'u
 const securityHeaders = await readFile(new URL('../src/security-headers.js', import.meta.url), 'utf8');
 
 test('strict CSP is compatible with the deployed HTML', () => {
-  assert.match(securityHeaders, /"script-src 'self'"/);
+  assert.match(securityHeaders, /"script-src 'self' 'wasm-unsafe-eval'"/);
+  assert.match(securityHeaders, /"worker-src 'self'"/);
   assert.match(securityHeaders, /"style-src 'self'"/);
   assert.doesNotMatch(securityHeaders, /unsafe-inline/);
   assert.doesNotMatch(html, /<style(?:\s|>)/i);
