@@ -756,8 +756,8 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // (|x| only), apex z about 0.112 on both sides, outfit
   // shape preserved through the bustOriginal morph.
   const bustBowl = base.gltf.extras?.bustBowl;
-  assert.deepEqual(bustBowl?.centre, [0.035, 0.843]);
-  assert.deepEqual(bustBowl?.radii, [0.041, 0.047, 0.043]);
+  assert.deepEqual(bustBowl?.centre, [0.0365, 0.843]);
+  assert.deepEqual(bustBowl?.radii, [0.042, 0.047, 0.043]);
   assert.equal(bustBowl?.heightMm, 41);
   assert.ok(bustBowl.movedVerts > 300);
   assert.ok(Math.abs(
@@ -777,6 +777,23 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.ok(bustRound.to.radii[0] > bustRound.from.radii[0]);
   assert.ok(bustRound.to.radii[1] < bustRound.from.radii[1]);
   assert.ok(bustRound.movedVerts > 300);
+  // Bowl valley lowered (2026-12-23 user feedback,
+  // scripts/refine-felis-bowl-valley.py): the space
+  // between the breasts stays at chest-wall /
+  // collarbone level instead of being raised, and the
+  // lobes bulge sideways to fill it. Centreline z at
+  // bust height drops from about 0.095 to 0.082 while
+  // the apex stays about 0.113.
+  const bustValley = base.gltf.extras?.bustBowlValley;
+  assert.equal(bustValley?.medialTaperMm, 14);
+  assert.ok(bustValley.valleyAfterZ
+    < bustValley.valleyBeforeZ - 0.01);
+  assert.ok(bustValley.valleyAfterZ < 0.085);
+  assert.ok(bustValley.to.centre[0]
+    > bustValley.from.centre[0]);
+  assert.ok(bustValley.to.radii[0]
+    > bustValley.from.radii[0]);
+  assert.ok(bustValley.apexAfter[0][2] > 0.108);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
