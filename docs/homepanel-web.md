@@ -486,3 +486,25 @@ function at all).
 Run it as a user service after the resident Stationhead /
 sensor / Hey Muse services; the panel needs no special
 permissions and can restart independently.
+
+## Tauri desktop widgets
+
+`hp/tauri-widget/` is a Tauri (WebKitGTK) Linux app that
+puts the panel on the desktop as three frameless windows
+instead of the fullscreen kiosk: Felis transparent and
+always on top, the information cards, and the rotating
+YouTube/TVer/X media slot as a video-only window. Each
+window loads this page with `?widget=felis|cards|media`;
+only the felis window runs the 3D figure and only the
+media window loads the embeds, so the other windows stay
+light. Window geometry persists in
+`~/.config/homepanel-widget/layout.json`; drag by the top
+edge strip. Build/install/update via
+`hp/tauri-widget/scripts/install.sh` (autostart entry
+included); panel content updates from the cloud without
+rebuilding. Verified on the Surface Go 2026-12-22: built
+in 7m01s on-device, binary 7.3MB, three windows at about
+420-570MB PSS total, YouTube embed plays in WebKitGTK,
+TVer episode links list. The Chromium kiosk remains the
+fallback (and the only route with speech recognition)
+until the widgets are proven in daily use.
