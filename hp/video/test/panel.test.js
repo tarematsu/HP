@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
+  MEDIA_ROTATION,
   estimateYen,
   latestEnvironment,
   tverEpisodeLabel,
   weatherSymbol,
+  xEmbedCooldownLeft,
   xTimelineUrl,
   yen,
   youtubeEmbedUrl,
@@ -78,7 +80,7 @@ test('weather symbols and latest environment point', () => {
   assert.equal(yen(null), '--');
 });
 
-test('media cards replace card/news; no unpair button', () => {
+test('media cards replace card/news; no unpair button', async () => {
   // Native-style media panels (2026-12-22): YouTube embed,
   // TVer episode links, X timeline. Credit-card and news
   // cards are gone, and so is the bottom-right unpair
@@ -91,13 +93,29 @@ test('media cards replace card/news; no unpair button', () => {
     assert.doesNotMatch(html, new RegExp(gone), gone);
     assert.doesNotMatch(css, new RegExp(gone), gone);
   }
-  assert.match(css, /"weather \. youtube"/);
-  assert.match(css, /"station \. x"/);
+  // One rotating media slot in the right column, like the
+  // native panel's alternating phases.
+  assert.match(css, /"weather \. media"/);
+  assert.match(css, /"station \. media"/);
+  assert.deepEqual(MEDIA_ROTATION.map((phase) => phase.id),
+    ['youtubeCard', 'tverCard', 'xCard']);
+  assert.ok(MEDIA_ROTATION.every((phase) => phase.ms >= 5 * 60_000));
+  assert.match(css, /\.mediaCard\[hidden\] \{ display: none; \}/);
   assert.match(youtubeEmbedUrl(),
     /youtube-nocookie\.com\/embed\/videoseries\?list=PLMWqSdpIVl30/);
   assert.match(youtubeEmbedUrl(), /autoplay=1&mute=1/);
+  assert.match(youtubeEmbedUrl(), /enablejsapi=1/);
   assert.match(xTimelineUrl(),
     /syndication\.twitter\.com\/srv\/timeline-profile\/screen-name\/KaiyoYagi/);
+  // X embed is on-demand with a cooldown: the syndication
+  // endpoint 429s by IP, so panel opens must not load it.
+  assert.equal(xEmbedCooldownLeft(null, 1_000_000), 0);
+  assert.ok(xEmbedCooldownLeft(1_000_000, 1_060_000) > 0);
+  assert.equal(xEmbedCooldownLeft(0, 10 * 60_000), 0);
+  const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(js, /x\.append\(mediaFrame\(xTimelineUrl/);
+  assert.match(js, /load\.replaceWith\(mediaFrame\(xTimelineUrl/);
+  assert.match(js, /pauseVideo/);
   assert.equal(tverEpisodeLabel({ title: ' 番組名 ' }), '番組名');
   assert.equal(
     tverEpisodeLabel({ url: 'https://tver.jp/episodes/ep123' }),

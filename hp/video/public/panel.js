@@ -23,7 +23,7 @@ export const YOUTUBE_PLAYLIST_ID = 'PLMWqSdpIVl30';
 export function youtubeEmbedUrl() {
   return 'https://www.youtube-nocookie.com/embed/videoseries'
     + `?list=${YOUTUBE_PLAYLIST_ID}`
-    + '&autoplay=1&mute=1&loop=1&playsinline=1&rel=0';
+    + '&autoplay=1&mute=1&loop=1&playsinline=1&rel=0&enablejsapi=1';
 }
 // The native X panel showed this account's media tab.
 export const X_ACCOUNT = 'KaiyoYagi';
@@ -328,11 +328,16 @@ function render(payload) {
 // player to unmute), TVer lists the latest episodes from
 // the existing R2-backed feed as links (TVer pages do not
 // embed usefully -- the player needs its own session), and
-// X embeds the syndication timeline with a plain link
-// fallback. Built once so the 5-minute dashboard poll
+// X is link-first with an on-demand timeline embed: the
+// syndication endpoint rate-limits by IP (429 even on a
+// first hit, verified 2026-12-22), so auto-loading it on
+// every panel open only burned the quota and showed
+// "Rate limit exceeded". The iframe now loads only on an
+// explicit tap, with a cooldown between attempts kept in
+// localStorage. Built once so the 5-minute dashboard poll
 // never reloads a playing embed. No D1 reads or writes:
 // the TVer feed is the same R2 object the native panel
-// already fetches.
+// already fetches, and X needs no server fetch at all.
 let mediaReady = false;
 function mediaFrame(src, title) {
   const frame = document.createElement('iframe');
@@ -368,22 +373,101 @@ async function renderTver() {
   }
   card.append(links);
 }
+const X_EMBED_KEY = 'hp-panel-x-embed-at';
+const X_EMBED_COOLDOWN_MS = 10 * 60_000;
+export function xEmbedCooldownLeft(lastAt, now = Date.now()) {
+  const last = num(lastAt);
+  if (last === null) return 0;
+  return Math.max(0, X_EMBED_COOLDOWN_MS - (now - last));
+}
+function initX(card) {
+  heading(card, 'X');
+  const links = el('div', 'xLinks');
+  const media = el('a', 'mediaOpen xMedia', `@${X_ACCOUNT} のメディアを開く`);
+  media.href = `https://x.com/${X_ACCOUNT}/media`;
+  const home = el('a', 'mediaOpen', 'Xホームを開く');
+  home.href = 'https://x.com/home';
+  for (const link of [media, home]) {
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    links.append(link);
+  }
+  card.append(links);
+  // On-demand embed only (see the rate-limit note above):
+  // a tap loads the syndication timeline once, and the
+  // cooldown stops panel reloads / repeated taps from
+  // spending the IP quota again right away.
+  const load = el('button', 'xLoad', 'タイムラインをここに表示');
+  load.type = 'button';
+  let lastAt = null;
+  try { lastAt = Number(localStorage.getItem(X_EMBED_KEY)) || null; }
+  catch { /* storage is best-effort on a kiosk */ }
+  const left = xEmbedCooldownLeft(lastAt);
+  if (left > 0) {
+    load.disabled = true;
+    load.textContent = `制限回避のため待機中（あと約${Math.ceil(left / 60_000)}分）`;
+    setTimeout(() => {
+      load.disabled = false;
+      load.textContent = 'タイムラインをここに表示';
+    }, left);
+  }
+  load.addEventListener('click', () => {
+    try { localStorage.setItem(X_EMBED_KEY, String(Date.now())); }
+    catch { /* ignore */ }
+    load.replaceWith(mediaFrame(xTimelineUrl(), 'X'));
+  });
+  card.append(load);
+}
+// Native-style rotation: one media slot, services take
+// turns (native ran X 3min at startup, then YouTube
+// 60min / TVer 58min; the web card is a glanceable slot,
+// so the turns are shorter). Tapping a tab switches now
+// and restarts that service's turn. YouTube is paused
+// while hidden so unmuted audio never plays off-screen.
+export const MEDIA_ROTATION = [
+  { id: 'youtubeCard', label: 'YouTube', ms: 20 * 60_000 },
+  { id: 'tverCard', label: 'TVer', ms: 10 * 60_000 },
+  { id: 'xCard', label: 'X', ms: 5 * 60_000 },
+];
 function initMedia() {
   if (mediaReady) return;
   mediaReady = true;
   const youtube = document.getElementById('youtubeCard');
   heading(youtube, 'YouTube');
-  youtube.append(mediaFrame(youtubeEmbedUrl(), 'YouTube'));
-  const x = document.getElementById('xCard');
-  heading(x, 'X');
-  x.append(mediaFrame(xTimelineUrl(), 'X'));
-  const open = el('a', 'mediaOpen', `@${X_ACCOUNT} をXで開く`);
-  open.href = `https://x.com/${X_ACCOUNT}/media`;
-  open.target = '_blank';
-  open.rel = 'noopener noreferrer';
-  x.append(open);
+  const ytFrame = mediaFrame(youtubeEmbedUrl(), 'YouTube');
+  youtube.append(ytFrame);
+  initX(document.getElementById('xCard'));
   renderTver();
   setInterval(renderTver, TVER_POLL_MS);
+  const tabs = el('nav', 'mediaTabs');
+  tabs.setAttribute('aria-label', 'メディア切り替え');
+  const buttons = MEDIA_ROTATION.map((phase, index) => {
+    const button = el('button', 'mediaTab', phase.label);
+    button.type = 'button';
+    button.addEventListener('click', () => showPhase(index));
+    tabs.append(button);
+    return button;
+  });
+  document.getElementById('grid').append(tabs);
+  let timer = null;
+  function ytCommand(func) {
+    ytFrame.contentWindow?.postMessage(
+      JSON.stringify({ event: 'command', func, args: [] }),
+      'https://www.youtube-nocookie.com');
+  }
+  function showPhase(index) {
+    MEDIA_ROTATION.forEach((phase, i) => {
+      document.getElementById(phase.id).hidden = i !== index;
+      buttons[i].setAttribute('aria-pressed', String(i === index));
+    });
+    ytCommand(MEDIA_ROTATION[index].id === 'youtubeCard'
+      ? 'playVideo' : 'pauseVideo');
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => showPhase((index + 1) % MEDIA_ROTATION.length),
+      MEDIA_ROTATION[index].ms);
+  }
+  showPhase(0);
 }
 
 const DEMO = {
