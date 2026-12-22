@@ -756,8 +756,8 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // (|x| only), apex z about 0.112 on both sides, outfit
   // shape preserved through the bustOriginal morph.
   const bustBowl = base.gltf.extras?.bustBowl;
-  assert.deepEqual(bustBowl?.centre, [0.035, 0.843]);
-  assert.deepEqual(bustBowl?.radii, [0.041, 0.047, 0.043]);
+  assert.deepEqual(bustBowl?.centre, [0.038, 0.843]);
+  assert.deepEqual(bustBowl?.radii, [0.0435, 0.047, 0.043]);
   assert.equal(bustBowl?.heightMm, 41);
   assert.ok(bustBowl.movedVerts > 300);
   assert.ok(Math.abs(
@@ -811,76 +811,34 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     > bustValleyMore.from.radii[0]);
   assert.ok(bustValleyMore.maxMoveMm < 10);
   assert.ok(bustValleyMore.apexAfter[0][2] > 0.108);
-  // Mid bulge reverted (2026-12-23 user follow-up "put
-  // this one back", scripts/revert-felis-bowl-mid-
-  // bulge.py): both mid-band passes (refine-felis-bowl-
-  // mid-bulge.py and the bulge part of the further pass
-  // below) are subtracted back out, keeping the root
-  // restore, under-root lift and side-wall fill. Valley
-  // floor returns to its pre-bulge height, apex stays.
-  assert.equal(base.gltf.extras?.bustBowlMidBulge, undefined);
-  const bustMid = base.gltf.extras?.bustBowlMidBulgeReverted;
-  assert.equal(bustMid?.furtherBulgeReverted, true);
-  assert.equal(bustMid?.sideFillKept, true);
-  assert.ok(bustMid.movedVerts > 100);
-  assert.ok(bustMid.maxMoveMm < 15);
-  assert.ok(Math.abs(bustMid.valleyAfterZ - 0.0818) < 0.001);
+  // Valley-more restored + under-root up (2026-12-23
+  // user follow-up replying to the valley-more image:
+  // "go back to this one, and on top of that shift the
+  // root under the bust up",
+  // scripts/restore-felis-bowl-valley-more-underroot.py):
+  // everything after d7581497d (mid bulge, root restore,
+  // further bulge + side fill, mid revert) is dropped,
+  // then the lower root ring lifts up to 6mm in the
+  // downward sector only. Valley floor and apex stay.
+  for (const flag of ['bustBowlMidBulge',
+    'bustBowlRootRestore', 'bustBowlUnderRootUp',
+    'bustBowlMidMoreSideFill',
+    'bustBowlMidBulgeReverted']) {
+    assert.equal(base.gltf.extras?.[flag], undefined, flag);
+  }
+  const bustValleyMoreRestored = base.gltf.extras
+    ?.bustBowlValleyMoreRestoredUnderRoot;
+  assert.equal(bustValleyMoreRestored?.restoredFrom, 'd7581497d');
+  assert.equal(bustValleyMoreRestored?.liftMm, 6);
+  assert.ok(bustValleyMoreRestored.underRootYAfter
+    > bustValleyMoreRestored.underRootYBefore + 0.003);
+  assert.equal(bustValleyMoreRestored.valleyAfterZ,
+    bustValleyMoreRestored.valleyBeforeZ);
   assert.ok(Math.abs(
-    bustMid.apexAfter[0][2] - bustMid.apexBefore[0][2])
-    < 0.001);
-  // Further bulge + side-wall fill (2026-12-23 user
-  // follow-up "bulge further; fill the holed side part
-  // by adding vertices",
-  // scripts/refine-felis-bowl-mid-more-side-fill.py):
-  // the mid band is applied once more capped below the
-  // apex, root ring / valley floor / apex stay put, and
-  // the sparse 35-42mm-edge side wall is subdivided
-  // (vertices added, welded boundary still 0) and
-  // smoothed so the jagged crack-like facet is gone.
-  const bustMore = base.gltf.extras?.bustBowlMidMoreSideFill;
-  assert.equal(bustMore?.rootMaxMoveMm, 0);
-  assert.ok(Math.abs(
-    bustMore.valleyAfterZ - bustMore.valleyBeforeZ) < 0.001);
-  assert.ok(Math.abs(bustMore.apexAfter[0][2]
-    - bustMore.apexBefore[0][2]) < 0.001);
-  assert.ok(bustMore.addedVerts > 50);
-  assert.ok(bustMore.trisAfter > bustMore.trisBefore);
-  assert.equal(bustMore?.boundaryAfter, 0);
-  assert.ok(bustMore.maxMoveMm < 10);
-  // Root footprint restored (2026-12-23 user follow-up
-  // "if the root was bulged, put it back",
-  // scripts/refine-felis-bowl-root-restore.py): the
-  // valley steps had widened the outer root to |x|
-  // 0.0815; it returns to 0.076 with a weight that is
-  // full only at the outer root ring, so the mid bulge
-  // (r=0.55 ring move ~0), filled valley and apex are
-  // maintained.
-  const bustRoot = base.gltf.extras?.bustBowlRootRestore;
-  assert.equal(bustRoot?.rootOuterBefore, 0.0815);
-  assert.equal(bustRoot?.rootOuterAfter, 0.076);
-  assert.ok(bustRoot.midRingMaxMoveMm < 0.1);
-  assert.ok(bustRoot.widthAfter['0.08']
-    < bustRoot.widthBefore['0.08'] - 0.003);
-  assert.ok(Math.abs(bustRoot.widthAfter['0.1']
-    - bustRoot.widthBefore['0.1']) < 0.001);
-  assert.equal(bustRoot.valleyAfterZ,
-    bustRoot.valleyBeforeZ);
-  assert.deepEqual(bustRoot.apexAfter, bustRoot.apexBefore);
-  assert.ok(bustRoot.maxMoveMm < 10);
-  // Under-root up (2026-12-23 user follow-up: move the
-  // root under the bust up a little,
-  // scripts/refine-felis-bowl-underroot-up.py): the
-  // lower root ring lifts up to 6mm in the downward
-  // sector only, apex stays put.
-  const bustUnder = base.gltf.extras?.bustBowlUnderRootUp;
-  assert.equal(bustUnder?.liftMm, 6);
-  assert.ok(bustUnder.underRootYAfter
-    > bustUnder.underRootYBefore + 0.003);
-  assert.ok(Math.abs(
-    bustUnder.apexAfter[0][2] - bustUnder.apexBefore[0][2])
-    < 0.001);
-  assert.ok(bustUnder.movedVerts > 50);
-  assert.ok(bustUnder.maxMoveMm <= 6);
+    bustValleyMoreRestored.apexAfter[0][2]
+    - bustValleyMoreRestored.apexBefore[0][2]) < 0.001);
+  assert.ok(bustValleyMoreRestored.movedVerts > 50);
+  assert.ok(bustValleyMoreRestored.maxMoveMm <= 6);
   // Face + hair + cat ears scaled as one set x1.05 about
   // the chin/neck junction (2026-12-23 user feedback,
   // scripts/scale-felis-head-set.py): proportions between
