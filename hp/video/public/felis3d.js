@@ -298,7 +298,8 @@ export function felisBodyHit(x, y) {
       : y < 0.75 ? 0.22 : 0.19;
   return Math.abs(x - 0.5) <= half;
 }
-export const FELIS3D_GESTURES = ['stretch', 'wave', 'panel'];
+export const FELIS3D_GESTURES = ['stretch', 'wave', 'panel',
+  'sneeze', 'cough', 'scratch-ear', 'scratch-hair', 'scratch-body'];
 
 // Panel play (2026-12-22): she reaches one hand out over
 // the dashboard cards (left) or the chat column (right)
@@ -324,6 +325,55 @@ export function felisPanelPlay(t) {
     // Two soft presses on the panel surface.
     press: Math.max(bump(1.65, 2.15), bump(2.95, 3.45)) * reach,
   };
+}
+
+// Sneeze / cough / scratch envelopes (2026-12-22):
+// irregular idle motions with matching body movement.
+// Pure so timing stays testable. bend/head are radians
+// added to trunk/head pitch (+ = forward/down), mouth
+// and lid are 0..1 morph floors, cover raises both
+// hands toward her mouth, scratch is the 0..1 reach
+// envelope for the scratching arm (oscillation rides
+// on it in the pose code).
+export function felisSneezeCough(t, kind = 'sneeze') {
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  const smooth = (v) => { const u = clamp01(v); return u * u * (3 - 2 * u); };
+  const bump = (a, b) => Math.sin(clamp01((t - a) / (b - a)) * Math.PI) ** 2;
+  if (kind === 'cough') {
+    // Two short pulses, shoulders hunching, one hand
+    // coming up to cover her mouth.
+    const pulse = Math.max(bump(0.18, 0.52), bump(0.58, 0.95) * 0.85);
+    const cover = smooth(t / 0.22) * (1 - smooth((t - 1.05) / 0.45));
+    return { bend: 0.16 * pulse, head: 0.20 * pulse,
+      mouth: 0.75 * pulse, lid: 0.85 * pulse,
+      cover, scratch: 0, dip: 0.012 * pulse };
+  }
+  // Sneeze: wind-up inhale (head back, mouth opens,
+  // eyes squeeze), then a fast forward burst, then a
+  // small recovery shake.
+  const wind = smooth(t / 0.5) * (1 - smooth((t - 0.55) / 0.18));
+  const burst = bump(0.58, 1.02);
+  const shake = bump(1.05, 1.45)
+    * Math.sin((t - 1.05) * 26) * 0.25;
+  const cover = smooth((t - 0.35) / 0.25)
+    * (1 - smooth((t - 1.15) / 0.5));
+  return { bend: -0.07 * wind + 0.30 * burst + 0.03 * shake,
+    head: -0.16 * wind + 0.34 * burst + 0.05 * shake,
+    mouth: Math.max(0.55 * wind, 0.95 * burst),
+    lid: Math.max(0.9 * wind, burst),
+    cover, scratch: 0, dip: 0.02 * burst };
+}
+export function felisScratch(t) {
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  const smooth = (v) => { const u = clamp01(v); return u * u * (3 - 2 * u); };
+  // Reach in, scratch a few strokes, withdraw.
+  const reach = smooth(t / 0.55) * (1 - smooth((t - 2.2) / 0.6));
+  const stroke = reach * Math.sin(clamp01((t - 0.55) / 1.65)
+    * Math.PI * 5) * smooth((t - 0.55) / 0.2)
+    * (1 - smooth((t - 2.0) / 0.25));
+  return { bend: 0.03 * reach, head: 0.05 * reach,
+    mouth: 0, lid: 0.25 * reach, cover: 0,
+    scratch: reach, stroke, dip: 0 };
 }
 
 // Physiotherapy-informed standing sway (2026-12-22, from a
@@ -2501,6 +2551,63 @@ export async function createFelis3D(canvas, kind = 'illustration') {
         foreRZ = lerp(foreRZ, 0.95, stretchK);
         s.rootY += 0.016 * stretchK;
       }
+      // Sneeze/cough/scratch (2026-12-22): envelope
+      // drives trunk/head/mouth/lids below; arms cover
+      // her mouth or reach to scratch ear/hair/body
+      // with small strokes, elbows kept soft and hands
+      // clear of the body surface.
+      let motionEnv = null;
+      if (s.gesture === 'sneeze' || s.gesture === 'cough') {
+        motionEnv = felisSneezeCough(s.gestureT, s.gesture);
+      } else if (s.gesture?.startsWith('scratch-')) {
+        motionEnv = felisScratch(s.gestureT);
+      }
+      if (motionEnv) {
+        s.mouth = Math.max(s.mouth, motionEnv.mouth);
+        s.blinkVal = Math.max(s.blinkVal || 0, motionEnv.lid);
+        s.rootY -= motionEnv.dip;
+        const cover = motionEnv.cover;
+        if (cover > 0.001) {
+          armLX = lerp(armLX, -0.42, cover);
+          armRX = lerp(armRX, -0.42, cover);
+          armLZ = lerp(armLZ, -0.30, cover);
+          armRZ = lerp(armRZ, 0.30, cover);
+          foreLX = lerp(foreLX, -1.62, cover);
+          foreRX = lerp(foreRX, -1.62, cover);
+          foreLZ = lerp(foreLZ, 0.28, cover);
+          foreRZ = lerp(foreRZ, -0.28, cover);
+        }
+        const sc = motionEnv.scratch;
+        if (sc > 0.001) {
+          const stroke = motionEnv.stroke || 0;
+          // gestureSide -1 = viewer-left = her right arm.
+          const left = s.gestureSide > 0;
+          const setArm = (ax, az, fx, fz) => {
+            if (left) {
+              armLX = lerp(armLX, ax, sc); armLZ = lerp(armLZ, az, sc);
+              foreLX = lerp(foreLX, fx, sc); foreLZ = lerp(foreLZ, fz, sc);
+            } else {
+              armRX = lerp(armRX, ax, sc); armRZ = lerp(armRZ, -az, sc);
+              foreRX = lerp(foreRX, fx, sc); foreRZ = lerp(foreRZ, -fz, sc);
+            }
+          };
+          if (s.gesture === 'scratch-ear') {
+            // Upper arm out to the side, forearm up beside
+            // her head, fingertips stroking at the ear.
+            setArm(-0.18 + stroke * 0.05, -0.92,
+              -1.95 + stroke * 0.16, -0.34 + stroke * 0.08);
+          } else if (s.gesture === 'scratch-hair') {
+            // Arm raised, forearm folded over the hair,
+            // small raking strokes.
+            setArm(-0.30 + stroke * 0.04, -1.28,
+              -1.55 + stroke * 0.20, -0.55 + stroke * 0.10);
+          } else {
+            // Hand across her belly/side, rubbing strokes.
+            setArm(-0.34 + stroke * 0.07, -0.18,
+              -0.78 + stroke * 0.14, 0.72 + stroke * 0.10);
+          }
+        }
+      }
       if (panelK > 0.001) {
         // Reach one hand out over the panel: upper arm
         // just below horizontal and carried forward (the
@@ -3087,7 +3194,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
       const trunkBend = felisSpineBend(
         styleOff('spineX') + sceneOff('spineX')
         + styleOff('chestX') + sceneOff('chestX')
-        + tzBelly * 0.05 + (s.listening ? 0.10 : 0)
+        + tzBelly * 0.05 + (motionEnv?.bend ?? 0)
+        + (s.listening ? 0.10 : 0)
         - 0.22 * stretchK + 0.07 * mb
         + 0.11 * s.moveVel + 0.30 * s.sitVel
         + 0.18 * s.lieVel);
@@ -3136,7 +3244,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           + nodPulse * 0.055
           + Math.sin(s.t * 0.45) * 0.015
           + Math.sin(2 * p) * 0.012 * mb
-          + panelK * 0.12
+          + panelK * 0.12 + (motionEnv?.head ?? 0)
           + tzHead * 0.10 + tzCheek * 0.05
           + tzNeck * 0.13 + tzEar * 0.03 + tzHand * 0.06
           - 0.04 * mb - 0.08 * s.sitVel - 0.05 * s.lieVel,

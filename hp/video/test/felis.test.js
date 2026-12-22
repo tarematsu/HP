@@ -13,6 +13,7 @@ import {
   isQuietHour,
   nextPose,
   onFelisBody,
+  pickIdleMotion,
   parseConversationMessage,
   shouldCuteSound,
   shouldHum,
@@ -242,7 +243,8 @@ test('3d renderer is lazy-imported and jointed', async () => {
     FELIS_RENDER, felisRenderSize } =
     await import('../public/felis3d.js');
   assert.deepEqual(FELIS3D_POSES, ['stand']);
-  assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave', 'panel']);
+  assert.deepEqual(FELIS3D_GESTURES, ['stretch', 'wave', 'panel',
+    'sneeze', 'cough', 'scratch-ear', 'scratch-hair', 'scratch-body']);
   // Every pose has ten cute, feminine patterns, not one
   // stiff pose each (2026-12-22 request). The tail and
   // each palm have ten patterns of their own too, rolled
@@ -916,6 +918,29 @@ test('cute ear/tail sounds are throttled and idle-only', () => {
   assert.match(felisJs, /function cuteSound\(kind\)/);
   assert.match(felisJs, /cuteSound\('tail'\)/);
   assert.match(felisJs, /type: 'env'/);
+});
+
+test('idle sneeze/cough/scratch motions', async () => {
+  assert.equal(pickIdleMotion(() => 0.01), 'sneeze');
+  assert.equal(pickIdleMotion(() => 0.30), 'cough');
+  assert.equal(pickIdleMotion(() => 0.55), 'scratch-ear');
+  assert.equal(pickIdleMotion(() => 0.99), 'scratch-body');
+  const { felisSneezeCough, felisScratch } =
+    await import('../public/felis3d.js');
+  // Sneeze winds back, then bursts forward, eyes shut.
+  assert.ok(felisSneezeCough(0.45).head < 0);
+  assert.ok(felisSneezeCough(0.8).bend > 0.15);
+  assert.ok(felisSneezeCough(0.8).lid > 0.8);
+  assert.ok(Math.abs(felisSneezeCough(2.5).bend) < 1e-9);
+  // Cough pulses smaller, hand covers mouth.
+  assert.ok(felisSneezeCough(0.35, 'cough').bend > 0.05);
+  assert.ok(felisSneezeCough(0.6, 'cough').cover > 0.8);
+  // Scratch reaches, strokes both ways, withdraws.
+  assert.equal(felisScratch(0).scratch, 0);
+  assert.ok(felisScratch(1.2).scratch > 0.9);
+  assert.equal(felisScratch(3.2).scratch, 0);
+  assert.match(felisJs, /function idleMotionTick\(\)/);
+  assert.match(felisJs, /はくしょん/);
 });
 
 test('outfit bar picks a lazy outfit layer over the base body', async () => {

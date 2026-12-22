@@ -211,6 +211,23 @@ export function shouldCuteSound({
     && now - lastAt >= 20_000;
 }
 
+// Irregular sneeze/cough/scratch motions (2026-12-22):
+// same idle gating as humming, modest frequency.
+// Pure chooser so weighting stays testable.
+export const IDLE_MOTIONS = ['sneeze', 'cough',
+  'scratch-ear', 'scratch-hair', 'scratch-body'];
+export function pickIdleMotion(random = Math.random) {
+  const table = [['sneeze', 0.22], ['cough', 0.22],
+    ['scratch-ear', 0.20], ['scratch-hair', 0.18],
+    ['scratch-body', 0.18]];
+  let roll = random();
+  for (const [name, weight] of table) {
+    roll -= weight;
+    if (roll <= 0) return name;
+  }
+  return 'scratch-body';
+}
+
 // Irregular pose changes: standing only (sitting, lying
 // down and sleeping were removed 2026-12-22), with
 // stretch/wave gestures in between. Pure so the weighting
@@ -1320,6 +1337,104 @@ function initFelis() {
     }
   }
   later(cuteTick, rand(30_000, 90_000));
+
+  // --- irregular sneeze / cough / scratch ------------------
+  // Now and then she sneezes or coughs (synthesised
+  // noise burst + soft voice-ish tone, no files) or
+  // scratches her ear, hair or body, with matching
+  // body motion from felis3d. Idle only, never in
+  // sleep hours or during a call; the bridge mic gate
+  // is told so she does not hear herself.
+  function noiseBurst({ at, dur, freq, q, gain }) {
+    const ctx = audioContext;
+    const length = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i += 1) {
+      data[i] = (Math.random() * 2 - 1)
+        * Math.sin(Math.PI * i / length) ** 1.5;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = freq;
+    band.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    source.connect(band).connect(g).connect(ctx.destination);
+    source.start(at);
+  }
+  function voiceBlip({ at, dur, from, to, gain }) {
+    const ctx = audioContext;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(from, at);
+    osc.frequency.exponentialRampToValueAtTime(to, at + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(gain, at + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1600;
+    osc.connect(filter).connect(g).connect(ctx.destination);
+    osc.start(at);
+    osc.stop(at + dur + 0.05);
+  }
+  function idleMotionNow(kind = pickIdleMotion()) {
+    if (humNodes || !shouldHum({
+      hour: new Date().getHours(),
+      state: conversationState,
+      hidden: document.hidden,
+      reduced,
+    })) return false;
+    const side = Math.random() < 0.5 ? -1 : 1;
+    figureApi.gesture(kind, side);
+    let soundMs = 0;
+    if (kind === 'sneeze' || kind === 'cough') {
+      audioContext ??= new (window.AudioContext
+        || window.webkitAudioContext)();
+      audioContext.resume().catch(() => {});
+      const t0 = audioContext.currentTime + 0.05;
+      if (kind === 'sneeze') {
+        // Inhale hiss, then the burst with a little voice.
+        noiseBurst({ at: t0 + 0.08, dur: 0.42, freq: 3200, q: 0.8, gain: 0.035 });
+        noiseBurst({ at: t0 + 0.58, dur: 0.34, freq: 1900, q: 0.7, gain: 0.16 });
+        voiceBlip({ at: t0 + 0.58, dur: 0.30, from: 880, to: 520, gain: 0.07 });
+        soundMs = 1800;
+      } else {
+        for (const offset of [0.18, 0.58]) {
+          noiseBurst({ at: t0 + offset, dur: 0.20, freq: 1100, q: 1.1, gain: 0.11 });
+          voiceBlip({ at: t0 + offset, dur: 0.18, from: 620, to: 430, gain: 0.05 });
+        }
+        soundMs = 1500;
+      }
+      if (bridge?.readyState === 1) {
+        try {
+          bridge.send(JSON.stringify(
+            { type: 'speaking', active: true, ms: soundMs }));
+        } catch { /* older bridge: ignore */ }
+      }
+      const body = chatAppend('felis', 'フェリス');
+      if (body) {
+        body.textContent = kind === 'sneeze' ? 'はくしょん！' : 'こほん…';
+      }
+    }
+    console.info('[felis] idle motion', kind);
+    return true;
+  }
+  function idleMotionTick() {
+    later(idleMotionTick, rand(14 * 60_000, 38 * 60_000));
+    idleMotionNow();
+  }
+  // Verification hooks: #sneeze / #cough / #scratch.
+  if (location.hash.includes('sneeze')) later(() => idleMotionNow('sneeze'), 2500);
+  if (location.hash.includes('cough')) later(() => idleMotionNow('cough'), 2500);
+  if (location.hash.includes('scratch')) {
+    later(() => idleMotionNow('scratch-ear'), 2500);
+  }
+  later(idleMotionTick, rand(3 * 60_000, 9 * 60_000));
 
   // --- room/electricity numbers for chatter ----------------
   // panel.js hands over the dashboard's CO2 / room
