@@ -739,6 +739,14 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     Math.abs(bustSym.after.left.apex[0])
     - Math.abs(bustSym.after.right.apex[0])) < 0.002);
   assert.ok(bustSym.after.left.apex[2] > bustSym.before.left.apex[2]);
+  // Bust restored to pre-enlargement shape (2026-12-23 user
+  // feedback, scripts/restore-felis-bust.py): apex back from
+  // z 0.117 to the original 0.096, outfit shape preserved
+  // through the bustOriginal morph.
+  const bustRestored = base.gltf.extras?.bustRestored;
+  assert.equal(bustRestored?.reference, 'a4d4676ac');
+  assert.ok(bustRestored.apexAfter[2] < bustRestored.apexBefore[2] - 0.015);
+  assert.ok(bustRestored.movedVerts > 1000);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
   for (const node of ['Body', 'Skin', 'Hair', 'Ear', 'Tail']) {
