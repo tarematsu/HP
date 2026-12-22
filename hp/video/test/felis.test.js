@@ -881,7 +881,8 @@ test('occasional humming uses short original/traditional tunes, idle only', () =
     }
   }
   const plan = humPlan(() => 0.5);
-  assert.ok(plan.totalMs > 3000 && plan.totalMs < 9000);
+  assert.ok(plan.totalMs > 1200 && plan.totalMs < 6000);
+  assert.ok(plan.notes.length >= 4 && plan.notes.length <= 8);
   assert.ok(plan.notes.every((n) => n.freq === 0
     || (n.freq > 300 && n.freq < 1200)));
   assert.equal(plan.notes[0].atMs, 0);

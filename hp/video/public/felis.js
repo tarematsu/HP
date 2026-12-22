@@ -168,15 +168,26 @@ export function humPlan(random = Math.random) {
       Math.floor(random() * HUM_TUNES.length))];
   const transpose = Math.floor(random() * 5) - 2;
   const beatMs = 380 + random() * 140;
+  // Not a tidy performance (2026-12-22: 「鼻歌が整いすぎ
+  // てる、喋り混じりぐらいがちょうどいい」): only the
+  // first few notes slip out, sometimes stopping mid-
+  // phrase, with pitch drift and uneven rhythm -- the
+  // kind of humming that escapes between words.
+  const count = 4 + Math.floor(random() * 5);
+  const phrase = tune.slice(0, count);
   let atMs = 0;
-  const notes = tune.map(([midi, beats]) => {
+  const notes = phrase.map(([midi, beats]) => {
+    const jitter = 0.78 + random() * 0.5;
+    const durMs = beats * beatMs * jitter;
+    const detuneCents = (random() * 2 - 1) * 32;
     const note = {
       freq: midi === 0 ? 0
-        : 440 * 2 ** ((midi + transpose - 69) / 12),
+        : 440 * 2 ** ((midi + transpose - 69) / 12
+          + detuneCents / 1200),
       atMs,
-      durMs: beats * beatMs,
+      durMs,
     };
-    atMs += beats * beatMs;
+    atMs += durMs * (0.92 + random() * 0.2);
     return note;
   });
   return { notes, totalMs: atMs };
@@ -1175,13 +1186,14 @@ function initFelis() {
     audioContext.resume().catch(() => {});
     const ctx = audioContext;
     const master = ctx.createGain();
-    master.gain.value = 0.12;
+    master.gain.value = 0.09;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = 1400;
     master.connect(filter).connect(ctx.destination);
     const startAt = ctx.currentTime + 0.08;
     const humTimers = [];
+    let lastFreq = 0;
     for (const note of plan.notes) {
       if (!note.freq) continue;
       const t0 = startAt + note.atMs / 1000;
@@ -1195,7 +1207,15 @@ function initFelis() {
       for (const [type, level] of [['sine', 1], ['triangle', 0.25]]) {
         const osc = ctx.createOscillator();
         osc.type = type;
-        osc.frequency.value = note.freq;
+        // Glide in from the previous note, like a voice
+        // sliding rather than a keyboard stepping.
+        if (lastFreq) {
+          osc.frequency.setValueAtTime(lastFreq, t0);
+          osc.frequency.exponentialRampToValueAtTime(
+            note.freq, t0 + Math.min(0.14, dur * 0.4));
+        } else {
+          osc.frequency.value = note.freq;
+        }
         const lfo = ctx.createOscillator();
         lfo.frequency.value = 5.2;
         const lfoGain = ctx.createGain();
@@ -1210,6 +1230,7 @@ function initFelis() {
         lfo.stop(t0 + dur + 0.05);
       }
       // Humming mouth: small, note by note.
+      lastFreq = note.freq;
       humTimers.push(setTimeout(() => {
         if (humNodes) setMouth(0.16 + Math.random() * 0.18);
       }, note.atMs));
