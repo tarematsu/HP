@@ -627,18 +627,27 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   assert.equal(base.gltf.extras?.whiteBustHairAdjusted?.earDy, -0.01);
   assert.ok(base.gltf.extras?.whiteBustHairAdjusted?.bust
     ?.maxForwardMm > 10);
-  // Bust shape smoothed (2026-12-23,
-  // scripts/polish-felis-bust-shape.py): masked Taubin
-  // smoothing plus slope fill / apex pull-back so the
-  // enlarged lobes read as one curve instead of cones,
-  // underbust AO softened, bustOriginal rewritten in its
-  // existing sparse storage so the outfit shape and the
-  // GLB size stay put.
-  assert.equal(base.gltf.extras?.bustShapeSmoothed?.iterations, 32);
-  assert.ok(base.gltf.extras?.bustShapeSmoothed?.apexZAfter
-    < base.gltf.extras?.bustShapeSmoothed?.apexZBefore);
-  assert.ok(base.gltf.extras?.bustShapeSmoothed
-    ?.morphOmittedMaxMm < 2.5);
+  // Bust smoothing redone root-to-tip only (2026-12-23,
+  // scripts/redo-felis-bust-root-tip-smooth.py): the
+  // whole-chest smoothing (polish-felis-bust-shape.py)
+  // was rejected as a failure, so the pre-polish shape
+  // was restored, symmetrize/point/widen reapplied, and
+  // a narrow masked Taubin pass applied only on each
+  // lobe's root-to-tip surface. Collarbone, sternum,
+  // sides and underbust stay untouched and the pointed
+  // apex is preserved (no slope fill / pull-back / AO).
+  assert.equal(base.gltf.extras?.bustShapeSmoothed, undefined);
+  assert.equal(
+    base.gltf.extras?.bustRootTipSmoothed?.scope,
+    'root-to-tip only');
+  assert.equal(
+    base.gltf.extras?.bustRootTipSmoothed
+      ?.wholeChestSmoothingReverted, true);
+  assert.equal(base.gltf.extras?.bustRootTipSmoothed?.iterations, 12);
+  assert.ok(base.gltf.extras?.bustRootTipSmoothed?.maskedVerts < 500);
+  assert.equal(
+    base.gltf.extras?.bustRootTipSmoothed?.apexZAfter,
+    base.gltf.extras?.bustRootTipSmoothed?.apexZBefore);
   const strand = base.gltf.materials.find(
     (m) => m.name === 'WhiteStrand');
   // Strand colour is now the white/hair midpoint (below),
