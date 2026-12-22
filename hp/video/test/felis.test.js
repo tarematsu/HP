@@ -498,6 +498,12 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // Soft repaint: thin shallow lip line inside the slit
   // corners, aligned with the mouth geometry.
   assert.equal(base.gltf.extras?.mouthSoft, true);
+  // Mouth texture linked to the morph (2026-12-22,
+  // scripts/link-felis-mouth-texture.py): painted arc
+  // erased (it smeared sideways with the morph) and
+  // interior UVs remapped from the v_aa delta, so the
+  // interior painting moves exactly with the opening.
+  assert.equal(base.gltf.extras?.mouthTextureLinked, true);
   assert.equal(base.gltf.extras?.shoulderSubdivided, true);
   const meshNames = (g) => g.nodes.filter((n) => n.mesh !== undefined)
     .map((n) => n.name);
