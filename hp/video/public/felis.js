@@ -403,7 +403,7 @@ function initFelis() {
     const width = root.offsetWidth;
     const height = root.offsetHeight;
     const x = Math.max(0, (innerWidth - width) / 2);
-    // Anchor the screen's bottom edge at 83% of the
+    // Anchor the screen's bottom edge at 84% of the
     // stage (2026-12-22): that is the top of her thighs
     // in the thigh-up camera frame, so she is shown from
     // the upper thighs up and her legs continue off the
@@ -414,7 +414,7 @@ function initFelis() {
     // and adds no render pixels. A stage that fits the
     // screen (narrow / widget windows) stays centred.
     const y = height > innerHeight
-      ? innerHeight - height * 0.83
+      ? innerHeight - height * 0.84
       : (innerHeight - height) / 2;
     if (instant) root.style.transitionDuration = '0s';
     root.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
