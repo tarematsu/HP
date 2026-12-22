@@ -55,6 +55,9 @@ export const FELIS_OUTFITS = [
   { id: 'uchinoko', label: 'うちの子', url: '/v1/outfit/uchinoko' },
   { id: 'space', label: '宇宙', url: '/v1/outfit/space' },
   { id: 'swimsuit', label: '水着', url: '/v1/outfit/swimsuit' },
+  // Sorushieru-body outfits, warp-fitted to the base.
+  { id: 'seifuku', label: '制服', url: '/v1/outfit/seifuku' },
+  { id: 'lethal', label: 'リーサル', url: '/v1/outfit/lethal' },
   // Colour variants of the CC0 outfits (recoloured
   // textures, same fitted geometry).
   { id: 'dress-blue', label: '青ドレス', url: '/felis/outfit-dress-blue.glb' },
