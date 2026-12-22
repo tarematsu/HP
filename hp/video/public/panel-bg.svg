@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1280" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16202f"/>
+      <stop offset=".55" stop-color="#101827"/>
+      <stop offset="1" stop-color="#0b111d"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16264a"/>
+      <stop offset=".45" stop-color="#273d68"/>
+      <stop offset=".78" stop-color="#51648c"/>
+      <stop offset="1" stop-color="#c98a63"/>
+    </linearGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a2b20"/>
+      <stop offset=".25" stop-color="#2c2017"/>
+      <stop offset="1" stop-color="#171008"/>
+    </linearGradient>
+    <radialGradient id="moonGlow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fdf6dd" stop-opacity=".85"/>
+      <stop offset=".35" stop-color="#f5e3b0" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#f5e3b0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lampGlow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#ffd9a0" stop-opacity=".55"/>
+      <stop offset=".5" stop-color="#ffb86b" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#ffb86b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="stageGlow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#ffe2b8" stop-opacity=".20"/>
+      <stop offset=".6" stop-color="#ffd9a0" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vignette" cx=".5" cy=".42" r=".85">
+      <stop offset=".55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#04070d" stop-opacity=".55"/>
+    </radialGradient>
+    <linearGradient id="curtainL" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d9e4f2" stop-opacity=".20"/>
+      <stop offset="1" stop-color="#d9e4f2" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="curtainR" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0" stop-color="#d9e4f2" stop-opacity=".20"/>
+      <stop offset="1" stop-color="#d9e4f2" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="winA" width="34" height="46" patternUnits="userSpaceOnUse">
+      <rect x="6" y="8" width="7" height="10" rx="1" fill="#ffd98f" opacity=".8"/>
+      <rect x="20" y="26" width="7" height="10" rx="1" fill="#bcd7ff" opacity=".45"/>
+    </pattern>
+    <pattern id="winB" width="44" height="58" patternUnits="userSpaceOnUse" x="13" y="21">
+      <rect x="8" y="10" width="8" height="11" rx="1" fill="#ffca7a" opacity=".65"/>
+      <rect x="28" y="36" width="8" height="11" rx="1" fill="#ffe9bd" opacity=".5"/>
+    </pattern>
+    <clipPath id="windowClip">
+      <rect x="560" y="86" width="800" height="894" rx="40"/>
+    </clipPath>
+  </defs>
+
+  <!-- wall -->
+  <rect width="1920" height="1280" fill="url(#wall)"/>
+  <g stroke="#ffffff" stroke-opacity=".035" stroke-width="2">
+    <path d="M240 0V980M480 0V980M1440 0V980M1680 0V980"/>
+  </g>
+  <rect y="972" width="1920" height="10" fill="#05080e" opacity=".55"/>
+
+  <!-- floor -->
+  <polygon points="0,982 1920,982 1920,1280 0,1280" fill="url(#floor)"/>
+  <g stroke="#000000" stroke-opacity=".28" stroke-width="3">
+    <path d="M960 982L-260 1280M960 982L240 1280M960 982L660 1280M960 982L960 1280M960 982L1260 1280M960 982L1680 1280M960 982L2180 1280"/>
+    <path d="M0 1046H1920M0 1136H1920M0 1244H1920" stroke-opacity=".16"/>
+  </g>
+  <ellipse cx="960" cy="1178" rx="440" ry="72" fill="#202b42"/>
+  <ellipse cx="960" cy="1178" rx="440" ry="72" fill="none" stroke="#8fa8cc" stroke-opacity=".22" stroke-width="3"/>
+  <ellipse cx="960" cy="1178" rx="368" ry="55" fill="none" stroke="#8fa8cc" stroke-opacity=".13" stroke-width="2"/>
+  <ellipse cx="960" cy="1120" rx="560" ry="190" fill="url(#stageGlow)"/>
+
+  <!-- window: night city -->
+  <g clip-path="url(#windowClip)">
+    <rect x="560" y="86" width="800" height="894" fill="url(#sky)"/>
+    <g fill="#ffffff">
+      <circle cx="640" cy="170" r="2.4" opacity=".8"/><circle cx="720" cy="130" r="1.7" opacity=".6"/>
+      <circle cx="805" cy="205" r="2" opacity=".7"/><circle cx="880" cy="145" r="1.5" opacity=".55"/>
+      <circle cx="965" cy="190" r="2.2" opacity=".75"/><circle cx="1045" cy="125" r="1.6" opacity=".6"/>
+      <circle cx="1120" cy="215" r="1.9" opacity=".65"/><circle cx="1215" cy="155" r="2.3" opacity=".8"/>
+      <circle cx="1290" cy="235" r="1.6" opacity=".55"/><circle cx="675" cy="290" r="1.6" opacity=".5"/>
+      <circle cx="760" cy="335" r="2" opacity=".6"/><circle cx="1010" cy="300" r="1.7" opacity=".55"/>
+      <circle cx="1175" cy="330" r="1.8" opacity=".6"/><circle cx="1255" cy="405" r="1.5" opacity=".45"/>
+      <circle cx="700" cy="445" r="1.5" opacity=".4"/><circle cx="930" cy="420" r="1.6" opacity=".45"/>
+    </g>
+    <circle cx="1218" cy="238" r="150" fill="url(#moonGlow)"/>
+    <circle cx="1218" cy="238" r="44" fill="#f7ecd2"/>
+    <circle cx="1202" cy="226" r="8" fill="#e8d9b8" opacity=".7"/>
+    <circle cx="1232" cy="254" r="6" fill="#e8d9b8" opacity=".6"/>
+    <circle cx="1214" cy="262" r="4.5" fill="#e8d9b8" opacity=".55"/>
+    <!-- far skyline -->
+    <g fill="#2b3c5e">
+      <path d="M560 980V700h70v-60h55v60h60V610h48v90h72V660h58v40h66V585h52v115h70V645h60v55h64V620h50v80h75V980Z"/>
+    </g>
+    <path d="M560 980V700h70v-60h55v60h60V610h48v90h72V660h58v40h66V585h52v115h70V645h60v55h64V620h50v80h75V980Z" fill="url(#winB)" opacity=".55"/>
+    <!-- near skyline -->
+    <g fill="#131e33">
+      <path d="M560 980V805h84V980ZM668 980V700h66V980ZM758 980V825h96V980ZM878 980V735h72V980ZM974 980V800h104V980ZM1102 980V690h68V980ZM1194 980V820h88V980ZM1306 980V760h54V980Z"/>
+    </g>
+    <path d="M560 980V805h84V980ZM668 980V700h66V980ZM758 980V825h96V980ZM878 980V735h72V980ZM974 980V800h104V980ZM1102 980V690h68V980ZM1194 980V820h88V980ZM1306 980V760h54V980Z" fill="url(#winA)" opacity=".62"/>
+    <rect x="560" y="86" width="800" height="894" fill="#8fb4e8" opacity=".05"/>
+    <polygon points="560,980 940,86 1120,86 760,980" fill="#ffffff" opacity=".035"/>
+    <rect x="560" y="86" width="110" height="894" fill="url(#curtainL)"/>
+    <rect x="1250" y="86" width="110" height="894" fill="url(#curtainR)"/>
+  </g>
+  <rect x="560" y="86" width="800" height="894" rx="40" fill="none" stroke="#05090f" stroke-width="14"/>
+  <rect x="560" y="86" width="800" height="894" rx="40" fill="none" stroke="#a9c2e2" stroke-opacity=".28" stroke-width="2"/>
+  <path d="M827 86V980M1093 86V980" stroke="#05090f" stroke-width="9"/>
+  <path d="M827 86V980M1093 86V980" stroke="#a9c2e2" stroke-opacity=".16" stroke-width="1.6"/>
+
+  <!-- pendant lights -->
+  <g>
+    <circle cx="505" cy="300" r="190" fill="url(#lampGlow)"/>
+    <circle cx="1415" cy="300" r="190" fill="url(#lampGlow)"/>
+    <path d="M505 0V238M1415 0V238" stroke="#0a0e16" stroke-width="5"/>
+    <path d="M462 292a43 43 0 0 1 86 0Z" fill="#1c2738"/>
+    <path d="M1372 292a43 43 0 0 1 86 0Z" fill="#1c2738"/>
+    <path d="M462 292a43 43 0 0 1 86 0" fill="none" stroke="#d9a45c" stroke-opacity=".65" stroke-width="3"/>
+    <path d="M1372 292a43 43 0 0 1 86 0" fill="none" stroke="#d9a45c" stroke-opacity=".65" stroke-width="3"/>
+    <circle cx="505" cy="300" r="13" fill="#ffe3ae"/>
+    <circle cx="1415" cy="300" r="13" fill="#ffe3ae"/>
+  </g>
+
+  <!-- plants -->
+  <g fill="#17352e">
+    <path d="M452 1010c-46-90-40-190 6-268 20 96 14 188-6 268Z"/>
+    <path d="M470 1012c-6-104 26-196 86-252-8 104-38 190-86 252Z" opacity=".85"/>
+    <path d="M438 1012c-58-62-84-146-74-230 48 66 72 144 74 230Z" opacity=".75"/>
+    <path d="M1468 1010c46-90 40-190-6-268-20 96-14 188 6 268Z"/>
+    <path d="M1450 1012c6-104-26-196-86-252 8 104 38 190 86 252Z" opacity=".85"/>
+    <path d="M1482 1012c58-62 84-146 74-230-48 66-72 144-74 230Z" opacity=".75"/>
+  </g>
+  <g fill="#101a28">
+    <path d="M414 1006h96l-12 96h-72Z"/>
+    <path d="M1410 1006h96l-12 96h-72Z"/>
+  </g>
+  <g stroke="#d9a45c" stroke-opacity=".4" stroke-width="3">
+    <path d="M414 1006h96M1410 1006h96"/>
+  </g>
+
+  <rect width="1920" height="1280" fill="url(#vignette)"/>
+</svg>

@@ -1,26 +1,39 @@
 :root {
   color-scheme: dark;
-  --bg: #070b11;
+  --bg: #0b111d;
   --card: #121a24;
-  --text: #f2f6fb;
-  --muted: #9db0c3;
-  --line: rgb(148 184 220 / .16);
-  --accent: #63d2f2;
-  --warm: #ffc98a;
+  --text: #f5f8fc;
+  --muted: #a7b8cb;
+  --line: rgb(255 255 255 / .13);
+  --accent: #7dd8f7;
+  --warm: #ffcf99;
+  --glass: linear-gradient(155deg, rgb(255 255 255 / .10), rgb(255 255 255 / .045) 55%, rgb(16 24 38 / .38));
+  --glass-shadow: 0 1.4rem 3.2rem rgb(2 6 14 / .42),
+    inset 0 1px 0 rgb(255 255 255 / .14),
+    inset 0 -1px 0 rgb(255 255 255 / .04);
 }
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  /* Deep room-at-night backdrop: a soft cool glow behind
-     Felis and a faint warm pool low in the frame, so the
-     centre stage reads as lit space instead of flat black. */
-  background:
-    radial-gradient(58rem 42rem at 50% 34%, rgb(64 110 150 / .20), transparent 68%),
-    radial-gradient(44rem 26rem at 50% 112%, rgb(255 190 120 / .07), transparent 70%),
-    linear-gradient(180deg, #0a1119, var(--bg) 55%, #05080d);
+  background: var(--bg);
   color: var(--text);
-  font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  font-family: Inter, system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   overflow: hidden;
+}
+/* Modern room at night (panel-bg.svg): a floor-to-ceiling
+   window onto a lit city behind Felis, warm pendant light
+   and a wood floor, so she stands in a place instead of
+   on flat black. Fixed layer under everything; the
+   transparent felis widget hides it again below. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: url("/panel-bg.svg") center / cover no-repeat;
+  pointer-events: none;
 }
 /* Pairing lives in the bottom-left corner, clear of the
    centre stage: Felis stands large in the middle even
@@ -35,8 +48,9 @@ body {
   width: min(22rem, calc(100vw - 1.6rem));
   padding: 1.25rem 1.5rem 1.5rem;
   border: 1px solid var(--line);
-  border-radius: 1rem;
-  background: rgb(21 28 36 / .97);
+  border-radius: 1.4rem;
+  background: var(--glass);
+  backdrop-filter: blur(20px) saturate(150%);
   box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .45);
 }
 #pairing h1 { margin: 0 0 .8rem; font-size: 1.3rem; }
@@ -58,17 +72,19 @@ body {
    her (the figure itself is a fixed overlay, felis.js
    drives its transform between centre spots). */
 #panel {
+  position: relative;
+  z-index: 1;
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: 1rem 1.2rem 1.1rem;
+  padding: 1.15rem 1.35rem 1.3rem;
 }
 header {
   display: flex;
   align-items: center;
-  gap: 1.1rem;
+  gap: 1.15rem;
   flex-wrap: wrap;
-  margin-bottom: .9rem;
+  margin-bottom: 1.05rem;
   /* Room for the settings gear in the top-left corner. */
   padding-left: 3.6rem;
 }
@@ -87,7 +103,8 @@ header {
   place-items: center;
   border: 1px solid var(--line);
   border-radius: 50%;
-  background: rgb(21 28 36 / .88);
+  background: rgb(255 255 255 / .07);
+  backdrop-filter: blur(16px) saturate(150%);
   color: var(--muted);
   cursor: pointer;
 }
@@ -106,7 +123,8 @@ header {
   place-items: center;
   border: 1px solid var(--line);
   border-radius: 50%;
-  background: rgb(21 28 36 / .88);
+  background: rgb(255 255 255 / .07);
+  backdrop-filter: blur(16px) saturate(150%);
   color: var(--muted);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -121,7 +139,8 @@ header {
   padding: 1rem 1.1rem;
   border: 1px solid var(--line);
   border-radius: 1rem;
-  background: rgb(21 28 36 / .97);
+  background: var(--glass);
+  backdrop-filter: blur(20px) saturate(150%);
   box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .45);
 }
 #panelSettings h2 { margin: 0 0 .8rem; font-size: 1.05rem; }
@@ -140,15 +159,20 @@ header {
   line-height: 1.45;
 }
 #clock {
-  font-size: 3.4rem; font-weight: 750; line-height: 1;
-  letter-spacing: .01em; font-variant-numeric: tabular-nums;
-  text-shadow: 0 .2rem 1.4rem rgb(99 210 242 / .25);
+  font-size: 3.55rem; font-weight: 640; line-height: 1;
+  letter-spacing: -.015em; font-variant-numeric: tabular-nums;
+  text-shadow: 0 .25rem 1.6rem rgb(2 6 14 / .55);
 }
-#dateLine { font-size: 1.35rem; color: var(--muted); font-weight: 600; }
+#dateLine {
+  font-size: 1.08rem; color: var(--muted); font-weight: 600;
+  letter-spacing: .14em;
+}
 #freshness {
   margin-left: auto; color: var(--muted); font-size: .9rem;
-  padding: .32rem .8rem; border: 1px solid var(--line);
-  border-radius: 999px; background: rgb(18 26 36 / .55);
+  padding: .38rem .9rem; border: 1px solid var(--line);
+  border-radius: 999px; background: rgb(255 255 255 / .07);
+  backdrop-filter: blur(14px) saturate(150%);
+  letter-spacing: .06em;
 }
 #freshness.stale { color: #ffc46b; }
 
@@ -165,24 +189,24 @@ header {
   grid-template-areas:
     "weather . energy"
     "room . energy";
-  gap: 1rem;
+  gap: 1.1rem;
 }
 .card {
   display: flex;
   flex-direction: column;
-  background: linear-gradient(165deg, rgb(30 42 56 / .82), rgb(13 20 29 / .88));
+  position: relative;
+  background: var(--glass);
   border: 1px solid var(--line);
-  border-radius: 1.35rem;
-  padding: 1.05rem 1.2rem 1.1rem;
+  border-radius: 1.75rem;
+  padding: 1.15rem 1.3rem 1.25rem;
   min-height: 0;
   overflow: hidden;
-  box-shadow: 0 1rem 2.6rem rgb(0 0 0 / .38),
-    inset 0 1px 0 rgb(255 255 255 / .05);
-  backdrop-filter: blur(6px);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(22px) saturate(155%);
 }
 .card h2 {
-  margin: 0 0 .8rem; font-size: .92rem; color: var(--muted);
-  font-weight: 700; letter-spacing: .22em;
+  margin: 0 0 .9rem; font-size: .82rem; color: var(--muted);
+  font-weight: 700; letter-spacing: .34em;
   display: flex; align-items: center; gap: .55rem;
 }
 .card h2::before {
@@ -206,8 +230,9 @@ header {
 .hour {
   display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: .12rem;
-  padding: .35rem 0; border-radius: .8rem;
-  background: rgb(255 255 255 / .035);
+  padding: .35rem 0; border-radius: 1rem;
+  background: rgb(255 255 255 / .055);
+  border: 1px solid rgb(255 255 255 / .06);
   font-variant-numeric: tabular-nums;
 }
 .hour .h { color: var(--muted); font-size: .82rem; font-weight: 600; }
@@ -215,8 +240,8 @@ header {
 .hour .temp { font-size: 1.18rem; font-weight: 700; }
 .hour .pop { color: var(--accent); font-size: .8rem; min-height: 1em; }
 .big {
-  font-size: 3.6rem; font-weight: 780; line-height: 1.02;
-  font-variant-numeric: tabular-nums; letter-spacing: .01em;
+  font-size: 3.7rem; font-weight: 680; line-height: 1.02;
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em;
 }
 .big small { font-size: 1.05rem; color: var(--muted); font-weight: 600; }
 .sub { color: var(--muted); font-size: 1rem; margin-top: .45rem; font-variant-numeric: tabular-nums; }
@@ -225,12 +250,13 @@ header {
   display: grid; grid-template-columns: 1fr 1fr; gap: .7rem;
 }
 .energySummary > div {
-  padding: .8rem .9rem; border-radius: .95rem;
-  background: rgb(255 255 255 / .035);
+  padding: .85rem .95rem; border-radius: 1.15rem;
+  background: rgb(255 255 255 / .055);
+  border: 1px solid rgb(255 255 255 / .06);
 }
 .energySummary .label { color: var(--muted); font-size: .88rem; font-weight: 600; }
 .energySummary .value {
-  font-size: 1.65rem; font-weight: 760; line-height: 1.25;
+  font-size: 1.7rem; font-weight: 680; letter-spacing: -.01em; line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 .energySummary .cost { color: var(--warm); font-size: 1.02rem; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -386,8 +412,9 @@ header {
   max-width: 19rem;
   padding: .65rem .85rem;
   border: 1px solid var(--line);
-  border-radius: .9rem .9rem .25rem .9rem;
-  background: rgb(21 28 36 / .94);
+  border-radius: 1.15rem 1.15rem .3rem 1.15rem;
+  background: rgb(24 34 50 / .72);
+  backdrop-filter: blur(18px) saturate(150%);
   color: var(--text);
   font-size: 1.02rem;
   line-height: 1.45;
@@ -404,7 +431,7 @@ header {
 #felis.side-left .felisBubble {
   right: auto;
   left: 92%;
-  border-radius: .9rem .9rem .9rem .25rem;
+  border-radius: 1.15rem 1.15rem 1.15rem .3rem;
 }
 .felisSub { color: var(--muted); font-size: .85rem; margin-top: .15rem; }
 /* Listening: a slow soft ring, no flicker. */
@@ -427,6 +454,7 @@ header {
    cards stack in one column. The media widget went away
    with the YouTube panel (2026-12-22). */
 body[data-widget="felis"] { background: transparent; overflow: hidden; }
+body[data-widget="felis"]::before { display: none; }
 body[data-widget="felis"] #panel,
 body[data-widget="felis"] #panelReloadButton { display: none; }
 body[data-widget="felis"] #felis {
