@@ -828,6 +828,25 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     < 0.001);
   assert.ok(bustMid.movedVerts > 100);
   assert.ok(bustMid.maxMoveMm < 10);
+  // Further bulge + side-wall fill (2026-12-23 user
+  // follow-up "bulge further; fill the holed side part
+  // by adding vertices",
+  // scripts/refine-felis-bowl-mid-more-side-fill.py):
+  // the mid band is applied once more capped below the
+  // apex, root ring / valley floor / apex stay put, and
+  // the sparse 35-42mm-edge side wall is subdivided
+  // (vertices added, welded boundary still 0) and
+  // smoothed so the jagged crack-like facet is gone.
+  const bustMore = base.gltf.extras?.bustBowlMidMoreSideFill;
+  assert.equal(bustMore?.rootMaxMoveMm, 0);
+  assert.ok(Math.abs(
+    bustMore.valleyAfterZ - bustMore.valleyBeforeZ) < 0.001);
+  assert.ok(Math.abs(bustMore.apexAfter[0][2]
+    - bustMore.apexBefore[0][2]) < 0.001);
+  assert.ok(bustMore.addedVerts > 50);
+  assert.ok(bustMore.trisAfter > bustMore.trisBefore);
+  assert.equal(bustMore?.boundaryAfter, 0);
+  assert.ok(bustMore.maxMoveMm < 10);
   // Root footprint restored (2026-12-23 user follow-up
   // "if the root was bulged, put it back",
   // scripts/refine-felis-bowl-root-restore.py): the
