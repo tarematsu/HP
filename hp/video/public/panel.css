@@ -745,3 +745,38 @@ body.panel-play-left #chatCard {
 @media (prefers-reduced-motion: reduce) {
   .card { transition: none; }
 }
+
+/* Generated-3D comparison (2026-12-24): three models
+   across a canvas much wider than the stage, labels
+   under each figure. Pointer events stay on the
+   stage button underneath. */
+.felisCanvasGen3d, .gen3dLabels { display: none; }
+#felis.modegen3d .felisCanvasGen3d {
+  display: block;
+  position: absolute;
+  left: -110%;
+  top: 6%;
+  width: 320%;
+  height: 88%;
+  pointer-events: none;
+  filter: none;
+}
+#felis.modegen3d .gen3dLabels {
+  display: flex;
+  position: absolute;
+  left: -110%;
+  top: 94%;
+  width: 320%;
+  pointer-events: none;
+}
+#felis.modegen3d .gen3dLabels span {
+  flex: 1;
+  text-align: center;
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 2px 8px rgb(0 0 0 / .8);
+}
+#felis.modegen3d .felisStage img,
+#felis.modegen3d .felisLid,
+#felis.modegen3d .felisMouth { display: none; }

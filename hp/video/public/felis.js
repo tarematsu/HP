@@ -53,6 +53,10 @@ export const FELIS_OUTFIT_ENABLED = false;
 // figure (2026-12-24); the 3D model is archived on the
 // gaming PC now, so the 2D figure stands alone.
 export const FELIS_DUAL_FIGURE = false;
+// Generated-3D comparison (2026-12-24): TRELLIS /
+// Hunyuan3D / SF3D side by side instead of the Iki
+// figure. Flip to false to return to the 2D figure.
+export const FELIS_GEN3D_COMPARE = true;
 
 // Upper-body framing for the standing illustration
 // (2026-12-23 user request: no lower body). The sprite
@@ -844,6 +848,23 @@ function initFelis() {
     }
   })();
   (async () => {
+    if (FELIS_GEN3D_COMPARE) {
+      try {
+        const { createGen3DCompare } = await import('./gen3d.js');
+        felis3d = await createGen3DCompare(
+          root.querySelector('.felisCanvasGen3d'));
+      } catch {
+        felis3d = null;
+      }
+      if (felis3d) {
+        root.classList.add('modegen3d');
+        root.classList.remove('mode2d');
+        felis2d?.setEnabled(false);
+        felis3d.setEnabled(true);
+      }
+      root.classList.remove('figure-loading');
+      return;
+    }
     if (!FELIS_USE_3D) {
       root.classList.remove('figure-loading');
       return;
