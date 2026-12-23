@@ -277,14 +277,14 @@ export function utteranceToSend(text) {
 // any failure falls back to chibi for that sentence.
 // Pure list/normalizer for tests.
 export const FELIS_VOICE_CHOICES = [
-  { id: 'chibi', label: 'フェリス（chibi・現行）' },
+  { id: 'chibi', label: 'フェリス（chibi・G/H合成）' },
   { id: 'felis-a', label: 'A 元気ヒロイン' },
   { id: 'felis-b', label: 'B 優しいお姉さん' },
   { id: 'felis-c', label: 'C 甘えん坊' },
   { id: 'felis-d', label: 'D お嬢様' },
   { id: 'felis-e', label: 'E 儚い透明感' },
   { id: 'felis-f', label: 'F クール' },
-  { id: 'felis-g', label: 'G 幼い（現行の元）' },
+  { id: 'felis-g', label: 'G 幼い' },
   { id: 'felis-h', label: 'H 落ち着いた少女' },
   { id: 'felis-i', label: 'I 明るい妹' },
   { id: 'felis-j', label: 'J しっとり' },
