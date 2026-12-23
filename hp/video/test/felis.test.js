@@ -93,7 +93,11 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.doesNotMatch(html, /data-figure=/);
   assert.doesNotMatch(felisJs, /indexedDB/);
   assert.match(html, /id="felis" class="figure-loading"/);
-  assert.match(html, /rel="modulepreload" href="\/felis3d\.js"/);
+  assert.doesNotMatch(html, /modulepreload" href="\/felis3d\.js"/);
+  assert.match(html, /rel="preload" as="image" href="\/felis\/felis-full\.webp"/);
+  assert.match(felisJs, /export const FELIS_USE_3D = false;/);
+  assert.match(felis2dJs, /setMoving\(dir = 0\)/);
+  assert.match(css, /body:has\(#felis\.mode2d\) #outfitBar \{ display: none; \}/);
   assert.match(css, /#felis\.figure-loading \.felisStage \{ visibility: hidden; \}/);
   assert.match(felisJs, /classList\.remove\('figure-loading'\)/);
   assert.doesNotMatch(felisJs, /fetch\(/);
@@ -175,7 +179,7 @@ test('turnaround views keep her coherent from every angle', async () => {
   // Walking is profile; idle back-turns were removed
   // (2026-12-22), a strong gaze shows her from
   // above/below; swaps squeeze.
-  assert.match(felis2dJs, /frontYaw \+ 90/);
+  assert.match(felis2dJs, /s\.moving < 0 \? -90 : 90/);
   assert.doesNotMatch(felis2dJs, /yawTarget \+= 180/);
   assert.match(felis2dJs, /pitchTarget/);
   assert.match(felis2dJs, /squeezeX/);

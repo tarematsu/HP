@@ -1087,7 +1087,8 @@ export function createFelis2D(canvas) {
     // walking, which the panel no longer requests.
     const upright = s.sitT === 0 && s.lieT === 0;
     const frontYaw = Math.round(s.yawTarget / 360) * 360;
-    s.yawTarget = s.moving && upright ? frontYaw + 90 : frontYaw;
+    s.yawTarget = s.moving && upright
+      ? frontYaw + (s.moving < 0 ? -90 : 90) : frontYaw;
     s.turnHoldUntil = 0;
     const yawDiff = s.yawTarget - s.yaw;
     if (yawDiff) {
@@ -1151,8 +1152,9 @@ export function createFelis2D(canvas) {
         drawIfStill();
       }
     },
-    // Walking was removed 2026-12-22: she stays centred.
-    setMoving() { s.moving = 0; },
+    // Walk toward the TV box / back (2026-12-23): profile
+    // view facing the travel direction, legs swinging.
+    setMoving(dir = 0) { s.moving = dir ? Math.sign(dir) : 0; },
     setPose(pose) {
       if (!FELIS2D_POSES.includes(pose)) return;
       // Lying / sleeping were removed 2026-12-22.

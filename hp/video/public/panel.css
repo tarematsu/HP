@@ -263,6 +263,9 @@ header {
 /* Pairing form owns the bottom-left until paired; the
    outfit bar waits underneath it out of the way. */
 body:has(#pairing:not([hidden])) #outfitBar { display: none; }
+/* Standing-illustration trial (2026-12-23): outfits belong
+   to the dormant 3D figure, so the bar hides in 2D mode. */
+body:has(#felis.mode2d) #outfitBar { display: none; }
 @media (max-width: 60rem) {
   #outfitBar button { padding: .45rem .6rem; font-size: .88rem; }
 }

@@ -1,8 +1,11 @@
 // Felis resident on the HomePanel Web panel.
 //
-// A light companion over the dashboard: the BOOTH 3D Felis
-// figure (felis3d.js, lazy-loaded; the 2D illustration in
-// felis2d.js is the silent fallback when WebGL is missing),
+// A light companion over the dashboard: the registered
+// Muse avatar standing illustration (felis2d.js, the
+// full-body extension of the avatar art), shown instead
+// of the 3D model for a trial (2026-12-23 user request).
+// FELIS_USE_3D=false keeps felis3d.js unloaded entirely;
+// flip it back to restore the 3D figure and outfit bar.
 // pinned to the centre of the screen and framed from the
 // knees up. Irregular motion (blinks, gaze shifts, head
 // tilts, stretch/wave gestures) runs on randomized timers
@@ -43,6 +46,8 @@
 // panel reports that the conversation bridge is offline.
 
 import { createFelis2D } from './felis2d.js';
+
+export const FELIS_USE_3D = false;
 
 // Loopback bridge on the resident device. The CSP allows
 // exactly this origin in connect-src; nothing else local.
@@ -553,13 +558,11 @@ function initFelis() {
   };
   const rand = (min, max) => min + Math.random() * (max - min);
 
-  // The figure is the BOOTH 3D Felis base body, with an
-  // optional outfit layer from the bottom outfit bar.
-  // Canvas/WebGL failure
-  // keeps the 2D illustration as a silent fallback. The
-  // stage stays hidden (figure-loading) until the 3D figure
-  // is ready or has failed, so the old bust-up / 2D figure
-  // never flashes while the model loads.
+  // The figure is the registered avatar standing
+  // illustration (2D, part-animated). The 3D figure and
+  // its outfit layer stay dormant while FELIS_USE_3D is
+  // false; the stage reveals as soon as the 2D figure is
+  // up (its procedural drawing covers sprite load).
   // Behaviour code talks to figureApi, which forwards to
   // whichever figure is active; both share the state API.
   const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
@@ -758,6 +761,10 @@ function initFelis() {
     }
   })();
   (async () => {
+    if (!FELIS_USE_3D) {
+      root.classList.remove('figure-loading');
+      return;
+    }
     try {
       const { createFelis3D } = await import('./felis3d.js');
       felis3d = await createFelis3D(
@@ -976,6 +983,21 @@ function initFelis() {
     // stage-relative coordinates, exactly where it was,
     // and adds no render pixels. A stage that fits the
     // screen (narrow windows) stays centred.
+    if (!FELIS_USE_3D) {
+      // Standing illustration: fit the whole figure on
+      // screen (head to shoes) instead of the 3D thigh-up
+      // crop, centred horizontally.
+      const scale = Math.min(1, (innerHeight * 0.97) / height);
+      const y = (innerHeight - height * scale) / 2;
+      if (instant) root.style.transitionDuration = '0s';
+      root.style.transform = `translate(${x.toFixed(0)}px, `
+        + `${y.toFixed(0)}px) scale(${scale.toFixed(3)})`;
+      if (instant) requestAnimationFrame(
+        () => { root.style.transitionDuration = ''; });
+      root.style.setProperty('--inner-x', '0px');
+      root.style.setProperty('--inner-y', '0px');
+      return { x, y };
+    }
     const y = height > innerHeight
       ? innerHeight - height * 0.84
       : (innerHeight - height) / 2;
