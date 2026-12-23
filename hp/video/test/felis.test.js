@@ -1870,7 +1870,7 @@ test('local ASR gate: only three-plus characters are sent', () => {
 test('voice: chibi synthesized only, fixed and unchangeable', () => {
   assert.equal(FELIS_VOICE_CHOICES.length, 1);
   assert.equal(FELIS_VOICE_CHOICES[0].id, 'chibi');
-  assert.match(FELIS_VOICE_CHOICES[0].label, /chibi・G\/H合成/);
+  assert.match(FELIS_VOICE_CHOICES[0].label, /chibi・G80\/H20合成/);
   // Any stored legacy choice maps back to chibi.
   for (const c of 'abcdefghij') {
     assert.equal(normalizeVoiceChoice(`felis-${c}`), 'chibi');

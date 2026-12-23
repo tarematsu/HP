@@ -271,7 +271,7 @@ export function utteranceToSend(text) {
 // relay. normalizeVoiceChoice maps any stored legacy
 // choice back to chibi.
 export const FELIS_VOICE_CHOICES = [
-  { id: 'chibi', label: 'フェリス（chibi・G/H合成）' },
+  { id: 'chibi', label: 'フェリス（chibi・G80/H20合成）' },
 ];
 export function normalizeVoiceChoice() {
   return 'chibi';
