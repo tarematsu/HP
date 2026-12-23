@@ -1,11 +1,12 @@
 // Felis resident on the HomePanel Web panel.
 //
-// A light companion over the dashboard: the registered
-// Muse avatar standing illustration (felis2d.js, the
-// full-body extension of the avatar art), shown instead
-// of the 3D model for a trial (2026-12-23 user request).
-// FELIS_USE_3D=false keeps felis3d.js unloaded entirely;
-// flip it back to restore the 3D figure and outfit bar.
+// A light companion over the dashboard: the 3D dress
+// model (felis-dress.glb, built from the 46-direction
+// reference views, scripts/build-felis-dress-model.py)
+// shown since 2026-12-24 at the user's request, with the
+// Iki 2D illustration as the silent fallback. The dress
+// is part of the model, so the outfit layer/bar and the
+// random outfit change stay off (FELIS_OUTFIT_ENABLED).
 // pinned to the centre of the screen and framed from the
 // knees up. Irregular motion (blinks, gaze shifts, head
 // tilts, stretch/wave gestures) runs on randomized timers
@@ -47,7 +48,8 @@
 
 import { createFelis2D } from './felis2d.js';
 
-export const FELIS_USE_3D = false;
+export const FELIS_USE_3D = true;
+export const FELIS_OUTFIT_ENABLED = false;
 
 // Upper-body framing for the standing illustration
 // (2026-12-23 user request: no lower body). The sprite
@@ -674,7 +676,8 @@ function initFelis() {
       else localStorage.removeItem(FELIS_OUTFIT_STORAGE_KEY);
     } catch { /* storage unavailable; pick still applies */ }
   };
-  let outfitChoice = readStoredOutfit();
+  let outfitChoice = FELIS_OUTFIT_ENABLED
+    ? readStoredOutfit() : null;
   let outfitApplySeq = 0;
   let outfitChanging = false;
   let outfitChangeTimer = 0;
@@ -769,6 +772,7 @@ function initFelis() {
   // (manual picks included), deferred while busy.
   function scheduleOutfitChange() {
     clearTimeout(outfitChangeTimer);
+    if (!FELIS_OUTFIT_ENABLED) return;
     outfitChangeTimer = setTimeout(() => {
       if (!felis3d || !shouldChangeOutfit({
         hour: new Date().getHours(),

@@ -266,6 +266,9 @@ body:has(#pairing:not([hidden])) #outfitBar { display: none; }
 /* Standing-illustration trial (2026-12-23): outfits belong
    to the dormant 3D figure, so the bar hides in 2D mode. */
 body:has(#felis.mode2d) #outfitBar { display: none; }
+/* Dress model (2026-12-24): the dress is part of the
+   model, so the outfit bar stays hidden in 3D too. */
+body:has(#felis.mode3d) #outfitBar { display: none; }
 @media (max-width: 60rem) {
   #outfitBar button { padding: .45rem .6rem; font-size: .88rem; }
 }

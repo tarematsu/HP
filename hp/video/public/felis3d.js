@@ -32,7 +32,7 @@
 // inverted-hull outline stand in for lilToon. Hair and
 // cat-ear materials
 // are tinted gold so she matches Felis's blonde illustration.
-export const FELIS_BASE_MODEL = '/felis/felis-base.glb';
+export const FELIS_BASE_MODEL = '/felis/felis-dress.glb';
 // Outfit layers, fitted on the same skeleton / bind space
 // as the base body. The panel's bottom outfit bar offers
 // these plus the base body itself (setOutfit(null)). The
