@@ -1901,10 +1901,10 @@ function initFelis() {
       onBody: FELIS_STATIC_AVATAR ? onAvatarBody(x, y) : onFelisBody(x, y),
     };
   }, { passive: true });
-  figure.addEventListener('pointercancel', (event) => {
+  addEventListener('pointercancel', (event) => {
     if (strokeStart?.id === event.pointerId) strokeStart = null;
   }, { passive: true });
-  figure.addEventListener('pointerup', (event) => {
+  addEventListener('pointerup', (event) => {
     if (!strokeStart || strokeStart.id !== event.pointerId) return;
     const start = strokeStart;
     strokeStart = null;
