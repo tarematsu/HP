@@ -45,72 +45,7 @@
 // she simply stays present and silent and the settings
 // panel reports that the conversation bridge is offline.
 
-// Static avatar figure (2026-12-24 user request): the
-// Muse app avatar bust-up replaces the Live2D-style Iki
-// figure on the tablet. One transparent image on the 2D
-// canvas with breathing sway, a speaking bob from the
-// mouth level, and a small bounce on pet/gesture. Same
-// method surface as the old figure so behaviour code is
-// untouched; blink/gaze/expression are no-ops.
-function createAvatarFigure(canvas) {
-  if (!canvas) return null;
-  const ctx = canvas.getContext('2d');
-  const img = new Image();
-  let ready = false;
-  img.onload = () => { ready = true; };
-  img.src = '/felis/felis-avatar.webp';
-  let enabled = true;
-  let reduced = false;
-  let mouth = 0;
-  let bounceAt = 0;
-  let lastFrame = 0;
-  const draw = (now) => {
-    requestAnimationFrame(draw);
-    if (!enabled || document.hidden || now - lastFrame < 33) return;
-    lastFrame = now;
-    const W = canvas.width;
-    const H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
-    if (!ready) return;
-    const t = now / 1000;
-    const breath = reduced ? 0 : Math.sin(t * 1.4) * 0.004;
-    const sway = reduced ? 0 : Math.sin(t * 0.5) * 0.004;
-    const bob = mouth * 10;
-    const sinceBounce = (now - bounceAt) / 1000;
-    const bounce = sinceBounce < 0.6
-      ? Math.sin(sinceBounce / 0.6 * Math.PI) * 14 : 0;
-    const scale = Math.min(W / img.width, H / img.height)
-      * (1 + breath);
-    const w = img.width * scale;
-    const h = img.height * scale;
-    ctx.save();
-    ctx.translate(W / 2, H);
-    ctx.rotate(sway);
-    ctx.drawImage(img, -w / 2, -h - bob - bounce, w, h);
-    ctx.restore();
-  };
-  requestAnimationFrame(draw);
-  const bounce = () => { bounceAt = performance.now(); };
-  return {
-    setEnabled(value) { enabled = Boolean(value); },
-    setReduced(value) { reduced = Boolean(value); },
-    setPose() {},
-    setScene() {},
-    setListening() {},
-    setMoving() {},
-    setTalking() {},
-    setExpression() {},
-    blink() {},
-    gaze() {},
-    setMouth(level) {
-      mouth = Math.max(0, Math.min(1, Number(level) || 0));
-    },
-    gesture() { bounce(); },
-    tickle() { bounce(); },
-    consumeDrag() { return false; },
-  };
-}
-
+import { createFelis2D } from './felis2d.js';
 
 export const FELIS_USE_3D = false;
 export const FELIS_OUTFIT_ENABLED = false;
@@ -699,7 +634,7 @@ function initFelis() {
   // to both figures (dual display); both share the state
   // API, and the 3D figure's return value wins where a
   // call returns one (consumeDrag).
-  const felis2d = createAvatarFigure(root.querySelector('.felisCanvas2d'));
+  const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
   let felis3d = null;
   const figureApi = new Proxy({}, {
     get: (_target, prop) => {

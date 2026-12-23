@@ -2,15 +2,15 @@
 // rigged with Iki (MIT, @ikijs/engine 0.14.0 vendored as
 // /felis/iki-engine.mjs) following the 2026-12-23 manual:
 // role-named full-canvas transparent PNG layers from
-// the uploaded catgirl_iki_layers_v2 zip (face, eye/iris/
-// lash, nose, lip set, hair_front/back/side, body, and
-// ponytail+ribbon as a customPart baked to hair_front;
-// ears ride hair_back), imported by
-// build-felis-catgirl-layers.py and auto-rigged by
-// @ikijs/mcp auto_rig_from_layers into /felis/felis.iki
-// (24 parameters, iris gaze +-9.2px, hair spring physics,
-// 11 expressions, motions; folds none over 751 poses).
-// Rebuild: scripts/build-felis-catgirl-layers.py
+// See-through decomposition of the Muse avatar bust-up
+// (768px source: face painted under the bangs, separate
+// iris/lash/brow/mouth; ears+ribbon ride hair_front,
+// ponytail rides hair_back, neck merged into body),
+// imported by build-felis-seethrough-layers.py and
+// auto-rigged by @ikijs/mcp auto_rig_from_layers into
+// /felis/felis.iki (32 parameters, hair spring physics,
+// 11 expressions, motions; folds none over 2303 poses).
+// Rebuild: scripts/build-felis-seethrough-layers.py
 // (layer composition + expression patch) then the MCP
 // auto_rig step it prints. IkiMotion drives idle blink /
 // breath / gaze-with-head-follow, expressions, motions
@@ -44,7 +44,7 @@ export const FELIS2D_EXPRESSIONS = {
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export const FELIS2D_PARTS = [
-  'hair_back', 'ponytail', 'body', 'face', 'eye_R', 'eye_L', 'iris_R', 'iris_L', 'lash_lower_R', 'lash_lower_L', 'lash_R', 'lash_L', 'nose', 'mouth_inner', 'mouth_tongue', 'mouth_teeth', 'lip_upper', 'lip_lower', 'hair_side_R', 'hair_side_L', 'hair_front',
+  'hair_back', 'arm_R', 'arm_L', 'body', 'face', 'brow_R', 'brow_L', 'eye_R', 'eye_L', 'iris_R', 'iris_L', 'lash_R', 'lash_L', 'nose', 'mouth', 'hair_front',
 ];
 
 // Poses felis.js can ask for; stretch/wave are gestures
@@ -58,27 +58,22 @@ export const FELIS2D_GESTURES = ['stretch', 'wave'];
 export const FELIS2D_SPRITE = '/felis/felis-layered.png';
 export const FELIS2D_VIEWS = { front: FELIS2D_SPRITE };
 export const FELIS2D_LAYERS = [
-  ['hair_back', 0.0625, 0.0464, 0.709, 0.5518, 0.417, 0.0464],
-  ['ponytail', 0.5645, 0.0483, 0.4355, 0.5498, 0.7822, 0.0483],
-  ['body', 0.0703, 0.2622, 0.7324, 0.3359, 0.4365, 0.2622],
-  ['face', 0.3154, 0.1235, 0.2461, 0.1694, 0.4385, 0.1235],
-  ['eye_R', 0.3369, 0.2227, 0.0586, 0.0195, 0.3662, 0.2227],
-  ['eye_L', 0.4707, 0.209, 0.0693, 0.021, 0.5054, 0.209],
-  ['iris_R', 0.3545, 0.2197, 0.041, 0.0229, 0.375, 0.2197],
-  ['iris_L', 0.4834, 0.2061, 0.0469, 0.0239, 0.5068, 0.2061],
-  ['lash_lower_R', 0.3447, 0.2378, 0.043, 0.0083, 0.3662, 0.2378],
-  ['lash_lower_L', 0.4854, 0.2231, 0.0518, 0.0088, 0.5112, 0.2231],
-  ['lash_R', 0.3076, 0.2129, 0.0869, 0.0229, 0.3511, 0.2129],
-  ['lash_L', 0.4561, 0.2007, 0.1104, 0.021, 0.5112, 0.2007],
-  ['nose', 0.4102, 0.2451, 0.0166, 0.0063, 0.4185, 0.2451],
-  ['mouth_inner', 0.418, 0.2593, 0.0508, 0.0132, 0.4434, 0.2593],
-  ['mouth_tongue', 0.4219, 0.2637, 0.042, 0.0078, 0.4429, 0.2637],
-  ['mouth_teeth', 0.4199, 0.2593, 0.0459, 0.0078, 0.4429, 0.2593],
-  ['lip_upper', 0.417, 0.2588, 0.0527, 0.0073, 0.4434, 0.2588],
-  ['lip_lower', 0.4268, 0.2681, 0.0332, 0.0054, 0.4434, 0.2681],
-  ['hair_side_R', 0.1904, 0.1982, 0.1367, 0.1665, 0.2588, 0.1982],
-  ['hair_side_L', 0.5029, 0.1895, 0.1074, 0.1743, 0.5566, 0.1895],
-  ['hair_front', 0.2705, 0.0801, 0.3398, 0.1416, 0.4404, 0.0801],
+  ['hair_back', 0.1875, 0.0312, 0.8125, 0.4775, 0.5938, 0.0312],
+  ['arm_R', 0.1123, 0.2598, 0.2666, 0.249, 0.2456, 0.2598],
+  ['arm_L', 0.5293, 0.2651, 0.2197, 0.2437, 0.6392, 0.2651],
+  ['body', 0.1533, 0.207, 0.5967, 0.3018, 0.4517, 0.207],
+  ['face', 0.3047, 0.1084, 0.2451, 0.1377, 0.4272, 0.1084],
+  ['brow_R', 0.334, 0.1587, 0.0498, 0.0103, 0.3589, 0.1587],
+  ['brow_L', 0.4395, 0.1475, 0.0674, 0.0059, 0.4731, 0.1475],
+  ['eye_R', 0.3516, 0.1841, 0.0459, 0.0166, 0.3745, 0.1841],
+  ['eye_L', 0.46, 0.1709, 0.0557, 0.0171, 0.4878, 0.1709],
+  ['iris_R', 0.3633, 0.1836, 0.0342, 0.0161, 0.3804, 0.1836],
+  ['iris_L', 0.4707, 0.1699, 0.0361, 0.0181, 0.4888, 0.1699],
+  ['lash_R', 0.3213, 0.1733, 0.0762, 0.0298, 0.3594, 0.1733],
+  ['lash_L', 0.4492, 0.1606, 0.085, 0.0288, 0.4917, 0.1606],
+  ['nose', 0.4111, 0.1987, 0.0137, 0.0117, 0.418, 0.1987],
+  ['mouth', 0.4072, 0.208, 0.0576, 0.0264, 0.436, 0.208],
+  ['hair_front', 0.2236, 0.019, 0.4863, 0.2915, 0.4668, 0.019],
 ];
 export function createFelis2D(canvas) {
   if (!canvas) return null;

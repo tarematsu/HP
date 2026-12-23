@@ -205,7 +205,7 @@ test('front-facing felis is separated into fine layers', async () => {
   // transparent PNG layers (manual 3.1-3.3).
   assert.deepEqual(Object.keys(FELIS2D_VIEWS), ['front']);
   assert.equal(FELIS2D_VIEWS.front, FELIS2D_SPRITE);
-  assert.equal(FELIS2D_LAYERS.length, 21);
+  assert.equal(FELIS2D_LAYERS.length, 16);
   assert.deepEqual(FELIS2D_LAYERS.map(([name]) => name),
     FELIS2D_PARTS);
   let total = 0;
@@ -240,9 +240,8 @@ test('front-facing felis is separated into fine layers', async () => {
     && q.min === -30 && q.max === 30));
   assert.equal(model.expressions.length, 11);
   assert.ok(model.physics.length >= 3);
-  // Catgirl zip layers: separate iris/lash/lip set and
-  // ponytail custom part; cheek/bust/bangs-lag added by
-  // the manual enhancement, 5 physics chains.
+  // See-through layers: separate iris/lash/brow/mouth;
+  // cheek/bust/bangs-lag from auto-rig, 5 physics chains.
   for (const id of ['ParamEyeBallX', 'ParamEyeBallY',
     'ParamEyeLSmile', 'ParamEyeRSmile', 'ParamCheek',
     'ParamBustX', 'ParamBustY', 'ParamBangsLagX',
@@ -251,7 +250,7 @@ test('front-facing felis is separated into fine layers', async () => {
       `missing ${id}`);
   }
   assert.equal(model.physics.length, 5);
-  for (const id of ['ponytail', 'iris_L', 'iris_R', 'lip_upper', 'mouth_inner', 'cheek']) {
+  for (const id of ['iris_L', 'iris_R', 'mouth', 'cheek']) {
     assert.ok(model.parts.some((q) => q.id === id),
       `missing part ${id}`);
   }
@@ -290,7 +289,7 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.match(css, /#felis\.mode2d \.felisCanvas2d \{[^}]*pointer-events: none;/s);
   assert.match(felis2dJs, /FELIS2D_CANVAS_WIDEN = 1\.5/);
   assert.match(felis2dJs, /FELIS2D_LAYERS/);
-  assert.match(felis2dJs, /hair_side_L/);
+  assert.match(felis2dJs, /hair_front/);
   assert.match(felis2dJs, /setExpression/);
   assert.match(felis2dJs, /FELIS2D_EXPRESSIONS/);
   assert.match(felis2dJs, /ParamMouthOpenY/);
@@ -298,12 +297,11 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.match(css, /#felis\.mode2d \.felisCanvas2d \{[\s\S]*?filter: none;/);
   assert.doesNotMatch(felis2dJs, /https?:\/\//);
   assert.match(felis2dJs, /fetch\(FELIS2D_MODEL\)/);
-  // Upper body from the catgirl zip, with its landmarks.
-  for (const part of ['hair_back', 'ponytail', 'body',
-    'face', 'eye_R', 'eye_L', 'iris_R', 'iris_L',
-    'lash_R', 'lash_L', 'nose', 'mouth_inner',
-    'lip_upper', 'lip_lower', 'hair_side_R',
-    'hair_side_L', 'hair_front']) {
+  // Upper body from See-through layers, with landmarks.
+  for (const part of ['hair_back', 'arm_R', 'arm_L', 'body',
+    'face', 'brow_R', 'brow_L', 'eye_R', 'eye_L',
+    'iris_R', 'iris_L', 'lash_R', 'lash_L', 'nose',
+    'mouth', 'hair_front']) {
     assert.ok(FELIS2D_PARTS.includes(part), `missing part ${part}`);
   }
   // Behaviour hooks wired from felis.js.
@@ -311,8 +309,7 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
     'setTalking', 'setListening', 'tickle']) {
     assert.match(felisJs, new RegExp(`figureApi\\.${hook}\\(`), hook);
   }
-  assert.match(felisJs, /createAvatarFigure/);
-  assert.match(felisJs, /felis-avatar\.webp/);
+  assert.match(felisJs, /createFelis2D/);
   assert.match(felisJs, /mode2d/);
 });
 
