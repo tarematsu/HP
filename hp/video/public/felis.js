@@ -1541,37 +1541,97 @@ function initFelis() {
         } catch { /* bridge went away */ }
       };
       asrWorker.onerror = () => { asrWorker = null; };
-      // Batch worklet frames to ~100ms of 16kHz Int16.
+      // Energy gate before the ASR worker: running the
+      // model on silence costs over a core on this tablet
+      // (measured 2026-12-23), so only speech-level audio
+      // is fed, with 0.6s of pre-roll so word onsets are
+      // not clipped and 1s of hangover; a final 0.7s of
+      // silence closes the utterance in the listener.
       let pending = [];
       let pendingSamples = 0;
-      tap.port.onmessage = (event) => {
-        if (liveQueue > 0
-            || conversationState === 'speaking'
-            || Date.now() < asrGateUntil) {
-          if (pendingSamples) {
-            pending = [];
-            pendingSamples = 0;
-            asrWorker?.postMessage({ type: 'reset' });
-          }
-          asrGateUntil = Date.now() + 600;
-          return;
-        }
-        pending.push(event.data);
-        pendingSamples += event.data.length;
-        if (pendingSamples < 1600) return;
-        const samples = new Int16Array(pendingSamples);
+      let preroll = [];
+      let prerollSamples = 0;
+      let asrActive = false;
+      let quietSince = 0;
+      let noiseFloor = 0.002;
+      const sendChunks = (chunks, total) => {
+        const samples = new Int16Array(total);
         let offset = 0;
-        for (const chunk of pending) {
+        for (const chunk of chunks) {
           for (let i = 0; i < chunk.length; i += 1) {
             const v = Math.max(-1, Math.min(1, chunk[i]));
             samples[offset] = Math.round(v * 32767);
             offset += 1;
           }
         }
-        pending = [];
-        pendingSamples = 0;
         asrWorker?.postMessage(
           { type: 'audio', samples }, [samples.buffer]);
+      };
+      tap.port.onmessage = (event) => {
+        const chunk = event.data;
+        if (liveQueue > 0
+            || conversationState === 'speaking'
+            || Date.now() < asrGateUntil) {
+          if (asrActive || pendingSamples) {
+            pending = [];
+            pendingSamples = 0;
+            asrActive = false;
+            asrWorker?.postMessage({ type: 'reset' });
+          }
+          preroll = [];
+          prerollSamples = 0;
+          asrGateUntil = Date.now() + 600;
+          return;
+        }
+        let sum = 0;
+        for (let i = 0; i < chunk.length; i += 1) {
+          sum += chunk[i] * chunk[i];
+        }
+        const rms = Math.sqrt(sum / Math.max(1, chunk.length));
+        const loud = rms > Math.max(0.008, noiseFloor * 4);
+        if (!asrActive) {
+          if (!loud) {
+            noiseFloor = noiseFloor * 0.98 + rms * 0.02;
+            preroll.push(chunk);
+            prerollSamples += chunk.length;
+            while (prerollSamples > 9600 && preroll.length > 1) {
+              prerollSamples -= preroll[0].length;
+              preroll.shift();
+            }
+            return;
+          }
+          asrActive = true;
+          quietSince = 0;
+          pending = preroll;
+          pendingSamples = prerollSamples;
+          preroll = [];
+          prerollSamples = 0;
+        }
+        pending.push(chunk);
+        pendingSamples += chunk.length;
+        if (loud) {
+          quietSince = 0;
+        } else if (!quietSince) {
+          quietSince = Date.now();
+        }
+        if (pendingSamples >= 1600) {
+          sendChunks(pending, pendingSamples);
+          pending = [];
+          pendingSamples = 0;
+        }
+        if (quietSince && Date.now() - quietSince > 1000) {
+          if (pendingSamples) {
+            sendChunks(pending, pendingSamples);
+            pending = [];
+            pendingSamples = 0;
+          }
+          const silence = new Int16Array(11200);
+          asrWorker?.postMessage(
+            { type: 'audio', samples: silence },
+            [silence.buffer]);
+          asrActive = false;
+          quietSince = 0;
+        }
       };
     })().catch(() => {
       // No mic / no permission: she stays touch-and-chatter
