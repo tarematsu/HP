@@ -188,6 +188,10 @@ export function parseConversationMessage(raw) {
       value: Math.min(100, Math.max(0, Math.round(data.value))),
     };
   }
+  if (data.type === 'filler') {
+    if (typeof data.text !== 'string') return null;
+    return { type: 'filler', text: data.text.slice(0, 100) };
+  }
   if (data.type === 'mouth') {
     // One playback frame's loudness from the bridge sink,
     // with how long until that frame is actually heard
