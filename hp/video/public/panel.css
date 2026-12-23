@@ -754,19 +754,19 @@ body.panel-play-left #chatCard {
 #felis.modegen3d .felisCanvasGen3d {
   display: block;
   position: absolute;
-  left: -25%;
-  top: 24%;
-  width: 150%;
-  height: 42%;
+  left: -20%;
+  top: 15%;
+  width: 140%;
+  height: 34%;
   pointer-events: none;
   filter: none;
 }
 #felis.modegen3d .gen3dLabels {
   display: flex;
   position: absolute;
-  left: -25%;
-  top: 67%;
-  width: 150%;
+  left: -20%;
+  top: 50%;
+  width: 140%;
   pointer-events: none;
 }
 #felis.modegen3d .gen3dLabels span {
