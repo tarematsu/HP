@@ -105,6 +105,11 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   // Dress model (2026-12-24): dress is part of the GLB,
   // so the outfit layer/bar/random change stay off.
   assert.match(felisJs, /export const FELIS_OUTFIT_ENABLED = false;/);
+  // Dual figure (2026-12-24): 3D + Live2D-style 2D side
+  // by side, behaviour broadcast to both.
+  assert.match(felisJs, /export const FELIS_DUAL_FIGURE = true;/);
+  assert.match(css, /#felis\.mode3d\.mode2d \.felisCanvas3d/);
+  assert.match(css, /#felis\.mode3d\.mode2d \.felisCanvas2d/);
   assert.match(css, /body:has\(#felis\.mode3d\) #outfitBar \{ display: none; \}/);
   // Upper body only (2026-12-23): the screen bottom cuts
   // the sprite at the crop fraction, legs below it, and

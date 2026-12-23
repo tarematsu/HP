@@ -269,6 +269,20 @@ body:has(#felis.mode2d) #outfitBar { display: none; }
 /* Dress model (2026-12-24): the dress is part of the
    model, so the outfit bar stays hidden in 3D too. */
 body:has(#felis.mode3d) #outfitBar { display: none; }
+/* Dual figure (2026-12-24): 3D dress model on the left,
+   Live2D-style avatar on the right, both shrunk a little
+   so they stand side by side in the centre stage. The
+   translateY compensates the scale about the canvas
+   bottom (which sits below the screen) so heads stay at
+   the same height as the single-figure framing. */
+#felis.mode3d.mode2d .felisCanvas3d {
+  transform: translate(-23%, -12%) scale(.84);
+  transform-origin: 50% 100%;
+}
+#felis.mode3d.mode2d .felisCanvas2d {
+  transform: translate(34%, -22%) scale(.74);
+  transform-origin: 50% 100%;
+}
 @media (max-width: 60rem) {
   #outfitBar button { padding: .45rem .6rem; font-size: .88rem; }
 }

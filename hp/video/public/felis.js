@@ -50,6 +50,11 @@ import { createFelis2D } from './felis2d.js';
 
 export const FELIS_USE_3D = true;
 export const FELIS_OUTFIT_ENABLED = false;
+// Dual figure (2026-12-24 user request): the 3D dress
+// model and the Muse-avatar Live2D-style 2D figure stand
+// side by side; behaviour (mouth, gaze, expression,
+// gesture, tickle) is broadcast to both.
+export const FELIS_DUAL_FIGURE = true;
 
 // Upper-body framing for the standing illustration
 // (2026-12-23 user request: no lower body). The sprite
@@ -638,16 +643,30 @@ function initFelis() {
   // its outfit layer stay dormant while FELIS_USE_3D is
   // false; the stage reveals as soon as the 2D figure is
   // up (its procedural drawing covers sprite load).
-  // Behaviour code talks to figureApi, which forwards to
-  // whichever figure is active; both share the state API.
+  // Behaviour code talks to figureApi, which broadcasts
+  // to both figures (dual display); both share the state
+  // API, and the 3D figure's return value wins where a
+  // call returns one (consumeDrag).
   const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
   let felis3d = null;
-  const activeFigure = () => felis3d || felis2d;
   const figureApi = new Proxy({}, {
     get: (_target, prop) => {
-      const active = activeFigure();
-      const value = active?.[prop];
-      return typeof value === 'function' ? value.bind(active) : value;
+      const figures = FELIS_DUAL_FIGURE
+        ? [felis3d, felis2d].filter(Boolean)
+        : [felis3d || felis2d].filter(Boolean);
+      const primary = figures[0];
+      const value = primary?.[prop];
+      if (typeof value !== 'function') return value;
+      return (...args) => {
+        let result;
+        for (const figure of figures) {
+          if (typeof figure[prop] === 'function') {
+            const r = figure[prop](...args);
+            if (figure === primary) result = r;
+          }
+        }
+        return result;
+      };
     },
   });
   root.classList.toggle('mode2d', Boolean(felis2d));
@@ -851,8 +870,8 @@ function initFelis() {
     }
     if (felis3d) {
       root.classList.add('mode3d');
-      root.classList.remove('mode2d');
-      felis2d?.setEnabled(false);
+      if (!FELIS_DUAL_FIGURE) root.classList.remove('mode2d');
+      felis2d?.setEnabled(FELIS_DUAL_FIGURE);
       felis3d.setEnabled(true);
       figureApi.setReduced(reduced);
       figureApi.setPose(currentPose);
