@@ -1527,6 +1527,10 @@ function initFelis() {
         flutterMouth(Math.min(4000, Math.max(500, delta * 170)));
       }
       lastTranscriptLen = message.final ? 0 : message.text.length;
+    } else if (message.type === 'filler') {
+      // Back-channel while the reply generates: speak it,
+      // never show it in the dialogue tab.
+      if (message.text) speakLive(message.text);
     } else if (message.type === 'user') {
       showUserChat(message.text, message.final);
     } else if (message.type === 'presence') {
