@@ -135,15 +135,16 @@ test('daily background is a stable date-seeded pool draw', async () => {
   // Same JST day always draws the same saved background.
   assert.equal(dailyBackground(pool, '2026-12-24'),
     dailyBackground(pool, '2026-12-24'));
-  // Over a month every pool entry is drawn at least once
-  // (long-term random across the saved pool), and foreign
-  // or traversing entries are never drawn.
+  // Over a month every saved entry is drawn at least once
+  // (long-term random across the saved pool); the SVG
+  // fallback leaves the draw once saved images exist, and
+  // foreign or traversing entries are never drawn.
   const drawn = new Set();
   for (let day = 1; day <= 31; day += 1) {
     drawn.add(dailyBackground(pool,
       `2027-01-${String(day).padStart(2, '0')}`));
   }
-  assert.deepEqual([...drawn].sort(), pool.slice(0, 3).sort());
+  assert.deepEqual([...drawn].sort(), pool.slice(1, 3).sort());
   assert.equal(dailyBackground([], '2026-12-24'), '');
   assert.equal(jstDateKey(new Date('2026-12-24T15:30:00Z')),
     '2026-12-25');
