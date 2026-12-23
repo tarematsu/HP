@@ -195,7 +195,7 @@ export async function createGen3DCompare(canvas) {
       const aspect = cellW / hgt;
       // Orthographic-ish framing: figure height 1 fills
       // 86% of the cell height, feet near the bottom.
-      const f = 2.35;
+      const f = 1.68;
       const proj = new Float32Array(16);
       proj[0] = f / aspect; proj[5] = f;
       proj[10] = -0.1; proj[14] = -0.5; proj[15] = 1;

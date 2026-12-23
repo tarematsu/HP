@@ -755,9 +755,9 @@ body.panel-play-left #chatCard {
   display: block;
   position: absolute;
   left: -25%;
-  top: 30%;
+  top: 24%;
   width: 150%;
-  height: 40%;
+  height: 42%;
   pointer-events: none;
   filter: none;
 }
@@ -765,7 +765,7 @@ body.panel-play-left #chatCard {
   display: flex;
   position: absolute;
   left: -25%;
-  top: 71%;
+  top: 67%;
   width: 150%;
   pointer-events: none;
 }
