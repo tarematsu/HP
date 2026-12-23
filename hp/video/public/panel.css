@@ -311,14 +311,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   padding: .45rem 0;
 }
 .settingLabel { color: var(--muted); }
-#voiceChoiceSelect {
-  max-width: 65%;
-  padding: .35rem .6rem;
-  border: 1px solid var(--line);
-  border-radius: .6rem;
-  background: rgb(255 255 255 / .07);
+#voiceChoiceFixed {
   color: var(--text);
-  font: inherit;
   font-size: .95rem;
 }
 #liveVoiceStatus {

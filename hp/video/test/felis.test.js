@@ -1867,18 +1867,21 @@ test('local ASR gate: only three-plus characters are sent', () => {
   assert.equal(utteranceToSend(null), null);
 });
 
-test('voice choice: chibi default plus irodori female voices', () => {
+test('voice: chibi synthesized only, fixed and unchangeable', () => {
+  assert.equal(FELIS_VOICE_CHOICES.length, 1);
   assert.equal(FELIS_VOICE_CHOICES[0].id, 'chibi');
-  assert.equal(FELIS_VOICE_CHOICES.length, 11);
+  assert.match(FELIS_VOICE_CHOICES[0].label, /chibi・G\/H合成/);
+  // Any stored legacy choice maps back to chibi.
   for (const c of 'abcdefghij') {
-    assert.equal(normalizeVoiceChoice(`felis-${c}`), `felis-${c}`);
-    assert.match(html, new RegExp(`value="felis-${c}"`));
+    assert.equal(normalizeVoiceChoice(`felis-${c}`), 'chibi');
   }
-  assert.equal(normalizeVoiceChoice('felis-z'), 'chibi');
   assert.equal(normalizeVoiceChoice(null), 'chibi');
-  assert.match(html, /id="voiceChoiceSelect"/);
-  // Irodori goes through the bridge; chibi stays the fallback.
-  assert.match(felisJs, /type: 'tts', id, voice: voiceChoice, text/);
-  assert.match(felisJs, /decodeAudioData\(wav\)/);
-  assert.match(felisJs, /felisVoiceChoice/);
+  // Settings show the fixed voice; no select/toggle to change it,
+  // and no gaming-PC synthesis relay in the panel.
+  assert.match(html, /id="voiceChoiceFixed"/);
+  assert.doesNotMatch(html, /voiceChoiceSelect|liveVoiceToggle/);
+  assert.doesNotMatch(html, /felis-[a-j]/);
+  assert.doesNotMatch(felisJs, /irodori/i);
+  assert.doesNotMatch(felisJs, /type: 'tts'/);
+  assert.doesNotMatch(felisJs, /felisVoiceChoice|felisLiveVoice/);
 });

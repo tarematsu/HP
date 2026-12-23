@@ -265,31 +265,16 @@ export function utteranceToSend(text) {
   return counted.length >= 3 ? trimmed : null;
 }
 
-// Voice choices (2026-12-24 user request: try several
-// irodori-tts female voices, switchable in settings).
-// 'chibi' is the local add-voice model (default, works
-// with the gaming PC off). felis-a..felis-j are designed
-// female reference voices synthesized by Irodori-TTS on
-// the gaming PC and proxied through the tablet bridge;
-// synthesis takes a few seconds per sentence there, so
-// any failure falls back to chibi for that sentence.
-// Pure list/normalizer for tests.
+// Voice (2026-12-24 user request): the chibi-tts
+// synthesized Felis voice only, fixed as the default
+// with no settings switch and no gaming-PC
+// relay. normalizeVoiceChoice maps any stored legacy
+// choice back to chibi.
 export const FELIS_VOICE_CHOICES = [
   { id: 'chibi', label: 'フェリス（chibi・G/H合成）' },
-  { id: 'felis-a', label: 'A 元気ヒロイン' },
-  { id: 'felis-b', label: 'B 優しいお姉さん' },
-  { id: 'felis-c', label: 'C 甘えん坊' },
-  { id: 'felis-d', label: 'D お嬢様' },
-  { id: 'felis-e', label: 'E 儚い透明感' },
-  { id: 'felis-f', label: 'F クール' },
-  { id: 'felis-g', label: 'G 幼い' },
-  { id: 'felis-h', label: 'H 落ち着いた少女' },
-  { id: 'felis-i', label: 'I 明るい妹' },
-  { id: 'felis-j', label: 'J しっとり' },
 ];
-export function normalizeVoiceChoice(value) {
-  return FELIS_VOICE_CHOICES.some((v) => v.id === value)
-    ? value : 'chibi';
+export function normalizeVoiceChoice() {
+  return 'chibi';
 }
 
 // The user works nights and sleeps roughly 12:00-20:00 JST.
@@ -591,18 +576,10 @@ function initFelis() {
   let mouthWatchdog = 0;
   let sawMouthFrames = false;
   let lastTranscriptLen = 0;
-  let liveVoice = true;
-  try {
-    liveVoice = localStorage.getItem('felisLiveVoice') !== 'off';
-  } catch { /* private mode: default on */ }
+  // Fixed: chibi-tts synthesized voice only, not
+  // changeable from settings (2026-12-24).
+  const liveVoice = true;
   let spokenTranscript = '';
-  let voiceChoice = 'chibi';
-  try {
-    voiceChoice = normalizeVoiceChoice(
-      localStorage.getItem('felisVoiceChoice'));
-  } catch { /* private mode: chibi default */ }
-  let irodoriSeq = 0;
-  const irodoriPending = new Map();
   let ttsWorker = null;
   let ttsSeq = 0;
   const ttsPending = new Map();
@@ -1330,67 +1307,18 @@ function initFelis() {
     conversationStatus.textContent = labels[conversationState];
   }
 
-  const voiceToggle = document.getElementById('liveVoiceToggle');
   const voiceStatus = document.getElementById('liveVoiceStatus');
-  const voiceSelect = document.getElementById('voiceChoiceSelect');
+  const voiceFixed = document.getElementById('voiceChoiceFixed');
   function renderVoiceSetting() {
-    if (voiceToggle) {
-      voiceToggle.setAttribute('aria-checked', String(liveVoice));
-      voiceToggle.textContent = liveVoice ? 'リアルタイム' : 'ブリッジ';
-    }
-    if (voiceSelect && voiceSelect.value !== voiceChoice) {
-      voiceSelect.value = voiceChoice;
+    if (voiceFixed) {
+      voiceFixed.textContent = FELIS_VOICE_CHOICES[0].label;
     }
     if (voiceStatus) {
-      const label = FELIS_VOICE_CHOICES
-        .find((v) => v.id === voiceChoice)?.label ?? voiceChoice;
-      voiceStatus.textContent = !liveVoice
-        ? 'ブリッジ側の公式ボイスで喋るよ。'
-        : voiceChoice === 'chibi'
-          ? 'フェリスの声（chibi-tts）で任意の文をその場で合成して喋るよ。'
-            + '初回だけモデルを読み込むね。'
-          : `irodori-tts「${label}」で喋るよ。ゲーミングPCが起きてる時だけ`
-            + '合成できて、1文に数秒かかるね。失敗したらchibiで喋るよ。';
+      voiceStatus.textContent =
+        'フェリスの声（chibi-tts合成版）で任意の文をその場で合成して喋るよ。'
+        + '初回だけモデルを読み込むね。';
     }
   }
-  voiceSelect?.addEventListener('change', () => {
-    voiceChoice = normalizeVoiceChoice(voiceSelect.value);
-    try {
-      localStorage.setItem('felisVoiceChoice', voiceChoice);
-    } catch { /* ignore */ }
-    // Picking a voice means hearing it: enable the live
-    // engine and speak a sample in the new voice.
-    if (!liveVoice) {
-      liveVoice = true;
-      try {
-        localStorage.setItem('felisLiveVoice', 'on');
-      } catch { /* ignore */ }
-      if (bridge?.readyState === 1) {
-        try {
-          bridge.send(JSON.stringify(
-            { type: 'voice', engine: 'live' }));
-        } catch { /* ignore */ }
-      }
-    }
-    renderVoiceSetting();
-    speakLive('こんにちは、フェリスだよ。ゆうき、聞こえる？');
-  });
-  voiceToggle?.addEventListener('click', () => {
-    liveVoice = !liveVoice;
-    try {
-      localStorage.setItem('felisLiveVoice', liveVoice ? 'on' : 'off');
-    } catch { /* ignore */ }
-    spokenTranscript = '';
-    renderVoiceSetting();
-    if (bridge?.readyState === 1) {
-      try {
-        bridge.send(JSON.stringify({
-          type: 'voice', engine: liveVoice ? 'live' : 'bridge',
-        }));
-      } catch { /* ignore */ }
-    }
-    if (liveVoice) speakLive('こんにちは、フェリスだよ。');
-  });
   renderVoiceSetting();
 
   function applyConversationState() {
@@ -1459,55 +1387,15 @@ function initFelis() {
       }));
     } catch { /* bridge went away */ }
   }
-  // One irodori-tts sentence through the bridge (the
-  // gaming PC synthesizes; the wav returns base64 over
-  // the loopback socket). Resolves an AudioBuffer, or
-  // null on any failure so the caller falls back to
-  // chibi. First request after PC/server start can take
-  // ~30s of model loading, hence the long timeout.
-  function irodoriSynthesize(text) {
-    return new Promise((resolve) => {
-      if (!bridge || bridge.readyState !== 1) {
-        resolve(null);
-        return;
-      }
-      const id = ++irodoriSeq;
-      const timer = setTimeout(() => {
-        irodoriPending.delete(id);
-        resolve(null);
-      }, 65_000);
-      irodoriPending.set(id, { resolve, timer });
-      try {
-        bridge.send(JSON.stringify({
-          type: 'tts', id, voice: voiceChoice, text,
-        }));
-      } catch {
-        clearTimeout(timer);
-        irodoriPending.delete(id);
-        resolve(null);
-      }
-    });
-  }
   async function playLiveSentence(text) {
     const tone = voiceToneFor(text);
     audioContext ??= new (window.AudioContext
       || window.webkitAudioContext)();
     await audioContext.resume();
-    let buffer = null;
-    if (voiceChoice !== 'chibi') {
-      const wav = await irodoriSynthesize(text);
-      if (wav) {
-        try {
-          buffer = await audioContext.decodeAudioData(wav);
-        } catch { buffer = null; }
-      }
-    }
-    if (!buffer) {
-      const { audio, sampleRate } = await liveSynthesize(text, tone);
-      buffer = audioContext.createBuffer(
-        1, audio.length, sampleRate);
-      buffer.copyToChannel(audio, 0);
-    }
+    const { audio, sampleRate } = await liveSynthesize(text, tone);
+    const buffer = audioContext.createBuffer(
+      1, audio.length, sampleRate);
+    buffer.copyToChannel(audio, 0);
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
     const gain = audioContext.createGain();
@@ -1798,29 +1686,6 @@ function initFelis() {
       startLocalAsr();
     });
     socket.addEventListener('message', (event) => {
-      // irodori-tts replies carry base64 audio and bypass
-      // the conversation-message validator.
-      try {
-        const data = JSON.parse(event.data);
-        if (data?.type === 'tts') {
-          const pending = irodoriPending.get(data.id);
-          if (pending) {
-            irodoriPending.delete(data.id);
-            clearTimeout(pending.timer);
-            if (data.ok && typeof data.audio === 'string') {
-              const binary = atob(data.audio);
-              const bytes = new Uint8Array(binary.length);
-              for (let i = 0; i < binary.length; i += 1) {
-                bytes[i] = binary.charCodeAt(i);
-              }
-              pending.resolve(bytes.buffer);
-            } else {
-              pending.resolve(null);
-            }
-          }
-          return;
-        }
-      } catch { /* fall through to normal handling */ }
       handleConversationMessage(event.data);
     });
     socket.addEventListener('close', () => {
