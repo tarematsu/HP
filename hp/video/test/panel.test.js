@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
+  dailyBackground,
   estimateYen,
+  jstDateKey,
   latestEnvironment,
   tokenUsageLabel,
   weatherSymbol,
@@ -122,4 +124,35 @@ test('token usage label', () => {
   assert.equal(tokenUsageLabel({ weeklyPercent: 42.4 }), '今週 42%');
   assert.equal(tokenUsageLabel({}), '');
   assert.equal(tokenUsageLabel(null), '');
+});
+
+test('daily background is a stable date-seeded pool draw', async () => {
+  const pool = ['/panel-bg.svg', '/panel-bg/2026-12-25-a.webp',
+    '/panel-bg/2026-12-26-b.webp', 'https://evil.example/x.webp',
+    '/panel-bg/../secret.webp', 42];
+  // Same JST day always draws the same saved background.
+  assert.equal(dailyBackground(pool, '2026-12-24'),
+    dailyBackground(pool, '2026-12-24'));
+  // Over a month every pool entry is drawn at least once
+  // (long-term random across the saved pool), and foreign
+  // or traversing entries are never drawn.
+  const drawn = new Set();
+  for (let day = 1; day <= 31; day += 1) {
+    drawn.add(dailyBackground(pool,
+      `2027-01-${String(day).padStart(2, '0')}`));
+  }
+  assert.deepEqual([...drawn].sort(), pool.slice(0, 3).sort());
+  assert.equal(dailyBackground([], '2026-12-24'), '');
+  assert.equal(jstDateKey(new Date('2026-12-24T15:30:00Z')),
+    '2026-12-25');
+  // Every manifest entry exists as a served asset, so a
+  // saved background can never 404 on the tablet.
+  const manifest = JSON.parse(await readFile(
+    new URL('../public/panel-bg/manifest.json', import.meta.url),
+    'utf8'));
+  assert.ok(manifest.images.length >= 1);
+  for (const entry of manifest.images) {
+    await readFile(new URL(`../public${entry}`, import.meta.url));
+  }
+  assert.match(css, /--panel-bg-image/);
 });

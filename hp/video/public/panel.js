@@ -16,6 +16,54 @@
 const TOKEN_KEY = 'hp-panel-token';
 const CACHE_KEY = 'hp-panel-cache';
 const POLL_MS = 5 * 60_000;
+
+// Daily anime background (2026-12-24): a new background is
+// generated every day and kept forever under
+// public/panel-bg/ (manifest.json lists the pool; entries
+// are only ever appended). The panel picks one entry per
+// JST day by a date-seeded hash, so the choice is stable
+// within a day, changes day to day, and becomes a random
+// draw from the whole saved pool as it grows. Static
+// assets only: no D1 reads or writes.
+export function jstDateKey(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo', year: 'numeric',
+    month: '2-digit', day: '2-digit',
+  }).format(date);
+}
+export function dailyBackground(images, dateKey) {
+  const pool = list(images).filter((value) =>
+    typeof value === 'string'
+    && /^\/panel-bg(\.svg|\/[\w.-]+\.(?:webp|png|jpe?g|svg))$/.test(value));
+  if (!pool.length) return '';
+  let hash = 0x811c9dc5;
+  for (const ch of String(dateKey)) {
+    hash ^= ch.codePointAt(0);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return pool[hash % pool.length];
+}
+let backgroundDateKey = '';
+async function applyDailyBackground() {
+  const dateKey = jstDateKey();
+  if (dateKey === backgroundDateKey) return;
+  try {
+    const response = await fetch('/panel-bg/manifest.json',
+      { cache: 'no-cache' });
+    if (!response.ok) return;
+    const url = dailyBackground(
+      record(await response.json()).images, dateKey);
+    if (!url) return;
+    // Swap only after the image is decoded, so the current
+    // background never blanks while the next one loads.
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    document.documentElement.style
+      .setProperty('--panel-bg-image', `url("${url}")`);
+    backgroundDateKey = dateKey;
+  } catch { /* keep the CSS fallback background */ }
+}
 function num(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -439,6 +487,10 @@ function showPanel() {
 }
 
 function init() {
+  applyDailyBackground();
+  // Resident kiosk: re-check so the background rotates at
+  // the JST day boundary without a reload.
+  setInterval(applyDailyBackground, 30 * 60_000);
   document.getElementById('panelReloadButton')
     .addEventListener('click', () => {
       // Cache-busting replace so a kiosk tap always picks

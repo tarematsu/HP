@@ -41,7 +41,12 @@ body::before {
   position: fixed;
   inset: -2.5%;
   z-index: 0;
-  background: url("/panel-bg.svg") center / cover no-repeat;
+  /* Daily anime background: panel.js sets --panel-bg-image
+     from the saved pool in /panel-bg/manifest.json (one
+     date-seeded random pick per JST day); panel-bg.svg is
+     the fallback until that image has decoded. */
+  background: var(--panel-bg-image, url("/panel-bg.svg"))
+    center / cover no-repeat;
   pointer-events: none;
   animation: bgDrift 46s ease-in-out infinite alternate;
   /* Hidden while the room loads (2026-12-22): on reload
