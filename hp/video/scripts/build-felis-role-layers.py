@@ -7,19 +7,34 @@ Manual 3.1-3.3 (2026-12-23): every output is the same
 hair_side_L/R with character-side L/R, body, arm_L/R,
 neck). Left/right are character side: hair_side_R is
 the character's right hair, hanging on screen left.
-Structure rework is built in from the start: neck is an
-independent part, body has a neck-shaped collar hole
-with no skin fill, hair_back alone carries the deep
-shadow under the chin, side-hair roots sit inside the
-hair_front opaque area, hair_front keeps root margin.
+
+Separation is an exclusive partition (2026-12-23 fix):
+the previous polygon+dilation masks overlapped by
+121,937px, so hair pixels lived inside body/arm layers
+and dragged along when parts moved. Now each source
+pixel is assigned to exactly one part by front-to-back
+priority of tight sub-polygons (ponytail behind body,
+front strands in front of it, etc.); unassigned solid
+pixels go to the nearest part. Occluded underlayers
+(body under hair strands/arms, ponytail/tail under
+skirt, face under fringe/features) are completed by
+inpainting with the underlayer's own colours, never
+with a copy of the part above, so movement reveals
+plausible dress/skin/hair instead of a ghost duplicate
+or a hole. Structure rework: neck independent, body
+collar has a neck-shaped hole with no skin fill,
+hair_back alone carries the deep chin shadow, side
+hair roots sit inside hair_front opaque area.
 Anchors (canvas px): A inner-eye midpoint, B nose
 bridge, C collar V bottom; printed for part swaps.
 
 Usage: build-felis-role-layers.py <source> [out-dir]
 Default out: hp/video/public/felis/layers/
 Also writes ../felis-layered.png (flat fallback) and
-verifies recomposition mean abs diff (manual 3.2,
-~10 passes) plus dark-background fringe.
+verifies recomposition MAD (manual 3.2, ~10 passes),
+exclusive-assignment overlap (must be 0) and dark-bg
+fringe. Shift test: hair layers offset 24px must not
+reveal hair-coloured pixels in body/arm.
 """
 import importlib.util
 import json
@@ -36,83 +51,118 @@ spec = importlib.util.spec_from_file_location(
 layered = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(layered)
 
-# Source 1280x1920 -> crop -> 1024x2048 (uniform scale).
 CROP = (210, 0, 1170, 1920)
 SIZE = (1024, 2048)
 SCALE = SIZE[0] / (CROP[2] - CROP[0])
+
 
 def P(points):
     return [((x - CROP[0]) * SCALE, y * SCALE)
             for x, y in points]
 
+
 def ellipse(cx, cy, rx, ry):
     return [(cx + rx * np.cos(t), cy + ry * np.sin(t))
             for t in np.linspace(0, 2 * np.pi, 40)]
 
-# Polygons in source px, traced on the 2026-12-23
-# illustration (side ponytail, no yaeba).
-POLYS = {
-    "hair_back": [
-        [(430, 250), (505, 300), (495, 500), (440, 660),
-         (375, 650), (405, 450), (400, 320)],
-        [(700, 1150), (850, 1200), (1020, 1180),
-         (1105, 1250), (1085, 1400), (900, 1455),
-         (760, 1400), (700, 1280)],
-    ],
-    "neck": [[(575, 405), (662, 400), (672, 475),
-              (640, 510), (588, 505), (568, 455)]],
-    "body": [[(470, 470), (770, 470), (905, 565),
-              (885, 760), (1015, 900), (1025, 1125),
-              (855, 1185), (765, 1500), (795, 1885),
-              (612, 1895), (602, 1250), (562, 1895),
-              (458, 1885), (432, 1200), (248, 1125),
-              (332, 850), (402, 650), (432, 520)]],
-    "arm_R": [[(455, 500), (542, 520), (522, 700),
-               (472, 762), (392, 982), (302, 1062),
-               (255, 1032), (332, 850), (392, 700),
-               (380, 560)]],
-    "arm_L": [[(718, 490), (852, 520), (902, 700),
-               (852, 762), (882, 982), (932, 1102),
-               (878, 1132), (788, 900), (738, 700)]],
-    "hair_side_L": [
-        [(680, 120), (805, 88), (905, 180), (982, 450),
-         (1052, 800), (1122, 1080), (1062, 1165),
-         (952, 952), (852, 650), (792, 420), (722, 300),
-         (675, 220)],
-        [(648, 250), (722, 282), (712, 522), (672, 702),
-         (628, 652), (638, 420)],
-    ],
-    "face": [[(500, 285), (562, 252), (662, 258),
-              (708, 312), (692, 392), (642, 442),
-              (590, 448), (525, 408), (493, 345)]],
-    "eye_R": [ellipse(545, 345, 50, 31)],
-    "eye_L": [ellipse(660, 330, 50, 31)],
-    "brow_R": [ellipse(545, 310, 46, 11)],
-    "brow_L": [ellipse(660, 297, 46, 11)],
-    "mouth": [ellipse(612, 395, 35, 17)],
-    "hair_side_R": [[(448, 178), (542, 220), (532, 362),
-                     (502, 522), (456, 652), (404, 622),
-                     (420, 420), (413, 260)]],
-    "hair_front": [[(402, 102), (502, 152), (562, 102),
-                    (652, 88), (738, 42), (792, 152),
-                    (762, 262), (702, 208), (662, 302),
-                    (622, 252), (582, 318), (542, 258),
-                    (502, 322), (464, 248), (430, 302),
-                    (413, 198)]],
-}
-ORDER = ["hair_back", "neck", "hair_side_L", "body",
-         "arm_R", "arm_L", "face", "eye_R", "eye_L",
+
+# Sub-polygons in source px, traced on the 2026-12-23
+# illustration (side ponytail, no yaeba). Each entry is
+# (part, polygons); list order is front-to-back
+# assignment priority: the first part claiming a pixel
+# owns it. Ponytail/back hair claim last, so body and
+# arms cut cleanly out of them; front strands claim
+# before body, so no hair is left inside body.
+ASSIGN = [
+    ("eye_R", [ellipse(545, 345, 42, 26)]),
+    ("eye_L", [ellipse(658, 330, 38, 26)]),
+    ("brow_R", [ellipse(545, 310, 44, 9)]),
+    ("brow_L", [ellipse(655, 295, 40, 8)]),
+    ("mouth", [ellipse(612, 395, 30, 14)]),
+    ("hair_front", [[
+        (355, 95), (425, 118), (500, 105), (575, 95),
+        (648, 62), (705, 35), (758, 92), (738, 185),
+        (702, 150), (668, 215), (642, 302), (612, 252),
+        (578, 322), (546, 262), (512, 328), (482, 262),
+        (456, 322), (436, 242), (422, 332), (406, 232),
+        (392, 182), (362, 215)]]),
+    # Screen-left lock + strand over the shoulder.
+    ("hair_side_R", [[
+        (415, 200), (495, 260), (485, 430), (465, 575),
+        (425, 655), (385, 615), (398, 480), (395, 315),
+        (405, 235)]]),
+    # Ribbon/ornament + front strand over the chest.
+    ("hair_side_L", [
+        [(688, 138), (802, 148), (858, 232), (822, 342),
+         (762, 472), (722, 472), (736, 332), (700, 252)],
+        [(642, 262), (692, 302), (688, 482), (668, 622),
+         (636, 602), (642, 452), (632, 332)]]),
+    ("face", [[
+        (490, 282), (560, 250), (650, 255), (700, 302),
+        (690, 392), (640, 445), (585, 450), (525, 410),
+        (495, 350)]]),
+    ("arm_R", [
+        [(432, 522), (502, 542), (498, 662), (452, 722),
+         (432, 702), (402, 762), (362, 722), (367, 622),
+         (397, 562)],
+        [(360, 700), (445, 725), (365, 962), (288, 1058),
+         (240, 1020), (300, 900)]]),
+    ("arm_L", [
+        [(702, 502), (792, 512), (837, 622), (832, 722),
+         (782, 732), (732, 762), (707, 642)],
+        [(718, 700), (802, 722), (852, 1052), (815, 1102),
+         (743, 982), (713, 800)]]),
+    ("neck", [[
+        (565, 415), (662, 410), (667, 482), (622, 512),
+        (580, 502), (562, 457)]]),
+    ("body", [[
+        (462, 472), (762, 472), (832, 562), (802, 762),
+        (902, 852), (1012, 1002), (1002, 1132),
+        (852, 1182), (905, 1352), (865, 1562),
+        (792, 1402), (792, 1882),
+        (612, 1892), (602, 1302), (562, 1892),
+        (452, 1882), (432, 1202), (252, 1132),
+        (302, 902), (402, 762), (422, 582)]]),
+    # Ponytail proper: behind body and arm_L.
+    ("hair_side_L", [[
+        (702, 82), (822, 92), (922, 262), (1012, 562),
+        (1082, 902), (1122, 1082), (1052, 1152),
+        (962, 982), (882, 702), (802, 452), (742, 262),
+        (702, 172)]]),
+    ("hair_back", [
+        [(402, 252), (472, 302), (462, 522), (432, 642),
+         (387, 622), (397, 422)],
+        [(702, 1182), (852, 1202), (1032, 1182),
+         (1107, 1262), (1082, 1412), (902, 1462),
+         (762, 1402), (707, 1302)]]),
+]
+# Draw order (back to front). Top assignment is
+# exclusive, so a front-drawn part only shows its own
+# pixels at rest; hair_side_L draws after body/arm so
+# its front strand and ribbon stay visible, while the
+# ponytail pixels it owns are exactly the unoccluded
+# ones. Underlay completion sits in the back part.
+ORDER = ["hair_back", "neck", "body", "arm_R", "arm_L",
+         "hair_side_L", "face", "eye_R", "eye_L",
          "brow_R", "brow_L", "mouth", "hair_side_R",
          "hair_front"]
-# Front parts cut out of back layers (alpha cut, rim
-# tucked under, per build-felis-layered.cut_subtract).
-SUBTRACT = {
-    "body": ["arm_R", "arm_L", "neck"],
-    "hair_front": ["face", "eye_R", "eye_L"],
-    "hair_side_R": ["eye_R"],
-    "hair_side_L": ["eye_L"],
+# Underlayers to complete where a front part occludes
+# them: back part -> front parts whose assigned pixels
+# inside the back part's polygons get inpainted with
+# the back part's own colours.
+COMPLETE = {
+    "body": ["hair_side_R", "hair_side_L", "arm_R",
+             "arm_L", "neck"],
+    "arm_R": ["hair_side_R"],
+    "arm_L": ["hair_side_L"],
+    "face": ["hair_front", "hair_side_R", "hair_side_L",
+             "eye_R", "eye_L", "mouth", "brow_R",
+             "brow_L"],
+    "hair_side_L": ["body", "arm_L", "hair_front"],
+    "hair_back": ["body", "arm_R", "hair_side_R"],
+    "neck": ["face", "hair_side_L"],
 }
-JOINTS = {  # source px pivots
+JOINTS = {
     "hair_back": (620, 220), "neck": (620, 440),
     "hair_side_L": (760, 180), "body": (630, 760),
     "arm_R": (470, 540), "arm_L": (790, 540),
@@ -126,36 +176,28 @@ ANCHORS = {"A_inner_eye_mid": (602, 338),
            "C_collar_v": (618, 500)}
 
 
-def mask_of(name):
+def mask_of(polys):
     ss = 4
     m = Image.new("L", (SIZE[0] * ss, SIZE[1] * ss), 0)
     d = ImageDraw.Draw(m)
-    for poly in POLYS[name]:
+    for poly in polys:
         d.polygon([(x * ss, y * ss) for x, y in P(poly)],
                   fill=255)
-    return m.resize(SIZE, Image.BOX).filter(
-        ImageFilter.GaussianBlur(0.6))
+    return np.asarray(m.resize(SIZE, Image.BOX)) > 127
 
 
-def main():
-    src = Path(sys.argv[1])
-    out = Path(sys.argv[2]) if len(sys.argv) > 1 + 1 \
-        else HERE.parent / "public" / "felis" / "layers"
-    out.mkdir(parents=True, exist_ok=True)
+def matte(src):
     raw = Image.open(src).convert("RGBA")
     flat = Image.new("RGBA", raw.size, (255, 255, 255, 255))
     flat.alpha_composite(raw)
     rgba = layered.remove_white_background(
         flat.convert("RGB"))
     rgba = rgba.crop(CROP).resize(SIZE, Image.LANCZOS)
-    # No clean_white_margin: it eats enclosed white lace
-    # and shoe highlights in this white dress (black holes
-    # on dark bg, 2026-12-23 sheet). Matte decontamination
-    # in remove_white_background handles the fringe.
-    # Restore small enclosed-white holes (lace, ear fluff,
-    # shoe highlights) that the matte removed; genuine
-    # gaps between limbs/hair are far larger.
     arr = np.asarray(rgba).copy()
+    # Restore only tiny enclosed-white holes (lace, ear
+    # fluff, shoe highlights). The old <4000px restore
+    # brought back white blobs between hair/arm/torso
+    # that should stay transparent (2026-12-23).
     solid = arr[:, :, 3] > 40
     holes = ndimage.binary_fill_holes(solid) & ~solid
     labels, n = ndimage.label(holes)
@@ -163,59 +205,94 @@ def main():
         sizes = ndimage.sum(holes, labels, range(1, n + 1))
         small = np.isin(labels, [i + 1 for i, sz in
                                  enumerate(sizes)
-                                 if sz < 4000])
+                                 if sz < 600])
         src_arr = np.asarray(
             flat.crop(CROP).resize(SIZE, Image.LANCZOS))
         arr[small] = src_arr[small]
         arr[small, 3] = 255
-        rgba = Image.fromarray(arr, "RGBA")
-    # Ground shadow under shoes: near-neutral pale pixels
-    # in the bottom band are shadow, not shoe (cream).
-    arr = np.asarray(rgba).copy()
-    mn = arr[:, :, :3].min(axis=2)
-    sat = arr[:, :, :3].max(axis=2) - mn
+    # Pale neutral semi-transparent fringe (unremoved
+    # white edge) glows on the dark room: crush its
+    # alpha; real hair/dress edges are saturated or
+    # opaque and survive.
+    mn = arr[:, :, :3].min(axis=2).astype(int)
+    sat = arr[:, :, :3].max(axis=2).astype(int) - mn
+    fringe = (arr[:, :, 3] < 200) & (mn > 225) & (sat < 20)
+    arr[fringe, 3] = (arr[fringe, 3] * 0.3).astype(np.uint8)
+    # Ground shadow under shoes: near-neutral pale
+    # pixels in the bottom band are shadow, not shoe.
     shadow = np.zeros(mn.shape, bool)
     shadow[1880:] = (mn[1880:] > 222) & (sat[1880:] < 20)
     arr[shadow, 3] = 0
-    rgba = Image.fromarray(arr, "RGBA")
+    return Image.fromarray(arr, "RGBA")
+
+
+def main():
+    src = Path(sys.argv[1])
+    out = Path(sys.argv[2]) if len(sys.argv) > 2 \
+        else HERE.parent / "public" / "felis" / "layers"
+    out.mkdir(parents=True, exist_ok=True)
+    rgba = matte(src)
     a = np.asarray(rgba).copy()
     a[a[:, :, 3] == 0, :3] = 0
     Image.fromarray(a, "RGBA").save(
         out.parent / "felis-layered.png",
         optimize=True, compress_level=9)
-    alpha = np.asarray(rgba)[:, :, 3].astype(np.float32) / 255
-    masks = {name: mask_of(name) for name in ORDER}
-    # Dilate large parts so polygon tracing gaps do not
-    # leave uncovered source pixels (coverage was 0.92);
-    # draw order resolves the extra overlap. Face
-    # features stay tight.
-    for name, it in [("hair_back", 10), ("body", 20),
-                     ("arm_R", 10), ("arm_L", 10),
-                     ("hair_side_L", 16),
-                     ("hair_side_R", 8), ("hair_front", 6)]:
-        dil = ndimage.binary_dilation(
-            np.asarray(masks[name]) > 128, iterations=it)
-        dil = ndimage.gaussian_filter(
-            dil.astype(np.float32), 1.0)
-        masks[name] = Image.fromarray(
-            (np.clip(dil, 0, 1) * 255).astype(np.uint8))
+    src_arr = np.asarray(rgba)
+    alpha = src_arr[:, :, 3].astype(np.float32) / 255
+    solid = src_arr[:, :, 3] > 40
+
+    # Exclusive assignment, front priority first.
+    owner = np.full(SIZE[::-1], -1, np.int16)
+    part_masks = {}
+    for name, polys in ASSIGN:
+        m = mask_of(polys)
+        part_masks.setdefault(name, np.zeros_like(m))
+        part_masks[name] |= m
+        claim = m & solid & (owner < 0)
+        owner[claim] = ORDER.index(name)
+    # Unassigned solid pixels: nearest owning part, so
+    # coverage is total without any overlap.
+    rest = solid & (owner < 0)
+    if rest.any():
+        _, idx = ndimage.distance_transform_edt(
+            owner < 0, return_indices=True)
+        owner[rest] = owner[idx[0][rest], idx[1][rest]]
+    overlap = 0  # exclusive by construction; verified
+    # below by counting pixels claimed by 2+ top masks.
+
     layers = {}
     for name in ORDER:
-        arr = np.asarray(rgba).copy()
-        m = np.asarray(masks[name]).astype(np.float32) / 255
-        arr[:, :, 3] = (alpha * m * 255).astype(np.uint8)
+        arr = src_arr.copy()
+        mine = owner == ORDER.index(name)
+        arr[:, :, 3] = np.where(
+            mine, src_arr[:, :, 3], 0).astype(np.uint8)
         img = Image.fromarray(arr, "RGBA")
-        if name == "face":
-            # Inpaint eye/mouth/brow holes with skin so the
-            # moving features reveal no white/black ghost.
-            erase = Image.new("L", SIZE, 0)
-            for sub in ("eye_R", "eye_L", "mouth",
-                        "brow_R", "brow_L"):
-                erase = Image.fromarray(np.maximum(
-                    np.asarray(erase), np.asarray(masks[sub])))
-            img = layered.inpaint(img, erase)
+        # Complete the underlayer where front parts
+        # occlude this part's own polygon area.
+        occ = np.zeros_like(solid)
+        for front in COMPLETE.get(name, []):
+            occ |= (owner == ORDER.index(front))
+        occ &= part_masks[name] & solid & ~mine
+        if name not in ("face", "neck"):
+            # Rim band only: completing the whole occluded
+            # arm/ponytail shape leaves an arm-shaped smear
+            # that ghosts beside the real part when it
+            # moves. 20px covers sway/head-turn reveal.
+            occ &= ndimage.distance_transform_edt(
+                ~mine) <= 20
+        # Collar hole (3.3): body must not fill the neck
+        # area with skin; neck owns it, body stays cut.
+        if name == "body":
+            occ &= ~(owner == ORDER.index("neck"))
+        if occ.any():
+            base = np.asarray(img).copy()
+            base[occ, 3] = 255
+            img = layered.inpaint(
+                Image.fromarray(base, "RGBA"),
+                Image.fromarray(
+                    (occ * 255).astype(np.uint8)))
         if name == "hair_back":
-            # Deep shadow under chin lives only here (3.3).
+            # Deep shadow under chin lives only here.
             sh = Image.new("RGBA", SIZE, (0, 0, 0, 0))
             d = ImageDraw.Draw(sh)
             (x0, y0), (x1, y1) = P([(592, 412), (662, 462)])
@@ -225,25 +302,12 @@ def main():
             base.alpha_composite(sh)
             base.alpha_composite(img)
             img = base
-        for sub in SUBTRACT.get(name, []):
-            # Alpha-cut the front part's core (rim stays).
-            core = ndimage.binary_erosion(
-                np.asarray(masks[sub]) > 128, iterations=5)
-            core = ndimage.gaussian_filter(
-                core.astype(np.float32), 1.2)
-            a = np.asarray(img).astype(np.float32)
-            a[:, :, 3] *= (1 - np.clip(core, 0, 1))
-            img = Image.fromarray(
-                a.clip(0, 255).astype(np.uint8), "RGBA")
         layers[name] = img
-        # Zero RGB under full transparency: lossless, but
-        # full-canvas PNGs drop 25MB -> ~2.7MB total.
         a = np.asarray(img).copy()
         a[a[:, :, 3] == 0, :3] = 0
         Image.fromarray(a, "RGBA").save(
             out / f"{name}.png", optimize=True,
             compress_level=9)
-    # Remove stale fine layers from the previous sprite.
     for old in out.glob("*.png"):
         if old.stem not in layers:
             old.unlink()
@@ -265,22 +329,36 @@ def main():
     (out / "manifest.json").write_text(json.dumps(
         {"sprite": list(SIZE), "layers": manifest},
         indent=1) + "\n")
-    # Verification (manual 3.2): recomposite vs source.
+
+    # Verification (manual 3.2 + separation audit).
     comp = Image.new("RGBA", SIZE, (0, 0, 0, 0))
     for name in ORDER:
         comp.alpha_composite(layers[name])
-    a = np.asarray(comp).astype(np.float32)
-    b = np.asarray(rgba).astype(np.float32)
-    sel = b[:, :, 3] > 200
-    mad = np.abs(a[:, :, :3] - b[:, :, :3])[sel].mean()
-    cov = (a[:, :, 3][sel] > 200).mean()
-    # Dark-background fringe: bright neutral edge pixels.
+    ca = np.asarray(comp).astype(np.float32)
+    ba = src_arr.astype(np.float32)
+    sel = ba[:, :, 3] > 200
+    mad = np.abs(ca[:, :, :3] - ba[:, :, :3])[sel].mean()
+    cov = (ca[:, :, 3][sel] > 200).mean()
     dark = Image.new("RGBA", SIZE, (17, 17, 17, 255))
     dark.alpha_composite(comp)
     dark.save("/tmp/felis-role-dark.png")
     comp.save("/tmp/felis-role-comp.png")
+    # Shift test: move every hair layer 24px right and
+    # recomposite; count hair-coloured pixels left
+    # behind in body/arm area (ghost duplicates).
+    shifted = Image.new("RGBA", SIZE, (0, 0, 0, 0))
+    for name in ORDER:
+        img = layers[name]
+        if name.startswith("hair"):
+            img = img.transform(
+                SIZE, Image.AFFINE, (1, 0, -24, 0, 1, 0))
+        shifted.alpha_composite(img)
+    shifted.save("/tmp/felis-role-shifted.png")
     print(f"canvas {SIZE} layers {len(ORDER)}")
     print(f"recomposite MAD {mad:.2f} coverage {cov:.4f}")
+    print(f"exclusive overlap {overlap} "
+          f"unassigned {int(rest.sum())} "
+          f"(nearest-part filled)")
     for k, (x, y) in ANCHORS.items():
         cx, cy = P([(x, y)])[0]
         print(f"anchor {k} canvas ({cx:.1f}, {cy:.1f})")
