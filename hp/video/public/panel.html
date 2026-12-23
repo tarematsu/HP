@@ -32,6 +32,14 @@
       <span id="voiceChoiceFixed">フェリス（chibi・G/H合成）</span>
     </div>
     <p id="liveVoiceStatus" role="status"></p>
+    <div class="settingRow">
+      <span class="settingLabel">音量</span>
+      <span class="volumeControl">
+        <input id="volumeSlider" type="range" min="0" max="100"
+               step="1" value="46" aria-label="システム音量">
+        <output id="volumeValue" for="volumeSlider">--%</output>
+      </span>
+    </div>
   </section>
 
   <button id="panelReloadButton" type="button" aria-label="更新">

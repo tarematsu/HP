@@ -175,6 +175,14 @@ export function parseConversationMessage(raw) {
       run: data.run === true,
     };
   }
+  if (data.type === 'volume') {
+    if (typeof data.value !== 'number'
+        || !Number.isFinite(data.value)) return null;
+    return {
+      type: 'volume',
+      value: Math.min(100, Math.max(0, Math.round(data.value))),
+    };
+  }
   if (data.type === 'mouth') {
     // One playback frame's loudness from the bridge sink,
     // with how long until that frame is actually heard
@@ -582,6 +590,8 @@ function initFelis() {
   const settingsButton = document.getElementById('panelSettingsButton');
   const settingsPanel = document.getElementById('panelSettings');
   const conversationStatus = document.getElementById('conversationStatus');
+  const volumeSlider = document.getElementById('volumeSlider');
+  const volumeValue = document.getElementById('volumeValue');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   let conversationState = 'offline';
@@ -918,6 +928,11 @@ function initFelis() {
     if (!settingsPanel || !settingsButton) return;
     settingsPanel.hidden = !open;
     settingsButton.setAttribute('aria-expanded', String(open));
+    if (open && bridge && bridge.readyState === 1) {
+      try {
+        bridge.send(JSON.stringify({ type: 'volume_get' }));
+      } catch { /* keep last shown volume */ }
+    }
   }
   settingsButton?.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -927,6 +942,31 @@ function initFelis() {
   document.addEventListener('click', () => setSettingsOpen(false));
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') setSettingsOpen(false);
+  });
+  // System volume (2026-12-24): the slider shows the
+  // tablet's actual sink volume from the bridge and sets
+  // it back through the bridge; the bridge persists the
+  // value and reapplies it after a reboot.
+  let volumeSendTimer = 0;
+  function showVolume(value) {
+    if (!volumeSlider || !volumeValue) return;
+    const percent = Math.max(0, Math.min(100,
+      Math.round(Number(value) || 0)));
+    volumeSlider.value = String(percent);
+    volumeValue.textContent = `${percent}%`;
+  }
+  volumeSlider?.addEventListener('input', () => {
+    showVolume(volumeSlider.value);
+    clearTimeout(volumeSendTimer);
+    volumeSendTimer = setTimeout(() => {
+      if (!bridge || bridge.readyState !== 1) return;
+      try {
+        bridge.send(JSON.stringify({
+          type: 'volume_set',
+          value: Number(volumeSlider.value),
+        }));
+      } catch { /* bridge went away */ }
+    }, 120);
   });
 
   // --- irregular idle motion ---------------------------------
@@ -1529,6 +1569,8 @@ function initFelis() {
       showUserChat(message.text, message.final);
     } else if (message.type === 'presence') {
       applyPresence(message);
+    } else if (message.type === 'volume') {
+      showVolume(message.value);
     } else if (message.type === 'scene') {
       figureApi.setScene?.(message.scene);
       // Scene changes perk/droop her ears.
@@ -1707,6 +1749,7 @@ function initFelis() {
         socket.send(JSON.stringify({
           type: 'voice', engine: liveVoice ? 'live' : 'bridge',
         }));
+        socket.send(JSON.stringify({ type: 'volume_get' }));
         if (liveQueue > 0) {
           socket.send(JSON.stringify({
             type: 'speaking', active: true, ms: 10_000,
