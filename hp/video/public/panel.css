@@ -294,6 +294,22 @@ body:has(#felis.mode2d) #outfitBar { display: none; }
   padding: .45rem 0;
 }
 .settingLabel { color: var(--muted); }
+#voiceChoiceSelect {
+  max-width: 65%;
+  padding: .35rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: rgb(255 255 255 / .07);
+  color: var(--text);
+  font: inherit;
+  font-size: .95rem;
+}
+#liveVoiceStatus {
+  margin: .1rem 0 .3rem;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1.45;
+}
 #conversationStatus {
   margin: .1rem 0 .3rem;
   color: var(--muted);

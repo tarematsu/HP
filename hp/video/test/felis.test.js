@@ -28,6 +28,8 @@ import {
   touchPart,
   utteranceToSend,
   voiceToneFor,
+  FELIS_VOICE_CHOICES,
+  normalizeVoiceChoice,
 } from '../public/felis.js';
 import {
   FELIS2D_FRAME_MS, FELIS2D_GESTURES, FELIS2D_LAYERS,
@@ -1853,4 +1855,20 @@ test('local ASR gate: only three-plus characters are sent', () => {
   assert.equal(utteranceToSend('ただいま'), 'ただいま');
   assert.equal(utteranceToSend(' 今日は暑いね。 '), '今日は暑いね。');
   assert.equal(utteranceToSend(null), null);
+});
+
+test('voice choice: chibi default plus irodori female voices', () => {
+  assert.equal(FELIS_VOICE_CHOICES[0].id, 'chibi');
+  assert.equal(FELIS_VOICE_CHOICES.length, 11);
+  for (const c of 'abcdefghij') {
+    assert.equal(normalizeVoiceChoice(`felis-${c}`), `felis-${c}`);
+    assert.match(html, new RegExp(`value="felis-${c}"`));
+  }
+  assert.equal(normalizeVoiceChoice('felis-z'), 'chibi');
+  assert.equal(normalizeVoiceChoice(null), 'chibi');
+  assert.match(html, /id="voiceChoiceSelect"/);
+  // Irodori goes through the bridge; chibi stays the fallback.
+  assert.match(felisJs, /type: 'tts', id, voice: voiceChoice, text/);
+  assert.match(felisJs, /decodeAudioData\(wav\)/);
+  assert.match(felisJs, /felisVoiceChoice/);
 });
