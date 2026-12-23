@@ -202,7 +202,7 @@ test('live voice gates the mic and speaks a little faster', () => {
   assert.match(felisJs,
     /notifySpeaking\(true, buffer\.duration \* 1000 \+ 500\)/);
   assert.match(felisJs, /notifySpeaking\(false, 0\)/);
-  assert.match(ttsWorkerJs, /clamp\(tone\?\.speed, 0\.8, 1\.8, 1\.5\)/);
+  assert.match(ttsWorkerJs, /clamp\(tone\?\.speed, 0\.8, 1\.8, 1\.4\)/);
 });
 
 test('front-facing felis is separated into fine layers', async () => {
@@ -1589,7 +1589,7 @@ test('physio sway separates pelvis, CoM and force timing', async () => {
 
 test('voice tone follows the feeling of the sentence', () => {
   assert.equal(voiceToneFor('今日は晴れだね。').emotion, 'neutral');
-  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.5);
+  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.4);
   assert.equal(voiceToneFor('やった、嬉しい！').emotion, 'joy');
   assert.equal(voiceToneFor('えへへ、照れるなあ。').emotion, 'shy');
   assert.equal(voiceToneFor('内緒だよ。').gain, 0.42);
@@ -1606,7 +1606,7 @@ test('voice tone follows the feeling of the sentence', () => {
   for (const text of ['。', '嬉しい！', '眠い。', '内緒。']) {
     const tone = voiceToneFor(text);
     assert.ok(tone.speed >= 0.8 && tone.speed <= 1.8);
-    assert.ok(Math.abs(tone.pitchShift) <= 0.28);
+    assert.ok(Math.abs(tone.pitchShift) <= 0.5);
     assert.ok(tone.pitchRange >= 0.55 && tone.pitchRange <= 1.5);
   }
   // An explicit emotion tag wins over the keyword guess

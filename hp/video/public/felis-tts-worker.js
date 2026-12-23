@@ -44,8 +44,8 @@ self.addEventListener('message', async (event) => {
     const synthStarted = performance.now();
     const { audio, sampleRate } = voice.speak(text, {
       voice: 'felis',
-      speed: clamp(tone?.speed, 0.8, 1.8, 1.5),
-      pitchShift: clamp(tone?.pitchShift, -0.28, 0.28, 0),
+      speed: clamp(tone?.speed, 0.8, 1.8, 1.4),
+      pitchShift: clamp(tone?.pitchShift, -0.5, 0.5, 0),
       pitchRange: clamp(tone?.pitchRange, 0.55, 1.5, 1),
     });
     self.postMessage(

@@ -220,16 +220,16 @@ export function completedSentences(text, final = false) {
 // the tag wins over the keyword guess below and is never
 // shown or spoken. Pure for tests.
 const VOICE_TONES = {
-  neutral: { speed: 1.5, pitchShift: 0.15, pitchRange: 1, gain: 1, expression: null },
-  joy: { speed: 1.63, pitchShift: 0.235, pitchRange: 1.28, gain: 1.1, expression: 'joy' },
-  shy: { speed: 1.33, pitchShift: 0.21, pitchRange: 0.8, gain: 0.75, expression: 'shy' },
-  whisper: { speed: 1.2, pitchShift: 0.18, pitchRange: 0.65, gain: 0.42, expression: 'shy' },
-  surprised: { speed: 1.7, pitchShift: 0.28, pitchRange: 1.45, gain: 1.18, expression: 'surprised' },
-  worried: { speed: 1.28, pitchShift: 0.09, pitchRange: 0.72, gain: 0.8, expression: 'worried' },
-  sorrow: { speed: 1.22, pitchShift: 0.06, pitchRange: 0.65, gain: 0.75, expression: 'sorrow' },
-  sleepy: { speed: 1.12, pitchShift: 0.045, pitchRange: 0.58, gain: 0.7, expression: 'sleepy' },
-  thinking: { speed: 1.32, pitchShift: 0.12, pitchRange: 0.8, gain: 0.92, expression: 'thinking' },
-  anger: { speed: 1.6, pitchShift: 0.105, pitchRange: 1.28, gain: 1.12, expression: 'anger' },
+  neutral: { speed: 1.4, pitchShift: 0.2, pitchRange: 1, gain: 1, expression: null },
+  joy: { speed: 1.52, pitchShift: 0.285, pitchRange: 1.28, gain: 1.1, expression: 'joy' },
+  shy: { speed: 1.24, pitchShift: 0.26, pitchRange: 0.8, gain: 0.75, expression: 'shy' },
+  whisper: { speed: 1.12, pitchShift: 0.23, pitchRange: 0.65, gain: 0.42, expression: 'shy' },
+  surprised: { speed: 1.59, pitchShift: 0.33, pitchRange: 1.45, gain: 1.18, expression: 'surprised' },
+  worried: { speed: 1.19, pitchShift: 0.14, pitchRange: 0.72, gain: 0.8, expression: 'worried' },
+  sorrow: { speed: 1.14, pitchShift: 0.11, pitchRange: 0.65, gain: 0.75, expression: 'sorrow' },
+  sleepy: { speed: 1.05, pitchShift: 0.095, pitchRange: 0.58, gain: 0.7, expression: 'sleepy' },
+  thinking: { speed: 1.23, pitchShift: 0.17, pitchRange: 0.8, gain: 0.92, expression: 'thinking' },
+  anger: { speed: 1.49, pitchShift: 0.155, pitchRange: 1.28, gain: 1.12, expression: 'anger' },
 };
 const EMOTION_TAG_RE =
   /\[(neutral|joy|shy|whisper|surprised|worried|sorrow|sleepy|thinking|anger)\]/g;
@@ -350,6 +350,7 @@ export function humPlan(random = Math.random) {
           + detuneCents / 1200),
       atMs,
       durMs,
+      midi: midi === 0 ? 0 : midi + transpose,
     };
     atMs += durMs * (0.92 + random() * 0.2);
     return note;
@@ -1854,8 +1855,8 @@ function initFelis() {
 
   // --- occasional humming ----------------------------------
   // Every so often she hums a short original/traditional
-  // tune to herself (2026-12-22): soft sine + a little
-  // harmonic and vibrato through a lowpass, small mouth
+  // tune to herself (2026-12-22; own chibi voice since
+  // 2026-12-24): a soft "んー" per note, small mouth
   // movement, a ♪ in the chat. Only while idle on the
   // resident panel (shouldHum); a call starting stops it
   // at once, and the bridge is told she is making sound
@@ -1863,9 +1864,12 @@ function initFelis() {
   let humNodes = null;
   function stopHum() {
     if (!humNodes) return;
-    const { master, timers: humTimers } = humNodes;
+    const { master, timers: humTimers, sources } = humNodes;
     humNodes = null;
     for (const id of humTimers) clearTimeout(id);
+    for (const src of sources ?? []) {
+      try { src.stop(); } catch { /* already ended */ }
+    }
     try {
       const now = audioContext.currentTime;
       master.gain.cancelScheduledValues(now);
@@ -1879,7 +1883,7 @@ function initFelis() {
       } catch { /* ignore */ }
     }
   }
-  function humNow() {
+  async function humNow() {
     if (humNodes) return false;
     if (!shouldHum({
       hour: new Date().getHours(),
@@ -1891,72 +1895,75 @@ function initFelis() {
     const plan = humPlan();
     audioContext ??= new (window.AudioContext
       || window.webkitAudioContext)();
-    audioContext.resume().catch(() => {});
+    await audioContext.resume().catch(() => {});
     const ctx = audioContext;
     const master = ctx.createGain();
-    master.gain.value = 0.09;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 1400;
-    master.connect(filter).connect(ctx.destination);
-    const startAt = ctx.currentTime + 0.08;
-    const humTimers = [];
-    let lastFreq = 0;
-    for (const note of plan.notes) {
-      if (!note.freq) continue;
-      const t0 = startAt + note.atMs / 1000;
-      const dur = note.durMs / 1000;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0, t0);
-      gain.gain.linearRampToValueAtTime(1, t0 + 0.06);
-      gain.gain.setValueAtTime(1, Math.max(t0 + 0.06, t0 + dur - 0.09));
-      gain.gain.linearRampToValueAtTime(0, t0 + dur);
-      gain.connect(master);
-      for (const [type, level] of [['sine', 1], ['triangle', 0.25]]) {
-        const osc = ctx.createOscillator();
-        osc.type = type;
-        // Glide in from the previous note, like a voice
-        // sliding rather than a keyboard stepping.
-        if (lastFreq) {
-          osc.frequency.setValueAtTime(lastFreq, t0);
-          osc.frequency.exponentialRampToValueAtTime(
-            note.freq, t0 + Math.min(0.14, dur * 0.4));
-        } else {
-          osc.frequency.value = note.freq;
-        }
-        const lfo = ctx.createOscillator();
-        lfo.frequency.value = 5.2;
-        const lfoGain = ctx.createGain();
-        lfoGain.gain.value = note.freq * 0.006;
-        lfo.connect(lfoGain).connect(osc.frequency);
-        const oscGain = ctx.createGain();
-        oscGain.gain.value = level;
-        osc.connect(oscGain).connect(gain);
-        osc.start(t0);
-        lfo.start(t0);
-        osc.stop(t0 + dur + 0.05);
-        lfo.stop(t0 + dur + 0.05);
-      }
-      // Humming mouth: small, note by note.
-      lastFreq = note.freq;
-      humTimers.push(setTimeout(() => {
-        if (humNodes) setMouth(0.16 + Math.random() * 0.18);
-      }, note.atMs));
-    }
-    humNodes = { master, timers: humTimers };
-    humTimers.push(setTimeout(stopHum, plan.totalMs + 250));
+    master.gain.value = 0.55;
+    master.connect(ctx.destination);
+    const hum = { master, timers: [], sources: [] };
+    humNodes = hum;
     if (bridge?.readyState === 1) {
       try {
         bridge.send(JSON.stringify({
           type: 'speaking', active: true,
-          ms: Math.round(plan.totalMs + 800),
+          ms: Math.round(plan.totalMs + 2500),
         }));
       } catch { /* older bridge: ignore */ }
     }
     const body = chatAppend('felis', 'フェリス');
     if (body) body.textContent = '♪ 〜 ♪';
-    console.info('[felis] humming',
+    console.info('[felis] humming (voice)',
       Math.round(plan.totalMs / 100) / 10, 's');
+    // Her own chibi voice per note (2026-12-24 request):
+    // synthesize a soft "んー" at the note's pitch.
+    // Semitones are compressed (x0.7) around midi 76 so
+    // the voice stays natural at the extremes.
+    const base = VOICE_TONES.neutral;
+    try {
+      for (const note of plan.notes) {
+        if (humNodes !== hum) return true;
+        if (!note.freq) {
+          await new Promise((r) => setTimeout(r, note.durMs));
+          continue;
+        }
+        const semis = (note.midi - 76) * 0.7;
+        const tone = {
+          ...base,
+          speed: Math.min(1.8, Math.max(0.85,
+            620 / Math.max(280, note.durMs))),
+          pitchShift: base.pitchShift
+            + semis * Math.LN2 / 12,
+          pitchRange: 0.7,
+          gain: 0.8,
+          expression: null,
+        };
+        const { audio, sampleRate } =
+          await liveSynthesize('んー', tone);
+        if (humNodes !== hum) return true;
+        const buffer = ctx.createBuffer(
+          1, audio.length, sampleRate);
+        buffer.copyToChannel(audio, 0);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        const gain = ctx.createGain();
+        const t0 = ctx.currentTime;
+        const dur = buffer.duration;
+        gain.gain.setValueAtTime(0, t0);
+        gain.gain.linearRampToValueAtTime(1, t0 + 0.05);
+        gain.gain.setValueAtTime(
+          1, Math.max(t0 + 0.05, t0 + dur - 0.09));
+        gain.gain.linearRampToValueAtTime(0, t0 + dur);
+        source.connect(gain).connect(master);
+        hum.sources.push(source);
+        setMouth(0.16 + Math.random() * 0.18);
+        await new Promise((resolve) => {
+          source.addEventListener(
+            'ended', resolve, { once: true });
+          source.start();
+        });
+      }
+    } catch { /* synth failed: stay silent */ }
+    if (humNodes === hum) stopHum();
     return true;
   }
   function humTick() {
