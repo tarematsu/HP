@@ -127,9 +127,11 @@ test('token usage label', () => {
 });
 
 test('daily background is a stable date-seeded pool draw', async () => {
-  const pool = ['/panel-bg.svg', '/panel-bg/2026-12-25-a.webp',
-    '/panel-bg/2026-12-26-b.webp', 'https://evil.example/x.webp',
-    '/panel-bg/../secret.webp', 42];
+  const pool = ['/panel-bg.svg',
+    'http://127.0.0.1:17321/panel-bg/2026-12-25-a.webp',
+    'http://127.0.0.1:17321/panel-bg/2026-12-26-b.webp',
+    'https://evil.example/x.webp',
+    'http://127.0.0.1:17321/panel-bg/../secret.webp', 42];
   // Same JST day always draws the same saved background.
   assert.equal(dailyBackground(pool, '2026-12-24'),
     dailyBackground(pool, '2026-12-24'));
@@ -145,14 +147,9 @@ test('daily background is a stable date-seeded pool draw', async () => {
   assert.equal(dailyBackground([], '2026-12-24'), '');
   assert.equal(jstDateKey(new Date('2026-12-24T15:30:00Z')),
     '2026-12-25');
-  // Every manifest entry exists as a served asset, so a
-  // saved background can never 404 on the tablet.
-  const manifest = JSON.parse(await readFile(
-    new URL('../public/panel-bg/manifest.json', import.meta.url),
-    'utf8'));
-  assert.ok(manifest.images.length >= 1);
-  for (const entry of manifest.images) {
-    await readFile(new URL(`../public${entry}`, import.meta.url));
-  }
+  // Backgrounds live on the tablet, not in the repo: the
+  // panel reads the pool from the bridge on loopback.
+  const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
+  assert.match(js, /127\.0\.0\.1:17321\/panel-bg\/manifest\.json/);
   assert.match(css, /--panel-bg-image/);
 });

@@ -42,7 +42,7 @@ body::before {
   inset: -2.5%;
   z-index: 0;
   /* Daily anime background: panel.js sets --panel-bg-image
-     from the saved pool in /panel-bg/manifest.json (one
+     from the saved pool on the tablet via the bridge (one
      date-seeded random pick per JST day); panel-bg.svg is
      the fallback until that image has decoded. */
   background: var(--panel-bg-image, url("/panel-bg.svg"))

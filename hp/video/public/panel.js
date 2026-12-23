@@ -18,9 +18,10 @@ const CACHE_KEY = 'hp-panel-cache';
 const POLL_MS = 5 * 60_000;
 
 // Daily anime background (2026-12-24): a new background is
-// generated every day and kept forever under
-// public/panel-bg/ (manifest.json lists the pool; entries
-// are only ever appended). The panel picks one entry per
+// generated every day and kept forever on the tablet
+// itself (/home/felis-gadget/panel-bg/, served by the
+// conversation bridge on loopback; never in the repo).
+// The panel picks one entry per
 // JST day by a date-seeded hash, so the choice is stable
 // within a day, changes day to day, and becomes a random
 // draw from the whole saved pool as it grows. Static
@@ -34,7 +35,7 @@ export function jstDateKey(date = new Date()) {
 export function dailyBackground(images, dateKey) {
   const pool = list(images).filter((value) =>
     typeof value === 'string'
-    && /^\/panel-bg(\.svg|\/[\w.-]+\.(?:webp|png|jpe?g|svg))$/.test(value));
+    && /^(?:\/panel-bg\.svg|http:\/\/127\.0\.0\.1:17321\/panel-bg\/[\w.-]+\.(?:webp|png|jpe?g))$/.test(value));
   if (!pool.length) return '';
   let hash = 0x811c9dc5;
   for (const ch of String(dateKey)) {
@@ -48,7 +49,7 @@ async function applyDailyBackground() {
   const dateKey = jstDateKey();
   if (dateKey === backgroundDateKey) return;
   try {
-    const response = await fetch('/panel-bg/manifest.json',
+    const response = await fetch('http://127.0.0.1:17321/panel-bg/manifest.json',
       { cache: 'no-cache' });
     if (!response.ok) return;
     const url = dailyBackground(

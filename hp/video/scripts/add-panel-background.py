@@ -1,28 +1,31 @@
 #!/usr/bin/env python3
-"""Save a generated anime background into the panel pool.
+"""Save a generated anime background onto the tablet.
 
 Usage: add-panel-background.py <image> [YYYY-MM-DD] [slug]
 
-Converts the image to a 1920px-wide WebP under
-public/panel-bg/ and appends it to manifest.json. Entries
-are never removed: every generated background stays in the
-pool forever, and panel.js draws one per JST day by a
-date-seeded hash (random across the saved pool long-term).
-Re-running for the same date+slug overwrites that file and
-does not duplicate the manifest entry.
+Backgrounds are stored on the tablet itself
+(/home/felis-gadget/panel-bg/), never in the repo
+(2026-12-24 user instruction). The image is converted to
+a 1920px-wide WebP locally, copied to the tablet over
+SSH, and installed there; the conversation bridge serves
+the pool to the panel on loopback. Entries are never
+removed: every generated background stays forever, and
+panel.js draws one per JST day by a date-seeded hash
+(random across the saved pool long-term). Re-running for
+the same date+slug overwrites that file only.
 """
-import json
 import re
+import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from PIL import Image
 
-PUBLIC = Path(__file__).resolve().parent.parent / "public"
-POOL_DIR = PUBLIC / "panel-bg"
-MANIFEST = POOL_DIR / "manifest.json"
+TABLET_SSH = Path.home() / "workspace/ssh/tablet.sh"
+POOL_DIR = "/home/felis-gadget/panel-bg"
 
 
 def main() -> int:
@@ -37,23 +40,29 @@ def main() -> int:
         raise SystemExit(f"bad date: {date}")
     slug = re.sub(r"[^a-z0-9-]+", "-", slug.lower()).strip("-") or "anime-room"
     name = f"{date}-{slug}.webp"
-    POOL_DIR.mkdir(parents=True, exist_ok=True)
-    with Image.open(source) as image:
-        image = image.convert("RGB")
-        if image.width > 1920:
-            height = round(image.height * 1920 / image.width)
-            image = image.resize((1920, height), Image.LANCZOS)
-        image.save(POOL_DIR / name, "WEBP", quality=82, method=6)
-    manifest = {"images": ["/panel-bg.svg"]}
-    if MANIFEST.exists():
-        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    entry = f"/panel-bg/{name}"
-    if entry not in manifest["images"]:
-        manifest["images"].append(entry)
-    MANIFEST.write_text(
-        json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    size = (POOL_DIR / name).stat().st_size
-    print(f"saved {entry} ({size} bytes), pool={len(manifest['images'])}")
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / name
+        with Image.open(source) as image:
+            image = image.convert("RGB")
+            if image.width > 1920:
+                height = round(image.height * 1920 / image.width)
+                image = image.resize((1920, height), Image.LANCZOS)
+            image.save(local, "WEBP", quality=82, method=6)
+        data = local.read_bytes()
+    # Stream over the tablet SSH helper; install as
+    # felis-gadget so the bridge (ProtectHome=read-only)
+    # can serve it. Existing pool files are untouched.
+    remote = (
+        f"sudo -n install -d -o felis-gadget -g felis-gadget {POOL_DIR} && "
+        f"cat > /tmp/{name} && "
+        f"sudo -n install -o felis-gadget -g felis-gadget -m 644 "
+        f"/tmp/{name} {POOL_DIR}/{name} && rm /tmp/{name} && "
+        f"sudo -n ls {POOL_DIR} | wc -l")
+    result = subprocess.run(
+        [str(TABLET_SSH), remote], input=data,
+        capture_output=True, check=True)
+    pool = result.stdout.decode().strip().splitlines()[-1]
+    print(f"saved tablet:{POOL_DIR}/{name} ({len(data)} bytes), pool={pool}")
     return 0
 
 
