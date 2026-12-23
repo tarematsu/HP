@@ -30,9 +30,9 @@ import {
   voiceToneFor,
 } from '../public/felis.js';
 import {
-  FELIS2D_FRAME_MS, FELIS2D_GESTURES, FELIS2D_PARTS,
-  FELIS2D_POSES, FELIS2D_RENDER_SCALE, FELIS2D_SPRITE,
-  FELIS2D_VIEWS,
+  FELIS2D_FRAME_MS, FELIS2D_GESTURES, FELIS2D_LAYERS,
+  FELIS2D_PARTS, FELIS2D_POSES, FELIS2D_RENDER_SCALE,
+  FELIS2D_SPRITE, FELIS2D_VIEWS,
 } from '../public/felis2d.js';
 
 const html = await readFile(new URL('../public/panel.html', import.meta.url), 'utf8');
@@ -98,12 +98,12 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.doesNotMatch(felisJs, /indexedDB/);
   assert.match(html, /id="felis" class="figure-loading"/);
   assert.doesNotMatch(html, /modulepreload" href="\/felis3d\.js"/);
-  assert.match(html, /rel="preload" as="image" href="\/felis\/felis-full\.webp"/);
+  assert.match(html, /rel="preload" as="image" href="\/felis\/felis-layered\.webp"/);
   assert.match(felisJs, /export const FELIS_USE_3D = false;/);
   // Upper body only (2026-12-23): the screen bottom cuts
   // the sprite at the crop fraction, legs below it, and
   // the width cap keeps the side cards readable.
-  assert.equal(FELIS2D_CROP_FRACTION, 0.565);
+  assert.equal(FELIS2D_CROP_FRACTION, 0.60);
   {
     const width = 613, height = 896, viewW = 1280, viewH = 800;
     const spot = felis2dUpperSpot(width, height, viewW, viewH);
@@ -186,26 +186,35 @@ test('live voice gates the mic and speaks a little faster', () => {
   assert.match(ttsWorkerJs, /clamp\(tone\?\.speed, 0\.8, 1\.6, 1\.3\)/);
 });
 
-test('turnaround views keep her coherent from every angle', async () => {
-  assert.deepEqual(Object.keys(FELIS2D_VIEWS),
-    ['front', 'side', 'back', 'top', 'bottom']);
+test('front-facing felis is separated into fine layers', async () => {
+  // Front only (2026-12-23): no side/back/top/bottom view
+  // swaps; the illustration is 32 separated layer files
+  // over an inpainted body-base underlay.
+  assert.deepEqual(Object.keys(FELIS2D_VIEWS), ['front']);
   assert.equal(FELIS2D_VIEWS.front, FELIS2D_SPRITE);
+  assert.equal(FELIS2D_LAYERS.length, 32);
+  assert.deepEqual(FELIS2D_LAYERS.map(([name]) => name),
+    FELIS2D_PARTS);
   let total = 0;
-  for (const path of Object.values(FELIS2D_VIEWS)) {
+  for (const [name, x, y, w, h, jx, jy] of FELIS2D_LAYERS) {
     const { size } = await stat(new URL(
-      `../public${path}`, import.meta.url));
-    assert.ok(size > 10_000 && size < 340_000, `${path} is ${size} bytes`);
+      `../public/felis/layers/${name}.webp`, import.meta.url));
+    assert.ok(size > 500 && size < 160_000,
+      `${name}.webp is ${size} bytes`);
     total += size;
+    for (const v of [x, y, w, h, jx, jy]) {
+      assert.ok(v >= -0.05 && v <= 1.05, `${name} coord ${v}`);
+    }
   }
-  // High-res sprites (front redrawn 720x2249, views doubled).
-  assert.ok(total < 1_500_000, `turnaround sprites are ${total} bytes`);
-  // Walking is profile; idle back-turns were removed
-  // (2026-12-22), a strong gaze shows her from
-  // above/below; swaps squeeze.
-  assert.match(felis2dJs, /s\.moving < 0 \? -90 : 90/);
-  assert.doesNotMatch(felis2dJs, /yawTarget \+= 180/);
-  assert.match(felis2dJs, /pitchTarget/);
-  assert.match(felis2dJs, /squeezeX/);
+  assert.ok(total < 700_000, `layers are ${total} bytes`);
+  const manifest = JSON.parse(await readFile(new URL(
+    '../public/felis/layers/manifest.json', import.meta.url), 'utf8'));
+  assert.deepEqual(manifest.sprite, [924, 2048]);
+  assert.deepEqual(manifest.layers.map((l) => l.name), FELIS2D_PARTS);
+  assert.doesNotMatch(felis2dJs, /yawTarget|pitchTarget|squeezeX/);
+  assert.match(felis2dJs, /layersReady/);
+  assert.match(felis2dJs, /part\('tail'/);
+  assert.match(felis2dJs, /part\('earL'/);
 });
 
 test('full-body 2d felis is the illustration, light and wired', async () => {
@@ -214,26 +223,27 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   // Bust-up WebP stays as the no-canvas fallback.
   assert.match(html, /<img src="\/felis\/felis\.webp"/);
   assert.match(css, /#felis\.mode2d \.felisStage img/);
-  // The figure is the avatar illustration extended to a
-  // full body: one light same-origin sprite, clipped into
-  // parts per frame. No library, no external network; the
-  // procedural figure covers load failure.
-  assert.equal(FELIS2D_SPRITE, '/felis/felis-full.webp');
+  // The figure is the front-facing illustration separated
+  // into layers; the flat composite covers layer loading.
+  // No library, no external network; the procedural
+  // figure covers total load failure.
+  assert.equal(FELIS2D_SPRITE, '/felis/felis-layered.webp');
   const sprite = await stat(
-    new URL('../public/felis/felis-full.webp', import.meta.url));
-  assert.ok(sprite.size < 340_000, `felis-full.webp is ${sprite.size} bytes`);
+    new URL('../public/felis/felis-layered.webp', import.meta.url));
+  assert.ok(sprite.size < 340_000,
+    `felis-layered.webp is ${sprite.size} bytes`);
   assert.match(felis2dJs, /drawIllustrated/);
   assert.match(felis2dJs, /drawProcedural/);
   const { size } = await stat(new URL('../public/felis2d.js', import.meta.url));
-  // Turnaround + Live2D physics/expressions; gzip ~17KB.
+  // Layer table + Live2D physics/expressions.
   assert.ok(size < 60_000, `felis2d.js is ${size} bytes`);
   // High-res rendering: 2.5x backing store, up to 60fps
-  // with adaptive drop, pre-cut part canvases, springs.
+  // with adaptive drop, separated layers, springs.
   assert.equal(FELIS2D_RENDER_SCALE, 2.5);
   assert.ok(Math.abs(FELIS2D_FRAME_MS - 1000 / 60) < 0.01);
   assert.match(html, /class="felisCanvas2d" width="1200" height="1755"/);
-  assert.match(felis2dJs, /cutPart/);
-  assert.match(felis2dJs, /partCanvases/);
+  assert.match(felis2dJs, /FELIS2D_LAYERS/);
+  assert.match(felis2dJs, /bodyBase/);
   assert.match(felis2dJs, /skirtLag/);
   assert.match(felis2dJs, /armLagL/);
   assert.match(felis2dJs, /lockL/);
@@ -243,9 +253,12 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.doesNotMatch(felis2dJs, /fetch\(|https?:\/\//);
   assert.match(felis2dJs, /getContext\('2d'\)/);
   // Full body, head to shoes, with the avatar's landmarks.
-  for (const part of ['hairBack', 'bangs', 'lockL', 'lockR',
-    'hairRibbon', 'eyeL', 'eyeR', 'mouth', 'collar', 'chestBow',
-    'armL', 'armR', 'skirt', 'legL', 'legR', 'shoeL', 'shoeR']) {
+  for (const part of ['bodyBase', 'tail', 'hairBackL', 'hairBackR',
+    'bangs', 'lockL', 'lockR', 'earL', 'earR', 'hairRibbon',
+    'eyeL', 'eyeR', 'browL', 'browR', 'mouth', 'chestBow',
+    'armL', 'armR', 'foreL', 'foreR', 'sleeveL', 'sleeveR',
+    'strandL', 'strandR', 'torso', 'skirt',
+    'legL', 'legR', 'shoeL', 'shoeR']) {
     assert.ok(FELIS2D_PARTS.includes(part), `missing part ${part}`);
   }
   // Behaviour hooks wired from felis.js.
