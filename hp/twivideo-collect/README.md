@@ -1,4 +1,4 @@
-# TwiVideo collection (small browser window)
+# TwiVideo collection (headless browser)
 
 ネイティブHomePanelのTwiVideo収集を、タブレットの小さい
 Chromiumウィンドウでやる形（2026-12-22）。ネイティブ停止後
@@ -22,10 +22,11 @@ Chromiumウィンドウでやる形（2026-12-22）。ネイティブ停止後
   登録した端末シークレット
   （`~/.config/felis/twivideo-pairing.txt`、600）。結果は
   `~/.local/state/felis-twivideo/last.json`。
-- `scripts/twivideo-window.sh` — 中継＋420x700小窓を起動し、
-  収集完了で窓を閉じる（上限5分）。窓は常にキオスク
-  パネルの背面で実行する（`scripts/keep-below.py`、
-  X自動いいね側と同内容）。各ページのスクロール到達
+- `scripts/twivideo-window.sh` — 中継＋ヘッドレスChromium
+  （420x700、`--headless=new`）を起動し、収集完了で閉じる
+  （上限5分）。窓がないのでキオスクパネルのフォーカスを
+  奪わない（2026-12-23ヘッドレス化、keep-below廃止）。
+  各ページのスクロール到達
   （steps/scrollTop/scrollHeight/atBottom）は中継結果
   `last.json` の `pages` に残る。
 - 実行タイミングはX自動いいねと同じ枠（6/12/18/20時台に

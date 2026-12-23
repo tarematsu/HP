@@ -1,4 +1,4 @@
-# X auto-like (small browser window)
+# X auto-like (headless browser)
 
 WebパネルからXカードを外し、自動いいねだけ小さな
 Chromiumウィンドウでやる形（2026-12-22）。
@@ -8,18 +8,16 @@ Chromiumウィンドウでやる形（2026-12-22）。
   待機、作者クールダウン2〜7日、投稿ごと最大3回試行、
   セッション上限2分。NGワードは `content.js` の
   `NG_WORDS` を編集（ネイティブの274語は未移行）。
-- `scripts/x-like-window.sh` — 420x700の小窓で専用
-  プロファイル（`~/.config/x-like-chromium`）起動。
-  窓は常にキオスクパネルの背面で実行する
-  （`scripts/keep-below.py` が小さいChromium窓に
-  `_NET_WM_STATE_BELOW` を付けて下げ続け、フォーカスも
-  キオスクへ戻す。手動ログイン用の
-  `X_LIKE_KEEP_OPEN=1` 時だけ前面に出る）。
-  初回はこの窓でXにログインする（手動起動時は
-  `X_LIKE_KEEP_OPEN=1` で窓を開いたままにできる。
-  定時実行ではセッション後に自動で閉じる）。
+- `scripts/x-like-window.sh` — 専用プロファイル
+  （`~/.config/x-like-chromium`）でヘッドレスChromium
+  （420x700、`--headless=new`、UA上書きでHeadlessChromeを
+  名乗らない）を起動。窓がないのでキオスクパネルの
+  フォーカスを奪わない（2026-12-23ヘッドレス化、
+  keep-below廃止）。初回ログイン／チャレンジ対応だけ
+  `X_LIKE_KEEP_OPEN=1` で可視の小窓を開いたままにする。
+  定時実行ではセッション後に自動で閉じる。
 - `scripts/x-session.sh` — 1回のセッション。先に
-  TwiVideo収集（`hp/twivideo-collect/`）の小窓、次に
-  自動いいねの小窓を順に実行する（ネイティブ時代の形）。
+  TwiVideo収集（`hp/twivideo-collect/`）、次に
+  自動いいねを順に実行する（ネイティブ時代の形）。
 - タブレットでは systemd user timer で6/12/18/20時台に
   ランダム遅延付きで起動する（`systemd/` のユニット）。
