@@ -311,7 +311,8 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
     'setTalking', 'setListening', 'tickle']) {
     assert.match(felisJs, new RegExp(`figureApi\\.${hook}\\(`), hook);
   }
-  assert.match(felisJs, /createFelis2D/);
+  assert.match(felisJs, /createAvatarFigure/);
+  assert.match(felisJs, /felis-avatar\.webp/);
   assert.match(felisJs, /mode2d/);
 });
 
