@@ -101,13 +101,14 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.match(html, /id="felis" class="figure-loading"/);
   assert.doesNotMatch(html, /modulepreload" href="\/felis3d\.js"/);
   assert.match(html, /rel="preload" as="image" href="\/felis\/felis-layered\.png"/);
-  assert.match(felisJs, /export const FELIS_USE_3D = true;/);
-  // Dress model (2026-12-24): dress is part of the GLB,
-  // so the outfit layer/bar/random change stay off.
+  assert.match(felisJs, /export const FELIS_USE_3D = false;/);
+  // 3D dress model removed 2026-12-24 (archived on the
+  // gaming PC); outfit layer/bar/random change stay off
+  // while the 2D figure is shown.
   assert.match(felisJs, /export const FELIS_OUTFIT_ENABLED = false;/);
-  // Dual figure (2026-12-24): 3D + Live2D-style 2D side
-  // by side, behaviour broadcast to both.
-  assert.match(felisJs, /export const FELIS_DUAL_FIGURE = true;/);
+  // Dual figure off: 2D Live2D-style figure alone.
+  assert.match(felisJs, /export const FELIS_DUAL_FIGURE = false;/);
+  assert.doesNotMatch(felisJs, /felis-dress/);
   assert.match(css, /#felis\.mode3d\.mode2d \.felisCanvas3d/);
   assert.match(css, /#felis\.mode3d\.mode2d \.felisCanvas2d/);
   assert.match(css, /body:has\(#felis\.mode3d\) #outfitBar \{ display: none; \}/);
@@ -571,7 +572,7 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     FELIS_FINGER_JOINTS,
     isHairOrEarMaterial,
     isFaceDecalMaterial } = await import('../public/felis3d.js');
-  assert.equal(FELIS_BASE_MODEL, '/felis/felis-dress.glb');
+  assert.equal(FELIS_BASE_MODEL, '/felis/felis-base.glb');
   assert.deepEqual(FELIS_GOLD_TINT, [1.0, 0.76, 0.32, 1]);
   for (const name of ['Hair', 'hair_front', 'Ear_L', 'cat ears',
     'Kami', 'Mimi', 'nekomimi']) {
@@ -636,23 +637,6 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     return { buf, jsonLen: len,
       gltf: JSON.parse(buf.subarray(20, 20 + len).toString('utf8')) };
   };
-  // Dress GLB: same skeleton/morphs as the base body plus
-  // the dress/hair strands, same-material meshes joined
-  // for the tablet (16 objects, 25 primitives).
-  const dress = await readGlb('felis-dress.glb');
-  assert.ok(dress.buf.length < 4_200_000,
-    `dress is ${dress.buf.length} bytes`);
-  assert.equal(dress.gltf.skins[0].joints.length, 112);
-  const dressMats = dress.gltf.materials.map((m) => m.name);
-  for (const name of ['HairPeachPlain', 'HairShadowPlain',
-    'HairLightPlain', 'DressCream', 'RibbonPeach']) {
-    assert.ok(dressMats.includes(name), name);
-  }
-  const dressMorphs = new Set(dress.gltf.meshes.flatMap(
-    (m) => m.extras?.targetNames ?? []));
-  for (const name of ['vrc.eye_blink', 'vrc.v_aa', 'smile']) {
-    assert.ok(dressMorphs.has(name), name);
-  }
   const base = await readGlb('felis-base.glb');
   // HQ head/hair/ears/tail grew the lazy-loaded base to
   // ~1.33MB, and the subdivided shoulder shell (added

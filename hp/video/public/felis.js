@@ -1,12 +1,11 @@
 // Felis resident on the HomePanel Web panel.
 //
-// A light companion over the dashboard: the 3D dress
-// model (felis-dress.glb, built from the 46-direction
-// reference views, scripts/build-felis-dress-model.py)
-// shown since 2026-12-24 at the user's request, with the
-// Iki 2D illustration as the silent fallback. The dress
-// is part of the model, so the outfit layer/bar and the
-// random outfit change stay off (FELIS_OUTFIT_ENABLED).
+// A light companion over the dashboard: the Iki 2D
+// Live2D-style illustration. The 3D dress model tried
+// on 2026-12-24 was removed from the tablet and repo at
+// the user's request and archived on the gaming PC
+// (Documents/felis-3d-model-archive); FELIS_USE_3D=false
+// keeps felis3d.js and any 3D model unloaded entirely.
 // pinned to the centre of the screen and framed from the
 // knees up. Irregular motion (blinks, gaze shifts, head
 // tilts, stretch/wave gestures) runs on randomized timers
@@ -48,13 +47,12 @@
 
 import { createFelis2D } from './felis2d.js';
 
-export const FELIS_USE_3D = true;
+export const FELIS_USE_3D = false;
 export const FELIS_OUTFIT_ENABLED = false;
-// Dual figure (2026-12-24 user request): the 3D dress
-// model and the Muse-avatar Live2D-style 2D figure stand
-// side by side; behaviour (mouth, gaze, expression,
-// gesture, tickle) is broadcast to both.
-export const FELIS_DUAL_FIGURE = true;
+// Dual figure was the 3D dress model beside the 2D
+// figure (2026-12-24); the 3D model is archived on the
+// gaming PC now, so the 2D figure stands alone.
+export const FELIS_DUAL_FIGURE = false;
 
 // Upper-body framing for the standing illustration
 // (2026-12-23 user request: no lower body). The sprite
