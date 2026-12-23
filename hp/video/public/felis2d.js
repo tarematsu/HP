@@ -107,6 +107,19 @@ export function createFelis2D(canvas) {
   let motion = null;
   let raf = 0;
   let lastBlink = 0;
+  // Manual 5.6 bust springs + wind lag spring.
+  const bustX = { x: 0, v: 0 };
+  const bustY = { x: 0, v: 0 };
+  const windLag = { x: 0, v: 0 };
+  let lastFrame = 0;
+  let prevBodyY = 0;
+  const spring = (st, target, omega, zeta, dt) => {
+    const a = omega * omega * (target - st.x)
+      - 2 * zeta * omega * st.v;
+    st.v += a * dt;
+    st.x += st.v * dt;
+    return st.x;
+  };
 
   // Flat-composite fallback (2D context) if WebGL2/model
   // load fails; only reachable before a WebGL context
@@ -158,6 +171,46 @@ export function createFelis2D(canvas) {
     // (mouth, gaze hold, moving swing) after update().
     motion.update(now);
     const t = now / 1000;
+    const dt = lastFrame
+      ? clamp((now - lastFrame) / 1000, 0.001, 0.05)
+      : 1 / 60;
+    lastFrame = now;
+    // Idle trunk sway (manual 5.1) added after motion.
+    const bodyX = player.getParameter('ParamBodyAngleX')
+      + 2.0 * Math.sin(2 * Math.PI * t / 15.5345);
+    player.setParameter('ParamBodyAngleX', bodyX);
+    // Bust driver (manual 5.6): springs chase body
+    // angle / vertical velocity, lagging the trunk.
+    const bodyY = player.getParameter('ParamBodyAngleY');
+    const viewVel = (bodyY - prevBodyY) / dt / 60;
+    prevBodyY = bodyY;
+    player.setParameter('ParamBustX', clamp(spring(
+      bustX, clamp(-bodyX * 0.09, -1, 1), 8.5, 0.5, dt),
+    -1, 1));
+    player.setParameter('ParamBustY', clamp(spring(
+      bustY, clamp(-viewVel * 1.5 - bodyY * 0.02, -1, 1),
+      10.5, 0.45, dt), -1, 1));
+    // Wind driver (manual 5.6): slow gust + flutter on
+    // hair sway, added after physics has written them.
+    const gust = clamp(0.42 + 0.30 * Math.sin(0.131 * t + 1.3)
+      + 0.22 * Math.sin(0.047 * t)
+      + 0.14 * Math.sin(0.53 * t), 0, 1);
+    // Manual wind is a toggle, default off; here it is
+    // an occasional breeze, so only gusts above the
+    // midpoint drive the hair, at manual amplitudes.
+    const breeze = clamp((gust - 0.5) * 1.6, 0, 1);
+    const lagGust = spring(windLag, breeze, 1.4, 0.95, dt);
+    const flutter = Math.sin(2 * Math.PI * 2.7 * t) * 0.55 * breeze
+      + Math.sin(2 * Math.PI * 4.1 * t) * 0.22 * breeze;
+    player.setParameter('ParamHairSwayX',
+      player.getParameter('ParamHairSwayX')
+      + 7 * breeze + flutter);
+    player.setParameter('ParamHairBackSway',
+      player.getParameter('ParamHairBackSway')
+      + 5.5 * lagGust);
+    player.setParameter('ParamHairSwayZ',
+      player.getParameter('ParamHairSwayZ')
+      + 1.4 * Math.sin(0.23 * t) * breeze);
     s.mouth += (s.mouthTarget - s.mouth) * 0.55;
     player.setParameter('ParamMouthOpenY',
       s.talking || s.mouth > 0.02 ? clamp(s.mouth, 0, 1) : 0);

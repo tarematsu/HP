@@ -227,6 +227,23 @@ test('front-facing felis is separated into fine layers', async () => {
     && q.min === -30 && q.max === 30));
   assert.equal(model.expressions.length, 11);
   assert.ok(model.physics.length >= 3);
+  // Manual enhancement: eyeball/eye-smile/cheek/bust/
+  // bangs-lag parameters, 5 physics chains, neck +
+  // cheek + mouth-interior parts, host bust/wind drivers.
+  for (const id of ['ParamEyeBallX', 'ParamEyeBallY',
+    'ParamEyeLSmile', 'ParamEyeRSmile', 'ParamCheek',
+    'ParamBustX', 'ParamBustY', 'ParamBangsLagX',
+    'ParamBangsLagY']) {
+    assert.ok(model.parameters.some((q) => q.id === id),
+      `missing ${id}`);
+  }
+  assert.equal(model.physics.length, 5);
+  for (const id of ['neck', 'cheek', 'mouth_interior']) {
+    assert.ok(model.parts.some((q) => q.id === id),
+      `missing part ${id}`);
+  }
+  assert.match(felis2dJs, /ParamBustX/);
+  assert.match(felis2dJs, /breeze/);
 });
 
 test('full-body 2d felis is the illustration, light and wired', async () => {
