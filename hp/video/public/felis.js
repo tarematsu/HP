@@ -1386,6 +1386,17 @@ function initFelis() {
       ttsWorker.postMessage({ id, text, tone });
     });
   }
+  // Warm the TTS worker/model while Muse is still
+  // generating the reply, so the first sentence does not
+  // pay the model load (2026-12-24 latency work).
+  function warmLiveVoice() {
+    if (!liveVoice) return;
+    try {
+      ttsWorker ??= new Worker('/felis-tts-worker.js',
+        { type: 'module' });
+      ttsWorker.postMessage({ type: 'warm' });
+    } catch { /* synthesis will retry on demand */ }
+  }
   // Tell the bridge while chibi audio is queued/playing
   // so it gates the mic (silence frames) and she does not
   // recognize her own voice (2026-12-22). ms is how long
@@ -1399,14 +1410,14 @@ function initFelis() {
       }));
     } catch { /* bridge went away */ }
   }
-  async function playLiveSentence(rawText) {
+  async function playLiveSentence(rawText, prefetched) {
     const tone = voiceToneFor(rawText);
     const text = stripEmotionTags(rawText).trim();
     if (!text) return;
     audioContext ??= new (window.AudioContext
       || window.webkitAudioContext)();
     await audioContext.resume();
-    const { audio, sampleRate } = await liveSynthesize(text, tone);
+    const { audio, sampleRate } = await prefetched;
     const buffer = audioContext.createBuffer(
       1, audio.length, sampleRate);
     buffer.copyToChannel(audio, 0);
@@ -1456,8 +1467,17 @@ function initFelis() {
     // (synthesis + playback); the playback-start notice
     // refines it and queue-empty cuts it to the tail.
     notifySpeaking(true, text.length * 220 + 2000);
+    // Synthesize now, play in queue order: the next
+    // sentence's synthesis overlaps this one's playback
+    // instead of leaving a silent gap between sentences.
+    const tone = voiceToneFor(text);
+    const stripped = stripEmotionTags(text).trim();
+    const prefetched = stripped
+      ? liveSynthesize(stripped, tone)
+      : Promise.resolve({ audio: new Float32Array(0), sampleRate: 24000 });
+    prefetched.catch(() => {});
     ttsChain = ttsChain
-      .then(() => playLiveSentence(text))
+      .then(() => playLiveSentence(text, prefetched))
       .catch(() => {})
       .finally(() => {
         liveQueue -= 1;
@@ -1563,6 +1583,7 @@ function initFelis() {
         if (type !== 'utterance') return;
         const send = utteranceToSend(text);
         if (!send || !bridge || bridge.readyState !== 1) return;
+        warmLiveVoice();
         try {
           bridge.send(JSON.stringify(
             { type: 'utterance', text: send }));
@@ -1573,8 +1594,10 @@ function initFelis() {
       // model on silence costs over a core on this tablet
       // (measured 2026-12-23), so only speech-level audio
       // is fed, with 0.6s of pre-roll so word onsets are
-      // not clipped and 1s of hangover; a final 0.7s of
-      // silence closes the utterance in the listener.
+      // not clipped and 0.65s of hangover (the listener
+      // itself finalizes after ~0.5s of silence, measured
+      // 2026-12-24; the hangover only forces closure when
+      // room noise keeps it open).
       let pending = [];
       let pendingSamples = 0;
       let preroll = [];
@@ -1642,18 +1665,18 @@ function initFelis() {
         } else if (!quietSince) {
           quietSince = Date.now();
         }
-        if (pendingSamples >= 1600) {
+        if (pendingSamples >= 800) {
           sendChunks(pending, pendingSamples);
           pending = [];
           pendingSamples = 0;
         }
-        if (quietSince && Date.now() - quietSince > 1000) {
+        if (quietSince && Date.now() - quietSince > 650) {
           if (pendingSamples) {
             sendChunks(pending, pendingSamples);
             pending = [];
             pendingSamples = 0;
           }
-          const silence = new Int16Array(11200);
+          const silence = new Int16Array(9600);
           asrWorker?.postMessage(
             { type: 'audio', samples: silence },
             [silence.buffer]);

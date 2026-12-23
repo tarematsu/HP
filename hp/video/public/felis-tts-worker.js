@@ -32,6 +32,11 @@ const clamp = (v, lo, hi, fallback) => {
 
 self.addEventListener('message', async (event) => {
   const { id, text, tone } = event.data ?? {};
+  if (event.data?.type === 'warm') {
+    // Load the model ahead of the first sentence.
+    speaker().catch(() => {});
+    return;
+  }
   const started = performance.now();
   try {
     const voice = await speaker();
