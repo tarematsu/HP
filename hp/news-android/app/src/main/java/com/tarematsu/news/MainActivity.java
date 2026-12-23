@@ -4714,6 +4714,10 @@ public class MainActivity extends Activity {
         if (domain.contains("jreastmall")) {
             return R.drawable.service_jreastmall;
         }
+        if (domain.equals("microsoft.com")
+                || domain.endsWith(".microsoft.com")) {
+            return R.drawable.service_microsoft;
+        }
         // Display-name matches for senders whose address
         // domain does not carry the brand.
         if (lowerName.contains("dmm")) {
