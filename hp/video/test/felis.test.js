@@ -640,7 +640,7 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
   // the dress/hair strands, same-material meshes joined
   // for the tablet (16 objects, 25 primitives).
   const dress = await readGlb('felis-dress.glb');
-  assert.ok(dress.buf.length < 4_000_000,
+  assert.ok(dress.buf.length < 4_200_000,
     `dress is ${dress.buf.length} bytes`);
   assert.equal(dress.gltf.skins[0].joints.length, 112);
   const dressMats = dress.gltf.materials.map((m) => m.name);

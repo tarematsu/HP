@@ -273,6 +273,19 @@ for nm, col in (('Hair', (1.0, 0.93, 0.84, 1)), ('EyeIris', (0.55, 0.82, 1.0, 1)
     m = bpy.data.materials.get(nm)
     if m and m.use_nodes:
         m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = col
+# Head-hair texture itself is saturated gold in the panel renderer;
+# desaturate it toward pale peach blonde to match the strands.
+_hair_img = bpy.data.images.get('Hair_Base')
+if _hair_img:
+    _px = list(_hair_img.pixels)
+    for _i in range(0, len(_px), 4):
+        _r, _g, _b = _px[_i], _px[_i + 1], _px[_i + 2]
+        _lum = 0.299 * _r + 0.587 * _g + 0.114 * _b
+        _px[_i] = min(1.0, _lum + (_r - _lum) * 0.45 + 0.06)
+        _px[_i + 1] = min(1.0, _lum + (_g - _lum) * 0.45 + 0.03)
+        _px[_i + 2] = min(1.0, _lum + (_b - _lum) * 0.45)
+    _hair_img.pixels = _px
+    _hair_img.pack()
 
 # ---------- dress ----------
 def bodice_w(z, t):
