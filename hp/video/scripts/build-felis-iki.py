@@ -55,12 +55,15 @@ def compose(out: Path) -> None:
     """
     import shutil
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("face", "eye_L", "eye_R", "brow_L",
-                 "brow_R", "mouth", "hair_front",
-                 "hair_back", "hair_side_L", "hair_side_R",
-                 "body", "arm_L", "arm_R", "neck"):
+    for name in ("face", "eye_L", "eye_R", "iris_L",
+                 "iris_R", "lash_L", "lash_R",
+                 "lash_lower_L", "lash_lower_R", "nose",
+                 "mouth_inner", "mouth_teeth",
+                 "mouth_tongue", "lip_upper", "lip_lower",
+                 "hair_front", "hair_back", "hair_side_L",
+                 "hair_side_R", "body", "ponytail"):
         shutil.copy(LAYERS / f"{name}.png", out / f"{name}.png")
-    print(f"copied 14 role layers to {out}")
+    print(f"copied 21 role layers to {out}")
 
 
 def _smoothstep(a, b, x):
@@ -157,12 +160,13 @@ def enhance(model):
     for pid, smile in [("eye_L", "ParamEyeLSmile"),
                        ("eye_R", "ParamEyeRSmile")]:
         eye = parts[pid]
-        _warp(eye, "ParamEyeBallX", lambda vx, vy, v:
-              (0.075 * v * (1 - abs(vx) * 0.6)
-               * (1 - abs(vy)), 0))
-        _warp(eye, "ParamEyeBallY", lambda vx, vy, v:
-              (0, 0.09 * v * (1 - abs(vx) * 0.6)
-               * (1 - abs(vy))))
+        if "iris_L" not in parts:
+            _warp(eye, "ParamEyeBallX", lambda vx, vy, v:
+                  (0.075 * v * (1 - abs(vx) * 0.6)
+                   * (1 - abs(vy)), 0))
+            _warp(eye, "ParamEyeBallY", lambda vx, vy, v:
+                  (0, 0.09 * v * (1 - abs(vx) * 0.6)
+                   * (1 - abs(vy))))
         _warp(eye, smile, lambda vx, vy, v:
               (0, 0.06 * v * max(0.0, 1 - (2 * vx) ** 2)
                * (0.5 + vy)), values=(0, 1))
@@ -175,16 +179,17 @@ def enhance(model):
     # Bust centre: body top area (collar at body top,
     # centre ~28% down from the top of the body box).
     bcx = body["transform"]["x"]
+    upper = body["height"] < 900
     bcy = (body["transform"]["y"] + body["height"] / 2
-           - body["height"] * 0.28)
-    collar_y = bcy + body["height"] * 0.10
+           - body["height"] * (0.42 if upper else 0.28))
+    collar_y = bcy + body["height"] * (0.17 if upper else 0.10)
     def bust_weight(vx, vy):
         mx = vx * body["width"] + body["transform"]["x"]
         my = vy * body["height"] + body["transform"]["y"]
         if my > collar_y:
             return 0.0, mx
         w = math.exp(-(((mx - bcx) / 105) ** 2
-                       + ((my - bcy) / 98) ** 2))
+                       + ((my - bcy) / (80 if upper else 98)) ** 2))
         return w, mx
     _warp(body, "ParamBustY", lambda vx, vy, v:
           (lambda w, mx: (1.8 / body["width"] * w * v
@@ -266,8 +271,9 @@ def enhance(model):
               "ParamBangsLagY", 1, 30, 3.4),
     ]
 
-    # Extra parts (neck plug 3.3, cheek, mouth interior)
-    # with small generated textures; skip if present.
+    # Extra parts (cheek, plus neck plug / mouth
+    # interior only when the layer set lacks them: the
+    # catgirl zip has a real lip set and neck in body).
     if "cheek" not in parts:
         from PIL import ImageDraw
         def draw_cheek(img):
@@ -284,59 +290,61 @@ def enhance(model):
             d = ImageDraw.Draw(img)
             for yy in range(160):
                 t = yy / 159
-                # Deep shadow under the chin (3.3) fading
-                # to skin; soft side edges via blur.
                 r = int(196 + 59 * t)
                 g = int(150 + 72 * t)
                 b = int(138 + 64 * t)
                 d.line([(18, yy), (72, yy)],
                        fill=(r, g, b, 255))
-        base = len(model["textures"])
-        model["textures"] += [
-            {"source": _texture_png(draw_cheek, (200, 80))},
-            {"source": _texture_png(draw_mouth, (64, 48))},
-            {"source": _texture_png(draw_neck, (90, 160))},
-        ]
         face = parts["face"]
+        extra = []
+        base = len(model["textures"])
+        model["textures"].append(
+            {"source": _texture_png(draw_cheek, (200, 80))})
         cheek = _grid_part(
             "cheek", 200, 80, face["transform"]["x"],
-            face["transform"]["y"] - 40, 9, "headDeformer",
+            face["transform"]["y"] - 40,
+            face["order"] + 1, "headDeformer",
             base, [{"parameter": "ParamCheek",
                     "channel": "opacity",
                     "from": 0, "to": 0.55}])
         _warp(cheek, "ParamAngleX", lambda vx, vy, v:
-              (0.09 * v / 30 * 30 / 30, 0),
-              values=(-30, 0, 30))
-        mouth_in = _grid_part(
-            "mouth_interior", 34, 26,
-            parts["mouth"]["transform"]["x"],
-            parts["mouth"]["transform"]["y"], 9,
-            "mouthWarp", base + 1,
-            [{"parameter": "ParamMouthOpenY",
-              "channel": "opacity", "from": 0, "to": 1},
-             {"parameter": "ParamMouthOpenY",
-              "channel": "scaleY", "from": 0.15, "to": 1}])
-        neck = _grid_part(
-            "neck_plug", 90, 160, face["transform"]["x"] + 2,
-            face["transform"]["y"] - face["height"] / 2 - 60,
-            1, "bodyWarp", base + 2, [])
-        _warp(neck, "ParamAngleX", lambda vx, vy, v:
-              (0.55 * (v / 30) * (0.5 + vy), 0),
-              values=(-30, 0, 30))
-        _warp(neck, "ParamAngleY", lambda vx, vy, v:
-              (0, 0.18 * (v / 30) * (0.5 + vy)),
-              values=(-30, 0, 30))
-        # Renumber orders: neck under body, cheek and
-        # mouth interior above face, under mouth/eyes.
-        for part in model["parts"]:
-            if part["order"] >= 9:
-                part["order"] += 1
-            elif part["order"] >= 1:
-                part["order"] += 1
-        neck["order"] = 1
-        cheek["order"] = 10
-        mouth_in["order"] = 10
-        model["parts"] += [neck, cheek, mouth_in]
+              (0.09 * v, 0), values=(-30, 0, 30))
+        extra.append(cheek)
+        if "mouth_inner" not in parts and "mouth" in parts:
+            model["textures"].append(
+                {"source": _texture_png(draw_mouth, (64, 48))})
+            mouth_in = _grid_part(
+                "mouth_interior", 34, 26,
+                parts["mouth"]["transform"]["x"],
+                parts["mouth"]["transform"]["y"],
+                face["order"] + 1, "mouthWarp",
+                len(model["textures"]) - 1,
+                [{"parameter": "ParamMouthOpenY",
+                  "channel": "opacity", "from": 0, "to": 1},
+                 {"parameter": "ParamMouthOpenY",
+                  "channel": "scaleY",
+                  "from": 0.15, "to": 1}])
+            extra.append(mouth_in)
+        if "neck" in parts:
+            model["textures"].append(
+                {"source": _texture_png(draw_neck, (90, 160))})
+            neck = _grid_part(
+                "neck_plug", 90, 160,
+                face["transform"]["x"] + 2,
+                face["transform"]["y"]
+                - face["height"] / 2 - 60,
+                1, "bodyWarp", len(model["textures"]) - 1, [])
+            _warp(neck, "ParamAngleX", lambda vx, vy, v:
+                  (0.55 * (v / 30) * (0.5 + vy), 0),
+                  values=(-30, 0, 30))
+            _warp(neck, "ParamAngleY", lambda vx, vy, v:
+                  (0, 0.18 * (v / 30) * (0.5 + vy)),
+                  values=(-30, 0, 30))
+            for part in model["parts"]:
+                if part["order"] >= 1:
+                    part["order"] += 1
+            extra.append(neck)
+        model["parts"] += extra
 
     # Expression cheek / tsun mouth (manual 5.4).
     cheek_values = {"shy": 0.85, "tsun": 0.55,
@@ -364,9 +372,16 @@ def patch(path: Path) -> None:
     model = json.loads(path.read_text())
     ids = {e["id"] for e in model["expressions"]}
 
+    declared = {q["id"] for q in model["parameters"]}
+
     def add(expr):
+        expr["parameters"] = [
+            q for q in expr["parameters"]
+            if q["parameter"] in declared
+            or q["parameter"] == "ParamCheek"]
         if expr["id"] not in ids:
             model["expressions"].append(expr)
+            ids.add(expr["id"])
 
     add({"id": "shy", "description": "Shy and bashful.",
          "parameters": [
@@ -384,6 +399,20 @@ def patch(path: Path) -> None:
              {"parameter": "ParamEyeROpen", "value": 0, "blend": "multiply"},
              {"parameter": "ParamBrowLY", "value": -0.28, "blend": "add"},
              {"parameter": "ParamBrowRY", "value": -0.28, "blend": "add"}]})
+    # No brow layers in the catgirl set: the auto-rig
+    # omits angry/sad, so declare them from mouth/eyes.
+    add({"id": "angry", "description": "Angry glare.",
+         "parameters": [
+             {"parameter": "ParamMouthForm", "value": -1, "blend": "add"},
+             {"parameter": "ParamEyeLOpen", "value": 0.65, "blend": "multiply"},
+             {"parameter": "ParamEyeROpen", "value": 0.65, "blend": "multiply"},
+             {"parameter": "ParamEyeBallY", "value": 0.2, "blend": "add"}]})
+    add({"id": "sad", "description": "Sad and downcast.",
+         "parameters": [
+             {"parameter": "ParamMouthForm", "value": -0.8, "blend": "add"},
+             {"parameter": "ParamEyeLOpen", "value": 0.55, "blend": "multiply"},
+             {"parameter": "ParamEyeROpen", "value": 0.55, "blend": "multiply"},
+             {"parameter": "ParamEyeBallY", "value": -0.4, "blend": "add"}]})
     angry = next(e for e in model["expressions"] if e["id"] == "angry")
     tsun = copy.deepcopy(angry)
     tsun["id"] = "tsun"
