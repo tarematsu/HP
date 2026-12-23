@@ -49,6 +49,28 @@ import { createFelis2D } from './felis2d.js';
 
 export const FELIS_USE_3D = false;
 
+// Upper-body framing for the standing illustration
+// (2026-12-23 user request: no lower body). The sprite
+// is scaled up and anchored so the screen's bottom edge
+// cuts it at 60% of the stage -- skirt hem and hands
+// visible, legs and shoes below the screen -- instead
+// of fitting the whole figure head-to-shoes. Width is
+// capped so she does not swallow the side cards.
+// Transform-origin is the stage centre, hence the y
+// term compensating the scale about that centre.
+export const FELIS2D_CROP_FRACTION = 0.60;
+export function felis2dUpperSpot(width, height, viewW, viewH) {
+  const scale = Math.min(
+    viewH / (height * FELIS2D_CROP_FRACTION),
+    (viewW * 0.60) / width);
+  return {
+    scale,
+    x: Math.max(0, (viewW - width) / 2),
+    y: viewH - height * scale * FELIS2D_CROP_FRACTION
+      - (height / 2) * (1 - scale),
+  };
+}
+
 // Loopback bridge on the resident device. The CSP allows
 // exactly this origin in connect-src; nothing else local.
 export const CONVERSATION_BRIDGE_URL =
@@ -984,19 +1006,19 @@ function initFelis() {
     // and adds no render pixels. A stage that fits the
     // screen (narrow windows) stays centred.
     if (!FELIS_USE_3D) {
-      // Standing illustration: fit the whole figure on
-      // screen (head to shoes) instead of the 3D thigh-up
-      // crop, centred horizontally.
-      const scale = Math.min(1, (innerHeight * 0.97) / height);
-      const y = (innerHeight - height * scale) / 2;
+      // Standing illustration, upper body only: scaled
+      // up with the lower body below the screen edge
+      // (felis2dUpperSpot), centred horizontally.
+      const spot2d = felis2dUpperSpot(
+        width, height, innerWidth, innerHeight);
       if (instant) root.style.transitionDuration = '0s';
-      root.style.transform = `translate(${x.toFixed(0)}px, `
-        + `${y.toFixed(0)}px) scale(${scale.toFixed(3)})`;
+      root.style.transform = `translate(${spot2d.x.toFixed(0)}px, `
+        + `${spot2d.y.toFixed(0)}px) scale(${spot2d.scale.toFixed(3)})`;
       if (instant) requestAnimationFrame(
         () => { root.style.transitionDuration = ''; });
       root.style.setProperty('--inner-x', '0px');
       root.style.setProperty('--inner-y', '0px');
-      return { x, y };
+      return { x: spot2d.x, y: spot2d.y };
     }
     const y = height > innerHeight
       ? innerHeight - height * 0.84
@@ -1025,6 +1047,16 @@ function initFelis() {
   function travelSpot() {
     const width = root.offsetWidth;
     const height = root.offsetHeight;
+    if (!FELIS_USE_3D) {
+      // Same upper-body framing as home: she slides out
+      // and back in without the lower body ever showing.
+      const spot2d = felis2dUpperSpot(
+        width, height, innerWidth, innerHeight);
+      return {
+        width, height, scale: spot2d.scale,
+        homeX: spot2d.x, y: spot2d.y,
+      };
+    }
     const scale = 0.72;
     // Room scale with the stage bottom on the screen
     // bottom, so her legs (below the thigh-up crop) show
@@ -1077,8 +1109,9 @@ function initFelis() {
     setPose('stand');
     if (where === 'leaving') {
       presence = 'leaving';
-      // Shrink to room scale first (legs appear), turn
-      // toward the exit, then walk off-screen.
+      // Settle at travel scale first (a no-op in the 2D
+      // upper-body framing), turn toward the exit, then
+      // walk off-screen.
       root.style.transitionDuration = '650ms';
       root.style.transform = `translate(${spot.homeX.toFixed(0)}px, `
         + `${spot.y.toFixed(0)}px) scale(${spot.scale})`;

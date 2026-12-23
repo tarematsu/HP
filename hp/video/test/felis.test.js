@@ -4,6 +4,8 @@ import test from 'node:test';
 import {
   completedSentences,
   CONVERSATION_BRIDGE_URL,
+  FELIS2D_CROP_FRACTION,
+  felis2dUpperSpot,
   FELIS_OUTFIT_IDS,
   FELIS_OUTFIT_STORAGE_KEY,
   gazeTargetForPoint,
@@ -96,6 +98,24 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.doesNotMatch(html, /modulepreload" href="\/felis3d\.js"/);
   assert.match(html, /rel="preload" as="image" href="\/felis\/felis-full\.webp"/);
   assert.match(felisJs, /export const FELIS_USE_3D = false;/);
+  // Upper body only (2026-12-23): the screen bottom cuts
+  // the sprite at the crop fraction, legs below it, and
+  // the width cap keeps the side cards readable.
+  assert.equal(FELIS2D_CROP_FRACTION, 0.60);
+  {
+    const width = 613, height = 896, viewW = 1280, viewH = 800;
+    const spot = felis2dUpperSpot(width, height, viewW, viewH);
+    const visualTop = spot.y + (height / 2) * (1 - spot.scale);
+    const cropBottom = visualTop
+      + height * spot.scale * FELIS2D_CROP_FRACTION;
+    assert.ok(Math.abs(cropBottom - viewH) < 1,
+      `crop bottom ${cropBottom} != screen bottom ${viewH}`);
+    assert.ok(visualTop > 0, `head clipped: top ${visualTop}`);
+    assert.ok(width * spot.scale <= viewW * 0.60 + 1,
+      'figure wider than the 60vw cap');
+    assert.ok(spot.scale > (viewH * 0.97) / height,
+      'upper body should be larger than the full-body fit');
+  }
   assert.match(felis2dJs, /setMoving\(dir = 0\)/);
   assert.match(css, /body:has\(#felis\.mode2d\) #outfitBar \{ display: none; \}/);
   assert.match(css, /#felis\.figure-loading \.felisStage \{ visibility: hidden; \}/);
