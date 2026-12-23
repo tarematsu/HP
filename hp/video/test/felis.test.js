@@ -1603,7 +1603,7 @@ test('voice tone follows the feeling of the sentence', () => {
   for (const text of ['。', '嬉しい！', '眠い。', '内緒。']) {
     const tone = voiceToneFor(text);
     assert.ok(tone.speed >= 0.8 && tone.speed <= 1.8);
-    assert.ok(Math.abs(tone.pitchShift) <= 0.18);
+    assert.ok(Math.abs(tone.pitchShift) <= 0.23);
     assert.ok(tone.pitchRange >= 0.55 && tone.pitchRange <= 1.5);
   }
   // An explicit emotion tag wins over the keyword guess
