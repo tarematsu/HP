@@ -1507,7 +1507,7 @@ function initFelis() {
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: true,
+          autoGainControl: false,
         },
       });
       const context = new (window.AudioContext
@@ -1588,7 +1588,7 @@ function initFelis() {
           sum += chunk[i] * chunk[i];
         }
         const rms = Math.sqrt(sum / Math.max(1, chunk.length));
-        const loud = rms > Math.max(0.008, noiseFloor * 4);
+        const loud = rms > Math.max(0.02, noiseFloor * 5);
         if (!asrActive) {
           if (!loud) {
             noiseFloor = noiseFloor * 0.98 + rms * 0.02;
