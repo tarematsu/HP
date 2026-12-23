@@ -45,8 +45,6 @@ const felis2dJs = await readFile(new URL('../public/felis2d.js', import.meta.url
 const felis3dJs = await readFile(new URL('../public/felis3d.js', import.meta.url), 'utf8');
 const ttsWorkerJs = await readFile(
   new URL('../public/felis-tts-worker.js', import.meta.url), 'utf8');
-const room3dJs = await readFile(
-  new URL('../public/room3d.js', import.meta.url), 'utf8');
 
 test('felis shell is wired into the panel under the strict CSP', () => {
   assert.match(html, /id="felis"/);
@@ -351,18 +349,11 @@ test('2d felis changes pose freely, following context', () => {
   assert.match(felisJs, /clipPath/);
   assert.ok(FELIS_STAGE_SPOTS['sit-sofa'].scale < 1);
   assert.ok(FELIS_STAGE_SPOTS.sleep.scale < 1);
-  // Room background wiring: canvas, lazy module, views.
-  assert.match(html, /id="roomCanvas"/);
-  assert.match(felisJs, /createRoom3D/);
-  assert.match(felisJs, /room3d\?\.setView\('stand'\)/);
-  assert.match(css, /body\.room-on #roomCanvas/);
-  // Reload must not flash the old painted background:
-  // lounge hidden until room-failed, room fades in,
-  // inline solid cover, no SVG preload.
-  assert.match(css, /body\.room-failed::before \{ opacity: 1; \}/);
-  assert.match(felisJs, /room-failed/);
+  // Background is the daily anime image pool only; the
+  // old 3D room was removed (2026-12-24).
+  assert.doesNotMatch(html, /roomCanvas|room3d/);
+  assert.doesNotMatch(felisJs, /createRoom3D|room-failed/);
   assert.match(html, /<body bgcolor="#0b111d">/);
-  assert.doesNotMatch(html, /preload" as="image" href="\/panel-bg\.svg"/);
   // Wiring: scheduler, hold.
   assert.match(felisJs, /function poseTick\(\)/);
   assert.match(felisJs, /poseHoldUntil/);
@@ -508,9 +499,6 @@ test('3d renderer is lazy-imported and jointed', async () => {
   // panel resolution, no MSAA, and the loop stops
   // repainting once the camera settles instead of
   // running the full-screen shader at 20fps forever.
-  assert.match(room3dJs, /maxScale: 0\.85, maxPixels: 1_400_000/);
-  assert.match(room3dJs, /antialias: false/);
-  assert.match(room3dJs, /const easing = state\.t < 1/);
   // Card glass blur stays light over the animated
   // canvases, and no CSS filter rides the 3D canvas.
   assert.doesNotMatch(css, /backdrop-filter: blur\(1[4-9]px\)/);

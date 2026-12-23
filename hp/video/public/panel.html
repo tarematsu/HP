@@ -8,14 +8,11 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <link rel="stylesheet" href="/panel.css">
   <link rel="preload" as="image" href="/felis/felis-layered.png">
-  <link rel="modulepreload" href="/room3d.js">
   <title>HomePanel</title>
 </head>
 <!-- bgcolor: solid cover so a reload never flashes
-     white or the old background before panel.css
-     arrives; the room fades in over it. -->
+     white before panel.css arrives. -->
 <body bgcolor="#0b111d">
-  <canvas id="roomCanvas" aria-hidden="true"></canvas>
   <button id="panelSettingsButton" type="button" aria-label="設定"
           aria-expanded="false" aria-controls="panelSettings">
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"

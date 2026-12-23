@@ -49,14 +49,8 @@ body::before {
     center / cover no-repeat;
   pointer-events: none;
   animation: bgDrift 46s ease-in-out infinite alternate;
-  /* Hidden while the room loads (2026-12-22): on reload
-     the painted lounge flashed up before the 3D room
-     was ready, so the old background showed through.
-     Solid --bg covers until room-on; the lounge only
-     appears if the room fails (room-failed). */
-  opacity: 0;
+  opacity: 1;
 }
-body.room-failed::before { opacity: 1; }
 @keyframes bgDrift {
   from { transform: translate3d(-.55%, -.3%, 0) scale(1.015); }
   to { transform: translate3d(.55%, .35%, 0) scale(1.045); }
@@ -86,25 +80,6 @@ body::after {
 @media (prefers-reduced-motion: reduce) {
   body::before { animation: none; }
 }
-/* Furnished-flat room (room3d.js, CC0): a full-screen
-   WebGL canvas behind the cards. While it loads the
-   solid --bg covers (the painted lounge stays hidden
-   so reloads don't flash the old background); the
-   lounge only appears as the room-failed fallback.
-   Once the room is on, the SVG layer switches off so
-   the tablet GPU renders one background, not two. */
-#roomCanvas {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  transition: opacity .45s ease;
-  pointer-events: none;
-}
-body.room-on #roomCanvas { opacity: 1; }
-body.room-on::before { display: none; }
 /* Pairing lives in the bottom-left corner, clear of the
    centre stage: Felis stands large in the middle even
    before pairing, so a centred form would sit under her

@@ -614,7 +614,6 @@ function initFelis() {
   let presence = 'tablet';
   let presenceDir = 1;
   let presenceTimer = 0;
-  let room3d = null;
   // Sitting alternates between the dining chair opposite
   // the user and the sofa (2026-12-22), rolled each time
   // she sits; #sit-chair / #sit-sofa pin one for photos.
@@ -823,32 +822,6 @@ function initFelis() {
   }
 
   (async () => {
-    // Solid cover until the room is ready; only reveal
-    // the painted-lounge fallback if the room fails or
-    // takes too long, so reloads never flash the old
-    // background (2026-12-22).
-    const failTimer = setTimeout(() => {
-      if (!room3d) document.body.classList.add('room-failed');
-    }, 15000);
-    try {
-      const { createRoom3D } = await import('./room3d.js');
-      room3d = await createRoom3D(
-        document.getElementById('roomCanvas'));
-      if (room3d) {
-        document.body.classList.remove('room-failed');
-        document.body.classList.add('room-on');
-        room3d.setView('stand');
-      } else {
-        document.body.classList.add('room-failed');
-      }
-    } catch {
-      room3d = null;
-      document.body.classList.add('room-failed');
-    } finally {
-      clearTimeout(failTimer);
-    }
-  })();
-  (async () => {
     if (FELIS_GEN3D_COMPARE) {
       try {
         const { createGen3DCompare } = await import('./gen3d.js');
@@ -903,7 +876,6 @@ function initFelis() {
     if (holdMs) poseHoldUntil = Date.now() + holdMs;
     root.classList.remove('pose-sit', 'pose-sleep');
     figureApi.setPose(pose);
-    room3d?.setView('stand');
     if (presence === 'tablet') place();
   }
   let panelPlayTimer = 0;
