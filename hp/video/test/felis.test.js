@@ -101,7 +101,7 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   // Upper body only (2026-12-23): the screen bottom cuts
   // the sprite at the crop fraction, legs below it, and
   // the width cap keeps the side cards readable.
-  assert.equal(FELIS2D_CROP_FRACTION, 0.60);
+  assert.equal(FELIS2D_CROP_FRACTION, 0.585);
   {
     const width = 613, height = 896, viewW = 1280, viewH = 800;
     const spot = felis2dUpperSpot(width, height, viewW, viewH);

@@ -52,13 +52,13 @@ export const FELIS_USE_3D = false;
 // Upper-body framing for the standing illustration
 // (2026-12-23 user request: no lower body). The sprite
 // is scaled up and anchored so the screen's bottom edge
-// cuts it at 60% of the stage -- skirt hem and hands
-// visible, legs and shoes below the screen -- instead
+// cuts it at 58.5% of the stage -- skirt hem and
+// hands at the bottom edge, legs below the screen -- instead
 // of fitting the whole figure head-to-shoes. Width is
 // capped so she does not swallow the side cards.
 // Transform-origin is the stage centre, hence the y
 // term compensating the scale about that centre.
-export const FELIS2D_CROP_FRACTION = 0.60;
+export const FELIS2D_CROP_FRACTION = 0.585;
 export function felis2dUpperSpot(width, height, viewW, viewH) {
   const scale = Math.min(
     viewH / (height * FELIS2D_CROP_FRACTION),
