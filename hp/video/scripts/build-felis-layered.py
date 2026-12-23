@@ -253,7 +253,15 @@ def main():
         })
         print(f"{name:12s} {crop.size} {path.stat().st_size // 1024}KB")
 
-    emit("bodyBase", base, (0.505, 0.60), 0)
+    # Erode the underlay silhouette a touch so its pale
+    # inpaint never halos outside the real outline.
+    base_arr = np.asarray(base).copy()
+    eroded = ndimage.binary_erosion(
+        base_arr[:, :, 3] > 40, iterations=2)
+    base_arr[:, :, 3] = np.where(
+        eroded, base_arr[:, :, 3], 0).astype(np.uint8)
+    emit("bodyBase", Image.fromarray(base_arr, "RGBA"),
+         (0.505, 0.60), 0)
     alpha = np.asarray(rgba)[:, :, 3].astype(np.float32) / 255
     for order, (name, joint, poly, subtract) in enumerate(LAYERS, 1):
         mask = np.asarray(poly_mask(size, poly)).astype(np.float32) / 255
