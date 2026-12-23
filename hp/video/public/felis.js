@@ -210,23 +210,35 @@ export function completedSentences(text, final = false) {
 // pitchShift (log ratio), pitchRange (intonation width)
 // and playback gain, and the face pins the matching
 // expression preset while that sentence plays. Base speed
-// stays the user's 1.3; feelings bend around it, never so
-// far that words blur. Pure for tests.
+// is the user's 1.5 (2026-12-24, raised from 1.3) and the
+// bends are deliberately a little exaggerated. Felis tags
+// each sentence with its feeling ([joy] etc, same day);
+// the tag wins over the keyword guess below and is never
+// shown or spoken. Pure for tests.
 const VOICE_TONES = {
-  neutral: { speed: 1.3, pitchShift: 0, pitchRange: 1, gain: 1, expression: null },
-  joy: { speed: 1.38, pitchShift: 0.058, pitchRange: 1.18, gain: 1.05, expression: 'joy' },
-  shy: { speed: 1.18, pitchShift: 0.04, pitchRange: 0.9, gain: 0.85, expression: 'shy' },
-  whisper: { speed: 1.1, pitchShift: 0.02, pitchRange: 0.8, gain: 0.6, expression: 'shy' },
-  surprised: { speed: 1.42, pitchShift: 0.09, pitchRange: 1.3, gain: 1.08, expression: 'surprised' },
-  worried: { speed: 1.14, pitchShift: -0.04, pitchRange: 0.82, gain: 0.88, expression: 'worried' },
-  sorrow: { speed: 1.1, pitchShift: -0.06, pitchRange: 0.78, gain: 0.85, expression: 'sorrow' },
-  sleepy: { speed: 1.02, pitchShift: -0.07, pitchRange: 0.72, gain: 0.8, expression: 'sleepy' },
-  thinking: { speed: 1.16, pitchShift: -0.02, pitchRange: 0.88, gain: 0.95, expression: 'thinking' },
-  anger: { speed: 1.36, pitchShift: -0.03, pitchRange: 1.15, gain: 1.05, expression: 'anger' },
+  neutral: { speed: 1.5, pitchShift: 0, pitchRange: 1, gain: 1, expression: null },
+  joy: { speed: 1.63, pitchShift: 0.085, pitchRange: 1.28, gain: 1.1, expression: 'joy' },
+  shy: { speed: 1.33, pitchShift: 0.06, pitchRange: 0.8, gain: 0.75, expression: 'shy' },
+  whisper: { speed: 1.2, pitchShift: 0.03, pitchRange: 0.65, gain: 0.42, expression: 'shy' },
+  surprised: { speed: 1.7, pitchShift: 0.13, pitchRange: 1.45, gain: 1.18, expression: 'surprised' },
+  worried: { speed: 1.28, pitchShift: -0.06, pitchRange: 0.72, gain: 0.8, expression: 'worried' },
+  sorrow: { speed: 1.22, pitchShift: -0.09, pitchRange: 0.65, gain: 0.75, expression: 'sorrow' },
+  sleepy: { speed: 1.12, pitchShift: -0.105, pitchRange: 0.58, gain: 0.7, expression: 'sleepy' },
+  thinking: { speed: 1.32, pitchShift: -0.03, pitchRange: 0.8, gain: 0.92, expression: 'thinking' },
+  anger: { speed: 1.6, pitchShift: -0.045, pitchRange: 1.28, gain: 1.12, expression: 'anger' },
 };
+const EMOTION_TAG_RE =
+  /\[(neutral|joy|shy|whisper|surprised|worried|sorrow|sleepy|thinking|anger)\]/g;
+export function stripEmotionTags(text) {
+  return String(text ?? '').replace(EMOTION_TAG_RE, '');
+}
 export function voiceToneFor(text) {
-  const t = String(text ?? '');
+  const raw = String(text ?? '');
   const pick = (emotion) => ({ emotion, ...VOICE_TONES[emotion] });
+  const tagged = raw.match(
+    /^\s*\[(neutral|joy|shy|whisper|surprised|worried|sorrow|sleepy|thinking|anger)\]/);
+  if (tagged) return pick(tagged[1]);
+  const t = stripEmotionTags(raw);
   if (/内緒|ひそひそ|囁|ないしょ/.test(t)) return pick('whisper');
   if (/眠い|ねむい|おやすみ|ふぁ[あぁ]|あくび/.test(t)) return pick('sleepy');
   if (/えっ|わっ|きゃ|！？|\?!|びっくり|まじ|本当に？/.test(t)) {
@@ -271,7 +283,7 @@ export function utteranceToSend(text) {
 // relay. normalizeVoiceChoice maps any stored legacy
 // choice back to chibi.
 export const FELIS_VOICE_CHOICES = [
-  { id: 'chibi', label: 'フェリス（chibi・G80/H20合成）' },
+  { id: 'chibi', label: 'フェリス（chibi・G90/H10合成）' },
 ];
 export function normalizeVoiceChoice() {
   return 'chibi';
@@ -1387,8 +1399,10 @@ function initFelis() {
       }));
     } catch { /* bridge went away */ }
   }
-  async function playLiveSentence(text) {
-    const tone = voiceToneFor(text);
+  async function playLiveSentence(rawText) {
+    const tone = voiceToneFor(rawText);
+    const text = stripEmotionTags(rawText).trim();
+    if (!text) return;
     audioContext ??= new (window.AudioContext
       || window.webkitAudioContext)();
     await audioContext.resume();
@@ -1485,7 +1499,7 @@ function initFelis() {
         conversationState = 'speaking';
         applyConversationState();
       }
-      showFelisChat(message.text, message.final);
+      showFelisChat(stripEmotionTags(message.text), message.final);
       feedLiveVoice(message.text, message.final);
       if (!sawMouthFrames && !liveVoice) {
         const delta = Math.max(0,
