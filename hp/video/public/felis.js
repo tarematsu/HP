@@ -1891,13 +1891,6 @@ function initFelis() {
   let strokeStart = null;
   figure.addEventListener('pointerdown', (event) => {
     const { x, y } = figurePoint(event);
-    try {
-      bridge?.send(JSON.stringify({ type: 'touch-debug',
-        phase: 'down', x: +x.toFixed(3), y: +y.toFixed(3),
-        pointerType: event.pointerType,
-        onBody: FELIS_STATIC_AVATAR
-          ? onAvatarBody(x, y) : onFelisBody(x, y) }));
-    } catch { /* debug only */ }
     strokeStart = {
       id: event.pointerId,
       x: event.clientX, y: event.clientY,
@@ -1922,11 +1915,6 @@ function initFelis() {
         event.clientY - start.y),
       durationMs: performance.now() - start.at,
     });
-    try {
-      bridge?.send(JSON.stringify({ type: 'touch-debug',
-        phase: 'up', x: +x.toFixed(3), y: +y.toFixed(3),
-        action, startOnBody: start.onBody }));
-    } catch { /* debug only */ }
     // Report where the finger ended up.
     if (action) reportTouch(x, y, action);
   }, { passive: true });
