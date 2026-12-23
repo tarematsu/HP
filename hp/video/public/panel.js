@@ -36,13 +36,17 @@ export function dailyBackground(images, dateKey) {
   const pool = list(images).filter((value) =>
     typeof value === 'string'
     && /^(?:\/panel-bg\.svg|http:\/\/127\.0\.0\.1:17321\/panel-bg\/[\w.-]+\.(?:webp|png|jpe?g))$/.test(value));
-  if (!pool.length) return '';
+  // The painted SVG is only a fallback: once real saved
+  // backgrounds exist it leaves the draw (2026-12-24).
+  const saved = pool.filter((value) => value !== '/panel-bg.svg');
+  const draw = saved.length ? saved : pool;
+  if (!draw.length) return '';
   let hash = 0x811c9dc5;
   for (const ch of String(dateKey)) {
     hash ^= ch.codePointAt(0);
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
-  return pool[hash % pool.length];
+  return draw[hash % draw.length];
 }
 let backgroundDateKey = '';
 async function applyDailyBackground() {
