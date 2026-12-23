@@ -62,6 +62,28 @@ export function normalizeOutfitChoice(value) {
   return FELIS_OUTFIT_IDS.includes(value) ? value : null;
 }
 
+// Random outfit changes (2026-12-23 user request):
+// every few minutes she walks off-screen, changes into
+// a random outfit (base body included) and walks back.
+// Pure chooser/gate so the rules stay testable: never
+// during sleep hours, a call, or while she is away on
+// the TV box / already changing.
+export const FELIS_OUTFIT_CHANGE_MS = [5 * 60_000, 10 * 60_000];
+export function pickRandomOutfit(current, random = Math.random) {
+  const choices = [null, ...FELIS_OUTFIT_IDS]
+    .filter((id) => id !== current);
+  return choices[Math.min(choices.length - 1,
+    Math.floor(random() * choices.length))];
+}
+export function shouldChangeOutfit({
+  hour, state, hidden, reduced, present = true,
+  changing = false,
+}) {
+  return present && !changing && !isQuietHour(hour)
+    && (state === 'idle' || state === 'offline')
+    && !hidden && !reduced;
+}
+
 const CONVERSATION_STATES = ['idle', 'listening', 'speaking', 'offline'];
 const CONVERSATION_SCENES = [
   'joy', 'anger', 'sorrow', 'pleasure', 'greeting', 'listening',
@@ -578,6 +600,8 @@ function initFelis() {
   };
   let outfitChoice = readStoredOutfit();
   let outfitApplySeq = 0;
+  let outfitChanging = false;
+  let outfitChangeTimer = 0;
   const paintOutfitBar = () => {
     for (const button of outfitButtons) {
       button.setAttribute('aria-pressed',
@@ -585,14 +609,78 @@ function initFelis() {
           === outfitChoice));
     }
   };
-  async function applyOutfit(id, { revertTo = undefined } = {}) {
+  const outfitWait = (ms) => new Promise(
+    (resolve) => { setTimeout(resolve, ms); });
+  // Walk off-screen, swap while nobody can see, walk
+  // back (2026-12-23). Reuses the TV-trip travel spot /
+  // walk cycle. If the bridge takes her to the TV box
+  // mid-change, the swap lands directly while she is
+  // away and the bridge keeps owning the stage.
+  async function walkOutfitChange(id, seq) {
+    outfitChanging = true;
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    const spot = travelSpot();
+    const offX = dir > 0
+      ? innerWidth + spot.width * 0.2 : -spot.width * 1.2;
+    const walkMs = 1700;
+    try {
+      root.style.visibility = '';
+      figureApi.setEnabled(true);
+      setPose('stand');
+      root.style.transitionDuration = '650ms';
+      root.style.transitionTimingFunction = '';
+      root.style.transform = `translate(${spot.homeX.toFixed(0)}px, `
+        + `${spot.y.toFixed(0)}px) scale(${spot.scale})`;
+      await outfitWait(680);
+      if (seq !== outfitApplySeq || presence !== 'tablet') return null;
+      figureApi.setMoving?.(dir, 1.15);
+      root.style.transitionDuration = `${walkMs}ms`;
+      root.style.transitionTimingFunction = 'linear';
+      root.style.transform = `translate(${offX.toFixed(0)}px, `
+        + `${spot.y.toFixed(0)}px) scale(${spot.scale})`;
+      await outfitWait(walkMs + 40);
+      figureApi.setMoving?.(0);
+      // Off-screen now: the actual change.
+      const ok = await felis3d.setOutfit(id).catch(() => false);
+      await outfitWait(350);
+      if (seq !== outfitApplySeq || presence !== 'tablet') return ok;
+      figureApi.setMoving?.(-dir, 1.15);
+      root.style.transitionDuration = `${walkMs}ms`;
+      root.style.transform = `translate(${spot.homeX.toFixed(0)}px, `
+        + `${spot.y.toFixed(0)}px) scale(${spot.scale})`;
+      await outfitWait(walkMs + 40);
+      figureApi.setMoving?.(0);
+      if (seq !== outfitApplySeq || presence !== 'tablet') return ok;
+      root.style.transitionDuration = '750ms';
+      root.style.transitionTimingFunction = '';
+      place();
+      await outfitWait(760);
+      return ok;
+    } finally {
+      outfitChanging = false;
+      figureApi.setMoving?.(0);
+      if (presence === 'tablet'
+          && seq === outfitApplySeq) place();
+    }
+  }
+  async function applyOutfit(id,
+    { revertTo = undefined, instant = false } = {}) {
     const seq = ++outfitApplySeq;
     outfitChoice = id;
     paintOutfitBar();
     storeOutfit(id);
+    scheduleOutfitChange();
     if (!felis3d) return; // applied once the figure is ready
     outfitBar?.classList.add('loading');
-    const ok = await felis3d.setOutfit(id).catch(() => false);
+    // A visible change walks off-screen first; restore
+    // on load, reduced motion, hidden page and away on
+    // the TV box swap directly (nobody sees it anyway).
+    const walk = !instant && !reduced && !document.hidden
+      && presence === 'tablet' && !outfitChanging;
+    let ok = walk ? await walkOutfitChange(id, seq) : null;
+    if (ok === null && seq === outfitApplySeq) {
+      ok = await felis3d.setOutfit(id).catch(() => false);
+    }
     if (seq !== outfitApplySeq) return; // a newer pick owns the bar
     outfitBar?.classList.remove('loading');
     if (!ok && revertTo !== undefined) {
@@ -600,6 +688,27 @@ function initFelis() {
       paintOutfitBar();
       storeOutfit(revertTo);
     }
+  }
+  // Random change timer: re-rolled after every change
+  // (manual picks included), deferred while busy.
+  function scheduleOutfitChange() {
+    clearTimeout(outfitChangeTimer);
+    outfitChangeTimer = setTimeout(() => {
+      if (!felis3d || !shouldChangeOutfit({
+        hour: new Date().getHours(),
+        state: conversationState,
+        hidden: document.hidden,
+        reduced,
+        present: presence === 'tablet',
+        changing: outfitChanging,
+      })) {
+        scheduleOutfitChange();
+        return;
+      }
+      applyOutfit(pickRandomOutfit(outfitChoice),
+        { revertTo: outfitChoice });
+    }, rand(FELIS_OUTFIT_CHANGE_MS[0],
+      FELIS_OUTFIT_CHANGE_MS[1]));
   }
   paintOutfitBar();
   // The bar scrolls horizontally; bring a restored pick
@@ -667,7 +776,8 @@ function initFelis() {
       // Restore the stored outfit (or one picked while the
       // figure was still loading); no rollback on failure,
       // the stored pick survives for the next load.
-      if (outfitChoice) applyOutfit(outfitChoice);
+      if (outfitChoice) applyOutfit(outfitChoice, { instant: true });
+      scheduleOutfitChange();
     }
     // Reveal only now: 3D on success, 2D fallback on failure,
     // with no flash of either old figure in between.

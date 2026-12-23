@@ -10,6 +10,9 @@ import {
   HUM_TUNES,
   humPlan,
   normalizeOutfitChoice,
+  pickRandomOutfit,
+  shouldChangeOutfit,
+  FELIS_OUTFIT_CHANGE_MS,
   isQuietHour,
   nextPose,
   FELIS_STAGE_SPOTS,
@@ -520,7 +523,7 @@ test('booth felis base is bundled, outfit layer lazy', async () => {
     assert.ok(!isFaceDecalMaterial(name), name);
   }
   assert.match(felis3dJs,
-    /!prim\.material\.alphaBlend\s*\n\s*&& !isFaceDecalMaterial/);
+    /!material\.alphaBlend\s*\n\s*&& !isFaceDecalMaterial\(material\.name\)/);
   for (const joint of ['Hips', 'Head', 'UpperArm.L', 'LowerArm.R',
     'UpperLeg.L', 'Tail_001', 'Tail_005',
     'IndexProximal.L', 'ThumbDistal.R']) {
@@ -1683,7 +1686,7 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.match(felisJs, /localStorage\.getItem\(FELIS_OUTFIT_STORAGE_KEY\)/);
   assert.match(felisJs, /localStorage\.setItem\(FELIS_OUTFIT_STORAGE_KEY, id\)/);
   assert.match(felisJs, /felis3d\.setOutfit\(id\)/);
-  assert.match(felisJs, /if \(outfitChoice\) applyOutfit\(outfitChoice\)/);
+  assert.match(felisJs, /applyOutfit\(outfitChoice, \{ instant: true \}\)/);
   assert.match(felisJs, /revertTo: outfitChoice/);
   assert.doesNotMatch(felisJs, /fetch\(/);
   // Bust: enlarged on the base body, morph back to the
@@ -1716,6 +1719,43 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   // blended see-through (2026-12-23). BLEND lenses keep
   // their alpha.
   assert.match(felis3dJs,
-    /base\.rgb \/= max\(base\.a, 0\.5\);\s+base\.a = 1\.0;/);
+    /base\.rgb \/= max\(base\.a, 0\.35\);\s+base\.a = 1\.0;/);
+  // BLEND cloth with an opaque factor (winter outfit:
+  // every material BLEND alpha 1) becomes MASK cutout
+  // on outfit layers only, so it writes depth and the
+  // back panels stop X-raying through the front; low-
+  // alpha lenses stay BLEND (2026-12-23 see-through fix).
+  const { opaqueOutfitMaterial } =
+    await import('../public/felis3d.js');
+  const cloth = opaqueOutfitMaterial({
+    name: 'winter-coat', alphaBlend: true,
+    alphaTest: false, color: [1, 1, 1, 1],
+  });
+  assert.equal(cloth.alphaBlend, false);
+  assert.equal(cloth.alphaTest, true);
+  assert.equal(cloth.alphaCutoff, 0.45);
+  const lens = { name: 'lens', alphaBlend: true,
+    alphaTest: false, color: [0.85, 0.92, 1, 0.28] };
+  assert.equal(opaqueOutfitMaterial(lens), lens);
+  assert.match(felis3dJs,
+    /registerNames\s*\? prim\.material : opaqueOutfitMaterial/);
+  assert.match(felis3dJs, /uAlphaTest > 0\.0 && base\.a < uAlphaTest/);
+  // Random outfit changes: walk off-screen, swap,
+  // walk back; gated out of sleep hours / calls / away.
+  assert.deepEqual(FELIS_OUTFIT_CHANGE_MS,
+    [5 * 60_000, 10 * 60_000]);
+  assert.notEqual(pickRandomOutfit('winter', () => 0), 'winter');
+  assert.equal(pickRandomOutfit(null, () => 0), 'winter');
+  assert.equal(shouldChangeOutfit({ hour: 9, state: 'idle',
+    hidden: false, reduced: false }), true);
+  assert.equal(shouldChangeOutfit({ hour: 13, state: 'idle',
+    hidden: false, reduced: false }), false);
+  assert.equal(shouldChangeOutfit({ hour: 9, state: 'speaking',
+    hidden: false, reduced: false }), false);
+  assert.equal(shouldChangeOutfit({ hour: 9, state: 'idle',
+    hidden: false, reduced: false, present: false }), false);
+  assert.match(felisJs, /async function walkOutfitChange/);
+  assert.match(felisJs, /pickRandomOutfit\(outfitChoice\)/);
+  assert.match(felisJs, /scheduleOutfitChange\(\);/);
   assert.doesNotMatch(felis3dJs, /https?:\/\//);
 });

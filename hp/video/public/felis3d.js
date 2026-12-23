@@ -72,6 +72,28 @@ export const normalizeFelisOutfit = (id) => {
   }
   return felisOutfitUrl(id) ? id : undefined;
 };
+// Outfit cloth must never read see-through (2026-12-23
+// user report). Some BOOTH outfits export every cloth
+// material as BLEND with factor alpha 1 (winter): drawn
+// without depth writes, back panels and inner layers
+// overpaint the front and the outfit looks X-rayed.
+// BLEND with an opaque factor is cloth, not translucency,
+// so it becomes MASK cutout (opaque, depth-writing,
+// outline kept). Genuinely translucent pieces carry a
+// low factor alpha (glasses lenses 0.28-0.35) and stay
+// BLEND. Base-body face decals are BLEND alpha 1 too,
+// which is why this is applied to outfit layers only.
+export const opaqueOutfitMaterial = (material) => {
+  if (!material?.alphaBlend || (material.color?.[3] ?? 1) < 0.99) {
+    return material;
+  }
+  return {
+    ...material,
+    alphaBlend: false,
+    alphaTest: true,
+    alphaCutoff: material.alphaCutoff ?? 0.45,
+  };
+};
 export const FELIS_GOLD_TINT = [1.0, 0.76, 0.32, 1];
 export const isHairOrEarMaterial = (name) =>
   /hair|(?<![a-z])ears?(?![a-z])|kami|mimi|nekomimi/i.test(name || '');
@@ -1417,6 +1439,7 @@ function parseGlb(buffer, jointNames = FELIS_CORE_JOINTS) {
       texture: pbr.baseColorTexture
         ? json.textures[pbr.baseColorTexture.index].source : -1,
       alphaTest: m.alphaMode === 'MASK',
+      alphaCutoff: m.alphaCutoff ?? 0.5,
       // Translucent cloth (lace, veils) on outfit layers:
       // drawn after opaque items without writing depth.
       alphaBlend: m.alphaMode === 'BLEND',
@@ -1575,12 +1598,12 @@ void main() {
     if (uUseTex > 0.5) ob *= texture2D(uTex, vUv);
     else ob.rgb = pow(ob.rgb, vec3(0.4545));
     ob.rgb *= vColor;
-    if (uAlphaTest > 0.5 && ob.a < 0.5) discard;
+    if (uAlphaTest > 0.0 && ob.a < uAlphaTest) discard;
     // MASK cutout: mip averaging with the atlas's unused
     // transparent (black) texels drags sampled alpha below
     // 1 and darkens RGB with it; un-premultiply so the
     // surviving texels keep their authored colour.
-    if (uAlphaTest > 0.5) ob.rgb /= max(ob.a, 0.5);
+    if (uAlphaTest > 0.0) ob.rgb /= max(ob.a, 0.35);
     gl_FragColor = vec4(ob.rgb * uOutlineStyle.rgb,
       uOutlineStyle.a);
     return;
@@ -1589,7 +1612,7 @@ void main() {
   if (uUseTex > 0.5) base *= texture2D(uTex, vUv);
   else base.rgb = pow(base.rgb, vec3(0.4545));
   base.rgb *= vColor;
-  if (uAlphaTest > 0.5 && base.a < 0.5) discard;
+  if (uAlphaTest > 0.0 && base.a < uAlphaTest) discard;
   // MASK is cutout only, never translucent: the BOOTH
   // outfit textures are PNG atlases whose unused regions
   // are transparent black, so mip averaging pulled the
@@ -1598,8 +1621,8 @@ void main() {
   // textured witch/winter outfits were unaffected).
   // Force opaque and un-premultiply the mip-darkened RGB.
   // BLEND pieces (glasses lenses) keep their alpha.
-  if (uAlphaTest > 0.5) {
-    base.rgb /= max(base.a, 0.5);
+  if (uAlphaTest > 0.0) {
+    base.rgb /= max(base.a, 0.35);
     base.a = 1.0;
   }
   // Cheek blush blooms with shy/joy/ecstasy (uBlush set
@@ -1801,6 +1824,11 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           && (registerNames || !seenOutfitMeshes.has(node.mesh))) {
         seenOutfitMeshes.add(node.mesh);
         for (const prim of source.meshes[node.mesh]) {
+          // Outfit layers only (registerNames=false):
+          // opaque-factor BLEND cloth becomes cutout so
+          // it writes depth and cannot look see-through.
+          const material = registerNames
+            ? prim.material : opaqueOutfitMaterial(prim.material);
           const mk = (data, itemSize) => {
             const buf = gl.createBuffer();
             gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -1835,7 +1863,7 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             // (material 'Body'); the transplanted face's
             // eye/mouth layers share the morphs but their
             // UVs would put blush on the iris.
-            face: prim.material.name === 'Body'
+            face: material.name === 'Body'
               && Boolean(prim.exprJoy),
             skinned: Boolean(prim.joint && prim.weight),
             // Which model's skin (inverse-bind matrices)
@@ -1847,9 +1875,9 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             count: prim.index.length,
             indexType: prim.index instanceof Uint32Array
               ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
-            material: prim.material,
-            tex: prim.material.texture >= 0
-              ? sourceTextures[prim.material.texture] : null,
+            material,
+            tex: material.texture >= 0
+              ? sourceTextures[material.texture] : null,
             // Outline on both figures now (lilToon stand-in);
             // the illustration keeps its face-shell exceptions.
             // Translucent cloth gets no outline shell: the
@@ -1859,8 +1887,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
             // transparent textures turned the hull into black
             // rectangles over the eyes and brows (2026-12-23).
             outline: (imported || !NO_OUTLINE.test(node.name))
-              && !prim.material.alphaBlend
-              && !isFaceDecalMaterial(prim.material.name),
+              && !material.alphaBlend
+              && !isFaceDecalMaterial(material.name),
           });
         }
       }
@@ -4012,7 +4040,8 @@ export async function createFelis3D(canvas, kind = 'illustration') {
           gl.uniform1i(loc.uTex, 0);
         }
         gl.uniform4fv(loc.uColor, item.material.color);
-        gl.uniform1f(loc.uAlphaTest, item.material.alphaTest ? 1 : 0);
+        gl.uniform1f(loc.uAlphaTest, item.material.alphaTest
+          ? (item.material.alphaCutoff ?? 0.5) : 0);
         const gloss = item.material.gloss || glossOfMaterial('');
         gl.uniform4f(loc.uGloss, gloss[0], gloss[1], gloss[2], gloss[3]);
         gl.uniform1f(loc.uHairBand, gloss[4]);
