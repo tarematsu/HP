@@ -24,7 +24,7 @@ export function withSecurityHeaders(response, env) {
   const headers = new Headers(response.headers);
   headers.set('x-content-type-options', 'nosniff');
   headers.set('referrer-policy', 'no-referrer');
-  headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+  headers.set('permissions-policy', 'camera=(), microphone=(self), geolocation=()');
   headers.set('content-security-policy', contentSecurityPolicy(env));
   return new Response(response.body, {
     status: response.status,

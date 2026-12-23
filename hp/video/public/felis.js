@@ -246,6 +246,20 @@ export function voiceToneFor(text) {
   return pick('neutral');
 }
 
+// Local chibi-asr gate (2026-12-23): an utterance is sent
+// to Muse as a text message only when at least three real
+// characters were recognized -- silence, noise and short
+// back-channels stay on the tablet and cost nothing. A
+// lone "Help" is the known ambient misrecognition. Pure
+// for tests.
+export function utteranceToSend(text) {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (/^help$/i.test(trimmed)) return null;
+  const counted = trimmed.replace(/[\s。、！？!?・…,.]/g, '');
+  return counted.length >= 3 ? trimmed : null;
+}
+
 // The user works nights and sleeps roughly 12:00-20:00 JST.
 // The bridge stops wake-word listening in that window; the
 // panel only mirrors the state it is told about.
@@ -556,6 +570,9 @@ function initFelis() {
   let ttsChain = Promise.resolve();
   let liveQueue = 0;
   let audioContext = null;
+  let asrStarted = false;
+  let asrWorker = null;
+  let asrGateUntil = 0;
   // Standing is the default and only pose (2026-12-23).
   let currentPose = 'stand';
   // Where she is: tablet (home) / leaving / away (TV box)
@@ -1473,6 +1490,96 @@ function initFelis() {
     }
   }
 
+  // --- local speech recognition (chibi-asr) ----------------
+  // Message-only conversation (2026-12-23 user request):
+  // the microphone is recognized on-device, utterances of
+  // three or more characters go to the bridge as text, and
+  // her reply comes back as text for chibi-tts. No voice
+  // call, no wake word, no audio leaves the tablet. While
+  // she speaks the mic is gated so she does not hear
+  // herself; the worker drops the partial utterance then.
+  function startLocalAsr() {
+    if (asrStarted) return;
+    asrStarted = true;
+    (async () => {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      const context = new (window.AudioContext
+        || window.webkitAudioContext)({ sampleRate: 16000 });
+      await context.resume();
+      await context.audioWorklet.addModule('/felis-mic-worklet.js');
+      const source = context.createMediaStreamSource(stream);
+      const tap = new AudioWorkletNode(context, 'felis-mic');
+      // Keep the graph pulled without audible output.
+      const mute = context.createGain();
+      mute.gain.value = 0;
+      source.connect(tap).connect(mute)
+        .connect(context.destination);
+      asrWorker = new Worker('/felis-asr-worker.js',
+        { type: 'module' });
+      asrWorker.onmessage = (event) => {
+        const { type, text } = event.data ?? {};
+        if (type === 'partial') {
+          if (chatState && text) {
+            chatState.textContent = text;
+            chatState.hidden = false;
+          }
+          return;
+        }
+        if (type !== 'utterance') return;
+        const send = utteranceToSend(text);
+        if (!send || !bridge || bridge.readyState !== 1) return;
+        try {
+          bridge.send(JSON.stringify(
+            { type: 'utterance', text: send }));
+        } catch { /* bridge went away */ }
+      };
+      asrWorker.onerror = () => { asrWorker = null; };
+      // Batch worklet frames to ~100ms of 16kHz Int16.
+      let pending = [];
+      let pendingSamples = 0;
+      tap.port.onmessage = (event) => {
+        if (liveQueue > 0
+            || conversationState === 'speaking'
+            || Date.now() < asrGateUntil) {
+          if (pendingSamples) {
+            pending = [];
+            pendingSamples = 0;
+            asrWorker?.postMessage({ type: 'reset' });
+          }
+          asrGateUntil = Date.now() + 600;
+          return;
+        }
+        pending.push(event.data);
+        pendingSamples += event.data.length;
+        if (pendingSamples < 1600) return;
+        const samples = new Int16Array(pendingSamples);
+        let offset = 0;
+        for (const chunk of pending) {
+          for (let i = 0; i < chunk.length; i += 1) {
+            const v = Math.max(-1, Math.min(1, chunk[i]));
+            samples[offset] = Math.round(v * 32767);
+            offset += 1;
+          }
+        }
+        pending = [];
+        pendingSamples = 0;
+        asrWorker?.postMessage(
+          { type: 'audio', samples }, [samples.buffer]);
+      };
+    })().catch(() => {
+      // No mic / no permission: she stays touch-and-chatter
+      // only, exactly as before local ASR.
+      asrStarted = false;
+    });
+  }
+
   // Loopback bridge client with quiet backoff: on devices
   // without the bridge this simply never connects and she
   // stays a silent resident figure. No cloud traffic.
@@ -1502,6 +1609,7 @@ function initFelis() {
         applyConversationState();
       }
       sendEnv();
+      startLocalAsr();
     });
     socket.addEventListener('message', (event) => {
       handleConversationMessage(event.data);

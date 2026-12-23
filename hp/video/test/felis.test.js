@@ -26,6 +26,7 @@ import {
   tickleZone,
   touchGesture,
   touchPart,
+  utteranceToSend,
   voiceToneFor,
 } from '../public/felis.js';
 import {
@@ -1782,4 +1783,14 @@ test('outfit bar picks a lazy outfit layer over the base body', async () => {
   assert.match(felisJs, /pickRandomOutfit\(outfitChoice\)/);
   assert.match(felisJs, /scheduleOutfitChange\(\);/);
   assert.doesNotMatch(felis3dJs, /https?:\/\//);
+});
+
+test('local ASR gate: only three-plus characters are sent', () => {
+  assert.equal(utteranceToSend(''), null);
+  assert.equal(utteranceToSend('うん'), null);
+  assert.equal(utteranceToSend('はい。'), null);
+  assert.equal(utteranceToSend('Help'), null);
+  assert.equal(utteranceToSend('ただいま'), 'ただいま');
+  assert.equal(utteranceToSend(' 今日は暑いね。 '), '今日は暑いね。');
+  assert.equal(utteranceToSend(null), null);
 });
