@@ -10,8 +10,12 @@
 // back/from-above/from-below) lets her walk in profile,
 // turn her back while idling, and be seen from above or
 // below on a strong gaze; view swaps hide in a rotation
-// squeeze. Same-origin sprites only, no library/WASM,
-// 30fps, paused while hidden; the procedural figure below
+// squeeze. Same-origin sprites only, no library/WASM;
+// parts are pre-cut into cropped canvases at load and the
+// stage renders at 2.5x backing resolution with spring
+// physics (hair, skirt, arms, head lag) at up to 60fps,
+// dropping to 30fps if a frame runs long. Paused while
+// hidden; the procedural figure below
 // covers pre-load and load failure. felis.js owns
 // behaviour and drives this module's state API.
 
@@ -43,74 +47,93 @@ export const FELIS2D_VIEWS = {
 };
 const SPRITE_PARTS = {
   head: {
-    joint: [0.49, 0.20],
+    joint: [0.49, 0.19],
     poly: [[0.10, 0.10], [0.14, 0.04], [0.30, 0.01], [0.50, 0],
       [0.68, 0.01], [0.82, 0.05], [0.87, 0.11], [0.83, 0.185],
-      [0.70, 0.215], [0.58, 0.20], [0.49, 0.215], [0.38, 0.20],
-      [0.26, 0.215], [0.13, 0.19], [0.09, 0.15]],
+      [0.70, 0.205], [0.58, 0.19], [0.49, 0.205], [0.38, 0.19],
+      [0.26, 0.205], [0.13, 0.185], [0.09, 0.15]],
   },
   // Arms split at the elbow, legs at the knee; polygons
   // overlap so bends never open a gap, and forearm/shin
   // transforms chain to the upper arm/thigh.
   armL: {
-    joint: [0.205, 0.235],
-    poly: [[0.22, 0.21], [0.12, 0.225], [0.09, 0.315], [0.13, 0.34],
-      [0.145, 0.42], [0.25, 0.42], [0.26, 0.32], [0.26, 0.235]],
+    joint: [0.205, 0.22],
+    poly: [[0.22, 0.195], [0.12, 0.21], [0.09, 0.30], [0.13, 0.33],
+      [0.145, 0.385], [0.25, 0.385], [0.26, 0.305], [0.26, 0.22]],
   },
   foreL: {
-    joint: [0.19, 0.40],
-    poly: [[0.13, 0.36], [0.25, 0.36], [0.235, 0.40], [0.24, 0.565],
-      [0.175, 0.575], [0.145, 0.52], [0.15, 0.40]],
+    joint: [0.19, 0.345],
+    poly: [[0.13, 0.315], [0.25, 0.315], [0.235, 0.35], [0.24, 0.55],
+      [0.175, 0.56], [0.145, 0.50], [0.15, 0.35]],
   },
   armR: {
-    joint: [0.755, 0.235],
-    poly: [[0.74, 0.21], [0.84, 0.225], [0.87, 0.315], [0.83, 0.34],
-      [0.815, 0.42], [0.71, 0.42], [0.70, 0.32], [0.70, 0.235]],
+    joint: [0.755, 0.22],
+    poly: [[0.74, 0.195], [0.84, 0.21], [0.87, 0.30], [0.83, 0.33],
+      [0.815, 0.385], [0.71, 0.385], [0.70, 0.305], [0.70, 0.22]],
   },
   foreR: {
-    joint: [0.77, 0.40],
-    poly: [[0.83, 0.36], [0.71, 0.36], [0.725, 0.40], [0.72, 0.565],
-      [0.785, 0.575], [0.815, 0.52], [0.81, 0.40]],
+    joint: [0.77, 0.345],
+    poly: [[0.83, 0.315], [0.71, 0.315], [0.725, 0.35], [0.72, 0.55],
+      [0.785, 0.56], [0.815, 0.50], [0.81, 0.35]],
   },
   skirt: {
-    joint: [0.48, 0.36],
-    poly: [[0.26, 0.345], [0.70, 0.345], [0.97, 0.575], [0.88, 0.605],
-      [0.48, 0.615], [0.09, 0.605], [0.02, 0.575]],
+    joint: [0.48, 0.335],
+    poly: [[0.26, 0.325], [0.70, 0.325], [0.98, 0.545], [0.89, 0.575],
+      [0.48, 0.585], [0.08, 0.575], [0.01, 0.545]],
   },
   legL: {
-    joint: [0.285, 0.585],
-    poly: [[0.20, 0.585], [0.37, 0.585], [0.375, 0.775], [0.195, 0.775],
+    joint: [0.285, 0.565],
+    poly: [[0.20, 0.565], [0.37, 0.565], [0.375, 0.76], [0.195, 0.76],
       [0.19, 0.68]],
   },
   shinL: {
-    joint: [0.285, 0.75],
-    poly: [[0.195, 0.72], [0.375, 0.72], [0.39, 0.998], [0.175, 0.998]],
+    joint: [0.285, 0.735],
+    poly: [[0.195, 0.705], [0.375, 0.705], [0.39, 0.998], [0.175, 0.998]],
   },
   legR: {
-    joint: [0.625, 0.585],
-    poly: [[0.54, 0.585], [0.71, 0.585], [0.715, 0.775], [0.535, 0.775],
+    joint: [0.625, 0.565],
+    poly: [[0.54, 0.565], [0.71, 0.565], [0.715, 0.76], [0.535, 0.76],
       [0.53, 0.68]],
   },
   shinR: {
-    joint: [0.625, 0.75],
-    poly: [[0.535, 0.72], [0.715, 0.72], [0.74, 0.998], [0.515, 0.998]],
+    joint: [0.625, 0.735],
+    poly: [[0.535, 0.705], [0.715, 0.705], [0.74, 0.998], [0.515, 0.998]],
+  },
+  // Side hair locks, drawn again over the head with spring
+  // lag (the head underneath fills any gap they swing away
+  // from) -- the classic Live2D hair-physics read.
+  lockL: {
+    joint: [0.20, 0.075],
+    poly: [[0.24, 0.05], [0.13, 0.07], [0.085, 0.13], [0.10, 0.20],
+      [0.16, 0.235], [0.25, 0.225], [0.29, 0.16], [0.28, 0.09]],
+  },
+  lockR: {
+    joint: [0.76, 0.075],
+    poly: [[0.72, 0.05], [0.83, 0.07], [0.875, 0.13], [0.86, 0.20],
+      [0.80, 0.235], [0.71, 0.225], [0.67, 0.16], [0.68, 0.09]],
   },
 };
 // Whole-limb outlines: torso is the sprite minus these
 // (split parts overlap, so cannot be the cut-out); the
 // skirt clip excludes the arms resting over it.
 const SPRITE_LIMBS = [
-  [[0.22,0.21],[0.12,0.225],[0.09,0.315],[0.13,0.34],[0.15,0.40],[0.145,0.52],[0.175,0.575],[0.24,0.565],[0.235,0.40],[0.26,0.32],[0.26,0.235]],
-  [[0.74,0.21],[0.84,0.225],[0.87,0.315],[0.83,0.34],[0.81,0.40],[0.815,0.52],[0.785,0.575],[0.72,0.565],[0.725,0.40],[0.70,0.32],[0.70,0.235]],
-  [[0.20,0.585],[0.37,0.585],[0.39,0.998],[0.175,0.998],[0.19,0.68]],
-  [[0.54,0.585],[0.71,0.585],[0.74,0.998],[0.515,0.998],[0.53,0.68]],
+  [[0.22,0.195],[0.12,0.21],[0.09,0.30],[0.13,0.33],[0.15,0.35],[0.145,0.50],[0.175,0.56],[0.24,0.55],[0.235,0.35],[0.26,0.305],[0.26,0.22]],
+  [[0.74,0.195],[0.84,0.21],[0.87,0.30],[0.83,0.33],[0.81,0.35],[0.815,0.50],[0.785,0.56],[0.72,0.55],[0.725,0.35],[0.70,0.305],[0.70,0.22]],
+  [[0.20,0.565],[0.37,0.565],[0.39,0.998],[0.175,0.998],[0.19,0.68]],
+  [[0.54,0.565],[0.71,0.565],[0.74,0.998],[0.515,0.998],[0.53,0.68]],
 ];
 // Overlay landmarks.
-const SPRITE_EYES = [[0.405, 0.12], [0.59, 0.12]];
-const SPRITE_MOUTH = [0.50, 0.155];
+const SPRITE_EYES = [[0.40, 0.117], [0.603, 0.117]];
+const SPRITE_MOUTH = [0.50, 0.146];
 
 const W = 480;
 const H = 702;
+// Backing-store supersampling: the stage is displayed
+// about 2.4x its logical size on the tablet, so a 480px
+// canvas was the main source of blur. All drawing stays
+// in logical coordinates under this transform.
+export const FELIS2D_RENDER_SCALE = 2.5;
+export const FELIS2D_FRAME_MS = 1000 / 60;
 const SKIN = '#ffe9d2';
 const SKIN_SHADE = '#f3c9a2';
 const HAIR_DARK = '#c98f3d';
@@ -123,11 +146,33 @@ function ease(cur, target, dt, rate) {
   return cur + (target - cur) * (1 - Math.exp(-rate * dt));
 }
 
+// Face parameters per expression/scene: eye openness,
+// blush, brow angle, smile, head tilt, gaze height.
+const EXPRESSIONS = {
+  neutral: { eye: 1, blush: 0, brow: 0, smile: 0, tilt: 0, gazeY: 0 },
+  joy: { eye: 0.72, blush: 0.7, brow: -0.4, smile: 1, tilt: 0.03, gazeY: 0 },
+  pleasure: { eye: 0.65, blush: 0.8, brow: -0.4, smile: 1, tilt: 0.04, gazeY: 0 },
+  greeting: { eye: 0.9, blush: 0.3, brow: -0.2, smile: 0.8, tilt: 0.02, gazeY: 0 },
+  shy: { eye: 0.8, blush: 1, brow: 0.3, smile: 0.5, tilt: 0.06, gazeY: 0.25 },
+  surprised: { eye: 1.15, blush: 0.2, brow: -1, smile: 0, tilt: -0.02, gazeY: -0.1 },
+  worried: { eye: 0.9, blush: 0, brow: 1, smile: 0, tilt: 0.03, gazeY: 0.1 },
+  sorrow: { eye: 0.75, blush: 0, brow: 0.8, smile: 0, tilt: 0.05, gazeY: 0.3 },
+  sleepy: { eye: 0.45, blush: 0.2, brow: 0.1, smile: 0.2, tilt: 0.07, gazeY: 0.2 },
+  thinking: { eye: 0.9, blush: 0, brow: 0.4, smile: 0.1, tilt: 0.08, gazeY: -0.2 },
+  anger: { eye: 0.85, blush: 0.3, brow: -0.8, smile: 0, tilt: -0.03, gazeY: 0 },
+  listening: { eye: 1, blush: 0.1, brow: -0.2, smile: 0.3, tilt: 0.05, gazeY: 0 },
+  explaining: { eye: 0.95, blush: 0.1, brow: -0.2, smile: 0.5, tilt: 0.02, gazeY: 0 },
+};
+
 export function createFelis2D(canvas) {
   const ctx = canvas?.getContext ? canvas.getContext('2d') : null;
   if (!ctx) return null;
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = W * FELIS2D_RENDER_SCALE;
+  canvas.height = H * FELIS2D_RENDER_SCALE;
+  ctx.setTransform(FELIS2D_RENDER_SCALE, 0, 0,
+    FELIS2D_RENDER_SCALE, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   // The illustration sprite; the procedural figure covers
   // the frames before it arrives and any load failure.
@@ -139,6 +184,11 @@ export function createFelis2D(canvas) {
   // Masked variants baked at load (torso/skirt): an
   // evenodd clip cannot subtract a sticking-out polygon.
   let spriteTorso = null, spriteSkirt = null;
+  // Pre-cut part canvases (cropped to each polygon's bbox)
+  // so a frame draws small images instead of clipping the
+  // whole 720x2249 sprite a dozen times -- what makes the
+  // 2.5x backing store and 60fps affordable on the tablet.
+  let partCanvases = null;
   function maskedSprite(exclude) {
     const c = document.createElement('canvas');
     c.width = sprite.width; c.height = sprite.height;
@@ -154,6 +204,32 @@ export function createFelis2D(canvas) {
     g.fill();
     return c;
   }
+  // Crop one polygon out of an image into its own canvas;
+  // returns the canvas plus its normalized bbox so drawing
+  // can place it back in sprite space.
+  function cutPart(poly, img) {
+    const xs = poly.map(([x]) => x), ys = poly.map(([, y]) => y);
+    const x0 = Math.max(0, Math.min(...xs) - 0.004);
+    const y0 = Math.max(0, Math.min(...ys) - 0.004);
+    const x1 = Math.min(1, Math.max(...xs) + 0.004);
+    const y1 = Math.min(1, Math.max(...ys) + 0.004);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round((x1 - x0) * img.width));
+    c.height = Math.max(1, Math.round((y1 - y0) * img.height));
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, -x0 * img.width, -y0 * img.height);
+    g.globalCompositeOperation = 'destination-in';
+    g.beginPath();
+    poly.forEach(([x, y], i) => {
+      const px = (x - x0) * img.width, py = (y - y0) * img.height;
+      if (i) g.lineTo(px, py); else g.moveTo(px, py);
+    });
+    g.closePath();
+    g.fill();
+    return { canvas: c, x0, y0, w: x1 - x0, h: y1 - y0 };
+  }
   if (typeof Image !== 'undefined') {
     const img = new Image();
     img.onload = () => {
@@ -161,6 +237,14 @@ export function createFelis2D(canvas) {
       spriteTorso = maskedSprite([SPRITE_PARTS.head.poly,
         SPRITE_PARTS.skirt.poly, ...SPRITE_LIMBS]);
       spriteSkirt = maskedSprite(SPRITE_LIMBS.slice(0, 2));
+      partCanvases = {};
+      for (const [name, partDef] of Object.entries(SPRITE_PARTS)) {
+        partCanvases[name] = cutPart(partDef.poly,
+          name === 'skirt' ? spriteSkirt : sprite);
+      }
+      partCanvases.torso = cutPart(
+        [[0.07, 0.18], [0.93, 0.18], [0.93, 0.37], [0.07, 0.37]],
+        spriteTorso);
       draw();
     };
     img.onerror = () => { sprite = null; };
@@ -191,6 +275,17 @@ export function createFelis2D(canvas) {
     ticklePhase: 1, tickleSide: 1,
     hairLag: 0,
     hairVel: 0,
+    // Live2D-style secondary motion: springs that chase
+    // the body/head with lag and overshoot.
+    headX: 0, headY: 0,
+    skirtLag: 0, skirtVel: 0,
+    armLagL: 0, armVelL: 0, armLagR: 0, armVelR: 0,
+    bodyLean: 0, bodyVel: 0,
+    // Expression/scene face (setExpression/setScene):
+    // eased parameters, not a sprite swap.
+    expression: null, scene: null, sceneUntil: 0,
+    exprEye: 1, exprBlush: 0, exprBrow: 0, exprSmile: 0,
+    exprTilt: 0, exprGazeY: 0,
     // Pose blend amounts (0..1) and their targets; sleep is
     // lie + sleepy. Gestures hold briefly, then release.
     pose: 'stand',
@@ -210,6 +305,8 @@ export function createFelis2D(canvas) {
   let raf = 0;
   let last = 0;
   let lastDraw = 0;
+  let frameMs = FELIS2D_FRAME_MS;
+  let drawMsEma = 0;
 
   // --- shape helpers -----------------------------------------
   function ell(x, y, rx, ry, fill, rot = 0, stroke = false) {
@@ -293,7 +390,11 @@ export function createFelis2D(canvas) {
       ? 1 - Math.sin(s.blinkPhase * Math.PI) * 0.95 : 1;
     // Sleep closes the eyes; a stretch squeezes them shut.
     const eyeOpen = blinkOpen * (1 - sleepy * 0.94)
-      * (1 - s.stretch * 0.75);
+      * (1 - s.stretch * 0.75) * s.exprEye;
+    // Slow weight shift, counter-phased with the sway so
+    // she never reads as a rigid cut-out rocking in place.
+    const weightShift = still ? 0
+      : Math.sin(t * 0.32 + 1.2) * 2.4 + s.bodyLean;
 
     ctx.clearRect(0, 0, W, H);
 
@@ -793,9 +894,11 @@ export function createFelis2D(canvas) {
     // sitting squashes her toward the cushion, lying
     // reclines her along the floor (head left, feet right).
     // Sine bump keeps her head in canvas mid-recline.
-    ctx.translate(240 + lie * 185 + Math.sin(lie * Math.PI) * 36,
+    ctx.translate(240 + weightShift * (1 - lie)
+      + lie * 185 + Math.sin(lie * Math.PI) * 36,
       680 - lie * 24);
-    ctx.rotate((sway * 0.011 + swing * 0.02 + s.listenAmp * 0.035)
+    ctx.rotate((sway * 0.013 + swing * 0.02 + s.listenAmp * 0.035
+      + hop * s.tickleSide * 0.02)
       * (1 - lie) - lie * 1.38);
     const poseScale = 1 - lie * 0.42;
     ctx.scale(poseScale * (1 + sit * 0.04),
@@ -873,21 +976,21 @@ export function createFelis2D(canvas) {
     // Underlay plugs gaps rotated parts leave behind.
     ctx.save();
     ctx.scale(215, 672);
-    ell(0.49, 0.205, 0.06, 0.026, SKIN_SHADE);
-    ell(0.49, 0.23, 0.14, 0.034, CREAM);
+    ell(0.49, 0.195, 0.06, 0.026, SKIN_SHADE);
+    ell(0.49, 0.22, 0.14, 0.034, CREAM);
     ctx.beginPath();
-    ctx.moveTo(0.27, 0.225);
-    ctx.lineTo(0.69, 0.225);
-    ctx.lineTo(0.70, 0.36);
-    ctx.lineTo(0.26, 0.36);
+    ctx.moveTo(0.27, 0.215);
+    ctx.lineTo(0.69, 0.215);
+    ctx.lineTo(0.70, 0.34);
+    ctx.lineTo(0.26, 0.34);
     ctx.closePath();
     ctx.fillStyle = '#2b7f88';
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(0.29, 0.35);
-    ctx.lineTo(0.67, 0.35);
-    ctx.lineTo(0.86, 0.58);
-    ctx.quadraticCurveTo(0.48, 0.61, 0.11, 0.58);
+    ctx.moveTo(0.29, 0.33);
+    ctx.lineTo(0.67, 0.33);
+    ctx.lineTo(0.86, 0.55);
+    ctx.quadraticCurveTo(0.48, 0.58, 0.11, 0.55);
     ctx.closePath();
     ctx.fillStyle = '#256f79';
     ctx.fill();
@@ -911,19 +1014,27 @@ export function createFelis2D(canvas) {
       ctx.scale(scaleX, scaleY);
       ctx.translate(-joint[0] * 215, -joint[1] * 672);
     }
-    // chain: parent transform; img: masked variant.
+    // chain: parent transform. Parts draw from their
+    // pre-cut canvases; opts adds skew/offset for physics.
     function part(name, rot, scaleX = 1, scaleY = 1, img = null,
-      chain = null) {
-      const { poly } = SPRITE_PARTS[name];
+      chain = null, opts = null) {
       ctx.save();
       if (chain) {
         jointTransform(SPRITE_PARTS[chain[0]], chain[1],
           chain[2] ?? 1, chain[3] ?? 1);
       }
+      if (opts?.dx || opts?.dy) ctx.translate(opts.dx || 0, opts.dy || 0);
       jointTransform(SPRITE_PARTS[name], rot, scaleX, scaleY);
-      ctx.scale(215, 672);
-      clipPoly(poly);
-      ctx.drawImage(img || sprite, 0, 0, 1, 1);
+      if (opts?.skew) ctx.transform(1, 0, opts.skew, 1, 0, 0);
+      const cut = partCanvases?.[name];
+      if (cut && !img) {
+        ctx.drawImage(cut.canvas, cut.x0 * 215, cut.y0 * 672,
+          cut.w * 215, cut.h * 672);
+      } else {
+        ctx.scale(215, 672);
+        clipPoly(SPRITE_PARTS[name].poly);
+        ctx.drawImage(img || sprite, 0, 0, 1, 1);
+      }
       ctx.restore();
     }
 
@@ -938,15 +1049,25 @@ export function createFelis2D(canvas) {
         [`leg${side}`, thighRot, 1, thighScaleY]);
       part(`leg${side}`, thighRot, 1, thighScaleY);
     }
-    // Skirt sways with lag (masked variant, arms erased).
+    // Skirt: spring lag + hem skew (masked, arms erased).
     part('skirt',
-      (still ? 0 : Math.sin(t * 0.45 - 1.1) * 0.014) - swing * 0.03
-        + lie * 0.06,
-      1 + sit * 0.07, 1, spriteSkirt);
-    // Torso: masked variant.
+      s.skirtLag - swing * 0.03 + lie * 0.06,
+      1 + sit * 0.07 + Math.abs(s.skirtLag) * 0.25, 1,
+      null, null, { skew: s.skirtLag * 0.45 });
+    // Torso: masked variant, breathing around the waist
+    // (chest rises a touch more than the shoulders).
     ctx.save();
-    ctx.scale(215, 672);
-    ctx.drawImage(spriteTorso || sprite, 0, 0, 1, 1);
+    ctx.translate(0.49 * 215, 0.34 * 672);
+    ctx.scale(1 + breath * 0.004, 1 + breath * 0.006);
+    ctx.translate(-0.49 * 215, -0.34 * 672 + breath * 0.7);
+    if (partCanvases?.torso) {
+      const cut = partCanvases.torso;
+      ctx.drawImage(cut.canvas, cut.x0 * 215, cut.y0 * 672,
+        cut.w * 215, cut.h * 672);
+    } else {
+      ctx.scale(215, 672);
+      ctx.drawImage(spriteTorso || sprite, 0, 0, 1, 1);
+    }
     ctx.restore();
     // Arms: sway/swing, lap when sitting, up for
     // tickle/stretch/wave, one raised to listen.
@@ -954,45 +1075,70 @@ export function createFelis2D(canvas) {
     // rigid plank: wave flutters the forearm, sitting
     // folds hands into her lap, listening raises a hand.
     const flutter = still ? 0 : Math.sin(t * 9);
+    // Small alternating hand gestures while she talks.
+    const talkGesture = s.talking && !still
+      ? Math.sin(t * 2.7) * 0.045 + Math.sin(t * 4.3 + 1) * 0.02 : 0;
     const armL = -swing * 0.16 - sit * 0.22 + lie * 0.08
-      + hop * 0.35 + s.stretch * 2.0
+      + hop * 0.35 + s.stretch * 2.0 + s.armLagL + talkGesture
       + (still ? 0 : Math.sin(t * 0.45 - 1) * 0.02) * (1 - lie);
     const armR = swing * 0.16 + sit * 0.22 - lie * 0.08
-      - hop * 0.35 - s.stretch * 2.0
+      - hop * 0.35 - s.stretch * 2.0 + s.armLagR - talkGesture
       - s.wave * 2.15 - s.listenAmp * 0.15
       + (still ? 0 : Math.sin(t * 0.45 + 1) * 0.02) * (1 - lie);
     const foreL = -0.06 - swing * 0.10 - sit * 0.38
-      - hop * 0.15 - s.stretch * 0.35;
+      - hop * 0.15 - s.stretch * 0.35 + s.armLagL * 1.6
+      + talkGesture * 1.8;
     const foreR = 0.06 + swing * 0.10 + sit * 0.38
-      + hop * 0.15 + s.stretch * 0.35
+      + hop * 0.15 + s.stretch * 0.35 + s.armLagR * 1.6
+      - talkGesture * 1.8
       - s.wave * (0.45 - flutter * 0.35) - s.listenAmp * 2.3;
     part('foreL', foreL, 1, 1, null, ['armL', armL]);
     part('armL', armL);
     part('foreR', foreR, 1, 1, null, ['armR', armR]);
     part('armR', armR);
-    // Head: gaze, nod, listening lean, hair lag.
+    // Head: gaze with lag (eyes lead, head follows),
+    // talking nod, listening lean, fake-3D turn via
+    // squeeze + skew, expression tilt.
     const nod = s.talking && !still
-      ? Math.sin(t * 8.5) * 0.014 * (1 - lie) : 0;
-    const headRot = (s.tilt + s.gazeX * 0.05) * (1 - lie * 0.6) + nod
+      ? (Math.sin(t * 8.5) * 0.011 + Math.sin(t * 3.1) * 0.008)
+        * (1 - lie) : 0;
+    const headRot = (s.tilt + s.headX * 0.055 + s.exprTilt)
+        * (1 - lie * 0.6) + nod
       + (still ? 0 : Math.sin(t * 0.45 - 0.5) * 0.012) * (1 - lie)
       + s.listenAmp * 0.05 - s.stretch * 0.06 + lie * 0.12
-      + s.hairLag * 0.006;
-    ctx.save();
+      + s.hairLag * 0.004;
     const hj = SPRITE_PARTS.head.joint;
-    ctx.translate(hj[0] * 215 + s.gazeX * 5 + s.listenAmp * 2,
-      hj[1] * 672 + s.gazeY * 4 + breath * 1.1);
-    ctx.rotate(headRot);
-    ctx.translate(-hj[0] * 215, -hj[1] * 672);
-    ctx.scale(215, 672);
-    clipPoly(SPRITE_PARTS.head.poly);
-    ctx.drawImage(sprite, 0, 0, 1, 1);
-    ctx.restore();
-    // Overlays in head space (same transform, no clip).
+    function headTransform() {
+      ctx.translate(hj[0] * 215 + s.headX * 6.5 + s.listenAmp * 2,
+        hj[1] * 672 + s.headY * 4.5 + breath * 1.0);
+      ctx.rotate(headRot);
+      // Angle X/Y: squeeze and skew read as turning.
+      ctx.transform(1 - Math.abs(s.headX) * 0.045, s.headX * 0.02,
+        s.headY * 0.014, 1 - Math.abs(s.headY) * 0.02, 0, 0);
+      ctx.translate(-hj[0] * 215, -hj[1] * 672);
+    }
     ctx.save();
-    ctx.translate(hj[0] * 215 + s.gazeX * 5 + s.listenAmp * 2,
-      hj[1] * 672 + s.gazeY * 4 + breath * 1.1);
-    ctx.rotate(headRot);
-    ctx.translate(-hj[0] * 215, -hj[1] * 672);
+    headTransform();
+    if (partCanvases?.head) {
+      const cut = partCanvases.head;
+      ctx.drawImage(cut.canvas, cut.x0 * 215, cut.y0 * 672,
+        cut.w * 215, cut.h * 672);
+    } else {
+      ctx.scale(215, 672);
+      clipPoly(SPRITE_PARTS.head.poly);
+      ctx.drawImage(sprite, 0, 0, 1, 1);
+    }
+    ctx.restore();
+    // Hair locks swing over the head on their springs.
+    ctx.save();
+    headTransform();
+    const lockSwing = still ? 0 : s.hairLag * 0.012;
+    part('lockL', lockSwing + Math.sin(t * 0.9) * 0.006);
+    part('lockR', lockSwing - Math.sin(t * 0.9 + 0.7) * 0.006);
+    ctx.restore();
+    // Face overlays in head space (same transform, no clip).
+    ctx.save();
+    headTransform();
     ctx.scale(215, 672);
     // Skin patches feather at the edge and match her
     // skin tone (a hard ellipse reads as a stuck-on oval).
@@ -1009,6 +1155,19 @@ export function createFelis2D(canvas) {
       ctx.fill();
       ctx.restore();
     }
+    // Iris gaze: redraw the iris offset toward the look
+    // target (eyes move before the head catches up).
+    if (eyeOpen > 0.55 && (Math.abs(s.gazeX) > 0.04
+        || Math.abs(s.gazeY) > 0.04)) {
+      for (const [ex, ey] of SPRITE_EYES) {
+        const ix = ex + s.gazeX * 0.0075;
+        const iy = ey + s.gazeY * 0.004;
+        ell(ix, iy, 0.0135, 0.0105, '#d98a1f');
+        ell(ix, iy, 0.007, 0.0075, '#8a4d08');
+        ell(ix - 0.004, iy - 0.004, 0.0032, 0.0032,
+          'rgba(255,255,255,.95)');
+      }
+    }
     if (eyeOpen < 0.98) {
       for (const [ex, ey] of SPRITE_EYES) {
         skinPatch(ex, ey, 0.042, 0.014 * (1 - eyeOpen) + 0.003);
@@ -1021,17 +1180,60 @@ export function createFelis2D(canvas) {
         ctx.stroke();
       }
     }
+    // Expression: blush and brows ease in/out.
+    if (s.exprBlush > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = s.exprBlush * 0.5;
+      ell(0.375, 0.142, 0.032, 0.011, '#f2a0a0');
+      ell(0.628, 0.142, 0.032, 0.011, '#f2a0a0');
+      ctx.restore();
+    }
+    if (Math.abs(s.exprBrow) > 0.02) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(150,100,45,.8)';
+      ctx.lineWidth = 0.0035;
+      ctx.lineCap = 'round';
+      for (const [ex, dir] of [[SPRITE_EYES[0][0], -1],
+          [SPRITE_EYES[1][0], 1]]) {
+        ctx.beginPath();
+        ctx.moveTo(ex - 0.03, 0.098 - s.exprBrow * 0.004 * dir * dir);
+        ctx.quadraticCurveTo(ex, 0.092 - s.exprBrow * 0.006,
+          ex + 0.03, 0.098 + s.exprBrow * 0.008 * dir);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     const mouth = s.mouth;
     if (sleepy > 0.5 && mouth < 0.07) {
       skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.034, 0.011);
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + 0.002, 0.011,
         0.006 + Math.max(0, breath) * 0.003, '#b85c68');
     } else if (mouth >= 0.07) {
+      // Vowel-ish morph: width/height trade off as she
+      // talks instead of a plain scaling ellipse.
+      const vowel = still ? 0.5
+        : 0.5 + 0.5 * Math.sin(t * 6.3 + mouth * 4);
       skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.036, 0.012);
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + mouth * 0.004,
-        0.012 + mouth * 0.014, 0.003 + mouth * 0.011, '#9c4250');
+        0.010 + mouth * (0.008 + vowel * 0.008),
+        0.003 + mouth * (0.013 - vowel * 0.005), '#9c4250');
+      if (mouth > 0.35) {
+        ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + mouth * 0.001,
+          0.008 + mouth * 0.006, 0.0025, 'rgba(255,250,240,.9)');
+      }
       ell(SPRITE_MOUTH[0], SPRITE_MOUTH[1] + 0.006 + mouth * 0.008,
-        0.010 + mouth * 0.01, 0.003 + mouth * 0.006, '#d97b84');
+        0.009 + mouth * 0.009, 0.003 + mouth * 0.006, '#d97b84');
+    } else if (s.exprSmile > 0.05) {
+      skinPatch(SPRITE_MOUTH[0], SPRITE_MOUTH[1], 0.034, 0.011);
+      ctx.beginPath();
+      ctx.moveTo(SPRITE_MOUTH[0] - 0.026, SPRITE_MOUTH[1] - 0.002);
+      ctx.quadraticCurveTo(SPRITE_MOUTH[0],
+        SPRITE_MOUTH[1] + 0.010 + s.exprSmile * 0.008,
+        SPRITE_MOUTH[0] + 0.026, SPRITE_MOUTH[1] - 0.002);
+      ctx.strokeStyle = 'rgba(150,80,80,.85)';
+      ctx.lineWidth = 0.0035;
+      ctx.lineCap = 'round';
+      ctx.stroke();
     }
     ctx.restore();
     ctx.restore(); // sprite space + pose transform
@@ -1060,14 +1262,17 @@ export function createFelis2D(canvas) {
     raf = 0;
     if (!s.enabled || s.reduced) return;
     raf = requestAnimationFrame(step);
-    if (now - lastDraw < 33) return; // ~30fps is plenty
+    if (now - lastDraw < frameMs) return; // up to 60fps
     const dt = clamp((now - last) / 1000, 0, 0.05) || 0.033;
     last = now;
     lastDraw = now;
     s.t += dt;
     s.mouth = ease(s.mouth, s.mouthTarget, dt, 18);
-    s.gazeX = ease(s.gazeX, s.gazeTX, dt, 5);
-    s.gazeY = ease(s.gazeY, s.gazeTY, dt, 5);
+    // Eyes lead, head follows with lag (Live2D gaze).
+    s.gazeX = ease(s.gazeX, s.gazeTX, dt, 9);
+    s.gazeY = ease(s.gazeY, s.gazeTY + s.exprGazeY, dt, 9);
+    s.headX = ease(s.headX, s.gazeTX, dt, 3.6);
+    s.headY = ease(s.headY, s.gazeTY + s.exprGazeY, dt, 3.6);
     s.tilt = ease(s.tilt, s.tiltT, dt, 5);
     s.listenAmp = ease(s.listenAmp, s.listening ? 1 : 0, dt, 6);
     // Pose changes take about a second: slow enough to read
@@ -1107,12 +1312,52 @@ export function createFelis2D(canvas) {
     if (s.ticklePhase < 1) {
       s.ticklePhase = Math.min(1, s.ticklePhase + dt / 1.1);
     }
-    // Hair spring: chases the body sway/walk with lag.
-    const hairTarget = Math.sin(s.t * 0.45 - 0.9) * 5
-      - s.walkAmp * Math.sin(s.walkPhase) * 4;
-    s.hairVel += ((hairTarget - s.hairLag) * 26 - s.hairVel * 6.5) * dt;
-    s.hairLag += s.hairVel * dt;
-    if (!document.hidden) draw();
+    // Secondary-motion springs: hair, skirt and arms
+    // chase the body sway / walk / tickle with lag and a
+    // little overshoot, each at its own stiffness.
+    const tickleKick = s.ticklePhase < 1
+      ? Math.sin(s.ticklePhase * Math.PI) * s.tickleSide : 0;
+    const spring = (pos, vel, target, stiff, damp) => {
+      vel += ((target - pos) * stiff - vel * damp) * dt;
+      return [pos + vel * dt, vel];
+    };
+    [s.hairLag, s.hairVel] = spring(s.hairLag, s.hairVel,
+      Math.sin(s.t * 0.45 - 0.9) * 5
+        - s.walkAmp * Math.sin(s.walkPhase) * 4
+        - s.headX * 3 + tickleKick * 6, 26, 6.5);
+    [s.skirtLag, s.skirtVel] = spring(s.skirtLag, s.skirtVel,
+      Math.sin(s.t * 0.45 - 1.1) * 0.016
+        - s.walkAmp * Math.sin(s.walkPhase) * 0.035
+        + tickleKick * 0.03, 18, 5.2);
+    [s.armLagL, s.armVelL] = spring(s.armLagL, s.armVelL,
+      Math.sin(s.t * 0.45 - 1.4) * 0.018 - tickleKick * 0.05,
+      14, 4.6);
+    [s.armLagR, s.armVelR] = spring(s.armLagR, s.armVelR,
+      Math.sin(s.t * 0.45 - 0.6) * 0.018 + tickleKick * 0.05,
+      14, 4.6);
+    [s.bodyLean, s.bodyVel] = spring(s.bodyLean, s.bodyVel,
+      tickleKick * 5 - s.headX * 1.5, 10, 4.2);
+    // Expression parameters ease toward the active face;
+    // a scene expires back to neutral on its own.
+    if (s.scene && s.t > s.sceneUntil) s.scene = null;
+    const face = EXPRESSIONS[s.expression || s.scene]
+      || EXPRESSIONS.neutral;
+    s.exprEye = ease(s.exprEye, face.eye, dt, 7);
+    s.exprBlush = ease(s.exprBlush, face.blush, dt, 5);
+    s.exprBrow = ease(s.exprBrow, face.brow, dt, 7);
+    s.exprSmile = ease(s.exprSmile, face.smile, dt, 7);
+    s.exprTilt = ease(s.exprTilt, face.tilt, dt, 5);
+    s.exprGazeY = ease(s.exprGazeY, face.gazeY, dt, 5);
+    if (!document.hidden) {
+      const drawStart = performance.now();
+      draw();
+      drawMsEma = drawMsEma * 0.9
+        + (performance.now() - drawStart) * 0.1;
+      // Adaptive rate: long frames drop to 30fps so the
+      // tablet never falls behind; short frames restore 60.
+      if (drawMsEma > 11) frameMs = 1000 / 30;
+      else if (drawMsEma < 6) frameMs = FELIS2D_FRAME_MS;
+    }
   }
 
   function start() {
@@ -1148,7 +1393,8 @@ export function createFelis2D(canvas) {
       s.gazeTY = clamp(y, -1, 1);
       s.tiltT = clamp(tilt, -0.12, 0.12);
       if (s.reduced) {
-        s.gazeX = s.gazeTX; s.gazeY = s.gazeTY; s.tilt = s.tiltT;
+        s.gazeX = s.gazeTX; s.gazeY = s.gazeTY;
+        s.headX = s.gazeTX; s.headY = s.gazeTY; s.tilt = s.tiltT;
         drawIfStill();
       }
     },
@@ -1188,9 +1434,17 @@ export function createFelis2D(canvas) {
       s.tickleSide = side < 0 ? -1 : 1;
       s.ticklePhase = 0;
     },
-    // Scene pose libraries live in the 3D figure; the 2D
-    // fallback keeps the same API and simply stays loose.
-    setScene() {},
-    clearScene() {},
+    // Scene/expression faces: eased parameters above.
+    // A scene holds for a few seconds, then fades out;
+    // an expression pins while its sentence plays.
+    setScene(scene, holdS = 6) {
+      s.scene = EXPRESSIONS[scene] ? scene : null;
+      s.sceneUntil = s.t + clamp(holdS, 1, 30);
+    },
+    clearScene() { s.scene = null; },
+    setExpression(expression) {
+      s.expression = EXPRESSIONS[expression] ? expression : null;
+      drawIfStill();
+    },
   };
 }

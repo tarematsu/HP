@@ -30,7 +30,8 @@ import {
   voiceToneFor,
 } from '../public/felis.js';
 import {
-  FELIS2D_GESTURES, FELIS2D_PARTS, FELIS2D_POSES, FELIS2D_SPRITE,
+  FELIS2D_FRAME_MS, FELIS2D_GESTURES, FELIS2D_PARTS,
+  FELIS2D_POSES, FELIS2D_RENDER_SCALE, FELIS2D_SPRITE,
   FELIS2D_VIEWS,
 } from '../public/felis2d.js';
 
@@ -102,7 +103,7 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   // Upper body only (2026-12-23): the screen bottom cuts
   // the sprite at the crop fraction, legs below it, and
   // the width cap keeps the side cards readable.
-  assert.equal(FELIS2D_CROP_FRACTION, 0.585);
+  assert.equal(FELIS2D_CROP_FRACTION, 0.565);
   {
     const width = 613, height = 896, viewW = 1280, viewH = 800;
     const spot = felis2dUpperSpot(width, height, viewW, viewH);
@@ -193,10 +194,11 @@ test('turnaround views keep her coherent from every angle', async () => {
   for (const path of Object.values(FELIS2D_VIEWS)) {
     const { size } = await stat(new URL(
       `../public${path}`, import.meta.url));
-    assert.ok(size > 10_000 && size < 120_000, `${path} is ${size} bytes`);
+    assert.ok(size > 10_000 && size < 340_000, `${path} is ${size} bytes`);
     total += size;
   }
-  assert.ok(total < 500_000, `turnaround sprites are ${total} bytes`);
+  // High-res sprites (front redrawn 720x2249, views doubled).
+  assert.ok(total < 1_500_000, `turnaround sprites are ${total} bytes`);
   // Walking is profile; idle back-turns were removed
   // (2026-12-22), a strong gaze shows her from
   // above/below; swaps squeeze.
@@ -208,7 +210,7 @@ test('turnaround views keep her coherent from every angle', async () => {
 
 test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.match(html, /<canvas class="felisCanvas2d"/);
-  assert.match(css, /#felis\.mode2d \.felisCanvas2d \{ display: block; \}/);
+  assert.match(css, /#felis\.mode2d \.felisCanvas2d \{[\s\S]*?display: block;/);
   // Bust-up WebP stays as the no-canvas fallback.
   assert.match(html, /<img src="\/felis\/felis\.webp"/);
   assert.match(css, /#felis\.mode2d \.felisStage img/);
@@ -219,12 +221,25 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.equal(FELIS2D_SPRITE, '/felis/felis-full.webp');
   const sprite = await stat(
     new URL('../public/felis/felis-full.webp', import.meta.url));
-  assert.ok(sprite.size < 120_000, `felis-full.webp is ${sprite.size} bytes`);
+  assert.ok(sprite.size < 340_000, `felis-full.webp is ${sprite.size} bytes`);
   assert.match(felis2dJs, /drawIllustrated/);
   assert.match(felis2dJs, /drawProcedural/);
   const { size } = await stat(new URL('../public/felis2d.js', import.meta.url));
-  // Turnaround facing logic included; gzip is ~13KB.
-  assert.ok(size < 48_000, `felis2d.js is ${size} bytes`);
+  // Turnaround + Live2D physics/expressions; gzip ~17KB.
+  assert.ok(size < 60_000, `felis2d.js is ${size} bytes`);
+  // High-res rendering: 2.5x backing store, up to 60fps
+  // with adaptive drop, pre-cut part canvases, springs.
+  assert.equal(FELIS2D_RENDER_SCALE, 2.5);
+  assert.ok(Math.abs(FELIS2D_FRAME_MS - 1000 / 60) < 0.01);
+  assert.match(html, /class="felisCanvas2d" width="1200" height="1755"/);
+  assert.match(felis2dJs, /cutPart/);
+  assert.match(felis2dJs, /partCanvases/);
+  assert.match(felis2dJs, /skirtLag/);
+  assert.match(felis2dJs, /armLagL/);
+  assert.match(felis2dJs, /lockL/);
+  assert.match(felis2dJs, /setExpression/);
+  assert.match(felis2dJs, /EXPRESSIONS/);
+  assert.match(css, /#felis\.mode2d \.felisCanvas2d \{[\s\S]*?filter: none;/);
   assert.doesNotMatch(felis2dJs, /fetch\(|https?:\/\//);
   assert.match(felis2dJs, /getContext\('2d'\)/);
   // Full body, head to shoes, with the avatar's landmarks.

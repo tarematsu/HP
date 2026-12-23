@@ -19,9 +19,10 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
-WIDTH = 360
+WIDTH = 720
+TARGET_RATIO = 360 / 1124
 
 
 def defringe(rgba: np.ndarray) -> np.ndarray:
@@ -37,9 +38,10 @@ def defringe(rgba: np.ndarray) -> np.ndarray:
     """
     out = rgba.astype(np.int16)
     alpha = out[:, :, 3]
-    # Band within 2px of anything not fully opaque.
+    # Band within 4px of anything not fully opaque
+    # (the high-res sprite carries a wider fringe).
     near = alpha < 250
-    for _ in range(2):
+    for _ in range(4):
         grown = near.copy()
         grown[1:, :] |= near[:-1, :]
         grown[:-1, :] |= near[1:, :]
@@ -71,7 +73,7 @@ def save_sprite(img: Image.Image, name: str, scale: float) -> None:
     img = Image.fromarray(defringe(np.array(img)), "RGBA")
     dest = os.path.join(os.path.dirname(__file__), "..", "public",
                         "felis", name)
-    img.save(dest, quality=84, alpha_quality=92, method=6)
+    img.save(dest, quality=90, alpha_quality=95, method=6)
     print(f"{dest}: {img.width}x{img.height}, "
           f"{os.path.getsize(dest)} bytes")
 
@@ -110,7 +112,34 @@ def sheet(path: str) -> None:
         save_sprite(crop, name, scale)
 
 
+def upscale_views() -> None:
+    """Double the turnaround views already in public/felis.
+
+    The front sprite is regenerated at WIDTH from a high-res
+    source; the side/back/top/bottom views only exist at the
+    old size, so they are Lanczos-doubled with a mild unsharp
+    mask to sit at the same scale without a redraw changing
+    the design. Idempotent: views already tall are skipped.
+    """
+    base = os.path.join(os.path.dirname(__file__), "..", "public", "felis")
+    for name in ["felis-side.webp", "felis-back.webp",
+                 "felis-top.webp", "felis-bottom.webp"]:
+        dest = os.path.join(base, name)
+        img = Image.open(dest).convert("RGBA")
+        if img.height >= 2000:
+            print(f"{dest}: already {img.width}x{img.height}")
+            continue
+        img = img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
+        img = img.filter(ImageFilter.UnsharpMask(radius=2, percent=65, threshold=2))
+        img = Image.fromarray(defringe(np.array(img)), "RGBA")
+        img.save(dest, quality=84, alpha_quality=92, method=6)
+        print(f"{dest}: {img.width}x{img.height}, {os.path.getsize(dest)} bytes")
+
+
 def main() -> None:
+    if len(sys.argv) == 2 and sys.argv[1] == "--upscale-views":
+        upscale_views()
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--sheet":
         sheet(sys.argv[2])
         return
@@ -131,6 +160,13 @@ def main() -> None:
         max(0, bbox[0] - pad), max(0, bbox[1] - pad),
         min(img.width, bbox[2] + pad), min(img.height, bbox[3] + pad),
     ))
+    # Pad (never stretch) to the sprite aspect the panel's
+    # part polygons were measured in.
+    target_w = round(img.height * TARGET_RATIO)
+    if target_w > img.width:
+        padded = Image.new("RGBA", (target_w, img.height))
+        padded.alpha_composite(img, ((target_w - img.width) // 2, 0))
+        img = padded
     img = img.resize((WIDTH, round(img.height * WIDTH / img.width)),
                      Image.LANCZOS)
     # Lanczos mixes edge colours again, so defringe once more at
@@ -138,7 +174,7 @@ def main() -> None:
     img = Image.fromarray(defringe(np.array(img)), "RGBA")
     dest = os.path.join(os.path.dirname(__file__), "..", "public",
                         "felis", "felis-full.webp")
-    img.save(dest, quality=84, alpha_quality=92, method=6)
+    img.save(dest, quality=90, alpha_quality=95, method=6)
     print(f"{dest}: {img.width}x{img.height}, {os.path.getsize(dest)} bytes")
 
 

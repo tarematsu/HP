@@ -522,7 +522,13 @@ body:has(#felis.mode2d) #outfitBar { display: none; }
   aspect-ratio: 480 / 702;
   filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
 }
-#felis.mode2d .felisCanvas2d { display: block; }
+#felis.mode2d .felisCanvas2d {
+  display: block;
+  /* No drop-shadow filter (same reason as mode3d): a CSS
+     filter over the 2.5x animated canvas forces a full
+     alpha-blur pass every frame on the tablet GPU. */
+  filter: none;
+}
 /* Until the 3D figure is ready (or has failed and the 2D
    fallback takes over) the stage stays hidden, so the old
    bust-up / 2D figure never flashes on load. */
