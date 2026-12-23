@@ -1,6 +1,6 @@
 // Full-body 2D Felis for the HomePanel Web panel: the
 // front-facing illustration (2026-12-23) separated into
-// 32 fine layers -- tail, back hair, legs, shoes, skirt,
+// 34 fine layers -- tail, back hair, legs, shoes, skirt,
 // torso, arms, sleeves, strands, face, ears, bangs, locks,
 // eyes, brows, mouth, ribbon -- each its own transparent PNG under
 // /felis/layers/, transformed around its joint over an
@@ -26,7 +26,7 @@ export const FELIS2D_PARTS = [
   'armR', 'sleeveL', 'sleeveR', 'strandL',
   'strandR', 'foreL', 'foreR', 'chestBow',
   'face', 'bangs', 'lockL', 'lockR',
-  'earL', 'earR', 'eyeL', 'eyeR',
+  'earL', 'earR', 'eyeL', 'eyeR', 'irisL', 'irisR',
   'browL', 'browR', 'mouth', 'hairRibbon',
 ];
 
@@ -41,34 +41,36 @@ export const FELIS2D_GESTURES = ['stretch', 'wave'];
 export const FELIS2D_SPRITE = '/felis/felis-layered.png';
 export const FELIS2D_VIEWS = { front: FELIS2D_SPRITE };
 export const FELIS2D_LAYERS = [
-  ['bodyBase', 0.0411, 0.0122, 0.9113, 0.9741, 0.5, 0.5939],
-  ['tailUpper', 0.7673, 0.3887, 0.1483, 0.127, 0.6582, 0.5939],
-  ['tail', 0.5996, 0.5625, 0.3528, 0.1265, 0.6392, 0.599],
-  ['hairBackL', 0.0779, 0.0537, 0.2944, 0.4238, 0.3165, 0.0863],
-  ['hairBackR', 0.539, 0.0576, 0.3268, 0.3989, 0.6203, 0.0863],
+  ['bodyBase', 0.1126, 0.1572, 0.6656, 0.8252, 0.5, 0.5939],
+  ['tailUpper', 0.7673, 0.3887, 0.1483, 0.1309, 0.6582, 0.5939],
+  ['tail', 0.5963, 0.5562, 0.3561, 0.1328, 0.6392, 0.599],
+  ['hairBackL', 0.0779, 0.0537, 0.2944, 0.4253, 0.3165, 0.0863],
+  ['hairBackR', 0.539, 0.0576, 0.3268, 0.4165, 0.6203, 0.0863],
   ['legL', 0.3182, 0.5918, 0.1483, 0.2734, 0.3924, 0.599],
   ['legR', 0.4827, 0.5918, 0.1429, 0.2734, 0.5506, 0.599],
   ['shoeL', 0.3095, 0.8403, 0.1569, 0.146, 0.3924, 0.8579],
-  ['shoeR', 0.4762, 0.8403, 0.132, 0.1465, 0.5506, 0.8579],
+  ['shoeR', 0.4762, 0.8403, 0.131, 0.146, 0.5506, 0.8579],
   ['skirt', 0.0541, 0.3481, 0.8117, 0.3184, 0.4684, 0.3604],
-  ['torso', 0.2857, 0.2212, 0.3669, 0.1616, 0.4684, 0.3655],
-  ['armL', 0.2165, 0.2363, 0.119, 0.1567, 0.3101, 0.2538],
-  ['armR', 0.6017, 0.2363, 0.118, 0.1567, 0.6266, 0.2538],
+  ['torso', 0.2608, 0.2212, 0.421, 0.1616, 0.4684, 0.3655],
+  ['armL', 0.2165, 0.2363, 0.1494, 0.1567, 0.3101, 0.2538],
+  ['armR', 0.5714, 0.2363, 0.1483, 0.1567, 0.6266, 0.2538],
   ['sleeveL', 0.2165, 0.2363, 0.1807, 0.1211, 0.3101, 0.2589],
   ['sleeveR', 0.5455, 0.2363, 0.1872, 0.1211, 0.6266, 0.2589],
   ['strandL', 0.2543, 0.2568, 0.0736, 0.2578, 0.2911, 0.264],
   ['strandR', 0.5584, 0.1196, 0.0671, 0.4102, 0.5886, 0.1269],
-  ['foreL', 0.0898, 0.3638, 0.1851, 0.166, 0.2532, 0.3807],
+  ['foreL', 0.0898, 0.3638, 0.2121, 0.166, 0.2532, 0.3807],
   ['foreR', 0.6407, 0.3633, 0.2121, 0.1719, 0.6835, 0.3807],
   ['chestBow', 0.3431, 0.2485, 0.2381, 0.0884, 0.462, 0.2792],
-  ['face', 0.3279, 0.103, 0.2489, 0.0991, 0.4494, 0.1929],
+  ['face', 0.2987, 0.0688, 0.3009, 0.167, 0.4494, 0.1929],
   ['bangs', 0.2803, 0.0283, 0.3442, 0.1157, 0.4494, 0.0609],
-  ['lockL', 0.2327, 0.0591, 0.1201, 0.2324, 0.3165, 0.0761],
-  ['lockR', 0.5519, 0.0742, 0.1234, 0.2173, 0.5886, 0.0761],
+  ['lockL', 0.2284, 0.0591, 0.1374, 0.2676, 0.3165, 0.0761],
+  ['lockR', 0.5455, 0.0635, 0.1364, 0.2632, 0.5886, 0.0761],
   ['earL', 0.25, 0.043, 0.1223, 0.0757, 0.3101, 0.0914],
-  ['earR', 0.5206, 0.0166, 0.0963, 0.0845, 0.5886, 0.0761],
+  ['earR', 0.5206, 0.0166, 0.0974, 0.0859, 0.5886, 0.0761],
   ['eyeL', 0.3344, 0.1177, 0.0779, 0.0396, 0.3734, 0.1401],
   ['eyeR', 0.4924, 0.1128, 0.0779, 0.0396, 0.5316, 0.135],
+  ['irisL', 0.3669, 0.1401, 0.0509, 0.0161, 0.3835, 0.1492],
+  ['irisR', 0.4675, 0.1265, 0.053, 0.0176, 0.5025, 0.134],
   ['browL', 0.3344, 0.1147, 0.0779, 0.0161, 0.3734, 0.1228],
   ['browR', 0.4924, 0.1094, 0.0779, 0.0166, 0.5316, 0.1178],
   ['mouth', 0.4199, 0.1602, 0.0725, 0.022, 0.4557, 0.1706],
@@ -77,8 +79,26 @@ export const FELIS2D_LAYERS = [
 const LAYER_DEF = Object.fromEntries(
   FELIS2D_LAYERS.map(([name, x, y, w, h, jx, jy]) =>
     [name, { x, y, w, h, joint: [jx, jy] }]));
+// Depth of each layer in stage px for the +-30deg turn
+// (2026-12-23 user request: keep a 3D read at 30deg up /
+// down / left / right of front). Front parts travel with
+// sin(yaw)*depth, back parts against it, so hair, face
+// features, torso and tail separate like a real head/body
+// turn instead of one flat card squeezing.
+export const FELIS2D_TURN_DEG = 30;
+const LAYER_DEPTH = {
+  bodyBase: -2, tailUpper: -8, tail: -9,
+  hairBackL: -4, hairBackR: -4, legL: -2, legR: -2,
+  shoeL: -1, shoeR: -1, skirt: 1, torso: 4,
+  armL: 3, armR: 3, sleeveL: 6, sleeveR: 6,
+  strandL: 5, strandR: 5, foreL: 8, foreR: 8,
+  chestBow: 8, face: 6, bangs: 6, lockL: 7, lockR: 7,
+  earL: 0, earR: 0, eyeL: 6, eyeR: 6,
+  irisL: 9, irisR: 9, browL: 6, browR: 6,
+  mouth: 6, hairRibbon: 4,
+};
 // Overlay landmarks in sprite coordinates.
-const SPRITE_EYES = [[0.373, 0.140], [0.532, 0.135]];
+const SPRITE_EYES = [[0.384, 0.149], [0.503, 0.134]];
 const SPRITE_MOUTH = [0.456, 0.171];
 
 const W = 480;
@@ -129,7 +149,7 @@ export function createFelis2D(canvas) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  // Flat composite first (instant paint), then the 32
+  // Flat composite first (instant paint), then the 34
   // separated layers; once every layer has arrived the
   // part animation takes over seamlessly (same pixels).
   let sprite = null;
@@ -786,8 +806,12 @@ export function createFelis2D(canvas) {
       + hop * s.tickleSide * 0.02)
       * (1 - lie) - lie * 1.38);
     const poseScale = 1 - lie * 0.42;
-    ctx.scale(poseScale * (1 + sit * 0.04),
-      poseScale * (1 - sit * 0.17 + s.stretch * 0.02 + breath * 0.003));
+    // Body follows the head turn at about half angle:
+    // foreshorten instead of staying a flat card.
+    ctx.scale(poseScale * (1 + sit * 0.04)
+        * (1 - Math.abs(s.headX) * 0.055),
+      poseScale * (1 - sit * 0.17 + s.stretch * 0.02 + breath * 0.003)
+        * (1 - Math.abs(s.headY) * 0.035));
     ctx.translate(-240, -680 + bodyY);
     // Sprite rect centred in the stage.
     ctx.translate((W - SPRITE_W) / 2, 8);
@@ -814,6 +838,12 @@ export function createFelis2D(canvas) {
       const img = layerImgs[name];
       if (!def || !img) return;
       ctx.save();
+      // +-30deg turn parallax by layer depth.
+      const depth = LAYER_DEPTH[name] || 0;
+      const yaw = s.headX * FELIS2D_TURN_DEG * Math.PI / 180;
+      const pitch = s.headY * FELIS2D_TURN_DEG * Math.PI / 180;
+      ctx.translate(Math.sin(yaw) * depth,
+        Math.sin(pitch) * depth * 0.72);
       if (chain) {
         jointTransform(LAYER_DEF[chain[0]], chain[1],
           chain[2] ?? 1, chain[3] ?? 1);
@@ -891,17 +921,24 @@ export function createFelis2D(canvas) {
       + s.hairLag * 0.004;
     const hj = LAYER_DEF.face.joint;
     ctx.save();
-    ctx.translate(hj[0] * SPRITE_W + s.headX * 6.5 + s.listenAmp * 2,
-      hj[1] * SPRITE_H + s.headY * 4.5 + breath * 1.0);
+    ctx.translate(hj[0] * SPRITE_W + s.headX * 7 + s.listenAmp * 2,
+      hj[1] * SPRITE_H + s.headY * 6.5 + breath * 1.0);
     ctx.rotate(headRot);
-    ctx.transform(1 - Math.abs(s.headX) * 0.045, s.headX * 0.02,
-      s.headY * 0.014, 1 - Math.abs(s.headY) * 0.02, 0, 0);
+    // 30deg foreshortening: cos(30)=0.866 for a plane;
+    // 0.90/0.93 keeps the anime face readable while the
+    // depth parallax above sells the turn.
+    ctx.transform(1 - Math.abs(s.headX) * 0.10, s.headX * 0.018,
+      s.headY * 0.012, 1 - Math.abs(s.headY) * 0.07, 0, 0);
     ctx.translate(-hj[0] * SPRITE_W, -hj[1] * SPRITE_H);
 
     part('face');
     part('bangs', hairSwing * 0.4);
-    part('lockL', hairSwing + (still ? 0 : Math.sin(t * 0.9) * 0.006));
-    part('lockR', hairSwing - (still ? 0 : Math.sin(t * 0.9 + 0.7) * 0.006));
+    // Far lock compresses against the cheek, near lock
+    // opens out, as in a real 30deg head turn.
+    part('lockL', hairSwing + (still ? 0 : Math.sin(t * 0.9) * 0.006),
+      1 - Math.max(0, s.headX) * 0.16 + Math.max(0, -s.headX) * 0.05);
+    part('lockR', hairSwing - (still ? 0 : Math.sin(t * 0.9 + 0.7) * 0.006),
+      1 - Math.max(0, -s.headX) * 0.16 + Math.max(0, s.headX) * 0.05);
     // Ears twitch on their own springs (tickle / listening).
     const earTwitch = hop * 0.12 + s.listenAmp * 0.05
       + (still ? 0 : Math.sin(t * 1.7) * 0.008);
@@ -909,13 +946,22 @@ export function createFelis2D(canvas) {
     part('earR', earTwitch);
     // Eyes: separated layers squash for blink/expression
     // and shift with the gaze; brows follow expression.
-    const gazeDx = s.gazeX * 2.2;
-    const gazeDy = s.gazeY * 1.6;
+    // Socket stays put (lashes/eye-white are painted);
+    // only the separated painted iris travels. A drawn
+    // ellipse over the eye read as a second iris and was
+    // removed 2026-12-23. Far eye foreshortens more.
+    const gazeDx = s.gazeX * 3.0;
+    const gazeDy = s.gazeY * 2.0;
     for (const side of ['L', 'R']) {
-      part(`eye${side}`, 0, 1, Math.max(0.08, eyeOpen),
+      const far = side === 'L'
+        ? Math.max(0, s.headX) : Math.max(0, -s.headX);
+      const eyeScaleX = 1 - far * 0.22;
+      part(`eye${side}`, 0, eyeScaleX, Math.max(0.08, eyeOpen));
+      part(`iris${side}`, 0, eyeScaleX, Math.max(0.08, eyeOpen),
         null, { dx: gazeDx, dy: gazeDy });
       part(`brow${side}`, s.exprBrow * (side === 'L' ? -0.06 : 0.06),
-        1, 1, null, { dy: -s.exprBrow * 1.6 + gazeDy * 0.4 });
+        eyeScaleX, 1, null,
+        { dy: -s.exprBrow * 1.6 + gazeDy * 0.4 });
     }
     // Mouth layer opens with the voice; a drawn inner
     // mouth appears once she is really talking.
@@ -927,17 +973,6 @@ export function createFelis2D(canvas) {
     // Face overlays in head space (normalized sprite xy).
     ctx.save();
     ctx.scale(SPRITE_W, SPRITE_H);
-    if (eyeOpen > 0.55 && (Math.abs(s.gazeX) > 0.04
-        || Math.abs(s.gazeY) > 0.04)) {
-      for (const [ex, ey] of SPRITE_EYES) {
-        const ix = ex + s.gazeX * 0.0075;
-        const iy = ey + s.gazeY * 0.004;
-        ell(ix, iy, 0.0135, 0.0105, '#9fc3dd');
-        ell(ix, iy, 0.007, 0.0075, '#3d5a75');
-        ell(ix - 0.004, iy - 0.004, 0.0032, 0.0032,
-          'rgba(255,255,255,.95)');
-      }
-    }
     if (eyeOpen < 0.98) {
       ctx.strokeStyle = 'rgba(150,100,55,.85)';
       ctx.lineWidth = 0.0035;

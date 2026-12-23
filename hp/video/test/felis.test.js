@@ -188,11 +188,11 @@ test('live voice gates the mic and speaks a little faster', () => {
 
 test('front-facing felis is separated into fine layers', async () => {
   // Front only (2026-12-23): no side/back/top/bottom view
-  // swaps; the illustration is 32 separated layer files
+  // swaps; the illustration is 34 separated layer files
   // over an inpainted body-base underlay.
   assert.deepEqual(Object.keys(FELIS2D_VIEWS), ['front']);
   assert.equal(FELIS2D_VIEWS.front, FELIS2D_SPRITE);
-  assert.equal(FELIS2D_LAYERS.length, 32);
+  assert.equal(FELIS2D_LAYERS.length, 34);
   assert.deepEqual(FELIS2D_LAYERS.map(([name]) => name),
     FELIS2D_PARTS);
   let total = 0;
@@ -214,6 +214,13 @@ test('front-facing felis is separated into fine layers', async () => {
   assert.deepEqual(manifest.sprite, [924, 2048]);
   assert.deepEqual(manifest.layers.map((l) => l.name), FELIS2D_PARTS);
   assert.doesNotMatch(felis2dJs, /yawTarget|pitchTarget|squeezeX/);
+  // +-30deg turn keeps a 3D read (2026-12-23): per-layer
+  // depth parallax + foreshortening, painted iris layers
+  // instead of a drawn ellipse over the eye.
+  assert.match(felis2dJs, /FELIS2D_TURN_DEG = 30/);
+  assert.match(felis2dJs, /LAYER_DEPTH/);
+  assert.match(felis2dJs, /iris\$\{side\}/);
+  assert.doesNotMatch(felis2dJs, /#9fc3dd/);
   assert.match(felis2dJs, /layersReady/);
   assert.match(felis2dJs, /part\('tail'/);
   assert.match(felis2dJs, /part\('earL'/);
