@@ -702,6 +702,8 @@ function initFelis() {
         : [felis3d || felis2d].filter(Boolean);
       const primary = figures[0];
       const value = primary?.[prop];
+      // Static avatar: no figure object, every call no-ops.
+      if (!primary) return () => undefined;
       if (typeof value !== 'function') return value;
       return (...args) => {
         let result;
