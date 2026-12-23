@@ -188,18 +188,18 @@ test('live voice gates the mic and speaks a little faster', () => {
 
 test('front-facing felis is separated into fine layers', async () => {
   // Front only (2026-12-23): no side/back/top/bottom view
-  // swaps; the illustration is 34 separated layer files
-  // over an inpainted body-base underlay.
+  // swaps; the illustration is 14 role-named full-canvas
+  // transparent PNG layers (manual 3.1-3.3).
   assert.deepEqual(Object.keys(FELIS2D_VIEWS), ['front']);
   assert.equal(FELIS2D_VIEWS.front, FELIS2D_SPRITE);
-  assert.equal(FELIS2D_LAYERS.length, 34);
+  assert.equal(FELIS2D_LAYERS.length, 14);
   assert.deepEqual(FELIS2D_LAYERS.map(([name]) => name),
     FELIS2D_PARTS);
   let total = 0;
   for (const [name, x, y, w, h, jx, jy] of FELIS2D_LAYERS) {
     const { size } = await stat(new URL(
       `../public/felis/layers/${name}.png`, import.meta.url));
-    assert.ok(size > 500 && size < 800_000,
+    assert.ok(size > 500 && size < 1_100_000,
       `${name}.png is ${size} bytes`);
     total += size;
     for (const v of [x, y, w, h, jx, jy]) {
@@ -211,7 +211,7 @@ test('front-facing felis is separated into fine layers', async () => {
   assert.ok(total < 4_200_000, `layers are ${total} bytes`);
   const manifest = JSON.parse(await readFile(new URL(
     '../public/felis/layers/manifest.json', import.meta.url), 'utf8'));
-  assert.deepEqual(manifest.sprite, [924, 2048]);
+  assert.deepEqual(manifest.sprite, [1024, 2048]);
   assert.deepEqual(manifest.layers.map((l) => l.name), FELIS2D_PARTS);
   assert.doesNotMatch(felis2dJs, /yawTarget|pitchTarget|squeezeX/);
   // Iki rig (2026-12-23 manual): role layers auto-rigged
@@ -222,7 +222,7 @@ test('front-facing felis is separated into fine layers', async () => {
   assert.match(felis2dJs, /felis\.iki/);
   const model = JSON.parse(await readFile(new URL(
     '../public/felis/felis.iki', import.meta.url), 'utf8'));
-  assert.deepEqual(model.canvas, { width: 924, height: 2048 });
+  assert.deepEqual(model.canvas, { width: 1024, height: 2048 });
   assert.ok(model.parameters.some((q) => q.id === 'ParamAngleX'
     && q.min === -30 && q.max === 30));
   assert.equal(model.expressions.length, 11);
@@ -259,7 +259,7 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.equal(FELIS2D_SPRITE, '/felis/felis-layered.png');
   const sprite = await stat(
     new URL('../public/felis/felis-layered.png', import.meta.url));
-  assert.ok(sprite.size < 1_800_000,
+  assert.ok(sprite.size < 2_200_000,
     `felis-layered.png is ${sprite.size} bytes`);
   assert.match(felis2dJs, /drawFlat/);
   const { size } = await stat(new URL('../public/felis2d.js', import.meta.url));
@@ -271,7 +271,7 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.ok(Math.abs(FELIS2D_FRAME_MS - 1000 / 60) < 0.01);
   assert.match(html, /class="felisCanvas2d" width="1200" height="1755"/);
   assert.match(felis2dJs, /FELIS2D_LAYERS/);
-  assert.match(felis2dJs, /bodyBase/);
+  assert.match(felis2dJs, /hair_side_L/);
   assert.match(felis2dJs, /setExpression/);
   assert.match(felis2dJs, /FELIS2D_EXPRESSIONS/);
   assert.match(felis2dJs, /ParamMouthOpenY/);
@@ -280,12 +280,10 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.doesNotMatch(felis2dJs, /https?:\/\//);
   assert.match(felis2dJs, /fetch\(FELIS2D_MODEL\)/);
   // Full body, head to shoes, with the avatar's landmarks.
-  for (const part of ['bodyBase', 'tail', 'hairBackL', 'hairBackR',
-    'bangs', 'lockL', 'lockR', 'earL', 'earR', 'hairRibbon',
-    'eyeL', 'eyeR', 'browL', 'browR', 'mouth', 'chestBow',
-    'armL', 'armR', 'foreL', 'foreR', 'sleeveL', 'sleeveR',
-    'strandL', 'strandR', 'torso', 'skirt',
-    'legL', 'legR', 'shoeL', 'shoeR']) {
+  for (const part of ['hair_back', 'neck', 'hair_side_L',
+    'body', 'arm_R', 'arm_L', 'face', 'eye_R', 'eye_L',
+    'brow_R', 'brow_L', 'mouth', 'hair_side_R',
+    'hair_front']) {
     assert.ok(FELIS2D_PARTS.includes(part), `missing part ${part}`);
   }
   // Behaviour hooks wired from felis.js.

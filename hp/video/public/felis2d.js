@@ -1,13 +1,13 @@
 // Front-facing 2D Felis for the HomePanel Web panel,
 // rigged with Iki (MIT, @ikijs/engine 0.14.0 vendored as
 // /felis/iki-engine.mjs) following the 2026-12-23 manual:
-// the 34 separated transparent-PNG layers are composed
-// into role-named full-canvas layers (face, eye_L/R,
-// iris, brow, mouth, hair_front/back/side, body, arm_L/R;
-// ears+ribbon ride hair_front, tail rides hair_back,
-// cream strands ride hair_side, chest bow rides body) and
+// role-named full-canvas transparent PNG layers
+// (face, eye_L/R, brow, mouth, hair_front/back/side,
+// body, arm_L/R, neck as customPart; ears ride
+// hair_front, tail rides hair_back, ponytail+ribbon
+// ride hair_side_L) cut by build-felis-role-layers.py and
 // auto-rigged by @ikijs/mcp auto_rig_from_layers into
-// /felis/felis.iki (25 parameters, hair spring physics,
+// /felis/felis.iki (32 parameters, hair spring physics,
 // expressions, motions; folds none over 2163 poses,
 // probe: face +-18px at ParamAngleX +-30, -12/+18px at
 // ParamAngleY +-30). Rebuild: scripts/build-felis-iki.py
@@ -38,14 +38,7 @@ export const FELIS2D_EXPRESSIONS = {
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export const FELIS2D_PARTS = [
-  'bodyBase', 'tailUpper', 'tail', 'hairBackL',
-  'hairBackR', 'legL', 'legR', 'shoeL',
-  'shoeR', 'skirt', 'torso', 'armL',
-  'armR', 'sleeveL', 'sleeveR', 'strandL',
-  'strandR', 'foreL', 'foreR', 'chestBow',
-  'face', 'bangs', 'lockL', 'lockR',
-  'earL', 'earR', 'eyeL', 'eyeR', 'irisL', 'irisR',
-  'browL', 'browR', 'mouth', 'hairRibbon',
+  'hair_back', 'neck', 'hair_side_L', 'body', 'arm_R', 'arm_L', 'face', 'eye_R', 'eye_L', 'brow_R', 'brow_L', 'mouth', 'hair_side_R', 'hair_front',
 ];
 
 // Poses felis.js can ask for; stretch/wave are gestures
@@ -59,40 +52,20 @@ export const FELIS2D_GESTURES = ['stretch', 'wave'];
 export const FELIS2D_SPRITE = '/felis/felis-layered.png';
 export const FELIS2D_VIEWS = { front: FELIS2D_SPRITE };
 export const FELIS2D_LAYERS = [
-  ['bodyBase', 0.1126, 0.1572, 0.6656, 0.8252, 0.5, 0.5939],
-  ['tailUpper', 0.7673, 0.3887, 0.1483, 0.1309, 0.6582, 0.5939],
-  ['tail', 0.5963, 0.5562, 0.3561, 0.1328, 0.6392, 0.599],
-  ['hairBackL', 0.0779, 0.0537, 0.2944, 0.4253, 0.3165, 0.0863],
-  ['hairBackR', 0.539, 0.0576, 0.3268, 0.4165, 0.6203, 0.0863],
-  ['legL', 0.3182, 0.5918, 0.1483, 0.2734, 0.3924, 0.599],
-  ['legR', 0.4827, 0.5918, 0.1429, 0.2734, 0.5506, 0.599],
-  ['shoeL', 0.3095, 0.8403, 0.1569, 0.146, 0.3924, 0.8579],
-  ['shoeR', 0.4762, 0.8403, 0.131, 0.146, 0.5506, 0.8579],
-  ['skirt', 0.0541, 0.3481, 0.8117, 0.3184, 0.4684, 0.3604],
-  ['torso', 0.2608, 0.2212, 0.421, 0.1616, 0.4684, 0.3655],
-  ['armL', 0.2165, 0.2363, 0.1494, 0.1567, 0.3101, 0.2538],
-  ['armR', 0.5714, 0.2363, 0.1483, 0.1567, 0.6266, 0.2538],
-  ['sleeveL', 0.2165, 0.2363, 0.1807, 0.1211, 0.3101, 0.2589],
-  ['sleeveR', 0.5455, 0.2363, 0.1872, 0.1211, 0.6266, 0.2589],
-  ['strandL', 0.2543, 0.2568, 0.0736, 0.2578, 0.2911, 0.264],
-  ['strandR', 0.5584, 0.1196, 0.0671, 0.4102, 0.5886, 0.1269],
-  ['foreL', 0.0898, 0.3638, 0.2121, 0.166, 0.2532, 0.3807],
-  ['foreR', 0.6407, 0.3633, 0.2121, 0.1719, 0.6835, 0.3807],
-  ['chestBow', 0.3431, 0.2485, 0.2381, 0.0884, 0.462, 0.2792],
-  ['face', 0.2987, 0.0688, 0.3009, 0.167, 0.4494, 0.1929],
-  ['bangs', 0.2803, 0.0283, 0.3442, 0.1157, 0.4494, 0.0609],
-  ['lockL', 0.2284, 0.0591, 0.1374, 0.2676, 0.3165, 0.0761],
-  ['lockR', 0.5455, 0.0635, 0.1364, 0.2632, 0.5886, 0.0761],
-  ['earL', 0.25, 0.043, 0.1223, 0.0757, 0.3101, 0.0914],
-  ['earR', 0.5206, 0.0166, 0.0974, 0.0859, 0.5886, 0.0761],
-  ['eyeL', 0.3344, 0.1177, 0.0779, 0.0396, 0.3734, 0.1401],
-  ['eyeR', 0.4924, 0.1128, 0.0779, 0.0396, 0.5316, 0.135],
-  ['irisL', 0.3669, 0.1401, 0.0509, 0.0161, 0.3835, 0.1492],
-  ['irisR', 0.4675, 0.1265, 0.053, 0.0176, 0.5025, 0.134],
-  ['browL', 0.3344, 0.1147, 0.0779, 0.0161, 0.3734, 0.1228],
-  ['browR', 0.4924, 0.1094, 0.0779, 0.0166, 0.5316, 0.1178],
-  ['mouth', 0.4199, 0.1602, 0.0725, 0.022, 0.4557, 0.1706],
-  ['hairRibbon', 0.5465, 0.062, 0.1126, 0.082, 0.6329, 0.0914],
+  ['hair_back', 0.165, 0.1299, 0.7715, 0.6304, 0.4271, 0.1146],
+  ['neck', 0.3721, 0.2075, 0.1104, 0.0586, 0.4271, 0.2292],
+  ['hair_side_L', 0.418, 0.0376, 0.5459, 0.5698, 0.5729, 0.0938],
+  ['body', 0.0254, 0.2339, 0.8447, 0.7534, 0.4375, 0.3958],
+  ['arm_R', 0.043, 0.2549, 0.3145, 0.3037, 0.2708, 0.2812],
+  ['arm_L', 0.5176, 0.2495, 0.2461, 0.3457, 0.6042, 0.2812],
+  ['face', 0.293, 0.1309, 0.2266, 0.103, 0.4083, 0.1823],
+  ['eye_R', 0.2959, 0.1631, 0.1064, 0.0332, 0.349, 0.1797],
+  ['eye_L', 0.415, 0.1553, 0.1074, 0.0332, 0.4688, 0.1719],
+  ['brow_R', 0.2998, 0.1553, 0.0986, 0.0127, 0.349, 0.1615],
+  ['brow_L', 0.4199, 0.1484, 0.0977, 0.0127, 0.4688, 0.1547],
+  ['mouth', 0.3809, 0.1963, 0.0762, 0.019, 0.4188, 0.2057],
+  ['hair_side_R', 0.1953, 0.0884, 0.1602, 0.2559, 0.2812, 0.1146],
+  ['hair_front', 0.2041, 0.0186, 0.4102, 0.1519, 0.4062, 0.0833],
 ];
 export function createFelis2D(canvas) {
   if (!canvas) return null;
@@ -131,8 +104,8 @@ export function createFelis2D(canvas) {
     img.onload = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const scale = canvas.height / (2048 * 0.60);
-      const w = 924 * scale;
-      ctx.drawImage(img, (canvas.width - w) / 2, 0, w, 2048 * scale);
+      const w = 1024 * scale;
+      ctx.drawImage(img, (canvas.width - w) / 2 + 64 * scale, 0, w, 2048 * scale);
     };
     img.src = FELIS2D_SPRITE;
   }
@@ -148,12 +121,12 @@ export function createFelis2D(canvas) {
       motion = new IkiMotion(model,
         (id) => player.getParameter(id),
         (id, v) => player.setParameter(id, v));
-      // Upper-body framing: top 60% of the 924x2048 model
+      // Upper-body framing: top 60% of the 1024x2048 model
       // canvas (centre y-up), width matched to the stage
       // aspect so she is not stretched.
       const viewH = 2048 * 0.60;
       const viewW = viewH * (canvas.width / canvas.height);
-      player.setView({ x: 0, y: 1024 - viewH / 2, width: viewW, height: viewH });
+      player.setView({ x: -64, y: 1024 - viewH / 2, width: viewW, height: viewH });
       s.ready = true;
       if (s.enabled) start();
     } catch {

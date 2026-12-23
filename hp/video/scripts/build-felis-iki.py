@@ -3,15 +3,19 @@
 
 Manual (2026-12-23): role-named, same-size, full-canvas
 transparent PNGs -> @ikijs/mcp auto_rig_from_layers.
-User work is zero: parts come from the existing 34
-separated layers, no Gemini/browser step.
+User work is zero: parts come from
+build-felis-role-layers.py, no Gemini/browser step.
 
 Usage:
   build-felis-iki.py [layers-out-dir]   # default /tmp/felis-iki-layers
   build-felis-iki.py --patch public/felis/felis.iki
 
 Rig step (MCP stdio, @ikijs/mcp@0.40.1):
-  auto_rig_from_layers {layers: [{path}...roles],
+  auto_rig_from_layers {layers: [{path}...13 roles],
+    customParts: [{id: "neck", path: "layers/neck.png",
+      anchor: "face", tie: [435, 460],
+      after: "hair_back"}],
+    rigPlan: {turn: {amount: 0.85}},
     outputPath: "felis.iki", quantizeColors: 256}
 then --patch adds shy/wink/sleep/tsun (11 expressions).
 """
@@ -44,44 +48,19 @@ ROLES = {
 
 
 def compose(out: Path) -> None:
-    man = json.loads((LAYERS / "manifest.json").read_text())
-    width, height = man["sprite"]
-    defs = {layer["name"]: layer for layer in man["layers"]}
+    """Copy role layers (build-felis-role-layers.py output).
+
+    Roles are already same-size full-canvas transparent
+    PNGs; neck rides as a customPart (manual 3.3).
+    """
+    import shutil
     out.mkdir(parents=True, exist_ok=True)
-    # Eye/mouth/brow layers are ellipse-masked to the
-    # feature itself and the face's white subtraction
-    # holes are filled with skin, so a +-30deg turn does
-    # not reveal white rectangles or black iris edges
-    # (2026-12-23 screenshot check).
-    masks = {
-        "eye_L": (491, 276, 46, 34), "eye_R": (345, 287, 46, 34),
-        "brow_L": (491, 242, 46, 16), "brow_R": (345, 252, 46, 16),
-        "mouth": (421, 350, 42, 22),
-    }
-    for role, names in ROLES.items():
-        img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        for name in names:
-            d = defs[name]
-            part = Image.open(LAYERS / d["file"]).convert("RGBA")
-            img.alpha_composite(
-                part, (round(d["x"] * width), round(d["y"] * height)))
-        if role == "face":
-            px = img.load()
-            for yy in range(180, 420):
-                for xx in range(280, 560):
-                    r, g, b, a = px[xx, yy]
-                    if a > 200 and r > 245 and g > 245 and b > 245:
-                        px[xx, yy] = (255, 222, 202, 255)
-        if role in masks:
-            cx, cy, rx, ry = masks[role]
-            mask = Image.new("L", (width, height), 0)
-            from PIL import ImageDraw
-            ImageDraw.Draw(mask).ellipse(
-                [cx - rx, cy - ry, cx + rx, cy + ry], fill=255)
-            alpha = img.getchannel("A")
-            img.putalpha(Image.composite(alpha, Image.new("L", img.size, 0), mask))
-        img.save(out / f"{role}.png", optimize=True)
-    print(f"wrote {len(ROLES)} role layers to {out}")
+    for name in ("face", "eye_L", "eye_R", "brow_L",
+                 "brow_R", "mouth", "hair_front",
+                 "hair_back", "hair_side_L", "hair_side_R",
+                 "body", "arm_L", "arm_R", "neck"):
+        shutil.copy(LAYERS / f"{name}.png", out / f"{name}.png")
+    print(f"copied 14 role layers to {out}")
 
 
 def _smoothstep(a, b, x):
@@ -179,10 +158,10 @@ def enhance(model):
                        ("eye_R", "ParamEyeRSmile")]:
         eye = parts[pid]
         _warp(eye, "ParamEyeBallX", lambda vx, vy, v:
-              (0.045 * v * (1 - abs(vx) * 0.6)
+              (0.075 * v * (1 - abs(vx) * 0.6)
                * (1 - abs(vy)), 0))
         _warp(eye, "ParamEyeBallY", lambda vx, vy, v:
-              (0, 0.05 * v * (1 - abs(vx) * 0.6)
+              (0, 0.09 * v * (1 - abs(vx) * 0.6)
                * (1 - abs(vy))))
         _warp(eye, smile, lambda vx, vy, v:
               (0, 0.06 * v * max(0.0, 1 - (2 * vx) ** 2)
@@ -193,17 +172,23 @@ def enhance(model):
     # 924x2048 canvas (manual: centre (15,78) sigma
     # 95/58 on 832x1216; ours centre model (-29,404)).
     body = parts["body"]
+    # Bust centre: body top area (collar at body top,
+    # centre ~28% down from the top of the body box).
+    bcx = body["transform"]["x"]
+    bcy = (body["transform"]["y"] + body["height"] / 2
+           - body["height"] * 0.28)
+    collar_y = bcy + body["height"] * 0.10
     def bust_weight(vx, vy):
         mx = vx * body["width"] + body["transform"]["x"]
         my = vy * body["height"] + body["transform"]["y"]
-        if my > 520:
+        if my > collar_y:
             return 0.0, mx
-        w = math.exp(-(((mx + 29) / 105) ** 2
-                       + ((my - 404) / 98) ** 2))
+        w = math.exp(-(((mx - bcx) / 105) ** 2
+                       + ((my - bcy) / 98) ** 2))
         return w, mx
     _warp(body, "ParamBustY", lambda vx, vy, v:
           (lambda w, mx: (1.8 / body["width"] * w * v
-                          * (1 if mx > -29 else -1),
+                          * (1 if mx > bcx else -1),
                           8 / body["height"] * w * v))
           (*bust_weight(vx, vy)))
     _warp(body, "ParamBustX", lambda vx, vy, v:
@@ -332,8 +317,9 @@ def enhance(model):
              {"parameter": "ParamMouthOpenY",
               "channel": "scaleY", "from": 0.15, "to": 1}])
         neck = _grid_part(
-            "neck", 90, 160, face["transform"]["x"] + 2,
-            574, 1, "bodyWarp", base + 2, [])
+            "neck_plug", 90, 160, face["transform"]["x"] + 2,
+            face["transform"]["y"] - face["height"] / 2 - 60,
+            1, "bodyWarp", base + 2, [])
         _warp(neck, "ParamAngleX", lambda vx, vy, v:
               (0.55 * (v / 30) * (0.5 + vy), 0),
               values=(-30, 0, 30))
