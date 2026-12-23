@@ -1429,7 +1429,7 @@ test('touch report names the place, reply must not', () => {
   assert.equal(touchPart(0.5, 0.40), '胸');
   assert.equal(touchPart(0.5, 0.60), 'お腹');
   assert.match(felisJs, /avatarTouchPart\(tapX, tapY\)/);
-  assert.match(felisJs, /reportTouch\(x, y, action\)/);
+  assert.match(felisJs, /reportTouch\(x, y, action, \{/);
   // 5s cooldown only: consecutive petting still reacts.
   assert.match(felisJs, /now - lastTouchReport < 5_000/);
   // Petting reaction runs at half strength.

@@ -801,3 +801,15 @@ body:has(#felis.modegen3d) #outfitBar { display: none; }
 #felis.modeavatar .felisLid,
 #felis.modeavatar .felisMouth { display: none; }
 body:has(#felis.modeavatar) #outfitBar { display: none; }
+
+/* Pet bounce (2026-12-24): lean toward the stroke and
+   settle, on the static avatar stage. */
+#felis.pet-bounce .felisStage {
+  animation: felis-pet-bounce .65s ease-out;
+}
+@keyframes felis-pet-bounce {
+  0% { transform: rotate(0) scale(1); }
+  35% { transform: rotate(var(--pet-lean, 0deg)) scale(.992, 1.008); }
+  70% { transform: rotate(calc(var(--pet-lean, 0deg) * -.4)) scale(1.004, .997); }
+  100% { transform: rotate(0) scale(1); }
+}

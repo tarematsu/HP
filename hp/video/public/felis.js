@@ -1864,7 +1864,7 @@ function initFelis() {
   // still gets a reaction each time, just not faster
   // than the replies can be spoken in series.
   let lastTouchReport = 0;
-  function reportTouch(tapX, tapY, action) {
+  function reportTouch(tapX, tapY, action, metrics) {
     const now = Date.now();
     if (now - lastTouchReport < 5_000) return;
     if (!bridge || bridge.readyState !== 1) return;
@@ -1874,6 +1874,11 @@ function initFelis() {
         type: 'touch', part: FELIS_STATIC_AVATAR
           ? avatarTouchPart(tapX, tapY)
           : touchPart(tapX, tapY), action,
+        // Stroke shape (2026-12-24): how she was petted,
+        // not just where, so replies can vary by manner.
+        travelPx: Math.round(metrics?.travelPx || 0),
+        durationMs: Math.round(metrics?.durationMs || 0),
+        reversals: metrics?.reversals || 0,
       }));
     } catch { /* bridge went away; she stays silent */ }
   }
@@ -1894,9 +1899,27 @@ function initFelis() {
     strokeStart = {
       id: event.pointerId,
       x: event.clientX, y: event.clientY,
+      lastX: event.clientX, lastY: event.clientY,
+      travel: 0, reversals: 0, lastDir: 0,
       at: performance.now(),
       onBody: FELIS_STATIC_AVATAR ? onAvatarBody(x, y) : onFelisBody(x, y),
     };
+  }, { passive: true });
+  addEventListener('pointermove', (event) => {
+    if (!strokeStart || strokeStart.id !== event.pointerId) return;
+    const dx = event.clientX - strokeStart.lastX;
+    const dy = event.clientY - strokeStart.lastY;
+    strokeStart.travel += Math.hypot(dx, dy);
+    const dir = Math.abs(dx) > Math.abs(dy)
+      ? Math.sign(dx) : Math.sign(dy) * 2;
+    if (dir && strokeStart.lastDir
+        && Math.sign(dir) !== Math.sign(strokeStart.lastDir)
+        && Math.abs(dir) === Math.abs(strokeStart.lastDir)) {
+      strokeStart.reversals += 1;
+    }
+    if (dir) strokeStart.lastDir = dir;
+    strokeStart.lastX = event.clientX;
+    strokeStart.lastY = event.clientY;
   }, { passive: true });
   addEventListener('pointercancel', (event) => {
     if (strokeStart?.id === event.pointerId) strokeStart = null;
@@ -1915,8 +1938,25 @@ function initFelis() {
         event.clientY - start.y),
       durationMs: performance.now() - start.at,
     });
-    // Report where the finger ended up.
-    if (action) reportTouch(x, y, action);
+    // Report where the finger ended up, and how the
+    // stroke felt; lean/bounce toward the stroke.
+    if (action) {
+      const durationMs = performance.now() - start.at;
+      reportTouch(x, y, action, {
+        travelPx: Math.max(start.travel,
+          Math.hypot(event.clientX - start.x,
+            event.clientY - start.y)),
+        durationMs, reversals: start.reversals,
+      });
+      const lean = Math.max(-1, Math.min(1,
+        (event.clientX - start.x) / 220));
+      root.style.setProperty('--pet-lean',
+        `${(lean * 2.2).toFixed(2)}deg`);
+      root.classList.remove('pet-bounce');
+      void root.offsetWidth;
+      root.classList.add('pet-bounce');
+      setTimeout(() => root.classList.remove('pet-bounce'), 650);
+    }
   }, { passive: true });
 
   figure.addEventListener('click', (event) => {
