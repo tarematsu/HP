@@ -56,7 +56,12 @@ export const FELIS_DUAL_FIGURE = false;
 // Generated-3D comparison (2026-12-24): TRELLIS /
 // Hunyuan3D / SF3D side by side instead of the Iki
 // figure. Flip to false to return to the 2D figure.
-export const FELIS_GEN3D_COMPARE = true;
+export const FELIS_GEN3D_COMPARE = false;
+// Static avatar (2026-12-24 user request): the Muse app
+// bust-up avatar image alone, breathing bob only, touch
+// map matched to the bust-up framing. Flip to false to
+// return to the Iki 2D figure.
+export const FELIS_STATIC_AVATAR = true;
 
 // Upper-body framing for the standing illustration
 // (2026-12-23 user request: no lower body). The sprite
@@ -537,6 +542,38 @@ export function onFelisBody(x, y) {
   return Math.abs(x - 0.5) <= half;
 }
 
+// Bust-up avatar framing: the square image is shifted
+// left 5% to centre her (alpha bbox x .11-1.0), so
+// screen x maps to image x + .05. Bands measured off
+// the avatar: ears/hair top, face middle, chest bottom.
+export function onAvatarBody(x, y) {
+  const ix = x + 0.05;
+  if (y < 0.02 || y > 1) return false;
+  const half = y < 0.15 ? 0.24
+    : y < 0.45 ? 0.30
+      : y < 0.65 ? 0.36 : 0.44;
+  return Math.abs(ix - 0.55) <= half;
+}
+export function avatarTouchPart(x, y) {
+  const ix = x + 0.05;
+  const side = ix < 0.55 ? '左' : '右';
+  const centre = Math.abs(ix - 0.55);
+  if (y < 0.10) return centre > 0.12 ? `${side}の猫耳` : '頭のてっぺん';
+  if (y < 0.20) return centre > 0.16 ? `${side}の髪`
+    : centre > 0.07 ? `頭の${side}側` : 'おでこ';
+  if (y < 0.32) return centre < 0.05 ? '鼻のあたり'
+    : centre < 0.13 ? `${side}の頬` : `${side}の髪`;
+  if (y < 0.42) return centre < 0.06 ? 'あごのあたり'
+    : centre < 0.14 ? `${side}の頬` : `${side}の髪`;
+  if (y < 0.52) return centre < 0.07 ? '首'
+    : centre < 0.16 ? `${side}の鎖骨のあたり`
+      : centre < 0.26 ? `${side}の肩` : `${side}の髪`;
+  if (y < 0.68) return centre < 0.12 ? '胸'
+    : centre < 0.24 ? `胸の${side}側` : `${side}の腕`;
+  return centre < 0.14 ? 'お腹の上あたり'
+    : centre < 0.28 ? `${side}の脇腹` : `${side}の腕`;
+}
+
 // Classify a finished pointer gesture for touch
 // reporting, or null when it must not count as touching
 // her (2026-12-22 phantom-pet fix). Only a real finger
@@ -648,7 +685,15 @@ function initFelis() {
   // to both figures (dual display); both share the state
   // API, and the 3D figure's return value wins where a
   // call returns one (consumeDrag).
-  const felis2d = createFelis2D(root.querySelector('.felisCanvas2d'));
+  const felis2d = FELIS_STATIC_AVATAR
+    ? null
+    : createFelis2D(root.querySelector('.felisCanvas2d'));
+  if (FELIS_STATIC_AVATAR) {
+    root.classList.add('modeavatar');
+    root.classList.remove('mode2d', 'modegen3d');
+    const img = root.querySelector('.felisStage img');
+    if (img) img.src = '/felis/felis-avatar.webp';
+  }
   let felis3d = null;
   const figureApi = new Proxy({}, {
     get: (_target, prop) => {
@@ -832,6 +877,10 @@ function initFelis() {
   }
 
   (async () => {
+    if (FELIS_STATIC_AVATAR) {
+      root.classList.remove('figure-loading');
+      return;
+    }
     if (FELIS_GEN3D_COMPARE) {
       try {
         const { createGen3DCompare } = await import('./gen3d.js');
@@ -1100,6 +1149,19 @@ function initFelis() {
     // stage-relative coordinates, exactly where it was,
     // and adds no render pixels. A stage that fits the
     // screen (narrow windows) stays centred.
+    if (FELIS_STATIC_AVATAR) {
+      // Bust-up square anchored so its bottom sits just
+      // below the screen edge, centred horizontally.
+      const y = innerHeight - height * 0.94;
+      if (instant) root.style.transitionDuration = '0s';
+      root.style.transform = `translate(${x.toFixed(0)}px, `
+        + `${y.toFixed(0)}px)`;
+      if (instant) requestAnimationFrame(
+        () => { root.style.transitionDuration = ''; });
+      root.style.setProperty('--inner-x', '0px');
+      root.style.setProperty('--inner-y', '0px');
+      return { x, y };
+    }
     if (!FELIS_USE_3D) {
       // Standing illustration, upper body only: scaled
       // up with the lower body below the screen edge
@@ -1803,7 +1865,9 @@ function initFelis() {
     lastTouchReport = now;
     try {
       bridge.send(JSON.stringify({
-        type: 'touch', part: touchPart(tapX, tapY), action,
+        type: 'touch', part: FELIS_STATIC_AVATAR
+          ? avatarTouchPart(tapX, tapY)
+          : touchPart(tapX, tapY), action,
       }));
     } catch { /* bridge went away; she stays silent */ }
   }
@@ -1825,7 +1889,7 @@ function initFelis() {
       id: event.pointerId,
       x: event.clientX, y: event.clientY,
       at: performance.now(),
-      onBody: onFelisBody(x, y),
+      onBody: FELIS_STATIC_AVATAR ? onAvatarBody(x, y) : onFelisBody(x, y),
     };
   }, { passive: true });
   figure.addEventListener('pointercancel', (event) => {
@@ -1840,7 +1904,7 @@ function initFelis() {
       pointerType: event.pointerType,
       isTrusted: event.isTrusted,
       startOnBody: start.onBody,
-      endOnBody: onFelisBody(x, y),
+      endOnBody: FELIS_STATIC_AVATAR ? onAvatarBody(x, y) : onFelisBody(x, y),
       travelPx: Math.hypot(event.clientX - start.x,
         event.clientY - start.y),
       durationMs: performance.now() - start.at,
@@ -1858,7 +1922,8 @@ function initFelis() {
     const { x: tapX, y: tapY } = figurePoint(event);
     // Empty space around her is not her: no tickle unless
     // the tap actually lands on her body.
-    if (!onFelisBody(tapX, tapY)) return;
+    if (!(FELIS_STATIC_AVATAR ? onAvatarBody(tapX, tapY)
+      : onFelisBody(tapX, tapY))) return;
     const { zone, side } = tickleZone(tapX, tapY);
     figureApi.tickle(zone, side);
     if (zone === 'ear' || zone === 'tail') cuteSound(zone);

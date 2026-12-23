@@ -107,9 +107,11 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.match(felisJs, /export const FELIS_OUTFIT_ENABLED = false;/);
   // Dual figure off: 2D Live2D-style figure alone.
   assert.match(felisJs, /export const FELIS_DUAL_FIGURE = false;/);
-  // Generated-3D comparison on (2026-12-24): TRELLIS /
-  // Hunyuan3D / SF3D side by side, Iki code retained.
-  assert.match(felisJs, /export const FELIS_GEN3D_COMPARE = true;/);
+  // Static bust-up avatar (2026-12-24 user request);
+  // generated-3D comparison and Iki code retained, off.
+  assert.match(felisJs, /export const FELIS_GEN3D_COMPARE = false;/);
+  assert.match(felisJs, /export const FELIS_STATIC_AVATAR = true;/);
+  assert.match(css, /#felis\.modeavatar \.felisStage/);
   assert.match(html, /felisCanvasGen3d/);
   assert.match(html, /Hunyuan3D（形のみ）/);
   assert.match(css, /#felis\.modegen3d \.felisCanvasGen3d/);
@@ -1426,7 +1428,7 @@ test('touch report names the place, reply must not', () => {
   assert.equal(touchPart(0.34, 0.05), '左の猫耳');
   assert.equal(touchPart(0.5, 0.40), '胸');
   assert.equal(touchPart(0.5, 0.60), 'お腹');
-  assert.match(felisJs, /part: touchPart\(tapX, tapY\), action/);
+  assert.match(felisJs, /avatarTouchPart\(tapX, tapY\)/);
   assert.match(felisJs, /reportTouch\(x, y, action\)/);
   // 5s cooldown only: consecutive petting still reacts.
   assert.match(felisJs, /now - lastTouchReport < 5_000/);

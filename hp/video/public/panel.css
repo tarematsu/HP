@@ -780,3 +780,20 @@ body.panel-play-left #chatCard {
 #felis.modegen3d .felisLid,
 #felis.modegen3d .felisMouth { display: none; }
 body:has(#felis.modegen3d) #outfitBar { display: none; }
+
+/* Static bust-up avatar (2026-12-24): square stage,
+   image shifted left to centre her, breathing bob
+   from .felisStage animation only. */
+#felis.modeavatar { width: min(76dvh, 56vw); }
+#felis.modeavatar .felisStage { aspect-ratio: 1 / 1; }
+#felis.modeavatar .felisStage img {
+  width: 100%; height: 100%; object-fit: contain;
+  transform: translateX(-5%);
+}
+#felis.modeavatar .felisCanvas2d,
+#felis.modeavatar .felisCanvas3d,
+#felis.modeavatar .felisCanvasGen3d,
+#felis.modeavatar .gen3dLabels,
+#felis.modeavatar .felisLid,
+#felis.modeavatar .felisMouth { display: none; }
+body:has(#felis.modeavatar) #outfitBar { display: none; }
