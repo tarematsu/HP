@@ -1444,7 +1444,7 @@ function initFelis() {
       }));
     } catch { /* bridge went away */ }
   }
-  async function playLiveSentence(rawText, prefetched) {
+  async function playLiveSentence(rawText, prefetched, opts) {
     const tone = voiceToneFor(rawText);
     const text = stripEmotionTags(rawText).trim();
     if (!text) return;
@@ -1458,7 +1458,7 @@ function initFelis() {
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
     const gain = audioContext.createGain();
-    gain.gain.value = tone.gain;
+    gain.gain.value = tone.gain * (opts?.gainBoost || 1);
     const analyser = audioContext.createAnalyser();
     analyser.fftSize = 256;
     source.connect(gain).connect(analyser)
@@ -1494,7 +1494,7 @@ function initFelis() {
   // playback of the current only through the worker's own
   // serial handling; failures drop that sentence (bridge
   // mouth frames / flutter still show her talking).
-  function speakLive(text) {
+  function speakLive(text, opts) {
     if (!liveVoice || !text.trim()) return;
     liveQueue += 1;
     // Queue start: gate from now, generously estimated
@@ -1511,7 +1511,7 @@ function initFelis() {
       : Promise.resolve({ audio: new Float32Array(0), sampleRate: 24000 });
     prefetched.catch(() => {});
     ttsChain = ttsChain
-      .then(() => playLiveSentence(text, prefetched))
+      .then(() => playLiveSentence(text, prefetched, opts))
       .catch(() => {})
       .finally(() => {
         liveQueue -= 1;
@@ -1564,7 +1564,7 @@ function initFelis() {
     } else if (message.type === 'filler') {
       // Back-channel while the reply generates: speak it,
       // never show it in the dialogue tab.
-      if (message.text) speakLive(message.text);
+      if (message.text) speakLive(message.text, { gainBoost: 1.3 });
     } else if (message.type === 'user') {
       showUserChat(message.text, message.final);
     } else if (message.type === 'presence') {
