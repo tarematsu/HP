@@ -193,23 +193,66 @@ def matte(src):
     rgba = layered.remove_white_background(
         flat.convert("RGB"))
     rgba = rgba.crop(CROP).resize(SIZE, Image.LANCZOS)
-    arr = np.asarray(rgba).copy()
-    # Restore only tiny enclosed-white holes (lace, ear
-    # fluff, shoe highlights). The old <4000px restore
-    # brought back white blobs between hair/arm/torso
-    # that should stay transparent (2026-12-23).
+    arr = np.asarray(rgba).astype(int).copy()
+    # Simple outside-white cutout (2026-12-23 user
+    # instruction): peel pale neutral pixels that touch
+    # the exterior transparency, layer by layer, until
+    # the saturated/darker hair and body outlines stop
+    # the peel. Interior dress/skin whites never touch
+    # the exterior, so they survive.
+    mn0 = arr[:, :, :3].min(axis=2)
+    sat0 = arr[:, :, :3].max(axis=2) - mn0
+    alpha = arr[:, :, 3].copy()
+    for _ in range(10):
+        transp = alpha <= 40
+        labels, _n = ndimage.label(transp)
+        edge = set(np.unique(np.concatenate(
+            [labels[0], labels[-1], labels[:, 0],
+             labels[:, -1]]))) - {0}
+        exterior = np.isin(labels, list(edge))
+        peel = (ndimage.binary_dilation(exterior)
+                & ~transp & (mn0 > 228) & (sat0 < 30))
+        if not peel.any():
+            break
+        alpha[peel] = 0
+    arr[:, :, 3] = alpha
+    # Restore tiny enclosed-white holes only when the
+    # surrounding part is not hair (lace, shoe
+    # highlights; ear fluff at the top of hair_front
+    # counts as interior). White gaps enclosed by hair
+    # strands are outside the hair and must stay
+    # transparent -- restoring every <600px hole
+    # brought those white blobs back (2026-12-23).
+    claim = np.full(SIZE[::-1], -1, np.int16)
+    names = []
+    for name, polys in ASSIGN:
+        if name not in names:
+            names.append(name)
+        m = mask_of(polys)
+        claim[(claim < 0) & m] = names.index(name)
     solid = arr[:, :, 3] > 40
     holes = ndimage.binary_fill_holes(solid) & ~solid
     labels, n = ndimage.label(holes)
     if n:
         sizes = ndimage.sum(holes, labels, range(1, n + 1))
-        small = np.isin(labels, [i + 1 for i, sz in
-                                 enumerate(sizes)
-                                 if sz < 600])
         src_arr = np.asarray(
             flat.crop(CROP).resize(SIZE, Image.LANCZOS))
-        arr[small] = src_arr[small]
-        arr[small, 3] = 255
+        for i, sz in enumerate(sizes):
+            if sz >= 600:
+                continue
+            hole = labels == i + 1
+            ring = (ndimage.binary_dilation(hole, iterations=3)
+                    & solid)
+            vals = claim[ring]
+            vals = vals[vals >= 0]
+            majority = (names[np.bincount(vals).argmax()]
+                        if len(vals) else "")
+            ys = np.where(hole)[0]
+            if (not majority.startswith("hair")
+                    or (majority == "hair_front"
+                        and ys.mean() < 200)):
+                arr[hole] = src_arr[hole]
+                arr[hole, 3] = 255
     # Pale neutral semi-transparent fringe (unremoved
     # white edge) glows on the dark room: crush its
     # alpha; real hair/dress edges are saturated or
@@ -223,7 +266,8 @@ def matte(src):
     shadow = np.zeros(mn.shape, bool)
     shadow[1880:] = (mn[1880:] > 222) & (sat[1880:] < 20)
     arr[shadow, 3] = 0
-    return Image.fromarray(arr, "RGBA")
+    return Image.fromarray(
+        arr.clip(0, 255).astype(np.uint8), "RGBA")
 
 
 def main():
