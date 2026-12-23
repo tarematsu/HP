@@ -412,6 +412,55 @@ export function tokenUsageLabel(payload) {
     ? `今週 ${Math.round(weekly)}%`
     : `今週 ${Math.round(weekly)}%・追加 ${Math.round(extra)}%`;
 }
+export function tokenDailyBars(payload) {
+  const daily = list(record(payload).daily)
+    .map((item) => record(item))
+    .filter((item) => typeof item.date === 'string'
+      && num(item.input) !== null && num(item.output) !== null)
+    .slice(-14);
+  if (!daily.length) return [];
+  const totals = daily.map((item) => item.input + item.output);
+  const max = Math.max(...totals, 1);
+  return daily.map((item, index) => ({
+    date: item.date,
+    total: totals[index],
+    heightPercent: Math.max(3,
+      Math.round(totals[index] / max * 100)),
+    label: totals[index] >= 1e8
+      ? `${(totals[index] / 1e8).toFixed(1)}億`
+      : `${Math.round(totals[index] / 1e6)}M`,
+  }));
+}
+function renderTokenCard(payload) {
+  const card = document.getElementById('tokenCard');
+  if (!card) return;
+  const bars = tokenDailyBars(payload);
+  if (!bars.length) { card.hidden = true; return; }
+  card.textContent = '';
+  const title = document.createElement('h2');
+  title.textContent = 'トークン使用量（日別）';
+  card.append(title);
+  const wrap = document.createElement('div');
+  wrap.className = 'tokenBars';
+  for (const bar of bars) {
+    const col = document.createElement('div');
+    col.className = 'tokenBar';
+    col.title = `${bar.date} ${bar.total.toLocaleString()} tokens`;
+    const value = document.createElement('span');
+    value.className = 'tokenBarValue';
+    value.textContent = bar.label;
+    const fill = document.createElement('div');
+    fill.className = 'tokenBarFill';
+    fill.style.height = `${bar.heightPercent}%`;
+    const day = document.createElement('span');
+    day.className = 'tokenBarDay';
+    day.textContent = bar.date.slice(5).replace('-', '/');
+    col.append(value, fill, day);
+    wrap.append(col);
+  }
+  card.append(wrap);
+  card.hidden = false;
+}
 async function refreshTokenUsage(token) {
   const node = document.getElementById('tokenUsage');
   if (!node || !token) return;
@@ -420,7 +469,9 @@ async function refreshTokenUsage(token) {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!response.ok) return;
-    const label = tokenUsageLabel(await response.json());
+    const payload = await response.json();
+    renderTokenCard(payload);
+    const label = tokenUsageLabel(payload);
     if (!label) return;
     node.textContent = '';
     node.append(document.createTextNode('トークン '));

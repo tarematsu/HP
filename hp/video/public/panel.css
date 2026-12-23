@@ -353,7 +353,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   grid-template-rows: 1.28fr .92fr 1.12fr;
   grid-template-areas:
     "energy . room"
-    ". . weather"
+    "token . weather"
     "chat . .";
   gap: 1rem;
 }
@@ -384,6 +384,25 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 #roomCard { grid-area: room; }
 #energyCard { grid-area: energy; }
 #chatCard { grid-area: chat; }
+#tokenCard { grid-area: token; }
+#tokenCard .tokenBars {
+  display: flex; align-items: flex-end; gap: .35rem;
+  height: 5.2rem; margin-top: .4rem;
+}
+#tokenCard .tokenBar {
+  flex: 1; display: flex; flex-direction: column;
+  align-items: center; justify-content: flex-end;
+  height: 100%; gap: .25rem; min-width: 0;
+}
+#tokenCard .tokenBarFill {
+  width: 100%; border-radius: .25rem .25rem 0 0;
+  background: linear-gradient(180deg, #7cc4ff, #3b82c4);
+  min-height: 2px;
+}
+#tokenCard .tokenBarDay { font-size: .72rem; color: var(--muted); }
+#tokenCard .tokenBarValue {
+  font-size: .72rem; white-space: nowrap;
+}
 #energyCard h2::before { background: var(--warm); box-shadow: 0 0 .7rem rgb(255 201 138 / .8); }
 
 /* Card interiors. These classes are emitted by panel.js;
@@ -443,7 +462,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   #grid {
     grid-template-columns: 1fr;
     grid-template-rows: none;
-    grid-template-areas: "weather" "room" "energy" "chat";
+    grid-template-areas: "weather" "room" "energy" "token" "chat";
     /* header cluster wraps above the stacked cards */
   }
   header { justify-content: flex-start; text-align: left; padding-right: 3.6rem; }

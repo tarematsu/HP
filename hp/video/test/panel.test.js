@@ -97,7 +97,7 @@ test('no media cards; dashboard right, dialogue bottom-left', async () => {
     assert.doesNotMatch(css, new RegExp(gone), gone);
   }
   assert.match(css, /"energy \. room"/);
-  assert.match(css, /"\. \. weather"/);
+  assert.match(css, /"token \. weather"/);
   assert.match(css, /"chat \. \."/);
   assert.match(html, /class="chatNamePlate">フェリス</);
   assert.match(css, /\.chatNamePlate \{/);

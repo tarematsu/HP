@@ -13,10 +13,37 @@ import type { Env } from "./sources";
 
 const R2_KEY = "token-usage/latest.json";
 
+export interface TokenDailyEntry {
+  date: string;
+  input: number;
+  output: number;
+}
+
 export interface TokenUsagePayload {
   weeklyPercent: number;
   extraPercent?: number;
+  daily?: TokenDailyEntry[];
   updatedAt: string;
+}
+
+function dailySeries(value: unknown): TokenDailyEntry[] | null {
+  if (!Array.isArray(value) || value.length > 31) return null;
+  const out: TokenDailyEntry[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return null;
+    }
+    const record = item as Record<string, unknown>;
+    const date = String(record.date ?? "");
+    const input = Number(record.input);
+    const output = Number(record.output);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)
+        || !Number.isFinite(input) || input < 0
+        || !Number.isFinite(output) || output < 0) return null;
+    out.push({ date, input: Math.round(input),
+      output: Math.round(output) });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 function percent(value: unknown): number | null {
@@ -51,9 +78,16 @@ export function parseTokenUsage(
     }
     updatedAtMs = parsed;
   }
+  let daily: TokenDailyEntry[] | undefined;
+  if (record.daily !== undefined && record.daily !== null) {
+    const parsed = dailySeries(record.daily);
+    if (parsed === null) return null;
+    daily = parsed;
+  }
   return {
     weeklyPercent,
     ...(extraPercent !== undefined ? { extraPercent } : {}),
+    ...(daily !== undefined ? { daily } : {}),
     updatedAt: new Date(updatedAtMs).toISOString(),
   };
 }
@@ -68,9 +102,11 @@ function validStoredPayload(value: unknown): TokenUsagePayload | null {
       && Number.isFinite(Date.parse(record.updatedAt))
     ? record.updatedAt
     : new Date(0).toISOString();
+  const daily = dailySeries(record.daily);
   return {
     weeklyPercent,
     ...(extraPercent !== null ? { extraPercent } : {}),
+    ...(daily !== null && daily.length ? { daily } : {}),
     updatedAt,
   };
 }
