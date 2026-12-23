@@ -16,7 +16,7 @@ export const YOUTUBE_MUSIC_ARTIST_FILTER = 'EgWKAQIgAWoMEA4QChADEAQQCRAF';
 const YTM_ROOT = 'https://music.youtube.com';
 const YTM_API = `${YTM_ROOT}/youtubei/v1`;
 const YOUTUBE_ROOT = 'https://www.youtube.com';
-const YTM_USER_AGENT = 'Mozilla/5.0 compatible; skrzk-pages-collector/1.0';
+const YTM_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const YOUTUBE_MUSIC_MAX_CONTINUATION_PAGES = 100;
 const YOUTUBE_CHANNEL_FALLBACKS = Object.freeze({
   aobazaka46: Object.freeze({
@@ -133,12 +133,12 @@ function clientVersion(observedAt) {
   return `1.${date}.01.00`;
 }
 
-function context(observedAt) {
+function context(observedAt, session = null) {
   return {
     context: {
       client: {
         clientName: 'WEB_REMIX',
-        clientVersion: clientVersion(observedAt),
+        clientVersion: session?.clientVersion || clientVersion(observedAt),
         hl: 'en',
         gl: 'JP',
       },
@@ -147,19 +147,33 @@ function context(observedAt) {
   };
 }
 
-export function parseYouTubeMusicVisitorData(html) {
+// The Innertube endpoints expect the session the public page itself was
+// served with: visitor id, API key, and the real WEB_REMIX client version.
+// Sending only a visitor id with a fabricated date-based version started
+// returning HTTP 403 on search (2026-12-24), so carry the whole session.
+export function parseYouTubeMusicSession(html) {
   const source = String(html || '');
+  const session = { visitorData: null, apiKey: null, clientVersion: null };
   const matches = source.matchAll(/ytcfg\.set\s*\(\s*({.+?})\s*\)\s*;/g);
   for (const match of matches) {
     try {
       const config = JSON.parse(match[1]);
-      const visitorData = String(config?.VISITOR_DATA || '').trim();
-      if (visitorData) return visitorData;
+      session.visitorData ||= String(config?.VISITOR_DATA || '').trim() || null;
+      session.apiKey ||= String(config?.INNERTUBE_API_KEY || '').trim() || null;
+      session.clientVersion ||= String(
+        config?.INNERTUBE_CLIENT_VERSION
+          || config?.INNERTUBE_CONTEXT?.client?.clientVersion
+          || '',
+      ).trim() || null;
     } catch {
       // Ignore unrelated or partial ytcfg payloads and continue scanning.
     }
   }
-  return null;
+  return session.visitorData || session.apiKey || session.clientVersion ? session : null;
+}
+
+export function parseYouTubeMusicVisitorData(html) {
+  return parseYouTubeMusicSession(html)?.visitorData || null;
 }
 
 function extractJsonObjectAfterMarker(source, marker) {
@@ -264,16 +278,17 @@ export function parsePublicYouTubeChannelPage(html, canonicalArtist) {
   };
 }
 
-async function fetchVisitorData(fetchImpl) {
+async function fetchYtmSession(fetchImpl) {
   try {
     const response = await fetchImpl(YTM_ROOT, {
       headers: {
         accept: 'text/html,application/xhtml+xml',
+        'accept-language': 'en-US,en;q=0.9,ja;q=0.8',
         'user-agent': YTM_USER_AGENT,
       },
     });
     if (!response.ok) return null;
-    return parseYouTubeMusicVisitorData(await response.text());
+    return parseYouTubeMusicSession(await response.text());
   } catch {
     return null;
   }
@@ -298,22 +313,32 @@ async function fetchPublicYouTubeFallback(fetchImpl, canonicalArtist) {
   };
 }
 
-async function requestYtm(fetchImpl, endpoint, body, observedAt, visitorData = null) {
+async function requestYtm(fetchImpl, endpoint, body, observedAt, session = null) {
   const headers = {
     accept: '*/*',
+    'accept-language': 'en-US,en;q=0.9,ja;q=0.8',
     'content-type': 'application/json',
     origin: YTM_ROOT,
     referer: `${YTM_ROOT}/`,
     'user-agent': YTM_USER_AGENT,
+    'x-youtube-client-name': '67',
   };
-  if (visitorData) headers['x-goog-visitor-id'] = visitorData;
+  if (session?.visitorData) headers['x-goog-visitor-id'] = session.visitorData;
+  if (session?.clientVersion) headers['x-youtube-client-version'] = session.clientVersion;
+  const query = session?.apiKey
+    ? `?alt=json&key=${encodeURIComponent(session.apiKey)}`
+    : '?alt=json';
 
-  const response = await fetchImpl(`${YTM_API}/${endpoint}?alt=json`, {
+  const response = await fetchImpl(`${YTM_API}/${endpoint}${query}`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ ...context(observedAt), ...body }),
+    body: JSON.stringify({ ...context(observedAt, session), ...body }),
   });
-  if (!response.ok) throw new Error(`YouTube Music ${endpoint} HTTP ${response.status}`);
+  if (!response.ok) {
+    const detail = await response.text?.().catch(() => '') || '';
+    const snippet = detail.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    throw new Error(`YouTube Music ${endpoint} HTTP ${response.status}${snippet ? `: ${snippet}` : ''}`);
+  }
   return response.json();
 }
 
@@ -472,8 +497,8 @@ function mergeFullTrackList(fullTracks, artistPageTracks) {
   return merged;
 }
 
-async function fetchAllArtistTracks(fetchImpl, songsBrowseId, canonicalArtist, observedAt, visitorData) {
-  let payload = await requestYtm(fetchImpl, 'browse', { browseId: songsBrowseId }, observedAt, visitorData);
+async function fetchAllArtistTracks(fetchImpl, songsBrowseId, canonicalArtist, observedAt, session) {
+  let payload = await requestYtm(fetchImpl, 'browse', { browseId: songsBrowseId }, observedAt, session);
   const byId = new Map();
   const order = [];
   const seenTokens = new Set();
@@ -495,7 +520,7 @@ async function fetchAllArtistTracks(fetchImpl, songsBrowseId, canonicalArtist, o
     if (!token) return order.map((id) => byId.get(id));
     if (seenTokens.has(token)) throw new Error('YouTube Music songs continuation repeated');
     seenTokens.add(token);
-    payload = await requestYtm(fetchImpl, 'browse', { continuation: token }, observedAt, visitorData);
+    payload = await requestYtm(fetchImpl, 'browse', { continuation: token }, observedAt, session);
   }
 
   throw new Error(`YouTube Music songs exceeded ${YOUTUBE_MUSIC_MAX_CONTINUATION_PAGES} continuation pages`);
@@ -614,7 +639,7 @@ export async function collectYouTubeMusic(env, observedAt = Date.now(), fetchImp
   let releases = 0;
   let playlists = 0;
   let memberships = 0;
-  const visitorData = await fetchVisitorData(fetchImpl);
+  const session = await fetchYtmSession(fetchImpl);
 
   const selectedArtists = options.canonicalArtist ? [[options.canonicalArtist, YOUTUBE_MUSIC_ARTISTS[options.canonicalArtist]]].filter(([, artist]) => artist) : Object.entries(YOUTUBE_MUSIC_ARTISTS);
   if (!selectedArtists.length) throw new Error(`unknown YouTube Music artist: ${options.canonicalArtist}`);
@@ -623,7 +648,7 @@ export async function collectYouTubeMusic(env, observedAt = Date.now(), fetchImp
       const search = await requestYtm(fetchImpl, 'search', {
         query: artist.displayName,
         params: YOUTUBE_MUSIC_ARTIST_FILTER,
-      }, observedAt, visitorData);
+      }, observedAt, session);
       const identity = parseYouTubeMusicArtistSearch(search, canonicalArtist);
       if (!identity?.browseId) {
         if (await saveFallbackArtist(env, canonicalArtist, observedAt, fetchImpl)) {
@@ -633,7 +658,7 @@ export async function collectYouTubeMusic(env, observedAt = Date.now(), fetchImp
         throw new Error(`exact artist search result missing for ${artist.displayName}`);
       }
 
-      const page = await requestYtm(fetchImpl, 'browse', { browseId: identity.browseId }, observedAt, visitorData);
+      const page = await requestYtm(fetchImpl, 'browse', { browseId: identity.browseId }, observedAt, session);
       const parsed = parseYouTubeMusicArtistPage(page, canonicalArtist);
       await saveRegionalArtist(env, {
         service: YOUTUBE_MUSIC_SERVICE,
@@ -659,7 +684,7 @@ export async function collectYouTubeMusic(env, observedAt = Date.now(), fetchImp
             parsed.songsBrowseId,
             canonicalArtist,
             observedAt,
-            visitorData,
+            session,
           );
           if (!fullTracks.length) throw new Error('YouTube Music full songs playlist returned no tracks');
           artistTracks = mergeFullTrackList(fullTracks, parsed.tracks);

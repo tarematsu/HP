@@ -7,6 +7,7 @@ import {
   parsePublicYouTubeChannelPage,
   parseYouTubeMusicArtistPage,
   parseYouTubeMusicArtistSearch,
+  parseYouTubeMusicSession,
   parseYouTubeMusicVisitorData,
 } from '../src/regional-music-youtube-music.js';
 
@@ -30,6 +31,17 @@ test('visitor data is discovered from the public YouTube Music page without acco
   const html = '<script>ytcfg.set({"OTHER":"x"});</script><script>ytcfg.set({"VISITOR_DATA":"visitor-123"});</script>';
   assert.equal(parseYouTubeMusicVisitorData(html), 'visitor-123');
   assert.equal(parseYouTubeMusicVisitorData('<html></html>'), null);
+});
+
+test('innertube session carries visitor id, API key, and client version from ytcfg', () => {
+  const html = '<script>ytcfg.set({"VISITOR_DATA":"visitor-123"});</script>'
+    + '<script>ytcfg.set({"INNERTUBE_API_KEY":"key-abc","INNERTUBE_CONTEXT":{"client":{"clientVersion":"1.20261220.01.00"}}});</script>';
+  assert.deepEqual(parseYouTubeMusicSession(html), {
+    visitorData: 'visitor-123',
+    apiKey: 'key-abc',
+    clientVersion: '1.20261220.01.00',
+  });
+  assert.equal(parseYouTubeMusicSession('<html></html>'), null);
 });
 
 test('artist search requires an exact Sakamichi identity and ignores cover lookalikes', () => {
