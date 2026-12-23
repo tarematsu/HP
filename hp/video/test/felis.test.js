@@ -269,7 +269,13 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   // with adaptive drop, separated layers, springs.
   assert.equal(FELIS2D_RENDER_SCALE, 2.5);
   assert.ok(Math.abs(FELIS2D_FRAME_MS - 1000 / 60) < 0.01);
-  assert.match(html, /class="felisCanvas2d" width="1200" height="1755"/);
+  assert.match(html, /class="felisCanvas2d" width="1800" height="1755"/);
+  // Widened past the stage so the ponytail at the model
+  // canvas's right edge is not cut off (2026-12-23).
+  assert.match(css, /#felis\.mode2d \.felisCanvas2d \{[^}]*width: 150%;/s);
+  assert.match(css, /#felis\.mode2d \.felisCanvas2d \{[^}]*left: -25%;/s);
+  assert.match(css, /#felis\.mode2d \.felisCanvas2d \{[^}]*pointer-events: none;/s);
+  assert.match(felis2dJs, /FELIS2D_CANVAS_WIDEN = 1\.5/);
   assert.match(felis2dJs, /FELIS2D_LAYERS/);
   assert.match(felis2dJs, /hair_side_L/);
   assert.match(felis2dJs, /setExpression/);

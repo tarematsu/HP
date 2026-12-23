@@ -524,6 +524,20 @@ body:has(#felis.mode2d) #outfitBar { display: none; }
 }
 #felis.mode2d .felisCanvas2d {
   display: block;
+  /* Wider than the stage (FELIS2D_CANVAS_WIDEN 1.5 in
+     felis2d.js, keep in sync), like the 3D canvas: the
+     ponytail reaches the model canvas's right edge and
+     was cut off by the stage box, so the canvas extends
+     past it on both sides at the same height and figure
+     size, widening only the horizontal field. Pointer
+     events stay on the stage-sized button underneath. */
+  position: absolute;
+  left: -25%;
+  top: 0;
+  width: 150%;
+  height: 100%;
+  aspect-ratio: auto;
+  pointer-events: none;
   /* No drop-shadow filter (same reason as mode3d): a CSS
      filter over the 2.5x animated canvas forces a full
      alpha-blur pass every frame on the tablet GPU. */

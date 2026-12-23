@@ -25,6 +25,12 @@ import { IkiPlayer, IkiMotion } from './felis/iki-engine.mjs';
 export const FELIS2D_MODEL = '/felis/felis.iki';
 export const FELIS2D_TURN_DEG = 30;
 export const FELIS2D_RENDER_SCALE = 2.5;
+// The canvas is wider than the stage (panel.css keeps
+// this in sync: width 150%, left -25%), like the 3D
+// canvas, so the ponytail reaching the model canvas's
+// right edge is not cut off by the stage box. Same
+// height and figure size, wider horizontal field.
+export const FELIS2D_CANVAS_WIDEN = 1.5;
 export const FELIS2D_FRAME_MS = 1000 / 60;
 // felis.js expression/scene names -> Iki expression ids
 // (11 declared in the model: the auto-rig 7 plus shy,
@@ -129,11 +135,14 @@ export function createFelis2D(canvas) {
         (id) => player.getParameter(id),
         (id, v) => player.setParameter(id, v));
       // Upper-body framing: top 60% of the 1024x2048 model
-      // canvas (centre y-up), width matched to the stage
-      // aspect so she is not stretched.
+      // canvas (centre y-up). The widened canvas aspect
+      // gives viewW ~1260 model px, so the whole figure
+      // (hair left edge x64 to ponytail tip x1024) fits
+      // with margin on both sides; centre x -32 keeps
+      // her face near the stage centre.
       const viewH = 2048 * 0.60;
       const viewW = viewH * (canvas.width / canvas.height);
-      player.setView({ x: -64, y: 1024 - viewH / 2, width: viewW, height: viewH });
+      player.setView({ x: -32, y: 1024 - viewH / 2, width: viewW, height: viewH });
       s.ready = true;
       if (s.enabled) start();
     } catch {
