@@ -76,9 +76,9 @@ RIBBON = mat('RibbonPeach', (0.95, 0.48, 0.24), 0.4)
 GOLD   = mat('Gold', (0.95, 0.58, 0.14), 0.28, metallic=0.85)
 WHITE  = mat('White', (1.0, 0.99, 0.97), 0.6)
 GEM    = mat('GemBlue', (0.35, 0.65, 0.9), 0.15, metallic=0.2)
-HAIR   = mat('HairPeachPlain', (0.98, 0.65, 0.37), 0.52)
-HAIR_SHADOW = mat('HairShadowPlain', (0.90, 0.53, 0.29), 0.58)
-HAIR_LIGHT  = mat('HairLightPlain', (1.00, 0.79, 0.54), 0.46)
+HAIR   = mat('HairPeachPlain', (0.98, 0.71, 0.44), 0.52)
+HAIR_SHADOW = mat('HairShadowPlain', (0.92, 0.60, 0.35), 0.58)
+HAIR_LIGHT  = mat('HairLightPlain', (1.00, 0.84, 0.60), 0.46)
 DARK   = mat('DarkBrown', (0.25, 0.16, 0.10), 0.6)
 
 # ---------- helpers ----------
@@ -269,7 +269,7 @@ for nm, f in (('Skin', (1.11, 1.08, 1.11)), ('Hair.001', (1.11, 1.08, 1.11)),
         for v in ob.data.vertices:
             d = v.co - c
             v.co = c + Vector((d.x * f[0], d.y * f[1], d.z * f[2]))
-for nm, col in (('Hair', (1.0, 0.81, 0.56, 1)), ('EyeIris', (0.55, 0.82, 1.0, 1))):
+for nm, col in (('Hair', (1.0, 0.93, 0.84, 1)), ('EyeIris', (0.55, 0.82, 1.0, 1))):
     m = bpy.data.materials.get(nm)
     if m and m.use_nodes:
         m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = col
