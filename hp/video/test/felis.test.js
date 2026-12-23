@@ -214,16 +214,19 @@ test('front-facing felis is separated into fine layers', async () => {
   assert.deepEqual(manifest.sprite, [924, 2048]);
   assert.deepEqual(manifest.layers.map((l) => l.name), FELIS2D_PARTS);
   assert.doesNotMatch(felis2dJs, /yawTarget|pitchTarget|squeezeX/);
-  // +-30deg turn keeps a 3D read (2026-12-23): per-layer
-  // depth parallax + foreshortening, painted iris layers
-  // instead of a drawn ellipse over the eye.
+  // Iki rig (2026-12-23 manual): role layers auto-rigged
+  // into felis.iki, +-30deg turn is ParamAngleX/Y.
   assert.match(felis2dJs, /FELIS2D_TURN_DEG = 30/);
-  assert.match(felis2dJs, /LAYER_DEPTH/);
-  assert.match(felis2dJs, /iris\$\{side\}/);
-  assert.doesNotMatch(felis2dJs, /#9fc3dd/);
-  assert.match(felis2dJs, /layersReady/);
-  assert.match(felis2dJs, /part\('tail'/);
-  assert.match(felis2dJs, /part\('earL'/);
+  assert.match(felis2dJs, /IkiPlayer/);
+  assert.match(felis2dJs, /IkiMotion/);
+  assert.match(felis2dJs, /felis\.iki/);
+  const model = JSON.parse(await readFile(new URL(
+    '../public/felis/felis.iki', import.meta.url), 'utf8'));
+  assert.deepEqual(model.canvas, { width: 924, height: 2048 });
+  assert.ok(model.parameters.some((q) => q.id === 'ParamAngleX'
+    && q.min === -30 && q.max === 30));
+  assert.equal(model.expressions.length, 11);
+  assert.ok(model.physics.length >= 3);
 });
 
 test('full-body 2d felis is the illustration, light and wired', async () => {
@@ -241,11 +244,10 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
     new URL('../public/felis/felis-layered.png', import.meta.url));
   assert.ok(sprite.size < 1_800_000,
     `felis-layered.png is ${sprite.size} bytes`);
-  assert.match(felis2dJs, /drawIllustrated/);
-  assert.match(felis2dJs, /drawProcedural/);
+  assert.match(felis2dJs, /drawFlat/);
   const { size } = await stat(new URL('../public/felis2d.js', import.meta.url));
   // Layer table + Live2D physics/expressions.
-  assert.ok(size < 60_000, `felis2d.js is ${size} bytes`);
+  assert.ok(size < 20_000, `felis2d.js is ${size} bytes`);
   // High-res rendering: 2.5x backing store, up to 60fps
   // with adaptive drop, separated layers, springs.
   assert.equal(FELIS2D_RENDER_SCALE, 2.5);
@@ -253,14 +255,13 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   assert.match(html, /class="felisCanvas2d" width="1200" height="1755"/);
   assert.match(felis2dJs, /FELIS2D_LAYERS/);
   assert.match(felis2dJs, /bodyBase/);
-  assert.match(felis2dJs, /skirtLag/);
-  assert.match(felis2dJs, /armLagL/);
-  assert.match(felis2dJs, /lockL/);
   assert.match(felis2dJs, /setExpression/);
-  assert.match(felis2dJs, /EXPRESSIONS/);
+  assert.match(felis2dJs, /FELIS2D_EXPRESSIONS/);
+  assert.match(felis2dJs, /ParamMouthOpenY/);
+  assert.match(felis2dJs, /setGazeTarget/);
   assert.match(css, /#felis\.mode2d \.felisCanvas2d \{[\s\S]*?filter: none;/);
-  assert.doesNotMatch(felis2dJs, /fetch\(|https?:\/\//);
-  assert.match(felis2dJs, /getContext\('2d'\)/);
+  assert.doesNotMatch(felis2dJs, /https?:\/\//);
+  assert.match(felis2dJs, /fetch\(FELIS2D_MODEL\)/);
   // Full body, head to shoes, with the avatar's landmarks.
   for (const part of ['bodyBase', 'tail', 'hairBackL', 'hairBackR',
     'bangs', 'lockL', 'lockR', 'earL', 'earR', 'hairRibbon',
@@ -331,7 +332,7 @@ test('2d felis changes pose freely, following context', () => {
   assert.match(felis2dJs, /pose = 'stand'/);
   assert.match(css, /\.chatNamePlate \{/);
   assert.match(css, /#chatLog \{/);
-  assert.doesNotMatch(felis2dJs, /fetch\(/);
+  assert.match(felis2dJs, /fetch\(FELIS2D_MODEL\)/);
 });
 
 test('3d renderer is lazy-imported and jointed', async () => {
