@@ -2,20 +2,25 @@
 """Build the front-facing layered Felis sprite for the Web panel.
 
 Input is the generated full-body illustration on a plain white
-background (2026-12-23). The script removes the background by
-edge-connected flood fill, crops to the figure, then separates
+background (2026-12-23), or with --already-cropped the previous
+924x2048 transparent composite. The script mattes the white
+background out (including white enclosed by hair loops, which
+edge-connected flood fill left as opaque white blobs), crops to
+the figure, then separates
 the illustration into fine named layers (tail, back hair, legs,
 shoes, skirt, torso, upper arms, forearms, sleeves, chest bow,
 cream strands, face, ears, bangs, side locks, eyes, brows,
 mouth, hair ribbon) plus an inpainted body-base underlay that
-plugs gaps when a part rotates. Each layer is a cropped WebP;
+plugs gaps when a part rotates. Each layer is a cropped
+lossless transparent PNG (2026-12-23 user request: WebP ringing
+and alpha bleed read as low precision);
 manifest.json records its placement and joint in normalized
 sprite coordinates, mirrored by FELIS2D_LAYERS in felis2d.js.
 
 Usage:
-  build-felis-layered.py <source.webp> [output-dir]
+  build-felis-layered.py <source> [output-dir] [--already-cropped]
 Default output: hp/video/public/felis/layers/
-Also writes ../felis-layered.webp (flat composite / fallback).
+Also writes ../felis-layered.png (flat composite / fallback).
 """
 import json
 import sys
@@ -145,92 +150,197 @@ POLYS = {name: poly for name, _, poly, _ in LAYERS}
 
 
 def remove_white_background(im):
-    """Alpha from edge-connected near-white flood fill."""
+    """Precise alpha matte from a plain-white background.
+
+    Edge-connected flood fill alone left white enclosed by
+    hair loops / between arm and torso as opaque white blobs
+    (visible on the dark room background). So near-white
+    components are removed wherever they are, as long as they
+    are large enough to be background rather than a lace or
+    skin highlight: components touching the edge, or at
+    least 250px. Alpha then ramps by distance from white in
+    a narrow band around the removed area, and edge colours
+    are decontaminated (un-multiplied from white) so no pale
+    halo survives on dark backgrounds.
+    """
     a = np.asarray(im).astype(np.int16)
-    near_white = (a.min(axis=2) > 242) & (a.max(axis=2) - a.min(axis=2) < 14)
-    labels, _ = ndimage.label(near_white)
-    edge = set(np.unique(np.concatenate(
-        [labels[0], labels[-1], labels[:, 0], labels[:, -1]]))) - {0}
-    bg = np.isin(labels, list(edge))
-    # Soft edge: alpha ramps with distance from white near bg.
-    dist = 255 - a.min(axis=2)
-    alpha = np.where(bg, 0, 255).astype(np.uint8)
-    band = ndimage.binary_dilation(bg, iterations=3) & ~bg
-    alpha[band] = np.clip(dist[band] * 14, 0, 255).astype(np.uint8)
-    out = np.dstack([np.asarray(im), alpha])
+    mn = a.min(axis=2)
+    sat = a.max(axis=2) - mn
+    near_white = (mn > 246) & (sat < 18)
+    labels, n = ndimage.label(near_white)
+    remove = np.zeros_like(near_white)
+    if n:
+        sizes = ndimage.sum(near_white, labels, range(1, n + 1))
+        edge = set(np.unique(np.concatenate(
+            [labels[0], labels[-1], labels[:, 0],
+             labels[:, -1]]))) - {0}
+        big = {i + 1 for i, sz in enumerate(sizes) if sz >= 250}
+        remove = np.isin(labels, list(edge | big))
+    # Alpha: 0 in removed white, ramping up as pixels get
+    # less white within a 5px band; opaque elsewhere.
+    whiteness = np.clip((252 - mn) / 14.0, 0, 1)  # 1 = not white
+    band = ndimage.binary_dilation(remove, iterations=5) & ~remove
+    alpha = np.ones(mn.shape, np.float32)
+    alpha[remove] = 0
+    alpha[band] = np.clip(whiteness[band] * 1.6 - 0.15, 0, 1)
+    # Decontaminate: observed = fg*a + white*(1-a).
+    rgb = np.asarray(im).astype(np.float32)
+    safe = np.maximum(alpha, 0.08)[:, :, None]
+    fg = np.clip((rgb - 255 * (1 - alpha[:, :, None])) / safe, 0, 255)
+    rgb = np.where((alpha < 0.999)[:, :, None], fg, rgb)
+    out = np.dstack([rgb, alpha * 255]).clip(0, 255).astype(np.uint8)
     return Image.fromarray(out, "RGBA")
 
 
-def poly_mask(size, poly_src):
-    """Rasterize a source-normalized polygon in cropped space."""
+SS = 4  # mask supersampling for sub-pixel polygon edges
+
+
+def poly_mask(size, poly, crop=CROP):
+    """Rasterize a polygon at 4x and box-downsample.
+
+    The old 1x raster + GaussianBlur(1.6) bled every part
+    ~2px into its neighbours, so moving parts dragged a
+    ghost rim. Supersampling keeps the edge where the
+    polygon says, with a ~0.6px feather.
+    """
     w, h = size
-    pts = [((x - CROP[0]) / (CROP[2] - CROP[0]) * w,
-            (y - CROP[1]) / (CROP[3] - CROP[1]) * h) for x, y in poly_src]
-    mask = Image.new("L", size, 0)
+    pts = [((x - crop[0]) / (crop[2] - crop[0]) * w * SS,
+            (y - crop[1]) / (crop[3] - crop[1]) * h * SS)
+           for x, y in poly]
+    mask = Image.new("L", (w * SS, h * SS), 0)
     ImageDraw.Draw(mask).polygon(pts, fill=255)
-    return mask.filter(ImageFilter.GaussianBlur(1.6))
+    mask = mask.resize(size, Image.BOX)
+    return mask.filter(ImageFilter.GaussianBlur(0.6))
 
 
 def inpaint(rgba, erase_mask):
-    """Fill erased RGB by nearest known colour, then soften.
+    """Fill erased RGB by normalized-convolution diffusion.
 
     Alpha is kept, so the filled area remains as an underlay
-    plug when the part above it moves. Nearest-colour
-    extension (rather than diffusion) avoids transparent
-    black pixels outside the silhouette darkening the fill.
+    plug when the part above it moves. Multi-scale diffusion
+    (rather than nearest-colour + blur) follows the local
+    gradient instead of smearing one flat colour.
     """
     arr = np.asarray(rgba).astype(np.float32)
     rgb, alpha = arr[:, :, :3], arr[:, :, 3]
     hole = (np.asarray(erase_mask) > 40) & (alpha > 40)
-    known = (alpha > 40) & ~hole
+    known = ((alpha > 40) & ~hole).astype(np.float32)
     if not hole.any() or not known.any():
         return rgba
-    _, indices = ndimage.distance_transform_edt(
-        ~known, return_indices=True)
-    filled = rgb[indices[0], indices[1]]
-    soft = np.asarray(Image.fromarray(filled.astype(np.uint8))
-                      .filter(ImageFilter.GaussianBlur(6))).astype(np.float32)
-    blend = ndimage.gaussian_filter(hole.astype(np.float32), 3)
-    rgb = rgb * (1 - blend[:, :, None]) + soft * blend[:, :, None]
+    fill = np.zeros_like(rgb)
+    weight = np.zeros(alpha.shape, np.float32)
+    for sigma in (2, 5, 12, 28):
+        k = ndimage.gaussian_filter(known, sigma)
+        c = np.stack([ndimage.gaussian_filter(
+            rgb[:, :, i] * known, sigma) for i in range(3)], axis=2)
+        est = c / np.maximum(k, 1e-4)[:, :, None]
+        wgt = np.clip(k, 0, 1) * (1 - weight)
+        fill += est * wgt[:, :, None]
+        weight += wgt
+    fill /= np.maximum(weight, 1e-4)[:, :, None]
+    # Far from any known pixel the diffusion weight vanishes;
+    # fall back to nearest known colour there, never black.
+    far = weight < 0.02
+    if far.any():
+        _, idx = ndimage.distance_transform_edt(
+            known == 0, return_indices=True)
+        fill[far] = rgb[idx[0][far], idx[1][far]]
+    blend = ndimage.gaussian_filter(hole.astype(np.float32), 2)
+    rgb = rgb * (1 - blend[:, :, None]) + fill * blend[:, :, None]
     return Image.fromarray(
         np.dstack([rgb, alpha]).clip(0, 255).astype(np.uint8), "RGBA")
 
 
+def cut_subtract(img, subtract, size, crop):
+    """Cut front parts out of a back layer's alpha.
+
+    The old code inpainted the subtracted area opaque, so a
+    moving front part revealed a smeared duplicate of itself
+    in the layer behind. Cutting alpha (eroded 3px so a rim
+    stays tucked under the front part at rest) lets the
+    body-base underlay plug the gap instead.
+    """
+    erase = Image.new("L", size, 0)
+    for sub in subtract:
+        m = poly_mask(size, POLYS[sub], crop)
+        erase = Image.fromarray(np.maximum(
+            np.asarray(erase), np.asarray(m)))
+    core = ndimage.binary_erosion(
+        np.asarray(erase) > 128, iterations=3)
+    core = ndimage.gaussian_filter(core.astype(np.float32), 1.2)
+    arr = np.asarray(img).astype(np.float32)
+    arr[:, :, 3] *= (1 - np.clip(core, 0, 1))
+    return Image.fromarray(arr.clip(0, 255).astype(np.uint8), "RGBA")
+
+
 def main():
-    src = Path(sys.argv[1])
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    already = "--already-cropped" in sys.argv
+    src = Path(args[0])
     here = Path(__file__).resolve().parent
-    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else \
+    out_dir = Path(args[1]) if len(args) > 1 else \
         here.parent / "public" / "felis" / "layers"
     out_dir.mkdir(parents=True, exist_ok=True)
+    crop = (0.0, 0.0, 1.0, 1.0) if already else CROP
+    # Polygons are traced in original-source coordinates;
+    # for an already-cropped composite, remap them into
+    # cropped-sprite coordinates once.
+    polys = POLYS
+    layers = LAYERS
+    if already:
+        def remap(poly):
+            return [((x - CROP[0]) / (CROP[2] - CROP[0]),
+                     (y - CROP[1]) / (CROP[3] - CROP[1]))
+                    for x, y in poly]
+        polys = {k: remap(v) for k, v in POLYS.items()}
+        layers = [(name,
+                   ((joint[0] - CROP[0]) / (CROP[2] - CROP[0]),
+                    (joint[1] - CROP[1]) / (CROP[3] - CROP[1])),
+                   remap(poly), subtract)
+                  for name, joint, poly, subtract in LAYERS]
+        globals()["POLYS"] = polys
 
-    im = Image.open(src).convert("RGB")
-    rgba = remove_white_background(im)
-    w, h = im.size
-    box = (round(CROP[0] * w), round(CROP[1] * h),
-           round(CROP[2] * w), round(CROP[3] * h))
-    rgba = rgba.crop(box)
-    out_w = round(rgba.width * OUT_H / rgba.height)
-    rgba = rgba.resize((out_w, OUT_H), Image.LANCZOS)
+    raw = Image.open(src).convert("RGBA")
+    # Flatten on white so the matte sees the same plain
+    # background whether the source is the white-bg original
+    # or the previous transparent composite.
+    flat = Image.new("RGBA", raw.size, (255, 255, 255, 255))
+    flat.alpha_composite(raw)
+    rgba = remove_white_background(flat.convert("RGB"))
+    if not already:
+        w, h = rgba.size
+        box = (round(CROP[0] * w), round(CROP[1] * h),
+               round(CROP[2] * w), round(CROP[3] * h))
+        rgba = rgba.crop(box)
+        out_w = round(rgba.width * OUT_H / rgba.height)
+        rgba = rgba.resize((out_w, OUT_H), Image.LANCZOS)
     size = rgba.size
     print("sprite", size)
 
-    # Flat composite (fallback + preload).
-    rgba.save(out_dir.parent / "felis-layered.webp", quality=88, method=6)
+    # Flat composite (fallback + preload), lossless PNG.
+    rgba.save(out_dir.parent / "felis-layered.png",
+              optimize=True, compress_level=9)
 
     # Body-base underlay: erase every moving part, inpaint.
     erase = Image.new("L", size, 0)
-    for name, _, poly, _ in LAYERS:
+    for name, _, poly, _ in layers:
         if name in ("legL", "legR", "shoeL", "shoeR"):
             continue  # legs stay: skirt sway reveals them
-        m = poly_mask(size, poly)
+        m = poly_mask(size, poly, crop)
         erase = Image.fromarray(np.maximum(np.asarray(erase),
                                            np.asarray(m)))
-    base = inpaint(rgba, erase)
+    # Erase only polygon cores (eroded 6px): the remaining
+    # boundary ring gives diffusion each part's own colours
+    # to fill from, instead of smearing in distant legs.
+    core = ndimage.binary_erosion(
+        np.asarray(erase) > 128, iterations=6)
+    base = inpaint(rgba, Image.fromarray(
+        (core * 255).astype(np.uint8)))
 
     manifest = []
     total = 0
 
-    def emit(name, img, joint_src, order):
+    def emit(name, img, joint, order):
         nonlocal total
         alpha = np.asarray(img)[:, :, 3]
         ys, xs = np.where(alpha > 8)
@@ -238,43 +348,42 @@ def main():
         pad = 3
         x0, y0 = max(0, x0 - pad), max(0, y0 - pad)
         x1, y1 = min(size[0], x1 + pad), min(size[1], y1 + pad)
-        crop = img.crop((x0, y0, x1, y1))
-        path = out_dir / f"{name}.webp"
-        crop.save(path, quality=90, method=6)
+        crop_img = img.crop((x0, y0, x1, y1))
+        path = out_dir / f"{name}.png"
+        crop_img.save(path, optimize=True, compress_level=9)
         total += path.stat().st_size
-        jx = (joint_src[0] - CROP[0]) / (CROP[2] - CROP[0])
-        jy = (joint_src[1] - CROP[1]) / (CROP[3] - CROP[1])
+        jx = (joint[0] - crop[0]) / (crop[2] - crop[0])
+        jy = (joint[1] - crop[1]) / (crop[3] - crop[1])
         manifest.append({
-            "name": name, "file": f"{name}.webp", "order": order,
+            "name": name, "file": f"{name}.png", "order": order,
             "x": round(x0 / size[0], 4), "y": round(y0 / size[1], 4),
             "w": round((x1 - x0) / size[0], 4),
             "h": round((y1 - y0) / size[1], 4),
             "joint": [round(jx, 4), round(jy, 4)],
         })
-        print(f"{name:12s} {crop.size} {path.stat().st_size // 1024}KB")
+        print(f"{name:12s} {crop_img.size} "
+              f"{path.stat().st_size // 1024}KB")
 
-    # Erode the underlay silhouette a touch so its pale
-    # inpaint never halos outside the real outline.
+    # Erode the underlay silhouette 1px so its pale inpaint
+    # never halos outside the real outline (2px ate lace).
     base_arr = np.asarray(base).copy()
     eroded = ndimage.binary_erosion(
-        base_arr[:, :, 3] > 40, iterations=2)
+        base_arr[:, :, 3] > 40, iterations=1)
     base_arr[:, :, 3] = np.where(
         eroded, base_arr[:, :, 3], 0).astype(np.uint8)
     emit("bodyBase", Image.fromarray(base_arr, "RGBA"),
-         (0.505, 0.60), 0)
+         (0.505, 0.60) if not already else
+         ((0.505 - CROP[0]) / (CROP[2] - CROP[0]),
+          (0.60 - CROP[1]) / (CROP[3] - CROP[1])), 0)
     alpha = np.asarray(rgba)[:, :, 3].astype(np.float32) / 255
-    for order, (name, joint, poly, subtract) in enumerate(LAYERS, 1):
-        mask = np.asarray(poly_mask(size, poly)).astype(np.float32) / 255
+    for order, (name, joint, poly, subtract) in enumerate(layers, 1):
+        mask = np.asarray(
+            poly_mask(size, poly, crop)).astype(np.float32) / 255
         layer = np.asarray(rgba).copy()
         layer[:, :, 3] = (alpha * mask * 255).astype(np.uint8)
         img = Image.fromarray(layer, "RGBA")
         if subtract:
-            erase = Image.new("L", size, 0)
-            for sub in subtract:
-                m = poly_mask(size, POLYS[sub])
-                erase = Image.fromarray(np.maximum(
-                    np.asarray(erase), np.asarray(m)))
-            img = inpaint(img, erase)
+            img = cut_subtract(img, subtract, size, crop)
         emit(name, img, joint, order)
 
     (out_dir / "manifest.json").write_text(

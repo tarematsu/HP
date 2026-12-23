@@ -98,7 +98,7 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.doesNotMatch(felisJs, /indexedDB/);
   assert.match(html, /id="felis" class="figure-loading"/);
   assert.doesNotMatch(html, /modulepreload" href="\/felis3d\.js"/);
-  assert.match(html, /rel="preload" as="image" href="\/felis\/felis-layered\.webp"/);
+  assert.match(html, /rel="preload" as="image" href="\/felis\/felis-layered\.png"/);
   assert.match(felisJs, /export const FELIS_USE_3D = false;/);
   // Upper body only (2026-12-23): the screen bottom cuts
   // the sprite at the crop fraction, legs below it, and
@@ -198,15 +198,17 @@ test('front-facing felis is separated into fine layers', async () => {
   let total = 0;
   for (const [name, x, y, w, h, jx, jy] of FELIS2D_LAYERS) {
     const { size } = await stat(new URL(
-      `../public/felis/layers/${name}.webp`, import.meta.url));
-    assert.ok(size > 500 && size < 160_000,
-      `${name}.webp is ${size} bytes`);
+      `../public/felis/layers/${name}.png`, import.meta.url));
+    assert.ok(size > 500 && size < 800_000,
+      `${name}.png is ${size} bytes`);
     total += size;
     for (const v of [x, y, w, h, jx, jy]) {
       assert.ok(v >= -0.05 && v <= 1.05, `${name} coord ${v}`);
     }
   }
-  assert.ok(total < 700_000, `layers are ${total} bytes`);
+  // Lossless transparent PNG layers (2026-12-23): precision
+  // over WebP size; cached after first load.
+  assert.ok(total < 4_200_000, `layers are ${total} bytes`);
   const manifest = JSON.parse(await readFile(new URL(
     '../public/felis/layers/manifest.json', import.meta.url), 'utf8'));
   assert.deepEqual(manifest.sprite, [924, 2048]);
@@ -227,11 +229,11 @@ test('full-body 2d felis is the illustration, light and wired', async () => {
   // into layers; the flat composite covers layer loading.
   // No library, no external network; the procedural
   // figure covers total load failure.
-  assert.equal(FELIS2D_SPRITE, '/felis/felis-layered.webp');
+  assert.equal(FELIS2D_SPRITE, '/felis/felis-layered.png');
   const sprite = await stat(
-    new URL('../public/felis/felis-layered.webp', import.meta.url));
-  assert.ok(sprite.size < 340_000,
-    `felis-layered.webp is ${sprite.size} bytes`);
+    new URL('../public/felis/felis-layered.png', import.meta.url));
+  assert.ok(sprite.size < 1_800_000,
+    `felis-layered.png is ${sprite.size} bytes`);
   assert.match(felis2dJs, /drawIllustrated/);
   assert.match(felis2dJs, /drawProcedural/);
   const { size } = await stat(new URL('../public/felis2d.js', import.meta.url));
