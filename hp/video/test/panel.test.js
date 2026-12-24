@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
+  backgroundTint,
   dailyBackground,
   estimateYen,
   jstDateKey,
   latestEnvironment,
-  tokenUsageLabel,
   weatherSymbol,
   yen,
 } from '../public/panel.js';
@@ -82,12 +82,14 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   // 2026-12-24 layout: the four info cards share the
   // room/CO2 card's size (--card-w x --card-h), the
   // conversation is a full-width two-line dialogue bar
-  // along the bottom with no name plate, and date/time,
-  // weekly token usage and the settings gear cluster
-  // top-right. Card interiors are styled in panel.css,
-  // or they collapse into a scrolling vertical list.
+  // along the bottom with no name plate, date over clock
+  // centred at the top, and the weekly token pill is gone
+  // (the daily graph card remains). Card interiors are
+  // styled in panel.css, or they collapse into a
+  // scrolling vertical list.
   for (const id of ['weatherCard', 'roomCard', 'energyCard', 'chatCard',
-    'clock', 'dateLine', 'tokenUsage', 'panelSettingsButton']) {
+    'clock', 'dateLine', 'dateClock', 'tokenCard',
+    'panelSettingsButton']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   for (const gone of ['youtubeCard', 'tverCard', 'xCard',
@@ -104,7 +106,14 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.doesNotMatch(css, /\.chatNamePlate \{/);
   assert.match(css, /#chatLog \{[^}]*height: calc\(1\.28rem \* 1\.65 \* 2\);/s);
   assert.match(css, /#panelSettingsButton \{[^}]*right: /s);
-  assert.match(css, /header \{[^}]*justify-content: flex-end/s);
+  assert.match(css, /header \{[^}]*grid-template-columns: 1fr auto 1fr/s);
+  assert.match(css, /#dateClock \{ text-align: center; \}/);
+  assert.doesNotMatch(html, /id="tokenUsage"/);
+  // Dialogue bar: white translucent, in front of Felis.
+  assert.match(css, /#chatCard \{[^}]*z-index: 20;[^}]*background: rgb\(255 255 255 \/ \.78\);/s);
+  // Cards borrow the background tint.
+  assert.match(css, /--panel-tint:/);
+  assert.match(css, /rgb\(var\(--panel-tint\) \/ \.78\)/);
   for (const cls of ['hours', 'hour', 'big', 'sub', 'chart',
     'energySummary', 'plugs']) {
     assert.match(css, new RegExp(`\\.${cls} \\b|\\.${cls} \\{|\\.${cls},`), cls);
@@ -120,12 +129,25 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(felisJs, /function showUserChat\(\) \{ \/\* not shown/);
 });
 
-test('token usage label', () => {
-  assert.equal(tokenUsageLabel({ weeklyPercent: 100, extraPercent: 10 }),
-    '今週 100%・追加 10%');
-  assert.equal(tokenUsageLabel({ weeklyPercent: 42.4 }), '今週 42%');
-  assert.equal(tokenUsageLabel({}), '');
-  assert.equal(tokenUsageLabel(null), '');
+test('background tint darkens the extracted colour for white text', () => {
+  // Maple-red background: tint keeps the red cast but is
+  // dark enough for white text; deep is darker, soft lighter.
+  const red = new Uint8ClampedArray(48 * 32 * 4);
+  for (let i = 0; i < red.length; i += 4) {
+    red[i] = 220; red[i + 1] = 110; red[i + 2] = 90; red[i + 3] = 255;
+  }
+  const picked = backgroundTint(red);
+  assert.ok(picked.tint[0] > picked.tint[1]
+    && picked.tint[1] > picked.tint[2], 'red cast kept');
+  const lum = 0.2126 * picked.tint[0] + 0.7152 * picked.tint[1]
+    + 0.0722 * picked.tint[2];
+  assert.ok(lum < 75, `tint luminance ${lum} too bright`);
+  assert.ok(picked.deep[0] < picked.tint[0]
+    && picked.soft[0] > picked.tint[0]);
+  // Pale sky still darkens; empty input is null.
+  const sky = new Uint8ClampedArray([200, 220, 245, 255]);
+  assert.ok(backgroundTint(sky).tint[2] < 90);
+  assert.equal(backgroundTint(new Uint8ClampedArray(0)), null);
 });
 
 test('daily background is a stable date-seeded pool draw', async () => {

@@ -48,6 +48,45 @@ export function dailyBackground(images, dateKey) {
   }
   return draw[hash % draw.length];
 }
+// Panel tint from the background (2026-12-24): the cards
+// borrow the day's background colour, darkened enough that
+// white text stays readable on any image. Saturation-
+// weighted average, so the colourful parts of the picture
+// (maple red, sakura pink) win over pale sky.
+export function backgroundTint(pixels) {
+  let r = 0, g = 0, b = 0, w = 0;
+  for (let i = 0; i + 2 < pixels.length; i += 4) {
+    const pr = pixels[i], pg = pixels[i + 1], pb = pixels[i + 2];
+    const max = Math.max(pr, pg, pb), min = Math.min(pr, pg, pb);
+    const weight = 0.3 + (max ? (max - min) / max : 0);
+    r += pr * weight; g += pg * weight; b += pb * weight; w += weight;
+  }
+  if (!w) return null;
+  r /= w; g /= w; b /= w;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const scale = Math.min(0.85, Math.max(0.16, 56 / Math.max(lum, 1)));
+  const navy = [11, 17, 29];
+  const tint = [r, g, b].map((c, i) =>
+    Math.round(c * scale * 0.84 + navy[i] * 0.16));
+  const deep = tint.map((c) => Math.round(c * 0.6));
+  const soft = tint.map((c) => Math.min(255, Math.round(c * 1.3)));
+  return { tint, deep, soft };
+}
+function applyBackgroundTint(image) {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 48; canvas.height = 32;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(image, 0, 0, 48, 32);
+    const picked = backgroundTint(
+      ctx.getImageData(0, 0, 48, 32).data);
+    if (!picked) return;
+    const style = document.documentElement.style;
+    style.setProperty('--panel-tint', picked.tint.join(' '));
+    style.setProperty('--panel-tint-deep', picked.deep.join(' '));
+    style.setProperty('--panel-tint-soft', picked.soft.join(' '));
+  } catch { /* keep the default navy glass */ }
+}
 let backgroundDateKey = '';
 async function applyDailyBackground() {
   const dateKey = jstDateKey();
@@ -62,8 +101,12 @@ async function applyDailyBackground() {
     // Swap only after the image is decoded, so the current
     // background never blanks while the next one loads.
     const image = new Image();
+    // The bridge serves the pool with CORS *, so the canvas
+    // colour pick below is not tainted.
+    if (url.startsWith('http:')) image.crossOrigin = 'anonymous';
     image.src = url;
     await image.decode();
+    applyBackgroundTint(image);
     document.documentElement.style
       .setProperty('--panel-bg-image', `url("${url}")`);
     backgroundDateKey = dateKey;
@@ -403,20 +446,10 @@ function tickClock() {
   });
 }
 
-// Weekly Muse token usage, pushed by the aggregation job
-// to R2 via POST /v1/token-usage (2026-12-22). Read with
-// the same paired-device token as the dashboard; when no
-// value has been pushed yet the pill stays hidden rather
-// than showing a made-up number.
-export function tokenUsageLabel(payload) {
-  const data = record(payload);
-  const weekly = num(data.weeklyPercent);
-  if (weekly === null) return '';
-  const extra = num(data.extraPercent);
-  return extra === null
-    ? `今週 ${Math.round(weekly)}%`
-    : `今週 ${Math.round(weekly)}%・追加 ${Math.round(extra)}%`;
-}
+// Daily Muse token usage graph, pushed by the aggregation
+// job to R2 via POST /v1/token-usage (2026-12-22). The
+// weekly pill that used to sit top-right was removed
+// 2026-12-24 (the graph already carries the numbers).
 export function tokenDailyBars(payload) {
   const daily = list(record(payload).daily)
     .map((item) => record(item))
@@ -467,23 +500,13 @@ function renderTokenCard(payload) {
   card.hidden = false;
 }
 async function refreshTokenUsage(token) {
-  const node = document.getElementById('tokenUsage');
-  if (!node || !token) return;
+  if (!token) return;
   try {
     const response = await fetch('/v1/token-usage', {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!response.ok) return;
-    const payload = await response.json();
-    renderTokenCard(payload);
-    const label = tokenUsageLabel(payload);
-    if (!label) return;
-    node.textContent = '';
-    node.append(document.createTextNode('トークン '));
-    const bold = document.createElement('b');
-    bold.textContent = label;
-    node.append(bold);
-    node.hidden = false;
+    renderTokenCard(await response.json());
   } catch { /* keep the last shown value */ }
 }
 
