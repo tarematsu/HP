@@ -20,11 +20,15 @@ import java.security.MessageDigest;
 /**
  * R2-managed self-update: on launch, fetch the manifest from
  * homepanel-cloud (served from R2, paired devices only), and
- * when it advertises a newer versionCode, download the APK
- * from the same authenticated route and hand it to the system
- * package installer. Android always requires the user to
- * confirm the install itself. Nothing is served from the
- * public repository (moved 2026-12-25).
+ * when it advertises a newer versionCode, open Chrome with
+ * the manifest's short-lived signed downloadUrl so Chrome
+ * downloads the APK and the user installs from its download
+ * notification (2026-12-25: on the AQUOS R7 the in-app
+ * installer prompt is silently cancelled, while a Chrome
+ * download installs fine). Without a valid signed URL the
+ * app falls back to downloading and verifying itself.
+ * Nothing is served from the public repository
+ * (moved 2026-12-25).
  *
  * Publishing a release = bump versionCode/versionName in
  * app/build.gradle and run publish-update.sh (builds the APK
@@ -192,6 +196,26 @@ final class AppUpdater {
                 }
                 return;
             }
+            // Chrome handoff: the signed URL is pinned to the
+            // same authenticated route and exact version, and
+            // expires in minutes, so opening it in Chrome
+            // leaks neither the pairing bearer nor a durable
+            // public link. Android enforces signer continuity
+            // when the downloaded APK replaces this app.
+            String downloadUrl =
+                    manifest.optString("downloadUrl", "");
+            if (isAllowedDownloadUrl(
+                    downloadUrl, MANIFEST_URL, latest)) {
+                checked = true;
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing()
+                            && !activity.isDestroyed()) {
+                        openInChrome(activity, downloadUrl,
+                                versionName);
+                    }
+                });
+                return;
+            }
 
             File file = new File(dir, "News-" + latest + ".apk");
             // Reuse an already-downloaded APK (install was
@@ -286,6 +310,55 @@ final class AppUpdater {
                 manifestUrl.length() - suffix.length())
                 + "/apk/News-" + versionCode + ".apk";
         return apkUrl.equals(expected);
+    }
+
+    /**
+     * Signed Chrome-download URL must be exactly the allowed
+     * APK URL plus exp/sig query parameters -- no other host,
+     * path, version, or extra parameters.
+     */
+    static boolean isAllowedDownloadUrl(String downloadUrl,
+            String manifestUrl, long versionCode) {
+        if (downloadUrl == null) return false;
+        String suffix = "/manifest";
+        if (manifestUrl == null
+                || !manifestUrl.endsWith(suffix)
+                || versionCode <= 0) return false;
+        String prefix = manifestUrl.substring(0,
+                manifestUrl.length() - suffix.length())
+                + "/apk/News-" + versionCode + ".apk?exp=";
+        if (!downloadUrl.startsWith(prefix)) return false;
+        String rest = downloadUrl.substring(prefix.length());
+        return rest.matches("[0-9]{1,12}&sig=[0-9a-f]{64}");
+    }
+
+    private static void openInChrome(Activity activity,
+            String downloadUrl, String versionName) {
+        Toast.makeText(activity,
+                "アップデート " + versionName
+                        + " をChromeでダウンロードするよ。"
+                        + "完了したら通知をタップして"
+                        + "インストールしてね",
+                Toast.LENGTH_LONG).show();
+        Intent intent = new Intent(Intent.ACTION_VIEW,
+                Uri.parse(downloadUrl));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // Chrome specifically: its download-then-install
+        // path is the one verified on the R7. Fall back to
+        // the default browser when Chrome is absent.
+        intent.setPackage("com.android.chrome");
+        try {
+            activity.startActivity(intent);
+        } catch (Exception e) {
+            intent.setPackage(null);
+            try {
+                activity.startActivity(intent);
+            } catch (Exception e2) {
+                Toast.makeText(activity,
+                        "ブラウザを開けませんでした",
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     static boolean isSha256Hex(String value) {

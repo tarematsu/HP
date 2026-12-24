@@ -6562,6 +6562,23 @@ public class MainActivityLayoutTest {
         assertFalse(AppUpdater.isAllowedApkUrl(
                 "https://example.com/v1/kurashi-update/apk/News-x.apk",
                 "https://example.com/v1/kurashi-update/manifest", 229));
+        // Chrome handoff: only the exact signed URL shape
+        // for the advertised version is opened.
+        assertTrue(AppUpdater.isAllowedDownloadUrl(
+                "https://example.com/v1/kurashi-update/apk/News-230.apk?exp=1798312516&sig=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "https://example.com/v1/kurashi-update/manifest", 230));
+        assertFalse(AppUpdater.isAllowedDownloadUrl(
+                "https://evil.example.com/v1/kurashi-update/apk/News-230.apk?exp=1798312516&sig=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "https://example.com/v1/kurashi-update/manifest", 230));
+        assertFalse(AppUpdater.isAllowedDownloadUrl(
+                "https://example.com/v1/kurashi-update/apk/News-229.apk?exp=1798312516&sig=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "https://example.com/v1/kurashi-update/manifest", 230));
+        assertFalse(AppUpdater.isAllowedDownloadUrl(
+                "https://example.com/v1/kurashi-update/apk/News-230.apk?exp=1798312516&sig=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&x=1",
+                "https://example.com/v1/kurashi-update/manifest", 230));
+        assertFalse(AppUpdater.isAllowedDownloadUrl(
+                "https://example.com/v1/kurashi-update/apk/News-230.apk",
+                "https://example.com/v1/kurashi-update/manifest", 230));
         assertTrue(AppUpdater.isSha256Hex(
                 "0123456789abcdef0123456789abcdef"
                         + "0123456789abcdef0123456789abcdef"));
