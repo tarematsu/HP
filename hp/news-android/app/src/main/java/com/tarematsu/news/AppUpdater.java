@@ -193,10 +193,26 @@ final class AppUpdater {
                 File tmp = new File(dir,
                         "News-" + latest + ".apk.tmp");
                 try {
-                    fetchToFile(apkUrl, tmp,
-                            64 * 1024 * 1024, 120_000);
-                    if (!sha256.equalsIgnoreCase(
-                            sha256Hex(tmp))) {
+                    // Cache-bust like the manifest fetch: the
+                    // raw CDN caches each file for 5 minutes
+                    // independently, so right after a publish
+                    // the manifest can be new while the APK
+                    // URL still serves the previous build,
+                    // failing sha256 verification. Retry once
+                    // with a fresh bust on mismatch.
+                    boolean verified = false;
+                    for (int attempt = 0; attempt < 2
+                            && !verified; attempt++) {
+                        fetchToFile(apkUrl + "?t="
+                                        + System
+                                                .currentTimeMillis()
+                                        + "-" + attempt,
+                                tmp, 64 * 1024 * 1024,
+                                120_000);
+                        verified = sha256.equalsIgnoreCase(
+                                sha256Hex(tmp));
+                    }
+                    if (!verified) {
                         tmp.delete();
                         toast(activity,
                                 "アップデートの検証に失敗しました");
