@@ -191,8 +191,11 @@ function drawLine(canvas, points) {
   ctx.clearRect(0, 0, width, height);
   const values = points.map((p) => p.co2).filter((v) => v !== null);
   if (values.length < 2) return;
-  const min = Math.min(...values, 400);
-  const max = Math.max(...values, 1000);
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const pad = Math.max(60, (hi - lo) * 0.18);
+  const min = lo - pad;
+  const max = hi + pad;
   ctx.strokeStyle = '#5ec8e6';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -272,7 +275,7 @@ function drawProfile(canvas, profile) {
   if (!values.length) return;
   const max = Math.max(...values) * 1.1;
   const slot = width / Math.max(1, profile.length);
-  const barWidth = Math.min(36, slot / 3);
+  const barWidth = Math.min(44, slot / 3);
   profile.forEach((point, index) => {
     const base = height - 34;
     const draw = (value, offset, color) => {
@@ -284,7 +287,7 @@ function drawProfile(canvas, profile) {
     draw(point.previous, -barWidth - 3, '#93a3b5');
     draw(point.current, 3, '#5ec8e6');
     ctx.fillStyle = '#93a3b5';
-    ctx.font = '24px system-ui, sans-serif';
+    ctx.font = '30px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(point.day, index * slot + slot / 2, height - 6);
   });

@@ -135,7 +135,7 @@ header {
   flex-wrap: wrap;
   margin-bottom: 1.05rem;
   /* Room for the settings gear in the top-right corner. */
-  padding-right: 3.6rem;
+  padding-right: 3.9rem;
   text-align: right;
 }
 
@@ -147,8 +147,8 @@ header {
   right: .8rem;
   top: .8rem;
   z-index: 30;
-  width: 2.7rem;
-  height: 2.7rem;
+  width: 3rem;
+  height: 3rem;
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
@@ -167,8 +167,8 @@ header {
   right: .8rem;
   bottom: .8rem;
   z-index: 30;
-  width: 3rem;
-  height: 3rem;
+  width: 3.2rem;
+  height: 3.2rem;
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
@@ -303,13 +303,13 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 #liveVoiceStatus {
   margin: .1rem 0 .3rem;
   color: var(--muted);
-  font-size: .85rem;
+  font-size: .92rem;
   line-height: 1.45;
 }
 #conversationStatus {
   margin: .1rem 0 .3rem;
   color: var(--muted);
-  font-size: .85rem;
+  font-size: .92rem;
   line-height: 1.45;
 }
 #clock {
@@ -318,21 +318,21 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   text-shadow: 0 .25rem 1.6rem rgb(2 6 14 / .55);
 }
 #dateLine {
-  font-size: 1.15rem; color: var(--text);
+  font-size: 1.2rem; color: var(--text);
   text-shadow: 0 .15rem .8rem rgb(2 6 14 / .7); font-weight: 600;
   letter-spacing: .14em;
 }
 #tokenUsage {
-  color: var(--muted); font-size: .9rem;
-  padding: .38rem .9rem; border: 1px solid var(--line);
+  color: var(--muted); font-size: .95rem;
+  padding: .45rem 1rem; border: 1px solid var(--line);
   border-radius: 999px; background: rgb(10 16 28 / .55);
   backdrop-filter: blur(10px) saturate(1.15);
   letter-spacing: .06em; font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 #tokenUsage b { color: var(--warm); font-weight: 700; }
-#freshness { color: var(--muted); font-size: .9rem;
-  padding: .38rem .9rem; border: 1px solid var(--line);
+#freshness { color: var(--muted); font-size: .95rem;
+  padding: .45rem 1rem; border: 1px solid var(--line);
   border-radius: 999px; background: rgb(10 16 28 / .55);
   backdrop-filter: blur(10px) saturate(1.15);
   letter-spacing: .06em;
@@ -351,7 +351,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
      Felis's latest message reads in fewer, longer lines;
      she stands over its right edge, game-dialogue style. */
   grid-template-columns: minmax(21.6rem, 32.4rem) 1fr minmax(16.2rem, 22rem);
-  grid-template-rows: 1.28fr .92fr 1.12fr;
+  grid-template-rows: 1.15fr 1.02fr 1fr;
   grid-template-areas:
     "energy . room"
     "token . weather"
@@ -365,15 +365,15 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   background: var(--glass);
   border: 1px solid var(--line);
   border-radius: 1.75rem;
-  padding: 1.15rem 1.3rem 1.25rem;
+  padding: 1.05rem 1.25rem 1.1rem;
   min-height: 0;
   overflow: hidden;
   box-shadow: var(--glass-shadow);
   backdrop-filter: blur(10px) saturate(1.15);
 }
 .card h2 {
-  margin: 0 0 .9rem; font-size: .95rem; color: var(--muted);
-  font-weight: 700; letter-spacing: .24em;
+  margin: 0 0 .8rem; font-size: 1rem; color: var(--muted);
+  font-weight: 700; letter-spacing: .2em;
   display: flex; align-items: center; gap: .55rem;
 }
 .card h2::before {
@@ -388,7 +388,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 #tokenCard { grid-area: token; }
 #tokenCard .tokenBars {
   display: flex; align-items: flex-end; gap: .35rem;
-  height: 5.2rem; margin-top: .4rem;
+  height: 5.6rem; margin-top: .4rem;
 }
 #tokenCard .tokenBar {
   flex: 1; display: flex; flex-direction: column;
@@ -400,9 +400,9 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   background: linear-gradient(180deg, #7cc4ff, #3b82c4);
   min-height: 2px;
 }
-#tokenCard .tokenBarDay { font-size: .82rem; color: var(--muted); }
+#tokenCard .tokenBarDay { font-size: .9rem; color: var(--muted); }
 #tokenCard .tokenBarValue {
-  font-size: .82rem; white-space: nowrap;
+  font-size: .9rem; white-space: nowrap;
 }
 #energyCard h2::before { background: var(--warm); box-shadow: 0 0 .7rem rgb(255 201 138 / .8); }
 
@@ -416,16 +416,16 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 }
 .hour {
   display: flex; flex-direction: column; align-items: center;
-  justify-content: center; gap: .12rem;
-  padding: .35rem 0; border-radius: 1rem;
+  justify-content: center; gap: .08rem;
+  padding: .25rem 0; border-radius: 1rem;
   background: rgb(8 13 24 / .38);
   border: 1px solid rgb(255 255 255 / .10);
   font-variant-numeric: tabular-nums;
 }
-.hour .h { color: var(--muted); font-size: .92rem; font-weight: 600; }
+.hour .h { color: var(--muted); font-size: .95rem; font-weight: 600; }
 .hour .sym { font-size: 1.3rem; line-height: 1.1; }
-.hour .temp { font-size: 1.18rem; font-weight: 700; }
-.hour .pop { color: var(--accent); font-size: .9rem; min-height: 1em; }
+.hour .temp { font-size: 1.22rem; font-weight: 700; }
+.hour .pop { color: var(--accent); font-size: .92rem; min-height: 1em; }
 .big {
   font-size: 3.1rem; font-weight: 680; line-height: 1.02;
   font-variant-numeric: tabular-nums; letter-spacing: -.02em;
@@ -441,9 +441,9 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   background: rgb(8 13 24 / .38);
   border: 1px solid rgb(255 255 255 / .10);
 }
-.energySummary .label { color: var(--muted); font-size: .98rem; font-weight: 600; }
+.energySummary .label { color: var(--muted); font-size: 1.02rem; font-weight: 600; }
 .energySummary .value {
-  font-size: 1.42rem; font-weight: 680; letter-spacing: -.01em; line-height: 1.25;
+  font-size: 1.5rem; font-weight: 680; letter-spacing: -.01em; line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 .energySummary .cost { color: var(--warm); font-size: 1.02rem; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -451,7 +451,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 /* The energy card spans both rows; cap the bar chart so
    it does not stretch into a tower, and pin it low. */
 #energyCard .chart { flex: 1; min-height: 0; margin-top: .5rem; }
-.plugs { color: var(--muted); font-size: .98rem; letter-spacing: -.01em; white-space: nowrap; margin-top: .55rem; padding-right: 2.6rem; font-variant-numeric: tabular-nums; }
+.plugs { color: var(--muted); font-size: 1.02rem; letter-spacing: -.01em; white-space: nowrap; margin-top: .55rem; padding-right: 2.6rem; font-variant-numeric: tabular-nums; }
 
 .empty { color: var(--muted); }
 
@@ -690,7 +690,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   background: linear-gradient(155deg,
     rgb(64 48 28 / .95), rgb(38 30 20 / .95));
   color: #ffe3bb;
-  font-size: .95rem;
+  font-size: 1rem;
   font-weight: 700;
   letter-spacing: .22em;
   box-shadow: 0 .4rem 1.2rem rgb(2 6 14 / .45);
@@ -716,7 +716,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 @keyframes chat-pulse { 50% { opacity: .25; } }
 #chatState {
   padding-top: .5rem; color: var(--muted);
-  font-size: .88rem; letter-spacing: .08em;
+  font-size: .95rem; letter-spacing: .08em;
 }
 @media (prefers-reduced-motion: reduce) {
   .chatMsg.streaming .chatBody::after { animation: none; }
