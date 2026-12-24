@@ -12,8 +12,8 @@ import { load } from './felis/chibi-runtime/js/tts.mjs';
 // Koharune Ami teacher (amitaro): base for everyday talk,
 // love (stronger sasayaki) for shy/whisper lines.
 const MODEL_FILES = {
-  base: '/felis/chibi/chibi-tts-felis-ami-int4.gguf',
-  love: '/felis/chibi/chibi-tts-felis-ami-love-int4.gguf',
+  base: '/felis/chibi/chibi-tts-felis-ami-int4.gguf?v=2',
+  love: '/felis/chibi/chibi-tts-felis-ami-love-int4.gguf?v=2',
 };
 const speakerPromises = {};
 
@@ -53,7 +53,7 @@ self.addEventListener('message', async (event) => {
     const synthStarted = performance.now();
     const { audio, sampleRate } = voice.speak(text, {
       voice: 'felis',
-      speed: clamp(tone?.speed, 0.8, 1.8, 1.2),
+      speed: clamp(tone?.speed, 0.8, 1.8, 1.0),
       pitchShift: clamp(tone?.pitchShift, -0.5, 0.5, 0),
       pitchRange: clamp(tone?.pitchRange, 0.55, 1.5, 1),
     });

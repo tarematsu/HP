@@ -246,17 +246,20 @@ export function completedSentences(text, final = false) {
 // base = sasayaki-B/yofukashi blend for everyday talk,
 // love = sasayaki-B strong for shy/whisper (love) lines.
 // Pitch is the natural 0 the user picked; bends are relative.
+// v2 retrain (2026-12-24, teacher clipping fixed) speaks
+// faster at 1.0, so neutral speed is 1.0 (was 1.2 in v1)
+// and emotion speeds scale by the same 1.0/1.2 ratio.
 const VOICE_TONES = {
-  neutral: { speed: 1.2, pitchShift: 0, pitchRange: 1, gain: 1, expression: null, style: 'base' },
-  joy: { speed: 1.32, pitchShift: 0.085, pitchRange: 1.28, gain: 1.1, expression: 'joy', style: 'base' },
-  shy: { speed: 1.08, pitchShift: 0.03, pitchRange: 0.85, gain: 0.85, expression: 'shy', style: 'love' },
-  whisper: { speed: 1.0, pitchShift: 0.02, pitchRange: 0.7, gain: 0.55, expression: 'shy', style: 'love' },
-  surprised: { speed: 1.39, pitchShift: 0.13, pitchRange: 1.45, gain: 1.18, expression: 'surprised', style: 'base' },
-  worried: { speed: 1.05, pitchShift: -0.04, pitchRange: 0.72, gain: 0.8, expression: 'worried', style: 'base' },
-  sorrow: { speed: 1.0, pitchShift: -0.07, pitchRange: 0.65, gain: 0.75, expression: 'sorrow', style: 'base' },
-  sleepy: { speed: 0.95, pitchShift: -0.09, pitchRange: 0.58, gain: 0.7, expression: 'sleepy', style: 'base' },
-  thinking: { speed: 1.08, pitchShift: -0.02, pitchRange: 0.8, gain: 0.92, expression: 'thinking', style: 'base' },
-  anger: { speed: 1.32, pitchShift: -0.03, pitchRange: 1.28, gain: 1.12, expression: 'anger', style: 'base' },
+  neutral: { speed: 1.0, pitchShift: 0, pitchRange: 1, gain: 1, expression: null, style: 'base' },
+  joy: { speed: 1.1, pitchShift: 0.085, pitchRange: 1.28, gain: 1.1, expression: 'joy', style: 'base' },
+  shy: { speed: 0.9, pitchShift: 0.03, pitchRange: 0.85, gain: 0.85, expression: 'shy', style: 'love' },
+  whisper: { speed: 0.83, pitchShift: 0.02, pitchRange: 0.7, gain: 0.55, expression: 'shy', style: 'love' },
+  surprised: { speed: 1.16, pitchShift: 0.13, pitchRange: 1.45, gain: 1.18, expression: 'surprised', style: 'base' },
+  worried: { speed: 0.88, pitchShift: -0.04, pitchRange: 0.72, gain: 0.8, expression: 'worried', style: 'base' },
+  sorrow: { speed: 0.83, pitchShift: -0.07, pitchRange: 0.65, gain: 0.75, expression: 'sorrow', style: 'base' },
+  sleepy: { speed: 0.8, pitchShift: -0.09, pitchRange: 0.58, gain: 0.7, expression: 'sleepy', style: 'base' },
+  thinking: { speed: 0.9, pitchShift: -0.02, pitchRange: 0.8, gain: 0.92, expression: 'thinking', style: 'base' },
+  anger: { speed: 1.1, pitchShift: -0.03, pitchRange: 1.28, gain: 1.12, expression: 'anger', style: 'base' },
 };
 const EMOTION_TAG_RE =
   /\[(neutral|joy|shy|whisper|surprised|worried|sorrow|sleepy|thinking|anger)\]/g;

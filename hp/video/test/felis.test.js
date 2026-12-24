@@ -202,7 +202,7 @@ test('live voice gates the mic and speaks a little faster', () => {
   assert.match(felisJs,
     /notifySpeaking\(true, buffer\.duration \* 1000 \+ 500\)/);
   assert.match(felisJs, /notifySpeaking\(false, 0\)/);
-  assert.match(ttsWorkerJs, /clamp\(tone\?\.speed, 0\.8, 1\.8, 1\.2\)/);
+  assert.match(ttsWorkerJs, /clamp\(tone\?\.speed, 0\.8, 1\.8, 1\.0\)/);
 });
 
 test('front-facing felis is separated into fine layers', async () => {
@@ -1579,7 +1579,7 @@ test('physio sway separates pelvis, CoM and force timing', async () => {
 
 test('voice tone follows the feeling of the sentence', () => {
   assert.equal(voiceToneFor('今日は晴れだね。').emotion, 'neutral');
-  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.2);
+  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.0);
   assert.equal(voiceToneFor('今日は晴れだね。').pitchShift, 0);
   assert.equal(voiceToneFor('今日は晴れだね。').style, 'base');
   assert.equal(voiceToneFor('えへへ、照れるなあ。').style, 'love');
