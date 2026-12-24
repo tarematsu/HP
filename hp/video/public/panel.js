@@ -166,7 +166,9 @@ function renderWeather(card, weather) {
   const startHour = num(record(weather).startHour) ?? 0;
   const hours = el('div', 'hours');
   let shown = 0;
-  for (let offset = 0; offset < 12; offset += 1) {
+  // Eight hours = two rows of four in the common card
+  // size; a third row only peeked in clipped (2026-12-24).
+  for (let offset = 0; offset < 12 && shown < 8; offset += 1) {
     const hour = (startHour + offset) % 24;
     const item = record(hourly[String(hour)]);
     if (!Object.keys(item).length) continue;
