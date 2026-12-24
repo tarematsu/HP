@@ -23,6 +23,10 @@
      (right column cap) by one grid row tall. */
   --card-w: 22rem;
   --card-h: 20.3rem;
+  /* Dialogue bar height: two lines at 1.28rem/1.65 plus
+     its vertical padding and border; #panel reserves
+     this much room at the bottom for the fixed bar. */
+  --chat-h: calc(1.28rem * 1.65 * 2 + 1.7rem + 2px);
   --glass-shadow: 0 1.4rem 3.2rem rgb(2 6 14 / .42),
     inset 0 1px 0 rgb(255 255 255 / .14),
     inset 0 -1px 0 rgb(255 255 255 / .04);
@@ -137,7 +141,9 @@ body::after {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: 1.15rem 1.35rem 1.3rem;
+  /* Bottom padding reserves the fixed dialogue bar's
+     height plus the 1rem gap it had in flow. */
+  padding: 1.15rem 1.35rem calc(1.3rem + 1rem + var(--chat-h));
 }
 /* Date over clock, two rows centred at the top
    (2026-12-24); freshness keeps the right side, clear of
@@ -695,15 +701,20 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
    notes no longer land here. */
 /* Dialogue bar (2026-12-24): full width along the
    bottom, exactly two lines of text tall, in front of
-   Felis (z-index 20 over her stage's 10) like a game
-   dialogue box; fixed white translucent with dark text,
-   exempt from the background tint. Right padding keeps
-   the text clear of the reload button. */
+   Felis like a game dialogue box; fixed white
+   translucent with dark text, exempt from the
+   background tint. Position fixed (not in #panel's
+   flow) because #panel's z-index 1 stacking context
+   kept the bar behind Felis (z-index 10) no matter
+   its own z-index; as a fixed sibling, z-index 20
+   puts it over her. #panel's bottom padding reserves
+   its height so the cards keep their places. */
 #chatCard {
-  position: relative;
+  position: fixed;
+  left: 1.35rem;
+  right: 1.35rem;
+  bottom: 1.3rem;
   z-index: 20;
-  flex: 0 0 auto;
-  margin-top: 1rem;
   overflow: hidden;
   border-radius: 1.1rem;
   background: rgb(255 255 255 / .78);
@@ -716,17 +727,30 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 }
 #chatLog {
   /* Two lines at .chatMsg's 1.28rem/1.65; longer text
-     clips from the top so the latest words stay shown. */
+     clips from the top so the latest words stay shown.
+     Felis's lines are centred (2026-12-24). */
   height: calc(1.28rem * 1.65 * 2);
   overflow: hidden;
   display: flex; flex-direction: column;
   justify-content: flex-end;
+  text-align: center;
+}
+/* When several lines overflow the two-line frame, the
+   ones pushed up past the top fade out instead of
+   clipping hard (2026-12-24); felis.js toggles the
+   class only while the log actually overflows, so a
+   single two-line message stays fully opaque. */
+#chatLog.overflowing {
+  -webkit-mask-image: linear-gradient(
+    to bottom, transparent, black 55%);
+  mask-image: linear-gradient(to bottom, transparent, black 55%);
 }
 .chatEmpty {
   margin: 0; color: #5a6a7a;
   font-size: 1.08rem; line-height: 1.6;
+  text-align: center;
 }
-.chatMsg { font-size: 1.28rem; line-height: 1.65; }
+.chatMsg { font-size: 1.28rem; line-height: 1.65; text-align: center; }
 .chatMsg.felis .chatBody { white-space: pre-wrap; word-break: break-word; }
 .chatMsg.streaming .chatBody::after {
   content: ""; display: inline-block;

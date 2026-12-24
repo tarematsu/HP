@@ -111,7 +111,13 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(css, /#dateClock \{ text-align: center; \}/);
   assert.doesNotMatch(html, /id="tokenUsage"/);
   // Dialogue bar: white translucent, in front of Felis.
-  assert.match(css, /#chatCard \{[^}]*z-index: 20;[^}]*background: rgb\(255 255 255 \/ \.78\);/s);
+  // Fixed positioning escapes #panel's stacking context,
+  // which kept it behind her despite z-index 20.
+  assert.match(css, /#chatCard \{[^}]*position: fixed;[^}]*z-index: 20;[^}]*background: rgb\(255 255 255 \/ \.78\);/s);
+  // Her lines are centred, and overflowing lines fade
+  // at the top edge of the two-line frame.
+  assert.match(css, /\.chatMsg \{[^}]*text-align: center;/s);
+  assert.match(css, /#chatLog\.overflowing \{[^}]*mask-image: linear-gradient/s);
   // Cards borrow the background tint.
   assert.match(css, /--panel-tint:/);
   assert.match(css, /rgb\(var\(--panel-tint\) \/ \.78\)/);
@@ -124,9 +130,11 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(js, /\/v1\/token-usage/);
   const felisJs = await readFile(
     new URL('../public/felis.js', import.meta.url), 'utf8');
-  // Only Felis's latest message: the log is replaced, and
-  // the user's speech is not rendered in the dialogue tab.
-  assert.match(felisJs, /chatLog\.replaceChildren\(\)/);
+  // Felis's lines stack in the dialogue tab (earlier
+  // ones slide up and fade), and the user's speech is
+  // not rendered there.
+  assert.match(felisJs, /chatLog\.append\(msg\)/);
+  assert.match(felisJs, /'overflowing'/);
   assert.match(felisJs, /function showUserChat\(\) \{ \/\* not shown/);
 });
 

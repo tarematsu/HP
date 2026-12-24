@@ -1411,16 +1411,40 @@ function initFelis() {
   function showFelisChat(text, final) {
     if (!chatLog) return;
     if (!felisMsg) {
-      chatLog.replaceChildren();
+      chatLog.querySelector('.chatEmpty')?.remove();
       const msg = document.createElement('div');
       msg.className = 'chatMsg felis streaming';
       felisMsg = document.createElement('span');
       felisMsg.className = 'chatBody';
       msg.append(felisMsg);
+      felisMsg.textContent = text;
+      const previous = [...chatLog.children];
       chatLog.append(msg);
+      // Cap the kept lines; the oldest are already
+      // clipped above the two-line frame.
+      while (chatLog.children.length > 4) {
+        chatLog.firstElementChild.remove();
+      }
+      // A new line pushes the earlier ones up inside
+      // the frame (2026-12-24): animate the whole log
+      // from one line-height below its resting place
+      // so the old lines slide up and fade at the top
+      // edge (the .overflowing mask) instead of jumping.
+      if (previous.length && msg.animate) {
+        const shift = msg.offsetHeight;
+        for (const el of chatLog.children) {
+          el.animate(
+            [{ transform: `translateY(${shift}px)` },
+             { transform: 'translateY(0)' }],
+            { duration: 500, easing: 'ease-out' });
+        }
+      }
+    } else {
+      felisMsg.textContent = text;
     }
-    felisMsg.textContent = text;
     felisMsg.parentElement.classList.toggle('streaming', !final);
+    chatLog.classList.toggle(
+      'overflowing', chatLog.scrollHeight > chatLog.clientHeight + 1);
     if (final) felisMsg = null;
   }
   function showUserChat() { /* not shown in the dialogue tab */ }
