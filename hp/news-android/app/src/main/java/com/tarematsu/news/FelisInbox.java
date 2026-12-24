@@ -42,8 +42,13 @@ final class FelisInbox {
     private static final String KEY_LAST_SEQ = "lastSeq";
     static final String KEY_ENABLED = "enabled";
     static final String KEY_VOICE = "voice";
-    private static final String CHANNEL_ID = "felis-inbox";
+    static final String CHANNEL_ID = "felis-inbox";
+    // Distinct channel + group from mail so the shade shows
+    // Felis and mail in separate sections (2026-12-25 user
+    // request); channels alone still auto-group by app.
+    static final String GROUP_KEY = "felis";
     static final int NOTIFICATION_ID = 4400;
+    static final int SUMMARY_ID = 4399;
     private static final long POLL_MS = 1_000;
     private static final long BACKOFF_MS = 60_000;
 
@@ -245,6 +250,9 @@ final class FelisInbox {
                         .bigText(text))
                 .addAction(replyAction(context))
                 .setAutoCancel(true)
+                .setGroup(GROUP_KEY)
+                .setGroupAlertBehavior(
+                        Notification.GROUP_ALERT_CHILDREN)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(new Notification.Builder(
                         context, CHANNEL_ID)
@@ -257,8 +265,27 @@ final class FelisInbox {
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager != null) {
+            postGroupSummary(context, manager);
             manager.notify(NOTIFICATION_ID, notification);
         }
+    }
+
+    /** Silent group summary enabling the Felis section. */
+    private static void postGroupSummary(
+            Context context, NotificationManager manager) {
+        manager.notify(SUMMARY_ID,
+                new Notification.Builder(context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setContentTitle("フェリス")
+                        .setContentText("新しいメッセージ")
+                        .setGroup(GROUP_KEY)
+                        .setGroupSummary(true)
+                        .setGroupAlertBehavior(
+                                Notification.GROUP_ALERT_CHILDREN)
+                        .setAutoCancel(true)
+                        .setVisibility(
+                                Notification.VISIBILITY_PRIVATE)
+                        .build());
     }
 
     /** Notification reply (2026-12-24 user request): type
@@ -291,11 +318,15 @@ final class FelisInbox {
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager == null) return;
+        postGroupSummary(context, manager);
         manager.notify(NOTIFICATION_ID,
                 new Notification.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_stat_home)
                         .setContentTitle("フェリス")
                         .setContentText("送信中…")
+                        .setGroup(GROUP_KEY)
+                        .setGroupAlertBehavior(
+                                Notification.GROUP_ALERT_CHILDREN)
                         .setVisibility(
                                 Notification.VISIBILITY_PRIVATE)
                         .build());
@@ -311,6 +342,7 @@ final class FelisInbox {
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager == null) return;
+        postGroupSummary(context, manager);
         manager.notify(NOTIFICATION_ID,
                 new Notification.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_stat_home)
@@ -320,6 +352,9 @@ final class FelisInbox {
                                         : " (" + detail + ")")
                                 + ": " + text)
                         .addAction(replyAction(context))
+                        .setGroup(GROUP_KEY)
+                        .setGroupAlertBehavior(
+                                Notification.GROUP_ALERT_CHILDREN)
                         .setVisibility(
                                 Notification.VISIBILITY_PRIVATE)
                         .build());

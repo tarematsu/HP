@@ -4757,6 +4757,23 @@ public class MainActivityLayoutTest {
                 "felis-inbox", 4400));
         assertFalse(MailNotifier.isStaleMailNotification(
                 null, 100_777));
+        // Felis and mail live in separate shade sections:
+        // distinct channels, group keys, and summary IDs
+        // (2026-12-25 user request). The mail group summary
+        // is not a stale stacked mail notification.
+        assertTrue(!MailNotifier.CHANNEL_ID
+                .equals(FelisInbox.CHANNEL_ID));
+        assertTrue(!MailNotifier.GROUP_KEY
+                .equals(FelisInbox.GROUP_KEY));
+        assertTrue(MailNotifier.SUMMARY_ID
+                != FelisInbox.SUMMARY_ID);
+        assertTrue(MailNotifier.SUMMARY_ID
+                != FelisInbox.NOTIFICATION_ID);
+        assertTrue(MailNotifier.NOTIFICATION_ID
+                != MailNotifier.SUMMARY_ID);
+        assertFalse(MailNotifier.isStaleMailNotification(
+                MailNotifier.CHANNEL_ID,
+                MailNotifier.SUMMARY_ID));
         // Notifications show sender name + subject only, never
         // the address: a bare address or address-only header
         // yields no sender line at all.

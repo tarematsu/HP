@@ -32,6 +32,7 @@ public final class FelisReplyReceiver extends BroadcastReceiver {
         if (text.isEmpty()) {
             if (manager != null) {
                 manager.cancel(FelisInbox.NOTIFICATION_ID);
+                manager.cancel(FelisInbox.SUMMARY_ID);
             }
             return;
         }
@@ -45,6 +46,7 @@ public final class FelisReplyReceiver extends BroadcastReceiver {
             if (manager != null) {
                 if (detail.isEmpty()) {
                     manager.cancel(FelisInbox.NOTIFICATION_ID);
+                manager.cancel(FelisInbox.SUMMARY_ID);
                 } else {
                     FelisInbox.notifySendFailed(
                             context, text, detail);

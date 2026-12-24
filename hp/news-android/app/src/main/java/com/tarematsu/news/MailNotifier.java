@@ -29,6 +29,11 @@ import java.util.regex.Pattern;
  */
 final class MailNotifier {
     static final String CHANNEL_ID = "mail";
+    // Distinct channel + group from Felis so the shade shows
+    // mail and Felis in separate sections (2026-12-25 user
+    // request); channels alone still auto-group by app.
+    static final String GROUP_KEY = "mail";
+    static final int SUMMARY_ID = 4212;
     private static final String PREFS = "news-ui";
     private static final String KEY_WATERMARK = "mailNotifiedUid";
     private static final String KEY_UID_VALIDITY = "mailUidValidity";
@@ -223,7 +228,8 @@ final class MailNotifier {
     static boolean isStaleMailNotification(String channelId,
             int id) {
         return CHANNEL_ID.equals(channelId)
-                && id != NOTIFICATION_ID;
+                && id != NOTIFICATION_ID
+                && id != SUMMARY_ID;
     }
 
     private static void cancelStaleMailNotifications(
@@ -324,6 +330,9 @@ final class MailNotifier {
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(text))
                 .setAutoCancel(true)
+                .setGroup(GROUP_KEY)
+                .setGroupAlertBehavior(
+                        Notification.GROUP_ALERT_CHILDREN)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(new Notification.Builder(
                         context, CHANNEL_ID)
@@ -341,6 +350,22 @@ final class MailNotifier {
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager != null) {
+            // Silent group summary enabling the mail section.
+            manager.notify(SUMMARY_ID,
+                    new Notification.Builder(context, CHANNEL_ID)
+                            .setSmallIcon(R.drawable.ic_stat_home)
+                            .setContentTitle("メール")
+                            .setContentText("新着メール")
+                            .setGroup(GROUP_KEY)
+                            .setGroupSummary(true)
+                            .setGroupAlertBehavior(
+                                    Notification.GROUP_ALERT_CHILDREN)
+                            .setAutoCancel(true)
+                            .setVisibility(
+                                    Notification.VISIBILITY_PRIVATE)
+                            .setContentIntent(openMailIntent(
+                                    context, SUMMARY_ID, 0))
+                            .build());
             manager.notify(notificationId(mail.uid), notification);
         }
     }
