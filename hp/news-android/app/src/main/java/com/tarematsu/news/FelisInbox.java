@@ -97,12 +97,30 @@ final class FelisInbox {
         }
     }
 
+    /** One immediate check (no long-poll hold) for the
+     *  15-minute job when the resident service is dead, so
+     *  Felis reception degrades to job cadence instead of
+     *  stopping. No-op while disabled/unpaired. */
+    static void checkOnce(Context context) {
+        try {
+            if (enabled(context) && Pairing.isPaired(context)) {
+                pollOnce(context, 0);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void pollOnce(Context context)
             throws Exception {
+        pollOnce(context, 25);
+    }
+
+    private static void pollOnce(Context context,
+            int waitSeconds) throws Exception {
         long lastSeq = prefs(context).getLong(KEY_LAST_SEQ, -1);
         String url = Routes.felisInboxUrl()
                 + "?after=" + Math.max(0, lastSeq)
-                + "&wait=25";
+                + "&wait=" + waitSeconds;
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(url).openConnection();
         try {

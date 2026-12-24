@@ -2879,11 +2879,6 @@ final class NewsStore {
             Log.i(TAG, "refresh " + category + " ok: " + count
                     + " articles in "
                     + (System.currentTimeMillis() - startedAt) + "ms");
-            if ("天気".equals(category)) {
-                // Keep the mail resident notification's weather
-                // line in step with the cache it came from.
-                MailIdleService.refreshNotification(context);
-            }
             return count;
         } catch (Exception e) {
             // Old cache stays untouched (writeStore is last and

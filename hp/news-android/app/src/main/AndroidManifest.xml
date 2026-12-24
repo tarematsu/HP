@@ -13,10 +13,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- New-mail notifications (requested on first メール tab entry). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Realtime mail: foreground service holding IMAP IDLE. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission
-        android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Realtime mail/Felis reception runs as a plain
+         background service (no resident notification);
+         the persisted 15-min job covers process death. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Optional, user-tapped: keep IDLE alive through Doze. -->
     <uses-permission
@@ -92,8 +91,7 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".MailIdleService"
-            android:exported="false"
-            android:foregroundServiceType="remoteMessaging" />
+            android:exported="false" />
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

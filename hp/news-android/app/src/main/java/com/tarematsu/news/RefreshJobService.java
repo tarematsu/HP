@@ -43,6 +43,14 @@ public class RefreshJobService extends JobService {
         poll.run();
     }
 
+    /** Felis inbox cover for the same tick: only when the
+     *  resident service is dead (its long-poll would race
+     *  this check on lastSeq and double-deliver). */
+    static void felisJobTick(boolean serviceRunning,
+            Runnable check) {
+        if (!serviceRunning) check.run();
+    }
+
     @Override
     public boolean onStartJob(JobParameters params) {
         if (isMailJob(params.getJobId())) {
@@ -54,6 +62,8 @@ public class RefreshJobService extends JobService {
                     mailJobTick(GmailImap.idleHealthy(),
                             () -> MailIdleService.start(this),
                             () -> MailNotifier.check(this));
+                    felisJobTick(MailIdleService.isRunning(),
+                            () -> FelisInbox.checkOnce(this));
                 } finally {
                     jobFinished(params, false);
                 }

@@ -6,10 +6,10 @@ import android.content.Intent;
 
 /**
  * After reboot: re-arm the periodic jobs and try to restart
- * realtime mail (IMAP IDLE). Starting a foreground service
- * from boot may be blocked by background restrictions on some
- * Android versions; MailIdleService.start swallows that and
- * the 15-minute mail poll covers until the app is opened.
+ * realtime reception (IMAP IDLE + Felis inbox). Starting a
+ * background service from boot is blocked on modern
+ * Android; MailIdleService.start swallows that and the
+ * 15-minute job covers mail + Felis until the app opens.
  */
 public class BootReceiver extends BroadcastReceiver {
     @Override
