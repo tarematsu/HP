@@ -56,6 +56,7 @@ public class MailIdleService extends Service {
 
     private volatile boolean running;
     private Thread thread;
+    private Thread inboxThread;
     private static volatile MailIdleService instance;
     // Last posted resident-notification title: re-posting
     // an identical notification every IDLE cycle / mail
@@ -194,6 +195,17 @@ public class MailIdleService extends Service {
             thread.setDaemon(true);
             thread.start();
         }
+        // The resident process also receives main-chat Felis
+        // replies (FelisInbox poll, 20s) for phone
+        // notification + speech.
+        if (inboxThread == null || !inboxThread.isAlive()) {
+            running = true;
+            inboxThread = new Thread(
+                    () -> FelisInbox.pollLoop(this, () -> running),
+                    "felis-inbox");
+            inboxThread.setDaemon(true);
+            inboxThread.start();
+        }
         // Pick up a weather line that arrived since the service
         // first posted its notification.
         refreshNotification(this);
@@ -217,6 +229,7 @@ public class MailIdleService extends Service {
         running = false;
         GmailImap.closeIdle();
         if (thread != null) thread.interrupt();
+        if (inboxThread != null) inboxThread.interrupt();
         super.onDestroy();
     }
 

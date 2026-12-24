@@ -1,0 +1,237 @@
+package com.tarematsu.news;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.speech.tts.TextToSpeech;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.function.BooleanSupplier;
+
+/**
+ * Felis main-chat inbox (2026-12-24 user request): the
+ * resident mail service also polls the cloud inbox that the
+ * tablet bridge fills with finished main-chat replies, and
+ * each new reply is notified + spoken on the phone.
+ * Authenticated as the paired device; no secret in the APK.
+ * Lock-screen content stays generic (VISIBILITY_PRIVATE
+ * with a public version that carries no message text).
+ * Polling is one small GET every 20s while the resident
+ * service runs; failures back off to 5 minutes.
+ */
+final class FelisInbox {
+    private static final String PREFS = "felis-inbox";
+    private static final String KEY_LAST_SEQ = "lastSeq";
+    static final String KEY_ENABLED = "enabled";
+    static final String KEY_VOICE = "voice";
+    private static final String CHANNEL_ID = "felis-inbox";
+    private static final int NOTIFICATION_ID = 4400;
+    private static final long POLL_MS = 20_000;
+    private static final long BACKOFF_MS = 5 * 60_000;
+
+    private static TextToSpeech tts;
+    private static volatile boolean ttsReady;
+
+    private FelisInbox() {}
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(
+                PREFS, Context.MODE_PRIVATE);
+    }
+
+    static boolean enabled(Context context) {
+        return prefs(context).getBoolean(KEY_ENABLED, true);
+    }
+
+    static boolean voiceEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_VOICE, true);
+    }
+
+    static void setEnabled(Context context, boolean value) {
+        prefs(context).edit().putBoolean(KEY_ENABLED, value)
+                .apply();
+    }
+
+    static void setVoiceEnabled(Context context, boolean value) {
+        prefs(context).edit().putBoolean(KEY_VOICE, value)
+                .apply();
+    }
+
+    /** Poll loop; run on its own thread from the resident
+     *  service. Returns when keepRunning goes false. */
+    static void pollLoop(Context context,
+            BooleanSupplier keepRunning) {
+        while (keepRunning.getAsBoolean()) {
+            long waitMs = POLL_MS;
+            try {
+                if (enabled(context)
+                        && Pairing.isPaired(context)) {
+                    pollOnce(context);
+                }
+            } catch (Exception e) {
+                waitMs = BACKOFF_MS;
+            }
+            try {
+                Thread.sleep(waitMs);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    private static void pollOnce(Context context)
+            throws Exception {
+        long lastSeq = prefs(context).getLong(KEY_LAST_SEQ, -1);
+        String url = Routes.felisInboxUrl()
+                + "?after=" + Math.max(0, lastSeq);
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(url).openConnection();
+        try {
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", NewsStore.UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + Pairing.bearer(context));
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            if (conn.getResponseCode() != 200) {
+                throw new IllegalStateException(
+                        "inbox HTTP " + conn.getResponseCode());
+            }
+            String json;
+            try (InputStream in = conn.getInputStream()) {
+                json = new String(
+                        NewsStore.readAll(in, 256 * 1024),
+                        StandardCharsets.UTF_8);
+            }
+            JSONObject result = new JSONObject(json);
+            long seq = result.optLong("seq", 0);
+            if (lastSeq < 0) {
+                // First run: do not replay history.
+                prefs(context).edit()
+                        .putLong(KEY_LAST_SEQ, seq).apply();
+                return;
+            }
+            JSONArray messages = result.optJSONArray("messages");
+            long maxSeq = lastSeq;
+            if (messages != null) {
+                for (int i = 0; i < messages.length(); i++) {
+                    JSONObject message =
+                            messages.optJSONObject(i);
+                    if (message == null) continue;
+                    maxSeq = Math.max(maxSeq,
+                            message.optLong("seq", 0));
+                    String text = message.optString("text", "");
+                    if (!text.isEmpty()) {
+                        deliver(context, text);
+                    }
+                }
+            }
+            if (maxSeq != lastSeq) {
+                prefs(context).edit()
+                        .putLong(KEY_LAST_SEQ, maxSeq).apply();
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static void deliver(Context context, String text) {
+        notifyMessage(context, text);
+        if (voiceEnabled(context)) speak(context, text);
+    }
+
+    private static void notifyMessage(
+            Context context, String text) {
+        ensureChannel(context);
+        Intent open = new Intent(context, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pending = PendingIntent.getActivity(
+                context, 4401, open,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                        | PendingIntent.FLAG_IMMUTABLE);
+        Notification notification = new Notification.Builder(
+                context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_home)
+                .setContentTitle("フェリス")
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle()
+                        .bigText(text))
+                .setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(new Notification.Builder(
+                        context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setContentTitle("フェリス")
+                        .setContentText("新しいメッセージ")
+                        .build())
+                .setContentIntent(pending)
+                .build();
+        NotificationManager manager = context.getSystemService(
+                NotificationManager.class);
+        if (manager != null) {
+            manager.notify(NOTIFICATION_ID, notification);
+        }
+    }
+
+    private static void ensureChannel(Context context) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager manager = context.getSystemService(
+                NotificationManager.class);
+        if (manager == null) return;
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID, "フェリス",
+                NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setDescription(
+                "メインチャットのフェリスの返答を受信");
+        channel.setShowBadge(false);
+        channel.setLockscreenVisibility(
+                Notification.VISIBILITY_PRIVATE);
+        manager.createNotificationChannel(channel);
+    }
+
+    private static synchronized void speak(
+            Context context, String text) {
+        String spoken = spokenText(text);
+        if (spoken.isEmpty()) return;
+        if (tts == null) {
+            tts = new TextToSpeech(
+                    context.getApplicationContext(), status -> {
+                        ttsReady = status
+                                == TextToSpeech.SUCCESS;
+                        if (ttsReady && tts != null) {
+                            tts.setLanguage(Locale.JAPANESE);
+                        }
+                    });
+        }
+        if (ttsReady) {
+            tts.speak(spoken, TextToSpeech.QUEUE_ADD, null,
+                    "felis-inbox");
+        }
+    }
+
+    /** Strip markdown/links so speech stays natural. */
+    static String spokenText(String text) {
+        String out = text
+                .replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "")
+                .replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1")
+                .replaceAll("https?://\\S+", "")
+                .replaceAll("[#>*`_~|]", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return out.length() > 600
+                ? out.substring(0, 600) : out;
+    }
+}

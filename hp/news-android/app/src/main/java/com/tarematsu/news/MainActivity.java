@@ -2231,6 +2231,11 @@ public class MainActivity extends Activity {
         body.addView(pairingTitle);
         body.addView(pairingPanel());
 
+        TextView felisTitle = tv("フェリス受信", 15, INK, true);
+        felisTitle.setPadding(0, dp(14), 0, 0);
+        body.addView(felisTitle);
+        body.addView(felisInboxPanel());
+
         TextView sleepTitle = tv("睡眠", 15, INK, true);
         sleepTitle.setPadding(0, dp(14), 0, 0);
         body.addView(sleepTitle);
@@ -2480,6 +2485,37 @@ public class MainActivity extends Activity {
      * secret embedded in the APK. The user types the one-time
      * code Muse issues; only the pairing state is shown.
      */
+    /** Felis main-chat inbox toggles (receive / voice). */
+    private LinearLayout felisInboxPanel() {
+        LinearLayout panel = col();
+        panel.setPadding(0, dp(6), 0, 0);
+        TextView receive = tv("", 14, BLUE, false);
+        Runnable refreshReceive = () -> receive.setText(
+                "メインチャット受信: "
+                        + (FelisInbox.enabled(this) ? "ON" : "OFF"));
+        refreshReceive.run();
+        receive.setOnClickListener(v -> {
+            FelisInbox.setEnabled(this,
+                    !FelisInbox.enabled(this));
+            refreshReceive.run();
+        });
+        panel.addView(receive);
+        TextView voice = tv("", 14, BLUE, false);
+        voice.setPadding(0, dp(6), 0, 0);
+        Runnable refreshVoice = () -> voice.setText(
+                "声で読み上げ: "
+                        + (FelisInbox.voiceEnabled(this)
+                                ? "ON" : "OFF"));
+        refreshVoice.run();
+        voice.setOnClickListener(v -> {
+            FelisInbox.setVoiceEnabled(this,
+                    !FelisInbox.voiceEnabled(this));
+            refreshVoice.run();
+        });
+        panel.addView(voice);
+        return panel;
+    }
+
     private LinearLayout pairingPanel() {
         LinearLayout panel = col();
         panel.setPadding(0, dp(6), 0, 0);

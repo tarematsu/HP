@@ -38,6 +38,7 @@ import {
 } from "./environment_latest";
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
+import { readFelisInbox, receiveFelisInbox } from "./felis_inbox";
 import {
   readSleep, readSleepScreen, receiveSleep, receiveSleepScreen,
 } from "./sleep";
@@ -442,6 +443,21 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       ? receiveMail(request, env)
       : readMail(env,
           url.searchParams.get("meta") === "1");
+  }
+
+  if (path === "/v1/felis-inbox") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // Main-chat Felis replies for the くらし resident app:
+    // writes need the job-only token (tablet bridge), reads
+    // a paired device. R2 only, D1 untouched.
+    if (request.method === "POST"
+        ? !authorizedAssetsWrite(request, env)
+        : !await authorizedAssetsRead(request, env)) return unauthorized();
+    return request.method === "POST"
+      ? receiveFelisInbox(request, env)
+      : readFelisInbox(request, env);
   }
 
   if (path === "/v1/card-usage") {
