@@ -72,6 +72,21 @@ describe("felis inbox", () => {
     expect(missing.status).toBe(404);
   });
 
+  it("long-polls until a message arrives", async () => {
+    const env = makeEnv();
+    const started = Date.now();
+    const pending = readFelisInbox(new Request(
+      "https://example.test/v1/felis-inbox?after=0&wait=5"),
+      env);
+    await new Promise(r => setTimeout(r, 1200));
+    await receiveFelisInbox(
+      post({ id: "lp1", text: "すぐ" }), env);
+    const result = await (await pending).json() as
+      { messages: Array<{ id: string }> };
+    expect(result.messages.map(m => m.id)).toEqual(["lp1"]);
+    expect(Date.now() - started).toBeLessThan(4000);
+  });
+
   it("rejects empty id/text", async () => {
     const env = makeEnv();
     expect((await receiveFelisInbox(

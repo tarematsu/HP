@@ -117,12 +117,25 @@ export async function receiveFelisInbox(
 export async function readFelisInbox(
   request: Request, env: Env,
 ): Promise<Response> {
-  const after = Number(
-    new URL(request.url).searchParams.get("after") ?? "0");
-  const state = await loadState(env);
-  const messages = state.messages.filter(
-    m => !Number.isFinite(after) || m.seq > after);
-  return json({ seq: state.seq, messages });
+  const params = new URL(request.url).searchParams;
+  const after = Number(params.get("after") ?? "0");
+  // Long poll (2026-12-24 lag reduction): wait up to `wait`
+  // seconds (clamped 25) for a newer message, re-checking R2
+  // once a second. Same request count as the old 20s poll;
+  // worst case ~25 R2 reads per held request.
+  const waitSec = Math.min(25, Math.max(0,
+    Number(params.get("wait") ?? "0") || 0));
+  const deadline = Date.now() + waitSec * 1000;
+  for (;;) {
+    const state = await loadState(env);
+    const messages = state.messages.filter(
+      m => !Number.isFinite(after) || m.seq > after);
+    if (messages.length > 0 || Date.now() >= deadline) {
+      return json({ seq: state.seq, messages });
+    }
+    await new Promise(r => setTimeout(r,
+      Math.min(1000, deadline - Date.now())));
+  }
 }
 
 const audioKey = (seq: number) =>

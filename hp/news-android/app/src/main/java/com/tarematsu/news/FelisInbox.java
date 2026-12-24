@@ -29,8 +29,9 @@ import java.util.function.BooleanSupplier;
  * Authenticated as the paired device; no secret in the APK.
  * Lock-screen content stays generic (VISIBILITY_PRIVATE
  * with a public version that carries no message text).
- * Polling is one small GET every 20s while the resident
- * service runs; failures back off to 5 minutes. Runs on
+ * Long polling: one GET held up to 25s server-side returns
+ * as soon as a reply lands (2026-12-24 lag reduction);
+ * failures back off to 1 minute. Runs on
  * mobile data too (2026-12-24 user request): unlike the
  * Wi-Fi-only auto-refresh, inbox reception is not gated
  * on an unmetered/trusted network.
@@ -42,8 +43,8 @@ final class FelisInbox {
     static final String KEY_VOICE = "voice";
     private static final String CHANNEL_ID = "felis-inbox";
     private static final int NOTIFICATION_ID = 4400;
-    private static final long POLL_MS = 20_000;
-    private static final long BACKOFF_MS = 5 * 60_000;
+    private static final long POLL_MS = 1_000;
+    private static final long BACKOFF_MS = 60_000;
 
     private static TextToSpeech tts;
     private static volatile boolean ttsReady;
@@ -99,7 +100,8 @@ final class FelisInbox {
             throws Exception {
         long lastSeq = prefs(context).getLong(KEY_LAST_SEQ, -1);
         String url = Routes.felisInboxUrl()
-                + "?after=" + Math.max(0, lastSeq);
+                + "?after=" + Math.max(0, lastSeq)
+                + "&wait=25";
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(url).openConnection();
         try {
@@ -108,7 +110,7 @@ final class FelisInbox {
             conn.setRequestProperty("Authorization",
                     "Bearer " + Pairing.bearer(context));
             conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
+            conn.setReadTimeout(40000);
             if (conn.getResponseCode() != 200) {
                 throw new IllegalStateException(
                         "inbox HTTP " + conn.getResponseCode());
