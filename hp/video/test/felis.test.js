@@ -94,7 +94,7 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   // Settings gear now reports the conversation bridge state.
   assert.match(html, /id="panelSettingsButton"/);
   assert.match(html, /id="conversationStatus"/);
-  assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*right: [^;]+;[^}]*top: /s);
+  assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
   assert.doesNotMatch(html, /data-figure=/);
   assert.doesNotMatch(felisJs, /indexedDB/);
   assert.match(html, /id="felis" class="figure-loading"/);

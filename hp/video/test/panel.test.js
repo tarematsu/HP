@@ -7,6 +7,7 @@ import {
   estimateYen,
   jstDateKey,
   latestEnvironment,
+  roomHistory72,
   weatherSymbol,
   yen,
 } from '../public/panel.js';
@@ -40,7 +41,7 @@ test('reload button sits in a corner above the centre Felis', async () => {
   const button = css.match(/#panelReloadButton \{([^}]*)\}/)[1];
   assert.match(button, /position: fixed/);
   assert.match(button, /right: /);
-  assert.match(button, /bottom: /);
+  assert.match(button, /top: /);
   const z = Number(button.match(/z-index: (\d+)/)[1]);
   const felisZ = Number(css.match(/#felis \{[^}]*z-index: (\d+)/)[1]);
   assert.ok(z > felisZ, `reload z ${z} must clear felis z ${felisZ}`);
@@ -105,7 +106,7 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.doesNotMatch(html, /chatNamePlate/);
   assert.doesNotMatch(css, /\.chatNamePlate \{/);
   assert.match(css, /#chatLog \{[^}]*height: calc\(1\.28rem \* 1\.65 \* 2\);/s);
-  assert.match(css, /#panelSettingsButton \{[^}]*right: /s);
+  assert.match(css, /#panelSettingsButton \{[^}]*left: /s);
   assert.match(css, /header \{[^}]*grid-template-columns: 1fr auto 1fr/s);
   assert.match(css, /#dateClock \{ text-align: center; \}/);
   assert.doesNotMatch(html, /id="tokenUsage"/);
@@ -177,4 +178,18 @@ test('daily background is a stable date-seeded pool draw', async () => {
   const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
   assert.match(js, /127\.0\.0\.1:17321\/panel-bg\/manifest\.json/);
   assert.match(css, /--panel-bg-image/);
+});
+
+test('room history keeps the last 72 hours, sorted', () => {
+  const now = Date.UTC(2026, 11, 24, 3, 0);
+  const points = roomHistory72([
+    { t: now - 73 * 3600_000, co2: 900, temperature: 20, humidity: 50 },
+    { t: now - 3600_000, co2: 1200, temperature: 21, humidity: 55 },
+    { t: now - 72 * 3600_000, co2: 800, temperature: 19, humidity: 48 },
+    { t: 'x', co2: 1 },
+    null,
+  ], now);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].co2, 800);
+  assert.equal(points[1].temperature, 21);
 });

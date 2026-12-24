@@ -229,52 +229,165 @@ function renderWeather(card, weather) {
   else card.append(hours);
 }
 
-function drawLine(canvas, points) {
+// Room chart (2026-12-24): temperature is the headline,
+// and the graph carries all three series over the last
+// 72 hours with axis numbers and gridlines. Each series
+// has its own scale: temperature labels on the left, CO2
+// on the right, humidity fixed 0-100% (legend carries it).
+export const ROOM_SERIES = [
+  { key: 'temperature', label: '温度', unit: '℃', color: '#ffb35c' },
+  { key: 'co2', label: 'CO2', unit: 'ppm', color: '#5ec8e6' },
+  { key: 'humidity', label: '湿度', unit: '%', color: '#7ee2a8' },
+];
+export function roomHistory72(history, now = Date.now()) {
+  const cutoff = now - 72 * 60 * 60_000;
+  return list(history)
+    .map((point) => {
+      const row = record(point);
+      return {
+        t: num(row.t), co2: num(row.co2),
+        temperature: num(row.temperature),
+        humidity: num(row.humidity),
+      };
+    })
+    .filter((point) => point.t !== null
+      && point.t >= cutoff && point.t <= now + 15 * 60_000)
+    .sort((a, b) => a.t - b.t);
+}
+function seriesScale(points, key, padMin, padRatio) {
+  const values = points.map((p) => p[key]).filter((v) => v !== null);
+  if (!values.length) return null;
+  const lo = Math.min(...values), hi = Math.max(...values);
+  const pad = Math.max(padMin, (hi - lo) * padRatio);
+  return { min: lo - pad, max: hi + pad };
+}
+function drawRoomChart(canvas, points, now = Date.now()) {
   const ctx = canvas.getContext('2d');
   const width = canvas.width = canvas.clientWidth * 2;
   const height = canvas.height = canvas.clientHeight * 2;
   ctx.clearRect(0, 0, width, height);
-  const values = points.map((p) => p.co2).filter((v) => v !== null);
-  if (values.length < 2) return;
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
-  const pad = Math.max(60, (hi - lo) * 0.18);
-  const min = lo - pad;
-  const max = hi + pad;
-  ctx.strokeStyle = '#5ec8e6';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  let started = false;
-  points.forEach((point, index) => {
-    if (point.co2 === null) { started = false; return; }
-    const x = (index / Math.max(1, points.length - 1)) * (width - 16) + 8;
-    const y = height - 10 - ((point.co2 - min) / (max - min)) * (height - 24);
-    if (!started) { ctx.moveTo(x, y); started = true; }
-    else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
+  if (points.length < 2) return;
+  const left = 66, right = width - 82, top = 16, bottom = height - 40;
+  const start = now - 72 * 60 * 60_000;
+  const x = (t) => left + ((t - start) / (72 * 60 * 60_000)) * (right - left);
+  const scales = {
+    temperature: seriesScale(points, 'temperature', 0.8, 0.15),
+    co2: seriesScale(points, 'co2', 120, 0.15),
+    humidity: { min: 0, max: 100 },
+  };
+  const y = (key, value) => {
+    const scale = scales[key];
+    return bottom - ((value - scale.min) / (scale.max - scale.min))
+      * (bottom - top);
+  };
+  // Gridlines + Y numbers (temperature left, CO2 right).
+  ctx.font = '23px system-ui, sans-serif';
+  for (let i = 0; i <= 4; i += 1) {
+    const gy = top + (bottom - top) * i / 4;
+    ctx.strokeStyle = 'rgb(255 255 255 / .14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(left, gy); ctx.lineTo(right, gy);
+    ctx.stroke();
+    if (scales.temperature) {
+      const v = scales.temperature.max
+        - (scales.temperature.max - scales.temperature.min) * i / 4;
+      ctx.fillStyle = '#ffb35c'; ctx.textAlign = 'right';
+      ctx.fillText(v.toFixed(0), left - 8, gy + 8);
+    }
+    if (scales.co2) {
+      const v = scales.co2.max
+        - (scales.co2.max - scales.co2.min) * i / 4;
+      ctx.fillStyle = '#5ec8e6'; ctx.textAlign = 'left';
+      ctx.fillText(String(Math.round(v)), right + 8, gy + 8);
+    }
+  }
+  // X numbers every 24h: date + hour, vertical gridlines.
+  ctx.fillStyle = 'rgb(230 240 250 / .85)';
+  for (let i = 0; i <= 3; i += 1) {
+    const t = start + i * 24 * 60 * 60_000;
+    const gx = x(t);
+    ctx.strokeStyle = 'rgb(255 255 255 / .10)';
+    ctx.beginPath(); ctx.moveTo(gx, top); ctx.lineTo(gx, bottom);
+    ctx.stroke();
+    const d = new Date(t);
+    const label = i === 3 ? '現在'
+      : `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}時`;
+    ctx.textAlign = i === 0 ? 'left' : i === 3 ? 'right' : 'center';
+    ctx.fillText(label, gx, height - 10);
+  }
+  for (const series of ROOM_SERIES) {
+    if (!scales[series.key]) continue;
+    ctx.strokeStyle = series.color;
+    ctx.lineWidth = series.key === 'temperature' ? 4 : 3;
+    ctx.beginPath();
+    let started = false;
+    let lastT = null;
+    for (const point of points) {
+      const value = point[series.key];
+      // Break the line over gaps longer than an hour.
+      if (value === null
+        || (lastT !== null && point.t - lastT > 60 * 60_000)) {
+        started = false;
+      }
+      if (value === null) continue;
+      lastT = point.t;
+      if (!started) { ctx.moveTo(x(point.t), y(series.key, value)); started = true; }
+      else ctx.lineTo(x(point.t), y(series.key, value));
+    }
+    ctx.stroke();
+  }
+}
+
+// 72h history comes from the archive endpoint (the
+// dashboard payload only carries a rolling 24h window);
+// fetched at start and every 15 minutes, R2 reads only.
+let roomHistory = [];
+let lastPayload = null;
+async function refreshRoomHistory(token) {
+  if (!token) return;
+  try {
+    const response = await fetch('/v1/environment/history?days=3', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) return;
+    const payload = await response.json();
+    roomHistory = roomHistory72(record(payload).history);
+    if (lastPayload) render(lastPayload);
+  } catch { /* keep the dashboard 24h window */ }
 }
 
 function renderRoom(card, environment) {
   heading(card, '室内');
   const latest = latestEnvironment(environment);
   if (!latest) { empty(card, 'センサーデータなし'); return; }
+  // Temperature is the headline (2026-12-24); CO2 and
+  // humidity ride in the legend line with their colours.
   const big = el('div', 'big');
   big.append(document.createTextNode(
-    latest.co2 === null ? '--' : String(Math.round(latest.co2))));
-  big.append(el('small', '', ' ppm CO2'));
+    latest.temperature === null ? '--' : latest.temperature.toFixed(1)));
+  big.append(el('small', '', ' ℃'));
   card.append(big);
-  const parts = [];
-  if (latest.temperature !== null) parts.push(`${latest.temperature.toFixed(1)}℃`);
-  if (latest.humidity !== null) parts.push(`湿度 ${Math.round(latest.humidity)}%`);
-  const history = list(record(environment).history)
-    .map((point) => ({ co2: num(record(point).co2) }));
-  const co2Values = history.map((p) => p.co2).filter((v) => v !== null);
-  if (co2Values.length) parts.push(`24h最大 ${Math.round(Math.max(...co2Values))} ppm`);
-  card.append(el('div', 'sub', parts.join('　')));
-  const canvas = el('canvas', 'chart');
+  const legend = el('div', 'roomLegend');
+  for (const series of ROOM_SERIES) {
+    const value = latest[series.key];
+    const text = value === null ? '--'
+      : series.key === 'temperature' ? value.toFixed(1)
+      : String(Math.round(value));
+    const item = el('span', 'roomLegendItem');
+    const dot = el('span', 'roomDot');
+    dot.style.background = series.color;
+    item.append(dot, document.createTextNode(
+      `${series.label} ${text}${series.unit}`));
+    legend.append(item);
+  }
+  card.append(legend);
+  const dashboard = roomHistory72(record(environment).history);
+  const byTime = new Map(dashboard.map((point) => [point.t, point]));
+  for (const point of roomHistory) byTime.set(point.t, point);
+  const points = [...byTime.values()].sort((a, b) => a.t - b.t);
+  const canvas = el('canvas', 'chart roomChart');
   card.append(canvas);
-  requestAnimationFrame(() => drawLine(canvas, history));
+  requestAnimationFrame(() => drawRoomChart(canvas, points));
 }
 
 function drawPie(canvas, slices, total) {
@@ -377,6 +490,7 @@ function renderEnergy(card, octopus, switchbot) {
 }
 
 function render(payload) {
+  lastPayload = payload;
   const data = record(payload);
   renderWeather(document.getElementById('weatherCard'), data.weather);
   renderRoom(document.getElementById('roomCard'), data.environment);
@@ -628,12 +742,16 @@ function init() {
   }
   refresh(state);
   refreshTokenUsage(token);
+  refreshRoomHistory(token);
   setInterval(() => {
     if (!document.hidden) {
       refresh(state);
       refreshTokenUsage(token);
     }
   }, POLL_MS);
+  setInterval(() => {
+    if (!document.hidden) refreshRoomHistory(token);
+  }, 15 * 60_000);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && Date.now() - state.fetchedAt > 60_000) refresh(state);
   });

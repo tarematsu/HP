@@ -141,7 +141,7 @@ body::after {
 }
 /* Date over clock, two rows centred at the top
    (2026-12-24); freshness keeps the right side, clear of
-   the settings gear in the corner. The weekly token pill
+   the reload button in the corner. The weekly token pill
    that shared this row is gone (the graph card remains). */
 header {
   display: grid;
@@ -152,16 +152,17 @@ header {
 #dateClock { text-align: center; }
 .headerRight {
   display: flex; justify-content: flex-end;
-  /* Room for the settings gear in the top-right corner. */
+  /* Room for the reload button in the top-right corner. */
   padding-right: 3.9rem;
 }
 
-/* Settings: gear fixed top-right, card drops below it.
+/* Settings: gear fixed top-left, left of the keyboard
+   button (2026-12-24), card drops below it.
    Shows the free-conversation bridge state (the fixed
    phrase voice settings were removed 2026-12-22). */
 #panelSettingsButton {
   position: fixed;
-  right: .8rem;
+  left: .8rem;
   top: .8rem;
   z-index: 30;
   width: 3rem;
@@ -176,13 +177,13 @@ header {
   cursor: pointer;
 }
 #panelSettingsButton[aria-expanded="true"] { color: var(--text); }
-/* Reload: bottom-right corner, clear of the centre Felis
-   and the cards. Remote reload over SSH proved unreliable
+/* Reload: top-right corner (2026-12-24, swapped with the
+   settings gear). Remote reload over SSH proved unreliable
    on the kiosk, so the page carries its own button. */
 #panelReloadButton {
   position: fixed;
   right: .8rem;
-  bottom: .8rem;
+  top: .8rem;
   z-index: 30;
   width: 3.2rem;
   height: 3.2rem;
@@ -288,7 +289,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 }
 #panelSettings {
   position: fixed;
-  right: .8rem;
+  left: .8rem;
   top: 3.9rem;
   z-index: 30;
   width: min(21rem, calc(100vw - 1.6rem));
@@ -442,6 +443,17 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 .big small { font-size: 1.05rem; color: var(--muted); font-weight: 600; }
 .sub { color: var(--muted); font-size: 1.08rem; margin-top: .45rem; font-variant-numeric: tabular-nums; }
 .chart { flex: 1; min-height: 0; width: 100%; margin-top: .6rem; }
+.roomLegend {
+  display: flex; gap: 1rem; flex-wrap: wrap;
+  margin-top: .45rem; font-size: 1.02rem; font-weight: 600;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.roomLegendItem { display: inline-flex; align-items: center; gap: .35rem; }
+.roomDot {
+  width: .55rem; height: .55rem; border-radius: 50%;
+  display: inline-block;
+}
+.roomChart { margin-top: .35rem; }
 .energySummary {
   display: grid; grid-template-columns: 1fr 1fr; gap: .55rem;
 }
@@ -700,7 +712,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   box-shadow: 0 1rem 2.6rem rgb(2 6 14 / .35),
     inset 0 0 0 1px rgb(255 255 255 / .35);
   backdrop-filter: blur(10px) saturate(1.1);
-  padding: .85rem 4.6rem .85rem 1.4rem;
+  padding: .85rem 1.4rem;
 }
 #chatLog {
   /* Two lines at .chatMsg's 1.28rem/1.65; longer text
@@ -725,7 +737,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 }
 @keyframes chat-pulse { 50% { opacity: .25; } }
 #chatState {
-  position: absolute; right: 4.6rem; top: .55rem;
+  position: absolute; right: 1.4rem; top: .55rem;
   color: #5a6a7a;
   font-size: .95rem; letter-spacing: .08em;
 }
