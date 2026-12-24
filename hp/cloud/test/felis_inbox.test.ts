@@ -61,7 +61,7 @@ describe("felis inbox", () => {
       post({ id: "a1", text: "声", audio_b64: wav }), env);
     const all = await (await readFelisInbox(get(0), env))
       .json() as { messages: Array<{ audio?: boolean }> };
-    expect(all.messages[0].audio).toBe(true);
+    expect(all.messages[0]?.audio).toBe(true);
     const res = await readFelisInboxAudio(new Request(
       "https://example.test/v1/felis-inbox/audio?seq=1"), env);
     expect(res.status).toBe(200);
