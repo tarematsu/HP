@@ -7,7 +7,7 @@
   --line: rgb(255 255 255 / .22);
   --accent: #7dd8f7;
   --warm: #ffcf99;
-  --glass: linear-gradient(155deg, rgb(24 34 52 / .66), rgb(13 20 34 / .60) 55%, rgb(10 16 28 / .72));
+  --glass: linear-gradient(155deg, rgb(20 29 45 / .80), rgb(11 17 29 / .76) 55%, rgb(8 13 23 / .84));
   --glass-shadow: 0 1.4rem 3.2rem rgb(2 6 14 / .42),
     inset 0 1px 0 rgb(255 255 255 / .14),
     inset 0 -1px 0 rgb(255 255 255 / .04);
