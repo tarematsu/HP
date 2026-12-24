@@ -36,8 +36,10 @@
   /* Every panel shadow in Felis colour (2026-12-24):
      the same deep rose main shadow plus faint gold
      under-layer as the date/clock text shadow. */
-  --felis-shadow: 0 1.4rem 3.2rem rgb(146 62 84 / .34),
-    0 2rem 4.6rem rgb(176 116 52 / .22);
+  /* Blur radii halved 2026-12-24 (tablet load): the
+     two-layer rose/gold colour stays, tighter falloff. */
+  --felis-shadow: 0 .7rem 1.6rem rgb(146 62 84 / .34),
+    0 1rem 2.3rem rgb(176 116 52 / .22);
   --glass-shadow: var(--felis-shadow),
     inset 0 1px 0 rgb(255 255 255 / .65),
     inset 0 -1px 0 rgb(38 48 60 / .06);
@@ -868,6 +870,13 @@ body:has(#felis.modegen3d) #outfitBar { display: none; }
   transform: translateX(-5%); pointer-events: none;
 }
 #felis.modeavatar.depth-on .felisStage img { display: none; }
+/* Depth sway already moves her; the 60fps CSS breathe
+   scale forced a full-stage recomposite every frame
+   (2026-12-24 tablet load). Pet bounce still wins. */
+#felis.modeavatar.depth-on .felisStage { animation: none; }
+#felis.modeavatar.depth-on.pet-bounce .felisStage {
+  animation: felis-pet-bounce .65s ease-out;
+}
 #felis.modeavatar .felisCanvas2d,
 #felis.modeavatar .felisCanvas3d,
 #felis.modeavatar .felisCanvasGen3d,
