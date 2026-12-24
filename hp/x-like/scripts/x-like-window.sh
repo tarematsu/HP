@@ -8,12 +8,15 @@
 # from the kiosk panel and no keep-below hack is needed.
 # New headless runs extensions like a normal browser; the
 # UA is overridden so it does not advertise HeadlessChrome.
+# --password-store=basic is required: without it, after a
+# reboot Chromium blocks on the locked GNOME Keyring
+# dialog (and login cookies cannot be decrypted).
 # Set X_LIKE_KEEP_OPEN=1 for the first manual login /
 # challenge handling: that mode opens a visible window and
 # stays open until closed.
 set -u
 if [ "${X_LIKE_KEEP_OPEN:-}" = "1" ]; then
-  chromium \
+  chromium --password-store=basic \
     --user-data-dir="$HOME/.config/x-like-chromium" \
     --load-extension="$HOME/.local/share/felis-x-like/extension" \
     --app=https://x.com/home \
@@ -23,7 +26,7 @@ if [ "${X_LIKE_KEEP_OPEN:-}" = "1" ]; then
   wait "$browser_pid"
   exit 0
 fi
-chromium \
+chromium --password-store=basic \
   --headless=new \
   --user-data-dir="$HOME/.config/x-like-chromium" \
   --load-extension="$HOME/.local/share/felis-x-like/extension" \

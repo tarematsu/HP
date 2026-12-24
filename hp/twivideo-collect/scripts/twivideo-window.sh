@@ -7,11 +7,15 @@
 # Headless (2026-12-23): no window, so nothing steals focus
 # from the kiosk panel and no keep-below hack is needed.
 # New headless runs extensions like a normal browser.
+# --password-store=basic is required: without it, after a
+# reboot Chromium blocks on the locked GNOME Keyring
+# dialog and the page never loads (relay 5-min timeout;
+# 2026-12-24 12:31/18:35/20:09 runs). Same as kiosk/x-like.
 set -u
 RELAY="$HOME/.local/share/felis-twivideo/scripts/collect-relay.py"
 python3 "$RELAY" &
 relay_pid=$!
-chromium \
+chromium --password-store=basic \
   --headless=new \
   --user-data-dir="$HOME/.config/twivideo-chromium" \
   --load-extension="$HOME/.local/share/felis-twivideo/extension" \
