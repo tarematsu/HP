@@ -202,7 +202,7 @@ test('live voice gates the mic and speaks a little faster', () => {
   assert.match(felisJs,
     /notifySpeaking\(true, buffer\.duration \* 1000 \+ 500\)/);
   assert.match(felisJs, /notifySpeaking\(false, 0\)/);
-  assert.match(ttsWorkerJs, /clamp\(tone\?\.speed, 0\.8, 1\.8, 1\.4\)/);
+  assert.match(ttsWorkerJs, /clamp\(tone\?\.speed, 0\.8, 1\.8, 1\.2\)/);
 });
 
 test('front-facing felis is separated into fine layers', async () => {
@@ -1579,10 +1579,14 @@ test('physio sway separates pelvis, CoM and force timing', async () => {
 
 test('voice tone follows the feeling of the sentence', () => {
   assert.equal(voiceToneFor('今日は晴れだね。').emotion, 'neutral');
-  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.4);
+  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.2);
+  assert.equal(voiceToneFor('今日は晴れだね。').pitchShift, 0);
+  assert.equal(voiceToneFor('今日は晴れだね。').style, 'base');
+  assert.equal(voiceToneFor('えへへ、照れるなあ。').style, 'love');
+  assert.equal(voiceToneFor('内緒だよ。').style, 'love');
   assert.equal(voiceToneFor('やった、嬉しい！').emotion, 'joy');
   assert.equal(voiceToneFor('えへへ、照れるなあ。').emotion, 'shy');
-  assert.equal(voiceToneFor('内緒だよ。').gain, 0.42);
+  assert.equal(voiceToneFor('内緒だよ。').gain, 0.55);
   assert.equal(voiceToneFor('えっ、本当に？').emotion, 'surprised');
   assert.equal(voiceToneFor('無理しないで休んでね。').emotion, 'worried');
   assert.equal(voiceToneFor('おやすみ、眠いよ。').emotion, 'sleepy');
@@ -1872,7 +1876,7 @@ test('local ASR gate: only three-plus characters are sent', () => {
 test('voice: chibi synthesized only, fixed and unchangeable', () => {
   assert.equal(FELIS_VOICE_CHOICES.length, 1);
   assert.equal(FELIS_VOICE_CHOICES[0].id, 'chibi');
-  assert.match(FELIS_VOICE_CHOICES[0].label, /chibi・G90\/H10合成/);
+  assert.match(FELIS_VOICE_CHOICES[0].label, /chibi・アミ2スタイル/);
   // Any stored legacy choice maps back to chibi.
   for (const c of 'abcdefghij') {
     assert.equal(normalizeVoiceChoice(`felis-${c}`), 'chibi');

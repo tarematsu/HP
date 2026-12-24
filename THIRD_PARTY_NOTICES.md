@@ -32,3 +32,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Felis voice teacher (Style-BertVITS2 Koharune Ami)
+
+The Felis chibi-tts voice models (`chibi-tts-felis-ami-int4.gguf`,
+`chibi-tts-felis-ami-love-int4.gguf`) were trained on teacher audio
+synthesized with:
+
+- Style-BertVITS2モデル: 小春音アミ、あみたろの声素材工房
+  (https://amitaro.net/)

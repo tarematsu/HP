@@ -242,17 +242,21 @@ export function completedSentences(text, final = false) {
 // each sentence with its feeling ([joy] etc, same day);
 // the tag wins over the keyword guess below and is never
 // shown or spoken. Pure for tests.
+// Two trained styles (2026-12-24, SBV2 Koharune Ami teacher):
+// base = sasayaki-B/yofukashi blend for everyday talk,
+// love = sasayaki-B strong for shy/whisper (love) lines.
+// Pitch is the natural 0 the user picked; bends are relative.
 const VOICE_TONES = {
-  neutral: { speed: 1.4, pitchShift: 0.25, pitchRange: 1, gain: 1, expression: null },
-  joy: { speed: 1.52, pitchShift: 0.335, pitchRange: 1.28, gain: 1.1, expression: 'joy' },
-  shy: { speed: 1.24, pitchShift: 0.31, pitchRange: 0.8, gain: 0.75, expression: 'shy' },
-  whisper: { speed: 1.12, pitchShift: 0.28, pitchRange: 0.65, gain: 0.42, expression: 'shy' },
-  surprised: { speed: 1.59, pitchShift: 0.38, pitchRange: 1.45, gain: 1.18, expression: 'surprised' },
-  worried: { speed: 1.19, pitchShift: 0.19, pitchRange: 0.72, gain: 0.8, expression: 'worried' },
-  sorrow: { speed: 1.14, pitchShift: 0.16, pitchRange: 0.65, gain: 0.75, expression: 'sorrow' },
-  sleepy: { speed: 1.05, pitchShift: 0.145, pitchRange: 0.58, gain: 0.7, expression: 'sleepy' },
-  thinking: { speed: 1.23, pitchShift: 0.22, pitchRange: 0.8, gain: 0.92, expression: 'thinking' },
-  anger: { speed: 1.49, pitchShift: 0.205, pitchRange: 1.28, gain: 1.12, expression: 'anger' },
+  neutral: { speed: 1.2, pitchShift: 0, pitchRange: 1, gain: 1, expression: null, style: 'base' },
+  joy: { speed: 1.32, pitchShift: 0.085, pitchRange: 1.28, gain: 1.1, expression: 'joy', style: 'base' },
+  shy: { speed: 1.08, pitchShift: 0.03, pitchRange: 0.85, gain: 0.85, expression: 'shy', style: 'love' },
+  whisper: { speed: 1.0, pitchShift: 0.02, pitchRange: 0.7, gain: 0.55, expression: 'shy', style: 'love' },
+  surprised: { speed: 1.39, pitchShift: 0.13, pitchRange: 1.45, gain: 1.18, expression: 'surprised', style: 'base' },
+  worried: { speed: 1.05, pitchShift: -0.04, pitchRange: 0.72, gain: 0.8, expression: 'worried', style: 'base' },
+  sorrow: { speed: 1.0, pitchShift: -0.07, pitchRange: 0.65, gain: 0.75, expression: 'sorrow', style: 'base' },
+  sleepy: { speed: 0.95, pitchShift: -0.09, pitchRange: 0.58, gain: 0.7, expression: 'sleepy', style: 'base' },
+  thinking: { speed: 1.08, pitchShift: -0.02, pitchRange: 0.8, gain: 0.92, expression: 'thinking', style: 'base' },
+  anger: { speed: 1.32, pitchShift: -0.03, pitchRange: 1.28, gain: 1.12, expression: 'anger', style: 'base' },
 };
 const EMOTION_TAG_RE =
   /\[(neutral|joy|shy|whisper|surprised|worried|sorrow|sleepy|thinking|anger)\]/g;
@@ -310,7 +314,7 @@ export function utteranceToSend(text) {
 // relay. normalizeVoiceChoice maps any stored legacy
 // choice back to chibi.
 export const FELIS_VOICE_CHOICES = [
-  { id: 'chibi', label: 'フェリス（chibi・G90/H10合成）' },
+  { id: 'chibi', label: 'フェリス（chibi・アミ2スタイル）' },
 ];
 export function normalizeVoiceChoice() {
   return 'chibi';

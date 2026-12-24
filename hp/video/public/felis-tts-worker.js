@@ -8,17 +8,25 @@
 // the fixed-phrase clips remain the fallback in felis.js.
 import { load } from './felis/chibi-runtime/js/tts.mjs';
 
-let speakerPromise = null;
+// Two styles trained 2026-12-24 from a Style-BertVITS2
+// Koharune Ami teacher (amitaro): base for everyday talk,
+// love (stronger sasayaki) for shy/whisper lines.
+const MODEL_FILES = {
+  base: '/felis/chibi/chibi-tts-felis-ami-int4.gguf',
+  love: '/felis/chibi/chibi-tts-felis-ami-love-int4.gguf',
+};
+const speakerPromises = {};
 
-function speaker() {
-  speakerPromise ??= (async () => {
-    const response = await fetch('/felis/chibi/chibi-tts-felis-int4.gguf');
+function speaker(style = 'base') {
+  const key = MODEL_FILES[style] ? style : 'base';
+  speakerPromises[key] ??= (async () => {
+    const response = await fetch(MODEL_FILES[key]);
     if (!response.ok) throw new Error(`model fetch ${response.status}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
     return load(bytes, { base: '/felis/chibi/models' });
   })();
-  speakerPromise.catch(() => { speakerPromise = null; });
-  return speakerPromise;
+  speakerPromises[key].catch(() => { speakerPromises[key] = null; });
+  return speakerPromises[key];
 }
 
 // Emotion prosody (2026-12-23): chibi-tts has no emotion
@@ -34,17 +42,18 @@ self.addEventListener('message', async (event) => {
   const { id, text, tone } = event.data ?? {};
   if (event.data?.type === 'warm') {
     // Load the model ahead of the first sentence.
-    speaker().catch(() => {});
+    speaker('base').catch(() => {});
+    speaker('love').catch(() => {});
     return;
   }
   const started = performance.now();
   try {
-    const voice = await speaker();
+    const voice = await speaker(tone?.style);
     const loadMs = performance.now() - started;
     const synthStarted = performance.now();
     const { audio, sampleRate } = voice.speak(text, {
       voice: 'felis',
-      speed: clamp(tone?.speed, 0.8, 1.8, 1.4),
+      speed: clamp(tone?.speed, 0.8, 1.8, 1.2),
       pitchShift: clamp(tone?.pitchShift, -0.5, 0.5, 0),
       pitchRange: clamp(tone?.pitchRange, 0.55, 1.5, 1),
     });
