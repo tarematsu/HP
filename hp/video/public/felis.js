@@ -2391,7 +2391,8 @@ async function startDepthParallax(root) {
     void main(){
       float d = texture2D(depthTex, v).r;
       vec2 uv = v + (d - .45) * view * strength;
-      gl_FragColor = texture2D(colorTex, uv);
+      vec4 c = texture2D(colorTex, uv);
+      gl_FragColor = vec4(c.rgb * c.a, c.a);
     }`;
   const shader = (type, src) => {
     const sh = gl.createShader(type);
