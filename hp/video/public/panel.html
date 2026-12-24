@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0b111d">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <link rel="stylesheet" href="/panel.css">
-  <link rel="preload" as="image" href="/felis/felis-layered.png">
+  <link rel="preload" as="image" href="/felis/felis-avatar.webp">
   <title>HomePanel</title>
 </head>
 <!-- bgcolor: solid cover so a reload never flashes
@@ -80,34 +80,13 @@
     </div>
   </main>
 
-  <nav id="outfitBar" aria-label="衣装">
-    <button type="button" data-outfit="" aria-pressed="true">素体</button>
-    <button type="button" data-outfit="winter" aria-pressed="false">冬服</button>
-    <button type="button" data-outfit="wafuku" aria-pressed="false">和服</button>
-    <button type="button" data-outfit="saint" aria-pressed="false">聖女</button>
-    <button type="button" data-outfit="kedaruge" aria-pressed="false">気だるげ</button>
-    <button type="button" data-outfit="bunny-a" aria-pressed="false">バニーA</button>
-    <button type="button" data-outfit="bunny-b" aria-pressed="false">バニーB</button>
-    <button type="button" data-outfit="uchinoko" aria-pressed="false">うちの子</button>
-    <button type="button" data-outfit="space" aria-pressed="false">宇宙</button>
-    <button type="button" data-outfit="swimsuit" aria-pressed="false">水着</button>
-    <button type="button" data-outfit="seifuku" aria-pressed="false">制服</button>
-    <button type="button" data-outfit="lethal" aria-pressed="false">リーサル</button>
-    <button type="button" data-outfit="mono-seifuku" aria-pressed="false">モノクロ制服</button>
-    <button type="button" data-outfit="dress-blue" aria-pressed="false">青ドレス</button>
-    <button type="button" data-outfit="sailor-black" aria-pressed="false">黒セーラー</button>
-  </nav>
 
   <div id="felis" class="figure-loading" aria-label="フェリス">
     <button class="felisFigure" type="button" aria-label="フェリスに話しかける">
       <span class="felisFlip">
         <span class="felisStage">
-          <canvas class="felisCanvas2d" width="1800" height="1755" aria-hidden="true"></canvas>
-          <canvas class="felisCanvas3d" width="960" height="1404" aria-hidden="true"></canvas>
-          <canvas class="felisCanvasGen3d" width="1800" height="1050" aria-hidden="true"></canvas>
           <canvas class="felisCanvasDepth" width="640" height="640" aria-hidden="true"></canvas>
-          <span class="gen3dLabels" aria-hidden="true"><span>TRELLIS</span><span>Hunyuan3D（形のみ）</span><span>SF3D</span></span>
-          <img src="/felis/felis.webp" alt="" width="480" height="702" draggable="false">
+          <img src="/felis/felis-avatar.webp" alt="" width="1200" height="1200" draggable="false">
           <span class="felisLid lidLeft" aria-hidden="true"></span>
           <span class="felisLid lidRight" aria-hidden="true"></span>
           <span class="felisMouth" aria-hidden="true"></span>

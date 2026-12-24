@@ -45,8 +45,6 @@
 // she simply stays present and silent and the settings
 // panel reports that the conversation bridge is offline.
 
-import { createFelis2D } from './felis2d.js';
-
 export const FELIS_USE_3D = false;
 export const FELIS_OUTFIT_ENABLED = false;
 // Dual figure was the 3D dress model beside the 2D
@@ -702,9 +700,9 @@ function initFelis() {
   // to both figures (dual display); both share the state
   // API, and the 3D figure's return value wins where a
   // call returns one (consumeDrag).
-  const felis2d = FELIS_STATIC_AVATAR
-    ? null
-    : createFelis2D(root.querySelector('.felisCanvas2d'));
+  // Iki 2D / 3D / gen3d figures removed 2026-12-24
+  // (unused-asset cleanup); static avatar only.
+  const felis2d = null;
   if (FELIS_STATIC_AVATAR) {
     root.classList.add('modeavatar');
     root.classList.remove('mode2d', 'modegen3d');
@@ -899,57 +897,7 @@ function initFelis() {
     });
   }
 
-  (async () => {
-    if (FELIS_STATIC_AVATAR) {
-      root.classList.remove('figure-loading');
-      return;
-    }
-    if (FELIS_GEN3D_COMPARE) {
-      try {
-        const { createGen3DCompare } = await import('./gen3d.js');
-        felis3d = await createGen3DCompare(
-          root.querySelector('.felisCanvasGen3d'));
-      } catch {
-        felis3d = null;
-      }
-      if (felis3d) {
-        root.classList.add('modegen3d');
-        root.classList.remove('mode2d');
-        felis2d?.setEnabled(false);
-        felis3d.setEnabled(true);
-      }
-      root.classList.remove('figure-loading');
-      return;
-    }
-    if (!FELIS_USE_3D) {
-      root.classList.remove('figure-loading');
-      return;
-    }
-    try {
-      const { createFelis3D } = await import('./felis3d.js');
-      felis3d = await createFelis3D(
-        root.querySelector('.felisCanvas3d'), 'booth');
-    } catch {
-      felis3d = null;
-    }
-    if (felis3d) {
-      root.classList.add('mode3d');
-      if (!FELIS_DUAL_FIGURE) root.classList.remove('mode2d');
-      felis2d?.setEnabled(FELIS_DUAL_FIGURE);
-      felis3d.setEnabled(true);
-      figureApi.setReduced(reduced);
-      figureApi.setPose(currentPose);
-      applyConversationState();
-      // Restore the stored outfit (or one picked while the
-      // figure was still loading); no rollback on failure,
-      // the stored pick survives for the next load.
-      if (outfitChoice) applyOutfit(outfitChoice, { instant: true });
-      scheduleOutfitChange();
-    }
-    // Reveal only now: 3D on success, 2D fallback on failure,
-    // with no flash of either old figure in between.
-    root.classList.remove('figure-loading');
-  })();
+  root.classList.remove('figure-loading');
   function setPose(pose, { holdMs = 0 } = {}) {
     // Standing only (2026-12-23): any stale sit/sleep
     // request lands on standing.
