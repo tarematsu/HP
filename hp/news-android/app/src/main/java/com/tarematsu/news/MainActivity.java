@@ -2491,7 +2491,7 @@ public class MainActivity extends Activity {
         panel.setPadding(0, dp(6), 0, 0);
         TextView receive = tv("", 14, BLUE, false);
         Runnable refreshReceive = () -> receive.setText(
-                "メインチャット受信: "
+                "メインチャット受信（モバイル可）: "
                         + (FelisInbox.enabled(this) ? "ON" : "OFF"));
         refreshReceive.run();
         receive.setOnClickListener(v -> {

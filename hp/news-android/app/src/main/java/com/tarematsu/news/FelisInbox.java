@@ -30,7 +30,10 @@ import java.util.function.BooleanSupplier;
  * Lock-screen content stays generic (VISIBILITY_PRIVATE
  * with a public version that carries no message text).
  * Polling is one small GET every 20s while the resident
- * service runs; failures back off to 5 minutes.
+ * service runs; failures back off to 5 minutes. Runs on
+ * mobile data too (2026-12-24 user request): unlike the
+ * Wi-Fi-only auto-refresh, inbox reception is not gated
+ * on an unmetered/trusted network.
  */
 final class FelisInbox {
     private static final String PREFS = "felis-inbox";
