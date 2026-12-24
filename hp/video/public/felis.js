@@ -62,6 +62,12 @@ export const FELIS_GEN3D_COMPARE = false;
 // map matched to the bust-up framing. Flip to false to
 // return to the Iki 2D figure.
 export const FELIS_STATIC_AVATAR = true;
+// Depth parallax (2026-12-24 user request): pseudo-3D
+// sway of the static avatar via a hand-tuned depth map
+// (felis-avatar-depth.webp) and a WebGL shader. The
+// illustration itself is untouched; flip to false to
+// return to the plain static image.
+export const FELIS_DEPTH_PARALLAX = true;
 
 // Upper-body framing for the standing illustration
 // (2026-12-23 user request: no lower body). The sprite
@@ -698,6 +704,10 @@ function initFelis() {
     const img = root.querySelector('.felisStage img');
     if (img) img.src = '/felis/felis-avatar.webp';
   }
+  if (FELIS_STATIC_AVATAR && FELIS_DEPTH_PARALLAX) {
+    startDepthParallax(root).catch(() => {});
+  }
+
   let felis3d = null;
   const figureApi = new Proxy({}, {
     get: (_target, prop) => {
@@ -2349,6 +2359,105 @@ function initFelis() {
   }
   later(gaze, rand(1500, 4000));
   later(poseTick, location.hash === '#demo' ? 3000 : rand(7000, 12000));
+}
+
+// Depth-parallax pseudo-3D for the static avatar.
+// One fullscreen quad, two textures, 30fps cap; the
+// view sways slowly, nods while talking, and takes a
+// small impulse from the pet bounce. Strength is in
+// UV units: face-vs-ponytail depth differs by ~0.6, so
+// 0.02 gives roughly a 1.2%-of-width relative shift.
+async function startDepthParallax(root) {
+  const canvas = root.querySelector('.felisCanvasDepth');
+  const gl = canvas?.getContext('webgl',
+    { alpha: true, antialias: false });
+  if (!gl) return;
+  const load = (src) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+  const [colorImg, depthImg] = await Promise.all([
+    load('/felis/felis-avatar.webp'),
+    load('/felis/felis-avatar-depth.webp'),
+  ]);
+  const vs = `attribute vec2 p; varying vec2 v;
+    void main(){ v = p * .5 + .5;
+      gl_Position = vec4(p.x, -p.y, 0., 1.); }`;
+  const fs = `precision mediump float; varying vec2 v;
+    uniform sampler2D colorTex; uniform sampler2D depthTex;
+    uniform vec2 view; uniform float strength;
+    void main(){
+      float d = texture2D(depthTex, v).r;
+      vec2 uv = v + (d - .45) * view * strength;
+      gl_FragColor = texture2D(colorTex, uv);
+    }`;
+  const shader = (type, src) => {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src); gl.compileShader(sh);
+    return sh;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER,
+    new Float32Array([-1,-1, 1,-1, -1,1, 1,1]),
+    gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const tex = (unit, img) => {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D,
+      gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,
+      gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,
+      gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA,
+      gl.RGBA, gl.UNSIGNED_BYTE, img);
+  };
+  tex(0, colorImg); tex(1, depthImg);
+  gl.uniform1i(gl.getUniformLocation(prog, 'colorTex'), 0);
+  gl.uniform1i(gl.getUniformLocation(prog, 'depthTex'), 1);
+  gl.uniform1f(gl.getUniformLocation(prog, 'strength'), 0.02);
+  const viewLoc = gl.getUniformLocation(prog, 'view');
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  root.classList.add('depth-on');
+  let impulse = 0, wasPet = false, last = 0;
+  const frame = (now) => {
+    requestAnimationFrame(frame);
+    if (now - last < 33 || document.hidden) return;
+    last = now;
+    const t = now / 1000;
+    const pet = root.classList.contains('pet-bounce');
+    if (pet && !wasPet) impulse = 1;
+    wasPet = pet;
+    impulse *= 0.94;
+    const talking = root.classList.contains('talking');
+    const vx = Math.sin(t * 0.35) * 0.55
+      + Math.sin(t * 0.13) * 0.25
+      + impulse * Math.sin(t * 14) * 0.5;
+    const vy = Math.sin(t * 0.27 + 1.3) * 0.30
+      + (talking ? Math.sin(t * 5.2) * 0.18 : 0)
+      + impulse * 0.35;
+    gl.uniform2f(viewLoc, vx, vy);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+  requestAnimationFrame(frame);
 }
 
 if (typeof document !== 'undefined') initFelis();

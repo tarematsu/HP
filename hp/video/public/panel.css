@@ -794,6 +794,12 @@ body:has(#felis.modegen3d) #outfitBar { display: none; }
   width: 100%; height: 100%; object-fit: contain;
   transform: translateX(-5%);
 }
+.felisCanvasDepth { display: none; }
+#felis.modeavatar.depth-on .felisCanvasDepth {
+  display: block; width: 100%; height: 100%;
+  transform: translateX(-5%); pointer-events: none;
+}
+#felis.modeavatar.depth-on .felisStage img { display: none; }
 #felis.modeavatar .felisCanvas2d,
 #felis.modeavatar .felisCanvas3d,
 #felis.modeavatar .felisCanvasGen3d,
