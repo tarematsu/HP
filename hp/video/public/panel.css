@@ -33,7 +33,12 @@
      its vertical padding and border; #panel reserves
      this much room at the bottom for the fixed bar. */
   --chat-h: calc(1.28rem * 1.65 * 2 + 1.7rem + 2px);
-  --glass-shadow: 0 1.4rem 3.2rem rgb(2 6 14 / .28),
+  /* Every panel shadow in Felis colour (2026-12-24):
+     the same deep rose main shadow plus faint gold
+     under-layer as the date/clock text shadow. */
+  --felis-shadow: 0 1.4rem 3.2rem rgb(146 62 84 / .34),
+    0 2rem 4.6rem rgb(176 116 52 / .22);
+  --glass-shadow: var(--felis-shadow),
     inset 0 1px 0 rgb(255 255 255 / .65),
     inset 0 -1px 0 rgb(38 48 60 / .06);
 }
@@ -121,7 +126,8 @@ body::after {
   border-radius: 1.4rem;
   background: var(--glass);
   backdrop-filter: blur(10px) saturate(1.15);
-  box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .45);
+  box-shadow: 0 .8rem 2.4rem rgb(146 62 84 / .38),
+    0 1.2rem 3.4rem rgb(176 116 52 / .24);
 }
 #pairing h1 { margin: 0 0 .8rem; font-size: 1.3rem; }
 #pairing form { display: grid; gap: .75rem; }
@@ -185,6 +191,8 @@ header {
   border-radius: 50%;
   background: rgb(var(--panel-tint-deep) / .55);
   backdrop-filter: blur(10px) saturate(1.15);
+  box-shadow: 0 .5rem 1.6rem rgb(146 62 84 / .38),
+    0 .8rem 2.4rem rgb(176 116 52 / .24);
   color: var(--text);
   cursor: pointer;
 }
@@ -205,6 +213,8 @@ header {
   border-radius: 50%;
   background: rgb(var(--panel-tint-deep) / .55);
   backdrop-filter: blur(10px) saturate(1.15);
+  box-shadow: 0 .5rem 1.6rem rgb(146 62 84 / .38),
+    0 .8rem 2.4rem rgb(176 116 52 / .24);
   color: var(--text);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -310,7 +320,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   border-radius: 1rem;
   background: var(--glass);
   backdrop-filter: blur(10px) saturate(1.15);
-  box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .45);
+  box-shadow: 0 .8rem 2.4rem rgb(146 62 84 / .38),
+    0 1.2rem 3.4rem rgb(176 116 52 / .24);
 }
 #panelSettings h2 { margin: 0 0 .8rem; font-size: 1.05rem; }
 .settingRow {
@@ -363,6 +374,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   padding: .45rem 1rem; border: 1px solid var(--line);
   border-radius: 999px; background: rgb(var(--panel-tint-deep) / .55);
   backdrop-filter: blur(10px) saturate(1.15);
+  box-shadow: 0 .5rem 1.6rem rgb(146 62 84 / .34),
+    0 .8rem 2.4rem rgb(176 116 52 / .2);
   letter-spacing: .06em;
 }
 #freshness.stale { color: #9a6200; }
@@ -734,7 +747,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   background: rgb(255 255 255 / .55);
   color: #26303c;
   border: 1px solid rgb(255 255 255 / .65);
-  box-shadow: 0 1rem 2.6rem rgb(2 6 14 / .35),
+  box-shadow: 0 1rem 2.6rem rgb(146 62 84 / .38),
+    0 1.5rem 3.8rem rgb(176 116 52 / .24),
     inset 0 0 0 1px rgb(255 255 255 / .35);
   backdrop-filter: blur(10px) saturate(1.1);
   padding: .85rem 1.4rem;
