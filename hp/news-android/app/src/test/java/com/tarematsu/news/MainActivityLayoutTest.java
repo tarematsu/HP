@@ -4719,18 +4719,44 @@ public class MainActivityLayoutTest {
         assertTrue("no code in plain mail",
                 MailNotifier.extractCode("請求書", "金額は 123456 円")
                         == null);
-        // Individual notifications only (no "他に○件" summary):
-        // each mail's notification ID is stable per UID and
-        // distinct across mails, clear of the persistent
-        // mail-idle ID (4300) and the abolished summary (4210).
+        // Latest mail only (2026-12-25 user request): every
+        // mail posts into one fixed notification slot, so a
+        // newer mail replaces the shown one instead of
+        // stacking. The slot stays clear of the abolished
+        // summary (4210), the old resident ID (4300) and the
+        // Felis inbox ID (4400).
         assertEquals(MailNotifier.notificationId(777),
-                MailNotifier.notificationId(777));
-        assertTrue(MailNotifier.notificationId(777)
-                != MailNotifier.notificationId(778));
-        assertTrue(MailNotifier.notificationId(1) != 4210
-                && MailNotifier.notificationId(1) != 4300);
-        assertTrue(MailNotifier.notificationId(4_000_000_000L)
-                != MailNotifier.notificationId(4_000_000_001L));
+                MailNotifier.notificationId(778));
+        assertEquals(MailNotifier.NOTIFICATION_ID,
+                MailNotifier.notificationId(4_000_000_000L));
+        assertTrue(MailNotifier.NOTIFICATION_ID != 4210
+                && MailNotifier.NOTIFICATION_ID != 4300
+                && MailNotifier.NOTIFICATION_ID != 4400);
+        // A batch notifies only its newest mail, regardless
+        // of arrival order; empty/null batches notify none.
+        GmailImap.Message olderMail = new GmailImap.Message();
+        olderMail.uid = 777;
+        GmailImap.Message newerMail = new GmailImap.Message();
+        newerMail.uid = 778;
+        assertEquals(newerMail, MailNotifier.latestMail(
+                java.util.Arrays.asList(olderMail, newerMail)));
+        assertEquals(newerMail, MailNotifier.latestMail(
+                java.util.Arrays.asList(newerMail, olderMail)));
+        assertEquals(null, MailNotifier.latestMail(
+                java.util.Collections.emptyList()));
+        assertEquals(null, MailNotifier.latestMail(null));
+        // Stacked per-mail notifications from older versions
+        // (mail channel, any other ID) are stale and get
+        // cancelled; the single slot and other channels stay.
+        assertTrue(MailNotifier.isStaleMailNotification(
+                MailNotifier.CHANNEL_ID, 100_777));
+        assertFalse(MailNotifier.isStaleMailNotification(
+                MailNotifier.CHANNEL_ID,
+                MailNotifier.NOTIFICATION_ID));
+        assertFalse(MailNotifier.isStaleMailNotification(
+                "felis-inbox", 4400));
+        assertFalse(MailNotifier.isStaleMailNotification(
+                null, 100_777));
         // Notifications show sender name + subject only, never
         // the address: a bare address or address-only header
         // yields no sender line at all.

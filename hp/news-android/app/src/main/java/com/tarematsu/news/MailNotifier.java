@@ -3,6 +3,7 @@ package com.tarematsu.news;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.service.notification.StatusBarNotification;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -22,7 +23,9 @@ import java.util.regex.Pattern;
  * GmailImap) and notify for unread mail
  * newer than the UID watermark. When a verification code is
  * present in the subject/snippet it is shown in the notification
- * (user request).
+ * (user request). Only the latest mail is ever shown: one
+ * fixed notification slot replaces the previous mail instead
+ * of stacking (2026-12-25 user request).
  */
 final class MailNotifier {
     static final String CHANNEL_ID = "mail";
@@ -150,16 +153,23 @@ final class MailNotifier {
             List<GmailImap.Message> fresh =
                     GmailImap.fetchNewUnread(context, uidValidity,
                             watermark, out);
-            // Drop any leftover "新着メールが他に○件" summary
-            // from before 1.8.108; summaries are abolished and
-            // every new mail gets its own notification.
+            // Only the latest mail is shown (2026-12-25 user
+            // request): drop the abolished summary (4210) and
+            // any per-mail notifications stacked by older
+            // versions, then post just the newest fresh mail
+            // into the single fixed slot, replacing whatever
+            // mail was shown before. Older fresh mails in the
+            // same batch are not notified at all; the watermark
+            // still advances past them below.
             NotificationManager manager = context.getSystemService(
                     NotificationManager.class);
-            if (manager != null) manager.cancel(4210);
-            ensureChannel(context);
-            for (GmailImap.Message mail : fresh) {
-                notifyMail(context, mail);
+            if (manager != null) {
+                manager.cancel(4210);
+                cancelStaleMailNotifications(manager);
             }
+            ensureChannel(context);
+            GmailImap.Message latest = latestMail(fresh);
+            if (latest != null) notifyMail(context, latest);
             // Advance only after posting, with commit so a
             // process kill cannot replay or lose the batch.
             // Flag-change IDLE pushes land here with no new
@@ -177,14 +187,63 @@ final class MailNotifier {
     }
 
     /**
-     * Stable per-mail notification ID derived from the IMAP
-     * UID, so each mail keeps its own notification instead of
-     * overwriting a shared slot. The offset keeps it clear of
-     * the persistent mail-idle notification (4300) and the
-     * abolished summary (4210).
+     * The single mail-notification slot. Every mail posts
+     * under this fixed ID, so a newer mail replaces the one
+     * shown before and notifications never stack (2026-12-25
+     * user request: latest one only). Clear of the abolished
+     * summary (4210), the old resident notification (4300)
+     * and the Felis inbox notification (4400).
      */
+    static final int NOTIFICATION_ID = 4211;
+
     static int notificationId(long uid) {
-        return 100_000 + (int) Math.floorMod(uid, 1_000_000_000L);
+        return NOTIFICATION_ID;
+    }
+
+    /** Newest (highest-UID) mail of a batch, or null. */
+    static GmailImap.Message latestMail(
+            List<GmailImap.Message> fresh) {
+        GmailImap.Message latest = null;
+        if (fresh != null) {
+            for (GmailImap.Message mail : fresh) {
+                if (mail != null && (latest == null
+                        || mail.uid > latest.uid)) {
+                    latest = mail;
+                }
+            }
+        }
+        return latest;
+    }
+
+    /**
+     * A shown notification is stale when it sits on the mail
+     * channel under any ID other than the single slot: those
+     * are per-mail notifications stacked by older versions.
+     */
+    static boolean isStaleMailNotification(String channelId,
+            int id) {
+        return CHANNEL_ID.equals(channelId)
+                && id != NOTIFICATION_ID;
+    }
+
+    private static void cancelStaleMailNotifications(
+            NotificationManager manager) {
+        try {
+            for (StatusBarNotification shown
+                    : manager.getActiveNotifications()) {
+                Notification notification =
+                        shown.getNotification();
+                if (notification != null
+                        && isStaleMailNotification(
+                                notification.getChannelId(),
+                                shown.getId())) {
+                    manager.cancel(shown.getId());
+                }
+            }
+        } catch (Exception ignored) {
+            // Best effort: the fixed slot still caps new mail
+            // at one shown notification.
+        }
     }
 
     /**
