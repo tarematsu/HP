@@ -115,7 +115,7 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   // (position:relative, z-index 1) is a stacking
   // context, so a fixed child still renders behind
   // #felis (z-index 10) whatever its own z-index.
-  assert.match(css, /#chatCard \{[^}]*position: fixed;[^}]*z-index: 20;[^}]*background: rgb\(255 255 255 \/ \.78\);/s);
+  assert.match(css, /#chatCard \{[^}]*position: fixed;[^}]*z-index: 20;[^}]*background: rgb\(255 255 255 \/ \.55\);/s);
   assert.ok(html.indexOf('id="chatCard"')
     > html.indexOf('</main>'),
     'chatCard must be outside #panel');
@@ -129,7 +129,7 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   // Every panel is white translucent; the background
   // tint only washes a faint cast into the white.
   assert.match(css, /--panel-tint:/);
-  assert.match(css, /rgb\(var\(--panel-tint\) \/ \.80\)/);
+  assert.match(css, /rgb\(var\(--panel-tint\) \/ \.55\)/);
   assert.match(css, /--text: #26303c;/);
   for (const cls of ['hours', 'hour', 'big', 'sub', 'chart',
     'energySummary', 'plugs']) {

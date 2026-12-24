@@ -7,7 +7,7 @@
      faint cast of the day's image colour into the
      white (see backgroundTint in panel.js). */
   --text: #26303c;
-  --muted: #4d6076;
+  --muted: #3d4f63;
   --line: rgb(38 48 60 / .20);
   --accent: #0e7ea8;
   --warm: #b96a1b;
@@ -18,10 +18,12 @@
   --panel-tint: 240 244 249;
   --panel-tint-deep: 226 234 243;
   --panel-tint-soft: 248 250 252;
+  /* Same translucency as the settings/reload buttons
+     (.55, 2026-12-24): every panel background matches. */
   --glass: linear-gradient(155deg,
-    rgb(var(--panel-tint-soft) / .84),
-    rgb(var(--panel-tint) / .80) 55%,
-    rgb(var(--panel-tint-deep) / .86));
+    rgb(var(--panel-tint-soft) / .55),
+    rgb(var(--panel-tint) / .55) 55%,
+    rgb(var(--panel-tint-deep) / .55));
   /* Common card size (2026-12-24): every info card
      matches the room/CO2 card, which was 22rem wide
      (right column cap) by one grid row tall. */
@@ -723,7 +725,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   z-index: 20;
   overflow: hidden;
   border-radius: 1.1rem;
-  background: rgb(255 255 255 / .78);
+  background: rgb(255 255 255 / .55);
   color: #26303c;
   border: 1px solid rgb(255 255 255 / .65);
   box-shadow: 0 1rem 2.6rem rgb(2 6 14 / .35),
