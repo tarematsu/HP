@@ -76,6 +76,11 @@
             android:exported="false"
             android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
+        <!-- Felis inbox notification reply (RemoteInput):
+             not exported, only our PendingIntent reaches it. -->
+        <receiver
+            android:name=".FelisReplyReceiver"
+            android:exported="false" />
         <provider
             android:name=".ApkProvider"
             android:authorities="com.tarematsu.news.apkprovider"

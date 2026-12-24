@@ -18,8 +18,18 @@ import type { Env } from "./sources";
 //  (2026-12-24 user request). Stored as its own R2 object;
 //  GET /v1/felis-inbox/audio?seq=<seq>  paired device
 //  returns it. Audio of pruned messages is deleted.
+//
+// Reverse direction (2026-12-24 user request): the phone
+// replies from the notification's RemoteInput; the bridge
+// long-polls the reply queue and posts each reply into
+// the main chat through the tablet-local gadget socket.
+//  POST /v1/felis-inbox/reply  paired device only;
+//    body { id, text } — id dedupes reposts.
+//  GET  /v1/felis-inbox/reply?after=<seq>&wait=<sec>
+//    job-only ASSETS_TOKEN (tablet bridge).
 
 const KEY = "felis-inbox/state.json";
+const REPLY_KEY = "felis-inbox/replies.json";
 const MAX_MESSAGES = 50;
 const MAX_TEXT_CHARS = 4000;
 const MAX_ID_CHARS = 128;
@@ -38,10 +48,12 @@ interface FelisInboxState {
   messages: FelisInboxMessage[];
 }
 
-async function loadState(env: Env): Promise<FelisInboxState> {
+async function loadState(
+  env: Env, key: string = KEY,
+): Promise<FelisInboxState> {
   if (!env.DATA_BUCKET) return { seq: 0, messages: [] };
   try {
-    const object = await env.DATA_BUCKET.get(KEY);
+    const object = await env.DATA_BUCKET.get(key);
     if (!object) return { seq: 0, messages: [] };
     const parsed = JSON.parse(await object.text()) as
       Partial<FelisInboxState>;
@@ -156,4 +168,56 @@ export async function readFelisInboxAudio(
   return new Response(object.body, {
     headers: { "Content-Type": "audio/wav" },
   });
+}
+
+export async function receiveFelisReply(
+  request: Request, env: Env,
+): Promise<Response> {
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json() as Record<string, unknown>;
+  } catch {
+    return json({ error: "invalid json" }, { status: 400 });
+  }
+  const id = typeof body.id === "string"
+    ? body.id.slice(0, MAX_ID_CHARS) : "";
+  const text = typeof body.text === "string"
+    ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
+  if (!id || !text) return json({ error: "id/text required" }, { status: 400 });
+  const state = await loadState(env, REPLY_KEY);
+  const existing = state.messages.find(m => m.id === id);
+  if (existing) {
+    return json({ ok: true, seq: existing.seq, deduped: true });
+  }
+  state.seq += 1;
+  state.messages.push({
+    seq: state.seq, id, text, ts: Date.now(),
+  });
+  state.messages = state.messages.slice(-MAX_MESSAGES);
+  if (env.DATA_BUCKET) {
+    await env.DATA_BUCKET.put(REPLY_KEY, JSON.stringify(state), {
+      httpMetadata: { contentType: "application/json" },
+    });
+  }
+  return json({ ok: true, seq: state.seq });
+}
+
+export async function readFelisReplies(
+  request: Request, env: Env,
+): Promise<Response> {
+  const params = new URL(request.url).searchParams;
+  const after = Number(params.get("after") ?? "0");
+  const waitSec = Math.min(25, Math.max(0,
+    Number(params.get("wait") ?? "0") || 0));
+  const deadline = Date.now() + waitSec * 1000;
+  for (;;) {
+    const state = await loadState(env, REPLY_KEY);
+    const messages = state.messages.filter(
+      m => !Number.isFinite(after) || m.seq > after);
+    if (messages.length > 0 || Date.now() >= deadline) {
+      return json({ seq: state.seq, messages });
+    }
+    await new Promise(r => setTimeout(r,
+      Math.min(1000, deadline - Date.now())));
+  }
 }

@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -42,7 +43,7 @@ final class FelisInbox {
     static final String KEY_ENABLED = "enabled";
     static final String KEY_VOICE = "voice";
     private static final String CHANNEL_ID = "felis-inbox";
-    private static final int NOTIFICATION_ID = 4400;
+    static final int NOTIFICATION_ID = 4400;
     private static final long POLL_MS = 1_000;
     private static final long BACKOFF_MS = 60_000;
 
@@ -224,6 +225,7 @@ final class FelisInbox {
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(text))
+                .addAction(replyAction(context))
                 .setAutoCancel(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(new Notification.Builder(
@@ -238,6 +240,98 @@ final class FelisInbox {
                 NotificationManager.class);
         if (manager != null) {
             manager.notify(NOTIFICATION_ID, notification);
+        }
+    }
+
+    /** Notification reply (2026-12-24 user request): type
+     *  into the notification, the text goes to the cloud
+     *  reply queue and the tablet bridge posts it into the
+     *  main chat. The PendingIntent must be mutable for
+     *  RemoteInput results to be filled in. */
+    private static Notification.Action replyAction(
+            Context context) {
+        Intent reply = new Intent(
+                context, FelisReplyReceiver.class);
+        reply.setAction(FelisReplyReceiver.ACTION_REPLY);
+        PendingIntent pending = PendingIntent.getBroadcast(
+                context, 4402, reply,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                        | PendingIntent.FLAG_MUTABLE);
+        RemoteInput input = new RemoteInput.Builder(
+                FelisReplyReceiver.KEY_REPLY_TEXT)
+                .setLabel("フェリスに返信")
+                .build();
+        return new Notification.Action.Builder(
+                R.drawable.ic_stat_home, "返信", pending)
+                .addRemoteInput(input)
+                .setAllowGeneratedReplies(false)
+                .build();
+    }
+
+    static void notifySending(Context context) {
+        ensureChannel(context);
+        NotificationManager manager = context.getSystemService(
+                NotificationManager.class);
+        if (manager == null) return;
+        manager.notify(NOTIFICATION_ID,
+                new Notification.Builder(context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setContentTitle("フェリス")
+                        .setContentText("送信中…")
+                        .setVisibility(
+                                Notification.VISIBILITY_PRIVATE)
+                        .build());
+    }
+
+    static void notifySendFailed(Context context, String text) {
+        ensureChannel(context);
+        NotificationManager manager = context.getSystemService(
+                NotificationManager.class);
+        if (manager == null) return;
+        manager.notify(NOTIFICATION_ID,
+                new Notification.Builder(context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setContentTitle("フェリス")
+                        .setContentText("送信できなかった: " + text)
+                        .addAction(replyAction(context))
+                        .setVisibility(
+                                Notification.VISIBILITY_PRIVATE)
+                        .build());
+    }
+
+    /** Post one typed reply to the cloud reply queue as
+     *  the paired device. Returns true on HTTP 200. */
+    static boolean postReply(Context context, String text) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("id", "reply-" + System.currentTimeMillis()
+                    + "-" + (int) (Math.random() * 1_000_000));
+            body.put("text", text);
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(Routes.felisInboxUrl() + "/reply")
+                            .openConnection();
+            try {
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("User-Agent", NewsStore.UA);
+                conn.setRequestProperty("Authorization",
+                        "Bearer " + Pairing.bearer(context));
+                conn.setRequestProperty("Content-Type",
+                        "application/json");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setDoOutput(true);
+                try (java.io.OutputStream out =
+                        conn.getOutputStream()) {
+                    out.write(body.toString().getBytes(
+                            StandardCharsets.UTF_8));
+                }
+                return conn.getResponseCode() == 200;
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception e) {
+            return false;
         }
     }
 

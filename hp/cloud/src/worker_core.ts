@@ -39,7 +39,8 @@ import {
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
 import {
-  readFelisInbox, readFelisInboxAudio, receiveFelisInbox,
+  readFelisInbox, readFelisInboxAudio, readFelisReplies,
+  receiveFelisInbox, receiveFelisReply,
 } from "./felis_inbox";
 import {
   readSleep, readSleepScreen, receiveSleep, receiveSleepScreen,
@@ -455,6 +456,22 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       return unauthorized();
     }
     return readFelisInboxAudio(request, env);
+  }
+
+  if (path === "/v1/felis-inbox/reply") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // Reverse direction (2026-12-24 user request): the
+    // paired phone posts a notification reply; only the
+    // tablet bridge (job-only token) reads the queue and
+    // forwards it into the main chat. R2 only.
+    if (request.method === "POST"
+        ? !await authorizedAssetsRead(request, env)
+        : !authorizedAssetsWrite(request, env)) return unauthorized();
+    return request.method === "POST"
+      ? receiveFelisReply(request, env)
+      : readFelisReplies(request, env);
   }
 
   if (path === "/v1/felis-inbox") {

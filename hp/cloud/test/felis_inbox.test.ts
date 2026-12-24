@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  readFelisInbox, readFelisInboxAudio, receiveFelisInbox,
+  readFelisInbox, readFelisInboxAudio, readFelisReplies,
+  receiveFelisInbox, receiveFelisReply,
 } from "../src/felis_inbox";
 import type { Env } from "../src/sources";
 
@@ -85,6 +86,31 @@ describe("felis inbox", () => {
       { messages: Array<{ id: string }> };
     expect(result.messages.map(m => m.id)).toEqual(["lp1"]);
     expect(Date.now() - started).toBeLessThan(4000);
+  });
+
+  it("queues phone replies separately from the inbox", async () => {
+    const env = makeEnv();
+    const replyPost = (body: unknown) => new Request(
+      "https://example.test/v1/felis-inbox/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    await receiveFelisReply(
+      replyPost({ id: "r1", text: "返信だよ" }), env);
+    const dup = await (await receiveFelisReply(
+      replyPost({ id: "r1", text: "返信だよ" }), env)).json() as
+      { deduped?: boolean };
+    expect(dup.deduped).toBe(true);
+    const queue = await (await readFelisReplies(new Request(
+      "https://example.test/v1/felis-inbox/reply?after=0"),
+      env)).json() as { messages: Array<{ text: string }> };
+    expect(queue.messages.map(m => m.text)).toEqual(["返信だよ"]);
+    const inbox = await (await readFelisInbox(get(0), env))
+      .json() as { messages: unknown[] };
+    expect(inbox.messages).toEqual([]);
+    expect((await receiveFelisReply(
+      replyPost({ id: "r2", text: " " }), env)).status).toBe(400);
   });
 
   it("rejects empty id/text", async () => {
