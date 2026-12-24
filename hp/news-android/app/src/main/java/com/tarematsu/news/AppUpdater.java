@@ -18,15 +18,18 @@ import java.net.URL;
 import java.security.MessageDigest;
 
 /**
- * Repository-managed self-update, like the native app: on launch, fetch
- * update-manifest.json from the HP repo (raw GitHub), and when it advertises
- * a newer versionCode, download the APK (also served from the repo under
- * hp/news-android/dist/) and hand it to the system package installer.
- * Android always requires the user to confirm the install itself.
+ * R2-managed self-update: on launch, fetch the manifest from
+ * homepanel-cloud (served from R2, paired devices only), and
+ * when it advertises a newer versionCode, download the APK
+ * from the same authenticated route and hand it to the system
+ * package installer. Android always requires the user to
+ * confirm the install itself. Nothing is served from the
+ * public repository (moved 2026-12-25).
  *
- * Publishing a release = bump versionCode/versionName in app/build.gradle,
- * run publish-update.sh (rebuilds dist/News.apk + update-manifest.json),
- * then push. Installed apps pick it up on next launch.
+ * Publishing a release = bump versionCode/versionName in
+ * app/build.gradle and run publish-update.sh (builds the APK
+ * and uploads APK + manifest to R2). Installed paired apps
+ * pick it up on next launch.
  */
 final class AppUpdater {
     // Obfuscated in Routes: the update route must not sit
@@ -144,9 +147,16 @@ final class AppUpdater {
                         "updates"), installed, 0);
             } catch (Exception ignored) {
             }
+            String bearer = Pairing.bearer(activity);
+            if (bearer.isEmpty()) {
+                if (manual) {
+                    toast(activity,
+                            "ペアリング後に更新確認できるよ");
+                }
+                return;
+            }
             JSONObject manifest = new JSONObject(new String(
-                    fetch(MANIFEST_URL + "?t="
-                            + System.currentTimeMillis(),
+                    fetch(MANIFEST_URL, bearer,
                             64 * 1024, 20_000),
                     "UTF-8"));
             long latest = manifest.getLong("versionCode");
@@ -157,7 +167,7 @@ final class AppUpdater {
             // pinned down: the APK must come from the same
             // fixed location as the manifest itself, and a
             // sha256 must always be present and match.
-            if (!isAllowedApkUrl(apkUrl, MANIFEST_URL)
+            if (!isAllowedApkUrl(apkUrl, MANIFEST_URL, latest)
                     || !isSha256Hex(sha256)) {
                 if (manual) {
                     toast(activity,
@@ -194,20 +204,16 @@ final class AppUpdater {
                 File tmp = new File(dir,
                         "News-" + latest + ".apk.tmp");
                 try {
-                    // Cache-bust like the manifest fetch: the
-                    // raw CDN caches each file for 5 minutes
-                    // independently, so right after a publish
-                    // the manifest can be new while the APK
-                    // URL still serves the previous build,
-                    // failing sha256 verification. Retry once
-                    // with a fresh bust on mismatch.
+                    // R2 via the Worker is no-store, so no CDN
+                    // cache-bust is needed (the old raw-GitHub
+                    // route served manifest and APK from
+                    // independent 5-minute caches and failed
+                    // sha256 verification). Retry once on
+                    // mismatch anyway.
                     boolean verified = false;
                     for (int attempt = 0; attempt < 2
                             && !verified; attempt++) {
-                        fetchToFile(apkUrl + "?t="
-                                        + System
-                                                .currentTimeMillis()
-                                        + "-" + attempt,
+                        fetchToFile(apkUrl, bearer,
                                 tmp, 64 * 1024 * 1024,
                                 120_000);
                         verified = sha256.equalsIgnoreCase(
@@ -265,35 +271,21 @@ final class AppUpdater {
     }
 
     /**
-     * APK must sit beside the manifest at dist/News.apk or
-     * dist/News-<versionCode>.apk. The versioned name is for
-     * a future manifest switch: a URL that has never been
-     * fetched cannot be served stale by the raw CDN, which
-     * is what made sha256 verification fail when the
-     * manifest (cache-busted) was new but the fixed APK URL
-     * still served the previous build (2026-12-25, R7 on
-     * 1.8.194 whose updater did not cache-bust the APK).
-     * Clients up to 1.8.202 pin the exact fixed name, so
-     * publishing stays two-phase (APK first, manifest after
-     * the CDN TTL) until they are gone.
+     * APK must be the versioned object beside the manifest on
+     * the authenticated R2 route, for exactly the advertised
+     * versionCode. Anything else (other host, other version,
+     * query tricks) is rejected before download.
      */
     static boolean isAllowedApkUrl(String apkUrl,
-            String manifestUrl) {
-        if (apkUrl == null || manifestUrl == null) return false;
-        int slash = manifestUrl.lastIndexOf('/');
-        if (slash < 0) return false;
-        String base = manifestUrl.substring(0, slash + 1)
-                + "dist/News";
-        if (apkUrl.equals(base + ".apk")) return true;
-        String prefix = base + "-";
-        if (!apkUrl.startsWith(prefix)
-                || !apkUrl.endsWith(".apk")) {
-            return false;
-        }
-        String code = apkUrl.substring(prefix.length(),
-                apkUrl.length() - 4);
-        return !code.isEmpty()
-                && code.chars().allMatch(Character::isDigit);
+            String manifestUrl, long versionCode) {
+        if (apkUrl == null || manifestUrl == null
+                || versionCode <= 0) return false;
+        String suffix = "/manifest";
+        if (!manifestUrl.endsWith(suffix)) return false;
+        String expected = manifestUrl.substring(0,
+                manifestUrl.length() - suffix.length())
+                + "/apk/News-" + versionCode + ".apk";
+        return apkUrl.equals(expected);
     }
 
     static boolean isSha256Hex(String value) {
@@ -447,7 +439,7 @@ final class AppUpdater {
                 (int) Math.min(60_000, remaining));
     }
 
-    private static byte[] fetch(String url, int maxBytes,
+    private static byte[] fetch(String url, String bearer, int maxBytes,
             long deadlineMs) throws Exception {
         long deadline = System.currentTimeMillis() + deadlineMs;
         HttpURLConnection conn =
@@ -455,6 +447,8 @@ final class AppUpdater {
         applyTimeouts(conn, deadline);
         conn.setRequestProperty("Cache-Control", "no-cache");
         conn.setRequestProperty("Accept-Encoding", "identity");
+        conn.setRequestProperty("Authorization",
+                "Bearer " + bearer);
         try {
             applyTimeouts(conn, deadline);
             try (InputStream in = conn.getInputStream();
@@ -481,7 +475,7 @@ final class AppUpdater {
     }
 
     /** Stream the APK to disk (never whole-file in memory). */
-    private static void fetchToFile(String url, File dest,
+    private static void fetchToFile(String url, String bearer, File dest,
             int maxBytes, long deadlineMs) throws Exception {
         long deadline = System.currentTimeMillis() + deadlineMs;
         HttpURLConnection conn =
@@ -489,6 +483,8 @@ final class AppUpdater {
         applyTimeouts(conn, deadline);
         conn.setRequestProperty("Cache-Control", "no-cache");
         conn.setRequestProperty("Accept-Encoding", "identity");
+        conn.setRequestProperty("Authorization",
+                "Bearer " + bearer);
         try {
             applyTimeouts(conn, deadline);
             try (InputStream in = conn.getInputStream();

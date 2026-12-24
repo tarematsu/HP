@@ -1,12 +1,16 @@
 #!/bin/bash
 # Build the news APK (manual aapt2/javac/d8 pipeline; Gradle OOMs on the VM)
-# and publish it for in-app self-update:
-#   dist/News.apk          <- APK served via raw.githubusercontent.com
-#   update-manifest.json   <- versionCode/versionName/apkUrl/sha256
+# and publish it for in-app self-update from R2 (paired devices only,
+# served by homepanel-cloud /v1/kurashi-update/*; nothing in the public
+# repo since 2026-12-25):
+#   R2 kurashi/News-<versionCode>.apk
+#   R2 kurashi/update-manifest.json (uploaded after the APK)
 # Usage: publish-update.sh [extra-output-apk]
-# Release flow: bump versionCode/versionName in app/build.gradle, run this,
-# then push main. Installed apps check the manifest on launch, download the
-# APK, verify sha256, and prompt the system installer.
+# Release flow: bump versionCode/versionName in app/build.gradle, run
+# this, then push main. Installed paired apps check the manifest on
+# launch, download the APK, verify sha256 + signer, and prompt the
+# system installer. Upload uses the Cloudflare API token in
+# ~/.cloudflare-token (never printed, never committed).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -90,14 +94,31 @@ mkdir -p dist
 "$BT/apksigner" verify dist/News.apk
 
 SHA256=$(sha256sum dist/News.apk | cut -d' ' -f1)
-cat > update-manifest.json <<JSON
+cat > "$WORK/update-manifest.json" <<JSON
 {
   "versionCode": $VERSION_CODE,
   "versionName": "$VERSION_NAME",
-  "apkUrl": "https://raw.githubusercontent.com/tarematsu/HP/main/hp/news-android/dist/News.apk",
+  "apkUrl": "https://homepanel-cloud.tarematsu.workers.dev/v1/kurashi-update/apk/News-$VERSION_CODE.apk",
   "sha256": "$SHA256"
 }
 JSON
 
+# Upload APK first, manifest second, so a client can never
+# see a manifest whose APK is not in R2 yet.
+CF_TOKEN=$(cat "$HOME/.cloudflare-token")
+CF_ACCOUNT=$(cat "$HOME/.cloudflare-account-id")
+r2_put() { # key file content-type
+  curl -sf -X PUT \
+    -H "Authorization: Bearer $CF_TOKEN" \
+    -H "Content-Type: $3" \
+    --data-binary "@$2" \
+    "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/r2/buckets/homepanel-updates/objects/$1" \
+    > /dev/null
+}
+r2_put "kurashi/News-$VERSION_CODE.apk" dist/News.apk \
+  application/vnd.android.package-archive
+r2_put "kurashi/update-manifest.json" \
+  "$WORK/update-manifest.json" application/json
+
 if [ "${1:-}" != "" ]; then cp dist/News.apk "$1"; fi
-echo "published News $VERSION_NAME (versionCode $VERSION_CODE) sha256=$SHA256"
+echo "published News $VERSION_NAME (versionCode $VERSION_CODE) to R2 sha256=$SHA256"

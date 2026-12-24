@@ -31,6 +31,7 @@ import { getDeviceSync } from "./device_sync";
 import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readTokenUsage, receiveTokenUsage } from "./token_usage";
 import { readOutfit } from "./outfit";
+import { kurashiUpdateApk, kurashiUpdateManifest } from "./kurashi_update";
 import { readAssets, receiveAssets } from "./assets";
 import {
   readEnvironmentHistory,
@@ -329,6 +330,16 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (path === "/v1/native-monitor/minimum-version") {
     if (!["GET", "POST"].includes(request.method)) return methodNotAllowed(["GET", "POST"]);
     return nativeMonitorMinimumVersion(request, env);
+  }
+
+  if (path === "/v1/kurashi-update/manifest") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    return kurashiUpdateManifest(request, env);
+  }
+  if (path.startsWith("/v1/kurashi-update/apk/")) {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    return kurashiUpdateApk(request, env,
+      path.slice("/v1/kurashi-update/apk/".length));
   }
 
   if (path === "/v1/pairing/code") {

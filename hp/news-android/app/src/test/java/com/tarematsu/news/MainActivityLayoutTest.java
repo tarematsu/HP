@@ -6533,7 +6533,7 @@ public class MainActivityLayoutTest {
         assertTrue(Routes.environmentUrl()
                 .endsWith("/v1/environment"));
         assertTrue(Routes.manifestUrl()
-                .endsWith("/hp/news-android/update-manifest.json"));
+                .endsWith("/v1/kurashi-update/manifest"));
         assertEquals(3, Routes.mangaUrls().length);
         assertEquals(3, Routes.mangaHosts().length);
         for (int i = 0; i < 3; i++) {
@@ -6551,20 +6551,17 @@ public class MainActivityLayoutTest {
         // Self-update pinning + Kakuyomu URL gate + mail rows
         // are sensitive-category encrypted like assets.
         assertTrue(AppUpdater.isAllowedApkUrl(
-                "https://example.com/a/dist/News.apk",
-                "https://example.com/a/update-manifest.json"));
+                "https://example.com/v1/kurashi-update/apk/News-229.apk",
+                "https://example.com/v1/kurashi-update/manifest", 229));
         assertFalse(AppUpdater.isAllowedApkUrl(
-                "https://evil.example.com/dist/News.apk",
-                "https://example.com/a/update-manifest.json"));
-        assertTrue(AppUpdater.isAllowedApkUrl(
-                "https://example.com/a/dist/News-228.apk",
-                "https://example.com/a/update-manifest.json"));
+                "https://evil.example.com/v1/kurashi-update/apk/News-229.apk",
+                "https://example.com/v1/kurashi-update/manifest", 229));
         assertFalse(AppUpdater.isAllowedApkUrl(
-                "https://example.com/a/dist/News-x.apk",
-                "https://example.com/a/update-manifest.json"));
+                "https://example.com/v1/kurashi-update/apk/News-228.apk",
+                "https://example.com/v1/kurashi-update/manifest", 229));
         assertFalse(AppUpdater.isAllowedApkUrl(
-                "https://example.com/a/dist/News-228.apk?t=1",
-                "https://example.com/a/update-manifest.json"));
+                "https://example.com/v1/kurashi-update/apk/News-x.apk",
+                "https://example.com/v1/kurashi-update/manifest", 229));
         assertTrue(AppUpdater.isSha256Hex(
                 "0123456789abcdef0123456789abcdef"
                         + "0123456789abcdef0123456789abcdef"));

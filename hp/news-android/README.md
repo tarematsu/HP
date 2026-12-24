@@ -24,13 +24,16 @@ and caches them locally for offline viewing.
   <comments> URL have comments disabled and are marked as such.
 - No official Yahoo API is used; RSS + article HTML parsing, so page
   structure changes may require parser updates.
-- Self-update (repository-managed, like the native app): on launch the app
-  fetches `update-manifest.json` from this repo via raw.githubusercontent.com;
-  if its versionCode is newer, it auto-downloads `dist/News.apk`, verifies
-  sha256, and prompts the system installer (Android requires user confirm;
-  first time also requires allowing installs from this app). Release flow:
-  bump versionCode/versionName in `app/build.gradle`, run
-  `./publish-update.sh` (rebuilds `dist/News.apk` + manifest), push main.
+- Self-update (R2, paired devices only): on launch the app fetches the
+  manifest from homepanel-cloud `/v1/kurashi-update/manifest` (R2
+  `kurashi/update-manifest.json`); if its versionCode is newer, it
+  auto-downloads the versioned APK from the same authenticated route,
+  verifies sha256 + signer, and prompts the system installer (Android
+  requires user confirm; first time also requires allowing installs
+  from this app). Nothing is served from this public repo. Release
+  flow: bump versionCode/versionName in `app/build.gradle`, run
+  `./publish-update.sh` (builds and uploads APK + manifest to R2),
+  push main.
 - Back button: article detail -> back to list; on the top list screen it
   exits the app.
 - Layout regression test (Robolectric, JVM): `app/src/test/.../
