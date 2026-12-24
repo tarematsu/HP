@@ -78,12 +78,6 @@
       <section class="card" id="energyCard" aria-label="電気"></section>
       <section class="card" id="tokenCard" aria-label="トークン使用量" hidden></section>
     </div>
-    <section id="chatCard" aria-label="会話">
-      <div id="chatLog" role="log" aria-live="polite">
-        <p class="chatEmpty">「フェリス」と呼んで話しかけてね</p>
-      </div>
-      <div id="chatState" role="status" hidden></div>
-    </section>
   </main>
 
   <nav id="outfitBar" aria-label="衣装">
@@ -121,6 +115,19 @@
       </span>
     </button>
   </div>
+  <!-- Dialogue bar lives OUTSIDE #panel (2026-12-24):
+       #panel is position:relative with z-index 1, so it
+       forms a stacking context and anything inside it --
+       even position:fixed with z-index 20 -- renders
+       behind #felis (z-index 10, sibling of #panel).
+       As a body-level sibling after #felis, z-index 20
+       really does put it in front of her. -->
+  <section id="chatCard" aria-label="会話">
+    <div id="chatLog" role="log" aria-live="polite">
+      <p class="chatEmpty">「フェリス」と呼んで話しかけてね</p>
+    </div>
+    <div id="chatState" role="status" hidden></div>
+  </section>
   <script type="module" src="/panel.js"></script>
   <script type="module" src="/felis.js"></script>
 </body>

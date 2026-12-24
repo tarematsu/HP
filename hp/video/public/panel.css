@@ -1,23 +1,27 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   --bg: #0b111d;
-  --card: #121a24;
-  --text: #f5f8fc;
-  --muted: #c6d5e8;
-  --line: rgb(255 255 255 / .22);
-  --accent: #7dd8f7;
-  --warm: #ffcf99;
+  --card: #ffffff;
+  /* All panels are white translucent with dark text
+     (2026-12-24); the background tint only washes a
+     faint cast of the day's image colour into the
+     white (see backgroundTint in panel.js). */
+  --text: #26303c;
+  --muted: #4d6076;
+  --line: rgb(38 48 60 / .20);
+  --accent: #0e7ea8;
+  --warm: #b96a1b;
   /* Card glass borrows the background's colour
      (2026-12-24): panel.js extracts a darkened tint from
      the day's background image into these triplets; the
      defaults are the old navy until the image decodes. */
-  --panel-tint: 20 29 45;
-  --panel-tint-deep: 11 17 29;
-  --panel-tint-soft: 28 40 60;
+  --panel-tint: 240 244 249;
+  --panel-tint-deep: 226 234 243;
+  --panel-tint-soft: 248 250 252;
   --glass: linear-gradient(155deg,
-    rgb(var(--panel-tint-soft) / .80),
-    rgb(var(--panel-tint) / .78) 55%,
-    rgb(var(--panel-tint-deep) / .84));
+    rgb(var(--panel-tint-soft) / .84),
+    rgb(var(--panel-tint) / .80) 55%,
+    rgb(var(--panel-tint-deep) / .86));
   /* Common card size (2026-12-24): every info card
      matches the room/CO2 card, which was 22rem wide
      (right column cap) by one grid row tall. */
@@ -27,9 +31,9 @@
      its vertical padding and border; #panel reserves
      this much room at the bottom for the fixed bar. */
   --chat-h: calc(1.28rem * 1.65 * 2 + 1.7rem + 2px);
-  --glass-shadow: 0 1.4rem 3.2rem rgb(2 6 14 / .42),
-    inset 0 1px 0 rgb(255 255 255 / .14),
-    inset 0 -1px 0 rgb(255 255 255 / .04);
+  --glass-shadow: 0 1.4rem 3.2rem rgb(2 6 14 / .28),
+    inset 0 1px 0 rgb(255 255 255 / .65),
+    inset 0 -1px 0 rgb(38 48 60 / .06);
 }
 * { box-sizing: border-box; }
 /* Overall type scale up (2026-12-22): every rem-based
@@ -128,7 +132,7 @@ body::after {
   color: var(--text);
 }
 #pairing button { background: var(--accent); color: #06222e; border: 0; font-weight: 700; }
-#pairingMessage { color: #ff9d9d; min-height: 1.4em; margin: 0; }
+#pairingMessage { color: #b3261e; min-height: 1.4em; margin: 0; }
 
 /* Felis is the main act: she stands large in the centre
    stage and the dashboard cards scatter around her in the
@@ -255,9 +259,9 @@ header {
 #outfitBar button:active { color: var(--text); }
 #outfitBar button[aria-pressed="true"] {
   background: linear-gradient(155deg,
-    rgb(255 207 153 / .28), rgb(255 207 153 / .14));
-  border-color: rgb(255 207 153 / .38);
-  color: #ffe3bb;
+    rgb(255 207 153 / .55), rgb(255 207 153 / .35));
+  border-color: rgb(185 106 27 / .45);
+  color: #7a460e;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .18);
 }
 /* While an outfit GLB is on its way the bar dims a touch;
@@ -337,12 +341,13 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   line-height: 1.45;
 }
 #clock {
+  color: #f5f8fc;
   font-size: 2.9rem; font-weight: 640; line-height: 1;
   letter-spacing: -.015em; font-variant-numeric: tabular-nums;
   text-shadow: 0 .25rem 1.6rem rgb(2 6 14 / .55);
 }
 #dateLine {
-  font-size: 1.2rem; color: var(--text);
+  font-size: 1.2rem; color: #f5f8fc;
   text-shadow: 0 .15rem .8rem rgb(2 6 14 / .7); font-weight: 600;
   letter-spacing: .14em;
 }
@@ -352,7 +357,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   backdrop-filter: blur(10px) saturate(1.15);
   letter-spacing: .06em;
 }
-#freshness.stale { color: #ffc46b; }
+#freshness.stale { color: #9a6200; }
 
 /* Layout (2026-12-22): the three dashboard cards stack
    on the right, the conversation sits bottom-left as a
@@ -435,7 +440,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   justify-content: center; gap: .08rem;
   padding: .25rem 0; border-radius: 1rem;
   background: rgb(var(--panel-tint-deep) / .42);
-  border: 1px solid rgb(255 255 255 / .10);
+  border: 1px solid rgb(38 48 60 / .12);
   font-variant-numeric: tabular-nums;
 }
 .hour .h { color: var(--muted); font-size: .95rem; font-weight: 600; }
@@ -466,7 +471,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 .energySummary > div {
   padding: .7rem .8rem; border-radius: 1.15rem;
   background: rgb(var(--panel-tint-deep) / .42);
-  border: 1px solid rgb(255 255 255 / .10);
+  border: 1px solid rgb(38 48 60 / .12);
 }
 .energySummary .label { color: var(--muted); font-size: 1.02rem; font-weight: 600; }
 .energySummary .value {
@@ -703,12 +708,13 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
    bottom, exactly two lines of text tall, in front of
    Felis like a game dialogue box; fixed white
    translucent with dark text, exempt from the
-   background tint. Position fixed (not in #panel's
-   flow) because #panel's z-index 1 stacking context
-   kept the bar behind Felis (z-index 10) no matter
-   its own z-index; as a fixed sibling, z-index 20
-   puts it over her. #panel's bottom padding reserves
-   its height so the cards keep their places. */
+   background tint. The element sits at body level,
+   AFTER #felis in the DOM: inside #panel it stayed
+   behind her no matter the z-index, because #panel
+   (position:relative, z-index 1) is a stacking
+   context and fixed positioning does not escape it.
+   #panel's bottom padding reserves its height so the
+   cards keep their places. */
 #chatCard {
   position: fixed;
   left: 1.35rem;
@@ -725,6 +731,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   backdrop-filter: blur(10px) saturate(1.1);
   padding: .85rem 1.4rem;
 }
+body:has(#panel[hidden]) #chatCard { display: none; }
 #chatLog {
   /* Two lines at .chatMsg's 1.28rem/1.65; longer text
      clips from the top so the latest words stay shown.

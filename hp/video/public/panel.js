@@ -48,10 +48,12 @@ export function dailyBackground(images, dateKey) {
   }
   return draw[hash % draw.length];
 }
-// Panel tint from the background (2026-12-24): the cards
-// borrow the day's background colour, darkened enough that
-// white text stays readable on any image. Saturation-
-// weighted average, so the colourful parts of the picture
+// Panel tint from the background (2026-12-24): every
+// panel is white translucent; the day's background
+// colour is washed faintly into that white (mostly
+// white, a cast of the image colour) so dark text
+// stays readable on any image. Saturation-weighted
+// average, so the colourful parts of the picture
 // (maple red, sakura pink) win over pale sky.
 export function backgroundTint(pixels) {
   let r = 0, g = 0, b = 0, w = 0;
@@ -63,13 +65,11 @@ export function backgroundTint(pixels) {
   }
   if (!w) return null;
   r /= w; g /= w; b /= w;
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  const scale = Math.min(0.85, Math.max(0.16, 56 / Math.max(lum, 1)));
-  const navy = [11, 17, 29];
-  const tint = [r, g, b].map((c, i) =>
-    Math.round(c * scale * 0.84 + navy[i] * 0.16));
-  const deep = tint.map((c) => Math.round(c * 0.6));
-  const soft = tint.map((c) => Math.min(255, Math.round(c * 1.3)));
+  const wash = (ratio) => [r, g, b].map((c) =>
+    Math.round(c * ratio + 255 * (1 - ratio)));
+  const tint = wash(0.18);
+  const deep = wash(0.32);
+  const soft = wash(0.09);
   return { tint, deep, soft };
 }
 function applyBackgroundTint(image) {
@@ -85,7 +85,7 @@ function applyBackgroundTint(image) {
     style.setProperty('--panel-tint', picked.tint.join(' '));
     style.setProperty('--panel-tint-deep', picked.deep.join(' '));
     style.setProperty('--panel-tint-soft', picked.soft.join(' '));
-  } catch { /* keep the default navy glass */ }
+  } catch { /* keep the default white glass */ }
 }
 let backgroundDateKey = '';
 async function applyDailyBackground() {
@@ -235,9 +235,9 @@ function renderWeather(card, weather) {
 // has its own scale: temperature labels on the left, CO2
 // on the right, humidity fixed 0-100% (legend carries it).
 export const ROOM_SERIES = [
-  { key: 'temperature', label: '温度', unit: '℃', color: '#ffb35c' },
-  { key: 'co2', label: 'CO2', unit: 'ppm', color: '#5ec8e6' },
-  { key: 'humidity', label: '湿度', unit: '%', color: '#7ee2a8' },
+  { key: 'temperature', label: '温度', unit: '℃', color: '#dd7a16' },
+  { key: 'co2', label: 'CO2', unit: 'ppm', color: '#0e8ab5' },
+  { key: 'humidity', label: '湿度', unit: '%', color: '#1d9e63' },
 ];
 export function roomHistory72(history, now = Date.now()) {
   const cutoff = now - 72 * 60 * 60_000;
@@ -284,29 +284,29 @@ function drawRoomChart(canvas, points, now = Date.now()) {
   ctx.font = '23px system-ui, sans-serif';
   for (let i = 0; i <= 4; i += 1) {
     const gy = top + (bottom - top) * i / 4;
-    ctx.strokeStyle = 'rgb(255 255 255 / .14)';
+    ctx.strokeStyle = 'rgb(38 48 60 / .16)';
     ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(left, gy); ctx.lineTo(right, gy);
     ctx.stroke();
     if (scales.temperature) {
       const v = scales.temperature.max
         - (scales.temperature.max - scales.temperature.min) * i / 4;
-      ctx.fillStyle = '#ffb35c'; ctx.textAlign = 'right';
+      ctx.fillStyle = '#c96a12'; ctx.textAlign = 'right';
       ctx.fillText(v.toFixed(0), left - 8, gy + 8);
     }
     if (scales.co2) {
       const v = scales.co2.max
         - (scales.co2.max - scales.co2.min) * i / 4;
-      ctx.fillStyle = '#5ec8e6'; ctx.textAlign = 'left';
+      ctx.fillStyle = '#0e7ea8'; ctx.textAlign = 'left';
       ctx.fillText(String(Math.round(v)), right + 8, gy + 8);
     }
   }
   // X numbers every 24h: date + hour, vertical gridlines.
-  ctx.fillStyle = 'rgb(230 240 250 / .85)';
+  ctx.fillStyle = 'rgb(38 48 60 / .78)';
   for (let i = 0; i <= 3; i += 1) {
     const t = start + i * 24 * 60 * 60_000;
     const gx = x(t);
-    ctx.strokeStyle = 'rgb(255 255 255 / .10)';
+    ctx.strokeStyle = 'rgb(38 48 60 / .12)';
     ctx.beginPath(); ctx.moveTo(gx, top); ctx.lineTo(gx, bottom);
     ctx.stroke();
     const d = new Date(t);
@@ -443,8 +443,8 @@ function drawProfile(canvas, profile) {
       ctx.fillRect(index * slot + slot / 2 + offset, base - h, barWidth, h);
     };
     draw(point.previous, -barWidth - 3, '#93a3b5');
-    draw(point.current, 3, '#5ec8e6');
-    ctx.fillStyle = '#93a3b5';
+    draw(point.current, 3, '#0e8ab5');
+    ctx.fillStyle = '#5a6d82';
     ctx.font = '30px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(point.day, index * slot + slot / 2, height - 6);

@@ -111,16 +111,26 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(css, /#dateClock \{ text-align: center; \}/);
   assert.doesNotMatch(html, /id="tokenUsage"/);
   // Dialogue bar: white translucent, in front of Felis.
-  // Fixed positioning escapes #panel's stacking context,
-  // which kept it behind her despite z-index 20.
+  // It must live OUTSIDE #panel in the DOM: #panel
+  // (position:relative, z-index 1) is a stacking
+  // context, so a fixed child still renders behind
+  // #felis (z-index 10) whatever its own z-index.
   assert.match(css, /#chatCard \{[^}]*position: fixed;[^}]*z-index: 20;[^}]*background: rgb\(255 255 255 \/ \.78\);/s);
+  assert.ok(html.indexOf('id="chatCard"')
+    > html.indexOf('</main>'),
+    'chatCard must be outside #panel');
+  assert.ok(html.indexOf('id="chatCard"')
+    > html.indexOf('id="felis"'),
+    'chatCard must come after #felis in the DOM');
   // Her lines are centred, and overflowing lines fade
   // at the top edge of the two-line frame.
   assert.match(css, /\.chatMsg \{[^}]*text-align: center;/s);
   assert.match(css, /#chatLog\.overflowing \{[^}]*mask-image: linear-gradient/s);
-  // Cards borrow the background tint.
+  // Every panel is white translucent; the background
+  // tint only washes a faint cast into the white.
   assert.match(css, /--panel-tint:/);
-  assert.match(css, /rgb\(var\(--panel-tint\) \/ \.78\)/);
+  assert.match(css, /rgb\(var\(--panel-tint\) \/ \.80\)/);
+  assert.match(css, /--text: #26303c;/);
   for (const cls of ['hours', 'hour', 'big', 'sub', 'chart',
     'energySummary', 'plugs']) {
     assert.match(css, new RegExp(`\\.${cls} \\b|\\.${cls} \\{|\\.${cls},`), cls);
@@ -138,9 +148,10 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(felisJs, /function showUserChat\(\) \{ \/\* not shown/);
 });
 
-test('background tint darkens the extracted colour for white text', () => {
+test('background tint washes the extracted colour into white', () => {
   // Maple-red background: tint keeps the red cast but is
-  // dark enough for white text; deep is darker, soft lighter.
+  // near-white for dark text; deep carries more colour,
+  // soft less.
   const red = new Uint8ClampedArray(48 * 32 * 4);
   for (let i = 0; i < red.length; i += 4) {
     red[i] = 220; red[i + 1] = 110; red[i + 2] = 90; red[i + 3] = 255;
@@ -150,12 +161,12 @@ test('background tint darkens the extracted colour for white text', () => {
     && picked.tint[1] > picked.tint[2], 'red cast kept');
   const lum = 0.2126 * picked.tint[0] + 0.7152 * picked.tint[1]
     + 0.0722 * picked.tint[2];
-  assert.ok(lum < 75, `tint luminance ${lum} too bright`);
+  assert.ok(lum > 215, `tint luminance ${lum} too dark`);
   assert.ok(picked.deep[0] < picked.tint[0]
     && picked.soft[0] > picked.tint[0]);
-  // Pale sky still darkens; empty input is null.
+  // Pale sky stays near-white; empty input is null.
   const sky = new Uint8ClampedArray([200, 220, 245, 255]);
-  assert.ok(backgroundTint(sky).tint[2] < 90);
+  assert.ok(backgroundTint(sky).tint[2] > 240);
   assert.equal(backgroundTint(new Uint8ClampedArray(0)), null);
 });
 
