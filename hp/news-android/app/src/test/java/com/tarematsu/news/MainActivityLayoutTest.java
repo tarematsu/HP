@@ -6556,6 +6556,15 @@ public class MainActivityLayoutTest {
         assertFalse(AppUpdater.isAllowedApkUrl(
                 "https://evil.example.com/dist/News.apk",
                 "https://example.com/a/update-manifest.json"));
+        assertTrue(AppUpdater.isAllowedApkUrl(
+                "https://example.com/a/dist/News-228.apk",
+                "https://example.com/a/update-manifest.json"));
+        assertFalse(AppUpdater.isAllowedApkUrl(
+                "https://example.com/a/dist/News-x.apk",
+                "https://example.com/a/update-manifest.json"));
+        assertFalse(AppUpdater.isAllowedApkUrl(
+                "https://example.com/a/dist/News-228.apk?t=1",
+                "https://example.com/a/update-manifest.json"));
         assertTrue(AppUpdater.isSha256Hex(
                 "0123456789abcdef0123456789abcdef"
                         + "0123456789abcdef0123456789abcdef"));

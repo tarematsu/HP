@@ -161,7 +161,8 @@ final class AppUpdater {
                     || !isSha256Hex(sha256)) {
                 if (manual) {
                     toast(activity,
-                            "アップデートの検証に失敗しました");
+                            "アップデートの検証に失敗しました"
+                                    + "（マニフェスト）");
                 }
                 return;
             }
@@ -215,7 +216,8 @@ final class AppUpdater {
                     if (!verified) {
                         tmp.delete();
                         toast(activity,
-                                "アップデートの検証に失敗しました");
+                                "アップデートの検証に失敗しました"
+                                        + "（ダウンロード）");
                         return;
                     }
                     if (file.exists()) file.delete();
@@ -236,7 +238,8 @@ final class AppUpdater {
             if (!verifyArchive(activity, file, latest)) {
                 file.delete();
                 toast(activity,
-                        "アップデートの検証に失敗しました");
+                        "アップデートの検証に失敗しました"
+                                + "（署名）");
                 return;
             }
             // Verified APK is on disk: from here the installer
@@ -261,14 +264,36 @@ final class AppUpdater {
         }
     }
 
-    /** APK must sit beside the manifest at dist/News.apk. */
+    /**
+     * APK must sit beside the manifest at dist/News.apk or
+     * dist/News-<versionCode>.apk. The versioned name is for
+     * a future manifest switch: a URL that has never been
+     * fetched cannot be served stale by the raw CDN, which
+     * is what made sha256 verification fail when the
+     * manifest (cache-busted) was new but the fixed APK URL
+     * still served the previous build (2026-12-25, R7 on
+     * 1.8.194 whose updater did not cache-bust the APK).
+     * Clients up to 1.8.202 pin the exact fixed name, so
+     * publishing stays two-phase (APK first, manifest after
+     * the CDN TTL) until they are gone.
+     */
     static boolean isAllowedApkUrl(String apkUrl,
             String manifestUrl) {
         if (apkUrl == null || manifestUrl == null) return false;
         int slash = manifestUrl.lastIndexOf('/');
         if (slash < 0) return false;
-        return apkUrl.equals(manifestUrl.substring(0, slash + 1)
-                + "dist/News.apk");
+        String base = manifestUrl.substring(0, slash + 1)
+                + "dist/News";
+        if (apkUrl.equals(base + ".apk")) return true;
+        String prefix = base + "-";
+        if (!apkUrl.startsWith(prefix)
+                || !apkUrl.endsWith(".apk")) {
+            return false;
+        }
+        String code = apkUrl.substring(prefix.length(),
+                apkUrl.length() - 4);
+        return !code.isEmpty()
+                && code.chars().allMatch(Character::isDigit);
     }
 
     static boolean isSha256Hex(String value) {
@@ -296,10 +321,10 @@ final class AppUpdater {
             android.content.pm.PackageInfo installed =
                     pm.getPackageInfo(
                             activity.getPackageName(), flags);
-            android.content.pm.Signature[] a = archive
-                    .signingInfo.getApkContentsSigners();
-            android.content.pm.Signature[] b = installed
-                    .signingInfo.getApkContentsSigners();
+            android.content.pm.Signature[] a =
+                    signersOf(pm, archive, file);
+            android.content.pm.Signature[] b =
+                    signersOf(pm, installed, null);
             if (a == null || b == null || a.length != b.length) {
                 return false;
             }
@@ -318,6 +343,36 @@ final class AppUpdater {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * Signer certificates of a package, or null. The archive
+     * variant re-reads with the legacy GET_SIGNATURES flag
+     * when signingInfo is absent (seen on some Android
+     * versions for getPackageArchiveInfo), instead of
+     * failing verification on a correctly signed APK.
+     */
+    @SuppressWarnings("deprecation")
+    private static android.content.pm.Signature[] signersOf(
+            android.content.pm.PackageManager pm,
+            android.content.pm.PackageInfo info, File archiveFile)
+            throws Exception {
+        if (info.signingInfo != null) {
+            return info.signingInfo.getApkContentsSigners();
+        }
+        if (archiveFile != null) {
+            android.content.pm.PackageInfo legacy =
+                    pm.getPackageArchiveInfo(
+                            archiveFile.getAbsolutePath(),
+                            android.content.pm.PackageManager
+                                    .GET_SIGNATURES);
+            return legacy == null ? null : legacy.signatures;
+        }
+        android.content.pm.PackageInfo legacy =
+                pm.getPackageInfo(info.packageName,
+                        android.content.pm.PackageManager
+                                .GET_SIGNATURES);
+        return legacy.signatures;
     }
 
     private static String sha256Hex(byte[] data)
@@ -399,6 +454,7 @@ final class AppUpdater {
                 (HttpURLConnection) new URL(url).openConnection();
         applyTimeouts(conn, deadline);
         conn.setRequestProperty("Cache-Control", "no-cache");
+        conn.setRequestProperty("Accept-Encoding", "identity");
         try {
             applyTimeouts(conn, deadline);
             try (InputStream in = conn.getInputStream();
@@ -432,6 +488,7 @@ final class AppUpdater {
                 (HttpURLConnection) new URL(url).openConnection();
         applyTimeouts(conn, deadline);
         conn.setRequestProperty("Cache-Control", "no-cache");
+        conn.setRequestProperty("Accept-Encoding", "identity");
         try {
             applyTimeouts(conn, deadline);
             try (InputStream in = conn.getInputStream();
