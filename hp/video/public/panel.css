@@ -342,15 +342,21 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   font-size: .92rem;
   line-height: 1.45;
 }
+/* Date/clock larger, shadow in Felis colour
+   (2026-12-24): deep rose-gold from her blonde hair
+   and pale-pink dress, dark enough to keep the white
+   text readable on bright backgrounds. */
 #clock {
   color: #f5f8fc;
-  font-size: 2.9rem; font-weight: 640; line-height: 1;
+  font-size: 3.6rem; font-weight: 640; line-height: 1;
   letter-spacing: -.015em; font-variant-numeric: tabular-nums;
-  text-shadow: 0 .25rem 1.6rem rgb(2 6 14 / .55);
+  text-shadow: 0 .2rem 1.1rem rgb(146 62 84 / .72),
+    0 .35rem 2.2rem rgb(176 116 52 / .45);
 }
 #dateLine {
-  font-size: 1.2rem; color: #f5f8fc;
-  text-shadow: 0 .15rem .8rem rgb(2 6 14 / .7); font-weight: 600;
+  font-size: 1.5rem; color: #f5f8fc;
+  text-shadow: 0 .12rem .7rem rgb(146 62 84 / .8),
+    0 .2rem 1.4rem rgb(176 116 52 / .5); font-weight: 600;
   letter-spacing: .14em;
 }
 #freshness { color: var(--muted); font-size: .95rem;
@@ -505,7 +511,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   header { grid-template-columns: 1fr auto 1fr; }
   .headerRight { padding-right: 3.6rem; }
   .card { min-height: 13rem; }
-  #clock { font-size: 2.6rem; }
+  #clock { font-size: 3.1rem; }
 }
 
 /* Felis resident: the centre stage is hers and fixed at
