@@ -1,19 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
-  readFelisInbox, receiveFelisInbox,
+  readFelisInbox, readFelisInboxAudio, receiveFelisInbox,
 } from "../src/felis_inbox";
 import type { Env } from "../src/sources";
 
 function makeEnv() {
-  const store = new Map<string, string>();
+  const store = new Map<string, unknown>();
   const bucket = {
     async get(key: string) {
       const value = store.get(key);
-      return value === undefined
-        ? null : { text: async () => value };
+      return value === undefined ? null : {
+        text: async () => value as string,
+        body: value,
+      };
     },
-    async put(key: string, value: string) {
+    async put(key: string, value: unknown) {
       store.set(key, value);
+    },
+    async delete(key: string) {
+      store.delete(key);
     },
   };
   return { DATA_BUCKET: bucket } as unknown as Env;
@@ -47,6 +52,24 @@ describe("felis inbox", () => {
     const newer = await (await readFelisInbox(get(1), env)).json() as
       { messages: Array<{ id: string }> };
     expect(newer.messages.map(m => m.id)).toEqual(["m2"]);
+  });
+
+  it("stores and serves synthesized audio", async () => {
+    const env = makeEnv();
+    const wav = btoa("RIFF-fake-wav");
+    await receiveFelisInbox(
+      post({ id: "a1", text: "声", audio_b64: wav }), env);
+    const all = await (await readFelisInbox(get(0), env))
+      .json() as { messages: Array<{ audio?: boolean }> };
+    expect(all.messages[0].audio).toBe(true);
+    const res = await readFelisInboxAudio(new Request(
+      "https://example.test/v1/felis-inbox/audio?seq=1"), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("audio/wav");
+    const missing = await readFelisInboxAudio(new Request(
+      "https://example.test/v1/felis-inbox/audio?seq=99"),
+      env);
+    expect(missing.status).toBe(404);
   });
 
   it("rejects empty id/text", async () => {

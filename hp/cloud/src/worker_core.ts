@@ -38,7 +38,9 @@ import {
 } from "./environment_latest";
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
-import { readFelisInbox, receiveFelisInbox } from "./felis_inbox";
+import {
+  readFelisInbox, readFelisInboxAudio, receiveFelisInbox,
+} from "./felis_inbox";
 import {
   readSleep, readSleepScreen, receiveSleep, receiveSleepScreen,
 } from "./sleep";
@@ -443,6 +445,16 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       ? receiveMail(request, env)
       : readMail(env,
           url.searchParams.get("meta") === "1");
+  }
+
+  if (path === "/v1/felis-inbox/audio") {
+    if (request.method !== "GET") {
+      return methodNotAllowed(["GET"]);
+    }
+    if (!await authorizedAssetsRead(request, env)) {
+      return unauthorized();
+    }
+    return readFelisInboxAudio(request, env);
   }
 
   if (path === "/v1/felis-inbox") {

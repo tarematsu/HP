@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.media.MediaPlayer;
 import android.speech.tts.TextToSpeech;
 
 import org.json.JSONArray;
@@ -134,7 +135,10 @@ final class FelisInbox {
                             message.optLong("seq", 0));
                     String text = message.optString("text", "");
                     if (!text.isEmpty()) {
-                        deliver(context, text);
+                        deliver(context, text,
+                                message.optBoolean("audio", false)
+                                        ? message.optLong("seq", 0)
+                                        : 0);
                     }
                 }
             }
@@ -147,9 +151,55 @@ final class FelisInbox {
         }
     }
 
-    private static void deliver(Context context, String text) {
+    private static void deliver(
+            Context context, String text, long audioSeq) {
         notifyMessage(context, text);
-        if (voiceEnabled(context)) speak(context, text);
+        if (!voiceEnabled(context)) return;
+        // Same chibi-tts voice as the tablet panel when the
+        // bridge synthesized audio (2026-12-24 user request);
+        // Android TTS is only the fallback.
+        if (audioSeq > 0 && playAudio(context, audioSeq)) {
+            return;
+        }
+        speak(context, text);
+    }
+
+    private static boolean playAudio(
+            Context context, long seq) {
+        try {
+            String url = Routes.felisInboxUrl()
+                    + "/audio?seq=" + seq;
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(url).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", NewsStore.UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + Pairing.bearer(context));
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(30000);
+            if (conn.getResponseCode() != 200) return false;
+            byte[] wav;
+            try (InputStream in = conn.getInputStream()) {
+                wav = NewsStore.readAll(in, 8 * 1024 * 1024);
+            } finally {
+                conn.disconnect();
+            }
+            java.io.File file = new java.io.File(
+                    context.getCacheDir(), "felis-voice.wav");
+            java.nio.file.Files.write(file.toPath(), wav);
+            MediaPlayer player = new MediaPlayer();
+            player.setDataSource(file.getAbsolutePath());
+            player.setOnCompletionListener(MediaPlayer::release);
+            player.setOnErrorListener((mp, what, extra) -> {
+                mp.release();
+                return true;
+            });
+            player.prepare();
+            player.start();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static void notifyMessage(

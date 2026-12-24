@@ -11,19 +11,26 @@ import type { Env } from "./sources";
 //  POST /v1/felis-inbox  job-only ASSETS_TOKEN;
 //    body { id, text, ts? } — id dedupes reposts.
 //  GET  /v1/felis-inbox?after=<seq>  paired device;
-//    { seq, messages: [{ seq, id, text, ts }] } newer than
-//    `after` (all kept messages when omitted).
+//    { seq, messages: [{ seq, id, text, ts, audio? }] }
+//    newer than `after` (all kept messages when omitted).
+//  POST may carry audio_b64: WAV synthesized by the bridge
+//  with the same chibi-tts voice as the tablet panel
+//  (2026-12-24 user request). Stored as its own R2 object;
+//  GET /v1/felis-inbox/audio?seq=<seq>  paired device
+//  returns it. Audio of pruned messages is deleted.
 
 const KEY = "felis-inbox/state.json";
 const MAX_MESSAGES = 50;
 const MAX_TEXT_CHARS = 4000;
 const MAX_ID_CHARS = 128;
+const MAX_AUDIO_B64_CHARS = 6_000_000;
 
 export interface FelisInboxMessage {
   seq: number;
   id: string;
   text: string;
   ts: number;
+  audio?: boolean;
 }
 
 interface FelisInboxState {
@@ -74,9 +81,31 @@ export async function receiveFelisInbox(
   if (existing) {
     return json({ ok: true, seq: existing.seq, deduped: true });
   }
+  const audioB64 = typeof body.audio_b64 === "string"
+    && body.audio_b64.length <= MAX_AUDIO_B64_CHARS
+    ? body.audio_b64 : "";
   state.seq += 1;
-  state.messages.push({ seq: state.seq, id, text, ts });
+  const message: FelisInboxMessage = {
+    seq: state.seq, id, text, ts,
+    ...(audioB64 ? { audio: true } : {}),
+  };
+  state.messages.push(message);
+  const pruned = state.messages.slice(0, -MAX_MESSAGES);
   state.messages = state.messages.slice(-MAX_MESSAGES);
+  if (env.DATA_BUCKET && audioB64) {
+    const bytes = Uint8Array.from(
+      atob(audioB64), c => c.charCodeAt(0));
+    await env.DATA_BUCKET.put(
+      audioKey(message.seq), bytes,
+      { httpMetadata: { contentType: "audio/wav" } });
+  }
+  if (env.DATA_BUCKET) {
+    for (const old of pruned) {
+      if (old.audio) {
+        await env.DATA_BUCKET.delete(audioKey(old.seq));
+      }
+    }
+  }
   if (env.DATA_BUCKET) {
     await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
       httpMetadata: { contentType: "application/json" },
@@ -94,4 +123,24 @@ export async function readFelisInbox(
   const messages = state.messages.filter(
     m => !Number.isFinite(after) || m.seq > after);
   return json({ seq: state.seq, messages });
+}
+
+const audioKey = (seq: number) =>
+  `felis-inbox/audio/${seq}.wav`;
+
+export async function readFelisInboxAudio(
+  request: Request, env: Env,
+): Promise<Response> {
+  const seq = Number(
+    new URL(request.url).searchParams.get("seq") ?? "0");
+  if (!env.DATA_BUCKET || !Number.isInteger(seq) || seq <= 0) {
+    return json({ error: "not found" }, { status: 404 });
+  }
+  const object = await env.DATA_BUCKET.get(audioKey(seq));
+  if (!object) {
+    return json({ error: "not found" }, { status: 404 });
+  }
+  return new Response(object.body, {
+    headers: { "Content-Type": "audio/wav" },
+  });
 }
