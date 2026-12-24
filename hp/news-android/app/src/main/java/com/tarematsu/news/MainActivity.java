@@ -2513,6 +2513,44 @@ public class MainActivity extends Activity {
             refreshVoice.run();
         });
         panel.addView(voice);
+        // In-app reply (2026-12-25): notification RemoteInput
+        // alone left no visible failure reason and no way to
+        // send when the notification is gone.
+        EditText replyInput = new EditText(this);
+        replyInput.setHint("フェリスに返信");
+        replyInput.setSingleLine(true);
+        replyInput.setTextSize(15);
+        replyInput.setContentDescription("フェリスに返信");
+        LinearLayout.LayoutParams inputParams = wrap();
+        inputParams.topMargin = dp(8);
+        panel.addView(replyInput, inputParams);
+        TextView send = tv("返信を送信", 14, BLUE, true);
+        send.setGravity(Gravity.CENTER);
+        send.setPadding(dp(16), dp(8), dp(16), dp(8));
+        send.setBackground(outline(BLUE, 24));
+        TextView sendState = tv("", 13, GRAY, false);
+        send.setOnClickListener(v -> {
+            String text = replyInput.getText().toString().trim();
+            if (text.isEmpty()) return;
+            sendState.setText("送信中…");
+            new Thread(() -> {
+                String detail =
+                        FelisInbox.postReplyStatus(this, text);
+                runOnUiThread(() -> {
+                    if (detail.isEmpty()) {
+                        replyInput.setText("");
+                        sendState.setText("送信したよ");
+                    } else {
+                        sendState.setText(
+                                "送信できなかった (" + detail + ")");
+                    }
+                });
+            }, "felis-reply-ui").start();
+        });
+        LinearLayout.LayoutParams sendParams = wrap();
+        sendParams.topMargin = dp(6);
+        panel.addView(send, sendParams);
+        panel.addView(sendState);
         return panel;
     }
 

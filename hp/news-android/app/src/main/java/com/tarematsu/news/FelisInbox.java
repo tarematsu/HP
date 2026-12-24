@@ -284,6 +284,11 @@ final class FelisInbox {
     }
 
     static void notifySendFailed(Context context, String text) {
+        notifySendFailed(context, text, "");
+    }
+
+    static void notifySendFailed(
+            Context context, String text, String detail) {
         ensureChannel(context);
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
@@ -292,15 +297,56 @@ final class FelisInbox {
                 new Notification.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_stat_home)
                         .setContentTitle("フェリス")
-                        .setContentText("送信できなかった: " + text)
+                        .setContentText("送信できなかった"
+                                + (detail.isEmpty() ? ""
+                                        : " (" + detail + ")")
+                                + ": " + text)
                         .addAction(replyAction(context))
                         .setVisibility(
                                 Notification.VISIBILITY_PRIVATE)
                         .build());
     }
 
-    /** Post one typed reply to the cloud reply queue as
-     *  the paired device. Returns true on HTTP 200. */
+    /** Post one typed reply; returns "" on success or a
+     *  short failure detail (HTTP code / exception) so the
+     *  UI can show why (2026-12-25 reply failure report:
+     *  queue stayed empty with no visible reason). */
+    static String postReplyStatus(Context context, String text) {
+        if (!Pairing.isPaired(context)) return "未ペアリング";
+        try {
+            JSONObject body = new JSONObject();
+            body.put("id", "reply-" + System.currentTimeMillis()
+                    + "-" + (int) (Math.random() * 1_000_000));
+            body.put("text", text);
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(Routes.felisInboxUrl() + "/reply")
+                            .openConnection();
+            try {
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("User-Agent", NewsStore.UA);
+                conn.setRequestProperty("Authorization",
+                        "Bearer " + Pairing.bearer(context));
+                conn.setRequestProperty("Content-Type",
+                        "application/json");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setDoOutput(true);
+                try (java.io.OutputStream out =
+                        conn.getOutputStream()) {
+                    out.write(body.toString().getBytes(
+                            StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                return code == 200 ? "" : "HTTP " + code;
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+
     static boolean postReply(Context context, String text) {
         try {
             JSONObject body = new JSONObject();

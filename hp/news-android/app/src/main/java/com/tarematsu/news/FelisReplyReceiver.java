@@ -40,12 +40,14 @@ public final class FelisReplyReceiver extends BroadcastReceiver {
         FelisInbox.notifySending(context);
         PendingResult pending = goAsync();
         new Thread(() -> {
-            boolean ok = FelisInbox.postReply(context, text);
+            String detail =
+                    FelisInbox.postReplyStatus(context, text);
             if (manager != null) {
-                if (ok) {
+                if (detail.isEmpty()) {
                     manager.cancel(FelisInbox.NOTIFICATION_ID);
                 } else {
-                    FelisInbox.notifySendFailed(context, text);
+                    FelisInbox.notifySendFailed(
+                            context, text, detail);
                 }
             }
             pending.finish();
