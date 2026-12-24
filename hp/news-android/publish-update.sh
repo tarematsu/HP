@@ -75,11 +75,17 @@ PY
 
 "$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 mkdir -p dist
-# minSdk 28: v3 signature alone suffices; dropping the v1
-# (JAR) signature files saves ~3KB.
+# Sign with v1+v2+v3 for maximum installer compatibility:
+# the v3-only build failed to install on AQUOS R7 (A202SH)
+# with a bare "インストールできませんでした" (2026-12-25),
+# including fresh installs after uninstall. v4 stays off
+# (no .idsig sidecar is distributed).
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android \
   --ks-key-alias androiddebugkey --key-pass pass:android \
-  --v1-signing-enabled false \
+  --v1-signing-enabled true \
+  --v2-signing-enabled true \
+  --v3-signing-enabled true \
+  --v4-signing-enabled false \
   --out dist/News.apk "$WORK/aligned.apk"
 "$BT/apksigner" verify dist/News.apk
 
