@@ -4792,6 +4792,10 @@ public class MainActivity extends Activity {
                 || domain.endsWith(".microsoft.com")) {
             return R.drawable.service_microsoft;
         }
+        if (domain.equals("huggingface.co")
+                || domain.endsWith(".huggingface.co")) {
+            return R.drawable.service_huggingface;
+        }
         // Display-name matches for senders whose address
         // domain does not carry the brand.
         if (lowerName.contains("dmm")) {
