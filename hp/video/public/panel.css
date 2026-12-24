@@ -78,11 +78,13 @@ body::before {
   background: var(--panel-bg-image, url("/panel-bg.svg"))
     center / cover no-repeat;
   pointer-events: none;
-  animation: bgDrift 46s ease-in-out infinite alternate;
+  /* Static (2026-12-24 perf): bgDrift repainted the
+     full-screen background every frame under the
+     translucent cards; a fixed slight scale keeps
+     the framing without the compositing cost. */
+  transform: scale(1.03);
   opacity: 1;
 }
-@keyframes bgDrift {
-  from { transform: translate3d(-.55%, -.3%, 0) scale(1.015); }
   to { transform: translate3d(.55%, .35%, 0) scale(1.045); }
 }
 body::after {
@@ -107,9 +109,6 @@ body::after {
     radial-gradient(ellipse 120% 105% at 50% 44%, transparent 58%, rgb(3 5 14 / .42) 100%);
   pointer-events: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  body::before { animation: none; }
-}
 /* Pairing lives in the bottom-left corner, clear of the
    centre stage: Felis stands large in the middle even
    before pairing, so a centred form would sit under her
@@ -125,7 +124,6 @@ body::after {
   border: 1px solid var(--line);
   border-radius: 1.4rem;
   background: var(--glass);
-  backdrop-filter: blur(10px) saturate(1.15);
   box-shadow: 0 .8rem 2.4rem rgb(146 62 84 / .38),
     0 1.2rem 3.4rem rgb(176 116 52 / .24);
 }
@@ -190,7 +188,6 @@ header {
   border: 1px solid var(--line);
   border-radius: 50%;
   background: rgb(var(--panel-tint-deep) / .55);
-  backdrop-filter: blur(10px) saturate(1.15);
   box-shadow: 0 .5rem 1.6rem rgb(146 62 84 / .38),
     0 .8rem 2.4rem rgb(176 116 52 / .24);
   color: var(--text);
@@ -212,7 +209,6 @@ header {
   border: 1px solid var(--line);
   border-radius: 50%;
   background: rgb(var(--panel-tint-deep) / .55);
-  backdrop-filter: blur(10px) saturate(1.15);
   box-shadow: 0 .5rem 1.6rem rgb(146 62 84 / .38),
     0 .8rem 2.4rem rgb(176 116 52 / .24);
   color: var(--text);
@@ -247,7 +243,6 @@ header {
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--glass);
-  backdrop-filter: blur(10px) saturate(1.15);
   box-shadow: var(--glass-shadow);
 }
 #outfitBar::-webkit-scrollbar { display: none; }
@@ -319,7 +314,6 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   border: 1px solid var(--line);
   border-radius: 1rem;
   background: var(--glass);
-  backdrop-filter: blur(10px) saturate(1.15);
   box-shadow: 0 .8rem 2.4rem rgb(146 62 84 / .38),
     0 1.2rem 3.4rem rgb(176 116 52 / .24);
 }
@@ -373,7 +367,6 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 #freshness { color: var(--muted); font-size: .95rem;
   padding: .45rem 1rem; border: 1px solid var(--line);
   border-radius: 999px; background: rgb(var(--panel-tint-deep) / .55);
-  backdrop-filter: blur(10px) saturate(1.15);
   box-shadow: 0 .5rem 1.6rem rgb(146 62 84 / .34),
     0 .8rem 2.4rem rgb(176 116 52 / .2);
   letter-spacing: .06em;
@@ -412,7 +405,6 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   min-height: 0;
   overflow: hidden;
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(10px) saturate(1.15);
 }
 .card h2 {
   margin: 0 0 .8rem; font-size: 1rem; color: var(--muted);
@@ -750,7 +742,6 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   box-shadow: 0 1rem 2.6rem rgb(146 62 84 / .38),
     0 1.5rem 3.8rem rgb(176 116 52 / .24),
     inset 0 0 0 1px rgb(255 255 255 / .35);
-  backdrop-filter: blur(10px) saturate(1.1);
   padding: .85rem 1.4rem;
 }
 body:has(#panel[hidden]) #chatCard { display: none; }

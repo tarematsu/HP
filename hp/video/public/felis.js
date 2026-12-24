@@ -2356,7 +2356,7 @@ function initFelis() {
 }
 
 // Depth-parallax pseudo-3D for the static avatar.
-// One fullscreen quad, two textures, 30fps cap; the
+// One fullscreen quad, two textures, 15fps cap (2026-12-24 perf); the
 // view sways slowly, nods while talking, and takes a
 // small impulse from the pet bounce. Strength is in
 // UV units: face-vs-ponytail depth differs by ~0.6, so
@@ -2434,13 +2434,13 @@ async function startDepthParallax(root) {
   let impulse = 0, wasPet = false, last = 0;
   const frame = (now) => {
     requestAnimationFrame(frame);
-    if (now - last < 33 || document.hidden) return;
+    if (now - last < 66 || document.hidden) return;
     last = now;
     const t = now / 1000;
     const pet = root.classList.contains('pet-bounce');
     if (pet && !wasPet) impulse = 1;
     wasPet = pet;
-    impulse *= 0.94;
+    impulse *= 0.88;
     const talking = root.classList.contains('talking');
     const vx = Math.sin(t * 0.35) * 0.55
       + Math.sin(t * 0.13) * 0.25
