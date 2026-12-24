@@ -8,6 +8,11 @@
   --accent: #7dd8f7;
   --warm: #ffcf99;
   --glass: linear-gradient(155deg, rgb(20 29 45 / .80), rgb(11 17 29 / .76) 55%, rgb(8 13 23 / .84));
+  /* Common card size (2026-12-24): every info card
+     matches the room/CO2 card, which was 22rem wide
+     (right column cap) by one grid row tall. */
+  --card-w: 22rem;
+  --card-h: 20.3rem;
   --glass-shadow: 0 1.4rem 3.2rem rgb(2 6 14 / .42),
     inset 0 1px 0 rgb(255 255 255 / .14),
     inset 0 -1px 0 rgb(255 255 255 / .04);
@@ -347,16 +352,18 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   flex: 1;
   min-height: 0;
   display: grid;
-  /* The dialogue tab column runs wider (2026-12-22) so
-     Felis's latest message reads in fewer, longer lines;
-     she stands over its right edge, game-dialogue style. */
-  grid-template-columns: minmax(21.6rem, 32.4rem) 1fr minmax(16.2rem, 22rem);
-  grid-template-rows: 1.15fr 1.02fr 1fr;
+  /* Common card size (2026-12-24): all four info cards
+     are the room/CO2 card's size (--card-w x --card-h);
+     the centre column stays empty for Felis and the two
+     rows spread over the leftover height above the
+     full-width dialogue bar. */
+  grid-template-columns: var(--card-w) 1fr var(--card-w);
+  grid-template-rows: repeat(2, var(--card-h));
   grid-template-areas:
     "energy . room"
-    "token . weather"
-    "chat . .";
+    "token . weather";
   gap: 1rem;
+  align-content: space-between;
 }
 .card {
   display: flex;
@@ -384,11 +391,10 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 #weatherCard { grid-area: weather; }
 #roomCard { grid-area: room; }
 #energyCard { grid-area: energy; }
-#chatCard { grid-area: chat; }
 #tokenCard { grid-area: token; }
 #tokenCard .tokenBars {
   display: flex; align-items: flex-end; gap: .35rem;
-  height: 5.6rem; margin-top: .4rem;
+  flex: 1; min-height: 0; margin-top: .4rem;
 }
 #tokenCard .tokenBar {
   flex: 1; display: flex; flex-direction: column;
@@ -451,7 +457,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 /* The energy card spans both rows; cap the bar chart so
    it does not stretch into a tower, and pin it low. */
 #energyCard .chart { flex: 1; min-height: 0; margin-top: .5rem; }
-.plugs { color: var(--muted); font-size: 1.02rem; letter-spacing: -.01em; white-space: nowrap; margin-top: .55rem; padding-right: 2.6rem; font-variant-numeric: tabular-nums; }
+.plugs { color: var(--muted); font-size: .98rem; letter-spacing: -.01em; line-height: 1.5; margin-top: .55rem; padding-right: 2.6rem; font-variant-numeric: tabular-nums; }
 
 .empty { color: var(--muted); }
 
@@ -463,7 +469,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   #grid {
     grid-template-columns: 1fr;
     grid-template-rows: none;
-    grid-template-areas: "weather" "room" "energy" "token" "chat";
+    align-content: start;
+    grid-template-areas: "weather" "room" "energy" "token";
     /* header cluster wraps above the stacked cards */
   }
   header { justify-content: flex-start; text-align: left; padding-right: 3.6rem; }
@@ -669,39 +676,35 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
    a name plate that straddles the top border; her words
    stream in place. The user's recognized speech and pet
    notes no longer land here. */
+/* Dialogue bar (2026-12-24): full width along the
+   bottom, exactly two lines of text tall, above Felis
+   (z-index 15 over her stage's 10) like a game dialogue
+   box; the name plate is gone. Right padding keeps the
+   text clear of the reload button. */
 #chatCard {
-  overflow: visible;
+  position: relative;
+  z-index: 15;
+  flex: 0 0 auto;
+  margin-top: 1rem;
+  overflow: hidden;
   border-radius: 1.1rem;
   background: linear-gradient(165deg,
-    rgb(20 28 44 / .82), rgb(10 16 28 / .78));
+    rgb(20 28 44 / .86), rgb(10 16 28 / .82));
   border: 1px solid rgb(255 207 153 / .35);
   box-shadow: var(--glass-shadow),
     inset 0 0 0 1px rgb(255 255 255 / .05);
-  padding: 1.35rem 1.4rem 1.1rem;
-}
-.chatNamePlate {
-  position: absolute;
-  left: 1.1rem;
-  top: 0;
-  transform: translateY(-50%);
-  padding: .28rem 1.1rem;
-  border-radius: 999px;
-  border: 1px solid rgb(255 207 153 / .45);
-  background: linear-gradient(155deg,
-    rgb(64 48 28 / .95), rgb(38 30 20 / .95));
-  color: #ffe3bb;
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: .22em;
-  box-shadow: 0 .4rem 1.2rem rgb(2 6 14 / .45);
+  padding: .85rem 4.6rem .85rem 1.4rem;
 }
 #chatLog {
-  flex: 1; min-height: 0; overflow: hidden;
+  /* Two lines at .chatMsg's 1.28rem/1.65; longer text
+     clips from the top so the latest words stay shown. */
+  height: calc(1.28rem * 1.65 * 2);
+  overflow: hidden;
   display: flex; flex-direction: column;
-  padding: .1rem .1rem .2rem;
+  justify-content: flex-end;
 }
 .chatEmpty {
-  margin: auto 0; color: var(--muted);
+  margin: 0; color: var(--muted);
   font-size: 1.08rem; line-height: 1.6;
 }
 .chatMsg { font-size: 1.28rem; line-height: 1.65; }
@@ -715,7 +718,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 }
 @keyframes chat-pulse { 50% { opacity: .25; } }
 #chatState {
-  padding-top: .5rem; color: var(--muted);
+  position: absolute; right: 4.6rem; top: .55rem;
+  color: var(--muted);
   font-size: .95rem; letter-spacing: .08em;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -789,7 +793,7 @@ body:has(#felis.modegen3d) #outfitBar { display: none; }
 /* Static bust-up avatar (2026-12-24): square stage,
    image shifted left to centre her, breathing bob
    from .felisStage animation only. */
-#felis.modeavatar { width: min(76dvh, 56vw); }
+#felis.modeavatar { width: min(94dvh, 64vw); }
 #felis.modeavatar .felisStage { aspect-ratio: 1 / 1; }
 #felis.modeavatar .felisStage img {
   width: 100%; height: 100%; object-fit: contain;

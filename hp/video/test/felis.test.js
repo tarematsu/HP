@@ -362,7 +362,7 @@ test('2d felis changes pose freely, following context', () => {
   assert.match(felis2dJs, /setPose\(pose\)/);
   assert.match(felis2dJs, /gesture\(name\)/);
   assert.match(felis2dJs, /pose = 'stand'/);
-  assert.match(css, /\.chatNamePlate \{/);
+  assert.doesNotMatch(css, /\.chatNamePlate \{/);
   assert.match(css, /#chatLog \{/);
   assert.match(felis2dJs, /fetch\(FELIS2D_MODEL\)/);
 });

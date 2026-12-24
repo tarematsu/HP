@@ -2381,7 +2381,8 @@ function initFelis() {
 // view sways slowly, nods while talking, and takes a
 // small impulse from the pet bounce. Strength is in
 // UV units: face-vs-ponytail depth differs by ~0.6, so
-// 0.02 gives roughly a 1.2%-of-width relative shift.
+// 0.03 gives roughly a 1.8%-of-width relative shift
+// (raised from 0.02 on 2026-12-24 for more depth).
 async function startDepthParallax(root) {
   const canvas = root.querySelector('.felisCanvasDepth');
   const gl = canvas?.getContext('webgl',
@@ -2446,7 +2447,7 @@ async function startDepthParallax(root) {
   tex(0, colorImg); tex(1, depthImg);
   gl.uniform1i(gl.getUniformLocation(prog, 'colorTex'), 0);
   gl.uniform1i(gl.getUniformLocation(prog, 'depthTex'), 1);
-  gl.uniform1f(gl.getUniformLocation(prog, 'strength'), 0.02);
+  gl.uniform1f(gl.getUniformLocation(prog, 'strength'), 0.03);
   const viewLoc = gl.getUniformLocation(prog, 'view');
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);

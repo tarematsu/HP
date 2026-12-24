@@ -78,14 +78,14 @@ test('weather symbols and latest environment point', () => {
   assert.equal(yen(null), '--');
 });
 
-test('no media cards; dashboard right, dialogue bottom-left', async () => {
-  // 2026-12-22 layout: the three dashboard cards stack on
-  // the right, the conversation is a game-style dialogue
-  // tab bottom-left showing only Felis's latest message
-  // under a name plate, and date/time, weekly token usage
-  // and the settings gear cluster top-right. Card
-  // interiors are styled in panel.css, or they collapse
-  // into a scrolling vertical list.
+test('no media cards; common-size cards, dialogue bar bottom', async () => {
+  // 2026-12-24 layout: the four info cards share the
+  // room/CO2 card's size (--card-w x --card-h), the
+  // conversation is a full-width two-line dialogue bar
+  // along the bottom with no name plate, and date/time,
+  // weekly token usage and the settings gear cluster
+  // top-right. Card interiors are styled in panel.css,
+  // or they collapse into a scrolling vertical list.
   for (const id of ['weatherCard', 'roomCard', 'energyCard', 'chatCard',
     'clock', 'dateLine', 'tokenUsage', 'panelSettingsButton']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
@@ -98,9 +98,11 @@ test('no media cards; dashboard right, dialogue bottom-left', async () => {
   }
   assert.match(css, /"energy \. room"/);
   assert.match(css, /"token \. weather"/);
-  assert.match(css, /"chat \. \."/);
-  assert.match(html, /class="chatNamePlate">フェリス</);
-  assert.match(css, /\.chatNamePlate \{/);
+  assert.match(css, /--card-w: 22rem;/);
+  assert.match(css, /grid-template-columns: var\(--card-w\) 1fr var\(--card-w\);/);
+  assert.doesNotMatch(html, /chatNamePlate/);
+  assert.doesNotMatch(css, /\.chatNamePlate \{/);
+  assert.match(css, /#chatLog \{[^}]*height: calc\(1\.28rem \* 1\.65 \* 2\);/s);
   assert.match(css, /#panelSettingsButton \{[^}]*right: /s);
   assert.match(css, /header \{[^}]*justify-content: flex-end/s);
   for (const cls of ['hours', 'hour', 'big', 'sub', 'chart',
