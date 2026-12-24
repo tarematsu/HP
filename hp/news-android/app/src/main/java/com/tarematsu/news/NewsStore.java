@@ -2089,6 +2089,8 @@ final class NewsStore {
         String message = e.getMessage();
         if (message == null || message.isEmpty()) {
             message = e.getClass().getSimpleName();
+        } else {
+            message = e.getClass().getSimpleName() + ": " + message;
         }
         // Exception messages can embed full URLs (the weather
         // URL carries coordinates); logs and the persisted
@@ -3303,8 +3305,10 @@ final class NewsStore {
         if (failures.get() > 0) {
             Log.w(TAG, "refresh " + category + " partial: "
                     + failures.get() + " fetch failures");
-            recordRefreshError(context, category,
-                    "一部取得失敗 " + failures.get() + "件");
+            // Partial enrich failures on a successful write are
+            // not a refresh failure (cold-start devices hit
+            // them on nearly every first fetch); log only.
+            recordRefreshError(context, category, null);
         } else {
             recordRefreshError(context, category, null);
         }
@@ -3506,8 +3510,10 @@ final class NewsStore {
             pruneImages(context, written);
         }
         if (failures.get() > 0) {
-            recordRefreshError(context, category,
-                    "一部取得失敗 " + failures.get() + "件");
+            // Partial enrich failures on a successful write are
+            // not a refresh failure (cold-start devices hit
+            // them on nearly every first fetch); log only.
+            recordRefreshError(context, category, null);
         } else {
             recordRefreshError(context, category, null);
         }
@@ -5650,6 +5656,11 @@ final class NewsStore {
     // marks mail as read; send / archive stay in Gmail.
     private static List<JSONObject> fetchMailItems(Context context)
             throws Exception {
+        if (!GmailImap.isConfigured(context)) {
+            // Fresh device before mail setup: refresh is a
+            // no-op, not a failure (and never a crash path).
+            return new ArrayList<>();
+        }
         JSONObject snapshot = GmailImap.fetchInboxSnapshot(context);
         // Apply on-device read state (server stays BODY.PEEK).
         // Both the ordered id list MainActivity maintains and

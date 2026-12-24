@@ -10374,9 +10374,10 @@ public class MainActivity extends Activity {
             try {
                 int count = NewsStore.refresh(this, category);
                 message = category + " " + count + "件を取得しました";
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // Error系もここで止める: 更新でアプリを落とさない。
                 message = "取得に失敗しました（"
-                        + NewsStore.shortError(e)
+                        + e.getClass().getSimpleName()
                         + "・オフライン表示中）";
             }
             // Stamp before parsing (see loadCategoryAsync):
