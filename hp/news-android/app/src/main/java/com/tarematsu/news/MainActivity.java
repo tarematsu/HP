@@ -4796,6 +4796,10 @@ public class MainActivity extends Activity {
                 || domain.endsWith(".huggingface.co")) {
             return R.drawable.service_huggingface;
         }
+        if (domain.equals("tripo3d.ai")
+                || domain.endsWith(".tripo3d.ai")) {
+            return R.drawable.service_tripo3d;
+        }
         // Display-name matches for senders whose address
         // domain does not carry the brand.
         if (lowerName.contains("dmm")) {
