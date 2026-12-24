@@ -972,7 +972,10 @@ function initFelis() {
         // stage's own translate transition; place() on
         // resize recentres everything.
         const side = action.side < 0 ? -1 : 1;
-        const shift = Math.min(innerWidth * 0.17, 340);
+        // Static avatar: position is fixed, never slide
+        // sideways (2026-12-24 user request).
+        const shift = FELIS_STATIC_AVATAR
+          ? 0 : Math.min(innerWidth * 0.17, 340);
         root.style.setProperty('--inner-ms', '1500ms');
         root.style.setProperty('--inner-x',
           `${(side * shift).toFixed(0)}px`);
@@ -1072,8 +1075,11 @@ function initFelis() {
           : rand(-0.35, 0.35);
         figureApi.gaze(x / 3.5, gy, tilt * 0.05);
       } else {
+        // Static avatar stays put horizontally
+        // (2026-12-24 user request): tilt only, no
+        // sideways drift.
         figure.style.transform =
-          `translateX(${x.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg)`;
+          `rotate(${tilt.toFixed(2)}deg)`;
       }
     }
     later(gaze, rand(4000, 11000));
@@ -1250,6 +1256,15 @@ function initFelis() {
     root.style.visibility = 'hidden';
   }
   function applyPresence(message) {
+    // Static avatar never leaves or walks sideways
+    // (2026-12-24 user request): always home position.
+    if (FELIS_STATIC_AVATAR) {
+      presence = 'tablet';
+      root.style.visibility = '';
+      root.classList.remove('away');
+      place();
+      return;
+    }
     const { where, dir, ms, run } = message;
     const wasAway = presence === 'away';
     presenceDir = dir;
