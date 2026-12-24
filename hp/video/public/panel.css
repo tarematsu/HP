@@ -444,8 +444,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 .sub { color: var(--muted); font-size: 1.08rem; margin-top: .45rem; font-variant-numeric: tabular-nums; }
 .chart { flex: 1; min-height: 0; width: 100%; margin-top: .6rem; }
 .roomLegend {
-  display: flex; gap: 1rem; flex-wrap: wrap;
-  margin-top: .45rem; font-size: 1.02rem; font-weight: 600;
+  display: flex; gap: .55rem; flex-wrap: nowrap;
+  margin-top: .45rem; font-size: .92rem; font-weight: 600;
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .roomLegendItem { display: inline-flex; align-items: center; gap: .35rem; }
