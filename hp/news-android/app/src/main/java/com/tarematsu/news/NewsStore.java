@@ -3880,55 +3880,24 @@ final class NewsStore {
     // room temperatures (user request); precipitation
     // chance / high-low stay dropped.
     private static final String KEY_WEATHER_SUMMARY =
-            "weatherSummaryTextV5";
+            "weatherSummaryTextV6";
     private static final String KEY_WEATHER_SUMMARY_AT =
-            "weatherSummaryAtV5";
+            "weatherSummaryAtV6";
     private static final long WEATHER_SUMMARY_MAX_AGE_MS =
             12L * 60 * 60 * 1000;
 
     /**
-     * Monochrome current-weather mark for a WMO code
-     * (variation selector forces text presentation, so the
-     * resident notification stays black-and-white), or ""
-     * for an unknown code. Clear sky at night is the moon.
-     */
-    static String weatherMark(int code, int isDay) {
-        switch (code) {
-            case 0: case 1:
-                return isDay == 0 ? "\u263E\uFE0E"
-                        : "\u2600\uFE0E";
-            case 2: return "\u2600\uFE0E\u2601\uFE0E";
-            case 3: return "\u2601\uFE0E";
-            case 45: case 48: return "\u224B";
-            case 51: case 53: case 55: case 56: case 57:
-            case 61: case 63: case 65: case 66: case 67:
-            case 80: case 81: case 82:
-                return "\u2602\uFE0E";
-            case 71: case 73: case 75: case 77:
-            case 85: case 86:
-                return "\u2744\uFE0E";
-            case 95: case 96: case 99:
-                return "\u26A1\uFE0E";
-            default: return "";
-        }
-    }
-
-    /**
-     * "外12℃ ☀︎" or null. The mark sits right after the
-     * outside temperature so the resident notification
-     * reads 外○℃ <mark> 室○℃ CO2 ○ppm (user request);
-     * the panel code comes from the native-shared
-     * WeatherNews state (or the Open-Meteo fallback).
+     * "気温12℃" or null, for the resident notification
+     * line 気温○℃ 室温○℃ CO2 ○ppm (2026-12-26 user
+     * request: full labels, no weather mark). The panel
+     * code comes from the native-shared WeatherNews
+     * state (or the Open-Meteo fallback).
      */
     static String formatWeatherSummary(JSONObject panel) {
         if (panel == null) return null;
         double temp = panel.optDouble("weatherTemp", Double.NaN);
         if (Double.isNaN(temp)) return null;
-        String mark = weatherMark(
-                panel.optInt("weatherCode", -1),
-                panel.optInt("weatherIsDay", -1));
-        return "外" + Math.round(temp) + "℃"
-                + (mark.isEmpty() ? "" : " " + mark);
+        return "気温" + Math.round(temp) + "℃";
     }
 
     private static void saveWeatherSummary(Context context,
@@ -4278,13 +4247,13 @@ final class NewsStore {
     static final String ENVIRONMENT_URL =
             Routes.environmentUrl();
 
-    /** "室23.5℃ CO2 812ppm" or null (no ventilation alert). */
+    /** "室温23.5℃ CO2 812ppm" or null (no ventilation alert). */
     static String formatEnvironmentSummary(JSONObject env) {
         if (env == null) return null;
         StringBuilder out = new StringBuilder();
         double temp = env.optDouble("temperature", Double.NaN);
         if (!Double.isNaN(temp)) {
-            out.append("室").append(String.format(
+            out.append("室温").append(String.format(
                     Locale.JAPAN, "%.1f", temp)).append("℃");
         }
         int co2 = env.optInt("co2", -1);

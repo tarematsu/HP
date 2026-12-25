@@ -212,6 +212,10 @@ check "token three rows title" 'tv("トークン使用量"' MuseChatViewer.java 
 check "token daily totals parse" "parseTokenDailyTotals" MuseChatViewer.java present
 check "token bar heights" "tokenBarHeights" MuseChatViewer.java present
 check "token period range" "parseTokenPeriodRangeLabel" MuseChatViewer.java present
+# Resident notification labels (2026-12-26): 気温/室温, no mark.
+check "resident temp label" "\"気温\"" NewsStore.java present
+check "resident room label" "\"室温\"" NewsStore.java present
+check "resident no weather mark" "weatherMark" NewsStore.java absent
 # Sakura bubbles (2026-12-26 user request): Felis rose,
 # Sakura black-purple, sakura clip queues behind Felis.
 check "felis bubble colour" "FELIS_BG" MuseChatViewer.java present

@@ -3648,14 +3648,14 @@ public class MainActivityLayoutTest {
             panel.put("weatherMax", 15.2);
             panel.put("weatherMin", 3.6);
             panel.put("weatherPopMax", 20);
-            assertEquals("外12℃ \u2600\uFE0E",
+            assertEquals("気温12℃",
                     NewsStore.formatWeatherSummary(panel));
             org.json.JSONObject bare = new org.json.JSONObject();
             bare.put("weatherCode", 3);
             // No outside temperature: no weather part at all.
             assertEquals(null,
                     NewsStore.formatWeatherSummary(bare));
-            // Rain / night panels carry their mark; the
+            // No weather mark (2026-12-26); the
             // precipitation chance stays dropped.
             org.json.JSONObject rainy = new org.json.JSONObject();
             rainy.put("weatherCode", 63);
@@ -3663,37 +3663,24 @@ public class MainActivityLayoutTest {
             rainy.put("weatherMax", 11.0);
             rainy.put("weatherMin", 6.0);
             rainy.put("weatherPopMax", 80);
-            assertEquals("外9℃ \u2602\uFE0E",
+            assertEquals("気温9℃",
                     NewsStore.formatWeatherSummary(rainy));
             org.json.JSONObject night = new org.json.JSONObject();
             night.put("weatherCode", 0);
             night.put("weatherIsDay", 0);
             night.put("weatherTemp", 5.0);
-            assertEquals("外5℃ \u263E\uFE0E",
+            assertEquals("気温5℃",
                     NewsStore.formatWeatherSummary(night));
-            // Mark families: partly cloudy / cloudy / snow /
-            // thunder / fog, and no mark for an unknown code.
-            assertEquals("\u2600\uFE0E\u2601\uFE0E",
-                    NewsStore.weatherMark(2, 1));
-            assertEquals("\u2601\uFE0E",
-                    NewsStore.weatherMark(3, 1));
-            assertEquals("\u2744\uFE0E",
-                    NewsStore.weatherMark(73, 1));
-            assertEquals("\u26A1\uFE0E",
-                    NewsStore.weatherMark(95, 1));
-            assertEquals("\u224B",
-                    NewsStore.weatherMark(45, 1));
-            assertEquals("", NewsStore.weatherMark(-1, 1));
             // Room temperature / CO2 line for the same
             // resident notification.
             org.json.JSONObject env = new org.json.JSONObject();
             env.put("temperature", 23.46);
             env.put("co2", 812);
-            assertEquals("室23.5℃ CO2 812ppm",
+            assertEquals("室温23.5℃ CO2 812ppm",
                     NewsStore.formatEnvironmentSummary(env));
             // High CO2 carries no ventilation alert.
             env.put("co2", 1200);
-            assertEquals("室23.5℃ CO2 1200ppm",
+            assertEquals("室温23.5℃ CO2 1200ppm",
                     NewsStore.formatEnvironmentSummary(env));
             org.json.JSONObject envBare =
                     new org.json.JSONObject();
