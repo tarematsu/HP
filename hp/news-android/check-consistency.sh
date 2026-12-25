@@ -83,6 +83,33 @@ check "trampoline new task" "FLAG_ACTIVITY_NEW_TASK" FelisNotificationActivity.j
 check "resume consumes felis tap" "FelisNotificationActivity.consumePending" MainActivity.java present
 check "render window" "RENDER_WINDOW" MuseChatViewer.java present
 check "audio prepared identity guard" "audioPlayer != player" MuseChatViewer.java present
+# Matcher.appendReplacement/appendTail StringBuilder
+# overloads are Android API 34+ only; on older devices
+# they die with NoSuchMethodError (2026-12-25 crash in
+# GmailImap.replaceAllWith). Every variable passed to
+# them must be declared StringBuffer.
+python3 - "$src" <<'PYEOF'
+import pathlib, re, sys
+bad = []
+for f in pathlib.Path(sys.argv[1]).glob('*.java'):
+    text = f.read_text()
+    decls = [(m.start(), m.group(1), m.group(2))
+             for m in re.finditer(
+                 r'(StringBuilder|StringBuffer)\s+(\w+)\s*=',
+                 text)]
+    for use in re.finditer(
+            r'\.append(?:Replacement|Tail)\((\w+)', text):
+        prior = [d for d in decls
+                 if d[2] == use.group(1)
+                 and d[0] < use.start()]
+        if prior and prior[-1][1] == 'StringBuilder':
+            bad.append(f'{f.name}: {use.group(1)}')
+if bad:
+    print('FAIL matcher stringbuffer:', ', '.join(bad))
+    sys.exit(1)
+print('ok   matcher stringbuffer')
+PYEOF
+[ $? -ne 0 ] && fail=1
 # History 200/side needs a read cap that fits it.
 check "history read cap 8MB" "8 \* 1024 \* 1024" MuseChatViewer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"

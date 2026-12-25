@@ -43,13 +43,22 @@ find app/src/main/java "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d "$WORK/classes" \
   @"$WORK/sources.txt"
 
-mkdir -p "$WORK/dex"
+mkdir -p "$WORK/dex" dist
+# Emit the R8 mapping so obfuscated crash traces from
+# the device can be retraced (2026-12-25: a
+# NoSuchMethodError trace needed a full rebuild to
+# identify GmailImap.replaceAllWith). Kept locally in
+# dist/, never uploaded.
+printf -- '-printmapping %s\n' \
+  "$(pwd)/dist/mapping-$VERSION_NAME.txt" \
+  > "$WORK/mapping.pro"
 # R8 (bundled in d8.jar) instead of plain d8: tree-shaking
 # + optimization, no obfuscation (see app/proguard-rules.pro).
 # ~50KB off the APK, which is also the self-update download.
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
   --release --lib "$ANDROID_JAR" --min-api 28 \
   --pg-conf app/proguard-rules.pro \
+  --pg-conf "$WORK/mapping.pro" \
   --output "$WORK/dex" \
   $(find "$WORK/classes" -name '*.class')
 
@@ -139,4 +148,5 @@ r2_put "kurashi/update-manifest.json" \
   "$WORK/update-manifest.json" application/json
 
 if [ "${1:-}" != "" ]; then cp dist/News.apk "$1"; fi
+echo "mapping: dist/mapping-$VERSION_NAME.txt"
 echo "published News $VERSION_NAME (versionCode $VERSION_CODE) to R2 sha256=$SHA256"

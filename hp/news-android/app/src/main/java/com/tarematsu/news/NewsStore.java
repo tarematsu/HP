@@ -9374,7 +9374,9 @@ final class NewsStore {
                         + "[^\"]*\"[^>]*>.*?</a>", " ");
         Matcher tables = Pattern.compile(
                 "(?is)<table\\b[^>]*>.*?</table>").matcher(scope);
-        StringBuilder noAffiliate = new StringBuilder();
+        // StringBuffer: Matcher StringBuilder overloads
+        // are API 34+ only (see GmailImap.replaceAllWith).
+        StringBuffer noAffiliate = new StringBuffer();
         while (tables.find()) {
             tables.appendReplacement(noAffiliate,
                     Matcher.quoteReplacement(
