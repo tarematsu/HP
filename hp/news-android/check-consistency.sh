@@ -27,6 +27,11 @@ check "no LinkMovementMethod" "method.LinkMovementMethod" MuseChatViewer.java ab
 check "rooted voice player" "static MediaPlayer currentPlayer" FelisInbox.java present
 check "voice watchdog" "postDelayed(done" FelisInbox.java present
 check "audible stream pick" "audibleUsage" FelisInbox.java present
+# Latest-wins voice (2026-12-25): new message abandons
+# the playing clip; TTS flushes instead of queueing.
+check "voice interrupt" "interruptVoice" FelisInbox.java present
+check "tts flush" "QUEUE_FLUSH" FelisInbox.java present
+check "no tts queue-add" "QUEUE_ADD" FelisInbox.java absent
 # Notification taps go through non-exported trampolines.
 check "felis trampoline" "FelisNotificationActivity" FelisInbox.java present
 check "no openMuse extra trust" "EXTRA_OPEN_MUSE, true" FelisInbox.java absent

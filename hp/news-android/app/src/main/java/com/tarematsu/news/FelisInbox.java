@@ -262,8 +262,10 @@ final class FelisInbox {
     // download (one retry) on the poll thread, play on the
     // main Looper as USAGE_MEDIA speech with transient
     // audio focus, verify isPlaying, and only then fall
-    // back to Android TTS. Sequential queue so back-to-back
-    // replies do not cut each other off.
+    // back to Android TTS. Latest wins (2026-12-25 user
+    // request): a new message abandons the clip playing
+    // and anything queued, and reads the new one instead
+    // of waiting its turn.
     private static final Handler MAIN =
             new Handler(Looper.getMainLooper());
     private static final java.util.ArrayDeque<Runnable>
@@ -276,9 +278,38 @@ final class FelisInbox {
     // stayed true forever, and every later clip (voice
     // test included) queued behind the wedge in silence.
     private static MediaPlayer currentPlayer;
+    // Cleanup of the clip now playing (main thread only),
+    // so a new message can abandon it mid-playback.
+    private static Runnable currentDone;
+    // Bumped on every new utterance; a download that
+    // finishes after a newer message arrived is stale
+    // and must not play over it.
+    private static volatile int voiceGeneration;
+
+    /** Abandon current/queued speech for a newer message.
+     *  Returns the generation the caller now owns. The
+     *  player stop is posted to the main Looper (where
+     *  playback callbacks live); callers enqueue their
+     *  own clip after this, so FIFO order on MAIN stops
+     *  the old clip before the new one starts. */
+    private static int interruptVoice() {
+        int gen = ++voiceGeneration;
+        MAIN.post(() -> {
+            synchronized (voiceQueue) {
+                voiceQueue.clear();
+            }
+            Runnable done = currentDone;
+            currentDone = null;
+            if (done != null) done.run();
+        });
+        return gen;
+    }
 
     private static boolean playAudio(
             Context context, long seq, String fallbackText) {
+        // Stop the previous clip now, not after the
+        // download: the new message takes over at once.
+        int gen = interruptVoice();
         byte[] wav = downloadAudio(context, seq);
         if (wav == null) {
             // One retry: a transient fetch failure must not
@@ -289,11 +320,16 @@ final class FelisInbox {
             }
             wav = downloadAudio(context, seq);
         }
-        if (wav == null) return false;
+        if (wav == null) {
+            // Stale: a newer message already took over;
+            // do not fall back to speaking this old text.
+            return gen != voiceGeneration;
+        }
+        if (gen != voiceGeneration) return true;
         Context app = context.getApplicationContext();
         byte[] audio = wav;
         MAIN.post(() -> enqueueVoice(
-                app, seq, audio, fallbackText));
+                app, seq, audio, fallbackText, gen));
         return true;
     }
 
@@ -337,14 +373,22 @@ final class FelisInbox {
     }
 
     private static void enqueueVoice(Context context, long seq,
-            byte[] wav, String fallbackText) {
+            byte[] wav, String fallbackText, int gen) {
+        if (gen != voiceGeneration) return;
+        // Latest wins even if the interrupt post has not
+        // run yet: drop queued clips and stop the current
+        // one synchronously (we are on the main Looper).
         synchronized (voiceQueue) {
-            voiceQueue.add(() -> playVoiceNow(
-                    context, seq, wav, fallbackText));
-            if (voicePlaying) return;
+            voiceQueue.clear();
             voicePlaying = true;
         }
-        runNextVoice();
+        Runnable done = currentDone;
+        currentDone = null;
+        if (done != null) done.run();
+        synchronized (voiceQueue) {
+            voicePlaying = true;
+        }
+        playVoiceNow(context, seq, wav, fallbackText, gen);
     }
 
     private static void runNextVoice() {
@@ -357,7 +401,7 @@ final class FelisInbox {
     }
 
     private static void playVoiceNow(Context context, long seq,
-            byte[] wav, String fallbackText) {
+            byte[] wav, String fallbackText, int gen) {
         java.io.File file = new java.io.File(
                 context.getCacheDir(),
                 "felis-voice-" + seq + ".wav");
@@ -410,6 +454,9 @@ final class FelisInbox {
                 if (currentPlayer == player) {
                     currentPlayer = null;
                 }
+                // currentDone is cleared by whoever
+                // interrupts/enqueues next; a stale done
+                // re-run is a no-op via `finished`.
                 try { player.release(); } catch (Exception ignored) {}
                 file.delete();
                 if (audioManager != null && held != null) {
@@ -417,10 +464,17 @@ final class FelisInbox {
                 }
                 runNextVoice();
             };
+            currentDone = done;
             player.setOnCompletionListener(mp -> done.run());
             player.setOnErrorListener((mp, what, extra) -> {
+                // Abandoned by a newer message: release
+                // already ran done; do not speak the old
+                // text over the new message.
+                if (finished.get()) return true;
                 done.run();
-                speak(context, fallbackText);
+                if (gen == voiceGeneration) {
+                    speak(context, fallbackText);
+                }
                 return true;
             });
             player.prepare();
@@ -453,7 +507,9 @@ final class FelisInbox {
                 audioManager.abandonAudioFocusRequest(focus);
             }
             runNextVoice();
-            speak(context, fallbackText);
+            if (gen == voiceGeneration) {
+                speak(context, fallbackText);
+            }
         }
     }
 
@@ -891,6 +947,11 @@ final class FelisInbox {
             Context context, String text) {
         String spoken = spokenText(text);
         if (spoken.isEmpty()) return;
+        // Latest wins: abandon any chibi clip playing or
+        // queued, and flush Android TTS below instead of
+        // queueing behind the previous utterance.
+        interruptVoice();
+        pendingSpeech.clear();
         if (tts == null) {
             tts = new TextToSpeech(
                     context.getApplicationContext(), status -> {
@@ -921,7 +982,7 @@ final class FelisInbox {
                                     pendingSpeech.poll())
                                     != null) {
                                 tts.speak(queued,
-                                        TextToSpeech.QUEUE_ADD,
+                                        TextToSpeech.QUEUE_FLUSH,
                                         null, "felis-inbox");
                             }
                         }
@@ -930,7 +991,7 @@ final class FelisInbox {
         if (ttsReady) {
             applyTtsAttributes(context);
             int result = tts.speak(spoken,
-                    TextToSpeech.QUEUE_ADD, null,
+                    TextToSpeech.QUEUE_FLUSH, null,
                     "felis-inbox");
             if (result == TextToSpeech.ERROR) {
                 Log.w(TAG, "TTS speak ERROR; recreating");
@@ -940,11 +1001,9 @@ final class FelisInbox {
                 speak(context, spoken);
             }
         } else {
-            // Queue (bounded) until init completes instead
-            // of dropping the utterance.
-            if (pendingSpeech.size() < 8) {
-                pendingSpeech.add(spoken);
-            }
+            // Hold only the latest utterance until init
+            // completes (pendingSpeech was cleared above).
+            pendingSpeech.add(spoken);
         }
     }
 
