@@ -292,6 +292,11 @@ final class FelisInbox {
 
     private static void deliver(Context context, String id,
             String rawText, long audioSeq, int voiceChunks) {
+        // Audio-only messages get no notification and no
+        // TTS (2026-12-26 user request: delete the
+        // 「音声が届いたよ」 notification). The bubble
+        // still appears in the フェリス tab history.
+        if (ChatAttachments.isAudioOnly(rawText)) return;
         // Attachment refs ([image:...], sandbox links) are
         // for the フェリス tab; notification/TTS get clean
         // text with a short placeholder for media-only mail.

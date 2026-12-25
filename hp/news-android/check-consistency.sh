@@ -186,6 +186,11 @@ check "options marker parse" "felis-options" ChatAttachments.java present
 check "widget token strip" "hatch_widget" ChatAttachments.java present
 check "option button send" "sendText(option)" MuseChatViewer.java present
 check "copy raw source" "copySelection" MuseChatViewer.java present
+# Audio-only messages post no notification (2026-12-26
+# user request: delete the audio-arrived notification).
+check "audio-only detect" "isAudioOnly" ChatAttachments.java present
+check "audio-only no notify" "isAudioOnly(rawText)" FelisInbox.java present
+check "no audio placeholder" 'return "音声が届いたよ"' ChatAttachments.java absent
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

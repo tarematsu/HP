@@ -122,6 +122,30 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void audioOnlyMessagePostsNoNotification()
+            throws Exception {
+        // 2026-12-26 user request: delete the
+        // 「音声が届いたよ」 notification. Audio-only
+        // messages post nothing; text+audio still does.
+        FelisInbox.setVoiceEnabled(context(), false);
+        callPrivate("deliver",
+                new Class<?>[] {Context.class, String.class,
+                        String.class, long.class, int.class},
+                context(), "m1",
+                "![1](sandbox://workspace/a.mp3)", 0L, 0);
+        assertNull(notifications().getNotification(
+                FelisInbox.NOTIFICATION_ID));
+        callPrivate("deliver",
+                new Class<?>[] {Context.class, String.class,
+                        String.class, long.class, int.class},
+                context(), "m2",
+                "聞いてね\n![1](sandbox://workspace/a.mp3)",
+                0L, 0);
+        assertNotNull(notifications().getNotification(
+                FelisInbox.NOTIFICATION_ID));
+    }
+
+    @Test
     public void replyActionsAreDistinctPerSurface()
             throws Exception {
         // PendingIntent equality ignores extras; child /
@@ -322,9 +346,24 @@ public class FelisPathsTest {
                 "", "audio/flac", "workspace/noext"));
         assertEquals("audio", ChatAttachments.kindOf(
                 "audio", "", "workspace/noext"));
-        assertEquals("音声が届いたよ",
+        // Audio-only: no notification/TTS placeholder
+        // (2026-12-26 user request).
+        assertEquals("",
                 ChatAttachments.displayText(
                         "[audio:audio/mpeg workspace/a.mp3]"));
+        assertTrue(ChatAttachments.isAudioOnly(
+                "[audio:audio/mpeg workspace/a.mp3]"));
+        assertTrue(ChatAttachments.isAudioOnly(
+                "![1](sandbox://workspace/a.mp3)\n"
+                        + "![2](sandbox://workspace/b.wav)"));
+        assertFalse(ChatAttachments.isAudioOnly(
+                "聞いてね\n![1](sandbox://workspace/a.mp3)"));
+        assertFalse(ChatAttachments.isAudioOnly(
+                "[image:image/png workspace/a.png]"));
+        assertEquals("画像が届いたよ",
+                ChatAttachments.displayText(
+                        "![1](sandbox://workspace/a.mp3)\n"
+                                + "[image:image/png workspace/a.png]"));
     }
 
     @Test

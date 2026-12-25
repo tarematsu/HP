@@ -4348,9 +4348,13 @@ public class MainActivityLayoutTest {
         assertEquals("your_files/voice-samples/1.mp3",
                 audio.attachments.get(0).ref);
         assertEquals("audio", audio.attachments.get(1).kind);
-        assertEquals("音声が届いたよ",
+        // Audio-only gets no notification placeholder
+        // (2026-12-26 user request).
+        assertEquals("",
                 ChatAttachments.displayText(
                         "![1](sandbox://workspace/your_files/1.mp3)"));
+        assertTrue(ChatAttachments.isAudioOnly(
+                "![1](sandbox://workspace/your_files/1.mp3)"));
         // Media-only message gets a clean placeholder for
         // notification/TTS instead of the raw tag.
         assertEquals("画像が届いたよ",

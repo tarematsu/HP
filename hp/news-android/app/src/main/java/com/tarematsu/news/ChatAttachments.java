@@ -209,8 +209,26 @@ final class ChatAttachments {
         return new Parsed(cleaned, out, options);
     }
 
+    /** True when the message is only audio attachments
+     *  (no body text). Such messages get no notification
+     *  and no TTS placeholder (2026-12-26 user request:
+     *  delete the 「音声が届いたよ」 notification); the
+     *  bubble with its play button still shows in the tab. */
+    static boolean isAudioOnly(String raw) {
+        Parsed parsed = parse(raw);
+        if (!parsed.text.isEmpty()
+                || parsed.attachments.isEmpty()) {
+            return false;
+        }
+        for (Attachment a : parsed.attachments) {
+            if (!"audio".equals(a.kind)) return false;
+        }
+        return true;
+    }
+
     /** Text safe for notification/TTS: refs removed, and a
-     *  short placeholder when the message was only media. */
+     *  short placeholder when the message was only media.
+     *  Audio-only messages yield "" (no placeholder). */
     static String displayText(String raw) {
         Parsed parsed = parse(raw);
         if (!parsed.text.isEmpty()) return parsed.text;
@@ -218,7 +236,7 @@ final class ChatAttachments {
             switch (a.kind) {
                 case "image": return "画像が届いたよ";
                 case "video": return "動画が届いたよ";
-                case "audio": return "音声が届いたよ";
+                case "audio": continue;
                 default: return "ファイルが届いたよ";
             }
         }
