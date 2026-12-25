@@ -85,49 +85,165 @@ final class MailNotifier {
         return true;
     }
 
-    /** Extract a 4-8 digit verification code, or null. */
-    static String extractCode(String subject, String snippet) {
-        String text = normalizeDigits(
+    // Code keywords seen in real mail (surveyed 2026-12-25:
+    // ワンタイムパスワード：…, 認証コード(Verification Code):
+    // on its own line, Google's G-…, ネットショッピング認証
+    // コード, チケプラ ログイン認証コード) plus the other
+    // common Japanese/English labels.
+    private static final String CODE_KEYWORD =
+            "(?:認証番号|認証コード|確認番号|確認コード|暗証番号"
+            + "|ワンタイムパスワード|ワンタイムコード|ワンタイム"
+            + "|セキュリティコード|パスコード|ログインコード"
+            + "|one[- ]?time\\s*(?:password|passcode|code)?"
+            + "|verification\\s*code|security\\s*code"
+            + "|passcode|otp|コード)";
+    // A code is 4-8 digits, optionally grouped (123 456 /
+    // 123-456) or Google-prefixed (G-123456); the digits are
+    // what the user types, so grouping/prefix are stripped.
+    private static final String CODE_DIGITS =
+            "(?:G[- ]?)?([0-9]{3,4}[- ][0-9]{3,4}|[0-9]{4,8})"
+            + "(?![0-9])";
+    // Labels whose number is not a code. Checked per
+    // candidate, not per mail: a code mail that also mentions
+    // e.g. a reference/order number must still yield its code.
+    private static final String[] NON_CODE_LABELS = {
+        "注文番号", "伝票番号", "会員番号", "電話番号",
+        "予約番号", "お客様番号", "reference", "金額",
+    };
+
+    /**
+     * Extract a verification code from subject + body, or
+     * null. The full body is searched (not just the 140-char
+     * snippet): real code mails put the code after a greeting
+     * and explanation, past the snippet head.
+     */
+    static String extractCode(String subject, String body) {
+        String text = normalizeText(
                 (subject == null ? "" : subject) + "\n"
-                        + (snippet == null ? "" : snippet));
-        // Order/tracking/member numbers must not be presented
-        // as verification codes.
-        if (text.contains("注文番号") || text.contains("伝票番号")
-                || text.contains("会員番号")
-                || text.contains("電話番号")
-                || text.contains("予約番号")) {
-            return null;
-        }
+                        + (body == null ? "" : body));
         String[] patterns = {
-            "(?:認証番号|認証コード|ワンタイム|確認番号|確認コード"
-                    + "|セキュリティコード|verification code|otp)"
-                    + "[^0-9]{0,24}([0-9]{4,8})(?![0-9])",
-            "(?<![0-9])([0-9]{4,8})(?![0-9])[^0-9]{0,12}"
-                    + "(?:認証|ワンタイム|verification|otp)",
+            // Keyword, optional "(Verification Code)"-style
+            // parenthetical, separators/particles, then code:
+            // ワンタイムパスワード：123456 /
+            // 認証コード(Verification Code):\n123456 /
+            // 認証番号は 123456 です / code is 123456
+            CODE_KEYWORD
+                    + "(?:\\s*[（(][^）)]{0,40}[）)])?"
+                    + "(?:(?!(?:注文番号|伝票番号|会員番号|電話番号"
+                    + "|予約番号|reference|有効期限|金額))"
+                    + "[^0-9]){0,40}?"
+                    + "(?<![0-9])" + CODE_DIGITS,
+            // Code first, keyword after: 123456 が認証コード /
+            // 123456 is your verification code
+            "(?<![0-9])" + CODE_DIGITS
+                    + "(?:[^0-9]{0,24}?)" + CODE_KEYWORD,
         };
         for (String regex : patterns) {
             Matcher matcher = Pattern.compile(regex,
                     Pattern.CASE_INSENSITIVE).matcher(text);
-            if (matcher.find()) return matcher.group(1);
+            while (matcher.find()) {
+                String code = cleanCode(matcher.group(1));
+                if (code != null && !nearNonCodeLabel(text,
+                        matcher.start(1))) {
+                    return code;
+                }
+            }
+        }
+        if (!looksLikeCodeMail(subject, body)) return null;
+        // Alphanumeric code right after a keyword colon:
+        // 認証コード：AB12CD (must mix letters and digits).
+        Matcher alnum = Pattern.compile(CODE_KEYWORD
+                + "(?:\\s*[（(][^）)]{0,40}[）)])?\\s*[:：=]\\s*"
+                + "([A-Za-z0-9]{4,10})(?![A-Za-z0-9])",
+                Pattern.CASE_INSENSITIVE).matcher(text);
+        while (alnum.find()) {
+            String value = alnum.group(1);
+            if (value.matches(".*[0-9].*")
+                    && value.matches(".*[A-Za-z].*")
+                    && !nearNonCodeLabel(text, alnum.start(1))) {
+                return value.toUpperCase(java.util.Locale.ROOT);
+            }
+        }
+        // Google style anywhere in a code mail: G-123456.
+        Matcher google = Pattern.compile(
+                "(?<![A-Za-z0-9])G-([0-9]{4,8})(?![0-9])")
+                .matcher(text);
+        if (google.find()) return google.group(1);
+        // Code alone on its own line (チケプラ style), only
+        // in a mail that already looks like a code mail.
+        Matcher alone = Pattern.compile(
+                "(?m)^[ \\t\\[【「『]*([0-9]{4,8})"
+                + "[ \\t\\]】」』]*$").matcher(text);
+        while (alone.find()) {
+            String code = alone.group(1);
+            // Skip date-like 8-digit lines (20261225).
+            if (code.length() == 8
+                    && (code.startsWith("19")
+                        || code.startsWith("20"))) {
+                continue;
+            }
+            if (!nearNonCodeLabel(text, alone.start(1))) {
+                return code;
+            }
         }
         return null;
     }
 
-    static boolean looksLikeCodeMail(String subject, String snippet) {
-        String text = ((subject == null ? "" : subject) + " "
-                + (snippet == null ? "" : snippet)).toLowerCase();
-        return text.contains("認証") || text.contains("ワンタイム")
-                || text.contains("verification")
-                || text.contains("otp")
-                || text.contains("セキュリティコード")
-                || text.contains("確認コード");
+    private static String cleanCode(String raw) {
+        if (raw == null) return null;
+        String digits = raw.replaceAll("[^0-9]", "");
+        return digits.length() >= 4 && digits.length() <= 8
+                ? digits : null;
     }
 
-    private static String normalizeDigits(String text) {
+    /** True when a non-code label sits just before a match. */
+    private static boolean nearNonCodeLabel(String text,
+            int matchStart) {
+        String before = text.substring(
+                Math.max(0, matchStart - 24), matchStart)
+                .toLowerCase(java.util.Locale.ROOT);
+        for (String label : NON_CODE_LABELS) {
+            if (before.contains(label)) return true;
+        }
+        return false;
+    }
+
+    static boolean looksLikeCodeMail(String subject, String body) {
+        String head = body == null ? ""
+                : body.substring(0, Math.min(2000, body.length()));
+        String text = ((subject == null ? "" : subject) + " "
+                + head).toLowerCase(java.util.Locale.ROOT);
+        return text.contains("認証") || text.contains("ワンタイム")
+                || text.contains("暗証") || text.contains("パスコード")
+                || text.contains("確認コード")
+                || text.contains("確認番号")
+                || text.contains("verification")
+                || text.contains("one-time")
+                || text.contains("one time")
+                || text.contains("passcode")
+                || text.contains("security code")
+                || text.contains("otp")
+                || text.contains("セキュリティコード");
+    }
+
+    /** Full-width alphanumerics to ASCII, drop zero-widths. */
+    private static String normalizeText(String text) {
         StringBuilder out = new StringBuilder(text.length());
         for (char c : text.toCharArray()) {
-            out.append(c >= '０' && c <= '９'
-                    ? (char) ('0' + c - '０') : c);
+            if (c >= '０' && c <= '９') {
+                out.append((char) ('0' + c - '０'));
+            } else if (c >= 'Ａ' && c <= 'Ｚ') {
+                out.append((char) ('A' + c - 'Ａ'));
+            } else if (c >= 'ａ' && c <= 'ｚ') {
+                out.append((char) ('a' + c - 'ａ'));
+            } else if (c == '　') {
+                out.append(' ');
+            } else if (c == '​' || c == '‌' || c == '‍'
+                    || c == '﻿') {
+                // zero-width: skip
+            } else {
+                out.append(c);
+            }
         }
         return out.toString();
     }
@@ -302,16 +418,22 @@ final class MailNotifier {
         String subject = mail.subject.trim();
         String snippet = mail.snippet().trim();
         String sender = senderDisplayName(mail.from);
-        String code = extractCode(subject, snippet);
+        // Full body, not the snippet: the code often sits
+        // past the snippet head (2026-12-25 user request).
+        String code = extractCode(subject,
+                mail.body == null || mail.body.isEmpty()
+                        ? snippet : mail.body);
         String title;
         String text;
         if (code != null) {
-            title = "認証番号: " + code;
+            // Digits first so they are readable at a glance
+            // in the shade (2026-12-25 user request).
+            title = code + " 認証番号";
             text = subject.isEmpty() ? sender : subject;
             if (!sender.isEmpty() && !subject.isEmpty()) {
                 text += "\n" + sender;
             }
-        } else if (looksLikeCodeMail(subject, snippet)) {
+        } else if (looksLikeCodeMail(subject, mail.body)) {
             title = "認証番号のメールが届きました";
             text = subject.isEmpty() ? sender : subject;
             if (!sender.isEmpty() && !subject.isEmpty()) {

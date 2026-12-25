@@ -4691,6 +4691,43 @@ public class MainActivityLayoutTest {
                 "認証コードのお知らせ", "認証番号は 123456 です"));
         assertEquals("9876", MailNotifier.extractCode(
                 "ワンタイムパスワード", "コード: ９８７６"));
+        // Real formats surveyed 2026-12-25 (digits invented):
+        // colon form, parenthetical + own line, grouped,
+        // Google G- prefix, code-first, alphanumeric, and a
+        // code buried past the snippet head in the body.
+        assertEquals("123456", MailNotifier.extractCode(
+                "【クロネコメンバーズ】ワンタイムパスワード発行のお知らせ",
+                "2段階認証画面に、下記のワンタイムパスワードを"
+                        + "入力してください。\n\n"
+                        + "ワンタイムパスワード：123456\n\n"
+                        + "本メールのワンタイムパスワードは10分間有効です。"));
+        assertEquals("654321", MailNotifier.extractCode(
+                "【チケプラ】ログイン認証コードのお知らせ",
+                "ログイン時の認証コードをお知らせします。\n"
+                        + "Here is your login verification code:\n"
+                        + "───────────\n"
+                        + "認証コード(Verification Code):\n654321\n"));
+        assertEquals("123456", MailNotifier.extractCode(
+                "Google Verification Code",
+                "Your Google verification code is G-123456"));
+        assertEquals("123456", MailNotifier.extractCode(
+                "認証コードのお知らせ", "認証コード：123 456"));
+        assertEquals("123456", MailNotifier.extractCode(
+                "確認コード", "123456 があなたの確認コードです"));
+        assertEquals("AB12CD", MailNotifier.extractCode(
+                "認証コードのお知らせ", "認証コード：AB12CD"));
+        assertEquals("778899", MailNotifier.extractCode(
+                "ワンタイムパスワードのご案内",
+                "ご利用ありがとうございます。" + "あ".repeat(200)
+                        + "\n暗証番号は778899です。"));
+        // A reference/order number in the same mail must not
+        // block or replace the real code.
+        assertEquals("112233", MailNotifier.extractCode(
+                "ネットショッピング認証コードのご案内",
+                "ReferenceCode: 99887766 を確認のうえ、"
+                        + "認証コード 112233 をご入力ください。"));
+        assertEquals(null, MailNotifier.extractCode(
+                "ご利用のお知らせ", "金額は 123456 円です。"));
         // Realtime IMAP IDLE: pushed-change line classification.
         assertTrue(GmailImap.isIdleChangeLine("* 123 EXISTS"));
         assertTrue(GmailImap.isIdleChangeLine("* 1 RECENT"));

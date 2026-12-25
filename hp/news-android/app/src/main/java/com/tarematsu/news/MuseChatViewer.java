@@ -313,6 +313,13 @@ final class MuseChatViewer {
     private View bubble(Message message) {
         boolean user = "user".equals(message.role);
         LinearLayout wrap = col();
+        // Full width, or the wrap shrinks to the bubble and
+        // sits at the left edge: the user's bubble and its
+        // time label then never reach the right edge
+        // (2026-12-25 user report).
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         wrap.setGravity(user ? Gravity.END : Gravity.START);
         if (!user) {
             TextView name = tv("フェリス", 11, FAINT, false);
@@ -329,6 +336,7 @@ final class MuseChatViewer {
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
+        bodyParams.gravity = user ? Gravity.END : Gravity.START;
         bodyParams.topMargin = dp(user ? 8 : 0);
         bodyParams.leftMargin = dp(user ? 56 : 0);
         bodyParams.rightMargin = dp(user ? 0 : 56);
@@ -338,7 +346,12 @@ final class MuseChatViewer {
                 + (message.partial ? " 生成中…" : ""),
                 10, FAINT, false);
         meta.setPadding(dp(6), dp(2), dp(6), 0);
-        wrap.addView(meta);
+        LinearLayout.LayoutParams metaParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaParams.gravity = user ? Gravity.END : Gravity.START;
+        wrap.addView(meta, metaParams);
         return wrap;
     }
 
