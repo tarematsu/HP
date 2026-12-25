@@ -3974,6 +3974,47 @@ public class MainActivityLayoutTest {
                 findLastText(activity, "ニュース"));
     }
 
+    @Test
+    public void pendingSendSurvivesUntilHistoryConfirms() {
+        long now = System.currentTimeMillis();
+        MuseChatViewer.Message pending =
+                new MuseChatViewer.Message(
+                        "user", "こんにちは", now, true);
+        java.util.List<MuseChatViewer.Message> local =
+                new java.util.ArrayList<>(
+                        java.util.List.of(pending));
+        // History poll without the echo yet: bubble stays.
+        MuseChatViewer.confirmPending(
+                java.util.List.of(), local);
+        assertEquals(1, local.size());
+        assertTrue(local.get(0).pending);
+        // An older identical message does not confirm it.
+        MuseChatViewer.confirmPending(java.util.List.of(
+                new MuseChatViewer.Message("user",
+                        "こんにちは", now - 3600_000L, false)),
+                local);
+        assertEquals(1, local.size());
+        // The echo confirms exactly one bubble.
+        MuseChatViewer.confirmPending(java.util.List.of(
+                new MuseChatViewer.Message("user",
+                        "こんにちは", now + 2_000L, false)),
+                local);
+        assertEquals(0, local.size());
+        // Failed bubbles are kept for retry, never dropped.
+        MuseChatViewer.Message failed =
+                new MuseChatViewer.Message(
+                        "user", "再送して", now, false);
+        failed.failed = true;
+        java.util.List<MuseChatViewer.Message> failedLocal =
+                new java.util.ArrayList<>(
+                        java.util.List.of(failed));
+        MuseChatViewer.confirmPending(java.util.List.of(
+                new MuseChatViewer.Message("user",
+                        "再送して", now + 2_000L, false)),
+                failedLocal);
+        assertEquals(1, failedLocal.size());
+    }
+
     private void layout(MainActivity activity) {
         ViewGroup content = activity.findViewById(android.R.id.content);
         View root = content.getChildAt(0);

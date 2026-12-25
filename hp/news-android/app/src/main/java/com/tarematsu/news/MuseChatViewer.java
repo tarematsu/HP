@@ -65,8 +65,14 @@ final class MuseChatViewer {
     static final class Message {
         final String role;
         final String text;
-        final long ts;
-        final boolean pending;
+        long ts;
+        // pending/failed are mutable: a locally-sent bubble
+        // stays on screen as 送信中… until the same text comes
+        // back through history, and turns into a tappable
+        // retry on error instead of disappearing.
+        boolean pending;
+        boolean failed;
+        String error = "";
         final boolean partial;
 
         Message(String role, String text, long ts,
@@ -93,6 +99,11 @@ final class MuseChatViewer {
     // Cache-first: the last fetched history renders instantly
     // on re-entry while a fresh long-poll runs behind it.
     private final List<Message> messages = new ArrayList<>();
+    // Locally-sent bubbles not yet confirmed in history.
+    // Kept apart from `messages` so a history long-poll
+    // (which replaces the fetched list wholesale) can never
+    // wipe a just-sent message before the queue echo lands.
+    private final List<Message> localPending = new ArrayList<>();
     private String knownStamp = "";
     private boolean loaded;
     private boolean visible;
@@ -101,7 +112,6 @@ final class MuseChatViewer {
     private LinearLayout bubbleColumn;
     private TextView statusView;
     private EditText input;
-    private boolean sending;
     // Render diffing: rebuilding every bubble on each poll
     // (partials land every ~300ms while generating) made
     // the tab flicker, worst with the keyboard up resizing
@@ -299,10 +309,12 @@ final class MuseChatViewer {
         StringBuilder out = new StringBuilder();
         out.append(Pairing.isPaired(activity)).append('|')
                 .append(loaded);
-        for (Message m : messages) {
+        for (Message m : merged()) {
             out.append('\n').append(m.role).append('|')
                     .append(m.ts).append('|')
                     .append(m.pending).append('|')
+                    .append(m.failed).append('|')
+                    .append(m.error).append('|')
                     .append(m.partial).append('|').append(m.text);
         }
         return out.toString();
@@ -312,18 +324,20 @@ final class MuseChatViewer {
         if (bubbleColumn == null) return;
         String signature = messagesSignature();
         if (signature.equals(renderedSignature)) return;
+        List<Message> shown = merged();
         // Streaming partial: only the last bubble's text
         // changed. Update it in place instead of rebuilding
         // the whole column (the flicker source).
         if (renderedSignature != null && lastBodyView != null
-                && messages.size() == renderedCount
-                && !messages.isEmpty()
+                && shown.size() == renderedCount
+                && !shown.isEmpty()
+                && shown.get(shown.size() - 1).partial
                 && signature.startsWith(
                         renderedSignature.substring(0,
                                 Math.max(0,
                                         renderedSignature
                                                 .lastIndexOf('|'))))) {
-            Message last = messages.get(messages.size() - 1);
+            Message last = shown.get(shown.size() - 1);
             if (!last.text.contentEquals(lastBodyView.getText())) {
                 lastBodyView.setText(last.text);
                 linkify(lastBodyView);
@@ -334,7 +348,7 @@ final class MuseChatViewer {
                         + (last.partial ? " 生成中…" : ""));
             }
             renderedSignature = signature;
-            renderedCount = messages.size();
+            renderedCount = shown.size();
             if (scrollToBottom && scroll != null) {
                 scroll.post(() -> scroll.fullScroll(
                         View.FOCUS_DOWN));
@@ -342,7 +356,7 @@ final class MuseChatViewer {
             return;
         }
         renderedSignature = signature;
-        renderedCount = messages.size();
+        renderedCount = shown.size();
         lastBodyView = null;
         lastMetaView = null;
         bubbleColumn.removeAllViews();
@@ -357,7 +371,7 @@ final class MuseChatViewer {
             setStatus("");
             return;
         }
-        if (messages.isEmpty()) {
+        if (shown.isEmpty()) {
             TextView note = tv(loaded
                     ? "まだ履歴がないよ。下から送ってみてね。"
                     : "読み込み中…", 14, GRAY, false);
@@ -366,7 +380,7 @@ final class MuseChatViewer {
             bubbleColumn.addView(note);
         }
         String lastDay = "";
-        for (Message message : messages) {
+        for (Message message : shown) {
             String day = dayLabel(message.ts);
             if (!day.equals(lastDay)) {
                 lastDay = day;
@@ -414,10 +428,15 @@ final class MuseChatViewer {
         bodyParams.leftMargin = dp(user ? 56 : 0);
         bodyParams.rightMargin = dp(user ? 0 : 56);
         wrap.addView(body, bodyParams);
-        TextView meta = tv(timeLabel(message.ts)
-                + (message.pending ? " 送信中…" : "")
-                + (message.partial ? " 生成中…" : ""),
-                10, FAINT, false);
+        String state = message.failed
+                ? " 送信できなかった"
+                    + (message.error.isEmpty()
+                        ? "" : " (" + message.error + ")")
+                : message.pending ? " 送信中…"
+                : message.partial ? " 生成中…" : "";
+        TextView meta = tv(timeLabel(message.ts) + state,
+                10, message.failed
+                    ? Color.rgb(235, 120, 120) : FAINT, false);
         meta.setPadding(dp(6), dp(2), dp(6), 0);
         LinearLayout.LayoutParams metaParams =
                 new LinearLayout.LayoutParams(
@@ -427,6 +446,23 @@ final class MuseChatViewer {
         wrap.addView(meta, metaParams);
         lastBodyView = body;
         lastMetaView = meta;
+        if (message.failed) {
+            TextView retry = tv("再試行", 12, BLUE, true);
+            retry.setPadding(dp(12), dp(6), dp(12), dp(6));
+            retry.setBackground(bubbleBg(BG2));
+            retry.setContentDescription(
+                    "再試行: " + message.text);
+            retry.setOnClickListener(v -> retry(message));
+            LinearLayout.LayoutParams retryParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            retryParams.topMargin = dp(4);
+            retryParams.gravity = Gravity.END;
+            wrap.addView(retry, retryParams);
+            // Tapping the failed bubble itself also retries.
+            body.setOnClickListener(v -> retry(message));
+        }
         return wrap;
     }
 
@@ -469,37 +505,83 @@ final class MuseChatViewer {
         return format.format(new Date(ts));
     }
 
+    /** Fetched history plus unconfirmed local sends, in
+     *  timestamp order (stable, so equal stamps keep the
+     *  history copy first). */
+    private List<Message> merged() {
+        List<Message> shown = new ArrayList<>(messages);
+        shown.addAll(localPending);
+        shown.sort((a, b) -> Long.compare(a.ts, b.ts));
+        return shown;
+    }
+
+    /** Drop local sends the fetched history now contains:
+     *  same user text within 10 minutes, matched one-to-one
+     *  oldest-first so repeated identical texts confirm one
+     *  bubble each. Failed bubbles are never auto-dropped. */
+    static void confirmPending(List<Message> history,
+            List<Message> pending) {
+        List<Message> unmatched = new ArrayList<>(history);
+        pending.removeIf(local -> {
+            if (local.failed) return false;
+            for (int i = 0; i < unmatched.size(); i++) {
+                Message remote = unmatched.get(i);
+                if ("user".equals(remote.role)
+                        && remote.text.equals(local.text)
+                        && remote.ts >= local.ts - 60_000L
+                        && remote.ts <= local.ts + 10 * 60_000L) {
+                    unmatched.remove(i);
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
     private void send() {
-        if (sending || input == null) return;
+        if (input == null) return;
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
-        sending = true;
         input.setText("");
         Message optimistic = new Message("user", text,
                 System.currentTimeMillis(), true);
-        messages.add(optimistic);
+        localPending.add(optimistic);
         render(true);
+        post(optimistic);
+    }
+
+    private void retry(Message message) {
+        if (!message.failed) return;
+        message.failed = false;
+        message.error = "";
+        message.pending = true;
+        message.ts = System.currentTimeMillis();
+        render(true);
+        post(message);
+    }
+
+    private void post(Message message) {
         setStatus("送信中…");
         new Thread(() -> {
-            String detail =
-                    FelisInbox.postReplyStatus(activity, text);
+            String detail = FelisInbox.postReplyStatus(
+                    activity, message.text);
             handler.post(() -> {
-                sending = false;
-                if (!visible) return;
+                // Update state even while the tab is hidden,
+                // so returning never shows a stuck 送信中….
                 if (detail.isEmpty()) {
+                    // Keep the bubble (still 送信中…) until
+                    // history confirms it; confirmPending
+                    // then swaps in the history copy.
                     setStatus("フェリス考え中…");
-                    // The queued message comes back through
-                    // history; drop the optimistic copy then.
                     refreshNow();
                 } else {
-                    messages.remove(optimistic);
-                    render(false);
-                    setStatus("送信できなかった (" + detail + ")");
-                    if (input != null
-                            && input.getText().length() == 0) {
-                        input.setText(text);
-                    }
+                    message.pending = false;
+                    message.failed = true;
+                    message.error = detail;
+                    setStatus("送信できなかった (" + detail
+                            + ") 再試行できるよ");
                 }
+                if (visible) render(isNearBottom());
             });
         }, "muse-chat-send").start();
     }
@@ -586,11 +668,17 @@ final class MuseChatViewer {
                 boolean atBottom = isNearBottom();
                 messages.clear();
                 messages.addAll(fetched);
+                confirmPending(fetched, localPending);
                 boolean streaming = false;
                 for (Message m : fetched) {
                     if (m.partial) streaming = true;
                 }
-                setStatus(streaming ? "生成中…" : "");
+                boolean awaiting = false;
+                for (Message m : localPending) {
+                    if (m.pending) awaiting = true;
+                }
+                setStatus(streaming ? "生成中…"
+                        : awaiting ? "送信中…" : "");
                 render(atBottom);
             });
         } finally {
