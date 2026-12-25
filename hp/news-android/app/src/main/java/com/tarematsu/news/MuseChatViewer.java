@@ -325,6 +325,83 @@ final class MuseChatViewer {
         }
     }
 
+    /** "12/24〜12/31" from periodStart/periodEnd (JST),
+     *  or the start-only label for older payloads. */
+    static String parseTokenPeriodRangeLabel(
+            JSONObject json) {
+        String start = parseTokenPeriodLabel(json);
+        if (json == null || start.isEmpty()) return start;
+        String end = json.optString("periodEnd", "");
+        if (end.isEmpty()) return start;
+        try {
+            java.time.ZonedDateTime zoned =
+                    java.time.Instant.parse(end)
+                            .atZone(java.time.ZoneId
+                                    .of("Asia/Tokyo"));
+            return start + zoned.getMonthValue() + "/"
+                    + zoned.getDayOfMonth();
+        } catch (Exception ignored) {
+            return start;
+        }
+    }
+
+    /** "44%" / "42.4%", or "" when hidden. */
+    static String tokenPercentLabel(double percent) {
+        if (percent < 0) return "";
+        String value = percent == Math.floor(percent)
+                ? String.valueOf((long) percent)
+                : String.format(Locale.US, "%.1f", percent);
+        return value + "%";
+    }
+
+    /** Daily totals (input+output), last 7 entries, for
+     *  the header graph. Empty when absent/invalid. The
+     *  job pushes hourly, so today's last bar grows
+     *  through the day while past days stay frozen
+     *  (2026-12-26 user request). */
+    static double[] parseTokenDailyTotals(
+            JSONObject json) {
+        if (json == null) return new double[0];
+        org.json.JSONArray daily =
+                json.optJSONArray("daily");
+        if (daily == null) return new double[0];
+        java.util.List<Double> totals =
+                new java.util.ArrayList<>();
+        for (int i = 0; i < daily.length(); i++) {
+            JSONObject item = daily.optJSONObject(i);
+            if (item == null) continue;
+            double total = item.optDouble("input", -1)
+                    + item.optDouble("output", -1);
+            if (Double.isFinite(total) && total >= 0) {
+                totals.add(total);
+            }
+        }
+        int from = Math.max(0, totals.size() - 7);
+        double[] out = new double[totals.size() - from];
+        for (int i = from; i < totals.size(); i++) {
+            out[i - from] = totals.get(i);
+        }
+        return out;
+    }
+
+    /** Bar heights as percent of the tallest day,
+     *  minimum 8 so a small today stays visible. */
+    static int[] tokenBarHeights(double[] totals) {
+        if (totals == null || totals.length == 0) {
+            return new int[0];
+        }
+        double max = 1;
+        for (double total : totals) {
+            max = Math.max(max, total);
+        }
+        int[] out = new int[totals.length];
+        for (int i = 0; i < totals.length; i++) {
+            out[i] = Math.max(8,
+                    (int) Math.round(totals[i] / max * 100));
+        }
+        return out;
+    }
+
     private final Activity activity;
     private final Supplier<LinearLayout> bottomNav;
     private final Runnable openSettings;
@@ -358,11 +435,12 @@ final class MuseChatViewer {
     private boolean expandRestore;
     private TextView statusView;
     private LinearLayout tokenBox;
-    private TextView tokenLabel;
-    private View tokenFill;
-    private View tokenSpacer;
+    private TextView tokenDateLabel;
+    private TextView tokenPercentLabel;
+    private LinearLayout tokenGraph;
     private double tokenPercent = -1;
     private String tokenPeriodLabel = "";
+    private double[] tokenDailyTotals = new double[0];
     private long tokenFetchedAt;
     private LinearLayout workPanel;
     private TextView workPanelText;
@@ -499,40 +577,47 @@ final class MuseChatViewer {
         title.addView(titleSub);
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        // Token usage at the top right: percent
-        // label over a horizontal bar (2026-12-26 user
-        // request). Invisible until data arrives, so a
-        // missing/stale payload never disturbs the header.
+        // Token usage at the top right, three rows
+        // (2026-12-26 user request): title / daily graph
+        // / date left-aligned to the graph + percent
+        // right-aligned. Invisible until data arrives.
         tokenBox = col();
         tokenBox.setGravity(Gravity.CENTER_VERTICAL);
         tokenBox.setFocusable(false);
         tokenBox.setClickable(false);
-        tokenLabel = tv("", 11, GRAY, true);
-        tokenLabel.setGravity(Gravity.END);
-        tokenLabel.setSingleLine(true);
-        tokenBox.addView(tokenLabel,
+        TextView tokenTitle = tv("トークン使用量", 11,
+                GRAY, true);
+        tokenTitle.setSingleLine(true);
+        tokenBox.addView(tokenTitle,
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout tokenTrack = row();
-        tokenTrack.setBackground(bubbleBg(BORDER));
-        tokenFill = new View(activity);
-        tokenFill.setBackground(bubbleBg(BLUE));
-        tokenSpacer = new View(activity);
-        tokenTrack.addView(tokenFill,
-                new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.MATCH_PARENT,
-                        0f));
-        tokenTrack.addView(tokenSpacer,
-                new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.MATCH_PARENT,
-                        1f));
-        LinearLayout.LayoutParams trackParams =
+        tokenGraph = row();
+        tokenGraph.setGravity(Gravity.BOTTOM);
+        LinearLayout.LayoutParams graphParams =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        dp(6));
-        trackParams.topMargin = dp(4);
-        tokenBox.addView(tokenTrack, trackParams);
+                        dp(18));
+        graphParams.topMargin = dp(2);
+        tokenBox.addView(tokenGraph, graphParams);
+        LinearLayout tokenBottom = row();
+        tokenDateLabel = tv("", 10, FAINT, false);
+        tokenDateLabel.setSingleLine(true);
+        tokenBottom.addView(tokenDateLabel,
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        tokenPercentLabel = tv("", 11, GRAY, true);
+        tokenPercentLabel.setGravity(Gravity.END);
+        tokenPercentLabel.setSingleLine(true);
+        tokenBottom.addView(tokenPercentLabel,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        tokenBox.addView(tokenBottom,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
         tokenBox.setContentDescription("トークン使用量");
         tokenBox.setVisibility(View.INVISIBLE);
         LinearLayout.LayoutParams tokenParams =
@@ -825,28 +910,41 @@ final class MuseChatViewer {
     }
 
     private void renderTokenUsage() {
-        if (tokenBox == null || tokenLabel == null) return;
+        if (tokenBox == null || tokenGraph == null) return;
         if (tokenPercent < 0) {
             tokenBox.setVisibility(View.INVISIBLE);
             return;
         }
-        tokenLabel.setText(tokenUsageLabel(
-                tokenPercent, tokenPeriodLabel));
+        tokenDateLabel.setText(tokenPeriodLabel);
+        tokenPercentLabel.setText(
+                tokenPercentLabel(tokenPercent));
         int color = tokenPercent >= 95
                 ? Color.rgb(235, 87, 87)
                 : tokenPercent >= 80
                         ? Color.rgb(240, 165, 60) : BLUE;
-        tokenFill.setBackground(bubbleBg(color));
-        float fill = (float) Math.max(0,
-                Math.min(100, tokenPercent));
-        tokenFill.setLayoutParams(
-                new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.MATCH_PARENT,
-                        fill));
-        tokenSpacer.setLayoutParams(
-                new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.MATCH_PARENT,
-                        100f - fill));
+        tokenPercentLabel.setTextColor(color);
+        // Daily bars; the last one is today, growing
+        // hourly, in the warm accent like the panel.
+        tokenGraph.removeAllViews();
+        int[] heights = tokenBarHeights(tokenDailyTotals);
+        if (heights.length == 0) {
+            heights = new int[] {
+                    (int) Math.max(8, tokenPercent)};
+        }
+        for (int i = 0; i < heights.length; i++) {
+            View bar = new View(activity);
+            boolean today = i == heights.length - 1
+                    && tokenDailyTotals.length > 0;
+            bar.setBackground(bubbleBg(today
+                    ? Color.rgb(224, 138, 60) : BLUE));
+            LinearLayout.LayoutParams barParams =
+                    new LinearLayout.LayoutParams(
+                            0, dp(Math.max(2,
+                                    heights[i] * 18 / 100)),
+                            1f);
+            if (i > 0) barParams.leftMargin = dp(2);
+            tokenGraph.addView(bar, barParams);
+        }
         tokenBox.setVisibility(View.VISIBLE);
     }
 
@@ -862,6 +960,7 @@ final class MuseChatViewer {
         new Thread(() -> {
             double percent = -1;
             String periodLabel = "";
+            double[] dailyTotals = new double[0];
             try {
                 String bearer = Pairing.bearer(activity);
                 if (!bearer.isEmpty()) {
@@ -899,7 +998,11 @@ final class MuseChatViewer {
                                     parsed,
                                     System.currentTimeMillis());
                             periodLabel =
-                                    parseTokenPeriodLabel(parsed);
+                                    parseTokenPeriodRangeLabel(
+                                            parsed);
+                            dailyTotals =
+                                    parseTokenDailyTotals(
+                                            parsed);
                         }
                     } finally {
                         conn.disconnect();
@@ -912,10 +1015,12 @@ final class MuseChatViewer {
             if (percent < 0) return;
             final double value = percent;
             final String label = periodLabel;
+            final double[] totals = dailyTotals;
             handler.post(() -> {
                 if (!visible || gen != generation) return;
                 tokenPercent = value;
                 tokenPeriodLabel = label;
+                tokenDailyTotals = totals;
                 renderTokenUsage();
             });
         }, "token-usage").start();

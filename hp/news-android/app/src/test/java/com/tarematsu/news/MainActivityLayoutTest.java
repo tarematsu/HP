@@ -4235,6 +4235,42 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void tokenGraphDailyTotalsAndRange()
+            throws Exception {
+        // Three-row header data (2026-12-26): period
+        // range for the left date, percent for the right,
+        // daily totals for the graph (last 7, today last).
+        org.json.JSONObject json = new org.json.JSONObject(
+                "{\"periodStart\":\"2026-12-24T03:50:00Z\","
+                + "\"periodEnd\":\"2026-12-31T03:50:00Z\","
+                + "\"daily\":["
+                + "{\"date\":\"2026-12-24\",\"input\":0,"
+                + "\"output\":7000000},"
+                + "{\"date\":\"2026-12-25\",\"input\":0,"
+                + "\"output\":21000000},"
+                + "{\"date\":\"2026-12-26\",\"input\":0,"
+                + "\"output\":3000000}]}");
+        assertEquals("12/24〜12/31", MuseChatViewer
+                .parseTokenPeriodRangeLabel(json));
+        assertEquals("44%",
+                MuseChatViewer.tokenPercentLabel(44));
+        assertEquals("42.4%",
+                MuseChatViewer.tokenPercentLabel(42.4));
+        double[] totals = MuseChatViewer
+                .parseTokenDailyTotals(json);
+        assertEquals(3, totals.length);
+        assertEquals(21_000_000, totals[1], 0.001);
+        int[] heights = MuseChatViewer
+                .tokenBarHeights(totals);
+        assertEquals(33, heights[0]);
+        assertEquals(100, heights[1]);
+        assertEquals(14, heights[2]);
+        assertEquals(0, MuseChatViewer
+                .parseTokenDailyTotals(
+                        new org.json.JSONObject("{}")).length);
+    }
+
+    @Test
     public void bubbleWidthLeavesRoomForTimeRight() {
         // Time sits right of every bubble (2026-12-26):
         // cap = screen - padding(24) - time column(48),

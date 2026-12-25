@@ -138,6 +138,10 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /youtube-nocookie|initMedia|tver|stationhead|syndication/i);
   assert.match(js, /\/v1\/token-usage/);
+  // Today's bar grows hourly and is highlighted
+  // (2026-12-26); past days stay frozen upstream.
+  assert.match(js, /tokenBarToday/);
+  assert.match(css, /\.tokenBarToday \.tokenBarFill/);
   const felisJs = await readFile(
     new URL('../public/felis.js', import.meta.url), 'utf8');
   // Felis's lines stack in the dialogue tab (earlier

@@ -435,6 +435,15 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   width: 100%; border-radius: .25rem .25rem 0 0;
   background: linear-gradient(180deg, #7cc4ff, #3b82c4);
   min-height: 2px;
+  transition: height .8s ease;
+}
+/* Today grows hourly; warm color sets it apart from
+   the frozen past days (2026-12-26). */
+#tokenCard .tokenBarToday .tokenBarFill {
+  background: linear-gradient(180deg, #ffc98a, #e08a3c);
+}
+#tokenCard .tokenBarToday .tokenBarDay {
+  color: var(--warm); font-weight: 700;
 }
 #tokenCard .tokenBarDay { font-size: .8rem; color: var(--muted); white-space: nowrap; }
 #tokenCard .tokenBarValue {

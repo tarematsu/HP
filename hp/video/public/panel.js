@@ -573,8 +573,12 @@ export function tokenDailyBars(payload) {
   if (!daily.length) return [];
   const totals = daily.map((item) => item.input + item.output);
   const max = Math.max(...totals, 1);
+  // Hourly pushes grow today's bar through the day
+  // (2026-12-26); past days are frozen upstream.
+  const today = new Date().toLocaleDateString('en-CA');
   return daily.map((item, index) => ({
     date: item.date,
+    today: item.date === today,
     total: totals[index],
     heightPercent: Math.max(3,
       Math.round(totals[index] / max * 100)),
@@ -612,7 +616,8 @@ function renderTokenCard(payload) {
   wrap.className = 'tokenBars';
   for (const bar of bars) {
     const col = document.createElement('div');
-    col.className = 'tokenBar';
+    col.className = bar.today
+      ? 'tokenBar tokenBarToday' : 'tokenBar';
     col.title = `${bar.date} ${bar.total.toLocaleString()} tokens`;
     const value = document.createElement('span');
     value.className = 'tokenBarValue';

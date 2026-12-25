@@ -206,6 +206,12 @@ check "token bar render" "renderTokenUsage" MuseChatViewer.java present
 check "token label period" "parseTokenPeriodLabel" MuseChatViewer.java present
 check "token label fallback" "今期" MuseChatViewer.java present
 check "token label not weekly" "今週" MuseChatViewer.java absent
+# Three-row token header + hourly daily graph (2026-12-26):
+# title / graph / date left + percent right.
+check "token three rows title" 'tv("トークン使用量"' MuseChatViewer.java present
+check "token daily totals parse" "parseTokenDailyTotals" MuseChatViewer.java present
+check "token bar heights" "tokenBarHeights" MuseChatViewer.java present
+check "token period range" "parseTokenPeriodRangeLabel" MuseChatViewer.java present
 # Sakura bubbles (2026-12-26 user request): Felis rose,
 # Sakura black-purple, sakura clip queues behind Felis.
 check "felis bubble colour" "FELIS_BG" MuseChatViewer.java present
