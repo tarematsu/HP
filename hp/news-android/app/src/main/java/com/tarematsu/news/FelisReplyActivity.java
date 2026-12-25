@@ -8,18 +8,26 @@ import android.os.Bundle;
 
 /**
  * Notification reply for the Felis inbox (2026-12-24 user
- * request; reworked 2026-12-25 after "通知から送信できない"):
- * text typed into the notification's RemoteInput lands
- * here directly as an activity PendingIntent instead of a
- * manifest BroadcastReceiver. The receiver path silently
- * failed on the real device (background broadcast + a
- * goAsync thread racing process/network restrictions), so
- * the reply now (1) persists to an outbox synchronously,
- * (2) posts while this no-display activity keeps the
- * process foreground, and (3) stays in the outbox for the
- * resident poll loop to retry with the same id (the cloud
- * dedupes by id) if the immediate post fails.
+ * request): text typed into the notification's RemoteInput
+ * lands here as an activity PendingIntent, is persisted to
+ * the outbox, and is posted to the cloud reply queue; the
+ * tablet bridge forwards it into the main chat.
  * Not exported: only this app's PendingIntent reaches it.
+ *
+ * This activity MUST finish() synchronously in onCreate.
+ * Its theme is Theme.NoDisplay, and Android throws
+ * IllegalStateException ("did not call finish() prior to
+ * onResume() completing") for a NoDisplay activity that is
+ * still alive at onResume — crashing the whole process.
+ * The 1.8.212 rework spawned the post on a thread and
+ * finished from runOnUiThread after the network round
+ * trip, so every notification reply crashed the app
+ * (killing the post thread and the resident poll loop
+ * with it), left a stuck "送信中…" notification, and the
+ * queued reply only drained when the app was next opened
+ * (2026-12-25 "通知送信はできないね" report). So: persist,
+ * hand the post to FelisInbox.drainOutboxAsync (plus the
+ * resident service / 15-minute job as retry), finish now.
  */
 public final class FelisReplyActivity extends Activity {
     static final String ACTION_REPLY =
@@ -35,9 +43,9 @@ public final class FelisReplyActivity extends Activity {
         CharSequence typed = results == null ? null
                 : results.getCharSequence(KEY_REPLY_TEXT);
         String text = typed == null ? "" : typed.toString().trim();
-        NotificationManager manager = getSystemService(
-                NotificationManager.class);
         if (text.isEmpty()) {
+            NotificationManager manager = getSystemService(
+                    NotificationManager.class);
             if (manager != null) {
                 manager.cancel(FelisInbox.NOTIFICATION_ID);
                 manager.cancel(FelisInbox.SUMMARY_ID);
@@ -46,24 +54,16 @@ public final class FelisReplyActivity extends Activity {
             return;
         }
         // Persist first: even if this process dies before
-        // the post lands, the resident loop retries it.
+        // the post lands, the resident loop / job retries
+        // it with the same id (the cloud dedupes).
         FelisInbox.enqueueReply(this, text);
         FelisInbox.notifySending(this);
-        new Thread(() -> {
-            String detail = FelisInbox.drainOutbox(this);
-            runOnUiThread(() -> {
-                if (manager != null) {
-                    if (detail.isEmpty()) {
-                        manager.cancel(
-                                FelisInbox.NOTIFICATION_ID);
-                        manager.cancel(FelisInbox.SUMMARY_ID);
-                    } else {
-                        FelisInbox.notifySendFailed(
-                                this, text, detail);
-                    }
-                }
-                finish();
-            });
-        }, "felis-reply").start();
+        // Make sure a retry loop exists even if the resident
+        // service was dead; starting it from this foreground
+        // activity is allowed, and it is a no-op if already
+        // running or not wanted.
+        MailIdleService.start(this);
+        FelisInbox.drainOutboxAsync(this);
+        finish();
     }
 }

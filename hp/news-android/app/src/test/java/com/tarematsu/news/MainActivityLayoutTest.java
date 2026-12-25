@@ -7246,6 +7246,78 @@ public class MainActivityLayoutTest {
         assertEquals(0f, still.getTranslationY(), 0.001f);
     }
 
+
+    // Notification reply (2026-12-25 "通知送信はできないね"):
+    // the NoDisplay reply activity must finish() inside
+    // onCreate. Finishing after an async post crashes the
+    // process at onResume ("did not call finish() prior to
+    // onResume() completing"), killing the post and the
+    // resident poll loop. The typed text must land in the
+    // persisted outbox queue instead.
+    @Test
+    public void notificationReplyFinishesInOnCreateAndQueues()
+            throws Exception {
+        android.content.Context context =
+                RuntimeEnvironment.getApplication();
+        context.getSharedPreferences(
+                "felis-inbox", android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        android.content.Intent intent = new android.content.Intent(
+                context, FelisReplyActivity.class);
+        intent.setAction(FelisReplyActivity.ACTION_REPLY);
+        android.os.Bundle results = new android.os.Bundle();
+        results.putCharSequence(
+                FelisReplyActivity.KEY_REPLY_TEXT, "通知テスト");
+        android.app.RemoteInput.addResultsToIntent(
+                new android.app.RemoteInput[] {
+                        new android.app.RemoteInput.Builder(
+                                FelisReplyActivity.KEY_REPLY_TEXT)
+                                .build()},
+                intent, results);
+        org.robolectric.android.controller.ActivityController<
+                FelisReplyActivity> controller =
+                Robolectric.buildActivity(
+                        FelisReplyActivity.class, intent);
+        controller.create();
+        assertTrue("reply activity must finish in onCreate",
+                controller.get().isFinishing());
+        // start/resume must not throw the NoDisplay
+        // IllegalStateException that crashed the process.
+        controller.start().resume();
+        assertEquals(java.util.Collections.singletonList("通知テスト"),
+                FelisInbox.pendingOutboxTexts(context));
+        // Unpaired in tests, so the async drain fails fast
+        // and the entry stays queued for retry; join it so
+        // no thread leaks into the next test.
+        FelisInbox.drainOutboxAsync(context).join(5000);
+        assertEquals(java.util.Collections.singletonList("通知テスト"),
+                FelisInbox.pendingOutboxTexts(context));
+    }
+
+    @Test
+    public void outboxQueueKeepsOrderAndMigratesLegacySlot() {
+        android.content.Context context =
+                RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences("felis-inbox",
+                        android.content.Context.MODE_PRIVATE);
+        prefs.edit().clear()
+                .putString("outboxId", "reply-legacy")
+                .putString("outboxText", "旧スロット")
+                .commit();
+        FelisInbox.enqueueReply(context, "1通目");
+        FelisInbox.enqueueReply(context, "2通目");
+        assertEquals(
+                java.util.Arrays.asList("旧スロット", "1通目", "2通目"),
+                FelisInbox.pendingOutboxTexts(context));
+        // A failed drain (unpaired) keeps every entry queued
+        // in order instead of dropping or overwriting.
+        assertFalse(FelisInbox.drainOutbox(context).isEmpty());
+        assertEquals(
+                java.util.Arrays.asList("旧スロット", "1通目", "2通目"),
+                FelisInbox.pendingOutboxTexts(context));
+    }
+
     private static void setField(Object target, String name,
             Object value) throws Exception {
         field(target, name).set(target, value);

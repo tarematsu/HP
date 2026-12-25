@@ -71,8 +71,10 @@
             android:theme="@android:style/Theme.NoDisplay" />
         <!-- Felis inbox notification reply (RemoteInput):
              not exported, only our PendingIntent reaches it.
-             Activity (not a receiver) so the post runs with
-             the process foreground; see FelisReplyActivity. -->
+             NoDisplay theme: the activity must finish() in
+             onCreate or Android crashes the process at
+             onResume; the post runs off-activity, see
+             FelisReplyActivity. -->
         <activity
             android:name=".FelisReplyActivity"
             android:excludeFromRecents="true"
