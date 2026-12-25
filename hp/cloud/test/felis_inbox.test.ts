@@ -207,6 +207,33 @@ describe("felis inbox", () => {
       .toBe("your_files/x.mp4");
   });
 
+  it("paired uploads are limited to the kurashi prefix",
+      async () => {
+    const env = makeEnv();
+    const own = await receiveFelisAttachment(post({
+      path: "user/kurashi-attachments/20261225-1-photo.jpg",
+      mime: "image/jpeg", data_b64: btoa("JPEGDATA"),
+    }), env, { pairedDevice: true });
+    expect(own.status).toBe(200);
+    // A paired phone must not overwrite workspace refs
+    // that belong to main-chat files.
+    for (const path of ["user/files/a.png",
+        "your_files/x.png",
+        "user/kurashi-attachments/../files/a.png"]) {
+      const res = await receiveFelisAttachment(post({
+        path, mime: "image/png", data_b64: btoa("X"),
+      }), env, { pairedDevice: true });
+      expect(res.status).not.toBe(200);
+    }
+    const res = await readFelisAttachment(new Request(
+      "https://example.test/v1/felis-inbox/attachment"
+      + "?path=user%2Fkurashi-attachments%2F"
+      + "20261225-1-photo.jpg"), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type"))
+      .toBe("image/jpeg");
+  });
+
   it("rejects empty id/text", async () => {
     const env = makeEnv();
     expect((await receiveFelisInbox(

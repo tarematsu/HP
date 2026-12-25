@@ -4032,6 +4032,9 @@ public class MainActivityLayoutTest {
                         "フェリスにメッセージ"));
         assertNotNull("フェリス send button missing",
                 findByDescription(activity, "送信"));
+        assertNotNull("フェリス attach button missing",
+                findByDescription(activity,
+                        "ファイルを添付"));
         // Unpaired in the test environment: guidance, no
         // history fetch, and the bottom nav stays visible.
         assertNotNull("pairing note missing",
@@ -4116,6 +4119,53 @@ public class MainActivityLayoutTest {
         assertEquals("画像が届いたよ",
                 ChatAttachments.displayText(
                         "[image:image/png workspace/user/files/a.png]"));
+    }
+
+    @Test
+    public void outgoingAttachmentRefsRoundTrip() {
+        // くらしから送る添付 (2026-12-25): refs built for
+        // the reply queue parse back into attachments in
+        // this tab's history rendering.
+        String path = MuseChatViewer.ATTACH_PREFIX
+                + "20261225-101500-123-0-"
+                + MuseChatViewer.sanitizeName(
+                        "写真 1].jpg", "image/jpeg");
+        assertTrue(path.startsWith(
+                "user/kurashi-attachments/"));
+        assertTrue(!path.contains(" "));
+        assertTrue(!path.contains("]"));
+        String text = MuseChatViewer.buildText("これ見て",
+                java.util.List.of(
+                        MuseChatViewer.refFor(
+                                "image/jpeg", path),
+                        MuseChatViewer.refFor(
+                                "application/pdf",
+                                MuseChatViewer.ATTACH_PREFIX
+                                        + "20261225-1-doc.pdf")));
+        ChatAttachments.Parsed parsed =
+                ChatAttachments.parse(text);
+        assertEquals("これ見て", parsed.text);
+        assertEquals(2, parsed.attachments.size());
+        assertEquals("image",
+                parsed.attachments.get(0).kind);
+        assertEquals(path, parsed.attachments.get(0).ref);
+        assertEquals("file",
+                parsed.attachments.get(1).kind);
+        // Caption-less send is refs only; extension is
+        // derived from mime when the name has none.
+        assertEquals(MuseChatViewer.refFor(
+                        "video/mp4", path),
+                MuseChatViewer.buildText("", java.util.List
+                        .of(MuseChatViewer.refFor(
+                                "video/mp4", path))));
+        assertTrue(MuseChatViewer.sanitizeName(
+                "IMG_0001", "image/jpeg").endsWith(".jpg")
+                || MuseChatViewer.sanitizeName(
+                        "IMG_0001", "image/jpeg")
+                        .endsWith(".jpeg"));
+        assertTrue(MuseChatViewer.sanitizeName(
+                "../", "application/octet-stream")
+                .startsWith("file"));
     }
 
     private void layout(MainActivity activity) {

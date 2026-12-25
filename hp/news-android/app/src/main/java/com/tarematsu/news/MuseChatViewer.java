@@ -2,7 +2,12 @@ package com.tarematsu.news;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.ClipData;
 import android.content.Intent;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.webkit.MimeTypeMap;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -68,9 +73,29 @@ import java.util.regex.Pattern;
  * Privacy: history lives in memory only (never written to
  * disk on the phone), and FLAG_SECURE is on while the tab
  * is shown so the chat stays out of recents/screenshots.
+ *
+ * Sending attachments (2026-12-25 user request): the +
+ * button picks files (images/video/audio/any file, up to
+ * 10); bytes upload to the paired cloud attachment store
+ * under user/kurashi-attachments/, then the reply-queue
+ * message carries the same [kind:mime workspace/...] refs
+ * the main chat uses, so this tab renders them and the
+ * bridge forwards them into the main chat. The VM
+ * downloader materializes the bytes into the workspace
+ * and the bridge waits for its marker, so Felis can open
+ * the file when the message lands. Picked bytes are read
+ * in memory only; nothing is copied to phone storage.
  */
 final class MuseChatViewer {
     static final String SOURCE = "フェリス";
+    static final int REQUEST_ATTACH = 4210;
+    static final String ATTACH_PREFIX =
+            "user/kurashi-attachments/";
+    private static final int MAX_ATTACH_FILES = 10;
+    private static final long MAX_ATTACH_BYTES =
+            20L * 1024 * 1024;
+    private static final long MAX_ATTACH_TOTAL_BYTES =
+            30L * 1024 * 1024;
 
     private static final int BG = Color.rgb(17, 20, 24);
     private static final int BG2 = Color.rgb(27, 31, 38);
@@ -93,6 +118,14 @@ final class MuseChatViewer {
         boolean failed;
         String error = "";
         final boolean partial;
+        // Outgoing attachments (local sends only): the
+        // picked Uris plus the cloud/workspace path, name
+        // and mime chosen for each, kept so a failed send
+        // can re-upload to the same paths on retry.
+        List<Uri> attachUris;
+        List<String> attachPaths;
+        List<String> attachNames;
+        List<String> attachMimes;
 
         Message(String role, String text, long ts,
                 boolean pending) {
@@ -258,6 +291,16 @@ final class MuseChatViewer {
         inputRow.setPadding(dp(10), dp(8), dp(10), dp(8));
         inputRow.setBackgroundColor(BG2);
         inputRow.setGravity(Gravity.BOTTOM);
+        TextView attachButton = tv("＋", 22, GRAY, false);
+        attachButton.setGravity(Gravity.CENTER);
+        attachButton.setBackground(bubbleBg(BG));
+        attachButton.setContentDescription("ファイルを添付");
+        attachButton.setOnClickListener(
+                v -> pickAttachments());
+        LinearLayout.LayoutParams attachParams =
+                new LinearLayout.LayoutParams(dp(44), dp(44));
+        attachParams.rightMargin = dp(8);
+        inputRow.addView(attachButton, attachParams);
         input = new EditText(activity);
         input.setHint("フェリスにメッセージ");
         input.setTextColor(INK);
@@ -1076,11 +1119,274 @@ final class MuseChatViewer {
         post(message);
     }
 
+    private void pickAttachments() {
+        Intent intent = new Intent(
+                Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            activity.startActivityForResult(
+                    intent, REQUEST_ATTACH);
+        } catch (Exception e) {
+            Toast.makeText(activity,
+                    "ファイル選択を開けなかった",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Picker result (MainActivity forwards it): the
+     *  current input text becomes the caption, bytes upload
+     *  first, then the ref-carrying message is posted. */
+    void onAttachResult(int resultCode, Intent data) {
+        if (resultCode != Activity.RESULT_OK
+                || data == null) return;
+        List<Uri> uris = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount()
+                    && uris.size() < MAX_ATTACH_FILES; i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) uris.add(uri);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) return;
+        String caption = input == null ? ""
+                : input.getText().toString().trim();
+        if (input != null) input.setText("");
+        List<String> paths = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        List<String> mimes = new ArrayList<>();
+        List<String> refs = new ArrayList<>();
+        String stamp = new SimpleDateFormat(
+                "yyyyMMdd-HHmmss", Locale.ROOT)
+                .format(new Date());
+        for (int i = 0; i < uris.size(); i++) {
+            String name = displayName(uris.get(i));
+            String mime = mimeOf(uris.get(i), name);
+            String safe = sanitizeName(name, mime);
+            String path = ATTACH_PREFIX + stamp + "-"
+                    + (int) (Math.random() * 1_000_000)
+                    + "-" + i + "-" + safe;
+            paths.add(path);
+            names.add(name);
+            mimes.add(mime);
+            refs.add(refFor(mime, path));
+        }
+        // Message text is final before uploading, so the
+        // optimistic bubble and the history echo match
+        // exactly (confirmPending) and the bubble renders
+        // the attachments as soon as the bytes land.
+        Message message = new Message("user",
+                buildText(caption, refs),
+                System.currentTimeMillis(), true);
+        message.attachUris = uris;
+        message.attachPaths = paths;
+        message.attachNames = names;
+        message.attachMimes = mimes;
+        localPending.add(message);
+        render(true);
+        post(message);
+    }
+
+    static String buildText(String caption,
+            List<String> refs) {
+        String joined = String.join("\n", refs);
+        return caption == null || caption.isEmpty()
+                ? joined : caption + "\n" + joined;
+    }
+
+    static String refFor(String mime, String path) {
+        String kind = mime != null
+                && mime.startsWith("image/") ? "image"
+                : mime != null && mime.startsWith("video/")
+                        ? "video"
+                : mime != null && mime.startsWith("audio/")
+                        ? "audio" : "file";
+        String safeMime = mime == null || mime.isEmpty()
+                ? "application/octet-stream" : mime;
+        return "[" + kind + ":" + safeMime
+                + " workspace/" + path + "]";
+    }
+
+    /** Workspace-safe file name: ASCII word chars, dot and
+     *  dash only (the ref is space/bracket delimited in
+     *  chat text), length-capped, extension kept or
+     *  derived from the mime type. */
+    static String sanitizeName(String name, String mime) {
+        String base = name == null ? "" : name;
+        int slash = Math.max(base.lastIndexOf('/'),
+                base.lastIndexOf('\\'));
+        if (slash >= 0) base = base.substring(slash + 1);
+        base = base.replaceAll("[^A-Za-z0-9._-]", "_")
+                .replaceAll("^\\.+", "");
+        if (base.isEmpty() || ".".equals(base)) {
+            base = "file";
+        }
+        if (!base.contains(".") && mime != null) {
+            String ext = MimeTypeMap.getSingleton()
+                    .getExtensionFromMimeType(mime);
+            if (ext == null || ext.isEmpty()) {
+                // MimeTypeMap is sparse for some types;
+                // the extension drives kind detection in
+                // history rendering, so cover the common
+                // media types directly.
+                switch (mime) {
+                    case "image/jpeg": ext = "jpg"; break;
+                    case "image/png": ext = "png"; break;
+                    case "image/gif": ext = "gif"; break;
+                    case "image/webp": ext = "webp"; break;
+                    case "video/mp4": ext = "mp4"; break;
+                    case "video/webm": ext = "webm"; break;
+                    case "audio/mpeg": ext = "mp3"; break;
+                    case "audio/wav":
+                    case "audio/x-wav": ext = "wav"; break;
+                    case "audio/ogg": ext = "ogg"; break;
+                    case "application/pdf": ext = "pdf"; break;
+                    default: ext = ""; break;
+                }
+            }
+            if (!ext.isEmpty()) base = base + "." + ext;
+        }
+        if (base.length() > 80) {
+            int dot = base.lastIndexOf('.');
+            String ext = dot > 0
+                    ? base.substring(dot) : "";
+            base = base.substring(0,
+                    Math.max(1, 80 - ext.length())) + ext;
+        }
+        return base;
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor cursor = activity.getContentResolver()
+                .query(uri, new String[] {
+                        OpenableColumns.DISPLAY_NAME },
+                        null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) {
+                    return name;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        String segment = uri.getLastPathSegment();
+        return segment == null || segment.isEmpty()
+                ? "file" : segment;
+    }
+
+    private String mimeOf(Uri uri, String name) {
+        String mime = null;
+        try {
+            mime = activity.getContentResolver()
+                    .getType(uri);
+        } catch (Exception ignored) {
+        }
+        if (mime == null || mime.isEmpty()
+                || "application/octet-stream".equals(mime)) {
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0) {
+                String byExt = MimeTypeMap.getSingleton()
+                        .getMimeTypeFromExtension(name
+                                .substring(dot + 1)
+                                .toLowerCase(Locale.ROOT));
+                if (byExt != null) mime = byExt;
+            }
+        }
+        return mime == null || mime.isEmpty()
+                ? "application/octet-stream" : mime;
+    }
+
+    /** Upload picked bytes to the paired attachment store;
+     *  returns "" on success or a failure detail. Runs on
+     *  the send thread before the reply post, so the ref
+     *  in the message never points at missing bytes. */
+    private String uploadAttachments(Message message) {
+        if (message.attachUris == null
+                || message.attachUris.isEmpty()) return "";
+        if (!Pairing.isPaired(activity)) return "未ペアリング";
+        long total = 0;
+        for (int i = 0; i < message.attachUris.size(); i++) {
+            byte[] bytes;
+            try (InputStream in = activity
+                    .getContentResolver().openInputStream(
+                            message.attachUris.get(i))) {
+                if (in == null) return "ファイルを開けなかった";
+                ByteArrayOutputStream out =
+                        new ByteArrayOutputStream();
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                    if (out.size() > MAX_ATTACH_BYTES) {
+                        return "大きすぎる (20MBまで)";
+                    }
+                }
+                bytes = out.toByteArray();
+            } catch (Exception e) {
+                return "ファイルを読めなかった";
+            }
+            total += bytes.length;
+            if (total > MAX_ATTACH_TOTAL_BYTES) {
+                return "合計が大きすぎる (30MBまで)";
+            }
+            try {
+                JSONObject body = new JSONObject();
+                body.put("path", message.attachPaths.get(i));
+                body.put("name", message.attachNames.get(i));
+                body.put("mime", message.attachMimes.get(i));
+                body.put("data_b64", Base64.encodeToString(
+                        bytes, Base64.NO_WRAP));
+                HttpURLConnection conn = (HttpURLConnection)
+                        new URL(Routes.felisInboxUrl()
+                                + "/attachment")
+                                .openConnection();
+                try {
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("User-Agent",
+                            NewsStore.UA);
+                    conn.setRequestProperty("Authorization",
+                            "Bearer "
+                                    + Pairing.bearer(activity));
+                    conn.setRequestProperty("Content-Type",
+                            "application/json");
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(60000);
+                    conn.setDoOutput(true);
+                    try (java.io.OutputStream out =
+                            conn.getOutputStream()) {
+                        out.write(body.toString().getBytes(
+                                StandardCharsets.UTF_8));
+                    }
+                    int code = conn.getResponseCode();
+                    if (code != 200) {
+                        return "添付アップロード HTTP " + code;
+                    }
+                } finally {
+                    conn.disconnect();
+                }
+            } catch (Exception e) {
+                return "添付アップロード "
+                        + e.getClass().getSimpleName();
+            }
+        }
+        return "";
+    }
+
     private void post(Message message) {
-        setStatus("送信中…");
+        setStatus(message.attachUris == null
+                || message.attachUris.isEmpty()
+                ? "送信中…" : "添付を送信中…");
         new Thread(() -> {
-            String detail = FelisInbox.postReplyStatus(
-                    activity, message.text);
+            String uploaded = uploadAttachments(message);
+            String detail = uploaded.isEmpty()
+                    ? FelisInbox.postReplyStatus(
+                            activity, message.text)
+                    : uploaded;
             handler.post(() -> {
                 // Update state even while the tab is hidden,
                 // so returning never shows a stuck 送信中….

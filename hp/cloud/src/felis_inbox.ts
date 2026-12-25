@@ -43,10 +43,18 @@ import type { Env } from "./sources";
 // or markdown sandbox://workspace/... links; the bytes live
 // in the VM workspace, so a VM-side uploader polls both
 // queues with the job token and uploads referenced files.
-//  POST /v1/felis-inbox/attachment  job-only;
+//  POST /v1/felis-inbox/attachment  job token (any ref),
+//    or paired device restricted to its own upload prefix
+//    user/kurashi-attachments/ (2026-12-25 user request:
+//    sending attachments from the くらし フェリス tab; a
+//    paired phone must never overwrite refs that belong
+//    to main-chat/workspace files);
 //    body { path, name?, mime?, data_b64 } (path is the
 //    workspace-relative ref exactly as it appears in text).
-//  GET  /v1/felis-inbox/attachment?path=<ref>  paired only;
+//  GET  /v1/felis-inbox/attachment?path=<ref>  paired or
+//    job token (the VM downloader materializes phone
+//    uploads into the workspace before the bridge forwards
+//    the message, gated on a .done marker object);
 //    raw bytes, no-store. Index pruned to the newest
 //    MAX_ATTACHMENTS entries / MAX_ATTACHMENT_TOTAL_BYTES.
 
@@ -408,8 +416,12 @@ export function normalizeAttachmentPath(raw: string): string {
   return path;
 }
 
+export const KURASHI_ATTACHMENT_PREFIX =
+  "user/kurashi-attachments/";
+
 export async function receiveFelisAttachment(
   request: Request, env: Env,
+  options: { pairedDevice?: boolean } = {},
 ): Promise<Response> {
   let body: Record<string, unknown>;
   try {
@@ -425,6 +437,11 @@ export async function receiveFelisAttachment(
       || dataB64.length > MAX_ATTACHMENT_B64_CHARS) {
     return json({ error: "path/data_b64 required" },
       { status: 400 });
+  }
+  if (options.pairedDevice
+      && !path.startsWith(KURASHI_ATTACHMENT_PREFIX)) {
+    return json({ error: "paired uploads are limited to "
+      + KURASHI_ATTACHMENT_PREFIX }, { status: 403 });
   }
   if (!env.DATA_BUCKET) {
     return json({ error: "no bucket" }, { status: 503 });

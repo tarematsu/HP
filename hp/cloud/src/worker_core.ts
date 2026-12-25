@@ -421,15 +421,23 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       return methodNotAllowed(["GET", "POST"]);
     }
     // Chat attachment bytes: VM uploader writes with the
-    // job token, paired phone reads. R2 only.
-    if (request.method === "POST"
-        ? !authorizedAssetsWrite(request, env)
-        : !await authorizedAssetsRead(request, env)) {
+    // job token; the paired phone reads, and may upload
+    // its own フェリス-tab attachments under the
+    // user/kurashi-attachments/ prefix only. R2 only.
+    if (request.method === "GET") {
+      if (!await authorizedAssetsRead(request, env)) {
+        return unauthorized();
+      }
+      return readFelisAttachment(request, env);
+    }
+    if (authorizedAssetsWrite(request, env)) {
+      return receiveFelisAttachment(request, env);
+    }
+    if (!await authorizedPairedDevice(request, env)) {
       return unauthorized();
     }
-    return request.method === "POST"
-      ? receiveFelisAttachment(request, env)
-      : readFelisAttachment(request, env);
+    return receiveFelisAttachment(request, env,
+      { pairedDevice: true });
   }
 
   if (path === "/v1/felis-inbox/history") {

@@ -870,6 +870,9 @@ public class MainActivity extends Activity {
                 submitAiSearch(heard.get(0));
             }
         }
+        if (requestCode == MuseChatViewer.REQUEST_ATTACH) {
+            museViewer().onAttachResult(resultCode, data);
+        }
         if (requestCode == 4205
                 && aiSearchFileCallback != null) {
             aiSearchFileCallback.onReceiveValue(
