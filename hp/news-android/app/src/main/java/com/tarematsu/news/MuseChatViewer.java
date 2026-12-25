@@ -126,6 +126,9 @@ final class MuseChatViewer {
         List<String> attachPaths;
         List<String> attachNames;
         List<String> attachMimes;
+        // Cloud message id ("" for local sends): the key
+        // for longest-text-wins merging across polls.
+        final String id;
 
         Message(String role, String text, long ts,
                 boolean pending) {
@@ -134,11 +137,17 @@ final class MuseChatViewer {
 
         Message(String role, String text, long ts,
                 boolean pending, boolean partial) {
+            this(role, text, ts, pending, partial, "");
+        }
+
+        Message(String role, String text, long ts,
+                boolean pending, boolean partial, String id) {
             this.role = role;
             this.text = text;
             this.ts = ts;
             this.pending = pending;
             this.partial = partial;
+            this.id = id == null ? "" : id;
         }
     }
 
@@ -1074,6 +1083,51 @@ final class MuseChatViewer {
         return shown;
     }
 
+    /** Longest text wins across polls (2026-12-25
+     *  truncation report): a segmented reply can post an
+     *  early final holding only its first segment, stream
+     *  the continuation as a longer partial, then complete.
+     *  Whichever copy of a message id is longest is the
+     *  truth; a shorter copy (stale final, out-of-order
+     *  partial) must never shrink what is already shown.
+     *  Also drops a partial whose same-id final in the
+     *  same fetch already covers it. */
+    static List<Message> mergeFetched(List<Message> previous,
+            List<Message> fetched) {
+        List<Message> out = new ArrayList<>();
+        for (Message next : fetched) {
+            if (next.partial && !next.id.isEmpty()) {
+                boolean covered = false;
+                for (Message other : fetched) {
+                    if (!other.partial
+                            && next.id.equals(other.id)
+                            && other.text.length()
+                                >= next.text.length()
+                            && other.text.startsWith(next.text)) {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (covered) continue;
+            }
+            Message best = next;
+            if (!next.id.isEmpty()) {
+                for (Message prev : previous) {
+                    if (next.id.equals(prev.id)
+                            && prev.text.length()
+                                > best.text.length()
+                            && prev.text.startsWith(best.text)) {
+                        best = new Message(next.role, prev.text,
+                                next.ts, false,
+                                next.partial, next.id);
+                    }
+                }
+            }
+            out.add(best);
+        }
+        return out;
+    }
+
     /** Drop local sends the fetched history now contains:
      *  same user text within 10 minutes, matched one-to-one
      *  oldest-first so repeated identical texts confirm one
@@ -1480,7 +1534,8 @@ final class MuseChatViewer {
                             item.optString("role", "felis"),
                             text, item.optLong("ts", 0),
                             false,
-                            item.optBoolean("partial", false)));
+                            item.optBoolean("partial", false),
+                            item.optString("id", "")));
                 }
             }
             handler.post(() -> {
@@ -1488,11 +1543,13 @@ final class MuseChatViewer {
                 knownStamp = stamp;
                 loaded = true;
                 boolean atBottom = isNearBottom();
+                List<Message> mergedHistory =
+                        mergeFetched(messages, fetched);
                 messages.clear();
-                messages.addAll(fetched);
-                confirmPending(fetched, localPending);
+                messages.addAll(mergedHistory);
+                confirmPending(mergedHistory, localPending);
                 boolean streaming = false;
-                for (Message m : fetched) {
+                for (Message m : mergedHistory) {
                     if (m.partial) streaming = true;
                 }
                 boolean awaiting = false;

@@ -4085,6 +4085,49 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void felisHistoryMergeKeepsLongestText() {
+        long now = System.currentTimeMillis();
+        // Segmented reply: longer partial already shown,
+        // then a stale shorter final for the same id
+        // arrives. The shown text must not shrink
+        // (2026-12-25 truncation report).
+        java.util.List<MuseChatViewer.Message> previous =
+                java.util.List.of(new MuseChatViewer.Message(
+                        "felis", "途切れてるね。置き換えで切れて",
+                        now, false, true, "seg1"));
+        java.util.List<MuseChatViewer.Message> merged =
+                MuseChatViewer.mergeFetched(previous,
+                        java.util.List.of(
+                                new MuseChatViewer.Message(
+                                        "felis", "途切れてるね。",
+                                        now, false, false,
+                                        "seg1")));
+        assertEquals(1, merged.size());
+        assertEquals("途切れてるね。置き換えで切れて",
+                merged.get(0).text);
+        assertTrue(!merged.get(0).partial);
+        // Completed longer final wins over the partial.
+        merged = MuseChatViewer.mergeFetched(previous,
+                java.util.List.of(new MuseChatViewer.Message(
+                        "felis", "途切れてるね。置き換えで切れてたよ。",
+                        now, false, false, "seg1")));
+        assertEquals("途切れてるね。置き換えで切れてたよ。",
+                merged.get(0).text);
+        // A partial covered by its same-id final in one
+        // fetch is dropped, not shown as a second bubble.
+        merged = MuseChatViewer.mergeFetched(
+                java.util.List.of(), java.util.List.of(
+                        new MuseChatViewer.Message(
+                                "felis", "途切れてるね。",
+                                now, false, true, "seg1"),
+                        new MuseChatViewer.Message(
+                                "felis", "途切れてるね。完了。",
+                                now, false, false, "seg1")));
+        assertEquals(1, merged.size());
+        assertEquals("途切れてるね。完了。", merged.get(0).text);
+    }
+
+    @Test
     public void chatAttachmentRefsParseOutOfText() {
         // User upload shape seen in history (2026-12-25).
         ChatAttachments.Parsed user = ChatAttachments.parse(

@@ -178,6 +178,88 @@ describe("felis inbox", () => {
     expect(after.messages[0]?.partial).toBeUndefined();
   });
 
+  it("grows a segmented final instead of truncating it",
+      async () => {
+    const env = makeEnv();
+    const history = async () => (await (await readFelisHistory(
+      new Request("https://example.test/v1/felis-inbox/history"),
+      env)).json()) as { felisSeq: number; partialId: string;
+        messages: Array<{ id: string; text: string;
+          partial?: boolean }> };
+    // First segment completes and posts as final.
+    await receiveFelisInbox(
+      post({ id: "seg1", text: "直近2件目が途切れてるね。" }), env);
+    // Continuation streams as a longer partial: history
+    // shows it (one bubble, partial), not the cut final.
+    await receiveFelisInbox(post({
+      id: "seg1", partial: true, rev: 200, ts: Date.now(),
+      text: "直近2件目が途切れてるね。生成中表示の置き換えで",
+    }), env);
+    let h = await history();
+    expect(h.messages).toHaveLength(1);
+    expect(h.messages[0]?.partial).toBe(true);
+    expect(h.messages[0]?.text).toContain("置き換えで");
+    // A shorter out-of-order partial never shrinks it.
+    await receiveFelisInbox(post({
+      id: "seg1", partial: true, rev: 300, ts: Date.now(),
+      text: "直近2件目が途切れてるね。",
+    }), env);
+    h = await history();
+    expect(h.messages[0]?.text).toContain("置き換えで");
+    // Completed continuation replaces the stored final;
+    // felisSeq bumps (history stamp) but the resident
+    // seq cursor sees no new message to re-notify.
+    const done = await (await receiveFelisInbox(post({
+      id: "seg1",
+      text: "直近2件目が途切れてるね。生成中表示の置き換えで切れてたよ。",
+    }), env)).json() as { seq: number; updated?: boolean };
+    expect(done).toEqual({ ok: true, seq: 1, updated: true });
+    h = await history();
+    expect(h.felisSeq).toBe(2);
+    expect(h.partialId).toBe("");
+    expect(h.messages).toHaveLength(1);
+    expect(h.messages[0]?.partial).toBeUndefined();
+    expect(h.messages[0]?.text).toContain("切れてたよ。");
+    const resident = await (await readFelisInbox(get(1), env))
+      .json() as { seq: number; messages: unknown[] };
+    expect(resident.seq).toBe(2);
+    expect(resident.messages).toEqual([]);
+    // Late shorter partial/final copies cannot resurrect
+    // or shrink the completed text.
+    await receiveFelisInbox(post({
+      id: "seg1", partial: true, rev: 400, ts: Date.now(),
+      text: "直近2件目が途切れてるね。",
+    }), env);
+    const dup = await (await receiveFelisInbox(
+      post({ id: "seg1", text: "直近2件目が途切れてるね。" }),
+      env)).json() as { deduped?: boolean };
+    expect(dup.deduped).toBe(true);
+    h = await history();
+    expect(h.partialId).toBe("");
+    expect(h.messages[0]?.text).toContain("切れてたよ。");
+  });
+
+  it("a final does not wipe the next message's partial",
+      async () => {
+    const env = makeEnv();
+    await receiveFelisInbox(post({
+      id: "next1", partial: true, rev: 500, ts: Date.now(),
+      text: "次の返事を生成中",
+    }), env);
+    // Previous message's final lands late (TTS delay).
+    await receiveFelisInbox(post({
+      id: "prev1", text: "前の返事だよ。",
+      ts: Date.now() - 1000,
+    }), env);
+    const h = await (await readFelisHistory(new Request(
+      "https://example.test/v1/felis-inbox/history"), env))
+      .json() as { partialId: string;
+        messages: Array<{ id: string; partial?: boolean }> };
+    expect(h.partialId).toBe("next1");
+    expect(h.messages.map(m => m.id)).toEqual(["prev1", "next1"]);
+    expect(h.messages[1]?.partial).toBe(true);
+  });
+
   it("stores and serves attachment bytes by chat ref",
       async () => {
     const env = makeEnv();

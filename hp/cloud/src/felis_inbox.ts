@@ -140,6 +140,22 @@ async function loadPartial(
   }
 }
 
+/** Delete the streaming partial only when it belongs to
+ *  the message that just completed and holds nothing
+ *  longer than the final: a final post (delayed by TTS
+ *  synthesis on the bridge) must not wipe the next
+ *  message's live partial, nor a longer continuation. */
+async function clearPartialIfDone(
+  env: Env, id: string, finalLength: number,
+): Promise<void> {
+  if (!env.DATA_BUCKET) return;
+  const partial = await loadPartial(env);
+  if (partial && partial.id === id
+      && partial.text.length <= finalLength) {
+    await env.DATA_BUCKET.delete(PARTIAL_KEY).catch(() => {});
+  }
+}
+
 export async function receiveFelisInbox(
   request: Request, env: Env,
 ): Promise<Response> {
@@ -161,23 +177,72 @@ export async function receiveFelisInbox(
   // generating, so the Muse tab shows text as it arrives.
   // Kept in its own object so the resident notification/
   // voice path (seq-based) never fires on a partial.
+  //
+  // Longest text wins, everywhere (2026-12-25 truncation
+  // report): one assistant message can finish in segments
+  // (delta.message_done per block, tool calls between), so
+  // an early "final" may hold only the first segment and
+  // later partials/finals carry the continuation. Partial
+  // posts are also fire-and-forget and can land out of
+  // order. A shorter copy must never replace a longer one.
   if (body.partial === true) {
     const rev = typeof body.rev === "number" ? body.rev : ts;
     if (env.DATA_BUCKET) {
-      await env.DATA_BUCKET.put(PARTIAL_KEY, JSON.stringify(
-        { id, text, ts, rev }),
-        { httpMetadata: { contentType: "application/json" } });
+      const [current, state] = await Promise.all([
+        loadPartial(env), loadState(env),
+      ]);
+      const final = state.messages.find(m => m.id === id);
+      const stale = (current !== null
+          && (rev < current.rev
+            || (current.id === id
+              && current.text.length >= text.length
+              && current.text.startsWith(text))))
+        // A late partial must not resurrect a message the
+        // final already completed at >= this length; a
+        // longer partial is a live continuation, keep it.
+        || (final !== undefined
+          && final.text.length >= text.length
+          && final.text.startsWith(text));
+      if (!stale) {
+        await env.DATA_BUCKET.put(PARTIAL_KEY, JSON.stringify(
+          { id, text, ts, rev }),
+          { httpMetadata: { contentType: "application/json" } });
+      }
     }
     return json({ ok: true, partial: true });
   }
   const state = await loadState(env);
-  const existing = state.messages.find(m => m.id === id);
-  if (existing) {
-    return json({ ok: true, seq: existing.seq, deduped: true });
-  }
   const audioB64 = typeof body.audio_b64 === "string"
     && body.audio_b64.length <= MAX_AUDIO_B64_CHARS
     ? body.audio_b64 : "";
+  const existing = state.messages.find(m => m.id === id);
+  if (existing) {
+    if (text.length <= existing.text.length) {
+      return json({ ok: true, seq: existing.seq, deduped: true });
+    }
+    // Continuation of an already-posted segment: grow the
+    // stored text in place. The message seq stays, so the
+    // resident notification/voice path does not re-fire;
+    // state.seq still bumps so history long-polls (whose
+    // stamp carries felisSeq) return the completed text.
+    existing.text = text;
+    if (audioB64) existing.audio = true;
+    state.seq += 1;
+    if (env.DATA_BUCKET) {
+      if (audioB64) {
+        const bytes = Uint8Array.from(
+          atob(audioB64), c => c.charCodeAt(0));
+        await env.DATA_BUCKET.put(
+          audioKey(existing.seq), bytes,
+          { httpMetadata: { contentType: "audio/wav" } });
+      }
+      await clearPartialIfDone(env, id, text.length);
+      await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
+        httpMetadata: { contentType: "application/json" },
+      });
+    }
+    return json({ ok: true, seq: existing.seq, updated: true });
+  }
   state.seq += 1;
   const message: FelisInboxMessage = {
     seq: state.seq, id, text, ts,
@@ -201,7 +266,7 @@ export async function receiveFelisInbox(
     }
   }
   if (env.DATA_BUCKET) {
-    await env.DATA_BUCKET.delete(PARTIAL_KEY).catch(() => {});
+    await clearPartialIfDone(env, id, text.length);
     await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
       httpMetadata: { contentType: "application/json" },
     });
@@ -338,20 +403,37 @@ export async function readFelisHistory(
     const stamp = `${felis.seq}:${user.seq}:`
       + (partial ? `${partial.id}@${partial.rev}` : "");
     if (stamp !== known || Date.now() >= deadline) {
+      // A partial longer than the same-id final is the
+      // continuation of a segmented reply: it replaces
+      // that final in the merge (still marked partial)
+      // instead of being suppressed by the id match,
+      // which is what left the second-latest Felis
+      // message cut off (2026-12-25 report).
+      const partialFinal = partial
+        ? felis.messages.find(m => m.id === partial.id)
+        : undefined;
+      const showPartial = partial !== null
+        && (partialFinal === undefined
+          || partial.text.length > partialFinal.text.length);
       const messages = [
-        ...felis.messages.map(m => ({
-          role: "felis", seq: m.seq, id: m.id,
-          text: m.text, ts: m.ts,
-        })),
+        ...felis.messages
+          .filter(m => !(showPartial
+            && partialFinal !== undefined
+            && m.id === partialFinal.id))
+          .map(m => ({
+            role: "felis", seq: m.seq, id: m.id,
+            text: m.text, ts: m.ts,
+          })),
         ...user.messages.map(m => ({
           role: "user", seq: m.seq, id: m.id,
           text: m.text, ts: m.ts,
         })),
-        ...(partial
-            && !felis.messages.some(m => m.id === partial.id)
-          ? [{ role: "felis", seq: felis.seq + 1,
+        ...(showPartial && partial
+          ? [{ role: "felis",
+              seq: partialFinal?.seq ?? felis.seq + 1,
               id: partial.id, text: partial.text,
-              ts: partial.ts, partial: true }]
+              ts: partialFinal?.ts ?? partial.ts,
+              partial: true }]
           : []),
       ].sort((a, b) => a.ts - b.ts
         || (a.role === b.role ? a.seq - b.seq
