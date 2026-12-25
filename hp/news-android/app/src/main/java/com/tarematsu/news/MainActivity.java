@@ -9869,11 +9869,20 @@ public class MainActivity extends Activity {
         }
     }
 
+    // UI refresh watchdog. Must outlast a legitimate slow
+    // refresh: feed fetch deadline 30s + enrich parallel
+    // budget 90s + straggler grace/write waits. At 60s the
+    // slowest source (5chまとめ: 3 feeds + 30 livedoor
+    // article pages on a cold cache) was invalidated
+    // mid-flight: its landing was discarded, the status
+    // kept showing the previous 更新失敗, and a re-pull
+    // stacked a second full refresh behind the first.
+    static final long REFRESH_WATCHDOG_MS = 180_000;
+
     private void refresh(boolean silent) {
-        // Single-flight: after the 60s UI watchdog clears the
-        // spinner, a re-pull must join the still-running job
-        // instead of stacking another thread on the store
-        // lock that later re-fetches in full.
+        // Single-flight: a re-pull joins the still-running
+        // job instead of stacking another thread on the
+        // store lock that later re-fetches in full.
         if (refreshing || refreshJobRunning) return;
         refreshing = true;
         refreshJobRunning = true;
@@ -9893,7 +9902,7 @@ public class MainActivity extends Activity {
                 if (pullRefreshActive) resetPull(true);
                 if (screen == Screen.LIST) refreshList(false);
             }
-        }, 60_000);
+        }, REFRESH_WATCHDOG_MS);
         String category = currentKey();
         // Only the status line changes to 更新中… here; the
         // rows themselves are unchanged until the fetch lands.

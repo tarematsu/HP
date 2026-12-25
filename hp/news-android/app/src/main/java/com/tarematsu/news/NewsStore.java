@@ -2082,7 +2082,7 @@ final class NewsStore {
         }
     }
 
-    static String shortError(Exception e) {
+    static String shortError(Throwable e) {
         String message = e.getMessage();
         if (message == null || message.isEmpty()) {
             message = e.getClass().getSimpleName();
@@ -2880,12 +2880,38 @@ final class NewsStore {
             // Old cache stays untouched (writeStore is last and
             // atomic); record the failure for the status line and
             // leave fetchedAt unstamped so auto-refresh retries.
+            // A background-job cancellation (Wi-Fi constraint
+            // lost / job stopped mid-refresh) is not a source
+            // failure: recording it showed 更新失敗 for the
+            // slowest category (5chまとめ, 30 livedoor pages)
+            // and put it in the 1h failure backoff, so it kept
+            // looking broken while every other source updated.
             Log.w(TAG, "refresh " + category + " failed after "
                     + (System.currentTimeMillis() - startedAt)
                     + "ms: " + shortError(e));
-            recordRefreshError(context, category, shortError(e));
+            if (!isRefreshCancellation(e)) {
+                recordRefreshError(context, category,
+                        shortError(e));
+            }
             throw e;
         }
+    }
+
+    /** True when a refresh died because the background job
+     *  was stopped / its worker interrupted, not because the
+     *  source failed. Such a refresh records no error and
+     *  earns no failure backoff; the next job retries it. */
+    static boolean isRefreshCancellation(Throwable e) {
+        for (Throwable cause = e; cause != null;
+                cause = cause.getCause()) {
+            if (cause instanceof InterruptedException) {
+                return true;
+            }
+            String message = cause.getMessage();
+            if ("cancelled".equals(message)) return true;
+            if (cause.getCause() == cause) break;
+        }
+        return false;
     }
 
     private static int refreshCategory(Context context, String category)
@@ -3442,14 +3468,87 @@ final class NewsStore {
                 try {
                     enrichExternal(context, category, item,
                             fullEnrich);
-                } catch (Exception e) {
+                } catch (Throwable e) {
+                    // One article's enrich (incl. Error系 from
+                    // a huge livedoor page) must not kill the
+                    // whole category refresh.
                     failures.incrementAndGet();
                     Log.w(TAG, "enrich " + category + " failed: "
                             + shortError(e));
                 }
             });
         }
+        // Interim write: the feed itself already succeeded, so
+        // persist the fresh list (cached bodies reused above,
+        // missing bodies still empty) and clear any recorded
+        // error BEFORE the slow per-article enrich. 5chまとめ
+        // enriches 30 livedoor article pages; when that ran
+        // long, was cancelled with the background job, or the
+        // process died, the whole update counted as failed
+        // and the list stayed stale even though the feeds
+        // were fine. Body-less rows self-heal: the next
+        // refresh refetches them (cached-body reuse requires
+        // a non-empty body). Only when some body is actually
+        // owed, so steady-state refreshes write once.
+        boolean bodyOwed = false;
+        for (JSONObject item : items) {
+            if (item.optString("body").isEmpty()) {
+                bodyOwed = true;
+                break;
+            }
+        }
+        if (!assetSnapshot && bodyOwed && !tasks.isEmpty()) {
+            try {
+                JSONArray interim = buildExternalOut(items,
+                        previous, category, now, assetSnapshot,
+                        true);
+                if (writeCategoryMerged(context, category,
+                        interim, now,
+                        mailGenerationAtStart) != null) {
+                    recordRefreshError(context, category, null);
+                }
+            } catch (Throwable e) {
+                // Interim is best-effort; the final write
+                // after enrich stays authoritative.
+                Log.w(TAG, "interim write " + category
+                        + " failed: " + shortError(e));
+            }
+        }
         runParallel(tasks);
+        JSONArray out = buildExternalOut(items, previous,
+                category, now, assetSnapshot, false);
+        int categoryCount = out.length();
+        JSONArray written = writeCategoryMerged(context,
+                category, out, now, mailGenerationAtStart);
+        if (written == null) return 0;
+        if (!assetSnapshot) {
+            // Mail/asset/weather rows carry no cached images;
+            // scanning the image dir on every mail refresh
+            // only added latency.
+            pruneImages(context, written);
+        }
+        // Partial enrich failures on a successful write are
+        // not a refresh failure (cold-start devices hit
+        // them on nearly every first fetch); log only.
+        if (failures.get() > 0) {
+            Log.w(TAG, "refresh " + category + " partial: "
+                    + failures.get() + " enrich failures");
+        }
+        recordRefreshError(context, category, null);
+        return categoryCount;
+    }
+
+    /**
+     * Fresh items + same-category cached tail, cleaned.
+     * copyFresh deep-copies the fresh rows (interim write):
+     * cleanArticle stamps cleanVersion, and stamping a row
+     * whose body has not been enriched yet would skip body
+     * cleaning on the final write.
+     */
+    private static JSONArray buildExternalOut(
+            List<JSONObject> items, JSONArray previous,
+            String category, long now, boolean assetSnapshot,
+            boolean copyFresh) throws Exception {
         JSONArray out = new JSONArray();
         Set<String> freshUrls = new HashSet<>();
         boolean mail = "メール".equals(sourceOfKey(category));
@@ -3465,7 +3564,10 @@ final class NewsStore {
             // (mergeCachedMail); if the cache is corrupt
             // the snippet still shows and the next refresh
             // refetches bodies.
-            out.put(mail ? mailStoreRow(item) : item);
+            out.put(mail ? mailStoreRow(item)
+                    : copyFresh
+                            ? new JSONObject(item.toString())
+                            : item);
         }
         int categoryCount = items.size();
         // Same-category tail only; other categories merge
@@ -3474,10 +3576,14 @@ final class NewsStore {
             JSONObject old = previous.optJSONObject(i);
             if (old == null) continue;
             if (!category.equals(categoryOf(old))) continue;
-            if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) continue;
+            if (now - old.optLong("fetchedAt", 0) > MAX_AGE_MS) {
+                continue;
+            }
             if (old.optBoolean("stub", false)) continue;
             if (assetSnapshot) continue;
-            if (freshUrls.contains(old.optString("url"))) continue;
+            if (freshUrls.contains(old.optString("url"))) {
+                continue;
+            }
             if (categoryCount >= MAX_ARTICLES_PER_CATEGORY) {
                 continue;
             }
@@ -3488,24 +3594,7 @@ final class NewsStore {
             JSONObject row = out.optJSONObject(i);
             if (row != null) cleanArticle(row, category);
         }
-        JSONArray written = writeCategoryMerged(context,
-                category, out, now, mailGenerationAtStart);
-        if (written == null) return 0;
-        if (!assetSnapshot) {
-            // Mail/asset/weather rows carry no cached images;
-            // scanning the image dir on every mail refresh
-            // only added latency.
-            pruneImages(context, written);
-        }
-        if (failures.get() > 0) {
-            // Partial enrich failures on a successful write are
-            // not a refresh failure (cold-start devices hit
-            // them on nearly every first fetch); log only.
-            recordRefreshError(context, category, null);
-        } else {
-            recordRefreshError(context, category, null);
-        }
-        return categoryCount;
+        return out;
     }
 
     private static List<JSONObject> fetchExternalItems(Context context,
@@ -3560,29 +3649,74 @@ final class NewsStore {
                             + "editorial-nwa-news-0000000001"));
         } else {
             // 5chまとめ: 総合 merges the sites, subcategories are
-            // one site each.
+            // one site each. The three livedoor feeds fetch in
+            // parallel (sequential was ~3x the slowest feed on
+            // every refresh), and each falls back to the same
+            // blog's atom.xml when index.rdf fails or parses
+            // to 0 items (error page / format drift), so one
+            // broken feed shape cannot fail the whole source.
             String[][] feeds = {
                 {"オレ的ゲーム速報＠刃", "https://jin115.com/index.rdf",
-                 "jin115"},
+                 "jin115", "https://jin115.com/atom.xml"},
                 {"ハムスター速報", "https://hamusoku.com/index.rdf",
-                 "hamusoku"},
+                 "hamusoku", "https://hamusoku.com/atom.xml"},
                 {"痛いニュース", "https://itainews.com/index.rdf",
-                 "itainews"},
+                 "itainews", "https://itainews.com/atom.xml"},
             };
-            items = new ArrayList<>();
-            Exception error = null;
+            List<List<JSONObject>> perFeed =
+                    new ArrayList<>();
+            List<Exception> feedErrors = new ArrayList<>();
+            List<Runnable> feedTasks = new ArrayList<>();
             for (String[] feed : feeds) {
                 if (!param.isEmpty() && !param.equals(feed[2])) {
                     continue;
                 }
-                try {
-                    items.addAll(parseRdf(
-                            fetchFeedText(context, feed[1]),
-                            category, feed[0]));
-                } catch (Exception e) {
-                    error = e;
-                    Log.w(TAG, "matome " + feed[0] + " failed: "
-                            + shortError(e));
+                int slot = perFeed.size();
+                perFeed.add(null);
+                feedErrors.add(null);
+                feedTasks.add(() -> {
+                    try {
+                        List<JSONObject> parsed = parseRdf(
+                                fetchFeedText(context, feed[1]),
+                                category, feed[0]);
+                        if (parsed.isEmpty()) {
+                            throw new java.io.IOException(
+                                    feed[0] + " RDF 0件");
+                        }
+                        perFeed.set(slot, parsed);
+                    } catch (Exception rdfError) {
+                        try {
+                            List<JSONObject> parsed =
+                                    parseMatomeAtom(
+                                            fetchFeedText(
+                                                    context,
+                                                    feed[3]),
+                                            category, feed[0]);
+                            if (parsed.isEmpty()) {
+                                throw rdfError;
+                            }
+                            Log.w(TAG, "matome " + feed[0]
+                                    + " RDF failed ("
+                                    + shortError(rdfError)
+                                    + "); atom.xml fallback ok");
+                            perFeed.set(slot, parsed);
+                        } catch (Exception e) {
+                            feedErrors.set(slot, e);
+                            Log.w(TAG, "matome " + feed[0]
+                                    + " failed: "
+                                    + shortError(e));
+                        }
+                    }
+                });
+            }
+            runParallel(feedTasks);
+            items = new ArrayList<>();
+            Exception error = null;
+            for (int i = 0; i < perFeed.size(); i++) {
+                if (perFeed.get(i) != null) {
+                    items.addAll(perFeed.get(i));
+                } else if (feedErrors.get(i) != null) {
+                    error = feedErrors.get(i);
                 }
             }
             if (items.isEmpty() && error != null) throw error;
@@ -8192,16 +8326,32 @@ final class NewsStore {
             String defaultSource) throws Exception {
         List<JSONObject> items = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        // Any <item> shape: livedoor RDF 1.0 carries
+        // rdf:about, but a plain RSS 2.0 <item> (or extra
+        // attributes / single quotes) must not parse to
+        // 0 items and fail the whole source.
         Matcher m = Pattern.compile(
-                "<item\\s+rdf:about=\"[^\"]*\">(.*?)</item>",
+                "<item(?=[\\s>])([^>]*)>(.*?)</item>",
                 Pattern.DOTALL).matcher(rdf);
         while (m.find()) {
-            String block = m.group(1);
+            String block = m.group(2);
             String title = unescape(tag(block, "title")).trim();
             String url = unescape(tag(block, "link")).trim();
+            if (url.isEmpty()) {
+                Matcher about = Pattern.compile(
+                        "rdf:about=[\"']([^\"']+)[\"']")
+                        .matcher(m.group(1));
+                if (about.find()) {
+                    url = unescape(about.group(1)).trim();
+                }
+            }
             if (title.isEmpty() || url.isEmpty()
                     || !seen.add(url)) continue;
             long pubEpoch = parseIsoDate(tag(block, "dc:date"));
+            if (pubEpoch == 0) {
+                pubEpoch = parseRfc822Date(
+                        tag(block, "pubDate"));
+            }
             String source = defaultSource;
             if (source.isEmpty()) {
                 try {
@@ -8253,6 +8403,82 @@ final class NewsStore {
             } else {
                 item.put("description", body);
             }
+            items.add(item);
+        }
+        return items;
+    }
+
+    /** Tag text allowing attributes on the opening tag
+     *  (Atom <content type="html">, <summary type="html">). */
+    private static String attrTag(String block, String name) {
+        Matcher m = Pattern.compile(
+                "<" + name + "(?:\\s[^>]*)?>"
+                        + "(?:<!\\[CDATA\\[)?(.*?)(?:]]>)?</"
+                        + name + ">",
+                Pattern.DOTALL).matcher(block);
+        return m.find() ? m.group(1).trim() : "";
+    }
+
+    /**
+     * livedoor-blog Atom (atom.xml) fallback for 5chまとめ,
+     * same teaser-only shape as the RDF: title / link href /
+     * published / CDATA content with image + 続きを読む.
+     * Body stays empty so enrichExternal fetches the article
+     * page, exactly like parseRdf items.
+     */
+    static List<JSONObject> parseMatomeAtom(String atom,
+            String category, String defaultSource)
+            throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Matcher m = Pattern.compile(
+                "<entry(?:\\s[^>]*)?>(.*?)</entry>",
+                Pattern.DOTALL).matcher(atom);
+        while (m.find()) {
+            String block = m.group(1);
+            String title = unescape(
+                    attrTag(block, "title")).trim();
+            String url = "";
+            Matcher links = Pattern.compile(
+                    "<link[^>]+href=[\"']([^\"']+)[\"'][^>]*>")
+                    .matcher(block);
+            while (links.find()) {
+                String href = unescape(links.group(1)).trim();
+                if (url.isEmpty()) url = href;
+                if (links.group().contains("alternate")
+                        || href.contains("/archives/")) {
+                    url = href;
+                    break;
+                }
+            }
+            if (title.isEmpty() || url.isEmpty()
+                    || !seen.add(url)) continue;
+            long pubEpoch = parseIsoDate(
+                    attrTag(block, "published"));
+            if (pubEpoch == 0) {
+                pubEpoch = parseIsoDate(
+                        attrTag(block, "updated"));
+            }
+            JSONObject item = externalItem(category, title, url,
+                    defaultSource, pubEpoch);
+            String content = attrTag(block, "content");
+            if (content.isEmpty()) {
+                content = attrTag(block, "summary");
+            }
+            String contentHtml = unescape(content);
+            Matcher img = Pattern.compile(
+                    "<img[^>]+src=[\"']([^\"']+)[\"']")
+                    .matcher(contentHtml);
+            if (img.find()) {
+                item.put("rssImage", img.group(1));
+            }
+            String teaser = stripTags(contentHtml
+                    .replaceAll("(?i)<br[^>]*>", "\n")
+                    .replaceAll("(?i)</(p|div|li)>", "\n"))
+                    .replaceAll("\n{3,}", "\n\n").trim();
+            item.put("description", cleanBody(teaser));
+            item.put("commentsDisabled", true);
+            item.put("commentsExhausted", true);
             items.add(item);
         }
         return items;

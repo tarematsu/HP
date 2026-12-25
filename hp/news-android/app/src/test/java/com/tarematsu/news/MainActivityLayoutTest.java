@@ -1419,6 +1419,72 @@ public class MainActivityLayoutTest {
         assertTrue("matome comments disabled",
                 items.get(0).optBoolean("commentsDisabled", false));
 
+        // 5chまとめ update-error regression (2026-12-25):
+        // plain <item> / single-quoted rdf:about shapes must
+        // not parse to 0 items, and the livedoor atom.xml
+        // fallback carries the same teaser-only items.
+        String plainItem = "<rss version=\"2.0\"><channel>"
+                + "<item><title>通常RSS見出し</title>"
+                + "<link>https://hamusoku.com/archives/1.html</link>"
+                + "<pubDate>Fri, 25 Dec 2026 10:00:00 +0900</pubDate>"
+                + "<description>概要</description></item>"
+                + "<item rdf:about='https://hamusoku.com/archives/2.html'>"
+                + "<title>aboutのみ見出し</title>"
+                + "<dc:date>2026-12-25T09:00:00+09:00</dc:date>"
+                + "</item></channel></rss>";
+        java.util.List<org.json.JSONObject> plain =
+                NewsStore.parseRdf(plainItem, "5chまとめ",
+                        "ハムスター速報");
+        assertTrue("plain item + rdf:about fallback parsed",
+                plain.size() == 2
+                        && plain.get(0).optLong("pubEpoch", 0) > 0
+                        && plain.get(1).optString("url").equals(
+                                "https://hamusoku.com/archives/2.html"));
+        String atom = "<feed xmlns=\"http://www.w3.org/2005/Atom\">"
+                + "<entry><title>Atom見出し</title>"
+                + "<link rel=\"alternate\" type=\"text/html\""
+                + " href=\"https://hamusoku.com/archives/3.html\"/>"
+                + "<published>2026-12-25T09:58:50+09:00</published>"
+                + "<updated>2026-12-25T01:14:39Z</updated>"
+                + "<content type=\"html\"><![CDATA["
+                + "<img src=\"https://example.com/a.jpg\" /><br>"
+                + "<a href=\"https://hamusoku.com/archives/3.html\">"
+                + "続きを読む</a>]]></content></entry></feed>";
+        java.util.List<org.json.JSONObject> atomItems =
+                NewsStore.parseMatomeAtom(atom, "5chまとめ",
+                        "ハムスター速報");
+        assertTrue("matome atom fallback parsed",
+                atomItems.size() == 1
+                        && atomItems.get(0).optString("url").equals(
+                                "https://hamusoku.com/archives/3.html")
+                        && atomItems.get(0).optLong("pubEpoch", 0) > 0
+                        && atomItems.get(0).optString("body").isEmpty()
+                        && atomItems.get(0).optString("rssImage")
+                                .equals("https://example.com/a.jpg")
+                        && !atomItems.get(0)
+                                .optString("description")
+                                .contains("続きを読む"));
+        // Background-job cancellation is not a source
+        // failure (no 更新失敗 record / failure backoff);
+        // real HTTP failures still are.
+        assertTrue("cancelled is not a refresh failure",
+                NewsStore.isRefreshCancellation(
+                        new java.io.IOException("cancelled"))
+                        && NewsStore.isRefreshCancellation(
+                                new java.util.concurrent
+                                        .ExecutionException(
+                                                new InterruptedException()))
+                        && !NewsStore.isRefreshCancellation(
+                                new java.io.IOException(
+                                        "HTTP 500 https://jin115.com/")));
+        // The UI watchdog must outlast a legitimate slow
+        // refresh (feed deadline + enrich parallel budget),
+        // or the slowest source's landing is discarded and
+        // its stale 更新失敗 stays on screen.
+        assertTrue("refresh watchdog outlasts enrich budget",
+                MainActivity.REFRESH_WATCHDOG_MS
+                        > NewsStore.PARALLEL_BUDGET_MS + 60_000);
+
         assertFalse("はてブ removed",
                 NewsStore.isSupportedCategory("はてブ"));
         assertTrue("external sources supported",
