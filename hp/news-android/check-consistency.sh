@@ -27,7 +27,14 @@ check "no LinkMovementMethod" "method.LinkMovementMethod" MuseChatViewer.java ab
 # TTS queue wedge: player must be rooted + watchdog.
 check "rooted voice player" "static MediaPlayer currentPlayer" FelisInbox.java present
 check "voice watchdog" "postDelayed(done" FelisInbox.java present
-check "audible stream pick" "audibleUsage" FelisInbox.java present
+# Read-aloud volume = device media volume (2026-12-25):
+# always USAGE_MEDIA, no notification/alarm reroute when
+# media is muted, no app-side setVolume override.
+check "voice media usage" "USAGE_MEDIA" FelisInbox.java present
+check "no audible reroute" "audibleUsage" FelisInbox.java absent
+check "no notification usage voice" "USAGE_NOTIFICATION" FelisInbox.java absent
+check "no alarm usage voice" "USAGE_ALARM" FelisInbox.java absent
+check "no voice setVolume" "\.setVolume(" FelisInbox.java absent
 # Latest-wins voice (2026-12-25): new message abandons
 # the playing clip; TTS flushes instead of queueing.
 check "voice interrupt" "interruptVoice" FelisInbox.java present

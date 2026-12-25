@@ -5305,6 +5305,13 @@ public class MainActivityLayoutTest {
         assertFalse(FelisInbox.isWav(
                 "{\"error\":1}".getBytes()));
         assertFalse(FelisInbox.isWav(null));
+        // Read-aloud follows device media volume:
+        // USAGE_MEDIA speech for clip and TTS alike.
+        assertEquals(android.media.AudioAttributes.USAGE_MEDIA,
+                FelisInbox.voiceAttributes().getUsage());
+        assertEquals(
+                android.media.AudioAttributes.CONTENT_TYPE_SPEECH,
+                FelisInbox.voiceAttributes().getContentType());
         assertTrue(MailNotifier.NOTIFICATION_ID
                 != MailNotifier.SUMMARY_ID);
         assertFalse(MailNotifier.isStaleMailNotification(

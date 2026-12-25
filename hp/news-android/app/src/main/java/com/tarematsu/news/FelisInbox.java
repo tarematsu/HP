@@ -427,19 +427,14 @@ final class FelisInbox {
         AudioFocusRequest focus = null;
         try {
             java.nio.file.Files.write(file.toPath(), wav);
-            // Media stream muted (common on a phone kept
-            // quiet) = USAGE_MEDIA start() succeeds into
-            // silence and no fallback fires -- the
-            // 2026-12-25 "TTS読み上げできてない" report,
-            // with audio present on every cloud message.
-            // Route speech to the notification stream
-            // when media volume is 0 so it is audible.
-            int usage = audibleUsage(audioManager);
-            AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(usage)
-                    .setContentType(AudioAttributes
-                            .CONTENT_TYPE_SPEECH)
-                    .build();
+            // Read-aloud volume follows the device media
+            // volume (2026-12-25 user request): always
+            // USAGE_MEDIA, never reroute to the
+            // notification/alarm stream when media is
+            // muted, and never override the volume.
+            // Media volume 0 = silent read-aloud, by
+            // design, same as any media playback.
+            AudioAttributes attrs = voiceAttributes();
             if (audioManager != null) {
                 focus = new AudioFocusRequest.Builder(
                         AudioManager
@@ -457,7 +452,6 @@ final class FelisInbox {
             MediaPlayer player = new MediaPlayer();
             currentPlayer = player;
             player.setAudioAttributes(attrs);
-            player.setVolume(1f, 1f);
             player.setDataSource(file.getAbsolutePath());
             AudioFocusRequest held = focus;
             java.util.concurrent.atomic.AtomicBoolean
@@ -551,23 +545,17 @@ final class FelisInbox {
         }, "felis-voice-test").start();
     }
 
-    /** Pick a usage whose stream is actually audible:
-     *  media, else notification, else alarm. Routing to
-     *  a muted stream made start() "succeed" into silence
-     *  with no fallback (2026-12-25 reports). */
-    static int audibleUsage(AudioManager am) {
-        if (am == null) return AudioAttributes.USAGE_MEDIA;
-        if (am.getStreamVolume(AudioManager.STREAM_MUSIC)
-                > 0) {
-            return AudioAttributes.USAGE_MEDIA;
-        }
-        if (am.getStreamVolume(
-                AudioManager.STREAM_NOTIFICATION) > 0
-                && am.getRingerMode()
-                        != AudioManager.RINGER_MODE_SILENT) {
-            return AudioAttributes.USAGE_NOTIFICATION;
-        }
-        return AudioAttributes.USAGE_ALARM;
+    /** Read-aloud attributes: USAGE_MEDIA speech, so
+     *  both the chibi clip and the Android TTS fallback
+     *  follow the device media volume exactly
+     *  (2026-12-25 user request). No notification/alarm
+     *  reroute and no app-side volume override. */
+    static AudioAttributes voiceAttributes() {
+        return new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(
+                        AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build();
     }
 
     static String lastVoiceError(Context context) {
@@ -998,7 +986,7 @@ final class FelisInbox {
                                             .LANG_NOT_SUPPORTED) {
                                 tts.setLanguage(Locale.getDefault());
                             }
-                            applyTtsAttributes(context);
+                            applyTtsAttributes();
                             String queued;
                             while ((queued =
                                     pendingSpeech.poll())
@@ -1011,7 +999,7 @@ final class FelisInbox {
                     });
         }
         if (ttsReady) {
-            applyTtsAttributes(context);
+            applyTtsAttributes();
             int result = tts.speak(spoken,
                     TextToSpeech.QUEUE_FLUSH, null,
                     "felis-inbox");
@@ -1029,16 +1017,9 @@ final class FelisInbox {
         }
     }
 
-    private static void applyTtsAttributes(
-            Context context) {
+    private static void applyTtsAttributes() {
         if (tts == null) return;
-        AudioManager am = context.getSystemService(
-                AudioManager.class);
-        tts.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(audibleUsage(am))
-                .setContentType(
-                        AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build());
+        tts.setAudioAttributes(voiceAttributes());
     }
 
     /** Strip markdown/links so speech stays natural. */
