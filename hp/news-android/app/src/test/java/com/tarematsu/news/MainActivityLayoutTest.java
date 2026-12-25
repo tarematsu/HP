@@ -4222,39 +4222,29 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void tokenGraphDailyTotalsAndRange()
+    public void tokenGraphResetLabelAndFill()
             throws Exception {
-        // Three-row header data (2026-12-26): period
-        // range for the left date, percent for the right,
-        // daily totals for the graph (last 7, today last).
+        // Three-row header (2026-12-26): horizontal bar
+        // on a 100% scale, reset date on the left,
+        // percent on the right.
         org.json.JSONObject json = new org.json.JSONObject(
                 "{\"periodStart\":\"2026-12-24T03:50:00Z\","
-                + "\"periodEnd\":\"2026-12-31T03:50:00Z\","
-                + "\"daily\":["
-                + "{\"date\":\"2026-12-24\",\"input\":0,"
-                + "\"output\":7000000},"
-                + "{\"date\":\"2026-12-25\",\"input\":0,"
-                + "\"output\":21000000},"
-                + "{\"date\":\"2026-12-26\",\"input\":0,"
-                + "\"output\":3000000}]}");
-        assertEquals("12/24〜12/31", MuseChatViewer
-                .parseTokenPeriodRangeLabel(json));
+                + "\"periodEnd\":\"2026-12-31T03:50:00Z\"}");
+        assertEquals("12/31リセット", MuseChatViewer
+                .parseTokenResetLabel(json));
+        assertEquals("", MuseChatViewer
+                .parseTokenResetLabel(
+                        new org.json.JSONObject("{}")));
         assertEquals("44%",
                 MuseChatViewer.tokenPercentLabel(44));
         assertEquals("42.4%",
                 MuseChatViewer.tokenPercentLabel(42.4));
-        double[] totals = MuseChatViewer
-                .parseTokenDailyTotals(json);
-        assertEquals(3, totals.length);
-        assertEquals(21_000_000, totals[1], 0.001);
-        int[] heights = MuseChatViewer
-                .tokenBarHeights(totals);
-        assertEquals(33, heights[0]);
-        assertEquals(100, heights[1]);
-        assertEquals(14, heights[2]);
-        assertEquals(0, MuseChatViewer
-                .parseTokenDailyTotals(
-                        new org.json.JSONObject("{}")).length);
+        assertEquals(44f, MuseChatViewer
+                .tokenBarFillPercent(44), 0.001);
+        assertEquals(0f, MuseChatViewer
+                .tokenBarFillPercent(-1), 0.001);
+        assertEquals(100f, MuseChatViewer
+                .tokenBarFillPercent(120), 0.001);
     }
 
     @Test

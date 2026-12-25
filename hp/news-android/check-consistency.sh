@@ -206,12 +206,18 @@ check "token bar render" "renderTokenUsage" MuseChatViewer.java present
 check "token label period" "parseTokenPeriodLabel" MuseChatViewer.java present
 check "token label fallback" "今期" MuseChatViewer.java present
 check "token label not weekly" "今週" MuseChatViewer.java absent
-# Three-row token header + hourly daily graph (2026-12-26):
-# title / graph / date left + percent right.
+# Three-row token header (2026-12-26): title /
+# horizontal 100%-scale bar / reset date left + percent right.
 check "token three rows title" 'tv("トークン使用量"' MuseChatViewer.java present
-check "token daily totals parse" "parseTokenDailyTotals" MuseChatViewer.java present
-check "token bar heights" "tokenBarHeights" MuseChatViewer.java present
-check "token period range" "parseTokenPeriodRangeLabel" MuseChatViewer.java present
+check "token reset label" "parseTokenResetLabel" MuseChatViewer.java present
+check "token reset suffix" "リセット" MuseChatViewer.java present
+check "token bar fill 100 scale" "tokenBarFillPercent" MuseChatViewer.java present
+check "token no daily bars" "tokenBarHeights" MuseChatViewer.java absent
+check "token no period range" "parseTokenPeriodRangeLabel" MuseChatViewer.java absent
+# Resident room label: env cache key bumped so the old
+# one-char 室 line cannot survive an update (2026-12-26).
+check "env summary cache v5" "environmentSummaryTextV5" NewsStore.java present
+check "env summary no v4" "environmentSummaryTextV4" NewsStore.java absent
 # Resident notification labels (2026-12-26): 気温/室温, no mark.
 check "resident temp label" "\"気温\"" NewsStore.java present
 check "resident room label" "\"室温\"" NewsStore.java present

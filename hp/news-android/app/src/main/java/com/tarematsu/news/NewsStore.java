@@ -4227,10 +4227,14 @@ final class NewsStore {
     // prefs so building the notification never touches the
     // network. Fetches are throttled and piggyback on the
     // mail IDLE reconnect cadence.
+    // v5: 室 -> 室温 label (2026-12-26). The v4 cache
+    // held old-format text for up to 24h, so the device
+    // kept showing 室 after 1.8.258 fixed the formatter;
+    // the new key drops that cached line at once.
     private static final String KEY_ENV_SUMMARY =
-            "environmentSummaryTextV4";
+            "environmentSummaryTextV5";
     private static final String KEY_ENV_SUMMARY_AT =
-            "environmentSummaryAtV4";
+            "environmentSummaryAtV5";
     private static final String KEY_ENV_FETCH_AT =
             "environmentFetchAt";
     // The native telemetry source can pause for hours (PC off,
@@ -4278,8 +4282,13 @@ final class NewsStore {
             String text = prefs.getString(KEY_ENV_SUMMARY, null);
             long at = prefs.getLong(KEY_ENV_SUMMARY_AT, 0);
             if (text == null) return null;
-            return environmentSummaryFresh(
-                    at, System.currentTimeMillis()) ? text : null;
+            if (!environmentSummaryFresh(
+                    at, System.currentTimeMillis())) {
+                return null;
+            }
+            // Legacy cached lines may still carry the old
+            // one-char label; never show it again.
+            return text.replaceFirst("^室(?=[0-9])", "室温");
         } catch (Exception e) {
             return null;
         }
