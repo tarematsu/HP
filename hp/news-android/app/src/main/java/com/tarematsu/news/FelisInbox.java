@@ -10,7 +10,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 
 import org.json.JSONArray;
@@ -232,8 +236,48 @@ final class FelisInbox {
         speak(context, text);
     }
 
+    // Chibi-tts playback queue (2026-12-25 re-fix: voice
+    // gone on the phone while cloud state carried audio on
+    // every message and the tablet synth produced real
+    // WAV). The old path created MediaPlayer on the poll
+    // thread (no Looper: completion/error callbacks are
+    // unreliable there) with USAGE_ASSISTANT, whose stream
+    // can sit muted independently of media volume on some
+    // devices -- start() "succeeded", so the Android-TTS
+    // fallback never fired and nothing was heard. Now:
+    // download (one retry) on the poll thread, play on the
+    // main Looper as USAGE_MEDIA speech with transient
+    // audio focus, verify isPlaying, and only then fall
+    // back to Android TTS. Sequential queue so back-to-back
+    // replies do not cut each other off.
+    private static final Handler MAIN =
+            new Handler(Looper.getMainLooper());
+    private static final java.util.ArrayDeque<Runnable>
+            voiceQueue = new java.util.ArrayDeque<>();
+    private static boolean voicePlaying;
+
     private static boolean playAudio(
             Context context, long seq, String fallbackText) {
+        byte[] wav = downloadAudio(context, seq);
+        if (wav == null) {
+            // One retry: a transient fetch failure must not
+            // demote the chibi voice to Android TTS.
+            try { Thread.sleep(1000); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            wav = downloadAudio(context, seq);
+        }
+        if (wav == null) return false;
+        Context app = context.getApplicationContext();
+        byte[] audio = wav;
+        MAIN.post(() -> enqueueVoice(
+                app, seq, audio, fallbackText));
+        return true;
+    }
+
+    private static byte[] downloadAudio(
+            Context context, long seq) {
         try {
             String url = Routes.felisInboxUrl()
                     + "/audio?seq=" + seq;
@@ -245,50 +289,117 @@ final class FelisInbox {
                     "Bearer " + Pairing.bearer(context));
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(30000);
-            if (conn.getResponseCode() != 200) return false;
+            if (conn.getResponseCode() != 200) return null;
             byte[] wav;
             try (InputStream in = conn.getInputStream()) {
                 wav = NewsStore.readAll(in, 8 * 1024 * 1024);
             } finally {
                 conn.disconnect();
             }
-            if (!isWav(wav)) return false;
-            java.io.File file = new java.io.File(
-                    context.getCacheDir(),
-                    "felis-voice-" + seq + ".wav");
+            return isWav(wav) ? wav : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void enqueueVoice(Context context, long seq,
+            byte[] wav, String fallbackText) {
+        synchronized (voiceQueue) {
+            voiceQueue.add(() -> playVoiceNow(
+                    context, seq, wav, fallbackText));
+            if (voicePlaying) return;
+            voicePlaying = true;
+        }
+        runNextVoice();
+    }
+
+    private static void runNextVoice() {
+        Runnable next;
+        synchronized (voiceQueue) {
+            next = voiceQueue.poll();
+            if (next == null) voicePlaying = false;
+        }
+        if (next != null) next.run();
+    }
+
+    private static void playVoiceNow(Context context, long seq,
+            byte[] wav, String fallbackText) {
+        java.io.File file = new java.io.File(
+                context.getCacheDir(),
+                "felis-voice-" + seq + ".wav");
+        AudioManager audioManager = context.getSystemService(
+                AudioManager.class);
+        AudioFocusRequest focus = null;
+        try {
             java.nio.file.Files.write(file.toPath(), wav);
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes
+                            .CONTENT_TYPE_SPEECH)
+                    .build();
+            if (audioManager != null) {
+                focus = new AudioFocusRequest.Builder(
+                        AudioManager
+                                .AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(attrs)
+                        .build();
+                audioManager.requestAudioFocus(focus);
+            }
             MediaPlayer player = new MediaPlayer();
-            player.setAudioAttributes(
-                    new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes
-                                    .USAGE_ASSISTANT)
-                            .setContentType(AudioAttributes
-                                    .CONTENT_TYPE_SPEECH)
-                            .build());
+            player.setAudioAttributes(attrs);
+            player.setVolume(1f, 1f);
             player.setDataSource(file.getAbsolutePath());
-            player.setOnCompletionListener(mp -> {
-                mp.release();
+            AudioFocusRequest held = focus;
+            Runnable done = () -> {
+                try { player.release(); } catch (Exception ignored) {}
                 file.delete();
-            });
+                if (audioManager != null && held != null) {
+                    audioManager.abandonAudioFocusRequest(held);
+                }
+                runNextVoice();
+            };
+            player.setOnCompletionListener(mp -> done.run());
             player.setOnErrorListener((mp, what, extra) -> {
-                // Playback died after prepare: fall back to
-                // Android TTS instead of staying silent.
-                mp.release();
-                file.delete();
+                done.run();
                 speak(context, fallbackText);
                 return true;
             });
             player.prepare();
             if (player.getDuration() <= 0) {
-                player.release();
-                file.delete();
-                return false;
+                done.run();
+                speak(context, fallbackText);
+                return;
             }
             player.start();
-            return true;
+            if (!player.isPlaying()) {
+                done.run();
+                speak(context, fallbackText);
+            }
         } catch (Exception e) {
-            return false;
+            file.delete();
+            if (audioManager != null && focus != null) {
+                audioManager.abandonAudioFocusRequest(focus);
+            }
+            runNextVoice();
+            speak(context, fallbackText);
         }
+    }
+
+    /** Settings voice test (2026-12-25): replay the most
+     *  recent chibi-tts clip so the user can verify the
+     *  tablet voice actually sounds on this phone; Android
+     *  TTS sample only when no clip exists yet. Runs the
+     *  download off the UI thread. */
+    static void testVoice(Context context) {
+        Context app = context.getApplicationContext();
+        new Thread(() -> {
+            long seq = prefs(app).getLong(KEY_LAST_SEQ, 0);
+            if (seq > 0 && playAudio(app, seq,
+                    "フェリスの声のテストだよ")) {
+                return;
+            }
+            speak(app, "フェリスの声のテストだよ");
+        }, "felis-voice-test").start();
     }
 
     /** RIFF/WAVE header check: an error body served with

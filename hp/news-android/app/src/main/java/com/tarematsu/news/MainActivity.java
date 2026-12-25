@@ -2535,6 +2535,14 @@ public class MainActivity extends Activity {
             refreshVoice.run();
         });
         panel.addView(voice);
+        // Voice test: replay the latest chibi-tts clip so
+        // a silent phone is diagnosable from settings
+        // (2026-12-25 voice-gone report).
+        TextView voiceTest = tv("読み上げテスト", 14, BLUE, false);
+        voiceTest.setPadding(0, dp(6), 0, 0);
+        voiceTest.setOnClickListener(v ->
+                FelisInbox.testVoice(this));
+        panel.addView(voiceTest);
         // In-app reply (2026-12-25): notification RemoteInput
         // alone left no visible failure reason and no way to
         // send when the notification is gone.
