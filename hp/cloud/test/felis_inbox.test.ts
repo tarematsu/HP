@@ -146,6 +146,37 @@ describe("felis inbox", () => {
       .toEqual(["user:質問", "felis:答え", "user:アプリから"]);
   });
 
+  it("streams partials to history only, cleared by final",
+      async () => {
+    const env = makeEnv();
+    await receiveFelisInbox(post({
+      id: "s1", text: "生成中だよ。", partial: true,
+      rev: 123, ts: Date.now(),
+    }), env);
+    // Resident seq inbox must not see the partial.
+    const inbox = await (await readFelisInbox(get(0), env))
+      .json() as { seq: number; messages: unknown[] };
+    expect(inbox.seq).toBe(0);
+    expect(inbox.messages).toEqual([]);
+    const history = await (await readFelisHistory(new Request(
+      "https://example.test/v1/felis-inbox/history"), env))
+      .json() as { partialId: string; partialRev: number;
+        messages: Array<{ text: string; partial?: boolean }> };
+    expect(history.partialId).toBe("s1");
+    expect(history.partialRev).toBe(123);
+    expect(history.messages).toHaveLength(1);
+    expect(history.messages[0].partial).toBe(true);
+    await receiveFelisInbox(
+      post({ id: "s1", text: "生成中だよ。完了。" }), env);
+    const after = await (await readFelisHistory(new Request(
+      "https://example.test/v1/felis-inbox/history"), env))
+      .json() as { partialId: string;
+        messages: Array<{ text: string; partial?: boolean }> };
+    expect(after.partialId).toBe("");
+    expect(after.messages).toHaveLength(1);
+    expect(after.messages[0].partial).toBeUndefined();
+  });
+
   it("rejects empty id/text", async () => {
     const env = makeEnv();
     expect((await receiveFelisInbox(

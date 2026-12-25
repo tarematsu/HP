@@ -39,6 +39,7 @@ import type { Env } from "./sources";
 //    sorted by ts, last 50 kept per side in R2.
 
 const KEY = "felis-inbox/state.json";
+const PARTIAL_KEY = "felis-inbox/partial.json";
 const REPLY_KEY = "felis-inbox/replies.json";
 const MAX_MESSAGES = 50;
 const MAX_TEXT_CHARS = 4000;
@@ -86,6 +87,35 @@ async function loadState(
   }
 }
 
+interface FelisPartial {
+  id: string; text: string; ts: number; rev: number;
+}
+
+async function loadPartial(
+  env: Env,
+): Promise<FelisPartial | null> {
+  if (!env.DATA_BUCKET) return null;
+  try {
+    const object = await env.DATA_BUCKET.get(PARTIAL_KEY);
+    if (!object) return null;
+    const parsed = JSON.parse(await object.text()) as
+      Partial<FelisPartial>;
+    if (typeof parsed.id !== "string"
+        || typeof parsed.text !== "string"
+        || !parsed.text) return null;
+    // A partial older than 3 minutes is a dead generation;
+    // never surface it as if it were live.
+    const ts = typeof parsed.ts === "number" ? parsed.ts : 0;
+    if (Date.now() - ts > 180_000) return null;
+    return {
+      id: parsed.id, text: parsed.text, ts,
+      rev: typeof parsed.rev === "number" ? parsed.rev : ts,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function receiveFelisInbox(
   request: Request, env: Env,
 ): Promise<Response> {
@@ -102,6 +132,20 @@ export async function receiveFelisInbox(
   if (!id || !text) return json({ error: "id/text required" }, { status: 400 });
   const ts = typeof body.ts === "number" && body.ts > 0
     ? body.ts : Date.now();
+  // Streaming partial (2026-12-25 immediacy): the bridge
+  // posts sentence-sized prefixes while the reply is still
+  // generating, so the Muse tab shows text as it arrives.
+  // Kept in its own object so the resident notification/
+  // voice path (seq-based) never fires on a partial.
+  if (body.partial === true) {
+    const rev = typeof body.rev === "number" ? body.rev : ts;
+    if (env.DATA_BUCKET) {
+      await env.DATA_BUCKET.put(PARTIAL_KEY, JSON.stringify(
+        { id, text, ts, rev }),
+        { httpMetadata: { contentType: "application/json" } });
+    }
+    return json({ ok: true, partial: true });
+  }
   const state = await loadState(env);
   const existing = state.messages.find(m => m.id === id);
   if (existing) {
@@ -133,6 +177,7 @@ export async function receiveFelisInbox(
     }
   }
   if (env.DATA_BUCKET) {
+    await env.DATA_BUCKET.delete(PARTIAL_KEY).catch(() => {});
     await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
       httpMetadata: { contentType: "application/json" },
     });
@@ -160,7 +205,7 @@ export async function readFelisInbox(
       return json({ seq: state.seq, messages });
     }
     await new Promise(r => setTimeout(r,
-      Math.min(1000, deadline - Date.now())));
+      Math.min(300, deadline - Date.now())));
   }
 }
 
@@ -249,7 +294,7 @@ export async function readFelisReplies(
       return json({ seq: state.seq, messages });
     }
     await new Promise(r => setTimeout(r,
-      Math.min(1000, deadline - Date.now())));
+      Math.min(300, deadline - Date.now())));
   }
 }
 
@@ -262,10 +307,12 @@ export async function readFelisHistory(
   const known = params.get("known") ?? "";
   const deadline = Date.now() + waitSec * 1000;
   for (;;) {
-    const [felis, user] = await Promise.all([
+    const [felis, user, partial] = await Promise.all([
       loadState(env), loadState(env, REPLY_KEY),
+      loadPartial(env),
     ]);
-    const stamp = `${felis.seq}:${user.seq}`;
+    const stamp = `${felis.seq}:${user.seq}:`
+      + (partial ? `${partial.id}@${partial.rev}` : "");
     if (stamp !== known || Date.now() >= deadline) {
       const messages = [
         ...felis.messages.map(m => ({
@@ -276,14 +323,22 @@ export async function readFelisHistory(
           role: "user", seq: m.seq, id: m.id,
           text: m.text, ts: m.ts,
         })),
+        ...(partial
+            && !felis.messages.some(m => m.id === partial.id)
+          ? [{ role: "felis", seq: felis.seq + 1,
+              id: partial.id, text: partial.text,
+              ts: partial.ts, partial: true }]
+          : []),
       ].sort((a, b) => a.ts - b.ts
         || (a.role === b.role ? a.seq - b.seq
           : a.role === "user" ? -1 : 1));
       return json({
-        felisSeq: felis.seq, userSeq: user.seq, messages,
+        felisSeq: felis.seq, userSeq: user.seq,
+        partialRev: partial?.rev ?? 0,
+        partialId: partial?.id ?? "", messages,
       });
     }
     await new Promise(r => setTimeout(r,
-      Math.min(1000, deadline - Date.now())));
+      Math.min(300, deadline - Date.now())));
   }
 }

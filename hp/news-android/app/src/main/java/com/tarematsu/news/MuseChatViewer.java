@@ -66,13 +66,20 @@ final class MuseChatViewer {
         final String text;
         final long ts;
         final boolean pending;
+        final boolean partial;
 
         Message(String role, String text, long ts,
                 boolean pending) {
+            this(role, text, ts, pending, false);
+        }
+
+        Message(String role, String text, long ts,
+                boolean pending, boolean partial) {
             this.role = role;
             this.text = text;
             this.ts = ts;
             this.pending = pending;
+            this.partial = partial;
         }
     }
 
@@ -327,7 +334,8 @@ final class MuseChatViewer {
         bodyParams.rightMargin = dp(user ? 0 : 56);
         wrap.addView(body, bodyParams);
         TextView meta = tv(timeLabel(message.ts)
-                + (message.pending ? " 送信中…" : ""),
+                + (message.pending ? " 送信中…" : "")
+                + (message.partial ? " 生成中…" : ""),
                 10, FAINT, false);
         meta.setPadding(dp(6), dp(2), dp(6), 0);
         wrap.addView(meta);
@@ -391,7 +399,7 @@ final class MuseChatViewer {
                 sending = false;
                 if (!visible) return;
                 if (detail.isEmpty()) {
-                    setStatus("");
+                    setStatus("フェリス考え中…");
                     // The queued message comes back through
                     // history; drop the optimistic copy then.
                     refreshNow();
@@ -462,8 +470,12 @@ final class MuseChatViewer {
                         StandardCharsets.UTF_8);
             }
             JSONObject result = new JSONObject(json);
+            String partialId = result.optString("partialId", "");
             String stamp = result.optLong("felisSeq", 0)
-                    + ":" + result.optLong("userSeq", 0);
+                    + ":" + result.optLong("userSeq", 0) + ":"
+                    + (partialId.isEmpty() ? ""
+                        : partialId + "@"
+                            + result.optLong("partialRev", 0));
             JSONArray array = result.optJSONArray("messages");
             List<Message> fetched = new ArrayList<>();
             if (array != null) {
@@ -475,7 +487,8 @@ final class MuseChatViewer {
                     fetched.add(new Message(
                             item.optString("role", "felis"),
                             text, item.optLong("ts", 0),
-                            false));
+                            false,
+                            item.optBoolean("partial", false)));
                 }
             }
             handler.post(() -> {
@@ -485,7 +498,11 @@ final class MuseChatViewer {
                 boolean atBottom = isNearBottom();
                 messages.clear();
                 messages.addAll(fetched);
-                setStatus("");
+                boolean streaming = false;
+                for (Message m : fetched) {
+                    if (m.partial) streaming = true;
+                }
+                setStatus(streaming ? "生成中…" : "");
                 render(atBottom);
             });
         } finally {
