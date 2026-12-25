@@ -15,7 +15,6 @@ import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
-import android.speech.tts.TextToSpeech;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -25,7 +24,6 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -98,14 +96,6 @@ final class FelisInbox {
     static final int SUMMARY_ID = 4399;
     private static final long POLL_MS = 1_000;
     private static final long BACKOFF_MS = 60_000;
-
-    private static TextToSpeech tts;
-    private static volatile boolean ttsReady;
-    // Speech requested before TTS finished initializing:
-    // the first fallback utterance used to be dropped
-    // silently (2026-12-25 voice-gone report).
-    private static final java.util.ArrayDeque<String>
-            pendingSpeech = new java.util.ArrayDeque<>();
 
     private FelisInbox() {}
 
@@ -311,32 +301,27 @@ final class FelisInbox {
             // again from the top.
             return;
         }
-        // Same chibi-tts voice as the tablet panel when the
-        // bridge synthesized audio (2026-12-24 user request);
-        // Android TTS is only the fallback.
-        if (audioSeq > 0
-                && playAudio(context, audioSeq, text)) {
-            return;
+        // Chibi-tts only (2026-12-26 user request: no
+        // platform-TTS fallback). No synthesized audio,
+        // or a failed download, means silent skip.
+        if (audioSeq > 0) {
+            playAudio(context, audioSeq);
+        } else {
+            // Latest wins even in silence: do not keep
+            // reading the previous message aloud.
+            interruptVoice();
         }
-        speak(context, text);
     }
 
-    // Chibi-tts playback queue (2026-12-25 re-fix: voice
-    // gone on the phone while cloud state carried audio on
-    // every message and the tablet synth produced real
-    // WAV). The old path created MediaPlayer on the poll
-    // thread (no Looper: completion/error callbacks are
-    // unreliable there) with USAGE_ASSISTANT, whose stream
-    // can sit muted independently of media volume on some
-    // devices -- start() "succeeded", so the Android-TTS
-    // fallback never fired and nothing was heard. Now:
-    // download (one retry) on the poll thread, play on the
-    // main Looper as USAGE_MEDIA speech with transient
-    // audio focus, verify isPlaying, and only then fall
-    // back to Android TTS. Latest wins (2026-12-25 user
-    // request): a new message abandons the clip playing
-    // and anything queued, and reads the new one instead
-    // of waiting its turn.
+    // Chibi-tts playback queue. Download (one retry) on
+    // the poll thread, play on the main Looper as
+    // USAGE_MEDIA speech with transient audio focus.
+    // Latest wins (2026-12-25 user request): a new
+    // message abandons the clip playing and anything
+    // queued, and reads the new one instead of waiting
+    // its turn. Playback/download failure is a silent
+    // skip; there is no platform-TTS fallback
+    // (2026-12-26 user request).
     private static final Handler MAIN =
             new Handler(Looper.getMainLooper());
     private static final java.util.ArrayDeque<Runnable>
@@ -434,12 +419,12 @@ final class FelisInbox {
                 return;
             }
             if (audio != null) {
-                playVoiceNow(app, vseq, audio, text, gen);
+                playVoiceNow(app, vseq, audio, gen);
             } else {
-                // Synthesis failed on the bridge: speak
-                // this sentence with Android TTS in queue
-                // order instead of leaving a gap.
-                speakChunk(app, text, gen);
+                // Synthesis/download failed for this
+                // sentence: skip it silently, in order,
+                // and move on to the next chunk.
+                runNextVoice();
             }
         };
         java.util.List<Runnable> ready =
@@ -463,8 +448,8 @@ final class FelisInbox {
     /** Final text arrived: if its chunks are the stream
      *  we are playing, record the total and merge (no
      *  re-read). False = chunks were missed entirely
-     *  (app off / voice toggled), caller falls back to
-     *  the whole-clip / TTS path. */
+     *  (app off / voice toggled), caller uses the
+     *  whole-clip path instead. */
     private static boolean mergeStreamedVoice(
             String id, int voiceChunks) {
         synchronized (FelisInbox.class) {
@@ -512,15 +497,14 @@ final class FelisInbox {
     }
 
     private static boolean playAudio(
-            Context context, long seq, String fallbackText) {
+            Context context, long seq) {
         // Stop the previous clip now, not after the
         // download: the new message takes over at once.
         int gen = interruptVoice();
         byte[] wav = downloadAudio(context,
                 "/audio?seq=" + seq, "seq=" + seq);
         if (wav == null) {
-            // One retry: a transient fetch failure must not
-            // demote the chibi voice to Android TTS.
+            // One retry for a transient fetch failure.
             try { Thread.sleep(1000); }
             catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -529,15 +513,14 @@ final class FelisInbox {
                     "/audio?seq=" + seq, "seq=" + seq);
         }
         if (wav == null) {
-            // Stale: a newer message already took over;
-            // do not fall back to speaking this old text.
+            // Stale: a newer message already took over.
             return gen != voiceGeneration;
         }
         if (gen != voiceGeneration) return true;
         Context app = context.getApplicationContext();
         byte[] audio = wav;
         MAIN.post(() -> enqueueVoice(
-                app, seq, audio, fallbackText, gen));
+                app, seq, audio, gen));
         return true;
     }
 
@@ -580,7 +563,7 @@ final class FelisInbox {
     }
 
     private static void enqueueVoice(Context context, long seq,
-            byte[] wav, String fallbackText, int gen) {
+            byte[] wav, int gen) {
         if (gen != voiceGeneration) return;
         // Latest wins even if the interrupt post has not
         // run yet: drop queued clips and stop the current
@@ -595,7 +578,7 @@ final class FelisInbox {
         synchronized (voiceQueue) {
             voicePlaying = true;
         }
-        playVoiceNow(context, seq, wav, fallbackText, gen);
+        playVoiceNow(context, seq, wav, gen);
     }
 
     private static void runNextVoice() {
@@ -608,7 +591,7 @@ final class FelisInbox {
     }
 
     private static void playVoiceNow(Context context, long seq,
-            byte[] wav, String fallbackText, int gen) {
+            byte[] wav, int gen) {
         java.io.File file = new java.io.File(
                 context.getCacheDir(),
                 "felis-voice-" + seq + ".wav");
@@ -673,21 +656,16 @@ final class FelisInbox {
                 // text over the new message.
                 if (finished.get()) return true;
                 done.run();
-                if (gen == voiceGeneration) {
-                    speak(context, fallbackText);
-                }
                 return true;
             });
             player.prepare();
             if (player.getDuration() <= 0) {
                 done.run();
-                speak(context, fallbackText);
                 return;
             }
             player.start();
             if (!player.isPlaying()) {
                 done.run();
-                speak(context, fallbackText);
                 return;
             }
             // Watchdog: if completion/error never fire
@@ -708,17 +686,15 @@ final class FelisInbox {
                 audioManager.abandonAudioFocusRequest(focus);
             }
             runNextVoice();
-            if (gen == voiceGeneration) {
-                speak(context, fallbackText);
-            }
         }
     }
 
     /** Settings voice test (2026-12-25): replay the most
      *  recent chibi-tts clip so the user can verify the
-     *  tablet voice actually sounds on this phone; Android
-     *  TTS sample only when no clip exists yet. Runs the
-     *  download off the UI thread. */
+     *  tablet voice actually sounds on this phone.
+     *  Chibi path only; no clip yet means silence
+     *  (2026-12-26 user request). Runs the download off
+     *  the UI thread. */
     static void testVoice(Context context) {
         Context app = context.getApplicationContext();
         new Thread(() -> {
@@ -727,17 +703,13 @@ final class FelisInbox {
             if (seq <= 0) {
                 seq = prefs(app).getLong(KEY_LAST_SEQ, 0);
             }
-            if (seq > 0 && playAudio(app, seq,
-                    "フェリスの声のテストだよ")) {
-                return;
-            }
-            speak(app, "フェリスの声のテストだよ");
+            if (seq > 0) playAudio(app, seq);
         }, "felis-voice-test").start();
     }
 
     /** Read-aloud attributes: USAGE_MEDIA speech, so
-     *  both the chibi clip and the Android TTS fallback
-     *  follow the device media volume exactly
+     *  the chibi clip follows the device media volume
+     *  exactly
      *  (2026-12-25 user request). No notification/alarm
      *  reroute and no app-side volume override. */
     static AudioAttributes voiceAttributes() {
@@ -754,7 +726,7 @@ final class FelisInbox {
     }
 
     /** RIFF/WAVE header check: an error body served with
-     *  HTTP 200 must fall back to TTS, not to silence. */
+     *  HTTP 200 is rejected (silent skip), not played. */
     static boolean isWav(byte[] bytes) {
         return bytes != null && bytes.length > 44
                 && bytes[0] == 'R' && bytes[1] == 'I'
@@ -1149,193 +1121,4 @@ final class FelisInbox {
         manager.createNotificationChannel(channel);
     }
 
-    /** One streamed sentence via Android TTS, in queue
-     *  order (QUEUE_ADD, no interrupt): used only when
-     *  bridge synthesis failed for that chunk. Advances
-     *  the voice queue on utterance done/error, with a
-     *  watchdog so a lost callback cannot wedge it. */
-    private static void speakChunk(
-            Context context, String text, int gen) {
-        String spoken = spokenText(text);
-        if (spoken.isEmpty() || gen != voiceGeneration) {
-            runNextVoice();
-            return;
-        }
-        java.util.concurrent.atomic.AtomicBoolean advanced =
-                new java.util.concurrent.atomic
-                        .AtomicBoolean();
-        Runnable advance = () -> {
-            if (advanced.compareAndSet(false, true)) {
-                runNextVoice();
-            }
-        };
-        MAIN.postDelayed(advance,
-                spoken.length() * 350L + 5000L);
-        synchronized (FelisInbox.class) {
-            ensureTts(context, advance);
-            if (ttsReady && tts != null) {
-                applyTtsAttributes();
-                String utteranceId = "felis-chunk-" + gen
-                        + "-" + System.nanoTime();
-                chunkAdvanceByUtterance.put(
-                        utteranceId, advance);
-                int result = tts.speak(spoken,
-                        TextToSpeech.QUEUE_ADD, null,
-                        utteranceId);
-                if (result == TextToSpeech.ERROR) {
-                    advance.run();
-                }
-            } else {
-                pendingChunkSpeech.add(
-                        new String[] {spoken,
-                                String.valueOf(gen)});
-                // advance fires via the progress listener
-                // once init completes and it speaks; the
-                // watchdog above bounds the wait either way.
-                pendingChunkAdvance.add(advance);
-            }
-        }
-    }
-
-    private static final java.util.ArrayDeque<String[]>
-            pendingChunkSpeech = new java.util.ArrayDeque<>();
-    private static final java.util.ArrayDeque<Runnable>
-            pendingChunkAdvance = new java.util.ArrayDeque<>();
-    private static final java.util.Map<String, Runnable>
-            chunkAdvanceByUtterance =
-            new java.util.HashMap<>();
-
-    /** Create the TTS engine if needed; on init, flush
-     *  held whole-clip speech (latest only, QUEUE_FLUSH
-     *  semantics kept by speak()) and held chunk speech
-     *  in order. Caller holds the class lock. */
-    private static void ensureTts(Context context,
-            Runnable chunkAdvance) {
-        if (tts != null) return;
-        tts = new TextToSpeech(
-                context.getApplicationContext(), status -> {
-                    synchronized (FelisInbox.class) {
-                        ttsReady = status
-                                == TextToSpeech.SUCCESS;
-                        if (!ttsReady || tts == null) {
-                            Log.w(TAG, "TTS init failed");
-                            pendingSpeech.clear();
-                            String[] held;
-                            while ((held = pendingChunkSpeech
-                                    .poll()) != null) {
-                                Runnable adv =
-                                        pendingChunkAdvance
-                                                .poll();
-                                if (adv != null) adv.run();
-                            }
-                            tts = null;
-                            return;
-                        }
-                        int lang = tts.setLanguage(
-                                Locale.JAPANESE);
-                        if (lang == TextToSpeech
-                                        .LANG_MISSING_DATA
-                                || lang == TextToSpeech
-                                        .LANG_NOT_SUPPORTED) {
-                            tts.setLanguage(
-                                    Locale.getDefault());
-                        }
-                        applyTtsAttributes();
-                        tts.setOnUtteranceProgressListener(
-                            new android.speech.tts
-                                .UtteranceProgressListener() {
-                                @Override public void onStart(
-                                        String utteranceId) {}
-                                @Override public void onDone(
-                                        String utteranceId) {
-                                    Runnable adv;
-                                    synchronized (
-                                            FelisInbox.class) {
-                                        adv = chunkAdvanceByUtterance
-                                                .remove(
-                                                    utteranceId);
-                                    }
-                                    if (adv != null) {
-                                        adv.run();
-                                    }
-                                }
-                                @Override public void onError(
-                                        String utteranceId) {
-                                    onDone(utteranceId);
-                                }
-                            });
-                        String queued;
-                        while ((queued =
-                                pendingSpeech.poll())
-                                != null) {
-                            tts.speak(queued,
-                                    TextToSpeech.QUEUE_FLUSH,
-                                    null, "felis-inbox");
-                        }
-                        String[] held;
-                        while ((held = pendingChunkSpeech
-                                .poll()) != null) {
-                            Runnable adv = pendingChunkAdvance
-                                    .poll();
-                            String utteranceId =
-                                    "felis-chunk-" + held[1]
-                                    + "-" + System.nanoTime();
-                            if (adv != null) {
-                                chunkAdvanceByUtterance.put(
-                                        utteranceId, adv);
-                            }
-                            tts.speak(held[0],
-                                    TextToSpeech.QUEUE_ADD,
-                                    null, utteranceId);
-                        }
-                    }
-                });
-    }
-
-    private static synchronized void speak(
-            Context context, String text) {
-        String spoken = spokenText(text);
-        if (spoken.isEmpty()) return;
-        // Latest wins: abandon any chibi clip playing or
-        // queued, and flush Android TTS below instead of
-        // queueing behind the previous utterance.
-        interruptVoice();
-        pendingSpeech.clear();
-        ensureTts(context, null);
-        if (ttsReady) {
-            applyTtsAttributes();
-            int result = tts.speak(spoken,
-                    TextToSpeech.QUEUE_FLUSH, null,
-                    "felis-inbox");
-            if (result == TextToSpeech.ERROR) {
-                Log.w(TAG, "TTS speak ERROR; recreating");
-                ttsReady = false;
-                try { tts.shutdown(); } catch (Exception ignored) {}
-                tts = null;
-                speak(context, spoken);
-            }
-        } else {
-            // Hold only the latest utterance until init
-            // completes (pendingSpeech was cleared above).
-            pendingSpeech.add(spoken);
-        }
-    }
-
-    private static void applyTtsAttributes() {
-        if (tts == null) return;
-        tts.setAudioAttributes(voiceAttributes());
-    }
-
-    /** Strip markdown/links so speech stays natural. */
-    static String spokenText(String text) {
-        String out = text
-                .replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "")
-                .replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1")
-                .replaceAll("https?://\\S+", "")
-                .replaceAll("[#>*`_~|]", "")
-                .replaceAll("\\s+", " ")
-                .trim();
-        return out.length() > 600
-                ? out.substring(0, 600) : out;
-    }
 }

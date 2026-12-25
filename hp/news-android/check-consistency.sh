@@ -36,18 +36,20 @@ check "no notification usage voice" "USAGE_NOTIFICATION" FelisInbox.java absent
 check "no alarm usage voice" "USAGE_ALARM" FelisInbox.java absent
 check "no voice setVolume" "\.setVolume(" FelisInbox.java absent
 # Latest-wins voice (2026-12-25): new message abandons
-# the playing clip; TTS flushes instead of queueing.
+# the playing clip instead of queueing behind it.
 check "voice interrupt" "interruptVoice" FelisInbox.java present
-check "tts flush" "QUEUE_FLUSH" FelisInbox.java present
+# Chibi-tts only (2026-12-26 user request): no platform
+# TTS fallback anywhere in read-aloud; missing/failed
+# audio is a silent skip, streaming chunks included.
+check "no platform tts import" "android.speech.tts" FelisInbox.java absent
+check "no platform tts class" "TextToSpeech" FelisInbox.java absent
+check "no platform tts queue" "QUEUE_FLUSH|QUEUE_ADD" FelisInbox.java absent
 # Streaming voice (2026-12-25): sentence chunks play in
-# idx order during generation and merge into the final;
-# QUEUE_ADD is only the per-sentence Android-TTS fallback
-# inside speakChunk, whole utterances still QUEUE_FLUSH.
+# idx order during generation and merge into the final.
 check "voice stream chunks" "handleVoiceChunk" FelisInbox.java present
 check "voice stream order" "streamDrainOrder" FelisInbox.java present
 check "voice stream merge" "mergeStreamedVoice" FelisInbox.java present
 check "voice stream vafter" "vafter" FelisInbox.java present
-check "tts chunk queue-add" "QUEUE_ADD" FelisInbox.java present
 # Notification taps go through non-exported trampolines.
 check "felis trampoline" "FelisNotificationActivity" FelisInbox.java present
 check "no openMuse extra trust" "EXTRA_OPEN_MUSE, true" FelisInbox.java absent

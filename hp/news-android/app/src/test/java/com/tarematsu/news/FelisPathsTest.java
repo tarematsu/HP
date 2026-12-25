@@ -248,8 +248,8 @@ public class FelisPathsTest {
         setPrivate("currentPlayer", null);
         callPrivate("enqueueVoice",
                 new Class<?>[] {Context.class, long.class,
-                        byte[].class, String.class, int.class},
-                context(), 1L, new byte[64], "古い文", gen - 1);
+                        byte[].class, int.class},
+                context(), 1L, new byte[64], gen - 1);
         assertNull("stale clip must not start a player",
                 getPrivate("currentPlayer"));
     }
@@ -279,7 +279,7 @@ public class FelisPathsTest {
             throws Exception {
         // The final text merges when its chunks are the
         // stream already playing; a different id (chunks
-        // missed) falls back to whole-clip/TTS instead.
+        // missed) uses the whole-clip path instead.
         setPrivate("streamId", "m-stream");
         setPrivate("streamNextIdx", 2);
         Boolean merged = (Boolean) callPrivate(
@@ -296,22 +296,6 @@ public class FelisPathsTest {
         setPrivate("streamId", "");
         setPrivate("streamNextIdx", 0);
         setPrivate("streamTotal", -1);
-    }
-
-    @Test
-    public void spokenTextStripsMarkupAndCaps() {
-        assertEquals("見てね 写真",
-                FelisInbox.spokenText(
-                        "見てね [写真](sandbox://workspace/x.png)"));
-        assertEquals("リンク",
-                FelisInbox.spokenText(
-                        "[リンク](https://example.com)"));
-        assertEquals("",
-                FelisInbox.spokenText("https://example.com"));
-        StringBuilder longText = new StringBuilder();
-        for (int i = 0; i < 700; i++) longText.append('あ');
-        assertEquals(600, FelisInbox
-                .spokenText(longText.toString()).length());
     }
 
     @Test
