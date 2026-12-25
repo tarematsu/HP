@@ -196,6 +196,12 @@ check "no audio placeholder" 'return "音声が届いたよ"' ChatAttachments.ja
 check "enter newline multiline" "TYPE_TEXT_FLAG_MULTI_LINE" MuseChatViewer.java present
 check "enter not send action" "IME_ACTION_SEND" MuseChatViewer.java absent
 check "notification plain text" "ChatMarkdown.notificationText" FelisInbox.java present
+# Weekly token bar in the Felis tab header (2026-12-26):
+# percent + horizontal bar, paired R2 payload, stale hides.
+check "token usage route" "tokenUsageUrl" Routes.java present
+check "token percent parse" "parseWeeklyTokenPercent" MuseChatViewer.java present
+check "token bar render" "renderTokenUsage" MuseChatViewer.java present
+check "token label" "今週 " MuseChatViewer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

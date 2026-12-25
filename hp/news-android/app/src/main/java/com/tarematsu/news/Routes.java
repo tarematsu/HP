@@ -19,6 +19,7 @@ final class Routes {
     private static final int[] ASSETS_PATH = {68,3,67,78,18,27,26,72,6,28};
     private static final int[] CARD_USAGE_PATH = {68,3,67,78,16,9,27,73,95,26,6,21,2,22};
     private static final int[] ENVIRONMENT_PATH = {68,3,67,78,22,6,31,68,0,0,27,25,0,29,89};
+    private static final int[] TOKEN_USAGE_PATH = {68,3,67,78,7,7,2,72,28,66,0,7,4,20,72};
     private static final int[] WEATHER_PATH = {68,3,67,78,4,13,8,89,26,10,7};
     private static final int[] FELIS_INBOX_PATH = {68,3,67,78,21,13,5,68,1,66,28,26,7,28,85};
     private static final int[] PAIRING_REGISTER_PATH = {68,3,67,78,3,9,0,95,27,1,18,91,23,22,74,31,66,31,16,0};
@@ -68,6 +69,10 @@ final class Routes {
         return cloudBase() + decode(ENVIRONMENT_PATH);
     }
 
+
+    static String tokenUsageUrl() {
+        return cloudBase() + decode(TOKEN_USAGE_PATH);
+    }
 
     static String weatherUrl() {
         return cloudBase() + decode(WEATHER_PATH);

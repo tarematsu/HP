@@ -4188,6 +4188,41 @@ public class MainActivityLayoutTest {
         assertFalse(labelText.contains("サブ作業"));
     }
 
+@Test
+    public void weeklyTokenPercentParsesAndExpires()
+            throws Exception {
+        long now = 1_800_000_000_000L;
+        String fresh = java.time.Instant.ofEpochMilli(now)
+                .toString();
+        assertEquals(42.4, MuseChatViewer
+                .parseWeeklyTokenPercent(
+                        new org.json.JSONObject(
+                                "{\"weeklyPercent\":42.44,"
+                                + "\"updatedAt\":\"" + fresh
+                                + "\"}"), now), 0.001);
+        assertEquals("今週 42.4%",
+                MuseChatViewer.tokenUsageLabel(42.4));
+        assertEquals("今週 42%",
+                MuseChatViewer.tokenUsageLabel(42));
+        assertEquals("", MuseChatViewer.tokenUsageLabel(-1));
+        // Stale (>72h), missing and out-of-range hide.
+        String stale = java.time.Instant.ofEpochMilli(
+                now - 73L * 60 * 60 * 1000).toString();
+        assertEquals(-1, MuseChatViewer
+                .parseWeeklyTokenPercent(
+                        new org.json.JSONObject(
+                                "{\"weeklyPercent\":42,"
+                                + "\"updatedAt\":\"" + stale
+                                + "\"}"), now), 0.001);
+        assertEquals(-1, MuseChatViewer
+                .parseWeeklyTokenPercent(null, now), 0.001);
+        assertEquals(-1, MuseChatViewer
+                .parseWeeklyTokenPercent(
+                        new org.json.JSONObject(
+                                "{\"weeklyPercent\":101}"),
+                        now), 0.001);
+    }
+
     @Test
     public void pendingSendSurvivesUntilHistoryConfirms() {
         long now = System.currentTimeMillis();

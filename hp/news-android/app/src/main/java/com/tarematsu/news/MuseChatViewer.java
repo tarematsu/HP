@@ -245,6 +245,51 @@ final class MuseChatViewer {
         return out.toString();
     }
 
+    /** Weekly token usage for the tab header
+     *  (2026-12-26 user request: percent + horizontal bar
+     *  at the top right). Same R2 payload the Web panel
+     *  reads (aggregation job pushes weekly_percent,
+     *  paired-device GET, no D1 rows). Returns percent
+     *  0..100, or -1 when missing/invalid/too stale, in
+     *  which case the header shows nothing. The job
+     *  pushes once a day, so up to ~a day old is normal;
+     *  beyond 72h the number would mislead, so hide it. */
+    static final long TOKEN_MAX_AGE_MS =
+            72L * 60 * 60 * 1000;
+
+    static double parseWeeklyTokenPercent(
+            JSONObject json, long nowMs) {
+        if (json == null) return -1;
+        double percent = json.optDouble(
+                "weeklyPercent", Double.NaN);
+        if (!Double.isFinite(percent)
+                || percent < 0 || percent > 100) {
+            return -1;
+        }
+        String updatedAt = json.optString("updatedAt", "");
+        if (!updatedAt.isEmpty()) {
+            try {
+                long updatedMs = java.time.Instant
+                        .parse(updatedAt).toEpochMilli();
+                if (nowMs - updatedMs > TOKEN_MAX_AGE_MS) {
+                    return -1;
+                }
+            } catch (Exception ignored) {
+                return -1;
+            }
+        }
+        return Math.round(percent * 10) / 10.0;
+    }
+
+    /** "今週 42%" (one decimal only when needed). */
+    static String tokenUsageLabel(double percent) {
+        if (percent < 0) return "";
+        String value = percent == Math.floor(percent)
+                ? String.valueOf((long) percent)
+                : String.format(Locale.US, "%.1f", percent);
+        return "今週 " + value + "%";
+    }
+
     private final Activity activity;
     private final Supplier<LinearLayout> bottomNav;
     private final Runnable openSettings;
@@ -266,6 +311,12 @@ final class MuseChatViewer {
     private ScrollView scroll;
     private LinearLayout bubbleColumn;
     private TextView statusView;
+    private LinearLayout tokenBox;
+    private TextView tokenLabel;
+    private View tokenFill;
+    private View tokenSpacer;
+    private double tokenPercent = -1;
+    private long tokenFetchedAt;
     private LinearLayout workPanel;
     private TextView workPanelText;
     private String workPanelSignature = null;
@@ -401,9 +452,49 @@ final class MuseChatViewer {
         title.addView(titleSub);
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        View balance = new View(activity);
-        bar.addView(balance, new LinearLayout.LayoutParams(
-                dp(48), dp(1)));
+        // Weekly token usage at the top right: percent
+        // label over a horizontal bar (2026-12-26 user
+        // request). Invisible until data arrives, so a
+        // missing/stale payload never disturbs the header.
+        tokenBox = col();
+        tokenBox.setGravity(Gravity.CENTER_VERTICAL);
+        tokenBox.setFocusable(false);
+        tokenBox.setClickable(false);
+        tokenLabel = tv("", 11, GRAY, true);
+        tokenLabel.setGravity(Gravity.END);
+        tokenLabel.setSingleLine(true);
+        tokenBox.addView(tokenLabel,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout tokenTrack = row();
+        tokenTrack.setBackground(bubbleBg(BORDER));
+        tokenFill = new View(activity);
+        tokenFill.setBackground(bubbleBg(BLUE));
+        tokenSpacer = new View(activity);
+        tokenTrack.addView(tokenFill,
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT,
+                        0f));
+        tokenTrack.addView(tokenSpacer,
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT,
+                        1f));
+        LinearLayout.LayoutParams trackParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(6));
+        trackParams.topMargin = dp(4);
+        tokenBox.addView(tokenTrack, trackParams);
+        tokenBox.setContentDescription("今週のトークン使用量");
+        tokenBox.setVisibility(View.INVISIBLE);
+        LinearLayout.LayoutParams tokenParams =
+                new LinearLayout.LayoutParams(
+                        dp(104),
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tokenParams.leftMargin = dp(8);
+        bar.addView(tokenBox, tokenParams);
+        renderTokenUsage();
         bar.setOnTouchListener((v, event) -> {
             if (event.getActionMasked()
                     == MotionEvent.ACTION_DOWN) {
@@ -609,6 +700,7 @@ final class MuseChatViewer {
         renderedMessages = null;
         render(true);
         startPolling();
+        refreshTokenUsage();
     }
 
     /** Hide the keyboard and drop input focus. Called on
@@ -662,6 +754,95 @@ final class MuseChatViewer {
     void destroy() {
         hide();
         handler.removeCallbacksAndMessages(null);
+    }
+
+    private void renderTokenUsage() {
+        if (tokenBox == null || tokenLabel == null) return;
+        if (tokenPercent < 0) {
+            tokenBox.setVisibility(View.INVISIBLE);
+            return;
+        }
+        tokenLabel.setText(tokenUsageLabel(tokenPercent));
+        int color = tokenPercent >= 95
+                ? Color.rgb(235, 87, 87)
+                : tokenPercent >= 80
+                        ? Color.rgb(240, 165, 60) : BLUE;
+        tokenFill.setBackground(bubbleBg(color));
+        float fill = (float) Math.max(0,
+                Math.min(100, tokenPercent));
+        tokenFill.setLayoutParams(
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT,
+                        fill));
+        tokenSpacer.setLayoutParams(
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT,
+                        100f - fill));
+        tokenBox.setVisibility(View.VISIBLE);
+    }
+
+    /** Fetch weekly token usage at most every 10 minutes
+     *  while the tab is entered; failures keep the last
+     *  value (or stay hidden). Paired-device GET of the
+     *  same R2 payload the Web panel reads; no D1. */
+    private void refreshTokenUsage() {
+        long now = System.currentTimeMillis();
+        if (now - tokenFetchedAt < 10 * 60_000) return;
+        tokenFetchedAt = now;
+        final int gen = generation;
+        new Thread(() -> {
+            double percent = -1;
+            try {
+                String bearer = Pairing.bearer(activity);
+                if (!bearer.isEmpty()) {
+                    HttpURLConnection conn =
+                            (HttpURLConnection) new URL(
+                                    Routes.tokenUsageUrl())
+                                    .openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty(
+                            "User-Agent", NewsStore.UA);
+                    conn.setRequestProperty("Authorization",
+                            "Bearer " + bearer);
+                    conn.setConnectTimeout(10_000);
+                    conn.setReadTimeout(15_000);
+                    try {
+                        if (conn.getResponseCode() == 200) {
+                            String json;
+                            try (InputStream in =
+                                    conn.getInputStream()) {
+                                ByteArrayOutputStream out =
+                                        new ByteArrayOutputStream();
+                                byte[] buf = new byte[4096];
+                                int n;
+                                while ((n = in.read(buf)) > 0
+                                        && out.size() < 65536) {
+                                    out.write(buf, 0, n);
+                                }
+                                json = new String(
+                                        out.toByteArray(),
+                                        StandardCharsets.UTF_8);
+                            }
+                            percent = parseWeeklyTokenPercent(
+                                    new JSONObject(json),
+                                    System.currentTimeMillis());
+                        }
+                    } finally {
+                        conn.disconnect();
+                    }
+                }
+            } catch (Exception ignored) {
+                // Keep last value / stay hidden.
+                return;
+            }
+            if (percent < 0) return;
+            final double value = percent;
+            handler.post(() -> {
+                if (!visible || gen != generation) return;
+                tokenPercent = value;
+                renderTokenUsage();
+            });
+        }, "token-usage").start();
     }
 
     private void renderWorkPanel() {
