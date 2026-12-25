@@ -213,6 +213,8 @@ check "sakura bubble colour" "SAKURA_BG" MuseChatViewer.java present
 check "sakura name plate" '"サクラ"' MuseChatViewer.java present
 check "sakura speaker parse" 'optString("speaker")' FelisInbox.java present
 check "sakura append playback" "playAudioAppend" FelisInbox.java present
+check "sakura waits for felis" "sakuraMayPlay" FelisInbox.java present
+check "sakura queue drain" "tryDrainSakura" FelisInbox.java present
 # Mail code title (2026-12-26 report): a bank debit notice
 # was titled 認証番号のメールが届きました because its body
 # mentions 認証 boilerplate. Only a subject announcing a

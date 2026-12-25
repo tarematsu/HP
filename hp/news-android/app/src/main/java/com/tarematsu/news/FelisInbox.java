@@ -299,10 +299,11 @@ final class FelisInbox {
         if (!voiceEnabled(context)) return;
         if (sakura) {
             // Sakura's tsukkomi queues BEHIND Felis instead
-            // of interrupting her (2026-12-26): play her
-            // clip when it arrives, never Android TTS --
-            // until her voice model lands she is silent
-            // here and only the bubble/notification show.
+            // of interrupting her (2026-12-26): her own
+            // chibi-tts clip (Tsukuyomi teacher, model on
+            // the tablet) plays after Felis finishes,
+            // never Felis-voiced, never Android TTS. No
+            // clip attached means bubble/notification only.
             if (audioSeq > 0) {
                 playAudioAppend(context, audioSeq, text);
             }
@@ -367,6 +368,15 @@ final class FelisInbox {
     private static int streamTotal = -1;
     private static final java.util.TreeMap<Integer, Runnable>
             streamPending = new java.util.TreeMap<>();
+    // Sakura clips waiting for Felis to finish (2026-12-26):
+    // appending straight to voiceQueue let her land between
+    // Felis sentences whose chunks had not arrived yet, so
+    // she waits here until the Felis stream is complete and
+    // the queue is idle. Main thread only.
+    private static final java.util.ArrayDeque<Runnable>
+            sakuraQueue = new java.util.ArrayDeque<>();
+    private static long sakuraWaitingSince;
+    private static boolean sakuraRecheckPosted;
 
     /** Pure ordering core, unit-tested: given the next
      *  expected idx and the pending idx set, which idxs
@@ -470,6 +480,8 @@ final class FelisInbox {
             if (!id.isEmpty() && id.equals(streamId)
                     && streamNextIdx > 0) {
                 streamTotal = voiceChunks;
+                // Sakura may be waiting on this total.
+                MAIN.post(FelisInbox::tryDrainSakura);
                 return true;
             }
             return false;
@@ -503,6 +515,9 @@ final class FelisInbox {
             synchronized (voiceQueue) {
                 voiceQueue.clear();
             }
+            // A newer Felis message abandons a waiting
+            // Sakura clip too (latest wins).
+            sakuraQueue.clear();
             Runnable done = currentDone;
             currentDone = null;
             if (done != null) done.run();
@@ -538,19 +553,98 @@ final class FelisInbox {
         return true;
     }
 
-    /** Sakura clip: append to the voice queue under the
-     *  current generation (no interrupt). A newer Felis
-     *  message still abandons it via interruptVoice. */
+    /** Sakura clip (2026-12-26): her own chibi-tts voice,
+     *  queued behind Felis -- never interrupting, never
+     *  Felis-voiced, no platform-TTS fallback. She waits
+     *  in sakuraQueue until Felis's streamed sentences
+     *  have all landed and played; a newer Felis message
+     *  still abandons her via interruptVoice. */
     private static void playAudioAppend(
             Context context, long seq, String text) {
         byte[] wav = downloadAudio(context,
                 "/audio?seq=" + seq, "sakura seq=" + seq);
+        if (wav == null) {
+            // One retry, same as the Felis whole-clip path.
+            try { Thread.sleep(1000); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            wav = downloadAudio(context,
+                    "/audio?seq=" + seq, "sakura seq=" + seq);
+        }
         if (wav == null) return;
         Context app = context.getApplicationContext();
         int gen = voiceGeneration;
-        enqueueStreamVoice(
-                () -> playVoiceNow(app, seq, wav, gen),
-                gen);
+        byte[] audio = wav;
+        MAIN.post(() -> {
+            if (gen != voiceGeneration) return;
+            if (sakuraQueue.isEmpty()) {
+                sakuraWaitingSince =
+                        System.currentTimeMillis();
+            }
+            sakuraQueue.add(() -> {
+                if (gen == voiceGeneration) {
+                    playVoiceNow(app, seq, audio, gen);
+                } else {
+                    runNextVoice();
+                }
+            });
+            tryDrainSakura();
+        });
+    }
+
+    /** Pure gate, unit-tested: Sakura may start only when
+     *  nothing is playing or queued and Felis's stream is
+     *  complete (or never started). A stream whose final
+     *  never lands stops blocking her after 20s idle. */
+    static boolean sakuraMayPlay(boolean playing,
+            boolean queueEmpty, int streamNextIdx,
+            int streamTotal, long waitedMs) {
+        if (playing || !queueEmpty) return false;
+        if (streamNextIdx == 0) return true;
+        if (streamTotal >= 0) {
+            return streamNextIdx >= streamTotal;
+        }
+        return waitedMs >= 20_000;
+    }
+
+    /** Main thread only. */
+    private static void tryDrainSakura() {
+        if (sakuraQueue.isEmpty()) return;
+        boolean queueEmpty;
+        synchronized (voiceQueue) {
+            queueEmpty = voiceQueue.isEmpty();
+        }
+        int nextIdx;
+        int total;
+        synchronized (FelisInbox.class) {
+            nextIdx = streamNextIdx;
+            total = streamTotal;
+        }
+        long waited = System.currentTimeMillis()
+                - sakuraWaitingSince;
+        if (!sakuraMayPlay(voicePlaying, queueEmpty,
+                nextIdx, total, waited)) {
+            // Felis chunks/final may land without touching
+            // the queue; re-check until she can play.
+            if (!sakuraRecheckPosted) {
+                sakuraRecheckPosted = true;
+                MAIN.postDelayed(() -> {
+                    sakuraRecheckPosted = false;
+                    tryDrainSakura();
+                }, 1000);
+            }
+            return;
+        }
+        Runnable next = sakuraQueue.poll();
+        if (next == null) return;
+        if (!sakuraQueue.isEmpty()) {
+            sakuraWaitingSince = System.currentTimeMillis();
+        }
+        synchronized (voiceQueue) {
+            voicePlaying = true;
+        }
+        next.run();
     }
 
     private static byte[] downloadAudio(
@@ -601,6 +695,7 @@ final class FelisInbox {
             voiceQueue.clear();
             voicePlaying = true;
         }
+        sakuraQueue.clear();
         Runnable done = currentDone;
         currentDone = null;
         if (done != null) done.run();
@@ -616,7 +711,12 @@ final class FelisInbox {
             next = voiceQueue.poll();
             if (next == null) voicePlaying = false;
         }
-        if (next != null) next.run();
+        if (next != null) {
+            next.run();
+        } else {
+            // Felis finished: a waiting Sakura clip goes.
+            tryDrainSakura();
+        }
     }
 
     private static void playVoiceNow(Context context, long seq,

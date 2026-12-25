@@ -151,12 +151,22 @@ describe("felis inbox", () => {
     const env = makeEnv();
     await receiveFelisInbox(post(
       { id: "f1", text: "大好きだよ、ゆうき。" }), env);
+    // Her own chibi-tts clip rides audio_b64 (2026-12-26);
+    // the app plays it behind Felis, never Felis-voiced.
+    const wav = btoa("RIFF-sakura-voice");
     await receiveFelisInbox(post(
       { id: "sakura-1", text: "……また甘えてる。",
-        speaker: "sakura", ts: Date.now() + 1000 }), env);
+        speaker: "sakura", audio_b64: wav,
+        ts: Date.now() + 1000 }), env);
     const inbox = await (await readFelisInbox(get(0), env))
-      .json() as { messages: Array<{ speaker?: string }> };
+      .json() as { messages: Array<{
+        speaker?: string; audio?: boolean; seq: number }> };
     expect(inbox.messages[1]?.speaker).toBe("sakura");
+    expect(inbox.messages[1]?.audio).toBe(true);
+    const audio = await readFelisInboxAudio(new Request(
+      "https://example.test/v1/felis-inbox/audio?seq="
+      + inbox.messages[1]!.seq), env);
+    expect(audio.status).toBe(200);
     const history = await (await readFelisHistory(new Request(
       "https://example.test/v1/felis-inbox/history"), env))
       .json() as { messages: Array<

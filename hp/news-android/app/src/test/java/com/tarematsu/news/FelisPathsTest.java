@@ -289,6 +289,32 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void sakuraWaitsForFelisStreamToFinish() {
+        // Sakura voice in kurashi (2026-12-26): her clip
+        // must not land between Felis sentences whose
+        // chunks have not arrived yet.
+        // Felis playing / queued: wait.
+        assertFalse(FelisInbox.sakuraMayPlay(
+                true, true, 0, -1, 0));
+        assertFalse(FelisInbox.sakuraMayPlay(
+                false, false, 0, -1, 0));
+        // No Felis stream: play at once (direct reply).
+        assertTrue(FelisInbox.sakuraMayPlay(
+                false, true, 0, -1, 0));
+        // Stream complete and idle: play.
+        assertTrue(FelisInbox.sakuraMayPlay(
+                false, true, 4, 4, 0));
+        // Chunks still outstanding: wait.
+        assertFalse(FelisInbox.sakuraMayPlay(
+                false, true, 2, 4, 0));
+        // Final never landed: 20s idle unblocks her.
+        assertFalse(FelisInbox.sakuraMayPlay(
+                false, true, 2, -1, 19_999));
+        assertTrue(FelisInbox.sakuraMayPlay(
+                false, true, 2, -1, 20_000));
+    }
+
+    @Test
     public void finalMergesIntoStreamedVoice()
             throws Exception {
         // The final text merges when its chunks are the
