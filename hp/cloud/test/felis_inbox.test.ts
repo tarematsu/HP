@@ -166,7 +166,7 @@ describe("felis inbox", () => {
     expect(history.partialId).toBe("s1");
     expect(history.partialRev).toBe(123);
     expect(history.messages).toHaveLength(1);
-    expect(history.messages[0].partial).toBe(true);
+    expect(history.messages[0]?.partial).toBe(true);
     await receiveFelisInbox(
       post({ id: "s1", text: "生成中だよ。完了。" }), env);
     const after = await (await readFelisHistory(new Request(
@@ -175,7 +175,7 @@ describe("felis inbox", () => {
         messages: Array<{ text: string; partial?: boolean }> };
     expect(after.partialId).toBe("");
     expect(after.messages).toHaveLength(1);
-    expect(after.messages[0].partial).toBeUndefined();
+    expect(after.messages[0]?.partial).toBeUndefined();
   });
 
   it("stores and serves attachment bytes by chat ref",
