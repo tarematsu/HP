@@ -54,6 +54,8 @@
 // unknown). Returns ms to wait, or null = re-check
 // later (more Felis sentences still ahead of her).
 export const SAKURA_OVERLAP_MS = 400;
+// Felis playback gain vs Sakura (2026-12-26).
+export const FELIS_GAIN = 1.12;
 export function sakuraStartDelayMs(queue, remainingMs) {
   if (queue <= 0) return 0;
   if (queue === 1 && remainingMs != null
@@ -1596,7 +1598,17 @@ function initFelis() {
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
     const gain = audioContext.createGain();
-    gain.gain.value = tone.gain * (opts?.gainBoost || 1);
+    // Felis a little louder than Sakura (2026-12-26
+    // user request, FELIS_GAIN +12%), capped by the
+    // buffer peak so playback never clips past 0.99.
+    let peak = 0;
+    for (const s of audio) {
+      peak = Math.max(peak, Math.abs(s));
+    }
+    const wanted = tone.gain * (opts?.gainBoost || 1)
+      * FELIS_GAIN;
+    gain.gain.value = peak > 0
+      ? Math.min(wanted, 0.99 / peak) : wanted;
     const analyser = audioContext.createAnalyser();
     analyser.fftSize = 256;
     source.connect(gain).connect(analyser)
