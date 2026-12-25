@@ -4140,6 +4140,19 @@ public class MainActivityLayoutTest {
                         now - 135 * 60_000, now));
         assertEquals("2時間経過", MuseChatViewer.elapsedLabel(
                 now - 120 * 60_000, now));
+        // Fallback labels: フェリス→チャット,
+        // サブ作業→調査・実装 (2026-12-25).
+        org.json.JSONArray labels = new org.json.JSONArray(
+                "[{\"id\":\"root\",\"title\":\"フェリス\","
+                + "\"state\":\"返答中\",\"started\":" + now + "},"
+                + "{\"id\":\"sub\",\"title\":\"サブ作業\","
+                + "\"state\":\"作業中\",\"started\":" + now + "}]");
+        String labelText = MuseChatViewer.activityPanelText(
+                MuseChatViewer.parseActivity(labels), now);
+        assertTrue(labelText.contains("● チャット（返答中"));
+        assertTrue(labelText.contains("● 調査・実装（作業中"));
+        assertFalse(labelText.contains("フェリス"));
+        assertFalse(labelText.contains("サブ作業"));
     }
 
     @Test

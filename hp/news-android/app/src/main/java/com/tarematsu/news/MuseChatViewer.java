@@ -226,7 +226,16 @@ final class MuseChatViewer {
         int shown = Math.min(items.size(), 4);
         for (int i = 0; i < shown; i++) {
             WorkItem item = items.get(i);
-            out.append("\n● ").append(item.title);
+            // Fallback labels renamed 2026-12-25: the root
+            // chat is チャット, subagents are 調査・実装.
+            // Map here too so copies posted by an older
+            // bridge still show the new names.
+            String title = switch (item.title) {
+                case "フェリス" -> "チャット";
+                case "サブ作業" -> "調査・実装";
+                default -> item.title;
+            };
+            out.append("\n● ").append(title);
             out.append("（");
             if (!item.state.isEmpty()) {
                 out.append(item.state);
