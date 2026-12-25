@@ -414,4 +414,26 @@ describe("felis inbox", () => {
     expect((await receiveFelisInbox(
       post({ id: "m", text: "  " }), env)).status).toBe(400);
   });
+
+  it("keeps 200 per side and long text uncut", async () => {
+    // 2026-12-25 report: history 50 -> 200, and the two
+    // latest long texts vanished (audio post failure +
+    // 4000-char cut). Long text must round-trip whole.
+    const env = makeEnv();
+    const long = "長".repeat(6000);
+    await receiveFelisInbox(post({ id: "long1", text: long }), env);
+    for (let i = 0; i < 204; i++) {
+      await receiveFelisInbox(
+        post({ id: `m${i}`, text: `t${i}` }), env);
+    }
+    const all = await (await readFelisInbox(get(0), env)).json() as
+      { messages: Array<{ id: string; text: string }> };
+    expect(all.messages).toHaveLength(200);
+    expect(all.messages[all.messages.length - 1]?.id).toBe("m203");
+    const env2 = makeEnv();
+    await receiveFelisInbox(post({ id: "long1", text: long }), env2);
+    const kept = await (await readFelisInbox(get(0), env2)).json() as
+      { messages: Array<{ text: string }> };
+    expect(kept.messages[0]?.text).toBe(long);
+  });
 });

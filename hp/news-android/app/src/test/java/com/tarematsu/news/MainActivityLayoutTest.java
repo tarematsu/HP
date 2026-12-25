@@ -4105,6 +4105,21 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void bubbleTextLongPressCopyKeepsImeFocus() {
+        // Long-press copy (2026-12-25): selectable for the
+        // standard selection menu, but not touch-focusable
+        // so taps never steal IME focus from the input.
+        TextView body = new TextView(
+                RuntimeEnvironment.getApplication());
+        body.setText("コピーできる本文");
+        MuseChatViewer.makeSelectable(body);
+        assertTrue(body.isTextSelectable());
+        assertTrue(body.isLongClickable());
+        assertFalse(body.isFocusableInTouchMode());
+        assertTrue(body.isFocusable());
+    }
+
+    @Test
     public void workPanelTextShowsRunningOnly() throws Exception {
         long now = 1_800_000_000_000L;
         // Idle: empty text hides the floating panel.

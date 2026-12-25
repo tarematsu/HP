@@ -69,7 +69,7 @@ import java.util.regex.Pattern;
  * Muse the same day): reproduces the main
  * chat inside くらし. History is the merged cloud record
  * (Felis replies the bridge posts + user messages, both
- * phone-typed and main-chat-observed; last 50 kept per side
+ * phone-typed and main-chat-observed; last 200 kept per side
  * in R2, paired-device reads only). Sending reuses the
  * reply queue, so a message typed here lands in the main
  * chat and the answer returns through the same history.
@@ -794,17 +794,8 @@ final class MuseChatViewer {
         ChatAttachments.Parsed parsed =
                 ChatAttachments.parse(message.text);
         TextView body = tv(parsed.text, 15, INK, false);
-        body.setTextIsSelectable(true);
+        makeSelectable(body);
         linkify(body);
-        // Selectable/linkified text is focusable in touch
-        // mode by default, so tapping a bubble stole focus
-        // from the input and restarted the IME (Japanese
-        // flipped to alphabetic, 2026-12-25 report).
-        // Selection (long-press) and link taps still work
-        // without focus; the touch itself dismisses the
-        // keyboard via the scroll intercept above.
-        body.setFocusable(false);
-        body.setFocusableInTouchMode(false);
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
         body.setBackground(bubbleBg(user ? USER_BG : BG2));
         body.setMaxWidth(dp(300));
@@ -1336,6 +1327,21 @@ final class MuseChatViewer {
     private static final Pattern LINK = Pattern.compile(
             "https?://[^\\s<>\"'）)]+");
 
+    /** Long-press copy (2026-12-25 user request): the
+     *  standard Android selection menu on bubble text.
+     *  Selectable text is focusable in touch mode by
+     *  default, so tapping a bubble stole focus from the
+     *  input and restarted the IME (Japanese flipped to
+     *  alphabetic, 2026-12-25 report). Dropping only
+     *  touch-mode focus keeps taps from taking focus
+     *  while long-press selection still works; making
+     *  the view fully non-focusable killed the selection
+     *  action mode, so focusable itself stays on. */
+    static void makeSelectable(TextView body) {
+        body.setTextIsSelectable(true);
+        body.setFocusableInTouchMode(false);
+    }
+
     /** Plain-text bubbles with tappable http(s) links only. */
     private void linkify(TextView body) {
         String text = body.getText().toString();
@@ -1355,8 +1361,8 @@ final class MuseChatViewer {
         body.setMovementMethod(
                 LinkMovementMethod.getInstance());
         // setMovementMethod re-enables touch focus; keep
-        // bubbles from stealing input focus (see bubble()).
-        body.setFocusable(false);
+        // bubbles from stealing input focus (see
+        // makeSelectable) while long-press copy stays.
         body.setFocusableInTouchMode(false);
     }
 

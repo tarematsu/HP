@@ -5,7 +5,7 @@ import type { Env } from "./sources";
 // request): the tablet bridge subscribes to the main chat and
 // posts each finished Felis reply here; the resident くらし
 // app polls and speaks/notifies it on the phone. Stored only
-// in R2 (last 50 messages); D1 is never touched.
+// in R2 (last 200 messages); D1 is never touched.
 //
 // Contract:
 //  POST /v1/felis-inbox  job-only ASSETS_TOKEN;
@@ -36,7 +36,7 @@ import type { Env } from "./sources";
 //  GET  /v1/felis-inbox/history?wait=<sec>&known=<f>:<u>
 //    paired device; { felisSeq, userSeq, messages:
 //    [{ role: "felis"|"user", seq, id, text, ts }] }
-//    sorted by ts, last 50 kept per side in R2.
+//    sorted by ts, last 200 kept per side in R2.
 //
 // Work activity (2026-12-25 user request): the bridge
 // derives running work from gadget agent.status/task.status
@@ -72,8 +72,10 @@ const PARTIAL_KEY = "felis-inbox/partial.json";
 const ACTIVITY_KEY = "felis-inbox/activity.json";
 const REPLY_KEY = "felis-inbox/replies.json";
 const ATTACH_INDEX_KEY = "felis-inbox/attachments.json";
-const MAX_MESSAGES = 50;
-const MAX_TEXT_CHARS = 4000;
+const MAX_MESSAGES = 200;
+// Long replies must never be cut (2026-12-25 report: the
+// two latest long texts vanished from the kurashi tab).
+const MAX_TEXT_CHARS = 20000;
 const MAX_ID_CHARS = 128;
 const MAX_AUDIO_B64_CHARS = 6_000_000;
 const MAX_ATTACHMENT_B64_CHARS = 36_000_000; // ~27MB raw
@@ -314,8 +316,7 @@ export async function receiveFelisInbox(
     state.seq += 1;
     if (env.DATA_BUCKET) {
       if (audioB64) {
-        const bytes = Uint8Array.from(
-          atob(audioB64), c => c.charCodeAt(0));
+        const bytes = decodeBase64(audioB64);
         await env.DATA_BUCKET.put(
           audioKey(existing.seq), bytes,
           { httpMetadata: { contentType: "audio/wav" } });
@@ -342,8 +343,7 @@ export async function receiveFelisInbox(
   const pruned = state.messages.slice(0, -MAX_MESSAGES);
   state.messages = state.messages.slice(-MAX_MESSAGES);
   if (env.DATA_BUCKET && audioB64) {
-    const bytes = Uint8Array.from(
-      atob(audioB64), c => c.charCodeAt(0));
+    const bytes = decodeBase64(audioB64);
     await env.DATA_BUCKET.put(
       audioKey(message.seq), bytes,
       { httpMetadata: { contentType: "audio/wav" } });
@@ -392,6 +392,22 @@ export async function readFelisInbox(
 
 const audioKey = (seq: number) =>
   `felis-inbox/audio/${seq}.wav`;
+
+/** Decode base64 without a per-character callback:
+ *  Uint8Array.from(binary, c => c.charCodeAt(0)) over a
+ *  multi-MB WAV exceeded the Worker CPU limit, so the
+ *  whole inbox post (long text included) failed and the
+ *  message vanished once its partial expired
+ *  (2026-12-25 report). Chunked atob + a plain loop is
+ *  far cheaper. */
+function decodeBase64(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
 
 export async function readFelisInboxAudio(
   request: Request, env: Env,
@@ -631,8 +647,7 @@ export async function receiveFelisAttachment(
   }
   let bytes: Uint8Array;
   try {
-    bytes = Uint8Array.from(atob(dataB64),
-      c => c.charCodeAt(0));
+    bytes = decodeBase64(dataB64);
   } catch {
     return json({ error: "invalid base64" }, { status: 400 });
   }
