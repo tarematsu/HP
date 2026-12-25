@@ -352,6 +352,16 @@ final class FelisInbox {
     // Cleanup of the clip now playing (main thread only),
     // so a new message can abandon it mid-playback.
     private static Runnable currentDone;
+    // Sakura starts over Felis's tail (2026-12-26 user
+    // request: her start slightly overlaps Felis's end),
+    // so two clips can be active at once; activeDone
+    // roots every playing clip's cleanup and an interrupt
+    // stops all of them, not just the latest.
+    static final long SAKURA_OVERLAP_MS = 400;
+    private static final java.util.Set<Runnable> activeDone =
+            java.util.Collections.newSetFromMap(
+                    new java.util.IdentityHashMap<>());
+    private static boolean currentIsSakura;
     // Bumped on every new utterance; a download that
     // finishes after a newer message arrived is stale
     // and must not play over it.
@@ -376,7 +386,7 @@ final class FelisInbox {
     private static final java.util.ArrayDeque<Runnable>
             sakuraQueue = new java.util.ArrayDeque<>();
     private static long sakuraWaitingSince;
-    private static boolean sakuraRecheckPosted;
+    private static Runnable sakuraRecheck;
 
     /** Pure ordering core, unit-tested: given the next
      *  expected idx and the pending idx set, which idxs
@@ -518,9 +528,8 @@ final class FelisInbox {
             // A newer Felis message abandons a waiting
             // Sakura clip too (latest wins).
             sakuraQueue.clear();
-            Runnable done = currentDone;
-            currentDone = null;
-            if (done != null) done.run();
+            cancelSakuraRecheck();
+            stopActiveVoice();
         });
         return gen;
     }
@@ -584,7 +593,7 @@ final class FelisInbox {
             }
             sakuraQueue.add(() -> {
                 if (gen == voiceGeneration) {
-                    playVoiceNow(app, seq, audio, gen);
+                    playVoiceNow(app, seq, audio, gen, true);
                 } else {
                     runNextVoice();
                 }
@@ -593,19 +602,59 @@ final class FelisInbox {
         });
     }
 
-    /** Pure gate, unit-tested: Sakura may start only when
-     *  nothing is playing or queued and Felis's stream is
-     *  complete (or never started). A stream whose final
-     *  never lands stops blocking her after 20s idle. */
-    static boolean sakuraMayPlay(boolean playing,
-            boolean queueEmpty, int streamNextIdx,
+    /** Felis's stream is complete (or never started): all
+     *  chunks enqueued, so a playing clip with an empty
+     *  queue is her final one. A stream whose final never
+     *  lands stops blocking Sakura after 20s. */
+    static boolean sakuraStreamDone(int streamNextIdx,
             int streamTotal, long waitedMs) {
-        if (playing || !queueEmpty) return false;
         if (streamNextIdx == 0) return true;
         if (streamTotal >= 0) {
             return streamNextIdx >= streamTotal;
         }
         return waitedMs >= 20_000;
+    }
+
+    /** Pure gate, unit-tested: Sakura may start when idle,
+     *  or over the tail of Felis's final clip -- remaining
+     *  <= SAKURA_OVERLAP_MS -- so the two voices overlap
+     *  slightly in parallel (2026-12-26 user request).
+     *  remainingMs < 0 = no Felis clip to overlap (idle,
+     *  or Sakura herself is the one playing). */
+    static boolean sakuraMayPlay(boolean playing,
+            boolean queueEmpty, int streamNextIdx,
+            int streamTotal, long waitedMs,
+            long remainingMs) {
+        if (!queueEmpty) return false;
+        if (!sakuraStreamDone(streamNextIdx, streamTotal,
+                waitedMs)) {
+            return false;
+        }
+        if (!playing) return true;
+        return remainingMs >= 0
+                && remainingMs <= SAKURA_OVERLAP_MS;
+    }
+
+    /** Main thread only: ms left in the Felis clip now
+     *  playing, or -1 when none / Sakura is playing. */
+    private static long felisRemainingMs() {
+        MediaPlayer player = currentPlayer;
+        if (player == null || currentIsSakura) return -1;
+        try {
+            int duration = player.getDuration();
+            int position = player.getCurrentPosition();
+            if (duration <= 0) return -1;
+            return Math.max(0, duration - position);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static void cancelSakuraRecheck() {
+        if (sakuraRecheck != null) {
+            MAIN.removeCallbacks(sakuraRecheck);
+            sakuraRecheck = null;
+        }
     }
 
     /** Main thread only. */
@@ -623,19 +672,30 @@ final class FelisInbox {
         }
         long waited = System.currentTimeMillis()
                 - sakuraWaitingSince;
+        long remaining = felisRemainingMs();
         if (!sakuraMayPlay(voicePlaying, queueEmpty,
-                nextIdx, total, waited)) {
-            // Felis chunks/final may land without touching
-            // the queue; re-check until she can play.
-            if (!sakuraRecheckPosted) {
-                sakuraRecheckPosted = true;
-                MAIN.postDelayed(() -> {
-                    sakuraRecheckPosted = false;
-                    tryDrainSakura();
-                }, 1000);
+                nextIdx, total, waited, remaining)) {
+            // Wake exactly when Felis's final clip enters
+            // the overlap window; otherwise poll, since
+            // chunks/final may land without touching the
+            // queue. Rescheduling on every call keeps the
+            // wake precise when the final clip starts.
+            long delay = 1000;
+            if (voicePlaying && queueEmpty && remaining
+                    > SAKURA_OVERLAP_MS
+                    && sakuraStreamDone(nextIdx, total,
+                            waited)) {
+                delay = remaining - SAKURA_OVERLAP_MS;
             }
+            cancelSakuraRecheck();
+            sakuraRecheck = () -> {
+                sakuraRecheck = null;
+                tryDrainSakura();
+            };
+            MAIN.postDelayed(sakuraRecheck, delay);
             return;
         }
+        cancelSakuraRecheck();
         Runnable next = sakuraQueue.poll();
         if (next == null) return;
         if (!sakuraQueue.isEmpty()) {
@@ -645,6 +705,17 @@ final class FelisInbox {
             voicePlaying = true;
         }
         next.run();
+    }
+
+    /** Main thread only: stop every active clip (Felis
+     *  plus an overlapping Sakura). Each cleanup removes
+     *  itself from activeDone and advances the queue. */
+    private static void stopActiveVoice() {
+        currentDone = null;
+        for (Runnable done :
+                new java.util.ArrayList<>(activeDone)) {
+            done.run();
+        }
     }
 
     private static byte[] downloadAudio(
@@ -696,9 +767,8 @@ final class FelisInbox {
             voicePlaying = true;
         }
         sakuraQueue.clear();
-        Runnable done = currentDone;
-        currentDone = null;
-        if (done != null) done.run();
+        cancelSakuraRecheck();
+        stopActiveVoice();
         synchronized (voiceQueue) {
             voicePlaying = true;
         }
@@ -709,24 +779,42 @@ final class FelisInbox {
         Runnable next;
         synchronized (voiceQueue) {
             next = voiceQueue.poll();
-            if (next == null) voicePlaying = false;
         }
         if (next != null) {
             next.run();
-        } else {
-            // Felis finished: a waiting Sakura clip goes.
-            tryDrainSakura();
+            return;
         }
+        if (!activeDone.isEmpty()) {
+            // The other voice is still playing (Sakura over
+            // Felis's tail): stay busy until she finishes,
+            // and do not start a second Sakura over her.
+            return;
+        }
+        synchronized (voiceQueue) {
+            voicePlaying = false;
+        }
+        // Felis finished: a waiting Sakura clip goes.
+        tryDrainSakura();
     }
 
     private static void playVoiceNow(Context context, long seq,
             byte[] wav, int gen) {
+        playVoiceNow(context, seq, wav, gen, false);
+    }
+
+    private static void playVoiceNow(Context context, long seq,
+            byte[] wav, int gen, boolean sakura) {
+        // Distinct cache names: Sakura overlaps Felis's
+        // tail, so her file must not truncate Felis's.
         java.io.File file = new java.io.File(
                 context.getCacheDir(),
-                "felis-voice-" + seq + ".wav");
+                (sakura ? "sakura-voice-" : "felis-voice-")
+                        + seq + ".wav");
         AudioManager audioManager = context.getSystemService(
                 AudioManager.class);
         AudioFocusRequest focus = null;
+        MediaPlayer playerRef = null;
+        Runnable doneRef = null;
         try {
             java.nio.file.Files.write(file.toPath(), wav);
             // Read-aloud volume follows the device media
@@ -752,7 +840,9 @@ final class FelisInbox {
                 }
             }
             MediaPlayer player = new MediaPlayer();
+            playerRef = player;
             currentPlayer = player;
+            currentIsSakura = sakura;
             player.setAudioAttributes(attrs);
             player.setDataSource(file.getAbsolutePath());
             AudioFocusRequest held = focus;
@@ -760,12 +850,18 @@ final class FelisInbox {
                     finished =
                     new java.util.concurrent.atomic
                             .AtomicBoolean();
+            Runnable[] thisDone = new Runnable[1];
             Runnable done = () -> {
                 if (!finished.compareAndSet(false, true)) {
                     return;
                 }
+                activeDone.remove(thisDone[0]);
                 if (currentPlayer == player) {
                     currentPlayer = null;
+                    currentIsSakura = false;
+                }
+                if (currentDone == thisDone[0]) {
+                    currentDone = null;
                 }
                 // currentDone is cleared by whoever
                 // interrupts/enqueues next; a stale done
@@ -777,6 +873,9 @@ final class FelisInbox {
                 }
                 runNextVoice();
             };
+            thisDone[0] = done;
+            doneRef = done;
+            activeDone.add(done);
             currentDone = done;
             player.setOnCompletionListener(mp -> done.run());
             player.setOnErrorListener((mp, what, extra) -> {
@@ -803,13 +902,24 @@ final class FelisInbox {
             // for the life of the process.
             MAIN.postDelayed(done,
                     player.getDuration() + 5000L);
+            // A waiting Sakura wakes at this clip's tail
+            // (remaining = SAKURA_OVERLAP_MS), not on the
+            // 1s poll she may have scheduled earlier.
+            if (!sakura && !sakuraQueue.isEmpty()) {
+                tryDrainSakura();
+            }
         } catch (Exception e) {
             Log.w(TAG, "voice play seq=" + seq
                     + " failed: " + e);
             prefs(context).edit().putString(
                     KEY_LAST_VOICE_ERROR,
                     String.valueOf(e)).apply();
-            currentPlayer = null;
+            if (doneRef != null) activeDone.remove(doneRef);
+            if (currentPlayer == playerRef) {
+                currentPlayer = null;
+                currentIsSakura = false;
+            }
+            if (currentDone == doneRef) currentDone = null;
             file.delete();
             if (audioManager != null && focus != null) {
                 audioManager.abandonAudioFocusRequest(focus);

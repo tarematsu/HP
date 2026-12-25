@@ -230,12 +230,22 @@ public class FelisPathsTest {
                 getPrivate("voiceQueue");
         AtomicBoolean staleRan = new AtomicBoolean();
         AtomicBoolean doneRan = new AtomicBoolean();
+        AtomicBoolean overlapRan = new AtomicBoolean();
         synchronized (queue) {
             queue.clear();
             queue.add(() -> staleRan.set(true));
         }
-        setPrivate("currentDone",
-                (Runnable) () -> doneRan.set(true));
+        // Two clips can be active at once (Sakura over
+        // Felis's tail, 2026-12-26): an interrupt stops
+        // every cleanup in activeDone, not just latest.
+        @SuppressWarnings("unchecked")
+        java.util.Set<Runnable> active =
+                (java.util.Set<Runnable>)
+                        getPrivate("activeDone");
+        Runnable done = () -> doneRan.set(true);
+        active.add(done);
+        active.add(() -> overlapRan.set(true));
+        setPrivate("currentDone", done);
         int before = (Integer) getPrivate("voiceGeneration");
         int gen = (Integer) callPrivate("interruptVoice",
                 new Class<?>[0]);
@@ -246,6 +256,8 @@ public class FelisPathsTest {
         }
         assertTrue("current clip cleanup must run",
                 doneRan.get());
+        assertTrue("overlapping clip cleanup must run",
+                overlapRan.get());
         assertFalse("queued stale clip must not run",
                 staleRan.get());
         assertNull(getPrivate("currentDone"));
@@ -292,26 +304,43 @@ public class FelisPathsTest {
     public void sakuraWaitsForFelisStreamToFinish() {
         // Sakura voice in kurashi (2026-12-26): her clip
         // must not land between Felis sentences whose
-        // chunks have not arrived yet.
-        // Felis playing / queued: wait.
+        // chunks have not arrived yet, but her start
+        // overlaps Felis's final tail by ~0.4s (same day
+        // user request). remainingMs = Felis clip left.
+        // Felis playing, tail not reached: wait.
         assertFalse(FelisInbox.sakuraMayPlay(
-                true, true, 0, -1, 0));
+                true, true, 0, -1, 0, 2_000));
         assertFalse(FelisInbox.sakuraMayPlay(
-                false, false, 0, -1, 0));
+                true, true, 4, 4, 0,
+                FelisInbox.SAKURA_OVERLAP_MS + 1));
+        // Queued Felis sentences: never overlap mid-stream.
+        assertFalse(FelisInbox.sakuraMayPlay(
+                true, false, 4, 4, 0, 100));
+        assertFalse(FelisInbox.sakuraMayPlay(
+                false, false, 0, -1, 0, -1));
+        // Final clip in its last 0.4s: start over her tail.
+        assertTrue(FelisInbox.sakuraMayPlay(
+                true, true, 4, 4, 0,
+                FelisInbox.SAKURA_OVERLAP_MS));
+        assertTrue(FelisInbox.sakuraMayPlay(
+                true, true, 0, -1, 0, 0));
+        // Chunks still outstanding: no overlap either.
+        assertFalse(FelisInbox.sakuraMayPlay(
+                true, true, 2, 4, 0, 100));
         // No Felis stream: play at once (direct reply).
         assertTrue(FelisInbox.sakuraMayPlay(
-                false, true, 0, -1, 0));
+                false, true, 0, -1, 0, -1));
         // Stream complete and idle: play.
         assertTrue(FelisInbox.sakuraMayPlay(
-                false, true, 4, 4, 0));
+                false, true, 4, 4, 0, -1));
         // Chunks still outstanding: wait.
         assertFalse(FelisInbox.sakuraMayPlay(
-                false, true, 2, 4, 0));
+                false, true, 2, 4, 0, -1));
         // Final never landed: 20s idle unblocks her.
         assertFalse(FelisInbox.sakuraMayPlay(
-                false, true, 2, -1, 19_999));
+                false, true, 2, -1, 19_999, -1));
         assertTrue(FelisInbox.sakuraMayPlay(
-                false, true, 2, -1, 20_000));
+                false, true, 2, -1, 20_000, -1));
     }
 
     @Test

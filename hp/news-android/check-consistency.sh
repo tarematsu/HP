@@ -215,6 +215,13 @@ check "sakura speaker parse" 'optString("speaker")' FelisInbox.java present
 check "sakura append playback" "playAudioAppend" FelisInbox.java present
 check "sakura waits for felis" "sakuraMayPlay" FelisInbox.java present
 check "sakura queue drain" "tryDrainSakura" FelisInbox.java present
+# Sakura overlaps Felis's tail by ~0.4s (2026-12-26 user
+# request): parallel players, distinct cache file, and an
+# interrupt stops every active clip.
+check "sakura overlap window" "SAKURA_OVERLAP_MS = 400" FelisInbox.java present
+check "sakura overlap gate" "remainingMs <= SAKURA_OVERLAP_MS" FelisInbox.java present
+check "sakura parallel players" "activeDone" FelisInbox.java present
+check "sakura own cache file" '"sakura-voice-"' FelisInbox.java present
 # Mail code title (2026-12-26 report): a bank debit notice
 # was titled 認証番号のメールが届きました because its body
 # mentions 認証 boilerplate. Only a subject announcing a

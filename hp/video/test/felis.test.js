@@ -21,6 +21,8 @@ import {
   onFelisBody,
   pickIdleMotion,
   parseConversationMessage,
+  sakuraStartDelayMs,
+  SAKURA_OVERLAP_MS,
   shouldCuteSound,
   shouldHum,
   tickleZone,
@@ -165,6 +167,16 @@ test('conversation bridge messages are validated', () => {
     { type: 'sakura', text: 'x', audio: 'AAAA' });
   assert.equal(
     parseConversationMessage({ type: 'sakura', text: '' }), null);
+  // Sakura overlaps Felis's tail by 0.4s (2026-12-26):
+  // idle = now, final sentence = start 0.4s before its
+  // end, more sentences ahead = re-check later.
+  assert.equal(SAKURA_OVERLAP_MS, 400);
+  assert.equal(sakuraStartDelayMs(0, null), 0);
+  assert.equal(sakuraStartDelayMs(1, 2000), 1600);
+  assert.equal(sakuraStartDelayMs(1, 400), 0);
+  assert.equal(sakuraStartDelayMs(1, 100), 0);
+  assert.equal(sakuraStartDelayMs(1, null), null);
+  assert.equal(sakuraStartDelayMs(3, 100), null);
   assert.deepEqual(
     parseConversationMessage(
       { type: 'presence', where: 'leaving', dir: -1, ms: 3200 }),

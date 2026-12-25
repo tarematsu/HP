@@ -45,6 +45,23 @@
 // she simply stays present and silent and the settings
 // panel reports that the conversation bridge is offline.
 
+// Sakura's start overlaps Felis's end by ~0.4s
+// (2026-12-26 user request), same as kurashi: she
+// begins over the tail of Felis's final sentence
+// instead of waiting for silence. Pure for tests:
+// queue = Felis sentences queued+playing, remainingMs
+// = ms left in the sentence now playing (null when
+// unknown). Returns ms to wait, or null = re-check
+// later (more Felis sentences still ahead of her).
+export const SAKURA_OVERLAP_MS = 400;
+export function sakuraStartDelayMs(queue, remainingMs) {
+  if (queue <= 0) return 0;
+  if (queue === 1 && remainingMs != null
+      && Number.isFinite(remainingMs)) {
+    return Math.max(0, remainingMs - SAKURA_OVERLAP_MS);
+  }
+  return null;
+}
 export const FELIS_USE_3D = false;
 export const FELIS_OUTFIT_ENABLED = false;
 // Dual figure was the 3D dress model beside the 2D
@@ -687,6 +704,13 @@ function initFelis() {
   const ttsPending = new Map();
   let ttsChain = Promise.resolve();
   let liveQueue = 0;
+  // Sakura overlap (2026-12-26): when Felis's current
+  // sentence ends, plus Sakura lines waiting for her
+  // tail window. One Sakura at a time.
+  let felisEndsAt = 0;
+  const pendingSakura = [];
+  let sakuraPlaying = false;
+  let sakuraTimer = null;
   let audioContext = null;
   let asrStarted = false;
   let asrWorker = null;
@@ -1598,6 +1622,8 @@ function initFelis() {
       if (tone.expression) {
         figureApi.setExpression?.(tone.expression);
       }
+      felisEndsAt = performance.now()
+        + buffer.duration * 1000;
       source.start();
       follow();
     });
@@ -1633,6 +1659,7 @@ function initFelis() {
           liveQueue = 0;
           notifySpeaking(false, 0);
         }
+        checkSakura();
       });
   }
   function feedLiveVoice(fullText, final) {
@@ -1645,6 +1672,57 @@ function initFelis() {
     for (const sentence of sentences) speakLive(sentence);
     spokenTranscript = final
       ? '' : fullText.slice(0, fullText.length - rest.length);
+  }
+
+  function speakSakura(message) {
+    felisMsg = null;
+    showFelisChat(message.text, true, 'sakura');
+    sakuraRoot?.classList.add('speaking');
+    sakuraPlaying = true;
+    const done = () => {
+      sakuraRoot?.classList.remove('speaking');
+      sakuraPlaying = false;
+      checkSakura();
+    };
+    if (message.audio) {
+      const audio = new Audio(
+        `data:audio/wav;base64,${message.audio}`);
+      audio.addEventListener('ended', done);
+      audio.addEventListener('error', done);
+      audio.play().catch(done);
+    } else {
+      later(done, Math.min(6000,
+        1200 + message.text.length * 140));
+    }
+  }
+  // Hold Sakura until Felis's final sentence reaches
+  // its last SAKURA_OVERLAP_MS, then start her over
+  // the tail in parallel (2026-12-26 user request,
+  // same overlap as kurashi). Direct replies (Felis
+  // idle) start at once; a stuck queue unblocks her
+  // after 20s instead of swallowing the line.
+  function checkSakura() {
+    if (sakuraTimer != null) {
+      clearTimeout(sakuraTimer);
+      sakuraTimer = null;
+    }
+    const head = pendingSakura[0];
+    if (!head || sakuraPlaying) return;
+    const remaining = felisEndsAt
+      ? felisEndsAt - performance.now() : null;
+    const delay = sakuraStartDelayMs(liveQueue, remaining);
+    if (delay === 0
+        || Date.now() - head.since >= 20_000) {
+      pendingSakura.shift();
+      speakSakura(head.message);
+      return;
+    }
+    sakuraTimer = setTimeout(checkSakura,
+      delay == null ? 100 : Math.max(1, delay));
+  }
+  function queueSakura(message) {
+    pendingSakura.push({ message, since: Date.now() });
+    checkSakura();
   }
 
   function handleConversationMessage(raw) {
@@ -1678,23 +1756,10 @@ function initFelis() {
     } else if (message.type === 'sakura') {
       // Sakura's tsukkomi: black-purple dialogue bar, her
       // figure highlights while she speaks, and the
-      // bridge-synthesized WAV (when her voice model is
-      // deployed) plays here. Never fed to Felis's TTS.
-      felisMsg = null;
-      showFelisChat(message.text, true, 'sakura');
-      sakuraRoot?.classList.add('speaking');
-      const done = () => sakuraRoot?.classList
-        .remove('speaking');
-      if (message.audio) {
-        const audio = new Audio(
-          `data:audio/wav;base64,${message.audio}`);
-        audio.addEventListener('ended', done);
-        audio.addEventListener('error', done);
-        audio.play().catch(done);
-      } else {
-        later(done, Math.min(6000,
-          1200 + message.text.length * 140));
-      }
+      // bridge-synthesized WAV plays here in her own
+      // voice. Never fed to Felis's TTS. She starts over
+      // the tail of Felis's final sentence (queueSakura).
+      queueSakura(message);
     } else if (message.type === 'filler') {
       // Back-channel while the reply generates: speak it,
       // never show it in the dialogue tab.
