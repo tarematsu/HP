@@ -549,7 +549,7 @@ final class FelisInbox {
         Context app = context.getApplicationContext();
         int gen = voiceGeneration;
         enqueueStreamVoice(
-                () -> playVoiceNow(app, seq, wav, text, gen),
+                () -> playVoiceNow(app, seq, wav, gen),
                 gen);
     }
 
