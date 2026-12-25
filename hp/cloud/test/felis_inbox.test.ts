@@ -90,6 +90,62 @@ describe("felis inbox", () => {
     expect(Date.now() - started).toBeLessThan(4000);
   });
 
+  it("long-poll ticks head/etag instead of re-parsing R2",
+    async () => {
+      // 2026-12-26 CPU fix: a held poll must not get+parse
+      // the full state every 300ms tick; only etag changes
+      // reload the body.
+      const store = new Map<string, unknown>();
+      const versions = new Map<string, number>();
+      let gets = 0;
+      let heads = 0;
+      const bucket = {
+        async get(key: string) {
+          gets += 1;
+          const value = store.get(key);
+          return value === undefined ? null : {
+            text: async () => value as string,
+            body: value,
+            etag: String(versions.get(key) ?? 0),
+          };
+        },
+        async head(key: string) {
+          heads += 1;
+          return store.has(key)
+            ? { etag: String(versions.get(key) ?? 0) }
+            : null;
+        },
+        async put(key: string, value: unknown) {
+          store.set(key, value);
+          versions.set(key, (versions.get(key) ?? 0) + 1);
+        },
+        async delete(key: string) {
+          store.delete(key);
+          versions.set(key, (versions.get(key) ?? 0) + 1);
+        },
+      };
+      const env = { DATA_BUCKET: bucket } as unknown as Env;
+      await receiveFelisInbox(
+        post({ id: "seed", text: "既存" }), env);
+      gets = 0;
+      heads = 0;
+      const pending = readFelisInbox(new Request(
+        "https://example.test/v1/felis-inbox"
+        + "?after=1&vafter=0&wait=5"), env);
+      await new Promise(r => setTimeout(r, 1600));
+      await receiveFelisInbox(
+        post({ id: "lp2", text: "次" }), env);
+      const result = await (await pending).json() as
+        { messages: Array<{ id: string }> };
+      expect(result.messages.map(m => m.id)).toEqual(["lp2"]);
+      // ~5 ticks happened; body loads stay at seed-change
+      // level (state + voice once, state again on change,
+      // plus the post's own loads), far below one get per
+      // tick per object (~12 without the etag cache).
+      expect(heads).toBeGreaterThanOrEqual(6);
+      expect(gets).toBeLessThanOrEqual(6);
+    });
+
   it("queues phone replies separately from the inbox", async () => {
     const env = makeEnv();
     const replyPost = (body: unknown) => new Request(

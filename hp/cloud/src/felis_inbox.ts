@@ -118,6 +118,55 @@ interface FelisInboxState {
   messages: FelisInboxMessage[];
 }
 
+// Long-poll change check (2026-12-26 CPU fix): the loops
+// below re-read and JSON-parsed the full R2 state (up to
+// 200 messages) every 300ms for up to 25s — ~83 parses
+// per held request, which is what pushed homepanel-cloud
+// over the CPU limit (260 sampled "Worker exceeded CPU
+// time limit" errors, all on the felis-inbox polls).
+// Instead, head() the object each tick and only reload
+// when its etag changed: same 300ms wake latency and
+// same R2 op count (head and get are both Class B),
+// but the body parse happens once per actual change.
+// A change landing between head and get leaves the cache
+// etag older than the value, so the next tick reloads
+// once extra — never stale. Buckets without head (test
+// mocks) fall back to reloading every tick as before.
+interface PollCache<T> {
+  etag: string | null;
+  value: T | null;
+  loaded: boolean;
+}
+
+function makePollCache<T>(): PollCache<T> {
+  return { etag: null, value: null, loaded: false };
+}
+
+async function pollRefresh<T>(
+  env: Env, key: string, cache: PollCache<T>,
+  load: () => Promise<T>,
+): Promise<T> {
+  const bucket = env.DATA_BUCKET;
+  if (!bucket || typeof bucket.head !== "function") {
+    return load();
+  }
+  let etag: string | null;
+  try {
+    const head = await bucket.head(key);
+    etag = head ? head.etag : null;
+  } catch {
+    return load();
+  }
+  if (cache.loaded && cache.etag === etag) {
+    return cache.value as T;
+  }
+  const value = await load();
+  cache.etag = etag;
+  cache.value = value;
+  cache.loaded = true;
+  return value;
+}
+
 async function loadState(
   env: Env, key: string = KEY,
 ): Promise<FelisInboxState> {
@@ -501,16 +550,19 @@ export async function readFelisInbox(
   const hasVafter = params.has("vafter");
   const vafter = Number(params.get("vafter") ?? "0");
   // Long poll (2026-12-24 lag reduction): wait up to `wait`
-  // seconds (clamped 25) for a newer message, re-checking R2
-  // once a second. Same request count as the old 20s poll;
-  // worst case ~25 R2 reads per held request.
+  // seconds (clamped 25) for a newer message, re-checking
+  // R2 every 300ms via head/etag (see pollRefresh).
   const waitSec = Math.min(25, Math.max(0,
     Number(params.get("wait") ?? "0") || 0));
   const deadline = Date.now() + waitSec * 1000;
+  const stateCache = makePollCache<FelisInboxState>();
+  const voiceCache = makePollCache<FelisVoiceState>();
   for (;;) {
     const [state, voice] = await Promise.all([
-      loadState(env),
-      hasVafter ? loadVoiceState(env)
+      pollRefresh(env, KEY, stateCache, () => loadState(env)),
+      hasVafter
+        ? pollRefresh(env, VOICE_KEY, voiceCache,
+            () => loadVoiceState(env))
         : Promise.resolve({ seq: 0, chunks: [] }),
     ]);
     const messages = state.messages.filter(
@@ -637,8 +689,10 @@ export async function readFelisReplies(
   const waitSec = Math.min(25, Math.max(0,
     Number(params.get("wait") ?? "0") || 0));
   const deadline = Date.now() + waitSec * 1000;
+  const stateCache = makePollCache<FelisInboxState>();
   for (;;) {
-    const state = await loadState(env, REPLY_KEY);
+    const state = await pollRefresh(env, REPLY_KEY,
+      stateCache, () => loadState(env, REPLY_KEY));
     const messages = state.messages.filter(
       m => !Number.isFinite(after) || m.seq > after);
     if (messages.length > 0 || Date.now() >= deadline) {
@@ -657,11 +711,30 @@ export async function readFelisHistory(
     Number(params.get("wait") ?? "0") || 0));
   const known = params.get("known") ?? "";
   const deadline = Date.now() + waitSec * 1000;
+  const felisCache = makePollCache<FelisInboxState>();
+  const userCache = makePollCache<FelisInboxState>();
+  const partialCache = makePollCache<FelisPartial | null>();
+  const activityCache = makePollCache<FelisActivity | null>();
   for (;;) {
-    const [felis, user, partial, activity] = await Promise.all([
-      loadState(env), loadState(env, REPLY_KEY),
-      loadPartial(env), loadActivity(env),
-    ]);
+    const [felis, user, rawPartial, rawActivity] =
+      await Promise.all([
+        pollRefresh(env, KEY, felisCache,
+          () => loadState(env)),
+        pollRefresh(env, REPLY_KEY, userCache,
+          () => loadState(env, REPLY_KEY)),
+        pollRefresh(env, PARTIAL_KEY, partialCache,
+          () => loadPartial(env)),
+        pollRefresh(env, ACTIVITY_KEY, activityCache,
+          () => loadActivity(env)),
+      ]);
+    // Cached partial/activity must still expire on time
+    // even when the R2 object never changes again.
+    const partial = rawPartial
+        && Date.now() - rawPartial.ts <= 180_000
+      ? rawPartial : null;
+    const activity = rawActivity
+        && Date.now() - rawActivity.ts <= 180_000
+      ? rawActivity : null;
     const baseStamp = `${felis.seq}:${user.seq}:`
       + (partial ? `${partial.id}@${partial.rev}` : "");
     const stamp = `${baseStamp}:a${activity?.rev ?? 0}`;
