@@ -229,6 +229,18 @@ check "sakura own cache file" '"sakura-voice-"' FelisInbox.java present
 check "mail code title subject-only" "isCodeMailSubject(subject)" MailNotifier.java present
 check "mail no bare auth body" 'contains("認証")' MailNotifier.java absent
 check "mail code digits first" 'code + " 認証番号"' MailNotifier.java present
+# Scroll pin (2026-12-26 report): bottom view drifted up
+# untouched; pinned layout changes re-pin, history rebuild
+# restores position.
+check "scroll pinned field" "pinnedToBottom" MuseChatViewer.java present
+check "scroll pin layout" "addOnLayoutChangeListener" MuseChatViewer.java present
+check "scroll pin poll" "render(pinnedToBottom)" MuseChatViewer.java present
+# Trusted Wi-Fi speech + button (2026-12-26): speech only
+# on trusted Wi-Fi once registered; SSID scan covers
+# non-active Wi-Fi so the register button cannot vanish.
+check "speech trusted gate" "TrustedWifi.speechAllowed(context)" FelisInbox.java present
+check "wifi scan all networks" "getAllNetworks" TrustedWifi.java present
+check "wifi button fallback" "Wi-Fiに接続してから登録" MainActivity.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

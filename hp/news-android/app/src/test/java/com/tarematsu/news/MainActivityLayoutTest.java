@@ -4768,6 +4768,19 @@ public class MainActivityLayoutTest {
                 true, true, "CafeWifi", home));
         assertFalse(TrustedWifi.autoSyncAllowed(
                 true, true, null, home));
+        // Speech (2026-12-26): unregistered speaks
+        // anywhere; once registered, only on a connected
+        // trusted SSID (mobile / public Wi-Fi / unreadable
+        // SSID stay silent).
+        assertTrue(TrustedWifi.speechAllowed(none, none));
+        assertTrue(TrustedWifi.speechAllowed(
+                java.util.Collections.singletonList("CafeWifi"),
+                none));
+        assertTrue(TrustedWifi.speechAllowed(home, home));
+        assertFalse(TrustedWifi.speechAllowed(none, home));
+        assertFalse(TrustedWifi.speechAllowed(
+                java.util.Collections.singletonList("CafeWifi"),
+                home));
         // Store round-trip and the settings panel.
         seedCache();
         MainActivity activity = Robolectric
@@ -4802,6 +4815,14 @@ public class MainActivityLayoutTest {
                 TrustedWifi.trustedSsids(activity).isEmpty());
         assertNotNull("empty state shown",
                 findText(activity, "登録済み: なし"));
+        // The register/permission button never vanishes
+        // (2026-12-26 report), even with no Wi-Fi/SSID.
+        assertTrue("trusted Wi-Fi button present",
+                findByDescription(activity,
+                        "このWi-Fiを信頼する") != null
+                        || findText(activity,
+                                "権限を許可してSSIDを表示")
+                                != null);
     }
 
     @Test

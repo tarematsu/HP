@@ -149,30 +149,59 @@ final class TrustedWifi {
                 : "android.permission.ACCESS_FINE_LOCATION";
     }
 
-    /** Current Wi-Fi SSID, or null when not on Wi-Fi or
-     *  the SSID is redacted (no permission / location off). */
-    static String currentSsid(Context context) {
+    /**
+     * SSIDs of every connected Wi-Fi network, not just
+     * the active/default one (2026-12-26 report: the
+     * register button vanished from settings). A Wi-Fi
+     * without internet (public Wi-Fi, router rebooting)
+     * is not the active network -- mobile data is -- so
+     * active-network-only checks reported "Wi-Fi未接続"
+     * and the panel offered no button at all.
+     */
+    static List<String> wifiSsids(Context context) {
+        List<String> result = new ArrayList<>();
         ConnectivityManager cm = context.getSystemService(
                 ConnectivityManager.class);
-        if (cm != null && Build.VERSION.SDK_INT >= 29) {
-            Network network = cm.getActiveNetwork();
-            NetworkCapabilities caps = network == null ? null
-                    : cm.getNetworkCapabilities(network);
-            if (caps != null
-                    && caps.hasTransport(
-                            NetworkCapabilities.TRANSPORT_WIFI)
-                    && caps.getTransportInfo()
-                            instanceof WifiInfo) {
-                String ssid = normalizeSsid(((WifiInfo)
-                        caps.getTransportInfo()).getSSID());
-                if (ssid != null) return ssid;
+        if (cm != null) {
+            try {
+                for (Network network : cm.getAllNetworks()) {
+                    NetworkCapabilities caps =
+                            cm.getNetworkCapabilities(network);
+                    if (caps == null || !caps.hasTransport(
+                            NetworkCapabilities
+                                    .TRANSPORT_WIFI)) {
+                        continue;
+                    }
+                    String ssid = null;
+                    if (Build.VERSION.SDK_INT >= 29
+                            && caps.getTransportInfo()
+                                    instanceof WifiInfo) {
+                        ssid = normalizeSsid(((WifiInfo) caps
+                                .getTransportInfo()).getSSID());
+                    }
+                    if (ssid != null
+                            && !result.contains(ssid)) {
+                        result.add(ssid);
+                    }
+                }
+            } catch (RuntimeException ignored) {
             }
         }
+        if (result.isEmpty()) {
+            String ssid = wifiManagerSsid(context);
+            if (ssid != null) result.add(ssid);
+        }
+        return result;
+    }
+
+    private static String wifiManagerSsid(Context context) {
         try {
             WifiManager wifi = (WifiManager) context
                     .getApplicationContext()
                     .getSystemService(Context.WIFI_SERVICE);
-            if (wifi != null && wifi.getConnectionInfo() != null) {
+            if (wifi != null && wifi.getConnectionInfo() != null
+                    && wifi.getConnectionInfo()
+                            .getNetworkId() != -1) {
                 return normalizeSsid(
                         wifi.getConnectionInfo().getSSID());
             }
@@ -181,15 +210,57 @@ final class TrustedWifi {
         return null;
     }
 
+    /** Current Wi-Fi SSID, or null when not on Wi-Fi or
+     *  the SSID is redacted (no permission / location off). */
+    static String currentSsid(Context context) {
+        List<String> ssids = wifiSsids(context);
+        return ssids.isEmpty() ? null : ssids.get(0);
+    }
+
     static boolean isOnWifi(Context context) {
         ConnectivityManager cm = context.getSystemService(
                 ConnectivityManager.class);
-        if (cm == null) return false;
-        Network network = cm.getActiveNetwork();
-        NetworkCapabilities caps = network == null ? null
-                : cm.getNetworkCapabilities(network);
-        return caps != null && caps.hasTransport(
-                NetworkCapabilities.TRANSPORT_WIFI);
+        if (cm != null) {
+            try {
+                for (Network network : cm.getAllNetworks()) {
+                    NetworkCapabilities caps =
+                            cm.getNetworkCapabilities(network);
+                    if (caps != null && caps.hasTransport(
+                            NetworkCapabilities
+                                    .TRANSPORT_WIFI)) {
+                        return true;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return wifiManagerSsid(context) != null;
+    }
+
+    /**
+     * Pure decision, unit-tested: read-aloud speech may
+     * play when no SSID is registered yet (legacy, so
+     * speech does not silently stop before the first
+     * registration) or a connected Wi-Fi SSID is
+     * registered (2026-12-26 user request: the phone
+     * speaks only on a trusted Wi-Fi).
+     */
+    static boolean speechAllowed(List<String> connected,
+            List<String> trusted) {
+        if (trusted == null || trusted.isEmpty()) return true;
+        if (connected == null) return false;
+        for (String ssid : connected) {
+            if (ssid != null && trusted.contains(ssid)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean speechAllowed(Context context) {
+        List<String> trusted = trustedSsids(context);
+        if (trusted.isEmpty()) return true;
+        return speechAllowed(wifiSsids(context), trusted);
     }
 
     /**

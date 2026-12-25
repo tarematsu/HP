@@ -345,6 +345,17 @@ final class MuseChatViewer {
     private int generation;
     private ScrollView scroll;
     private LinearLayout bubbleColumn;
+    // Pinned to the newest message (2026-12-26 report:
+    // sitting at the bottom untouched, the view drifted
+    // slightly upward). Causes: async image/audio rows
+    // growing after scrollToBottom's single post, partial
+    // text growing after layout, and viewport resizes
+    // (keyboard/insets) clamping scrollY. While pinned,
+    // every content/viewport layout change re-pins; a
+    // user scroll away from the bottom unpins, scrolling
+    // back re-pins.
+    private boolean pinnedToBottom = true;
+    private boolean expandRestore;
     private TextView statusView;
     private LinearLayout tokenBox;
     private TextView tokenLabel;
@@ -571,7 +582,27 @@ final class MuseChatViewer {
         };
         scroll.setBackgroundColor(BG);
         scroll.setFillViewport(true);
+        scroll.setOnScrollChangeListener(
+                (v, x, y, oldX, oldY) -> {
+                    int gap = bubbleColumn == null ? 0
+                            : bubbleColumn.getHeight()
+                                    - (y + v.getHeight());
+                    pinnedToBottom = gap <= dp(64);
+                });
+        scroll.addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, orr, ob) -> {
+                    if (pinnedToBottom && b - t != ob - ot) {
+                        scrollToBottom();
+                    }
+                });
         bubbleColumn = col();
+        bubbleColumn.addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, orr, ob) -> {
+                    if (pinnedToBottom && b - t != ob - ot
+                            && scroll != null) {
+                        scroll.scrollTo(0, b - t);
+                    }
+                });
         bubbleColumn.setPadding(dp(12), dp(12), dp(12), dp(12));
         scroll.addView(bubbleColumn,
                 new ScrollView.LayoutParams(
@@ -763,6 +794,7 @@ final class MuseChatViewer {
      *  alphabetic with a flicker (2026-12-25 report). */
     private void scrollToBottom() {
         if (scroll == null) return;
+        pinnedToBottom = true;
         scroll.post(() -> {
             if (scroll.getChildCount() > 0) {
                 scroll.scrollTo(0,
@@ -1053,9 +1085,17 @@ final class MuseChatViewer {
             renderedSignature = signature;
             renderedCount = shown.size();
             renderedMessages = snapshot(shown);
-            if (scrollToBottom) scrollToBottom();
+            if (scrollToBottom || pinnedToBottom) {
+                scrollToBottom();
+            }
             return;
         }
+        int savedY = scroll == null ? 0
+                : scroll.getScrollY();
+        int savedGap = scroll == null
+                || bubbleColumn == null ? 0
+                : bubbleColumn.getHeight()
+                        - (savedY + scroll.getHeight());
         renderedSignature = signature;
         renderedCount = shown.size();
         renderedMessages = snapshot(shown);
@@ -1093,6 +1133,7 @@ final class MuseChatViewer {
                     "以前の履歴を表示");
             expand.setOnClickListener(v -> {
                 historyExpanded = true;
+                expandRestore = true;
                 render(false);
             });
             bubbleColumn.addView(expand);
@@ -1109,7 +1150,24 @@ final class MuseChatViewer {
             }
             bubbleColumn.addView(bubble(message));
         }
-        if (scrollToBottom) scrollToBottom();
+        if (scrollToBottom || pinnedToBottom) {
+            scrollToBottom();
+        } else if (expandRestore) {
+            // Older history was prepended: keep the same
+            // distance from the bottom so the reading
+            // position does not jump.
+            expandRestore = false;
+            if (scroll != null) {
+                scroll.post(() -> scroll.scrollTo(0,
+                        bubbleColumn.getHeight()
+                                - scroll.getHeight()
+                                - savedGap));
+            }
+        } else if (scroll != null) {
+            // Reading history: a rebuild must not move
+            // the view (removeAllViews clamps scrollY).
+            scroll.post(() -> scroll.scrollTo(0, savedY));
+        }
     }
 
     private View bubble(Message message) {
@@ -2424,7 +2482,7 @@ final class MuseChatViewer {
                     setStatus("送信できなかった (" + detail
                             + ") 再試行できるよ");
                 }
-                if (visible) render(isNearBottom());
+                if (visible) render(pinnedToBottom);
             });
         }, "muse-chat-send").start();
     }
@@ -2512,7 +2570,7 @@ final class MuseChatViewer {
                 if (!visible || gen != generation) return;
                 knownStamp = stamp;
                 loaded = true;
-                boolean atBottom = isNearBottom();
+                boolean atBottom = pinnedToBottom;
                 List<Message> mergedHistory =
                         mergeFetched(messages, fetched);
                 messages.clear();

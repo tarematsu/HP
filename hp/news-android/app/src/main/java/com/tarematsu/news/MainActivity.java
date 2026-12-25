@@ -2452,7 +2452,9 @@ public class MainActivity extends Activity {
         LinearLayout panel = col();
         panel.setPadding(0, dp(6), 0, 0);
         TextView note = tv(
-                "登録したWi-Fiでのみ自動更新（登録外はモバイル扱い）。",
+                "登録したWi-Fiでのみ自動更新と発話"
+                        + "（登録外はモバイル扱い・無音）。"
+                        + "未登録の間はどこでも自動更新・発話。",
                 13, GRAY, false);
         note.setPadding(0, 0, 0, dp(8));
         panel.addView(note);
@@ -2489,7 +2491,7 @@ public class MainActivity extends Activity {
                 }
             });
             panel.addView(register, wrap());
-        } else if (onWifi && ssid == null
+        } else if (ssid == null
                 && !TrustedWifi.hasSsidPermission(this)) {
             TextView grant = tv("権限を許可してSSIDを表示",
                     14, BLUE, true);
@@ -2502,6 +2504,25 @@ public class MainActivity extends Activity {
                             TrustedWifi.permissionToRequest()},
                     TrustedWifi.PERMISSION_REQUEST_CODE));
             panel.addView(grant, wrap());
+        } else if (ssid == null) {
+            // The register button must never just vanish
+            // (2026-12-26 report): when the SSID cannot be
+            // read (Wi-Fi off, location off), keep a
+            // button that explains and re-checks.
+            TextView retry = tv(
+                    onWifi ? "SSIDを取得できません（位置情報を確認）"
+                            : "Wi-Fiに接続してから登録",
+                    14, BLUE, true);
+            retry.setGravity(Gravity.CENTER);
+            retry.setPadding(dp(16), dp(8), dp(16), dp(8));
+            retry.setBackground(outline(BLUE, 24));
+            retry.setContentDescription("このWi-Fiを信頼する");
+            retry.setOnClickListener(v -> {
+                if (screen == Screen.SETTINGS) {
+                    showSettings();
+                }
+            });
+            panel.addView(retry, wrap());
         }
         if (trusted.isEmpty()) {
             TextView empty = tv("登録済み: なし", 13, GRAY,

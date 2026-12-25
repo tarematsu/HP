@@ -109,7 +109,13 @@ final class FelisInbox {
     }
 
     static boolean voiceEnabled(Context context) {
-        return prefs(context).getBoolean(KEY_VOICE, true);
+        // Automatic read-aloud only on a trusted Wi-Fi
+        // once one is registered (2026-12-26 user
+        // request); unregistered keeps speaking anywhere
+        // and settings says so. The settings voice test
+        // calls playAudio directly and stays manual.
+        return prefs(context).getBoolean(KEY_VOICE, true)
+                && TrustedWifi.speechAllowed(context);
     }
 
     static void setEnabled(Context context, boolean value) {
