@@ -356,6 +356,36 @@ final class GmailImap {
         return missing;
     }
 
+    // Bodies per UID FETCH while filling the window. The
+    // first sync on a new device owes the whole newest-100
+    // window; fetching it as two 50-body commands (each up
+    // to ~9.6MB under one 90s deadline) meant one slow
+    // chunk discarded every body and the mail tab stayed
+    // empty. Small chunks land newest-first and persist as
+    // they arrive, so an interrupted first sync keeps its
+    // progress and the next refresh is a plain UID diff.
+    static final int BODY_FETCH_CHUNK = 10;
+
+    /** Missing window UIDs, newest first. */
+    static List<Long> missingUidsNewestFirst(
+            List<Long> windowUids, Set<Long> cachedUids) {
+        List<Long> missing = missingUids(windowUids, cachedUids);
+        Collections.reverse(missing);
+        return missing;
+    }
+
+    /** Split a UID list into BODY_FETCH_CHUNK-sized pieces. */
+    static List<List<Long>> bodyFetchChunks(List<Long> uids) {
+        List<List<Long>> chunks = new ArrayList<>();
+        for (int start = 0; start < uids.size();
+                start += BODY_FETCH_CHUNK) {
+            chunks.add(new ArrayList<>(uids.subList(start,
+                    Math.min(uids.size(),
+                            start + BODY_FETCH_CHUNK))));
+        }
+        return chunks;
+    }
+
     private static void closePooledLocked() {
         if (pooledClient != null) {
             pooledClient.close();
@@ -649,8 +679,9 @@ final class GmailImap {
      * in-memory cache. Failure only loses the on-disk copy;
      * the next refresh refetches (no plaintext fallback).
      */
-    private static void appendInboxDeltaLocked(Context context,
-            InboxCache cache, JSONObject delta) {
+    private static boolean appendInboxDeltaLocked(
+            Context context, InboxCache cache,
+            JSONObject delta) {
         bumpInboxCacheVersion();
         try {
             String line = encrypt(delta.toString()) + "\n";
@@ -673,8 +704,10 @@ final class GmailImap {
                 cache.journalBytes = 0;
                 cache.journalRecords = 0;
             }
+            return true;
         } catch (Exception ignored) {
             // Cache persistence is an optimisation.
+            return false;
         }
     }
 
@@ -906,17 +939,10 @@ final class GmailImap {
         for (Client.FetchPart part : window) {
             windowUids.add(part.uid);
         }
-        List<Long> missing = missingUids(
-                windowUids, cache.byUid.keySet());
-        List<JSONObject> upserts = new ArrayList<>();
-        for (Message message : client.fetch(missing)) {
-            JSONObject json = message.toJson();
-            cache.byUid.put(message.uid, json);
-            upserts.add(json);
-        }
         // Drop messages that fell out of the newest-100
-        // window (or were deleted/archived server-side) so
-        // the cache does not grow stale entries.
+        // window (or were deleted/archived server-side)
+        // before filling bodies, so a mid-fill journal
+        // compaction never writes stale entries back.
         Set<Long> windowSet = new HashSet<>(windowUids);
         List<Long> deletes = new ArrayList<>();
         for (Long uid : new ArrayList<>(cache.byUid.keySet())) {
@@ -924,6 +950,67 @@ final class GmailImap {
                 cache.byUid.remove(uid);
                 deletes.add(uid);
             }
+        }
+        // Fill every missing body in the window: on a new
+        // device that is the full newest 100, afterwards
+        // only the UID diff. Chunks land newest-first and
+        // persist immediately; a failed chunk retries its
+        // UIDs one by one, and bodies that still fail stay
+        // missing for the next refresh instead of taking
+        // the whole snapshot (and all progress) down.
+        List<Long> missing = missingUidsNewestFirst(
+                windowUids, cache.byUid.keySet());
+        List<JSONObject> upserts = new ArrayList<>();
+        List<JSONObject> unpersisted = new ArrayList<>();
+        Exception firstFetchError = null;
+        for (List<Long> chunk : bodyFetchChunks(missing)) {
+            List<Message> fetched;
+            try {
+                fetched = client.fetch(chunk);
+            } catch (Exception chunkError) {
+                if (firstFetchError == null) {
+                    firstFetchError = chunkError;
+                }
+                fetched = new ArrayList<>();
+                for (Long uid : chunk) {
+                    try {
+                        fetched.addAll(client.fetch(
+                                Collections.singletonList(uid)));
+                    } catch (Exception singleError) {
+                        if (firstFetchError == null) {
+                            firstFetchError = singleError;
+                        }
+                    }
+                }
+            }
+            if (fetched.isEmpty()) {
+                // Whole chunk failed even one by one: the
+                // connection is likely dead, so stop here
+                // instead of timing out on every remaining
+                // UID under INBOX_LOCK. Landed bodies are
+                // already persisted; the rest is next
+                // refresh's diff.
+                break;
+            }
+            List<JSONObject> chunkJson = new ArrayList<>();
+            for (Message message : fetched) {
+                JSONObject json = message.toJson();
+                cache.byUid.put(message.uid, json);
+                upserts.add(json);
+                chunkJson.add(json);
+            }
+            boolean persisted = appendInboxDeltaLocked(
+                    context, cache,
+                    inboxDelta(client.uidValidity,
+                            cache.journalGen, chunkJson,
+                            null, Collections.emptyList()));
+            if (!persisted) unpersisted.addAll(chunkJson);
+        }
+        if (!missing.isEmpty() && upserts.isEmpty()
+                && firstFetchError != null) {
+            // Nothing landed at all: surface the failure
+            // instead of an empty-but-"successful" list.
+            throw firstFetchError;
         }
         JSONArray patches = new JSONArray();
         List<JSONObject> messages = new ArrayList<>();
@@ -963,11 +1050,12 @@ final class GmailImap {
                 cache.journalBytes = 0;
                 cache.journalRecords = 0;
             }
-        } else if (!upserts.isEmpty() || !deletes.isEmpty()
+        } else if (!unpersisted.isEmpty()
+                || !deletes.isEmpty()
                 || patches.length() > 0) {
             appendInboxDeltaLocked(context, cache,
                     inboxDelta(client.uidValidity,
-                            cache.journalGen, upserts,
+                            cache.journalGen, unpersisted,
                             patches, deletes));
         }
         JSONObject snapshot = new JSONObject();

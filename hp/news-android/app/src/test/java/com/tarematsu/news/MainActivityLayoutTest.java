@@ -4829,6 +4829,32 @@ public class MainActivityLayoutTest {
                 java.util.Arrays.asList(101L),
                 new java.util.HashSet<>(
                         java.util.Arrays.asList(101L))).isEmpty());
+        // First sync on a new device owes the full
+        // newest-100 window, fetched newest-first in small
+        // chunks so one slow chunk cannot discard every
+        // body; afterwards the same diff is empty.
+        java.util.List<Long> window100 = new java.util.ArrayList<>();
+        for (long uid = 1; uid <= 100; uid++) window100.add(uid);
+        java.util.List<Long> missing100 =
+                GmailImap.missingUidsNewestFirst(window100,
+                        new java.util.HashSet<>());
+        assertEquals(100, missing100.size());
+        assertEquals(Long.valueOf(100), missing100.get(0));
+        assertEquals(Long.valueOf(1), missing100.get(99));
+        java.util.List<java.util.List<Long>> chunks =
+                GmailImap.bodyFetchChunks(missing100);
+        assertEquals(10, chunks.size());
+        for (java.util.List<Long> chunk : chunks) {
+            assertEquals(GmailImap.BODY_FETCH_CHUNK,
+                    chunk.size());
+        }
+        assertTrue(GmailImap.missingUidsNewestFirst(window100,
+                new java.util.HashSet<>(window100)).isEmpty());
+        assertEquals(java.util.Arrays.asList(103L, 102L),
+                GmailImap.missingUidsNewestFirst(
+                        java.util.Arrays.asList(101L, 102L, 103L),
+                        new java.util.HashSet<>(
+                                java.util.Arrays.asList(101L))));
         // Notification prefetch: bodies downloaded for the
         // notification merge into the inbox cache, and the
         // mail list load unions that cache over the store so
