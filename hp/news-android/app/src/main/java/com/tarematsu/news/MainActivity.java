@@ -310,6 +310,17 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private boolean refreshing;
     private int refreshGeneration;
+    // Category the running UI refresh belongs to, plus the
+    // latest different-category request queued behind it.
+    // Refresh used to be a single global flag: opening mail
+    // while a slow news refresh ran (or pulling to refresh
+    // there) silently dropped the mail request, while the
+    // auto-sync throttle stamp had already advanced, so
+    // mail/news alternately looked stuck stale until the
+    // throttle expired (2026-12-25 report).
+    private String refreshingCategory;
+    private String pendingRefreshCategory;
+    private boolean pendingRefreshSilent = true;
     private long lastAutoRefreshAttemptAt;
     private final Handler autoHandler = new Handler(Looper.getMainLooper());
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -1106,8 +1117,24 @@ public class MainActivity extends Activity {
      * is retried at most every 30 min, and the conditional
      * (ETag) fetch makes an unchanged answer nearly free.
      */
+    /** True only when the running refresh is this very
+     *  category; another category's job no longer blocks
+     *  auto-refresh here (it queues behind it instead). */
+    private boolean refreshingCurrentCategory() {
+        return refreshing
+                && currentKey().equals(refreshingCategory);
+    }
+
+    /** Running or queued refresh covers the visible
+     *  category (status line / pull label wording). */
+    private boolean refreshCoversCurrentCategory() {
+        return refreshingCurrentCategory()
+                || currentKey().equals(pendingRefreshCategory);
+    }
+
     private boolean maybeAssetSlotRefresh(long now) {
-        if (!"資産".equals(selectedSource) || refreshing
+        if (!"資産".equals(selectedSource)
+                || refreshingCurrentCategory()
                 || !isUnmetered(this)
                 || now - lastAutoRefreshAttemptAt
                         < AUTO_MIN_ATTEMPT_INTERVAL_MS
@@ -1127,7 +1154,7 @@ public class MainActivity extends Activity {
         // 株価 moves fast: on Wi-Fi refresh it every ~5 min while
         // visible (still attempt-throttled, never excessive).
         if (isStockCategory() && isUnmetered(this)
-                && !refreshing
+                && !refreshingCurrentCategory()
                 && now - lastAutoRefreshAttemptAt >= 5L * 60 * 1000
                 && (lastFetchAt == 0
                         || now - lastFetchAt >= 5L * 60 * 1000)) {
@@ -1136,7 +1163,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (!shouldAutoRefresh(now, lastFetchAt,
-                lastAutoRefreshAttemptAt, isUnmetered(this), refreshing,
+                lastAutoRefreshAttemptAt, isUnmetered(this),
+                refreshingCurrentCategory(),
                 articles.length() > 0)) {
             return;
         }
@@ -3607,7 +3635,7 @@ public class MainActivity extends Activity {
         long fetched = lastFetchAt;
         String when = fetched == 0 ? "未取得"
                 : STATUS_TIME_FORMAT.format(new Date(fetched));
-        String tail = refreshing ? " ・ 更新中…"
+        String tail = refreshCoversCurrentCategory() ? " ・ 更新中…"
                 : lastErrorAt >= fetched && lastErrorAt > 0
                         ? " ・ 更新失敗 "
                                 + STATUS_TIME_FORMAT
@@ -3644,7 +3672,7 @@ public class MainActivity extends Activity {
                 long now = System.currentTimeMillis();
                 String text = NewsStore.freshnessText(
                         aggregatedAt, now)
-                        + (refreshing ? " ・ 更新中…"
+                        + (refreshCoversCurrentCategory() ? " ・ 更新中…"
                                 : lastErrorAt >= fetched
                                         && lastErrorAt > 0
                                         ? tail : "");
@@ -9729,7 +9757,7 @@ public class MainActivity extends Activity {
                     pullIndicator.setVisibility(View.VISIBLE);
                     pullIndicator.setTranslationY(pullOffset - dp(48));
                     boolean armed = pullOffset >= dp(PULL_ARM_DP);
-                    pullLabel.setText(refreshing ? "更新中…"
+                    pullLabel.setText(refreshCoversCurrentCategory() ? "更新中…"
                             : armed ? "離して更新" : "引っ張って更新");
                     float progress = Math.min(1f,
                             pullOffset / dp(PULL_ARM_DP));
@@ -9783,9 +9811,11 @@ public class MainActivity extends Activity {
                 if (trigger) {
                     pullRefreshActive = true;
                     showPullRefreshing();
-                    // Already refreshing: keep the spinner up; the
-                    // running refresh resets it when it completes.
-                    if (!refreshing) refresh(false);
+                    // Already refreshing another category:
+                    // queue this one behind it (refresh()
+                    // joins only a same-category job) and
+                    // keep the spinner up until it lands.
+                    refresh(false);
                     if (!refreshing) resetPull(true);
                 } else {
                     resetPull(true);
@@ -9882,13 +9912,66 @@ public class MainActivity extends Activity {
     // stacked a second full refresh behind the first.
     static final long REFRESH_WATCHDOG_MS = 180_000;
 
-    private void refresh(boolean silent) {
-        // Single-flight: a re-pull joins the still-running
-        // job instead of stacking another thread on the
-        // store lock that later re-fetches in full.
-        if (refreshing || refreshJobRunning) return;
+    /** Queue decision while a UI refresh is running: null
+     *  joins the running job (same category); otherwise the
+     *  latest different-category request wins the one
+     *  pending slot, and a manual request upgrades a queued
+     *  silent one so its result toast is not lost. Returns
+     *  {category, "1"=silent / "0"=manual}. */
+    static String[] pendingRefreshAfter(String running,
+            String pending, boolean pendingSilent,
+            String requested, boolean silent) {
+        if (requested == null || requested.equals(running)) {
+            return null;
+        }
+        if (requested.equals(pending)) {
+            return new String[] {pending,
+                    pendingSilent && silent ? "1" : "0"};
+        }
+        return new String[] {requested, silent ? "1" : "0"};
+    }
+
+    /** Starts (or queues) a refresh of the visible category.
+     *  True when the request will run: callers stamp their
+     *  auto-sync throttles only then, never for a request
+     *  that was dropped. */
+    private boolean refresh(boolean silent) {
+        return refreshCategory(currentKey(), silent);
+    }
+
+    /** Runs the queued different-category refresh, if any.
+     *  Called with the single-flight flags already freed. */
+    private boolean startPendingRefresh() {
+        String pending = pendingRefreshCategory;
+        if (pending == null) return false;
+        boolean silent = pendingRefreshSilent;
+        pendingRefreshCategory = null;
+        pendingRefreshSilent = true;
+        return refreshCategory(pending, silent);
+    }
+
+    private boolean refreshCategory(String category,
+            boolean silent) {
+        // Single-flight per UI: a re-pull of the running
+        // category joins it instead of stacking another
+        // thread on the store lock that later re-fetches in
+        // full. A different category (mail opened while
+        // news enriches, or vice versa) queues behind it
+        // and runs on completion / watchdog instead of
+        // being silently dropped.
+        if (refreshing || refreshJobRunning) {
+            String[] queued = pendingRefreshAfter(
+                    refreshingCategory, pendingRefreshCategory,
+                    pendingRefreshSilent, category, silent);
+            if (queued != null) {
+                pendingRefreshCategory = queued[0];
+                pendingRefreshSilent = "1".equals(queued[1]);
+            }
+            return true;
+        }
         refreshing = true;
         refreshJobRunning = true;
+        refreshingCategory = category;
         final int generation = ++refreshGeneration;
         // Watchdog: never leave 更新中 stuck (a hung fetch used to
         // keep the spinner and block pull-to-refresh all session).
@@ -9902,11 +9985,14 @@ public class MainActivity extends Activity {
                 refreshGeneration++;
                 refreshing = false;
                 refreshJobRunning = false;
-                if (pullRefreshActive) resetPull(true);
+                refreshingCategory = null;
+                if (!startPendingRefresh()
+                        && pullRefreshActive) {
+                    resetPull(true);
+                }
                 if (screen == Screen.LIST) refreshList(false);
             }
         }, REFRESH_WATCHDOG_MS);
-        String category = currentKey();
         // Only the status line changes to 更新中… here; the
         // rows themselves are unchanged until the fetch lands.
         if (screen == Screen.LIST) refreshList(false);
@@ -9988,12 +10074,27 @@ public class MainActivity extends Activity {
                 }
                 if (generation != refreshGeneration) return;
                 refreshing = false;
-                if (pullRefreshActive) resetPull(true);
+                refreshingCategory = null;
+                // A queued request for another category (the
+                // tab the user moved to while this ran) starts
+                // now; the pull spinner stays up for it.
+                boolean pendingStarted = startPendingRefresh();
+                if (pullRefreshActive && !pendingStarted) {
+                    resetPull(true);
+                }
                 if (!category.equals(currentKey())) {
                     // Swiped to another category mid-refresh: do not
                     // overwrite its list; load (and refresh if stale)
-                    // the visible category instead.
-                    if (screen == Screen.LIST) loadCategoryAsync(true);
+                    // the visible category instead. When the
+                    // pending refresh already covers it, loading
+                    // would only re-parse behind it.
+                    if (screen == Screen.LIST && !pendingStarted) {
+                        loadCategoryAsync(true);
+                    }
+                    if (!silent) {
+                        Toast.makeText(this, resultMessage,
+                                Toast.LENGTH_SHORT).show();
+                    }
                     return;
                 }
                 categoryLoading = false;
@@ -10022,6 +10123,7 @@ public class MainActivity extends Activity {
                 }
             });
         }, "news-refresh").start();
+        return true;
     }
 
     /** Back: comments -> article -> list; on the top screen, exit. */

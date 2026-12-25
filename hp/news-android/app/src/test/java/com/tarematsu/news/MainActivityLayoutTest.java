@@ -1484,6 +1484,25 @@ public class MainActivityLayoutTest {
         assertTrue("refresh watchdog outlasts enrich budget",
                 MainActivity.REFRESH_WATCHDOG_MS
                         > NewsStore.PARALLEL_BUDGET_MS + 60_000);
+        // A different-category refresh request while one is
+        // running queues instead of being dropped (mail
+        // opened during a slow news enrich, and vice versa);
+        // same-category joins, latest request wins the slot,
+        // and a manual pull upgrades a queued silent sync.
+        assertTrue("cross-category refresh queues",
+                MainActivity.pendingRefreshAfter(
+                        "主要", null, true, "メール", true) != null
+                && "メール".equals(MainActivity
+                        .pendingRefreshAfter("主要", null, true,
+                                "メール", true)[0])
+                && MainActivity.pendingRefreshAfter(
+                        "メール", null, true, "メール", false)
+                        == null
+                && "0".equals(MainActivity.pendingRefreshAfter(
+                        "主要", "メール", true, "メール", false)[1])
+                && "5chまとめ".equals(MainActivity
+                        .pendingRefreshAfter("主要", "メール",
+                                true, "5chまとめ", true)[0]));
 
         assertFalse("はてブ removed",
                 NewsStore.isSupportedCategory("はてブ"));
