@@ -4857,6 +4857,23 @@ public class MainActivityLayoutTest {
         assertFalse(TrustedWifi.speechAllowed(
                 java.util.Collections.singletonList("CafeWifi"),
                 home));
+        // Background redaction (2026-12-26 report): SSID
+        // unreadable, but the connected handle is the exact
+        // connection verified as trusted earlier -> speak.
+        // A different handle (public Wi-Fi / reconnect)
+        // stays silent, and a readable untrusted SSID wins
+        // over the cache.
+        java.util.List<Long> handles =
+                java.util.Collections.singletonList(42L);
+        assertTrue(TrustedWifi.speechAllowedCached(
+                none, handles, 42L, "HomeWifi", home));
+        assertFalse(TrustedWifi.speechAllowedCached(
+                none, handles, 43L, "HomeWifi", home));
+        assertFalse(TrustedWifi.speechAllowedCached(
+                java.util.Collections.singletonList("CafeWifi"),
+                handles, 42L, "HomeWifi", home));
+        assertFalse(TrustedWifi.speechAllowedCached(
+                none, handles, 42L, "CafeWifi", home));
         // Store round-trip and the settings panel.
         seedCache();
         MainActivity activity = Robolectric

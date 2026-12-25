@@ -19,6 +19,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission
         android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Resident service also runs as location type when a
+         location permission is granted, so the trusted
+         Wi-Fi SSID stays readable in the background for
+         the read-aloud gate (2026-12-26 report: speech
+         only worked with the app open). -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Optional, user-tapped: keep IDLE alive through Doze. -->
     <uses-permission
@@ -99,7 +106,7 @@
         <service
             android:name=".MailIdleService"
             android:exported="false"
-            android:foregroundServiceType="remoteMessaging" />
+            android:foregroundServiceType="remoteMessaging|location" />
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

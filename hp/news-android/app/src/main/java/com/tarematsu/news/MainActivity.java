@@ -937,6 +937,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Prime the trusted-Wi-Fi SSID cache while the
+        // SSID is readable in the foreground, so background
+        // read-aloud on the same connection stays allowed
+        // (2026-12-26 report).
+        TrustedWifi.ensureSsidTracking(this);
+        TrustedWifi.wifiSsids(this);
         if (FelisNotificationActivity.consumePending(
                 this, System.currentTimeMillis())) {
             if (screen == Screen.MUSE) {

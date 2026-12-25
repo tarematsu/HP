@@ -185,13 +185,40 @@ public class MailIdleService extends Service {
         // startForegroundService, even if onStartCommand
         // then decides nothing is wanted and stops.
         ensureChannel(this);
+        // Keep the trusted-Wi-Fi SSID tracked while
+        // resident, so background read-aloud can verify it
+        // (2026-12-26 report: speech only with app open).
+        TrustedWifi.ensureSsidTracking(this);
         String title = notificationTitle();
         Notification notification = buildNotification(title);
         lastPostedTitle = title;
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo
-                            .FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
+            int type = ServiceInfo
+                    .FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING;
+            // Location type (only with a location grant)
+            // keeps location-sensitive Wi-Fi info readable
+            // in the background; any refusal falls back to
+            // remote-messaging only.
+            if (checkSelfPermission(
+                    "android.permission.ACCESS_FINE_LOCATION")
+                    == android.content.pm.PackageManager
+                            .PERMISSION_GRANTED
+                    || checkSelfPermission(
+                            "android.permission.ACCESS_COARSE_LOCATION")
+                            == android.content.pm.PackageManager
+                                    .PERMISSION_GRANTED) {
+                type |= ServiceInfo
+                        .FOREGROUND_SERVICE_TYPE_LOCATION;
+            }
+            try {
+                startForeground(NOTIFICATION_ID,
+                        notification, type);
+            } catch (Exception e) {
+                startForeground(NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo
+                                .FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }

@@ -257,6 +257,12 @@ check "scroll pin poll" "render(pinnedToBottom)" MuseChatViewer.java present
 check "speech trusted gate" "TrustedWifi.speechAllowed(context)" FelisInbox.java present
 check "wifi scan all networks" "getAllNetworks" TrustedWifi.java present
 check "wifi button fallback" "Wi-Fiに接続してから登録" MainActivity.java present
+# Background speech (2026-12-26 report): SSID redacted in
+# background pull reads; callback tracking + verified
+# connection cache + location-type resident service.
+check "ssid callback flag" "FLAG_INCLUDE_LOCATION_INFO" TrustedWifi.java present
+check "ssid verified cache" "speechAllowedCached" TrustedWifi.java present
+check "ssid tracking resident" "ensureSsidTracking" MailIdleService.java present
 # Chat time beside bubble (2026-12-26 user request):
 # Felis/Sakura right, own left, bottom-aligned;
 # width cap reserves the time column.
