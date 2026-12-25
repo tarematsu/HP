@@ -192,9 +192,32 @@ final class MuseChatViewer {
         return items;
     }
 
+    /** Concrete elapsed label: "45秒経過" / "11分経過" /
+     *  "2時間15分経過" (2026-12-25 user request: no vague
+     *  開始直後 / bare 分). */
+    static String elapsedLabel(long started, long nowMs) {
+        long seconds = Math.max(0,
+                (nowMs - started) / 1_000);
+        if (seconds < 60) return seconds + "秒経過";
+        long minutes = seconds / 60;
+        if (minutes < 60) return minutes + "分経過";
+        long hours = minutes / 60;
+        long rest = minutes % 60;
+        return rest == 0 ? hours + "時間経過"
+                : hours + "時間" + rest + "分経過";
+    }
+
+    private static String startClockLabel(long started) {
+        SimpleDateFormat format = new SimpleDateFormat(
+                "H:mm", Locale.JAPAN);
+        format.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
+        return format.format(new Date(started));
+    }
+
     /** Panel body lines, or "" when nothing is running
-     *  (panel hidden). Elapsed is whole minutes so the
-     *  signature only changes once a minute. */
+     *  (panel hidden). Each line carries the concrete
+     *  start clock time and elapsed time, e.g.
+     *  （作業中・11:20開始・11分経過）. */
     static String activityPanelText(List<WorkItem> items,
             long nowMs) {
         if (items == null || items.isEmpty()) return "";
@@ -204,15 +227,18 @@ final class MuseChatViewer {
         for (int i = 0; i < shown; i++) {
             WorkItem item = items.get(i);
             out.append("\n● ").append(item.title);
-            long minutes = item.started > 0
-                    ? Math.max(0, (nowMs - item.started)
-                            / 60_000) : 0;
             out.append("（");
             if (!item.state.isEmpty()) {
-                out.append(item.state).append("・");
+                out.append(item.state);
             }
-            out.append(minutes < 1 ? "開始直後"
-                    : minutes + "分").append("）");
+            if (item.started > 0) {
+                if (!item.state.isEmpty()) out.append("・");
+                out.append(startClockLabel(item.started))
+                        .append("開始・")
+                        .append(elapsedLabel(
+                                item.started, nowMs));
+            }
+            out.append("）");
         }
         if (items.size() > shown) {
             out.append("\n他 ").append(items.size() - shown)
@@ -246,6 +272,16 @@ final class MuseChatViewer {
     private TextView workPanelText;
     private String workPanelSignature = null;
     private List<WorkItem> activityItems = new ArrayList<>();
+    // Elapsed labels (x秒/分経過) must stay current even
+    // when no history change arrives: re-render the panel
+    // text every 10s while the tab is visible and work is
+    // running. Text is only set when it actually changes.
+    private boolean workPanelTickScheduled;
+    private final Runnable workPanelTick = () -> {
+        workPanelTickScheduled = false;
+        if (!visible || activityItems.isEmpty()) return;
+        renderWorkPanel();
+    };
     private EditText input;
     // Render diffing: rebuilding every bubble on each poll
     // (partials land every ~300ms while generating) made
@@ -545,6 +581,8 @@ final class MuseChatViewer {
     void hide() {
         dismissKeyboard();
         visible = false;
+        handler.removeCallbacks(workPanelTick);
+        workPanelTickScheduled = false;
         generation++;
         if (audioPlayer != null) {
             audioPlayer.release();
@@ -561,6 +599,11 @@ final class MuseChatViewer {
 
     private void renderWorkPanel() {
         if (workPanel == null || workPanelText == null) return;
+        if (visible && !activityItems.isEmpty()
+                && !workPanelTickScheduled) {
+            workPanelTickScheduled = true;
+            handler.postDelayed(workPanelTick, 10_000);
+        }
         String text = activityPanelText(activityItems,
                 System.currentTimeMillis());
         if (text.equals(workPanelSignature)) return;

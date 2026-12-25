@@ -4110,8 +4110,21 @@ public class MainActivityLayoutTest {
         String text = MuseChatViewer.activityPanelText(
                 items, now);
         assertTrue(text.startsWith("作業中 2件"));
-        assertTrue(text.contains("● くらし修正（作業中・3分）"));
-        assertTrue(text.contains("● 調査（開始直後）"));
+        // Concrete start clock + elapsed (2026-12-25):
+        // now is 17:00 JST, first item started 3 min ago.
+        assertTrue(text.contains(
+                "● くらし修正（作業中・16:57開始・3分経過）"));
+        assertTrue(text.contains(
+                "● 調査（17:00開始・0秒経過）"));
+        assertEquals("45秒経過",
+                MuseChatViewer.elapsedLabel(now - 45_000, now));
+        assertEquals("11分経過", MuseChatViewer.elapsedLabel(
+                now - 11 * 60_000, now));
+        assertEquals("2時間15分経過",
+                MuseChatViewer.elapsedLabel(
+                        now - 135 * 60_000, now));
+        assertEquals("2時間経過", MuseChatViewer.elapsedLabel(
+                now - 120 * 60_000, now));
     }
 
     @Test
