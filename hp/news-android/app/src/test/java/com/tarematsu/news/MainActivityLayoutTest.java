@@ -4250,6 +4250,30 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void ownTimeLeftOthersRight() {
+        // Own bubble: time left; Felis/Sakura: right
+        // (2026-12-26 user request).
+        assertTrue(MuseChatViewer.timeBeforeBubble(true));
+        assertFalse(MuseChatViewer.timeBeforeBubble(false));
+    }
+
+    @Test
+    public void faceOverlayWidthAndIcons() {
+        // Felis/Sakura bubbles reserve 14dp for the
+        // face overlapping the top-left (2026-12-26).
+        assertEquals(288,
+                MuseChatViewer.bubbleMaxWidthDp(360, true));
+        assertEquals(274,
+                MuseChatViewer.bubbleMaxWidthDp(360, false));
+        assertTrue(MuseChatViewer.faceIconRes(false) != 0);
+        assertTrue(MuseChatViewer.faceIconRes(true) != 0);
+        assertTrue(MuseChatViewer.faceIconRes(false)
+                != MuseChatViewer.faceIconRes(true));
+    }
+
+
+
+    @Test
     public void pendingSendSurvivesUntilHistoryConfirms() {
         long now = System.currentTimeMillis();
         MuseChatViewer.Message pending =

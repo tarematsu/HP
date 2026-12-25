@@ -241,9 +241,13 @@ check "scroll pin poll" "render(pinnedToBottom)" MuseChatViewer.java present
 check "speech trusted gate" "TrustedWifi.speechAllowed(context)" FelisInbox.java present
 check "wifi scan all networks" "getAllNetworks" TrustedWifi.java present
 check "wifi button fallback" "Wi-Fiに接続してから登録" MainActivity.java present
-# Chat time right of bubble (2026-12-26 user request):
-# Felis/Sakura/own all bottom-aligned beside content,
+# Chat time beside bubble (2026-12-26 user request):
+# Felis/Sakura right, own left, bottom-aligned;
 # width cap reserves the time column.
+check "own time left" "timeBeforeBubble(user)" MuseChatViewer.java present
+check "face overlay" "faceIconRes(sakura)" MuseChatViewer.java present
+check "felis face asset" "felis_face" MuseChatViewer.java present
+check "sakura face asset" "sakura_face" MuseChatViewer.java present
 check "time right row" "bubbleRow.addView(meta" MuseChatViewer.java present
 check "time right content" "bubbleRow.addView(content" MuseChatViewer.java present
 check "time width reserve" "bubbleMaxWidthDp" MuseChatViewer.java present

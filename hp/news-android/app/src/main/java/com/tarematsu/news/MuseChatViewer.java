@@ -1179,6 +1179,27 @@ final class MuseChatViewer {
                 Math.min(300, screenWidthDp - 24 - 48));
     }
 
+    /** Own bubbles carry the time on their left;
+     *  Felis/Sakura keep it on the right
+     *  (2026-12-26 user request). */
+    static boolean timeBeforeBubble(boolean user) {
+        return user;
+    }
+
+    /** Width cap; Felis/Sakura bubbles also leave room
+     *  for the face icon overlapping the top-left
+     *  corner (2026-12-26 user request). */
+    static int bubbleMaxWidthDp(int screenWidthDp,
+            boolean user) {
+        return Math.max(180, bubbleMaxWidthDp(screenWidthDp)
+                - (user ? 0 : 14));
+    }
+
+    static int faceIconRes(boolean sakura) {
+        return sakura ? R.drawable.sakura_face
+                : R.drawable.felis_face;
+    }
+
     private int screenWidthDp() {
         android.util.DisplayMetrics metrics =
                 activity.getResources().getDisplayMetrics();
@@ -1217,7 +1238,7 @@ final class MuseChatViewer {
         body.setBackground(bubbleBg(user ? USER_BG
                 : sakura ? SAKURA_BG : FELIS_BG));
         body.setMaxWidth(dp(bubbleMaxWidthDp(
-                screenWidthDp())));
+                screenWidthDp(), user)));
         LinearLayout.LayoutParams bodyParams =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1244,7 +1265,7 @@ final class MuseChatViewer {
                 LinearLayout.LayoutParams params =
                         new LinearLayout.LayoutParams(
                                 dp(bubbleMaxWidthDp(
-                                        screenWidthDp())),
+                                        screenWidthDp(), user)),
                                 ViewGroup.LayoutParams.WRAP_CONTENT);
                 params.topMargin = dp(6);
                 params.gravity =
@@ -1279,7 +1300,7 @@ final class MuseChatViewer {
                     dp(4), dp(3));
             button.setBackground(outline);
             button.setMaxWidth(dp(bubbleMaxWidthDp(
-                    screenWidthDp())));
+                    screenWidthDp(), user)));
             button.setContentDescription("選択肢: " + option);
             button.setEnabled(!answered && !message.partial);
             if (!answered && !message.partial) {
@@ -1305,7 +1326,8 @@ final class MuseChatViewer {
         TextView meta = tv(timeLabel(message.ts) + state,
                 10, message.failed
                     ? Color.rgb(235, 120, 120) : FAINT, false);
-        meta.setPadding(dp(6), 0, 0, dp(2));
+        meta.setPadding(dp(user ? 0 : 6), 0,
+                dp(user ? 6 : 0), dp(2));
         meta.setMaxWidth(dp(48));
         meta.setGravity(Gravity.END);
         meta.setContentDescription(
@@ -1323,14 +1345,49 @@ final class MuseChatViewer {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         contentParams.gravity = Gravity.BOTTOM;
-        bubbleRow.addView(content, contentParams);
         LinearLayout.LayoutParams metaParams =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         metaParams.gravity = Gravity.BOTTOM;
-        bubbleRow.addView(meta, metaParams);
-        wrap.addView(bubbleRow, rowParams);
+        if (timeBeforeBubble(user)) {
+            bubbleRow.addView(meta, metaParams);
+            bubbleRow.addView(content, contentParams);
+        } else {
+            bubbleRow.addView(content, contentParams);
+            bubbleRow.addView(meta, metaParams);
+        }
+        if (user) {
+            wrap.addView(bubbleRow, rowParams);
+        } else {
+            // Face overlapping the bubble's top-left
+            // corner: the row shifts right/down inside a
+            // frame and the circular face sits over the
+            // corner (2026-12-26 user request).
+            FrameLayout stage = new FrameLayout(activity);
+            FrameLayout.LayoutParams stageRowParams =
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            stageRowParams.leftMargin = dp(14);
+            stageRowParams.topMargin = dp(10);
+            bubbleRow.setLayoutParams(stageRowParams);
+            stage.addView(bubbleRow);
+            ImageView face = new ImageView(activity);
+            face.setImageResource(faceIconRes(sakura));
+            face.setContentDescription(
+                    sakura ? "サクラの顔" : "フェリスの顔");
+            FrameLayout.LayoutParams faceParams =
+                    new FrameLayout.LayoutParams(dp(36), dp(36));
+            faceParams.gravity = Gravity.TOP | Gravity.START;
+            stage.addView(face, faceParams);
+            LinearLayout.LayoutParams stageParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            stageParams.gravity = Gravity.START;
+            wrap.addView(stage, stageParams);
+        }
         lastBodyView = body;
         lastMetaView = meta;
         if (message.failed) {
@@ -1405,7 +1462,7 @@ final class MuseChatViewer {
         button.setPadding(dp(14), dp(10), dp(14), dp(10));
         button.setBackground(bubbleBg(BG2));
         button.setMaxWidth(dp(bubbleMaxWidthDp(
-                screenWidthDp())));
+                screenWidthDp(), false)));
         button.setContentDescription(label);
         if (action != null) {
             button.setOnClickListener(v -> action.run());
@@ -1467,7 +1524,7 @@ final class MuseChatViewer {
         // Strip thumbnails share one height so the row
         // reads as a strip; a lone image stays large.
         image.setMaxWidth(dp(compact ? 200
-                : bubbleMaxWidthDp(screenWidthDp()) - 12));
+                : bubbleMaxWidthDp(screenWidthDp(), false) - 12));
         image.setMaxHeight(dp(compact ? 200 : 320));
         if (compact) {
             image.setMinimumHeight(dp(140));
@@ -1647,7 +1704,7 @@ final class MuseChatViewer {
             play.setVisibility(View.GONE);
             VideoView video = new VideoView(activity);
             video.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(bubbleMaxWidthDp(screenWidthDp())),
+                    dp(bubbleMaxWidthDp(screenWidthDp(), false)),
                     dp(200)));
             MediaController controller =
                     new MediaController(activity);
