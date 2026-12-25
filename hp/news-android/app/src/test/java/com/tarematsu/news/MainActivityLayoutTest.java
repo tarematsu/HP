@@ -4610,7 +4610,7 @@ public class MainActivityLayoutTest {
                 Pairing.isPaired(activity));
         assertEquals("", Pairing.bearer(activity));
         assertNotNull("current version shown",
-                findContaining(activity, "くらし "));
+                findContaining(activity, "フェリス "));
         assertTrue("app update above data usage",
                 topOf(findText(activity, "アプリ更新"))
                         < topOf(findText(activity, "データ使用量")));

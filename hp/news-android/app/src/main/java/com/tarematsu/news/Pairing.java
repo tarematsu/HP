@@ -96,7 +96,7 @@ final class Pairing {
             conn.setDoOutput(true);
             JSONObject body = new JSONObject();
             body.put("code", normalized);
-            body.put("label", "くらし");
+            body.put("label", "フェリス");
             try (OutputStream out = conn.getOutputStream()) {
                 out.write(body.toString()
                         .getBytes(StandardCharsets.UTF_8));

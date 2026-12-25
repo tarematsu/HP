@@ -2180,7 +2180,7 @@ public class MainActivity extends Activity {
         LinearLayout updateRow = row();
         updateRow.addView(tv("アプリ更新", 15, INK, true),
                 weight(1f));
-        TextView versionView = tv("くらし " + version, 13, GRAY,
+        TextView versionView = tv("フェリス " + version, 13, GRAY,
                 false);
         versionView.setGravity(Gravity.CENTER_VERTICAL);
         updateRow.addView(versionView);
