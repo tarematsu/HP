@@ -1,54 +1,63 @@
 package com.tarematsu.news;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
 import android.os.IBinder;
 
 /**
- * Realtime mail push: a plain background service (no
- * resident notification, 2026-12-25 user request) holding
- * one IMAP IDLE connection to Gmail INBOX
+ * Realtime mail push: a foreground service with a resident
+ * notification (restored 2026-12-25 at user request; it was
+ * briefly a plain background service in 1.8.197-1.8.217)
+ * holding one IMAP IDLE connection to Gmail INBOX
  * (GmailImap.runIdle) plus the Felis inbox long-poll.
  * The server pushes a change the moment mail arrives, so
  * new-mail and verification-code notifications fire within
- * seconds while the process lives.
+ * seconds, and Felis replies are received realtime.
  *
- * Without a foreground service the process has ordinary
- * background importance: started while the app is in the
- * foreground, kept by START_STICKY, and protected from
- * Doze by the battery-optimization exemption offered in
- * the mail setup panel. If the process is killed anyway
- * (LMK / OEM task killer / force-stop), reception does
- * not stop: the persisted 15-minute mail job polls IMAP
- * once and checks the Felis inbox once per tick, and
- * tries to restart this service (a background start may
- * be refused, in which case the next app open restarts
- * it and the job keeps covering at 15-minute cadence).
- * Worst-case delay while dead is therefore one job
- * period (~15 min, flex 5 min); while alive it stays
- * realtime. BootReceiver re-arms the jobs after reboot.
+ * Revival after the process is killed (LMK / OEM task
+ * swipe): START_STICKY alone can be delayed or suppressed
+ * by OEM task killers, so cheap re-entry points funnel
+ * into the idempotent start() -- the persisted 15-minute
+ * job (which also covers reception itself while dead),
+ * a one-off revival job queued from onTaskRemoved and on
+ * idle-thread death, and BootReceiver for reboot /
+ * package replace. A background foreground-service start
+ * can still be refused (start() swallows it and the job
+ * covers); the battery-optimization exemption offered in
+ * the mail setup panel makes revivals reliable.
  *
- * Battery: IDLE is not polling — the socket sits idle, the
- * CPU sleeps, and the only periodic traffic is re-issuing
- * IDLE every 25 minutes. Failures reconnect with
- * exponential backoff (30s doubling to a 15-minute cap).
- * No wake lock is held.
+ * Battery: IDLE is not polling -- the socket sits idle,
+ * the CPU sleeps, and the only periodic traffic is
+ * re-issuing IDLE every 25 minutes. Failures reconnect
+ * with exponential backoff (30s doubling to a 15-minute
+ * cap). No wake lock is held.
+ *
+ * Android requires a visible notification for a foreground
+ * service; it uses a low-importance channel so it stays
+ * quiet in the shade. Its title carries the weather /
+ * room line when available.
  */
 public class MailIdleService extends Service {
-    // Pre-1.8.196 resident notification, cancelled and its
-    // channel deleted on first start after the update.
-    private static final String OLD_CHANNEL_ID = "mail-idle";
-    private static final int OLD_NOTIFICATION_ID = 4300;
+    private static final String CHANNEL_ID = "mail-idle";
+    private static final int NOTIFICATION_ID = 4300;
 
     private volatile boolean running;
     private Thread thread;
     private Thread inboxThread;
     private static volatile MailIdleService instance;
+    // Last posted resident-notification title: re-posting
+    // an identical notification every IDLE cycle is churn.
+    private String lastPostedTitle;
 
     /** True while the resident threads are (meant to be)
      *  running in this process; the 15-minute job uses it
@@ -64,16 +73,25 @@ public class MailIdleService extends Service {
                         && Pairing.isPaired(context));
     }
 
-    private static void clearOldNotification(
-            Context context) {
+    /**
+     * Re-post the resident notification (e.g. after the
+     * weather cache refreshes) -- only while the service
+     * is actually running, so this never creates a stray
+     * notification.
+     */
+    static void refreshNotification(Context context) {
+        MailIdleService service = instance;
+        if (service == null) return;
         try {
+            String title = service.notificationTitle();
+            if (title.equals(service.lastPostedTitle)) return;
             NotificationManager manager =
                     context.getSystemService(
                             NotificationManager.class);
             if (manager != null) {
-                manager.cancel(OLD_NOTIFICATION_ID);
-                manager.deleteNotificationChannel(
-                        OLD_CHANNEL_ID);
+                manager.notify(NOTIFICATION_ID,
+                        service.buildNotification(title));
+                service.lastPostedTitle = title;
             }
         } catch (Exception ignored) {
         }
@@ -82,11 +100,15 @@ public class MailIdleService extends Service {
     /** Start if mail or the Felis inbox wants reception;
      *  safe to call repeatedly. */
     static void start(Context context) {
-        clearOldNotification(context);
         if (!wanted(context)) return;
         try {
-            context.startService(new Intent(context,
-                    MailIdleService.class));
+            Intent intent = new Intent(context,
+                    MailIdleService.class);
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
         } catch (Exception ignored) {
             // Background-start restriction (e.g. from boot
             // or the periodic job): the 15-minute job covers
@@ -158,7 +180,20 @@ public class MailIdleService extends Service {
     public void onCreate() {
         super.onCreate();
         instance = this;
-        clearOldNotification(this);
+        // Must call startForeground promptly after
+        // startForegroundService, even if onStartCommand
+        // then decides nothing is wanted and stops.
+        ensureChannel(this);
+        String title = notificationTitle();
+        Notification notification = buildNotification(title);
+        lastPostedTitle = title;
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification,
+                    ServiceInfo
+                            .FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
     }
 
     @Override
@@ -188,6 +223,9 @@ public class MailIdleService extends Service {
             inboxThread.setDaemon(true);
             inboxThread.start();
         }
+        // Pick up a weather line that arrived since the
+        // service first posted its notification.
+        refreshNotification(this);
         return START_STICKY;
     }
 
@@ -224,11 +262,14 @@ public class MailIdleService extends Service {
                 // room summary cache refresh (one throttled
                 // lightweight GET, failures keep the cache).
                 NewsStore.refreshEnvironmentSummary(this);
+                refreshNotification(this);
                 GmailImap.runIdle(this, () -> running,
-                        () -> MailNotifier.check(this),
-                        () -> NewsStore
-                                .refreshEnvironmentSummary(
-                                        this));
+                        () -> MailNotifier.check(this), () -> {
+                            NewsStore
+                                    .refreshEnvironmentSummary(
+                                            this);
+                            refreshNotification(this);
+                        });
                 return; // running went false
             } catch (Error e) {
                 // A dead idle thread must not leave a zombie
@@ -260,4 +301,62 @@ public class MailIdleService extends Service {
         stopSelf();
     }
 
+    private String notificationTitle() {
+        String weather = NewsStore.weatherSummaryLine(this);
+        String room = NewsStore.environmentSummaryLine(this);
+        String line = weather == null ? room
+                : room == null ? weather
+                : weather + " " + room;
+        return line != null ? line : "新着メール待機中";
+    }
+
+    private Notification buildNotification(String title) {
+        Intent open = new Intent(this, MainActivity.class);
+        open.putExtra("openMail", true);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pending = PendingIntent.getActivity(
+                this, 4301, open,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                        | PendingIntent.FLAG_IMMUTABLE);
+        // Weather / room line as title so it stays visible
+        // collapsed, waiting text as body. Lock screen shows
+        // only the generic waiting text (public version).
+        Notification.Builder builder =
+                new Notification.Builder(this, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setContentTitle(title);
+        if (!"新着メール待機中".equals(title)) {
+            builder.setContentText("新着メール待機中")
+                    .setStyle(new Notification.BigTextStyle()
+                            .bigText("新着メール待機中"));
+        }
+        return builder
+                .setOngoing(true)
+                .setVisibility(
+                        Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(new Notification.Builder(
+                        this, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setContentTitle("新着メール待機中")
+                        .build())
+                .setContentIntent(pending)
+                .build();
+    }
+
+    private static void ensureChannel(Context context) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager manager = context.getSystemService(
+                NotificationManager.class);
+        if (manager == null) return;
+        // Same id as before 1.8.197 (deleted then, recreated
+        // now); re-creating updates the visible name.
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID, "新着メール待機中",
+                NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription(
+                "メールとフェリスの即時受信のための常駐表示");
+        channel.setShowBadge(false);
+        manager.createNotificationChannel(channel);
+    }
 }
