@@ -4200,11 +4200,22 @@ public class MainActivityLayoutTest {
                                 "{\"weeklyPercent\":42.44,"
                                 + "\"updatedAt\":\"" + fresh
                                 + "\"}"), now), 0.001);
-        assertEquals("今週 42.4%",
-                MuseChatViewer.tokenUsageLabel(42.4));
-        assertEquals("今週 42%",
-                MuseChatViewer.tokenUsageLabel(42));
-        assertEquals("", MuseChatViewer.tokenUsageLabel(-1));
+        assertEquals("12/24〜 42.4%",
+                MuseChatViewer.tokenUsageLabel(
+                        42.4, "12/24〜"));
+        assertEquals("今期 42%",
+                MuseChatViewer.tokenUsageLabel(42, ""));
+        assertEquals("", MuseChatViewer
+                .tokenUsageLabel(-1, "12/24〜"));
+        // Period start (24th-anchored cycle) in JST.
+        assertEquals("12/24〜", MuseChatViewer
+                .parseTokenPeriodLabel(
+                        new org.json.JSONObject(
+                                "{\"periodStart\":"
+                                + "\"2026-12-24T03:50:00Z\"}")));
+        assertEquals("", MuseChatViewer
+                .parseTokenPeriodLabel(
+                        new org.json.JSONObject("{}")));
         // Stale (>72h), missing and out-of-range hide.
         String stale = java.time.Instant.ofEpochMilli(
                 now - 73L * 60 * 60 * 1000).toString();

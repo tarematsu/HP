@@ -583,6 +583,22 @@ export function tokenDailyBars(payload) {
       : `${Math.round(totals[index] / 1e6)}M`,
   }));
 }
+// Period label from the reset-anchored cycle the job
+// pushes (starts on the 24th; rolls over on its own).
+export function tokenPeriodTitle(payload) {
+  const start = record(payload).periodStart;
+  const end = record(payload).periodEnd;
+  const fmt = (value) => {
+    const date = new Date(value);
+    return Number.isFinite(date.getTime())
+      ? `${date.getMonth() + 1}/${date.getDate()}` : null;
+  };
+  const from = typeof start === 'string' ? fmt(start) : null;
+  const to = typeof end === 'string' ? fmt(end) : null;
+  return from && to
+    ? `トークン使用量（${from}〜${to}）`
+    : 'トークン使用量（日別）';
+}
 function renderTokenCard(payload) {
   const card = document.getElementById('tokenCard');
   if (!card) return;
@@ -590,7 +606,7 @@ function renderTokenCard(payload) {
   if (!bars.length) { card.hidden = true; return; }
   card.textContent = '';
   const title = document.createElement('h2');
-  title.textContent = 'トークン使用量（日別）';
+  title.textContent = tokenPeriodTitle(payload);
   card.append(title);
   const wrap = document.createElement('div');
   wrap.className = 'tokenBars';

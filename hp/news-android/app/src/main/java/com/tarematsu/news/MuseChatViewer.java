@@ -254,7 +254,7 @@ final class MuseChatViewer {
         return out.toString();
     }
 
-    /** Weekly token usage for the tab header
+    /** Token usage for the tab header
      *  (2026-12-26 user request: percent + horizontal bar
      *  at the top right). Same R2 payload the Web panel
      *  reads (aggregation job pushes weekly_percent,
@@ -290,13 +290,39 @@ final class MuseChatViewer {
         return Math.round(percent * 10) / 10.0;
     }
 
-    /** "今週 42%" (one decimal only when needed). */
-    static String tokenUsageLabel(double percent) {
+    /** "12/24〜 42%": the period is the user's
+     *  reset-anchored cycle (starts on the 24th,
+     *  2026-12-26 report), pushed as periodStart by
+     *  the aggregation job so it rolls over on its
+     *  own. Falls back to 今期 for older payloads.
+     *  One decimal only when needed. */
+    static String tokenUsageLabel(
+            double percent, String periodLabel) {
         if (percent < 0) return "";
         String value = percent == Math.floor(percent)
                 ? String.valueOf((long) percent)
                 : String.format(Locale.US, "%.1f", percent);
-        return "今週 " + value + "%";
+        String head = periodLabel == null
+                || periodLabel.isEmpty()
+                ? "今期" : periodLabel;
+        return head + " " + value + "%";
+    }
+
+    /** "12/24〜" from periodStart (JST), or "". */
+    static String parseTokenPeriodLabel(JSONObject json) {
+        if (json == null) return "";
+        String start = json.optString("periodStart", "");
+        if (start.isEmpty()) return "";
+        try {
+            java.time.ZonedDateTime zoned =
+                    java.time.Instant.parse(start)
+                            .atZone(java.time.ZoneId
+                                    .of("Asia/Tokyo"));
+            return zoned.getMonthValue() + "/"
+                    + zoned.getDayOfMonth() + "〜";
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private final Activity activity;
@@ -325,6 +351,7 @@ final class MuseChatViewer {
     private View tokenFill;
     private View tokenSpacer;
     private double tokenPercent = -1;
+    private String tokenPeriodLabel = "";
     private long tokenFetchedAt;
     private LinearLayout workPanel;
     private TextView workPanelText;
@@ -461,7 +488,7 @@ final class MuseChatViewer {
         title.addView(titleSub);
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        // Weekly token usage at the top right: percent
+        // Token usage at the top right: percent
         // label over a horizontal bar (2026-12-26 user
         // request). Invisible until data arrives, so a
         // missing/stale payload never disturbs the header.
@@ -495,7 +522,7 @@ final class MuseChatViewer {
                         dp(6));
         trackParams.topMargin = dp(4);
         tokenBox.addView(tokenTrack, trackParams);
-        tokenBox.setContentDescription("今週のトークン使用量");
+        tokenBox.setContentDescription("トークン使用量");
         tokenBox.setVisibility(View.INVISIBLE);
         LinearLayout.LayoutParams tokenParams =
                 new LinearLayout.LayoutParams(
@@ -771,7 +798,8 @@ final class MuseChatViewer {
             tokenBox.setVisibility(View.INVISIBLE);
             return;
         }
-        tokenLabel.setText(tokenUsageLabel(tokenPercent));
+        tokenLabel.setText(tokenUsageLabel(
+                tokenPercent, tokenPeriodLabel));
         int color = tokenPercent >= 95
                 ? Color.rgb(235, 87, 87)
                 : tokenPercent >= 80
@@ -790,7 +818,7 @@ final class MuseChatViewer {
         tokenBox.setVisibility(View.VISIBLE);
     }
 
-    /** Fetch weekly token usage at most every 10 minutes
+    /** Fetch token usage at most every 10 minutes
      *  while the tab is entered; failures keep the last
      *  value (or stay hidden). Paired-device GET of the
      *  same R2 payload the Web panel reads; no D1. */
@@ -801,6 +829,7 @@ final class MuseChatViewer {
         final int gen = generation;
         new Thread(() -> {
             double percent = -1;
+            String periodLabel = "";
             try {
                 String bearer = Pairing.bearer(activity);
                 if (!bearer.isEmpty()) {
@@ -832,9 +861,13 @@ final class MuseChatViewer {
                                         out.toByteArray(),
                                         StandardCharsets.UTF_8);
                             }
+                            JSONObject parsed =
+                                    new JSONObject(json);
                             percent = parseWeeklyTokenPercent(
-                                    new JSONObject(json),
+                                    parsed,
                                     System.currentTimeMillis());
+                            periodLabel =
+                                    parseTokenPeriodLabel(parsed);
                         }
                     } finally {
                         conn.disconnect();
@@ -846,9 +879,11 @@ final class MuseChatViewer {
             }
             if (percent < 0) return;
             final double value = percent;
+            final String label = periodLabel;
             handler.post(() -> {
                 if (!visible || gen != generation) return;
                 tokenPercent = value;
+                tokenPeriodLabel = label;
                 renderTokenUsage();
             });
         }, "token-usage").start();

@@ -9,7 +9,11 @@ import type { Env } from "./sources";
 // neither direction costs D1 rows. Writes accept only
 // ASSETS_TOKEN (the job token, never shipped to devices);
 // reads need a paired device, like /v1/assets.
-// Body: { weekly_percent, extra_percent?, updated_at? }.
+// Body: { weekly_percent, extra_percent?, updated_at?,
+// period_start?, period_end? }. The period is the
+// user's reset-anchored cycle (starts on the 24th;
+// 2026-12-26 report), parsed by the job from the
+// status brief so labels roll over automatically.
 
 const R2_KEY = "token-usage/latest.json";
 
@@ -21,6 +25,8 @@ export interface TokenDailyEntry {
 
 export interface TokenUsagePayload {
   weeklyPercent: number;
+  periodStart?: string;
+  periodEnd?: string;
   extraPercent?: number;
   daily?: TokenDailyEntry[];
   updatedAt: string;
@@ -44,6 +50,27 @@ function dailySeries(value: unknown): TokenDailyEntry[] | null {
       output: Math.round(output) });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function periodPair(
+  start: unknown,
+  end: unknown,
+): { periodStart: string; periodEnd: string } | null {
+  if (typeof start !== "string" || typeof end !== "string") {
+    return null;
+  }
+  const startMs = Date.parse(start);
+  const endMs = Date.parse(end);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    return null;
+  }
+  const span = endMs - startMs;
+  // One reset cycle: 7 days (small tolerance only).
+  if (span < 6 * 86_400_000 || span > 8 * 86_400_000) return null;
+  return {
+    periodStart: new Date(startMs).toISOString(),
+    periodEnd: new Date(endMs).toISOString(),
+  };
 }
 
 function percent(value: unknown): number | null {
@@ -78,6 +105,12 @@ export function parseTokenUsage(
     }
     updatedAtMs = parsed;
   }
+  let period: ReturnType<typeof periodPair> = null;
+  if (record.period_start !== undefined
+      || record.period_end !== undefined) {
+    period = periodPair(record.period_start, record.period_end);
+    if (period === null) return null;
+  }
   let daily: TokenDailyEntry[] | undefined;
   if (record.daily !== undefined && record.daily !== null) {
     const parsed = dailySeries(record.daily);
@@ -86,6 +119,7 @@ export function parseTokenUsage(
   }
   return {
     weeklyPercent,
+    ...(period !== null ? period : {}),
     ...(extraPercent !== undefined ? { extraPercent } : {}),
     ...(daily !== undefined ? { daily } : {}),
     updatedAt: new Date(updatedAtMs).toISOString(),
@@ -103,8 +137,10 @@ function validStoredPayload(value: unknown): TokenUsagePayload | null {
     ? record.updatedAt
     : new Date(0).toISOString();
   const daily = dailySeries(record.daily);
+  const period = periodPair(record.periodStart, record.periodEnd);
   return {
     weeklyPercent,
+    ...(period !== null ? period : {}),
     ...(extraPercent !== null ? { extraPercent } : {}),
     ...(daily !== null && daily.length ? { daily } : {}),
     updatedAt,

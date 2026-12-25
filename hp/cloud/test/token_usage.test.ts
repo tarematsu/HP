@@ -39,6 +39,23 @@ describe("token usage payload", () => {
       .toMatchObject({ weeklyPercent: 42.4 });
   });
 
+  it("carries the reset-anchored period (24th start)", () => {
+    expect(parseTokenUsage({
+      weekly_percent: 41,
+      period_start: "2026-12-24T12:50:00+09:00",
+      period_end: "2026-12-31T12:50:00+09:00",
+    }, NOW)).toMatchObject({
+      periodStart: "2026-12-24T03:50:00.000Z",
+      periodEnd: "2026-12-31T03:50:00.000Z",
+    });
+    // A monthly span is not one reset cycle: reject.
+    expect(parseTokenUsage({
+      weekly_percent: 41,
+      period_start: "2026-12-24T12:50:00+09:00",
+      period_end: "2027-01-23T12:50:00+09:00",
+    }, NOW)).toBeNull();
+  });
+
   it("rejects out-of-range or missing percents", () => {
     expect(parseTokenUsage({}, NOW)).toBeNull();
     expect(parseTokenUsage({ weekly_percent: 101 }, NOW)).toBeNull();
