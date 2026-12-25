@@ -4027,6 +4027,10 @@ public class MainActivityLayoutTest {
         assertEquals("image", user.attachments.get(0).kind);
         assertEquals("user/files/a.png",
                 user.attachments.get(0).ref);
+        // Two images in one message group into the
+        // horizontally scrollable strip (2026-12-25).
+        assertEquals(2, MuseChatViewer
+                .imagesOf(user.attachments).size());
         // Felis markdown sandbox image/video/file + web link.
         ChatAttachments.Parsed felis = ChatAttachments.parse(
                 "できたよ\n"

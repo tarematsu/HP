@@ -14,11 +14,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.method.LinkMovementMethod;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.MediaController;
@@ -467,8 +469,30 @@ final class MuseChatViewer {
                 || parsed.attachments.isEmpty()) {
             wrap.addView(body, bodyParams);
         }
+        // Multiple images in one message sit side by side
+        // in a horizontally scrollable strip instead of
+        // stacking vertically (2026-12-25 user request).
+        // The strip takes the first image's place; other
+        // attachment kinds keep their order around it.
+        List<ChatAttachments.Attachment> images =
+                imagesOf(parsed.attachments);
+        boolean stripAdded = false;
         for (ChatAttachments.Attachment attachment
                 : parsed.attachments) {
+            boolean isImage = "image".equals(attachment.kind);
+            if (isImage && images.size() >= 2) {
+                if (stripAdded) continue;
+                stripAdded = true;
+                LinearLayout.LayoutParams params =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT);
+                params.topMargin = dp(6);
+                params.leftMargin = dp(user ? 56 : 0);
+                params.rightMargin = dp(user ? 0 : 56);
+                wrap.addView(imageStrip(images), params);
+                continue;
+            }
             View view = attachmentView(attachment, user);
             LinearLayout.LayoutParams params =
                     new LinearLayout.LayoutParams(
@@ -552,7 +576,7 @@ final class MuseChatViewer {
     private View attachmentView(
             ChatAttachments.Attachment attachment, boolean user) {
         switch (attachment.kind) {
-            case "image": return imageView(attachment);
+            case "image": return imageView(attachment, false, null, 0);
             case "video": return videoView(attachment);
             case "audio": return mediaButton(attachment,
                     "▶ 音声 " + attachment.name(),
@@ -577,18 +601,69 @@ final class MuseChatViewer {
         return button;
     }
 
+    static List<ChatAttachments.Attachment> imagesOf(
+            List<ChatAttachments.Attachment> attachments) {
+        List<ChatAttachments.Attachment> images =
+                new ArrayList<>();
+        for (ChatAttachments.Attachment attachment
+                : attachments) {
+            if ("image".equals(attachment.kind)) {
+                images.add(attachment);
+            }
+        }
+        return images;
+    }
+
+    private View imageStrip(
+            List<ChatAttachments.Attachment> images) {
+        HorizontalScrollView strip =
+                new HorizontalScrollView(activity);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.setContentDescription(
+                "画像" + images.size() + "枚 横スクロール");
+        LinearLayout rowLayout = row();
+        rowLayout.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < images.size(); i++) {
+            View thumb = imageView(images.get(i), true,
+                    images, i);
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < images.size() - 1) {
+                params.rightMargin = dp(8);
+            }
+            rowLayout.addView(thumb, params);
+        }
+        strip.addView(rowLayout,
+                new HorizontalScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        return strip;
+    }
+
     private View imageView(
-            ChatAttachments.Attachment attachment) {
+            ChatAttachments.Attachment attachment,
+            boolean compact,
+            List<ChatAttachments.Attachment> group,
+            int groupIndex) {
         LinearLayout box = col();
         box.setBackground(bubbleBg(BG2));
         box.setPadding(dp(6), dp(6), dp(6), dp(6));
         ImageView image = new ImageView(activity);
         image.setAdjustViewBounds(true);
-        image.setMaxWidth(dp(260));
-        image.setMaxHeight(dp(320));
+        // Strip thumbnails share one height so the row
+        // reads as a strip; a lone image stays large.
+        image.setMaxWidth(dp(compact ? 200 : 260));
+        image.setMaxHeight(dp(compact ? 200 : 320));
+        if (compact) {
+            image.setMinimumHeight(dp(140));
+            image.setScaleType(
+                    ImageView.ScaleType.CENTER_CROP);
+        }
         image.setContentDescription("画像 " + attachment.name());
         TextView status = tv("画像を読み込み中…", 12, GRAY, false);
-        status.setPadding(dp(8), dp(24), dp(8), dp(24));
+        status.setPadding(dp(8), dp(compact ? 56 : 24), dp(8), dp(compact ? 56 : 24));
         box.addView(status);
         box.addView(image);
         image.setVisibility(View.GONE);
@@ -603,7 +678,11 @@ final class MuseChatViewer {
         box.setOnClickListener(v -> {
             Bitmap bitmap = imageCache.get(attachment.ref);
             if (bitmap != null) {
-                showFullImage(bitmap);
+                if (group != null && group.size() >= 2) {
+                    showFullImages(group, groupIndex);
+                } else {
+                    showFullImage(bitmap);
+                }
             } else {
                 status.setText("画像を読み込み中…");
                 status.setVisibility(View.VISIBLE);
@@ -670,6 +749,61 @@ final class MuseChatViewer {
         image.setBackgroundColor(Color.BLACK);
         image.setContentDescription("画像を閉じる");
         image.setOnClickListener(v -> dialog.dismiss());
+        dialog.setContentView(image);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().addFlags(
+                    WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        dialog.show();
+    }
+
+    /** Full-screen view for a multi-image strip: swipe
+     *  left/right moves between the message's images,
+     *  tap closes. Only already-loaded bitmaps are shown;
+     *  a neighbour still loading keeps the current image. */
+    private void showFullImages(
+            List<ChatAttachments.Attachment> group,
+            int startIndex) {
+        Dialog dialog = new Dialog(activity,
+                android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        ImageView image = new ImageView(activity);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setBackgroundColor(Color.BLACK);
+        int[] index = {startIndex};
+        Runnable render = () -> {
+            Bitmap bitmap = imageCache.get(
+                    group.get(index[0]).ref);
+            if (bitmap != null) image.setImageBitmap(bitmap);
+            image.setContentDescription("画像 "
+                    + (index[0] + 1) + "/" + group.size()
+                    + " スワイプで切替 タップで閉じる");
+        };
+        render.run();
+        float[] downX = {0f};
+        image.setOnTouchListener((v, event) -> {
+            if (event.getAction()
+                    == MotionEvent.ACTION_DOWN) {
+                downX[0] = event.getX();
+                return true;
+            }
+            if (event.getAction() == MotionEvent.ACTION_UP) {
+                float dx = event.getX() - downX[0];
+                if (Math.abs(dx) < dp(24)) {
+                    dialog.dismiss();
+                } else {
+                    int next = index[0] + (dx < 0 ? 1 : -1);
+                    if (next >= 0 && next < group.size()
+                            && imageCache.get(
+                                    group.get(next).ref)
+                                    != null) {
+                        index[0] = next;
+                        render.run();
+                    }
+                }
+                return true;
+            }
+            return true;
+        });
         dialog.setContentView(image);
         if (dialog.getWindow() != null) {
             dialog.getWindow().addFlags(
