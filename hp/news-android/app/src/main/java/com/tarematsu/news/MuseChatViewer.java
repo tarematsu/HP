@@ -181,6 +181,7 @@ final class MuseChatViewer {
     // the last bubble's text in place.
     private String renderedSignature = null;
     private int renderedCount = -1;
+    private List<Message> renderedMessages = null;
     private TextView lastBodyView;
     private TextView lastMetaView;
     // Attachment images: memory-only cache (privacy: chat
@@ -364,6 +365,7 @@ final class MuseChatViewer {
         root.requestApplyInsets();
         renderedSignature = null;
         renderedCount = -1;
+        renderedMessages = null;
         render(true);
         startPolling();
     }
@@ -412,18 +414,15 @@ final class MuseChatViewer {
         String signature = messagesSignature();
         if (signature.equals(renderedSignature)) return;
         List<Message> shown = merged();
-        // Streaming partial: only the last bubble's text
-        // changed. Update it in place instead of rebuilding
-        // the whole column (the flicker source).
+        // Streaming partial -> next partial, and partial
+        // -> completed final: only the last bubble's text
+        // (and its 生成中… flag) changed. Update it in
+        // place instead of rebuilding the whole column;
+        // the rebuild at final replacement was the beat
+        // where the bubble seemed to vanish (2026-12-25).
         if (renderedSignature != null && lastBodyView != null
-                && shown.size() == renderedCount
-                && !shown.isEmpty()
-                && shown.get(shown.size() - 1).partial
-                && signature.startsWith(
-                        renderedSignature.substring(0,
-                                Math.max(0,
-                                        renderedSignature
-                                                .lastIndexOf('|'))))) {
+                && canUpdateLastInPlace(
+                        renderedMessages, shown)) {
             Message last = shown.get(shown.size() - 1);
             String display = ChatAttachments.parse(last.text).text;
             if (!display.contentEquals(lastBodyView.getText())) {
@@ -437,6 +436,7 @@ final class MuseChatViewer {
             }
             renderedSignature = signature;
             renderedCount = shown.size();
+            renderedMessages = snapshot(shown);
             if (scrollToBottom && scroll != null) {
                 scroll.post(() -> scroll.fullScroll(
                         View.FOCUS_DOWN));
@@ -445,6 +445,7 @@ final class MuseChatViewer {
         }
         renderedSignature = signature;
         renderedCount = shown.size();
+        renderedMessages = snapshot(shown);
         lastBodyView = null;
         lastMetaView = null;
         bubbleColumn.removeAllViews();
@@ -1083,6 +1084,60 @@ final class MuseChatViewer {
         return shown;
     }
 
+    /** Field copies for render diffing: local pending
+     *  bubbles mutate in place (pending -> failed), so
+     *  holding the live objects would hide the change. */
+    private static List<Message> snapshot(
+            List<Message> shown) {
+        List<Message> out = new ArrayList<>();
+        for (Message m : shown) {
+            Message copy = new Message(m.role, m.text, m.ts,
+                    m.pending, m.partial, m.id);
+            copy.failed = m.failed;
+            copy.error = m.error;
+            out.add(copy);
+        }
+        return out;
+    }
+
+    /** True when only the last bubble's text / partial
+     *  flag changed (streaming growth, or the completed
+     *  final replacing its partial), so render() can
+     *  update that bubble in place. Attachment-bearing
+     *  texts rebuild, since their views are structural. */
+    static boolean canUpdateLastInPlace(
+            List<Message> previous, List<Message> shown) {
+        if (previous == null || shown == null
+                || previous.isEmpty()
+                || previous.size() != shown.size()) {
+            return false;
+        }
+        for (int i = 0; i < shown.size() - 1; i++) {
+            Message a = previous.get(i);
+            Message b = shown.get(i);
+            if (!a.role.equals(b.role) || a.ts != b.ts
+                    || a.pending != b.pending
+                    || a.failed != b.failed
+                    || a.partial != b.partial
+                    || !a.error.equals(b.error)
+                    || !a.id.equals(b.id)
+                    || !a.text.equals(b.text)) {
+                return false;
+            }
+        }
+        Message a = previous.get(previous.size() - 1);
+        Message b = shown.get(shown.size() - 1);
+        return a.role.equals(b.role) && a.ts == b.ts
+                && a.pending == b.pending
+                && a.failed == b.failed
+                && a.error.equals(b.error)
+                && a.id.equals(b.id)
+                && ChatAttachments.parse(a.text)
+                        .attachments.isEmpty()
+                && ChatAttachments.parse(b.text)
+                        .attachments.isEmpty();
+    }
+
     /** Longest text wins across polls (2026-12-25
      *  truncation report): a segmented reply can post an
      *  early final holding only its first segment, stream
@@ -1094,6 +1149,12 @@ final class MuseChatViewer {
      *  same fetch already covers it. */
     static List<Message> mergeFetched(List<Message> previous,
             List<Message> fetched) {
+        return mergeFetched(previous, fetched,
+                System.currentTimeMillis());
+    }
+
+    static List<Message> mergeFetched(List<Message> previous,
+            List<Message> fetched, long nowMs) {
         List<Message> out = new ArrayList<>();
         for (Message next : fetched) {
             if (next.partial && !next.id.isEmpty()) {
@@ -1124,6 +1185,27 @@ final class MuseChatViewer {
                 }
             }
             out.add(best);
+        }
+        // A snapshot landing between the cloud clearing a
+        // partial and storing its final contains neither
+        // copy; dropping the shown partial then made the
+        // bubble vanish for a beat before the final
+        // arrived (2026-12-25). Keep a recent partial
+        // until its same-id final (or the cloud's own
+        // 3-minute partial lifetime) settles it.
+        for (Message prev : previous) {
+            if (!prev.partial || prev.id.isEmpty()
+                    || nowMs - prev.ts > 180_000L) {
+                continue;
+            }
+            boolean present = false;
+            for (Message next : out) {
+                if (prev.id.equals(next.id)) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) out.add(prev);
         }
         return out;
     }

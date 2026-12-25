@@ -236,10 +236,16 @@ export async function receiveFelisInbox(
           audioKey(existing.seq), bytes,
           { httpMetadata: { contentType: "audio/wav" } });
       }
-      await clearPartialIfDone(env, id, text.length);
+      // Store the final BEFORE clearing the partial: a
+      // history poll landing between the two writes must
+      // see the final (history merge suppresses the
+      // covered partial), never neither — that gap made
+      // the streaming bubble vanish for a beat before
+      // the completed text replaced it (2026-12-25).
       await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
         httpMetadata: { contentType: "application/json" },
       });
+      await clearPartialIfDone(env, id, text.length);
     }
     return json({ ok: true, seq: existing.seq, updated: true });
   }
@@ -266,10 +272,12 @@ export async function receiveFelisInbox(
     }
   }
   if (env.DATA_BUCKET) {
-    await clearPartialIfDone(env, id, text.length);
+    // Final first, partial clear second (see above): no
+    // history snapshot may contain neither copy.
     await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
       httpMetadata: { contentType: "application/json" },
     });
+    await clearPartialIfDone(env, id, text.length);
   }
   return json({ ok: true, seq: state.seq });
 }

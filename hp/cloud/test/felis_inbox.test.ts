@@ -239,6 +239,57 @@ describe("felis inbox", () => {
     expect(h.messages[0]?.text).toContain("切れてたよ。");
   });
 
+  it("stores the final before clearing its partial",
+      async () => {
+    // A history poll between the two writes must see
+    // the final, never neither copy: clearing the
+    // partial first made the streaming bubble vanish
+    // for a beat (2026-12-25 flicker report).
+    const store = new Map<string, unknown>();
+    const ops: string[] = [];
+    const bucket = {
+      async get(key: string) {
+        const value = store.get(key);
+        return value === undefined ? null : {
+          text: async () => value as string, body: value,
+        };
+      },
+      async put(key: string, value: unknown) {
+        ops.push(`put:${key}`);
+        store.set(key, value);
+      },
+      async delete(key: string) {
+        ops.push(`delete:${key}`);
+        store.delete(key);
+      },
+    };
+    const env = { DATA_BUCKET: bucket } as unknown as Env;
+    await receiveFelisInbox(post({
+      id: "gap1", text: "生成中だよ。", partial: true,
+      rev: 1, ts: Date.now(),
+    }), env);
+    ops.length = 0;
+    await receiveFelisInbox(
+      post({ id: "gap1", text: "生成中だよ。完了。" }), env);
+    expect(ops.indexOf("put:felis-inbox/state.json"))
+      .toBeGreaterThanOrEqual(0);
+    expect(ops.indexOf("put:felis-inbox/state.json"))
+      .toBeLessThan(
+        ops.indexOf("delete:felis-inbox/partial.json"));
+    // Segmented continuation final: same ordering.
+    await receiveFelisInbox(post({
+      id: "gap1", partial: true, rev: 2, ts: Date.now(),
+      text: "生成中だよ。完了。続きを生成中",
+    }), env);
+    ops.length = 0;
+    await receiveFelisInbox(post({
+      id: "gap1", text: "生成中だよ。完了。続きも完了。",
+    }), env);
+    expect(ops.indexOf("put:felis-inbox/state.json"))
+      .toBeLessThan(
+        ops.indexOf("delete:felis-inbox/partial.json"));
+  });
+
   it("a final does not wipe the next message's partial",
       async () => {
     const env = makeEnv();

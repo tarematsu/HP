@@ -4144,6 +4144,38 @@ public class MainActivityLayoutTest {
                                 now, false, false, "seg1")));
         assertEquals(1, merged.size());
         assertEquals("途切れてるね。完了。", merged.get(0).text);
+        // Snapshot with neither partial nor final (cloud
+        // cleared the partial before the final landed):
+        // the shown partial must not vanish for a beat
+        // (2026-12-25 flicker report).
+        merged = MuseChatViewer.mergeFetched(previous,
+                java.util.List.of(), now + 1_000L);
+        assertEquals(1, merged.size());
+        assertTrue(merged.get(0).partial);
+        // ...but a dead partial still expires with the
+        // cloud's 3-minute partial lifetime.
+        merged = MuseChatViewer.mergeFetched(previous,
+                java.util.List.of(), now + 181_000L);
+        assertEquals(0, merged.size());
+        // Partial -> final replacement updates the last
+        // bubble in place; a failed-state change does not.
+        java.util.List<MuseChatViewer.Message> shownPartial =
+                java.util.List.of(new MuseChatViewer.Message(
+                        "felis", "生成中だよ。", now, false,
+                        true, "s1"));
+        assertTrue(MuseChatViewer.canUpdateLastInPlace(
+                shownPartial,
+                java.util.List.of(new MuseChatViewer.Message(
+                        "felis", "生成中だよ。完了。", now,
+                        false, false, "s1"))));
+        MuseChatViewer.Message failed =
+                new MuseChatViewer.Message(
+                        "user", "送る", now, false);
+        failed.failed = true;
+        assertTrue(!MuseChatViewer.canUpdateLastInPlace(
+                java.util.List.of(new MuseChatViewer.Message(
+                        "user", "送る", now, true)),
+                java.util.List.of(failed)));
     }
 
     @Test
