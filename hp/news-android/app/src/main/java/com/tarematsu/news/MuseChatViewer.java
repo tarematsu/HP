@@ -1170,6 +1170,22 @@ final class MuseChatViewer {
         }
     }
 
+    /** Bubble width cap (dp) leaving room for the time
+     *  column at the bubble's right (2026-12-26 user
+     *  request: time beside the bubble, not under it).
+     *  24dp = column padding, 48dp = time + gap. */
+    static int bubbleMaxWidthDp(int screenWidthDp) {
+        return Math.max(180,
+                Math.min(300, screenWidthDp - 24 - 48));
+    }
+
+    private int screenWidthDp() {
+        android.util.DisplayMetrics metrics =
+                activity.getResources().getDisplayMetrics();
+        return Math.round(metrics.widthPixels
+                / metrics.density);
+    }
+
     private View bubble(Message message) {
         boolean user = "user".equals(message.role);
         boolean sakura = "sakura".equals(message.role);
@@ -1189,6 +1205,7 @@ final class MuseChatViewer {
             name.setPadding(dp(6), dp(8), 0, dp(2));
             wrap.addView(name);
         }
+        LinearLayout content = col();
         ChatAttachments.Parsed parsed =
                 ChatAttachments.parse(message.text);
         TextView body = tv("", 15, INK, false);
@@ -1199,18 +1216,16 @@ final class MuseChatViewer {
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
         body.setBackground(bubbleBg(user ? USER_BG
                 : sakura ? SAKURA_BG : FELIS_BG));
-        body.setMaxWidth(dp(300));
+        body.setMaxWidth(dp(bubbleMaxWidthDp(
+                screenWidthDp())));
         LinearLayout.LayoutParams bodyParams =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         bodyParams.gravity = user ? Gravity.END : Gravity.START;
-        bodyParams.topMargin = dp(user ? 8 : 0);
-        bodyParams.leftMargin = dp(user ? 56 : 0);
-        bodyParams.rightMargin = dp(user ? 0 : 56);
         if (!parsed.text.isEmpty()
                 || parsed.attachments.isEmpty()) {
-            wrap.addView(body, bodyParams);
+            content.addView(body, bodyParams);
         }
         // Multiple images in one message sit side by side
         // in a horizontally scrollable strip instead of
@@ -1228,12 +1243,13 @@ final class MuseChatViewer {
                 stripAdded = true;
                 LinearLayout.LayoutParams params =
                         new LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                dp(bubbleMaxWidthDp(
+                                        screenWidthDp())),
                                 ViewGroup.LayoutParams.WRAP_CONTENT);
                 params.topMargin = dp(6);
-                params.leftMargin = dp(user ? 56 : 0);
-                params.rightMargin = dp(user ? 0 : 56);
-                wrap.addView(imageStrip(images), params);
+                params.gravity =
+                        user ? Gravity.END : Gravity.START;
+                content.addView(imageStrip(images), params);
                 continue;
             }
             View view = attachmentView(attachment, user);
@@ -1243,9 +1259,7 @@ final class MuseChatViewer {
                             ViewGroup.LayoutParams.WRAP_CONTENT);
             params.gravity = user ? Gravity.END : Gravity.START;
             params.topMargin = dp(6);
-            params.leftMargin = dp(user ? 56 : 0);
-            params.rightMargin = dp(user ? 0 : 56);
-            wrap.addView(view, params);
+            content.addView(view, params);
         }
         // Choice buttons (2026-12-25 user request): a
         // muse.create_options widget becomes tappable
@@ -1264,7 +1278,8 @@ final class MuseChatViewer {
             outline.setStroke(dp(1), answered ? BORDER : BLUE,
                     dp(4), dp(3));
             button.setBackground(outline);
-            button.setMaxWidth(dp(300));
+            button.setMaxWidth(dp(bubbleMaxWidthDp(
+                    screenWidthDp())));
             button.setContentDescription("選択肢: " + option);
             button.setEnabled(!answered && !message.partial);
             if (!answered && !message.partial) {
@@ -1279,9 +1294,7 @@ final class MuseChatViewer {
                             ViewGroup.LayoutParams.WRAP_CONTENT);
             params.gravity = user ? Gravity.END : Gravity.START;
             params.topMargin = dp(6);
-            params.leftMargin = dp(user ? 56 : 0);
-            params.rightMargin = dp(user ? 0 : 56);
-            wrap.addView(button, params);
+            content.addView(button, params);
         }
         String state = message.failed
                 ? " 送信できなかった"
@@ -1292,13 +1305,32 @@ final class MuseChatViewer {
         TextView meta = tv(timeLabel(message.ts) + state,
                 10, message.failed
                     ? Color.rgb(235, 120, 120) : FAINT, false);
-        meta.setPadding(dp(6), dp(2), dp(6), 0);
+        meta.setPadding(dp(6), 0, 0, dp(2));
+        meta.setMaxWidth(dp(48));
+        meta.setGravity(Gravity.END);
+        meta.setContentDescription(
+                "時刻 " + timeLabel(message.ts));
+        LinearLayout bubbleRow = row();
+        bubbleRow.setGravity(Gravity.BOTTOM
+                | (user ? Gravity.END : Gravity.START));
+        LinearLayout.LayoutParams rowParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = dp(user ? 8 : 0);
+        LinearLayout.LayoutParams contentParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        contentParams.gravity = Gravity.BOTTOM;
+        bubbleRow.addView(content, contentParams);
         LinearLayout.LayoutParams metaParams =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-        metaParams.gravity = user ? Gravity.END : Gravity.START;
-        wrap.addView(meta, metaParams);
+        metaParams.gravity = Gravity.BOTTOM;
+        bubbleRow.addView(meta, metaParams);
+        wrap.addView(bubbleRow, rowParams);
         lastBodyView = body;
         lastMetaView = meta;
         if (message.failed) {
@@ -1372,7 +1404,8 @@ final class MuseChatViewer {
         TextView button = tv(label, 14, INK, false);
         button.setPadding(dp(14), dp(10), dp(14), dp(10));
         button.setBackground(bubbleBg(BG2));
-        button.setMaxWidth(dp(300));
+        button.setMaxWidth(dp(bubbleMaxWidthDp(
+                screenWidthDp())));
         button.setContentDescription(label);
         if (action != null) {
             button.setOnClickListener(v -> action.run());
@@ -1433,7 +1466,8 @@ final class MuseChatViewer {
         image.setAdjustViewBounds(true);
         // Strip thumbnails share one height so the row
         // reads as a strip; a lone image stays large.
-        image.setMaxWidth(dp(compact ? 200 : 260));
+        image.setMaxWidth(dp(compact ? 200
+                : bubbleMaxWidthDp(screenWidthDp()) - 12));
         image.setMaxHeight(dp(compact ? 200 : 320));
         if (compact) {
             image.setMinimumHeight(dp(140));
@@ -1613,7 +1647,8 @@ final class MuseChatViewer {
             play.setVisibility(View.GONE);
             VideoView video = new VideoView(activity);
             video.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(280), dp(200)));
+                    dp(bubbleMaxWidthDp(screenWidthDp())),
+                    dp(200)));
             MediaController controller =
                     new MediaController(activity);
             controller.setAnchorView(video);

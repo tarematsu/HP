@@ -4235,6 +4235,21 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void bubbleWidthLeavesRoomForTimeRight() {
+        // Time sits right of every bubble (2026-12-26):
+        // cap = screen - padding(24) - time column(48),
+        // clamped to [180, 300].
+        assertEquals(288,
+                MuseChatViewer.bubbleMaxWidthDp(360));
+        assertEquals(300,
+                MuseChatViewer.bubbleMaxWidthDp(412));
+        assertEquals(248,
+                MuseChatViewer.bubbleMaxWidthDp(320));
+        assertEquals(180,
+                MuseChatViewer.bubbleMaxWidthDp(240));
+    }
+
+    @Test
     public void pendingSendSurvivesUntilHistoryConfirms() {
         long now = System.currentTimeMillis();
         MuseChatViewer.Message pending =
