@@ -53,6 +53,7 @@ public class RefreshJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        CrashLog.install(this);
         if (isMailJob(params.getJobId())) {
             // Mail notification poll (15 min, any network)
             // and the one-off IDLE revival job share this

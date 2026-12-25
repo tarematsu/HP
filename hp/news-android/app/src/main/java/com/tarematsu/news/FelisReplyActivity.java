@@ -44,6 +44,7 @@ public final class FelisReplyActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashLog.install(this);
         handle(getIntent());
     }
 

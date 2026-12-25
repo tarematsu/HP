@@ -590,7 +590,8 @@ final class FelisInbox {
         ensureChannel(context);
         Intent open = new Intent(context,
                 FelisNotificationActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pending = PendingIntent.getActivity(
                 context, 4401, open,
@@ -634,7 +635,8 @@ final class FelisInbox {
             Context context, NotificationManager manager) {
         Intent open = new Intent(context,
                 FelisNotificationActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         manager.notify(SUMMARY_ID,
                 new Notification.Builder(context, CHANNEL_ID)

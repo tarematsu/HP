@@ -10,6 +10,7 @@ fail=0
 check() { # label, grep-pattern, file, want: present|absent
   local hits
   hits=$(grep -c "$2" "$src/$3" 2>/dev/null || true)
+  hits=${hits:-0}
   if [ "$4" = present ] && [ "$hits" -eq 0 ]; then
     echo "FAIL $1: missing in $3"; fail=1
   elif [ "$4" = absent ] && [ "$hits" -gt 0 ]; then
@@ -60,6 +61,21 @@ check "reply enqueue persist" "enqueueReply" FelisReplyActivity.java present
 check "audio kind parse" "mp3|wav|ogg" ChatAttachments.java present
 check "audio play button" "playAudio(attachment)" MuseChatViewer.java present
 check "audio player prepared" "setOnPreparedListener" MuseChatViewer.java present
+# Crash visibility (2026-12-25 abnormal exit): handler
+# installed at every entry point, settings shows it.
+check "crash handler main" "CrashLog.install" MainActivity.java present
+check "crash handler service" "CrashLog.install" MailIdleService.java present
+check "crash shown in settings" "直近の異常終了" MainActivity.java present
+check "crash commit not apply" ".commit()" CrashLog.java present
+# Notification tap must reach the Felis tab at once:
+# singleTask Main + NEW_TASK trampoline, onResume
+# consumes a tap that missed onNewIntent, and the tab
+# renders the latest slice before the full history.
+check "main singleTask" "singleTask" ../../../../AndroidManifest.xml present
+check "trampoline new task" "FLAG_ACTIVITY_NEW_TASK" FelisNotificationActivity.java present
+check "resume consumes felis tap" "FelisNotificationActivity.consumePending" MainActivity.java present
+check "render window" "RENDER_WINDOW" MuseChatViewer.java present
+check "audio prepared identity guard" "audioPlayer != player" MuseChatViewer.java present
 # History 200/side needs a read cap that fits it.
 check "history read cap 8MB" "8 \* 1024 \* 1024" MuseChatViewer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"

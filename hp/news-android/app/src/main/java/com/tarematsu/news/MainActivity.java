@@ -552,26 +552,39 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashLog.install(this);
         getWindow().setStatusBarColor(BG);
         fontScale = safeFontScale();
         // Erase any pre-encryption plaintext (XXX novel
         // history / ranking cache) even if the viewer is
         // never opened again.
-        NovelViewer.migrateLegacyStorage(this);
-        // Same for the Kakuyomu reading position/history/
-        // caches and the 資産 snapshot cache.
-        KakuyomuViewer.migrateLegacyStorage(this);
-        NewsStore.migrateLegacyAssetStorage(this);
-        NewsStore.ensureTrafficBaseline(this);
-        GmailImap.migrateLegacyStorage(this);
-        schedulePeriodicRefresh();
-        MailNotifier.ensureChannel(this);
-        MailIdleService.start(this);
+        try {
+            NovelViewer.migrateLegacyStorage(this);
+            // Same for the Kakuyomu reading position/
+            // history/caches and the 資産 snapshot cache.
+            KakuyomuViewer.migrateLegacyStorage(this);
+            NewsStore.migrateLegacyAssetStorage(this);
+            NewsStore.ensureTrafficBaseline(this);
+            GmailImap.migrateLegacyStorage(this);
+            schedulePeriodicRefresh();
+            MailNotifier.ensureChannel(this);
+            MailIdleService.start(this);
+        } catch (Throwable e) {
+            // A throwing migration/service start here
+            // crash-looped every launch with no visible
+            // reason; keep the app opening and surface
+            // the failure in settings (CrashLog).
+            CrashLog.recordNonFatal(this, "startup", e);
+        }
         // 睡眠 system removed 2026-12-25: erase its on-device
         // material prefs; the cached 睡眠 category is pruned
         // by NewsStore.pruneRemovedCategories.
         deleteSharedPreferences("sleep");
-        AppUpdater.checkOnLaunch(this);
+        try {
+            AppUpdater.checkOnLaunch(this);
+        } catch (Throwable e) {
+            CrashLog.recordNonFatal(this, "updater", e);
+        }
         // Only a fresh record from the non-exported
         // MailNotificationActivity trampoline counts as a
         // notification tap; openMail extras on this
@@ -924,6 +937,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (FelisNotificationActivity.consumePending(
+                this, System.currentTimeMillis())) {
+            if (screen == Screen.MUSE) {
+                museViewer().show();
+            } else {
+                selectSource(MuseChatViewer.SOURCE);
+            }
+        }
         if (xxxPlayer != null) {
             // pauseTimers() is process-wide: always resume
             // on return, even when landing on another tab
@@ -2577,6 +2598,17 @@ public class MainActivity extends Activity {
                 12, GRAY, false);
         replyStatusLine.setPadding(0, dp(4), 0, 0);
         panel.addView(replyStatusLine);
+        // Last abnormal exit (2026-12-25 report): the
+        // crash handler persists a short summary so the
+        // reason is visible here instead of silent.
+        String lastCrash = CrashLog.lastCrash(this);
+        TextView crashLine = tv(
+                "直近の異常終了: " + (lastCrash.isEmpty()
+                        ? "なし" : lastCrash),
+                12, GRAY, false);
+        crashLine.setPadding(0, dp(4), 0, 0);
+        crashLine.setTextIsSelectable(true);
+        panel.addView(crashLine);
         // In-app reply (2026-12-25): notification RemoteInput
         // alone left no visible failure reason and no way to
         // send when the notification is gone.

@@ -6586,7 +6586,9 @@ public class MainActivityLayoutTest {
                         1000 + MailNotificationActivity
                                 .MAX_AGE_MS + 1));
 
-        // Manifest: trampoline not exported, Main singleTop.
+        // Manifest: trampoline not exported, Main
+        // singleTask (notification taps reuse the running
+        // instance instead of stacking a second one).
         android.content.pm.PackageManager pm =
                 context.getPackageManager();
         assertFalse(pm.getActivityInfo(
@@ -6594,7 +6596,7 @@ public class MainActivityLayoutTest {
                         MailNotificationActivity.class), 0)
                 .exported);
         assertEquals(android.content.pm.ActivityInfo
-                        .LAUNCH_SINGLE_TOP,
+                        .LAUNCH_SINGLE_TASK,
                 pm.getActivityInfo(
                         new android.content.ComponentName(
                                 context, MainActivity.class), 0)
@@ -7698,5 +7700,44 @@ public class MainActivityLayoutTest {
         cal.set(year, month - 1, day, 12, 0, 0);
         cal.set(java.util.Calendar.MILLISECOND, 0);
         return cal.getTimeInMillis();
+    }
+
+    @Test
+    public void crashLogFormatAndRenderWindow() {
+        // Crash record (2026-12-25 abnormal exit): class
+        // chain + frames, no exception message (it can
+        // carry user text).
+        RuntimeException error = new RuntimeException(
+                "secret body text",
+                new IllegalStateException("inner secret"));
+        String formatted = CrashLog.format(
+                1_800_000_000_000L, "main", error);
+        assertTrue(formatted.contains("[main]"));
+        assertTrue(formatted.contains(
+                "java.lang.RuntimeException"));
+        assertTrue(formatted.contains(
+                "java.lang.IllegalStateException"));
+        assertFalse(formatted.contains("secret"));
+        assertTrue(formatted.length() <= 2000);
+
+        // Render window: latest slice first so a
+        // notification tap reaches the Felis screen
+        // without building 400 bubbles; expanded = all.
+        java.util.List<MuseChatViewer.Message> all =
+                new java.util.ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            all.add(new MuseChatViewer.Message(
+                    "felis", "m" + i, i, false));
+        }
+        java.util.List<MuseChatViewer.Message> window =
+                MuseChatViewer.renderWindow(all, false);
+        assertEquals(MuseChatViewer.RENDER_WINDOW,
+                window.size());
+        assertEquals("m199",
+                window.get(window.size() - 1).text);
+        assertEquals(200, MuseChatViewer
+                .renderWindow(all, true).size());
+        assertEquals(3, MuseChatViewer.renderWindow(
+                all.subList(0, 3), false).size());
     }
 }

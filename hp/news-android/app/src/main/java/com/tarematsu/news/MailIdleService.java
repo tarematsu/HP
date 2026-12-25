@@ -179,6 +179,7 @@ public class MailIdleService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        CrashLog.install(this);
         instance = this;
         // Must call startForeground promptly after
         // startForegroundService, even if onStartCommand

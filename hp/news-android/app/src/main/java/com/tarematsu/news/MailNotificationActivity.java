@@ -25,15 +25,23 @@ public final class MailNotificationActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashLog.install(this);
         long uid = getIntent() == null ? 0
                 : getIntent().getLongExtra("mailUid", 0);
         getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putLong(KEY_UID, uid)
                 .putLong(KEY_AT, System.currentTimeMillis())
-                .apply();
+                .commit();
+        // NEW_TASK + singleTask MainActivity: reuse the
+        // existing task/instance (onNewIntent) instead of
+        // stacking a second MainActivity in the
+        // trampoline's task, whose cold onCreate + full
+        // history render made taps feel unresponsive
+        // (2026-12-25 report).
         Intent intent = new Intent(this, MainActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         startActivity(intent);
         finish();

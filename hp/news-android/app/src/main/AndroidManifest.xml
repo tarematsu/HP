@@ -55,7 +55,7 @@
             android:name=".MainActivity"
             android:configChanges="keyboardHidden|keyboard|orientation|uiMode|screenSize|smallestScreenSize|fontScale|density|locale|layoutDirection|screenLayout"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

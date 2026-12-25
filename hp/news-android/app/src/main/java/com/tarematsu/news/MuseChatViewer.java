@@ -298,7 +298,16 @@ final class MuseChatViewer {
     // the viewport (2026-12-25 report). Unchanged history
     // skips the rebuild; a streaming partial updates only
     // the last bubble's text in place.
-    private String renderedSignature = null;
+    // Render window: history holds 200/side, but building
+    // up to 400 bubbles (parse + linkify + image threads)
+    // synchronously on tab entry made notification taps
+    // feel dead and spiked memory (2026-12-25 reports:
+    // tap does not reach the Felis screen quickly, and an
+    // abnormal exit). Render the latest slice first; the
+    // full history is one tap away at the top.
+    static final int RENDER_WINDOW = 80;
+    private boolean historyExpanded;
+    private long renderedSignature = Long.MIN_VALUE;
     private int renderedCount = -1;
     private List<Message> renderedMessages = null;
     private TextView lastBodyView;
@@ -576,7 +585,8 @@ final class MuseChatViewer {
         });
         activity.setContentView(root);
         root.requestApplyInsets();
-        renderedSignature = null;
+        renderedSignature = Long.MIN_VALUE;
+        historyExpanded = false;
         renderedCount = -1;
         renderedMessages = null;
         render(true);
@@ -623,7 +633,8 @@ final class MuseChatViewer {
         workPanelTickScheduled = false;
         generation++;
         if (audioPlayer != null) {
-            audioPlayer.release();
+            try { audioPlayer.release(); }
+            catch (Exception ignored) {}
             audioPlayer = null;
         }
         activity.getWindow().clearFlags(
@@ -733,33 +744,50 @@ final class MuseChatViewer {
         }
     }
 
-    private String messagesSignature() {
-        StringBuilder out = new StringBuilder();
-        out.append(Pairing.isPaired(activity)).append('|')
-                .append(loaded);
-        for (Message m : merged()) {
-            out.append('\n').append(m.role).append('|')
-                    .append(m.ts).append('|')
-                    .append(m.pending).append('|')
-                    .append(m.failed).append('|')
-                    .append(m.error).append('|')
-                    .append(m.partial).append('|').append(m.text);
+    private long messagesSignature(List<Message> shown) {
+        long hash = Pairing.isPaired(activity) ? 1 : 0;
+        hash = hash * 31 + (loaded ? 1 : 0);
+        hash = hash * 31 + (historyExpanded ? 1 : 0);
+        for (Message m : shown) {
+            hash = hash * 31 + m.role.hashCode();
+            hash = hash * 31 + Long.hashCode(m.ts);
+            hash = hash * 31 + (m.pending ? 1 : 0);
+            hash = hash * 31 + (m.failed ? 1 : 0);
+            hash = hash * 31 + m.error.hashCode();
+            hash = hash * 31 + (m.partial ? 1 : 0);
+            hash = hash * 31 + m.text.hashCode();
+            hash = hash * 31 + m.id.hashCode();
         }
-        return out.toString();
+        return hash;
+    }
+
+    /** Latest slice of the merged history for rendering;
+     *  the full list stays in memory and expands on tap. */
+    static List<Message> renderWindow(
+            List<Message> all, boolean expanded) {
+        if (expanded || all.size() <= RENDER_WINDOW) {
+            return all;
+        }
+        return new ArrayList<>(all.subList(
+                all.size() - RENDER_WINDOW, all.size()));
     }
 
     private void render(boolean scrollToBottom) {
         if (bubbleColumn == null) return;
-        String signature = messagesSignature();
-        if (signature.equals(renderedSignature)) return;
-        List<Message> shown = merged();
+        List<Message> all = merged();
+        List<Message> shown = renderWindow(
+                all, historyExpanded);
+        long signature = messagesSignature(shown)
+                * 31 + all.size();
+        if (signature == renderedSignature) return;
         // Streaming partial -> next partial, and partial
         // -> completed final: only the last bubble's text
         // (and its 生成中… flag) changed. Update it in
         // place instead of rebuilding the whole column;
         // the rebuild at final replacement was the beat
         // where the bubble seemed to vanish (2026-12-25).
-        if (renderedSignature != null && lastBodyView != null
+        if (renderedSignature != Long.MIN_VALUE
+                && lastBodyView != null
                 && canUpdateLastInPlace(
                         renderedMessages, shown)) {
             Message last = shown.get(shown.size() - 1);
@@ -803,6 +831,22 @@ final class MuseChatViewer {
             note.setGravity(Gravity.CENTER);
             note.setPadding(dp(24), dp(48), dp(24), dp(24));
             bubbleColumn.addView(note);
+        }
+        if (shown.size() < all.size()) {
+            TextView expand = tv(
+                    "以前の履歴を表示（全" + all.size()
+                            + "件）",
+                    13, BLUE, true);
+            expand.setGravity(Gravity.CENTER);
+            expand.setPadding(dp(12), dp(10), dp(12),
+                    dp(10));
+            expand.setContentDescription(
+                    "以前の履歴を表示");
+            expand.setOnClickListener(v -> {
+                historyExpanded = true;
+                render(false);
+            });
+            bubbleColumn.addView(expand);
         }
         String lastDay = "";
         for (Message message : shown) {
@@ -1127,6 +1171,8 @@ final class MuseChatViewer {
     }
 
     private void showFullImage(Bitmap bitmap) {
+        if (activity.isFinishing()
+                || activity.isDestroyed()) return;
         Dialog dialog = new Dialog(activity,
                 android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         ImageView image = new ImageView(activity);
@@ -1140,7 +1186,11 @@ final class MuseChatViewer {
             dialog.getWindow().addFlags(
                     WindowManager.LayoutParams.FLAG_SECURE);
         }
-        dialog.show();
+        try {
+            dialog.show();
+        } catch (Exception ignored) {
+            // Activity window gone between tap and show.
+        }
     }
 
     /** Full-screen view for a multi-image strip: swipe
@@ -1150,6 +1200,8 @@ final class MuseChatViewer {
     private void showFullImages(
             List<ChatAttachments.Attachment> group,
             int startIndex) {
+        if (activity.isFinishing()
+                || activity.isDestroyed()) return;
         Dialog dialog = new Dialog(activity,
                 android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         ImageView image = new ImageView(activity);
@@ -1195,7 +1247,11 @@ final class MuseChatViewer {
             dialog.getWindow().addFlags(
                     WindowManager.LayoutParams.FLAG_SECURE);
         }
-        dialog.show();
+        try {
+            dialog.show();
+        } catch (Exception ignored) {
+            // Activity window gone between tap and show.
+        }
     }
 
     private View videoView(
@@ -1216,7 +1272,10 @@ final class MuseChatViewer {
             video.setVideoURI(Uri.parse(
                     attachmentUrl(attachment)),
                     authHeaders(attachment));
-            video.setOnPreparedListener(mp -> video.start());
+            video.setOnPreparedListener(mp -> {
+                try { video.start(); }
+                catch (Exception ignored) {}
+            });
             video.setOnErrorListener((mp, what, extra) -> {
                 Toast.makeText(activity,
                         "動画を再生できなかった",
@@ -1231,20 +1290,49 @@ final class MuseChatViewer {
     private void playAudio(
             ChatAttachments.Attachment attachment) {
         try {
-            if (audioPlayer != null) audioPlayer.release();
-            audioPlayer = new MediaPlayer();
-            audioPlayer.setDataSource(activity,
+            if (audioPlayer != null) {
+                try { audioPlayer.release(); }
+                catch (Exception ignored) {}
+                audioPlayer = null;
+            }
+            MediaPlayer player = new MediaPlayer();
+            audioPlayer = player;
+            player.setDataSource(activity,
                     Uri.parse(attachmentUrl(attachment)),
                     authHeaders(attachment));
-            audioPlayer.setOnPreparedListener(
-                    MediaPlayer::start);
-            audioPlayer.setOnErrorListener((mp, what, extra) -> {
-                Toast.makeText(activity,
-                        "音声を再生できなかった",
-                        Toast.LENGTH_SHORT).show();
+            player.setOnPreparedListener(mp -> {
+                // A newer tap / leaving the tab released
+                // this player while it prepared; starting
+                // a released player throws on the main
+                // thread and killed the app.
+                if (audioPlayer != player) return;
+                try {
+                    player.start();
+                } catch (Exception e) {
+                    Toast.makeText(activity,
+                            "音声を再生できなかった",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            player.setOnCompletionListener(mp -> {
+                if (audioPlayer == player) {
+                    audioPlayer = null;
+                }
+                try { player.release(); }
+                catch (Exception ignored) {}
+            });
+            player.setOnErrorListener((mp, what, extra) -> {
+                if (audioPlayer == player) {
+                    audioPlayer = null;
+                    Toast.makeText(activity,
+                            "音声を再生できなかった",
+                            Toast.LENGTH_SHORT).show();
+                }
+                try { player.release(); }
+                catch (Exception ignored) {}
                 return true;
             });
-            audioPlayer.prepareAsync();
+            player.prepareAsync();
             setStatus("音声を再生中…");
         } catch (Exception e) {
             Toast.makeText(activity, "音声を再生できなかった",
