@@ -47,6 +47,8 @@ final class FelisInbox {
     // Felis and mail in separate sections (2026-12-25 user
     // request); channels alone still auto-group by app.
     static final String GROUP_KEY = "felis";
+    // Notification tap opens the Muse tab (2026-12-25).
+    static final String EXTRA_OPEN_MUSE = "openMuse";
     static final int NOTIFICATION_ID = 4400;
     static final int SUMMARY_ID = 4399;
     private static final long POLL_MS = 1_000;
@@ -235,6 +237,7 @@ final class FelisInbox {
             Context context, String text) {
         ensureChannel(context);
         Intent open = new Intent(context, MainActivity.class);
+        open.putExtra(EXTRA_OPEN_MUSE, true);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pending = PendingIntent.getActivity(

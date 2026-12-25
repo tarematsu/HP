@@ -40,7 +40,8 @@ import {
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
 import {
-  readFelisInbox, readFelisInboxAudio, readFelisReplies,
+  readFelisHistory, readFelisInbox, readFelisInboxAudio,
+  readFelisReplies,
   receiveFelisInbox, receiveFelisReply,
 } from "./felis_inbox";
 import {
@@ -469,6 +470,17 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return readFelisInboxAudio(request, env);
   }
 
+  if (path === "/v1/felis-inbox/history") {
+    if (request.method !== "GET") {
+      return methodNotAllowed(["GET"]);
+    }
+    // Muse tab merged history: paired device only.
+    if (!await authorizedAssetsRead(request, env)) {
+      return unauthorized();
+    }
+    return readFelisHistory(request, env);
+  }
+
   if (path === "/v1/felis-inbox/reply") {
     if (!["GET", "POST"].includes(request.method)) {
       return methodNotAllowed(["GET", "POST"]);
@@ -477,8 +489,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // paired phone posts a notification reply; only the
     // tablet bridge (job-only token) reads the queue and
     // forwards it into the main chat. R2 only.
+    // POST: paired phone (typed reply) or job token
+    // (bridge recording a main-chat user message for the
+    // Muse tab history, origin:"main").
     if (request.method === "POST"
         ? !await authorizedAssetsRead(request, env)
+            && !authorizedAssetsWrite(request, env)
         : !authorizedAssetsWrite(request, env)) return unauthorized();
     return request.method === "POST"
       ? receiveFelisReply(request, env)

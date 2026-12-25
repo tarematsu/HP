@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  readFelisInbox, readFelisInboxAudio, readFelisReplies,
+  readFelisHistory, readFelisInbox, readFelisInboxAudio,
+  readFelisReplies,
   receiveFelisInbox, receiveFelisReply,
 } from "../src/felis_inbox";
 import type { Env } from "../src/sources";
@@ -111,6 +112,38 @@ describe("felis inbox", () => {
     expect(inbox.messages).toEqual([]);
     expect((await receiveFelisReply(
       replyPost({ id: "r2", text: " " }), env)).status).toBe(400);
+  });
+
+  it("merges both sides for the Muse tab history", async () => {
+    const env = makeEnv();
+    const replyPost = (body: unknown) => new Request(
+      "https://example.test/v1/felis-inbox/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    await receiveFelisReply(replyPost(
+      { id: "u1", text: "質問" }), env);
+    await receiveFelisInbox(
+      post({ id: "f1", text: "答え", ts: Date.now() + 1000 }), env);
+    // Bridge observes the phone reply in the main chat:
+    // same text shortly after is an echo, not a duplicate.
+    const echo = await (await receiveFelisReply(replyPost(
+      { id: "main-u1", text: "質問", ts: Date.now() + 2000,
+        origin: "main" }), env)).json() as
+      { deduped?: boolean };
+    expect(echo.deduped).toBe(true);
+    await receiveFelisReply(replyPost(
+      { id: "main-u2", text: "アプリから", ts: Date.now() + 3000,
+        origin: "main" }), env);
+    const history = await (await readFelisHistory(new Request(
+      "https://example.test/v1/felis-inbox/history"), env))
+      .json() as { felisSeq: number; userSeq: number;
+        messages: Array<{ role: string; text: string }> };
+    expect(history.felisSeq).toBe(1);
+    expect(history.userSeq).toBe(2);
+    expect(history.messages.map(m => `${m.role}:${m.text}`))
+      .toEqual(["user:質問", "felis:答え", "user:アプリから"]);
   });
 
   it("rejects empty id/text", async () => {

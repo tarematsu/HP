@@ -130,7 +130,7 @@ public class MainActivity extends Activity {
     // Original tab order.
 
     private enum Screen { LIST, DETAIL, SETTINGS, XXX, KAKUYOMU,
-            AI_SEARCH }
+            AI_SEARCH, MUSE }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -336,10 +336,11 @@ public class MainActivity extends Activity {
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String NEWS_SOURCE = "ニュース";
     static final String XXX_SOURCE = "XXX";
-    // Bottom-tab order: 家計簿 / 睡眠 / 天気 / ニュース / メール /
-    // カクヨム / XXX (2026-12-20 user instruction).
+    // Bottom-tab order: 家計簿 / 睡眠 / 天気 / ニュース / Muse /
+    // メール / カクヨム / XXX (Muse added 2026-12-25).
     static final String[] SOURCES = {
-        "資産", "睡眠", "天気", NEWS_SOURCE, "メール",
+        "資産", "睡眠", "天気", NEWS_SOURCE, MuseChatViewer.SOURCE,
+        "メール",
         KakuyomuViewer.SOURCE, XXX_SOURCE,
     };
     static final String[] NEWS_SERVICES = {
@@ -414,6 +415,7 @@ public class MainActivity extends Activity {
     // XXX tab (former video-player APK): auth on entry, lock on exit.
     private XxxPlayer xxxPlayer;
     private KakuyomuViewer kakuyomuViewer;
+    private MuseChatViewer museChatViewer;
     // Google AI Mode (AI検索) in an in-app WebView, entered
     // from the ニュース header button or an article. The
     // conversation WebView is kept while in ニュース so
@@ -439,6 +441,7 @@ public class MainActivity extends Activity {
     // returned to after a settings login): back goes to the
     // カクヨム list instead of the news list.
     private boolean settingsReturnToKakuyomu;
+    private boolean settingsReturnToMuse;
     private String sourceBeforeXxx = DEFAULT_SOURCE;
 
     /** Category labels of the current bottom-tab source. */
@@ -588,6 +591,15 @@ public class MainActivity extends Activity {
         }
         if (restoredKakuyomu) {
             kakuyomuViewer.showRestored();
+            return;
+        }
+        if (getIntent() != null && getIntent().getBooleanExtra(
+                FelisInbox.EXTRA_OPEN_MUSE, false)) {
+            selectedSource = MuseChatViewer.SOURCE;
+        }
+        if (MuseChatViewer.SOURCE.equals(selectedSource)) {
+            screen = Screen.MUSE;
+            museViewer().show();
             return;
         }
         showList();
@@ -814,10 +826,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    private MuseChatViewer museViewer() {
+        if (museChatViewer == null) {
+            museChatViewer = new MuseChatViewer(
+                    this, this::bottomNav, () -> {
+                        settingsReturnToMuse = true;
+                        showSettings();
+                    });
+        }
+        return museChatViewer;
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(
+                FelisInbox.EXTRA_OPEN_MUSE, false)) {
+            // Felis notification tap opens the Muse tab.
+            if (screen == Screen.MUSE) {
+                museViewer().show();
+            } else {
+                selectSource(MuseChatViewer.SOURCE);
+            }
+            return;
+        }
         long notifiedUid = MailNotificationActivity
                 .consumePending(this,
                         System.currentTimeMillis());
@@ -972,6 +1005,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (xxxPlayer != null) xxxPlayer.destroy();
         if (kakuyomuViewer != null) kakuyomuViewer.destroy();
+        if (museChatViewer != null) museChatViewer.destroy();
         destroyAiSearchWebView();
         autoHandler.removeCallbacksAndMessages(null);
         if (pullSpinAnimator != null) pullSpinAnimator.cancel();
@@ -1333,6 +1367,11 @@ public class MainActivity extends Activity {
     // ---------- List ----------
 
     private void showList() {
+        if (MuseChatViewer.SOURCE.equals(selectedSource)) {
+            screen = Screen.MUSE;
+            museViewer().show();
+            return;
+        }
         screen = Screen.LIST;
         // Fixed heights for every chrome row and a fresh LayoutParams
         // per child. The previous wrap-content rows (with one shared
@@ -2097,6 +2136,13 @@ public class MainActivity extends Activity {
             return;
         }
         settingsReturnToKakuyomu = false;
+        if (settingsReturnToMuse) {
+            settingsReturnToMuse = false;
+            selectedSource = MuseChatViewer.SOURCE;
+            screen = Screen.MUSE;
+            museViewer().show();
+            return;
+        }
         showList();
     }
 
@@ -2863,7 +2909,7 @@ public class MainActivity extends Activity {
     }
 
     /** Bottom tabs, left to right: 家計簿 / 睡眠 / 天気 /
-     * ニュース / メール / カクヨム / XXX. Every tab except XXX
+     * ニュース / Muse / メール / カクヨム / XXX. Every tab except XXX
      * uses a bundled monochrome (white) vector icon, tinted
      * white when selected and gray otherwise; XXX keeps its
      * plain "X" glyph. News services live inside ニュース. */
@@ -2874,7 +2920,8 @@ public class MainActivity extends Activity {
         int[] icons = {
             R.drawable.ic_tab_ledger, R.drawable.ic_tab_sleep,
             R.drawable.ic_tab_weather, R.drawable.ic_tab_news,
-            R.drawable.ic_tab_mail, R.drawable.ic_tab_book, 0,
+            R.drawable.ic_tab_muse, R.drawable.ic_tab_mail,
+            R.drawable.ic_tab_book, 0,
         };
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(
@@ -2940,6 +2987,17 @@ public class MainActivity extends Activity {
         if (!KakuyomuViewer.SOURCE.equals(source)
                 && kakuyomuViewer != null) {
             kakuyomuViewer.invalidateAsync();
+        }
+        if (!MuseChatViewer.SOURCE.equals(source)
+                && museChatViewer != null) {
+            museChatViewer.hide();
+        }
+        if (MuseChatViewer.SOURCE.equals(source)) {
+            if (screen == Screen.XXX) exitXxx();
+            selectedSource = source;
+            screen = Screen.MUSE;
+            museViewer().show();
+            return;
         }
         if (KakuyomuViewer.SOURCE.equals(source)) {
             if (screen == Screen.XXX) exitXxx();

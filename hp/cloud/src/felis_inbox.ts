@@ -27,6 +27,16 @@ import type { Env } from "./sources";
 //    body { id, text } — id dedupes reposts.
 //  GET  /v1/felis-inbox/reply?after=<seq>&wait=<sec>
 //    job-only ASSETS_TOKEN (tablet bridge).
+//
+// Muse tab history (2026-12-25 user request): the bridge also
+// records main-chat user messages (origin:"main", job-only
+// POST to the reply queue; the bridge must NOT forward those
+// back into the chat), and the paired phone reads both sides
+// merged for the くらし Muse tab.
+//  GET  /v1/felis-inbox/history?wait=<sec>&known=<f>:<u>
+//    paired device; { felisSeq, userSeq, messages:
+//    [{ role: "felis"|"user", seq, id, text, ts }] }
+//    sorted by ts, last 50 kept per side in R2.
 
 const KEY = "felis-inbox/state.json";
 const REPLY_KEY = "felis-inbox/replies.json";
@@ -41,6 +51,10 @@ export interface FelisInboxMessage {
   text: string;
   ts: number;
   audio?: boolean;
+  // Reply-queue only: "main" = observed in the main chat by
+  // the bridge (history only, never forwarded); absent =
+  // typed on the phone, to be forwarded into the main chat.
+  origin?: string;
 }
 
 interface FelisInboxState {
@@ -184,14 +198,31 @@ export async function receiveFelisReply(
   const text = typeof body.text === "string"
     ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
   if (!id || !text) return json({ error: "id/text required" }, { status: 400 });
+  const origin = body.origin === "main" ? "main" : "";
+  // Only the bridge (origin:"main") may stamp the observed
+  // time; phone-typed replies are stamped here.
+  const ts = origin === "main"
+    && typeof body.ts === "number" && body.ts > 0
+    ? body.ts : Date.now();
   const state = await loadState(env, REPLY_KEY);
   const existing = state.messages.find(m => m.id === id);
   if (existing) {
     return json({ ok: true, seq: existing.seq, deduped: true });
   }
+  // A phone-typed reply reappears in the main chat and the
+  // bridge observes it as origin:"main"; that echo is the
+  // same message, not a second one.
+  if (origin === "main") {
+    const echo = state.messages.find(m => m.text === text
+      && Math.abs(m.ts - ts) < 180_000);
+    if (echo) {
+      return json({ ok: true, seq: echo.seq, deduped: true });
+    }
+  }
   state.seq += 1;
   state.messages.push({
-    seq: state.seq, id, text, ts: Date.now(),
+    seq: state.seq, id, text, ts,
+    ...(origin ? { origin } : {}),
   });
   state.messages = state.messages.slice(-MAX_MESSAGES);
   if (env.DATA_BUCKET) {
@@ -216,6 +247,41 @@ export async function readFelisReplies(
       m => !Number.isFinite(after) || m.seq > after);
     if (messages.length > 0 || Date.now() >= deadline) {
       return json({ seq: state.seq, messages });
+    }
+    await new Promise(r => setTimeout(r,
+      Math.min(1000, deadline - Date.now())));
+  }
+}
+
+export async function readFelisHistory(
+  request: Request, env: Env,
+): Promise<Response> {
+  const params = new URL(request.url).searchParams;
+  const waitSec = Math.min(25, Math.max(0,
+    Number(params.get("wait") ?? "0") || 0));
+  const known = params.get("known") ?? "";
+  const deadline = Date.now() + waitSec * 1000;
+  for (;;) {
+    const [felis, user] = await Promise.all([
+      loadState(env), loadState(env, REPLY_KEY),
+    ]);
+    const stamp = `${felis.seq}:${user.seq}`;
+    if (stamp !== known || Date.now() >= deadline) {
+      const messages = [
+        ...felis.messages.map(m => ({
+          role: "felis", seq: m.seq, id: m.id,
+          text: m.text, ts: m.ts,
+        })),
+        ...user.messages.map(m => ({
+          role: "user", seq: m.seq, id: m.id,
+          text: m.text, ts: m.ts,
+        })),
+      ].sort((a, b) => a.ts - b.ts
+        || (a.role === b.role ? a.seq - b.seq
+          : a.role === "user" ? -1 : 1));
+      return json({
+        felisSeq: felis.seq, userSeq: user.seq, messages,
+      });
     }
     await new Promise(r => setTimeout(r,
       Math.min(1000, deadline - Date.now())));

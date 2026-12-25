@@ -487,7 +487,7 @@ public class MainActivityLayoutTest {
         // Every bottom tab except XXX uses a monochrome image
         // icon (content description = tab label), not a glyph.
         for (String label : new String[]{"家計簿", "睡眠", "天気",
-                "ニュース", "メール", "カクヨム"}) {
+                "ニュース", "Muse", "メール", "カクヨム"}) {
             assertTrue("bottom tab icon missing: " + label,
                     countByDescription(activity, label) >= 1);
         }
@@ -840,9 +840,9 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         // Qiita/Zenn/Togetter/Gigazine are services inside
-        // ニュース; the bottom nav has seven tabs.
+        // ニュース; the bottom nav has eight tabs.
         assertEquals("ニュース", MainActivity.SOURCES[3]);
-        assertEquals(7, MainActivity.SOURCES.length);
+        assertEquals(8, MainActivity.SOURCES.length);
         assertEquals("[Yahoo!, 5chまとめ, 匿名はてな, Qiita, Zenn,"
                 + " Togetter, Gigazine, デイリーポータルZ, NHK特集]",
                 java.util.Arrays.toString(
@@ -2344,7 +2344,7 @@ public class MainActivityLayoutTest {
                 dash.optJSONArray("cardItems").optJSONObject(1)));
         assertTrue(dash.optString("body")
                 .contains("AMAZON (イヤホン)"));
-        // Bottom order: 家計簿/睡眠/天気/ニュース/メール/カクヨム/XXX;
+        // Bottom order: 家計簿/睡眠/天気/ニュース/Muse/メール/カクヨム/XXX;
         // startup default is ニュース > Yahoo! > 主要.
         assertEquals("資産", MainActivity.SOURCES[0]);
         // Tab shows as 家計簿; internal key and the 資産
@@ -2356,10 +2356,11 @@ public class MainActivityLayoutTest {
         assertEquals("睡眠", MainActivity.SOURCES[1]);
         assertEquals("天気", MainActivity.SOURCES[2]);
         assertEquals("ニュース", MainActivity.SOURCES[3]);
-        assertEquals("メール", MainActivity.SOURCES[4]);
-        assertEquals("カクヨム", MainActivity.SOURCES[5]);
-        assertEquals("XXX", MainActivity.SOURCES[6]);
-        assertEquals(7, MainActivity.SOURCES.length);
+        assertEquals("Muse", MainActivity.SOURCES[4]);
+        assertEquals("メール", MainActivity.SOURCES[5]);
+        assertEquals("カクヨム", MainActivity.SOURCES[6]);
+        assertEquals("XXX", MainActivity.SOURCES[7]);
+        assertEquals(8, MainActivity.SOURCES.length);
         assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
         assertTrue(MainActivity.isNewsService("Togetter"));
         assertTrue(MainActivity.isNewsService("Gigazine"));
@@ -3939,6 +3940,35 @@ public class MainActivityLayoutTest {
         }
     }
 
+    @Test
+    public void museTabShowsChatInputAndPairingNote()
+            throws Exception {
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        TextView tab = findLastText(activity, "Muse");
+        assertNotNull("bottom nav Muse missing", tab);
+        // The tab item (icon+label column) owns the click.
+        View item = (View) tab.getParent();
+        assertTrue(item.performClick());
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("Muse chat title missing",
+                findText(activity, "フェリス"));
+        assertNotNull("Muse chat input missing",
+                findByDescription(activity,
+                        "フェリスにメッセージ"));
+        assertNotNull("Muse send button missing",
+                findByDescription(activity, "送信"));
+        // Unpaired in the test environment: guidance, no
+        // history fetch, and the bottom nav stays visible.
+        assertNotNull("pairing note missing",
+                findContaining(activity, "未ペアリング"));
+        assertNotNull("bottom nav lost in Muse tab",
+                findLastText(activity, "ニュース"));
+    }
+
     private void layout(MainActivity activity) {
         ViewGroup content = activity.findViewById(android.R.id.content);
         View root = content.getChildAt(0);
@@ -4501,7 +4531,7 @@ public class MainActivityLayoutTest {
         // メール tab: one inbox store (未読 is a display
         // filter), IMAP snapshot parsing, local search,
         // verification-code extraction.
-        assertEquals("メール", MainActivity.SOURCES[4]);
+        assertEquals("メール", MainActivity.SOURCES[5]);
         assertEquals(1,
                 NewsStore.sourceCategoryLabels("メール").length);
         assertEquals("受信トレイ",
