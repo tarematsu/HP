@@ -82,45 +82,69 @@ final class ChatAttachments {
     }
 
     static Parsed parse(String raw) {
-        List<Attachment> out = new ArrayList<>();
+        // Single pass in appearance order (2026-12-25
+        // audio report): applying patterns one kind at a
+        // time reordered mixed attachments (a tag-shaped
+        // wav jumped ahead of an earlier markdown mp3).
         String text = raw == null ? "" : raw;
-        text = replace(text, TAG, m -> {
-            String kind = kindOf(m.group(1), m.group(2),
-                    m.group(3));
-            out.add(new Attachment(kind, m.group(2),
-                    normalizeRef(m.group(3).trim()), ""));
-            return "";
-        });
-        text = replace(text, MD_IMAGE, m -> {
-            String ref = m.group(2).trim();
-            out.add(new Attachment(
-                    kindOf("image", "", ref), "",
-                    normalizeRef(ref), m.group(1).trim()));
-            return "";
-        });
-        text = replace(text, MD_LINK, m -> {
-            String label = m.group(1).trim();
-            String ref = m.group(2).trim();
-            String kind = kindOf("", "", ref);
-            if (ref.startsWith("sandbox://")
-                    || !"file".equals(kind)) {
-                out.add(new Attachment(kind, "",
-                        normalizeRef(ref), label));
-                return "";
+        List<Attachment> out = new ArrayList<>();
+        StringBuilder kept = new StringBuilder();
+        int pos = 0;
+        while (pos < text.length()) {
+            Matcher best = null;
+            int bestKind = -1;
+            Pattern[] patterns = {TAG, MD_IMAGE, MD_LINK,
+                    BARE_SANDBOX};
+            for (int i = 0; i < patterns.length; i++) {
+                Matcher m = patterns[i].matcher(text);
+                m.region(pos, text.length());
+                if (m.find() && (best == null
+                        || m.start() < best.start())) {
+                    best = m;
+                    bestKind = i;
+                }
             }
-            // Plain web link: keep label + URL so the
-            // bubble linkifier makes it tappable.
-            return label + " " + ref;
-        });
-        text = replace(text, BARE_SANDBOX, m -> {
-            String ref = m.group();
-            out.add(new Attachment(kindOf("", "", ref), "",
-                    normalizeRef(ref), ""));
-            return "";
-        });
-        text = text.replaceAll("[ \\t]+\\n", "\n")
-                .replaceAll("\\n{3,}", "\n\n").trim();
-        return new Parsed(text, out);
+            if (best == null) break;
+            kept.append(text, pos, best.start());
+            if (bestKind == 0) {
+                out.add(new Attachment(
+                        kindOf(best.group(1), best.group(2),
+                                best.group(3)),
+                        best.group(2),
+                        normalizeRef(best.group(3).trim()), ""));
+            } else if (bestKind == 1) {
+                String ref = best.group(2).trim();
+                out.add(new Attachment(
+                        kindOf("image", "", ref), "",
+                        normalizeRef(ref),
+                        best.group(1).trim()));
+            } else if (bestKind == 2) {
+                String label = best.group(1).trim();
+                String ref = best.group(2).trim();
+                String kind = kindOf("", "", ref);
+                if (ref.startsWith("sandbox://")
+                        || !"file".equals(kind)) {
+                    out.add(new Attachment(kind, "",
+                            normalizeRef(ref), label));
+                } else {
+                    // Plain web link: keep label + URL so
+                    // the bubble linkifier makes it
+                    // tappable.
+                    kept.append(label).append(" ").append(ref);
+                }
+            } else {
+                String ref = best.group();
+                out.add(new Attachment(
+                        kindOf("", "", ref), "",
+                        normalizeRef(ref), ""));
+            }
+            pos = best.end();
+        }
+        kept.append(text, pos, text.length());
+        String cleaned = kept.toString()
+                .replaceAll("[ \\t]+\\n", "\\n")
+                .replaceAll("\\n{3,}", "\\n\\n").trim();
+        return new Parsed(cleaned, out);
     }
 
     /** Text safe for notification/TTS: refs removed, and a
@@ -172,20 +196,4 @@ final class ChatAttachments {
         return "file";
     }
 
-    private interface Replacer {
-        String apply(Matcher matcher);
-    }
-
-    private static String replace(String text, Pattern pattern,
-            Replacer replacer) {
-        Matcher matcher = pattern.matcher(text);
-        StringBuffer out = new StringBuffer();
-        while (matcher.find()) {
-            matcher.appendReplacement(out,
-                    Matcher.quoteReplacement(
-                            replacer.apply(matcher)));
-        }
-        matcher.appendTail(out);
-        return out.toString();
-    }
 }

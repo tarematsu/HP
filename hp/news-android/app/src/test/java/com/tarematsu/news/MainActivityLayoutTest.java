@@ -4334,6 +4334,23 @@ public class MainActivityLayoutTest {
         assertTrue(felis.text.contains("公式 https://example.com/page"));
         assertTrue(!felis.text.contains("[image"));
         assertTrue(!felis.text.contains("sandbox://"));
+        // Audio attachments (2026-12-25: mp3 samples showed
+        // no player in the tab) parse as audio with a
+        // playable ref, markdown and tag shapes alike.
+        ChatAttachments.Parsed audio = ChatAttachments.parse(
+                "聞いてね\n"
+                        + "![1-current](sandbox://workspace/"
+                        + "your_files/voice-samples/1.mp3)\n"
+                        + "[audio:audio/wav workspace/"
+                        + "your_files/voice-samples/2.wav]");
+        assertEquals(2, audio.attachments.size());
+        assertEquals("audio", audio.attachments.get(0).kind);
+        assertEquals("your_files/voice-samples/1.mp3",
+                audio.attachments.get(0).ref);
+        assertEquals("audio", audio.attachments.get(1).kind);
+        assertEquals("音声が届いたよ",
+                ChatAttachments.displayText(
+                        "![1](sandbox://workspace/your_files/1.mp3)"));
         // Media-only message gets a clean placeholder for
         // notification/TTS instead of the raw tag.
         assertEquals("画像が届いたよ",

@@ -54,6 +54,12 @@ done
 check "reply mutable pendingintent" "FLAG_MUTABLE" FelisInbox.java present
 check "reply remoteinput" "addRemoteInput" FelisInbox.java present
 check "reply enqueue persist" "enqueueReply" FelisReplyActivity.java present
+# Audio attachments (2026-12-25: mp3 samples had no
+# player in the tab) must parse as audio and render a
+# play button wired to the player.
+check "audio kind parse" "mp3|wav|ogg" ChatAttachments.java present
+check "audio play button" "playAudio(attachment)" MuseChatViewer.java present
+check "audio player prepared" "setOnPreparedListener" MuseChatViewer.java present
 # History 200/side needs a read cap that fits it.
 check "history read cap 8MB" "8 \* 1024 \* 1024" MuseChatViewer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
