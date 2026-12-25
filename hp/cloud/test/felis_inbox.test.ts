@@ -367,6 +367,46 @@ describe("felis inbox", () => {
       .toBe("image/jpeg");
   });
 
+  it("carries work activity in history, expires stale", async () => {
+    const env = makeEnv();
+    const now = Date.now();
+    await receiveFelisInbox(post({
+      activity: true, rev: 10, ts: now,
+      items: [{ id: "t1", title: "くらし修正", state: "作業中",
+        started: now - 60_000 },
+        { id: "", title: "bad" }, { id: "t2", title: "  " }],
+    }), env);
+    const history = async (known = "") => (await (await readFelisHistory(
+      new Request("https://example.test/v1/felis-inbox/history"
+        + `?known=${encodeURIComponent(known)}`), env))
+      .json()) as { activityRev: number;
+        activity: Array<{ id: string; title: string }> };
+    let h = await history();
+    expect(h.activityRev).toBe(10);
+    expect(h.activity.map(i => i.id)).toEqual(["t1"]);
+    // An older rev must not resurrect finished work.
+    await receiveFelisInbox(post({
+      activity: true, rev: 9, ts: now, items: [],
+    }), env);
+    h = await history();
+    expect(h.activity).toHaveLength(1);
+    // Clearing with a newer rev empties the panel.
+    await receiveFelisInbox(post({
+      activity: true, rev: 11, ts: now, items: [],
+    }), env);
+    h = await history();
+    expect(h.activityRev).toBe(11);
+    expect(h.activity).toEqual([]);
+    // A stale copy (bridge down, no heartbeat) never shows.
+    await receiveFelisInbox(post({
+      activity: true, rev: 12, ts: now - 181_000,
+      items: [{ id: "t3", title: "古い作業", started: now }],
+    }), env);
+    h = await history();
+    expect(h.activityRev).toBe(0);
+    expect(h.activity).toEqual([]);
+  });
+
   it("rejects empty id/text", async () => {
     const env = makeEnv();
     expect((await receiveFelisInbox(

@@ -29,6 +29,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -155,6 +156,71 @@ final class MuseChatViewer {
         }
     }
 
+    /** One running-work entry for the floating panel at
+     *  the top of the tab (2026-12-25 user request). The
+     *  bridge derives these from gadget agent.status /
+     *  task.status events; no model tokens are spent. */
+    static final class WorkItem {
+        final String id;
+        final String title;
+        final String state;
+        final long started;
+
+        WorkItem(String id, String title, String state,
+                long started) {
+            this.id = id;
+            this.title = title;
+            this.state = state;
+            this.started = started;
+        }
+    }
+
+    static List<WorkItem> parseActivity(JSONArray array) {
+        List<WorkItem> items = new ArrayList<>();
+        if (array == null) return items;
+        for (int i = 0; i < array.length()
+                && items.size() < 8; i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item == null) continue;
+            String title = item.optString("title", "").trim();
+            if (title.isEmpty()) continue;
+            items.add(new WorkItem(
+                    item.optString("id", ""), title,
+                    item.optString("state", "").trim(),
+                    item.optLong("started", 0)));
+        }
+        return items;
+    }
+
+    /** Panel body lines, or "" when nothing is running
+     *  (panel hidden). Elapsed is whole minutes so the
+     *  signature only changes once a minute. */
+    static String activityPanelText(List<WorkItem> items,
+            long nowMs) {
+        if (items == null || items.isEmpty()) return "";
+        StringBuilder out = new StringBuilder();
+        out.append("作業中 ").append(items.size()).append("件");
+        int shown = Math.min(items.size(), 4);
+        for (int i = 0; i < shown; i++) {
+            WorkItem item = items.get(i);
+            out.append("\n● ").append(item.title);
+            long minutes = item.started > 0
+                    ? Math.max(0, (nowMs - item.started)
+                            / 60_000) : 0;
+            out.append("（");
+            if (!item.state.isEmpty()) {
+                out.append(item.state).append("・");
+            }
+            out.append(minutes < 1 ? "開始直後"
+                    : minutes + "分").append("）");
+        }
+        if (items.size() > shown) {
+            out.append("\n他 ").append(items.size() - shown)
+                    .append("件");
+        }
+        return out.toString();
+    }
+
     private final Activity activity;
     private final Supplier<LinearLayout> bottomNav;
     private final Runnable openSettings;
@@ -176,6 +242,10 @@ final class MuseChatViewer {
     private ScrollView scroll;
     private LinearLayout bubbleColumn;
     private TextView statusView;
+    private LinearLayout workPanel;
+    private TextView workPanelText;
+    private String workPanelSignature = null;
+    private List<WorkItem> activityItems = new ArrayList<>();
     private EditText input;
     // Render diffing: rebuilding every bubble on each poll
     // (partials land every ~300ms while generating) made
@@ -321,8 +391,39 @@ final class MuseChatViewer {
                 new ScrollView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(scroll, new LinearLayout.LayoutParams(
+        // Floating work panel over the top of the message
+        // area (2026-12-25 user request): shows running
+        // work only, hidden when idle. Non-focusable and
+        // non-clickable so it never steals IME focus (the
+        // keyboard-flip bug) or blocks scrolling/taps.
+        FrameLayout stage = new FrameLayout(activity);
+        stage.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        workPanel = col();
+        workPanel.setFocusable(false);
+        workPanel.setClickable(false);
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setColor(Color.argb(235, 27, 31, 38));
+        panelBg.setCornerRadius(dp(14));
+        panelBg.setStroke(dp(1), BORDER);
+        workPanel.setBackground(panelBg);
+        workPanel.setPadding(dp(14), dp(10), dp(14), dp(10));
+        workPanelText = tv("", 13, INK, false);
+        workPanelText.setLineSpacing(dp(2), 1f);
+        workPanel.addView(workPanelText);
+        workPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams panelParams =
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP);
+        panelParams.setMargins(dp(12), dp(8), dp(12), 0);
+        stage.addView(workPanel, panelParams);
+        root.addView(stage, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        workPanelSignature = null;
+        renderWorkPanel();
 
         LinearLayout inputRow = row();
         inputRow.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -456,6 +557,20 @@ final class MuseChatViewer {
     void destroy() {
         hide();
         handler.removeCallbacksAndMessages(null);
+    }
+
+    private void renderWorkPanel() {
+        if (workPanel == null || workPanelText == null) return;
+        String text = activityPanelText(activityItems,
+                System.currentTimeMillis());
+        if (text.equals(workPanelSignature)) return;
+        workPanelSignature = text;
+        if (text.isEmpty()) {
+            workPanel.setVisibility(View.GONE);
+            return;
+        }
+        workPanelText.setText(text);
+        workPanel.setVisibility(View.VISIBLE);
     }
 
     private void setStatus(String text) {
@@ -1681,7 +1796,10 @@ final class MuseChatViewer {
                     + ":" + result.optLong("userSeq", 0) + ":"
                     + (partialId.isEmpty() ? ""
                         : partialId + "@"
-                            + result.optLong("partialRev", 0));
+                            + result.optLong("partialRev", 0))
+                    + ":a" + result.optLong("activityRev", 0);
+            List<WorkItem> fetchedActivity = parseActivity(
+                    result.optJSONArray("activity"));
             JSONArray array = result.optJSONArray("messages");
             List<Message> fetched = new ArrayList<>();
             if (array != null) {
@@ -1718,6 +1836,8 @@ final class MuseChatViewer {
                 }
                 setStatus(streaming ? "生成中…"
                         : awaiting ? "送信中…" : "");
+                activityItems = fetchedActivity;
+                renderWorkPanel();
                 render(atBottom);
             });
         } finally {

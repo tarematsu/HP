@@ -38,6 +38,15 @@ import type { Env } from "./sources";
 //    [{ role: "felis"|"user", seq, id, text, ts }] }
 //    sorted by ts, last 50 kept per side in R2.
 //
+// Work activity (2026-12-25 user request): the bridge
+// derives running work from gadget agent.status/task.status
+// events on the main-chat subscription (no model tokens)
+// and posts { activity: true, rev, ts, items: [{ id, title,
+// state, started }] } on change plus a 60s heartbeat while
+// anything runs. History carries it for the floating work
+// panel at the top of the フェリス tab; a copy older than
+// 3 minutes (bridge down) is never surfaced.
+//
 // Attachments (2026-12-25 user request): main-chat messages
 // carry refs like [image:image/jpeg workspace/user/files/x.png]
 // or markdown sandbox://workspace/... links; the bytes live
@@ -60,6 +69,7 @@ import type { Env } from "./sources";
 
 const KEY = "felis-inbox/state.json";
 const PARTIAL_KEY = "felis-inbox/partial.json";
+const ACTIVITY_KEY = "felis-inbox/activity.json";
 const REPLY_KEY = "felis-inbox/replies.json";
 const ATTACH_INDEX_KEY = "felis-inbox/attachments.json";
 const MAX_MESSAGES = 50;
@@ -140,6 +150,50 @@ async function loadPartial(
   }
 }
 
+export interface FelisActivityItem {
+  id: string; title: string; state: string; started: number;
+}
+
+interface FelisActivity {
+  rev: number; ts: number; items: FelisActivityItem[];
+}
+
+async function loadActivity(
+  env: Env,
+): Promise<FelisActivity | null> {
+  if (!env.DATA_BUCKET) return null;
+  try {
+    const object = await env.DATA_BUCKET.get(ACTIVITY_KEY);
+    if (!object) return null;
+    const parsed = JSON.parse(await object.text()) as
+      Partial<FelisActivity>;
+    const ts = typeof parsed.ts === "number" ? parsed.ts : 0;
+    // The bridge heartbeats every 60s while work runs; an
+    // older copy means the bridge is down, not live work.
+    if (!ts || Date.now() - ts > 180_000) return null;
+    const items = Array.isArray(parsed.items)
+      ? parsed.items.filter((i): i is FelisActivityItem => !!i
+          && typeof i === "object"
+          && typeof i.id === "string" && !!i.id
+          && typeof i.title === "string" && !!i.title)
+        .map(i => ({
+          id: i.id.slice(0, MAX_ID_CHARS),
+          title: i.title.slice(0, 80),
+          state: typeof i.state === "string"
+            ? i.state.slice(0, 24) : "",
+          started: typeof i.started === "number"
+            ? i.started : ts,
+        })).slice(0, 8)
+      : [];
+    return {
+      rev: typeof parsed.rev === "number" ? parsed.rev : ts,
+      ts, items,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Delete the streaming partial only when it belongs to
  *  the message that just completed and holds nothing
  *  longer than the final: a final post (delayed by TTS
@@ -164,6 +218,36 @@ export async function receiveFelisInbox(
     body = await request.json() as Record<string, unknown>;
   } catch {
     return json({ error: "invalid json" }, { status: 400 });
+  }
+  if (body.activity === true) {
+    const ts = typeof body.ts === "number" && body.ts > 0
+      ? body.ts : Date.now();
+    const rev = typeof body.rev === "number" ? body.rev : ts;
+    const items = Array.isArray(body.items)
+      ? body.items.filter((i): i is Record<string, unknown> =>
+          !!i && typeof i === "object"
+          && typeof i.id === "string" && !!i.id
+          && typeof i.title === "string" && !!i.title.trim())
+        .map(i => ({
+          id: (i.id as string).slice(0, MAX_ID_CHARS),
+          title: (i.title as string).trim().slice(0, 80),
+          state: typeof i.state === "string"
+            ? i.state.slice(0, 24) : "",
+          started: typeof i.started === "number"
+            && i.started > 0 ? i.started : ts,
+        })).slice(0, 8)
+      : [];
+    if (env.DATA_BUCKET) {
+      const current = await loadActivity(env);
+      // Out-of-order posts must not resurrect finished work.
+      if (!current || rev >= current.rev) {
+        await env.DATA_BUCKET.put(ACTIVITY_KEY,
+          JSON.stringify({ rev, ts, items }), {
+            httpMetadata: { contentType: "application/json" },
+          });
+      }
+    }
+    return json({ ok: true, activity: true, items: items.length });
   }
   const id = typeof body.id === "string"
     ? body.id.slice(0, MAX_ID_CHARS) : "";
@@ -404,13 +488,20 @@ export async function readFelisHistory(
   const known = params.get("known") ?? "";
   const deadline = Date.now() + waitSec * 1000;
   for (;;) {
-    const [felis, user, partial] = await Promise.all([
+    const [felis, user, partial, activity] = await Promise.all([
       loadState(env), loadState(env, REPLY_KEY),
-      loadPartial(env),
+      loadPartial(env), loadActivity(env),
     ]);
-    const stamp = `${felis.seq}:${user.seq}:`
+    const baseStamp = `${felis.seq}:${user.seq}:`
       + (partial ? `${partial.id}@${partial.rev}` : "");
-    if (stamp !== known || Date.now() >= deadline) {
+    const stamp = `${baseStamp}:a${activity?.rev ?? 0}`;
+    // Apps older than the work panel send no ":a<rev>" part;
+    // compare their known stamp against the base only, or
+    // every long-poll would return instantly in a tight loop
+    // until the phone updates.
+    const knownMatches = known.includes(":a")
+      ? stamp === known : baseStamp === known;
+    if (!knownMatches || Date.now() >= deadline) {
       // A partial longer than the same-id final is the
       // continuation of a segmented reply: it replaces
       // that final in the merge (still marked partial)
@@ -449,7 +540,9 @@ export async function readFelisHistory(
       return json({
         felisSeq: felis.seq, userSeq: user.seq,
         partialRev: partial?.rev ?? 0,
-        partialId: partial?.id ?? "", messages,
+        partialId: partial?.id ?? "",
+        activityRev: activity?.rev ?? 0,
+        activity: activity?.items ?? [], messages,
       });
     }
     await new Promise(r => setTimeout(r,

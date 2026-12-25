@@ -4090,6 +4090,31 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void workPanelTextShowsRunningOnly() throws Exception {
+        long now = 1_800_000_000_000L;
+        // Idle: empty text hides the floating panel.
+        assertEquals("", MuseChatViewer.activityPanelText(
+                java.util.List.of(), now));
+        assertEquals("", MuseChatViewer.activityPanelText(
+                MuseChatViewer.parseActivity(null), now));
+        org.json.JSONArray array = new org.json.JSONArray(
+                "[{\"id\":\"t1\",\"title\":\"くらし修正\","
+                + "\"state\":\"作業中\",\"started\":"
+                + (now - 180_000L) + "},"
+                + "{\"id\":\"t2\",\"title\":\"  \"},"
+                + "{\"id\":\"t3\",\"title\":\"調査\","
+                + "\"started\":" + now + "}]");
+        java.util.List<MuseChatViewer.WorkItem> items =
+                MuseChatViewer.parseActivity(array);
+        assertEquals(2, items.size());
+        String text = MuseChatViewer.activityPanelText(
+                items, now);
+        assertTrue(text.startsWith("作業中 2件"));
+        assertTrue(text.contains("● くらし修正（作業中・3分）"));
+        assertTrue(text.contains("● 調査（開始直後）"));
+    }
+
+    @Test
     public void pendingSendSurvivesUntilHistoryConfirms() {
         long now = System.currentTimeMillis();
         MuseChatViewer.Message pending =
