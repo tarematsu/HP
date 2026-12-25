@@ -112,6 +112,64 @@ PYEOF
 [ $? -ne 0 ] && fail=1
 # History 200/side needs a read cap that fits it.
 check "history read cap 8MB" "8 \* 1024 \* 1024" MuseChatViewer.java present
+# API-level gate (2026-12-25): no unguarded call to an
+# API newer than minSdk. Compiles the app the same way
+# publish-update.sh does and checks every bytecode
+# reference against the SDK api-versions database.
+# Self-test first: the pre-fix Matcher StringBuilder
+# call (API 34+) must be caught, or the gate is blind.
+SDK="${ANDROID_SDK:-$HOME/workspace/tools/android-sdk}"
+BT="$SDK/build-tools/35.0.0"
+ANDROID_JAR="$SDK/platforms/android-35/android.jar"
+export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/tools/jdk-17.0.21.1+2}"
+export PATH="$JAVA_HOME/bin:$BT:$PATH"
+API_WORK=$(mktemp -d)
+trap 'rm -rf "$API_WORK"' EXIT
+mkdir -p "$API_WORK/selftest"
+cat > "$API_WORK/selftest/OldMatcher.java" <<'EOF'
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+class OldMatcher {
+    String run(String s) {
+        Matcher m = Pattern.compile("x").matcher(s);
+        StringBuilder out = new StringBuilder();
+        m.appendTail(out);
+        return out.toString();
+    }
+}
+EOF
+javac -cp "$ANDROID_JAR" -d "$API_WORK/selftest" \
+  "$API_WORK/selftest/OldMatcher.java" 2>/dev/null
+if python3 check-api-level.py "$API_WORK/selftest" \
+    --min-sdk 28 \
+    --api-versions "$SDK/platforms/android-35/data/api-versions.xml" \
+    --javap "$JAVA_HOME/bin/javap" > /dev/null 2>&1; then
+  echo "FAIL api-level self-test: API 34 Matcher call not caught"
+  fail=1
+else
+  echo "ok   api-level self-test (old Matcher caught)"
+fi
+"$BT/aapt2" compile --dir app/src/main/res \
+  -o "$API_WORK/res.zip" 2>/dev/null
+"$BT/aapt2" link -o "$API_WORK/base.apk" -I "$ANDROID_JAR" \
+  --manifest app/src/main/AndroidManifest.xml \
+  --java "$API_WORK/gen" \
+  --min-sdk-version 28 --target-sdk-version 35 \
+  "$API_WORK/res.zip" 2>/dev/null
+mkdir -p "$API_WORK/classes"
+find app/src/main/java "$API_WORK/gen" -name '*.java' \
+  > "$API_WORK/sources.txt"
+if javac -encoding UTF-8 -source 17 -target 17 \
+    -cp "$ANDROID_JAR" -d "$API_WORK/classes" \
+    @"$API_WORK/sources.txt" 2>/dev/null; then
+  python3 check-api-level.py "$API_WORK/classes" \
+    --min-sdk 28 \
+    --api-versions "$SDK/platforms/android-35/data/api-versions.xml" \
+    --javap "$JAVA_HOME/bin/javap" || fail=1
+else
+  echo "FAIL api-level: app does not compile"
+  fail=1
+fi
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

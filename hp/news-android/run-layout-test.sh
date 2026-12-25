@@ -135,4 +135,6 @@ java -Xmx1024m -Djava.io.tmpdir="$CACHE/tmp" \
   -Drobolectric.offline=true \
   -Drobolectric.dependency.dir="$CACHE/android-all" \
   -cp "$WORK/classes:$ANDROID_JAR:$CACHE/deps/*" \
-  org.junit.runner.JUnitCore com.tarematsu.news.MainActivityLayoutTest
+  org.junit.runner.JUnitCore \
+  com.tarematsu.news.MainActivityLayoutTest \
+  com.tarematsu.news.FelisPathsTest

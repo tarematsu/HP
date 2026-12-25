@@ -1595,10 +1595,21 @@ public class MainActivity extends Activity {
      *  XXX immersive keeps its own full-screen root. */
     void setContentViewWithInsets(View root) {
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            android.graphics.Insets bars = insets.getInsets(
-                    WindowInsets.Type.systemBars());
-            v.setPadding(bars.left, bars.top, bars.right,
-                    bars.bottom);
+            // getInsets/Type are API 30+; minSdk is 28, so
+            // older devices take the legacy insets (found
+            // by check-api-level.py, 2026-12-25).
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars());
+                v.setPadding(bars.left, bars.top, bars.right,
+                        bars.bottom);
+            } else {
+                v.setPadding(
+                        insets.getSystemWindowInsetLeft(),
+                        insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),
+                        insets.getSystemWindowInsetBottom());
+            }
             return insets;
         });
         setContentView(root);

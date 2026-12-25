@@ -575,12 +575,25 @@ final class MuseChatViewer {
         // here; without it the keyboard overlays the input
         // row and the layout jumps as it animates.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            android.graphics.Insets bars = insets.getInsets(
-                    android.view.WindowInsets.Type.systemBars());
-            android.graphics.Insets ime = insets.getInsets(
-                    android.view.WindowInsets.Type.ime());
-            v.setPadding(bars.left, bars.top, bars.right,
-                    Math.max(bars.bottom, ime.bottom));
+            // getInsets/Type are API 30+; minSdk is 28, so
+            // older devices take the legacy insets, whose
+            // bottom already covers the IME (found by
+            // check-api-level.py, 2026-12-25).
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type
+                                .systemBars());
+                android.graphics.Insets ime = insets.getInsets(
+                        android.view.WindowInsets.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right,
+                        Math.max(bars.bottom, ime.bottom));
+            } else {
+                v.setPadding(
+                        insets.getSystemWindowInsetLeft(),
+                        insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),
+                        insets.getSystemWindowInsetBottom());
+            }
             return insets;
         });
         activity.setContentView(root);

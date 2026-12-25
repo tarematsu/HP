@@ -1,0 +1,365 @@
+package com.tarematsu.news;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Looper;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowNotificationManager;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayDeque;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Path tests for the Felis inbox surfaces that broke on
+ * device in 2026-12-25 reports: notification generation
+ * (group/summary/reply action), notification reply,
+ * read-aloud interrupt + media-volume stream, audio
+ * attachments, and the notification-tap trampoline.
+ * R8 renaming and other device-only failures are gated
+ * statically (check-consistency.sh / publish dex guard /
+ * check-api-level.py), not here.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class FelisPathsTest {
+
+    private static Context context() {
+        return RuntimeEnvironment.getApplication();
+    }
+
+    private static ShadowNotificationManager notifications() {
+        NotificationManager manager = context()
+                .getSystemService(NotificationManager.class);
+        return shadowOf(manager);
+    }
+
+    private static Object callPrivate(String name,
+            Class<?>[] types, Object... args) throws Exception {
+        Method m = FelisInbox.class
+                .getDeclaredMethod(name, types);
+        m.setAccessible(true);
+        return m.invoke(null, args);
+    }
+
+    private static Object getPrivate(String name)
+            throws Exception {
+        Field f = FelisInbox.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(null);
+    }
+
+    private static void setPrivate(String name, Object value)
+            throws Exception {
+        Field f = FelisInbox.class.getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(null, value);
+    }
+
+    @Test
+    public void notificationCarriesReplyActionAndPrivateBody()
+            throws Exception {
+        callPrivate("notifyMessage",
+                new Class<?>[] {Context.class, String.class},
+                context(), "秘密の本文だよ");
+        Notification child = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertNotNull(child);
+        assertEquals(FelisInbox.GROUP_KEY, child.getGroup());
+        assertEquals(Notification.VISIBILITY_PRIVATE,
+                child.visibility);
+        // Lock screen must not leak the body.
+        assertNotNull(child.publicVersion);
+        assertEquals("新しいメッセージ",
+                child.publicVersion.extras.getCharSequence(
+                        Notification.EXTRA_TEXT).toString());
+        assertEquals(1, child.actions.length);
+        Notification.Action reply = child.actions[0];
+        assertEquals(1, reply.getRemoteInputs().length);
+        assertEquals(FelisReplyActivity.KEY_REPLY_TEXT,
+                reply.getRemoteInputs()[0].getResultKey());
+        // Reply PendingIntent: mutable (RemoteInput fill-in)
+        // and aimed at the reply activity.
+        assertFalse(shadowOf(reply.actionIntent).isImmutable());
+        assertEquals(FelisReplyActivity.class.getName(),
+                shadowOf(reply.actionIntent).getSavedIntent()
+                        .getComponent().getClassName());
+        // Tap target: trampoline, not MainActivity directly.
+        Intent tap = shadowOf(child.contentIntent)
+                .getSavedIntent();
+        assertEquals(FelisNotificationActivity.class.getName(),
+                tap.getComponent().getClassName());
+        assertTrue((tap.getFlags()
+                & Intent.FLAG_ACTIVITY_NEW_TASK) != 0);
+        // Summary exists with its own reply action so the
+        // collapsed shade can reply too.
+        Notification summary = notifications()
+                .getNotification(FelisInbox.SUMMARY_ID);
+        assertNotNull(summary);
+        assertTrue((summary.flags
+                & Notification.FLAG_GROUP_SUMMARY) != 0);
+        assertEquals(1, summary.actions.length);
+        assertEquals(1,
+                summary.actions[0].getRemoteInputs().length);
+    }
+
+    @Test
+    public void replyActionsAreDistinctPerSurface()
+            throws Exception {
+        // PendingIntent equality ignores extras; child /
+        // summary / failed must differ by data URI and
+        // request code or the typed reply lands on a
+        // consumed intent (2026-12-25 report).
+        java.util.Set<String> uris = new java.util.HashSet<>();
+        java.util.Set<Integer> codes = new java.util.HashSet<>();
+        for (String surface
+                : new String[] {"child", "summary", "failed"}) {
+            Notification.Action action = (Notification.Action)
+                    callPrivate("replyAction",
+                            new Class<?>[] {Context.class,
+                                    String.class},
+                            context(), surface);
+            PendingIntent pending = action.actionIntent;
+            uris.add(shadowOf(pending).getSavedIntent()
+                    .getDataString());
+            codes.add(shadowOf(pending).getRequestCode());
+            assertFalse(shadowOf(pending).isImmutable());
+        }
+        assertEquals(3, uris.size());
+        assertEquals(3, codes.size());
+    }
+
+    @Test
+    public void sendFailedNotificationKeepsReplyAction() {
+        FelisInbox.notifySendFailed(context(), "やっほー",
+                "HTTP 500");
+        Notification failed = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertNotNull(failed);
+        String text = failed.extras.getCharSequence(
+                Notification.EXTRA_TEXT).toString();
+        assertTrue(text.contains("送信できなかった"));
+        assertTrue(text.contains("HTTP 500"));
+        assertEquals(1, failed.actions.length);
+        assertEquals(1,
+                failed.actions[0].getRemoteInputs().length);
+    }
+
+    @Test
+    public void emptyNotificationReplyQueuesNothing() {
+        context().getSharedPreferences("felis-inbox",
+                Context.MODE_PRIVATE).edit().clear().commit();
+        Intent intent = new Intent(context(),
+                FelisReplyActivity.class);
+        intent.setAction(FelisReplyActivity.ACTION_REPLY);
+        org.robolectric.android.controller
+                .ActivityController<FelisReplyActivity>
+                controller = Robolectric.buildActivity(
+                        FelisReplyActivity.class, intent);
+        controller.create();
+        assertTrue(controller.get().isFinishing());
+        assertTrue(FelisInbox.pendingOutboxTexts(context())
+                .isEmpty());
+        assertTrue(FelisInbox.lastReplyStatus(context())
+                .contains("本文が空"));
+    }
+
+    @Test
+    public void interruptVoiceAbandonsQueueAndCurrent()
+            throws Exception {
+        // Latest wins (2026-12-25): a new message abandons
+        // the playing clip and drops queued ones.
+        @SuppressWarnings("unchecked")
+        ArrayDeque<Runnable> queue = (ArrayDeque<Runnable>)
+                getPrivate("voiceQueue");
+        AtomicBoolean staleRan = new AtomicBoolean();
+        AtomicBoolean doneRan = new AtomicBoolean();
+        synchronized (queue) {
+            queue.clear();
+            queue.add(() -> staleRan.set(true));
+        }
+        setPrivate("currentDone",
+                (Runnable) () -> doneRan.set(true));
+        int before = (Integer) getPrivate("voiceGeneration");
+        int gen = (Integer) callPrivate("interruptVoice",
+                new Class<?>[0]);
+        assertEquals(before + 1, gen);
+        ShadowLooper.idleMainLooper();
+        synchronized (queue) {
+            assertTrue(queue.isEmpty());
+        }
+        assertTrue("current clip cleanup must run",
+                doneRan.get());
+        assertFalse("queued stale clip must not run",
+                staleRan.get());
+        assertNull(getPrivate("currentDone"));
+    }
+
+    @Test
+    public void staleVoiceGenerationDoesNotEnqueue()
+            throws Exception {
+        // A download that finishes after a newer message
+        // arrived must not play over it.
+        int gen = (Integer) callPrivate("interruptVoice",
+                new Class<?>[0]);
+        ShadowLooper.idleMainLooper();
+        setPrivate("currentPlayer", null);
+        callPrivate("enqueueVoice",
+                new Class<?>[] {Context.class, long.class,
+                        byte[].class, String.class, int.class},
+                context(), 1L, new byte[64], "古い文", gen - 1);
+        assertNull("stale clip must not start a player",
+                getPrivate("currentPlayer"));
+    }
+
+    @Test
+    public void spokenTextStripsMarkupAndCaps() {
+        assertEquals("見てね 写真",
+                FelisInbox.spokenText(
+                        "見てね [写真](sandbox://workspace/x.png)"));
+        assertEquals("リンク",
+                FelisInbox.spokenText(
+                        "[リンク](https://example.com)"));
+        assertEquals("",
+                FelisInbox.spokenText("https://example.com"));
+        StringBuilder longText = new StringBuilder();
+        for (int i = 0; i < 700; i++) longText.append('あ');
+        assertEquals(600, FelisInbox
+                .spokenText(longText.toString()).length());
+    }
+
+    @Test
+    public void audioAttachmentsKeepAppearanceOrder() {
+        // Mixed shapes in one message stay in order; a
+        // tag-shaped wav must not jump ahead of an earlier
+        // markdown mp3 (2026-12-25 audio report).
+        ChatAttachments.Parsed parsed = ChatAttachments.parse(
+                "聞いてね\n"
+                        + "![1](sandbox://workspace/your_files/"
+                        + "voice/1.mp3)\n"
+                        + "[audio:audio/wav workspace/your_files/"
+                        + "voice/2.wav]\n"
+                        + "sandbox://workspace/your_files/"
+                        + "voice/3.ogg");
+        assertEquals(3, parsed.attachments.size());
+        assertEquals("your_files/voice/1.mp3",
+                parsed.attachments.get(0).ref);
+        assertEquals("your_files/voice/2.wav",
+                parsed.attachments.get(1).ref);
+        assertEquals("your_files/voice/3.ogg",
+                parsed.attachments.get(2).ref);
+        for (ChatAttachments.Attachment a
+                : parsed.attachments) {
+            assertEquals("audio", a.kind);
+        }
+        assertEquals("聞いてね", parsed.text);
+        // Extension/mime classification incl. query strings.
+        assertEquals("audio", ChatAttachments.kindOf(
+                "", "", "https://example.com/a.m4a?x=1"));
+        assertEquals("audio", ChatAttachments.kindOf(
+                "", "audio/flac", "workspace/noext"));
+        assertEquals("audio", ChatAttachments.kindOf(
+                "audio", "", "workspace/noext"));
+        assertEquals("音声が届いたよ",
+                ChatAttachments.displayText(
+                        "[audio:audio/mpeg workspace/a.mp3]"));
+    }
+
+    @Test
+    public void notificationTapTrampolineRecordsAndForwards() {
+        context().getSharedPreferences(
+                FelisNotificationActivity.PREFS,
+                Context.MODE_PRIVATE).edit().clear().commit();
+        org.robolectric.android.controller
+                .ActivityController<FelisNotificationActivity>
+                controller = Robolectric.buildActivity(
+                        FelisNotificationActivity.class);
+        controller.create();
+        assertTrue(controller.get().isFinishing());
+        Intent forwarded = shadowOf(controller.get())
+                .getNextStartedActivity();
+        assertNotNull(forwarded);
+        assertEquals(MainActivity.class.getName(),
+                forwarded.getComponent().getClassName());
+        assertTrue((forwarded.getFlags()
+                & Intent.FLAG_ACTIVITY_NEW_TASK) != 0);
+        assertTrue((forwarded.getFlags()
+                & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0);
+        // No steering extras cross into exported Main.
+        assertNull(forwarded.getExtras());
+        // Fresh record consumed exactly once.
+        long now = System.currentTimeMillis();
+        assertTrue(FelisNotificationActivity
+                .consumePending(context(), now));
+        assertFalse(FelisNotificationActivity
+                .consumePending(context(), now));
+    }
+
+    @Test
+    public void staleOrFutureTapRecordIsIgnored() {
+        long at = 1_000_000L;
+        context().getSharedPreferences(
+                FelisNotificationActivity.PREFS,
+                Context.MODE_PRIVATE).edit()
+                .putLong(FelisNotificationActivity.KEY_AT, at)
+                .commit();
+        assertFalse(FelisNotificationActivity.consumePending(
+                context(),
+                at + FelisNotificationActivity.MAX_AGE_MS + 1));
+        context().getSharedPreferences(
+                FelisNotificationActivity.PREFS,
+                Context.MODE_PRIVATE).edit()
+                .putLong(FelisNotificationActivity.KEY_AT, at)
+                .commit();
+        assertFalse(FelisNotificationActivity
+                .consumePending(context(), at - 1));
+    }
+
+    @Test
+    public void trampolinesAreNotExported() throws Exception {
+        android.content.pm.PackageManager pm =
+                context().getPackageManager();
+        for (Class<?> cls : new Class<?>[] {
+                FelisNotificationActivity.class,
+                FelisReplyActivity.class}) {
+            assertFalse(cls.getSimpleName(),
+                    pm.getActivityInfo(
+                            new android.content.ComponentName(
+                                    context(), cls), 0)
+                            .exported);
+        }
+    }
+
+    @Test
+    public void voiceStreamIsMediaForClipAndTts() {
+        // Volume link (2026-12-25): both paths share
+        // USAGE_MEDIA attributes; no reroute, no override.
+        assertEquals(android.media.AudioAttributes.USAGE_MEDIA,
+                FelisInbox.voiceAttributes().getUsage());
+        assertEquals(
+                android.media.AudioAttributes
+                        .CONTENT_TYPE_SPEECH,
+                FelisInbox.voiceAttributes().getContentType());
+        // Looper reference keeps the import honest if the
+        // shadow API changes.
+        assertNotNull(Looper.getMainLooper());
+    }
+}

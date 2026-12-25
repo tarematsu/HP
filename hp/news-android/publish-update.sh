@@ -43,6 +43,15 @@ find app/src/main/java "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d "$WORK/classes" \
   @"$WORK/sources.txt"
 
+# Guard: no unguarded call to an API newer than minSdk
+# (2026-12-25 NoSuchMethodError: Matcher StringBuilder
+# overloads are API 34+, device older; JVM tests cannot
+# see it). check-api-level.py checks every bytecode
+# reference against the SDK api-versions database.
+python3 check-api-level.py "$WORK/classes" --min-sdk 28 \
+  --api-versions "$SDK/platforms/android-35/data/api-versions.xml" \
+  --javap "$JAVA_HOME/bin/javap"
+
 mkdir -p "$WORK/dex" dist
 # Emit the R8 mapping so obfuscated crash traces from
 # the device can be retraced (2026-12-25: a

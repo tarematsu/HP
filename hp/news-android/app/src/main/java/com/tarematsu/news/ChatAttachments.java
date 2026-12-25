@@ -141,9 +141,17 @@ final class ChatAttachments {
             pos = best.end();
         }
         kept.append(text, pos, text.length());
+        // quoteReplacement: a bare backslash-n
+        // replacement is read by Matcher as an
+        // escaped 'n', turning blank lines into
+        // literal "nn" in the bubble (found by
+        // FelisPathsTest, 2026-12-25).
         String cleaned = kept.toString()
-                .replaceAll("[ \\t]+\\n", "\\n")
-                .replaceAll("\\n{3,}", "\\n\\n").trim();
+                .replaceAll("[ \\t]+\\n",
+                        Matcher.quoteReplacement("\n"))
+                .replaceAll("\\n{3,}",
+                        Matcher.quoteReplacement("\n\n"))
+                .trim();
         return new Parsed(cleaned, out);
     }
 
