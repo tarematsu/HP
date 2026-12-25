@@ -1125,7 +1125,12 @@ final class MuseChatViewer {
             Message last = shown.get(shown.size() - 1);
             String display = ChatAttachments.parse(last.text).text;
             CharSequence rendered =
-                    ChatMarkdown.render(display);
+                    "user".equals(last.role)
+                            ? ChatMarkdown.render(display)
+                            : indentFirstLine(
+                                    ChatMarkdown.render(
+                                            display),
+                                    dp(15));
             if (!rendered.toString().contentEquals(
                     lastBodyView.getText())) {
                 lastBodyView.setText(rendered);
@@ -1257,6 +1262,31 @@ final class MuseChatViewer {
                 : R.drawable.felis_face;
     }
 
+    static String speakerName(boolean sakura) {
+        return sakura ? "サクラ" : "フェリス";
+    }
+
+    /** One-character first-line indent for Felis/Sakura
+     *  bubbles: the opening words would otherwise run
+     *  under the face overlapping the top-left corner
+     *  (2026-12-26 user request). Later lines and the
+     *  copied original text stay untouched. */
+    static CharSequence indentFirstLine(
+            CharSequence text, int indentPx) {
+        if (text.length() == 0 || indentPx <= 0) {
+            return text;
+        }
+        android.text.SpannableStringBuilder out =
+                new android.text.SpannableStringBuilder(
+                        text);
+        out.setSpan(new android.text.style
+                        .LeadingMarginSpan.Standard(
+                                indentPx, 0),
+                0, out.length(),
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return out;
+    }
+
     private int screenWidthDp() {
         android.util.DisplayMetrics metrics =
                 activity.getResources().getDisplayMetrics();
@@ -1287,7 +1317,11 @@ final class MuseChatViewer {
         ChatAttachments.Parsed parsed =
                 ChatAttachments.parse(message.text);
         TextView body = tv("", 15, INK, false);
-        body.setText(ChatMarkdown.render(parsed.text));
+        body.setText(user
+                ? ChatMarkdown.render(parsed.text)
+                : indentFirstLine(
+                        ChatMarkdown.render(parsed.text),
+                        dp(15)));
         body.setLinkTextColor(BLUE);
         body.setMovementMethod(new LinkAwareMovementMethod());
         makeSelectable(body, message.text);
@@ -1438,11 +1472,34 @@ final class MuseChatViewer {
                     new FrameLayout.LayoutParams(dp(36), dp(36));
             faceParams.gravity = Gravity.TOP | Gravity.START;
             stage.addView(face, faceParams);
+            // Name in a mini white bubble right of the
+            // face, overlapping the bubble's top edge
+            // (2026-12-26 user request).
+            TextView name = tv(speakerName(sakura), 11,
+                    sakura ? SAKURA_NAME : FELIS_NAME,
+                    true);
+            name.setPadding(dp(8), dp(1), dp(8), dp(1));
+            GradientDrawable plate = new GradientDrawable();
+            plate.setColor(Color.WHITE);
+            plate.setCornerRadius(dp(9));
+            plate.setStroke(dp(1), BORDER);
+            name.setBackground(plate);
+            name.setContentDescription(
+                    speakerName(sakura));
+            FrameLayout.LayoutParams nameParams =
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            nameParams.gravity = Gravity.TOP | Gravity.START;
+            nameParams.leftMargin = dp(38);
+            nameParams.topMargin = dp(1);
+            stage.addView(name, nameParams);
             LinearLayout.LayoutParams stageParams =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT);
             stageParams.gravity = Gravity.START;
+            stageParams.topMargin = dp(8);
             wrap.addView(stage, stageParams);
         }
         lastBodyView = body;

@@ -4287,6 +4287,30 @@ public class MainActivityLayoutTest {
 
 
     @Test
+    public void faceNamePlateAndFirstLineIndent() {
+        // Name plate labels + one-char first-line indent
+        // clear of the face (2026-12-26 user request).
+        assertEquals("フェリス",
+                MuseChatViewer.speakerName(false));
+        assertEquals("サクラ",
+                MuseChatViewer.speakerName(true));
+        CharSequence out = MuseChatViewer.indentFirstLine(
+                "あいうえお", 42);
+        assertEquals("あいうえお", out.toString());
+        android.text.Spanned spanned =
+                (android.text.Spanned) out;
+        android.text.style.LeadingMarginSpan[] spans =
+                spanned.getSpans(0, spanned.length(),
+                        android.text.style
+                                .LeadingMarginSpan.class);
+        assertEquals(1, spans.length);
+        assertEquals(42, spans[0].getLeadingMargin(true));
+        assertEquals(0, spans[0].getLeadingMargin(false));
+        assertEquals("", MuseChatViewer
+                .indentFirstLine("", 42).toString());
+    }
+
+    @Test
     public void pendingSendSurvivesUntilHistoryConfirms() {
         long now = System.currentTimeMillis();
         MuseChatViewer.Message pending =
