@@ -16,6 +16,7 @@ import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -47,6 +48,11 @@ final class FelisInbox {
     private static final String KEY_LAST_SEQ = "lastSeq";
     static final String KEY_ENABLED = "enabled";
     static final String KEY_VOICE = "voice";
+    private static final String KEY_LAST_AUDIO_SEQ =
+            "lastAudioSeq";
+    private static final String KEY_LAST_VOICE_ERROR =
+            "lastVoiceError";
+    private static final String TAG = "FelisInbox";
     // Notification-reply outbox: persisted before posting
     // so a failed/killed attempt retries with the same id
     // (cloud dedupes) from the resident poll loop. A JSON
@@ -179,7 +185,7 @@ final class FelisInbox {
             String json;
             try (InputStream in = conn.getInputStream()) {
                 json = new String(
-                        NewsStore.readAll(in, 256 * 1024),
+                        NewsStore.readAll(in, 2 * 1024 * 1024),
                         StandardCharsets.UTF_8);
             }
             JSONObject result = new JSONObject(json);
@@ -201,10 +207,18 @@ final class FelisInbox {
                             message.optLong("seq", 0));
                     String text = message.optString("text", "");
                     if (!text.isEmpty()) {
-                        deliver(context, text,
+                        boolean hasAudio =
                                 message.optBoolean("audio", false)
-                                        ? message.optLong("seq", 0)
-                                        : 0);
+                                        || message.optInt("audio", 0)
+                                                == 1;
+                        long audioSeq = hasAudio
+                                ? message.optLong("seq", 0) : 0;
+                        if (audioSeq > 0) {
+                            prefs(context).edit().putLong(
+                                    KEY_LAST_AUDIO_SEQ, audioSeq)
+                                    .apply();
+                        }
+                        deliver(context, text, audioSeq);
                     }
                 }
             }
@@ -255,6 +269,13 @@ final class FelisInbox {
     private static final java.util.ArrayDeque<Runnable>
             voiceQueue = new java.util.ArrayDeque<>();
     private static boolean voicePlaying;
+    // Rooted player (2026-12-25 bug check): the player was
+    // a local variable whose listeners captured it in an
+    // unrooted cycle, so GC could release it mid-clip;
+    // neither completion nor error fired, voicePlaying
+    // stayed true forever, and every later clip (voice
+    // test included) queued behind the wedge in silence.
+    private static MediaPlayer currentPlayer;
 
     private static boolean playAudio(
             Context context, long seq, String fallbackText) {
@@ -289,15 +310,28 @@ final class FelisInbox {
                     "Bearer " + Pairing.bearer(context));
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(30000);
-            if (conn.getResponseCode() != 200) return null;
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                Log.w(TAG, "voice download seq=" + seq
+                        + " HTTP " + code);
+                conn.disconnect();
+                return null;
+            }
             byte[] wav;
             try (InputStream in = conn.getInputStream()) {
                 wav = NewsStore.readAll(in, 8 * 1024 * 1024);
             } finally {
                 conn.disconnect();
             }
-            return isWav(wav) ? wav : null;
+            if (!isWav(wav)) {
+                Log.w(TAG, "voice download seq=" + seq
+                        + " not WAV (" + wav.length + "B)");
+                return null;
+            }
+            return wav;
         } catch (Exception e) {
+            Log.w(TAG, "voice download seq=" + seq
+                    + " failed: " + e);
             return null;
         }
     }
@@ -339,13 +373,9 @@ final class FelisInbox {
             // with audio present on every cloud message.
             // Route speech to the notification stream
             // when media volume is 0 so it is audible.
-            boolean mediaMuted = audioManager != null
-                    && audioManager.getStreamVolume(
-                            AudioManager.STREAM_MUSIC) == 0;
+            int usage = audibleUsage(audioManager);
             AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(mediaMuted
-                            ? AudioAttributes.USAGE_NOTIFICATION
-                            : AudioAttributes.USAGE_MEDIA)
+                    .setUsage(usage)
                     .setContentType(AudioAttributes
                             .CONTENT_TYPE_SPEECH)
                     .build();
@@ -355,14 +385,31 @@ final class FelisInbox {
                                 .AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                         .setAudioAttributes(attrs)
                         .build();
-                audioManager.requestAudioFocus(focus);
+                int focusResult =
+                        audioManager.requestAudioFocus(focus);
+                if (focusResult != AudioManager
+                        .AUDIOFOCUS_REQUEST_GRANTED) {
+                    Log.w(TAG, "voice focus not granted: "
+                            + focusResult);
+                }
             }
             MediaPlayer player = new MediaPlayer();
+            currentPlayer = player;
             player.setAudioAttributes(attrs);
             player.setVolume(1f, 1f);
             player.setDataSource(file.getAbsolutePath());
             AudioFocusRequest held = focus;
+            java.util.concurrent.atomic.AtomicBoolean
+                    finished =
+                    new java.util.concurrent.atomic
+                            .AtomicBoolean();
             Runnable done = () -> {
+                if (!finished.compareAndSet(false, true)) {
+                    return;
+                }
+                if (currentPlayer == player) {
+                    currentPlayer = null;
+                }
                 try { player.release(); } catch (Exception ignored) {}
                 file.delete();
                 if (audioManager != null && held != null) {
@@ -386,8 +433,21 @@ final class FelisInbox {
             if (!player.isPlaying()) {
                 done.run();
                 speak(context, fallbackText);
+                return;
             }
+            // Watchdog: if completion/error never fire
+            // (route change, focus stall, native release),
+            // unwedge the queue instead of going silent
+            // for the life of the process.
+            MAIN.postDelayed(done,
+                    player.getDuration() + 5000L);
         } catch (Exception e) {
+            Log.w(TAG, "voice play seq=" + seq
+                    + " failed: " + e);
+            prefs(context).edit().putString(
+                    KEY_LAST_VOICE_ERROR,
+                    String.valueOf(e)).apply();
+            currentPlayer = null;
             file.delete();
             if (audioManager != null && focus != null) {
                 audioManager.abandonAudioFocusRequest(focus);
@@ -405,13 +465,41 @@ final class FelisInbox {
     static void testVoice(Context context) {
         Context app = context.getApplicationContext();
         new Thread(() -> {
-            long seq = prefs(app).getLong(KEY_LAST_SEQ, 0);
+            long seq = prefs(app).getLong(
+                    KEY_LAST_AUDIO_SEQ, 0);
+            if (seq <= 0) {
+                seq = prefs(app).getLong(KEY_LAST_SEQ, 0);
+            }
             if (seq > 0 && playAudio(app, seq,
                     "フェリスの声のテストだよ")) {
                 return;
             }
             speak(app, "フェリスの声のテストだよ");
         }, "felis-voice-test").start();
+    }
+
+    /** Pick a usage whose stream is actually audible:
+     *  media, else notification, else alarm. Routing to
+     *  a muted stream made start() "succeed" into silence
+     *  with no fallback (2026-12-25 reports). */
+    static int audibleUsage(AudioManager am) {
+        if (am == null) return AudioAttributes.USAGE_MEDIA;
+        if (am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                > 0) {
+            return AudioAttributes.USAGE_MEDIA;
+        }
+        if (am.getStreamVolume(
+                AudioManager.STREAM_NOTIFICATION) > 0
+                && am.getRingerMode()
+                        != AudioManager.RINGER_MODE_SILENT) {
+            return AudioAttributes.USAGE_NOTIFICATION;
+        }
+        return AudioAttributes.USAGE_ALARM;
+    }
+
+    static String lastVoiceError(Context context) {
+        return prefs(context).getString(
+                KEY_LAST_VOICE_ERROR, "");
     }
 
     /** RIFF/WAVE header check: an error body served with
@@ -427,8 +515,8 @@ final class FelisInbox {
     private static void notifyMessage(
             Context context, String text) {
         ensureChannel(context);
-        Intent open = new Intent(context, MainActivity.class);
-        open.putExtra(EXTRA_OPEN_MUSE, true);
+        Intent open = new Intent(context,
+                FelisNotificationActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pending = PendingIntent.getActivity(
@@ -471,8 +559,8 @@ final class FelisInbox {
      *  expanding reads as "cannot reply" (2026-12-25). */
     private static void postGroupSummary(
             Context context, NotificationManager manager) {
-        Intent open = new Intent(context, MainActivity.class);
-        open.putExtra(EXTRA_OPEN_MUSE, true);
+        Intent open = new Intent(context,
+                FelisNotificationActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         manager.notify(SUMMARY_ID,
@@ -491,6 +579,7 @@ final class FelisInbox {
                         .setGroupAlertBehavior(
                                 Notification.GROUP_ALERT_CHILDREN)
                         .setAutoCancel(true)
+                        .setTimeoutAfter(30 * 60 * 1000L)
                         .setVisibility(
                                 Notification.VISIBILITY_PRIVATE)
                         .build());
@@ -621,7 +710,8 @@ final class FelisInbox {
                     queue.add(new String[] {id, text});
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "outbox read failed: " + e);
         }
         String legacyId = prefs(context)
                 .getString(KEY_OUTBOX_ID, "");
@@ -650,7 +740,8 @@ final class FelisInbox {
                     .remove(KEY_OUTBOX_ID)
                     .remove(KEY_OUTBOX_TEXT)
                     .commit();
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "outbox write failed: " + e);
         }
     }
 
@@ -779,39 +870,6 @@ final class FelisInbox {
         }
     }
 
-    static boolean postReply(Context context, String text) {
-        try {
-            JSONObject body = new JSONObject();
-            body.put("id", "reply-" + System.currentTimeMillis()
-                    + "-" + (int) (Math.random() * 1_000_000));
-            body.put("text", text);
-            HttpURLConnection conn = (HttpURLConnection)
-                    new URL(Routes.felisInboxUrl() + "/reply")
-                            .openConnection();
-            try {
-                conn.setInstanceFollowRedirects(false);
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("User-Agent", NewsStore.UA);
-                conn.setRequestProperty("Authorization",
-                        "Bearer " + Pairing.bearer(context));
-                conn.setRequestProperty("Content-Type",
-                        "application/json");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(15000);
-                conn.setDoOutput(true);
-                try (java.io.OutputStream out =
-                        conn.getOutputStream()) {
-                    out.write(body.toString().getBytes(
-                            StandardCharsets.UTF_8));
-                }
-                return conn.getResponseCode() == 200;
-            } finally {
-                conn.disconnect();
-            }
-        } catch (Exception e) {
-            return false;
-        }
-    }
 
     private static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT < 26) return;
@@ -840,7 +898,13 @@ final class FelisInbox {
                             ttsReady = status
                                     == TextToSpeech.SUCCESS;
                             if (!ttsReady || tts == null) {
+                                // Retry engine creation on
+                                // the next speak() instead of
+                                // staying dead for the life
+                                // of the process.
+                                Log.w(TAG, "TTS init failed");
                                 pendingSpeech.clear();
+                                tts = null;
                                 return;
                             }
                             int lang = tts.setLanguage(
@@ -851,25 +915,7 @@ final class FelisInbox {
                                             .LANG_NOT_SUPPORTED) {
                                 tts.setLanguage(Locale.getDefault());
                             }
-                            AudioManager am = context
-                                    .getSystemService(
-                                            AudioManager.class);
-                            boolean muted = am != null
-                                    && am.getStreamVolume(
-                                            AudioManager
-                                                    .STREAM_MUSIC)
-                                            == 0;
-                            tts.setAudioAttributes(
-                                    new AudioAttributes.Builder()
-                                            .setUsage(muted
-                                                    ? AudioAttributes
-                                                            .USAGE_NOTIFICATION
-                                                    : AudioAttributes
-                                                            .USAGE_MEDIA)
-                                            .setContentType(
-                                                    AudioAttributes
-                                                            .CONTENT_TYPE_SPEECH)
-                                            .build());
+                            applyTtsAttributes(context);
                             String queued;
                             while ((queued =
                                     pendingSpeech.poll())
@@ -882,8 +928,17 @@ final class FelisInbox {
                     });
         }
         if (ttsReady) {
-            tts.speak(spoken, TextToSpeech.QUEUE_ADD, null,
+            applyTtsAttributes(context);
+            int result = tts.speak(spoken,
+                    TextToSpeech.QUEUE_ADD, null,
                     "felis-inbox");
+            if (result == TextToSpeech.ERROR) {
+                Log.w(TAG, "TTS speak ERROR; recreating");
+                ttsReady = false;
+                try { tts.shutdown(); } catch (Exception ignored) {}
+                tts = null;
+                speak(context, spoken);
+            }
         } else {
             // Queue (bounded) until init completes instead
             // of dropping the utterance.
@@ -891,6 +946,18 @@ final class FelisInbox {
                 pendingSpeech.add(spoken);
             }
         }
+    }
+
+    private static void applyTtsAttributes(
+            Context context) {
+        if (tts == null) return;
+        AudioManager am = context.getSystemService(
+                AudioManager.class);
+        tts.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(audibleUsage(am))
+                .setContentType(
+                        AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build());
     }
 
     /** Strip markdown/links so speech stays natural. */

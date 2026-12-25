@@ -597,8 +597,8 @@ public class MainActivity extends Activity {
             kakuyomuViewer.showRestored();
             return;
         }
-        if (getIntent() != null && getIntent().getBooleanExtra(
-                FelisInbox.EXTRA_OPEN_MUSE, false)) {
+        if (FelisNotificationActivity.consumePending(
+                this, System.currentTimeMillis())) {
             selectedSource = MuseChatViewer.SOURCE;
         }
         if (MuseChatViewer.SOURCE.equals(selectedSource)) {
@@ -845,8 +845,8 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getBooleanExtra(
-                FelisInbox.EXTRA_OPEN_MUSE, false)) {
+        if (FelisNotificationActivity.consumePending(
+                this, System.currentTimeMillis())) {
             // Felis notification tap opens the フェリス tab.
             if (screen == Screen.MUSE) {
                 museViewer().show();
@@ -2520,6 +2520,15 @@ public class MainActivity extends Activity {
             FelisInbox.setEnabled(this,
                     !FelisInbox.enabled(this));
             refreshReceive.run();
+            // Bug check 2026-12-25: the toggle only flipped
+            // a pref; the resident service never started or
+            // stopped until the next launch/job.
+            if (FelisInbox.enabled(this)) {
+                MailIdleService.start(this);
+                requestMailNotificationPermission();
+            } else if (!GmailImap.isConfigured(this)) {
+                MailIdleService.stop(this);
+            }
         });
         panel.addView(receive);
         TextView voice = tv("", 14, BLUE, false);
@@ -2540,9 +2549,23 @@ public class MainActivity extends Activity {
         // (2026-12-25 voice-gone report).
         TextView voiceTest = tv("読み上げテスト", 14, BLUE, false);
         voiceTest.setPadding(0, dp(6), 0, 0);
-        voiceTest.setOnClickListener(v ->
-                FelisInbox.testVoice(this));
+        voiceTest.setOnClickListener(v -> {
+            Toast.makeText(this,
+                    FelisInbox.voiceEnabled(this)
+                            ? "読み上げテストを再生するよ"
+                            : "声で読み上げがOFFだよ",
+                    Toast.LENGTH_SHORT).show();
+            FelisInbox.testVoice(this);
+        });
         panel.addView(voiceTest);
+        String voiceError = FelisInbox.lastVoiceError(this);
+        if (!voiceError.isEmpty()) {
+            TextView errorLine = tv(
+                    "直近の読み上げエラー: " + voiceError,
+                    12, GRAY, false);
+            errorLine.setPadding(0, dp(4), 0, 0);
+            panel.addView(errorLine);
+        }
         // In-app reply (2026-12-25): notification RemoteInput
         // alone left no visible failure reason and no way to
         // send when the notification is gone.
@@ -2618,6 +2641,12 @@ public class MainActivity extends Activity {
                         Toast.makeText(this,
                                 "ペアリング完了",
                                 Toast.LENGTH_SHORT).show();
+                        // Bug check 2026-12-25: pairing used
+                        // to wait for an app restart before
+                        // reception/update checks ran.
+                        MailIdleService.start(this);
+                        AppUpdater.checkOnLaunch(this);
+                        requestMailNotificationPermission();
                         if (screen == Screen.SETTINGS) {
                             showSettings();
                         }
@@ -2950,6 +2979,8 @@ public class MainActivity extends Activity {
     }
 
     private void selectSource(String source) {
+        settingsReturnToMuse = false;
+        settingsReturnToKakuyomu = false;
         if (!NEWS_SOURCE.equals(source)
                 && !isNewsService(source)) {
             destroyAiSearchWebView();
@@ -2977,6 +3008,7 @@ public class MainActivity extends Activity {
             museChatViewer.hide();
         }
         if (MuseChatViewer.SOURCE.equals(source)) {
+            requestMailNotificationPermission();
             if (screen == Screen.XXX) exitXxx();
             selectedSource = source;
             screen = Screen.MUSE;

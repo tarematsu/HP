@@ -307,12 +307,11 @@ public class MailIdleService extends Service {
         String line = weather == null ? room
                 : room == null ? weather
                 : weather + " " + room;
-        return line != null ? line : "新着メール待機中";
+        return line != null ? line : "フェリス待機中";
     }
 
     private Notification buildNotification(String title) {
         Intent open = new Intent(this, MainActivity.class);
-        open.putExtra("openMail", true);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pending = PendingIntent.getActivity(
@@ -326,10 +325,10 @@ public class MailIdleService extends Service {
                 new Notification.Builder(this, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_stat_home)
                         .setContentTitle(title);
-        if (!"新着メール待機中".equals(title)) {
-            builder.setContentText("新着メール待機中")
+        if (!"フェリス待機中".equals(title)) {
+            builder.setContentText("フェリス待機中")
                     .setStyle(new Notification.BigTextStyle()
-                            .bigText("新着メール待機中"));
+                            .bigText("フェリス待機中"));
         }
         return builder
                 .setOngoing(true)
@@ -338,7 +337,7 @@ public class MailIdleService extends Service {
                 .setPublicVersion(new Notification.Builder(
                         this, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_stat_home)
-                        .setContentTitle("新着メール待機中")
+                        .setContentTitle("フェリス待機中")
                         .build())
                 .setContentIntent(pending)
                 .build();
@@ -352,7 +351,7 @@ public class MailIdleService extends Service {
         // Same id as before 1.8.197 (deleted then, recreated
         // now); re-creating updates the visible name.
         NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "新着メール待機中",
+                CHANNEL_ID, "フェリス待機中",
                 NotificationManager.IMPORTANCE_LOW);
         channel.setDescription(
                 "メールとフェリスの即時受信のための常駐表示");

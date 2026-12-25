@@ -20,7 +20,10 @@ import android.os.Handler;
 import android.os.LocaleList;
 import android.os.Looper;
 import android.text.InputType;
-import android.text.method.LinkMovementMethod;
+import android.text.Layout;
+import android.text.Spannable;
+import android.text.method.ArrowKeyMovementMethod;
+import android.text.style.URLSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -180,7 +183,7 @@ final class MuseChatViewer {
         List<WorkItem> items = new ArrayList<>();
         if (array == null) return items;
         for (int i = 0; i < array.length()
-                && items.size() < 8; i++) {
+                && items.size() < 32; i++) {
             JSONObject item = array.optJSONObject(i);
             if (item == null) continue;
             String title = item.optString("title", "").trim();
@@ -283,6 +286,11 @@ final class MuseChatViewer {
     // immediately; the caption typed afterwards goes
     // with them). Shown as removable chips above input.
     private final List<Uri> stagedUris = new ArrayList<>();
+    // Draft survives tab/settings round-trips: show()
+    // rebuilds the EditText every time (bug check
+    // 2026-12-25: staged chips survived, text did not).
+    private String draftText = "";
+    private long activityFetchedAt;
     private LinearLayout stagedRow;
     // Render diffing: rebuilding every bubble on each poll
     // (partials land every ~300ms while generating) made
@@ -466,7 +474,12 @@ final class MuseChatViewer {
         stagedRow.setPadding(dp(10), dp(6), dp(10), 0);
         stagedRow.setBackgroundColor(BG2);
         stagedRow.setVisibility(View.GONE);
-        root.addView(stagedRow);
+        HorizontalScrollView stagedScroll =
+                new HorizontalScrollView(activity);
+        stagedScroll.setHorizontalScrollBarEnabled(false);
+        stagedScroll.setBackgroundColor(BG2);
+        stagedScroll.addView(stagedRow);
+        root.addView(stagedScroll);
         renderStaged();
 
         LinearLayout inputRow = row();
@@ -502,6 +515,23 @@ final class MuseChatViewer {
         input.setImeOptions(EditorInfo.IME_ACTION_SEND
                 | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.setContentDescription("フェリスにメッセージ");
+        if (!draftText.isEmpty()) {
+            input.setText(draftText);
+            input.setSelection(draftText.length());
+        }
+        input.addTextChangedListener(
+                new android.text.TextWatcher() {
+                    @Override public void beforeTextChanged(
+                            CharSequence s, int a, int b,
+                            int c) {}
+                    @Override public void onTextChanged(
+                            CharSequence s, int a, int b,
+                            int c) {
+                        draftText = s.toString();
+                    }
+                    @Override public void afterTextChanged(
+                            android.text.Editable s) {}
+                });
         input.setBackground(bubbleBg(BG));
         input.setPadding(dp(14), dp(10), dp(14), dp(10));
         input.setOnEditorActionListener((v, actionId, event) -> {
@@ -612,7 +642,15 @@ final class MuseChatViewer {
             workPanelTickScheduled = true;
             handler.postDelayed(workPanelTick, 10_000);
         }
-        String text = activityPanelText(activityItems,
+        // Expire stale work: if history fetches keep
+        // failing, the panel must not show old work
+        // forever with only the elapsed time advancing.
+        List<WorkItem> shownItems = activityFetchedAt > 0
+                && System.currentTimeMillis()
+                        - activityFetchedAt > 180_000
+                ? java.util.Collections.emptyList()
+                : activityItems;
+        String text = activityPanelText(shownItems,
                 System.currentTimeMillis());
         if (text.equals(workPanelSignature)) return;
         workPanelSignature = text;
@@ -671,6 +709,12 @@ final class MuseChatViewer {
                     "添付を取り消す: " + displayName(uri));
             chip.setOnClickListener(v -> {
                 stagedUris.remove(uri);
+                try {
+                    activity.getContentResolver()
+                            .releasePersistableUriPermission(
+                                    uri, Intent
+                                            .FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {}
                 renderStaged();
             });
             LinearLayout.LayoutParams params =
@@ -1329,17 +1373,81 @@ final class MuseChatViewer {
 
     /** Long-press copy (2026-12-25 user request): the
      *  standard Android selection menu on bubble text.
-     *  Selectable text is focusable in touch mode by
-     *  default, so tapping a bubble stole focus from the
-     *  input and restarted the IME (Japanese flipped to
-     *  alphabetic, 2026-12-25 report). Dropping only
-     *  touch-mode focus keeps taps from taking focus
-     *  while long-press selection still works; making
-     *  the view fully non-focusable killed the selection
-     *  action mode, so focusable itself stays on. */
+     *  Root cause of the 1.8.233 failure (bug check
+     *  2026-12-25): setFocusableInTouchMode(false) makes
+     *  the framework cancel selection the moment it
+     *  starts, because the view never takes focus from
+     *  the touch. Selectable text must stay touch-
+     *  focusable. The old IME-flip concern is covered
+     *  elsewhere now: touching the message area
+     *  dismisses the keyboard by design, auto-scroll
+     *  never moves focus, and the input carries a
+     *  Japanese IME hint for when it regains focus. */
     static void makeSelectable(TextView body) {
         body.setTextIsSelectable(true);
-        body.setFocusableInTouchMode(false);
+        body.setFocusableInTouchMode(true);
+        body.setLongClickable(true);
+    }
+
+    /** Link taps without killing selection:
+     *  LinkMovementMethod consumes touches and breaks
+     *  long-press selection, so bubbles use an
+     *  ArrowKeyMovementMethod (the selectable-text
+     *  default) that only intercepts a short tap that
+     *  lands on a URLSpan. */
+    static final class LinkAwareMovementMethod
+            extends ArrowKeyMovementMethod {
+        private long downAt;
+        private float downX;
+        private float downY;
+
+        @Override
+        public boolean onTouchEvent(TextView widget,
+                Spannable buffer, MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downAt = event.getEventTime();
+                downX = event.getX();
+                downY = event.getY();
+            } else if (action == MotionEvent.ACTION_UP
+                    && event.getEventTime() - downAt < 300
+                    && Math.abs(event.getX() - downX) < 24
+                    && Math.abs(event.getY() - downY) < 24
+                    && widget.getSelectionStart()
+                            == widget.getSelectionEnd()) {
+                URLSpan span = spanAt(widget, buffer, event);
+                if (span != null) {
+                    try {
+                        widget.getContext().startActivity(
+                                new Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse(
+                                                span.getURL())));
+                        return true;
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            return super.onTouchEvent(widget, buffer, event);
+        }
+
+        private URLSpan spanAt(TextView widget,
+                Spannable buffer, MotionEvent event) {
+            Layout layout = widget.getLayout();
+            if (layout == null) return null;
+            int x = (int) event.getX()
+                    - widget.getTotalPaddingLeft()
+                    + widget.getScrollX();
+            int y = (int) event.getY()
+                    - widget.getTotalPaddingTop()
+                    + widget.getScrollY();
+            int line = layout.getLineForVertical(y);
+            int offset = layout.getOffsetForHorizontal(
+                    line, x);
+            URLSpan[] spans = buffer.getSpans(
+                    offset, offset, URLSpan.class);
+            return spans.length > 0 ? spans[0] : null;
+        }
     }
 
     /** Plain-text bubbles with tappable http(s) links only. */
@@ -1351,19 +1459,16 @@ final class MuseChatViewer {
                 new android.text.SpannableString(text);
         matcher.reset();
         while (matcher.find()) {
-            span.setSpan(new android.text.style.URLSpan(
-                    matcher.group()), matcher.start(),
-                    matcher.end(),
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            span.setSpan(new URLSpan(matcher.group()),
+                    matcher.start(), matcher.end(),
+                    android.text.Spanned
+                            .SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         body.setText(span);
         body.setLinkTextColor(BLUE);
         body.setMovementMethod(
-                LinkMovementMethod.getInstance());
-        // setMovementMethod re-enables touch focus; keep
-        // bubbles from stealing input focus (see
-        // makeSelectable) while long-press copy stays.
-        body.setFocusableInTouchMode(false);
+                new LinkAwareMovementMethod());
+        makeSelectable(body);
     }
 
     private String dayLabel(long ts) {
@@ -1925,7 +2030,7 @@ final class MuseChatViewer {
             String json;
             try (InputStream in = conn.getInputStream()) {
                 json = new String(
-                        NewsStore.readAll(in, 512 * 1024),
+                        NewsStore.readAll(in, 8 * 1024 * 1024),
                         StandardCharsets.UTF_8);
             }
             JSONObject result = new JSONObject(json);
@@ -1975,6 +2080,8 @@ final class MuseChatViewer {
                 setStatus(streaming ? "生成中…"
                         : awaiting ? "送信中…" : "");
                 activityItems = fetchedActivity;
+                activityFetchedAt =
+                        System.currentTimeMillis();
                 renderWorkPanel();
                 render(atBottom);
             });

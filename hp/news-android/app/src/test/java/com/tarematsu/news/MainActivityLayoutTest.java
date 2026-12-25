@@ -4106,17 +4106,26 @@ public class MainActivityLayoutTest {
 
     @Test
     public void bubbleTextLongPressCopyKeepsImeFocus() {
-        // Long-press copy (2026-12-25): selectable for the
-        // standard selection menu, but not touch-focusable
-        // so taps never steal IME focus from the input.
+        // Long-press copy (2026-12-25 bug check): the
+        // 1.8.233 focusableInTouchMode=false made the
+        // framework cancel selection at start, so copy
+        // never worked on device. Selectable bubbles
+        // must stay touch-focusable; keyboard dismissal
+        // on message-area touch is covered separately.
         TextView body = new TextView(
                 RuntimeEnvironment.getApplication());
         body.setText("コピーできる本文");
         MuseChatViewer.makeSelectable(body);
         assertTrue(body.isTextSelectable());
         assertTrue(body.isLongClickable());
-        assertFalse(body.isFocusableInTouchMode());
+        assertTrue(body.isFocusableInTouchMode());
         assertTrue(body.isFocusable());
+        // Link handling must not use LinkMovementMethod,
+        // which consumes touches and breaks selection.
+        assertTrue(new MuseChatViewer
+                .LinkAwareMovementMethod()
+                instanceof android.text.method
+                        .ArrowKeyMovementMethod);
     }
 
     @Test

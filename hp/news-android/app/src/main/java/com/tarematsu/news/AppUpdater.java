@@ -206,12 +206,17 @@ final class AppUpdater {
                     manifest.optString("downloadUrl", "");
             if (isAllowedDownloadUrl(
                     downloadUrl, MANIFEST_URL, latest)) {
-                checked = true;
+                // checked only once Chrome actually opens
+                // (bug check 2026-12-25): a failed handoff
+                // must re-prompt on the next launch check,
+                // not give up for the whole process.
                 activity.runOnUiThread(() -> {
                     if (!activity.isFinishing()
-                            && !activity.isDestroyed()) {
-                        openInChrome(activity, downloadUrl,
-                                versionName);
+                            && !activity.isDestroyed()
+                            && openInChrome(activity,
+                                    downloadUrl,
+                                    versionName)) {
+                        checked = true;
                     }
                 });
                 return;
@@ -332,7 +337,7 @@ final class AppUpdater {
         return rest.matches("[0-9]{1,12}&sig=[0-9a-f]{64}");
     }
 
-    private static void openInChrome(Activity activity,
+    private static boolean openInChrome(Activity activity,
             String downloadUrl, String versionName) {
         Toast.makeText(activity,
                 "アップデート " + versionName
@@ -349,14 +354,17 @@ final class AppUpdater {
         intent.setPackage("com.android.chrome");
         try {
             activity.startActivity(intent);
+            return true;
         } catch (Exception e) {
             intent.setPackage(null);
             try {
                 activity.startActivity(intent);
+                return true;
             } catch (Exception e2) {
                 Toast.makeText(activity,
                         "ブラウザを開けませんでした",
                         Toast.LENGTH_SHORT).show();
+                return false;
             }
         }
     }

@@ -76,6 +76,12 @@
              onResume; the post runs off-activity, see
              FelisReplyActivity. -->
         <activity
+            android:name=".FelisNotificationActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <activity
             android:name=".FelisReplyActivity"
             android:excludeFromRecents="true"
             android:exported="false"
