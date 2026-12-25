@@ -3717,6 +3717,21 @@ public class MainActivityLayoutTest {
         assertTrue(R.drawable.ic_stat_home != 0);
         assertNotNull(RuntimeEnvironment.getApplication()
                 .getDrawable(R.drawable.ic_stat_home));
+        // Notification icons are told apart by source
+        // (2026-12-25): resident keeps the house, Felis
+        // messages get a chat bubble, mail gets an M.
+        assertTrue(R.drawable.ic_stat_message != 0
+                && R.drawable.ic_stat_message
+                        != R.drawable.ic_stat_home);
+        assertTrue(R.drawable.ic_stat_mail_m != 0
+                && R.drawable.ic_stat_mail_m
+                        != R.drawable.ic_stat_home
+                && R.drawable.ic_stat_mail_m
+                        != R.drawable.ic_stat_message);
+        assertNotNull(RuntimeEnvironment.getApplication()
+                .getDrawable(R.drawable.ic_stat_message));
+        assertNotNull(RuntimeEnvironment.getApplication()
+                .getDrawable(R.drawable.ic_stat_mail_m));
         // 1h tick x 3 runs per 3h cycle must cover all keys.
         int batch = NewsStore.backgroundBatchSize();
         long runs = NewsStore.AUTO_REFRESH_CYCLE_MS

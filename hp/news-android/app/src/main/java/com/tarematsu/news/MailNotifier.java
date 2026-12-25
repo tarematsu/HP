@@ -446,7 +446,7 @@ final class MailNotifier {
         }
         Notification.Builder builder = new Notification.Builder(
                 context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_home)
+                .setSmallIcon(R.drawable.ic_stat_mail_m)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle()
@@ -458,7 +458,7 @@ final class MailNotifier {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(new Notification.Builder(
                         context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setSmallIcon(R.drawable.ic_stat_mail_m)
                         .setContentTitle("新着メール")
                         .build())
                 .setContentIntent(openMailIntent(context,
@@ -475,7 +475,7 @@ final class MailNotifier {
             // Silent group summary enabling the mail section.
             manager.notify(SUMMARY_ID,
                     new Notification.Builder(context, CHANNEL_ID)
-                            .setSmallIcon(R.drawable.ic_stat_home)
+                            .setSmallIcon(R.drawable.ic_stat_mail_m)
                             .setContentTitle("メール")
                             .setContentText("新着メール")
                             .setGroup(GROUP_KEY)

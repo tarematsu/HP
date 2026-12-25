@@ -314,7 +314,7 @@ final class FelisInbox {
                         | PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(
                 context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_home)
+                .setSmallIcon(R.drawable.ic_stat_message)
                 .setContentTitle("フェリス")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle()
@@ -327,7 +327,7 @@ final class FelisInbox {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(new Notification.Builder(
                         context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText("新しいメッセージ")
                         .build())
@@ -354,7 +354,7 @@ final class FelisInbox {
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         manager.notify(SUMMARY_ID,
                 new Notification.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText("新しいメッセージ")
                         .addAction(replyAction(context))
@@ -398,7 +398,7 @@ final class FelisInbox {
                 .setAllowFreeFormInput(true)
                 .build();
         return new Notification.Action.Builder(
-                R.drawable.ic_stat_home, "返信", pending)
+                R.drawable.ic_stat_message, "返信", pending)
                 .addRemoteInput(input)
                 .setAllowGeneratedReplies(false)
                 .build();
@@ -412,7 +412,7 @@ final class FelisInbox {
         postGroupSummary(context, manager);
         manager.notify(NOTIFICATION_ID,
                 new Notification.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText("送信中…")
                         .setGroup(GROUP_KEY)
@@ -436,7 +436,7 @@ final class FelisInbox {
         postGroupSummary(context, manager);
         manager.notify(NOTIFICATION_ID,
                 new Notification.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_home)
+                        .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText("送信できなかった"
                                 + (detail.isEmpty() ? ""

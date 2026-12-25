@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mail notification small icon: bold white M (alpha mask,
+     system tints it), Gmail-style, so mail is told apart
+     from the house (resident) and chat bubble (Felis)
+     icons in the status bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M3,20V4l9,8.2L21,4v16h-4.6v-9.4L12,14.6l-4.4,-4V20z" />
+</vector>
