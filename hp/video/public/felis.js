@@ -263,6 +263,8 @@ export function completedSentences(text, final = false) {
 // v2 retrain (2026-12-24, teacher clipping fixed) speaks
 // faster at 1.0, so neutral speed is 1.0 (was 1.2 in v1)
 // and emotion speeds scale by the same 1.0/1.2 ratio.
+// 2026-12-26: user asked for slightly faster speech, so
+// every tone is scaled by VOICE_SPEED (neutral 1.05).
 const VOICE_TONES = {
   neutral: { speed: 1.0, pitchShift: 0, pitchRange: 1, gain: 1, expression: null, style: 'base' },
   joy: { speed: 1.1, pitchShift: 0.085, pitchRange: 1.28, gain: 1.1, expression: 'joy', style: 'base' },
@@ -280,9 +282,14 @@ const EMOTION_TAG_RE =
 export function stripEmotionTags(text) {
   return String(text ?? '').replace(EMOTION_TAG_RE, '');
 }
+const VOICE_SPEED = 1.05;
 export function voiceToneFor(text) {
   const raw = String(text ?? '');
-  const pick = (emotion) => ({ emotion, ...VOICE_TONES[emotion] });
+  const pick = (emotion) => ({
+    emotion,
+    ...VOICE_TONES[emotion],
+    speed: VOICE_TONES[emotion].speed * VOICE_SPEED,
+  });
   const tagged = raw.match(
     /^\s*\[(neutral|joy|shy|whisper|surprised|worried|sorrow|sleepy|thinking|anger)\]/);
   if (tagged) return pick(tagged[1]);

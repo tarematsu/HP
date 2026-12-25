@@ -293,7 +293,7 @@ test('phantom touches never report as petting', () => {
 
 test('voice tone follows the feeling of the sentence', () => {
   assert.equal(voiceToneFor('今日は晴れだね。').emotion, 'neutral');
-  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.0);
+  assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.05);
   assert.equal(voiceToneFor('今日は晴れだね。').pitchShift, 0);
   assert.equal(voiceToneFor('今日は晴れだね。').style, 'base');
   assert.equal(voiceToneFor('えへへ、照れるなあ。').style, 'love');
