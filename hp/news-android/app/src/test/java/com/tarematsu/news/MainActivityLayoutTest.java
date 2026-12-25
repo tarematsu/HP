@@ -4799,6 +4799,13 @@ public class MainActivityLayoutTest {
                 != FelisInbox.SUMMARY_ID);
         assertTrue(MailNotifier.SUMMARY_ID
                 != FelisInbox.NOTIFICATION_ID);
+        byte[] wav = new byte[64];
+        System.arraycopy("RIFF".getBytes(), 0, wav, 0, 4);
+        System.arraycopy("WAVE".getBytes(), 0, wav, 8, 4);
+        assertTrue(FelisInbox.isWav(wav));
+        assertFalse(FelisInbox.isWav(
+                "{\"error\":1}".getBytes()));
+        assertFalse(FelisInbox.isWav(null));
         assertTrue(MailNotifier.NOTIFICATION_ID
                 != MailNotifier.SUMMARY_ID);
         assertFalse(MailNotifier.isStaleMailNotification(
@@ -4947,9 +4954,9 @@ public class MainActivityLayoutTest {
         long hourMs = 3600_000L;
         assertEquals("集計 12/19 12:00",
                 NewsStore.freshnessText(aggAt, aggAt + hourMs));
-        assertTrue(NewsStore.freshnessText(
-                aggAt, aggAt + 14 * hourMs)
-                .contains("集計が遅れています"));
+        assertEquals("集計 12/19 12:00",
+                NewsStore.freshnessText(
+                        aggAt, aggAt + 14 * hourMs));
         // Slot revalidation: a 07:59 payload is due once the
         // 20:00 run plus grace has passed, not before; a
         // 20:03 payload stays current until the next slot.

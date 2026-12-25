@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.speech.tts.TextToSpeech;
 
@@ -56,6 +57,11 @@ final class FelisInbox {
 
     private static TextToSpeech tts;
     private static volatile boolean ttsReady;
+    // Speech requested before TTS finished initializing:
+    // the first fallback utterance used to be dropped
+    // silently (2026-12-25 voice-gone report).
+    private static final java.util.ArrayDeque<String>
+            pendingSpeech = new java.util.ArrayDeque<>();
 
     private FelisInbox() {}
 
@@ -93,7 +99,9 @@ final class FelisInbox {
                         && Pairing.isPaired(context)) {
                     pollOnce(context);
                 }
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // An Error must not kill the poll thread and
+                // silently end notification+voice reception.
                 waitMs = BACKOFF_MS;
             }
             try {
@@ -189,14 +197,15 @@ final class FelisInbox {
         // Same chibi-tts voice as the tablet panel when the
         // bridge synthesized audio (2026-12-24 user request);
         // Android TTS is only the fallback.
-        if (audioSeq > 0 && playAudio(context, audioSeq)) {
+        if (audioSeq > 0
+                && playAudio(context, audioSeq, text)) {
             return;
         }
         speak(context, text);
     }
 
     private static boolean playAudio(
-            Context context, long seq) {
+            Context context, long seq, String fallbackText) {
         try {
             String url = Routes.felisInboxUrl()
                     + "/audio?seq=" + seq;
@@ -215,22 +224,53 @@ final class FelisInbox {
             } finally {
                 conn.disconnect();
             }
+            if (!isWav(wav)) return false;
             java.io.File file = new java.io.File(
-                    context.getCacheDir(), "felis-voice.wav");
+                    context.getCacheDir(),
+                    "felis-voice-" + seq + ".wav");
             java.nio.file.Files.write(file.toPath(), wav);
             MediaPlayer player = new MediaPlayer();
+            player.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes
+                                    .USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes
+                                    .CONTENT_TYPE_SPEECH)
+                            .build());
             player.setDataSource(file.getAbsolutePath());
-            player.setOnCompletionListener(MediaPlayer::release);
-            player.setOnErrorListener((mp, what, extra) -> {
+            player.setOnCompletionListener(mp -> {
                 mp.release();
+                file.delete();
+            });
+            player.setOnErrorListener((mp, what, extra) -> {
+                // Playback died after prepare: fall back to
+                // Android TTS instead of staying silent.
+                mp.release();
+                file.delete();
+                speak(context, fallbackText);
                 return true;
             });
             player.prepare();
+            if (player.getDuration() <= 0) {
+                player.release();
+                file.delete();
+                return false;
+            }
             player.start();
             return true;
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** RIFF/WAVE header check: an error body served with
+     *  HTTP 200 must fall back to TTS, not to silence. */
+    static boolean isWav(byte[] bytes) {
+        return bytes != null && bytes.length > 44
+                && bytes[0] == 'R' && bytes[1] == 'I'
+                && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'A'
+                && bytes[10] == 'V' && bytes[11] == 'E';
     }
 
     private static void notifyMessage(
@@ -460,16 +500,34 @@ final class FelisInbox {
         if (tts == null) {
             tts = new TextToSpeech(
                     context.getApplicationContext(), status -> {
-                        ttsReady = status
-                                == TextToSpeech.SUCCESS;
-                        if (ttsReady && tts != null) {
+                        synchronized (FelisInbox.class) {
+                            ttsReady = status
+                                    == TextToSpeech.SUCCESS;
+                            if (!ttsReady || tts == null) {
+                                pendingSpeech.clear();
+                                return;
+                            }
                             tts.setLanguage(Locale.JAPANESE);
+                            String queued;
+                            while ((queued =
+                                    pendingSpeech.poll())
+                                    != null) {
+                                tts.speak(queued,
+                                        TextToSpeech.QUEUE_ADD,
+                                        null, "felis-inbox");
+                            }
                         }
                     });
         }
         if (ttsReady) {
             tts.speak(spoken, TextToSpeech.QUEUE_ADD, null,
                     "felis-inbox");
+        } else {
+            // Queue (bounded) until init completes instead
+            // of dropping the utterance.
+            if (pendingSpeech.size() < 8) {
+                pendingSpeech.add(spoken);
+            }
         }
     }
 

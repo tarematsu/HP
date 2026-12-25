@@ -5391,15 +5391,10 @@ final class NewsStore {
                 "M/d HH:mm", Locale.JAPAN);
         format.setTimeZone(
                 java.util.TimeZone.getTimeZone("Asia/Tokyo"));
-        String text = "集計 " + format.format(
+        // Always just the aggregation time (2026-12-25 user
+        // request: no delay note, however old the payload).
+        return "集計 " + format.format(
                 new java.util.Date(updatedAt));
-        long age = now - updatedAt;
-        if (age > AGGREGATION_WARN_MS) {
-            text += " ・ 集計が遅れています";
-        } else if (age > AGGREGATION_STALE_MS) {
-            text += " ・ 集計が遅れています";
-        }
-        return text;
     }
 
     /**

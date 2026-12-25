@@ -10456,7 +10456,14 @@ public class MainActivity extends Activity {
         // keep the spinner and block pull-to-refresh all session).
         autoHandler.postDelayed(() -> {
             if (refreshing && generation == refreshGeneration) {
+                // Invalidate the hung job and free BOTH flags:
+                // clearing only `refreshing` left
+                // refreshJobRunning true, so every later
+                // mail/news refresh silently no-oped for the
+                // rest of the session (2026-12-25 report).
+                refreshGeneration++;
                 refreshing = false;
+                refreshJobRunning = false;
                 if (pullRefreshActive) resetPull(true);
                 if (screen == Screen.LIST) refreshList(false);
             }
@@ -10477,7 +10484,12 @@ public class MainActivity extends Activity {
             String error = "";
             try {
                 int count = NewsStore.refresh(this, category);
-                message = category + " " + count + "件を取得しました";
+                message = "メール".equals(
+                        NewsStore.sourceOfKey(category))
+                        && !GmailImap.isConfigured(this)
+                        ? "メール未設定（設定でアプリパスワードを入力）"
+                        : category + " " + count
+                                + "件を取得しました";
             } catch (Throwable e) {
                 // Error系もここで止める: 更新でアプリを落とさない。
                 message = "取得に失敗しました（"
@@ -10507,7 +10519,11 @@ public class MainActivity extends Activity {
             final String loadedError = error;
             final long loadedStamp = stampAtParse;
             runOnUiThread(() -> {
-                refreshJobRunning = false;
+                // A watchdog-invalidated job must not clear
+                // the flags of a newer refresh.
+                if (generation == refreshGeneration) {
+                    refreshJobRunning = false;
+                }
                 boolean current = generation == refreshGeneration
                         && category.equals(currentKey());
                 boolean unchanged = current
