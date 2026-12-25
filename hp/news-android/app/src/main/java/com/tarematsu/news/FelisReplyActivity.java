@@ -54,6 +54,8 @@ public final class FelisReplyActivity extends Activity {
                 : results.getCharSequence(KEY_REPLY_TEXT);
         String text = typed == null ? "" : typed.toString().trim();
         if (text.isEmpty()) {
+            FelisInbox.recordReplyStatus(this,
+                    "通知返信を受信したが本文が空だった");
             NotificationManager manager = getSystemService(
                     NotificationManager.class);
             if (manager != null) {

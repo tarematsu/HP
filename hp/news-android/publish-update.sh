@@ -70,6 +70,24 @@ for needle in 'Landroid/webkit/JavascriptInterface;' \
   fi
 done
 
+# Guard: every AndroidManifest component (activity /
+# service / receiver / provider) is instantiated by the
+# framework by name, so its class name must survive R8
+# in the dex. FelisReplyActivity and
+# FelisNotificationActivity shipped without keep rules
+# through 1.8.236: renamed in dex, named in manifest,
+# notification reply/tap silently dead on device
+# (2026-12-25). Fail the publish instead.
+for component in $(grep -oP 'android:name="\.\K[A-Za-z0-9_]+' \
+    app/src/main/AndroidManifest.xml | sort -u); do
+  if ! grep -aqF "$component" "$WORK/dex/classes.dex"; then
+    echo "publish aborted: manifest component $component" \
+      "missing from dex (add an R8 -keep rule)" >&2
+    exit 1
+  fi
+done
+echo "dex guard: all manifest components present"
+
 python3 - "$WORK/base.apk" "$WORK/dex/classes.dex" "$WORK/unsigned.apk" <<'PY'
 import shutil, sys, zipfile
 shutil.copy(sys.argv[1], sys.argv[3])

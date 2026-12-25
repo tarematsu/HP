@@ -35,6 +35,25 @@ check "no tts queue-add" "QUEUE_ADD" FelisInbox.java absent
 # Notification taps go through non-exported trampolines.
 check "felis trampoline" "FelisNotificationActivity" FelisInbox.java present
 check "no openMuse extra trust" "EXTRA_OPEN_MUSE, true" FelisInbox.java absent
+# Notification reply path (2026-12-25: reply dead through
+# 1.8.236 because R8 renamed FelisReplyActivity /
+# FelisNotificationActivity -- no keep rules -- while the
+# manifest still named them; cloud queue had zero notif-
+# posts). Every manifest component needs a keep rule;
+# publish-update.sh also gates on the names in the dex.
+for component in $(grep -oP 'android:name="\.\K[A-Za-z0-9_]+' \
+    app/src/main/AndroidManifest.xml | sort -u); do
+  if grep -q "^-keep class com.tarematsu.news.$component " \
+      app/proguard-rules.pro; then
+    echo "ok   keep rule $component"
+  else
+    echo "FAIL keep rule $component: missing in proguard-rules.pro"
+    fail=1
+  fi
+done
+check "reply mutable pendingintent" "FLAG_MUTABLE" FelisInbox.java present
+check "reply remoteinput" "addRemoteInput" FelisInbox.java present
+check "reply enqueue persist" "enqueueReply" FelisReplyActivity.java present
 # History 200/side needs a read cap that fits it.
 check "history read cap 8MB" "8 \* 1024 \* 1024" MuseChatViewer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"

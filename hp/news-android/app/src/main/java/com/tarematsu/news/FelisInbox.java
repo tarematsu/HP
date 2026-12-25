@@ -68,6 +68,23 @@ final class FelisInbox {
     // cancelling a fresh Felis message).
     private static final String KEY_OUTBOX_FAILED =
             "outboxFailedShown";
+    // Last notification-reply outcome, shown in settings
+    // so a dead reply path is diagnosable on device
+    // instead of silent (2026-12-25: reply was dead for
+    // versions with no visible trace anywhere).
+    private static final String KEY_LAST_REPLY_STATUS =
+            "lastReplyStatus";
+
+    static void recordReplyStatus(Context context,
+            String status) {
+        prefs(context).edit().putString(
+                KEY_LAST_REPLY_STATUS, status).apply();
+    }
+
+    static String lastReplyStatus(Context context) {
+        return prefs(context).getString(
+                KEY_LAST_REPLY_STATUS, "");
+    }
     static final String CHANNEL_ID = "felis-inbox";
     // Distinct channel + group from mail so the shade shows
     // Felis and mail in separate sections (2026-12-25 user
@@ -858,6 +875,9 @@ final class FelisInbox {
             java.util.List<String> pending =
                     pendingOutboxTexts(app);
             String detail = drainOutbox(app);
+            recordReplyStatus(app, detail.isEmpty()
+                    ? "通知返信を送信した"
+                    : "通知返信の送信に失敗: " + detail);
             NotificationManager manager =
                     app.getSystemService(
                             NotificationManager.class);

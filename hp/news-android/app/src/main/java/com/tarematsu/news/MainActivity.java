@@ -2566,6 +2566,17 @@ public class MainActivity extends Activity {
             errorLine.setPadding(0, dp(4), 0, 0);
             panel.addView(errorLine);
         }
+        // Last notification-reply outcome (2026-12-25: the
+        // reply activity was R8-renamed out of the manifest
+        // and died silently for versions; make the next
+        // failure visible here instead).
+        String replyStatus = FelisInbox.lastReplyStatus(this);
+        TextView replyStatusLine = tv(
+                "通知返信: " + (replyStatus.isEmpty()
+                        ? "まだ受信なし" : replyStatus),
+                12, GRAY, false);
+        replyStatusLine.setPadding(0, dp(4), 0, 0);
+        panel.addView(replyStatusLine);
         // In-app reply (2026-12-25): notification RemoteInput
         // alone left no visible failure reason and no way to
         // send when the notification is gone.

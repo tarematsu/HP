@@ -13,6 +13,17 @@
 # framework by name.
 -keep class com.tarematsu.news.MainActivity { *; }
 -keep class com.tarematsu.news.MailNotificationActivity { *; }
+# Felis notification trampoline + RemoteInput reply
+# activity: added 1.8.212/1.8.234 without keep rules, so
+# R8 renamed them in the dex while the manifest still
+# named them -- the framework could not instantiate
+# either, and notification reply (and tap) silently did
+# nothing on device through 1.8.236 (2026-12-25 report;
+# cloud reply queue held zero notif- posts). The publish
+# script now gates on every manifest component name
+# surviving in the dex.
+-keep class com.tarematsu.news.FelisNotificationActivity { *; }
+-keep class com.tarematsu.news.FelisReplyActivity { *; }
 -keep class com.tarematsu.news.ApkProvider { *; }
 -keep class com.tarematsu.news.RefreshJobService { *; }
 -keep class com.tarematsu.news.MailIdleService { *; }
