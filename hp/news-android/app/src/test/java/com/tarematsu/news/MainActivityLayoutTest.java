@@ -4060,6 +4060,33 @@ public class MainActivityLayoutTest {
                 findContaining(activity, "未ペアリング"));
         assertNotNull("bottom nav lost in フェリス tab",
                 findLastText(activity, "ニュース"));
+        // Keyboard behaviour (2026-12-25 report): the input
+        // declares Japanese to the IME so a connection
+        // restart does not flip to alphabetic, and a touch
+        // in the message area (outside the input row)
+        // dismisses the keyboard / drops input focus.
+        android.widget.EditText chatInput =
+                (android.widget.EditText) findByDescription(
+                        activity, "フェリスにメッセージ");
+        assertNotNull(chatInput.getImeHintLocales());
+        assertEquals("ja", chatInput.getImeHintLocales()
+                .get(0).getLanguage());
+        assertTrue(chatInput.requestFocus());
+        assertTrue(chatInput.hasFocus());
+        android.widget.ScrollView scroll =
+                findView(activity,
+                        android.widget.ScrollView.class);
+        assertNotNull("chat scroll missing", scroll);
+        long nowMs = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent down =
+                android.view.MotionEvent.obtain(
+                        nowMs, nowMs,
+                        android.view.MotionEvent.ACTION_DOWN,
+                        10f, 10f, 0);
+        scroll.dispatchTouchEvent(down);
+        down.recycle();
+        assertFalse("touch outside input kept focus",
+                chatInput.hasFocus());
     }
 
     @Test

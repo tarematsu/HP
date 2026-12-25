@@ -15,8 +15,11 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import android.content.Context;
 import android.os.Handler;
+import android.os.LocaleList;
 import android.os.Looper;
+import android.text.InputType;
 import android.text.method.LinkMovementMethod;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -24,6 +27,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -271,6 +275,13 @@ final class MuseChatViewer {
         View balance = new View(activity);
         bar.addView(balance, new LinearLayout.LayoutParams(
                 dp(48), dp(1)));
+        bar.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked()
+                    == MotionEvent.ACTION_DOWN) {
+                dismissKeyboard();
+            }
+            return false;
+        });
         root.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
 
@@ -285,7 +296,23 @@ final class MuseChatViewer {
         root.addView(line, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
-        scroll = new ScrollView(activity);
+        // Touching anywhere in the message area (outside
+        // the input row) dismisses the keyboard
+        // (2026-12-25 user request). Intercept only
+        // observes the down event and never consumes it,
+        // so scrolling, link taps, image taps and retry
+        // taps keep working exactly as before.
+        scroll = new ScrollView(activity) {
+            @Override
+            public boolean onInterceptTouchEvent(
+                    MotionEvent event) {
+                if (event.getActionMasked()
+                        == MotionEvent.ACTION_DOWN) {
+                    dismissKeyboard();
+                }
+                return super.onInterceptTouchEvent(event);
+            }
+        };
         scroll.setBackgroundColor(BG);
         scroll.setFillViewport(true);
         bubbleColumn = col();
@@ -317,7 +344,18 @@ final class MuseChatViewer {
         input.setHintTextColor(FAINT);
         input.setTextSize(15);
         input.setMaxLines(4);
-        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        // Explicit text type + Japanese hint locale: with
+        // the defaults, an IME input-connection restart
+        // (focus churn on a new message / a bubble tap)
+        // reopened the keyboard in alphabetic mode and
+        // flickered mid-composition (2026-12-25 report).
+        // The hint tells the IME this field is Japanese,
+        // so even a restart comes back in Japanese.
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeHintLocales(
+                new LocaleList(Locale.JAPAN));
+        input.setImeOptions(EditorInfo.IME_ACTION_SEND
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.setContentDescription("フェリスにメッセージ");
         input.setBackground(bubbleBg(BG));
         input.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -370,8 +408,41 @@ final class MuseChatViewer {
         startPolling();
     }
 
+    /** Hide the keyboard and drop input focus. Called on
+     *  a touch outside the input row; the input row itself
+     *  (attach / field / send) is exempt so sending keeps
+     *  the keyboard up for the next message. */
+    private void dismissKeyboard() {
+        if (input == null || !input.hasFocus()) return;
+        InputMethodManager imm = (InputMethodManager)
+                activity.getSystemService(
+                        Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(
+                    input.getWindowToken(), 0);
+        }
+        input.clearFocus();
+    }
+
+    /** Scroll to the newest message WITHOUT moving focus.
+     *  ScrollView.fullScroll(FOCUS_DOWN) also hands focus
+     *  to the bottommost focusable bubble, which stole
+     *  focus from the input on every new message, restarted
+     *  the IME connection and flipped Japanese input to
+     *  alphabetic with a flicker (2026-12-25 report). */
+    private void scrollToBottom() {
+        if (scroll == null) return;
+        scroll.post(() -> {
+            if (scroll.getChildCount() > 0) {
+                scroll.scrollTo(0,
+                        scroll.getChildAt(0).getHeight());
+            }
+        });
+    }
+
     /** Leaving the tab: stop polling, drop the secure flag. */
     void hide() {
+        dismissKeyboard();
         visible = false;
         generation++;
         if (audioPlayer != null) {
@@ -437,10 +508,7 @@ final class MuseChatViewer {
             renderedSignature = signature;
             renderedCount = shown.size();
             renderedMessages = snapshot(shown);
-            if (scrollToBottom && scroll != null) {
-                scroll.post(() -> scroll.fullScroll(
-                        View.FOCUS_DOWN));
-            }
+            if (scrollToBottom) scrollToBottom();
             return;
         }
         renderedSignature = signature;
@@ -480,10 +548,7 @@ final class MuseChatViewer {
             }
             bubbleColumn.addView(bubble(message));
         }
-        if (scrollToBottom && scroll != null) {
-            scroll.post(() -> scroll.fullScroll(
-                    View.FOCUS_DOWN));
-        }
+        if (scrollToBottom) scrollToBottom();
     }
 
     private View bubble(Message message) {
@@ -507,6 +572,15 @@ final class MuseChatViewer {
         TextView body = tv(parsed.text, 15, INK, false);
         body.setTextIsSelectable(true);
         linkify(body);
+        // Selectable/linkified text is focusable in touch
+        // mode by default, so tapping a bubble stole focus
+        // from the input and restarted the IME (Japanese
+        // flipped to alphabetic, 2026-12-25 report).
+        // Selection (long-press) and link taps still work
+        // without focus; the touch itself dismisses the
+        // keyboard via the scroll intercept above.
+        body.setFocusable(false);
+        body.setFocusableInTouchMode(false);
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
         body.setBackground(bubbleBg(user ? USER_BG : BG2));
         body.setMaxWidth(dp(300));
@@ -1056,6 +1130,10 @@ final class MuseChatViewer {
         body.setLinkTextColor(BLUE);
         body.setMovementMethod(
                 LinkMovementMethod.getInstance());
+        // setMovementMethod re-enables touch focus; keep
+        // bubbles from stealing input focus (see bubble()).
+        body.setFocusable(false);
+        body.setFocusableInTouchMode(false);
     }
 
     private String dayLabel(long ts) {
