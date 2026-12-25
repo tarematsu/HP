@@ -16,6 +16,48 @@ const MODEL_FILES = {
   love: '/felis/chibi/chibi-tts-felis-ami-love-int4.gguf?v=2',
 };
 const speakerPromises = {};
+// Comma pause halved (2026-12-26 user request): a 、
+// gap measured ~0.28-0.42s; synthesize per comma
+// segment and trim the join to half a beat. Period
+// pauses are left as synthesized.
+const COMMA_PAUSE_MS = 160;
+function speakWithCommaPause(voice, text, opts) {
+  const raw = text.match(/[^、]*、|[^、]+$/g) ?? [text];
+  const segments = [];
+  for (const seg of raw) {
+    if (!seg.replace(/[、\s]/g, '') && segments.length) {
+      segments[segments.length - 1] += seg;
+    } else if (seg.trim()) segments.push(seg);
+  }
+  if (segments.length < 2) return voice.speak(text, opts);
+  const parts = [];
+  let sampleRate = 24000;
+  segments.forEach((seg, i) => {
+    const out = voice.speak(seg, opts);
+    sampleRate = out.sampleRate;
+    let audio = out.audio;
+    const loud = (s) => Math.abs(s) >= 0.01;
+    if (i > 0) {  // drop leading silence; pause is kept
+      let start = 0;  // on the previous segment's tail
+      while (start < audio.length && !loud(audio[start])) start++;
+      audio = audio.slice(Math.max(0, start - 240));
+    }
+    if (i < segments.length - 1) {
+      let end = audio.length;
+      while (end > 0 && !loud(audio[end - 1])) end--;
+      const keep = Math.min(audio.length,
+        end + Math.round(sampleRate * COMMA_PAUSE_MS / 1000));
+      audio = audio.slice(0, keep);
+    }
+    parts.push(audio);
+  });
+  const audio = new Float32Array(
+    parts.reduce((n, p) => n + p.length, 0));
+  let offset = 0;
+  for (const part of parts) { audio.set(part, offset); offset += part.length; }
+  return { audio, sampleRate };
+}
+
 
 function speaker(style = 'base') {
   const key = MODEL_FILES[style] ? style : 'base';
@@ -51,7 +93,7 @@ self.addEventListener('message', async (event) => {
     const voice = await speaker(tone?.style);
     const loadMs = performance.now() - started;
     const synthStarted = performance.now();
-    const { audio, sampleRate } = voice.speak(text, {
+    const { audio, sampleRate } = speakWithCommaPause(voice, text, {
       voice: 'felis',
       speed: clamp(tone?.speed, 0.8, 1.8, 1.0),
       pitchShift: clamp(tone?.pitchShift, -0.5, 0.5, 0),

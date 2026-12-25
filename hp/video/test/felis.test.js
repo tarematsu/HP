@@ -308,6 +308,7 @@ test('voice tone follows the feeling of the sentence', () => {
   assert.equal(voiceToneFor('今日は晴れだね。').speed, 1.05);
   assert.match(felisJs, /FELIS_GAIN = 1;/);
   assert.match(felisJs, /SAKURA_GAIN = 0\.95/);
+  assert.match(ttsWorkerJs, /COMMA_PAUSE_MS = 160;/);
     assert.equal(voiceToneFor('今日は晴れだね。').pitchShift, 0);
   assert.equal(voiceToneFor('今日は晴れだね。').style, 'base');
   assert.equal(voiceToneFor('えへへ、照れるなあ。').style, 'love');
